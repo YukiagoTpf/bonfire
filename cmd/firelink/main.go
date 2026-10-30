@@ -19,6 +19,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/certs"
 	"github.com/YukiagoTpf/bonfire/internal/hub"
+	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
@@ -230,7 +231,7 @@ func kindleCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Pairing code for %q (%s), valid for %v and once:\n\n", pos[1], hub.RoleName(role), pairCodeTTL)
+	fmt.Printf("Pairing code for %q (%s), valid for %v and once:\n\n", pos[1], pairing.RoleName(role), pairCodeTTL)
 	if role == pb.DeviceRole_DEVICE_ROLE_MACHINE {
 		fmt.Printf("  bonfire kindle %s %s\n", cfg.URL, code)
 		return nil
@@ -261,7 +262,7 @@ func devicesCmd(args []string) error {
 		if d.Revoked {
 			status = "revoked"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, hub.RoleName(d.Role), d.Platform, seen, status)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, pairing.RoleName(d.Role), d.Platform, seen, status)
 	}
 	return w.Flush()
 }

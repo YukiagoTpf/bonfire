@@ -21,19 +21,20 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-func pairHTTP(t *testing.T, url, code string) (*PairResponse, int) {
+func pairHTTP(t *testing.T, url, code string) (*pairing.Response, int) {
 	t.Helper()
-	body, _ := json.Marshal(PairRequest{Code: code, Platform: "darwin"})
+	body, _ := json.Marshal(pairing.Request{Code: code, Platform: "darwin"})
 	resp, err := http.Post(url+"/v1/pair", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var out PairResponse
+	var out pairing.Response
 	json.NewDecoder(resp.Body).Decode(&out)
 	return &out, resp.StatusCode
 }

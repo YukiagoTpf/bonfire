@@ -286,7 +286,9 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	if err != nil {
 		return nil, err
 	}
-	env := map[string]string{"BONFIRE_LAUNCH": randomHex(8)}
+	// BONFIRE_HOME lets the agent's hooks find this daemon even when it
+	// does not run from the default home.
+	env := map[string]string{"BONFIRE_LAUNCH": randomHex(8), "BONFIRE_HOME": a.stateDir}
 	for k, v := range spec.Env {
 		env[k] = v
 	}

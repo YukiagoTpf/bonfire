@@ -134,8 +134,8 @@ func TestStartSession(t *testing.T) {
 	if !strings.Contains(typed, "claude --session-id "+strings.TrimPrefix(sum.Ref.SessionId, "claude:")) || !strings.Contains(typed, "--settings") || !strings.HasSuffix(typed, " enter") {
 		t.Fatalf("typed command %q", typed)
 	}
-	if r.host.lastEnv["BONFIRE_LAUNCH"] == "" {
-		t.Fatal("launched process must carry BONFIRE_LAUNCH")
+	if r.host.lastEnv["BONFIRE_LAUNCH"] == "" || r.host.lastEnv["BONFIRE_HOME"] == "" {
+		t.Fatal("launched process must carry BONFIRE_LAUNCH and BONFIRE_HOME")
 	}
 
 	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{Cwd: "/home/me/proj", Launcher: "nope"}); protocol.CodeOf(err) != protocol.CodeInvalid {

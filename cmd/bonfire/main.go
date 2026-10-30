@@ -16,10 +16,13 @@ import (
 )
 
 const usage = `usage:
+  bonfire kindle <hub url> <code>                 pair this machine with a hub
+  bonfire kindle -device <hub url> <code>         pair the command-line client
   bonfire daemon                                  run the daemon (foreground)
   bonfire version
   bonfire hook --agent <agent> --event <event>   (called by agent hooks)
 
+` + clientUsage + `
 Environment: BONFIRE_HOME (default ~/.bonfire), BONFIRE_LOG=debug.
 `
 
@@ -34,13 +37,21 @@ func main() {
 	case "hook":
 		os.Exit(hookCmd(os.Args[2:]))
 	case "daemon":
-		if err := daemonCmd(); err != nil {
-			fmt.Fprintln(os.Stderr, "bonfire:", err)
-			os.Exit(1)
-		}
+		exit(daemonCmd())
+	case "kindle":
+		exit(kindleCmd(os.Args[2:]))
+	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "launchers", "start":
+		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+}
+
+func exit(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "bonfire:", err)
+		os.Exit(1)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -60,33 +61,13 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"ok":true}`))
 }
 
-// PairRequest is the body of POST /v1/pair.
-type PairRequest struct {
-	Code     string `json:"code"`
-	Platform string `json:"platform"`
-}
-
-// PairResponse is what a redeemed pairing code returns.
-type PairResponse struct {
-	HubID    string `json:"hub_id"`
-	HubName  string `json:"hub_name"`
-	DeviceID string `json:"device_id"`
-	Role     string `json:"role"`
-	Token    string `json:"token"`
-}
-
-// RoleName is the JSON name of a device role.
-func RoleName(r pb.DeviceRole) string {
-	return strings.ToLower(strings.TrimPrefix(r.String(), "DEVICE_ROLE_"))
-}
-
 func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if s.fails.blocked(ip) {
 		jsonError(w, http.StatusTooManyRequests, "too many attempts")
 		return
 	}
-	var req PairRequest
+	var req pairing.Request
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPairBody)).Decode(&req); err != nil || req.Code == "" {
 		s.fails.fail(ip)
 		jsonError(w, http.StatusBadRequest, "bad request")
@@ -104,10 +85,10 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", RoleName(dev.Role), "platform", req.Platform)
+	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", pairing.RoleName(dev.Role), "platform", req.Platform)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(PairResponse{
-		HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: RoleName(dev.Role), Token: token,
+	json.NewEncoder(w).Encode(pairing.Response{
+		HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: pairing.RoleName(dev.Role), Token: token,
 	})
 }
 

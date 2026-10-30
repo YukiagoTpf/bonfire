@@ -52,7 +52,7 @@ func kindleCmd(args []string) error {
 	fs := flag.NewFlagSet("kindle", flag.ContinueOnError)
 	device := fs.Bool("device", false, "pair the command-line client instead of the machine")
 	pos, err := parseArgs(fs, args)
-	if err != nil || len(pos) != 2 {
+	if err != nil || len(pos) != 2 || strings.TrimSpace(pos[1]) == "" {
 		return errors.New("usage: bonfire kindle [-device] <hub url> <code>")
 	}
 	hubURL, err := pairing.NormalizeURL(pos[0])

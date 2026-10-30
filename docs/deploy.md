@@ -50,7 +50,7 @@ curl https://hub.example.com:8443/v1/health   # {"ok":true}
 管理命令都以 `firelink` 用户运行（数据库只有它能读写）：
 
 ```sh
-alias fl='sudo -u firelink firelink -config /etc/firelink/config.toml'
+alias fl='sudo -u firelink firelink'   # 配置默认读 /etc/firelink/config.toml
 fl kindle machine my-mac     # 加机器，打印给那台机器运行的命令
 fl kindle device phone       # 加设备（App 扫码，或者命令行客户端）
 fl kindle device ipad -limited

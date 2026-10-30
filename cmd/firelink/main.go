@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -41,6 +42,14 @@ or FIRELINK_CONFIG). FIRELINK_LOG=debug for verbose logs.
 const pairCodeTTL = 10 * time.Minute
 
 func main() {
+	// -config may also come before the command.
+	if len(os.Args) > 2 && os.Args[1] == "-config" {
+		os.Setenv("FIRELINK_CONFIG", os.Args[2])
+		os.Args = append(os.Args[:1], os.Args[3:]...)
+	} else if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "-config=") {
+		os.Setenv("FIRELINK_CONFIG", strings.TrimPrefix(os.Args[1], "-config="))
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+	}
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)

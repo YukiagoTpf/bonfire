@@ -275,11 +275,14 @@ type Subscribe struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "fleet", "session/<machine_id>/<env_id>/<session_id>", "terminal/...".
 	Topic string `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
-	// fleet: last applied rev. session: last contiguous seq.
+	// fleet: last applied rev. session: last contiguous seq. terminal: last
+	// seq of TerminalSubscribe.epoch.
 	Since uint64 `protobuf:"varint,2,opt,name=since,proto3" json:"since,omitempty"`
 	// session: the history id the client's cache belongs to.
-	History       string `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
-	LazyImages    bool   `protobuf:"varint,4,opt,name=lazy_images,json=lazyImages,proto3" json:"lazy_images,omitempty"`
+	History    string `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
+	LazyImages bool   `protobuf:"varint,4,opt,name=lazy_images,json=lazyImages,proto3" json:"lazy_images,omitempty"`
+	// terminal: resume point and mode.
+	Terminal      *TerminalSubscribe `protobuf:"bytes,5,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -340,6 +343,13 @@ func (x *Subscribe) GetLazyImages() bool {
 		return x.LazyImages
 	}
 	return false
+}
+
+func (x *Subscribe) GetTerminal() *TerminalSubscribe {
+	if x != nil {
+		return x.Terminal
+	}
+	return nil
 }
 
 type Unsubscribe struct {
@@ -1857,7 +1867,7 @@ var File_bonfire_v1_client_proto protoreflect.FileDescriptor
 const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\n" +
 	"\x17bonfire/v1/client.proto\x12\n" +
-	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xb6\x01\n" +
+	"bonfire.v1\x1a\x19bonfire/v1/terminal.proto\x1a\x16bonfire/v1/types.proto\"\xb6\x01\n" +
 	"\vClientHello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x1f\n" +
 	"\vapp_version\x18\x02 \x01(\tR\n" +
@@ -1872,13 +1882,14 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\x12*\n" +
 	"\x04role\x18\x05 \x01(\x0e2\x16.bonfire.v1.DeviceRoleR\x04role\x12\x1b\n" +
 	"\tdevice_id\x18\x06 \x01(\tR\bdeviceId\"\x04\n" +
-	"\x02Ok\"r\n" +
+	"\x02Ok\"\xad\x01\n" +
 	"\tSubscribe\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x14\n" +
 	"\x05since\x18\x02 \x01(\x04R\x05since\x12\x18\n" +
 	"\ahistory\x18\x03 \x01(\tR\ahistory\x12\x1f\n" +
 	"\vlazy_images\x18\x04 \x01(\bR\n" +
-	"lazyImages\"#\n" +
+	"lazyImages\x129\n" +
+	"\bterminal\x18\x05 \x01(\v2\x1d.bonfire.v1.TerminalSubscribeR\bterminal\"#\n" +
 	"\vUnsubscribe\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\"/\n" +
 	"\aDeleted\x12\x12\n" +
@@ -2045,52 +2056,54 @@ var file_bonfire_v1_client_proto_goTypes = []any{
 	(*Screen)(nil),             // 26: bonfire.v1.Screen
 	(*ListLaunchers)(nil),      // 27: bonfire.v1.ListLaunchers
 	(*LauncherList)(nil),       // 28: bonfire.v1.LauncherList
-	(*Machine)(nil),            // 29: bonfire.v1.Machine
-	(*Env)(nil),                // 30: bonfire.v1.Env
-	(*SessionSummary)(nil),     // 31: bonfire.v1.SessionSummary
-	(*Interaction)(nil),        // 32: bonfire.v1.Interaction
-	(*SessionRef)(nil),         // 33: bonfire.v1.SessionRef
-	(*Turn)(nil),               // 34: bonfire.v1.Turn
-	(*Item)(nil),               // 35: bonfire.v1.Item
-	(Delivery)(0),              // 36: bonfire.v1.Delivery
-	(*Resolution)(nil),         // 37: bonfire.v1.Resolution
-	(HostStatus)(0),            // 38: bonfire.v1.HostStatus
-	(*Launcher)(nil),           // 39: bonfire.v1.Launcher
+	(*TerminalSubscribe)(nil),  // 29: bonfire.v1.TerminalSubscribe
+	(*Machine)(nil),            // 30: bonfire.v1.Machine
+	(*Env)(nil),                // 31: bonfire.v1.Env
+	(*SessionSummary)(nil),     // 32: bonfire.v1.SessionSummary
+	(*Interaction)(nil),        // 33: bonfire.v1.Interaction
+	(*SessionRef)(nil),         // 34: bonfire.v1.SessionRef
+	(*Turn)(nil),               // 35: bonfire.v1.Turn
+	(*Item)(nil),               // 36: bonfire.v1.Item
+	(Delivery)(0),              // 37: bonfire.v1.Delivery
+	(*Resolution)(nil),         // 38: bonfire.v1.Resolution
+	(HostStatus)(0),            // 39: bonfire.v1.HostStatus
+	(*Launcher)(nil),           // 40: bonfire.v1.Launcher
 }
 var file_bonfire_v1_client_proto_depIdxs = []int32{
 	0,  // 0: bonfire.v1.Welcome.role:type_name -> bonfire.v1.DeviceRole
-	29, // 1: bonfire.v1.FleetUpdate.machines:type_name -> bonfire.v1.Machine
-	30, // 2: bonfire.v1.FleetUpdate.envs:type_name -> bonfire.v1.Env
-	31, // 3: bonfire.v1.FleetUpdate.sessions:type_name -> bonfire.v1.SessionSummary
-	32, // 4: bonfire.v1.FleetUpdate.interactions:type_name -> bonfire.v1.Interaction
-	6,  // 5: bonfire.v1.FleetUpdate.deleted:type_name -> bonfire.v1.Deleted
-	33, // 6: bonfire.v1.SessionSnapshot.session:type_name -> bonfire.v1.SessionRef
-	34, // 7: bonfire.v1.SessionSnapshot.turns:type_name -> bonfire.v1.Turn
-	33, // 8: bonfire.v1.SessionItems.session:type_name -> bonfire.v1.SessionRef
-	35, // 9: bonfire.v1.SessionItems.items:type_name -> bonfire.v1.Item
-	33, // 10: bonfire.v1.TurnUpdate.session:type_name -> bonfire.v1.SessionRef
-	34, // 11: bonfire.v1.TurnUpdate.turns:type_name -> bonfire.v1.Turn
-	33, // 12: bonfire.v1.LiveTail.session:type_name -> bonfire.v1.SessionRef
-	33, // 13: bonfire.v1.TurnsPageRequest.session:type_name -> bonfire.v1.SessionRef
-	34, // 14: bonfire.v1.TurnsPage.turns:type_name -> bonfire.v1.Turn
-	33, // 15: bonfire.v1.ItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	35, // 16: bonfire.v1.ItemsPage.items:type_name -> bonfire.v1.Item
-	33, // 17: bonfire.v1.ItemFullRequest.session:type_name -> bonfire.v1.SessionRef
-	33, // 18: bonfire.v1.SendMessage.session:type_name -> bonfire.v1.SessionRef
-	18, // 19: bonfire.v1.SendMessage.images:type_name -> bonfire.v1.ImageUpload
-	36, // 20: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
-	33, // 21: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
-	33, // 22: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
-	37, // 23: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
-	33, // 24: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
-	33, // 25: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
-	38, // 26: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
-	39, // 27: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
-	28, // [28:28] is the sub-list for method output_type
-	28, // [28:28] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	29, // 1: bonfire.v1.Subscribe.terminal:type_name -> bonfire.v1.TerminalSubscribe
+	30, // 2: bonfire.v1.FleetUpdate.machines:type_name -> bonfire.v1.Machine
+	31, // 3: bonfire.v1.FleetUpdate.envs:type_name -> bonfire.v1.Env
+	32, // 4: bonfire.v1.FleetUpdate.sessions:type_name -> bonfire.v1.SessionSummary
+	33, // 5: bonfire.v1.FleetUpdate.interactions:type_name -> bonfire.v1.Interaction
+	6,  // 6: bonfire.v1.FleetUpdate.deleted:type_name -> bonfire.v1.Deleted
+	34, // 7: bonfire.v1.SessionSnapshot.session:type_name -> bonfire.v1.SessionRef
+	35, // 8: bonfire.v1.SessionSnapshot.turns:type_name -> bonfire.v1.Turn
+	34, // 9: bonfire.v1.SessionItems.session:type_name -> bonfire.v1.SessionRef
+	36, // 10: bonfire.v1.SessionItems.items:type_name -> bonfire.v1.Item
+	34, // 11: bonfire.v1.TurnUpdate.session:type_name -> bonfire.v1.SessionRef
+	35, // 12: bonfire.v1.TurnUpdate.turns:type_name -> bonfire.v1.Turn
+	34, // 13: bonfire.v1.LiveTail.session:type_name -> bonfire.v1.SessionRef
+	34, // 14: bonfire.v1.TurnsPageRequest.session:type_name -> bonfire.v1.SessionRef
+	35, // 15: bonfire.v1.TurnsPage.turns:type_name -> bonfire.v1.Turn
+	34, // 16: bonfire.v1.ItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	36, // 17: bonfire.v1.ItemsPage.items:type_name -> bonfire.v1.Item
+	34, // 18: bonfire.v1.ItemFullRequest.session:type_name -> bonfire.v1.SessionRef
+	34, // 19: bonfire.v1.SendMessage.session:type_name -> bonfire.v1.SessionRef
+	18, // 20: bonfire.v1.SendMessage.images:type_name -> bonfire.v1.ImageUpload
+	37, // 21: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
+	34, // 22: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
+	34, // 23: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
+	38, // 24: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
+	34, // 25: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
+	34, // 26: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
+	39, // 27: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
+	40, // 28: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
+	29, // [29:29] is the sub-list for method output_type
+	29, // [29:29] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_client_proto_init() }
@@ -2098,6 +2111,7 @@ func file_bonfire_v1_client_proto_init() {
 	if File_bonfire_v1_client_proto != nil {
 		return
 	}
+	file_bonfire_v1_terminal_proto_init()
 	file_bonfire_v1_types_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{

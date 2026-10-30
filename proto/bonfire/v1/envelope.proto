@@ -4,6 +4,7 @@ package bonfire.v1;
 
 import "bonfire/v1/client.proto";
 import "bonfire/v1/daemon.proto";
+import "bonfire/v1/terminal.proto";
 import "bonfire/v1/types.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
@@ -17,7 +18,7 @@ option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;b
 //   100–199 handshake and generic replies
 //   200–399 client connection
 //   400–599 machine connection
-//   600–699 terminal (reserved)
+//   600–699 terminal
 message Envelope {
   // Protocol major version; bumped only for incompatible changes.
   uint32 v = 1;
@@ -72,7 +73,16 @@ message Envelope {
     SourceItemsPage source_items_page = 421;
     SourceItemFull source_item_full = 422;
     WatchLive watch_live = 423;
-  }
 
-  reserved 600 to 699;
+    TerminalFrame terminal_frame = 600;
+    TerminalState terminal_state = 601;
+    TerminalControl terminal_control = 602;
+    TerminalInput terminal_input = 603;
+    TerminalResize terminal_resize = 604;
+    TerminalScroll terminal_scroll = 605;
+    TerminalRelease terminal_release = 606;
+    TerminalOpen terminal_open = 620;
+    TerminalClose terminal_close = 621;
+    TerminalKeepalive terminal_keepalive = 622;
+  }
 }

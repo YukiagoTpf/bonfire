@@ -86,7 +86,7 @@ func TestHubLink(t *testing.T) {
 	defer srv.Close()
 
 	dialogs := NewScreenDialogs(r.env, r.ix, r.act, nil)
-	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, r.env, r.ix, dialogs, r.act, nil)
+	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, r.env, r.ix, dialogs, r.act, nil, nil)
 	done := make(chan error, 1)
 	go func() { done <- link.Run(r.ctx) }()
 
@@ -124,7 +124,7 @@ func TestHubLinkBadToken(t *testing.T) {
 	r := newActionRig(t)
 	srv := httptest.NewServer(&fakeHub{})
 	defer srv.Close()
-	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "wrong"}, r.env, r.ix, NewScreenDialogs(r.env, r.ix, r.act, nil), r.act, nil)
+	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "wrong"}, r.env, r.ix, NewScreenDialogs(r.env, r.ix, r.act, nil), r.act, nil, nil)
 	ctx, cancel := context.WithTimeout(r.ctx, 1500*time.Millisecond)
 	defer cancel()
 	// A plain 401 is retried (the hub may be restarting); it must not crash.
@@ -149,7 +149,7 @@ func TestHubLinkStopsWithTheDaemon(t *testing.T) {
 	go func() { env.Run(ctx); close(envDone) }()
 	ix := NewInteractions(env, ad, nil)
 	act := NewActions(env, &Config{Launchers: DefaultLaunchers()}, ad, t.TempDir(), "hook", nil)
-	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, env, ix, NewScreenDialogs(env, ix, act, nil), act, nil)
+	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, env, ix, NewScreenDialogs(env, ix, act, nil), act, nil, nil)
 	done := make(chan error, 1)
 	go func() { done <- link.Run(ctx) }()
 	waitFor(t, "hello", func() bool { h, _ := hub.count(); return h == 1 })
@@ -168,7 +168,7 @@ func TestHubLinkReplacedStops(t *testing.T) {
 	hub := &fakeHub{}
 	srv := httptest.NewServer(hub)
 	defer srv.Close()
-	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, r.env, r.ix, NewScreenDialogs(r.env, r.ix, r.act, nil), r.act, nil)
+	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, r.env, r.ix, NewScreenDialogs(r.env, r.ix, r.act, nil), r.act, nil, nil)
 	done := make(chan error, 1)
 	go func() { done <- link.Run(r.ctx) }()
 	waitFor(t, "hello", func() bool { h, _ := hub.count(); return h == 1 })

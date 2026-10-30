@@ -671,7 +671,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | Linux | `systemd --user`。VPS 上要开 linger，否则用户退出登录后会被停掉 |
 | Windows | 任务计划程序，登录时启动 |
 
-- **安装**：`bonfire install` 会写好上面这些。
+- **安装**：`bonfire install` 会写好上面这些。服务启动时的 PATH 很短，找不到 `herdr`，所以安装时把当前的 PATH 一起写进服务的环境变量。
 - **文件位置**：
 
 | 内容 | 路径 |

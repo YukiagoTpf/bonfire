@@ -34,6 +34,7 @@ const clientUsage = `client commands (after "bonfire kindle -device"):
   bonfire keys <session> <key...>                 press keys: esc, enter, up, ctrl+c, ...
   bonfire interrupt <session>
   bonfire screen <session> [-lines N]
+  bonfire term <session> [-control] [-force]      show the terminal; Ctrl-] quits
   bonfire launchers <machine>
   bonfire start <machine> <launcher> <dir> [prompt...]
 
@@ -151,6 +152,8 @@ func clientCmd(name string, args []string) error {
 		return keysCmd(ctx, c, fleet, name, args)
 	case "screen":
 		return screenCmd(ctx, c, fleet, args)
+	case "term":
+		return termCmd(ctx, c, fleet, args)
 	case "launchers":
 		return launchersCmd(ctx, c, fleet, args)
 	case "start":

@@ -120,6 +120,11 @@ func (c *Client) Call(ctx context.Context, body *pb.Envelope) (*pb.Envelope, err
 
 func (c *Client) Close() { c.conn.Close("bye") }
 
+// Notify sends an event.
+func (c *Client) Notify(ctx context.Context, body *pb.Envelope) error {
+	return c.conn.Notify(ctx, body)
+}
+
 // Subscribe subscribes to a topic.
 func (c *Client) Subscribe(ctx context.Context, topic string, since uint64, history string) error {
 	_, err := c.Call(ctx, &pb.Envelope{Body: &pb.Envelope_Subscribe{Subscribe: &pb.Subscribe{Topic: topic, Since: since, History: history}}})

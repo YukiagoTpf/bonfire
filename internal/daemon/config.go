@@ -23,6 +23,8 @@ type Config struct {
 	Policy    Policy           `toml:"policy"`
 	// herdr socket path; empty for herdr's default.
 	HerdrSocket string `toml:"herdr_socket"`
+	// herdr executable for terminal streams; empty to look it up.
+	HerdrPath string `toml:"herdr_path"`
 }
 
 // Policy limits what remote devices can do on this machine.

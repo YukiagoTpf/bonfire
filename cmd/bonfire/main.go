@@ -46,7 +46,7 @@ func main() {
 		exit(installCmd(os.Args[2:]))
 	case "uninstall":
 		exit(uninstallCmd(os.Args[2:]))
-	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "launchers", "start":
+	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "start":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:
 		fmt.Fprint(os.Stderr, usage)

@@ -117,7 +117,8 @@ func installBinary(home string) (string, error) {
 // not have.
 func serviceEnv() map[string]string {
 	env := map[string]string{}
-	for _, k := range []string{"BONFIRE_HOME", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "CLAUDE_CONFIG_DIR"} {
+	// PATH: services start with a minimal one, without where herdr lives.
+	for _, k := range []string{"PATH", "BONFIRE_HOME", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "CLAUDE_CONFIG_DIR"} {
 		if v := os.Getenv(k); v != "" {
 			env[k] = v
 		}

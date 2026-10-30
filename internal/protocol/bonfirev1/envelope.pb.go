@@ -31,7 +31,7 @@ const (
 //	100–199 handshake and generic replies
 //	200–399 client connection
 //	400–599 machine connection
-//	600–699 terminal (reserved)
+//	600–699 terminal
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Protocol major version; bumped only for incompatible changes.
@@ -82,6 +82,16 @@ type Envelope struct {
 	//	*Envelope_SourceItemsPage
 	//	*Envelope_SourceItemFull
 	//	*Envelope_WatchLive
+	//	*Envelope_TerminalFrame
+	//	*Envelope_TerminalState
+	//	*Envelope_TerminalControl
+	//	*Envelope_TerminalInput
+	//	*Envelope_TerminalResize
+	//	*Envelope_TerminalScroll
+	//	*Envelope_TerminalRelease
+	//	*Envelope_TerminalOpen
+	//	*Envelope_TerminalClose
+	//	*Envelope_TerminalKeepalive
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -521,6 +531,96 @@ func (x *Envelope) GetWatchLive() *WatchLive {
 	return nil
 }
 
+func (x *Envelope) GetTerminalFrame() *TerminalFrame {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalFrame); ok {
+			return x.TerminalFrame
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalState() *TerminalState {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalState); ok {
+			return x.TerminalState
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalControl() *TerminalControl {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalControl); ok {
+			return x.TerminalControl
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalInput() *TerminalInput {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalInput); ok {
+			return x.TerminalInput
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalResize() *TerminalResize {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalResize); ok {
+			return x.TerminalResize
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalScroll() *TerminalScroll {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalScroll); ok {
+			return x.TerminalScroll
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalRelease() *TerminalRelease {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalRelease); ok {
+			return x.TerminalRelease
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalOpen() *TerminalOpen {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalOpen); ok {
+			return x.TerminalOpen
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalClose() *TerminalClose {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalClose); ok {
+			return x.TerminalClose
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTerminalKeepalive() *TerminalKeepalive {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TerminalKeepalive); ok {
+			return x.TerminalKeepalive
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -689,6 +789,46 @@ type Envelope_WatchLive struct {
 	WatchLive *WatchLive `protobuf:"bytes,423,opt,name=watch_live,json=watchLive,proto3,oneof"`
 }
 
+type Envelope_TerminalFrame struct {
+	TerminalFrame *TerminalFrame `protobuf:"bytes,600,opt,name=terminal_frame,json=terminalFrame,proto3,oneof"`
+}
+
+type Envelope_TerminalState struct {
+	TerminalState *TerminalState `protobuf:"bytes,601,opt,name=terminal_state,json=terminalState,proto3,oneof"`
+}
+
+type Envelope_TerminalControl struct {
+	TerminalControl *TerminalControl `protobuf:"bytes,602,opt,name=terminal_control,json=terminalControl,proto3,oneof"`
+}
+
+type Envelope_TerminalInput struct {
+	TerminalInput *TerminalInput `protobuf:"bytes,603,opt,name=terminal_input,json=terminalInput,proto3,oneof"`
+}
+
+type Envelope_TerminalResize struct {
+	TerminalResize *TerminalResize `protobuf:"bytes,604,opt,name=terminal_resize,json=terminalResize,proto3,oneof"`
+}
+
+type Envelope_TerminalScroll struct {
+	TerminalScroll *TerminalScroll `protobuf:"bytes,605,opt,name=terminal_scroll,json=terminalScroll,proto3,oneof"`
+}
+
+type Envelope_TerminalRelease struct {
+	TerminalRelease *TerminalRelease `protobuf:"bytes,606,opt,name=terminal_release,json=terminalRelease,proto3,oneof"`
+}
+
+type Envelope_TerminalOpen struct {
+	TerminalOpen *TerminalOpen `protobuf:"bytes,620,opt,name=terminal_open,json=terminalOpen,proto3,oneof"`
+}
+
+type Envelope_TerminalClose struct {
+	TerminalClose *TerminalClose `protobuf:"bytes,621,opt,name=terminal_close,json=terminalClose,proto3,oneof"`
+}
+
+type Envelope_TerminalKeepalive struct {
+	TerminalKeepalive *TerminalKeepalive `protobuf:"bytes,622,opt,name=terminal_keepalive,json=terminalKeepalive,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -771,12 +911,32 @@ func (*Envelope_SourceItemFull) isEnvelope_Body() {}
 
 func (*Envelope_WatchLive) isEnvelope_Body() {}
 
+func (*Envelope_TerminalFrame) isEnvelope_Body() {}
+
+func (*Envelope_TerminalState) isEnvelope_Body() {}
+
+func (*Envelope_TerminalControl) isEnvelope_Body() {}
+
+func (*Envelope_TerminalInput) isEnvelope_Body() {}
+
+func (*Envelope_TerminalResize) isEnvelope_Body() {}
+
+func (*Envelope_TerminalScroll) isEnvelope_Body() {}
+
+func (*Envelope_TerminalRelease) isEnvelope_Body() {}
+
+func (*Envelope_TerminalOpen) isEnvelope_Body() {}
+
+func (*Envelope_TerminalClose) isEnvelope_Body() {}
+
+func (*Envelope_TerminalKeepalive) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x16bonfire/v1/types.proto\"\x9b\x15\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x16bonfire/v1/types.proto\"\xe0\x1a\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -829,8 +989,18 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\x11source_items_page\x18\xa5\x03 \x01(\v2\x1b.bonfire.v1.SourceItemsPageH\x00R\x0fsourceItemsPage\x12G\n" +
 	"\x10source_item_full\x18\xa6\x03 \x01(\v2\x1a.bonfire.v1.SourceItemFullH\x00R\x0esourceItemFull\x127\n" +
 	"\n" +
-	"watch_live\x18\xa7\x03 \x01(\v2\x15.bonfire.v1.WatchLiveH\x00R\twatchLiveB\x06\n" +
-	"\x04bodyJ\x06\b\xd8\x04\x10\xbc\x05BEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
+	"watch_live\x18\xa7\x03 \x01(\v2\x15.bonfire.v1.WatchLiveH\x00R\twatchLive\x12C\n" +
+	"\x0eterminal_frame\x18\xd8\x04 \x01(\v2\x19.bonfire.v1.TerminalFrameH\x00R\rterminalFrame\x12C\n" +
+	"\x0eterminal_state\x18\xd9\x04 \x01(\v2\x19.bonfire.v1.TerminalStateH\x00R\rterminalState\x12I\n" +
+	"\x10terminal_control\x18\xda\x04 \x01(\v2\x1b.bonfire.v1.TerminalControlH\x00R\x0fterminalControl\x12C\n" +
+	"\x0eterminal_input\x18\xdb\x04 \x01(\v2\x19.bonfire.v1.TerminalInputH\x00R\rterminalInput\x12F\n" +
+	"\x0fterminal_resize\x18\xdc\x04 \x01(\v2\x1a.bonfire.v1.TerminalResizeH\x00R\x0eterminalResize\x12F\n" +
+	"\x0fterminal_scroll\x18\xdd\x04 \x01(\v2\x1a.bonfire.v1.TerminalScrollH\x00R\x0eterminalScroll\x12I\n" +
+	"\x10terminal_release\x18\xde\x04 \x01(\v2\x1b.bonfire.v1.TerminalReleaseH\x00R\x0fterminalRelease\x12@\n" +
+	"\rterminal_open\x18\xec\x04 \x01(\v2\x18.bonfire.v1.TerminalOpenH\x00R\fterminalOpen\x12C\n" +
+	"\x0eterminal_close\x18\xed\x04 \x01(\v2\x19.bonfire.v1.TerminalCloseH\x00R\rterminalClose\x12O\n" +
+	"\x12terminal_keepalive\x18\xee\x04 \x01(\v2\x1d.bonfire.v1.TerminalKeepaliveH\x00R\x11terminalKeepaliveB\x06\n" +
+	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
 	file_bonfire_v1_envelope_proto_rawDescOnce sync.Once
@@ -889,6 +1059,16 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*SourceItemsPage)(nil),    // 40: bonfire.v1.SourceItemsPage
 	(*SourceItemFull)(nil),     // 41: bonfire.v1.SourceItemFull
 	(*WatchLive)(nil),          // 42: bonfire.v1.WatchLive
+	(*TerminalFrame)(nil),      // 43: bonfire.v1.TerminalFrame
+	(*TerminalState)(nil),      // 44: bonfire.v1.TerminalState
+	(*TerminalControl)(nil),    // 45: bonfire.v1.TerminalControl
+	(*TerminalInput)(nil),      // 46: bonfire.v1.TerminalInput
+	(*TerminalResize)(nil),     // 47: bonfire.v1.TerminalResize
+	(*TerminalScroll)(nil),     // 48: bonfire.v1.TerminalScroll
+	(*TerminalRelease)(nil),    // 49: bonfire.v1.TerminalRelease
+	(*TerminalOpen)(nil),       // 50: bonfire.v1.TerminalOpen
+	(*TerminalClose)(nil),      // 51: bonfire.v1.TerminalClose
+	(*TerminalKeepalive)(nil),  // 52: bonfire.v1.TerminalKeepalive
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,  // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -933,11 +1113,21 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	40, // 39: bonfire.v1.Envelope.source_items_page:type_name -> bonfire.v1.SourceItemsPage
 	41, // 40: bonfire.v1.Envelope.source_item_full:type_name -> bonfire.v1.SourceItemFull
 	42, // 41: bonfire.v1.Envelope.watch_live:type_name -> bonfire.v1.WatchLive
-	42, // [42:42] is the sub-list for method output_type
-	42, // [42:42] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	43, // 42: bonfire.v1.Envelope.terminal_frame:type_name -> bonfire.v1.TerminalFrame
+	44, // 43: bonfire.v1.Envelope.terminal_state:type_name -> bonfire.v1.TerminalState
+	45, // 44: bonfire.v1.Envelope.terminal_control:type_name -> bonfire.v1.TerminalControl
+	46, // 45: bonfire.v1.Envelope.terminal_input:type_name -> bonfire.v1.TerminalInput
+	47, // 46: bonfire.v1.Envelope.terminal_resize:type_name -> bonfire.v1.TerminalResize
+	48, // 47: bonfire.v1.Envelope.terminal_scroll:type_name -> bonfire.v1.TerminalScroll
+	49, // 48: bonfire.v1.Envelope.terminal_release:type_name -> bonfire.v1.TerminalRelease
+	50, // 49: bonfire.v1.Envelope.terminal_open:type_name -> bonfire.v1.TerminalOpen
+	51, // 50: bonfire.v1.Envelope.terminal_close:type_name -> bonfire.v1.TerminalClose
+	52, // 51: bonfire.v1.Envelope.terminal_keepalive:type_name -> bonfire.v1.TerminalKeepalive
+	52, // [52:52] is the sub-list for method output_type
+	52, // [52:52] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -947,6 +1137,7 @@ func file_bonfire_v1_envelope_proto_init() {
 	}
 	file_bonfire_v1_client_proto_init()
 	file_bonfire_v1_daemon_proto_init()
+	file_bonfire_v1_terminal_proto_init()
 	file_bonfire_v1_types_proto_init()
 	file_bonfire_v1_envelope_proto_msgTypes[0].OneofWrappers = []any{
 		(*Envelope_ClientHello)(nil),
@@ -990,6 +1181,16 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_SourceItemsPage)(nil),
 		(*Envelope_SourceItemFull)(nil),
 		(*Envelope_WatchLive)(nil),
+		(*Envelope_TerminalFrame)(nil),
+		(*Envelope_TerminalState)(nil),
+		(*Envelope_TerminalControl)(nil),
+		(*Envelope_TerminalInput)(nil),
+		(*Envelope_TerminalResize)(nil),
+		(*Envelope_TerminalScroll)(nil),
+		(*Envelope_TerminalRelease)(nil),
+		(*Envelope_TerminalOpen)(nil),
+		(*Envelope_TerminalClose)(nil),
+		(*Envelope_TerminalKeepalive)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

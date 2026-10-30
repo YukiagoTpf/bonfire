@@ -35,6 +35,7 @@ type daemonConn struct {
 	// Set under hub.mu at hello.
 	gen   uint64
 	since time.Time
+	caps  []string
 }
 
 // ServeDaemon runs a machine's connection until it ends.
@@ -121,6 +122,10 @@ func (d *daemonConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		h.interactionClosed(d, b.InteractionClosed)
 	case *pb.Envelope_PaneSeen:
 		h.paneSeen(d, b.PaneSeen)
+	case *pb.Envelope_TerminalFrame:
+		h.terminalFrame(d, b.TerminalFrame)
+	case *pb.Envelope_TerminalState:
+		h.terminalStateReport(d, b.TerminalState)
 	default:
 		d.log.Debug("ignoring event", "body", ev.Body)
 	}
@@ -142,7 +147,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	}
 	now := h.now()
 	h.gen++
-	d.gen, d.since = h.gen, now
+	d.gen, d.since, d.caps = h.gen, now, hello.Capabilities
 	h.daemons[m] = d
 	delete(h.offline, m)
 
@@ -239,6 +244,7 @@ func (h *Hub) daemonGone(d *daemonConn) {
 	}
 	h.publishLocked(changed, nil)
 	d.log.Info("machine disconnected")
+	go h.terminalsGone(m)
 }
 
 func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {

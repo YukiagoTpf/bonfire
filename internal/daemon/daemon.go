@@ -66,10 +66,21 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	hookCmd := shellQuote(exe) + " hook"
 
-	env := NewEnv("native", NewHerdrHost(herdr.New(sock)), adapters, log)
+	hc := herdr.New(sock)
+	env := NewEnv("native", NewHerdrHost(hc), adapters, log)
 	ix := NewInteractions(env, adapters, log)
 	actions := NewActions(env, cfg, adapters, home, hookCmd, log)
 	dialogs := NewScreenDialogs(env, ix, actions, log)
+	herdrBin := cfg.HerdrPath
+	if herdrBin == "" {
+		if herdrBin, err = herdr.FindBinary(); err != nil {
+			log.Warn("terminal streams are off", "err", err)
+		}
+	}
+	terms := NewTerminals(env, hc, herdrBin, cfg.HerdrSocket, func(ctx context.Context, sid string) (string, error) {
+		paneID, _, err := actions.pane(ctx, sid)
+		return paneID, err
+	}, log)
 	local, err := ListenLocal(SocketPath(home), ix, log)
 	if err != nil {
 		return fmt.Errorf("daemon socket: %w", err)
@@ -79,6 +90,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	defer cancel()
 	go env.Run(ctx)
 	go dialogs.Run(ctx)
+	go terms.Run(ctx)
 	go local.Serve(ctx)
 
 	if creds == nil {
@@ -87,7 +99,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 		return nil
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "herdr", sock)
-	err = NewHubLink(creds, env, ix, dialogs, actions, log).Run(ctx)
+	err = NewHubLink(creds, env, ix, dialogs, actions, terms, log).Run(ctx)
 	if errors.Is(err, errFatal) {
 		// Keep serving hooks (they pass through) rather than exit and get
 		// restarted by the service manager in a loop.

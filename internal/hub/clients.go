@@ -108,7 +108,24 @@ func (c *clientConn) writeLoop() {
 	}
 }
 
-func (c *clientConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {}
+// HandleEvent passes the driver's terminal events on, in order.
+func (c *clientConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
+	if !c.hello.Load() {
+		return
+	}
+	h := c.hub
+	switch b := ev.Body.(type) {
+	case *pb.Envelope_TerminalInput:
+		h.forwardTerminalEvent(c, b.TerminalInput.GetSession(), ev)
+	case *pb.Envelope_TerminalResize:
+		h.forwardTerminalEvent(c, b.TerminalResize.GetSession(), ev)
+	case *pb.Envelope_TerminalScroll:
+		h.forwardTerminalEvent(c, b.TerminalScroll.GetSession(), ev)
+	case *pb.Envelope_TerminalRelease:
+		r := b.TerminalRelease
+		h.releaseTerminal(c, r.GetSession(), time.Duration(r.GetAfterSeconds())*time.Second)
+	}
+}
 
 func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
 	h := c.hub
@@ -159,6 +176,9 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_ListLaunchers:
 		m := b.ListLaunchers
 		return h.forward(m.MachineId, m.EnvId, req, callTimeout)
+	case *pb.Envelope_TerminalControl:
+		st, err := h.terminalControl(c, c.dev, b.TerminalControl)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
 	}
 	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
 }
@@ -186,6 +206,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", hello.Platform, "app", hello.AppVersion)
 	return &pb.Envelope{Body: &pb.Envelope_Welcome{Welcome: &pb.Welcome{
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
+		Capabilities: []string{protocol.CapTerminal},
 	}}}, nil
 }
 
@@ -207,12 +228,22 @@ func (c *clientConn) subscribe(s *pb.Subscribe) error {
 			return protocol.Errorf(protocol.CodeInvalid, "bad topic %q", topic)
 		}
 		return c.hub.subscribeSession(c, ref, s.Since, s.History)
+	case strings.HasPrefix(topic, terminalTopic):
+		ref, ok := parseTerminalTopic(topic)
+		if !ok {
+			return protocol.Errorf(protocol.CodeInvalid, "bad topic %q", topic)
+		}
+		return c.hub.subscribeTerminal(c, c.dev, ref, s.Since, s.GetTerminal())
 	}
 	return protocol.Errorf(protocol.CodeUnsupported, "unknown topic %q", s.GetTopic())
 }
 
 func (c *clientConn) unsubscribe(topic string) {
 	h := c.hub
+	if ref, ok := parseTerminalTopic(topic); ok && strings.HasPrefix(topic, terminalTopic) {
+		h.unsubscribeTerminal(c, ref)
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if topic == "fleet" {

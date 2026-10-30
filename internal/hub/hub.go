@@ -61,6 +61,10 @@ type Hub struct {
 	answerers int
 	sent      map[string]sentEntry   // session + client_msg_id → outcome
 	sendLocks map[string]*sync.Mutex // one SendMessage at a time per session
+
+	// Terminal streams, apart from the fleet lock: frames are frequent.
+	tmu   sync.Mutex
+	terms map[string]*term // by session key
 }
 
 type session struct {
@@ -101,6 +105,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		fleet:     map[sink]bool{},
 		sent:      map[string]sentEntry{},
 		sendLocks: map[string]*sync.Mutex{},
+		terms:     map[string]*term{},
 	}
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err
@@ -187,6 +192,7 @@ func (h *Hub) loadObject(o Object) error {
 
 // Run does housekeeping until ctx ends.
 func (h *Hub) Run(ctx context.Context) {
+	go h.runTerminalKeepalives(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
 	for {
@@ -393,7 +399,6 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 // drop forgets a client's subscriptions.
 func (h *Hub) drop(s sink) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	delete(h.fleet, s)
 	if c, ok := s.(*clientConn); ok {
 		delete(h.clients, c)
@@ -401,6 +406,8 @@ func (h *Hub) drop(s sink) {
 	for _, ss := range h.sessions {
 		delete(ss.subs, s)
 	}
+	h.mu.Unlock()
+	h.dropTerminals(s)
 }
 
 // --- sessions

@@ -35,17 +35,18 @@ type HubLink struct {
 	ix      *Interactions
 	dialogs *ScreenDialogs
 	actions *Actions
+	terms   *Terminals
 	log     *slog.Logger
 	// For tests: replaces the dialer's HTTP client.
 	httpClient *http.Client
 }
 
 // NewHubLink creates the hub connection manager.
-func NewHubLink(creds *Credentials, env *Env, ix *Interactions, dialogs *ScreenDialogs, actions *Actions, log *slog.Logger) *HubLink {
+func NewHubLink(creds *Credentials, env *Env, ix *Interactions, dialogs *ScreenDialogs, actions *Actions, terms *Terminals, log *slog.Logger) *HubLink {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &HubLink{creds: creds, env: env, ix: ix, dialogs: dialogs, actions: actions, log: log}
+	return &HubLink{creds: creds, env: env, ix: ix, dialogs: dialogs, actions: actions, terms: terms, log: log}
 }
 
 // errFatal ends reconnecting: the hub rejected this machine for good.
@@ -122,7 +123,13 @@ func (h *HubLink) session(ctx context.Context) error {
 	}
 	h.ix.SetUplink(ctx, up)
 	h.dialogs.SetUplink(ctx, up)
+	if h.terms != nil {
+		h.terms.SetUplink(up)
+	}
 	defer func() {
+		if h.terms != nil {
+			h.terms.SetUplink(nil)
+		}
 		dctx := context.WithoutCancel(ctx)
 		h.dialogs.SetUplink(dctx, nil)
 		h.ix.SetUplink(dctx, nil)
@@ -163,12 +170,16 @@ func (h *HubLink) hello() *pb.DaemonHello {
 	host, _ := os.Hostname()
 	info := h.env.Info()
 	info.Launchers = h.actions.ListLaunchers().GetLaunchers()
-	return &pb.DaemonHello{
+	hello := &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,
 		DaemonVersion:   version.Version,
 		Hostname:        host,
 		Envs:            []*pb.EnvInfo{info},
 	}
+	if h.terms != nil {
+		hello.Capabilities = append(hello.Capabilities, protocol.CapTerminal)
+	}
+	return hello
 }
 
 // HandleRequest routes the hub's requests (docs/protocol.md §11).
@@ -204,6 +215,12 @@ func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Enve
 	case *pb.Envelope_SourceItemFull:
 		it, err := h.actions.SourceItemFull(b.SourceItemFull)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_Item{Item: it}}, err)
+	case *pb.Envelope_TerminalOpen:
+		if h.terms == nil {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "no terminal streams")
+		}
+		st, err := h.terms.Open(ctx, b.TerminalOpen)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
 	}
 	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
 }
@@ -220,6 +237,22 @@ func wrap(env *pb.Envelope, err error) (*pb.Envelope, error) {
 func (h *HubLink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	if ack := ev.GetItemsAck(); ack != nil {
 		h.env.HandleItemsAck(ctx, ack)
+		return
+	}
+	if h.terms == nil {
+		return
+	}
+	switch b := ev.Body.(type) {
+	case *pb.Envelope_TerminalInput:
+		h.terms.Input(b.TerminalInput)
+	case *pb.Envelope_TerminalResize:
+		h.terms.Resize(b.TerminalResize)
+	case *pb.Envelope_TerminalScroll:
+		h.terms.Scroll(b.TerminalScroll)
+	case *pb.Envelope_TerminalClose:
+		h.terms.Close(b.TerminalClose.GetSession().GetSessionId())
+	case *pb.Envelope_TerminalKeepalive:
+		h.terms.Keepalive(b.TerminalKeepalive.GetSessions())
 	}
 }
 

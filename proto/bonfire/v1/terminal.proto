@@ -1,0 +1,122 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+import "bonfire/v1/types.proto";
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// Terminal streams (docs/protocol.md §9). The daemon relays herdr's
+// terminal session streams; the hub buffers them and decides which device
+// drives.
+
+enum TerminalMode {
+  TERMINAL_MODE_UNSPECIFIED = 0;
+  // Watching only; the grid is the pane's size on the computer.
+  TERMINAL_MODE_MIRROR = 1;
+  // A device drives the pane; the grid is that device's size.
+  TERMINAL_MODE_CONTROL = 2;
+  // A program on the computer holds the pane; taking it needs force.
+  TERMINAL_MODE_BUSY = 3;
+  // Another device or a program took the pane from this device.
+  TERMINAL_MODE_TAKEN = 4;
+  // herdr on this machine has no terminal streams.
+  TERMINAL_MODE_UNSUPPORTED = 5;
+  // The stream ended: the session is gone, the machine went offline, or it
+  // failed. reason says which.
+  TERMINAL_MODE_ENDED = 6;
+}
+
+message TerminalSize {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+// Sent in Subscribe for "terminal/<machine>/<env>/<session>". Subscribe.since
+// is the last seq the client has of `epoch`.
+message TerminalSubscribe {
+  string epoch = 1;
+  // Take control at this size; unset to mirror.
+  TerminalSize control = 2;
+  // Take the pane from a program on the computer.
+  bool force = 3;
+}
+
+// One frame: VT bytes that redraw the grid (full) or the cells that changed.
+// Daemon → hub and hub → client.
+message TerminalFrame {
+  SessionRef session = 1;
+  // A new epoch starts with a full frame.
+  string epoch = 2;
+  uint64 seq = 3;
+  bool full = 4;
+  uint32 cols = 5;
+  uint32 rows = 6;
+  bytes data = 7;
+}
+
+// Who has the pane. Hub → client (as seen by that client), daemon → hub,
+// and the reply to TerminalControl and TerminalOpen.
+message TerminalState {
+  SessionRef session = 1;
+  TerminalMode mode = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+  // The driving device (control, taken).
+  string driver_device_id = 5;
+  string driver_name = 6;
+  // taken: "device" or "program". ended: "session_gone", "env_offline",
+  // "lease_expired", "error".
+  string reason = 7;
+}
+
+// Client → hub request: take control at the device's size.
+message TerminalControl {
+  SessionRef session = 1;
+  TerminalSize size = 2;
+  bool force = 3;
+}
+
+// Client → hub → daemon events. Only the driver's are passed on; they keep
+// their order.
+message TerminalInput {
+  SessionRef session = 1;
+  bytes data = 2;
+}
+
+message TerminalResize {
+  SessionRef session = 1;
+  TerminalSize size = 2;
+}
+
+// Scrolls the pane's scrollback; negative lines scroll up.
+message TerminalScroll {
+  SessionRef session = 1;
+  int32 lines = 2;
+}
+
+// Client → hub event: stop driving, now or after a delay (the app went to
+// the background). Taking control again within the delay cancels it.
+message TerminalRelease {
+  SessionRef session = 1;
+  uint32 after_seconds = 2;
+}
+
+// Hub → daemon request: run the session's stream in this mode. Unset
+// control means observe. Replied with TerminalState.
+message TerminalOpen {
+  SessionRef session = 1;
+  TerminalSize control = 2;
+  bool force = 3;
+}
+
+// Hub → daemon event: nobody watches any more.
+message TerminalClose {
+  SessionRef session = 1;
+}
+
+// Hub → daemon event every 20 s for the streams it still wants. The daemon
+// closes a stream after 75 s without one.
+message TerminalKeepalive {
+  repeated SessionRef sessions = 1;
+}

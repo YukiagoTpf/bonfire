@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package bonfire.v1;
 
+import "bonfire/v1/terminal.proto";
 import "bonfire/v1/types.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
@@ -47,11 +48,14 @@ message Ok {}
 message Subscribe {
   // "fleet", "session/<machine_id>/<env_id>/<session_id>", "terminal/...".
   string topic = 1;
-  // fleet: last applied rev. session: last contiguous seq.
+  // fleet: last applied rev. session: last contiguous seq. terminal: last
+  // seq of TerminalSubscribe.epoch.
   uint64 since = 2;
   // session: the history id the client's cache belongs to.
   string history = 3;
   bool lazy_images = 4;
+  // terminal: resume point and mode.
+  TerminalSubscribe terminal = 5;
 }
 
 message Unsubscribe {

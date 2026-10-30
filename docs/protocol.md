@@ -328,9 +328,11 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 
 ## 9. 终端
 
+只在双方都声明了 `terminal` 能力时才用（第 2.3 节）。daemon 没声明时，hub 回 `unsupported`。
+
 ### 9.1 帧
 
-daemon 转发 herdr 的观察流（`herdr terminal session observe`）。每帧是一段 VT 字节，是 herdr 把窗格的格子重新画出来的结果，不是程序的原始输出：
+daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control`）。每帧是一段 VT 字节，是 herdr 把窗格的格子重新画出来的结果，不是程序的原始输出：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -340,39 +342,46 @@ daemon 转发 herdr 的观察流（`herdr terminal session observe`）。每帧�
 | `cols`、`rows` | 网格尺寸 |
 | `data` | VT 字节 |
 
-- daemon 把相隔不到 30 毫秒的帧合成一帧。
-- 整帧之后的增量累计超过 256 KB 时，daemon 要一个新的整帧。
-- hub 给每条被看着的流留「最近一个整帧，加上之后的增量」。
-- 续传：订阅时带上本地的 `epoch` 和最后一个 `seq`。
-  - 能接上，hub 只补后面的帧；
-  - 接不上，从整帧开始重放。
+- daemon 把相隔不到 30 毫秒的帧合成一帧。整帧后面接着的增量合进去，仍然是整帧。
+- 整帧之后的增量累计超过 256 KB 时，daemon 要一个新的整帧：观察流就重开一条（换 `epoch`），接管流就按原尺寸再设一次尺寸。
+- 镜像时，观察流按窗格在电脑上的尺寸开（herdr 的 `pane.layout`）。daemon 每 2 秒看一次，尺寸变了就重开。
+- hub 给每条被看着的流留「最近一个整帧，加上之后的增量」，最多 4 MB，超过就清空，等下一个整帧。
+- 订阅：`Subscribe{topic: "terminal/<机器>/<环境>/<会话>", since: 最后一个 seq, terminal: {epoch, control, force}}`。
+  - `epoch` 和 hub 手里的一样、`since` 还在缓冲里：hub 只补后面的帧；
+  - 否则从整帧开始重放。
+  - hub 先推一个 `TerminalState`，再推重放的帧，之后实时推。
 - 客户端收到的 `seq` 不连续，或者 `epoch` 变了但这一帧不是整帧：丢掉本地网格，不带 `epoch` 重新订阅。
 
 ### 9.2 镜像和接管
 
 - **镜像**是默认模式：网格等于电脑上窗格的尺寸，手机怎么显示（折行或左右滑）只影响手机自己。
-- **接管**：订阅时带 `control{cols, rows, takeover}`。
+- **接管**：订阅时带 `control{cols, rows}`，或者已经订阅以后发请求 `TerminalControl{session, size, force}`，应答是 `TerminalState`。
+  - 只有 `owner` 角色能接管。
   - 窗格里的程序看到的尺寸变成手机算出来的列数和行数。
-  - 按键用 `TerminalInput{session, data}` 事件，改尺寸用 `TerminalResize` 事件。只有当前驾驶的那台设备发的才会被转给 daemon。
+  - 按键用 `TerminalInput{session, data}` 事件，改尺寸用 `TerminalResize{session, size}`，翻滚动区用 `TerminalScroll{session, lines}`（负数往上）。只有当前驾驶的那台设备发的才会被转给 daemon。
+  - 已经有设备在驾驶时，后来的设备直接抢到；前一个收到 `taken`（`reason: device`），退回镜像。
+  - 电脑上有程序占着接管位时，回 `busy`。带 `force` 再试就抢过来。
 
-`TerminalState` 推送下面这些状态：
+`TerminalState` 推送下面这些状态，是这台设备看到的样子：
 
 | 状态 | 含义 |
 | --- | --- |
-| `mirror` | 只看 |
-| `control` | 接管中，带 `cols`、`rows`、`driver`（驾驶的设备） |
+| `mirror` | 只看。有别的设备在驾驶时，带 `driver_device_id`、`driver_name` |
+| `control` | 自己在驾驶，带 `cols`、`rows` |
 | `busy` | 电脑上别的程序占着接管位。App 先镜像着，问用户要不要强行接管 |
-| `taken` | 被别的设备或程序抢走了，退回镜像 |
-| `unsupported` | 这台机器上的 herdr 不支持，只能定时读屏 |
+| `taken` | 被别的设备（`reason: device`）或电脑上的程序（`reason: program`）抢走了，退回镜像 |
+| `unsupported` | 这台机器不支持终端流，只能定时读屏 |
+| `ended` | 流结束了：`session_gone`（会话不在了）、`env_offline`（机器离线）、`lease_expired`、`error`。要看就重新订阅 |
 
 ### 9.3 放手
 
 规则在 `architecture.md`「交接规则」，协议上是这样：
 
-- App 离开终端页：发 `TerminalRelease`。
-- App 进后台：发 `TerminalReleaseAfter{seconds: 25}`。25 秒内回到前台并重新订阅，hub 就取消这次放手。
+- App 离开终端页：发 `TerminalRelease{session}` 事件，再退订。驾驶者不发 `TerminalRelease` 直接退订，也立即放手。
+- App 进后台：发 `TerminalRelease{session, after_seconds: 25}`。25 秒内重新接管（订阅时带 `control`，或者 `TerminalControl`），hub 就取消这次放手。
 - 连接断了：hub 等 25 秒的宽限期再放手。
-- daemon 那边另有租约：hub 每 20 秒发一次 `TerminalKeepalive`，daemon 75 秒没收到就自己放手。
+- 没人看了，hub 发 `TerminalClose` 让 daemon 关流。
+- daemon 那边另有租约：hub 每 20 秒发一次 `TerminalKeepalive{sessions}`，列出还要的流；daemon 75 秒没收到就自己关掉（接管的先放手），报 `ended`（`lease_expired`）。
 
 ## 10. 错误码
 
@@ -423,7 +432,8 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
 | `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |
-| `TerminalFrame`、`TerminalEnd` | `TerminalEnd` 带 `reason`：`taken`、`lease_expired`、`session_gone`、`error` |
+| `TerminalFrame` | 同第 9.1 节 |
+| `TerminalState` | 流自己变了：电脑上的程序抢走了接管位（`taken`，`reason: program`，daemon 接着开观察流）；流结束了（`ended`，带原因） |
 
 `SessionsChanged` 的列表里：
 
@@ -458,6 +468,21 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 - Windows 上的 daemon 用 `wsl.exe -d <发行版> -- bonfire env --stdio` 拉起 WSL 里的 daemon。
 - stdin / stdout 上传和第 11 节一样的 `Envelope`。因为管道上没有天然的消息边界，每帧前面加 4 字节的大端长度。
 - WSL 里的 daemon 只管一个环境，不自己连 hub，也没有自己的 token。Windows 上的 daemon 只按 `env_id` 转发。
+
+### 11.5 终端流
+
+daemon 在握手时声明 `terminal` 能力。hub 发给 daemon 的：
+
+| 消息 | 种类 | 说明 |
+| --- | --- | --- |
+| `TerminalOpen{session, control, force}` | 请求 | 让这个会话的流处在某种模式：不带 `control` 是观察；带了就按这个尺寸接管，已经在接管就只改尺寸。应答 `TerminalState`：`mirror`、`control`、`busy`、`unsupported`，或者会话不在时 `ended` |
+| `TerminalInput`、`TerminalResize`、`TerminalScroll` | 事件 | 驾驶者的输入，原样转发，保持顺序 |
+| `TerminalClose{session}` | 事件 | 没人看了，关流（接管的先放手） |
+| `TerminalKeepalive{sessions}` | 事件 | 每 20 秒一次，见第 9.3 节 |
+
+- daemon 一个会话只开一条流：要么观察流，要么接管流。接管成功后关掉观察流，所有观看者看的都是接管流的帧。
+- 接管失败（herdr 说已经有别的客户端接着）时，daemon 回 `busy`，接着开观察流。
+- herdr 的终端流只能通过命令行用（`architecture.md` 第 5.2 节）。daemon 按 PATH、常见安装位置找 `herdr`，也可以在配置里写 `herdr_path`。找不到时回 `unsupported`。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 

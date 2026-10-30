@@ -297,10 +297,16 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		s := h.sessionLocked(ref)
 		before := proto.Clone(s.sum)
 		sum := s.sum
+		prevAt, prevStatus := sum.UpdatedAtMs, sum.HostStatus
 		sum.Agent, sum.Title, sum.Cwd, sum.Launcher = ds.Agent, ds.Title, ds.Cwd, ds.Launcher
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
-		sum.Waiting, sum.UpdatedAtMs = ds.Waiting, ds.UpdatedAtMs
+		sum.Waiting = ds.Waiting
+		// A restarted daemon meets every session anew and reports it as
+		// changed now; keep the time of the last real change.
+		if ds.UpdatedAtMs != 0 && (prevAt == 0 || prevStatus != ds.HostStatus) {
+			sum.UpdatedAtMs = ds.UpdatedAtMs
+		}
 		if ds.ContinuedBy != "" {
 			sum.ContinuedBy = ds.ContinuedBy
 		}

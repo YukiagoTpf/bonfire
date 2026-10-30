@@ -285,6 +285,24 @@ func TestDaemonSessionsAndState(t *testing.T) {
 	}
 }
 
+func TestUpdatedAtSurvivesDaemonRestart(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	key := th.skey("claude:a")
+	report := func(st pb.HostStatus, at int64) {
+		d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", PaneId: "p1", HostStatus: st, UpdatedAtMs: at}))
+	}
+	report(pb.HostStatus_HOST_STATUS_IDLE, 1000)
+	waitFor(t, "session", func() bool { s := th.fleet.session(key); return s != nil && s.UpdatedAtMs == 1000 })
+	// The daemon restarted: same state, a new time.
+	report(pb.HostStatus_HOST_STATUS_IDLE, 5000)
+	report(pb.HostStatus_HOST_STATUS_WORKING, 6000)
+	waitFor(t, "working", func() bool { return th.fleet.session(key).HostStatus == pb.HostStatus_HOST_STATUS_WORKING })
+	if at := th.fleet.session(key).UpdatedAtMs; at != 6000 {
+		t.Fatalf("updated at %d, want 6000", at)
+	}
+}
+
 func TestItemsFoldAndResync(t *testing.T) {
 	th := newTestHub(t)
 	d := th.connect(t)

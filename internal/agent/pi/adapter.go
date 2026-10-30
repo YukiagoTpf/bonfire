@@ -1,0 +1,64 @@
+package pi
+
+import (
+	"errors"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/screen"
+)
+
+// Adapter implements agent.Adapter for Pi.
+type Adapter struct {
+	// SessionsDir is where Pi keeps session files (see SessionsDir).
+	SessionsDir string
+}
+
+var _ agent.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) Kind() string { return "pi" }
+
+func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Identity, error) {
+	id, err := Identify(a.SessionsDir, pane, info)
+	if err != nil {
+		return nil, err
+	}
+	return &agent.Identity{SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript, Provisional: id.Provisional}, nil
+}
+
+func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
+	return OpenTranscript(path, history, cursor)
+}
+
+func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }
+
+func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(ansi) }
+
+func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
+
+// DialogsWhileIdle: herdr does not show a dialog from an extension as
+// blocked (it keeps reporting idle or done), so the screen is checked in
+// any state.
+func (a *Adapter) DialogsWhileIdle() bool { return true }
+
+// Launch returns `<launcher command> --session-id <id>`, which also resumes
+// an existing session. The first version loads no Bonfire extension.
+func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
+	argv := append([]string(nil), req.Launcher.Command...)
+	if len(argv) == 0 {
+		argv = []string{"pi"}
+	}
+	sid := req.SessionID
+	if req.ResumeSessionID != "" {
+		sid = req.ResumeSessionID
+	}
+	if sid != "" {
+		argv = append(argv, "--session-id", sid)
+	}
+	return &agent.LaunchSpec{Argv: argv, Env: req.Launcher.Env, SessionID: sid}, nil
+}
+
+var errNoHooks = errors.New("pi sessions run without Bonfire hooks")
+
+func (a *Adapter) DecodeHook(raw []byte) (agent.Hook, error) { return nil, errNoHooks }

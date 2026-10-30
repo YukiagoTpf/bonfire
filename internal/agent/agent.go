@@ -29,6 +29,13 @@ type Adapter interface {
 	InterruptKeys() []string
 }
 
+// DialogsWhileIdle is implemented by agents whose dialogs do not show as
+// blocked in the host (Pi: dialogs come from extensions). Their screens
+// are checked for dialogs in any state.
+type DialogsWhileIdle interface {
+	DialogsWhileIdle() bool
+}
+
 // Identity is what we know about the session in a pane.
 type Identity struct {
 	SessionID  string

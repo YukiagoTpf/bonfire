@@ -5,6 +5,7 @@ package codex
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"os"
 	"strings"
@@ -233,16 +234,13 @@ func joinText(ts []text) string {
 	return strings.Join(parts, "\n")
 }
 
+// compact keeps JSON as written (json.Marshal would escape "&&").
 func compact(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
 		return string(raw)
 	}
-	b, _ := json.Marshal(v)
-	return string(b)
+	return b.String()
 }
 
 func parseTime(s string) int64 {

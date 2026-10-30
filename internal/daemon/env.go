@@ -55,6 +55,8 @@ type Env struct {
 	watched   []string
 	expected  map[string]string // session id or "pane:<id>" -> launcher, for our launches
 	ambiguous map[string]bool   // sessions seen in more than one pane
+	// Agent session id of each pane we launched an agent in.
+	paneSession map[string]string
 }
 
 type session struct {
@@ -92,7 +94,7 @@ func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *E
 	return &Env{
 		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
 		kick: make(chan struct{}, 1), requests: make(chan func(), 16), stopped: make(chan struct{}),
-		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{},
+		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{}, paneSession: map[string]string{},
 	}
 }
 
@@ -283,7 +285,16 @@ func (e *Env) reconcile(ctx context.Context) {
 	// One session in two panes means a misidentified pane. Track neither:
 	// writing into the wrong pane is worse than not seeing the session.
 	panesOf := map[string]int{}
+	inSnapshot := map[string]bool{}
+	for _, p := range snap.Panes {
+		inSnapshot[p.PaneID] = true
+	}
 	for _, f := range found {
+		if f.ident.Provisional {
+			if want := e.launchedSession(f.pane.PaneID); want != "" {
+				f.ident.SessionID, f.ident.Provisional = want, false
+			}
+		}
 		panesOf[f.ad.Kind()+":"+f.ident.SessionID]++
 	}
 
@@ -351,6 +362,11 @@ func (e *Env) reconcile(ctx context.Context) {
 		}
 		if s.tr == nil && s.ident.Transcript != "" && s.synced {
 			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, "", "")
+		}
+	}
+	for pane := range e.paneSession {
+		if !inSnapshot[pane] {
+			delete(e.paneSession, pane)
 		}
 	}
 	for sid := range ambiguous {
@@ -645,7 +661,6 @@ func (e *Env) lookup(sessionID string) (paneID string, ad agent.Adapter, ident *
 	return s.paneID, s.adapter, s.ident, s.live
 }
 
-// expectLaunch remembers which launcher started a session we launched.
 // expectPane remembers a launch whose session id is not known yet (Codex):
 // the session that shows up in the pane was started by us.
 func (e *Env) expectPane(paneID, launcher string) {
@@ -660,6 +675,12 @@ func (e *Env) expectPane(paneID, launcher string) {
 
 func paneKey(paneID string) string { return "pane:" + paneID }
 
+func (e *Env) launchedSession(paneID string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.paneSession[paneID]
+}
+
 // sessionInPane returns the id of the session running in a pane, or "".
 func (e *Env) sessionInPane(paneID string) string {
 	e.mu.Lock()
@@ -670,9 +691,17 @@ func (e *Env) sessionInPane(paneID string) string {
 	return ""
 }
 
-func (e *Env) expectLaunch(sessionID, launcher string) {
+// expectLaunch remembers which launcher started a session we launched, and
+// in which pane: an agent that writes nothing before its first message (Pi)
+// is known by that id until its file appears.
+func (e *Env) expectLaunch(sessionID, launcher, paneID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if paneID != "" {
+		if _, agentID, ok := strings.Cut(sessionID, ":"); ok {
+			e.paneSession[paneID] = agentID
+		}
+	}
 	if s := e.sessions[sessionID]; s != nil {
 		s.launcher, s.launched = launcher, true
 		return
@@ -691,13 +720,29 @@ func (e *Env) paneOf(sessionID string) herdr.Pane {
 }
 
 // blocked lists live sessions herdr reports as blocked on a dialog.
-func (e *Env) blocked() []string {
+// dialogCandidate is a session whose screen may show a dialog.
+type dialogCandidate struct {
+	id      string
+	blocked bool // the host says so; otherwise the agent's dialogs never show as blocked
+}
+
+// dialogCandidates lists blocked sessions, and every session of agents
+// whose dialogs the host cannot see (agent.DialogsWhileIdle).
+func (e *Env) dialogCandidates() []dialogCandidate {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	var out []string
+	var out []dialogCandidate
 	for id, s := range e.sessions {
-		if s.live && s.status == herdr.StatusBlocked {
-			out = append(out, id)
+		if !s.live {
+			continue
+		}
+		blocked := s.status == herdr.StatusBlocked
+		anyState := false
+		if a, ok := s.adapter.(agent.DialogsWhileIdle); ok {
+			anyState = a.DialogsWhileIdle()
+		}
+		if blocked || anyState {
+			out = append(out, dialogCandidate{id: id, blocked: blocked})
 		}
 	}
 	return out

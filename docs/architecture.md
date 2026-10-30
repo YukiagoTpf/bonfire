@@ -201,17 +201,17 @@ type Adapter interface {
 
 | | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
-| 只给一个进程注入 hook | `--settings <文件或 JSON>`，直接传 JSON 也行，会和用户自己的 hook 合并 | **第一版不注入**，原因见下面的要点 | `-e <扩展文件>`（不要用 `-ne`，会关掉用户自己的扩展） |
+| 只给一个进程注入 hook | `--settings <文件或 JSON>`，直接传 JSON 也行，会和用户自己的 hook 合并 | **第一版不注入**，原因见下面的要点 | 可以用 `-e <扩展文件>`（不要用 `-ne`，会关掉用户自己的扩展）。**第一版不加载**，原因见下面的要点 |
 | 启动时指定会话 id | `--session-id` | 不能，从 SessionStart hook 拿 | `--session-id` |
 | 权限：允许、拒绝 | PermissionRequest hook | 读屏和按键 | Pi 本身没有权限确认；用户装的拦截扩展弹的框，靠读屏和按键答 |
 | 权限：本会话总是允许 | 能（`updatedPermissions` 里加规则） | 按对话框里对应的选项 | — |
 | 回答提问 | 能（PreToolUse 匹配 AskUserQuestion，用 `updatedInput.answers` 作答） | 不能，靠按键 | 没有内置的提问工具 |
 | 计划审批 | 能（ExitPlanMode 走 PermissionRequest，批准时带 `setMode`） | 不能，靠按键 | — |
-| 远程等回答时，终端对话框还在不在 | 权限和计划审批：**在**，两边同时等，先答者生效。<br>提问：**不在**，终端只显示「running PreToolUse hook」 | 没有 hook，对话框一直在终端里 | **在**：扩展弹原生对话框的同时等远程回答，哪边先答用哪边；远程先答时用 `AbortSignal` 收起对话框 |
-| 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 扩展收到的 `agent_settled` 事件 |
-| 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/…/*.jsonl`，树形结构，要沿着叶子往上读 |
+| 远程等回答时，终端对话框还在不在 | 权限和计划审批：**在**，两边同时等，先答者生效。<br>提问：**不在**，终端只显示「running PreToolUse hook」 | 没有 hook，对话框一直在终端里 | 第一版没有扩展，对话框一直在终端里。以后加扩展的话，扩展能弹原生对话框的同时等远程回答（实测可行），远程先答时用 `AbortSignal` 收起对话框 |
+| 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 对话记录里 assistant 消息的 `stopReason` 不是 `toolUse`。被打断记成 `error`，错误信息带 "aborted"（1.4.0） |
+| 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/--<目录>--/<时间>_<会话 id>.jsonl`，第一条消息时才创建。树形结构：只报当前分支（最后一条往上到根），用户切换分支时从头重报 |
 | 谁答的 | 对话记录里的 `permissionDecision.source`：`hook` 是 hook 答的，`user_temporary` 是电脑上答的 | | |
-| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id **只作参考**，目录对得上才用（见下面的要点）；否则找窗格目录里、Codex 进程启动后写过的最新对话记录。第一轮开始前还没有对话记录，先用临时 id，出现后改名 | herdr 的 Pi 集成会报会话；没装集成时按目录推断（待验证） |
+| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id **只作参考**，目录对得上才用（见下面的要点）；否则找窗格目录里、Codex 进程启动后写过的最新对话记录。第一轮开始前还没有对话记录，先用临时 id，出现后改名 | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
 
 几个要点：
 
@@ -234,8 +234,10 @@ type Adapter interface {
 - **Codex 的对话记录**：`event_msg` 里的 `task_started`、`task_complete`、`turn_aborted` 标出每一轮，`item_completed` 是界面上显示的内容（用户消息、回答、命令、MCP 调用、网页搜索、看图）。`response_item` 是模型层的重复内容，不读。对话记录放在会话开始那天的目录里，会话可能连着跑好几天。
   - 不能用 `-c notify=…`：它会替换掉用户自己的 notify 配置。
 - **hook 出错时不要拒绝**：Claude 的 PermissionRequest hook 不要设 `onFailure: block`，否则 hook 一失败就变成「拒绝」，违反原则 3。
-- **Pi 的扩展只做观察和对话框代答**：不注册新工具，也不往用户的对话记录里写东西。
-- **Pi 的「需要你」要扩展自己报**：扩展弹对话框时，herdr 报的状态还是 `idle`，不会变成 `blocked`。所以扩展要通过本机 socket 告诉 daemon。扩展在进程里能直接拿到窗格 id、会话 id 和会话文件路径。
+- **Pi 第一版不加载 Bonfire 扩展**（2026-10-31 定）：Pi 自己没有权限确认和提问工具，对话框都是用户装的其它扩展弹的，Bonfire 的扩展拦不到它们。所以和 Codex 一样，靠读屏和按键回答。
+  - 扩展弹对话框时，herdr 报的状态还是 `idle` 或 `done`，不会变成 `blocked`。所以 Pi 的窗格不管什么状态都要读屏找对话框（每秒一次）。
+  - Pi 会把进程名改成 `pi`，命令行参数看不到，`--session-id` 读不出来。Bonfire 启动的会话由 daemon 记住「哪个窗格是用哪个 id 启动的」，会话文件出现前就用这个 id。daemon 重启后这份记录会丢，这时先用临时 id，第一条消息后改名。
+  - 以后要加扩展，原则不变：只做观察和对话框代答，不注册新工具，也不往用户的对话记录里写东西。
 - **bypass 模式**：用 `--dangerously-skip-permissions` 启动时，普通工具不会触发权限确认，需要人处理的主要是提问（AskUserQuestion）和计划审批（ExitPlanMode）。所以这两种交互是第一优先，权限确认照样支持。
 
 ### 5.4 hub 内部
@@ -299,7 +301,7 @@ type Adapter interface {
 | 会话 | `session_id` | `<agent>:<agent 自己的会话 id>`，比如 `claude:3f2a…` |
 
 - 跨 hub 时，完整引用是 `hub_id/machine_id/env_id/session_id`。客户端里所有缓存都按这个键存。
-- agent 的会话 id 还不知道时（比如 Codex 刚启动，还没写对话记录），先用临时 id `pane:<窗格 id>`。知道以后 daemon 报一次改名，hub 把两条合并。Bonfire 启动的 Claude 和 Pi 会预先指定会话 id，不会出现临时 id。
+- agent 的会话 id 还不知道时（比如 Codex 刚启动，还没写对话记录），先用临时 id `pane-<窗格 id>`。知道以后 daemon 报一次改名（`renamed_from`），hub 删掉临时的那条。Bonfire 启动的 Claude 和 Pi 会预先指定会话 id，一般不会出现临时 id。
 - 同一个窗格里开了新对话（比如 Claude 的 `/clear`）：算新会话。旧会话记一个 `continued_by` 指向新会话，App 在旧会话页底部显示「这个窗格开了新对话 →」。
 
 ### 6.2 会话
@@ -434,7 +436,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 没有任何一端能回答 | 不拦截，终端照常弹框 |
 | daemon 或 hub 连不上 | 不拦截（原则 3） |
 | 用户自己开的会话（没有 hook）；herdr 冷重启后恢复的会话（第 5.2 节）；Codex（第一版不注入 hook） | 旁听 |
-| Pi | 两边同时等，先答者生效。Pi 的扩展能同时显示原生对话框和等远程回答 |
+| Pi | 旁听：读屏发现对话框，用按键回答（第一版不加载扩展，见第 5.3 节） |
 
 - 旁听下也能在手机上回答，只是靠按键，多选题、自己填的回答、打回计划时写的意见没那么顺。
 - 可以考虑：拦截提问时在 herdr 里弹一条通知，告诉电脑前的人「这个问题已经发到手机上，按 Esc 可以收回」。
@@ -744,13 +746,14 @@ docs/
 | 6 | Telegram：bot 私聊里的话题、按钮、流式草稿 | 都能用，细节见第 10 节 | Telegram 按第 10 节做 |
 | 7 | M0 端到端（本机）：hub、daemon、命令行客户端，接真实的 herdr 和 Claude Code 2.1.308 | 新建会话、信任目录对话框（读屏卡片）、提问（hook 卡片）、按键回答、发消息、晚到的回答被拒、没人在线时交回终端，都通过。见 `m0.md` | 发现：Claude 在用户信任目录之前不写 `sessions/<pid>.json`，Bonfire 启动的会话改用命令行里的 `--session-id` 识别；信任对话框默认选中「No, exit」 |
 | 8 | Codex 0.165 接入（本机，经过部署好的 hub） | 认出已有的会话（包括跑了 4 天、对话记录在 4 天前目录里的）；审批对话框和「有新版本」对话框变成读屏卡片，按键回答成功；新建会话先用临时 id，第一轮开始后改成真实 id | 发现 herdr 报的 Codex 会话会张冠李戴（见第 5.3 节），改成只作参考 |
+| 9 | Pi 1.4（DeepSeek）接入（本机，经过部署好的 hub） | 认出已有的会话和还没发过消息的会话；权限扩展弹的对话框变成读屏卡片，回答后命令被拦下；新建会话在会话文件出现前就用上指定的 id | 发现 herdr 在 Pi 扩展弹框时报 `done`，Pi 进程的参数看不到；第一版改成不加载扩展（见第 5.3 节） |
 
 ### 17.2 还没做
 
 | # | 验证什么 | 影响 |
 | --- | --- | --- |
-| 9 | FCM：在国内网络下（手机开着代理）能不能收到推送 | 放到 M1 做 Android App 时验证 |
-| 10 | Codex 新版本的嵌入模式是否修好；在别的机器上是否也有同样的问题 | 什么时候给 Codex 加 hook |
+| 10 | FCM：在国内网络下（手机开着代理）能不能收到推送 | 放到 M1 做 Android App 时验证 |
+| 11 | Codex 新版本（0.166 起）的嵌入模式是否修好；在别的机器上是否也有同样的问题 | 什么时候给 Codex 加 hook |
 
 ## 18. 已定的决定
 

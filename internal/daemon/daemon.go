@@ -15,6 +15,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
+	"github.com/YukiagoTpf/bonfire/internal/agent/pi"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
 
@@ -53,7 +54,11 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}}
+	piSessions, err := pi.SessionsDir()
+	if err != nil {
+		return err
+	}
+	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions}}
 
 	exe, err := os.Executable()
 	if err != nil {

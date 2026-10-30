@@ -83,6 +83,12 @@ func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Ada
 		snap = herdr.Pane{PaneID: paneID, Cwd: ident.Cwd}
 	}
 	now, err := ad.Identify(&snap, info)
+	if err == nil && now.Provisional {
+		// Started by us and not written yet (Pi): known by our id.
+		if want := a.env.launchedSession(paneID); want != "" {
+			now.SessionID = want
+		}
+	}
 	if err != nil || ad.Kind()+":"+now.SessionID != sessionID {
 		return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs something else now")
 	}
@@ -304,7 +310,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	sid := ""
 	if spec.SessionID != "" {
 		sid = l.Agent + ":" + spec.SessionID
-		a.env.expectLaunch(sid, l.Name)
+		a.env.expectLaunch(sid, l.Name, paneID)
 	} else {
 		a.env.expectPane(paneID, l.Name)
 	}

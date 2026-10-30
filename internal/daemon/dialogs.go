@@ -56,7 +56,7 @@ func (d *ScreenDialogs) SetUplink(ctx context.Context, up Uplink) {
 	}
 }
 
-// Run scans blocked sessions until ctx ends.
+// Run scans for dialogs until ctx ends.
 func (d *ScreenDialogs) Run(ctx context.Context) {
 	t := time.NewTicker(dialogScanEvery)
 	defer t.Stop()
@@ -71,9 +71,14 @@ func (d *ScreenDialogs) Run(ctx context.Context) {
 }
 
 func (d *ScreenDialogs) scan(ctx context.Context) {
-	blocked := map[string]bool{}
-	for _, sid := range d.env.blocked() {
-		blocked[sid] = true
+	// Sessions whose open card stays: blocked ones (even if the screen
+	// could not be read), and others while their dialog is on screen.
+	keep := map[string]bool{}
+	for _, c := range d.env.dialogCandidates() {
+		sid := c.id
+		if c.blocked {
+			keep[sid] = true
+		}
 		if d.ix.pendingForSession(sid) {
 			continue // a hook card covers this dialog
 		}
@@ -82,9 +87,14 @@ func (d *ScreenDialogs) scan(ctx context.Context) {
 			continue
 		}
 		st, err := d.actions.readScreen(ctx, paneID, ad)
-		if err != nil || st.Dialog == nil {
+		if err != nil {
+			keep[sid] = true // unknown: leave the card as it is
 			continue
 		}
+		if st.Dialog == nil {
+			continue
+		}
+		keep[sid] = true
 		dlg := st.Dialog
 		d.mu.Lock()
 		cur := d.open[sid]
@@ -117,7 +127,7 @@ func (d *ScreenDialogs) scan(ctx context.Context) {
 	d.mu.Lock()
 	var gone []string
 	for sid := range d.open {
-		if !blocked[sid] {
+		if !keep[sid] {
 			gone = append(gone, sid)
 		}
 	}

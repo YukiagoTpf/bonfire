@@ -500,7 +500,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 渠道 | 说明 |
 | --- | --- |
 | Android | FCM 高优先级的数据消息，由 App 自己生成通知，通知上可以直接带「允许 / 拒绝」按钮。国内网络下，FCM 需要手机能连上 Google 的推送服务器（`mtalk.google.com`） |
-| iOS | APNs。需要付费的 Apple 开发者账号，没有付费账号之前不做。iOS 用户先用 Telegram 收推送 |
+| iOS | APNs，需要付费的 Apple 开发者账号。hub 没配 APNs 密钥时，iOS 设备收不到 App 推送，改发 Telegram（绑了的话） |
 | Telegram | 本身就是一个推送渠道（第 10 节） |
 | App 在前台时 | 直接走 WSS，不另外推 |
 
@@ -727,9 +727,9 @@ docs/
 | --- | --- | --- | --- |
 | M0 | firelink；bonfire 支持 macOS、Linux。先接通 Claude（启动、收编、对话记录、hook、读屏），再接 Codex 和 Pi | 只有调试用的命令行客户端：列会话、看条目、回答交互、发消息 | 协议和状态模型跑通 |
 | M1 | Windows：原生和 WSL 两个环境 | Android App，含折叠屏适配（第 5.6 节）和 FCM 推送 | 所有电脑都接进来；主力手机上用 App |
-| M2 | — | Telegram bot | 没装 App 的设备上也能收推送、回答交互 |
-| M3 | — | iOS / iPadOS App。在有付费 Apple 开发者账号之前不做推送，先靠 Telegram 收推送 | iPhone、iPad 上用 App |
-| M4 | — | 系统集成：Android 的实时通知、小组件、快捷设置磁贴；iOS 的 Live Activity 和小组件（需要付费账号） | |
+| M2 | — | iOS / iPadOS App，含 APNs 推送（用付费的 Apple 开发者账号） | iPhone、iPad 上用 App |
+| M3 | — | Telegram bot | 没装 App 的设备上也能收推送、回答交互 |
+| M4 | — | 系统集成：Android 的实时通知、小组件、快捷设置磁贴；iOS 的 Live Activity 和小组件 | |
 | M5 | 更多 agent、herdr-core 适配器、公司 hub | | |
 
 ## 17. 验证
@@ -757,7 +757,7 @@ docs/
 
 ## 18. 已定的决定
 
-2026-10-30 定下：
+第 1–6 条是 2026-10-30 定下的。
 
 | # | 问题 | 决定 | 见 |
 | --- | --- | --- | --- |
@@ -767,6 +767,7 @@ docs/
 | 4 | Telegram 布局 | bot 私聊的话题；不支持就退回私有超级群的话题 | 第 10 节 |
 | 5 | 打开终端时 | 默认镜像，接管要用户点 | 第 8.4 节 |
 | 6 | 最低支持的 herdr 版本 | 0.9.2 | 第 5.2 节 |
+| 7 | iOS 和 Telegram 谁先做（2026-10-31） | iOS 先做（M2），Telegram 放到 M3。iOS 按有付费开发者账号做，推送用 APNs | 第 9.2、16 节 |
 
 更早定下的方向（对接 herdr TUI 而不是 herdr-core、双原生客户端、不做端到端加密、第一版的三种 agent、多 hub 等）已经写进前面各节。
 

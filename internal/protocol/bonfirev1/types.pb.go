@@ -269,6 +269,8 @@ const (
 	ItemKind_ITEM_KIND_TOOL_RESULT ItemKind = 4
 	ItemKind_ITEM_KIND_IMAGE       ItemKind = 5
 	ItemKind_ITEM_KIND_NOTICE      ItemKind = 6
+	// Invisible: carries turn_start / turn_end only. Clients do not render it.
+	ItemKind_ITEM_KIND_MARKER ItemKind = 7
 )
 
 // Enum value maps for ItemKind.
@@ -281,6 +283,7 @@ var (
 		4: "ITEM_KIND_TOOL_RESULT",
 		5: "ITEM_KIND_IMAGE",
 		6: "ITEM_KIND_NOTICE",
+		7: "ITEM_KIND_MARKER",
 	}
 	ItemKind_value = map[string]int32{
 		"ITEM_KIND_UNSPECIFIED": 0,
@@ -290,6 +293,7 @@ var (
 		"ITEM_KIND_TOOL_RESULT": 4,
 		"ITEM_KIND_IMAGE":       5,
 		"ITEM_KIND_NOTICE":      6,
+		"ITEM_KIND_MARKER":      7,
 	}
 )
 
@@ -1451,7 +1455,11 @@ type Item struct {
 	// Set by the agent adapter: the agent finished its turn here.
 	TurnEnd bool `protobuf:"varint,14,opt,name=turn_end,json=turnEnd,proto3" json:"turn_end,omitempty"`
 	// The user text was typed while the agent was working and queued.
-	Queued        bool `protobuf:"varint,15,opt,name=queued,proto3" json:"queued,omitempty"`
+	Queued bool `protobuf:"varint,15,opt,name=queued,proto3" json:"queued,omitempty"`
+	// For ITEM_KIND_NOTICE, what happened; clients show a localized label and
+	// `text` as detail: "interrupted", "compacted", "task_notification",
+	// "api_error", "local_command", "away_summary".
+	NoticeKind    string `protobuf:"bytes,16,opt,name=notice_kind,json=noticeKind,proto3" json:"notice_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1589,6 +1597,13 @@ func (x *Item) GetQueued() bool {
 		return x.Queued
 	}
 	return false
+}
+
+func (x *Item) GetNoticeKind() string {
+	if x != nil {
+		return x.NoticeKind
+	}
+	return ""
 }
 
 type Step struct {
@@ -3300,7 +3315,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\ablob_id\x18\x02 \x01(\tR\x06blobId\x12\x14\n" +
 	"\x05width\x18\x03 \x01(\rR\x05width\x12\x16\n" +
 	"\x06height\x18\x04 \x01(\rR\x06height\x12\x12\n" +
-	"\x04size\x18\x05 \x01(\x04R\x04size\"\xb8\x03\n" +
+	"\x04size\x18\x05 \x01(\x04R\x04size\"\xd9\x03\n" +
 	"\x04Item\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12(\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x14.bonfire.v1.ItemKindR\x04kind\x12$\n" +
@@ -3319,7 +3334,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"turn_start\x18\r \x01(\bR\tturnStart\x12\x19\n" +
 	"\bturn_end\x18\x0e \x01(\bR\aturnEnd\x12\x16\n" +
-	"\x06queued\x18\x0f \x01(\bR\x06queued\"\x8e\x01\n" +
+	"\x06queued\x18\x0f \x01(\bR\x06queued\x12\x1f\n" +
+	"\vnotice_kind\x18\x10 \x01(\tR\n" +
+	"noticeKind\"\x8e\x01\n" +
 	"\x04Step\x12(\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x14.bonfire.v1.StepKindR\x04kind\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12\x19\n" +
@@ -3481,7 +3498,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tROLE_USER\x10\x01\x12\x12\n" +
 	"\x0eROLE_ASSISTANT\x10\x02\x12\x0f\n" +
-	"\vROLE_SYSTEM\x10\x03*\xaf\x01\n" +
+	"\vROLE_SYSTEM\x10\x03*\xc5\x01\n" +
 	"\bItemKind\x12\x19\n" +
 	"\x15ITEM_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eITEM_KIND_TEXT\x10\x01\x12\x16\n" +
@@ -3489,7 +3506,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x12ITEM_KIND_TOOL_USE\x10\x03\x12\x19\n" +
 	"\x15ITEM_KIND_TOOL_RESULT\x10\x04\x12\x13\n" +
 	"\x0fITEM_KIND_IMAGE\x10\x05\x12\x14\n" +
-	"\x10ITEM_KIND_NOTICE\x10\x06*p\n" +
+	"\x10ITEM_KIND_NOTICE\x10\x06\x12\x14\n" +
+	"\x10ITEM_KIND_MARKER\x10\a*p\n" +
 	"\tTurnState\x12\x1a\n" +
 	"\x16TURN_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12TURN_STATE_RUNNING\x10\x01\x12\x13\n" +

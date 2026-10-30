@@ -1,0 +1,47 @@
+TEXT        USER      +start "Use the Bash tool to run exactly: touch spike-marker.txt — t…"
+TOOL_USE    ASSISTANT tool=Bash id=…3wZzce
+TOOL_RESULT USER      id=…3wZzce "(Bash completed with no output)"
+TEXT        ASSISTANT "Done. I ran `touch spike-marker.txt`, which created an empty…"
+MARKER      SYSTEM    +end
+TEXT        USER      +start "Use the Bash tool to run exactly: touch spike-marker-2.txt —…"
+TOOL_USE    ASSISTANT tool=Bash id=…dKN9aQ
+TOOL_RESULT USER      id=…dKN9aQ "(Bash completed with no output)"
+TEXT        ASSISTANT "Done. `spike-marker-2.txt` now exists in the project directo…"
+MARKER      SYSTEM    +end
+TEXT        USER      +start "Use the Bash tool to run exactly: touch spike-marker-3.txt —…"
+TOOL_USE    ASSISTANT tool=Bash id=…JNeKv4
+TOOL_RESULT USER      +error id=…JNeKv4 "The user doesn't want to proceed with this tool use. The too…"
+NOTICE      SYSTEM    +end notice=interrupted
+MARKER      SYSTEM    +end
+TEXT        USER      +start "Use the AskUserQuestion tool to ask me one question: 'Pick a…"
+THINKING    ASSISTANT
+TOOL_USE    ASSISTANT tool=AskUserQuestion id=…ASpRZE
+TOOL_RESULT USER      id=…ASpRZE "Your questions have been answered: \"Pick a color\"=\"Blue\". Yo…"
+THINKING    ASSISTANT
+TEXT        ASSISTANT "You picked **Blue**.⏎⏎Since you rejected the earlier command…"
+MARKER      SYSTEM    +end
+TEXT        USER      +start "Plan to create an empty file named plan-test.txt. Keep the p…"
+THINKING    ASSISTANT
+TOOL_USE    ASSISTANT tool=Write id=…M56ZJw
+TOOL_RESULT USER      id=…M56ZJw "File created successfully at: /home/me/.claude/plans/serene-…"
+TOOL_USE    ASSISTANT tool=ToolSearch id=…GenmQm
+TOOL_RESULT USER      id=…GenmQm "→ ExitPlanMode"
+TOOL_USE    ASSISTANT tool=ExitPlanMode id=…7viEuB
+TOOL_RESULT USER      id=…7viEuB "User has approved your plan. You can now start coding. Start…"
+TOOL_USE    ASSISTANT tool=Bash id=…BrymoS
+TOOL_RESULT USER      id=…BrymoS "(Bash completed with no output)"
+THINKING    ASSISTANT
+TEXT        ASSISTANT "I created `plan-test.txt` in the project root as an empty fi…"
+MARKER      SYSTEM    +end
+TEXT        USER      +start "Show me the screenshot"
+TOOL_USE    ASSISTANT tool=Read id=…lu_img
+TOOL_RESULT USER      id=…lu_img
+IMAGE       USER      id=…lu_img image=image/png
+TEXT        USER      +start +queued "also check the logs"
+NOTICE      SYSTEM    notice=api_error "529 overloaded"
+TEXT        ASSISTANT "It is a cat."
+MARKER      SYSTEM    +end
+NOTICE      SYSTEM    notice=compacted "Conversation compacted"
+NOTICE      SYSTEM    +start notice=task_notification "Background command finished"
+TEXT        ASSISTANT "The background build passed."
+MARKER      SYSTEM    +end

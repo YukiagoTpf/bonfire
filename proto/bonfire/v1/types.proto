@@ -140,6 +140,8 @@ enum ItemKind {
   ITEM_KIND_TOOL_RESULT = 4;
   ITEM_KIND_IMAGE = 5;
   ITEM_KIND_NOTICE = 6;
+  // Invisible: carries turn_start / turn_end only. Clients do not render it.
+  ITEM_KIND_MARKER = 7;
 }
 
 message Image {
@@ -176,6 +178,10 @@ message Item {
   bool turn_end = 14;
   // The user text was typed while the agent was working and queued.
   bool queued = 15;
+  // For ITEM_KIND_NOTICE, what happened; clients show a localized label and
+  // `text` as detail: "interrupted", "compacted", "task_notification",
+  // "api_error", "local_command", "away_summary".
+  string notice_kind = 16;
 }
 
 enum TurnState {

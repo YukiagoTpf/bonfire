@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+import "bonfire/v1/types.proto";
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// Messages on the machine connection (daemon ↔ hub) and the environment
+// connection (Windows daemon ↔ WSL daemon). See docs/protocol.md §11.
+//
+// Item positions in an agent transcript are opaque cursors chosen by the
+// daemon. The hub only compares them for equality to detect gaps.
+
+// ---------------------------------------------------------------------------
+// Handshake
+
+message EnvInfo {
+  string env_id = 1;
+  string name = 2;
+  string os = 3;
+  string arch = 4;
+  EnvStatus status = 5;
+  string error = 6;
+  string host_kind = 7;
+  string host_version = 8;
+  repeated AgentInfo agents = 9;
+  repeated Launcher launchers = 10;
+}
+
+message DaemonHello {
+  uint32 protocol_version = 1;
+  string daemon_version = 2;
+  repeated string capabilities = 3;
+  string hostname = 4;
+  repeated EnvInfo envs = 5;
+}
+
+// Where the hub's copy of a session's items ends.
+message ItemCursor {
+  string env_id = 1;
+  string session_id = 2;
+  string history = 3;
+  string cursor = 4;
+}
+
+message DaemonWelcome {
+  string hub_id = 1;
+  string machine_id = 2;
+  string server_version = 3;
+  repeated string capabilities = 4;
+  // The daemon resumes reporting each session from these cursors.
+  repeated ItemCursor cursors = 5;
+}
+
+// ---------------------------------------------------------------------------
+// Daemon → hub events
+
+message EnvUpdate {
+  EnvInfo env = 1;
+}
+
+message DaemonSession {
+  string session_id = 1;
+  string agent = 2;
+  string agent_session_id = 3;
+  string title = 4;
+  string cwd = 5;
+  string launcher = 6;
+  string workspace_name = 7;
+  string tab_name = 8;
+  string pane_id = 9;
+  HostStatus host_status = 10;
+  bool launched_by_bonfire = 11;
+  bool hooks_attached = 12;
+  bool waiting = 13;
+  // The session was known under this id before (e.g. "pane:w1:p2").
+  string renamed_from = 14;
+  string continued_by = 15;
+  int64 updated_at_ms = 16;
+  string history = 17;
+}
+
+// Full list of live sessions in one environment.
+message SessionsReport {
+  string env_id = 1;
+  repeated DaemonSession sessions = 2;
+}
+
+message ItemsReport {
+  string env_id = 1;
+  string session_id = 2;
+  string history = 3;
+  // The hub appends only if prev_cursor equals the cursor it holds.
+  string prev_cursor = 4;
+  string cursor = 5;
+  repeated Item items = 6;
+  // The transcript was rewritten; the hub drops its copy and starts over.
+  bool reset = 7;
+}
+
+// Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.
+message ItemsAck {
+  string env_id = 1;
+  string session_id = 2;
+  string history = 3;
+  string cursor = 4;
+  bool resync = 5;
+}
+
+message InteractionOpened {
+  string env_id = 1;
+  Interaction interaction = 2;
+}
+
+enum InteractionCloseReason {
+  INTERACTION_CLOSE_REASON_UNSPECIFIED = 0;
+  INTERACTION_CLOSE_REASON_RESOLVED = 1;
+  INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY = 2;
+  INTERACTION_CLOSE_REASON_HOOK_EXITED = 3;
+  INTERACTION_CLOSE_REASON_EXPIRED = 4;
+  INTERACTION_CLOSE_REASON_HANDED_BACK = 5;
+  INTERACTION_CLOSE_REASON_SESSION_GONE = 6;
+}
+
+message InteractionClosed {
+  string env_id = 1;
+  string interaction_id = 2;
+  InteractionCloseReason reason = 3;
+}
+
+// The pane was viewed in the host on the computer (done → idle without us).
+message PaneSeen {
+  string env_id = 1;
+  string session_id = 2;
+  int64 at_ms = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Hub → daemon requests (besides the forwarded session actions)
+
+// Items straight from the transcript, for sessions the hub has no copy of.
+message SourceItemsRequest {
+  SessionRef session = 1;
+  string history = 2;
+  // Empty: from the start.
+  string after_cursor = 3;
+  uint32 limit = 4;
+}
+
+message SourceItemsPage {
+  string history = 1;
+  repeated Item items = 2;
+  string cursor = 3;
+  bool more = 4;
+}
+
+// Full text of one item, by Item.source.
+message SourceItemFull {
+  SessionRef session = 1;
+  string source = 2;
+}
+
+// Start or stop sampling LiveTail for a session (someone is watching it).
+message WatchLive {
+  SessionRef session = 1;
+  bool on = 2;
+}

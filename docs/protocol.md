@@ -19,7 +19,7 @@ Telegram bot 跑在 hub 进程里，直接调 hub 的内部接口，不走客户
 
 ### 2.1 一份定义，生成三种语言
 
-- 消息用 Protocol Buffers（proto3）定义，放在 `proto/bonfire/v1/`。用 `buf generate` 生成代码：
+- 消息用 Protocol Buffers（proto3）定义，放在 `proto/bonfire/v1/`（`envelope.proto`、`types.proto`、`client.proto`、`daemon.proto`）。时间一律是 Unix 毫秒（`*_ms`）。用 `buf generate` 生成代码：
   - Go：`protobuf-go`；
   - Swift：`swift-protobuf`；
   - Kotlin：Square Wire（纯 Kotlin，适合 Android）。
@@ -54,7 +54,10 @@ message Error {
   string code = 1;       // 机器读，见第 10 节
   string message = 2;    // 给人看
   bool in_flight = 3;    // true：请求可能已经生效了，不要自动重试
-  bytes detail = 4;      // 和 code 对应的结构化详情（一个 protobuf 消息）
+  oneof detail {         // 和 code 对应的结构化详情
+    SendRefusal refusal = 10;
+    AlreadyResolved already_resolved = 11;
+  }
 }
 ```
 
@@ -149,10 +152,10 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 流程：
 
 1. 订阅时带上本地记的 `since`（第一次是 0）。
-2. hub 回 `FleetSnapshot`：
+2. hub 回 `FleetUpdate`：
    - 如果 `since` 太旧（早于 hub 保留删除记录的期限，默认 7 天），回全量，并标 `full: true`；客户端清空本地再装。
    - 否则只回 `rev > since` 的对象和删除记录。
-3. 之后 hub 实时推 `FleetChanged{rev, upserts, deletes}`。同一连接上按 `rev` 从小到大推，客户端每应用一条就更新本地的 `since`。
+3. 之后每有变化，hub 都推一条 `FleetUpdate{rev, 变化的对象, deleted}`（`full` 为 false）。同一连接上按 `rev` 从小到大推，客户端每应用一条就更新本地的 `since`。
 4. 断线重连后从第 1 步重来。
 
 `fleet` 推的是**算好的结果**，客户端直接画：
@@ -396,6 +399,7 @@ daemon 转发 herdr 的观察流（`herdr terminal session observe`）。每帧�
 | `envs[]` | 每个环境的 `env_id`、操作系统、CPU 架构，以及 `host`（`kind: herdr`、版本）、`agents[]`（种类、版本） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
+- hub 回 `DaemonWelcome`，里面带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。
 - 同一台机器的新连接会挤掉旧连接（4409）。
 
 ### 11.2 daemon 推给 hub 的
@@ -406,7 +410,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | --- | --- |
 | `EnvStatus` | 环境上线、下线、出错；herdr 没在跑 |
 | `SessionsChanged` | 这个环境里在跑的会话的全量列表：宿主状态、窗格位置、agent 会话 id。列表一变就推，另外每 10 秒兜底推一次 |
-| `SessionItems` | 新条目。带对话记录里的位置 `history`、`from_pos`、`to_pos`。hub 写进库里以后回 `ItemsAck{session, to_pos}` |
+| `ItemsReport` | 新条目。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
 | `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |

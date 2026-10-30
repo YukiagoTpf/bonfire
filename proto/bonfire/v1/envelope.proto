@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+import "bonfire/v1/client.proto";
+import "bonfire/v1/daemon.proto";
+import "bonfire/v1/types.proto";
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// One WebSocket binary frame carries one Envelope (docs/protocol.md §2.2).
+//
+// Requests have a non-zero id; replies set reply_to to that id and carry
+// either a body or an error. Events have id = 0 and reply_to = 0.
+//
+// Field number ranges in `body`:
+//   100–199 handshake and generic replies
+//   200–399 client connection
+//   400–599 machine connection
+//   600–699 terminal (reserved)
+message Envelope {
+  // Protocol major version; bumped only for incompatible changes.
+  uint32 v = 1;
+  uint64 id = 2;
+  uint64 reply_to = 3;
+  Error error = 4;
+
+  oneof body {
+    ClientHello client_hello = 100;
+    Welcome welcome = 101;
+    DaemonHello daemon_hello = 102;
+    DaemonWelcome daemon_welcome = 103;
+    Ok ok = 110;
+
+    Subscribe subscribe = 200;
+    Unsubscribe unsubscribe = 201;
+    FleetUpdate fleet_update = 202;
+    SessionSnapshot session_snapshot = 203;
+    SessionItems session_items = 204;
+    TurnUpdate turn_update = 205;
+    LiveTail live_tail = 206;
+
+    TurnsPageRequest turns_page_request = 220;
+    TurnsPage turns_page = 221;
+    ItemsRequest items_request = 222;
+    ItemsPage items_page = 223;
+    ItemFullRequest item_full_request = 224;
+    Item item = 225;
+
+    StartSession start_session = 240;
+    SessionSummary session_summary = 241;
+    SendMessage send_message = 242;
+    SendResult send_result = 243;
+    SendKeys send_keys = 244;
+    Interrupt interrupt = 245;
+    ResolveInteraction resolve_interaction = 246;
+    MarkSeen mark_seen = 247;
+    ReadScreen read_screen = 248;
+    Screen screen = 249;
+    ListLaunchers list_launchers = 250;
+    LauncherList launcher_list = 251;
+
+    EnvUpdate env_update = 400;
+    SessionsReport sessions_report = 401;
+    ItemsReport items_report = 402;
+    ItemsAck items_ack = 403;
+    InteractionOpened interaction_opened = 404;
+    InteractionClosed interaction_closed = 405;
+    PaneSeen pane_seen = 406;
+
+    SourceItemsRequest source_items_request = 420;
+    SourceItemsPage source_items_page = 421;
+    SourceItemFull source_item_full = 422;
+    WatchLive watch_live = 423;
+  }
+
+  reserved 600 to 699;
+}

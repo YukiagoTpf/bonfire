@@ -1,0 +1,233 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+import "bonfire/v1/types.proto";
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// Messages on the client connection (App, CLI ↔ hub). The hub forwards the
+// session actions (StartSession, SendMessage, ...) to the daemon unchanged.
+// See docs/protocol.md §3–§9.
+
+// ---------------------------------------------------------------------------
+// Handshake
+
+message ClientHello {
+  uint32 protocol_version = 1;
+  string app_version = 2;
+  // "ios", "ipados", "android", "cli", ...
+  string platform = 3;
+  string device_id = 4;
+  repeated string capabilities = 5;
+}
+
+enum DeviceRole {
+  DEVICE_ROLE_UNSPECIFIED = 0;
+  DEVICE_ROLE_OWNER = 1;
+  DEVICE_ROLE_LIMITED = 2;
+  DEVICE_ROLE_MACHINE = 3;
+}
+
+message Welcome {
+  string hub_id = 1;
+  string hub_name = 2;
+  string server_version = 3;
+  repeated string capabilities = 4;
+  DeviceRole role = 5;
+  string device_id = 6;
+}
+
+// Generic empty success reply.
+message Ok {}
+
+// ---------------------------------------------------------------------------
+// Subscriptions
+
+message Subscribe {
+  // "fleet", "session/<machine_id>/<env_id>/<session_id>", "terminal/...".
+  string topic = 1;
+  // fleet: last applied rev. session: last contiguous seq.
+  uint64 since = 2;
+  // session: the history id the client's cache belongs to.
+  string history = 3;
+  bool lazy_images = 4;
+}
+
+message Unsubscribe {
+  string topic = 1;
+}
+
+message Deleted {
+  // "machine", "env", "session", "interaction".
+  string kind = 1;
+  // machine: machine_id; env: "machine_id/env_id";
+  // session: "machine_id/env_id/session_id"; interaction: interaction id.
+  string key = 2;
+}
+
+// Reply to Subscribe{fleet} (full or since `since`), and later pushed as an
+// event for each change, in rev order.
+message FleetUpdate {
+  uint64 rev = 1;
+  // The client must drop its cache before applying this update.
+  bool full = 2;
+  repeated Machine machines = 3;
+  repeated Env envs = 4;
+  repeated SessionSummary sessions = 5;
+  repeated Interaction interactions = 6;
+  repeated Deleted deleted = 7;
+}
+
+// Reply to Subscribe{session/...}. Items after `since` follow as SessionItems
+// events with backlog = true.
+message SessionSnapshot {
+  SessionRef session = 1;
+  string history = 2;
+  // The transcript was rewritten; drop the cached items and turns.
+  bool reset = 3;
+  // Latest turns (and any turn changed since the client's seq).
+  repeated Turn turns = 4;
+  uint64 to_seq = 5;
+}
+
+message SessionItems {
+  SessionRef session = 1;
+  string history = 2;
+  uint64 from_seq = 3;
+  uint64 to_seq = 4;
+  repeated Item items = 5;
+  bool backlog = 6;
+  // Backlog stopped early; page with ItemsRequest or jump to the latest page.
+  bool more_after = 7;
+}
+
+message TurnUpdate {
+  SessionRef session = 1;
+  repeated Turn turns = 2;
+}
+
+// Ephemeral, latest wins; empty text clears it.
+message LiveTail {
+  SessionRef session = 1;
+  string turn_id = 2;
+  string text = 3;
+  int64 ts_ms = 4;
+}
+
+// ---------------------------------------------------------------------------
+// Paging
+
+message TurnsPageRequest {
+  SessionRef session = 1;
+  // Empty: the latest page.
+  string before_turn_id = 2;
+  uint32 limit = 3;
+}
+
+message TurnsPage {
+  string history = 1;
+  repeated Turn turns = 2;
+  bool has_more = 3;
+}
+
+message ItemsRequest {
+  SessionRef session = 1;
+  // Either a closed range [seq_from, seq_to] or everything after after_seq.
+  uint64 seq_from = 2;
+  uint64 seq_to = 3;
+  uint64 after_seq = 4;
+  uint32 limit = 5;
+  bool lazy_images = 6;
+}
+
+message ItemsPage {
+  string history = 1;
+  repeated Item items = 2;
+  uint64 to_seq = 3;
+  bool more_after = 4;
+}
+
+message ItemFullRequest {
+  SessionRef session = 1;
+  uint64 seq = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Session actions
+
+message StartSession {
+  string machine_id = 1;
+  string env_id = 2;
+  string cwd = 3;
+  // Must be one of the launchers configured on that machine.
+  string launcher = 4;
+  // Optional first message.
+  string prompt = 5;
+  // herdr workspace label; empty: match by directory or create one.
+  string workspace = 6;
+  // Resume an existing agent session instead of starting a new one.
+  string resume_agent_session_id = 7;
+}
+
+message ImageUpload {
+  string mime = 1;
+  bytes data = 2;
+}
+
+message SendMessage {
+  SessionRef session = 1;
+  string text = 2;
+  repeated ImageUpload images = 3;
+  string client_msg_id = 4;
+  // Echo of SendRefusal.clearable: clear this exact draft, then send.
+  string clear_draft = 5;
+}
+
+message SendResult {
+  Delivery delivery = 1;
+}
+
+message SendKeys {
+  SessionRef session = 1;
+  // Normalized key names: "esc", "enter", "up", "ctrl+c", ...
+  repeated string keys = 2;
+  string text = 3;
+}
+
+message Interrupt {
+  SessionRef session = 1;
+}
+
+message ResolveInteraction {
+  string interaction_id = 1;
+  Resolution resolution = 2;
+  // Client-generated, for logs and idempotency.
+  string request_id = 3;
+}
+
+message MarkSeen {
+  SessionRef session = 1;
+}
+
+message ReadScreen {
+  SessionRef session = 1;
+  uint32 lines = 2;
+  // Include scrollback, not only the visible screen.
+  bool recent = 3;
+  bool ansi = 4;
+}
+
+message Screen {
+  string text = 1;
+  HostStatus host_status = 2;
+}
+
+message ListLaunchers {
+  string machine_id = 1;
+  string env_id = 2;
+}
+
+message LauncherList {
+  repeated Launcher launchers = 1;
+}

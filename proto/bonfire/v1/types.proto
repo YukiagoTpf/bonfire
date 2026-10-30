@@ -1,0 +1,429 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// Shared data types. See docs/architecture.md §6 and docs/protocol.md.
+// Timestamps are Unix milliseconds (int64, field names end in _ms).
+
+// ---------------------------------------------------------------------------
+// Machines and environments
+
+message Machine {
+  string machine_id = 1;
+  string name = 2;
+  bool online = 3;
+  int64 last_seen_ms = 4;
+  string daemon_version = 5;
+  string os = 6;
+  string arch = 7;
+  // Fleet revision at which this object last changed.
+  uint64 rev = 15;
+}
+
+enum EnvStatus {
+  ENV_STATUS_UNSPECIFIED = 0;
+  ENV_STATUS_ONLINE = 1;
+  // The machine is not connected to the hub.
+  ENV_STATUS_OFFLINE = 2;
+  // The daemon is connected but the host (herdr) is not running or unreachable.
+  ENV_STATUS_HOST_DOWN = 3;
+  // WSL "follow" mode: the distribution is stopped.
+  ENV_STATUS_SLEEPING = 4;
+  ENV_STATUS_ERROR = 5;
+}
+
+message AgentInfo {
+  // "claude", "codex", "pi", ...
+  string kind = 1;
+  string version = 2;
+}
+
+message Env {
+  string machine_id = 1;
+  // "native" or "wsl:<distro>".
+  string env_id = 2;
+  string name = 3;
+  EnvStatus status = 4;
+  string error = 5;
+  string os = 6;
+  string arch = 7;
+  // "herdr".
+  string host_kind = 8;
+  string host_version = 9;
+  repeated AgentInfo agents = 10;
+  uint64 rev = 15;
+}
+
+message Launcher {
+  string name = 1;
+  string agent = 2;
+  string description = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Sessions
+
+// Identifies a session within one hub. Clients prefix it with the hub id.
+message SessionRef {
+  string machine_id = 1;
+  string env_id = 2;
+  // "<agent>:<agent session id>", or "pane:<pane id>" until the agent's id is known.
+  string session_id = 3;
+}
+
+// Raw status reported by the host.
+enum HostStatus {
+  HOST_STATUS_UNSPECIFIED = 0;
+  HOST_STATUS_IDLE = 1;
+  HOST_STATUS_WORKING = 2;
+  HOST_STATUS_BLOCKED = 3;
+  HOST_STATUS_DONE = 4;
+  HOST_STATUS_UNKNOWN = 5;
+  // Not running in the host; only the transcript exists.
+  HOST_STATUS_NOT_RUNNING = 6;
+}
+
+// Unified state computed by the hub (docs/architecture.md §6.3).
+enum SessionState {
+  SESSION_STATE_UNSPECIFIED = 0;
+  SESSION_STATE_NEEDS_YOU = 1;
+  SESSION_STATE_WORKING = 2;
+  SESSION_STATE_UNREAD = 3;
+  SESSION_STATE_IDLE = 4;
+  SESSION_STATE_OFFLINE = 5;
+  SESSION_STATE_UNKNOWN = 6;
+}
+
+message SessionSummary {
+  SessionRef ref = 1;
+  string agent = 2;
+  string title = 3;
+  string cwd = 4;
+  string launcher = 5;
+  string workspace_name = 6;
+  string tab_name = 7;
+  string pane_id = 8;
+  HostStatus host_status = 9;
+  SessionState state = 10;
+  bool launched_by_bonfire = 11;
+  // False for adopted sessions and for Bonfire sessions restored by a host restart.
+  bool hooks_attached = 12;
+  // Idle now, but more output is expected (scheduled wakeup, background task).
+  bool waiting = 13;
+  // First 200 characters of the last answer.
+  string last_text = 14;
+  uint32 pending_interactions = 15;
+  // Session id that took over this pane (e.g. after /clear).
+  string continued_by = 16;
+  int64 updated_at_ms = 17;
+  int64 last_turn_ended_at_ms = 18;
+  uint64 rev = 31;
+}
+
+// ---------------------------------------------------------------------------
+// Items and turns
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_USER = 1;
+  ROLE_ASSISTANT = 2;
+  ROLE_SYSTEM = 3;
+}
+
+enum ItemKind {
+  ITEM_KIND_UNSPECIFIED = 0;
+  ITEM_KIND_TEXT = 1;
+  ITEM_KIND_THINKING = 2;
+  ITEM_KIND_TOOL_USE = 3;
+  ITEM_KIND_TOOL_RESULT = 4;
+  ITEM_KIND_IMAGE = 5;
+  ITEM_KIND_NOTICE = 6;
+}
+
+message Image {
+  string mime = 1;
+  // Fetch with GET /v1/blobs/{blob_id}. Empty until the hub stores the bytes.
+  string blob_id = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  uint64 size = 5;
+}
+
+// One normalized transcript entry.
+message Item {
+  // Contiguous per session, assigned by the hub. Zero in daemon reports.
+  uint64 seq = 1;
+  ItemKind kind = 2;
+  Role role = 3;
+  string text = 4;
+  // Set when text was truncated: size of the full text in bytes.
+  uint64 full_size = 5;
+  string tool_use_id = 6;
+  string tool_name = 7;
+  // JSON text of the tool input.
+  string tool_input = 8;
+  bool is_error = 9;
+  int64 ts_ms = 10;
+  // Position in the agent's transcript, opaque to the hub (e.g. "L123#2").
+  string source = 11;
+  Image image = 12;
+  // Set by the agent adapter: this user text starts a new turn (a real prompt,
+  // not an injected notice).
+  bool turn_start = 13;
+  // Set by the agent adapter: the agent finished its turn here.
+  bool turn_end = 14;
+  // The user text was typed while the agent was working and queued.
+  bool queued = 15;
+}
+
+enum TurnState {
+  TURN_STATE_UNSPECIFIED = 0;
+  TURN_STATE_RUNNING = 1;
+  TURN_STATE_DONE = 2;
+  TURN_STATE_INTERRUPTED = 3;
+}
+
+enum StepKind {
+  STEP_KIND_UNSPECIFIED = 0;
+  STEP_KIND_TEXT = 1;
+  STEP_KIND_THINKING = 2;
+  // A run of consecutive tool calls with their results.
+  STEP_KIND_TOOLS = 3;
+  STEP_KIND_NOTICE = 4;
+}
+
+message Step {
+  StepKind kind = 1;
+  uint32 count = 2;
+  uint64 seq_from = 3;
+  uint64 seq_to = 4;
+  // Short label, e.g. tool names for a tool run.
+  string label = 5;
+}
+
+message TurnStats {
+  uint32 tools = 1;
+  uint32 thinking = 2;
+  int64 duration_ms = 3;
+}
+
+// A folded turn, computed by the hub.
+message Turn {
+  string turn_id = 1;
+  uint64 rev = 2;
+  uint64 seq_from = 3;
+  uint64 seq_to = 4;
+  string prompt = 5;
+  string answer = 6;
+  repeated Step steps = 7;
+  TurnStats stats = 8;
+  TurnState state = 9;
+  int64 started_at_ms = 10;
+  int64 ended_at_ms = 11;
+}
+
+// ---------------------------------------------------------------------------
+// Interactions (docs/protocol.md §7)
+
+enum InteractionState {
+  INTERACTION_STATE_UNSPECIFIED = 0;
+  INTERACTION_STATE_PENDING = 1;
+  INTERACTION_STATE_RESOLVED = 2;
+  INTERACTION_STATE_EXPIRED = 3;
+  INTERACTION_STATE_CANCELLED = 4;
+  INTERACTION_STATE_HANDED_BACK = 5;
+}
+
+enum InteractionVia {
+  INTERACTION_VIA_UNSPECIFIED = 0;
+  INTERACTION_VIA_HOOK = 1;
+  INTERACTION_VIA_SCREEN = 2;
+  INTERACTION_VIA_EXTENSION = 3;
+}
+
+message QuestionOption {
+  string label = 1;
+  string description = 2;
+}
+
+message Question {
+  string header = 1;
+  string question = 2;
+  bool multi_select = 3;
+  repeated QuestionOption options = 4;
+}
+
+message Questions {
+  repeated Question questions = 1;
+}
+
+message PlanReview {
+  string plan_markdown = 1;
+}
+
+enum PermissionScope {
+  PERMISSION_SCOPE_UNSPECIFIED = 0;
+  PERMISSION_SCOPE_ONCE = 1;
+  PERMISSION_SCOPE_SESSION = 2;
+}
+
+message PermissionRequest {
+  string tool_name = 1;
+  // One line for display, e.g. the shell command.
+  string summary = 2;
+  // JSON text of the tool input.
+  string input = 3;
+  // Scopes the agent supports for this request.
+  repeated PermissionScope scopes = 4;
+}
+
+message DialogOption {
+  string key = 1;
+  string label = 2;
+  string detail = 3;
+  // "" or "type_something" (the option opens a text field).
+  string kind = 4;
+}
+
+// A dialog parsed from the screen.
+message Dialog {
+  string header = 1;
+  string question = 2;
+  string detail = 3;
+  repeated DialogOption options = 4;
+  // Hash of question and options; answers must echo it.
+  string rev = 5;
+  // The prompt asks for a secret (password); never store the answer.
+  bool secret = 6;
+}
+
+message ResolvedBy {
+  string device_id = 1;
+  string device_name = 2;
+  int64 at_ms = 3;
+}
+
+message Interaction {
+  // Deterministic, so re-reports map to the same card.
+  string id = 1;
+  SessionRef session = 2;
+  InteractionVia via = 3;
+  InteractionState state = 4;
+  int64 created_at_ms = 5;
+  int64 expires_at_ms = 6;
+  // Short line for lists and notifications.
+  string title = 7;
+  oneof content {
+    Questions question = 10;
+    PlanReview plan = 11;
+    PermissionRequest permission = 12;
+    Dialog dialog = 13;
+  }
+  ResolvedBy resolved_by = 20;
+  Resolution resolution = 21;
+  uint64 rev = 31;
+}
+
+message Answer {
+  // The question text, as in Question.question.
+  string question = 1;
+  repeated string selected = 2;
+  // Free-form answer instead of (or in addition to) the options.
+  string text = 3;
+}
+
+message Answers {
+  repeated Answer answers = 1;
+}
+
+enum PlanMode {
+  PLAN_MODE_UNSPECIFIED = 0;
+  // Approve and let the agent run without asking.
+  PLAN_MODE_AUTO = 1;
+  // Approve and auto-accept edits.
+  PLAN_MODE_ACCEPT_EDITS = 2;
+  // Approve and confirm each step.
+  PLAN_MODE_DEFAULT = 3;
+}
+
+message PlanDecision {
+  bool approve = 1;
+  PlanMode mode = 2;
+  string feedback = 3;
+}
+
+message PermissionDecision {
+  bool allow = 1;
+  PermissionScope scope = 2;
+  string message = 3;
+}
+
+message DialogChoice {
+  string option_key = 1;
+  string text = 2;
+  // Dialog.rev the user was looking at.
+  string rev = 3;
+}
+
+// Give the interaction back to the terminal on the computer.
+message HandBack {}
+
+message Resolution {
+  oneof decision {
+    Answers answers = 1;
+    PlanDecision plan = 2;
+    PermissionDecision permission = 3;
+    DialogChoice dialog = 4;
+    HandBack hand_back = 5;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Errors (docs/protocol.md §10)
+
+enum Delivery {
+  DELIVERY_UNSPECIFIED = 0;
+  // Typed and submitted.
+  DELIVERY_YES = 1;
+  // Nothing was typed.
+  DELIVERY_NONE = 2;
+  // Failed midway; it may have arrived. Never retry automatically.
+  DELIVERY_UNKNOWN = 3;
+}
+
+enum Refusal {
+  REFUSAL_UNSPECIFIED = 0;
+  REFUSAL_DIALOG_OPEN = 1;
+  REFUSAL_INPUT_DRAFT = 2;
+  REFUSAL_PANE_CHANGED = 3;
+  REFUSAL_SESSION_OFFLINE = 4;
+  REFUSAL_ENV_OFFLINE = 5;
+}
+
+message SendRefusal {
+  Refusal refusal = 1;
+  Delivery delivery = 2;
+  // REFUSAL_INPUT_DRAFT: the text in the input box.
+  string draft = 3;
+  // Set only when the draft is a single line that can be cleared safely.
+  string clearable = 4;
+}
+
+message AlreadyResolved {
+  ResolvedBy resolved_by = 1;
+  Resolution resolution = 2;
+}
+
+message Error {
+  // Machine-readable code, see docs/protocol.md §10.
+  string code = 1;
+  string message = 2;
+  // The request may already have taken effect; do not retry automatically.
+  bool in_flight = 3;
+  oneof detail {
+    SendRefusal refusal = 10;
+    AlreadyResolved already_resolved = 11;
+  }
+}

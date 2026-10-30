@@ -33,3 +33,10 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 
 - 魂系彩蛋只用在命令名和界面上：每台机器上的 daemon 叫 `bonfire`，hub 叫 `firelink`，配对叫 kindle，切换设备叫 warp。
 - 代码里的包名、类型名用直白的英文：`hub`、`daemon`、`pairing`、`handoff`。
+
+## 开发
+
+- Go 1.27。`make test`（带 `-race`）、`make lint`（`go vet` + `buf lint`）、`make build`（输出到 `bin/`）。
+- 协议定义在 `proto/bonfire/v1/`。改完运行 `make proto`，生成的 Go 代码（`internal/protocol/bonfirev1/`）一起提交。
+- 协议只增不改：字段编号不复用，删掉的字段标 `reserved`（`docs/protocol.md` 第 2.3 节）。
+- 和 herdr、agent 打交道的代码要有不依赖真实环境的测试：用假的 herdr 服务、录下来并脱敏过的对话记录和屏幕。

@@ -301,7 +301,13 @@ func printCard(ix *pb.Interaction) {
 		fmt.Printf("    %s: %s\n", c.Permission.ToolName, short(c.Permission.Summary, 120))
 	case *pb.Interaction_Dialog:
 		d := c.Dialog
-		fmt.Printf("    %s\n    %s\n", d.Header, d.Question)
+		if d.Header != "" {
+			fmt.Printf("    %s\n", d.Header)
+		}
+		fmt.Printf("    %s\n", d.Question)
+		if d.Detail != "" {
+			fmt.Println(indent(short(d.Detail, 400), "    "))
+		}
 		for _, o := range d.Options {
 			fmt.Printf("      %s. %s\n", o.Key, o.Label)
 		}
@@ -341,6 +347,7 @@ func watchCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 	if err := c.Subscribe(ctx, "session/"+key, 0, ""); err != nil {
 		return err
 	}
+	lastState := s.State
 	for {
 		select {
 		case ev := <-c.Events():
@@ -374,7 +381,8 @@ func watchCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 					}
 				}
 				for _, ss := range u.Sessions {
-					if client.Key(ss.Ref) == key {
+					if client.Key(ss.Ref) == key && ss.State != lastState {
+						lastState = ss.State
 						fmt.Printf("── %s\n", enumName(ss.State, "SESSION_STATE_"))
 					}
 				}
@@ -530,6 +538,10 @@ func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 		return err
 	}
 	s := reply.GetSessionSummary()
+	if s.GetRef().GetSessionId() == "" {
+		fmt.Printf("started %s in pane %s; the session shows up in `bonfire fleet` once the agent is running\n", s.Agent, s.PaneId)
+		return nil
+	}
 	fmt.Printf("started %s in pane %s\n", client.Key(s.Ref), s.PaneId)
 	return nil
 }

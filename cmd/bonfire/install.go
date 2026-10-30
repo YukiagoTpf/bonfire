@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
 )
@@ -170,9 +171,21 @@ func installLaunchd(home, exe string) error {
 	if err := os.WriteFile(plist, []byte(body), 0o644); err != nil {
 		return err
 	}
-	// Reload: bootout fails harmlessly when it was not loaded.
+	// Reload: bootout fails harmlessly when it was not loaded. It returns
+	// before the old service is gone, and bootstrap fails (error 5) until
+	// then, so wait and retry.
 	exec.Command("launchctl", "bootout", launchdTarget()).Run()
-	if out, err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), plist).CombinedOutput(); err != nil {
+	for i := 0; i < 50 && exec.Command("launchctl", "print", launchdTarget()).Run() == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	var out []byte
+	for i := 0; i < 5; i++ {
+		if out, err = exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), plist).CombinedOutput(); err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if err != nil {
 		return fmt.Errorf("launchctl bootstrap: %v: %s", err, bytes.TrimSpace(out))
 	}
 	fmt.Printf("Installed %s; the daemon runs now and at login. Log: %s\n", plist, logFile)

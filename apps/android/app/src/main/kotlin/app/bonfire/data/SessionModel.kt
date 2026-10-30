@@ -1,0 +1,184 @@
+package app.bonfire.data
+
+import app.bonfire.net.HubError
+import app.bonfire.net.HubLink
+import app.bonfire.net.LinkStatus
+import bonfire.v1.Delivery
+import bonfire.v1.Envelope
+import bonfire.v1.Interrupt
+import bonfire.v1.Item
+import bonfire.v1.ItemsRequest
+import bonfire.v1.MarkSeen
+import bonfire.v1.SendMessage
+import bonfire.v1.SendRefusal
+import bonfire.v1.SessionRef
+import bonfire.v1.Subscribe
+import bonfire.v1.Turn
+import bonfire.v1.TurnsPageRequest
+import bonfire.v1.Unsubscribe
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/** What the session page shows. */
+data class SessionView(
+    /** Oldest first. */
+    val turns: List<Turn> = emptyList(),
+    val hasEarlier: Boolean = true,
+    /** Items of the turns that were opened, by seq. */
+    val items: Map<Long, Item> = emptyMap(),
+    /** What the agent is writing right now (docs/protocol.md §6.4). */
+    val liveTail: String = "",
+    val loaded: Boolean = false,
+    val error: String? = null,
+)
+
+/** How a message went (docs/protocol.md §8.1). */
+sealed interface SendOutcome {
+    data object Sent : SendOutcome
+    data class Refused(val refusal: SendRefusal, val message: String) : SendOutcome
+    data class Failed(val message: String, val maybeSent: Boolean) : SendOutcome
+}
+
+/**
+ * One open session page: follows `session/<key>` and pages turns and items
+ * (docs/protocol.md §6). Call [close] when the page goes away.
+ */
+class SessionModel(private val link: HubLink, val ref: SessionRef, private val scope: CoroutineScope) {
+    private val topic = "session/${ref.machine_id}/${ref.env_id}/${ref.session_id}"
+    private val _view = MutableStateFlow(SessionView())
+    val view: StateFlow<SessionView> = _view
+    private val jobs = mutableListOf<Job>()
+
+    fun open() {
+        jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            link.events.collect { ev -> handle(ev) }
+        }
+        // (Re)subscribe whenever the link comes (back) online.
+        jobs += scope.launch {
+            link.status.collect { st -> if (st is LinkStatus.Online) subscribe() }
+        }
+    }
+
+    fun close() {
+        jobs.forEach { it.cancel() }
+        scope.launch { runCatching { link.call(Envelope(unsubscribe = Unsubscribe(topic = topic))) } }
+    }
+
+    private suspend fun subscribe() {
+        // A session that was just started may not have reached the hub yet.
+        repeat(SUBSCRIBE_TRIES) { attempt ->
+            try {
+                link.call(Envelope(subscribe = Subscribe(topic = topic, lazy_images = true)))
+                markSeen()
+                return
+            } catch (e: HubError) {
+                if (e.code != "not_found" || attempt == SUBSCRIBE_TRIES - 1) {
+                    _view.update { it.copy(error = e.message, loaded = true) }
+                    return
+                }
+                delay(1_000)
+            }
+        }
+    }
+
+    private companion object {
+        const val SUBSCRIBE_TRIES = 20
+    }
+
+    private fun mine(r: SessionRef?) = r?.machine_id == ref.machine_id && r.env_id == ref.env_id && r.session_id == ref.session_id
+
+    private fun handle(ev: Envelope) {
+        ev.session_snapshot?.takeIf { mine(it.session) }?.let { s ->
+            _view.update { v ->
+                val base = if (s.rewritten || !v.loaded) emptyList() else v.turns
+                v.copy(turns = merge(base, s.turns), loaded = true, error = null, items = if (s.rewritten) emptyMap() else v.items)
+            }
+        }
+        ev.session_items?.takeIf { mine(it.session) }?.let { s ->
+            _view.update { v -> v.copy(items = v.items + s.items.associateBy { it.seq }) }
+        }
+        ev.turn_update?.takeIf { mine(it.session) }?.let { u ->
+            _view.update { v -> v.copy(turns = merge(v.turns, u.turns)) }
+        }
+        ev.live_tail?.takeIf { mine(it.session) }?.let { t ->
+            _view.update { v -> v.copy(liveTail = t.text) }
+        }
+    }
+
+    /** Upserts turns by id and keeps them in order. */
+    private fun merge(old: List<Turn>, new: List<Turn>): List<Turn> {
+        if (new.isEmpty()) return old
+        val byId = LinkedHashMap<String, Turn>()
+        old.forEach { byId[it.turn_id] = it }
+        new.forEach { byId[it.turn_id] = it }
+        return byId.values.sortedBy { it.seq_from }
+    }
+
+    /** Loads the page of turns before the oldest one shown. */
+    suspend fun loadEarlier() {
+        val first = _view.value.turns.firstOrNull() ?: return
+        val page = runCatching {
+            link.call(Envelope(turns_page_request = TurnsPageRequest(session = ref, before_turn_id = first.turn_id, limit = 20))).turns_page
+        }.getOrNull() ?: return
+        _view.update { v -> v.copy(turns = merge(v.turns, page.turns), hasEarlier = page.has_more) }
+    }
+
+    /** Loads a turn's items (when its steps are opened). */
+    suspend fun loadItems(t: Turn) {
+        val have = _view.value.items
+        if ((t.seq_from..t.seq_to).all { have.containsKey(it) }) return
+        var from = t.seq_from
+        while (from <= t.seq_to) {
+            val page = runCatching {
+                link.call(Envelope(items_request = ItemsRequest(session = ref, seq_from = from, seq_to = t.seq_to, lazy_images = true))).items_page
+            }.getOrNull() ?: return
+            if (page.items.isEmpty()) return
+            _view.update { v -> v.copy(items = v.items + page.items.associateBy { it.seq }) }
+            from = page.items.last().seq + 1
+            if (!page.more_after) return
+        }
+    }
+
+    suspend fun send(text: String, clientMsgId: String = UUID.randomUUID().toString(), clearDraft: String = ""): SendOutcome = try {
+        val r = link.call(Envelope(send_message = SendMessage(session = ref, text = text, client_msg_id = clientMsgId, clear_draft = clearDraft)))
+        when (r.send_result?.delivery) {
+            Delivery.DELIVERY_UNKNOWN -> SendOutcome.Failed("不确定有没有发出去，看看电脑上的终端", maybeSent = true)
+            else -> SendOutcome.Sent
+        }
+    } catch (e: HubError) {
+        val refusal = e.detail?.refusal
+        when {
+            refusal != null && refusal.delivery == Delivery.DELIVERY_UNKNOWN ->
+                SendOutcome.Failed("不确定有没有发出去，看看电脑上的终端", maybeSent = true)
+            refusal != null -> SendOutcome.Refused(refusal, refusalText(refusal))
+            else -> SendOutcome.Failed(e.message ?: e.code, maybeSent = e.detail?.in_flight == true)
+        }
+    }
+
+    suspend fun interrupt(): String? = try {
+        link.call(Envelope(interrupt = Interrupt(session = ref)))
+        null
+    } catch (e: HubError) {
+        e.message
+    }
+
+    suspend fun markSeen() {
+        runCatching { link.call(Envelope(mark_seen = MarkSeen(session = ref))) }
+    }
+}
+
+fun refusalText(r: SendRefusal): String = when (r.refusal) {
+    bonfire.v1.Refusal.REFUSAL_DIALOG_OPEN -> "终端里有对话框挡着，先处理它"
+    bonfire.v1.Refusal.REFUSAL_INPUT_DRAFT -> "电脑上的输入框里有没发出去的字"
+    bonfire.v1.Refusal.REFUSAL_PANE_CHANGED -> "那个窗格里已经换成别的程序或会话了"
+    bonfire.v1.Refusal.REFUSAL_SESSION_OFFLINE -> "agent 没在运行"
+    bonfire.v1.Refusal.REFUSAL_ENV_OFFLINE -> "那台机器离线了"
+    else -> "没发出去"
+}

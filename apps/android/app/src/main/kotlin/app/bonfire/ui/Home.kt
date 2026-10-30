@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,7 +103,7 @@ suspend fun answerCard(hubs: Hubs, hubId: String, ix: Interaction, r: Resolution
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit) {
+fun HomeScreen(hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -111,6 +113,11 @@ fun HomeScreen(hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub
         }
     }
     Scaffold(
+        floatingActionButton = {
+            if (onNewSession != null) {
+                ExtendedFloatingActionButton(onClick = onNewSession, icon = { Icon(Icons.Default.Add, null) }, text = { Text("新建会话") })
+            }
+        },
         topBar = {
             TopAppBar(
                 title = { Text("Bonfire") },
@@ -132,9 +139,18 @@ fun HomeScreen(hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub
             )
         },
     ) { pad ->
+        val cards = states.flatMap { h -> h.fleet.pending.map { h to it } }
+        val listState = rememberLazyListState()
+        // A new card goes on top; the list would otherwise stay anchored on
+        // what was first on screen and hide it.
+        var seenCards by remember { mutableStateOf(cards.size) }
+        LaunchedEffect(cards.size) {
+            if (cards.size > seenCards && listState.firstVisibleItemIndex <= 3) listState.animateScrollToItem(0)
+            seenCards = cards.size
+        }
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
-                Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                Modifier.widthIn(max = 720.dp).fillMaxWidth(), state = listState,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -146,7 +162,6 @@ fun HomeScreen(hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub
                         }
                     }
                 }
-                val cards = states.flatMap { h -> h.fleet.pending.map { h to it } }
                 if (cards.isNotEmpty()) {
                     item(key = "needs-you") { SectionTitle("需要你 · ${cards.size}") }
                     items(cards, key = { (h, ix) -> "ix-${h.account.hubId}-${ix.id}" }) { (h, ix) ->

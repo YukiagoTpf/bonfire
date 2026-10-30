@@ -1,0 +1,254 @@
+// Package codex adapts Codex to Bonfire: transcript reading, session
+// identification and screen parsing. The first version injects no hooks
+// (docs/architecture.md §5.3): dialogs are answered from the screen.
+package codex
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/jsonl"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// Transcript reads a Codex rollout file
+// (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl).
+type Transcript struct {
+	*jsonl.Reader
+	titled bool
+}
+
+// OpenTranscript prepares to read path. If history matches the file, reading
+// resumes at cursor; otherwise it starts from the beginning.
+func OpenTranscript(path, history, cursor string) *Transcript {
+	return &Transcript{Reader: jsonl.Open(path, "x1", history, cursor, parseLine)}
+}
+
+// Read returns new items. The session's title is its first prompt, as
+// Codex records no title of its own.
+func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
+	b, err := t.Reader.Read(budget)
+	if err != nil {
+		return nil, err
+	}
+	if !t.titled {
+		if title := firstPrompt(t.Path); title != "" {
+			b.Title, t.titled = title, true
+		}
+	}
+	return b, nil
+}
+
+// ReadItemAt re-reads one item for its full text.
+func ReadItemAt(path, source string) (*pb.Item, error) {
+	return jsonl.ReadAt(path, source, parseLine)
+}
+
+// firstPrompt returns the first user message, shortened to a title.
+func firstPrompt(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for n := 0; sc.Scan() && n < 200; n++ {
+		items, _ := parseLine(sc.Bytes(), 0)
+		for _, it := range items {
+			if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER {
+				return title(it.Text)
+			}
+		}
+	}
+	return ""
+}
+
+func title(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > 60 {
+		s = string([]rune(s)[:59]) + "…"
+	}
+	return s
+}
+
+type record struct {
+	Timestamp string          `json:"timestamp"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
+type event struct {
+	Type   string          `json:"type"`
+	Item   json.RawMessage `json:"item"`
+	Reason string          `json:"reason"`
+}
+
+type text struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// item is a completed item as the TUI shows it (event_msg/item_completed).
+type item struct {
+	Type        string   `json:"type"`
+	ID          string   `json:"id"`
+	Content     []text   `json:"content"`
+	SummaryText []string `json:"summary_text"`
+	// CommandExecution
+	Command   []string `json:"command"`
+	ParsedCmd []struct {
+		Cmd string `json:"cmd"`
+	} `json:"parsed_cmd"`
+	Status           string `json:"status"`
+	AggregatedOutput string `json:"aggregated_output"`
+	ExitCode         *int   `json:"exit_code"`
+	// McpToolCall
+	Server    string          `json:"server"`
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
+	Result    *struct {
+		Content []text `json:"content"`
+		IsError bool   `json:"isError"`
+	} `json:"result"`
+	// Extension (web search)
+	Kind    string `json:"kind"`
+	Query   string `json:"query"`
+	Results []struct {
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	} `json:"results"`
+	// ImageView
+	Path string `json:"path"`
+}
+
+// parseLine turns one rollout record into items. Turns are marked by
+// task_started and task_complete (or turn_aborted); content comes from the
+// completed items, which are what the TUI shows. The model-level records
+// (response_item) repeat the same content and are skipped.
+func parseLine(line []byte, off int64) ([]*pb.Item, string) {
+	var r record
+	if json.Unmarshal(line, &r) != nil || r.Type != "event_msg" {
+		return nil, ""
+	}
+	var e event
+	if json.Unmarshal(r.Payload, &e) != nil {
+		return nil, ""
+	}
+	ts := parseTime(r.Timestamp)
+	var items []*pb.Item
+	add := func(it *pb.Item) {
+		it.TsMs, it.Source = ts, jsonl.Source(off, len(items))
+		items = append(items, it)
+	}
+	switch e.Type {
+	case "task_started":
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnStart: true})
+	case "task_complete":
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true})
+	case "turn_aborted":
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "interrupted", Text: e.Reason, TurnEnd: true})
+	case "item_completed":
+		var it item
+		if json.Unmarshal(e.Item, &it) == nil {
+			parseItem(&it, e.Item, add)
+		}
+	}
+	return items, ""
+}
+
+func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
+	switch it.Type {
+	case "UserMessage":
+		if t := joinText(it.Content); t != "" {
+			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: t})
+		}
+	case "AgentMessage":
+		if t := joinText(it.Content); t != "" {
+			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: t})
+		}
+	case "Reasoning":
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_THINKING, Role: pb.Role_ROLE_ASSISTANT, Text: strings.Join(it.SummaryText, "\n")})
+	case "CommandExecution":
+		failed := it.Status == "failed" || (it.ExitCode != nil && *it.ExitCode != 0)
+		tool(add, it.ID, "exec", commandLine(it), it.AggregatedOutput, failed)
+	case "McpToolCall":
+		var out string
+		failed := it.Status == "failed"
+		if it.Result != nil {
+			out, failed = joinText(it.Result.Content), failed || it.Result.IsError
+		}
+		tool(add, it.ID, it.Server+"."+it.Tool, compact(it.Arguments), out, failed)
+	case "Extension":
+		var lines []string
+		for _, r := range it.Results {
+			lines = append(lines, r.Title+" — "+r.URL)
+		}
+		tool(add, it.ID, it.Kind, it.Query, strings.Join(lines, "\n"), false)
+	case "ImageView":
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: it.ID, ToolName: "view_image",
+			ToolInput: strings.TrimPrefix(it.Path, "file://")})
+	default:
+		// Kinds we do not know yet still show, as a generic tool call.
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: it.ID,
+			ToolName: strings.ToLower(it.Type), ToolInput: compact(raw)})
+	}
+}
+
+func tool(add func(*pb.Item), id, name, input, output string, failed bool) {
+	add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: id, ToolName: name, ToolInput: input})
+	add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: id, Text: output, IsError: failed})
+}
+
+// commandLine is the command as typed: the parsed commands, or the shell's
+// -c argument.
+func commandLine(it *item) string {
+	var parts []string
+	for _, p := range it.ParsedCmd {
+		if p.Cmd != "" {
+			parts = append(parts, p.Cmd)
+		}
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, " && ")
+	}
+	if n := len(it.Command); n > 0 {
+		return it.Command[n-1]
+	}
+	return ""
+}
+
+func joinText(ts []text) string {
+	var parts []string
+	for _, t := range ts {
+		if s := strings.TrimSpace(t.Text); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func compact(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return string(raw)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func parseTime(s string) int64 {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return 0
+	}
+	return t.UnixMilli()
+}

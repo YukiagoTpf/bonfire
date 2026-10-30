@@ -14,6 +14,8 @@ type Span struct {
 	Bold bool
 	// Foreground color as written, e.g. "38;2;153;153;153"; empty for default.
 	FG string
+	// Background color as written, e.g. "48;2;65;65;65"; empty for default.
+	BG string
 }
 
 // Line is one screen row.
@@ -128,12 +130,20 @@ func applySGR(st *Span, params string) {
 				st.FG = strings.Join(ps[k:end+1], ";")
 			}
 			k = end
+		case n == 49:
+			st.BG = ""
+		case (n >= 40 && n <= 47) || (n >= 100 && n <= 107):
+			st.BG = ps[k]
 		case n == 48 && k+1 < len(ps):
+			// 48;5;N or 48;2;R;G;B
+			end := k + 2
 			if ps[k+1] == "2" {
-				k += 4
-			} else {
-				k += 2
+				end = k + 4
 			}
+			if end < len(ps) {
+				st.BG = strings.Join(ps[k:end+1], ";")
+			}
+			k = end
 		}
 	}
 }

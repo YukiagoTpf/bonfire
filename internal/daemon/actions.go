@@ -305,10 +305,12 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	if spec.SessionID != "" {
 		sid = l.Agent + ":" + spec.SessionID
 		a.env.expectLaunch(sid, l.Name)
+	} else {
+		a.env.expectPane(paneID, l.Name)
 	}
 	a.env.Kick()
-	if p := m.GetPrompt(); p != "" && sid != "" {
-		go a.firstPrompt(context.WithoutCancel(ctx), sid, p)
+	if p := m.GetPrompt(); p != "" {
+		go a.firstPrompt(context.WithoutCancel(ctx), sid, paneID, p)
 	}
 	return &pb.SessionSummary{
 		Ref:   &pb.SessionRef{EnvId: a.env.ID, SessionId: sid},
@@ -346,13 +348,17 @@ func (a *Actions) openTab(ctx context.Context, cwd, workspace string, env map[st
 
 // firstPrompt waits until the new agent shows an empty prompt box, then
 // sends the first message. Dialogs on the way (folder trust) are answered
-// by the user through their cards.
-func (a *Actions) firstPrompt(ctx context.Context, sid, text string) {
+// by the user through their cards. Without a session id up front (Codex),
+// the session is found by its pane.
+func (a *Actions) firstPrompt(ctx context.Context, sid, pane, text string) {
 	ctx, cancel := context.WithTimeout(ctx, firstPromptWait)
 	defer cancel()
 	for {
+		if s := a.env.sessionInPane(pane); s != "" {
+			sid = s // follows a rename, too
+		}
 		paneID, ad, _, live := a.env.lookup(sid)
-		if live && ad != nil {
+		if live && ad != nil && sid != "" {
 			if st, err := a.readScreen(ctx, paneID, ad); err == nil && st.Dialog == nil && st.InputVisible && st.Draft == "" {
 				_, err := a.SendMessage(ctx, &pb.SendMessage{Session: &pb.SessionRef{EnvId: a.env.ID, SessionId: sid}, Text: text, ClientMsgId: "first-" + sid})
 				if err != nil {

@@ -55,6 +55,10 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		switch {
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_ASSISTANT:
 			t.Answer = it.Text
+		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && t.Prompt == "" && len(t.Steps) == 0:
+			// A turn opened by a marker (Codex) takes the first user text
+			// as its prompt.
+			t.Prompt = it.Text
 		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE:
 			t.Stats.Tools++
 		case it.Kind == pb.ItemKind_ITEM_KIND_THINKING:

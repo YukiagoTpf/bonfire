@@ -10,6 +10,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -333,4 +334,88 @@ func TestTruncate(t *testing.T) {
 	if len(in[0].Text) != len(long) {
 		t.Fatal("truncate must not modify its input")
 	}
+}
+
+// Codex writes its rollout only when the first turn starts. Until then the
+// session has a stand-in id; when the real one appears the session is
+// renamed, not ended and replaced.
+func TestProvisionalSessionIsRenamed(t *testing.T) {
+	home := t.TempDir()
+	host := newFakeHost()
+	host.snap = herdr.Snapshot{
+		Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Label: "proj"}},
+		Tabs:       []herdr.Tab{{TabID: "w1:t1", Label: "1"}},
+		Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", Agent: "codex",
+			AgentStatus: herdr.StatusBlocked, Cwd: "/home/me/proj"}},
+	}
+	host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 0, Argv0: "codex", Argv: []string{"codex"}}}}
+	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go env.Run(ctx)
+	up := &fakeUplink{}
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	env.expectPane("w1:p1", "codex")
+	waitFor(t, "provisional session", func() bool { return env.sessionInPane("w1:p1") == "codex:pane-w1:p1" })
+
+	// The first turn starts: the rollout appears.
+	day := time.Now()
+	dir := filepath.Join(home, "sessions", day.Format("2006"), day.Format("01"), day.Format("02"))
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "rollout-x-s-real.jsonl"),
+		[]byte(`{"timestamp":"2026-10-30T14:07:35Z","type":"session_meta","payload":{"id":"s-real","cwd":"/home/me/proj"}}`+"\n"), 0o644)
+	env.Kick()
+	waitFor(t, "renamed session", func() bool { return env.sessionInPane("w1:p1") == "codex:s-real" })
+
+	var last *pb.SessionsReport
+	for _, ev := range up.snapshot() {
+		if r := ev.GetSessionsReport(); r != nil {
+			last = r
+		}
+	}
+	if last == nil || len(last.Sessions) != 1 {
+		t.Fatalf("report %v", last)
+	}
+	s := last.Sessions[0]
+	if s.SessionId != "codex:s-real" || s.RenamedFrom != "codex:pane-w1:p1" || !s.LaunchedByBonfire || s.ContinuedBy != "" {
+		t.Fatalf("session %+v", s)
+	}
+}
+
+// Two Codex panes in one directory both find the same rollout. Neither is
+// tracked, so nothing gets typed into the wrong one.
+func TestSessionInTwoPanesIsNotTracked(t *testing.T) {
+	home := t.TempDir()
+	day := time.Now()
+	dir := filepath.Join(home, "sessions", day.Format("2006"), day.Format("01"), day.Format("02"))
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "rollout-x-s1.jsonl"),
+		[]byte(`{"timestamp":"2026-10-30T14:07:35Z","type":"session_meta","payload":{"id":"s1","cwd":"/home/me/proj"}}`+"\n"), 0o644)
+	host := newFakeHost()
+	host.snap = herdr.Snapshot{Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Label: "proj"}}, Tabs: []herdr.Tab{{TabID: "w1:t1"}}}
+	for _, p := range []string{"w1:p1", "w1:p2"} {
+		host.snap.Panes = append(host.snap.Panes, herdr.Pane{PaneID: p, WorkspaceID: "w1", TabID: "w1:t1", Agent: "codex", AgentStatus: herdr.StatusIdle, Cwd: "/home/me/proj"})
+		host.procs[p] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 0, Argv0: "codex"}}}
+	}
+	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go env.Run(ctx)
+	env.Kick()
+	time.Sleep(300 * time.Millisecond)
+	if a, b := env.sessionInPane("w1:p1"), env.sessionInPane("w1:p2"); a != "" || b != "" {
+		t.Fatalf("tracked %q / %q", a, b)
+	}
+	if _, _, _, live := env.lookup("codex:s1"); live {
+		t.Fatal("an ambiguous session must not accept writes")
+	}
+
+	// Once one pane is gone, the other is tracked again.
+	host.mu.Lock()
+	host.snap.Panes = host.snap.Panes[:1]
+	host.mu.Unlock()
+	env.Kick()
+	waitFor(t, "tracked again", func() bool { return env.sessionInPane("w1:p1") == "codex:s1" })
 }

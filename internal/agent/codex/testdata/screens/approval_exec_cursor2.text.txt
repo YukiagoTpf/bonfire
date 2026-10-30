@@ -1,0 +1,51 @@
+╭─────────────────────────────────────────────────╮
+│ ✨ Update available! 0.165.0 -> 0.166.0         │
+│ Run brew upgrade --cask codex to update.        │
+│                                                 │
+│ See full release notes:                         │
+│ https://github.com/openai/codex/releases/latest │
+╰─────────────────────────────────────────────────╯
+
+
+  >_ OpenAI Codex (v0.165.0)
+     ~/scratch/scratch-codex/proj
+
+
+› Run this exact shell command and nothing else: touch /tmp/bonfire-codex-approval-test
+
+
+• Running the command.
+
+• Ran touch /tmp/bonfire-codex-approval-test
+  └ (no output)
+
+  Worked for 13s • 22:07
+
+
+› Run this exact shell command and nothing else: touch /home/me/scratch/scratch-codex/outside-workspace.txt
+
+
+• Running the command.
+
+• Running touch /home/me/scratch/scratch-codex/outside-workspace.txt
+
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: May I run this exact command outside the sandbox? The sandbox blocked writing to this path outside the writable workspace.
+
+  $ touch /home/me/scratch/scratch-codex/outside-workspace.txt
+
+
+  1. Yes, proceed (y)
+› 2. Yes, and don't ask again for commands that start with `touch /home/me/scratch/scratch-codex/outside-workspace.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

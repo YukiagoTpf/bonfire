@@ -211,7 +211,7 @@ type Adapter interface {
 | 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 扩展收到的 `agent_settled` 事件 |
 | 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/…/*.jsonl`，树形结构，要沿着叶子往上读 |
 | 谁答的 | 对话记录里的 `permissionDecision.source`：`hook` 是 hook 答的，`user_temporary` 是电脑上答的 | | |
-| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id；没有时按对话记录的目录和时间推断 | herdr 的 Pi 集成会报会话；没装集成时按目录推断（待验证） |
+| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id **只作参考**，目录对得上才用（见下面的要点）；否则找窗格目录里、Codex 进程启动后写过的最新对话记录。第一轮开始前还没有对话记录，先用临时 id，出现后改名 | herdr 的 Pi 集成会报会话；没装集成时按目录推断（待验证） |
 
 几个要点：
 
@@ -228,6 +228,10 @@ type Adapter interface {
   - 另外，注入的 hook 第一次要用户在 Codex 里点信任：`-c` 的信任记在用户的全局配置里，profile 的信任记在 profile 文件里；之后只要 hook 的命令不变就不用再点。
   - 所以第一版 Codex 和收编的会话一样：读对话记录看内容，读屏和按键回答对话框。Codex 修好嵌入模式以后，再改用 profile 注入 hook。
   - 反正 Codex 的 hook 本来也只能答「允许 / 拒绝」，提问和计划都答不了，第一版少的东西不多。
+- **herdr 报的 Codex 会话不可靠**（2026-10-30 实测）：几个 Codex 共用一个后台服务，herdr 的 Codex 集成在这个服务里运行，拿到的窗格 id 是最早启动服务的那个窗格。结果别的窗格新开的会话，会被报到那个窗格上。所以：
+  - herdr 报的会话，只有对话记录里的目录和窗格目录一致时才采用；
+  - 同一个会话同时对上两个窗格时，两个都不跟踪。宁可看不到，也不往错的窗格里打字。
+- **Codex 的对话记录**：`event_msg` 里的 `task_started`、`task_complete`、`turn_aborted` 标出每一轮，`item_completed` 是界面上显示的内容（用户消息、回答、命令、MCP 调用、网页搜索、看图）。`response_item` 是模型层的重复内容，不读。对话记录放在会话开始那天的目录里，会话可能连着跑好几天。
   - 不能用 `-c notify=…`：它会替换掉用户自己的 notify 配置。
 - **hook 出错时不要拒绝**：Claude 的 PermissionRequest hook 不要设 `onFailure: block`，否则 hook 一失败就变成「拒绝」，违反原则 3。
 - **Pi 的扩展只做观察和对话框代答**：不注册新工具，也不往用户的对话记录里写东西。
@@ -739,13 +743,14 @@ docs/
 | 5 | 网络：hub 的端口从外面和手机能不能连上；DNS-01 签证书 | macOS、Windows、iPhone、Android 都连上了（都开着代理）；DNS-01 在测试环境和正式环境都签成功 | 部署按第 14.1 节做 |
 | 6 | Telegram：bot 私聊里的话题、按钮、流式草稿 | 都能用，细节见第 10 节 | Telegram 按第 10 节做 |
 | 7 | M0 端到端（本机）：hub、daemon、命令行客户端，接真实的 herdr 和 Claude Code 2.1.308 | 新建会话、信任目录对话框（读屏卡片）、提问（hook 卡片）、按键回答、发消息、晚到的回答被拒、没人在线时交回终端，都通过。见 `m0.md` | 发现：Claude 在用户信任目录之前不写 `sessions/<pid>.json`，Bonfire 启动的会话改用命令行里的 `--session-id` 识别；信任对话框默认选中「No, exit」 |
+| 8 | Codex 0.165 接入（本机，经过部署好的 hub） | 认出已有的会话（包括跑了 4 天、对话记录在 4 天前目录里的）；审批对话框和「有新版本」对话框变成读屏卡片，按键回答成功；新建会话先用临时 id，第一轮开始后改成真实 id | 发现 herdr 报的 Codex 会话会张冠李戴（见第 5.3 节），改成只作参考 |
 
 ### 17.2 还没做
 
 | # | 验证什么 | 影响 |
 | --- | --- | --- |
-| 8 | FCM：在国内网络下（手机开着代理）能不能收到推送 | 放到 M1 做 Android App 时验证 |
-| 9 | Codex 新版本的嵌入模式是否修好；在别的机器上是否也有同样的问题 | 什么时候给 Codex 加 hook |
+| 9 | FCM：在国内网络下（手机开着代理）能不能收到推送 | 放到 M1 做 Android App 时验证 |
+| 10 | Codex 新版本的嵌入模式是否修好；在别的机器上是否也有同样的问题 | 什么时候给 Codex 加 hook |
 
 ## 18. 已定的决定
 

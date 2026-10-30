@@ -240,6 +240,10 @@ func TestDaemonSessionsAndState(t *testing.T) {
 		s := th.fleet.session(key)
 		return s != nil && s.State == pb.SessionState_SESSION_STATE_WORKING && s.Title == "fix"
 	})
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: "native", SessionId: "claude:a", History: "h1", Cursor: "1", Items: []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_TEXT, Text: "hi"}},
+	}}})
+	<-d.acks
 	// /clear: the pane now runs another session.
 	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:b", Agent: "claude", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
 	waitFor(t, "old session ended", func() bool {
@@ -473,4 +477,24 @@ func TestResolveRetriedAfterReconnect(t *testing.T) {
 	if r.GetResolution().GetAnswers() == nil {
 		t.Fatalf("the hub must send the kept answer again: %v", r)
 	}
+}
+
+func TestRenamedSessionReplacesTheOld(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "codex:pane-w1:p1", Agent: "codex", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_BLOCKED}))
+	waitFor(t, "provisional", func() bool { return th.fleet.session(th.skey("codex:pane-w1:p1")) != nil })
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "codex:s1", Agent: "codex", PaneId: "w1:p1", RenamedFrom: "codex:pane-w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	waitFor(t, "renamed", func() bool {
+		return th.fleet.session(th.skey("codex:s1")) != nil && th.fleet.session(th.skey("codex:pane-w1:p1")) == nil
+	})
+}
+
+func TestEndedEmptySessionIsDeleted(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "codex:pane-w1:p1", Agent: "codex", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_BLOCKED}))
+	waitFor(t, "session", func() bool { return th.fleet.session(th.skey("codex:pane-w1:p1")) != nil })
+	d.send(t, sessionsReport())
+	waitFor(t, "deleted", func() bool { return th.fleet.session(th.skey("codex:pane-w1:p1")) == nil })
 }

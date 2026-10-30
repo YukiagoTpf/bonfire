@@ -38,6 +38,10 @@ type Identity struct {
 	// The process runs with Bonfire's hooks (launched by us, not restored
 	// by a host restart).
 	HooksAttached bool
+	// The agent has not named its session yet (Codex before its first
+	// turn); SessionID is a stand-in derived from the pane. Once the real
+	// id appears, the session is renamed.
+	Provisional bool
 }
 
 // Transcript reads an agent's transcript incrementally.

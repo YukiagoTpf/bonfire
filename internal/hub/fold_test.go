@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -97,5 +98,59 @@ func TestState(t *testing.T) {
 		if got := state(c.s, c.online); got != c.want {
 			t.Errorf("case %d: got %v, want %v", i, got, c.want)
 		}
+	}
+}
+
+func TestFoldMarkerStartedTurn(t *testing.T) {
+	items := []*pb.Item{
+		{Seq: 1, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnStart: true, TsMs: 1000},
+		{Seq: 2, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "run the tests", TsMs: 1001},
+		{Seq: 3, Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolName: "exec", TsMs: 1500},
+		{Seq: 4, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "also lint", TsMs: 1600}, // steering
+		{Seq: 5, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: "All green.", TsMs: 2000},
+		{Seq: 6, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true, TsMs: 2100},
+	}
+	var f folder
+	turns, ended := f.apply(items)
+	if len(turns) != 1 || !ended {
+		t.Fatalf("turns %v ended %v", turns, ended)
+	}
+	tr := turns[0]
+	if tr.Prompt != "run the tests" || tr.Answer != "All green." || tr.State != pb.TurnState_TURN_STATE_DONE || tr.Stats.DurationMs != 1100 {
+		t.Fatalf("turn %v", tr)
+	}
+}
+
+func TestFoldCodexFixture(t *testing.T) {
+	b, err := codex.OpenTranscript("../agent/codex/testdata/session.jsonl", "", "").Read(1 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, it := range b.Items {
+		it.Seq = uint64(i + 1)
+	}
+	var f folder
+	got := map[string]*pb.Turn{}
+	var order []string
+	changed, _ := f.apply(b.Items)
+	for _, tr := range changed {
+		if got[tr.TurnId] == nil {
+			order = append(order, tr.TurnId)
+		}
+		got[tr.TurnId] = tr
+	}
+	if len(order) != 4 {
+		t.Fatalf("%d turns", len(order))
+	}
+	states := []pb.TurnState{pb.TurnState_TURN_STATE_DONE, pb.TurnState_TURN_STATE_DONE, pb.TurnState_TURN_STATE_INTERRUPTED, pb.TurnState_TURN_STATE_DONE}
+	for i, id := range order {
+		tr := got[id]
+		if tr.State != states[i] || tr.Prompt == "" {
+			t.Errorf("turn %d: state %v prompt %q", i, tr.State, tr.Prompt)
+		}
+	}
+	last := got[order[3]]
+	if last.Answer != "The logo is 256x256, which matches the guidelines." || last.Stats.Tools != 4 || last.Stats.Thinking != 1 {
+		t.Fatalf("last turn %v", last)
 	}
 }

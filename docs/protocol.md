@@ -425,6 +425,11 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |
 | `TerminalFrame`、`TerminalEnd` | `TerminalEnd` 带 `reason`：`taken`、`lease_expired`、`session_gone`、`error` |
 
+`SessionsChanged` 的列表里：
+
+- 带 `renamed_from` 的会话，是同一个会话换了 id（比如 Codex 第一轮开始前用的临时 id）。hub 删掉旧 id 的会话。
+- 消失的会话，hub 标成 `not_running`。如果 hub 上这个会话一条条目都没有，直接删掉。
+
 会话在跑的时候，daemon 一直把条目推给 hub，不管有没有人订阅。这样 hub 才能算状态、折叠轮次、决定推送，机器离线时也能在手机上看到历史。工具输出和图片照第 6.1 节截断或延迟加载。
 
 ### 11.3 交互怎么在机器和 hub 之间走

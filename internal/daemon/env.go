@@ -46,14 +46,15 @@ type Env struct {
 	requests chan func()
 	stopped  chan struct{} // closed when Run returns
 
-	mu       sync.Mutex
-	sessions map[string]*session // by session id
-	byPane   map[string]*session
-	uplink   Uplink
-	hostUp   bool
-	reported []byte // last SessionsReport, to skip duplicates
-	watched  []string
-	expected map[string]string // session id -> launcher, for our launches
+	mu        sync.Mutex
+	sessions  map[string]*session // by session id
+	byPane    map[string]*session
+	uplink    Uplink
+	hostUp    bool
+	reported  []byte // last SessionsReport, to skip duplicates
+	watched   []string
+	expected  map[string]string // session id or "pane:<id>" -> launcher, for our launches
+	ambiguous map[string]bool   // sessions seen in more than one pane
 }
 
 type session struct {
@@ -279,28 +280,52 @@ func (e *Env) reconcile(ctx context.Context) {
 		found = append(found, paneInfo{pane: p, agent: agents[p.PaneID], ident: id, ad: ad})
 	}
 
+	// One session in two panes means a misidentified pane. Track neither:
+	// writing into the wrong pane is worse than not seeing the session.
+	panesOf := map[string]int{}
+	for _, f := range found {
+		panesOf[f.ad.Kind()+":"+f.ident.SessionID]++
+	}
+
 	var events []*pb.Envelope
 	e.mu.Lock()
 	now := e.now()
 	live := map[string]bool{}
+	ambiguous := map[string]bool{}
 	for _, f := range found {
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
+		if panesOf[sid] > 1 {
+			ambiguous[sid] = true
+			continue
+		}
 		live[sid] = true
 		s := e.sessions[sid]
 		if s == nil {
 			// While attached, a new session reports from the start.
 			s = &session{id: sid, adapter: f.ad, synced: e.uplink != nil}
-			if name, ok := e.expected[sid]; ok {
-				s.launcher, s.launched = name, true
-				delete(e.expected, sid)
+			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
+				if name, ok := e.expected[key]; ok {
+					s.launcher, s.launched = name, true
+					delete(e.expected, key)
+				}
 			}
 			e.sessions[sid] = s
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
 		}
-		// The pane switched to a new session (e.g. /clear).
 		if old := e.byPane[f.pane.PaneID]; old != nil && old != s {
-			old.continued = sid
-			old.live = false
+			if old.ident != nil && old.ident.Provisional {
+				// The agent named its session: same session, new id.
+				delete(e.sessions, old.id)
+				s.renamed = old.id
+				if !s.launched {
+					s.launcher, s.launched = old.launcher, old.launched
+				}
+				e.log.Info("session named", "session", sid, "was", old.id)
+			} else {
+				// The pane switched to a new session (e.g. /clear).
+				old.continued = sid
+				old.live = false
+			}
 		}
 		e.byPane[f.pane.PaneID] = s
 		status := f.pane.AgentStatus
@@ -328,6 +353,12 @@ func (e *Env) reconcile(ctx context.Context) {
 			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, "", "")
 		}
 	}
+	for sid := range ambiguous {
+		if !e.ambiguous[sid] {
+			e.log.Warn("session seen in several panes; not tracking it", "session", sid)
+		}
+	}
+	e.ambiguous = ambiguous
 	for id, s := range e.sessions {
 		if !live[id] && s.live {
 			s.live = false
@@ -615,6 +646,30 @@ func (e *Env) lookup(sessionID string) (paneID string, ad agent.Adapter, ident *
 }
 
 // expectLaunch remembers which launcher started a session we launched.
+// expectPane remembers a launch whose session id is not known yet (Codex):
+// the session that shows up in the pane was started by us.
+func (e *Env) expectPane(paneID, launcher string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.byPane[paneID]; s != nil {
+		s.launcher, s.launched = launcher, true
+		return
+	}
+	e.expected[paneKey(paneID)] = launcher
+}
+
+func paneKey(paneID string) string { return "pane:" + paneID }
+
+// sessionInPane returns the id of the session running in a pane, or "".
+func (e *Env) sessionInPane(paneID string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.byPane[paneID]; s != nil && s.live {
+		return s.id
+	}
+	return ""
+}
+
 func (e *Env) expectLaunch(sessionID, launcher string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

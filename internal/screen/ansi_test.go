@@ -25,6 +25,16 @@ func TestParseStyles(t *testing.T) {
 	}
 }
 
+func TestParseBackground(t *testing.T) {
+	lines := Parse("\x1b[48;2;65;65;65m  panel\x1b[0m plain\n\x1b[44mblue\x1b[49m none")
+	if sp := lines[0].Spans; sp[0].BG != "48;2;65;65;65" || sp[1].BG != "" {
+		t.Fatalf("line 0 %+v", sp)
+	}
+	if sp := lines[1].Spans; sp[0].BG != "44" || sp[1].BG != "" {
+		t.Fatalf("line 1 %+v", sp)
+	}
+}
+
 func TestIsRule(t *testing.T) {
 	for s, want := range map[string]bool{
 		"──────────────────────": true,

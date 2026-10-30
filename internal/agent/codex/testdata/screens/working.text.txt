@@ -1,0 +1,51 @@
+╭─────────────────────────────────────────────────╮
+│ ✨ Update available! 0.165.0 -> 0.166.0         │
+│ Run brew upgrade --cask codex to update.        │
+│                                                 │
+│ See full release notes:                         │
+│ https://github.com/openai/codex/releases/latest │
+╰─────────────────────────────────────────────────╯
+
+
+  >_ OpenAI Codex (v0.165.0)
+     ~/scratch/scratch-codex/proj
+
+
+› Run this exact shell command and nothing else: touch /tmp/bonfire-codex-approval-test
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (3s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra xhigh · proj · master · Context 0% used · weekly 69% left
+  ← for agents · ? for shortcuts

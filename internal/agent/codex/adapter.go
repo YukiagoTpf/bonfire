@@ -1,0 +1,56 @@
+package codex
+
+import (
+	"errors"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/screen"
+)
+
+// Adapter implements agent.Adapter for Codex.
+type Adapter struct {
+	// Home is Codex's state directory (see Home).
+	Home string
+}
+
+var _ agent.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) Kind() string { return "codex" }
+
+func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Identity, error) {
+	id, err := Identify(a.Home, pane, info)
+	if err != nil {
+		return nil, err
+	}
+	return &agent.Identity{SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript, Provisional: id.Provisional}, nil
+}
+
+func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
+	return OpenTranscript(path, history, cursor)
+}
+
+func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }
+
+func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(ansi) }
+
+func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
+
+// Launch returns the launcher's command, with `resume <id>` to continue a
+// session. Codex cannot be told a session id up front, and gets no hooks in
+// this version (docs/architecture.md §5.3).
+func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
+	argv := append([]string(nil), req.Launcher.Command...)
+	if len(argv) == 0 {
+		argv = []string{"codex"}
+	}
+	if req.ResumeSessionID != "" {
+		argv = append(argv, "resume", req.ResumeSessionID)
+	}
+	return &agent.LaunchSpec{Argv: argv, Env: req.Launcher.Env, SessionID: req.ResumeSessionID}, nil
+}
+
+var errNoHooks = errors.New("codex sessions run without Bonfire hooks")
+
+func (a *Adapter) DecodeHook(raw []byte) (agent.Hook, error) { return nil, errNoHooks }

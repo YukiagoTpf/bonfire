@@ -309,7 +309,17 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	now := h.now().UnixMilli()
 	for _, skey := range h.sessionsOfLocked(m + "/" + r.EnvId + "/") {
 		s := h.sessions[skey]
-		if present[skey] || s.sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+		if present[skey] {
+			continue
+		}
+		// An ended session without a single item (e.g. one that never got
+		// past its first dialog) has nothing to show.
+		if h.emptyLocked(skey, s) {
+			delete(h.sessions, skey)
+			dels = append(dels, &pb.Deleted{Kind: kindSession, Key: skey})
+			continue
+		}
+		if s.sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
 			continue
 		}
 		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
@@ -321,6 +331,14 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		changed = append(changed, s.sum)
 	}
 	h.publishLocked(changed, dels)
+}
+
+// emptyLocked reports whether the hub holds no items for a session.
+func (h *Hub) emptyLocked(skey string, s *session) bool {
+	if err := h.streamLocked(skey, s); err != nil {
+		return false
+	}
+	return s.stream.NextSeq <= 1
 }
 
 // itemsReport appends a batch of transcript items if it continues where the

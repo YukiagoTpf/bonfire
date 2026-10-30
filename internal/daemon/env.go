@@ -477,6 +477,13 @@ func (e *Env) setHostUp(ctx context.Context, up bool) {
 	}
 }
 
+// Idle reports that herdr is not running and no session is known.
+func (e *Env) Idle() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.hostUp && len(e.sessions) == 0
+}
+
 // Info describes the environment for DaemonHello and EnvUpdate.
 func (e *Env) Info() *pb.EnvInfo {
 	e.mu.Lock()

@@ -6,18 +6,10 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"runtime"
-
-	"github.com/YukiagoTpf/bonfire/internal/agent"
-	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
-	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
-	"github.com/YukiagoTpf/bonfire/internal/agent/pi"
-	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
 
 // Paths under the Bonfire home directory.
@@ -41,66 +33,26 @@ func Run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 
-	sock := cfg.HerdrSocket
-	if sock == "" {
-		if sock, err = herdr.DefaultSocketPath(); err != nil {
-			return err
-		}
-	}
-	claudeDir, err := claude.ConfigDir()
+	st, err := buildStack("native", home, cfg, log)
 	if err != nil {
 		return err
 	}
-	codexHome, err := codex.Home()
-	if err != nil {
-		return err
-	}
-	piSessions, err := pi.SessionsDir()
-	if err != nil {
-		return err
-	}
-	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions}}
-
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate bonfire binary: %w", err)
-	}
-	hookCmd := hookCommand(runtime.GOOS, exe) + " hook"
-
-	hc := herdr.New(sock)
-	env := NewEnv("native", NewHerdrHost(hc), adapters, log)
-	ix := NewInteractions(env, adapters, log)
-	actions := NewActions(env, cfg, adapters, home, hookCmd, log)
-	dialogs := NewScreenDialogs(env, ix, actions, log)
-	herdrBin := cfg.HerdrPath
-	if herdrBin == "" {
-		if herdrBin, err = herdr.FindBinary(); err != nil {
-			log.Warn("terminal streams are off", "err", err)
-		}
-	}
-	terms := NewTerminals(env, hc, herdrBin, cfg.HerdrSocket, func(ctx context.Context, sid string) (string, error) {
-		paneID, _, err := actions.pane(ctx, sid)
-		return paneID, err
-	}, log)
-	local, err := ListenLocal(SocketPath(home), ix, log)
-	if err != nil {
-		return fmt.Errorf("daemon socket: %w", err)
-	}
-
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go env.Run(ctx)
-	go dialogs.Run(ctx)
-	go terms.Run(ctx)
-	go local.Serve(ctx)
+	st.run(ctx)
 
 	if creds == nil {
 		log.Warn("not paired with a hub (run `bonfire kindle`); hooks pass through to the terminal")
 		<-ctx.Done()
 		return nil
 	}
-	log.Info("bonfire daemon started", "hub", creds.HubURL, "herdr", sock)
-	err = NewHubLink(creds, env, ix, dialogs, actions, terms, log).Run(ctx)
+	log.Info("bonfire daemon started", "hub", creds.HubURL)
+	link := newHubLink(creds, st, log)
+	// WSL distributions this machine follows (docs/architecture.md §12.2).
+	if runtime.GOOS == "windows" {
+		link.remotes = NewWSL(home, log)
+	}
+	err = link.Run(ctx)
 	if errors.Is(err, errFatal) {
 		// Keep serving hooks (they pass through) rather than exit and get
 		// restarted by the service manager in a loop.

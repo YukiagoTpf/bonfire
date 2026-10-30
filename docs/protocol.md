@@ -465,9 +465,17 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 ### 11.4 WSL 环境
 
-- Windows 上的 daemon 用 `wsl.exe -d <发行版> -- bonfire env --stdio` 拉起 WSL 里的 daemon。
-- stdin / stdout 上传和第 11 节一样的 `Envelope`。因为管道上没有天然的消息边界，每帧前面加 4 字节的大端长度。
-- WSL 里的 daemon 只管一个环境，不自己连 hub，也没有自己的 token。Windows 上的 daemon 只按 `env_id` 转发。
+- Windows 上的 daemon 用 `wsl.exe -d <发行版> -e sh -lc '... bonfire env --stdio --id wsl:<发行版>'` 拉起 WSL 里的 daemon（环境 daemon）。
+- stdin / stdout 上传和第 11 节一样的 `Envelope`。因为管道上没有天然的消息边界，每帧前面加 4 字节的大端长度。stderr 是日志，Windows 上的 daemon 收进自己的日志。
+- WSL 里的 daemon 只管一个环境，不自己连 hub，也没有自己的 token。
+- 握手：环境 daemon 发 `DaemonHello`（`envs` 里只有它自己）；Windows 上的 daemon 回 `DaemonWelcome`，只带这个环境的游标。之后它就像连着 hub 一样上报。
+- 转发：
+  - hub 发来的请求和事件，按消息里的 `env_id` 或会话的 `env_id` 转给对应的环境；`TerminalKeepalive` 按环境拆开。
+  - `ResolveInteraction` 只有卡片 id：转给开这张卡片的环境（Windows 上的 daemon 记着每个环境的 `InteractionOpened`）。
+  - 环境 daemon 上报的事件原样转给 hub；`env_id` 不是它自己的，丢掉。
+  - 环境在睡：请求回 `env_offline`。
+- 环境 daemon 只在 Windows 上的 daemon 连着 hub 时运行，断线就结束，重连后再拉起。
+- 环境 daemon 结束时，Windows 上的 daemon 替它告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。
 
 ### 11.5 终端流
 

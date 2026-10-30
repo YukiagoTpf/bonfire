@@ -1,0 +1,197 @@
+package daemon
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"runtime"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
+	"github.com/YukiagoTpf/bonfire/internal/agent/pi"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// stack is one environment's machinery: its herdr, its cards and dialogs,
+// what clients may do there and its terminal streams. The hub's requests
+// for the environment end up here, whether it runs in this process or, for
+// WSL, in a bonfire inside the distribution (docs/protocol.md §11.4).
+type stack struct {
+	env     *Env
+	ix      *Interactions
+	dialogs *ScreenDialogs
+	actions *Actions
+	terms   *Terminals
+	local   *LocalServer
+}
+
+// buildStack sets up an environment on this computer: id names it to the
+// hub, home holds its socket and state.
+func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) {
+	sock := cfg.HerdrSocket
+	var err error
+	if sock == "" {
+		if sock, err = herdr.DefaultSocketPath(); err != nil {
+			return nil, err
+		}
+	}
+	claudeDir, err := claude.ConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	codexHome, err := codex.Home()
+	if err != nil {
+		return nil, err
+	}
+	piSessions, err := pi.SessionsDir()
+	if err != nil {
+		return nil, err
+	}
+	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions}}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	hookCmd := hookCommand(runtime.GOOS, exe) + " hook"
+
+	hc := herdr.New(sock)
+	s := &stack{env: NewEnv(id, NewHerdrHost(hc), adapters, log)}
+	s.ix = NewInteractions(s.env, adapters, log)
+	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
+	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
+	herdrBin := cfg.HerdrPath
+	if herdrBin == "" {
+		if herdrBin, err = herdr.FindBinary(); err != nil {
+			log.Warn("terminal streams are off", "err", err)
+		}
+	}
+	s.terms = NewTerminals(s.env, hc, herdrBin, cfg.HerdrSocket, func(ctx context.Context, sid string) (string, error) {
+		paneID, _, err := s.actions.pane(ctx, sid)
+		return paneID, err
+	}, log)
+	if s.local, err = ListenLocal(SocketPath(home), s.ix, log); err != nil {
+		return nil, err
+	}
+	log.Info("environment ready", "env", id, "herdr", sock)
+	return s, nil
+}
+
+// run follows herdr and serves hooks until ctx ends.
+func (s *stack) run(ctx context.Context) {
+	go s.env.Run(ctx)
+	go s.dialogs.Run(ctx)
+	if s.terms != nil {
+		go s.terms.Run(ctx)
+	}
+	if s.local != nil {
+		go s.local.Serve(ctx)
+	}
+}
+
+// info describes the environment for the hello.
+func (s *stack) info() *pb.EnvInfo {
+	info := s.env.Info()
+	info.Launchers = s.actions.ListLaunchers().GetLaunchers()
+	return info
+}
+
+// attach starts reporting to the hub (or the parent daemon), from the
+// hub's cursors.
+func (s *stack) attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
+	if err := s.env.Attach(ctx, up, cursors); err != nil {
+		return err
+	}
+	s.ix.SetUplink(ctx, up)
+	s.dialogs.SetUplink(ctx, up)
+	if s.terms != nil {
+		s.terms.SetUplink(up)
+	}
+	return nil
+}
+
+func (s *stack) detach(ctx context.Context) {
+	if s.terms != nil {
+		s.terms.SetUplink(nil)
+	}
+	s.dialogs.SetUplink(ctx, nil)
+	s.ix.SetUplink(ctx, nil)
+	s.env.Detach(ctx)
+}
+
+// HandleRequest carries out the hub's requests (docs/protocol.md §11).
+func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	switch b := req.Body.(type) {
+	case *pb.Envelope_StartSession:
+		r, err := s.actions.StartSession(ctx, b.StartSession)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: r}}, err)
+	case *pb.Envelope_SendMessage:
+		r, err := s.actions.SendMessage(ctx, b.SendMessage)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: r}}, err)
+	case *pb.Envelope_SendKeys:
+		return nil, s.actions.SendKeys(ctx, b.SendKeys)
+	case *pb.Envelope_Interrupt:
+		return nil, s.actions.Interrupt(ctx, b.Interrupt)
+	case *pb.Envelope_ResolveInteraction:
+		r := b.ResolveInteraction
+		if s.ix.Pending(r.GetInteractionId()) {
+			return nil, s.ix.Resolve(ctx, r.GetInteractionId(), r.GetResolution())
+		}
+		if handled, err := s.dialogs.Resolve(ctx, r.GetInteractionId(), r.GetResolution()); handled {
+			return nil, err
+		}
+		return nil, protocol.Errorf(protocol.CodeExpired, "interaction %s is gone", r.GetInteractionId())
+	case *pb.Envelope_ReadScreen:
+		r, err := s.actions.ReadScreen(ctx, b.ReadScreen)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_Screen{Screen: r}}, err)
+	case *pb.Envelope_ListLaunchers:
+		return &pb.Envelope{Body: &pb.Envelope_LauncherList{LauncherList: s.actions.ListLaunchers()}}, nil
+	case *pb.Envelope_SourceItemsRequest:
+		p, err := s.actions.SourceItems(b.SourceItemsRequest)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_SourceItemsPage{SourceItemsPage: p}}, err)
+	case *pb.Envelope_SourceItemFull:
+		it, err := s.actions.SourceItemFull(b.SourceItemFull)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_Item{Item: it}}, err)
+	case *pb.Envelope_TerminalOpen:
+		if s.terms == nil {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "no terminal streams")
+		}
+		st, err := s.terms.Open(ctx, b.TerminalOpen)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
+	}
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
+}
+
+// wrap returns the reply, or only the error if there is one.
+func wrap(env *pb.Envelope, err error) (*pb.Envelope, error) {
+	if err != nil {
+		return nil, err
+	}
+	return env, nil
+}
+
+// HandleEvent applies the hub's events.
+func (s *stack) HandleEvent(ctx context.Context, ev *pb.Envelope) {
+	if ack := ev.GetItemsAck(); ack != nil {
+		s.env.HandleItemsAck(ctx, ack)
+		return
+	}
+	if s.terms == nil {
+		return
+	}
+	switch b := ev.Body.(type) {
+	case *pb.Envelope_TerminalInput:
+		s.terms.Input(b.TerminalInput)
+	case *pb.Envelope_TerminalResize:
+		s.terms.Resize(b.TerminalResize)
+	case *pb.Envelope_TerminalScroll:
+		s.terms.Scroll(b.TerminalScroll)
+	case *pb.Envelope_TerminalClose:
+		s.terms.Close(b.TerminalClose.GetSession().GetSessionId())
+	case *pb.Envelope_TerminalKeepalive:
+		s.terms.Keepalive(b.TerminalKeepalive.GetSessions())
+	}
+}

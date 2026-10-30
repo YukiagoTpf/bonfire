@@ -23,6 +23,7 @@ const usage = `usage:
   bonfire daemon [-log <file>]                    run the daemon (foreground)
   bonfire install                                 run the daemon at login
   bonfire uninstall
+  bonfire wsl install|remove|list ...             follow WSL distributions (Windows)
   bonfire version
   bonfire hook --agent <agent> --event <event>   (called by agent hooks)
 
@@ -48,6 +49,10 @@ func main() {
 		exit(installCmd(os.Args[2:]))
 	case "uninstall":
 		exit(uninstallCmd(os.Args[2:]))
+	case "env":
+		exit(envCmd(os.Args[2:]))
+	case "wsl":
+		exit(wslCmd(os.Args[2:]))
 	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "start":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:

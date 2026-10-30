@@ -1,6 +1,7 @@
 //go:build windows
 
-package herdr
+// Package sysproc sets how child processes start.
+package sysproc
 
 import (
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 // createNoWindow keeps child processes from opening a console window.
 const createNoWindow = 0x08000000
 
-func hideWindow(cmd *exec.Cmd) {
+// HideWindow keeps a console program started by a GUI-subsystem daemon
+// from opening a window.
+func HideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow, HideWindow: true}
 }

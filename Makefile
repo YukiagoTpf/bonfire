@@ -16,9 +16,11 @@ build-linux:
 	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/linux-amd64/ ./cmd/...
 	GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/linux-arm64/ ./cmd/...
 
-# Windows: bin/windows-amd64/bonfire.exe (the hub does not run there).
+# Windows: bin/windows-amd64/bonfire.exe (the hub does not run there), and
+# bonfire-linux beside it for `bonfire wsl install`.
 build-windows:
 	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/windows-amd64/ ./cmd/bonfire
+	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/windows-amd64/bonfire-linux ./cmd/bonfire
 
 test:
 	go test -race ./...

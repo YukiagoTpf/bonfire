@@ -13,6 +13,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"google.golang.org/protobuf/reflect/protoreflect"
+
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/version"
@@ -28,25 +30,27 @@ const (
 )
 
 // HubLink keeps the machine connected to its hub and routes the hub's
-// requests to the environment.
+// requests to the environments: the one in this process and any served by
+// other processes (WSL).
 type HubLink struct {
 	creds   *Credentials
-	env     *Env
-	ix      *Interactions
-	dialogs *ScreenDialogs
-	actions *Actions
-	terms   *Terminals
+	native  *stack
+	remotes *WSL
 	log     *slog.Logger
 	// For tests: replaces the dialer's HTTP client.
 	httpClient *http.Client
 }
 
-// NewHubLink creates the hub connection manager.
+// NewHubLink creates the hub connection manager for one environment.
 func NewHubLink(creds *Credentials, env *Env, ix *Interactions, dialogs *ScreenDialogs, actions *Actions, terms *Terminals, log *slog.Logger) *HubLink {
+	return newHubLink(creds, &stack{env: env, ix: ix, dialogs: dialogs, actions: actions, terms: terms}, log)
+}
+
+func newHubLink(creds *Credentials, native *stack, log *slog.Logger) *HubLink {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &HubLink{creds: creds, env: env, ix: ix, dialogs: dialogs, actions: actions, terms: terms, log: log}
+	return &HubLink{creds: creds, native: native, log: log}
 }
 
 // errFatal ends reconnecting: the hub rejected this machine for good.
@@ -118,22 +122,15 @@ func (h *HubLink) session(ctx context.Context) error {
 	h.log.Info("connected to hub", "hub", welcome.GetHubId(), "machine", welcome.GetMachineId())
 
 	up := &connUplink{conn: conn}
-	if err := h.env.Attach(ctx, up, welcome.GetCursors()); err != nil {
+	cursors := welcome.GetCursors()
+	if err := h.native.attach(ctx, up, cursors); err != nil {
 		return err
 	}
-	h.ix.SetUplink(ctx, up)
-	h.dialogs.SetUplink(ctx, up)
-	if h.terms != nil {
-		h.terms.SetUplink(up)
-	}
+	h.remotes.attach(ctx, up, cursors)
 	defer func() {
-		if h.terms != nil {
-			h.terms.SetUplink(nil)
-		}
 		dctx := context.WithoutCancel(ctx)
-		h.dialogs.SetUplink(dctx, nil)
-		h.ix.SetUplink(dctx, nil)
-		h.env.Detach(dctx)
+		h.remotes.detach(dctx)
+		h.native.detach(dctx)
 	}()
 
 	select {
@@ -168,92 +165,85 @@ func (h *HubLink) classify(err error, runErr chan error) error {
 
 func (h *HubLink) hello() *pb.DaemonHello {
 	host, _ := os.Hostname()
-	info := h.env.Info()
-	info.Launchers = h.actions.ListLaunchers().GetLaunchers()
 	hello := &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,
 		DaemonVersion:   version.Version,
 		Hostname:        host,
-		Envs:            []*pb.EnvInfo{info},
+		Envs:            append([]*pb.EnvInfo{h.native.info()}, h.remotes.infos()...),
 	}
-	if h.terms != nil {
+	if h.native.terms != nil {
 		hello.Capabilities = append(hello.Capabilities, protocol.CapTerminal)
 	}
 	return hello
 }
 
-// HandleRequest routes the hub's requests (docs/protocol.md §11).
+// HandleRequest routes the hub's requests by environment
+// (docs/protocol.md §11).
 func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
-	switch b := req.Body.(type) {
-	case *pb.Envelope_StartSession:
-		s, err := h.actions.StartSession(ctx, b.StartSession)
-		return wrap(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: s}}, err)
-	case *pb.Envelope_SendMessage:
-		r, err := h.actions.SendMessage(ctx, b.SendMessage)
-		return wrap(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: r}}, err)
-	case *pb.Envelope_SendKeys:
-		return nil, h.actions.SendKeys(ctx, b.SendKeys)
-	case *pb.Envelope_Interrupt:
-		return nil, h.actions.Interrupt(ctx, b.Interrupt)
-	case *pb.Envelope_ResolveInteraction:
-		r := b.ResolveInteraction
-		if h.ix.Pending(r.GetInteractionId()) {
-			return nil, h.ix.Resolve(ctx, r.GetInteractionId(), r.GetResolution())
-		}
-		if handled, err := h.dialogs.Resolve(ctx, r.GetInteractionId(), r.GetResolution()); handled {
-			return nil, err
-		}
-		return nil, protocol.Errorf(protocol.CodeExpired, "interaction %s is gone", r.GetInteractionId())
-	case *pb.Envelope_ReadScreen:
-		s, err := h.actions.ReadScreen(ctx, b.ReadScreen)
-		return wrap(&pb.Envelope{Body: &pb.Envelope_Screen{Screen: s}}, err)
-	case *pb.Envelope_ListLaunchers:
-		return &pb.Envelope{Body: &pb.Envelope_LauncherList{LauncherList: h.actions.ListLaunchers()}}, nil
-	case *pb.Envelope_SourceItemsRequest:
-		p, err := h.actions.SourceItems(b.SourceItemsRequest)
-		return wrap(&pb.Envelope{Body: &pb.Envelope_SourceItemsPage{SourceItemsPage: p}}, err)
-	case *pb.Envelope_SourceItemFull:
-		it, err := h.actions.SourceItemFull(b.SourceItemFull)
-		return wrap(&pb.Envelope{Body: &pb.Envelope_Item{Item: it}}, err)
-	case *pb.Envelope_TerminalOpen:
-		if h.terms == nil {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "no terminal streams")
-		}
-		st, err := h.terms.Open(ctx, b.TerminalOpen)
-		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
+	if r := h.remoteFor(req); r != nil {
+		return r.call(ctx, req)
 	}
-	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
+	return h.native.HandleRequest(ctx, req)
 }
 
-// wrap returns the reply, or only the error if there is one.
-func wrap(env *pb.Envelope, err error) (*pb.Envelope, error) {
-	if err != nil {
-		return nil, err
-	}
-	return env, nil
-}
-
-// HandleEvent applies the hub's events.
+// HandleEvent routes the hub's events by environment.
 func (h *HubLink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
-	if ack := ev.GetItemsAck(); ack != nil {
-		h.env.HandleItemsAck(ctx, ack)
+	if ka := ev.GetTerminalKeepalive(); ka != nil && h.remotes != nil {
+		// One keepalive lists streams of every environment.
+		byEnv := map[string][]*pb.SessionRef{}
+		for _, ref := range ka.GetSessions() {
+			byEnv[ref.GetEnvId()] = append(byEnv[ref.GetEnvId()], ref)
+		}
+		for envID, refs := range byEnv {
+			part := &pb.Envelope{Body: &pb.Envelope_TerminalKeepalive{TerminalKeepalive: &pb.TerminalKeepalive{Sessions: refs}}}
+			if r := h.remotes.route(envID); r != nil {
+				r.notify(ctx, part)
+			} else {
+				h.native.HandleEvent(ctx, part)
+			}
+		}
 		return
 	}
-	if h.terms == nil {
+	if r := h.remoteFor(ev); r != nil {
+		r.notify(ctx, ev)
 		return
 	}
-	switch b := ev.Body.(type) {
-	case *pb.Envelope_TerminalInput:
-		h.terms.Input(b.TerminalInput)
-	case *pb.Envelope_TerminalResize:
-		h.terms.Resize(b.TerminalResize)
-	case *pb.Envelope_TerminalScroll:
-		h.terms.Scroll(b.TerminalScroll)
-	case *pb.Envelope_TerminalClose:
-		h.terms.Close(b.TerminalClose.GetSession().GetSessionId())
-	case *pb.Envelope_TerminalKeepalive:
-		h.terms.Keepalive(b.TerminalKeepalive.GetSessions())
+	h.native.HandleEvent(ctx, ev)
+}
+
+// remoteFor is the remote environment a message is for, or nil.
+func (h *HubLink) remoteFor(env *pb.Envelope) *remoteEnv {
+	if h.remotes == nil {
+		return nil
 	}
+	if r := env.GetResolveInteraction(); r != nil {
+		return h.remotes.owner(r.GetInteractionId())
+	}
+	return h.remotes.route(envOf(env))
+}
+
+// envOf is the environment a message names: its env_id, or its session's.
+func envOf(env *pb.Envelope) string {
+	m := env.ProtoReflect()
+	od := m.Descriptor().Oneofs().ByName("body")
+	if od == nil {
+		return ""
+	}
+	fd := m.WhichOneof(od)
+	if fd == nil || fd.Message() == nil {
+		return ""
+	}
+	body := m.Get(fd).Message()
+	fields := body.Descriptor().Fields()
+	if f := fields.ByName("env_id"); f != nil && f.Kind() == protoreflect.StringKind {
+		return body.Get(f).String()
+	}
+	if f := fields.ByName("session"); f != nil && f.Message() != nil && !f.IsList() {
+		if ref, ok := body.Get(f).Message().Interface().(*pb.SessionRef); ok {
+			return ref.GetEnvId()
+		}
+	}
+	return ""
 }
 
 type connUplink struct{ conn *protocol.Conn }

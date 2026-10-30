@@ -103,11 +103,23 @@ bin/bonfire install
   - Windows：任务计划程序里的 `Bonfire` 任务，登录时启动，日志在 `%USERPROFILE%\.bonfire\daemon.log`。要在登录了桌面的情况下装；从 SSH 装也行，任务由任务计划程序启动，SSH 断开不影响。
 - 当前环境里的 `BONFIRE_HOME`、`HTTPS_PROXY`、`NO_PROXY`、`CLAUDE_CONFIG_DIR` 会写进服务配置（macOS、Linux；Windows 的任务直接用用户的环境变量）。
 
-Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/bonfire.exe` 拷过去再运行上面两条命令。凭据在 Windows 上用 DPAPI 加密保存。
+Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/` 整个拷过去再运行上面两条命令。凭据在 Windows 上用 DPAPI 加密保存。
+
+### 2.1 WSL
+
+WSL 里的 herdr 是同一台机器的另一个环境，由 Windows 上的 daemon 带着，不用单独配对：
+
+```sh
+bonfire wsl install Ubuntu      # 在 Windows 上运行；用 bonfire.exe 旁边的 bonfire-linux
+bonfire wsl list
+```
+
+- 发行版在运行时，30 秒内出现在 App 里；没运行时显示「休眠」，Bonfire 不会去启动它。
+- 发行版里不要再单独运行 `bonfire install`。
 
 `bonfire uninstall` 去掉后台服务，配对和设置保留。
 
-### 2.1 命令行客户端
+### 2.2 命令行客户端
 
 调试用，也可以在没有 App 时用：
 

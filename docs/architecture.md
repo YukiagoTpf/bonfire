@@ -577,10 +577,14 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 - **启动**：Windows 上的 daemon 用 `wsl.exe -d <发行版> -- ~/.bonfire/bin/bonfire env --stdio` 拉起 WSL 里的 Linux 版 daemon，协议见 `protocol.md` 第 11.4 节。
   - WSL 里的 daemon 不自己连网，也没有自己的 token。
   - App 里显示成同一台机器下的另一个环境。
-- **安装**：`bonfire wsl install <发行版>` 把 Linux 版的二进制拷进 WSL。
+- **安装**：在 Windows 上运行 `bonfire wsl install <发行版>`：
+  - 把 Linux 版的二进制（默认是 `bonfire.exe` 旁边的 `bonfire-linux`）经 stdin 拷到发行版里的 `~/.bonfire/bin/bonfire`，不用转换路径；
+  - 把发行版记进 `~/.bonfire/wsl.json`（`bonfire wsl list`、`bonfire wsl remove` 管理）。daemon 每次看都重读，不用重启。
+  - WSL 里的 agent 由 Bonfire 启动时，hook 调的是 WSL 里的这个 bonfire，连它自己的本机 socket。
 - **用「跟随」模式**，不常驻，也不完全按需：
   - Windows 上的 daemon 每 30 秒看一次发行版有没有在运行（`wsl.exe --list --running`）。在运行就拉起环境 daemon；没运行就不碰它。
   - 环境 daemon 发现 herdr 没在跑、而且 10 分钟里没有会话，就自己退出，让 WSL 能正常休眠。
+  - 环境 daemon 结束以后，等一会儿再拉起：自己退出的等 2 分钟（让发行版有时间停下来），别的原因等 1 分钟。
   - App 里显示「休眠」，可以点「唤醒」：启动发行版和 herdr。
 
 ## 13. 配对、认证和安全

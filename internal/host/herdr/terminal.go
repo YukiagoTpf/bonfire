@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
 // Terminal streams are only reachable through the herdr command line
@@ -106,7 +108,7 @@ func StartTerminal(ctx context.Context, o TerminalOptions) (*Terminal, error) {
 		args = append(args, "--cols", strconv.Itoa(o.Cols), "--rows", strconv.Itoa(o.Rows))
 	}
 	cmd := exec.Command(o.Binary, args...)
-	hideWindow(cmd)
+	sysproc.HideWindow(cmd)
 	if o.Socket != "" {
 		cmd.Env = append(os.Environ(), "HERDR_SOCKET_PATH="+o.Socket)
 	}

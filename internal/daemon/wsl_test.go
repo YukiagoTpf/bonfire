@@ -1,0 +1,178 @@
+package daemon
+
+import (
+	"context"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// recUplink records what reaches the hub.
+type recUplink struct {
+	mu  sync.Mutex
+	evs []*pb.Envelope
+}
+
+func (u *recUplink) Notify(_ context.Context, ev *pb.Envelope) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.evs = append(u.evs, ev)
+	return nil
+}
+
+func (u *recUplink) has(f func(*pb.Envelope) bool) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.ContainsFunc(u.evs, f)
+}
+
+// newChildStack is the environment a bonfire inside WSL would serve.
+func newChildStack(t *testing.T, id string) (*stack, *fakeHost) {
+	t.Helper()
+	cfg, _, _ := claudeSetup(t, 0)
+	host := newFakeHost()
+	host.snap = herdr.Snapshot{
+		Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Label: "proj"}},
+		Tabs:       []herdr.Tab{{TabID: "w1:t1", Label: "1"}},
+		Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", Agent: "claude",
+			AgentStatus: herdr.StatusWorking, Cwd: "/home/me/proj"}},
+	}
+	host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 4242, Argv0: "claude", Argv: []string{"claude"}}}}
+	ad := []agent.Adapter{&claude.Adapter{ConfigDir: cfg}}
+	env := NewEnv(id, host, ad, nil)
+	ix := NewInteractions(env, ad, nil)
+	act := NewActions(env, &Config{Launchers: DefaultLaunchers()}, ad, t.TempDir(), "bonfire hook", nil)
+	return &stack{env: env, ix: ix, actions: act, dialogs: NewScreenDialogs(env, ix, act, nil)}, host
+}
+
+func TestWSLFollow(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	home := t.TempDir()
+	os.WriteFile(WSLList(home), []byte(`{"distros":["Ubuntu"]}`), 0o600)
+	const id = "wsl:Ubuntu"
+
+	child, childHost := newChildStack(t, id)
+	child.run(ctx)
+
+	// wsl.exe, played by pipes and serveParent.
+	var spawned atomic.Int32
+	var exit atomic.Value // func(): the current child exits on its own
+	w := NewWSL(home, nil)
+	w.every = 20 * time.Millisecond
+	w.running = func(context.Context) ([]string, error) { return []string{"Ubuntu"}, nil }
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	w.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	w.spawn = func(pctx context.Context, distro, envID string) (*envProcess, error) {
+		if distro != "Ubuntu" || envID != id {
+			t.Errorf("spawned %s as %s", distro, envID)
+		}
+		spawned.Add(1)
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		cctx, ccancel := context.WithCancel(pctx)
+		exit.Store(ccancel)
+		done := make(chan error, 1)
+		go func() {
+			done <- serveParent(cctx, child, inR, outW, nil)
+			outW.Close()
+		}()
+		return &envProcess{stdout: outR, stdin: inW, wait: func() error { err := <-done; ccancel(); return err }}, nil
+	}
+
+	native := newActionRig(t)
+	link := &HubLink{native: &stack{env: native.env, ix: native.ix, actions: native.act, dialogs: NewScreenDialogs(native.env, native.ix, native.act, nil)}, remotes: w, log: w.log}
+	if infos := w.infos(); len(infos) != 1 || infos[0].EnvId != id || infos[0].Status != pb.EnvStatus_ENV_STATUS_SLEEPING {
+		t.Fatalf("hello envs %v", infos)
+	}
+
+	up := &recUplink{}
+	w.attach(ctx, up, []*pb.ItemCursor{{EnvId: id, SessionId: "claude:s1"}, {EnvId: "native", SessionId: "x"}})
+	waitFor(t, "the WSL environment reports", func() bool {
+		return up.has(func(e *pb.Envelope) bool {
+			return e.GetEnvUpdate().GetEnv().GetEnvId() == id && e.GetEnvUpdate().GetEnv().GetStatus() == pb.EnvStatus_ENV_STATUS_ONLINE
+		}) && up.has(func(e *pb.Envelope) bool {
+			return e.GetSessionsReport().GetEnvId() == id && len(e.GetSessionsReport().GetSessions()) == 1
+		})
+	})
+
+	// Requests go to the environment they name, by env_id or session.
+	reply, err := link.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{EnvId: id}}})
+	if err != nil || len(reply.GetLauncherList().GetLaunchers()) == 0 {
+		t.Fatalf("launchers: %v, %v", reply, err)
+	}
+	ref := &pb.SessionRef{EnvId: id, SessionId: "claude:s1"}
+	if _, err := link.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_SendKeys{SendKeys: &pb.SendKeys{Session: ref, Keys: []string{"esc"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(childHost.sentLog(), func(s string) bool { return strings.Contains(s, "esc") }) {
+		t.Fatalf("keys did not reach WSL: %v", childHost.sentLog())
+	}
+	if len(native.host.sentLog()) != 0 {
+		t.Fatalf("keys reached the native environment: %v", native.host.sentLog())
+	}
+
+	// Cards are answered where they were opened; reports for another
+	// environment are dropped.
+	r := w.route(id)
+	r.HandleEvent(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{EnvId: id, Interaction: &pb.Interaction{Id: "ix_w"}}}})
+	if link.remoteFor(&pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{InteractionId: "ix_w"}}}) != r {
+		t.Fatal("the card's environment is not known")
+	}
+	if link.remoteFor(&pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{InteractionId: "ix_native"}}}) != nil {
+		t.Fatal("an unknown card went to WSL")
+	}
+	r.HandleEvent(ctx, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "native"}}})
+	if up.has(func(e *pb.Envelope) bool {
+		return e.GetSessionsReport() != nil && e.GetSessionsReport().GetEnvId() == "native"
+	}) {
+		t.Fatal("a WSL daemon reported for the native environment")
+	}
+
+	// It exits on its own: asleep, its sessions and cards gone, and no new
+	// one until the rest is over.
+	exit.Load().(context.CancelFunc)()
+	waitFor(t, "asleep", func() bool {
+		return up.has(func(e *pb.Envelope) bool {
+			return e.GetEnvUpdate().GetEnv().GetEnvId() == id && e.GetEnvUpdate().GetEnv().GetStatus() == pb.EnvStatus_ENV_STATUS_SLEEPING
+		}) && up.has(func(e *pb.Envelope) bool {
+			return e.GetSessionsReport() != nil && e.GetSessionsReport().GetEnvId() == id && len(e.GetSessionsReport().GetSessions()) == 0
+		}) && up.has(func(e *pb.Envelope) bool { return e.GetInteractionClosed().GetInteractionId() == "ix_w" })
+	})
+	_, err = link.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{EnvId: id}}})
+	if protocol.CodeOf(err) != protocol.CodeEnvOffline {
+		t.Fatalf("asleep: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := spawned.Load(); n != 1 {
+		t.Fatalf("restarted during the rest: %d", n)
+	}
+	clock.Add(int64(wslIdleRest + time.Second))
+	waitFor(t, "started again", func() bool { return spawned.Load() == 2 })
+
+	w.detach(ctx)
+}
+
+func TestParseDistros(t *testing.T) {
+	utf16le := []byte{0xFF, 0xFE}
+	for _, r := range "Ubuntu\r\nDebian\r\n" {
+		utf16le = append(utf16le, byte(r), 0)
+	}
+	for _, out := range [][]byte{utf16le, []byte("Ubuntu\nDebian\n")} {
+		if got := parseDistros(out); !slices.Equal(got, []string{"Ubuntu", "Debian"}) {
+			t.Errorf("%q: got %q", out, got)
+		}
+	}
+}

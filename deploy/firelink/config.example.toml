@@ -1,0 +1,28 @@
+# /etc/firelink/config.toml (docs/deploy.md)
+
+# Shown in apps to tell hubs apart.
+name = "home"
+# Any free port; 443 needs the capability lines in firelink.service.
+listen = ":8443"
+# How machines and phones reach the hub. Used in pairing commands.
+url = "https://hub.example.com:8443"
+data_dir = "/var/lib/firelink"
+
+[tls]
+# "acme": issue and renew a Let's Encrypt certificate over Cloudflare DNS-01
+#         (no web port needed).
+# "files": use cert_file and key_file, reloaded when they change.
+mode = "acme"
+# A Cloudflare API token with Zone.DNS edit on the domain's zone.
+cloudflare_token_file = "/etc/firelink/cloudflare-token"
+# Optional contact address for Let's Encrypt.
+#email = "you@example.com"
+# Default: the host in url. A wildcard like "*.example.com" keeps the hub's
+# name out of public certificate logs.
+#domains = ["hub.example.com"]
+# Let's Encrypt staging, for trying things out:
+#ca = "https://acme-staging-v02.api.letsencrypt.org/directory"
+
+#mode = "files"
+#cert_file = "/etc/firelink/cert.pem"
+#key_file = "/etc/firelink/key.pem"

@@ -19,6 +19,8 @@ const usage = `usage:
   bonfire kindle <hub url> <code>                 pair this machine with a hub
   bonfire kindle -device <hub url> <code>         pair the command-line client
   bonfire daemon                                  run the daemon (foreground)
+  bonfire install                                 run the daemon at login (macOS, Linux)
+  bonfire uninstall
   bonfire version
   bonfire hook --agent <agent> --event <event>   (called by agent hooks)
 
@@ -40,6 +42,10 @@ func main() {
 		exit(daemonCmd())
 	case "kindle":
 		exit(kindleCmd(os.Args[2:]))
+	case "install":
+		exit(installCmd(os.Args[2:]))
+	case "uninstall":
+		exit(uninstallCmd(os.Args[2:]))
 	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "launchers", "start":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:

@@ -1,0 +1,97 @@
+# 部署
+
+设计见 `architecture.md` 第 14 节。下面的 `hub.example.com`、`8443`、`my-mac` 都换成自己的。
+
+## 1. firelink（hub）
+
+一台有公网 IP 的 Linux 服务器，1 核 2 GB 内存就够。
+
+### 1.1 准备
+
+- **域名**：一条 A 记录指向服务器。
+- **端口**：任选一个空闲端口。443 被占了就用 8443 之类。防火墙放行这个端口。
+- **证书**（二选一）：
+  - **ACME**（推荐）：用 Cloudflare 的 DNS-01 签 Let's Encrypt 证书，不需要 80、443 端口。要一个 Cloudflare API token，权限是这个域名所在 zone 的「DNS 编辑」。
+  - **证书文件**：自己签好放到服务器上。文件变了 hub 会自动重新加载。
+
+### 1.2 安装
+
+在本机交叉编译，传到服务器：
+
+```sh
+make build-linux     # bin/linux-amd64/、bin/linux-arm64/
+scp bin/linux-amd64/firelink deploy/firelink/firelink.service deploy/firelink/config.example.toml server:/tmp/
+```
+
+在服务器上（root）：
+
+```sh
+install -m 755 /tmp/firelink /usr/local/bin/firelink
+useradd --system --home /var/lib/firelink --shell /usr/sbin/nologin firelink
+install -d -m 750 -o root -g firelink /etc/firelink
+install -m 640 -o root -g firelink /tmp/config.example.toml /etc/firelink/config.toml
+# 编辑 /etc/firelink/config.toml：name、listen、url、tls
+
+# ACME 用的 Cloudflare token，只给 firelink 读
+install -m 640 -o root -g firelink /dev/null /etc/firelink/cloudflare-token
+# 把 token 写进去（一行），别留在 shell 历史里
+
+install -m 644 /tmp/firelink.service /etc/systemd/system/firelink.service
+systemctl daemon-reload
+install -d -m 700 -o firelink -g firelink /var/lib/firelink
+sudo -u firelink firelink init -config /etc/firelink/config.toml
+systemctl enable --now firelink
+journalctl -u firelink -f        # 第一次启动会签证书，约 15 秒
+curl https://hub.example.com:8443/v1/health   # {"ok":true}
+```
+
+### 1.3 日常
+
+管理命令都以 `firelink` 用户运行（数据库只有它能读写）：
+
+```sh
+alias fl='sudo -u firelink firelink -config /etc/firelink/config.toml'
+fl kindle machine my-mac     # 加机器，打印给那台机器运行的命令
+fl kindle device phone       # 加设备（App 扫码，或者命令行客户端）
+fl kindle device ipad -limited
+fl devices
+fl revoke <设备 id>          # 一分钟内断开它的连接
+```
+
+- **升级**：替换 `/usr/local/bin/firelink`，`systemctl restart firelink`。
+- **备份**：`/var/lib/firelink/hub.db`（SQLite，WAL 模式；停服务后复制，或者用 `sqlite3 .backup`）。证书和 ACME 账号在 `/var/lib/firelink/acme/`，丢了会重新签。
+
+## 2. bonfire（每台机器）
+
+需要 herdr 0.9.2 或更新的版本，以及要接入的 agent（Claude Code 等）。
+
+```sh
+make build                              # 或者 make build-linux 后拷过去
+bin/bonfire kindle https://hub.example.com:8443 <一次性码>   # 码来自 fl kindle machine
+bin/bonfire install
+```
+
+`bonfire install` 做三件事：
+
+- 把自己复制到 `~/.bonfire/bin/bonfire`。以后升级就是用新版本再运行一次 `bonfire install`。
+- 写后台服务并立即启动：
+  - macOS：`~/Library/LaunchAgents/bonfire.daemon.plist`，日志在 `~/.bonfire/daemon.log`。
+  - Linux：`~/.config/systemd/user/bonfire.service`，日志用 `journalctl --user -u bonfire`。服务器上要开 linger（`sudo loginctl enable-linger $USER`），否则退出登录后会被停掉。
+- 当前环境里的 `BONFIRE_HOME`、`HTTPS_PROXY`、`NO_PROXY`、`CLAUDE_CONFIG_DIR` 会写进服务配置。
+
+`bonfire uninstall` 去掉后台服务，配对和设置保留。
+
+### 2.1 命令行客户端
+
+调试用，也可以在没有 App 时用：
+
+```sh
+bonfire kindle -device https://hub.example.com:8443 <一次性码>   # 码来自 fl kindle device
+bonfire fleet
+bonfire watch <会话>
+bonfire                 # 不带参数：列出全部命令
+```
+
+## 3. 手机上的代理
+
+手机连 hub 是直连还是走代理，取决于代理软件的分流规则。跨境直连可能不稳，建议给 hub 的域名加一条明确的规则（`architecture.md` 第 14.1 节）。

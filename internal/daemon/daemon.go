@@ -78,6 +78,13 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "herdr", sock)
 	err = NewHubLink(creds, env, ix, dialogs, actions, log).Run(ctx)
+	if errors.Is(err, errFatal) {
+		// Keep serving hooks (they pass through) rather than exit and get
+		// restarted by the service manager in a loop.
+		log.Error("running without a hub until restarted; pair again with `bonfire kindle` if this machine was revoked", "err", err)
+		<-ctx.Done()
+		return nil
+	}
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}

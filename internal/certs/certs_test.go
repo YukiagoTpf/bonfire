@@ -16,10 +16,14 @@ import (
 )
 
 func selfSigned(t *testing.T, host string, notAfter time.Time) (certPEM, keyPEM []byte) {
+	return selfSignedNames(t, []string{host}, notAfter)
+}
+
+func selfSignedNames(t *testing.T, names []string, notAfter time.Time) (certPEM, keyPEM []byte) {
 	t.Helper()
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: names[0]}, DNSNames: names,
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: notAfter,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
@@ -41,6 +45,11 @@ func TestFresh(t *testing.T) {
 	}
 	if fresh(&cert, []string{"other.example.com"}) {
 		t.Fatal("a certificate for another name is not fresh")
+	}
+	c, k = selfSignedNames(t, []string{"*.example.com"}, time.Now().Add(60*24*time.Hour))
+	cert, _ = tls.X509KeyPair(c, k)
+	if !fresh(&cert, []string{"*.example.com"}) {
+		t.Fatal("a wildcard certificate covers its own wildcard")
 	}
 	c, k = selfSigned(t, "hub.example.com", time.Now().Add(10*24*time.Hour))
 	cert, _ = tls.X509KeyPair(c, k)

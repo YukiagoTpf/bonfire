@@ -18,6 +18,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -96,8 +98,11 @@ func (a *ACME) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return nil, errors.New("no certificate yet")
 }
 
-func (a *ACME) certPath() string { return filepath.Join(a.Dir, a.Domains[0]+".crt") }
-func (a *ACME) keyPath() string  { return filepath.Join(a.Dir, a.Domains[0]+".key") }
+func (a *ACME) certPath() string { return filepath.Join(a.Dir, fileName(a.Domains[0])+".crt") }
+func (a *ACME) keyPath() string  { return filepath.Join(a.Dir, fileName(a.Domains[0])+".key") }
+
+// fileName keeps "*" out of file names.
+func fileName(domain string) string { return strings.ReplaceAll(domain, "*", "_wildcard") }
 
 // Ensure loads the stored certificate and obtains a new one when it is
 // missing, for other domains, or close to expiry.
@@ -165,7 +170,8 @@ func fresh(c *tls.Certificate, domains []string) bool {
 		return false
 	}
 	for _, d := range domains {
-		if leaf.VerifyHostname(d) != nil {
+		// A wildcard is not a host name; it must be listed as is.
+		if !slices.Contains(leaf.DNSNames, d) && leaf.VerifyHostname(d) != nil {
 			return false
 		}
 	}

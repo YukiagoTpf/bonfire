@@ -1,0 +1,233 @@
+package main
+
+// `bonfire install` runs the daemon in the background at login
+// (docs/architecture.md §14.2): a LaunchAgent on macOS, a systemd user
+// service on Linux.
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/YukiagoTpf/bonfire/internal/daemon"
+)
+
+const (
+	launchdLabel = "bonfire.daemon"
+	systemdUnit  = "bonfire.service"
+)
+
+func installCmd(args []string) error {
+	home, err := daemon.Home()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(daemon.CredentialsPath(home)); err != nil {
+		fmt.Println("Note: not paired with a hub yet; the daemon runs locally until you run `bonfire kindle`.")
+	}
+	exe, err := installBinary(home)
+	if err != nil {
+		return err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return installLaunchd(home, exe)
+	case "linux":
+		return installSystemd(home, exe)
+	}
+	return fmt.Errorf("bonfire install does not support %s yet", runtime.GOOS)
+}
+
+func uninstallCmd(args []string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		plist, err := launchdPlistPath()
+		if err != nil {
+			return err
+		}
+		exec.Command("launchctl", "bootout", launchdTarget()).Run()
+		if err := os.Remove(plist); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	case "linux":
+		exec.Command("systemctl", "--user", "disable", "--now", systemdUnit).Run()
+		unit, err := systemdUnitPath()
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(unit); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		exec.Command("systemctl", "--user", "daemon-reload").Run()
+	default:
+		return fmt.Errorf("bonfire uninstall does not support %s yet", runtime.GOOS)
+	}
+	fmt.Println("The daemon no longer starts at login. Pairing and settings stay in place.")
+	return nil
+}
+
+// installBinary copies this binary to <home>/bin/bonfire, so the service
+// and the agents' hooks keep working when the build directory changes.
+// Running `bonfire install` from a newer build upgrades it.
+func installBinary(home string) (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(home, "bin", "bonfire")
+	if same, _ := filepath.EvalSymlinks(dst); same == self {
+		return dst, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return "", err
+	}
+	src, err := os.Open(self)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	tmp := dst + ".new"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(out, src); err != nil {
+		out.Close()
+		return "", err
+	}
+	if err := out.Close(); err != nil {
+		return "", err
+	}
+	// Rename over the old binary: a running daemon keeps its open copy.
+	return dst, os.Rename(tmp, dst)
+}
+
+// serviceEnv passes on settings the daemon needs that a login session may
+// not have.
+func serviceEnv() map[string]string {
+	env := map[string]string{}
+	for _, k := range []string{"BONFIRE_HOME", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "CLAUDE_CONFIG_DIR"} {
+		if v := os.Getenv(k); v != "" {
+			env[k] = v
+		}
+	}
+	return env
+}
+
+// --- macOS
+
+func launchdPlistPath() (string, error) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(h, "Library", "LaunchAgents", launchdLabel+".plist"), nil
+}
+
+func launchdTarget() string { return fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel) }
+
+func installLaunchd(home, exe string) error {
+	plist, err := launchdPlistPath()
+	if err != nil {
+		return err
+	}
+	logFile := filepath.Join(home, "daemon.log")
+	var env strings.Builder
+	for k, v := range serviceEnv() {
+		fmt.Fprintf(&env, "\t\t<key>%s</key><string>%s</string>\n", html.EscapeString(k), html.EscapeString(v))
+	}
+	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>%s</string>
+	<key>ProgramArguments</key>
+	<array><string>%s</string><string>daemon</string></array>
+	<key>EnvironmentVariables</key>
+	<dict>
+%s	</dict>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>10</integer>
+	<key>StandardOutPath</key><string>%s</string>
+	<key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+`, launchdLabel, html.EscapeString(exe), env.String(), html.EscapeString(logFile), html.EscapeString(logFile))
+	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(plist, []byte(body), 0o644); err != nil {
+		return err
+	}
+	// Reload: bootout fails harmlessly when it was not loaded.
+	exec.Command("launchctl", "bootout", launchdTarget()).Run()
+	if out, err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), plist).CombinedOutput(); err != nil {
+		return fmt.Errorf("launchctl bootstrap: %v: %s", err, bytes.TrimSpace(out))
+	}
+	fmt.Printf("Installed %s; the daemon runs now and at login. Log: %s\n", plist, logFile)
+	return nil
+}
+
+// --- Linux
+
+func systemdUnitPath() (string, error) {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(h, ".config")
+	}
+	return filepath.Join(dir, "systemd", "user", systemdUnit), nil
+}
+
+func installSystemd(home, exe string) error {
+	unit, err := systemdUnitPath()
+	if err != nil {
+		return err
+	}
+	var env strings.Builder
+	for k, v := range serviceEnv() {
+		fmt.Fprintf(&env, "Environment=%q\n", k+"="+v)
+	}
+	body := fmt.Sprintf(`[Unit]
+Description=Bonfire daemon
+After=network-online.target
+
+[Service]
+ExecStart=%q daemon
+%sRestart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+`, exe, env.String())
+	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(unit, []byte(body), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", systemdUnit}, {"restart", systemdUnit}} {
+		if out, err := exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput(); err != nil {
+			return fmt.Errorf("systemctl --user %s: %v: %s", strings.Join(args, " "), err, bytes.TrimSpace(out))
+		}
+	}
+	fmt.Printf("Installed %s; the daemon runs now and at login. Log: journalctl --user -u bonfire\n", unit)
+	if out, _ := exec.Command("loginctl", "show-user", os.Getenv("USER"), "--property=Linger").Output(); !bytes.Contains(out, []byte("Linger=yes")) {
+		fmt.Println("To keep it running after you log out (e.g. on a server): sudo loginctl enable-linger " + os.Getenv("USER"))
+	}
+	return nil
+}

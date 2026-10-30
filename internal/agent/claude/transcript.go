@@ -3,139 +3,29 @@
 package claude
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"hash/crc32"
-	"io"
-	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/jsonl"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-// Transcript reads a Claude Code transcript (one JSON record per line)
-// incrementally. Claude only appends to it.
-type Transcript struct {
-	Path    string
-	offset  int64
-	history string
-}
+// Transcript reads a Claude Code transcript incrementally.
+type Transcript = jsonl.Reader
 
 // OpenTranscript prepares to read path. If history matches the file, reading
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
-	t := &Transcript{Path: path, history: history}
-	if off, err := strconv.ParseInt(cursor, 10, 64); err == nil && history != "" {
-		t.offset = off
-	}
-	return t
+	return jsonl.Open(path, "c1", history, cursor, parseLine)
 }
 
-// History identifies the file's content; it changes if the file is replaced.
-func (t *Transcript) History() string { return t.history }
-
-// Cursor is the byte offset of the next unread line.
-func (t *Transcript) Cursor() string { return strconv.FormatInt(t.offset, 10) }
-
-// Read returns the records appended since the last call, up to roughly
-// budget bytes of complete lines. A trailing partial line is left for later.
-func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
-	f, err := os.Open(t.Path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	batch := &agent.Batch{}
-	first, err := readFirstLine(f)
-	if err != nil {
-		return nil, err
-	}
-	if first == nil {
-		return batch, nil // empty file
-	}
-	hist := fmt.Sprintf("c1-%08x", crc32.ChecksumIEEE(first))
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if hist != t.history || st.Size() < t.offset {
-		batch.Reset = t.history != "" || t.offset != 0
-		t.history, t.offset = hist, 0
-	}
-
-	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
-		return nil, err
-	}
-	r := bufio.NewReaderSize(f, 256<<10)
-	var read int64
-	for read < budget {
-		line, err := r.ReadBytes('\n')
-		if errors.Is(err, io.EOF) {
-			break // partial or no line: wait for the rest
-		}
-		if err != nil {
-			return nil, err
-		}
-		off := t.offset
-		t.offset += int64(len(line))
-		read += int64(len(line))
-		items, title := parseLine(bytes.TrimSpace(line), off)
-		batch.Items = append(batch.Items, items...)
-		if title != "" {
-			batch.Title = title
-		}
-	}
-	batch.Cursor = t.Cursor()
-	return batch, nil
-}
-
-func readFirstLine(f *os.File) ([]byte, error) {
-	r := bufio.NewReader(f)
-	line, err := r.ReadBytes('\n')
-	if errors.Is(err, io.EOF) {
-		return nil, nil // no complete first line yet
-	}
-	if _, serr := f.Seek(0, io.SeekStart); serr != nil {
-		return nil, serr
-	}
-	return line, err
-}
-
-// ReadItemAt re-reads the line at a byte offset, for full text on demand.
-// source is Item.source ("o<offset>#<block>").
+// ReadItemAt re-reads one item for its full text. source is Item.source
+// ("o<offset>#<block>").
 func ReadItemAt(path, source string) (*pb.Item, error) {
-	var off int64
-	var block int
-	if _, err := fmt.Sscanf(source, "o%d#%d", &off, &block); err != nil {
-		return nil, fmt.Errorf("bad source %q", source)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		return nil, err
-	}
-	line, err := bufio.NewReader(f).ReadBytes('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
-	}
-	items, _ := parseLine(bytes.TrimSpace(line), off)
-	for _, it := range items {
-		if it.Source == source {
-			return it, nil
-		}
-	}
-	return nil, fmt.Errorf("no item at %s", source)
+	return jsonl.ReadAt(path, source, parseLine)
 }
 
 // --- record parsing
@@ -198,7 +88,7 @@ func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
 	n := 0
 	add := func(it *pb.Item) {
 		it.TsMs = ts
-		it.Source = fmt.Sprintf("o%d#%d", off, n)
+		it.Source = jsonl.Source(off, n)
 		n++
 		items = append(items, it)
 	}

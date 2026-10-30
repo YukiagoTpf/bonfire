@@ -1,52 +1,13 @@
 package claude
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
-	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
-
-// ScreenState is what the visible screen says about Claude Code's input.
-type ScreenState struct {
-	// A dialog holds the keyboard; nil if none.
-	Dialog *Dialog
-	// The prompt box is on screen.
-	InputVisible bool
-	// Text typed into the prompt box but not sent. Gray suggestions are not
-	// drafts.
-	Draft      string
-	DraftLines int
-}
-
-// Dialog is a selection dialog parsed from the screen.
-type Dialog struct {
-	Header   string
-	Question string
-	Detail   string
-	Options  []DialogOption
-	// Index into Options of the highlighted option.
-	Cursor   int
-	Numbered bool
-	// Hash of header, question and option labels, without the cursor.
-	Rev string
-}
-
-type DialogOption struct {
-	// "1", "2", ... for numbered options; "o1", "o2", ... otherwise.
-	Key    string
-	Label  string
-	Detail string
-	// "", "type_something" (opens a text field) or "chat".
-	Kind string
-	// "on" / "off" for checkbox options, "" otherwise.
-	Check string
-}
 
 var (
 	optionRe   = regexp.MustCompile(`^(\s*)(?:❯\s+)?(\d+)\.\s+(.*\S)\s*$`)
@@ -57,13 +18,13 @@ var (
 // ParseScreen reads an ANSI screen (pane.read format "ansi", source
 // "visible"). Plain text works too, but then every prompt-box text counts as
 // a draft because gray suggestions cannot be told apart.
-func ParseScreen(ansi string) *ScreenState {
+func ParseScreen(ansi string) *screen.State {
 	lines := screen.Parse(ansi)
 	texts := make([]string, len(lines))
 	for i, l := range lines {
 		texts[i] = strings.TrimRight(l.Text(), "  ")
 	}
-	st := &ScreenState{}
+	st := &screen.State{}
 	inputAt := findInputBox(texts)
 	if d := findDialog(texts, inputAt); d != nil {
 		st.Dialog = d
@@ -120,14 +81,14 @@ func readDraft(lines []screen.Line, texts []string, at int) (string, int) {
 }
 
 // findDialog looks for a selection dialog below any prompt box.
-func findDialog(texts []string, inputAt int) *Dialog {
+func findDialog(texts []string, inputAt int) *screen.Dialog {
 	if d := findNumbered(texts, inputAt); d != nil {
 		return d
 	}
 	return findList(texts, inputAt)
 }
 
-func findNumbered(texts []string, inputAt int) *Dialog {
+func findNumbered(texts []string, inputAt int) *screen.Dialog {
 	// The last numbered option on screen, below the prompt box.
 	last := -1
 	for i := len(texts) - 1; i > inputAt && i >= len(texts)-40; i-- {
@@ -153,11 +114,11 @@ func findNumbered(texts []string, inputAt int) *Dialog {
 		}
 		break
 	}
-	d := &Dialog{Numbered: true, Cursor: -1}
+	d := &screen.Dialog{Numbered: true, Cursor: -1}
 	for i := first; i <= last+3 && i < len(texts); i++ {
 		t := texts[i]
 		if m := optionRe.FindStringSubmatch(t); m != nil {
-			opt := DialogOption{Key: m[2]}
+			opt := screen.DialogOption{Key: m[2]}
 			opt.Label, opt.Detail = splitDetail(m[3])
 			if c := checkboxRe.FindStringSubmatch(opt.Label); c != nil {
 				opt.Check, opt.Label = "off", c[2]
@@ -185,13 +146,13 @@ func findNumbered(texts []string, inputAt int) *Dialog {
 		return nil // a numbered list in the output, not a dialog
 	}
 	d.Question, d.Header, d.Detail = describe(texts, first, inputAt)
-	d.Rev = rev(d)
+	d.Rev = d.ComputeRev()
 	return d
 }
 
 // findList handles dialogs whose options carry no numbers (the folder trust
 // prompt): a block of lines right above a footer, one marked with ❯.
-func findList(texts []string, inputAt int) *Dialog {
+func findList(texts []string, inputAt int) *screen.Dialog {
 	footer := -1
 	for i := len(texts) - 1; i > inputAt && i >= len(texts)-6; i-- {
 		if footerRe.MatchString(texts[i]) {
@@ -210,7 +171,7 @@ func findList(texts []string, inputAt int) *Dialog {
 	for first-1 > inputAt && strings.TrimSpace(texts[first-1]) != "" && !screen.IsRule(texts[first-1]) {
 		first--
 	}
-	d := &Dialog{Cursor: -1}
+	d := &screen.Dialog{Cursor: -1}
 	for i := first; i <= end; i++ {
 		t := strings.TrimSpace(texts[i])
 		if strings.HasPrefix(t, "❯") {
@@ -218,13 +179,13 @@ func findList(texts []string, inputAt int) *Dialog {
 			t = strings.TrimSpace(strings.TrimPrefix(t, "❯"))
 		}
 		label, detail := splitDetail(t)
-		d.Options = append(d.Options, DialogOption{Key: fmt.Sprintf("o%d", len(d.Options)+1), Label: label, Detail: detail, Kind: optionKind(label)})
+		d.Options = append(d.Options, screen.DialogOption{Key: fmt.Sprintf("o%d", len(d.Options)+1), Label: label, Detail: detail, Kind: optionKind(label)})
 	}
 	if d.Cursor < 0 || len(d.Options) < 2 {
 		return nil
 	}
 	d.Question, d.Header, d.Detail = describe(texts, first, inputAt)
-	d.Rev = rev(d)
+	d.Rev = d.ComputeRev()
 	return d
 }
 
@@ -276,47 +237,6 @@ func describe(texts []string, optionsStart, inputAt int) (question, header, deta
 		detail = string([]rune(detail)[:2000]) + "…"
 	}
 	return question, header, detail
-}
-
-// KeysFor returns the keys that pick an option: arrows from the current
-// cursor, then Enter. For a "type_something" option the caller then types
-// the text and presses Enter.
-func (d *Dialog) KeysFor(key string) ([]string, error) {
-	target := -1
-	for i, o := range d.Options {
-		if o.Key == key {
-			target = i
-		}
-	}
-	if target < 0 {
-		return nil, fmt.Errorf("no option %q", key)
-	}
-	var keys []string
-	for i := d.Cursor; i < target; i++ {
-		keys = append(keys, "down")
-	}
-	for i := d.Cursor; i > target; i-- {
-		keys = append(keys, "up")
-	}
-	return append(keys, "enter"), nil
-}
-
-// Proto converts the dialog for an interaction card.
-func (d *Dialog) Proto() *pb.Dialog {
-	out := &pb.Dialog{Header: d.Header, Question: d.Question, Detail: d.Detail, Rev: d.Rev}
-	for _, o := range d.Options {
-		out.Options = append(out.Options, &pb.DialogOption{Key: o.Key, Label: o.Label, Detail: o.Detail, Kind: o.Kind})
-	}
-	return out
-}
-
-func rev(d *Dialog) string {
-	h := sha256.New()
-	h.Write([]byte(d.Header + "\x00" + d.Question))
-	for _, o := range d.Options {
-		h.Write([]byte("\x00" + o.Key + "\x01" + o.Label + "\x01" + o.Check))
-	}
-	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
 func optionKind(label string) string {

@@ -16,19 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
-
-// Batch is what one Read returns.
-type Batch struct {
-	Items []*pb.Item
-	// Latest session title seen in this batch, if any.
-	Title string
-	// Byte offset after the last complete line read so far.
-	Cursor string
-	// The file was replaced or truncated; Items start from the beginning.
-	Reset bool
-}
 
 // Transcript reads a Claude Code transcript (one JSON record per line)
 // incrementally. Claude only appends to it.
@@ -56,14 +46,14 @@ func (t *Transcript) Cursor() string { return strconv.FormatInt(t.offset, 10) }
 
 // Read returns the records appended since the last call, up to roughly
 // budget bytes of complete lines. A trailing partial line is left for later.
-func (t *Transcript) Read(budget int64) (*Batch, error) {
+func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
 	f, err := os.Open(t.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 
-	batch := &Batch{}
+	batch := &agent.Batch{}
 	first, err := readFirstLine(f)
 	if err != nil {
 		return nil, err

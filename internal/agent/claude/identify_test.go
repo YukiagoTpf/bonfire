@@ -3,8 +3,10 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
 
@@ -71,5 +73,39 @@ func TestIdentify(t *testing.T) {
 func TestFindTranscriptRejectsPaths(t *testing.T) {
 	if _, err := FindTranscript(t.TempDir(), "/x", "../../etc/passwd"); err == nil {
 		t.Fatal("session ids with path separators must be rejected")
+	}
+}
+
+func TestAdapterLaunchAndHooksAttached(t *testing.T) {
+	cfg, state := t.TempDir(), t.TempDir()
+	a := &Adapter{ConfigDir: cfg}
+	spec, err := a.Launch(agent.LaunchRequest{
+		Launcher:    agent.Launcher{Name: "claude", Agent: "claude", Command: []string{"claude", "--dangerously-skip-permissions"}},
+		SessionID:   "11111111-2222-3333-4444-555555555555",
+		HookCommand: `'/opt/bonfire' hook --agent claude --event`,
+		StateDir:    state,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"claude", "--dangerously-skip-permissions", "--session-id", "11111111-2222-3333-4444-555555555555", "--settings", filepath.Join(state, settingsFile)}
+	if strings.Join(spec.Argv, " ") != strings.Join(want, " ") || spec.SessionID != want[3] {
+		t.Fatalf("argv %q", spec.Argv)
+	}
+	if b, err := os.ReadFile(filepath.Join(state, settingsFile)); err != nil || !strings.Contains(string(b), "PermissionRequest") {
+		t.Fatalf("settings file: %s, %v", b, err)
+	}
+
+	writeFile(t, filepath.Join(cfg, "sessions", "77.json"), `{"pid":77,"sessionId":"`+want[3]+`"}`)
+	info := &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 77, Argv0: "claude", Argv: spec.Argv}}}
+	id, err := a.Identify(&herdr.Pane{PaneID: "w1:p1"}, info)
+	if err != nil || !id.HooksAttached {
+		t.Fatalf("our launch must report hooks attached: %+v, %v", id, err)
+	}
+	// After a host restart the process runs `claude --resume <id>` only.
+	info.Foreground[0].Argv = []string{"claude", "--resume", want[3]}
+	id, _ = a.Identify(&herdr.Pane{PaneID: "w1:p1"}, info)
+	if id.HooksAttached {
+		t.Fatal("a restored process has no hooks")
 	}
 }

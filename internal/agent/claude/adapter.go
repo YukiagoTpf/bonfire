@@ -1,0 +1,122 @@
+package claude
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/screen"
+)
+
+// settingsFile is the hook settings Bonfire passes with --settings. Its name
+// also tells us later whether a running process has our hooks.
+const settingsFile = "claude-hooks.json"
+
+// Adapter implements agent.Adapter for Claude Code.
+type Adapter struct {
+	// ConfigDir is Claude Code's state directory (see ConfigDir).
+	ConfigDir string
+}
+
+var _ agent.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) Kind() string { return "claude" }
+
+func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Identity, error) {
+	id, err := Identify(a.ConfigDir, pane, info)
+	if err != nil {
+		return nil, err
+	}
+	out := &agent.Identity{SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript}
+	if info != nil {
+		for _, p := range info.Foreground {
+			if p.PID == id.PID && hasOurSettings(p.Argv) {
+				out.HooksAttached = true
+			}
+		}
+	}
+	return out, nil
+}
+
+func hasOurSettings(argv []string) bool {
+	for i, a := range argv {
+		if a == "--settings" && i+1 < len(argv) && filepath.Base(argv[i+1]) == settingsFile {
+			return true
+		}
+		if strings.HasPrefix(a, "--settings=") && filepath.Base(strings.TrimPrefix(a, "--settings=")) == settingsFile {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
+	return OpenTranscript(path, history, cursor)
+}
+
+func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }
+
+func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(ansi) }
+
+func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
+
+// Launch writes the hook settings file and returns
+// `<launcher command> --session-id <id> --settings <file>`.
+func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
+	settings, err := HookSettings(req.HookCommand)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(req.StateDir, settingsFile)
+	if err := writeFileAtomic(path, settings); err != nil {
+		return nil, err
+	}
+	cmd := req.Launcher.Command
+	if len(cmd) == 0 {
+		cmd = []string{"claude"}
+	}
+	argv := append([]string(nil), cmd...)
+	spec := &agent.LaunchSpec{Env: req.Launcher.Env}
+	if req.ResumeSessionID != "" {
+		argv = append(argv, "--resume", req.ResumeSessionID)
+		spec.SessionID = req.ResumeSessionID
+	} else if req.SessionID != "" {
+		argv = append(argv, "--session-id", req.SessionID)
+		spec.SessionID = req.SessionID
+	}
+	spec.Argv = append(argv, "--settings", path)
+	return spec, nil
+}
+
+func (a *Adapter) DecodeHook(raw []byte) (agent.Hook, error) {
+	in, err := DecodeHook(raw)
+	if err != nil {
+		return nil, err
+	}
+	return hook{in}, nil
+}
+
+type hook struct{ in *HookInput }
+
+func (h hook) Event() string       { return h.in.Event }
+func (h hook) SessionID() string   { return h.in.SessionID }
+func (h hook) NeedsAnswer() bool   { return h.in.NeedsAnswer() }
+func (h hook) DialogVisible() bool { return h.in.Event == EventPermissionRequest }
+func (h hook) Interaction(ref *pb.SessionRef, attempt string) *pb.Interaction {
+	return h.in.Interaction(ref, attempt)
+}
+func (h hook) Encode(r *pb.Resolution) ([]byte, error) { return h.in.EncodeResolution(r) }
+
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

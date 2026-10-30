@@ -1,0 +1,142 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+)
+
+// Config is ~/.bonfire/config.toml. Everything here is local policy: the hub
+// cannot change it (docs/architecture.md §13.5).
+type Config struct {
+	// Launchers the hub may start. Clients pick one by name; they cannot
+	// run arbitrary commands.
+	Launchers []agent.Launcher `toml:"launchers"`
+	Policy    Policy           `toml:"policy"`
+	// herdr socket path; empty for herdr's default.
+	HerdrSocket string `toml:"herdr_socket"`
+}
+
+// Policy limits what remote devices can do on this machine.
+type Policy struct {
+	DisableStartSession bool `toml:"disable_start_session"`
+	DisableSend         bool `toml:"disable_send"`
+	// New sessions only under these directories; empty allows any.
+	AllowedDirs []string `toml:"allowed_dirs"`
+}
+
+// Credentials is ~/.bonfire/credentials.json, written by `bonfire kindle`.
+type Credentials struct {
+	HubURL    string `json:"hub_url"`
+	HubID     string `json:"hub_id"`
+	MachineID string `json:"machine_id"`
+	Token     string `json:"token"`
+}
+
+// Home is BONFIRE_HOME or ~/.bonfire.
+func Home() (string, error) {
+	if h := os.Getenv("BONFIRE_HOME"); h != "" {
+		return h, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".bonfire"), nil
+}
+
+// DefaultLaunchers start each supported agent plainly.
+func DefaultLaunchers() []agent.Launcher {
+	return []agent.Launcher{
+		{Name: "claude", Agent: "claude", Command: []string{"claude"}, Description: "Claude Code"},
+		{Name: "codex", Agent: "codex", Command: []string{"codex"}, Description: "Codex"},
+		{Name: "pi", Agent: "pi", Command: []string{"pi"}, Description: "Pi"},
+	}
+}
+
+// LoadConfig reads the config; a missing file means defaults.
+func LoadConfig(path string) (*Config, error) {
+	cfg := &Config{}
+	if _, err := toml.DecodeFile(path, cfg); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	if len(cfg.Launchers) == 0 {
+		cfg.Launchers = DefaultLaunchers()
+	}
+	seen := map[string]bool{}
+	for _, l := range cfg.Launchers {
+		if l.Name == "" || l.Agent == "" || len(l.Command) == 0 {
+			return nil, fmt.Errorf("config %s: launcher needs name, agent and command", path)
+		}
+		if seen[l.Name] {
+			return nil, fmt.Errorf("config %s: duplicate launcher %q", path, l.Name)
+		}
+		seen[l.Name] = true
+	}
+	return cfg, nil
+}
+
+// Launcher finds a launcher by name.
+func (c *Config) Launcher(name string) (agent.Launcher, bool) {
+	for _, l := range c.Launchers {
+		if l.Name == name {
+			return l, true
+		}
+	}
+	return agent.Launcher{}, false
+}
+
+// DirAllowed reports whether a new session may start in dir.
+func (p Policy) DirAllowed(dir string) bool {
+	if len(p.AllowedDirs) == 0 {
+		return true
+	}
+	dir = filepath.Clean(dir)
+	for _, a := range p.AllowedDirs {
+		a = filepath.Clean(a)
+		if dir == a || strings.HasPrefix(dir, a+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadCredentials reads the credentials written by `bonfire kindle`.
+func LoadCredentials(path string) (*Credentials, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Credentials
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("credentials %s: %w", path, err)
+	}
+	if c.HubURL == "" || c.Token == "" {
+		return nil, fmt.Errorf("credentials %s: incomplete", path)
+	}
+	return &c, nil
+}
+
+// SaveCredentials writes credentials readable only by the user.
+func SaveCredentials(path string, c *Credentials) error {
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

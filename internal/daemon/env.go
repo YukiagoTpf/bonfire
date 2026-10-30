@@ -285,6 +285,7 @@ func (e *Env) reconcile(ctx context.Context) {
 				delete(e.expected, sid)
 			}
 			e.sessions[sid] = s
+			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
 		}
 		// The pane switched to a new session (e.g. /clear).
 		if old := e.byPane[f.pane.PaneID]; old != nil && old != s {
@@ -321,6 +322,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		if !live[id] && s.live {
 			s.live = false
 			s.updatedAt = now.UnixMilli()
+			e.log.Info("session ended", "session", id)
 		}
 	}
 	for pane, s := range e.byPane {

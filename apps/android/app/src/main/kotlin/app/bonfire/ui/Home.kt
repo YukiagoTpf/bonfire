@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
@@ -46,6 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,11 +102,15 @@ suspend fun answerCard(hubs: Hubs, hubId: String, ix: Interaction, r: Resolution
 
 /**
  * The home page: what needs you across all hubs, then every session by
- * machine, in state order.
+ * machine, in state order. [selected] ("hubId|key") marks the session open
+ * beside the list.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: (() -> Unit)?) {
+fun HomeScreen(
+    hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
+    selected: String? = null,
+) {
     var menu by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -191,7 +198,7 @@ fun HomeScreen(hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub
                             }
                         }
                         items(sessions, key = { "s-${h.account.hubId}-${it.ref.key()}" }) { s ->
-                            SessionRow(s, now) { onOpen(h.account.hubId, s.ref.key()) }
+                            SessionRow(s, now, selected = selected == "${h.account.hubId}|${s.ref.key()}") { onOpen(h.account.hubId, s.ref.key()) }
                         }
                     }
                 }
@@ -248,9 +255,11 @@ private fun MachineHeader(name: String, online: Boolean, envs: List<Pair<String,
 }
 
 @Composable
-fun SessionRow(s: SessionSummary, now: Long, onClick: () -> Unit) {
+fun SessionRow(s: SessionSummary, now: Long, selected: Boolean = false, onClick: () -> Unit) {
+    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg).clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(Modifier.padding(top = 6.dp)) { StateDot(s.state) }

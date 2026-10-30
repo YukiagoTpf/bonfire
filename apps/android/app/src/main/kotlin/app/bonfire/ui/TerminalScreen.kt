@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -83,7 +86,7 @@ private const val MAX_SP = 16f
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: () -> Unit) {
+fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?, split: Dp? = null) {
     val link = hubs.link(hub.account.hubId) ?: return
     val scope = rememberCoroutineScope()
     val ref = remember(key) {
@@ -121,33 +124,14 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: () -> Unit) {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                title = {
-                    Column {
-                        Text(hub.fleet.session(key)?.displayTitle() ?: ref.session_id, maxLines = 1)
-                        Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                actions = {
-                    when {
-                        driving -> TextButton(onClick = { model.release() }) { Text("放手") }
-                        hub.account.role == "owner" -> TextButton(onClick = {
-                            val (c, r) = want ?: return@TextButton
-                            scope.launch { note = model.takeControl(c, r) }
-                        }) { Text("接管") }
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            if (driving) Column(Modifier.imePadding().navigationBarsPadding()) { KeyBar(model) }
-        },
-    ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).background(TermBg)) {
+    val title = hub.fleet.session(key)?.displayTitle() ?: ref.session_id
+    val takeOver = {
+        want?.let { (c, r) -> scope.launch { note = model.takeControl(c, r) } }
+        Unit
+    }
+    val canDrive = hub.account.role == "owner"
+    val canvas: @Composable (Modifier) -> Unit = { m ->
+        Column(m.background(TermBg)) {
             Banner(view.mode, view.reason, note, onForce = {
                 val (c, r) = want ?: return@Banner
                 scope.launch { note = model.takeControl(c, r, force = true) }
@@ -159,6 +143,58 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: () -> Unit) {
                 },
                 onScroll = { model.scroll(it) })
         }
+    }
+
+    if (split != null) {
+        // Half folded: the terminal above the hinge, keys below it.
+        Column(Modifier.fillMaxSize()) {
+            canvas(Modifier.height(split).fillMaxWidth().background(TermBg).statusBarsPadding())
+            Surface(Modifier.weight(1f).fillMaxWidth(), tonalElevation = 2.dp) {
+                Column(Modifier.imePadding().navigationBarsPadding().padding(top = 8.dp)) {
+                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                        Column(Modifier.weight(1f)) {
+                            Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                            Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (driving) TextButton(onClick = { model.release() }) { Text("放手") }
+                    }
+                    if (driving) {
+                        KeyBar(model)
+                    } else if (canDrive) {
+                        Button(onClick = takeOver, Modifier.padding(16.dp).fillMaxWidth()) { Text("接管，在这里打字") }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = { if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                title = {
+                    Column {
+                        Text(title, maxLines = 1)
+                        Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    when {
+                        driving -> TextButton(onClick = { model.release() }) { Text("放手") }
+                        canDrive -> TextButton(onClick = takeOver) { Text("接管") }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            if (driving) Column(Modifier.imePadding().navigationBarsPadding()) { KeyBar(model) }
+        },
+    ) { pad ->
+        canvas(Modifier.fillMaxSize().padding(pad))
     }
 }
 

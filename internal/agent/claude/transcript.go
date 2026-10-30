@@ -35,6 +35,7 @@ type record struct {
 	Subtype      string          `json:"subtype"`
 	Timestamp    string          `json:"timestamp"`
 	IsMeta       bool            `json:"isMeta"`
+	IsSummary    bool            `json:"isCompactSummary"`
 	IsSidechain  bool            `json:"isSidechain"`
 	TurnOrigin   string          `json:"turnOrigin"`
 	PromptSource string          `json:"promptSource"`
@@ -99,7 +100,9 @@ func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
 	case "custom-title":
 		return nil, r.CustomTitle
 	case "user":
-		if r.IsMeta || r.Message == nil {
+		// The summary Claude writes after compacting is for the model; the
+		// compact_boundary before it already says what happened.
+		if r.IsMeta || r.IsSummary || r.Message == nil {
 			return nil, ""
 		}
 		parseUser(&r, add)

@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -167,6 +168,18 @@ private fun TurnList(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val open = remember { mutableStateMapOf<String, Boolean>() }
+    val live = liveTail.isNotBlank() && state == SessionState.SESSION_STATE_WORKING
+    // Follow new content while the user is at the bottom: the list keeps its
+    // first visible item in place, so anything added below it would stay
+    // out of view.
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { moving ->
+            if (!moving) follow = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 48
+        }
+    }
+    val bottom = cards.lastOrNull()?.id ?: if (live) "live" else turns.lastOrNull()?.turn_id
+    LaunchedEffect(bottom) { if (follow) listState.scrollToItem(0) }
     // Newest at the bottom: the list is reversed, so index 0 is the bottom.
     LazyColumn(
         state = listState, reverseLayout = true,
@@ -174,7 +187,7 @@ private fun TurnList(
         contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
     ) {
         items(cards.reversed(), key = { "ix-" + it.id }) { ix -> InteractionPanel(ix) { r -> onAnswer(ix, r) } }
-        if (liveTail.isNotBlank() && state == SessionState.SESSION_STATE_WORKING) {
+        if (live) {
             item(key = "live") {
                 Text(liveTail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 12, overflow = TextOverflow.Ellipsis)

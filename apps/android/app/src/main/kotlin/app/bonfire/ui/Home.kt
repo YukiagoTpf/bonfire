@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +64,7 @@ import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.StateColors
 import bonfire.v1.EnvStatus
 import bonfire.v1.Interaction
+import bonfire.v1.HostStatus
 import bonfire.v1.Resolution
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
@@ -114,6 +116,8 @@ fun HomeScreen(
 ) {
     var menu by remember { mutableStateOf(false) }
     var notifySettings by remember { mutableStateOf(false) }
+    // Machines whose ended sessions are unfolded.
+    val showEnded = remember { mutableStateMapOf<String, Boolean>() }
     if (notifySettings) NotifySettingsDialog(hubs) { notifySettings = false }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -204,8 +208,26 @@ fun HomeScreen(
                                     modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
                             }
                         }
-                        items(sessions, key = { "s-${h.account.hubId}-${it.ref.key()}" }) { s ->
+                        // Ended sessions pile up; they wait folded at the bottom.
+                        val (ended, running) = sessions.partition { it.host_status == HostStatus.HOST_STATUS_NOT_RUNNING }
+                        items(running, key = { "s-${h.account.hubId}-${it.ref.key()}" }) { s ->
                             SessionRow(s, now, selected = selected == "${h.account.hubId}|${s.ref.key()}") { onOpen(h.account.hubId, s.ref.key()) }
+                        }
+                        if (ended.isNotEmpty()) {
+                            val fold = "${h.account.hubId}-${m.machine_id}"
+                            val open = showEnded[fold] == true
+                            item(key = "ended-$fold") {
+                                Text(
+                                    (if (open) "▾ " else "▸ ") + "未运行 · ${ended.size}",
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().clickable { showEnded[fold] = !open }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                            if (open) {
+                                items(ended, key = { "s-${h.account.hubId}-${it.ref.key()}" }) { s ->
+                                    SessionRow(s, now, selected = selected == "${h.account.hubId}|${s.ref.key()}") { onOpen(h.account.hubId, s.ref.key()) }
+                                }
+                            }
                         }
                     }
                 }

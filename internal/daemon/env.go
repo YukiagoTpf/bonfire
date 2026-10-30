@@ -1,0 +1,603 @@
+package daemon
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// Uplink carries reports to the hub; nil while disconnected.
+type Uplink interface {
+	Notify(ctx context.Context, ev *pb.Envelope) error
+}
+
+const (
+	snapshotEvery = 10 * time.Second
+	tailEvery     = 500 * time.Millisecond
+	tailBudget    = 1 << 20
+	// Text limits for reported items; the full text is fetched on demand.
+	maxToolText = 4 << 10
+	maxText     = 24 << 10
+	// A done→idle change this soon after we touched the pane is ours.
+	seenGrace = 3 * time.Second
+)
+
+// Env tracks the agent sessions of one host (one herdr) and reports them.
+type Env struct {
+	ID       string
+	host     Host
+	adapters map[string]agent.Adapter
+	log      *slog.Logger
+	now      func() time.Time
+
+	kick     chan struct{}
+	requests chan func()
+
+	mu       sync.Mutex
+	sessions map[string]*session // by session id
+	byPane   map[string]*session
+	uplink   Uplink
+	hostUp   bool
+	reported []byte // last SessionsReport, to skip duplicates
+	watched  []string
+}
+
+type session struct {
+	id         string
+	adapter    agent.Adapter
+	ident      *agent.Identity
+	paneID     string
+	status     string
+	workspace  string
+	tab        string
+	title      string
+	paneTitle  string
+	launcher   string
+	launched   bool
+	live       bool
+	updatedAt  int64
+	touchedAt  time.Time // last time we wrote to the pane
+	continued  string
+	renamed    string
+	tr         agent.Transcript
+	synced     bool   // the hub's cursor for this session is known
+	prevCursor string // cursor the hub holds
+}
+
+// NewEnv creates an environment over a host.
+func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *Env {
+	m := map[string]agent.Adapter{}
+	for _, a := range adapters {
+		m[a.Kind()] = a
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Env{
+		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
+		kick: make(chan struct{}, 1), requests: make(chan func(), 16),
+		sessions: map[string]*session{}, byPane: map[string]*session{},
+	}
+}
+
+// Run tracks the host until ctx ends.
+func (e *Env) Run(ctx context.Context) {
+	snap := time.NewTicker(snapshotEvery)
+	defer snap.Stop()
+	tail := time.NewTicker(tailEvery)
+	defer tail.Stop()
+	var w watcher
+	defer w.stop()
+
+	e.reconcile(ctx)
+	for {
+		// Keep an event stream open for the panes we know about.
+		e.mu.Lock()
+		want := e.watchSet()
+		changed := !slices.Equal(want, e.watched)
+		e.mu.Unlock()
+		if changed || w.ended() {
+			w.stop()
+			wctx, cancel := context.WithCancel(ctx)
+			w.cancel, w.done = cancel, e.watch(wctx, want)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.kick:
+			e.reconcile(ctx)
+		case <-snap.C:
+			e.reconcile(ctx)
+		case <-tail.C:
+			e.tailAll(ctx)
+		case f := <-e.requests:
+			f()
+		}
+	}
+}
+
+// watcher is the current event subscription.
+type watcher struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (w *watcher) stop() {
+	if w.cancel != nil {
+		w.cancel()
+	}
+}
+
+func (w *watcher) ended() bool {
+	if w.done == nil {
+		return true
+	}
+	select {
+	case <-w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// do runs f on the Env goroutine and waits for it.
+func (e *Env) do(ctx context.Context, f func()) error {
+	done := make(chan struct{})
+	select {
+	case e.requests <- func() { f(); close(done) }:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Kick asks for a fresh snapshot soon.
+func (e *Env) Kick() {
+	select {
+	case e.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Env) watchSet() []string {
+	var panes []string
+	for p := range e.byPane {
+		panes = append(panes, p)
+	}
+	slices.Sort(panes)
+	return panes
+}
+
+// watch subscribes to lifecycle events and to status changes of known agent
+// panes; every event triggers a snapshot. The returned channel closes when
+// the stream ends.
+func (e *Env) watch(ctx context.Context, panes []string) chan struct{} {
+	done := make(chan struct{})
+	e.mu.Lock()
+	e.watched = panes
+	e.mu.Unlock()
+	go func() {
+		defer close(done)
+		subs := make([]herdr.Subscription, 0, len(herdr.LifecycleEvents)+len(panes))
+		for _, t := range herdr.LifecycleEvents {
+			subs = append(subs, herdr.Subscription{Type: t})
+		}
+		for _, p := range panes {
+			subs = append(subs, herdr.Subscription{Type: "pane.agent_status_changed", PaneID: p})
+		}
+		events, err := e.host.Watch(ctx, subs)
+		if err != nil {
+			e.log.Debug("subscribe failed", "err", err)
+			select {
+			case <-time.After(2 * time.Second):
+			case <-ctx.Done():
+			}
+			return
+		}
+		e.Kick() // subscribed: a snapshot now cannot miss changes
+		for range events {
+			e.Kick()
+		}
+	}()
+	return done
+}
+
+type paneInfo struct {
+	pane  herdr.Pane
+	agent *herdr.Agent
+	ident *agent.Identity
+	ad    agent.Adapter
+}
+
+func (e *Env) reconcile(ctx context.Context) {
+	snap, err := e.host.Snapshot(ctx)
+	if err != nil {
+		e.setHostUp(ctx, false)
+		e.log.Debug("snapshot failed", "err", err)
+		return
+	}
+	e.setHostUp(ctx, true)
+
+	agents := map[string]*herdr.Agent{}
+	for i := range snap.Agents {
+		agents[snap.Agents[i].PaneID] = &snap.Agents[i]
+	}
+	workspaces := map[string]string{}
+	for _, w := range snap.Workspaces {
+		workspaces[w.WorkspaceID] = w.Label
+	}
+	tabs := map[string]string{}
+	for _, t := range snap.Tabs {
+		tabs[t.TabID] = t.Label
+	}
+
+	// Identify sessions outside the lock: it reads process info and files.
+	var found []paneInfo
+	for _, p := range snap.Panes {
+		ad := e.adapters[p.Agent]
+		if ad == nil {
+			continue
+		}
+		info, err := e.host.ProcessInfo(ctx, p.PaneID)
+		if err != nil {
+			e.log.Debug("process info failed", "pane", p.PaneID, "err", err)
+			continue
+		}
+		id, err := ad.Identify(&p, info)
+		if err != nil {
+			e.log.Debug("identify failed", "pane", p.PaneID, "err", err)
+			continue
+		}
+		found = append(found, paneInfo{pane: p, agent: agents[p.PaneID], ident: id, ad: ad})
+	}
+
+	var events []*pb.Envelope
+	e.mu.Lock()
+	now := e.now()
+	live := map[string]bool{}
+	for _, f := range found {
+		sid := f.ad.Kind() + ":" + f.ident.SessionID
+		live[sid] = true
+		s := e.sessions[sid]
+		if s == nil {
+			// While attached, a new session reports from the start.
+			s = &session{id: sid, adapter: f.ad, synced: e.uplink != nil}
+			e.sessions[sid] = s
+		}
+		// The pane switched to a new session (e.g. /clear).
+		if old := e.byPane[f.pane.PaneID]; old != nil && old != s {
+			old.continued = sid
+			old.live = false
+		}
+		e.byPane[f.pane.PaneID] = s
+		status := f.pane.AgentStatus
+		if f.agent != nil && f.agent.AgentStatus != "" {
+			status = f.agent.AgentStatus
+		}
+		if s.status == herdr.StatusDone && status == herdr.StatusIdle && now.Sub(s.touchedAt) > seenGrace {
+			events = append(events, &pb.Envelope{Body: &pb.Envelope_PaneSeen{PaneSeen: &pb.PaneSeen{
+				EnvId: e.ID, SessionId: sid, AtMs: now.UnixMilli(),
+			}}})
+		}
+		if s.status != status {
+			s.updatedAt = now.UnixMilli()
+		}
+		s.status, s.paneID, s.live = status, f.pane.PaneID, true
+		s.workspace, s.tab = workspaces[f.pane.WorkspaceID], tabs[f.pane.TabID]
+		s.paneTitle = f.pane.TerminalTitleStripped
+		if f.ident.HooksAttached {
+			s.launched = true
+		}
+		if s.ident == nil || f.ident.Transcript != "" {
+			s.ident = f.ident
+		}
+		if s.tr == nil && s.ident.Transcript != "" && s.synced {
+			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, "", "")
+		}
+	}
+	for id, s := range e.sessions {
+		if !live[id] && s.live {
+			s.live = false
+			s.updatedAt = now.UnixMilli()
+		}
+	}
+	for pane, s := range e.byPane {
+		if !s.live {
+			delete(e.byPane, pane)
+		}
+	}
+	report := e.sessionsReportLocked()
+	up := e.uplink
+	e.mu.Unlock()
+
+	if up != nil && report != nil {
+		events = append([]*pb.Envelope{report}, events...)
+	}
+	e.send(ctx, up, events...)
+}
+
+// sessionsReportLocked returns a SessionsReport if it differs from the last
+// one sent.
+func (e *Env) sessionsReportLocked() *pb.Envelope {
+	r := &pb.SessionsReport{EnvId: e.ID}
+	ids := make([]string, 0, len(e.sessions))
+	for id, s := range e.sessions {
+		if s.live {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		r.Sessions = append(r.Sessions, e.sessions[id].proto())
+	}
+	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(r)
+	if e.uplink != nil && string(b) == string(e.reported) {
+		return nil
+	}
+	e.reported = b
+	return &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: r}}
+}
+
+func (s *session) proto() *pb.DaemonSession {
+	title := s.title
+	if title == "" {
+		title = s.paneTitle
+	}
+	if title == "" && s.ident != nil {
+		title = filepath.Base(s.ident.Cwd)
+	}
+	d := &pb.DaemonSession{
+		SessionId:         s.id,
+		Agent:             s.adapter.Kind(),
+		Title:             title,
+		Launcher:          s.launcher,
+		WorkspaceName:     s.workspace,
+		TabName:           s.tab,
+		PaneId:            s.paneID,
+		HostStatus:        hostStatus(s.status),
+		LaunchedByBonfire: s.launched,
+		RenamedFrom:       s.renamed,
+		ContinuedBy:       s.continued,
+		UpdatedAtMs:       s.updatedAt,
+	}
+	if s.ident != nil {
+		d.AgentSessionId = s.ident.SessionID
+		d.Cwd = s.ident.Cwd
+		d.HooksAttached = s.ident.HooksAttached
+	}
+	if s.tr != nil {
+		d.History = s.tr.History()
+	}
+	return d
+}
+
+func hostStatus(s string) pb.HostStatus {
+	switch s {
+	case herdr.StatusIdle:
+		return pb.HostStatus_HOST_STATUS_IDLE
+	case herdr.StatusWorking:
+		return pb.HostStatus_HOST_STATUS_WORKING
+	case herdr.StatusBlocked:
+		return pb.HostStatus_HOST_STATUS_BLOCKED
+	case herdr.StatusDone:
+		return pb.HostStatus_HOST_STATUS_DONE
+	}
+	return pb.HostStatus_HOST_STATUS_UNKNOWN
+}
+
+func (e *Env) setHostUp(ctx context.Context, up bool) {
+	e.mu.Lock()
+	changed := e.hostUp != up
+	e.hostUp = up
+	link := e.uplink
+	e.mu.Unlock()
+	if changed && link != nil {
+		e.send(ctx, link, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: e.Info()}}})
+	}
+}
+
+// Info describes the environment for DaemonHello and EnvUpdate.
+func (e *Env) Info() *pb.EnvInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	info := &pb.EnvInfo{EnvId: e.ID, Name: e.ID, HostKind: "herdr", Status: pb.EnvStatus_ENV_STATUS_ONLINE}
+	if !e.hostUp {
+		info.Status = pb.EnvStatus_ENV_STATUS_HOST_DOWN
+	}
+	for kind := range e.adapters {
+		info.Agents = append(info.Agents, &pb.AgentInfo{Kind: kind})
+	}
+	slices.SortFunc(info.Agents, func(a, b *pb.AgentInfo) int { return strings.Compare(a.Kind, b.Kind) })
+	return info
+}
+
+// tailAll reads new transcript lines of every live session and reports them.
+func (e *Env) tailAll(ctx context.Context) {
+	e.mu.Lock()
+	up := e.uplink
+	var todo []*session
+	for _, s := range e.sessions {
+		if s.tr != nil && s.synced && (s.live || s.status != "") {
+			todo = append(todo, s)
+		}
+	}
+	e.mu.Unlock()
+	if up == nil {
+		return
+	}
+	for _, s := range todo {
+		e.tail(ctx, up, s)
+	}
+}
+
+func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
+	for i := 0; i < 8; i++ { // bounded catch-up per tick
+		b, err := s.tr.Read(tailBudget)
+		if err != nil {
+			e.log.Debug("read transcript failed", "session", s.id, "err", err)
+			return
+		}
+		if b.Title != "" {
+			e.mu.Lock()
+			if s.title != b.Title {
+				s.title = b.Title
+				e.Kick()
+			}
+			e.mu.Unlock()
+		}
+		if len(b.Items) == 0 && !b.Reset && b.Cursor == s.prevCursor {
+			if !s.live {
+				s.status = "" // fully drained after the session ended
+			}
+			return
+		}
+		rep := &pb.ItemsReport{
+			EnvId: e.ID, SessionId: s.id, History: s.tr.History(),
+			PrevCursor: s.prevCursor, Cursor: b.Cursor, Items: truncate(b.Items), Rewritten: b.Reset,
+		}
+		if b.Reset {
+			rep.PrevCursor = ""
+		}
+		if err := up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: rep}}); err != nil {
+			// Re-read the same lines next time.
+			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, rep.History, s.prevCursor)
+			return
+		}
+		s.prevCursor = b.Cursor
+	}
+}
+
+// truncate shortens long texts; clients fetch the full text by source.
+func truncate(items []*pb.Item) []*pb.Item {
+	out := make([]*pb.Item, len(items))
+	for i, it := range items {
+		limit := maxText
+		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT || it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE {
+			limit = maxToolText
+		}
+		if len(it.Text) <= limit && len(it.ToolInput) <= maxToolText {
+			out[i] = it
+			continue
+		}
+		c := proto.Clone(it).(*pb.Item)
+		if len(c.Text) > limit {
+			c.FullSize = uint64(len(c.Text))
+			c.Text = cutUTF8(c.Text, limit)
+		}
+		if len(c.ToolInput) > maxToolText {
+			c.FullSize = max(c.FullSize, uint64(len(c.ToolInput)))
+			c.ToolInput = cutUTF8(c.ToolInput, maxToolText)
+		}
+		out[i] = c
+	}
+	return out
+}
+
+func cutUTF8(s string, n int) string {
+	for n > 0 && n < len(s) && s[n]&0xC0 == 0x80 {
+		n--
+	}
+	return s[:n]
+}
+
+// Attach starts reporting to the hub. cursors say where the hub's copy of
+// each session ends.
+func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
+	return e.do(ctx, func() {
+		e.mu.Lock()
+		e.uplink, e.reported = up, nil
+		byID := map[string]*pb.ItemCursor{}
+		for _, c := range cursors {
+			if c.GetEnvId() == e.ID {
+				byID[c.GetSessionId()] = c
+			}
+		}
+		for id, s := range e.sessions {
+			c := byID[id]
+			s.synced, s.prevCursor = true, c.GetCursor()
+			if s.ident != nil && s.ident.Transcript != "" {
+				s.tr = s.adapter.OpenTranscript(s.ident.Transcript, c.GetHistory(), c.GetCursor())
+			}
+		}
+		e.mu.Unlock()
+		e.Kick()
+	})
+}
+
+// Detach stops reporting; the next Attach resumes from the hub's cursors.
+func (e *Env) Detach(ctx context.Context) error {
+	return e.do(ctx, func() {
+		e.mu.Lock()
+		e.uplink = nil
+		for _, s := range e.sessions {
+			s.synced = false
+		}
+		e.mu.Unlock()
+	})
+}
+
+// HandleItemsAck applies the hub's acknowledgement; on resync, reporting
+// restarts from the hub's cursor.
+func (e *Env) HandleItemsAck(ctx context.Context, ack *pb.ItemsAck) error {
+	if !ack.GetResync() {
+		return nil
+	}
+	return e.do(ctx, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		s := e.sessions[ack.GetSessionId()]
+		if s == nil || s.ident == nil || s.ident.Transcript == "" {
+			return
+		}
+		s.prevCursor = ack.GetCursor()
+		s.tr = s.adapter.OpenTranscript(s.ident.Transcript, ack.GetHistory(), ack.GetCursor())
+	})
+}
+
+func (e *Env) send(ctx context.Context, up Uplink, evs ...*pb.Envelope) {
+	if up == nil {
+		return
+	}
+	for _, ev := range evs {
+		if err := up.Notify(ctx, ev); err != nil {
+			e.log.Debug("report failed", "err", err)
+			return
+		}
+	}
+}
+
+// lookup returns a copy of what actions need to know about a session.
+func (e *Env) lookup(sessionID string) (paneID string, ad agent.Adapter, ident *agent.Identity, live bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions[sessionID]
+	if s == nil {
+		return "", nil, nil, false
+	}
+	return s.paneID, s.adapter, s.ident, s.live
+}
+
+// touch records that we just wrote to a session's pane.
+func (e *Env) touch(sessionID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.sessions[sessionID]; s != nil {
+		s.touchedAt = e.now()
+	}
+}

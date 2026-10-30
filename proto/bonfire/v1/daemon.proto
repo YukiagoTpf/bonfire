@@ -96,7 +96,7 @@ message ItemsReport {
   string cursor = 5;
   repeated Item items = 6;
   // The transcript was rewritten; the hub drops its copy and starts over.
-  bool reset = 7;
+  bool rewritten = 7;
 }
 
 // Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.

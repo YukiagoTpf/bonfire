@@ -85,7 +85,7 @@ message SessionSnapshot {
   SessionRef session = 1;
   string history = 2;
   // The transcript was rewritten; drop the cached items and turns.
-  bool reset = 3;
+  bool rewritten = 3;
   // Latest turns (and any turn changed since the client's seq).
   repeated Turn turns = 4;
   uint64 to_seq = 5;

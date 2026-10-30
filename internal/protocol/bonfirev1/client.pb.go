@@ -543,7 +543,7 @@ type SessionSnapshot struct {
 	Session *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	History string                 `protobuf:"bytes,2,opt,name=history,proto3" json:"history,omitempty"`
 	// The transcript was rewritten; drop the cached items and turns.
-	Reset_ bool `protobuf:"varint,3,opt,name=reset,proto3" json:"reset,omitempty"`
+	Rewritten bool `protobuf:"varint,3,opt,name=rewritten,proto3" json:"rewritten,omitempty"`
 	// Latest turns (and any turn changed since the client's seq).
 	Turns         []*Turn `protobuf:"bytes,4,rep,name=turns,proto3" json:"turns,omitempty"`
 	ToSeq         uint64  `protobuf:"varint,5,opt,name=to_seq,json=toSeq,proto3" json:"to_seq,omitempty"`
@@ -595,9 +595,9 @@ func (x *SessionSnapshot) GetHistory() string {
 	return ""
 }
 
-func (x *SessionSnapshot) GetReset_() bool {
+func (x *SessionSnapshot) GetRewritten() bool {
 	if x != nil {
-		return x.Reset_
+		return x.Rewritten
 	}
 	return false
 }
@@ -1891,11 +1891,11 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x04envs\x18\x04 \x03(\v2\x0f.bonfire.v1.EnvR\x04envs\x126\n" +
 	"\bsessions\x18\x05 \x03(\v2\x1a.bonfire.v1.SessionSummaryR\bsessions\x12;\n" +
 	"\finteractions\x18\x06 \x03(\v2\x17.bonfire.v1.InteractionR\finteractions\x12-\n" +
-	"\adeleted\x18\a \x03(\v2\x13.bonfire.v1.DeletedR\adeleted\"\xb2\x01\n" +
+	"\adeleted\x18\a \x03(\v2\x13.bonfire.v1.DeletedR\adeleted\"\xba\x01\n" +
 	"\x0fSessionSnapshot\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x18\n" +
-	"\ahistory\x18\x02 \x01(\tR\ahistory\x12\x14\n" +
-	"\x05reset\x18\x03 \x01(\bR\x05reset\x12&\n" +
+	"\ahistory\x18\x02 \x01(\tR\ahistory\x12\x1c\n" +
+	"\trewritten\x18\x03 \x01(\bR\trewritten\x12&\n" +
 	"\x05turns\x18\x04 \x03(\v2\x10.bonfire.v1.TurnR\x05turns\x12\x15\n" +
 	"\x06to_seq\x18\x05 \x01(\x04R\x05toSeq\"\xed\x01\n" +
 	"\fSessionItems\x120\n" +

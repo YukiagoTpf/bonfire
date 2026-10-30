@@ -207,7 +207,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
   - `history`：这份对话记录的身份。
   - `since_seq`：本地从头连续拿到的最后一个 `seq`。
 - hub 的处理：
-  - `history` 不一致（对话记录被改写了，比如 rewind）：回 `reset: true`，客户端丢掉这个会话的本地缓存。
+  - `history` 不一致（对话记录被改写了，比如 rewind）：回 `rewritten: true`，客户端丢掉这个会话的本地缓存。
   - 否则先补发 `seq > since_seq` 的条目和变过的轮次，每页最多 500 条，最多 8 页。还没补完时最后一页带 `more_after: true`，客户端改用分页接口取，或者直接跳到最新一页。
   - 补发完以后实时推。
 - 实时推的每一批都是 `SessionItems{history, from_seq, to_seq, items}`：

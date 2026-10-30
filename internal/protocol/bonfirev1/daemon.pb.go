@@ -700,7 +700,7 @@ type ItemsReport struct {
 	Cursor     string  `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	Items      []*Item `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`
 	// The transcript was rewritten; the hub drops its copy and starts over.
-	Reset_        bool `protobuf:"varint,7,opt,name=reset,proto3" json:"reset,omitempty"`
+	Rewritten     bool `protobuf:"varint,7,opt,name=rewritten,proto3" json:"rewritten,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -777,9 +777,9 @@ func (x *ItemsReport) GetItems() []*Item {
 	return nil
 }
 
-func (x *ItemsReport) GetReset_() bool {
+func (x *ItemsReport) GetRewritten() bool {
 	if x != nil {
-		return x.Reset_
+		return x.Rewritten
 	}
 	return false
 }
@@ -1341,7 +1341,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\ahistory\x18\x11 \x01(\tR\ahistory\"^\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
-	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\"\xd4\x01\n" +
+	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\"\xdc\x01\n" +
 	"\vItemsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
@@ -1350,8 +1350,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\vprev_cursor\x18\x04 \x01(\tR\n" +
 	"prevCursor\x12\x16\n" +
 	"\x06cursor\x18\x05 \x01(\tR\x06cursor\x12&\n" +
-	"\x05items\x18\x06 \x03(\v2\x10.bonfire.v1.ItemR\x05items\x12\x14\n" +
-	"\x05reset\x18\a \x01(\bR\x05reset\"\x8a\x01\n" +
+	"\x05items\x18\x06 \x03(\v2\x10.bonfire.v1.ItemR\x05items\x12\x1c\n" +
+	"\trewritten\x18\a \x01(\bR\trewritten\"\x8a\x01\n" +
 	"\bItemsAck\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +

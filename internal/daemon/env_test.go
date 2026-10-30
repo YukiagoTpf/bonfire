@@ -1,0 +1,310 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// fakeHost is an in-memory herdr.
+type fakeHost struct {
+	mu     sync.Mutex
+	snap   herdr.Snapshot
+	procs  map[string]*herdr.ProcessInfo
+	screen map[string]string
+	sent   []string // "keys pane k1 k2", "prompt pane text", ...
+	events chan herdr.Event
+}
+
+func newFakeHost() *fakeHost {
+	return &fakeHost{procs: map[string]*herdr.ProcessInfo{}, screen: map[string]string{}, events: make(chan herdr.Event, 16)}
+}
+
+func (h *fakeHost) setStatus(pane, status string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range h.snap.Panes {
+		if h.snap.Panes[i].PaneID == pane {
+			h.snap.Panes[i].AgentStatus = status
+		}
+	}
+}
+
+func (h *fakeHost) Ping(context.Context) (*herdr.Pong, error) { return &herdr.Pong{Version: "0.9.5"}, nil }
+func (h *fakeHost) Snapshot(context.Context) (*herdr.Snapshot, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.snap
+	s.Panes = append([]herdr.Pane(nil), h.snap.Panes...)
+	return &s, nil
+}
+func (h *fakeHost) Watch(ctx context.Context, _ []herdr.Subscription) (<-chan herdr.Event, error) {
+	out := make(chan herdr.Event)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case ev := <-h.events:
+				out <- ev
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+func (h *fakeHost) ProcessInfo(_ context.Context, pane string) (*herdr.ProcessInfo, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.procs[pane], nil
+}
+func (h *fakeHost) Read(_ context.Context, p herdr.ReadRequest) (*herdr.ReadResult, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return &herdr.ReadResult{PaneID: p.PaneID, Text: h.screen[p.PaneID]}, nil
+}
+func (h *fakeHost) record(s string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sent = append(h.sent, s)
+}
+func (h *fakeHost) SendKeys(_ context.Context, pane string, keys []string) error {
+	h.record("keys " + pane + " " + join(keys))
+	return nil
+}
+func (h *fakeHost) SendInput(_ context.Context, pane, text string, keys []string) error {
+	h.record("input " + pane + " " + text + " " + join(keys))
+	return nil
+}
+func (h *fakeHost) AgentPrompt(_ context.Context, target, text string) (*herdr.Agent, error) {
+	h.record("prompt " + target + " " + text)
+	return &herdr.Agent{PaneID: target}, nil
+}
+func (h *fakeHost) AgentWait(_ context.Context, target string, _ []string, _ time.Duration) (*herdr.Agent, error) {
+	return &herdr.Agent{PaneID: target, AgentStatus: herdr.StatusIdle}, nil
+}
+func (h *fakeHost) WorkspaceCreate(_ context.Context, p herdr.WorkspaceCreate) (*herdr.Created, error) {
+	h.record("workspace " + p.Label)
+	return &herdr.Created{Workspace: &herdr.Workspace{WorkspaceID: "w9"}, RootPane: herdr.Pane{PaneID: "w9:p1"}}, nil
+}
+func (h *fakeHost) TabCreate(_ context.Context, p herdr.TabCreate) (*herdr.Created, error) {
+	h.record("tab " + p.WorkspaceID)
+	return &herdr.Created{RootPane: herdr.Pane{PaneID: "w1:p9"}}, nil
+}
+
+func join(ss []string) string {
+	out := ""
+	for i, s := range ss {
+		if i > 0 {
+			out += ","
+		}
+		out += s
+	}
+	return out
+}
+
+// fakeUplink records what the env reports.
+type fakeUplink struct {
+	mu  sync.Mutex
+	evs []*pb.Envelope
+}
+
+func (u *fakeUplink) Notify(_ context.Context, ev *pb.Envelope) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.evs = append(u.evs, ev)
+	return nil
+}
+
+func (u *fakeUplink) snapshot() []*pb.Envelope {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]*pb.Envelope(nil), u.evs...)
+}
+
+func (u *fakeUplink) items(sessionID string) (n int, lastCursor string, reports []*pb.ItemsReport) {
+	for _, ev := range u.snapshot() {
+		if r := ev.GetItemsReport(); r != nil && r.SessionId == sessionID {
+			n += len(r.Items)
+			lastCursor = r.Cursor
+			reports = append(reports, r)
+		}
+	}
+	return
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// claudeSetup creates a Claude config dir with one running session whose
+// transcript holds the first `part` bytes of the fixture.
+func claudeSetup(t *testing.T, part int) (cfg string, transcript string, full []byte) {
+	t.Helper()
+	cfg = t.TempDir()
+	full, err := os.ReadFile("../agent/claude/testdata/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if part <= 0 || part > len(full) {
+		part = len(full)
+	}
+	transcript = filepath.Join(cfg, "projects", "-home-me-proj", "s1.jsonl")
+	os.MkdirAll(filepath.Dir(transcript), 0o755)
+	os.WriteFile(transcript, full[:part], 0o644)
+	os.MkdirAll(filepath.Join(cfg, "sessions"), 0o755)
+	os.WriteFile(filepath.Join(cfg, "sessions", "4242.json"), []byte(`{"pid":4242,"sessionId":"s1","cwd":"/home/me/proj"}`), 0o644)
+	return cfg, transcript, full
+}
+
+func newTestEnv(t *testing.T, cfg string) (*Env, *fakeHost, context.Context) {
+	t.Helper()
+	host := newFakeHost()
+	host.snap = herdr.Snapshot{
+		Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Label: "proj"}},
+		Tabs:       []herdr.Tab{{TabID: "w1:t1", Label: "1"}},
+		Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", Agent: "claude",
+			AgentStatus: herdr.StatusWorking, Cwd: "/home/me/proj"}},
+	}
+	host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 4242, Argv0: "claude", Argv: []string{"claude"}}}}
+	env := NewEnv("native", host, []agent.Adapter{&claude.Adapter{ConfigDir: cfg}}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go env.Run(ctx)
+	return env, host, ctx
+}
+
+func countFixtureItems(t *testing.T, data []byte) int {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "x.jsonl")
+	os.WriteFile(path, data, 0o644)
+	b, err := claude.OpenTranscript(path, "", "").Read(1 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(b.Items)
+}
+
+func TestEnvReportsSessionsAndItems(t *testing.T) {
+	cfg, transcript, full := claudeSetup(t, 0)
+	half := len(full) / 2
+	os.WriteFile(transcript, full[:half], 0o644)
+	env, host, ctx := newTestEnv(t, cfg)
+	up := &fakeUplink{}
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, "sessions report", func() bool {
+		for _, ev := range up.snapshot() {
+			if r := ev.GetSessionsReport(); r != nil && len(r.Sessions) == 1 {
+				s := r.Sessions[0]
+				return s.SessionId == "claude:s1" && s.HostStatus == pb.HostStatus_HOST_STATUS_WORKING && s.WorkspaceName == "proj" && s.Cwd == "/home/me/proj"
+			}
+		}
+		return false
+	})
+	wantHalf := countFixtureItems(t, full[:half])
+	waitFor(t, "first items", func() bool { n, _, _ := up.items("claude:s1"); return n == wantHalf })
+	_, _, reports := up.items("claude:s1")
+	if reports[0].PrevCursor != "" {
+		t.Fatalf("first report must start from the beginning, got prev %q", reports[0].PrevCursor)
+	}
+
+	f, _ := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
+	f.Write(full[half:])
+	f.Close()
+	wantAll := countFixtureItems(t, full)
+	waitFor(t, "all items", func() bool { n, _, _ := up.items("claude:s1"); return n == wantAll })
+	_, last, reports := up.items("claude:s1")
+	for i := 1; i < len(reports); i++ {
+		if reports[i].PrevCursor != reports[i-1].Cursor {
+			t.Fatalf("report %d does not continue the previous one: %q vs %q", i, reports[i].PrevCursor, reports[i-1].Cursor)
+		}
+	}
+
+	// done → idle without us touching the pane: someone looked at it.
+	host.setStatus("w1:p1", herdr.StatusDone)
+	env.Kick()
+	waitFor(t, "done status", func() bool {
+		for _, ev := range up.snapshot() {
+			if r := ev.GetSessionsReport(); r != nil && len(r.Sessions) == 1 && r.Sessions[0].HostStatus == pb.HostStatus_HOST_STATUS_DONE {
+				return true
+			}
+		}
+		return false
+	})
+	host.setStatus("w1:p1", herdr.StatusIdle)
+	env.Kick()
+	waitFor(t, "pane seen", func() bool {
+		for _, ev := range up.snapshot() {
+			if ev.GetPaneSeen().GetSessionId() == "claude:s1" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Reattach with the hub's cursor at the end: nothing is sent twice.
+	env.Detach(ctx)
+	up2 := &fakeUplink{}
+	hist := reports[len(reports)-1].History
+	env.Attach(ctx, up2, []*pb.ItemCursor{{EnvId: "native", SessionId: "claude:s1", History: hist, Cursor: last}})
+	time.Sleep(3 * tailEvery)
+	if n, _, _ := up2.items("claude:s1"); n != 0 {
+		t.Fatalf("reattach resent %d items", n)
+	}
+}
+
+func TestEnvResyncFromHubCursor(t *testing.T) {
+	cfg, _, full := claudeSetup(t, 0)
+	env, _, ctx := newTestEnv(t, cfg)
+	up := &fakeUplink{}
+	env.Attach(ctx, up, nil)
+	want := countFixtureItems(t, full)
+	waitFor(t, "items", func() bool { n, _, _ := up.items("claude:s1"); return n == want })
+
+	// The hub lost everything after the start: it asks to resend from "".
+	_, _, reports := up.items("claude:s1")
+	env.HandleItemsAck(ctx, &pb.ItemsAck{EnvId: "native", SessionId: "claude:s1", History: reports[0].History, Cursor: "", Resync: true})
+	waitFor(t, "resent items", func() bool { n, _, _ := up.items("claude:s1"); return n == 2*want })
+}
+
+func TestTruncate(t *testing.T) {
+	long := make([]byte, maxToolText+100)
+	for i := range long {
+		long[i] = 'x'
+	}
+	long[maxToolText-1] = 0xE4 // a multi-byte rune straddling the cut
+	long[maxToolText] = 0xB8
+	long[maxToolText+1] = 0xAD
+	in := []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Text: string(long)},
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Text: string(long)},
+	}
+	out := truncate(in)
+	if len(out[0].Text) >= maxToolText || out[0].FullSize != uint64(len(long)) {
+		t.Fatalf("tool result not truncated: %d bytes, full %d", len(out[0].Text), out[0].FullSize)
+	}
+	if out[1] != in[1] {
+		t.Fatal("text under the text limit must be passed through")
+	}
+	if len(in[0].Text) != len(long) {
+		t.Fatal("truncate must not modify its input")
+	}
+}

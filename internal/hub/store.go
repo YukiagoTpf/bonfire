@@ -1,0 +1,552 @@
+// Package hub is firelink, the hub: it keeps the fleet's state, folds
+// conversations into turns, decides who answers first and routes requests
+// between clients and machines (docs/architecture.md §5.4).
+package hub
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	_ "modernc.org/sqlite"
+
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  role INTEGER NOT NULL,
+  token_hash BLOB NOT NULL UNIQUE,
+  platform TEXT NOT NULL DEFAULT '',
+  created_ms INTEGER NOT NULL,
+  last_seen_ms INTEGER NOT NULL DEFAULT 0,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS pair_codes (
+  code_hash BLOB PRIMARY KEY,
+  role INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  expires_ms INTEGER NOT NULL
+);
+-- Fleet objects (machine, env, session, interaction), protobuf-encoded.
+-- rev is the global fleet revision of the last change; deleted rows are
+-- tombstones kept for clients catching up.
+CREATE TABLE IF NOT EXISTS objects (
+  kind TEXT NOT NULL,
+  key TEXT NOT NULL,
+  rev INTEGER NOT NULL,
+  data BLOB,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (kind, key)
+);
+CREATE INDEX IF NOT EXISTS objects_rev ON objects (rev);
+-- Transcript items per session, contiguous seq from 1.
+CREATE TABLE IF NOT EXISTS items (
+  skey TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY (skey, seq)
+);
+CREATE TABLE IF NOT EXISTS turns (
+  skey TEXT NOT NULL,
+  turn_id TEXT NOT NULL,
+  seq_from INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY (skey, turn_id)
+);
+CREATE INDEX IF NOT EXISTS turns_seq ON turns (skey, seq_from);
+-- Where the hub's copy of each session's transcript ends.
+CREATE TABLE IF NOT EXISTS streams (
+  skey TEXT PRIMARY KEY,
+  history TEXT NOT NULL,
+  cursor TEXT NOT NULL,
+  next_seq INTEGER NOT NULL
+);
+`
+
+// Object kinds in the fleet feed.
+const (
+	kindMachine     = "machine"
+	kindEnv         = "env"
+	kindSession     = "session"
+	kindInteraction = "interaction"
+)
+
+// Store is the hub's SQLite database. Writes are serialized by the caller.
+type Store struct {
+	db *sql.DB
+}
+
+// OpenStore opens (and creates) the database.
+func OpenStore(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // one writer; reads are short
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("schema: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// Meta reads a meta value, "" if unset.
+func (s *Store) Meta(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+func (s *Store) SetMeta(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+// Init sets the hub id and name on first use and returns them.
+func (s *Store) Init(name string) (id, hubName string, err error) {
+	id, err = s.Meta("hub_id")
+	if err != nil {
+		return "", "", err
+	}
+	if id == "" {
+		b := make([]byte, 7)
+		rand.Read(b)
+		id = strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))[:10]
+		if err := s.SetMeta("hub_id", id); err != nil {
+			return "", "", err
+		}
+	}
+	if name != "" {
+		if err := s.SetMeta("hub_name", name); err != nil {
+			return "", "", err
+		}
+	}
+	hubName, err = s.Meta("hub_name")
+	if hubName == "" {
+		hubName = "firelink"
+	}
+	return id, hubName, err
+}
+
+// --- fleet objects
+
+// Rev is the current fleet revision.
+func (s *Store) Rev() (uint64, error) {
+	v, err := s.Meta("rev")
+	if err != nil || v == "" {
+		return 0, err
+	}
+	return strconv.ParseUint(v, 10, 64)
+}
+
+// Put writes changed objects under one new revision and returns it.
+// A nil message deletes (tombstones) the object.
+func (s *Store) Put(changes []Change) (uint64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var cur string
+	tx.QueryRow(`SELECT value FROM meta WHERE key = 'rev'`).Scan(&cur)
+	rev, _ := strconv.ParseUint(cur, 10, 64)
+	rev++
+	for _, c := range changes {
+		var data []byte
+		deleted := 0
+		if c.Msg == nil {
+			deleted = 1
+		} else {
+			if data, err = proto.Marshal(c.Msg); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO objects (kind, key, rev, data, deleted) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (kind, key) DO UPDATE SET rev = excluded.rev, data = excluded.data, deleted = excluded.deleted`,
+			c.Kind, c.Key, rev, data, deleted); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('rev', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, strconv.FormatUint(rev, 10)); err != nil {
+		return 0, err
+	}
+	return rev, tx.Commit()
+}
+
+// Change is one object write.
+type Change struct {
+	Kind string
+	Key  string
+	Msg  proto.Message // nil: delete
+}
+
+// Object is a stored fleet object.
+type Object struct {
+	Kind    string
+	Key     string
+	Rev     uint64
+	Data    []byte
+	Deleted bool
+}
+
+// Since returns objects changed after rev (all live objects if rev is 0).
+func (s *Store) Since(rev uint64) ([]Object, error) {
+	q := `SELECT kind, key, rev, data, deleted FROM objects WHERE rev > ? ORDER BY rev`
+	if rev == 0 {
+		q = `SELECT kind, key, rev, data, deleted FROM objects WHERE rev > ? AND deleted = 0 ORDER BY rev`
+	}
+	rows, err := s.db.Query(q, rev)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Object
+	for rows.Next() {
+		var o Object
+		var del int
+		if err := rows.Scan(&o.Kind, &o.Key, &o.Rev, &o.Data, &del); err != nil {
+			return nil, err
+		}
+		o.Deleted = del != 0
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// Load returns all live objects of a kind.
+func (s *Store) Load(kind string) ([]Object, error) {
+	rows, err := s.db.Query(`SELECT kind, key, rev, data FROM objects WHERE kind = ? AND deleted = 0`, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Object
+	for rows.Next() {
+		var o Object
+		if err := rows.Scan(&o.Kind, &o.Key, &o.Rev, &o.Data); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// OldestTombstoneHorizon drops tombstones older than the given revision
+// window; clients behind it get a full snapshot.
+func (s *Store) PruneTombstones(keepRevs uint64) error {
+	rev, err := s.Rev()
+	if err != nil || rev <= keepRevs {
+		return err
+	}
+	_, err = s.db.Exec(`DELETE FROM objects WHERE deleted = 1 AND rev <= ?`, rev-keepRevs)
+	if err == nil {
+		err = s.SetMeta("tombstone_floor", strconv.FormatUint(rev-keepRevs, 10))
+	}
+	return err
+}
+
+// TombstoneFloor is the revision below which deletions may be forgotten.
+func (s *Store) TombstoneFloor() uint64 {
+	v, _ := s.Meta("tombstone_floor")
+	n, _ := strconv.ParseUint(v, 10, 64)
+	return n
+}
+
+// --- items and turns
+
+// Stream is the hub's position in a session's transcript.
+type Stream struct {
+	History string
+	Cursor  string
+	NextSeq uint64
+}
+
+func (s *Store) Stream(skey string) (Stream, error) {
+	st := Stream{NextSeq: 1}
+	err := s.db.QueryRow(`SELECT history, cursor, next_seq FROM streams WHERE skey = ?`, skey).Scan(&st.History, &st.Cursor, &st.NextSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Stream{NextSeq: 1}, nil
+	}
+	return st, err
+}
+
+// Streams lists the cursors of every session of a machine, keyed by skey.
+func (s *Store) Streams(prefix string) (map[string]Stream, error) {
+	rows, err := s.db.Query(`SELECT skey, history, cursor, next_seq FROM streams WHERE skey LIKE ? ESCAPE '\'`, likePrefix(prefix))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Stream{}
+	for rows.Next() {
+		var k string
+		var st Stream
+		if err := rows.Scan(&k, &st.History, &st.Cursor, &st.NextSeq); err != nil {
+			return nil, err
+		}
+		out[k] = st
+	}
+	return out, rows.Err()
+}
+
+func likePrefix(p string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(p) + "%"
+}
+
+// AppendItems stores items (seq already set), the updated turns and the new
+// stream position in one transaction. If reset, the session's previous
+// items and turns are dropped first.
+func (s *Store) AppendItems(skey string, reset bool, items []*pb.Item, turns []*pb.Turn, st Stream) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if reset {
+		for _, q := range []string{`DELETE FROM items WHERE skey = ?`, `DELETE FROM turns WHERE skey = ?`} {
+			if _, err := tx.Exec(q, skey); err != nil {
+				return err
+			}
+		}
+	}
+	for _, it := range items {
+		data, err := proto.Marshal(it)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO items (skey, seq, data) VALUES (?, ?, ?)`, skey, it.Seq, data); err != nil {
+			return err
+		}
+	}
+	for _, t := range turns {
+		data, err := proto.Marshal(t)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO turns (skey, turn_id, seq_from, data) VALUES (?, ?, ?, ?)`, skey, t.TurnId, t.SeqFrom, data); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO streams (skey, history, cursor, next_seq) VALUES (?, ?, ?, ?)
+		ON CONFLICT (skey) DO UPDATE SET history = excluded.history, cursor = excluded.cursor, next_seq = excluded.next_seq`,
+		skey, st.History, st.Cursor, st.NextSeq); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Items returns items with from <= seq <= to (to 0: open-ended), up to limit.
+func (s *Store) Items(skey string, from, to uint64, limit int) ([]*pb.Item, error) {
+	if to == 0 {
+		to = ^uint64(0) >> 1
+	}
+	rows, err := s.db.Query(`SELECT data FROM items WHERE skey = ? AND seq >= ? AND seq <= ? ORDER BY seq LIMIT ?`, skey, from, to, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*pb.Item
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		it := &pb.Item{}
+		if err := proto.Unmarshal(data, it); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// Item returns one item.
+func (s *Store) Item(skey string, seq uint64) (*pb.Item, error) {
+	items, err := s.Items(skey, seq, seq, 1)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	return items[0], nil
+}
+
+// Turns returns up to limit turns starting before beforeSeq (0: the latest),
+// newest last.
+func (s *Store) Turns(skey string, beforeSeq uint64, limit int) ([]*pb.Turn, error) {
+	if beforeSeq == 0 {
+		beforeSeq = ^uint64(0) >> 1
+	}
+	rows, err := s.db.Query(`SELECT data FROM turns WHERE skey = ? AND seq_from < ? ORDER BY seq_from DESC LIMIT ?`, skey, beforeSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*pb.Turn
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		t := &pb.Turn{}
+		if err := proto.Unmarshal(data, t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
+// --- devices and pairing
+
+// Device is a paired machine or client.
+type Device struct {
+	ID       string
+	Name     string
+	Role     pb.DeviceRole
+	Platform string
+	Created  time.Time
+	LastSeen time.Time
+	Revoked  bool
+}
+
+func hashSecret(s string) []byte {
+	h := sha256.Sum256([]byte(s))
+	return h[:]
+}
+
+// NewSecret returns 32 random bytes, URL-safe base32 without padding.
+func NewSecret() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+}
+
+// CreatePairCode stores a one-time code and returns it.
+func (s *Store) CreatePairCode(role pb.DeviceRole, name string, ttl time.Duration) (string, error) {
+	code := NewSecret()
+	_, err := s.db.Exec(`INSERT INTO pair_codes (code_hash, role, name, expires_ms) VALUES (?, ?, ?, ?)`,
+		hashSecret(code), int(role), name, time.Now().Add(ttl).UnixMilli())
+	return code, err
+}
+
+// ErrBadCode is returned for unknown, used or expired pairing codes.
+var ErrBadCode = errors.New("invalid or expired pairing code")
+
+// RedeemPairCode consumes a code and creates the device with a new token.
+func (s *Store) RedeemPairCode(code, platform string) (*Device, string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	var role int
+	var name string
+	var expires int64
+	err = tx.QueryRow(`SELECT role, name, expires_ms FROM pair_codes WHERE code_hash = ?`, hashSecret(code)).Scan(&role, &name, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrBadCode
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := tx.Exec(`DELETE FROM pair_codes WHERE code_hash = ?`, hashSecret(code)); err != nil {
+		return nil, "", err
+	}
+	if time.Now().UnixMilli() > expires {
+		tx.Commit() // still burn it
+		return nil, "", ErrBadCode
+	}
+	token := NewSecret()
+	id := "d" + NewSecret()[:12]
+	if pb.DeviceRole(role) == pb.DeviceRole_DEVICE_ROLE_MACHINE {
+		id = "m" + NewSecret()[:12]
+	}
+	now := time.Now()
+	if _, err := tx.Exec(`INSERT INTO devices (id, name, role, token_hash, platform, created_ms) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, name, role, hashSecret(token), platform, now.UnixMilli()); err != nil {
+		return nil, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "", err
+	}
+	return &Device{ID: id, Name: name, Role: pb.DeviceRole(role), Platform: platform, Created: now}, token, nil
+}
+
+// DeviceByToken authenticates a token; revoked devices are not returned.
+func (s *Store) DeviceByToken(token string) (*Device, error) {
+	d := &Device{}
+	var role int
+	var created, seen int64
+	err := s.db.QueryRow(`SELECT id, name, role, platform, created_ms, last_seen_ms FROM devices WHERE token_hash = ? AND revoked = 0`,
+		hashSecret(token)).Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.Role, d.Created, d.LastSeen = pb.DeviceRole(role), time.UnixMilli(created), time.UnixMilli(seen)
+	return d, nil
+}
+
+// TouchDevice records that a device connected.
+func (s *Store) TouchDevice(id string) error {
+	_, err := s.db.Exec(`UPDATE devices SET last_seen_ms = ? WHERE id = ?`, time.Now().UnixMilli(), id)
+	return err
+}
+
+// Devices lists paired devices.
+func (s *Store) Devices() ([]*Device, error) {
+	rows, err := s.db.Query(`SELECT id, name, role, platform, created_ms, last_seen_ms, revoked FROM devices ORDER BY created_ms`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Device
+	for rows.Next() {
+		d := &Device{}
+		var role, revoked int
+		var created, seen int64
+		if err := rows.Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen, &revoked); err != nil {
+			return nil, err
+		}
+		d.Role, d.Created, d.LastSeen, d.Revoked = pb.DeviceRole(role), time.UnixMilli(created), time.UnixMilli(seen), revoked != 0
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// RevokeDevice disables a device's token.
+func (s *Store) RevokeDevice(id string) error {
+	res, err := s.db.Exec(`UPDATE devices SET revoked = 1 WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no device %s", id)
+	}
+	return nil
+}
+
+// Ping checks the database.
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }

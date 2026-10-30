@@ -119,6 +119,8 @@ message SessionSummary {
   string continued_by = 16;
   int64 updated_at_ms = 17;
   int64 last_turn_ended_at_ms = 18;
+  // Last time any client (or herdr on the computer) showed this session.
+  int64 seen_at_ms = 19;
   uint64 rev = 31;
 }
 

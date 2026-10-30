@@ -1190,9 +1190,11 @@ type SessionSummary struct {
 	ContinuedBy       string `protobuf:"bytes,16,opt,name=continued_by,json=continuedBy,proto3" json:"continued_by,omitempty"`
 	UpdatedAtMs       int64  `protobuf:"varint,17,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
 	LastTurnEndedAtMs int64  `protobuf:"varint,18,opt,name=last_turn_ended_at_ms,json=lastTurnEndedAtMs,proto3" json:"last_turn_ended_at_ms,omitempty"`
-	Rev               uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Last time any client (or herdr on the computer) showed this session.
+	SeenAtMs      int64  `protobuf:"varint,19,opt,name=seen_at_ms,json=seenAtMs,proto3" json:"seen_at_ms,omitempty"`
+	Rev           uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionSummary) Reset() {
@@ -1347,6 +1349,13 @@ func (x *SessionSummary) GetUpdatedAtMs() int64 {
 func (x *SessionSummary) GetLastTurnEndedAtMs() int64 {
 	if x != nil {
 		return x.LastTurnEndedAtMs
+	}
+	return 0
+}
+
+func (x *SessionSummary) GetSeenAtMs() int64 {
+	if x != nil {
+		return x.SeenAtMs
 	}
 	return 0
 }
@@ -3292,7 +3301,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xa4\x05\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xc2\x05\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -3313,7 +3322,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x14pending_interactions\x18\x0f \x01(\rR\x13pendingInteractions\x12!\n" +
 	"\fcontinued_by\x18\x10 \x01(\tR\vcontinuedBy\x12\"\n" +
 	"\rupdated_at_ms\x18\x11 \x01(\x03R\vupdatedAtMs\x120\n" +
-	"\x15last_turn_ended_at_ms\x18\x12 \x01(\x03R\x11lastTurnEndedAtMs\x12\x10\n" +
+	"\x15last_turn_ended_at_ms\x18\x12 \x01(\x03R\x11lastTurnEndedAtMs\x12\x1c\n" +
+	"\n" +
+	"seen_at_ms\x18\x13 \x01(\x03R\bseenAtMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"v\n" +
 	"\x05Image\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x17\n" +

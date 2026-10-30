@@ -1,0 +1,722 @@
+# Bonfire 架构设计
+
+状态：第一版定稿（2026-10-30）。改设计时同步更新本文档。协议细节见 `protocol.md`。
+
+## 1. 要做什么
+
+在手机、平板和 Telegram 上，查看和指挥你各台电脑上 herdr 里跑着的 coding agent；换到哪台设备都能接着同一个会话往下做。
+
+典型场景：
+
+- 人不在电脑前，agent 卡在一个权限确认上：手机收到推送，点一下就放行。
+- 躺着用折叠屏看 agent 这一轮做了什么，补一句话让它继续。
+- 在手机上给另一台机器新开一个会话，回到电脑前用 herdr 接着做。
+- 好几台机器（Mac、Linux VPS、Windows 原生和 WSL）都在同一个列表里。
+
+### 1.1 目标
+
+- **客户端**：
+  - iOS / iPadOS（SwiftUI）；
+  - Android（Jetpack Compose，包括折叠屏）；
+  - Telegram bot。
+- **主机**：macOS、Linux、Windows 原生、WSL。
+- **agent**：第一版做 Claude Code、Codex、Pi，以后都要能加。
+- **可靠**：断网、App 被杀、hub 重启、daemon 升级，都不能丢交互，也不能卡住电脑上的终端。
+
+### 1.2 不做
+
+- 不在后台无头驱动 agent，也就是不用 SDK、`claude -p`、`codex app-server` 这类方式。
+- 不改用户的全局配置。
+- 不做端到端加密，理由见第 13.4 节。
+- 第一版不做 Web 端和 Telegram Mini App。
+- 第一版不接公司内网的机器。但协议和客户端从一开始就支持多个 hub，以后可以接（第 11 节）。
+
+## 2. 原则
+
+1. **herdr 里的会话是唯一真身。**
+   - agent 是 herdr 窗格里一个普通的交互式进程，所有客户端都只是它的镜像和遥控器。
+   - 回到电脑前，herdr 里就是同一个会话，直接接着用。
+2. **不接管。**
+   - 只给 Bonfire 自己启动的 agent 注入 hook，而且只作用于那一个进程。
+   - 用户自己开的 agent 也能看、能发消息、能回答对话框，但不改它的焦点、尺寸和配置。
+   - 往窗格里写任何东西之前，先确认三件事：窗格还是那个会话；没有对话框挡着；没有没发出去的草稿。
+3. **出问题就退回终端。** Bonfire 的任何部分挂了或连不上，agent 在终端里的表现都要和没装 Bonfire 时一样。
+4. **机器主动连出。**
+   - 每台机器上的 daemon 主动连 hub，hub 不 SSH 进机器。
+   - 这样 NAT 后面的机器、Windows、新加的 VPS 都只需要一条出站连接。
+5. **hub 可信、有状态，算好再下发。**
+   - 状态计算、对话折叠、推送决策都放在 hub，客户端只负责画。
+   - 双原生本来就是两份工作量，客户端越薄越好。
+   - Telegram 也直接用 hub 算好的结果。
+6. **每层可替换。** herdr 接入和每种 agent 都做成适配器。以后接 herdr-core（`hc`）或别的宿主，只需要换适配器。
+
+## 3. 名词
+
+| 名词 | 代码里 | 界面和命令里 | 说明 |
+| --- | --- | --- | --- |
+| hub | `hub` | firelink（传火祭祀场） | 跑在一台常开的服务器上，所有端都连它 |
+| daemon | `daemon` | bonfire（篝火） | 每台机器上一个。命令也叫 `bonfire` |
+| 机器 | `Machine` | 机器 | 一台物理电脑或 VPS |
+| 环境 | `Env` | 环境 | 机器上一个独立的 herdr。Windows 的原生和 WSL 是同一台机器的两个环境，其它机器只有一个 |
+| 宿主 | `Host` | — | 托管 agent 的终端复用器，现在只有 herdr |
+| 窗格 | `Pane` | — | herdr 里的一个终端 |
+| agent | `Agent` | Agent | Claude Code、Codex、Pi…… |
+| 会话 | `Session` | 会话 | agent 的一次对话，有自己的会话 id 和对话记录。在跑的时候对应一个窗格 |
+| 条目 | `Item` | — | 对话记录里的一条：一段文字、一次工具调用…… |
+| 轮 | `Turn` | — | 从用户的一句话开始，到下一句为止 |
+| 交互 | `Interaction` | 需要你 | 需要人处理的事：提问、计划审批、权限确认、终端对话框 |
+| 客户端 | `Client` | 设备 | App 或 Telegram |
+| 配对 | `pairing` | kindle（点燃篝火） | 把一台机器或一台设备加入 hub |
+| 交接 | `handoff` | warp（传送） | 把会话带到另一台设备上接着做，见第 8.6 节 |
+
+## 4. 整体结构
+
+```
+ iPhone / iPad          Android（Z Fold）          Telegram
+ SwiftUI                Compose                    （bot 跑在 hub 里）
+     │ WSS                  │ WSS                       │ 长轮询，不开入站端口
+     └──────────┬───────────┘                           │
+                ▼                                       ▼
+   ┌──────────────────────────── firelink（hub）───────────────────────────┐
+   │ 配对和 token │ 会话索引、统一状态 │ 对话折叠 │ 交互队列（先答者生效） │
+   │ 推送决策：FCM / APNs / Telegram │ SQLite                               │
+   └──────────────────────────────┬────────────────────────────────────────┘
+                                  │ WSS（daemon 主动连出）
+       ┌──────────────────────────┼──────────────────────────┐
+ [macOS: bonfire]          [Linux VPS: bonfire]       [Windows: bonfire] ── wsl.exe stdio ── [WSL: bonfire env]
+   ├ herdr 适配器：本机 socket
+   ├ agent 适配器：Claude / Codex / Pi
+   │   ├ 启动：只给这个进程注入 hook
+   │   ├ 对话记录：增量读取，规范化成条目
+   │   └ 读屏：对话框、草稿
+   └ 本机 socket ◄── bonfire hook（agent 调用的 hook 进程）
+```
+
+## 5. 分层
+
+| 层 | 在哪 | 负责 | 不负责 |
+| --- | --- | --- | --- |
+| 连接层 | 各处 | 信封、握手、能力协商、订阅、续传、保活（`protocol.md`） | 业务含义 |
+| 宿主层 | daemon | 窗格列表和事件、读屏、写入、终端流、开新窗格 | agent 的语义 |
+| Agent 层 | daemon | 启动参数和 hook 注入、认出会话、读对话记录、解析屏幕；把回答变成 hook 输出或按键 | 跨机器的事 |
+| 状态层 | hub | 统一状态、轮次折叠、交互队列、推送、多端已读、配对 | 读屏、按键 |
+| 客户端层 | App、Telegram | 画界面、本地缓存、注册推送 | 业务逻辑 |
+
+### 5.1 宿主层
+
+接口示意，不是最终代码：
+
+```go
+type Host interface {
+    Info(ctx context.Context) (HostInfo, error)            // kind, version, capabilities
+    Snapshot(ctx context.Context) (HostSnapshot, error)    // workspaces, tabs, panes, detected agents
+    Events(ctx context.Context) (<-chan HostEvent, error)  // pane / agent / layout / focus changes
+    Read(ctx context.Context, p PaneRef, o ReadOpts) (Screen, error) // visible|recent, text|ansi
+    Send(ctx context.Context, p PaneRef, in Input) error   // text and keys
+    Launch(ctx context.Context, s LaunchSpec) (PaneRef, error) // argv, cwd, env, workspace
+    Close(ctx context.Context, p PaneRef) error
+    Observe(ctx context.Context, p PaneRef) (FrameStream, error)  // mirror, never resizes
+    Control(ctx context.Context, p PaneRef, size Size, takeover bool) (ControlStream, error)
+    Process(ctx context.Context, p PaneRef) (ProcInfo, error)     // pid etc., for identity checks
+}
+```
+
+herdr 适配器的具体做法见第 5.2 节。
+
+### 5.2 herdr 适配器
+
+以 herdr 0.9.5（API 协议 22）为准：
+
+| 能力 | herdr 的做法 |
+| --- | --- |
+| 连接 | macOS、Linux：本机 socket `~/.config/herdr/herdr.sock`（有 `XDG_CONFIG_HOME` 或 `HERDR_SOCKET_PATH` 时以它们为准）。<br>Windows：命名管道 `\\.\pipe\<%APPDATA%\herdr\herdr.sock 的完整路径>`，那个文件本身只是标记。<br>每行一个 JSON。除了订阅和等待，一个连接只发一个请求。没有认证，只靠文件或管道的权限 |
+| 版本 | `ping` 返回版本号、协议号和能力列表 |
+| 快照 | `session.snapshot` 一次拿到 workspace、tab、窗格和 agent |
+| 事件 | `events.subscribe`。<br>生命周期事件可以全局订阅；agent 状态变化要按窗格逐个订阅，窗格集合变了就要重新订阅。<br>事件没有序号，不能续传；跟不上时 herdr 发 `events_lost` 然后断开 |
+| agent 状态 | `idle`、`working`、`blocked`、`done`、`unknown`。<br>herdr 靠读屏判断，规则每 30 分钟从官网更新一次。Pi 这类有集成的 agent 由集成直接报状态 |
+| agent 会话 id | 窗格信息里的 `agent_session`。需要用户装了 herdr 对这个 agent 的集成；没装时由 agent 适配器自己找（第 5.3 节） |
+| 读屏 | `pane.read`：`visible` 或 `recent`，`text` 或 `ansi`，最多 1000 行，不给光标位置 |
+| 写入 | 发消息用 `agent.prompt`：自带括号粘贴和回车，agent 处于 blocked 时会拒绝。<br>按键用 `pane.send_keys`，其它文本用 `pane.send_input` |
+| 开新会话 | 1. `tab.create`，带 `focus: false`、`cwd`、`env`；<br>2. 等 shell 准备好；<br>3. `pane.send_input` 输入启动命令（用绝对路径）加回车；<br>4. `agent.wait` 等 agent 就绪。<br>agent 退出后窗格回到 shell，和用户自己在 herdr 里开的一样 |
+| 终端流 | 只有命令行能用：`herdr terminal session observe` / `control`。每个被看的窗格起一个子进程，输出每行一个 JSON 帧 |
+| 进程信息 | `pane.process_info` 返回进程号等，用来做身份检查 |
+
+**事件的用法**：
+
+1. 先订阅，再取快照；
+2. 事件只当作「该重新读了」的信号；
+3. 另外每 10 秒兜底取一次快照。
+
+**终端流的注意事项**：
+
+- 观察流要按窗格的实际尺寸开，窗格尺寸变了就重开。
+- 子进程的输出要及时读走，herdr 30 秒写不出去就会断开这个观察者。
+- 接管（`control`）会把窗格改成接管方的尺寸，并且锁住电脑上的调整；放开或者进程退出后，窗格恢复原来的尺寸。
+
+**其它注意事项**：
+
+- **一律显式带窗格 id**：可选参数里的窗格 id 不填时，herdr 会默认用当前聚焦的窗格；不认识的参数也会被静默忽略。所以每个请求都要显式带窗格 id，并用测试守住参数名。
+- **不移动电脑上的焦点**：不调 `pane.focus`、`agent.focus`。唯一的例外是用户在 App 里点了「回到电脑」（第 8.6 节）。
+- **herdr 冷重启会丢掉 hook**：
+  - herdr 进程整个退出再启动后（比如升级 herdr、重启电脑），会自动把原来窗格里的 agent 恢复起来。
+  - 按 herdr 源码，恢复 Claude 的命令固定是 `claude --resume <会话 id>`，原来的启动参数都不会带上：既没有我们的 `--settings`，也没有 `--dangerously-skip-permissions`。
+  - 所以这类会话从此按「收编」处理：没有 hook，交互靠读屏和按键。App 里给一个提示。
+  - herdr 允许 agent 上报自己的恢复命令，但前提是由上报方接管这个窗格的生命周期，herdr 也就不再读屏判断它的状态。代价太大，不用。
+  - 补救办法：App 里给这类会话一个「重新挂上」按钮。用户点了以后，daemon 等会话空闲，先退出 agent，再在同一个窗格里用原来的启动配置加上恢复参数（Claude 是 `--resume <会话 id>`）重新启动。对话不会丢，hook 和原来的启动参数都回来了。只在用户点了以后做，不自动做。
+  - 也可以给 herdr 上游提需求：恢复时保留原来的启动参数。
+- **最低支持 0.9.2**：0.8.x 订阅时会把历史事件全部重放一遍，也没有 `events_lost`。
+- **连上立刻写请求**：连接建立后隔 1 毫秒以上才写请求，会多等约 100 毫秒（上游的已知问题）。
+
+### 5.3 Agent 层
+
+接口示意：
+
+```go
+type Adapter interface {
+    Kind() Kind
+    Caps() Caps
+    Detect(p PaneProc) bool
+    // Build argv/env for a Bonfire-launched process, including per-process hook config.
+    Launch(r LaunchReq) (LaunchSpec, error)
+    // Map a live pane to the agent's own session id; must verify the pane identity.
+    Identify(ctx context.Context, p PaneProc) (SessionRef, error)
+    // Incremental, position-based transcript reader producing normalized Items.
+    Transcript(ref SessionRef) TranscriptReader
+    // Hook bridge. passthrough=true means print nothing and let the TUI decide.
+    DecodeHook(raw []byte) (HookEvent, error)
+    EncodeResolution(ev HookEvent, r Resolution) (out []byte, passthrough bool, err error)
+    // Screen: idle | working | dialog{options, rev} | draft{text}
+    ParseScreen(s Screen) ScreenState
+    DialogKeys(s ScreenState, optionKey string) ([]Key, error)
+    PromptKeys(text string) []Key
+    InterruptKeys() []Key
+}
+```
+
+三种 agent 的差别（2026-10 的调研结果，标「待验证」的还没有实测）：
+
+| | Claude Code | Codex | Pi |
+| --- | --- | --- | --- |
+| 只给一个进程注入 hook | `--settings <文件或 JSON>`，会和用户自己的 hook 合并 | `-c 'hooks.…=[…]'`。非托管的 hook 需要信任，怎么只信任我们这一条还要验证 | `-e <扩展文件>`（不要用 `-ne`，会关掉用户自己的扩展） |
+| 启动时指定会话 id | `--session-id` | 不能，从 SessionStart hook 拿 | `--session-id` |
+| 权限：允许、拒绝 | PermissionRequest hook | PermissionRequest hook | Pi 本身没有权限确认；用户装的拦截扩展弹的框，靠读屏和按键答 |
+| 权限：本会话总是允许 | 能（`updatedPermissions` 里加规则） | 不能 | — |
+| 回答提问 | 能（PreToolUse 匹配 AskUserQuestion，用 `updatedInput.answers` 作答） | 不能，靠按键 | 没有内置的提问工具 |
+| 计划审批 | 能（ExitPlanMode 走 PermissionRequest，批准时带 `setMode`） | 不能，靠按键 | — |
+| 远程等回答时，终端对话框还在不在 | **不在**：hook 退出前终端不显示对话框 | **不在** | **在**：扩展能同时弹原生对话框和等远程回答，哪边先答用哪边（AbortSignal） |
+| 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 扩展收到的 `agent_settled` 事件 |
+| 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/…/*.jsonl`，树形结构，要沿着叶子往上读 |
+| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id；没有时按对话记录的目录和时间推断 | herdr 的 Pi 集成会报会话；没装集成时按目录推断（待验证） |
+
+几个要点：
+
+- **Claude Code 的信任对话框**：目录还没被信任时，Claude 不会运行任何设置文件里的 hook。所以 Bonfire 启动的 Claude 碰到信任对话框，要先把它作为一个 `dialog` 交互交给用户，答完 hook 才生效。
+- **Codex 的 `notify` 不能覆盖**：`-c notify=…` 会替换掉用户自己的 notify 配置，所以改用 Stop hook。
+- **Codex 的共享后台进程**：Bonfire 启动的 Codex 加 `--no-daemon`，保证 hook 进程在这个窗格的环境里运行（待验证）。
+- **hook 出错时不要拒绝**：Claude 的 PermissionRequest hook 不要设 `onFailure: block`，否则 hook 一失败就变成「拒绝」，违反原则 3。
+- **Pi 的扩展只做观察和对话框代答**：不注册新工具，也不往用户的对话记录里写东西。
+- **bypass 模式**：用 `--dangerously-skip-permissions` 启动时，普通工具不会触发权限确认，需要人处理的主要是提问（AskUserQuestion）和计划审批（ExitPlanMode）。所以这两种交互是第一优先，权限确认照样支持。
+
+### 5.4 hub 内部
+
+- **存储**：SQLite（WAL 模式），用纯 Go 驱动，方便交叉编译。表大致有：
+  - 设备和 token；
+  - 机器、环境、会话；
+  - 条目、轮；
+  - 交互；
+  - 已读；
+  - 推送设备和偏好；
+  - 审计。
+- **条目副本**：hub 存一份条目，机器离线时手机上也能看历史。这就是「存档点」。
+  - 默认保留最近 30 天有更新的会话。更早的只留摘要，条目要看时再找 daemon 取。
+  - 源头永远是机器上的对话记录。hub 的副本坏了，可以从 daemon 重建。
+- **内部事件总线**：App 的连接和 Telegram 都是总线的订阅者，看到的是同一份状态。
+
+### 5.5 客户端
+
+- **薄**：本地数据库只是缓存。冷启动先画缓存，再按版本号补增量。
+- **终端**：herdr 的观察流只用到少数几种 VT 序列：光标定位、清屏、SGR、光标显隐、同步输出、OSC 8 超链接。两端各写一个小的网格解析器就够了，不需要完整的终端仿真器。
+- **输入**：
+  - 用原生输入框，中文组字完成后整串发送。
+  - 终端快捷键栏里的修饰键：单击按住一次，双击锁定。
+- **宽屏**：iPad 和折叠屏按窗口宽度自己决定分几栏，不依赖系统的尺寸分级。折叠屏的专门适配见第 5.6 节。
+- **颜色**：统一状态的颜色固定，不跟主题变（第 6.3 节）。
+
+### 5.6 折叠屏（Android）
+
+先按这个方向做，细节到 M1 再定。折叠屏有三种形态，每种对应一种用法：
+
+| 形态 | 用法 | 界面 |
+| --- | --- | --- |
+| 合上，用外屏 | **遥控器**：快速处理「需要你」 | 外屏就是一块普通手机屏幕，用单栏布局。打开 App 先看到「需要你」的卡片队列和各台机器的状态。按钮做大，单手就能允许、拒绝、选选项、批准计划 |
+| 展开，用内屏 | **指挥台** | 竖着拿是两栏：左边是机器、workspace 和会话列表，右边是会话。横过来再加第三栏：对话和终端并排，或者对话和交互卡并排 |
+| 半折，像小笔记本那样立着 | **迷你终端** | 上半屏是终端（接管模式，尺寸按上半屏算），下半屏是输入框和快捷键栏（Esc、Tab、方向键、Ctrl、Shift+Tab 切换模式……）。相当于在手机上直接操作 herdr 里的 agent |
+
+另外两个想法：
+
+- **监控墙**：展开时可以切到宫格视图，每格是一个正在跑的 agent，带状态色边框，显示最新一句或者缩小的实时终端。点一格就放大成会话页。同时跑好几个 agent 时一眼看全。
+- **形态之间无缝衔接**：
+  - 在外屏点开一张卡片，再展开手机，内屏直接停在那个会话、那张卡片上。
+  - 合上时，外屏回到「需要你」的队列。
+  - 半折时自动进入迷你终端；放平后回到原来的页面。
+
+做法：
+
+- 用 Jetpack WindowManager 的 `FoldingFeature` 判断铰链状态（展开或半折）和方向，用窗口宽度决定分几栏，不写死机型。
+- 半折时，内容要避开铰链所在的区域。
+- 外屏和内屏是同一个 App，只是窗口宽度不同，靠同一套宽度分档切换布局。
+
+## 6. 数据模型
+
+### 6.1 ID
+
+| 对象 | ID | 说明 |
+| --- | --- | --- |
+| hub | `hub_id` | `firelink init` 时随机生成，10 位 base32。名字另外存，可以改 |
+| 机器 | `machine_id` | 配对时由 hub 随机生成。名字可以改 |
+| 环境 | `env_id` | `native`，或 `wsl:<发行版>` |
+| 会话 | `session_id` | `<agent>:<agent 自己的会话 id>`，比如 `claude:3f2a…` |
+
+- 跨 hub 时，完整引用是 `hub_id/machine_id/env_id/session_id`。客户端里所有缓存都按这个键存。
+- agent 的会话 id 还不知道时（比如 Codex 刚启动，还没写对话记录），先用临时 id `pane:<窗格 id>`。知道以后 daemon 报一次改名，hub 把两条合并。Bonfire 启动的 Claude 和 Pi 会预先指定会话 id，不会出现临时 id。
+- 同一个窗格里开了新对话（比如 Claude 的 `/clear`）：算新会话。旧会话记一个 `continued_by` 指向新会话，App 在旧会话页底部显示「这个窗格开了新对话 →」。
+
+### 6.2 会话
+
+会话摘要（`fleet` 里推的那份）的主要字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| 标题 | agent 生成的标题，没有就用目录名 |
+| `cwd` | 工作目录 |
+| agent 和启动配置 | |
+| 位置 | herdr 的 workspace、tab 名字（给人看）和窗格引用 |
+| `host_status` | 宿主报的原始状态 |
+| `state` | hub 算出来的统一状态，见第 6.3 节 |
+| `launched_by_bonfire` | 是不是 Bonfire 启动的 |
+| `last_text` | 最后一句回答的前 200 字 |
+| 待处理交互数 | |
+| `updated_at`、`rev` | |
+
+### 6.3 统一状态
+
+App、Telegram、推送都只认这一套状态，由 hub 计算：
+
+| 状态 | 含义 | 怎么算 | 颜色 |
+| --- | --- | --- | --- |
+| `needs_you` 需要你 | 卡在需要人处理的地方 | 有待处理的交互；或者宿主报 `blocked` | 红，呼吸 |
+| `working` 工作中 | 正在跑 | 宿主报 `working`，并且没有待处理的交互 | 琥珀，呼吸 |
+| `unread` 完成未看 | 一轮做完了，结果还没看 | 宿主报 `done`，并且这一轮结束后哪一端都没看过 | 绿 |
+| `idle` 已看 | 做完且看过，在等输入 | 其它空闲情况 | 灰 |
+| `offline` 未运行 | 不在宿主里，只有对话记录 | 发消息时用原来的启动配置恢复 | 浅灰 |
+| `unknown` 未知 | 宿主认出了 agent，但判断不了状态 | | 灰 |
+
+- **排序**：需要你 → 完成未看 → 工作中 → 待唤醒 → 已看 → 未知 → 未运行。同一状态内按最后更新时间排。
+- **待唤醒**：状态是已看，但之后还会有新消息。比如有定时任务没到点，或者后台命令、子 agent 还在跑。
+
+### 6.4 已读
+
+- **哪些操作算看过**：
+  - 在 App 里打开会话页；
+  - 在会话页里看着它做完；
+  - 在列表里左滑标为已看；
+  - 在 Telegram 里点了这一轮的消息（能知道的话）；
+  - 在电脑上的 herdr 里聚焦了这个窗格。
+- hub 记每个会话最后一次被看的时间。看过之后它又做完一轮，就重新变成「完成未看」。
+- 不会为了标已读去改 herdr 的焦点，所以手机上看过以后，电脑上 herdr 侧边栏的提示点还在。这是有意的。
+
+## 7. 关键流程
+
+### 7.1 新建会话
+
+1. App 里依次选：机器和环境 → 目录（最近用过的，或者浏览）→ 启动配置 → 可选的首条消息。
+2. hub 把请求交给对应的 daemon。
+3. daemon 准备启动：
+   - 启动配置只能从**这台机器本地配置的列表**里选（比如「Claude 默认」「Claude 走某个网关」「Codex」），hub 不能让 daemon 执行任意命令。
+   - agent 适配器生成命令行、环境变量、只给这个进程用的 hook 配置，还有预先指定的会话 id。
+4. 用 herdr 新开一个 tab：
+   - 目录已经有对应的 workspace，就放进去；没有就新建一个，以目录名命名。
+   - App 里也可以指定 workspace。
+5. 等 agent 准备好。碰到信任目录之类的对话框，就作为 `dialog` 交互交给用户。
+6. 发首条消息，开始增量读对话记录。
+
+### 7.2 收编用户自己开的会话
+
+- daemon 跟着 herdr 的事件和快照走，看到有 agent 的窗格，就用 agent 适配器认出它的会话 id，开始读对话记录。
+- 这类会话在 App 里和 Bonfire 启动的一样能看、能发消息、能中断、能看终端。区别只有一个：没有 hook，所有交互都来自读屏，回答靠按键。
+- 什么都不改：不注入 hook、不改焦点、不改尺寸、不写配置。
+
+### 7.3 发消息
+
+- 详见 `protocol.md` 第 8 节。
+- 要点：
+  - 每条消息带 `client_msg_id`，保证只打一次；
+  - 打字前读一次屏幕，有对话框或有草稿就拒绝，并告诉用户原因；
+  - agent 在忙时照样能发，由 agent 自己排队（Claude Code 和 Codex 都支持）。
+- 判断草稿要用带颜色的读屏：agent 输入框里灰色的建议文字不算草稿，纯文本里分不出来。规则参考 Ovis 的 `claude-input.ts`（MIT）。
+
+### 7.4 回答交互
+
+两种来源，客户端看到的是同一种卡片：
+
+| 来源 | 什么时候 | 回答怎么交回去 |
+| --- | --- | --- |
+| hook | Bonfire 启动的会话，并且 hook 在等远程的回答（第 8.2 节） | 结构化地交回：hook 输出 JSON，agent 继续 |
+| 读屏 | 用户自己开的会话；或者 hook 放行了，对话框显示在终端里 | 先重读屏幕，核对 `rev`，再按键 |
+
+### 7.5 看终端
+
+- 默认是镜像：转发 herdr 的观察流，不改窗格尺寸。
+- 手机可以选择接管，接管后尺寸跟着手机。规则见第 8.4 节。
+
+## 8. 交接规则
+
+市场上的同类产品都没把这件事定清楚，这是 Bonfire 的重点。
+
+### 8.1 人在不在电脑前
+
+第一版**不判断**人在不在电脑前，原因有三个：
+
+- herdr 不提供「有没有客户端连着、有没有人在打字」的接口（上游的 issue 已经关闭为不做）。只能靠进程列表、系统空闲时间这类间接信号去猜，猜错的代价是卡住电脑，或者漏掉推送。
+- 用 bypass 模式（`--dangerously-skip-permissions`）时，权限确认基本不出现。需要拦截的只剩提问和计划审批，次数少，而且本来就是要人拿主意的时候。
+- 电脑前的人随时能把交互收回来（第 8.2 节）。
+
+第一版只用一个可靠的信号：**在 herdr 里看过**。判断方法是窗格从 `done` 变成 `idle`，而 Bonfire 没碰过它。这个信号用来决定「一轮做完」要不要推送（第 9.1 节）。
+
+以后要做在场判断的话，可以再加这些间接信号：
+
+- 焦点在哪个窗格；
+- 有没有 herdr 客户端进程；
+- 系统空闲时间；
+- 终端的最后输入时间。
+
+### 8.2 交互：拦截还是旁听
+
+Claude Code 和 Codex 的 hook 一旦开始等待，终端里就**不显示**对话框，直到 hook 退出。所以这两个 agent 做不到「手机和电脑同时都能答」，只能二选一：
+
+- **拦截**：hook 等远程的回答，答案结构化地交回 agent。
+- **旁听**：hook 不等，终端照常弹对话框。手机上也能答，答法是先核对屏幕，再按键。
+
+规则如下：
+
+| 情况 | 做法 |
+| --- | --- |
+| Bonfire 启动的会话，并且至少有一端能回答（有在线的 App、有推送设备，或者绑了 Telegram） | 拦截 |
+| 电脑前的人想自己处理 | 在终端里按 Esc。agent 打断这一轮，hook 进程随之退出，daemon 发现后撤销卡片。然后在终端里接着说 |
+| 用户在 App 里点「交给电脑」 | hook 放行，对话框出现在终端里。卡片 id 不变，转成旁听，手机上仍然可以用按键答 |
+| 拦截超过上限（默认 30 分钟） | 同上 |
+| 没有任何一端能回答 | 不拦截，终端照常弹框 |
+| daemon 或 hub 连不上 | 不拦截（原则 3） |
+| 用户自己开的会话（没有 hook）；herdr 冷重启后恢复的会话（第 5.2 节） | 旁听 |
+| Pi | 两边同时等，先答者生效。Pi 的扩展能同时显示原生对话框和等远程回答 |
+
+- 旁听下也能在手机上回答，只是靠按键，多选题、自己填的回答、打回计划时写的意见没那么顺。
+- 可以考虑：拦截时在 herdr 里弹一条通知，告诉电脑前的人「这个问题已经发到手机上，按 Esc 可以收回」。
+
+### 8.3 先答者生效
+
+- hub 对每个交互做比较并交换（compare-and-swap），只有第一个回答生效。
+- 其它端立刻收起卡片，显示「已在 某设备 上回答：允许」。Telegram 里那条消息也会被改成这样。
+- 用户在电脑上自己答了（旁听模式下）：daemon 发现对话框没了，报 `InteractionClosed{reason: answered_locally}`，各端显示「已在电脑上处理」。
+- 晚到的回答收到 `already_resolved`，里面带着是谁、答了什么。
+
+### 8.4 终端：镜像、接管、放手
+
+| 规则 | 说明 |
+| --- | --- |
+| 默认镜像 | 不改窗格尺寸，可以有很多端同时看 |
+| 接管要用户点 | 接管后窗格变成手机的尺寸，agent 按手机宽度重新排版。接管期间，电脑上这个窗格的尺寸被锁住 |
+| 只有一个驾驶者 | 后接管的设备抢到，前一个退回镜像，显示「被 某设备 接管」 |
+| 被电脑上的程序占着 | 先镜像，问用户要不要强行接管 |
+| 离开就放手 | 离开终端页立即放手。App 进后台 25 秒后放手；25 秒内回来就不放 |
+| 断线兜底 | 连接断了，hub 等 25 秒宽限期再放手；daemon 75 秒没收到保活，也自己放手 |
+| 放手后 | 窗格回到电脑上的尺寸，agent 重新按电脑宽度排版 |
+
+### 8.5 写入前检查
+
+每次往窗格里写之前，daemon 按顺序检查。任何一项不过，就什么都不写，返回原因：
+
+1. **窗格身份**：窗格还在，里面还是同一个进程，agent 会话 id 没变。
+2. **对话框**：没有对话框占着键盘。按键回答对话框的情况除外，这时核对的是 `rev`。
+3. **草稿**：输入框里没有电脑上没发出去的字。
+
+### 8.6 warp：换设备接着做
+
+「无缝衔接」靠下面几件事：
+
+- **进度在 hub 上**：每个会话看到哪了、有哪些待处理的交互、终端是镜像还是接管，都存在 hub。换一台设备打开，就停在同样的位置。
+- **草稿跟着走**：在一台设备上没发出去的草稿，防抖 1 秒存到 hub，在另一台设备上打开同一个会话时接着写。
+- **推送和 Telegram 里的链接直达会话**：`bonfire://warp/<hub_id>/<machine_id>/<env_id>/<session_id>`，停在第一条没看过的位置。
+- **「回到电脑」**：App 里点一下，就做三件事：
+  - 放开终端接管；
+  - 把正在拦截的交互交回终端；
+  - 可以选择让 herdr 切到这个窗格。
+
+  这是 Bonfire 唯一会主动改 herdr 焦点的操作，而且必须由用户点。
+- **命令行**：在电脑上运行 `bonfire warp [会话]`，把本机 herdr 切到那个会话。不带参数时，列出最近在手机上操作过的会话。
+
+## 9. 推送
+
+### 9.1 什么时候推
+
+决策在 hub：
+
+| 事件 | 规则 |
+| --- | --- |
+| 需要你 | 立即推。拦截下来的交互在终端里不显示，人在电脑前也答不了，所以不等 |
+| 一轮做完 | 等 60 秒。这期间在任何一端看过（包括在 herdr 里看过）就不推。设备偏好里可以选「不推」「只推耗时长的」「总是推」 |
+| 被屏蔽的会话或 workspace | 什么都不推，列表里弱化显示 |
+
+### 9.2 推送渠道
+
+| 渠道 | 说明 |
+| --- | --- |
+| Android | FCM 高优先级的数据消息，由 App 自己生成通知，通知上可以直接带「允许 / 拒绝」按钮。国内网络下，FCM 需要手机能连上 Google 的推送服务器（`mtalk.google.com`） |
+| iOS | APNs。需要付费的 Apple 开发者账号，没有付费账号之前不做。iOS 用户先用 Telegram 收推送 |
+| Telegram | 本身就是一个推送渠道（第 10 节） |
+| App 在前台时 | 直接走 WSS，不另外推 |
+
+- 一个人有好几个渠道时，按设备偏好决定。默认：有能用的 App 推送就不再发 Telegram；没有就发 Telegram。
+- 推送正文只写必要的内容（会话名和一句话），细节在 App 里看。
+- 推送凭据（FCM 服务账号、APNs 密钥）放在 hub 的配置里。开源以后，自己部署的人用自己编译的 App 和自己的凭据。要不要做一个公共的推送中转，以后再说。
+
+## 10. Telegram
+
+- 用长轮询，不需要入站端口。
+- **绑定**：
+  - `firelink telegram link` 生成一个 `/start <一次性码>` 的链接，打开后把你的 Telegram 账号绑到 hub。
+  - bot 只接受已绑定账号的消息，其他人发的一律忽略。
+- **布局**：一个会话一个话题，用和 bot 的私聊话题。Bot API 实际不支持的话（第 17 节验证），退回到一个私有超级群的话题。另有一个总览话题，汇总所有「需要你」。
+- **一轮一条消息**，原地更新：
+  - 开头是用户的那句话；
+  - 中间折叠成一行，形如「工具 5 · 思考 1 · 4 分 17 秒」；
+  - 最后是回答。
+  - 太长的截断，附一个打开 App 的链接。
+- **交互**：
+  - 用内联按钮回答。按钮里带交互 id，所以旧消息上的按钮不会误答新的交互。
+  - 在别处答了，就把那条消息改成「已在 某设备 上回答」。
+- **实时输出**：Bot API 支持流式草稿的话就用流式草稿，否则每秒最多编辑一次。
+- **发消息**：在话题里直接回复文字，就是发给那个会话。被拒绝时（有草稿、有对话框）回复原因。
+- **命令**：`/new`（新建会话）、`/list`、`/stop`（中断）、`/screen`（当前屏幕，以等宽文本显示）。
+- **每个 hub 自己决定开不开 Telegram**。公司的 hub 不开，不然公司数据会经过 Telegram。
+
+## 11. 多 hub
+
+- **客户端里存一组 hub**：每个有地址、token、名字，可选证书指纹。
+  - 同时连所有 hub，连得上哪个就显示哪个。
+  - 连不上的显示为灰色，带最后一次缓存的数据。
+  - 不用判断自己是在内网还是外网。
+- **所有 id 都带上 `hub_id` 前缀**，见第 6.1 节。
+- **一台机器只属于一个 hub。**
+- **推送和 Telegram 都由各个 hub 自己发。** App 给每个 hub 分别注册推送。
+- **以后的公司场景**：
+  - 在公司内网单独放一个 hub，公司机器上的 daemon 连它。
+  - 手机只在公司网络里能看到它。
+  - 公司数据不经过个人的 hub。
+
+## 12. Windows 和 WSL
+
+### 12.1 Windows 原生
+
+- daemon 是 Windows 版的 `bonfire.exe`。
+- **在用户登录时启动**（任务计划程序），不做成 Windows 服务。原因：herdr 和 agent 都跑在用户的登录会话里，Windows 服务在另一个会话里，够不着。
+- **连 herdr**：herdr 在 Windows 上用的是命名管道（第 5.2 节），Go 用 `go-winio` 连。只有同一个账号能连。如果 herdr 是以管理员身份运行的，普通进程默认连不上。
+- **hook**：hook 也是 `bonfire.exe hook`，同样用命名管道连本机 daemon（`protocol.md` 第 12.1 节）。
+- **窗格身份检查**：Windows 上读不到别的进程的环境变量，改用「进程号 + 进程启动时间 + agent 会话 id」。
+- **herdr 在 Windows 上的已知限制**：
+  - herdr 自己的跨机器转发（`--machine`）在 Windows 上坏了（上游 issue #5128）。不影响 Bonfire，因为 daemon 在本机直接连。
+  - 官方文档说 Windows 上不支持 `terminal attach`。观察流和接管用的是同一套代码，源码里没有按平台屏蔽，但还没实测（第 17 节）。
+  - herdr 的 Claude、Codex、Pi 集成在 Windows 上都能用。
+
+### 12.2 WSL
+
+- **启动**：Windows 上的 daemon 用 `wsl.exe -d <发行版> -- ~/.bonfire/bin/bonfire env --stdio` 拉起 WSL 里的 Linux 版 daemon，协议见 `protocol.md` 第 11.4 节。
+  - WSL 里的 daemon 不自己连网，也没有自己的 token。
+  - App 里显示成同一台机器下的另一个环境。
+- **安装**：`bonfire wsl install <发行版>` 把 Linux 版的二进制拷进 WSL。
+- **用「跟随」模式**，不常驻，也不完全按需：
+  - Windows 上的 daemon 每 30 秒看一次发行版有没有在运行（`wsl.exe --list --running`）。在运行就拉起环境 daemon；没运行就不碰它。
+  - 环境 daemon 发现 herdr 没在跑、而且 10 分钟里没有会话，就自己退出，让 WSL 能正常休眠。
+  - App 里显示「休眠」，可以点「唤醒」：启动发行版和 herdr。
+
+## 13. 配对、认证和安全
+
+### 13.1 传输
+
+- **一律用 TLS**，只有本机开发时例外。
+- **证书**：
+  - hub 内置 ACME，用 DNS-01 验证（比如通过 Cloudflare 的 API token）。这样 443 端口被占了也能签证书。
+  - 也可以自己提供证书文件。
+- **自签名或内网 CA**：配对的二维码里带证书公钥的指纹，客户端按指纹固定证书。
+
+### 13.2 token
+
+- **生成和存储**：32 字节随机数。hub 只存 SHA-256。
+- **请求头**：`Authorization: Bonfire <token>`。
+- **角色**：
+
+| 角色 | 给谁 | 能做什么 |
+| --- | --- | --- |
+| `machine` | daemon | 机器连接 |
+| `owner` | 自己的手机、平板 | 全部 |
+| `limited` | 不完全信任的设备 | 看、回答交互、发消息；不能接管终端，不能新建会话 |
+
+- **撤销**：在 App 的「设置 › 设备」里撤销，立即生效，对应的连接被关闭（4410）。
+
+### 13.3 kindle：配对
+
+**加机器：**
+
+1. 在 hub 上运行 `firelink kindle machine "<名字>"`，或者在 App 里点「添加机器」。
+2. 拿到一条命令：`bonfire kindle https://<hub 地址> <一次性码>`。
+3. 在那台机器上运行这条命令。daemon 拿到机器 token，存进 `~/.bonfire/credentials`（权限 0600）。Windows 上用 DPAPI 加密保存。
+
+**加设备：**
+
+1. 在 hub 上运行 `firelink kindle device`，或者在一台已配对的 App 里点「添加设备」，显示一个二维码：`bonfire://kindle?hub=<地址>&code=<一次性码>[&pin=<证书指纹>]`。
+2. 新设备的 App 扫码，调 `POST /v1/pair` 换到自己的 token，存进系统的钥匙串（iOS Keychain、Android Keystore）。
+
+**一次性码**：
+
+- 256 位随机数，hub 只存哈希；
+- 10 分钟有效，只能用一次；
+- 有频率限制。
+
+### 13.4 为什么不做端到端加密
+
+- hub 要看到明文，才能算状态、折叠对话、决定推送、跑 Telegram bot。
+- hub 是自己的服务器，有 TLS 和 token 就够了。
+- 以后需要的话，可以只给推送正文加密。
+
+### 13.5 威胁模型
+
+**hub 被攻破，就等于能往所有机器的终端里打字，也就拿到了这些机器的 shell。** 下面这些措施用来缩小影响：
+
+- **daemon 本地的策略**：写在机器自己的配置里，hub 改不了。每个环境可以：
+  - 关掉终端接管；
+  - 关掉新建会话；
+  - 只允许某些目录。
+- **启动配置只能从本机的列表里选**，hub 不能让 daemon 执行任意命令。
+- **daemon 本地审计**：每次远程写入（哪台设备、哪个会话、什么操作）都记一行。密码提示里输入的内容不记。
+- **hub 自身**：
+  - 只开一个端口；
+  - token 只存哈希；
+  - 数据库文件权限 0600。
+
+## 14. 部署
+
+### 14.1 firelink
+
+- **形式**：Linux 上一个二进制，用 systemd 跑，用专门的系统用户。
+- **文件位置**：配置在 `/etc/firelink/config.toml`，数据在 `/var/lib/firelink/`。
+- **端口**：可配置。443 被别的服务占了就用别的端口，比如 8443。以后也可以让占着 443 的服务按 SNI 转过来。
+- **资源**：1 核 2 GB 内存的 VPS 就够。
+
+### 14.2 bonfire
+
+- **后台运行方式**：
+
+| 系统 | 方式 |
+| --- | --- |
+| macOS | LaunchAgent |
+| Linux | `systemd --user`。VPS 上要开 linger，否则用户退出登录后会被停掉 |
+| Windows | 任务计划程序，登录时启动 |
+
+- **安装**：`bonfire install` 会写好上面这些。
+- **文件位置**：
+
+| 内容 | 路径 |
+| --- | --- |
+| 配置 | `~/.bonfire/config.toml` |
+| 状态 | `~/.bonfire/state.db` |
+| 本机 socket | `~/.bonfire/run/daemon.sock` |
+
+- **代理**：遵守 `HTTPS_PROXY` 环境变量。
+- **版本**：daemon 把自己的版本报给 hub。版本和 hub 不匹配时，App 的「设置 › 机器」里会提示。
+
+## 15. 仓库结构和技术选型
+
+```
+proto/bonfire/v1/          协议定义（.proto）
+cmd/bonfire/               daemon、命令行、hook
+cmd/firelink/              hub
+internal/protocol/         生成的 Go 代码、信封工具
+internal/daemon/
+internal/host/herdr/
+internal/agent/{claude,codex,pi}/
+internal/screen/           读屏解析：对话框、草稿
+internal/hub/
+internal/push/{fcm,apns}/
+internal/telegram/
+internal/pairing/
+apps/android/              Compose
+apps/apple/                SwiftUI（iOS、iPadOS），用 XcodeGen 生成工程
+docs/
+```
+
+| 部分 | 选型 | 理由 |
+| --- | --- | --- |
+| daemon 和 hub | Go | 单二进制，能交叉编译到 macOS、Linux、Windows |
+| WebSocket | `github.com/coder/websocket` | 维护活跃，好配合 `context` 用 |
+| 存储 | SQLite，`modernc.org/sqlite` | 纯 Go、不用 cgo，交叉编译省事 |
+| 证书 | `go-acme/lego`，DNS-01 | 443 被占也能签 |
+| 协议 | protobuf + buf | 见 `protocol.md` 第 2 节 |
+| iOS / iPadOS | SwiftUI、swift-protobuf、`URLSessionWebSocketTask` | |
+| Android | Compose、OkHttp、Wire、FCM | |
+| 终端渲染 | 自己写小网格 | 见第 5.5 节 |
+
+## 16. 里程碑
+
+工作分两条线：
+
+- **被控端**：让哪些电脑能被连上，也就是 daemon 那一侧。Windows 属于这一边，它是被控制的开发机。
+- **控制端**：用什么设备来看和指挥，也就是客户端那一侧。
+
+两条线并行推进，下表按时间排：
+
+| 阶段 | 被控端（电脑） | 控制端（设备） | 做完能怎么用 |
+| --- | --- | --- | --- |
+| M0 | firelink；bonfire 支持 macOS、Linux。先接通 Claude（启动、收编、对话记录、hook、读屏），再接 Codex 和 Pi | 只有调试用的命令行客户端：列会话、看条目、回答交互、发消息 | 协议和状态模型跑通 |
+| M1 | Windows：原生和 WSL 两个环境 | Android App，含折叠屏适配（第 5.6 节）和 FCM 推送 | 所有电脑都接进来；主力手机上用 App |
+| M2 | — | Telegram bot | 没装 App 的设备上也能收推送、回答交互 |
+| M3 | — | iOS / iPadOS App。在有付费 Apple 开发者账号之前不做推送，先靠 Telegram 收推送 | iPhone、iPad 上用 App |
+| M4 | — | 系统集成：Android 的实时通知、小组件、快捷设置磁贴；iOS 的 Live Activity 和小组件（需要付费账号） | |
+| M5 | 更多 agent、herdr-core 适配器、公司 hub | | |
+
+## 17. 动手前要先验证的
+
+| # | 验证什么 | 影响 |
+| --- | --- | --- |
+| 1 | Windows 原生：用 Go 连 herdr 的命名管道；`terminal session observe` / `control` 能不能用 | M1 的 Windows 怎么做；不能用的话，Windows 上终端只能定时读屏 |
+| 2 | Claude Code：hook 拦截时终端显示什么；按 Esc 能不能打断并让 hook 退出；`--settings` 直接传 JSON 行不行 | 第 8.2 节 |
+| 3 | Codex：能不能只信任我们注入的那条 hook，而不用 `--dangerously-bypass-hook-trust`（这个参数会连仓库里不受信任的 hook 一起放行）；`--no-daemon` 下 hook 的环境 | Codex 适配器 |
+| 4 | Pi：扩展能不能让原生对话框和远程回答同时等，谁先到用谁；会话文件在 Windows 上的位置 | Pi 适配器 |
+| 5 | 网络：hub 的端口从手机（开着代理）能不能连上；DNS-01 签证书；FCM 能不能收到 | 部署 |
+| 6 | Telegram：bot 私聊里的话题和流式草稿能不能用 | 第 10 节 |
+
+## 18. 已定的决定
+
+2026-10-30 定下：
+
+| # | 问题 | 决定 | 见 |
+| --- | --- | --- | --- |
+| 1 | WSL 常驻还是按需启动 | 「跟随」：发行版在运行就接上，herdr 停了 10 分钟就退出 | 第 12.2 节 |
+| 2 | 协议线上格式 | protobuf 二进制帧，调试时转成 JSON | `protocol.md` 第 2.1 节 |
+| 3 | hub 存不存条目副本 | 存，保留最近 30 天有更新的会话 | 第 5.4 节 |
+| 4 | Telegram 布局 | bot 私聊的话题；不支持就退回私有超级群的话题 | 第 10 节 |
+| 5 | 打开终端时 | 默认镜像，接管要用户点 | 第 8.4 节 |
+| 6 | 最低支持的 herdr 版本 | 0.9.2 | 第 5.2 节 |
+
+更早定下的方向（对接 herdr TUI 而不是 herdr-core、双原生客户端、不做端到端加密、第一版的三种 agent、多 hub 等）已经写进前面各节。
+
+## 19. 参考和致谢
+
+只借鉴宽松许可证的项目，复用代码时注明出处（见 `CLAUDE.md`）。
+
+| 项目 | 许可证 | 借鉴了什么 |
+| --- | --- | --- |
+| [cindy](https://github.com/makecindy/cindy) | Apache-2.0 | 信封和能力协商、主题订阅、保活和重连参数、多端输入去重、先答者生效、一次性配对码 |
+| [botmux](https://github.com/deepcoldy/botmux) | MIT | herdr 后端的用法、零打扰收编已有会话、一轮一张卡片、remote-runner 协议里的幂等和「结果未知」 |
+| [Ovis](https://github.com/devswha/ovis) | MIT | Claude 输入框草稿的判断规则 |
+| herdrup | Apache-2.0 | 终端尺寸礼让：手机进后台后把尺寸还给桌面 |
+| Heeler、Collie、Moshi、Happy | — | 产品对照 |

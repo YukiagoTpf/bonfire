@@ -1,0 +1,482 @@
+# Bonfire 协议
+
+状态：第一版定稿（2026-10-30）。整体设计见 `architecture.md`，名词也以那里为准。实现时以 `proto/` 里的定义为准，改动要同步回本文档。
+
+## 1. 范围
+
+Bonfire 里有四种连接：
+
+| 连接 | 两端 | 载体 | 本文 |
+| --- | --- | --- | --- |
+| 客户端连接 | App ↔ firelink（hub） | WSS | 第 3–10 节 |
+| 机器连接 | bonfire（daemon）↔ firelink | WSS，daemon 主动连出 | 第 11 节 |
+| 环境连接 | Windows 上的 daemon ↔ WSL 里的 daemon | `wsl.exe` 的 stdin / stdout | 第 11.4 节 |
+| 本机连接 | hook 进程、`bonfire` 命令 ↔ 本机 daemon | 本机 socket | 第 12 节 |
+
+Telegram bot 跑在 hub 进程里，直接调 hub 的内部接口，不走客户端连接。
+
+## 2. 定义、编码和兼容
+
+### 2.1 一份定义，生成三种语言
+
+- 消息用 Protocol Buffers（proto3）定义，放在 `proto/bonfire/v1/`。用 `buf generate` 生成代码：
+  - Go：`protobuf-go`；
+  - Swift：`swift-protobuf`；
+  - Kotlin：Square Wire（纯 Kotlin，适合 Android）。
+- WebSocket 上传**二进制帧**，一帧一个 `Envelope`。
+- 调试时用 protojson 把帧打成 JSON：`firelink` 和 `bonfire` 都有 `--trace` 开关。
+
+为什么不用 JSON + JSON Schema：
+
+- 三种语言里，protobuf 的代码生成最成熟，`oneof` 正好表达「多种消息里的一种」。用 JSON Schema 生成的话，联合类型在 Swift 和 Kotlin 里都要手写。
+- 终端帧是二进制字节，用 JSON 就得 base64，体积多三分之一。
+- 字段编号天然要求「只增不改」，和第 2.3 节的兼容规则一致。
+
+本机连接（第 12 节）例外，用每行一个 JSON：两端是同一个二进制，而且 hook 的输入输出本来就是 JSON。
+
+### 2.2 信封
+
+示意如下，准确定义以 `.proto` 为准：
+
+```proto
+message Envelope {
+  uint32 v = 1;          // 协议大版本，现在是 1；只有不兼容的改动才加
+  uint64 id = 2;         // 请求编号，发送方自己递增，从 1 开始；事件为 0
+  uint64 reply_to = 3;   // 应答填被应答请求的 id
+  Error error = 4;       // 应答失败时填
+  oneof body {           // 每种请求、应答、事件各一个消息类型
+    ClientHello client_hello = 100;
+    ...
+  }
+}
+
+message Error {
+  string code = 1;       // 机器读，见第 10 节
+  string message = 2;    // 给人看
+  bool in_flight = 3;    // true：请求可能已经生效了，不要自动重试
+  bytes detail = 4;      // 和 code 对应的结构化详情（一个 protobuf 消息）
+}
+```
+
+- 请求和应答靠 `id` / `reply_to` 配对，两个方向都能发请求。
+- 一条 WebSocket 连接上的帧是有序的。需要保序的操作（终端按键）发成事件，不发成请求：接收方可以并发处理请求，但事件按到达顺序处理。
+
+### 2.3 兼容规则
+
+- 字段和消息只增不删；字段编号永不复用；删掉的字段标 `reserved`。
+- 枚举值只增。老的一端读到不认识的枚举值时，按「未知」处理，不能当成默认值。
+- **能力（capability）**：握手时双方各报一组字符串，比如 `terminal.control`、`interaction.dialog`。
+  - 能力只增不减。
+  - 一端只在对方声明了某项能力之后，才发和这项能力有关的新消息或新枚举值。原因是老的一端会把不认识的 `oneof` 当成空消息。
+- 收到不认识的 `oneof`：
+  - 是事件，就忽略；
+  - 是请求，就回 `unsupported`。
+
+## 3. 客户端连接
+
+### 3.1 建立连接
+
+- 地址是 `wss://<hub>/v1/client`，端口由部署决定。
+- 认证放在升级请求的头里：`Authorization: Bonfire <token>`。故意不用 `Bearer`，避免被通用中间件误处理。
+- 连接建立后 15 秒内必须收到 `ClientHello`，否则断开（4401）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `protocol_version` | 1 |
+| `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`…… |
+| `device_id` | 配对时 hub 分配的 |
+| `capabilities` | 见第 2.3 节 |
+
+- hub 回 `Welcome`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
+| `server_version`、`capabilities` | |
+| `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
+
+### 3.2 保活和重连
+
+数值沿用 cindy device-link 的经验值（Apache-2.0）：
+
+- 客户端每 20 秒发一次 WebSocket ping，连续 3 次没回 pong 就当连接已断。收到任何帧都重新计数。
+- hub 断开 90 秒没有任何流量的连接。
+- 重连间隔：从 1 秒起翻倍，最长 30 秒，每次乘一个 0.7–1.0 的随机系数。连接稳定 10 秒后，间隔重置。
+  - 收到 1013（hub 过载）时，下一次至少等 5 秒。
+- 断线不到 5 秒时，界面上不提示「连不上」。
+
+### 3.3 关闭码
+
+| 码 | 含义 | 客户端怎么办 |
+| --- | --- | --- |
+| 4400 | 协议版本不兼容 | 提示升级，不再重连 |
+| 4401 | 没有认证、token 无效，或握手超时 | 提示重新配对，不再重连 |
+| 4409 | 同一设备开了新连接，旧的被挤掉 | 不重连 |
+| 4410 | 设备已被撤销 | 删掉本地凭据，不再重连 |
+| 4429 | 连接数超限 | 按退避重连 |
+| 1013 | hub 过载 | 按退避重连，至少等 5 秒 |
+
+### 3.4 HTTP 接口
+
+除了下面这些，其它都走 WSS：
+
+| 方法和路径 | 认证 | 说明 |
+| --- | --- | --- |
+| `GET /v1/health` | 不需要 | `{"ok":true,"version":"…","hub_id":"…"}` |
+| `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
+| `GET /v1/blobs/{id}` | token | 图片等大块内容，可以长期缓存 |
+
+## 4. 主题和订阅
+
+客户端用 `Subscribe{topic, since}` 订阅，用 `Unsubscribe{topic}` 退订。主题有三种：
+
+| 主题 | 内容 | 谁订阅 |
+| --- | --- | --- |
+| `fleet` | 机器、环境、会话摘要、待处理的交互 | 连上就订阅，一直开着 |
+| `session/<会话 id>` | 会话的轮次、条目、实时输出 | 打开会话页时 |
+| `terminal/<会话 id>` | 终端帧和接管状态 | 打开终端时 |
+
+App 进后台约 2.5 秒后退订 `session/*` 和 `terminal/*`，只留 `fleet`。
+
+## 5. `fleet`：变更流
+
+hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个对象都记着自己最后一次变化时的 `rev`。对象有这几种：
+
+- `Machine`、`Env`；
+- `SessionSummary`；
+- `Interaction`。
+
+流程：
+
+1. 订阅时带上本地记的 `since`（第一次是 0）。
+2. hub 回 `FleetSnapshot`：
+   - 如果 `since` 太旧（早于 hub 保留删除记录的期限，默认 7 天），回全量，并标 `full: true`；客户端清空本地再装。
+   - 否则只回 `rev > since` 的对象和删除记录。
+3. 之后 hub 实时推 `FleetChanged{rev, upserts, deletes}`。同一连接上按 `rev` 从小到大推，客户端每应用一条就更新本地的 `since`。
+4. 断线重连后从第 1 步重来。
+
+`fleet` 推的是**算好的结果**，客户端直接画：
+
+- 会话的统一状态（`needs_you` / `working` / …）；
+- 排序用的键；
+- 最后一句回答的前 200 字；
+- 待处理交互的卡片内容。
+
+## 6. `session/<id>`：轮次和条目
+
+### 6.1 三种数据
+
+| 类型 | 说明 | 存在哪 |
+| --- | --- | --- |
+| `Item` 条目 | 对话记录规范化以后的一条：一段文字、一次思考、一次工具调用、一个工具结果、一张图、一条通知 | hub 存一份，daemon 是源头 |
+| `Turn` 轮次 | hub 折叠出来的一轮：从用户说的一句话开始，到下一句为止 | hub 计算并存储 |
+| `LiveTail` 实时输出 | agent 正在生成、还没写进对话记录的内容 | 不存，只保留最新一份 |
+
+`Item` 的主要字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `seq` | 在这个会话里从 1 开始连续编号，由 hub 分配 |
+| `kind` | `text`、`thinking`、`tool_use`、`tool_result`、`image`、`notice` |
+| `role` | `user`、`assistant`、`system` |
+| `text` | 正文。hub 截断过的话，带 `full_size`（全文字节数），全文另取 |
+| `tool_use_id`、`tool_name`、`tool_input` | 工具调用和结果靠 `tool_use_id` 配对 |
+| `ts` | 时间 |
+| `source` | 在 agent 对话记录里的位置，排查问题用 |
+
+`Turn` 的主要字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `turn_id`、`rev` | `rev` 每次更新都变 |
+| `prompt` | 用户的那句话 |
+| `answer` | 最后一段回答文字 |
+| `steps` | 中间过程，已经分好组：连续的工具调用合成一组。每组带种类、数量、条目范围 |
+| `stats` | 用来显示「工具 5 · 思考 1 · 4 分 17 秒」 |
+| `state` | `running`、`done`、`interrupted` |
+| `seq_from`、`seq_to` | 这一轮的条目范围 |
+
+截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB。全文用 `ItemFull{session, seq}` 取，hub 没有存全文时去问 daemon，最多 1 MB。
+
+### 6.2 订阅和续传
+
+- 订阅时带：
+  - `history`：这份对话记录的身份。
+  - `since_seq`：本地从头连续拿到的最后一个 `seq`。
+- hub 的处理：
+  - `history` 不一致（对话记录被改写了，比如 rewind）：回 `reset: true`，客户端丢掉这个会话的本地缓存。
+  - 否则先补发 `seq > since_seq` 的条目和变过的轮次，每页最多 500 条，最多 8 页。还没补完时最后一页带 `more_after: true`，客户端改用分页接口取，或者直接跳到最新一页。
+  - 补发完以后实时推。
+- 实时推的每一批都是 `SessionItems{history, from_seq, to_seq, items}`：
+  - `from_seq` 等于本地的最后一个 `seq` 加 1：直接接上。
+  - 大于：说明中间缺了，用 `after_seq` 补拉。
+  - 小于：是重复的，按 `seq` 去重。
+- 轮次用 `TurnUpserted{turn}` 推，按 `turn_id` 覆盖。
+
+### 6.3 分页
+
+| 请求 | 说明 |
+| --- | --- |
+| `TurnsPage{session, before_turn, limit}` | 会话页往上翻。只给轮次，不给条目 |
+| `ItemsPage{session, seq_from, seq_to}` | 展开一轮时取它的条目 |
+| `ItemsAfter{session, after_seq, limit}` | 补缺口 |
+
+### 6.4 实时输出
+
+- `LiveTail{session, turn_id, text, ts}`，每次推整段，后一份覆盖前一份。
+- 这一轮的内容写进对话记录以后，hub 推一个空的 `LiveTail`，客户端把它收起来。
+- daemon 只在两个条件都满足时才读屏、产生这份数据：有人订阅了这个会话，而且 agent 正在工作。
+
+## 7. 交互
+
+需要人处理的事统称交互（`Interaction`）。不管它来自 hook 还是读屏，客户端看到的都是同一种结构。
+
+### 7.1 结构
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 由 daemon 确定性地生成：同一件事重报多次，id 也相同 |
+| `session_id` | |
+| `kind` | `question`（提问）、`plan`（计划审批）、`permission`（权限）、`dialog`（读屏解析出来的终端对话框） |
+| `via` | `hook` 或 `screen`，只给排查问题用，客户端不按它分支 |
+| `state` | `pending`、`resolved`、`expired`、`cancelled`、`handed_back`（交回终端了） |
+| `created_at`、`expires_at` | |
+| `resolved_by` | 设备 id、设备名、时间 |
+| `resolution` | 最后生效的那个回答 |
+
+按 `kind` 不同，还带下面的内容：
+
+| `kind` | 内容 |
+| --- | --- |
+| `question` | `questions[]`，每题有 `header`、`question`、`multi_select`、`options[]`（`label`、`description`） |
+| `plan` | `plan_markdown` |
+| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本）、`scopes`（agent 支持「本会话总是允许」时才有） |
+| `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示） |
+
+### 7.2 回答
+
+`ResolveInteraction{id, resolution, request_id}`。`resolution` 是下面的一种：
+
+| 种类 | 内容 |
+| --- | --- |
+| `answers` | 每题选中的 label（多选可以选多个），或者自己填的文字 |
+| `plan` | `approve`；批准时带 `mode`（自动执行 / 自动接受编辑 / 逐个确认）；打回时带 `feedback` |
+| `permission` | `allow`；`scope`（`once` / `session`）；拒绝时可以带 `message` |
+| `dialog` | `option_key`；选的是输入框时带 `text`；还有当时看到的 `rev` |
+| `hand_back` | 交回电脑上的终端处理 |
+
+结果：
+
+- 成功：hub 把交互标为 `resolved`，通过 `fleet` 推给所有端。其它端收到以后立刻收起卡片，显示「已在 某设备 上回答：允许」。
+- `already_resolved`：别的端先答了。`detail` 里带 `resolved_by` 和 `resolution`。
+- `prompt_changed`：`dialog` 的 `rev` 和 daemon 按键前重读屏幕算出来的不一致，什么都没按。hub 按当前屏幕再建一张新卡。
+- `expired`：交互已经过期，或者已经交回终端了。
+
+**谁先答算谁的**：hub 按交互 id 做一次比较并交换（compare-and-swap），只有第一个回答生效，并转给 daemon。daemon 那边同一个交互也只执行一次。
+
+## 8. 发消息和按键
+
+### 8.1 发消息
+
+请求：`SendMessage{session, text, images[], client_msg_id, clear_draft}`。
+
+- `client_msg_id`：客户端给每条待发消息生成一个 UUID，重发时沿用。
+  - hub 和 daemon 都记 10 分钟。
+  - 已经送达的重发，直接回成功。
+  - 被拒的（什么都没打）忘掉，可以再发。
+- 同一个会话的消息，hub 按到达顺序一条条交给 daemon。
+- 客户端先把消息显示出来，标成「发送中」，等应答。
+
+应答里的 `delivered`：
+
+| 值 | 含义 |
+| --- | --- |
+| `yes` | 已经打进去并按了回车 |
+| `none` | 什么都没打，原因见 `refusal` |
+| `unknown` | 打字途中出错，可能已经到了。同一个 `client_msg_id` 再发也只回同样的错误，不会打第二遍 |
+
+`refusal`（拒绝原因）：
+
+| 值 | 什么时候 | 附带 |
+| --- | --- | --- |
+| `dialog_open` | 有对话框占着键盘 | |
+| `input_draft` | 输入框里有电脑上没发出去的字 | `draft`（草稿内容）；`clearable`：草稿只有一行、可以安全清掉时才有 |
+| `pane_changed` | 窗格里换了程序，或者换了会话 | |
+| `session_offline` | agent 不在运行 | 客户端可以提示「恢复会话再发」 |
+| `env_offline` | 那台机器的环境不在线 | |
+
+`clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
+
+### 8.2 按键和中断
+
+- `SendKeys{session, keys[], text}`：键名用统一的写法，比如 `esc`、`enter`、`up`、`ctrl+c`。
+- `Interrupt{session}`：发 agent 对应的中断键。
+
+这两种都不检查草稿，只做窗格身份校验。
+
+## 9. 终端
+
+### 9.1 帧
+
+daemon 转发 herdr 的观察流（`herdr terminal session observe`）。每帧是一段 VT 字节，是 herdr 把窗格的格子重新画出来的结果，不是程序的原始输出：
+
+| 字段 | 说明 |
+| --- | --- |
+| `epoch` | 一条流的编号。daemon 每次（重新）开流都换一个，第一帧一定是整帧 |
+| `seq` | 同一个 `epoch` 里从 1 连续递增 |
+| `full` | 整帧（清屏加整屏内容），或者只重画变了的格子 |
+| `cols`、`rows` | 网格尺寸 |
+| `data` | VT 字节 |
+
+- daemon 把相隔不到 30 毫秒的帧合成一帧。
+- 整帧之后的增量累计超过 256 KB 时，daemon 要一个新的整帧。
+- hub 给每条被看着的流留「最近一个整帧，加上之后的增量」。
+- 续传：订阅时带上本地的 `epoch` 和最后一个 `seq`。
+  - 能接上，hub 只补后面的帧；
+  - 接不上，从整帧开始重放。
+- 客户端收到的 `seq` 不连续，或者 `epoch` 变了但这一帧不是整帧：丢掉本地网格，不带 `epoch` 重新订阅。
+
+### 9.2 镜像和接管
+
+- **镜像**是默认模式：网格等于电脑上窗格的尺寸，手机怎么显示（折行或左右滑）只影响手机自己。
+- **接管**：订阅时带 `control{cols, rows, takeover}`。
+  - 窗格里的程序看到的尺寸变成手机算出来的列数和行数。
+  - 按键用 `TerminalInput{session, data}` 事件，改尺寸用 `TerminalResize` 事件。只有当前驾驶的那台设备发的才会被转给 daemon。
+
+`TerminalState` 推送下面这些状态：
+
+| 状态 | 含义 |
+| --- | --- |
+| `mirror` | 只看 |
+| `control` | 接管中，带 `cols`、`rows`、`driver`（驾驶的设备） |
+| `busy` | 电脑上别的程序占着接管位。App 先镜像着，问用户要不要强行接管 |
+| `taken` | 被别的设备或程序抢走了，退回镜像 |
+| `unsupported` | 这台机器上的 herdr 不支持，只能定时读屏 |
+
+### 9.3 放手
+
+规则在 `architecture.md`「交接规则」，协议上是这样：
+
+- App 离开终端页：发 `TerminalRelease`。
+- App 进后台：发 `TerminalReleaseAfter{seconds: 25}`。25 秒内回到前台并重新订阅，hub 就取消这次放手。
+- 连接断了：hub 等 25 秒的宽限期再放手。
+- daemon 那边另有租约：hub 每 20 秒发一次 `TerminalKeepalive`，daemon 75 秒没收到就自己放手。
+
+## 10. 错误码
+
+| code | 含义 |
+| --- | --- |
+| `unauthenticated`、`forbidden` | 没有认证；角色不允许这个操作 |
+| `unsupported` | 对方不认识这个请求 |
+| `not_found` | 机器、会话或交互不存在 |
+| `env_offline` | 那台机器的环境不在线 |
+| `already_resolved`、`prompt_changed`、`expired` | 见第 7.2 节 |
+| `refused` | 发消息被拒，原因见 `detail` 里的 `refusal` |
+| `attach_busy` | 终端接管位被占 |
+| `too_large` | 超过大小上限 |
+| `rate_limited` | 太频繁 |
+| `internal` | 其它 |
+
+大小上限：
+
+- 一帧 2 MB。超过的回 `too_large`，不断开连接。
+- WebSocket 的硬上限是 4 MB。
+
+## 11. 机器连接（daemon ↔ hub）
+
+### 11.1 握手
+
+- daemon 连 `wss://<hub>/v1/daemon`，带机器 token。
+- 发 `DaemonHello`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `daemon_version` | |
+| `capabilities` | |
+| `envs[]` | 每个环境的 `env_id`、操作系统、CPU 架构，以及 `host`（`kind: herdr`、版本）、`agents[]`（种类、版本） |
+
+- `machine_id` 从 token 得出，daemon 自己报的不算数。
+- 同一台机器的新连接会挤掉旧连接（4409）。
+
+### 11.2 daemon 推给 hub 的
+
+daemon 推给 hub 的都是事件，每个都带 `env_id`：
+
+| 事件 | 说明 |
+| --- | --- |
+| `EnvStatus` | 环境上线、下线、出错；herdr 没在跑 |
+| `SessionsChanged` | 这个环境里在跑的会话的全量列表：宿主状态、窗格位置、agent 会话 id。列表一变就推，另外每 10 秒兜底推一次 |
+| `SessionItems` | 新条目。带对话记录里的位置 `history`、`from_pos`、`to_pos`。hub 写进库里以后回 `ItemsAck{session, to_pos}` |
+| `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
+| `LiveTail` | 同第 6.4 节 |
+| `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |
+| `TerminalFrame`、`TerminalEnd` | `TerminalEnd` 带 `reason`：`taken`、`lease_expired`、`session_gone`、`error` |
+
+会话在跑的时候，daemon 一直把条目推给 hub，不管有没有人订阅。这样 hub 才能算状态、折叠轮次、决定推送，机器离线时也能在手机上看到历史。工具输出和图片照第 6.1 节截断或延迟加载。
+
+### 11.3 交互怎么在机器和 hub 之间走
+
+不用一个一直挂着的请求来等回答，原因是：挂着的请求在连接断开以后很难接回来。
+
+1. daemon 发现需要人处理的事，推 `InteractionOpened{interaction}`。
+   - 来源可能是 hook，也可能是读屏发现了对话框。
+   - `id` 是确定性的：会话、事件、工具名和 tool_use_id 一起算哈希；hook 拿不到 tool_use_id 时，改用 hook 进程自己的编号。
+2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
+3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，然后应答 hub。
+4. 结束有三种情况：
+   - 回答生效；
+   - 用户在电脑上自己答了；
+   - hook 超时退出了。
+   这三种都由 daemon 推 `InteractionClosed{id, reason}`。
+5. 重连以后：
+   - daemon 把还开着的交互重新推一遍。同一个 id 不会产生新卡片，也不会重复推送。
+   - hub 把已经有回答、但还没收到 daemon 应答的交互重新发一遍。
+
+### 11.4 WSL 环境
+
+- Windows 上的 daemon 用 `wsl.exe -d <发行版> -- bonfire env --stdio` 拉起 WSL 里的 daemon。
+- stdin / stdout 上传和第 11 节一样的 `Envelope`。因为管道上没有天然的消息边界，每帧前面加 4 字节的大端长度。
+- WSL 里的 daemon 只管一个环境，不自己连 hub，也没有自己的 token。Windows 上的 daemon 只按 `env_id` 转发。
+
+## 12. 本机连接（hook、命令行 ↔ daemon）
+
+### 12.1 socket 路径
+
+| 系统 | 路径 |
+| --- | --- |
+| macOS、Linux | `~/.bonfire/run/daemon.sock`，权限 0600 |
+| Windows | 命名管道 `\\.\pipe\bonfire-<用户名>`，只允许同一个账号连。和 herdr 在 Windows 上的做法一致 |
+
+每次连接一问一答，各一行 JSON。
+
+### 12.2 hook
+
+daemon 启动 agent 时：
+
+- 生成一个 `launch_token`，放进那个进程的环境变量 `BONFIRE_LAUNCH`；
+- 生成一份只给这个进程用的 hook 配置，让 agent 调 `bonfire hook --agent <种类> --event <事件>`。
+
+一次 hook 调用的请求和应答：
+
+```jsonc
+// 请求
+{"kind":"hook","agent":"claude","event":"PermissionRequest",
+ "launch":"<BONFIRE_LAUNCH>","attempt":"<hook 进程自己生成的 id>","resume":false,
+ "input":{ /* agent 传给 hook 的原始 stdin */ }}
+
+// 应答：output 原样打到 stdout，然后按 exit_code 退出
+{"output":{ /* … */ },"exit_code":0}
+
+// 或者：daemon 正在退出，请重连再问
+{"retry":true}
+```
+
+规则：
+
+- **连不上就放行**：连不上 daemon、daemon 连不上 hub，或者当前没有任何一端能回答时，hook 立刻以 0 退出、什么都不输出。agent 照常显示自己的终端对话框，就像没装 Bonfire。
+- **重启不丢**：已经连上 daemon、还在等回答时 daemon 断了，hook 每秒重连一次，带同一个 `attempt` 重发（`resume: true`），最多重试 2 分钟。
+- `launch_token` 对不上（不是 Bonfire 启动的进程）：daemon 直接回空输出。
+
+### 12.3 命令行
+
+`bonfire status`、`bonfire warp` 等命令也走这个 socket，`kind` 是对应的命令名。具体命令见 `architecture.md`。

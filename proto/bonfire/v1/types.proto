@@ -352,6 +352,9 @@ enum PlanMode {
   PLAN_MODE_ACCEPT_EDITS = 2;
   // Approve and confirm each step.
   PLAN_MODE_DEFAULT = 3;
+  // Approve and skip all permission prompts. Only works if the agent was
+  // started with permission prompts bypassed.
+  PLAN_MODE_BYPASS = 4;
 }
 
 message PlanDecision {

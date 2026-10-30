@@ -601,6 +601,9 @@ const (
 	PlanMode_PLAN_MODE_ACCEPT_EDITS PlanMode = 2
 	// Approve and confirm each step.
 	PlanMode_PLAN_MODE_DEFAULT PlanMode = 3
+	// Approve and skip all permission prompts. Only works if the agent was
+	// started with permission prompts bypassed.
+	PlanMode_PLAN_MODE_BYPASS PlanMode = 4
 )
 
 // Enum value maps for PlanMode.
@@ -610,12 +613,14 @@ var (
 		1: "PLAN_MODE_AUTO",
 		2: "PLAN_MODE_ACCEPT_EDITS",
 		3: "PLAN_MODE_DEFAULT",
+		4: "PLAN_MODE_BYPASS",
 	}
 	PlanMode_value = map[string]int32{
 		"PLAN_MODE_UNSPECIFIED":  0,
 		"PLAN_MODE_AUTO":         1,
 		"PLAN_MODE_ACCEPT_EDITS": 2,
 		"PLAN_MODE_DEFAULT":      3,
+		"PLAN_MODE_BYPASS":       4,
 	}
 )
 
@@ -3534,12 +3539,13 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x0fPermissionScope\x12 \n" +
 	"\x1cPERMISSION_SCOPE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15PERMISSION_SCOPE_ONCE\x10\x01\x12\x1c\n" +
-	"\x18PERMISSION_SCOPE_SESSION\x10\x02*l\n" +
+	"\x18PERMISSION_SCOPE_SESSION\x10\x02*\x82\x01\n" +
 	"\bPlanMode\x12\x19\n" +
 	"\x15PLAN_MODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePLAN_MODE_AUTO\x10\x01\x12\x1a\n" +
 	"\x16PLAN_MODE_ACCEPT_EDITS\x10\x02\x12\x15\n" +
-	"\x11PLAN_MODE_DEFAULT\x10\x03*_\n" +
+	"\x11PLAN_MODE_DEFAULT\x10\x03\x12\x14\n" +
+	"\x10PLAN_MODE_BYPASS\x10\x04*_\n" +
 	"\bDelivery\x12\x18\n" +
 	"\x14DELIVERY_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fDELIVERY_YES\x10\x01\x12\x11\n" +

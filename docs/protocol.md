@@ -122,7 +122,7 @@ message Error {
 
 | 方法和路径 | 认证 | 说明 |
 | --- | --- | --- |
-| `GET /v1/health` | 不需要 | `{"ok":true,"version":"…","hub_id":"…"}` |
+| `GET /v1/health` | 不需要 | `{"ok":true}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
 | `GET /v1/blobs/{id}` | token | 图片等大块内容，可以长期缓存 |
 

@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.308
+▝▜██████▀  Opus 5.5 with xhigh effort · API Usage Billing
+ ▝▝   ▝▝   ~/proj
+
+
+❯ Use the Bash tool to run exactly: echo bonfire-fixture
+
+  Ran 1 shell command
+
+⏺ I ran echo bonfire-fixture and it printed bonfire-fixture.
+
+✻ Crunched for 10s · done 8:51 PM
+
+❯ Use the Bash tool to run exactly: touch fixture-a.txt
+
+  Ran 1 shell command
+  ⎿  Interrupted · What should Claude do instead?
+
+✻ Crunched for 2s · done 8:51 PM
+
+❯ Use the AskUserQuestion tool to ask me two questions at once: first 'Pick a color' with options Red and Blue (single choice), second 'Which toppings?' with options Cheese, Olives, Basil (multiple choice
+  allowed).
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Color  ☒ Toppings  ✔ Submit  →
+
+Which toppings?
+
+  1. [ ] Cheese
+         Add cheese
+❯ 2. [✔] Olives
+         Add olives
+  3. [ ] Basil
+         Add basil
+  4. [ ] Type something
+     Submit
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

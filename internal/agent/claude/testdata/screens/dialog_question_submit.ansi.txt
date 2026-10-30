@@ -1,0 +1,49 @@
+
+[0m[38;2;215;119;87m ▐[0m[38;2;215;119;87m[48;2;0;0;0m▛███▛█   [0m[1mClaude Code [0m[38;2;153;153;153mv2.1.308[0m
+[0m[38;2;215;119;87m▝▜[0m[38;2;215;119;87m[48;2;0;0;0m█████[0m[38;2;215;119;87m█▀  [0m[38;2;153;153;153mOpus 5.5 with xhigh effort · API Usage Billing[0m
+[0m[38;2;215;119;87m ▝▝   ▝▝   [0m[38;2;153;153;153m~/proj[0m
+
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mUse the Bash tool to run exactly: echo bonfire-fixture[0m[48;2;55;55;55m                                                                                                                                                           [0m
+
+  [0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command [0m
+
+[0m[38;2;255;255;255m⏺ [0mI ran [0m[38;2;177;185;249mecho bonfire-fixture [0mand it printed [0m[38;2;177;185;249mbonfire-fixture[0m.
+
+[0m[38;2;153;153;153m✻ Crunched for 10s · done 8:51 PM[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mUse the Bash tool to run exactly: touch fixture-a.txt[0m[48;2;55;55;55m                                                                                                                                                            [0m
+
+  [0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command [0m
+[0m[38;2;153;153;153m  ⎿  Interrupted · What should Claude do instead?[0m
+
+[0m[38;2;153;153;153m✻[0m [0m[38;2;153;153;153mCrunched for 2s · done 8:51 PM[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mUse the AskUserQuestion tool to ask me two questions at once: first 'Pick a color' with options Red and Blue (single choice), second 'Which toppings?' with options Cheese, Olives, Basil (multiple choice [0m[48;2;55;55;55m      [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mallowed).[0m[48;2;55;55;55m                                                                                                                                                                                                        [0m
+
+[0m[38;2;153;153;153m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+←  ☒ Color  ☒ Toppings [0m[38;2;0;0;0m[48;2;177;185;249m ✔ Submit [0m[38;2;153;153;153m →[0m
+
+[0m[1m[38;2;255;255;255mReview your answers[0m
+ 
+ ● Pick a color
+   [0m[38;2;78;186;101m→ Red[0m 
+ ● Which toppings?
+   [0m[38;2;78;186;101m→ Olives[0m
+         
+[0m[38;2;153;153;153mReady to submit your answers?[0m
+
+[0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m1. [0m[38;2;177;185;249mSubmit answers[0m
+  [0m[38;2;153;153;153m2. [0mCancel
+
+
+
+
+
+
+                                                                                                                                                                                                
+
+
+
+  

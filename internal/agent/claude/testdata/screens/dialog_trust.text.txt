@@ -1,0 +1,25 @@
+
+󰀵 me  …/proj   master ?   20:50 
+ claude
+
+Resume this session with:
+claude --resume 6197c5bf-168d-4940-9bfa-28219a5addca
+
+󰀵 me  …/proj   master ?   20:53 
+ cd /home/me/untrusted && claude
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+
+ /home/me/untrusted
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ Security guide
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel

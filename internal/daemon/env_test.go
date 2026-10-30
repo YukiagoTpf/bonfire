@@ -22,6 +22,9 @@ type fakeHost struct {
 	screen map[string]string
 	sent   []string // "keys pane k1 k2", "prompt pane text", ...
 	events chan herdr.Event
+	// Called (without the lock) after keys are sent, to change the screen.
+	onKeys  func(pane string, keys []string)
+	lastEnv map[string]string
 }
 
 func newFakeHost() *fakeHost {
@@ -80,7 +83,22 @@ func (h *fakeHost) record(s string) {
 }
 func (h *fakeHost) SendKeys(_ context.Context, pane string, keys []string) error {
 	h.record("keys " + pane + " " + join(keys))
+	if h.onKeys != nil {
+		h.onKeys(pane, keys)
+	}
 	return nil
+}
+
+func (h *fakeHost) setScreen(pane, text string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.screen[pane] = text
+}
+
+func (h *fakeHost) sentLog() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.sent...)
 }
 func (h *fakeHost) SendInput(_ context.Context, pane, text string, keys []string) error {
 	h.record("input " + pane + " " + text + " " + join(keys))
@@ -95,10 +113,16 @@ func (h *fakeHost) AgentWait(_ context.Context, target string, _ []string, _ tim
 }
 func (h *fakeHost) WorkspaceCreate(_ context.Context, p herdr.WorkspaceCreate) (*herdr.Created, error) {
 	h.record("workspace " + p.Label)
+	h.mu.Lock()
+	h.lastEnv = p.Env
+	h.mu.Unlock()
 	return &herdr.Created{Workspace: &herdr.Workspace{WorkspaceID: "w9"}, RootPane: herdr.Pane{PaneID: "w9:p1"}}, nil
 }
 func (h *fakeHost) TabCreate(_ context.Context, p herdr.TabCreate) (*herdr.Created, error) {
 	h.record("tab " + p.WorkspaceID)
+	h.mu.Lock()
+	h.lastEnv = p.Env
+	h.mu.Unlock()
 	return &herdr.Created{RootPane: herdr.Pane{PaneID: "w1:p9"}}, nil
 }
 

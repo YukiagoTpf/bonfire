@@ -50,6 +50,7 @@ type Env struct {
 	hostUp   bool
 	reported []byte // last SessionsReport, to skip duplicates
 	watched  []string
+	expected map[string]string // session id -> launcher, for our launches
 }
 
 type session struct {
@@ -57,6 +58,7 @@ type session struct {
 	adapter    agent.Adapter
 	ident      *agent.Identity
 	paneID     string
+	pane       herdr.Pane
 	status     string
 	workspace  string
 	tab        string
@@ -86,7 +88,7 @@ func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *E
 	return &Env{
 		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
 		kick: make(chan struct{}, 1), requests: make(chan func(), 16),
-		sessions: map[string]*session{}, byPane: map[string]*session{},
+		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{},
 	}
 }
 
@@ -278,6 +280,10 @@ func (e *Env) reconcile(ctx context.Context) {
 		if s == nil {
 			// While attached, a new session reports from the start.
 			s = &session{id: sid, adapter: f.ad, synced: e.uplink != nil}
+			if name, ok := e.expected[sid]; ok {
+				s.launcher, s.launched = name, true
+				delete(e.expected, sid)
+			}
 			e.sessions[sid] = s
 		}
 		// The pane switched to a new session (e.g. /clear).
@@ -298,7 +304,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		if s.status != status {
 			s.updatedAt = now.UnixMilli()
 		}
-		s.status, s.paneID, s.live = status, f.pane.PaneID, true
+		s.status, s.paneID, s.pane, s.live = status, f.pane.PaneID, f.pane, true
 		s.workspace, s.tab = workspaces[f.pane.WorkspaceID], tabs[f.pane.TabID]
 		s.paneTitle = f.pane.TerminalTitleStripped
 		if f.ident.HooksAttached {
@@ -591,6 +597,40 @@ func (e *Env) lookup(sessionID string) (paneID string, ad agent.Adapter, ident *
 		return "", nil, nil, false
 	}
 	return s.paneID, s.adapter, s.ident, s.live
+}
+
+// expectLaunch remembers which launcher started a session we launched.
+func (e *Env) expectLaunch(sessionID, launcher string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.sessions[sessionID]; s != nil {
+		s.launcher, s.launched = launcher, true
+		return
+	}
+	e.expected[sessionID] = launcher
+}
+
+// paneOf returns the last snapshot of a session's pane.
+func (e *Env) paneOf(sessionID string) herdr.Pane {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.sessions[sessionID]; s != nil {
+		return s.pane
+	}
+	return herdr.Pane{}
+}
+
+// blocked lists live sessions herdr reports as blocked on a dialog.
+func (e *Env) blocked() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for id, s := range e.sessions {
+		if s.live && s.status == herdr.StatusBlocked {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // touch records that we just wrote to a session's pane.

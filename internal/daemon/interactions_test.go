@@ -89,13 +89,15 @@ func openedIx(up *fakeUplink) *pb.Interaction {
 	return nil
 }
 
+// closeReason returns the latest close reason reported for an interaction.
 func closeReason(up *fakeUplink, id string) pb.InteractionCloseReason {
+	reason := pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_UNSPECIFIED
 	for _, ev := range up.snapshot() {
 		if c := ev.GetInteractionClosed(); c != nil && c.InteractionId == id {
-			return c.Reason
+			reason = c.Reason
 		}
 	}
-	return pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_UNSPECIFIED
+	return reason
 }
 
 func TestHookWithoutHubPassesThrough(t *testing.T) {

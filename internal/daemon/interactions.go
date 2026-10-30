@@ -256,6 +256,18 @@ func (m *Interactions) Resolve(ctx context.Context, id string, res *pb.Resolutio
 	}
 }
 
+// pendingForSession reports whether a hook is waiting in a session.
+func (m *Interactions) pendingForSession(sessionID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.pending {
+		if p.ix.GetSession().GetSessionId() == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
 // Pending reports whether an interaction is still waiting.
 func (m *Interactions) Pending(id string) bool {
 	m.mu.Lock()

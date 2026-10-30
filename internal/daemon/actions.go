@@ -1,0 +1,446 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/screen"
+)
+
+const (
+	msgIDKeep = 10 * time.Minute
+	// herdr's shell needs a moment to read its rc files before typing.
+	shellSettle = 300 * time.Millisecond
+	// How long a new session may take before its first prompt is dropped.
+	firstPromptWait = 5 * time.Minute
+)
+
+// Actions carries out what clients ask for on this machine's environment.
+type Actions struct {
+	env      *Env
+	cfg      *Config
+	adapters map[string]agent.Adapter
+	stateDir string
+	hookCmd  string
+	log      *slog.Logger
+
+	mu   sync.Mutex
+	sent map[string]sentMsg // by client_msg_id
+}
+
+type sentMsg struct {
+	result *pb.SendResult
+	err    error
+	at     time.Time
+}
+
+// NewActions creates the action handler. hookCmd is the shell-quoted
+// command prefix for `bonfire hook` without --agent/--event.
+func NewActions(env *Env, cfg *Config, adapters []agent.Adapter, stateDir, hookCmd string, log *slog.Logger) *Actions {
+	m := map[string]agent.Adapter{}
+	for _, a := range adapters {
+		m[a.Kind()] = a
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}}
+}
+
+func refused(r pb.Refusal, msg string) error {
+	return &protocol.Error{Msg: &pb.Error{
+		Code: protocol.CodeRefused, Message: msg,
+		Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Refusal: r, Delivery: pb.Delivery_DELIVERY_NONE}}}}
+}
+
+// pane resolves a live session to its pane after checking that the pane
+// still runs that session (docs/architecture.md §8.5, step 1).
+func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Adapter, error) {
+	paneID, ad, ident, live := a.env.lookup(sessionID)
+	if ad == nil {
+		return "", nil, protocol.Errorf(protocol.CodeNotFound, "no session %s", sessionID)
+	}
+	if !live || paneID == "" {
+		return "", nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "the agent is not running")
+	}
+	info, err := a.env.host.ProcessInfo(ctx, paneID)
+	if err != nil {
+		return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "pane is gone")
+	}
+	snap := a.env.paneOf(sessionID)
+	if snap.PaneID == "" {
+		snap = herdr.Pane{PaneID: paneID, Cwd: ident.Cwd}
+	}
+	now, err := ad.Identify(&snap, info)
+	if err != nil || ad.Kind()+":"+now.SessionID != sessionID {
+		return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs something else now")
+	}
+	return paneID, ad, nil
+}
+
+func (a *Actions) readScreen(ctx context.Context, paneID string, ad agent.Adapter) (*screen.State, error) {
+	r, err := a.env.host.Read(ctx, herdr.ReadRequest{PaneID: paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
+	if err != nil {
+		return nil, err
+	}
+	return ad.ParseScreen(r.Text), nil
+}
+
+// SendMessage types a message into the agent's prompt box and submits it,
+// unless something on screen makes that unsafe.
+func (a *Actions) SendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {
+	if a.cfg.Policy.DisableSend {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
+	}
+	if strings.TrimSpace(m.GetText()) == "" {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "empty message")
+	}
+	if len(m.GetImages()) > 0 {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "images are not supported yet")
+	}
+	id := m.GetClientMsgId()
+	if prev, ok := a.lookupSent(id); ok {
+		return prev.result, prev.err
+	}
+	res, err := a.sendMessage(ctx, m)
+	if id != "" && (err == nil || protocol.CodeOf(err) != protocol.CodeRefused) {
+		// Delivered or unknown: remember. Refusals typed nothing; forget them.
+		a.rememberSent(id, res, err)
+	}
+	return res, err
+}
+
+func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {
+	sid := m.GetSession().GetSessionId()
+	paneID, ad, err := a.pane(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
+	st, err := a.readScreen(ctx, paneID, ad)
+	if err != nil {
+		return nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen")
+	}
+	if st.Dialog != nil {
+		return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
+	}
+	if !st.InputVisible {
+		return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "the prompt box is not on screen")
+	}
+	if st.Draft != "" {
+		if m.GetClearDraft() == "" || m.GetClearDraft() != st.Draft || st.DraftLines != 1 {
+			return nil, draftRefusal(st)
+		}
+		if err := a.clearDraft(ctx, paneID, ad); err != nil {
+			return nil, err
+		}
+	}
+	a.env.touch(sid)
+	if _, err := a.env.host.AgentPrompt(ctx, paneID, m.GetText()); err != nil {
+		if herdr.IsCode(err, "agent_blocked") {
+			return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog appeared")
+		}
+		return nil, &protocol.Error{Msg: &pb.Error{
+			Code: protocol.CodeRefused, Message: "typing failed midway", InFlight: true,
+			Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Delivery: pb.Delivery_DELIVERY_UNKNOWN}}}}
+	}
+	return &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}, nil
+}
+
+func draftRefusal(st *screen.State) error {
+	r := &pb.SendRefusal{Refusal: pb.Refusal_REFUSAL_INPUT_DRAFT, Delivery: pb.Delivery_DELIVERY_NONE, Draft: st.Draft}
+	if st.DraftLines == 1 {
+		r.Clearable = st.Draft
+	}
+	return &protocol.Error{Msg: &pb.Error{Code: protocol.CodeRefused, Message: "the prompt box has unsent text", Detail: &pb.Error_Refusal{Refusal: r}}}
+}
+
+// clearDraft empties a one-line draft and checks that it is gone.
+func (a *Actions) clearDraft(ctx context.Context, paneID string, ad agent.Adapter) error {
+	if err := a.env.host.SendKeys(ctx, paneID, []string{"ctrl+e", "ctrl+u"}); err != nil {
+		return refused(pb.Refusal_REFUSAL_INPUT_DRAFT, "could not clear the draft")
+	}
+	time.Sleep(150 * time.Millisecond)
+	st, err := a.readScreen(ctx, paneID, ad)
+	if err != nil || st.Draft != "" || st.Dialog != nil {
+		return refused(pb.Refusal_REFUSAL_INPUT_DRAFT, "the draft did not clear")
+	}
+	return nil
+}
+
+func (a *Actions) lookupSent(id string) (sentMsg, bool) {
+	if id == "" {
+		return sentMsg{}, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for k, v := range a.sent {
+		if now.Sub(v.at) > msgIDKeep {
+			delete(a.sent, k)
+		}
+	}
+	s, ok := a.sent[id]
+	return s, ok
+}
+
+func (a *Actions) rememberSent(id string, res *pb.SendResult, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sent[id] = sentMsg{result: res, err: err, at: time.Now()}
+}
+
+// SendKeys presses keys in a session's pane.
+func (a *Actions) SendKeys(ctx context.Context, m *pb.SendKeys) error {
+	if a.cfg.Policy.DisableSend {
+		return protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
+	}
+	paneID, _, err := a.pane(ctx, m.GetSession().GetSessionId())
+	if err != nil {
+		return err
+	}
+	a.env.touch(m.GetSession().GetSessionId())
+	if t := m.GetText(); t != "" {
+		if err := a.env.host.SendInput(ctx, paneID, t, nil); err != nil {
+			return err
+		}
+	}
+	if len(m.GetKeys()) > 0 {
+		return a.env.host.SendKeys(ctx, paneID, m.GetKeys())
+	}
+	return nil
+}
+
+// Interrupt stops the agent's current turn.
+func (a *Actions) Interrupt(ctx context.Context, m *pb.Interrupt) error {
+	paneID, ad, err := a.pane(ctx, m.GetSession().GetSessionId())
+	if err != nil {
+		return err
+	}
+	a.env.touch(m.GetSession().GetSessionId())
+	return a.env.host.SendKeys(ctx, paneID, ad.InterruptKeys())
+}
+
+// ReadScreen returns the pane's screen.
+func (a *Actions) ReadScreen(ctx context.Context, m *pb.ReadScreen) (*pb.Screen, error) {
+	paneID, _, _, live := a.env.lookup(m.GetSession().GetSessionId())
+	if !live {
+		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "the agent is not running")
+	}
+	req := herdr.ReadRequest{PaneID: paneID, Source: herdr.SourceVisible, Format: herdr.FormatText, Lines: int(m.GetLines())}
+	if m.GetRecent() {
+		req.Source = herdr.SourceRecent
+	}
+	if m.GetAnsi() {
+		req.Format = herdr.FormatANSI
+	}
+	r, err := a.env.host.Read(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.Screen{Text: r.Text, HostStatus: hostStatus(a.env.statusOfSession(m.GetSession().GetSessionId()))}, nil
+}
+
+// ListLaunchers returns the configured launchers.
+func (a *Actions) ListLaunchers() *pb.LauncherList {
+	out := &pb.LauncherList{}
+	for _, l := range a.cfg.Launchers {
+		if a.adapters[l.Agent] != nil {
+			out.Launchers = append(out.Launchers, &pb.Launcher{Name: l.Name, Agent: l.Agent, Description: l.Description})
+		}
+	}
+	return out
+}
+
+// StartSession opens a new tab in herdr and starts an agent in it.
+func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.SessionSummary, error) {
+	if a.cfg.Policy.DisableStartSession {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "starting sessions is disabled on this machine")
+	}
+	l, ok := a.cfg.Launcher(m.GetLauncher())
+	if !ok {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "no launcher %q on this machine", m.GetLauncher())
+	}
+	ad := a.adapters[l.Agent]
+	if ad == nil {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "agent %q is not supported", l.Agent)
+	}
+	cwd := filepath.Clean(m.GetCwd())
+	if !filepath.IsAbs(cwd) || !a.cfg.Policy.DirAllowed(cwd) {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "directory %s is not allowed", cwd)
+	}
+	spec, err := ad.Launch(agent.LaunchRequest{
+		Launcher: l, SessionID: newUUID(), ResumeSessionID: m.GetResumeAgentSessionId(),
+		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
+	})
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{"BONFIRE_LAUNCH": randomHex(8)}
+	for k, v := range spec.Env {
+		env[k] = v
+	}
+
+	paneID, err := a.openTab(ctx, cwd, m.GetWorkspace(), env)
+	if err != nil {
+		return nil, err
+	}
+	time.Sleep(shellSettle)
+	if err := a.env.host.SendInput(ctx, paneID, shellJoin(spec.Argv), []string{"enter"}); err != nil {
+		return nil, err
+	}
+	sid := ""
+	if spec.SessionID != "" {
+		sid = l.Agent + ":" + spec.SessionID
+		a.env.expectLaunch(sid, l.Name)
+	}
+	a.env.Kick()
+	if p := m.GetPrompt(); p != "" && sid != "" {
+		go a.firstPrompt(context.WithoutCancel(ctx), sid, p)
+	}
+	return &pb.SessionSummary{
+		Ref:   &pb.SessionRef{EnvId: a.env.ID, SessionId: sid},
+		Agent: l.Agent, Cwd: cwd, Launcher: l.Name, PaneId: paneID,
+		HostStatus: pb.HostStatus_HOST_STATUS_UNKNOWN, LaunchedByBonfire: true, HooksAttached: true,
+	}, nil
+}
+
+// openTab finds the workspace (by label, default: the directory name) or
+// creates it, and opens a tab without taking focus on the desktop.
+func (a *Actions) openTab(ctx context.Context, cwd, workspace string, env map[string]string) (string, error) {
+	label := workspace
+	if label == "" {
+		label = filepath.Base(cwd)
+	}
+	snap, err := a.env.host.Snapshot(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, w := range snap.Workspaces {
+		if w.Label == label {
+			c, err := a.env.host.TabCreate(ctx, herdr.TabCreate{WorkspaceID: w.WorkspaceID, Cwd: cwd, Env: env})
+			if err != nil {
+				return "", err
+			}
+			return c.RootPane.PaneID, nil
+		}
+	}
+	c, err := a.env.host.WorkspaceCreate(ctx, herdr.WorkspaceCreate{Cwd: cwd, Label: label, Env: env})
+	if err != nil {
+		return "", err
+	}
+	return c.RootPane.PaneID, nil
+}
+
+// firstPrompt waits until the new agent shows an empty prompt box, then
+// sends the first message. Dialogs on the way (folder trust) are answered
+// by the user through their cards.
+func (a *Actions) firstPrompt(ctx context.Context, sid, text string) {
+	ctx, cancel := context.WithTimeout(ctx, firstPromptWait)
+	defer cancel()
+	for {
+		paneID, ad, _, live := a.env.lookup(sid)
+		if live && ad != nil {
+			if st, err := a.readScreen(ctx, paneID, ad); err == nil && st.Dialog == nil && st.InputVisible && st.Draft == "" {
+				_, err := a.SendMessage(ctx, &pb.SendMessage{Session: &pb.SessionRef{EnvId: a.env.ID, SessionId: sid}, Text: text, ClientMsgId: "first-" + sid})
+				if err != nil {
+					a.log.Warn("first prompt not sent", "session", sid, "err", err)
+				}
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			a.log.Warn("first prompt dropped: the session never became ready", "session", sid)
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// SourceItems reads items straight from a transcript, for history the hub
+// does not hold.
+func (a *Actions) SourceItems(m *pb.SourceItemsRequest) (*pb.SourceItemsPage, error) {
+	_, ad, ident, _ := a.env.lookup(m.GetSession().GetSessionId())
+	if ad == nil || ident == nil || ident.Transcript == "" {
+		return nil, protocol.Errorf(protocol.CodeNotFound, "no transcript for %s", m.GetSession().GetSessionId())
+	}
+	tr := ad.OpenTranscript(ident.Transcript, m.GetHistory(), m.GetAfterCursor())
+	limit := int(m.GetLimit())
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	page := &pb.SourceItemsPage{}
+	for len(page.Items) < limit {
+		b, err := tr.Read(256 << 10)
+		if err != nil {
+			return nil, err
+		}
+		page.Items = append(page.Items, truncate(b.Items)...)
+		page.Cursor = b.Cursor
+		if len(b.Items) == 0 {
+			break
+		}
+	}
+	page.History = tr.History()
+	page.More = len(page.Items) >= limit
+	return page, nil
+}
+
+// SourceItemFull returns one item with its full text.
+func (a *Actions) SourceItemFull(m *pb.SourceItemFull) (*pb.Item, error) {
+	_, ad, ident, _ := a.env.lookup(m.GetSession().GetSessionId())
+	if ad == nil || ident == nil || ident.Transcript == "" {
+		return nil, protocol.Errorf(protocol.CodeNotFound, "no transcript for %s", m.GetSession().GetSessionId())
+	}
+	it, err := ad.ReadItem(ident.Transcript, m.GetSource())
+	if err != nil {
+		return nil, protocol.Errorf(protocol.CodeNotFound, "%v", err)
+	}
+	if len(it.Text) > 1<<20 {
+		it.FullSize, it.Text = uint64(len(it.Text)), cutUTF8(it.Text, 1<<20)
+	}
+	return it, nil
+}
+
+// shellJoin quotes argv for a POSIX shell.
+func shellJoin(argv []string) string {
+	out := make([]string, len(argv))
+	for i, s := range argv {
+		out[i] = shellQuote(s)
+	}
+	return strings.Join(out, " ")
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,@%+", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}

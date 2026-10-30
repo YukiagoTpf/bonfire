@@ -1,0 +1,205 @@
+package daemon
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+func screenOf(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("../agent/claude/testdata/screens/" + name + ".ansi.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+type actionRig struct {
+	*hookRig
+	act *Actions
+	cfg *Config
+}
+
+func newActionRig(t *testing.T) *actionRig {
+	t.Helper()
+	r := newHookRig(t)
+	cfg := &Config{Launchers: DefaultLaunchers()}
+	ad := []agent.Adapter{&claude.Adapter{ConfigDir: t.TempDir()}}
+	act := NewActions(r.env, cfg, ad, t.TempDir(), `'/opt/bonfire' hook`, nil)
+	return &actionRig{hookRig: r, act: act, cfg: cfg}
+}
+
+var s1 = &pb.SessionRef{EnvId: "native", SessionId: "claude:s1"}
+
+func refusalOf(err error) pb.Refusal {
+	if pe, ok := err.(*protocol.Error); ok {
+		return pe.Msg.GetRefusal().GetRefusal()
+	}
+	return pb.Refusal_REFUSAL_UNSPECIFIED
+}
+
+func countPrefix(log []string, prefix string) int {
+	n := 0
+	for _, l := range log {
+		if strings.HasPrefix(l, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestSendMessageOnIdleScreen(t *testing.T) {
+	r := newActionRig(t)
+	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh")) // gray suggestion only
+	res, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "run the tests", ClientMsgId: "m1"})
+	if err != nil || res.Delivery != pb.Delivery_DELIVERY_YES {
+		t.Fatalf("send: %v, %v", res, err)
+	}
+	// Same client_msg_id again: answered from memory, typed once.
+	if _, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "run the tests", ClientMsgId: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countPrefix(r.host.sentLog(), "prompt w1:p1 run the tests"); n != 1 {
+		t.Fatalf("typed %d times, want once", n)
+	}
+}
+
+func TestSendMessageRefusals(t *testing.T) {
+	r := newActionRig(t)
+	r.host.setScreen("w1:p1", screenOf(t, "dialog_permission"))
+	_, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "hi", ClientMsgId: "m1"})
+	if refusalOf(err) != pb.Refusal_REFUSAL_DIALOG_OPEN {
+		t.Fatalf("dialog: %v", err)
+	}
+
+	r.host.setScreen("w1:p1", screenOf(t, "idle_draft"))
+	_, err = r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "hi", ClientMsgId: "m1"})
+	pe, _ := err.(*protocol.Error)
+	if refusalOf(err) != pb.Refusal_REFUSAL_INPUT_DRAFT || pe.Msg.GetRefusal().GetClearable() != "half typed draft here" {
+		t.Fatalf("draft: %v", err)
+	}
+	// A refused message typed nothing, so the same id may be retried: now
+	// with "clear the draft", which empties the box first.
+	r.host.onKeys = func(pane string, keys []string) { r.host.setScreen(pane, screenOf(t, "idle_fresh")) }
+	res, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "hi", ClientMsgId: "m1", ClearDraft: "half typed draft here"})
+	if err != nil || res.Delivery != pb.Delivery_DELIVERY_YES {
+		t.Fatalf("clear and send: %v, %v", res, err)
+	}
+
+	r.host.setScreen("w1:p1", screenOf(t, "idle_draft_multiline"))
+	_, err = r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "hi", ClientMsgId: "m2", ClearDraft: "first line"})
+	if pe, _ := err.(*protocol.Error); refusalOf(err) != pb.Refusal_REFUSAL_INPUT_DRAFT || pe.Msg.GetRefusal().GetClearable() != "" {
+		t.Fatalf("multi-line drafts are never cleared remotely: %v", err)
+	}
+}
+
+func TestSendMessagePaneChanged(t *testing.T) {
+	r := newActionRig(t)
+	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
+	// The pane now runs another Claude process with another session.
+	r.host.mu.Lock()
+	r.host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 9999, Argv0: "claude"}}}
+	r.host.mu.Unlock()
+	_, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "hi", ClientMsgId: "m1"})
+	if refusalOf(err) != pb.Refusal_REFUSAL_PANE_CHANGED {
+		t.Fatalf("got %v, want pane_changed", err)
+	}
+	if countPrefix(r.host.sentLog(), "prompt") != 0 {
+		t.Fatal("nothing may be typed into a changed pane")
+	}
+}
+
+func TestStartSession(t *testing.T) {
+	r := newActionRig(t)
+	sum, err := r.act.StartSession(r.ctx, &pb.StartSession{EnvId: "native", Cwd: "/home/me/proj", Launcher: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sum.Ref.SessionId, "claude:") || !sum.LaunchedByBonfire {
+		t.Fatalf("summary %v", sum)
+	}
+	log := r.host.sentLog()
+	// The "proj" workspace exists, so a tab is added to it.
+	if countPrefix(log, "tab w1") != 1 || countPrefix(log, "workspace") != 0 {
+		t.Fatalf("host calls %v", log)
+	}
+	typed := log[len(log)-1]
+	if !strings.Contains(typed, "claude --session-id "+strings.TrimPrefix(sum.Ref.SessionId, "claude:")) || !strings.Contains(typed, "--settings") || !strings.HasSuffix(typed, " enter") {
+		t.Fatalf("typed command %q", typed)
+	}
+	if r.host.lastEnv["BONFIRE_LAUNCH"] == "" {
+		t.Fatal("launched process must carry BONFIRE_LAUNCH")
+	}
+
+	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{Cwd: "/home/me/proj", Launcher: "nope"}); protocol.CodeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("unknown launcher: %v", err)
+	}
+	r.cfg.Policy.AllowedDirs = []string{"/srv/work"}
+	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{Cwd: "/home/me/proj", Launcher: "claude"}); protocol.CodeOf(err) != protocol.CodeForbidden {
+		t.Fatalf("directory outside policy: %v", err)
+	}
+}
+
+func TestScreenDialogCard(t *testing.T) {
+	r := newActionRig(t)
+	up := &fakeUplink{}
+	dlg := NewScreenDialogs(r.env, r.ix, r.act, nil)
+	dlg.SetUplink(r.ctx, up)
+	r.host.setScreen("w1:p1", screenOf(t, "dialog_permission_cursor2"))
+	r.host.setStatus("w1:p1", herdr.StatusBlocked)
+	r.env.Kick()
+	waitFor(t, "blocked", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusBlocked })
+	dlg.scan(r.ctx)
+
+	ix := openedIx(up)
+	if ix == nil || ix.Via != pb.InteractionVia_INTERACTION_VIA_SCREEN || len(ix.GetDialog().GetOptions()) != 4 {
+		t.Fatalf("screen card %v", ix)
+	}
+	rev := ix.GetDialog().GetRev()
+
+	// A stale rev presses nothing.
+	_, err := dlg.Resolve(r.ctx, ix.Id, &pb.Resolution{Decision: &pb.Resolution_Dialog{Dialog: &pb.DialogChoice{OptionKey: "1", Rev: "stale"}}})
+	if protocol.CodeOf(err) != protocol.CodePromptChanged || countPrefix(r.host.sentLog(), "keys") != 0 {
+		t.Fatalf("stale rev: %v, keys %v", err, r.host.sentLog())
+	}
+
+	dlg.scan(r.ctx) // the card comes back for the same dialog
+	ix = openedIx(up)
+	handled, err := dlg.Resolve(r.ctx, ix.Id, &pb.Resolution{Decision: &pb.Resolution_Dialog{Dialog: &pb.DialogChoice{OptionKey: "1", Rev: rev}}})
+	if !handled || err != nil {
+		t.Fatalf("resolve: %v, %v", handled, err)
+	}
+	if got := r.host.sentLog(); got[len(got)-1] != "keys w1:p1 up,enter" {
+		t.Fatalf("keys %v (cursor was on option 2)", got)
+	}
+	if closeReason(up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED {
+		t.Fatal("card not closed as resolved")
+	}
+
+	// Answered on the computer: the dialog goes away and the card closes.
+	r.host.setScreen("w1:p1", screenOf(t, "dialog_trust"))
+	dlg.scan(r.ctx)
+	trust := openedIx(&fakeUplink{evs: up.snapshot()[len(up.snapshot())-1:]})
+	r.host.setStatus("w1:p1", herdr.StatusWorking)
+	r.env.Kick()
+	waitFor(t, "working", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusWorking })
+	dlg.scan(r.ctx)
+	if trust == nil || closeReason(up, trust.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
+		t.Fatal("a dialog that disappeared must close its card")
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	got := shellJoin([]string{"claude", "--settings", "/home/me/.bonfire/claude-hooks.json", "it's", "a b"})
+	want := `claude --settings /home/me/.bonfire/claude-hooks.json 'it'\''s' 'a b'`
+	if got != want {
+		t.Fatalf("got %s", got)
+	}
+}

@@ -125,19 +125,19 @@ herdr 适配器的具体做法见第 5.2 节。
 
 ### 5.2 herdr 适配器
 
-以 herdr 0.9.5（API 协议 22）为准：
+以 herdr 0.9.5（API 协议 22）为准。macOS 上的用法已经实测过；Windows 上的 0.9.4-preview 也实测过（2026-10-30），用法相同，差别见第 12.1 节。
 
 | 能力 | herdr 的做法 |
 | --- | --- |
-| 连接 | macOS、Linux：本机 socket `~/.config/herdr/herdr.sock`（有 `XDG_CONFIG_HOME` 或 `HERDR_SOCKET_PATH` 时以它们为准）。<br>Windows：命名管道 `\\.\pipe\<%APPDATA%\herdr\herdr.sock 的完整路径>`，那个文件本身只是标记。<br>每行一个 JSON。除了订阅和等待，一个连接只发一个请求。没有认证，只靠文件或管道的权限 |
+| 连接 | macOS、Linux：本机 socket `~/.config/herdr/herdr.sock`（有 `XDG_CONFIG_HOME` 或 `HERDR_SOCKET_PATH` 时以它们为准）。<br>Windows：命名管道，名字是 `\\.\pipe\` 加上 socket 文件的完整路径，比如 `\\.\pipe\C:\Users\me\AppData\Roaming\herdr\herdr.sock`；命名 session 的路径里多一层 `sessions\<名字>`。那个文件本身只是标记。<br>每行一个 JSON。除了订阅和等待，一个连接只发一个请求。没有认证，只靠文件或管道的权限 |
 | 版本 | `ping` 返回版本号、协议号和能力列表 |
 | 快照 | `session.snapshot` 一次拿到 workspace、tab、窗格和 agent |
 | 事件 | `events.subscribe`。<br>生命周期事件可以全局订阅；agent 状态变化要按窗格逐个订阅，窗格集合变了就要重新订阅。<br>事件没有序号，不能续传；跟不上时 herdr 发 `events_lost` 然后断开 |
 | agent 状态 | `idle`、`working`、`blocked`、`done`、`unknown`。<br>herdr 靠读屏判断，规则每 30 分钟从官网更新一次。Pi 这类有集成的 agent 由集成直接报状态 |
 | agent 会话 id | 窗格信息里的 `agent_session`。需要用户装了 herdr 对这个 agent 的集成；没装时由 agent 适配器自己找（第 5.3 节） |
 | 读屏 | `pane.read`：`visible` 或 `recent`，`text` 或 `ansi`，最多 1000 行，不给光标位置 |
-| 写入 | 发消息用 `agent.prompt`：自带括号粘贴和回车，agent 处于 blocked 时会拒绝。<br>按键用 `pane.send_keys`，其它文本用 `pane.send_input` |
-| 开新会话 | 1. `tab.create`，带 `focus: false`、`cwd`、`env`；<br>2. 等 shell 准备好；<br>3. `pane.send_input` 输入启动命令（用绝对路径）加回车；<br>4. `agent.wait` 等 agent 就绪。<br>agent 退出后窗格回到 shell，和用户自己在 herdr 里开的一样 |
+| 写入 | 发消息用 `agent.prompt`：自带括号粘贴和回车，agent 处于 blocked 时会拒绝。<br>按键用 `pane.send_keys`，其它文本用 `pane.send_input`。<br>`pane.send_input` 不会自动按回车，要显式带 `keys: ["Enter"]`；命令行的 `herdr pane run` 才会自动加 |
+| 开新会话 | 1. `tab.create`，带 `focus: false`、`cwd`、`env`。返回 `workspace_not_found`（刚启动的 herdr 一个 workspace 都没有）时，先 `workspace.create`；<br>2. 等 shell 准备好；<br>3. `pane.send_input` 输入启动命令（用绝对路径），带 `keys: ["Enter"]`；<br>4. `agent.wait` 等 agent 就绪。<br>agent 退出后窗格回到 shell，和用户自己在 herdr 里开的一样 |
 | 终端流 | 只有命令行能用：`herdr terminal session observe` / `control`。每个被看的窗格起一个子进程，输出每行一个 JSON 帧 |
 | 进程信息 | `pane.process_info` 返回进程号等，用来做身份检查 |
 
@@ -151,7 +151,10 @@ herdr 适配器的具体做法见第 5.2 节。
 
 - 观察流要按窗格的实际尺寸开，窗格尺寸变了就重开。
 - 子进程的输出要及时读走，herdr 30 秒写不出去就会断开这个观察者。
-- 接管（`control`）会把窗格改成接管方的尺寸，并且锁住电脑上的调整；放开或者进程退出后，窗格恢复原来的尺寸。
+- 接管（`control`）会把窗格改成接管方的尺寸，并且锁住电脑上的调整。放开、关掉 stdin 或者进程退出都会结束接管，但窗格要等有 herdr 客户端连着、重新画屏时才恢复原来的尺寸（Windows 上实测）。
+- 接管时回车要发 `\r`；`\n` 在 shell 里只是换行续写。
+- 接管被占着时，第二个接管者收到 `terminal.closed`（原因是「already has an attached client」）后以 0 退出。所以成败要看 `terminal.closed` 里的原因，不能看退出码。
+- 窗格没有变化时，观察流不会再写东西，读的一方关掉管道它也发现不了。所以不要的观察者要主动杀掉。
 
 **其它注意事项**：
 
@@ -165,7 +168,8 @@ herdr 适配器的具体做法见第 5.2 节。
   - 补救办法：App 里给这类会话一个「重新挂上」按钮。用户点了以后，daemon 等会话空闲，先退出 agent，再在同一个窗格里用原来的启动配置加上恢复参数（Claude 是 `--resume <会话 id>`）重新启动。对话不会丢，hook 和原来的启动参数都回来了。只在用户点了以后做，不自动做。
   - 也可以给 herdr 上游提需求：恢复时保留原来的启动参数。
 - **最低支持 0.9.2**：0.8.x 订阅时会把历史事件全部重放一遍，也没有 `events_lost`。
-- **连上立刻写请求**：连接建立后隔 1 毫秒以上才写请求，会多等约 100 毫秒（上游的已知问题）。
+- **连上立刻写请求**：连接建立后隔 1 毫秒以上才写请求，会多等约 100 毫秒（上游的已知问题，macOS 和 Windows 都有）。请求先序列化好，连上就写。
+- **对着 shell 只发文本和回车**：agent 开过 kitty 键盘协议、退出以后，herdr 还会按这个协议编码按键。这时往 shell 发 `ctrl+l` 之类带修饰键的按键，会变成乱码字符打进命令行（Codex 退出后实测）。
 
 ### 5.3 Agent 层
 
@@ -193,26 +197,38 @@ type Adapter interface {
 }
 ```
 
-三种 agent 的差别（2026-10 的调研结果，标「待验证」的还没有实测）：
+三种 agent 的差别。Claude Code 2.1.308 和 Codex 0.165.0 在 2026-10-30 实测过，Pi 还是调研结果，标「待验证」的还没有实测：
 
 | | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
-| 只给一个进程注入 hook | `--settings <文件或 JSON>`，会和用户自己的 hook 合并 | `-c 'hooks.…=[…]'`。非托管的 hook 需要信任，怎么只信任我们这一条还要验证 | `-e <扩展文件>`（不要用 `-ne`，会关掉用户自己的扩展） |
+| 只给一个进程注入 hook | `--settings <文件或 JSON>`，直接传 JSON 也行，会和用户自己的 hook 合并 | **第一版不注入**，原因见下面的要点 | `-e <扩展文件>`（不要用 `-ne`，会关掉用户自己的扩展） |
 | 启动时指定会话 id | `--session-id` | 不能，从 SessionStart hook 拿 | `--session-id` |
-| 权限：允许、拒绝 | PermissionRequest hook | PermissionRequest hook | Pi 本身没有权限确认；用户装的拦截扩展弹的框，靠读屏和按键答 |
-| 权限：本会话总是允许 | 能（`updatedPermissions` 里加规则） | 不能 | — |
+| 权限：允许、拒绝 | PermissionRequest hook | 读屏和按键 | Pi 本身没有权限确认；用户装的拦截扩展弹的框，靠读屏和按键答 |
+| 权限：本会话总是允许 | 能（`updatedPermissions` 里加规则） | 按对话框里对应的选项 | — |
 | 回答提问 | 能（PreToolUse 匹配 AskUserQuestion，用 `updatedInput.answers` 作答） | 不能，靠按键 | 没有内置的提问工具 |
 | 计划审批 | 能（ExitPlanMode 走 PermissionRequest，批准时带 `setMode`） | 不能，靠按键 | — |
-| 远程等回答时，终端对话框还在不在 | **不在**：hook 退出前终端不显示对话框 | **不在** | **在**：扩展能同时弹原生对话框和等远程回答，哪边先答用哪边（AbortSignal） |
+| 远程等回答时，终端对话框还在不在 | 权限和计划审批：**在**，两边同时等，先答者生效。<br>提问：**不在**，终端只显示「running PreToolUse hook」 | 没有 hook，对话框一直在终端里 | **在**：扩展能同时弹原生对话框和等远程回答，哪边先答用哪边（AbortSignal，待验证） |
 | 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 扩展收到的 `agent_settled` 事件 |
 | 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/…/*.jsonl`，树形结构，要沿着叶子往上读 |
+| 谁答的 | 对话记录里的 `permissionDecision.source`：`hook` 是 hook 答的，`user_temporary` 是电脑上答的 | | |
 | 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id；没有时按对话记录的目录和时间推断 | herdr 的 Pi 集成会报会话；没装集成时按目录推断（待验证） |
 
 几个要点：
 
 - **Claude Code 的信任对话框**：目录还没被信任时，Claude 不会运行任何设置文件里的 hook。所以 Bonfire 启动的 Claude 碰到信任对话框，要先把它作为一个 `dialog` 交互交给用户，答完 hook 才生效。
-- **Codex 的 `notify` 不能覆盖**：`-c notify=…` 会替换掉用户自己的 notify 配置，所以改用 Stop hook。
-- **Codex 的共享后台进程**：Bonfire 启动的 Codex 加 `--no-daemon`，保证 hook 进程在这个窗格的环境里运行（待验证）。
+- **Claude Code 的 hook 不会被收回**：权限或计划在电脑上答了以后，Claude 照常往下走，但**不会结束**还在等的 hook 进程。daemon 要自己发现「已经在电脑上答了」，再让 hook 不带输出退出。判断依据（任一即可）：
+  - 对话记录里出现这次工具调用的结果；
+  - herdr 报的状态离开 `blocked`；
+  - 读屏发现对话框没了。
+
+  在电脑上按 Esc 时，Claude 会给 hook 发 SIGTERM，daemon 看到 hook 的连接断了就撤销卡片。
+- **Codex 第一版不注入 hook**：
+  - 只给一个进程加 hook 的办法有两个：`-c` 参数，或者 `-p` 加载单独的 profile 文件。这两个都会让 Codex 放弃共享的后台服务，改成「嵌入模式」。
+  - 在 Codex 0.165.0 上，嵌入模式下它的命令工具一直超时（`timed out negotiating with the code-mode host`），什么命令都跑不了。不带这些参数的普通 Codex 一切正常。
+  - 另外，注入的 hook 第一次要用户在 Codex 里点信任：`-c` 的信任记在用户的全局配置里，profile 的信任记在 profile 文件里；之后只要 hook 的命令不变就不用再点。
+  - 所以第一版 Codex 和收编的会话一样：读对话记录看内容，读屏和按键回答对话框。Codex 修好嵌入模式以后，再改用 profile 注入 hook。
+  - 反正 Codex 的 hook 本来也只能答「允许 / 拒绝」，提问和计划都答不了，第一版少的东西不多。
+  - 不能用 `-c notify=…`：它会替换掉用户自己的 notify 配置。
 - **hook 出错时不要拒绝**：Claude 的 PermissionRequest hook 不要设 `onFailure: block`，否则 hook 一失败就变成「拒绝」，违反原则 3。
 - **Pi 的扩展只做观察和对话框代答**：不注册新工具，也不往用户的对话记录里写东西。
 - **bypass 模式**：用 `--dangerously-skip-permissions` 启动时，普通工具不会触发权限确认，需要人处理的主要是提问（AskUserQuestion）和计划审批（ExitPlanMode）。所以这两种交互是第一优先，权限确认照样支持。
@@ -390,28 +406,33 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 - 系统空闲时间；
 - 终端的最后输入时间。
 
-### 8.2 交互：拦截还是旁听
+### 8.2 交互：两边同时等，还是拦截
 
-Claude Code 和 Codex 的 hook 一旦开始等待，终端里就**不显示**对话框，直到 hook 退出。所以这两个 agent 做不到「手机和电脑同时都能答」，只能二选一：
+2026-10-30 在 Claude Code 2.1.308 上实测，结果分两类：
 
-- **拦截**：hook 等远程的回答，答案结构化地交回 agent。
-- **旁听**：hook 不等，终端照常弹对话框。手机上也能答，答法是先核对屏幕，再按键。
+- **权限确认和计划审批**（PermissionRequest hook）：hook 在等的时候，终端里的对话框**照常显示**。两边同时等，谁先答算谁的：
+  - hook 先答（手机或 Telegram）：终端里的对话框自己收起，显示「Allowed by PermissionRequest hook」。
+  - 电脑上先答：Claude 照常往下走。daemon 发现以后让 hook 退出，并撤销各端的卡片（第 5.3 节）。
+- **提问**（AskUserQuestion，走 PreToolUse hook）：hook 在等的时候，终端里**只有**「running PreToolUse hook」的转圈，不显示问题。所以只能二选一：
+  - **拦截**：hook 等远程的回答，答案结构化地交回 agent。
+  - **旁听**：hook 不等，终端照常显示问题。手机上也能答，答法是先核对屏幕，再按键。
 
 规则如下：
 
 | 情况 | 做法 |
 | --- | --- |
-| Bonfire 启动的会话，并且至少有一端能回答（有在线的 App、有推送设备，或者绑了 Telegram） | 拦截 |
-| 电脑前的人想自己处理 | 在终端里按 Esc。agent 打断这一轮，hook 进程随之退出，daemon 发现后撤销卡片。然后在终端里接着说 |
-| 用户在 App 里点「交给电脑」 | hook 放行，对话框出现在终端里。卡片 id 不变，转成旁听，手机上仍然可以用按键答 |
-| 拦截超过上限（默认 30 分钟） | 同上 |
+| 权限确认、计划审批 | 两边同时等，先答者生效。hook 一直等到有回答，或者电脑上答了 |
+| 提问，Bonfire 启动的会话，并且至少有一端能回答（有在线的 App、有推送设备，或者绑了 Telegram） | 拦截 |
+| 提问，电脑前的人想自己处理 | 在终端里按 Esc。Claude 打断这一轮，并给 hook 发 SIGTERM，daemon 发现后撤销卡片。然后在终端里接着说 |
+| 提问，用户在 App 里点「交给电脑」 | hook 放行，问题出现在终端里。卡片 id 不变，转成旁听，手机上仍然可以用按键答 |
+| 提问，拦截超过上限（默认 30 分钟） | 同上 |
 | 没有任何一端能回答 | 不拦截，终端照常弹框 |
 | daemon 或 hub 连不上 | 不拦截（原则 3） |
-| 用户自己开的会话（没有 hook）；herdr 冷重启后恢复的会话（第 5.2 节） | 旁听 |
-| Pi | 两边同时等，先答者生效。Pi 的扩展能同时显示原生对话框和等远程回答 |
+| 用户自己开的会话（没有 hook）；herdr 冷重启后恢复的会话（第 5.2 节）；Codex（第一版不注入 hook） | 旁听 |
+| Pi | 两边同时等，先答者生效。Pi 的扩展能同时显示原生对话框和等远程回答（待验证） |
 
 - 旁听下也能在手机上回答，只是靠按键，多选题、自己填的回答、打回计划时写的意见没那么顺。
-- 可以考虑：拦截时在 herdr 里弹一条通知，告诉电脑前的人「这个问题已经发到手机上，按 Esc 可以收回」。
+- 可以考虑：拦截提问时在 herdr 里弹一条通知，告诉电脑前的人「这个问题已经发到手机上，按 Esc 可以收回」。
 
 ### 8.3 先答者生效
 
@@ -430,7 +451,7 @@ Claude Code 和 Codex 的 hook 一旦开始等待，终端里就**不显示**对
 | 被电脑上的程序占着 | 先镜像，问用户要不要强行接管 |
 | 离开就放手 | 离开终端页立即放手。App 进后台 25 秒后放手；25 秒内回来就不放 |
 | 断线兜底 | 连接断了，hub 等 25 秒宽限期再放手；daemon 75 秒没收到保活，也自己放手 |
-| 放手后 | 窗格回到电脑上的尺寸，agent 重新按电脑宽度排版 |
+| 放手后 | 窗格回到电脑上的尺寸，agent 重新按电脑宽度排版。herdr 要等电脑上有客户端连着、重新画屏时才恢复尺寸；电脑上没开 herdr 时，窗格先保持手机的尺寸，等下次打开 herdr 时恢复 |
 
 ### 8.5 写入前检查
 
@@ -520,13 +541,19 @@ Claude Code 和 Codex 的 hook 一旦开始等待，终端里就**不显示**对
 
 - daemon 是 Windows 版的 `bonfire.exe`。
 - **在用户登录时启动**（任务计划程序），不做成 Windows 服务。原因：herdr 和 agent 都跑在用户的登录会话里，Windows 服务在另一个会话里，够不着。
-- **连 herdr**：herdr 在 Windows 上用的是命名管道（第 5.2 节），Go 用 `go-winio` 连。只有同一个账号能连。如果 herdr 是以管理员身份运行的，普通进程默认连不上。
+- **连 herdr**：herdr 在 Windows 上用的是命名管道（第 5.2 节），Go 用 `go-winio` 连，已实测。
+  - 只有同一个账号能连。
+  - 如果 herdr 是以管理员身份运行的，普通进程连不上，报 `Access is denied`。这时 daemon 要提示用户：用普通权限运行 herdr，或者给 herdr 加 `--allow-unelevated-clients`。
+  - 注意：SSH 登录进来的会话默认是管理员权限，从 SSH 里启动的 herdr 也就是管理员权限。
 - **hook**：hook 也是 `bonfire.exe hook`，同样用命名管道连本机 daemon（`protocol.md` 第 12.1 节）。
-- **窗格身份检查**：Windows 上读不到别的进程的环境变量，改用「进程号 + 进程启动时间 + agent 会话 id」。
+- **窗格身份检查**：Windows 上读不到别的进程的环境变量，改用「进程号 + 进程启动时间 + agent 会话 id」。herdr 的进程信息里没有启动时间，daemon 自己用 `GetProcessTimes` 取。
+- **子进程**：观察流、接管这些 herdr 子进程用 `CREATE_NO_WINDOW` 启动，不弹黑框。
+- **不能从 SSH 里拉起常驻进程**：SSH 会话断开时，从它启动的进程会被一起杀掉。daemon 只从任务计划程序启动；远程运维时要用 WMI 创建进程。
 - **herdr 在 Windows 上的已知限制**：
   - herdr 自己的跨机器转发（`--machine`）在 Windows 上坏了（上游 issue #5128）。不影响 Bonfire，因为 daemon 在本机直接连。
-  - 官方文档说 Windows 上不支持 `terminal attach`。观察流和接管用的是同一套代码，源码里没有按平台屏蔽，但还没实测（第 17 节）。
+  - 官方文档说 Windows 上不支持 `terminal attach`，但观察流和接管在 Windows 上实测都能用（0.9.4-preview，2026-10-30）：从 SSH 或 Go 的子进程里都能起，帧格式和 Unix 一样。
   - herdr 的 Claude、Codex、Pi 集成在 Windows 上都能用。
+- **Pi 的会话文件**：在 `%USERPROFILE%\.pi\agent\sessions\` 下，目录名是工作目录把 `:` 和 `\` 换成 `-`、两头加 `--`，比如 `--C--Users-me--`。
 
 ### 12.2 WSL
 
@@ -683,16 +710,24 @@ docs/
 | M4 | — | 系统集成：Android 的实时通知、小组件、快捷设置磁贴；iOS 的 Live Activity 和小组件（需要付费账号） | |
 | M5 | 更多 agent、herdr-core 适配器、公司 hub | | |
 
-## 17. 动手前要先验证的
+## 17. 验证
+
+### 17.1 已完成（2026-10-30）
+
+| # | 验证什么 | 结果 | 影响 |
+| --- | --- | --- | --- |
+| 1 | Windows 原生：用 Go 连 herdr 的命名管道；观察流和接管 | 都能用，细节和坑见第 5.2、12.1 节 | M1 的 Windows 按原计划做 |
+| 2 | Claude Code：hook 等待时终端显示什么；按 Esc 会怎样；`--settings` 直接传 JSON | 权限和计划审批时，hook 和终端对话框同时在，先答者生效；提问时终端只有转圈。Esc 会给 hook 发 SIGTERM。直接传 JSON 可以 | 第 8.2 节改成按交互种类区分 |
+| 3 | Codex：只给一个进程注入 hook | `-c` 和 `-p` 都会进入嵌入模式，嵌入模式下命令工具不能用 | 第一版 Codex 不注入 hook，靠读屏和按键（第 5.3 节） |
+
+### 17.2 还没做
 
 | # | 验证什么 | 影响 |
 | --- | --- | --- |
-| 1 | Windows 原生：用 Go 连 herdr 的命名管道；`terminal session observe` / `control` 能不能用 | M1 的 Windows 怎么做；不能用的话，Windows 上终端只能定时读屏 |
-| 2 | Claude Code：hook 拦截时终端显示什么；按 Esc 能不能打断并让 hook 退出；`--settings` 直接传 JSON 行不行 | 第 8.2 节 |
-| 3 | Codex：能不能只信任我们注入的那条 hook，而不用 `--dangerously-bypass-hook-trust`（这个参数会连仓库里不受信任的 hook 一起放行）；`--no-daemon` 下 hook 的环境 | Codex 适配器 |
-| 4 | Pi：扩展能不能让原生对话框和远程回答同时等，谁先到用谁；会话文件在 Windows 上的位置 | Pi 适配器 |
+| 4 | Pi：扩展能不能让原生对话框和远程回答同时等，谁先到用谁 | Pi 适配器 |
 | 5 | 网络：hub 的端口从手机（开着代理）能不能连上；DNS-01 签证书；FCM 能不能收到 | 部署 |
 | 6 | Telegram：bot 私聊里的话题和流式草稿能不能用 | 第 10 节 |
+| 7 | Codex 新版本的嵌入模式是否修好；在别的机器上是否也有同样的问题 | 什么时候给 Codex 加 hook |
 
 ## 18. 已定的决定
 

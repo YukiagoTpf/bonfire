@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+.kotlin/
+*.iml
+.idea/
+# Firebase config of your own project (docs/deploy.md)
+app/google-services.json

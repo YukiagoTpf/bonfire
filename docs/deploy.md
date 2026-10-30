@@ -115,6 +115,20 @@ bonfire watch <会话>
 bonfire                 # 不带参数：列出全部命令
 ```
 
-## 3. 手机上的代理
+## 3. Android App
+
+在 `apps/android/` 里，要 JDK 21 和 Android SDK（`ANDROID_HOME`）：
+
+```sh
+cd apps/android
+./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+- **推送**：用自己的 Firebase 项目。在 Firebase 控制台加一个 Android 应用，包名默认是 `app.bonfire`（想换就在 `~/.gradle/gradle.properties` 里写 `bonfire.applicationId=...`），下载 `google-services.json` 放到 `apps/android/app/`（不进仓库）。没有这个文件也能编译和使用，只是收不到推送。hub 这边的配置见第 1.3 节。
+- **配对**：在 hub 上运行 `fl kindle device <名字>`，用 App 扫它打印的二维码。
+
+## 4. 手机上的代理
 
 手机连 hub 是直连还是走代理，取决于代理软件的分流规则。跨境直连可能不稳，建议给 hub 的域名加一条明确的规则（`architecture.md` 第 14.1 节）。

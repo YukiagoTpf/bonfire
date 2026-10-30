@@ -254,8 +254,14 @@ func kindleCmd(args []string) error {
 		fmt.Printf("  bonfire kindle %s %s\n", cfg.URL, code)
 		return nil
 	}
-	fmt.Printf("  bonfire://kindle?hub=%s&code=%s\n\nor for the command-line client:\n\n  bonfire kindle -device %s %s\n",
-		url.QueryEscape(cfg.URL), code, cfg.URL, code)
+	link := fmt.Sprintf("bonfire://kindle?hub=%s&code=%s", url.QueryEscape(cfg.URL), code)
+	fmt.Println("Scan with the app:")
+	fmt.Println()
+	if qr, err := qrText(link); err == nil {
+		fmt.Print(qr)
+		fmt.Println()
+	}
+	fmt.Printf("  %s\n\nor for the command-line client:\n\n  bonfire kindle -device %s %s\n", link, cfg.URL, code)
 	return nil
 }
 

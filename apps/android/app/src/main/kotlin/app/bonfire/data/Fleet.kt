@@ -1,0 +1,78 @@
+package app.bonfire.data
+
+import bonfire.v1.Env
+import bonfire.v1.FleetUpdate
+import bonfire.v1.Interaction
+import bonfire.v1.InteractionState
+import bonfire.v1.Machine
+import bonfire.v1.SessionRef
+import bonfire.v1.SessionState
+import bonfire.v1.SessionSummary
+
+/** "machine/env/session", the key of a session within one hub. */
+fun SessionRef?.key(): String = "${this?.machine_id}/${this?.env_id}/${this?.session_id}"
+
+/**
+ * A hub's fleet as this app mirrors it: the hub computes everything and the
+ * app applies its updates in order (docs/protocol.md §5). Immutable.
+ */
+data class Fleet(
+    val rev: Long = 0,
+    val machines: Map<String, Machine> = emptyMap(),
+    /** By "machine/env". */
+    val envs: Map<String, Env> = emptyMap(),
+    /** By "machine/env/session". */
+    val sessions: Map<String, SessionSummary> = emptyMap(),
+    val interactions: Map<String, Interaction> = emptyMap(),
+) {
+    fun apply(u: FleetUpdate): Fleet {
+        val base = if (u.full) Fleet() else this
+        val machines = base.machines.toMutableMap()
+        val envs = base.envs.toMutableMap()
+        val sessions = base.sessions.toMutableMap()
+        val interactions = base.interactions.toMutableMap()
+        u.machines.forEach { machines[it.machine_id] = it }
+        u.envs.forEach { envs[it.machine_id + "/" + it.env_id] = it }
+        u.sessions.forEach { sessions[it.ref.key()] = it }
+        u.interactions.forEach { interactions[it.id] = it }
+        for (d in u.deleted) {
+            when (d.kind) {
+                "machine" -> machines.remove(d.key)
+                "env" -> envs.remove(d.key)
+                "session" -> sessions.remove(d.key)
+                "interaction" -> interactions.remove(d.key)
+            }
+        }
+        return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions)
+    }
+
+    /** The whole fleet as one full update, for the cache. */
+    fun toUpdate() = FleetUpdate(
+        rev = rev, full = true,
+        machines = machines.values.toList(), envs = envs.values.toList(),
+        sessions = sessions.values.toList(), interactions = interactions.values.toList(),
+    )
+
+    /** Cards waiting for someone, oldest first. */
+    val pending: List<Interaction>
+        get() = interactions.values
+            .filter { it.state == InteractionState.INTERACTION_STATE_PENDING }
+            .sortedBy { it.created_at_ms }
+
+    /** Sessions in list order (docs/architecture.md §6.3). */
+    fun sortedSessions(): List<SessionSummary> =
+        sessions.values.sortedWith(compareBy<SessionSummary> { stateRank(it.state) }.thenByDescending { it.updated_at_ms })
+
+    fun session(key: String): SessionSummary? = sessions[key]
+}
+
+/** Needs you → unread → working → idle → unknown → offline. */
+fun stateRank(s: SessionState): Int = when (s) {
+    SessionState.SESSION_STATE_NEEDS_YOU -> 0
+    SessionState.SESSION_STATE_UNREAD -> 1
+    SessionState.SESSION_STATE_WORKING -> 2
+    SessionState.SESSION_STATE_IDLE -> 3
+    SessionState.SESSION_STATE_UNKNOWN -> 4
+    SessionState.SESSION_STATE_OFFLINE -> 5
+    else -> 6
+}

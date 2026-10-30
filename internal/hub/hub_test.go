@@ -91,6 +91,7 @@ type fakeDaemon struct {
 	welcome  *pb.DaemonWelcome
 	resolves chan *pb.ResolveInteraction
 	acks     chan *pb.ItemsAck
+	sends    chan *pb.SendMessage
 	// Reply to ResolveInteraction; blocks until released when set.
 	mu         sync.Mutex
 	resolveErr error
@@ -108,6 +109,10 @@ func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			<-gate
 		}
 		return nil, err
+	}
+	if m := req.GetSendMessage(); m != nil {
+		f.sends <- m
+		return &pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}}}, nil
 	}
 	return nil, protocol.Errorf(protocol.CodeUnsupported, "fake")
 }
@@ -181,7 +186,7 @@ func (th *testHub) connect(t *testing.T) *fakeDaemon {
 	t.Helper()
 	a, b := protocol.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), gone: make(chan struct{})}
+	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), sends: make(chan *pb.SendMessage, 8), gone: make(chan struct{})}
 	go func() {
 		th.ServeDaemon(ctx, a, th.dev)
 		close(f.gone)
@@ -344,7 +349,9 @@ func TestFirstAnswerWins(t *testing.T) {
 	phone := &Device{ID: "d1", Name: "phone"}
 	tablet := &Device{ID: "d2", Name: "tablet"}
 	first := make(chan error, 1)
-	go func() { first <- th.resolve(phone, &pb.ResolveInteraction{InteractionId: "ix_1", Resolution: answer("Blue"), RequestId: "r1"}) }()
+	go func() {
+		first <- th.resolve(phone, &pb.ResolveInteraction{InteractionId: "ix_1", Resolution: answer("Blue"), RequestId: "r1"})
+	}()
 	got := <-d.resolves
 	if got.GetResolution().GetAnswers().GetAnswers()[0].Selected[0] != "Blue" {
 		t.Fatalf("forwarded %v", got)

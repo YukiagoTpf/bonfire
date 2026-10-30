@@ -1,0 +1,471 @@
+package hub
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/version"
+)
+
+// Paging limits (docs/protocol.md §6).
+const (
+	clientQueue  = 1024
+	pageItems    = 500
+	pageBytes    = 1 << 20
+	backlogPages = 8
+	maxTurnsPage = 100
+	sentKeep     = 10 * time.Minute
+	startTimeout = 30 * time.Second
+)
+
+// clientConn is one app or CLI connection (docs/protocol.md §3).
+type clientConn struct {
+	hub     *Hub
+	dev     *Device
+	t       protocol.Transport
+	conn    *protocol.Conn
+	log     *slog.Logger
+	out     chan *pb.Envelope
+	hello   atomic.Bool
+	dropped atomic.Bool
+}
+
+// ServeClient runs a client's connection until it ends.
+func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
+	c := &clientConn{hub: h, dev: dev, t: t, log: h.log.With("device", dev.ID), out: make(chan *pb.Envelope, clientQueue)}
+	c.conn = protocol.NewConn(t, c, c.log)
+	go func() {
+		select {
+		case <-time.After(handshakeTimeout):
+			if !c.hello.Load() {
+				c.close(protocol.CloseAuth, "no hello")
+			}
+		case <-c.conn.Done():
+		}
+	}()
+	go c.writeLoop()
+	err := c.conn.Run(ctx)
+	h.drop(c)
+	if c.hello.Load() && canAnswer(dev.Role) {
+		h.mu.Lock()
+		h.answerers--
+		h.mu.Unlock()
+	}
+	return err
+}
+
+func canAnswer(r pb.DeviceRole) bool {
+	return r == pb.DeviceRole_DEVICE_ROLE_OWNER || r == pb.DeviceRole_DEVICE_ROLE_LIMITED
+}
+
+func (c *clientConn) close(code websocketCode, reason string) {
+	if cc, ok := c.t.(codeCloser); ok {
+		cc.CloseWith(code, reason)
+	}
+	c.conn.Close(reason)
+}
+
+// push queues an event. A client that falls this far behind is dropped; it
+// reconnects and catches up from its last revision.
+func (c *clientConn) push(ev *pb.Envelope) {
+	select {
+	case c.out <- ev:
+	default:
+		if c.dropped.CompareAndSwap(false, true) {
+			c.log.Warn("client too slow; disconnecting")
+			go c.close(protocol.CloseOverloaded, "too slow")
+		}
+	}
+}
+
+func (c *clientConn) writeLoop() {
+	for {
+		select {
+		case ev := <-c.out:
+			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			err := c.conn.Notify(ctx, ev)
+			cancel()
+			if err != nil {
+				c.log.Debug("push failed", "err", err)
+				c.conn.Close("write failed")
+				return
+			}
+		case <-c.conn.Done():
+			return
+		}
+	}
+}
+
+func (c *clientConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {}
+
+func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	h := c.hub
+	if hello := req.GetClientHello(); hello != nil {
+		return c.handleHello(hello)
+	}
+	if !c.hello.Load() {
+		return nil, protocol.Errorf(protocol.CodeUnauthenticated, "say hello first")
+	}
+	switch b := req.Body.(type) {
+	case *pb.Envelope_Subscribe:
+		return nil, c.subscribe(b.Subscribe)
+	case *pb.Envelope_Unsubscribe:
+		c.unsubscribe(b.Unsubscribe.GetTopic())
+		return nil, nil
+	case *pb.Envelope_TurnsPageRequest:
+		p, err := h.turnsPage(b.TurnsPageRequest)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_TurnsPage{TurnsPage: p}}, err)
+	case *pb.Envelope_ItemsRequest:
+		p, err := h.itemsPage(b.ItemsRequest)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_ItemsPage{ItemsPage: p}}, err)
+	case *pb.Envelope_ItemFullRequest:
+		it, err := h.itemFull(b.ItemFullRequest)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_Item{Item: it}}, err)
+	case *pb.Envelope_ResolveInteraction:
+		return nil, h.resolve(c.dev, b.ResolveInteraction)
+	case *pb.Envelope_MarkSeen:
+		return nil, h.markSeen(b.MarkSeen.GetSession())
+	case *pb.Envelope_SendMessage:
+		r, err := h.sendMessage(b.SendMessage)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: r}}, err)
+	case *pb.Envelope_StartSession:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not start sessions")
+		}
+		m := b.StartSession
+		return h.forward(m.MachineId, m.EnvId, req, startTimeout)
+	case *pb.Envelope_SendKeys:
+		return h.forwardSession(b.SendKeys.GetSession(), req)
+	case *pb.Envelope_Interrupt:
+		return h.forwardSession(b.Interrupt.GetSession(), req)
+	case *pb.Envelope_ReadScreen:
+		return h.forwardSession(b.ReadScreen.GetSession(), req)
+	case *pb.Envelope_ListLaunchers:
+		m := b.ListLaunchers
+		return h.forward(m.MachineId, m.EnvId, req, callTimeout)
+	}
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
+}
+
+func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
+	if hello.ProtocolVersion != protocol.Version {
+		go func() {
+			time.Sleep(100 * time.Millisecond) // let the error reply go out
+			c.close(protocol.CloseVersion, "protocol version")
+		}()
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "protocol version %d is not supported", hello.ProtocolVersion)
+	}
+	if !c.hello.CompareAndSwap(false, true) {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")
+	}
+	h := c.hub
+	if canAnswer(c.dev.Role) {
+		h.mu.Lock()
+		h.answerers++
+		h.mu.Unlock()
+	}
+	if err := h.store.TouchDevice(c.dev.ID); err != nil {
+		c.log.Warn("touching device failed", "err", err)
+	}
+	c.log.Info("client connected", "platform", hello.Platform, "app", hello.AppVersion)
+	return &pb.Envelope{Body: &pb.Envelope_Welcome{Welcome: &pb.Welcome{
+		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
+	}}}, nil
+}
+
+// wrap returns the reply, or only the error if there is one.
+func wrap(env *pb.Envelope, err error) (*pb.Envelope, error) {
+	if err != nil {
+		return nil, err
+	}
+	return env, nil
+}
+
+func (c *clientConn) subscribe(s *pb.Subscribe) error {
+	switch topic := s.GetTopic(); {
+	case topic == "fleet":
+		return c.hub.subscribeFleet(c, s.Since)
+	case strings.HasPrefix(topic, sessionTopic):
+		ref, ok := parseSessionTopic(topic)
+		if !ok {
+			return protocol.Errorf(protocol.CodeInvalid, "bad topic %q", topic)
+		}
+		return c.hub.subscribeSession(c, ref, s.Since, s.History)
+	}
+	return protocol.Errorf(protocol.CodeUnsupported, "unknown topic %q", s.GetTopic())
+}
+
+func (c *clientConn) unsubscribe(topic string) {
+	h := c.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if topic == "fleet" {
+		delete(h.fleet, c)
+		return
+	}
+	if ref, ok := parseSessionTopic(topic); ok {
+		if s := h.sessions[sessionKey(ref)]; s != nil {
+			delete(s.subs, c)
+		}
+	}
+}
+
+const sessionTopic = "session/"
+
+// parseSessionTopic reads "session/<machine>/<env>/<session>".
+func parseSessionTopic(topic string) (*pb.SessionRef, bool) {
+	ref := splitKey(strings.TrimPrefix(topic, sessionTopic))
+	ok := validID(ref.MachineId) && validID(ref.EnvId) && validID(ref.SessionId)
+	return ref, ok
+}
+
+// subscribeSession sends the session's latest turns, the items the client
+// is missing (or those of the latest turn), and then everything new
+// (docs/protocol.md §6.2).
+func (h *Hub) subscribeSession(c sink, ref *pb.SessionRef, since uint64, history string) error {
+	skey := sessionKey(ref)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[skey]
+	if s == nil {
+		return errNotFound("session")
+	}
+	if err := h.streamLocked(skey, s); err != nil {
+		return err
+	}
+	last := s.stream.NextSeq - 1
+	rewritten := history != "" && (history != s.stream.History || since > last)
+	snap, err := h.snapshotLocked(skey, s, rewritten)
+	if err != nil {
+		return err
+	}
+	from := since + 1
+	if since == 0 || rewritten {
+		from = 1
+		if turns := snap.GetSessionSnapshot().GetTurns(); len(turns) > 0 {
+			from = turns[len(turns)-1].SeqFrom
+		}
+	}
+	var pages []*pb.Envelope
+	for i := 0; i < backlogPages && from <= last; i++ {
+		items, more, err := h.pageLocked(skey, from, last)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			break
+		}
+		to := items[len(items)-1].Seq
+		pages = append(pages, &pb.Envelope{Body: &pb.Envelope_SessionItems{SessionItems: &pb.SessionItems{
+			Session: splitKey(skey), History: s.stream.History, FromSeq: items[0].Seq, ToSeq: to, Items: items,
+			Backlog: true, MoreAfter: more && i == backlogPages-1,
+		}}})
+		from = to + 1
+	}
+	c.push(snap)
+	for _, p := range pages {
+		c.push(p)
+	}
+	s.subs[c] = true
+	return nil
+}
+
+// pageLocked reads items from..to within the page limits and reports
+// whether more follow.
+func (h *Hub) pageLocked(skey string, from, to uint64) ([]*pb.Item, bool, error) {
+	items, err := h.store.Items(skey, from, to, pageItems+1)
+	if err != nil {
+		return nil, false, err
+	}
+	size := 0
+	for i, it := range items {
+		size += proto.Size(it)
+		if i == pageItems || (size > pageBytes && i > 0) {
+			return items[:i], true, nil
+		}
+	}
+	return items, false, nil
+}
+
+func (h *Hub) turnsPage(r *pb.TurnsPageRequest) (*pb.TurnsPage, error) {
+	skey := sessionKey(r.GetSession())
+	limit := int(r.Limit)
+	if limit <= 0 || limit > maxTurnsPage {
+		limit = snapshotTurns
+	}
+	var before uint64
+	if r.BeforeTurnId != "" {
+		n, err := strconv.ParseUint(strings.TrimPrefix(r.BeforeTurnId, "t"), 10, 64)
+		if err != nil {
+			return nil, protocol.Errorf(protocol.CodeInvalid, "bad turn id")
+		}
+		before = n
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[skey]
+	if s == nil {
+		return nil, errNotFound("session")
+	}
+	if err := h.streamLocked(skey, s); err != nil {
+		return nil, err
+	}
+	turns, err := h.store.Turns(skey, before, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	p := &pb.TurnsPage{History: s.stream.History, Turns: turns}
+	if len(turns) > limit {
+		p.Turns, p.HasMore = turns[1:], true
+	}
+	return p, nil
+}
+
+func (h *Hub) itemsPage(r *pb.ItemsRequest) (*pb.ItemsPage, error) {
+	skey := sessionKey(r.GetSession())
+	from := r.SeqFrom
+	if r.AfterSeq > 0 {
+		from = r.AfterSeq + 1
+	}
+	from = max(from, 1)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[skey]
+	if s == nil {
+		return nil, errNotFound("session")
+	}
+	if err := h.streamLocked(skey, s); err != nil {
+		return nil, err
+	}
+	to := s.stream.NextSeq - 1
+	if r.SeqTo > 0 {
+		to = min(to, r.SeqTo)
+	}
+	p := &pb.ItemsPage{History: s.stream.History}
+	if from > to {
+		return p, nil
+	}
+	items, more, err := h.pageLocked(skey, from, to)
+	if err != nil {
+		return nil, err
+	}
+	if lim := int(r.Limit); lim > 0 && len(items) > lim {
+		items, more = items[:lim], true
+	}
+	p.Items, p.MoreAfter = items, more
+	if len(items) > 0 {
+		p.ToSeq = items[len(items)-1].Seq
+	}
+	return p, nil
+}
+
+// itemFull returns an item with its full text, asking the machine when the
+// hub only has a shortened copy.
+func (h *Hub) itemFull(r *pb.ItemFullRequest) (*pb.Item, error) {
+	ref := r.GetSession()
+	it, err := h.store.Item(sessionKey(ref), r.Seq)
+	if err != nil {
+		return nil, err
+	}
+	if it == nil {
+		return nil, errNotFound("item")
+	}
+	if it.FullSize <= uint64(len(it.Text)) || it.Source == "" {
+		return it, nil
+	}
+	reply, err := h.forward(ref.GetMachineId(), ref.GetEnvId(), &pb.Envelope{Body: &pb.Envelope_SourceItemFull{SourceItemFull: &pb.SourceItemFull{
+		Session: ref, Source: it.Source,
+	}}}, callTimeout)
+	if err != nil {
+		return nil, err
+	}
+	full := reply.GetItem()
+	if full == nil {
+		return nil, protocol.Errorf(protocol.CodeInternal, "machine sent no item")
+	}
+	full.Seq = it.Seq
+	return full, nil
+}
+
+// forward passes a request to the machine that runs the environment.
+func (h *Hub) forward(machineID, envID string, req *pb.Envelope, timeout time.Duration) (*pb.Envelope, error) {
+	h.mu.Lock()
+	d := h.daemons[machineID]
+	online := h.envOnlineLocked(machineID, envID)
+	h.mu.Unlock()
+	if d == nil || !online {
+		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out := &pb.Envelope{Body: req.Body}
+	return d.conn.Call(ctx, out)
+}
+
+func (h *Hub) forwardSession(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope, error) {
+	return h.forward(ref.GetMachineId(), ref.GetEnvId(), req, callTimeout)
+}
+
+type sentEntry struct {
+	result *pb.SendResult
+	err    error
+	at     time.Time
+}
+
+// sendMessage passes messages of a session to its machine one at a time and
+// remembers what was typed, so a retried client_msg_id never types twice
+// (docs/protocol.md §8.1).
+func (h *Hub) sendMessage(m *pb.SendMessage) (*pb.SendResult, error) {
+	ref := m.GetSession()
+	skey := sessionKey(ref)
+	h.mu.Lock()
+	if h.sessions[skey] == nil {
+		h.mu.Unlock()
+		return nil, errNotFound("session")
+	}
+	lock := h.sendLocks[skey]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		h.sendLocks[skey] = lock
+	}
+	h.mu.Unlock()
+
+	lock.Lock()
+	defer lock.Unlock()
+	key := skey + "\x00" + m.ClientMsgId
+	if m.ClientMsgId != "" {
+		h.mu.Lock()
+		e, ok := h.sent[key]
+		h.mu.Unlock()
+		if ok {
+			return e.result, e.err
+		}
+	}
+	reply, err := h.forwardSession(ref, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: m}})
+	res := reply.GetSendResult()
+	if m.ClientMsgId != "" && remember(res, err) {
+		h.mu.Lock()
+		h.sent[key] = sentEntry{result: res, err: err, at: h.now()}
+		h.mu.Unlock()
+	}
+	return res, err
+}
+
+// remember reports whether a send outcome must be replayed for a retry:
+// anything that may have typed. Refusals typed nothing and may be retried.
+func remember(res *pb.SendResult, err error) bool {
+	if err == nil {
+		return res.GetDelivery() == pb.Delivery_DELIVERY_YES
+	}
+	pe, ok := err.(*protocol.Error)
+	return ok && pe.Msg.GetRefusal().GetDelivery() == pb.Delivery_DELIVERY_UNKNOWN
+}

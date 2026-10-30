@@ -22,7 +22,7 @@ const (
 	// After a reconnect the daemon re-announces what is still open.
 	reannounceGrace = 30 * time.Second
 	// Closed cards stay in the fleet so other devices can show who answered.
-	closedKeep     = 10 * time.Minute
+	closedKeep    = 10 * time.Minute
 	tombstoneRevs = 100_000
 	callTimeout   = 15 * time.Second
 	// ResolvedBy.device_id when someone answered on the computer.
@@ -57,14 +57,16 @@ type Hub struct {
 	fleet    map[sink]bool
 	// Connected clients that can answer interactions.
 	answerers int
+	sent      map[string]sentEntry   // session + client_msg_id → outcome
+	sendLocks map[string]*sync.Mutex // one SendMessage at a time per session
 }
 
 type session struct {
-	sum      *pb.SessionSummary
-	stream   Stream
-	loaded   bool    // stream read from the store
-	fold     *folder // nil until needed
-	subs     map[sink]bool
+	sum    *pb.SessionSummary
+	stream Stream
+	loaded bool    // stream read from the store
+	fold   *folder // nil until needed
+	subs   map[sink]bool
 }
 
 type interaction struct {
@@ -87,13 +89,15 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	}
 	h := &Hub{
 		store: store, log: log, now: time.Now, ID: id, Name: name,
-		machines: map[string]*pb.Machine{},
-		envs:     map[string]*pb.Env{},
-		sessions: map[string]*session{},
-		ixs:      map[string]*interaction{},
-		daemons:  map[string]*daemonConn{},
-		offline:  map[string]time.Time{},
-		fleet:    map[sink]bool{},
+		machines:  map[string]*pb.Machine{},
+		envs:      map[string]*pb.Env{},
+		sessions:  map[string]*session{},
+		ixs:       map[string]*interaction{},
+		daemons:   map[string]*daemonConn{},
+		offline:   map[string]time.Time{},
+		fleet:     map[sink]bool{},
+		sent:      map[string]sentEntry{},
+		sendLocks: map[string]*sync.Mutex{},
 	}
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err
@@ -216,6 +220,11 @@ func (h *Hub) sweep() {
 	for skey := range touched {
 		if s := h.refreshLocked(skey); s != nil {
 			changed = append(changed, s)
+		}
+	}
+	for k, e := range h.sent {
+		if now.Sub(e.at) > sentKeep {
+			delete(h.sent, k)
 		}
 	}
 	for id, at := range h.offline {

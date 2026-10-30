@@ -19,8 +19,10 @@ const handshakeTimeout = 15 * time.Second
 
 // codeCloser is a transport that can close with a Bonfire close code.
 type codeCloser interface {
-	CloseWith(code websocket.StatusCode, reason string) error
+	CloseWith(code websocketCode, reason string) error
 }
+
+type websocketCode = websocket.StatusCode
 
 // daemonConn is one machine's connection (docs/protocol.md §11).
 type daemonConn struct {
@@ -53,7 +55,7 @@ func (h *Hub) ServeDaemon(ctx context.Context, t protocol.Transport, dev *Device
 	return err
 }
 
-func (d *daemonConn) close(code websocket.StatusCode, reason string) {
+func (d *daemonConn) close(code websocketCode, reason string) {
 	if cc, ok := d.t.(codeCloser); ok {
 		cc.CloseWith(code, reason)
 	}

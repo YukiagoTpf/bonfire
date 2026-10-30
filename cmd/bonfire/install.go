@@ -2,7 +2,7 @@ package main
 
 // `bonfire install` runs the daemon in the background at login
 // (docs/architecture.md §14.2): a LaunchAgent on macOS, a systemd user
-// service on Linux.
+// service on Linux, a scheduled task on Windows.
 
 import (
 	"bytes"
@@ -42,6 +42,8 @@ func installCmd(args []string) error {
 		return installLaunchd(home, exe)
 	case "linux":
 		return installSystemd(home, exe)
+	case "windows":
+		return installTask(home, exe)
 	}
 	return fmt.Errorf("bonfire install does not support %s yet", runtime.GOOS)
 }
@@ -67,6 +69,10 @@ func uninstallCmd(args []string) error {
 			return err
 		}
 		exec.Command("systemctl", "--user", "daemon-reload").Run()
+	case "windows":
+		if err := uninstallTask(); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("bonfire uninstall does not support %s yet", runtime.GOOS)
 	}
@@ -85,7 +91,11 @@ func installBinary(home string) (string, error) {
 	if self, err = filepath.EvalSymlinks(self); err != nil {
 		return "", err
 	}
-	dst := filepath.Join(home, "bin", "bonfire")
+	name := "bonfire"
+	if runtime.GOOS == "windows" {
+		name = "bonfire.exe"
+	}
+	dst := filepath.Join(home, "bin", name)
 	if same, _ := filepath.EvalSymlinks(dst); same == self {
 		return dst, nil
 	}
@@ -109,8 +119,21 @@ func installBinary(home string) (string, error) {
 	if err := out.Close(); err != nil {
 		return "", err
 	}
-	// Rename over the old binary: a running daemon keeps its open copy.
-	return dst, os.Rename(tmp, dst)
+	return dst, replaceFile(tmp, dst)
+}
+
+// replaceFile renames src over dst. A running program keeps its open copy;
+// Windows does not allow replacing a running binary but does allow
+// renaming it, so the old one moves aside first.
+func replaceFile(src, dst string) error {
+	if runtime.GOOS == "windows" {
+		old := dst + ".old"
+		os.Remove(old) // fails while that one still runs; fine
+		if err := os.Rename(dst, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return os.Rename(src, dst)
 }
 
 // serviceEnv passes on settings the daemon needs that a login session may

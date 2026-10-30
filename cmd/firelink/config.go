@@ -23,7 +23,7 @@ type Config struct {
 	Listen string `toml:"listen"`
 	// URL is how machines and devices reach the hub, e.g.
 	// "https://hub.example.com:8443". Used in pairing commands.
-	URL     string    `toml:"url"`
+	URL     string     `toml:"url"`
 	DataDir string     `toml:"data_dir"`
 	TLS     TLSConfig  `toml:"tls"`
 	Push    PushConfig `toml:"push"`

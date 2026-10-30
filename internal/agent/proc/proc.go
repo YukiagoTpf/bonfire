@@ -3,28 +3,10 @@
 package proc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// StartTime asks ps how long a process has run (macOS and Linux). It is the
-// zero time if that cannot be told.
-func StartTime(pid int) time.Time {
-	if pid <= 0 {
-		return time.Time{}
-	}
-	out, err := exec.Command("ps", "-o", "etime=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return time.Time{}
-	}
-	d, ok := ParseEtime(strings.TrimSpace(string(out)))
-	if !ok {
-		return time.Time{}
-	}
-	return time.Now().Add(-d)
-}
 
 // ParseEtime reads ps's elapsed time, "[[dd-]hh:]mm:ss".
 func ParseEtime(s string) (time.Duration, bool) {

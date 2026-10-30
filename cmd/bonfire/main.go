@@ -6,9 +6,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
@@ -18,8 +20,8 @@ import (
 const usage = `usage:
   bonfire kindle <hub url> <code>                 pair this machine with a hub
   bonfire kindle -device <hub url> <code>         pair the command-line client
-  bonfire daemon                                  run the daemon (foreground)
-  bonfire install                                 run the daemon at login (macOS, Linux)
+  bonfire daemon [-log <file>]                    run the daemon (foreground)
+  bonfire install                                 run the daemon at login
   bonfire uninstall
   bonfire version
   bonfire hook --agent <agent> --event <event>   (called by agent hooks)
@@ -39,7 +41,7 @@ func main() {
 	case "hook":
 		os.Exit(hookCmd(os.Args[2:]))
 	case "daemon":
-		exit(daemonCmd())
+		exit(daemonCmd(os.Args[2:]))
 	case "kindle":
 		exit(kindleCmd(os.Args[2:]))
 	case "install":
@@ -78,13 +80,39 @@ func hookCmd(args []string) int {
 	return daemon.RunHook(daemon.SocketPath(home), *agentKind, *event, os.Stdin, os.Stdout)
 }
 
-func daemonCmd() error {
+func daemonCmd(args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+	logFile := fs.String("log", "", "log to this file (the Windows task has no console)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	level := slog.LevelInfo
 	if os.Getenv("BONFIRE_LOG") == "debug" {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	var out io.Writer = os.Stderr
+	if *logFile != "" {
+		f, err := openLog(*logFile)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		// Crashes too, not only slog.
+		debug.SetCrashOutput(f, debug.CrashOptions{})
+		out = f
+	}
+	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return daemon.Run(ctx, log)
+}
+
+// openLog appends to a log file, starting it afresh (the old one kept as
+// .old) once it grows past logMax.
+func openLog(path string) (*os.File, error) {
+	const logMax = 10 << 20
+	if st, err := os.Stat(path); err == nil && st.Size() > logMax {
+		os.Rename(path, path+".old")
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }

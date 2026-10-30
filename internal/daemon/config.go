@@ -12,6 +12,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/secret"
 )
 
 // Config is ~/.bonfire/config.toml. Everything here is local policy: the hub
@@ -113,7 +114,7 @@ func (p Policy) DirAllowed(dir string) bool {
 
 // LoadCredentials reads the credentials written by `bonfire kindle`.
 func LoadCredentials(path string) (*Credentials, error) {
-	b, err := os.ReadFile(path)
+	b, err := secret.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -133,12 +134,5 @@ func SaveCredentials(path string, c *Credentials) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return secret.WriteFile(path, b)
 }

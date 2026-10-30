@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -428,21 +430,49 @@ func (a *Actions) SourceItemFull(m *pb.SourceItemFull) (*pb.Item, error) {
 }
 
 // shellJoin quotes argv for a POSIX shell.
+// shellJoin quotes a command for the pane's shell: POSIX quoting, or on
+// Windows double quotes, which cmd and PowerShell both take.
 func shellJoin(argv []string) string {
 	out := make([]string, len(argv))
 	for i, s := range argv {
-		out[i] = shellQuote(s)
+		out[i] = shellQuoteFor(runtime.GOOS, s)
 	}
 	return strings.Join(out, " ")
 }
 
-func shellQuote(s string) string {
+func shellQuote(s string) string { return shellQuoteFor(runtime.GOOS, s) }
+
+func shellQuoteFor(goos, s string) string {
+	safe := "-_./=:,@%+"
+	if goos == "windows" {
+		safe = `-_./=:,@+\`
+	}
 	if s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,@%+", r))
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(safe, r))
 	}) < 0 {
 		return s
 	}
+	if goos == "windows" {
+		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// hookCommand is how an agent runs this binary from its hooks. On Windows
+// that is the console copy (the daemon may run as bonfirew.exe), with
+// forward slashes, which Git Bash, cmd and PowerShell all take.
+func hookCommand(goos, exe string) string {
+	if goos != "windows" {
+		return shellQuoteFor(goos, exe)
+	}
+	p := strings.ReplaceAll(exe, `\`, "/")
+	if dir, base := path.Split(p); strings.EqualFold(base, "bonfirew.exe") {
+		p = dir + "bonfire.exe"
+	}
+	if strings.ContainsAny(p, " &()[]{}^=;!'+,`~$%") {
+		return `"` + p + `"`
+	}
+	return p
 }
 
 func randomHex(n int) string {

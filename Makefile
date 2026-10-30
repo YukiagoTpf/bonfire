@@ -1,7 +1,7 @@
 # Common tasks. Generated protocol code is committed, so `go build` works
 # without buf; run `make proto` after editing proto/.
 
-.PHONY: all build build-linux test lint proto
+.PHONY: all build build-linux build-windows test lint proto
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/YukiagoTpf/bonfire/internal/version.Version=$(VERSION)
@@ -15,6 +15,10 @@ build:
 build-linux:
 	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/linux-amd64/ ./cmd/...
 	GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/linux-arm64/ ./cmd/...
+
+# Windows: bin/windows-amd64/bonfire.exe (the hub does not run there).
+build-windows:
+	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/windows-amd64/ ./cmd/bonfire
 
 test:
 	go test -race ./...

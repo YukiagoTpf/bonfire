@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
@@ -64,7 +65,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("locate bonfire binary: %w", err)
 	}
-	hookCmd := shellQuote(exe) + " hook"
+	hookCmd := hookCommand(runtime.GOOS, exe) + " hook"
 
 	hc := herdr.New(sock)
 	env := NewEnv("native", NewHerdrHost(hc), adapters, log)

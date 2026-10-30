@@ -197,9 +197,31 @@ func TestScreenDialogCard(t *testing.T) {
 }
 
 func TestShellQuote(t *testing.T) {
-	got := shellJoin([]string{"claude", "--settings", "/home/me/.bonfire/claude-hooks.json", "it's", "a b"})
-	want := `claude --settings /home/me/.bonfire/claude-hooks.json 'it'\''s' 'a b'`
-	if got != want {
-		t.Fatalf("got %s", got)
+	var out []string
+	for _, s := range []string{"claude", "--settings", "/home/me/.bonfire/claude-hooks.json", "it's", "a b"} {
+		out = append(out, shellQuoteFor("linux", s))
+	}
+	if got, want := strings.Join(out, " "), `claude --settings /home/me/.bonfire/claude-hooks.json 'it'\''s' 'a b'`; got != want {
+		t.Errorf("got %s", got)
+	}
+	out = nil
+	for _, s := range []string{"claude", "--settings", `C:\Users\me\.bonfire\claude-hooks.json`, `D:\My Projects`} {
+		out = append(out, shellQuoteFor("windows", s))
+	}
+	if got, want := strings.Join(out, " "), `claude --settings C:\Users\me\.bonfire\claude-hooks.json "D:\My Projects"`; got != want {
+		t.Errorf("windows: got %s", got)
+	}
+}
+
+func TestHookCommand(t *testing.T) {
+	for _, c := range []struct{ goos, exe, want string }{
+		{"darwin", "/Users/me/.bonfire/bin/bonfire", "/Users/me/.bonfire/bin/bonfire"},
+		{"linux", "/home/me/my tools/bonfire", "'/home/me/my tools/bonfire'"},
+		{"windows", `C:\Users\me\.bonfire\bin\bonfirew.exe`, "C:/Users/me/.bonfire/bin/bonfire.exe"},
+		{"windows", `C:\Users\Me Too\.bonfire\bin\bonfire.exe`, `"C:/Users/Me Too/.bonfire/bin/bonfire.exe"`},
+	} {
+		if got := hookCommand(c.goos, c.exe); got != c.want {
+			t.Errorf("%s %s: got %s", c.goos, c.exe, got)
+		}
 	}
 }

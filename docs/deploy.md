@@ -100,7 +100,10 @@ bin/bonfire install
 - 写后台服务并立即启动：
   - macOS：`~/Library/LaunchAgents/bonfire.daemon.plist`，日志在 `~/.bonfire/daemon.log`。
   - Linux：`~/.config/systemd/user/bonfire.service`，日志用 `journalctl --user -u bonfire`。服务器上要开 linger（`sudo loginctl enable-linger $USER`），否则退出登录后会被停掉。
-- 当前环境里的 `BONFIRE_HOME`、`HTTPS_PROXY`、`NO_PROXY`、`CLAUDE_CONFIG_DIR` 会写进服务配置。
+  - Windows：任务计划程序里的 `Bonfire` 任务，登录时启动，日志在 `%USERPROFILE%\.bonfire\daemon.log`。要在登录了桌面的情况下装；从 SSH 装也行，任务由任务计划程序启动，SSH 断开不影响。
+- 当前环境里的 `BONFIRE_HOME`、`HTTPS_PROXY`、`NO_PROXY`、`CLAUDE_CONFIG_DIR` 会写进服务配置（macOS、Linux；Windows 的任务直接用用户的环境变量）。
+
+Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/bonfire.exe` 拷过去再运行上面两条命令。凭据在 Windows 上用 DPAPI 加密保存。
 
 `bonfire uninstall` 去掉后台服务，配对和设置保留。
 

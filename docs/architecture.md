@@ -555,6 +555,9 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 - daemon 是 Windows 版的 `bonfire.exe`。
 - **在用户登录时启动**（任务计划程序），不做成 Windows 服务。原因：herdr 和 agent 都跑在用户的登录会话里，Windows 服务在另一个会话里，够不着。
+  - 任务用当前用户、普通权限（不提权）运行，去掉默认的 72 小时上限，失败了 1 分钟后重启。
+  - 任务运行的是 `bonfirew.exe`：安装时把 `bonfire.exe` 复制一份，改掉 PE 头里的子系统标记（控制台改成图形界面），这样登录时不弹黑框。它没有控制台，日志写到 `daemon.log`。
+  - hook 用的还是控制台版的 `bonfire.exe`。hook 命令里的路径用正斜杠，Git Bash、cmd、PowerShell 都认。
 - **连 herdr**：herdr 在 Windows 上用的是命名管道（第 5.2 节），Go 用 `go-winio` 连，已实测。
   - 只有同一个账号能连。
   - 如果 herdr 是以管理员身份运行的，普通进程连不上，报 `Access is denied`。这时 daemon 要提示用户：用普通权限运行 herdr，或者给 herdr 加 `--allow-unelevated-clients`。

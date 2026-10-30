@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -152,6 +151,10 @@ func (h *HubLink) classify(err error, runErr chan error) error {
 	switch websocket.CloseStatus(err) {
 	case protocol.CloseAuth, protocol.CloseRevoked, protocol.CloseVersion:
 		return fmt.Errorf("%w: %v", errFatal, err)
+	case protocol.CloseReplaced:
+		// Only a live connection hears this: another daemon with the same
+		// credentials took over. Retrying would make the two fight.
+		return fmt.Errorf("%w: another bonfire daemon with these credentials connected: %v", errFatal, err)
 	}
 	return err
 }
@@ -159,7 +162,6 @@ func (h *HubLink) classify(err error, runErr chan error) error {
 func (h *HubLink) hello() *pb.DaemonHello {
 	host, _ := os.Hostname()
 	info := h.env.Info()
-	info.Os, info.Arch = runtime.GOOS, runtime.GOARCH
 	info.Launchers = h.actions.ListLaunchers().GetLaunchers()
 	return &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,

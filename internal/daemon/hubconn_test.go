@@ -11,6 +11,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -128,5 +130,56 @@ func TestHubLinkBadToken(t *testing.T) {
 	// A plain 401 is retried (the hub may be restarting); it must not crash.
 	if err := link.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// On SIGTERM the environment and the hub link stop together; tearing the
+// link down must not wait for the stopped environment.
+func TestHubLinkStopsWithTheDaemon(t *testing.T) {
+	cfg, _, _ := claudeSetup(t, 0)
+	hub := &fakeHub{}
+	srv := httptest.NewServer(hub)
+	defer srv.Close()
+
+	ad := []agent.Adapter{&claude.Adapter{ConfigDir: cfg}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := NewEnv("native", newFakeHost(), ad, nil)
+	envDone := make(chan struct{})
+	go func() { env.Run(ctx); close(envDone) }()
+	ix := NewInteractions(env, ad, nil)
+	act := NewActions(env, &Config{Launchers: DefaultLaunchers()}, ad, t.TempDir(), "hook", nil)
+	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, env, ix, NewScreenDialogs(env, ix, act, nil), act, nil)
+	done := make(chan error, 1)
+	go func() { done <- link.Run(ctx) }()
+	waitFor(t, "hello", func() bool { h, _ := hub.count(); return h == 1 })
+
+	cancel()
+	<-envDone
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hub link hangs after the daemon was told to stop")
+	}
+}
+
+func TestHubLinkReplacedStops(t *testing.T) {
+	r := newActionRig(t)
+	hub := &fakeHub{}
+	srv := httptest.NewServer(hub)
+	defer srv.Close()
+	link := NewHubLink(&Credentials{HubURL: srv.URL, Token: "machine-token"}, r.env, r.ix, NewScreenDialogs(r.env, r.ix, r.act, nil), r.act, nil)
+	done := make(chan error, 1)
+	go func() { done <- link.Run(r.ctx) }()
+	waitFor(t, "hello", func() bool { h, _ := hub.count(); return h == 1 })
+	_, ws := hub.latest()
+	ws.Close(protocol.CloseReplaced, "replaced")
+	select {
+	case err := <-done:
+		if !errors.Is(err, errFatal) {
+			t.Fatalf("run ended with %v, want errFatal", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a replaced daemon must not reconnect")
 	}
 }

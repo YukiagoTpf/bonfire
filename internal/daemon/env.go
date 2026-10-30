@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +44,7 @@ type Env struct {
 
 	kick     chan struct{}
 	requests chan func()
+	stopped  chan struct{} // closed when Run returns
 
 	mu       sync.Mutex
 	sessions map[string]*session // by session id
@@ -87,13 +90,14 @@ func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *E
 	}
 	return &Env{
 		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
-		kick: make(chan struct{}, 1), requests: make(chan func(), 16),
+		kick: make(chan struct{}, 1), requests: make(chan func(), 16), stopped: make(chan struct{}),
 		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{},
 	}
 }
 
 // Run tracks the host until ctx ends.
 func (e *Env) Run(ctx context.Context) {
+	defer close(e.stopped)
 	snap := time.NewTicker(snapshotEvery)
 	defer snap.Stop()
 	tail := time.NewTicker(tailEvery)
@@ -160,14 +164,20 @@ func (e *Env) do(ctx context.Context, f func()) error {
 	case e.requests <- func() { f(); close(done) }:
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-e.stopped:
+		return errEnvStopped
 	}
 	select {
 	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-e.stopped:
+		return errEnvStopped
 	}
 }
+
+var errEnvStopped = errors.New("environment stopped")
 
 // Kick asks for a fresh snapshot soon.
 func (e *Env) Kick() {
@@ -424,7 +434,7 @@ func (e *Env) setHostUp(ctx context.Context, up bool) {
 func (e *Env) Info() *pb.EnvInfo {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	info := &pb.EnvInfo{EnvId: e.ID, Name: e.ID, HostKind: "herdr", Status: pb.EnvStatus_ENV_STATUS_ONLINE}
+	info := &pb.EnvInfo{EnvId: e.ID, Name: e.ID, Os: runtime.GOOS, Arch: runtime.GOARCH, HostKind: "herdr", Status: pb.EnvStatus_ENV_STATUS_ONLINE}
 	if !e.hostUp {
 		info.Status = pb.EnvStatus_ENV_STATUS_HOST_DOWN
 	}
@@ -544,6 +554,9 @@ func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) e
 			}
 		}
 		e.mu.Unlock()
+		// The hello may predate the first herdr snapshot; report where the
+		// host stands now.
+		e.send(ctx, up, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: e.Info()}}})
 		e.Kick()
 	})
 }

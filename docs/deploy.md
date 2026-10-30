@@ -45,7 +45,30 @@ journalctl -u firelink -f        # 第一次启动会签证书，约 15 秒
 curl https://hub.example.com:8443/v1/health   # {"ok":true}
 ```
 
-### 1.3 日常
+### 1.3 推送（可选）
+
+Android 的推送走 FCM，要一个自己的 Firebase 项目。App 也要用同一个项目编译（见 App 的说明）。
+
+1. 在 Firebase 控制台建项目，「项目设置 › 服务账号 › 生成新的私钥」，下载 JSON。
+2. 传到服务器，只给 firelink 读：
+
+   ```sh
+   install -m 640 -o root -g firelink /tmp/fcm.json /etc/firelink/fcm-service-account.json
+   rm /tmp/fcm.json
+   ```
+
+3. 在 `config.toml` 里加：
+
+   ```toml
+   [push]
+   fcm_service_account_file = "/etc/firelink/fcm-service-account.json"
+   ```
+
+4. `systemctl restart firelink`，日志里有 `pushes on`。
+
+服务器要能连上 `oauth2.googleapis.com` 和 `fcm.googleapis.com`。
+
+### 1.4 日常
 
 管理命令都以 `firelink` 用户运行（数据库只有它能读写）：
 

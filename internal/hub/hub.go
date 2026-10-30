@@ -62,6 +62,11 @@ type Hub struct {
 	sent      map[string]sentEntry   // session + client_msg_id → outcome
 	sendLocks map[string]*sync.Mutex // one SendMessage at a time per session
 
+	// Push senders by platform, and how many devices would get a card's
+	// push.
+	senders  map[pb.PushPlatform]PushSender
+	pushable int
+
 	// Terminal streams, apart from the fleet lock: frames are frequent.
 	tmu   sync.Mutex
 	terms map[string]*term // by session key
@@ -106,6 +111,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		sent:      map[string]sentEntry{},
 		sendLocks: map[string]*sync.Mutex{},
 		terms:     map[string]*term{},
+		senders:   map[pb.PushPlatform]PushSender{},
 	}
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err
@@ -193,6 +199,7 @@ func (h *Hub) loadObject(o Object) error {
 // Run does housekeeping until ctx ends.
 func (h *Hub) Run(ctx context.Context) {
 	go h.runTerminalKeepalives(ctx)
+	go h.runPusher(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
 	for {

@@ -66,9 +66,10 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 }
 
 // canAnswerLocked reports whether anyone could answer a card: a connected
-// app or CLI. Push devices and Telegram count too once they exist.
+// app or CLI, or a device that gets pushes. Telegram counts too once it
+// exists.
 func (h *Hub) canAnswerLocked() bool {
-	return h.answerers > 0
+	return h.answerers > 0 || h.pushable > 0
 }
 
 // deliver sends a resolution the hub already accepted to the machine.

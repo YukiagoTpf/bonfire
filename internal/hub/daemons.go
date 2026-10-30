@@ -400,6 +400,11 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	}
 	if ended {
 		sum.LastTurnEndedAtMs = h.now().UnixMilli()
+		for _, t := range turns {
+			if t.State != pb.TurnState_TURN_STATE_RUNNING {
+				sum.LastTurnDurationMs = t.GetStats().GetDurationMs()
+			}
+		}
 	}
 	sum.State = h.stateLocked(sum)
 	if !proto.Equal(before, sum) {

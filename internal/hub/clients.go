@@ -37,6 +37,8 @@ type clientConn struct {
 	out     chan *pb.Envelope
 	hello   atomic.Bool
 	dropped atomic.Bool
+	// The app is in the foreground (docs/protocol.md §13).
+	foreground atomic.Bool
 }
 
 // ServeClient runs a client's connection until it ends.
@@ -124,6 +126,8 @@ func (c *clientConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	case *pb.Envelope_TerminalRelease:
 		r := b.TerminalRelease
 		h.releaseTerminal(c, r.GetSession(), time.Duration(r.GetAfterSeconds())*time.Second)
+	case *pb.Envelope_ClientState:
+		c.foreground.Store(b.ClientState.GetForeground())
 	}
 }
 
@@ -176,6 +180,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_ListLaunchers:
 		m := b.ListLaunchers
 		return h.forward(m.MachineId, m.EnvId, req, callTimeout)
+	case *pb.Envelope_RegisterPush:
+		return okReply(h.registerPush(c.dev, b.RegisterPush))
+	case *pb.Envelope_UnregisterPush:
+		return okReply(h.unregisterPush(c.dev))
 	case *pb.Envelope_TerminalControl:
 		st, err := h.terminalControl(c, c.dev, b.TerminalControl)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
@@ -191,6 +199,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 		}()
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "protocol version %d is not supported", hello.ProtocolVersion)
 	}
+	c.foreground.Store(true)
 	if !c.hello.CompareAndSwap(false, true) {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")
 	}
@@ -208,6 +217,13 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
 		Capabilities: []string{protocol.CapTerminal},
 	}}}, nil
+}
+
+func okReply(err error) (*pb.Envelope, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
 }
 
 // wrap returns the reply, or only the error if there is one.

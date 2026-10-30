@@ -235,3 +235,50 @@ message ListLaunchers {
 message LauncherList {
   repeated Launcher launchers = 1;
 }
+
+// ---------------------------------------------------------------------------
+// Push (docs/protocol.md §13)
+
+enum PushPlatform {
+  PUSH_PLATFORM_UNSPECIFIED = 0;
+  PUSH_PLATFORM_FCM = 1;
+  PUSH_PLATFORM_APNS = 2;
+}
+
+// When to push "a turn is done".
+enum TurnDonePush {
+  // The hub's default: LONG.
+  TURN_DONE_PUSH_UNSPECIFIED = 0;
+  TURN_DONE_PUSH_ALWAYS = 1;
+  // Only turns that took at least long_turn_seconds.
+  TURN_DONE_PUSH_LONG = 2;
+  TURN_DONE_PUSH_NEVER = 3;
+}
+
+message PushPrefs {
+  TurnDonePush turn_done = 1;
+  // For LONG; 0 means the hub's default (120).
+  uint32 long_turn_seconds = 2;
+  // No pushes for cards ("needs you").
+  bool mute_needs_you = 3;
+}
+
+// Registers this device's push token, replacing any earlier one. Replied
+// with Ok.
+message RegisterPush {
+  PushPlatform platform = 1;
+  string token = 2;
+  PushPrefs prefs = 3;
+  // The app's package or bundle id (the APNs topic).
+  string app_id = 4;
+}
+
+// Stops pushes to this device. Replied with Ok.
+message UnregisterPush {}
+
+// Event: whether the app is in the foreground. A device with a connection
+// in the foreground gets no pushes; it sees changes over the connection. A
+// new connection counts as in the foreground until it says otherwise.
+message ClientState {
+  bool foreground = 1;
+}

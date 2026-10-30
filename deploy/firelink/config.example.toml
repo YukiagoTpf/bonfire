@@ -26,3 +26,8 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 #mode = "files"
 #cert_file = "/etc/firelink/cert.pem"
 #key_file = "/etc/firelink/key.pem"
+
+[push]
+# Android pushes: a Firebase service account key (Project settings ›
+# Service accounts › Generate new private key). Readable by firelink only.
+#fcm_service_account_file = "/etc/firelink/fcm-service-account.json"

@@ -22,6 +22,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/hub"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/push/fcm"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
 
@@ -172,6 +173,14 @@ func serveCmd(args []string) error {
 	h, err := hub.New(s, log)
 	if err != nil {
 		return err
+	}
+	if f := cfg.Push.FCMServiceAccountFile; f != "" {
+		sender, err := fcm.Load(f)
+		if err != nil {
+			return err
+		}
+		h.SetPushSender(pb.PushPlatform_PUSH_PLATFORM_FCM, fcmSender{sender})
+		log.Info("pushes on", "fcm_project", sender.ProjectID)
 	}
 	tlsCfg, err := tlsConfig(ctx, cfg, log)
 	if err != nil {

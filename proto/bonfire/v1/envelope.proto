@@ -60,6 +60,9 @@ message Envelope {
     Screen screen = 249;
     ListLaunchers list_launchers = 250;
     LauncherList launcher_list = 251;
+    RegisterPush register_push = 260;
+    UnregisterPush unregister_push = 261;
+    ClientState client_state = 262;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

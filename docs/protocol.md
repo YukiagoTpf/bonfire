@@ -526,3 +526,53 @@ daemon 启动 agent 时：
 ### 12.3 命令行
 
 `bonfire status`、`bonfire warp` 等命令也走这个 socket，`kind` 是对应的命令名。具体命令见 `architecture.md`。
+
+## 13. 推送
+
+决策规则见 `architecture.md` 第 9 节。
+
+### 13.1 注册和前后台
+
+| 消息 | 说明 |
+| --- | --- |
+| `RegisterPush{platform, token, prefs, app_id}` | 请求，应答 `Ok`。一台设备一个 token，重新注册就覆盖。同一个 token 只属于一台设备：App 重新配对后，旧设备的登记被删掉 |
+| `UnregisterPush{}` | 请求，应答 `Ok` |
+| `ClientState{foreground}` | 事件。App 进后台时发 `false`，回到前台发 `true`。新连接算在前台 |
+
+- 有前台连接的设备不推，它从连接上就能看到变化。
+- 偏好 `PushPrefs`：
+  - `turn_done`：一轮做完推不推。`always`、`long`（默认，只推耗时 `long_turn_seconds` 以上的，默认 120 秒）、`never`；
+  - `mute_needs_you`：卡片不推。
+- 登记了推送、没静音卡片的设备，算「能回答」：hook 卡片不交回终端（`architecture.md` 第 8.2 节）。
+- hub 配了 FCM 凭据才推 Android。FCM 说 token 已失效时，hub 删掉这个登记。
+
+### 13.2 什么时候推
+
+| `kind` | 什么时候 |
+| --- | --- |
+| `needs_you` | 卡片变成待处理时立即推 |
+| `dismiss` | 卡片不再待处理：有人答了、电脑上答了、过期了、交回终端了 |
+| `turn_done` | 一轮结束后等 60 秒。这期间有人看过（`seen_at` 不早于结束时间）、又开始干活、或者又结束了一轮，就不推 |
+
+### 13.3 推送内容
+
+FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，文案由 App 决定，hub 只给数据：
+
+| 字段 | 说明 |
+| --- | --- |
+| `v` | `1` |
+| `kind` | 见上表 |
+| `hub`、`hub_name` | |
+| `session` | `<机器>/<环境>/<会话>` |
+| `title` | 会话标题，没有就用目录名 |
+| `machine`、`agent` | 机器名、agent 种类 |
+| `ts` | 毫秒 |
+| `ix`、`ix_kind` | 卡片 id 和种类：`question`、`plan`、`permission`、`dialog` |
+| `text` | 卡片：问题、计划开头、权限的工具和命令、对话框的问题；一轮做完：最后一句回答。最多 200 字 |
+| `options` | JSON 数组 `[{"key","label"}]`，最多 4 个：对话框的选项，或者只有一个单选问题时它的选项。App 拿来做通知上的按钮 |
+| `rev` | 对话框卡片：回答时要带上 |
+| `state`、`by` | `dismiss`：卡片的新状态；谁答的（设备名；电脑上答的是 `local`） |
+| `duration_ms` | `turn_done`：这一轮用了多久 |
+
+- collapse key：卡片和收起都是 `i:<卡片 id>`，所以手机离线时，收起会替换掉还没送到的卡片推送；一轮做完是 `t:<会话>`。
+- 有效期：卡片 30 分钟，一轮做完 1 小时。

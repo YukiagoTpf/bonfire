@@ -1191,10 +1191,12 @@ type SessionSummary struct {
 	UpdatedAtMs       int64  `protobuf:"varint,17,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
 	LastTurnEndedAtMs int64  `protobuf:"varint,18,opt,name=last_turn_ended_at_ms,json=lastTurnEndedAtMs,proto3" json:"last_turn_ended_at_ms,omitempty"`
 	// Last time any client (or herdr on the computer) showed this session.
-	SeenAtMs      int64  `protobuf:"varint,19,opt,name=seen_at_ms,json=seenAtMs,proto3" json:"seen_at_ms,omitempty"`
-	Rev           uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SeenAtMs int64 `protobuf:"varint,19,opt,name=seen_at_ms,json=seenAtMs,proto3" json:"seen_at_ms,omitempty"`
+	// How long the last ended turn took.
+	LastTurnDurationMs int64  `protobuf:"varint,20,opt,name=last_turn_duration_ms,json=lastTurnDurationMs,proto3" json:"last_turn_duration_ms,omitempty"`
+	Rev                uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *SessionSummary) Reset() {
@@ -1356,6 +1358,13 @@ func (x *SessionSummary) GetLastTurnEndedAtMs() int64 {
 func (x *SessionSummary) GetSeenAtMs() int64 {
 	if x != nil {
 		return x.SeenAtMs
+	}
+	return 0
+}
+
+func (x *SessionSummary) GetLastTurnDurationMs() int64 {
+	if x != nil {
+		return x.LastTurnDurationMs
 	}
 	return 0
 }
@@ -3301,7 +3310,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xc2\x05\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xf5\x05\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -3324,7 +3333,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\rupdated_at_ms\x18\x11 \x01(\x03R\vupdatedAtMs\x120\n" +
 	"\x15last_turn_ended_at_ms\x18\x12 \x01(\x03R\x11lastTurnEndedAtMs\x12\x1c\n" +
 	"\n" +
-	"seen_at_ms\x18\x13 \x01(\x03R\bseenAtMs\x12\x10\n" +
+	"seen_at_ms\x18\x13 \x01(\x03R\bseenAtMs\x121\n" +
+	"\x15last_turn_duration_ms\x18\x14 \x01(\x03R\x12lastTurnDurationMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"v\n" +
 	"\x05Image\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x17\n" +

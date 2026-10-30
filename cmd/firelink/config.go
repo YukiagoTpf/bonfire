@@ -24,8 +24,16 @@ type Config struct {
 	// URL is how machines and devices reach the hub, e.g.
 	// "https://hub.example.com:8443". Used in pairing commands.
 	URL     string    `toml:"url"`
-	DataDir string    `toml:"data_dir"`
-	TLS     TLSConfig `toml:"tls"`
+	DataDir string     `toml:"data_dir"`
+	TLS     TLSConfig  `toml:"tls"`
+	Push    PushConfig `toml:"push"`
+}
+
+// PushConfig holds push credentials; pushes are off without them
+// (docs/architecture.md §9.2).
+type PushConfig struct {
+	// Firebase service account key (JSON) for Android pushes.
+	FCMServiceAccountFile string `toml:"fcm_service_account_file"`
 }
 
 // TLSConfig picks where the certificate comes from.

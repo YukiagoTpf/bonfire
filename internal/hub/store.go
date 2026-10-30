@@ -73,6 +73,15 @@ CREATE TABLE IF NOT EXISTS streams (
   cursor TEXT NOT NULL,
   next_seq INTEGER NOT NULL
 );
+-- Push tokens, one per device; prefs is a PushPrefs message.
+CREATE TABLE IF NOT EXISTS push_targets (
+  device_id TEXT PRIMARY KEY,
+  platform INTEGER NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  app_id TEXT NOT NULL DEFAULT '',
+  prefs BLOB,
+  updated_ms INTEGER NOT NULL
+);
 `
 
 // Object kinds in the fleet feed.
@@ -543,7 +552,7 @@ func (s *Store) Devices() ([]*Device, error) {
 	return out, rows.Err()
 }
 
-// RevokeDevice disables a device's token.
+// RevokeDevice disables a device's token and its pushes.
 func (s *Store) RevokeDevice(id string) error {
 	res, err := s.db.Exec(`UPDATE devices SET revoked = 1 WHERE id = ?`, id)
 	if err != nil {
@@ -552,7 +561,71 @@ func (s *Store) RevokeDevice(id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("no device %s", id)
 	}
-	return nil
+	return s.DeletePushTarget(id)
+}
+
+// PushTarget is where a device gets pushes.
+type PushTarget struct {
+	DeviceID string
+	Platform pb.PushPlatform
+	Token    string
+	AppID    string
+	Prefs    *pb.PushPrefs
+}
+
+// PutPushTarget registers a device's token. A token belongs to one device:
+// an app paired again takes it over.
+func (s *Store) PutPushTarget(t PushTarget) error {
+	prefs, err := proto.Marshal(t.Prefs)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM push_targets WHERE token = ? AND device_id != ?`, t.Token, t.DeviceID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO push_targets (device_id, platform, token, app_id, prefs, updated_ms) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (device_id) DO UPDATE SET platform = excluded.platform, token = excluded.token, app_id = excluded.app_id,
+		prefs = excluded.prefs, updated_ms = excluded.updated_ms`,
+		t.DeviceID, int(t.Platform), t.Token, t.AppID, prefs, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeletePushTarget stops pushes to a device.
+func (s *Store) DeletePushTarget(deviceID string) error {
+	_, err := s.db.Exec(`DELETE FROM push_targets WHERE device_id = ?`, deviceID)
+	return err
+}
+
+// PushTargets lists the push targets of devices that are not revoked.
+func (s *Store) PushTargets() ([]PushTarget, error) {
+	rows, err := s.db.Query(`SELECT p.device_id, p.platform, p.token, p.app_id, p.prefs FROM push_targets p
+		JOIN devices d ON d.id = p.device_id WHERE d.revoked = 0 ORDER BY p.device_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PushTarget
+	for rows.Next() {
+		var t PushTarget
+		var platform int
+		var prefs []byte
+		if err := rows.Scan(&t.DeviceID, &platform, &t.Token, &t.AppID, &prefs); err != nil {
+			return nil, err
+		}
+		t.Platform, t.Prefs = pb.PushPlatform(platform), &pb.PushPrefs{}
+		if err := proto.Unmarshal(prefs, t.Prefs); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // Ping checks the database.

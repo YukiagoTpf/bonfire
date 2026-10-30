@@ -121,6 +121,8 @@ message SessionSummary {
   int64 last_turn_ended_at_ms = 18;
   // Last time any client (or herdr on the computer) showed this session.
   int64 seen_at_ms = 19;
+  // How long the last ended turn took.
+  int64 last_turn_duration_ms = 20;
   uint64 rev = 31;
 }
 

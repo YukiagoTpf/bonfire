@@ -1,0 +1,214 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+const (
+	hookAsk = `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_use_id":"toolu_1",
+		"tool_input":{"questions":[{"question":"Pick a color","header":"Color","multiSelect":false,"options":[{"label":"Red"},{"label":"Blue"}]}]}}`
+	hookBash = `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"npm run migrate"}}`
+	hookStop = `{"session_id":"s1","hook_event_name":"Stop"}`
+)
+
+type hookRig struct {
+	env  *Env
+	host *fakeHost
+	ix   *Interactions
+	sock string
+	ctx  context.Context
+}
+
+func newHookRig(t *testing.T) *hookRig {
+	t.Helper()
+	cfg, _, _ := claudeSetup(t, 0)
+	env, host, ctx := newTestEnv(t, cfg)
+	ix := NewInteractions(env, []agent.Adapter{&claude.Adapter{ConfigDir: cfg}}, nil)
+	dir, err := os.MkdirTemp("", "bf") // short path for the socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	srv, err := ListenLocal(sock, ix, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(ctx)
+	// Wait until the env knows the session.
+	waitFor(t, "session tracked", func() bool { return env.statusOfSession("claude:s1") != "" })
+	return &hookRig{env: env, host: host, ix: ix, sock: sock, ctx: ctx}
+}
+
+type hookResult struct {
+	code int
+	out  string
+}
+
+func (r *hookRig) runHook(event, input string) chan hookResult {
+	done := make(chan hookResult, 1)
+	go func() {
+		var out bytes.Buffer
+		code := RunHook(r.sock, "claude", event, strings.NewReader(input), &out)
+		done <- hookResult{code, out.String()}
+	}()
+	return done
+}
+
+func waitHook(t *testing.T, ch chan hookResult) hookResult {
+	t.Helper()
+	select {
+	case r := <-ch:
+		return r
+	case <-time.After(5 * time.Second):
+		t.Fatal("hook did not return")
+		return hookResult{}
+	}
+}
+
+func openedIx(up *fakeUplink) *pb.Interaction {
+	for _, ev := range up.snapshot() {
+		if o := ev.GetInteractionOpened(); o != nil {
+			return o.Interaction
+		}
+	}
+	return nil
+}
+
+func closeReason(up *fakeUplink, id string) pb.InteractionCloseReason {
+	for _, ev := range up.snapshot() {
+		if c := ev.GetInteractionClosed(); c != nil && c.InteractionId == id {
+			return c.Reason
+		}
+	}
+	return pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_UNSPECIFIED
+}
+
+func TestHookWithoutHubPassesThrough(t *testing.T) {
+	r := newHookRig(t)
+	res := waitHook(t, r.runHook("PreToolUse", hookAsk))
+	if res.code != 0 || res.out != "" {
+		t.Fatalf("got %+v, want an immediate empty answer", res)
+	}
+}
+
+func TestHookWithoutDaemonPassesThrough(t *testing.T) {
+	var out bytes.Buffer
+	start := time.Now()
+	code := RunHook(filepath.Join(t.TempDir(), "none.sock"), "claude", "PreToolUse", strings.NewReader(hookAsk), &out)
+	if code != 0 || out.Len() != 0 || time.Since(start) > 3*time.Second {
+		t.Fatalf("code %d out %q after %v", code, out.String(), time.Since(start))
+	}
+}
+
+func TestHookReportOnly(t *testing.T) {
+	r := newHookRig(t)
+	r.ix.SetUplink(r.ctx, &fakeUplink{})
+	res := waitHook(t, r.runHook("Stop", hookStop))
+	if res.out != "" {
+		t.Fatalf("report hooks print nothing, got %q", res.out)
+	}
+}
+
+func TestHookAnsweredRemotely(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	r.ix.SetUplink(r.ctx, up)
+	ch := r.runHook("PreToolUse", hookAsk)
+
+	var ix *pb.Interaction
+	waitFor(t, "interaction opened", func() bool { ix = openedIx(up); return ix != nil })
+	if ix.GetSession().GetSessionId() != "claude:s1" || ix.GetQuestion() == nil {
+		t.Fatalf("interaction %v", ix)
+	}
+	res := &pb.Resolution{Decision: &pb.Resolution_Answers{Answers: &pb.Answers{Answers: []*pb.Answer{{Question: "Pick a color", Selected: []string{"Blue"}}}}}}
+	if err := r.ix.Resolve(r.ctx, ix.Id, res); err != nil {
+		t.Fatal(err)
+	}
+	got := waitHook(t, ch)
+	var out map[string]map[string]any
+	if err := json.Unmarshal([]byte(got.out), &out); err != nil || out["hookSpecificOutput"]["permissionDecision"] != "allow" {
+		t.Fatalf("hook output %q: %v", got.out, err)
+	}
+	if closeReason(up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED {
+		t.Fatal("hub was not told the interaction was resolved")
+	}
+	if err := r.ix.Resolve(r.ctx, ix.Id, res); protocol.CodeOf(err) != protocol.CodeExpired {
+		t.Fatalf("second answer: %v, want expired", err)
+	}
+}
+
+func TestPermissionAnsweredOnComputer(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	r.ix.SetUplink(r.ctx, up)
+	r.host.setStatus("w1:p1", herdr.StatusBlocked) // Claude shows its dialog
+	r.env.Kick()
+	ch := r.runHook("PermissionRequest", hookBash)
+	var ix *pb.Interaction
+	waitFor(t, "interaction opened", func() bool { ix = openedIx(up); return ix != nil })
+	time.Sleep(2 * localAnswerPoll) // let the poll see "blocked"
+
+	r.host.setStatus("w1:p1", herdr.StatusWorking) // answered in the terminal
+	r.env.Kick()
+	got := waitHook(t, ch)
+	if got.out != "" {
+		t.Fatalf("after a local answer the hook must print nothing, got %q", got.out)
+	}
+	if closeReason(up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
+		t.Fatal("hub was not told the dialog was answered on the computer")
+	}
+}
+
+func TestHookProcessGone(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	r.ix.SetUplink(r.ctx, up)
+	c, err := net.Dial("unix", r.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeJSON(c, HookRequest{Kind: "hook", Agent: "claude", Event: "PreToolUse", Attempt: "a1", Input: json.RawMessage(hookAsk)})
+	var ix *pb.Interaction
+	waitFor(t, "interaction opened", func() bool { ix = openedIx(up); return ix != nil })
+	c.Close() // Esc in Claude kills the hook
+	waitFor(t, "hook exit reported", func() bool {
+		return closeReason(up, ix.Id) == pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_HOOK_EXITED
+	})
+	if r.ix.Pending(ix.Id) {
+		t.Fatal("interaction still pending after its hook died")
+	}
+}
+
+func TestReconnectAnnouncesOpenInteractions(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	r.ix.SetUplink(r.ctx, up)
+	ch := r.runHook("PreToolUse", hookAsk)
+	var ix *pb.Interaction
+	waitFor(t, "interaction opened", func() bool { ix = openedIx(up); return ix != nil })
+
+	up2 := &fakeUplink{}
+	r.ix.SetUplink(r.ctx, up2)
+	if again := openedIx(up2); again == nil || again.Id != ix.Id {
+		t.Fatalf("reconnect did not re-announce %s", ix.Id)
+	}
+	r.ix.Resolve(r.ctx, ix.Id, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
+	if got := waitHook(t, ch); got.out != "" {
+		t.Fatalf("hand back must print nothing, got %q", got.out)
+	}
+}

@@ -38,7 +38,9 @@ func (h *fakeHost) setStatus(pane, status string) {
 	}
 }
 
-func (h *fakeHost) Ping(context.Context) (*herdr.Pong, error) { return &herdr.Pong{Version: "0.9.5"}, nil }
+func (h *fakeHost) Ping(context.Context) (*herdr.Pong, error) {
+	return &herdr.Pong{Version: "0.9.5"}, nil
+}
 func (h *fakeHost) Snapshot(context.Context) (*herdr.Snapshot, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

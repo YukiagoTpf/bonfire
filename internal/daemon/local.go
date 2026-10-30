@@ -1,0 +1,109 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"sync"
+)
+
+// LocalServer answers `bonfire hook` and other local commands on the
+// daemon socket (docs/protocol.md §12): one JSON line in, one JSON line out.
+type LocalServer struct {
+	ix  *Interactions
+	log *slog.Logger
+	ln  net.Listener
+
+	mu      sync.Mutex
+	closing bool
+}
+
+// ListenLocal opens the daemon socket at path.
+func ListenLocal(path string, ix *Interactions, log *slog.Logger) (*LocalServer, error) {
+	ln, err := listenLocal(path)
+	if err != nil {
+		return nil, err
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &LocalServer{ix: ix, log: log, ln: ln}, nil
+}
+
+// Serve accepts connections until ctx ends.
+func (s *LocalServer) Serve(ctx context.Context) {
+	go func() {
+		<-ctx.Done()
+		s.mu.Lock()
+		s.closing = true
+		s.mu.Unlock()
+		s.ln.Close()
+	}()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		c, err := s.ln.Accept()
+		if err != nil {
+			if ctx.Err() == nil {
+				s.log.Error("local accept failed", "err", err)
+			}
+			return
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.handle(ctx, c)
+		}()
+	}
+}
+
+func (s *LocalServer) handle(ctx context.Context, c net.Conn) {
+	defer c.Close()
+	r := bufio.NewReader(c)
+	line, err := r.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	var req HookRequest
+	if err := json.Unmarshal(line, &req); err != nil {
+		writeJSON(c, HookResponse{})
+		return
+	}
+	// The peer closing its end (the hook process died) cancels the request.
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		io.Copy(io.Discard, r)
+		cancel()
+	}()
+
+	var resp HookResponse
+	switch req.Kind {
+	case "hook":
+		resp = s.ix.HandleHook(reqCtx, &req)
+	default:
+		resp = HookResponse{}
+	}
+	s.mu.Lock()
+	closing := s.closing
+	s.mu.Unlock()
+	if closing && ctx.Err() != nil {
+		resp = HookResponse{Retry: true}
+	}
+	if reqCtx.Err() != nil && ctx.Err() == nil {
+		return // the hook is gone; nobody to answer
+	}
+	writeJSON(c, resp)
+}
+
+func writeJSON(w io.Writer, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}

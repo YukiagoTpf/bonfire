@@ -1,27 +1,37 @@
 package app.bonfire
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
-import app.bonfire.net.KindleLink
-import app.bonfire.net.Pairing
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import app.bonfire.net.KindleLink
+import app.bonfire.net.Pairing
 import app.bonfire.ui.AppRoot
 import app.bonfire.ui.Posture
-import kotlinx.coroutines.launch
 import app.bonfire.ui.theme.BonfireTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     /** A pairing link this activity was opened with. */
     private val kindle = mutableStateOf<KindleLink?>(null)
+    /** A session to open ("hubId|machine/env/session"), from a notification. */
+    private val warp = mutableStateOf<String?>(null)
     private val posture = mutableStateOf(Posture())
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        (application as BonfireApp).hubs.refreshPush()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -40,9 +50,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // Ask for notifications once there is a hub to hear from.
+        lifecycleScope.launch {
+            app.hubs.hubs.first { it.isNotEmpty() }
+            if (Build.VERSION.SDK_INT >= 33 && app.push.available && !app.push.asked &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                app.push.asked = true
+                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         setContent {
             BonfireTheme {
-                AppRoot(app.hubs, kindle.value, posture.value, onKindleHandled = { kindle.value = null })
+                AppRoot(
+                    app.hubs, kindle.value, posture.value, warp.value,
+                    onKindleHandled = { kindle.value = null }, onWarpHandled = { warp.value = null },
+                )
             }
         }
     }
@@ -54,6 +77,14 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent?) {
         val data = intent?.data ?: return
-        Pairing.parse(data.toString())?.let { kindle.value = it }
+        Pairing.parse(data.toString())?.let {
+            kindle.value = it
+            return
+        }
+        // bonfire://warp/<hub>/<machine>/<env>/<session>
+        val seg = data.pathSegments
+        if (data.scheme == "bonfire" && data.host == "warp" && seg.size == 4) {
+            warp.value = seg[0] + "|" + seg.drop(1).joinToString("/")
+        }
     }
 }

@@ -145,7 +145,7 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, state,
-                onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix, r) })
+                onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) })
             view.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
             }

@@ -543,7 +543,8 @@ daemon 启动 agent 时：
 - 偏好 `PushPrefs`：
   - `turn_done`：一轮做完推不推。`always`、`long`（默认，只推耗时 `long_turn_seconds` 以上的，默认 120 秒）、`never`；
   - `mute_needs_you`：卡片不推。
-- 登记了推送、没静音卡片的设备，算「能回答」：hook 卡片不交回终端（`architecture.md` 第 8.2 节）。
+- 登记了推送、没静音卡片的设备，算「能回答」：hook 卡片不交回终端（`architecture.md` 第 8.2 节）。所以系统里关了 App 的通知时，App 要发 `UnregisterPush`。
+- App 每次连上都重新登记一次（token 会变、偏好会改）。连上时如果在后台，先发 `ClientState{false}`。
 - hub 配了 FCM 凭据才推 Android。FCM 说 token 已失效时，hub 删掉这个登记。
 
 ### 13.2 什么时候推
@@ -569,7 +570,7 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 | `ts` | 毫秒 |
 | `ix`、`ix_kind` | 卡片 id 和种类：`question`、`plan`、`permission`、`dialog` |
 | `text` | 卡片：问题、计划开头、权限的工具和命令、对话框的问题；一轮做完：最后一句回答。最多 200 字 |
-| `options` | JSON 数组 `[{"key","label"}]`，最多 4 个：对话框的选项，或者只有一个单选问题时它的选项。App 拿来做通知上的按钮 |
+| `options` | JSON 数组 `[{"key","label"}]`，最多 4 个：对话框的选项（要打字的那种除外），或者只有一个单选问题时它的选项。App 拿来做通知上的按钮 |
 | `rev` | 对话框卡片：回答时要带上 |
 | `state`、`by` | `dismiss`：卡片的新状态；谁答的（设备名；电脑上答的是 `local`） |
 | `duration_ms` | `turn_done`：这一轮用了多久 |

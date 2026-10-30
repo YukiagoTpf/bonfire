@@ -28,7 +28,10 @@ import app.bonfire.net.KindleLink
 private enum class Panes { ONE, TWO, THREE }
 
 @Composable
-fun AppRoot(hubs: Hubs, kindle: KindleLink?, posture: Posture, onKindleHandled: () -> Unit) {
+fun AppRoot(
+    hubs: Hubs, kindle: KindleLink?, posture: Posture, warp: String?,
+    onKindleHandled: () -> Unit, onWarpHandled: () -> Unit,
+) {
     val states by hubs.hubs.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
     var creating by rememberSaveable { mutableStateOf(false) }
@@ -36,6 +39,13 @@ fun AppRoot(hubs: Hubs, kindle: KindleLink?, posture: Posture, onKindleHandled: 
     // terminal is showing.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var terminal by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(warp) {
+        if (warp == null) return@LaunchedEffect
+        open = warp
+        terminal = false
+        creating = false
+        onWarpHandled()
+    }
 
     if (states.isEmpty() || adding || kindle != null) {
         PairScreen(

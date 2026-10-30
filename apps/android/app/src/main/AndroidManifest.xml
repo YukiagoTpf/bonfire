@@ -31,5 +31,18 @@
                 <data android:scheme="bonfire" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".push.PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Notification buttons that answer cards. -->
+        <receiver
+            android:name=".push.AnswerReceiver"
+            android:exported="false" />
     </application>
 </manifest>

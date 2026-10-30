@@ -333,6 +333,9 @@ func (p *pusher) needsYou(ix *pb.Interaction) {
 		data["text"] = clip(d.Dialog.GetQuestion())
 		data["rev"] = d.Dialog.GetRev()
 		for _, o := range d.Dialog.GetOptions() {
+			if o.GetKind() == "type_something" {
+				continue // needs typing: done in the app
+			}
 			opts = append(opts, pushOption{Key: o.GetKey(), Label: o.GetLabel()})
 		}
 	}

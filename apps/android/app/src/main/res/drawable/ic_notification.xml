@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher's bonfire as a status bar silhouette. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="52"
+    android:viewportHeight="52">
+    <group
+        android:translateX="-28"
+        android:translateY="-28.5">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M54,30 C60,40 68,46 66,58 C65,66 60,71 54,71 C48,71 43,66 42,58 C41,50 47,46 49,38 C51,44 53,46 55,47 C56,42 55,36 54,30 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M36,74 L72,66 L74,71 L38,79 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M34,67 L36,62 L74,74 L72,79 Z" />
+    </group>
+</vector>

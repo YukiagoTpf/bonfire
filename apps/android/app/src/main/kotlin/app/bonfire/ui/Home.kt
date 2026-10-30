@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,8 +83,8 @@ fun StateDot(state: SessionState, size: Int = 10) {
 }
 
 /** The answer to a card, or why it did not count. */
-suspend fun answerCard(hubs: Hubs, hubId: String, ix: Interaction, r: Resolution): String? = try {
-    hubs.resolve(hubId, ix.id, r)
+suspend fun answerCard(hubs: Hubs, hubId: String, ixId: String, r: Resolution): String? = try {
+    hubs.resolve(hubId, ixId, r)
     null
 } catch (e: HubError) {
     when (e.code) {
@@ -112,6 +113,8 @@ fun HomeScreen(
     selected: String? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
+    var notifySettings by remember { mutableStateOf(false) }
+    if (notifySettings) NotifySettingsDialog(hubs) { notifySettings = false }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -134,6 +137,10 @@ fun HomeScreen(
                         DropdownMenuItem(
                             text = { Text("添加 hub") }, leadingIcon = { Icon(Icons.Default.Add, null) },
                             onClick = { menu = false; onAddHub() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("通知") }, leadingIcon = { Icon(Icons.Default.Notifications, null) },
+                            onClick = { menu = false; notifySettings = true },
                         )
                         for (h in states) {
                             DropdownMenuItem(
@@ -177,7 +184,7 @@ fun HomeScreen(
                             ix = ix,
                             sessionTitle = s?.displayTitle() ?: ix.session?.session_id.orEmpty(),
                             place = h.fleet.machines[ix.session?.machine_id]?.name.orEmpty(),
-                            onAnswer = { r -> answerCard(hubs, h.account.hubId, ix, r) },
+                            onAnswer = { r -> answerCard(hubs, h.account.hubId, ix.id, r) },
                             onOpen = { onOpen(h.account.hubId, ix.session.key()) },
                         )
                     }

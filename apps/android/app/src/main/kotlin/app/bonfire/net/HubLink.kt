@@ -86,6 +86,7 @@ class HubLink(
         job = null
         ws?.close(1000, "bye")
         ws = null
+        if (_status.value !is LinkStatus.Rejected) _status.value = LinkStatus.Offline(System.currentTimeMillis(), "stopped")
     }
 
     /** Reconnects now instead of waiting out the backoff (network is back). */

@@ -103,6 +103,25 @@ func TestPushCardThenDismiss(t *testing.T) {
 	}
 }
 
+func TestPushDialogOptions(t *testing.T) {
+	r := newPushRig(t, nil)
+	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id: "d1", Session: &pb.SessionRef{SessionId: "claude:a"}, Via: pb.InteractionVia_INTERACTION_VIA_SCREEN,
+			Content: &pb.Interaction_Dialog{Dialog: &pb.Dialog{Question: "Run this command?", Rev: "r1", Options: []*pb.DialogOption{
+				{Key: "1", Label: "Yes"}, {Key: "2", Label: "No"}, {Key: "3", Label: "Tell Claude what to do", Kind: "type_something"},
+			}}},
+		},
+	}}})
+	waitFor(t, "card push", func() bool { return len(r.fs.kinds()) == 1 })
+	d := r.fs.last().Data
+	if d["ix_kind"] != "dialog" || d["rev"] != "r1" || d["text"] != "Run this command?" ||
+		d["options"] != `[{"key":"1","label":"Yes"},{"key":"2","label":"No"}]` {
+		t.Fatalf("dialog push %v", d)
+	}
+}
+
 func TestNoPushToTheForeground(t *testing.T) {
 	r := newPushRig(t, nil)
 	app := r.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)

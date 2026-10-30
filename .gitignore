@@ -1,0 +1,10 @@
+# Personal / machine-specific notes (never commit: the repo is meant to go open source)
+*.local.md
+*.local.json
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

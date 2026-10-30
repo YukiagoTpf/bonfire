@@ -452,6 +452,9 @@ func (s *Store) CreatePairCode(role pb.DeviceRole, name string, ttl time.Duratio
 // ErrBadCode is returned for unknown, used or expired pairing codes.
 var ErrBadCode = errors.New("invalid or expired pairing code")
 
+// ErrRevoked is returned for the token of a revoked device.
+var ErrRevoked = errors.New("device revoked")
+
 // RedeemPairCode consumes a code and creates the device with a new token.
 func (s *Store) RedeemPairCode(code, platform string) (*Device, string, error) {
 	tx, err := s.db.Begin()
@@ -492,18 +495,22 @@ func (s *Store) RedeemPairCode(code, platform string) (*Device, string, error) {
 	return &Device{ID: id, Name: name, Role: pb.DeviceRole(role), Platform: platform, Created: now}, token, nil
 }
 
-// DeviceByToken authenticates a token; revoked devices are not returned.
+// DeviceByToken authenticates a token: nil for unknown tokens, ErrRevoked
+// for revoked devices.
 func (s *Store) DeviceByToken(token string) (*Device, error) {
 	d := &Device{}
-	var role int
+	var role, revoked int
 	var created, seen int64
-	err := s.db.QueryRow(`SELECT id, name, role, platform, created_ms, last_seen_ms FROM devices WHERE token_hash = ? AND revoked = 0`,
-		hashSecret(token)).Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen)
+	err := s.db.QueryRow(`SELECT id, name, role, platform, created_ms, last_seen_ms, revoked FROM devices WHERE token_hash = ?`,
+		hashSecret(token)).Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if revoked != 0 {
+		return nil, ErrRevoked
 	}
 	d.Role, d.Created, d.LastSeen = pb.DeviceRole(role), time.UnixMilli(created), time.UnixMilli(seen)
 	return d, nil

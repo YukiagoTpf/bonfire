@@ -1,0 +1,94 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// defaultConfigPath is where a packaged hub keeps its configuration
+// (docs/architecture.md §14.1).
+const defaultConfigPath = "/etc/firelink/config.toml"
+
+// Config is firelink's config.toml.
+type Config struct {
+	// Name is shown in apps to tell hubs apart.
+	Name string `toml:"name"`
+	// Listen is the address to serve on, e.g. ":8443".
+	Listen string `toml:"listen"`
+	// URL is how machines and devices reach the hub, e.g.
+	// "https://hub.example.com:8443". Used in pairing commands.
+	URL     string    `toml:"url"`
+	DataDir string    `toml:"data_dir"`
+	TLS     TLSConfig `toml:"tls"`
+}
+
+// TLSConfig picks where the certificate comes from.
+type TLSConfig struct {
+	// Mode is "acme" (DNS-01 over Cloudflare), "files", or "off" (local
+	// development only).
+	Mode     string `toml:"mode"`
+	CertFile string `toml:"cert_file"`
+	KeyFile  string `toml:"key_file"`
+	// ACME settings. Domains default to the host of URL.
+	Domains             []string `toml:"domains"`
+	Email               string   `toml:"email"`
+	CA                  string   `toml:"ca"`
+	CloudflareTokenFile string   `toml:"cloudflare_token_file"`
+}
+
+func loadConfig(path string) (*Config, error) {
+	cfg := &Config{Listen: ":8443", DataDir: "/var/lib/firelink"}
+	md, err := toml.DecodeFile(path, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if extra := md.Undecoded(); len(extra) > 0 {
+		return nil, fmt.Errorf("%s: unknown keys %v", path, extra)
+	}
+	if !filepath.IsAbs(cfg.DataDir) {
+		cfg.DataDir = filepath.Join(filepath.Dir(path), cfg.DataDir)
+	}
+	if cfg.TLS.Mode == "" {
+		cfg.TLS.Mode = "acme"
+	}
+	switch cfg.TLS.Mode {
+	case "acme":
+		if len(cfg.TLS.Domains) == 0 {
+			u, err := url.Parse(cfg.URL)
+			if err != nil || u.Hostname() == "" {
+				return nil, errors.New("tls: acme needs domains or url")
+			}
+			cfg.TLS.Domains = []string{u.Hostname()}
+		}
+		if cfg.TLS.CloudflareTokenFile == "" {
+			return nil, errors.New("tls: acme needs cloudflare_token_file")
+		}
+	case "files":
+		if cfg.TLS.CertFile == "" || cfg.TLS.KeyFile == "" {
+			return nil, errors.New("tls: files needs cert_file and key_file")
+		}
+	case "off":
+	default:
+		return nil, fmt.Errorf("tls: unknown mode %q", cfg.TLS.Mode)
+	}
+	return cfg, nil
+}
+
+// readSecret reads a one-line secret file.
+func readSecret(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return s, nil
+}

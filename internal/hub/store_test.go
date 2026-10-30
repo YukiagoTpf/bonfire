@@ -95,7 +95,7 @@ func TestStorePairing(t *testing.T) {
 		t.Fatalf("token lookup %+v", got)
 	}
 	s.RevokeDevice(d.ID)
-	if got, _ := s.DeviceByToken(token); got != nil {
+	if got, err := s.DeviceByToken(token); got != nil || !errors.Is(err, ErrRevoked) {
 		t.Fatal("revoked tokens must not authenticate")
 	}
 	expired, _ := s.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "phone", -time.Second)

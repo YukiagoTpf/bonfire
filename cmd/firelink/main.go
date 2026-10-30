@@ -2,17 +2,282 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"text/tabwriter"
+	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/certs"
+	"github.com/YukiagoTpf/bonfire/internal/hub"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
 
+const usage = `usage:
+  firelink init [-name <hub name>]                 create the database
+  firelink serve                                   run the hub
+  firelink kindle machine <name>                   pairing code for a machine
+  firelink kindle device <name> [-limited]         pairing code for a phone, tablet or CLI
+  firelink devices                                 list paired machines and devices
+  firelink revoke <device id>
+  firelink version
+
+All commands take -config <path> (default /etc/firelink/config.toml,
+or FIRELINK_CONFIG). FIRELINK_LOG=debug for verbose logs.
+`
+
+// pairCodeTTL is how long a pairing code works (docs/architecture.md §13.3).
+const pairCodeTTL = 10 * time.Minute
+
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "version" {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	args := os.Args[2:]
+	switch os.Args[1] {
+	case "version":
 		fmt.Println("firelink", version.Version)
 		return
+	case "init":
+		err = initCmd(args)
+	case "serve":
+		err = serveCmd(args)
+	case "kindle":
+		err = kindleCmd(args)
+	case "devices":
+		err = devicesCmd(args)
+	case "revoke":
+		err = revokeCmd(args)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
 	}
-	fmt.Fprintln(os.Stderr, "usage: firelink version")
-	os.Exit(2)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "firelink:", err)
+		os.Exit(1)
+	}
+}
+
+// flags parses flags that may come before or after positional arguments.
+func flags(fs *flag.FlagSet, args []string) ([]string, *string) {
+	def := os.Getenv("FIRELINK_CONFIG")
+	if def == "" {
+		def = defaultConfigPath
+	}
+	cfg := fs.String("config", def, "config file")
+	fs.SetOutput(os.Stderr)
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			os.Exit(2)
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, cfg
+		}
+		pos, args = append(pos, args[0]), args[1:]
+	}
+}
+
+func openStore(cfg *Config) (*hub.Store, error) {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(cfg.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(cfg.DataDir, "hub.db")
+	s, err := hub.OpenStore(path)
+	if err != nil {
+		return nil, err
+	}
+	os.Chmod(path, 0o600)
+	return s, nil
+}
+
+func setup(args []string, extra func(*flag.FlagSet)) (*Config, *hub.Store, []string, error) {
+	fs := flag.NewFlagSet("firelink", flag.ContinueOnError)
+	if extra != nil {
+		extra(fs)
+	}
+	pos, path := flags(fs, args)
+	cfg, err := loadConfig(*path)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	s, err := openStore(cfg)
+	return cfg, s, pos, err
+}
+
+func initCmd(args []string) error {
+	var name *string
+	cfg, s, _, err := setup(args, func(fs *flag.FlagSet) { name = fs.String("name", "", "hub name shown in apps") })
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	n := *name
+	if n == "" {
+		n = cfg.Name
+	}
+	id, hubName, err := s.Init(n)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("hub %s (%s) ready in %s\n", id, hubName, cfg.DataDir)
+	return nil
+}
+
+func serveCmd(args []string) error {
+	cfg, s, _, err := setup(args, nil)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	level := slog.LevelInfo
+	if os.Getenv("FIRELINK_LOG") == "debug" {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if cfg.Name != "" {
+		if _, _, err := s.Init(cfg.Name); err != nil {
+			return err
+		}
+	}
+	h, err := hub.New(s, log)
+	if err != nil {
+		return err
+	}
+	tlsCfg, err := tlsConfig(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	go h.Run(ctx)
+	log.Info("firelink serving", "version", version.Version, "hub", h.ID, "listen", ln.Addr().String(), "tls", cfg.TLS.Mode)
+	return hub.Serve(ctx, ln, h.Handler(), tlsCfg, log)
+}
+
+func tlsConfig(ctx context.Context, cfg *Config, log *slog.Logger) (*tls.Config, error) {
+	switch cfg.TLS.Mode {
+	case "off":
+		log.Warn("TLS is off; use this for local development only")
+		return nil, nil
+	case "files":
+		f := &certs.Files{CertFile: cfg.TLS.CertFile, KeyFile: cfg.TLS.KeyFile}
+		if _, err := f.GetCertificate(nil); err != nil {
+			return nil, err
+		}
+		return &tls.Config{GetCertificate: f.GetCertificate}, nil
+	}
+	token, err := readSecret(cfg.TLS.CloudflareTokenFile)
+	if err != nil {
+		return nil, err
+	}
+	a := &certs.ACME{
+		Domains: cfg.TLS.Domains, Email: cfg.TLS.Email, CA: cfg.TLS.CA,
+		Dir: filepath.Join(cfg.DataDir, "acme"), CloudflareToken: token, Log: log,
+	}
+	if err := a.Ensure(ctx); err != nil {
+		return nil, fmt.Errorf("certificate: %w", err)
+	}
+	go a.Run(ctx)
+	return &tls.Config{GetCertificate: a.GetCertificate}, nil
+}
+
+func kindleCmd(args []string) error {
+	var limited *bool
+	cfg, s, pos, err := setup(args, func(fs *flag.FlagSet) { limited = fs.Bool("limited", false, "a device that may not start sessions") })
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if len(pos) != 2 || (pos[0] != "machine" && pos[0] != "device") {
+		return errors.New("usage: firelink kindle machine|device <name>")
+	}
+	if cfg.URL == "" {
+		return errors.New("set url in the config first")
+	}
+	role := pb.DeviceRole_DEVICE_ROLE_OWNER
+	switch {
+	case pos[0] == "machine":
+		role = pb.DeviceRole_DEVICE_ROLE_MACHINE
+	case *limited:
+		role = pb.DeviceRole_DEVICE_ROLE_LIMITED
+	}
+	if _, _, err := s.Init(""); err != nil {
+		return err
+	}
+	code, err := s.CreatePairCode(role, pos[1], pairCodeTTL)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Pairing code for %q (%s), valid for %v and once:\n\n", pos[1], hub.RoleName(role), pairCodeTTL)
+	if role == pb.DeviceRole_DEVICE_ROLE_MACHINE {
+		fmt.Printf("  bonfire kindle %s %s\n", cfg.URL, code)
+		return nil
+	}
+	fmt.Printf("  bonfire://kindle?hub=%s&code=%s\n\nor for the command-line client:\n\n  bonfire kindle -device %s %s\n",
+		url.QueryEscape(cfg.URL), code, cfg.URL, code)
+	return nil
+}
+
+func devicesCmd(args []string) error {
+	_, s, _, err := setup(args, nil)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	devs, err := s.Devices()
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tNAME\tROLE\tPLATFORM\tLAST SEEN\tSTATUS")
+	for _, d := range devs {
+		seen := "never"
+		if d.LastSeen.UnixMilli() > 0 {
+			seen = d.LastSeen.Format(time.DateTime)
+		}
+		status := "active"
+		if d.Revoked {
+			status = "revoked"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, hub.RoleName(d.Role), d.Platform, seen, status)
+	}
+	return w.Flush()
+}
+
+func revokeCmd(args []string) error {
+	_, s, pos, err := setup(args, nil)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if len(pos) != 1 {
+		return errors.New("usage: firelink revoke <device id>")
+	}
+	if err := s.RevokeDevice(pos[0]); err != nil {
+		return err
+	}
+	fmt.Println("revoked; a running hub closes its connections within a minute")
+	return nil
 }

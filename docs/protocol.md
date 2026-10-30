@@ -129,6 +129,15 @@ message Error {
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
 | `GET /v1/blobs/{id}` | token | 图片等大块内容，可以长期缓存 |
 
+`POST /v1/pair` 用 JSON：
+
+- 请求：`{"code": "<一次性码>", "platform": "darwin"}`。
+- 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner` 或 `limited`。
+- 失败：401（码不对、过期或已用过）、400（请求格式不对）、429（失败太多）。错误体是 `{"error": "..."}`。
+- 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。
+
+WebSocket 认证失败时，hub 先完成升级，再用关闭码告诉对方原因（第 3.3 节），这样客户端和 daemon 知道不要再重连。hub 每 30 秒发一次 ping，60 秒内没有 pong 就断开。
+
 ## 4. 主题和订阅
 
 客户端用 `Subscribe{topic, since}` 订阅，用 `Unsubscribe{topic}` 退订。主题有三种：

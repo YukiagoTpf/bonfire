@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -53,6 +54,7 @@ type Hub struct {
 	sessions map[string]*session // machine/env/session
 	ixs      map[string]*interaction
 	daemons  map[string]*daemonConn
+	clients  map[*clientConn]bool
 	offline  map[string]time.Time // machine → when its daemon left
 	fleet    map[sink]bool
 	// Connected clients that can answer interactions.
@@ -94,6 +96,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		sessions:  map[string]*session{},
 		ixs:       map[string]*interaction{},
 		daemons:   map[string]*daemonConn{},
+		clients:   map[*clientConn]bool{},
 		offline:   map[string]time.Time{},
 		fleet:     map[sink]bool{},
 		sent:      map[string]sentEntry{},
@@ -192,6 +195,7 @@ func (h *Hub) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			h.sweep()
+			h.closeRevoked()
 		}
 	}
 }
@@ -235,6 +239,38 @@ func (h *Hub) sweep() {
 	h.publishLocked(changed, dels)
 	if err := h.store.PruneTombstones(tombstoneRevs); err != nil {
 		h.log.Warn("pruning tombstones failed", "err", err)
+	}
+}
+
+// closeRevoked ends the connections of devices revoked meanwhile (e.g. by
+// `firelink revoke` while the hub runs).
+func (h *Hub) closeRevoked() {
+	devs, err := h.store.Devices()
+	if err != nil {
+		h.log.Warn("listing devices failed", "err", err)
+		return
+	}
+	revoked := map[string]bool{}
+	for _, d := range devs {
+		if d.Revoked {
+			revoked[d.ID] = true
+		}
+	}
+	var gone []func()
+	h.mu.Lock()
+	for id, d := range h.daemons {
+		if revoked[id] {
+			gone = append(gone, func() { d.close(protocol.CloseRevoked, "revoked") })
+		}
+	}
+	for c := range h.clients {
+		if revoked[c.dev.ID] {
+			gone = append(gone, func() { c.close(protocol.CloseRevoked, "revoked") })
+		}
+	}
+	h.mu.Unlock()
+	for _, f := range gone {
+		f()
 	}
 }
 
@@ -359,6 +395,9 @@ func (h *Hub) drop(s sink) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.fleet, s)
+	if c, ok := s.(*clientConn); ok {
+		delete(h.clients, c)
+	}
 	for _, ss := range h.sessions {
 		delete(ss.subs, s)
 	}

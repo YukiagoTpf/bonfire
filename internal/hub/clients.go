@@ -43,6 +43,9 @@ type clientConn struct {
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
 	c := &clientConn{hub: h, dev: dev, t: t, log: h.log.With("device", dev.ID), out: make(chan *pb.Envelope, clientQueue)}
 	c.conn = protocol.NewConn(t, c, c.log)
+	h.mu.Lock()
+	h.clients[c] = true
+	h.mu.Unlock()
 	go func() {
 		select {
 		case <-time.After(handshakeTimeout):

@@ -1,0 +1,441 @@
+package hub
+
+import (
+	"context"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/version"
+)
+
+// handshakeTimeout is how long a new connection may take to say hello.
+const handshakeTimeout = 15 * time.Second
+
+// codeCloser is a transport that can close with a Bonfire close code.
+type codeCloser interface {
+	CloseWith(code websocket.StatusCode, reason string) error
+}
+
+// daemonConn is one machine's connection (docs/protocol.md §11).
+type daemonConn struct {
+	hub   *Hub
+	dev   *Device
+	t     protocol.Transport
+	conn  *protocol.Conn
+	log   *slog.Logger
+	hello atomic.Bool
+	// Set under hub.mu at hello.
+	gen   uint64
+	since time.Time
+}
+
+// ServeDaemon runs a machine's connection until it ends.
+func (h *Hub) ServeDaemon(ctx context.Context, t protocol.Transport, dev *Device) error {
+	d := &daemonConn{hub: h, dev: dev, t: t, log: h.log.With("machine", dev.ID)}
+	d.conn = protocol.NewConn(t, d, d.log)
+	go func() {
+		select {
+		case <-time.After(handshakeTimeout):
+			if !d.hello.Load() {
+				d.close(protocol.CloseAuth, "no hello")
+			}
+		case <-d.conn.Done():
+		}
+	}()
+	err := d.conn.Run(ctx)
+	h.daemonGone(d)
+	return err
+}
+
+func (d *daemonConn) close(code websocket.StatusCode, reason string) {
+	if cc, ok := d.t.(codeCloser); ok {
+		cc.CloseWith(code, reason)
+	}
+	d.conn.Close(reason)
+}
+
+func (d *daemonConn) notify(ev *pb.Envelope) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	if err := d.conn.Notify(ctx, ev); err != nil {
+		d.log.Debug("notify failed", "err", err)
+	}
+}
+
+// call sends a request to the machine. It does not depend on the caller's
+// connection: an answer is delivered even if the client goes away.
+func (d *daemonConn) call(req *pb.Envelope) (*pb.Envelope, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	return d.conn.Call(ctx, req)
+}
+
+func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	hello := req.GetDaemonHello()
+	if hello == nil {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
+	}
+	if hello.ProtocolVersion != protocol.Version {
+		go func() {
+			time.Sleep(100 * time.Millisecond) // let the error reply go out
+			d.close(protocol.CloseVersion, "protocol version")
+		}()
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "protocol version %d is not supported", hello.ProtocolVersion)
+	}
+	if d.hello.Load() {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")
+	}
+	w, err := d.hub.daemonHello(d, hello)
+	if err != nil {
+		return nil, err
+	}
+	d.hello.Store(true)
+	return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: w}}, nil
+}
+
+func (d *daemonConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
+	if !d.hello.Load() {
+		return
+	}
+	h := d.hub
+	switch b := ev.Body.(type) {
+	case *pb.Envelope_EnvUpdate:
+		h.envUpdate(d, b.EnvUpdate.GetEnv())
+	case *pb.Envelope_SessionsReport:
+		h.sessionsReport(d, b.SessionsReport)
+	case *pb.Envelope_ItemsReport:
+		if ack := h.itemsReport(d, b.ItemsReport); ack != nil {
+			d.notify(&pb.Envelope{Body: &pb.Envelope_ItemsAck{ItemsAck: ack}})
+		}
+	case *pb.Envelope_InteractionOpened:
+		h.interactionOpened(d, b.InteractionOpened)
+	case *pb.Envelope_InteractionClosed:
+		h.interactionClosed(d, b.InteractionClosed)
+	case *pb.Envelope_PaneSeen:
+		h.paneSeen(d, b.PaneSeen)
+	default:
+		d.log.Debug("ignoring event", "body", ev.Body)
+	}
+}
+
+func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelcome, error) {
+	m := d.dev.ID
+	cursors, err := h.store.Streams(m + "/")
+	if err != nil {
+		return nil, err
+	}
+	if err := h.store.TouchDevice(m); err != nil {
+		d.log.Warn("touching device failed", "err", err)
+	}
+
+	h.mu.Lock()
+	if old := h.daemons[m]; old != nil && old != d {
+		go old.close(protocol.CloseReplaced, "replaced by a new connection")
+	}
+	now := h.now()
+	h.gen++
+	d.gen, d.since = h.gen, now
+	h.daemons[m] = d
+	delete(h.offline, m)
+
+	mach := h.machines[m]
+	if mach == nil {
+		mach = &pb.Machine{MachineId: m}
+		h.machines[m] = mach
+	}
+	mach.Name = d.dev.Name
+	if mach.Name == "" {
+		mach.Name = hello.Hostname
+	}
+	mach.Online, mach.LastSeenMs, mach.DaemonVersion = true, now.UnixMilli(), hello.DaemonVersion
+	changed := []proto.Message{mach}
+	seen := map[string]bool{}
+	for _, info := range hello.Envs {
+		if !validID(info.EnvId) {
+			continue
+		}
+		seen[info.EnvId] = true
+		if mach.Os == "" {
+			mach.Os, mach.Arch = info.Os, info.Arch
+		}
+		changed = append(changed, h.putEnvLocked(m, info))
+	}
+	for _, e := range h.envs {
+		if e.MachineId == m && !seen[e.EnvId] && e.Status != pb.EnvStatus_ENV_STATUS_OFFLINE {
+			e.Status = pb.EnvStatus_ENV_STATUS_OFFLINE
+			changed = append(changed, e)
+		}
+	}
+	for _, skey := range h.sessionsOfLocked(m + "/") {
+		s := h.sessions[skey]
+		if st := h.stateLocked(s.sum); st != s.sum.State {
+			s.sum.State = st
+			changed = append(changed, s.sum)
+		}
+	}
+	h.publishLocked(changed, nil)
+	h.mu.Unlock()
+
+	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version}
+	for skey, st := range cursors {
+		ref := splitKey(skey)
+		w.Cursors = append(w.Cursors, &pb.ItemCursor{EnvId: ref.EnvId, SessionId: ref.SessionId, History: st.History, Cursor: st.Cursor})
+	}
+	d.log.Info("machine connected", "name", mach.GetName(), "version", hello.DaemonVersion)
+	return w, nil
+}
+
+// putEnvLocked copies an environment report into the fleet.
+func (h *Hub) putEnvLocked(m string, info *pb.EnvInfo) *pb.Env {
+	key := m + "/" + info.EnvId
+	e := h.envs[key]
+	if e == nil {
+		e = &pb.Env{MachineId: m, EnvId: info.EnvId}
+		h.envs[key] = e
+	}
+	e.Name, e.Status, e.Error = info.Name, info.Status, info.Error
+	e.Os, e.Arch, e.HostKind, e.HostVersion, e.Agents = info.Os, info.Arch, info.HostKind, info.HostVersion, info.Agents
+	if e.Status == pb.EnvStatus_ENV_STATUS_UNSPECIFIED {
+		e.Status = pb.EnvStatus_ENV_STATUS_ONLINE
+	}
+	return e
+}
+
+func (h *Hub) daemonGone(d *daemonConn) {
+	m := d.dev.ID
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.daemons[m] != d {
+		return // never said hello, or replaced
+	}
+	delete(h.daemons, m)
+	now := h.now()
+	h.offline[m] = now
+	var changed []proto.Message
+	if mach := h.machines[m]; mach != nil {
+		mach.Online, mach.LastSeenMs = false, now.UnixMilli()
+		changed = append(changed, mach)
+	}
+	for _, e := range h.envs {
+		if e.MachineId == m && e.Status != pb.EnvStatus_ENV_STATUS_OFFLINE {
+			e.Status = pb.EnvStatus_ENV_STATUS_OFFLINE
+			changed = append(changed, e)
+		}
+	}
+	for _, skey := range h.sessionsOfLocked(m + "/") {
+		s := h.sessions[skey]
+		if st := h.stateLocked(s.sum); st != s.sum.State {
+			s.sum.State = st
+			changed = append(changed, s.sum)
+		}
+	}
+	h.publishLocked(changed, nil)
+	d.log.Info("machine disconnected")
+}
+
+func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {
+	if !validID(info.GetEnvId()) {
+		return
+	}
+	m := d.dev.ID
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	changed := []proto.Message{h.putEnvLocked(m, info)}
+	for _, skey := range h.sessionsOfLocked(m + "/" + info.EnvId + "/") {
+		s := h.sessions[skey]
+		if st := h.stateLocked(s.sum); st != s.sum.State {
+			s.sum.State = st
+			changed = append(changed, s.sum)
+		}
+	}
+	h.publishLocked(changed, nil)
+}
+
+// sessionsReport applies an environment's full list of running sessions.
+func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
+	if !validID(r.EnvId) {
+		return
+	}
+	m := d.dev.ID
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var changed []proto.Message
+	var dels []*pb.Deleted
+	present := map[string]bool{}
+	byPane := map[string]string{}
+	for _, ds := range r.Sessions {
+		if !validID(ds.SessionId) {
+			continue
+		}
+		ref := &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: ds.SessionId}
+		skey := sessionKey(ref)
+		present[skey] = true
+		if ds.PaneId != "" {
+			byPane[ds.PaneId] = ds.SessionId
+		}
+		if old := ds.RenamedFrom; validID(old) && old != ds.SessionId {
+			okey := sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: old})
+			if _, ok := h.sessions[okey]; ok {
+				delete(h.sessions, okey)
+				dels = append(dels, &pb.Deleted{Kind: kindSession, Key: okey})
+			}
+		}
+		s := h.sessionLocked(ref)
+		before := proto.Clone(s.sum)
+		sum := s.sum
+		sum.Agent, sum.Title, sum.Cwd, sum.Launcher = ds.Agent, ds.Title, ds.Cwd, ds.Launcher
+		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
+		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
+		sum.Waiting, sum.UpdatedAtMs = ds.Waiting, ds.UpdatedAtMs
+		if ds.ContinuedBy != "" {
+			sum.ContinuedBy = ds.ContinuedBy
+		}
+		if sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED {
+			sum.HostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
+		}
+		sum.State = h.stateLocked(sum)
+		if !proto.Equal(before, sum) {
+			changed = append(changed, sum)
+		}
+	}
+	now := h.now().UnixMilli()
+	for _, skey := range h.sessionsOfLocked(m + "/" + r.EnvId + "/") {
+		s := h.sessions[skey]
+		if present[skey] || s.sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+			continue
+		}
+		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
+		// The pane now runs another session (e.g. after /clear).
+		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
+			s.sum.ContinuedBy = next
+		}
+		s.sum.State = h.stateLocked(s.sum)
+		changed = append(changed, s.sum)
+	}
+	h.publishLocked(changed, dels)
+}
+
+// itemsReport appends a batch of transcript items if it continues where the
+// hub's copy ends, and returns the acknowledgement to send.
+func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
+	if !validID(r.EnvId) || !validID(r.SessionId) {
+		return nil
+	}
+	ref := &pb.SessionRef{MachineId: d.dev.ID, EnvId: r.EnvId, SessionId: r.SessionId}
+	skey := sessionKey(ref)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessionLocked(ref)
+	if err := h.streamLocked(skey, s); err != nil {
+		h.log.Error("loading stream failed", "session", skey, "err", err)
+		return nil
+	}
+	st := s.stream
+	follows := r.PrevCursor == st.Cursor && (st.History == "" || st.History == r.History)
+	if !r.Rewritten && !follows {
+		return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, Resync: true}
+	}
+	fold := s.fold
+	if r.Rewritten {
+		st, fold = Stream{NextSeq: 1}, &folder{}
+	}
+	if fold.cur != nil {
+		fold.cur = proto.Clone(fold.cur).(*pb.Turn) // keep s.fold intact until stored
+	}
+	items := r.Items
+	from := st.NextSeq
+	for _, it := range items {
+		it.Seq = st.NextSeq
+		st.NextSeq++
+	}
+	turns, ended := fold.apply(items)
+	st.History, st.Cursor = r.History, r.Cursor
+	if err := h.store.AppendItems(skey, r.Rewritten, items, turns, st); err != nil {
+		h.log.Error("storing items failed", "session", skey, "err", err)
+		return nil // the next report will not follow, and the daemon resyncs
+	}
+	s.stream, s.fold = st, fold
+
+	sum := s.sum
+	before := proto.Clone(sum)
+	if r.Rewritten {
+		sum.LastText = ""
+	}
+	for _, t := range turns {
+		if t.Answer != "" {
+			sum.LastText = lastText(t.Answer)
+		}
+	}
+	if ended {
+		sum.LastTurnEndedAtMs = h.now().UnixMilli()
+	}
+	sum.State = h.stateLocked(sum)
+	if !proto.Equal(before, sum) {
+		h.publishLocked([]proto.Message{sum}, nil)
+	}
+
+	if len(s.subs) > 0 {
+		if r.Rewritten {
+			snap, err := h.snapshotLocked(skey, s, true)
+			if err == nil {
+				s.pushLocked(snap)
+			}
+		}
+		if len(items) > 0 {
+			s.pushLocked(&pb.Envelope{Body: &pb.Envelope_SessionItems{SessionItems: &pb.SessionItems{
+				Session: ref, History: st.History, FromSeq: from, ToSeq: st.NextSeq - 1, Items: cloneItems(items),
+			}}})
+		}
+		if len(turns) > 0 && !r.Rewritten {
+			s.pushLocked(&pb.Envelope{Body: &pb.Envelope_TurnUpdate{TurnUpdate: &pb.TurnUpdate{Session: ref, Turns: cloneTurns(turns)}}})
+		}
+	}
+	return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor}
+}
+
+// snapshotLocked builds the start of a session subscription: the latest
+// turns and where the items end.
+func (h *Hub) snapshotLocked(skey string, s *session, rewritten bool) (*pb.Envelope, error) {
+	turns, err := h.store.Turns(skey, 0, snapshotTurns)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.Envelope{Body: &pb.Envelope_SessionSnapshot{SessionSnapshot: &pb.SessionSnapshot{
+		Session: splitKey(skey), History: s.stream.History, Rewritten: rewritten, Turns: turns, ToSeq: s.stream.NextSeq - 1,
+	}}}, nil
+}
+
+// snapshotTurns is how many turns a session subscription starts with.
+const snapshotTurns = 20
+
+func (h *Hub) paneSeen(d *daemonConn, r *pb.PaneSeen) {
+	skey := sessionKey(&pb.SessionRef{MachineId: d.dev.ID, EnvId: r.EnvId, SessionId: r.SessionId})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s := h.sessions[skey]; s != nil {
+		// The hub's clock, so it compares with turn ends.
+		h.seenLocked(skey, s, h.now())
+	}
+}
+
+func cloneItems(in []*pb.Item) []*pb.Item {
+	out := make([]*pb.Item, len(in))
+	for i, it := range in {
+		out[i] = proto.Clone(it).(*pb.Item)
+	}
+	return out
+}
+
+func cloneTurns(in []*pb.Turn) []*pb.Turn {
+	out := make([]*pb.Turn, len(in))
+	for i, t := range in {
+		out[i] = proto.Clone(t).(*pb.Turn)
+	}
+	return out
+}

@@ -1,0 +1,469 @@
+package hub
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// mirror is a fleet subscriber that applies updates like a client would.
+type mirror struct {
+	mu       sync.Mutex
+	rev      uint64
+	sessions map[string]*pb.SessionSummary
+	ixs      map[string]*pb.Interaction
+	machines map[string]*pb.Machine
+	events   []*pb.Envelope
+}
+
+func newMirror() *mirror {
+	return &mirror{sessions: map[string]*pb.SessionSummary{}, ixs: map[string]*pb.Interaction{}, machines: map[string]*pb.Machine{}}
+}
+
+func (m *mirror) push(ev *pb.Envelope) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.events = append(m.events, ev)
+	u := ev.GetFleetUpdate()
+	if u == nil {
+		return
+	}
+	if u.Rev < m.rev {
+		panic("fleet revisions out of order")
+	}
+	m.rev = u.Rev
+	for _, s := range u.Sessions {
+		m.sessions[sessionKey(s.Ref)] = s
+	}
+	for _, ix := range u.Interactions {
+		m.ixs[ix.Id] = ix
+	}
+	for _, mc := range u.Machines {
+		m.machines[mc.MachineId] = mc
+	}
+	for _, d := range u.Deleted {
+		switch d.Kind {
+		case kindSession:
+			delete(m.sessions, d.Key)
+		case kindInteraction:
+			delete(m.ixs, d.Key)
+		}
+	}
+}
+
+func (m *mirror) session(key string) *pb.SessionSummary {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessions[key]
+}
+
+func (m *mirror) ix(id string) *pb.Interaction {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ixs[id]
+}
+
+func (m *mirror) machine(id string) *pb.Machine {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.machines[id]
+}
+
+func (m *mirror) count(match func(*pb.Envelope) bool) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, ev := range m.events {
+		if match(ev) {
+			n++
+		}
+	}
+	return n
+}
+
+// fakeDaemon is the machine end of a daemon connection.
+type fakeDaemon struct {
+	conn     *protocol.Conn
+	welcome  *pb.DaemonWelcome
+	resolves chan *pb.ResolveInteraction
+	acks     chan *pb.ItemsAck
+	// Reply to ResolveInteraction; blocks until released when set.
+	mu         sync.Mutex
+	resolveErr error
+	gate       chan struct{}
+	gone       chan struct{}
+}
+
+func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if r := req.GetResolveInteraction(); r != nil {
+		f.resolves <- r
+		f.mu.Lock()
+		gate, err := f.gate, f.resolveErr
+		f.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
+		return nil, err
+	}
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "fake")
+}
+
+func (f *fakeDaemon) HandleEvent(ctx context.Context, ev *pb.Envelope) {
+	if a := ev.GetItemsAck(); a != nil {
+		f.acks <- a
+	}
+}
+
+func (f *fakeDaemon) send(t *testing.T, ev *pb.Envelope) {
+	t.Helper()
+	if err := f.conn.Notify(context.Background(), ev); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// disconnect closes the connection and waits until the hub noticed.
+func (f *fakeDaemon) disconnect() {
+	f.conn.Close("bye")
+	<-f.gone
+}
+
+type testHub struct {
+	*Hub
+	store *Store
+	clock *clock
+	dev   *Device
+	fleet *mirror
+}
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func newTestHub(t *testing.T) *testHub {
+	t.Helper()
+	store := openTestStore(t)
+	h, err := New(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{t: time.UnixMilli(1_800_000_000_000)}
+	h.now = c.now
+	code, _ := store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_MACHINE, "mac", time.Minute)
+	dev, _, err := store.RedeemPairCode(code, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := &testHub{Hub: h, store: store, clock: c, dev: dev, fleet: newMirror()}
+	if err := h.subscribeFleet(th.fleet, 0); err != nil {
+		t.Fatal(err)
+	}
+	return th
+}
+
+func (th *testHub) connect(t *testing.T) *fakeDaemon {
+	t.Helper()
+	a, b := protocol.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), gone: make(chan struct{})}
+	go func() {
+		th.ServeDaemon(ctx, a, th.dev)
+		close(f.gone)
+	}()
+	f.conn = protocol.NewConn(b, f, nil)
+	go f.conn.Run(ctx)
+	t.Cleanup(func() {
+		cancel()
+		<-f.gone
+	})
+	reply, err := f.conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: &pb.DaemonHello{
+		ProtocolVersion: protocol.Version, DaemonVersion: "test", Hostname: "host",
+		Envs: []*pb.EnvInfo{{EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "darwin", Arch: "arm64"}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.welcome = reply.GetDaemonWelcome()
+	return f
+}
+
+func (th *testHub) skey(sid string) string { return th.dev.ID + "/native/" + sid }
+
+func sessionsReport(sessions ...*pb.DaemonSession) *pb.Envelope {
+	return &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "native", Sessions: sessions}}}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDaemonSessionsAndState(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	if d.welcome.MachineId != th.dev.ID || d.welcome.HubId != th.ID {
+		t.Fatalf("welcome %v", d.welcome)
+	}
+	if m := th.fleet.machine(th.dev.ID); m == nil || !m.Online || m.Name != "mac" || m.Os != "darwin" {
+		t.Fatalf("machine %v", m)
+	}
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	key := th.skey("claude:a")
+	waitFor(t, "working session", func() bool {
+		s := th.fleet.session(key)
+		return s != nil && s.State == pb.SessionState_SESSION_STATE_WORKING && s.Title == "fix"
+	})
+	// /clear: the pane now runs another session.
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:b", Agent: "claude", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
+	waitFor(t, "old session ended", func() bool {
+		s := th.fleet.session(key)
+		return s.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING && s.State == pb.SessionState_SESSION_STATE_OFFLINE && s.ContinuedBy == "claude:b"
+	})
+	n := th.fleet.count(func(*pb.Envelope) bool { return true })
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:b", Agent: "claude", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
+	d.disconnect()
+	waitFor(t, "machine offline", func() bool { return !th.fleet.machine(th.dev.ID).Online })
+	if got := th.fleet.count(func(*pb.Envelope) bool { return true }); got != n+1 {
+		t.Fatalf("an unchanged report must not publish (got %d updates, want 1)", got-n)
+	}
+	if s := th.fleet.session(th.skey("claude:b")); s.State != pb.SessionState_SESSION_STATE_OFFLINE {
+		t.Fatalf("sessions of an offline machine: %v", s.State)
+	}
+}
+
+func TestItemsFoldAndResync(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	items := fixtureItems(t)
+	key := th.skey("claude:a")
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_DONE}))
+	report := func(prev, cur string, its []*pb.Item) {
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+			EnvId: "native", SessionId: "claude:a", History: "h1", PrevCursor: prev, Cursor: cur, Items: its,
+		}}})
+	}
+	report("", "100", items[:20])
+	if a := <-d.acks; a.Resync || a.Cursor != "100" {
+		t.Fatalf("ack %v", a)
+	}
+	report("999", "200", items[20:])
+	a := <-d.acks
+	if !a.Resync || a.Cursor != "100" || a.History != "h1" {
+		t.Fatalf("a gap must ask for a resync from the hub's cursor: %v", a)
+	}
+	report("100", "200", items[20:])
+	if a := <-d.acks; a.Resync {
+		t.Fatalf("ack %v", a)
+	}
+	stored, _ := th.store.Items(key, 1, 0, 1000)
+	if len(stored) != len(items) || stored[len(stored)-1].Seq != uint64(len(items)) {
+		t.Fatalf("stored %d items", len(stored))
+	}
+	turns, _ := th.store.Turns(key, 0, 100)
+	if len(turns) != 8 {
+		t.Fatalf("stored %d turns", len(turns))
+	}
+	waitFor(t, "unread session with the last answer", func() bool {
+		s := th.fleet.session(key)
+		return s.State == pb.SessionState_SESSION_STATE_UNREAD && s.LastText == "The background build passed."
+	})
+	th.clock.add(time.Second)
+	if err := th.markSeen(splitKey(key)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "seen", func() bool { return th.fleet.session(key).State == pb.SessionState_SESSION_STATE_IDLE })
+
+	// After a reconnect the daemon resumes from the hub's cursor.
+	d.disconnect()
+	d2 := th.connect(t)
+	if c := d2.welcome.Cursors; len(c) != 1 || c[0].SessionId != "claude:a" || c[0].Cursor != "200" || c[0].History != "h1" {
+		t.Fatalf("cursors %v", c)
+	}
+	// A rewritten transcript starts over.
+	d2.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: "native", SessionId: "claude:a", History: "h2", Cursor: "5", Rewritten: true, Items: items[:3],
+	}}})
+	if a := <-d2.acks; a.Resync || a.History != "h2" {
+		t.Fatalf("ack %v", a)
+	}
+	stored, _ = th.store.Items(key, 1, 0, 1000)
+	if len(stored) != 3 {
+		t.Fatalf("after rewrite: %d items", len(stored))
+	}
+}
+
+func openQuestion(d *fakeDaemon, t *testing.T, id string) {
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id: id, Session: &pb.SessionRef{SessionId: "claude:a"}, Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
+			Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{Question: "Pick a color"}}}},
+		},
+	}}})
+}
+
+func answer(label string) *pb.Resolution {
+	return &pb.Resolution{Decision: &pb.Resolution_Answers{Answers: &pb.Answers{Answers: []*pb.Answer{{Question: "Pick a color", Selected: []string{label}}}}}}
+}
+
+func TestFirstAnswerWins(t *testing.T) {
+	th := newTestHub(t)
+	th.answerers = 1
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	openQuestion(d, t, "ix_1")
+	waitFor(t, "card", func() bool {
+		ix, s := th.fleet.ix("ix_1"), th.fleet.session(th.skey("claude:a"))
+		return ix != nil && ix.State == pb.InteractionState_INTERACTION_STATE_PENDING &&
+			s.State == pb.SessionState_SESSION_STATE_NEEDS_YOU && s.PendingInteractions == 1
+	})
+
+	d.gate = make(chan struct{})
+	phone := &Device{ID: "d1", Name: "phone"}
+	tablet := &Device{ID: "d2", Name: "tablet"}
+	first := make(chan error, 1)
+	go func() { first <- th.resolve(phone, &pb.ResolveInteraction{InteractionId: "ix_1", Resolution: answer("Blue"), RequestId: "r1"}) }()
+	got := <-d.resolves
+	if got.GetResolution().GetAnswers().GetAnswers()[0].Selected[0] != "Blue" {
+		t.Fatalf("forwarded %v", got)
+	}
+	// While the machine is still applying the first answer, a second loses.
+	err := th.resolve(tablet, &pb.ResolveInteraction{InteractionId: "ix_1", Resolution: answer("Red"), RequestId: "r2"})
+	pe, ok := err.(*protocol.Error)
+	if !ok || pe.Code() != protocol.CodeAlreadyResolved {
+		t.Fatalf("second answer: %v", err)
+	}
+	if by := pe.Msg.GetAlreadyResolved().GetResolvedBy(); by.GetDeviceName() != "phone" {
+		t.Fatalf("already_resolved detail %v", pe.Msg)
+	}
+	close(d.gate)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	// A retry of the winning answer is fine.
+	if err := th.resolve(phone, &pb.ResolveInteraction{InteractionId: "ix_1", Resolution: answer("Blue"), RequestId: "r1"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-d.resolves:
+		t.Fatalf("the machine must get exactly one answer, got another: %v", r)
+	default:
+	}
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+		EnvId: "native", InteractionId: "ix_1", Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED,
+	}}})
+	waitFor(t, "resolved card", func() bool {
+		ix, s := th.fleet.ix("ix_1"), th.fleet.session(th.skey("claude:a"))
+		return ix.State == pb.InteractionState_INTERACTION_STATE_RESOLVED && ix.ResolvedBy.GetDeviceId() == "d1" &&
+			s.PendingInteractions == 0 && s.State == pb.SessionState_SESSION_STATE_WORKING
+	})
+}
+
+func TestNobodyToAnswerHandsBack(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	openQuestion(d, t, "ix_1")
+	r := <-d.resolves
+	if r.InteractionId != "ix_1" || r.GetResolution().GetHandBack() == nil {
+		t.Fatalf("got %v, want a hand-back", r)
+	}
+	if th.fleet.ix("ix_1") != nil {
+		t.Fatal("a handed-back card must not reach the fleet")
+	}
+}
+
+func TestAnsweredOnComputer(t *testing.T) {
+	th := newTestHub(t)
+	th.answerers = 1
+	d := th.connect(t)
+	openQuestion(d, t, "ix_1")
+	waitFor(t, "card", func() bool { return th.fleet.ix("ix_1") != nil })
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+		EnvId: "native", InteractionId: "ix_1", Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY,
+	}}})
+	waitFor(t, "answered locally", func() bool {
+		ix := th.fleet.ix("ix_1")
+		return ix.State == pb.InteractionState_INTERACTION_STATE_RESOLVED && ix.ResolvedBy.GetDeviceId() == localDeviceID
+	})
+	err := th.resolve(&Device{ID: "d1"}, &pb.ResolveInteraction{InteractionId: "ix_1", Resolution: answer("Blue")})
+	if protocol.CodeOf(err) != protocol.CodeAlreadyResolved {
+		t.Fatalf("late answer: %v", err)
+	}
+}
+
+func TestCardsOfGoneMachinesExpire(t *testing.T) {
+	th := newTestHub(t)
+	th.answerers = 1
+	d := th.connect(t)
+	openQuestion(d, t, "ix_1")
+	openQuestion(d, t, "ix_2")
+	waitFor(t, "cards", func() bool { return th.fleet.ix("ix_2") != nil })
+	d.disconnect()
+
+	// Back within the grace period, re-announcing only one card.
+	th.clock.add(time.Minute)
+	th.sweep()
+	d2 := th.connect(t)
+	openQuestion(d2, t, "ix_2")
+	waitFor(t, "re-announced", func() bool {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		return th.ixs["ix_2"].gen == th.gen
+	})
+	th.clock.add(reannounceGrace + time.Second)
+	th.sweep()
+	if th.fleet.ix("ix_1").State != pb.InteractionState_INTERACTION_STATE_EXPIRED {
+		t.Fatal("a card the machine did not re-announce must expire")
+	}
+	if th.fleet.ix("ix_2").State != pb.InteractionState_INTERACTION_STATE_PENDING {
+		t.Fatal("a re-announced card stays open")
+	}
+	// Closed cards are forgotten after a while.
+	th.clock.add(closedKeep + time.Second)
+	th.sweep()
+	if th.fleet.ix("ix_1") != nil {
+		t.Fatal("old closed cards must be deleted")
+	}
+}
+
+func TestResolveRetriedAfterReconnect(t *testing.T) {
+	th := newTestHub(t)
+	th.answerers = 1
+	d := th.connect(t)
+	openQuestion(d, t, "ix_1")
+	waitFor(t, "card", func() bool { return th.fleet.ix("ix_1") != nil })
+	d.resolveErr = protocol.Errorf(protocol.CodeDisconnected, "lost")
+	if err := th.resolve(&Device{ID: "d1"}, &pb.ResolveInteraction{InteractionId: "ix_1", Resolution: answer("Blue")}); err != nil {
+		t.Fatalf("an answer lost on the way is kept: %v", err)
+	}
+	<-d.resolves
+	d.disconnect()
+	d2 := th.connect(t)
+	openQuestion(d2, t, "ix_1")
+	r := <-d2.resolves
+	if r.GetResolution().GetAnswers() == nil {
+		t.Fatalf("the hub must send the kept answer again: %v", r)
+	}
+}

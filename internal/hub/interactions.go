@@ -1,0 +1,259 @@
+package hub
+
+import (
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+func errNotFound(what string) error {
+	return protocol.Errorf(protocol.CodeNotFound, "%s not found", what)
+}
+
+// interactionOpened records a card from a machine (docs/protocol.md §11.3).
+// A re-announced card keeps its state; one that already has an answer gets
+// the answer again.
+func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
+	ix := r.GetInteraction()
+	if !validID(ix.GetId()) || !validID(r.EnvId) || !validID(ix.GetSession().GetSessionId()) {
+		return
+	}
+	m := d.dev.ID
+	ix.Session = &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: ix.Session.SessionId}
+	ix.ResolvedBy, ix.Resolution = nil, nil
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	if it := h.ixs[ix.Id]; it != nil {
+		if it.machine != m {
+			d.log.Warn("interaction id belongs to another machine", "id", ix.Id)
+			return
+		}
+		it.gen = d.gen
+		switch it.ix.State {
+		case pb.InteractionState_INTERACTION_STATE_PENDING:
+			return
+		case pb.InteractionState_INTERACTION_STATE_RESOLVED, pb.InteractionState_INTERACTION_STATE_HANDED_BACK:
+			if res := it.ix.GetResolution(); res != nil {
+				go h.deliver(d, it, res)
+				return
+			}
+		}
+		// Expired while the machine was away, but the agent still waits.
+		it.ix = ix
+		it.closedAt, it.delivered = time.Time{}, false
+	} else {
+		if !h.canAnswerLocked() && ix.Via != pb.InteractionVia_INTERACTION_VIA_SCREEN {
+			// Nobody could answer: let the agent ask in its terminal.
+			go h.deliver(d, &interaction{ix: ix, machine: m}, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
+			return
+		}
+		h.ixs[ix.Id] = &interaction{ix: ix, machine: m, gen: d.gen}
+	}
+	ix.State = pb.InteractionState_INTERACTION_STATE_PENDING
+	if ix.CreatedAtMs == 0 {
+		ix.CreatedAtMs = now.UnixMilli()
+	}
+	changed := []proto.Message{ix}
+	if s := h.refreshLocked(sessionKey(ix.Session)); s != nil {
+		changed = append(changed, s)
+	}
+	h.publishLocked(changed, nil)
+}
+
+// canAnswerLocked reports whether anyone could answer a card: a connected
+// app or CLI. Push devices and Telegram count too once they exist.
+func (h *Hub) canAnswerLocked() bool {
+	return h.answerers > 0
+}
+
+// deliver sends a resolution the hub already accepted to the machine.
+func (h *Hub) deliver(d *daemonConn, it *interaction, res *pb.Resolution) {
+	_, err := d.call(&pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: it.ix.GetId(), Resolution: res,
+	}}})
+	if err != nil {
+		d.log.Info("delivering an answer failed", "interaction", it.ix.GetId(), "err", err)
+		return
+	}
+	h.mu.Lock()
+	if it.ix.GetResolution() == res {
+		it.delivered = true
+	}
+	h.mu.Unlock()
+}
+
+// interactionClosed applies the machine's word that a card is over.
+func (h *Hub) interactionClosed(d *daemonConn, r *pb.InteractionClosed) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	it := h.ixs[r.InteractionId]
+	if it == nil || it.machine != d.dev.ID {
+		return
+	}
+	now := h.now()
+	cur := it.ix.State
+	next := cur
+	switch r.Reason {
+	case pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED:
+		if cur == pb.InteractionState_INTERACTION_STATE_PENDING {
+			next = pb.InteractionState_INTERACTION_STATE_RESOLVED
+		}
+	case pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_HANDED_BACK:
+		next = pb.InteractionState_INTERACTION_STATE_HANDED_BACK
+	case pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY:
+		// The computer won, even if a remote answer was on its way.
+		next = pb.InteractionState_INTERACTION_STATE_RESOLVED
+		it.ix.ResolvedBy = &pb.ResolvedBy{DeviceId: localDeviceID, AtMs: now.UnixMilli()}
+		it.ix.Resolution = nil
+	case pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED:
+		if cur == pb.InteractionState_INTERACTION_STATE_PENDING {
+			next = pb.InteractionState_INTERACTION_STATE_EXPIRED
+		}
+	default: // hook exited, session gone
+		if cur == pb.InteractionState_INTERACTION_STATE_PENDING || !it.delivered {
+			next = pb.InteractionState_INTERACTION_STATE_CANCELLED
+		}
+	}
+	it.delivered = true
+	if next == cur && r.Reason != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
+		if it.closedAt.IsZero() {
+			it.closedAt = now
+		}
+		return
+	}
+	h.closeLocked(it, next, now)
+	changed := []proto.Message{it.ix}
+	if s := h.refreshLocked(sessionKey(it.ix.Session)); s != nil {
+		changed = append(changed, s)
+	}
+	h.publishLocked(changed, nil)
+}
+
+func (h *Hub) closeLocked(it *interaction, st pb.InteractionState, now time.Time) {
+	it.ix.State = st
+	it.closedAt = now
+}
+
+// resolve accepts the first answer to a card and hands it to the machine
+// (docs/protocol.md §7.2).
+func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
+	res := req.GetResolution()
+	if res.GetDecision() == nil {
+		return protocol.Errorf(protocol.CodeInvalid, "missing resolution")
+	}
+	h.mu.Lock()
+	it := h.ixs[req.InteractionId]
+	if it == nil {
+		h.mu.Unlock()
+		return errNotFound("interaction")
+	}
+	switch it.ix.State {
+	case pb.InteractionState_INTERACTION_STATE_PENDING:
+	case pb.InteractionState_INTERACTION_STATE_RESOLVED:
+		if req.RequestId != "" && req.RequestId == it.requestID {
+			h.mu.Unlock()
+			return nil // a retry of the answer that won
+		}
+		err := alreadyResolved(it.ix)
+		h.mu.Unlock()
+		return err
+	default:
+		h.mu.Unlock()
+		return protocol.Errorf(protocol.CodeExpired, "the question is no longer open")
+	}
+	d := h.daemons[it.machine]
+	if d == nil {
+		h.mu.Unlock()
+		return protocol.Errorf(protocol.CodeEnvOffline, "the machine is offline")
+	}
+	// Compare-and-swap: from here on, later answers are refused.
+	now := h.now()
+	st := pb.InteractionState_INTERACTION_STATE_RESOLVED
+	if res.GetHandBack() != nil {
+		st = pb.InteractionState_INTERACTION_STATE_HANDED_BACK
+	}
+	it.ix.ResolvedBy = &pb.ResolvedBy{DeviceId: dev.ID, DeviceName: dev.Name, AtMs: now.UnixMilli()}
+	it.ix.Resolution = res
+	it.requestID, it.delivered = req.RequestId, false
+	h.closeLocked(it, st, now)
+	h.publishIxLocked(it)
+	h.mu.Unlock()
+
+	_, err := d.call(&pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: it.ix.Id, Resolution: res,
+	}}})
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if it.ix.GetResolution() != res {
+		// The machine closed the card meanwhile (e.g. answered on the computer).
+		if err == nil {
+			return nil
+		}
+		if it.ix.State == pb.InteractionState_INTERACTION_STATE_RESOLVED {
+			return alreadyResolved(it.ix)
+		}
+		return protocol.Errorf(protocol.CodeExpired, "the question is no longer open")
+	}
+	if err == nil {
+		it.delivered = true
+		return nil
+	}
+	switch protocol.CodeOf(err) {
+	case protocol.CodeAlreadyResolved:
+		it.delivered = true
+		return nil
+	case protocol.CodeDisconnected, "":
+		// Lost on the way or timed out; the hub sends it again when the
+		// machine re-announces the card.
+		return nil
+	case protocol.CodePromptChanged, protocol.CodeExpired, protocol.CodeNotFound:
+		// The machine builds a new card for whatever the screen shows now.
+		h.closeLocked(it, pb.InteractionState_INTERACTION_STATE_EXPIRED, h.now())
+		it.ix.ResolvedBy, it.ix.Resolution = nil, nil
+		h.publishIxLocked(it)
+		return err
+	}
+	// Not taken (e.g. the answer does not fit): open again.
+	it.ix.State = pb.InteractionState_INTERACTION_STATE_PENDING
+	it.ix.ResolvedBy, it.ix.Resolution = nil, nil
+	it.closedAt, it.requestID = time.Time{}, ""
+	h.publishIxLocked(it)
+	return err
+}
+
+// publishIxLocked publishes a card and its session's pending count.
+func (h *Hub) publishIxLocked(it *interaction) {
+	changed := []proto.Message{it.ix}
+	if s := h.refreshLocked(sessionKey(it.ix.Session)); s != nil {
+		changed = append(changed, s)
+	}
+	h.publishLocked(changed, nil)
+}
+
+func alreadyResolved(ix *pb.Interaction) error {
+	return &protocol.Error{Msg: &pb.Error{
+		Code:    protocol.CodeAlreadyResolved,
+		Message: "already answered",
+		Detail: &pb.Error_AlreadyResolved{AlreadyResolved: &pb.AlreadyResolved{
+			ResolvedBy: cloneMsg(ix.GetResolvedBy()),
+			Resolution: cloneMsg(ix.GetResolution()),
+		}},
+	}}
+}
+
+func cloneMsg[M interface {
+	comparable
+	proto.Message
+}](m M) M {
+	var zero M
+	if m == zero {
+		return zero
+	}
+	return proto.Clone(m).(M)
+}

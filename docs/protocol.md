@@ -244,7 +244,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `via` | `hook` 或 `screen`，只给排查问题用，客户端不按它分支 |
 | `state` | `pending`、`resolved`、`expired`、`cancelled`、`handed_back`（交回终端了） |
 | `created_at`、`expires_at` | |
-| `resolved_by` | 设备 id、设备名、时间 |
+| `resolved_by` | 设备 id、设备名、时间。在电脑上答的，设备 id 是 `local` |
 | `resolution` | 最后生效的那个回答 |
 
 按 `kind` 不同，还带下面的内容：
@@ -424,6 +424,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 1. daemon 发现需要人处理的事，推 `InteractionOpened{interaction}`。
    - 来源可能是 hook，也可能是读屏发现了对话框。
+   - 来自 hook 的，如果这时没有任何一端能回答（`architecture.md` 第 8.2 节），hub 立刻回 `hand_back`，不建卡片。
    - `id` 是确定性的：会话、事件、工具名和 tool_use_id 一起算哈希；hook 拿不到 tool_use_id 时，改用 hook 进程自己的编号。
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
 3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，然后应答 hub。
@@ -435,6 +436,8 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 5. 重连以后：
    - daemon 把还开着的交互重新推一遍。同一个 id 不会产生新卡片，也不会重复推送。
    - hub 把已经有回答、但还没收到 daemon 应答的交互重新发一遍。
+   - 重连后 30 秒内没有重新推的交互，hub 标成过期。机器一直没连回来的，3 分钟后过期。
+   - 已经结束的交互在 `fleet` 里再留 10 分钟，方便各端显示是谁答的，然后删除。
 
 ### 11.4 WSL 环境
 

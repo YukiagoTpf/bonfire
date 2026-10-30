@@ -1,0 +1,482 @@
+package hub
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// Timing of the hub's housekeeping.
+const (
+	sweepEvery = 30 * time.Second
+	// A disconnected machine's hooks keep waiting about two minutes before
+	// they give up (daemon/hookclient.go); its cards outlive that a little.
+	offlineGrace = 3 * time.Minute
+	// After a reconnect the daemon re-announces what is still open.
+	reannounceGrace = 30 * time.Second
+	// Closed cards stay in the fleet so other devices can show who answered.
+	closedKeep     = 10 * time.Minute
+	tombstoneRevs = 100_000
+	callTimeout   = 15 * time.Second
+	// ResolvedBy.device_id when someone answered on the computer.
+	localDeviceID = "local"
+)
+
+// sink receives events pushed to one client connection. push must not
+// block; a client that cannot keep up is disconnected and resyncs.
+type sink interface {
+	push(ev *pb.Envelope)
+}
+
+// Hub keeps the fleet in memory over the store. Every change is written to
+// the store before it is pushed, under one lock, so all subscribers see
+// fleet revisions in order.
+type Hub struct {
+	store *Store
+	log   *slog.Logger
+	now   func() time.Time
+	ID    string
+	Name  string
+
+	mu       sync.Mutex
+	rev      uint64
+	gen      uint64
+	machines map[string]*pb.Machine
+	envs     map[string]*pb.Env  // machine/env
+	sessions map[string]*session // machine/env/session
+	ixs      map[string]*interaction
+	daemons  map[string]*daemonConn
+	offline  map[string]time.Time // machine → when its daemon left
+	fleet    map[sink]bool
+	// Connected clients that can answer interactions.
+	answerers int
+}
+
+type session struct {
+	sum      *pb.SessionSummary
+	stream   Stream
+	loaded   bool    // stream read from the store
+	fold     *folder // nil until needed
+	subs     map[sink]bool
+}
+
+type interaction struct {
+	ix        *pb.Interaction
+	machine   string
+	gen       uint64 // daemon connection that last announced it
+	delivered bool   // the daemon took the resolution
+	requestID string
+	closedAt  time.Time
+}
+
+// New loads the hub's state. The store must have been initialized.
+func New(store *Store, log *slog.Logger) (*Hub, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	id, name, err := store.Init("")
+	if err != nil {
+		return nil, err
+	}
+	h := &Hub{
+		store: store, log: log, now: time.Now, ID: id, Name: name,
+		machines: map[string]*pb.Machine{},
+		envs:     map[string]*pb.Env{},
+		sessions: map[string]*session{},
+		ixs:      map[string]*interaction{},
+		daemons:  map[string]*daemonConn{},
+		offline:  map[string]time.Time{},
+		fleet:    map[sink]bool{},
+	}
+	if h.rev, err = store.Rev(); err != nil {
+		return nil, err
+	}
+	if err := h.load(); err != nil {
+		return nil, fmt.Errorf("load: %w", err)
+	}
+	return h, nil
+}
+
+func (h *Hub) load() error {
+	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction} {
+		objs, err := h.store.Load(kind)
+		if err != nil {
+			return err
+		}
+		for _, o := range objs {
+			if err := h.loadObject(o); err != nil {
+				h.log.Warn("skipping unreadable object", "kind", o.Kind, "key", o.Key, "err", err)
+			}
+		}
+	}
+	// Nothing is connected yet.
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	var changed []proto.Message
+	for id, m := range h.machines {
+		h.offline[id] = now
+		if m.Online {
+			m.Online = false
+			changed = append(changed, m)
+		}
+	}
+	for _, e := range h.envs {
+		if e.Status != pb.EnvStatus_ENV_STATUS_OFFLINE {
+			e.Status = pb.EnvStatus_ENV_STATUS_OFFLINE
+			changed = append(changed, e)
+		}
+	}
+	for _, s := range h.sessions {
+		if st := h.stateLocked(s.sum); st != s.sum.State {
+			s.sum.State = st
+			changed = append(changed, s.sum)
+		}
+	}
+	h.publishLocked(changed, nil)
+	return nil
+}
+
+func (h *Hub) loadObject(o Object) error {
+	switch o.Kind {
+	case kindMachine:
+		m := &pb.Machine{}
+		if err := proto.Unmarshal(o.Data, m); err != nil {
+			return err
+		}
+		h.machines[o.Key] = m
+	case kindEnv:
+		e := &pb.Env{}
+		if err := proto.Unmarshal(o.Data, e); err != nil {
+			return err
+		}
+		h.envs[o.Key] = e
+	case kindSession:
+		s := &pb.SessionSummary{}
+		if err := proto.Unmarshal(o.Data, s); err != nil {
+			return err
+		}
+		h.sessions[o.Key] = &session{sum: s, subs: map[sink]bool{}}
+	case kindInteraction:
+		ix := &pb.Interaction{}
+		if err := proto.Unmarshal(o.Data, ix); err != nil {
+			return err
+		}
+		it := &interaction{ix: ix, machine: ix.GetSession().GetMachineId(), delivered: true}
+		if ix.State != pb.InteractionState_INTERACTION_STATE_PENDING {
+			it.closedAt = h.now()
+		}
+		h.ixs[o.Key] = it
+	}
+	return nil
+}
+
+// Run does housekeeping until ctx ends.
+func (h *Hub) Run(ctx context.Context) {
+	t := time.NewTicker(sweepEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			h.sweep()
+		}
+	}
+}
+
+// sweep expires cards nobody can answer any more and forgets old ones.
+func (h *Hub) sweep() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	var changed []proto.Message
+	var dels []*pb.Deleted
+	touched := map[string]bool{}
+	for id, it := range h.ixs {
+		switch {
+		case it.ix.State == pb.InteractionState_INTERACTION_STATE_PENDING:
+			if h.lostLocked(it, now) {
+				h.closeLocked(it, pb.InteractionState_INTERACTION_STATE_EXPIRED, now)
+				changed = append(changed, it.ix)
+				touched[sessionKey(it.ix.GetSession())] = true
+			}
+		case now.Sub(it.closedAt) > closedKeep:
+			delete(h.ixs, id)
+			dels = append(dels, &pb.Deleted{Kind: kindInteraction, Key: id})
+		}
+	}
+	for skey := range touched {
+		if s := h.refreshLocked(skey); s != nil {
+			changed = append(changed, s)
+		}
+	}
+	for id, at := range h.offline {
+		if _, ok := h.machines[id]; !ok && now.Sub(at) > closedKeep {
+			delete(h.offline, id)
+		}
+	}
+	h.publishLocked(changed, dels)
+	if err := h.store.PruneTombstones(tombstoneRevs); err != nil {
+		h.log.Warn("pruning tombstones failed", "err", err)
+	}
+}
+
+// lostLocked reports whether a pending card can no longer be answered:
+// its expiry passed, its machine is gone, or the machine came back without
+// re-announcing it.
+func (h *Hub) lostLocked(it *interaction, now time.Time) bool {
+	if exp := it.ix.GetExpiresAtMs(); exp > 0 && now.UnixMilli() > exp {
+		return true
+	}
+	d := h.daemons[it.machine]
+	if d == nil {
+		at, ok := h.offline[it.machine]
+		return !ok || now.Sub(at) > offlineGrace
+	}
+	return d.gen != it.gen && now.Sub(d.since) > reannounceGrace
+}
+
+// publishLocked writes changed fleet objects under one new revision and
+// pushes them to fleet subscribers.
+func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
+	if len(objs) == 0 && len(dels) == 0 {
+		return
+	}
+	rev := h.rev + 1
+	upd := &pb.FleetUpdate{Rev: rev}
+	changes := make([]Change, 0, len(objs)+len(dels))
+	seen := map[proto.Message]bool{}
+	for _, o := range objs {
+		if seen[o] {
+			continue
+		}
+		seen[o] = true
+		switch m := o.(type) {
+		case *pb.Machine:
+			m.Rev = rev
+			changes = append(changes, Change{kindMachine, m.MachineId, m})
+			upd.Machines = append(upd.Machines, proto.Clone(m).(*pb.Machine))
+		case *pb.Env:
+			m.Rev = rev
+			changes = append(changes, Change{kindEnv, m.MachineId + "/" + m.EnvId, m})
+			upd.Envs = append(upd.Envs, proto.Clone(m).(*pb.Env))
+		case *pb.SessionSummary:
+			m.Rev = rev
+			changes = append(changes, Change{kindSession, sessionKey(m.Ref), m})
+			upd.Sessions = append(upd.Sessions, proto.Clone(m).(*pb.SessionSummary))
+		case *pb.Interaction:
+			m.Rev = rev
+			changes = append(changes, Change{kindInteraction, m.Id, m})
+			upd.Interactions = append(upd.Interactions, proto.Clone(m).(*pb.Interaction))
+		}
+	}
+	for _, d := range dels {
+		changes = append(changes, Change{Kind: d.Kind, Key: d.Key})
+		upd.Deleted = append(upd.Deleted, d)
+	}
+	got, err := h.store.Put(changes)
+	if err != nil {
+		h.log.Error("writing fleet changes failed", "err", err)
+		return
+	}
+	if got != rev {
+		h.log.Error("fleet revision out of step", "want", rev, "got", got)
+	}
+	h.rev = got
+	ev := &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}}
+	for s := range h.fleet {
+		s.push(ev)
+	}
+}
+
+// subscribeFleet sends a snapshot (full, or the changes since rev) and then
+// every change.
+func (h *Hub) subscribeFleet(s sink, since uint64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	full := since == 0 || since > h.rev || since < h.store.TombstoneFloor()
+	from := since
+	if full {
+		from = 0
+	}
+	objs, err := h.store.Since(from)
+	if err != nil {
+		return err
+	}
+	upd := &pb.FleetUpdate{Rev: h.rev, Full: full}
+	for _, o := range objs {
+		if o.Deleted {
+			upd.Deleted = append(upd.Deleted, &pb.Deleted{Kind: o.Kind, Key: o.Key})
+			continue
+		}
+		var err error
+		switch o.Kind {
+		case kindMachine:
+			m := &pb.Machine{}
+			err = proto.Unmarshal(o.Data, m)
+			upd.Machines = append(upd.Machines, m)
+		case kindEnv:
+			m := &pb.Env{}
+			err = proto.Unmarshal(o.Data, m)
+			upd.Envs = append(upd.Envs, m)
+		case kindSession:
+			m := &pb.SessionSummary{}
+			err = proto.Unmarshal(o.Data, m)
+			upd.Sessions = append(upd.Sessions, m)
+		case kindInteraction:
+			m := &pb.Interaction{}
+			err = proto.Unmarshal(o.Data, m)
+			upd.Interactions = append(upd.Interactions, m)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	s.push(&pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}})
+	h.fleet[s] = true
+	return nil
+}
+
+// drop forgets a client's subscriptions.
+func (h *Hub) drop(s sink) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.fleet, s)
+	for _, ss := range h.sessions {
+		delete(ss.subs, s)
+	}
+}
+
+// --- sessions
+
+func sessionKey(r *pb.SessionRef) string {
+	return r.GetMachineId() + "/" + r.GetEnvId() + "/" + r.GetSessionId()
+}
+
+func splitKey(skey string) *pb.SessionRef {
+	p := strings.SplitN(skey, "/", 3)
+	if len(p) != 3 {
+		return &pb.SessionRef{}
+	}
+	return &pb.SessionRef{MachineId: p[0], EnvId: p[1], SessionId: p[2]}
+}
+
+// validID rejects ids that would break "/"-joined keys.
+func validID(id string) bool {
+	return id != "" && len(id) <= 200 && !strings.ContainsAny(id, "/\x00")
+}
+
+// sessionLocked returns the session, creating it if needed.
+func (h *Hub) sessionLocked(ref *pb.SessionRef) *session {
+	skey := sessionKey(ref)
+	s := h.sessions[skey]
+	if s == nil {
+		s = &session{sum: &pb.SessionSummary{Ref: &pb.SessionRef{MachineId: ref.MachineId, EnvId: ref.EnvId, SessionId: ref.SessionId}}, subs: map[sink]bool{}}
+		h.sessions[skey] = s
+	}
+	return s
+}
+
+// streamLocked loads the session's stream position and folder.
+func (h *Hub) streamLocked(skey string, s *session) error {
+	if s.loaded {
+		return nil
+	}
+	st, err := h.store.Stream(skey)
+	if err != nil {
+		return err
+	}
+	turns, err := h.store.Turns(skey, 0, 1)
+	if err != nil {
+		return err
+	}
+	s.stream, s.fold, s.loaded = st, &folder{}, true
+	if len(turns) == 1 {
+		s.fold.cur = turns[0]
+	}
+	return nil
+}
+
+func (h *Hub) envOnlineLocked(machineID, envID string) bool {
+	if h.daemons[machineID] == nil {
+		return false
+	}
+	e := h.envs[machineID+"/"+envID]
+	return e != nil && e.Status == pb.EnvStatus_ENV_STATUS_ONLINE
+}
+
+func (h *Hub) stateLocked(s *pb.SessionSummary) pb.SessionState {
+	return state(s, h.envOnlineLocked(s.GetRef().GetMachineId(), s.GetRef().GetEnvId()))
+}
+
+// refreshLocked recomputes a session's pending count and state, returning
+// the summary if it changed.
+func (h *Hub) refreshLocked(skey string) *pb.SessionSummary {
+	s := h.sessions[skey]
+	if s == nil {
+		return nil
+	}
+	var n uint32
+	for _, it := range h.ixs {
+		if it.ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && sessionKey(it.ix.GetSession()) == skey {
+			n++
+		}
+	}
+	st := h.stateLocked(&pb.SessionSummary{
+		Ref: s.sum.Ref, HostStatus: s.sum.HostStatus, PendingInteractions: n,
+		LastTurnEndedAtMs: s.sum.LastTurnEndedAtMs, SeenAtMs: s.sum.SeenAtMs,
+	})
+	if n == s.sum.PendingInteractions && st == s.sum.State {
+		return nil
+	}
+	s.sum.PendingInteractions, s.sum.State = n, st
+	return s.sum
+}
+
+// sessionsOfLocked lists the session keys under a machine (and env).
+func (h *Hub) sessionsOfLocked(prefix string) []string {
+	var out []string
+	for k := range h.sessions {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// pushLocked sends an event to the session's subscribers.
+func (s *session) pushLocked(ev *pb.Envelope) {
+	for c := range s.subs {
+		c.push(ev)
+	}
+}
+
+// markSeen records that a client showed the session.
+func (h *Hub) markSeen(ref *pb.SessionRef) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	skey := sessionKey(ref)
+	s := h.sessions[skey]
+	if s == nil {
+		return errNotFound("session")
+	}
+	h.seenLocked(skey, s, h.now())
+	return nil
+}
+
+func (h *Hub) seenLocked(skey string, s *session, at time.Time) {
+	if at.UnixMilli() <= s.sum.SeenAtMs {
+		return
+	}
+	s.sum.SeenAtMs = at.UnixMilli()
+	s.sum.State = h.stateLocked(s.sum)
+	h.publishLocked([]proto.Message{s.sum}, nil)
+}

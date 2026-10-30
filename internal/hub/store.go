@@ -248,7 +248,7 @@ func (s *Store) Load(kind string) ([]Object, error) {
 	return out, rows.Err()
 }
 
-// OldestTombstoneHorizon drops tombstones older than the given revision
+// PruneTombstones drops tombstones older than the given revision
 // window; clients behind it get a full snapshot.
 func (s *Store) PruneTombstones(keepRevs uint64) error {
 	rev, err := s.Rev()

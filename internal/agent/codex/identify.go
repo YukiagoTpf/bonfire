@@ -6,13 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent/proc"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
 
@@ -152,48 +151,6 @@ type Identity struct {
 // is unknown: a rollout untouched for this long belongs to an older session.
 const recentWindow = 12 * time.Hour
 
-// processStart asks ps how long a process has run. A rollout written
-// before then belongs to an earlier session in the same directory.
-func processStart(pid int) time.Time {
-	if pid <= 0 {
-		return time.Time{}
-	}
-	out, err := exec.Command("ps", "-o", "etime=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return time.Time{}
-	}
-	d, ok := parseEtime(strings.TrimSpace(string(out)))
-	if !ok {
-		return time.Time{}
-	}
-	return time.Now().Add(-d)
-}
-
-// parseEtime reads ps's elapsed time, "[[dd-]hh:]mm:ss".
-func parseEtime(s string) (time.Duration, bool) {
-	var days int
-	if d, rest, ok := strings.Cut(s, "-"); ok {
-		n, err := strconv.Atoi(d)
-		if err != nil {
-			return 0, false
-		}
-		days, s = n, rest
-	}
-	parts := strings.Split(s, ":")
-	if len(parts) < 2 || len(parts) > 3 {
-		return 0, false
-	}
-	var secs int
-	for _, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return 0, false
-		}
-		secs = secs*60 + n
-	}
-	return time.Duration(days*86400+secs) * time.Second, true
-}
-
 // Identify maps a pane to its Codex session: herdr's report first, then the
 // command line (`codex resume <id>`), then the newest rollout written in
 // the pane's directory.
@@ -225,7 +182,7 @@ func Identify(home string, pane *herdr.Pane, info *herdr.ProcessInfo) (*Identity
 		return id, nil
 	}
 	since := time.Now().Add(-recentWindow)
-	if started := processStart(id.PID); !started.IsZero() {
+	if started := proc.StartTime(id.PID); !started.IsZero() {
 		since = started.Add(-5 * time.Second)
 	}
 	if path, sid, err := FindByCwd(home, id.Cwd, since); err == nil {

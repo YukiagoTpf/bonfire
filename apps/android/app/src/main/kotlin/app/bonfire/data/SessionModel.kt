@@ -68,7 +68,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
 
     fun close() {
         jobs.forEach { it.cancel() }
-        scope.launch { runCatching { link.call(Envelope(unsubscribe = Unsubscribe(topic = topic))) } }
+        link.send(Envelope(unsubscribe = Unsubscribe(topic = topic)))
     }
 
     private suspend fun subscribe() {

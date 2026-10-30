@@ -15,8 +15,10 @@ fun AppRoot(hubs: Hubs, kindle: KindleLink?, onKindleHandled: () -> Unit) {
     val states by hubs.hubs.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
     var creating by rememberSaveable { mutableStateOf(false) }
-    // The open session: "hubId|machine/env/session".
+    // The open session: "hubId|machine/env/session", and whether its
+    // terminal is showing.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var terminal by rememberSaveable { mutableStateOf(false) }
 
     if (states.isEmpty() || adding || kindle != null) {
         PairScreen(
@@ -26,12 +28,17 @@ fun AppRoot(hubs: Hubs, kindle: KindleLink?, onKindleHandled: () -> Unit) {
         )
         return
     }
-    val openSession: OpenSession = { hubId, key -> open = "$hubId|$key"; creating = false }
+    val openSession: OpenSession = { hubId, key -> open = "$hubId|$key"; creating = false; terminal = false }
     val current = open?.split("|", limit = 2)
     val hub = current?.let { c -> states.firstOrNull { it.account.hubId == c[0] } }
     if (current != null && hub != null) {
+        if (terminal) {
+            BackHandler { terminal = false }
+            TerminalScreen(hubs, hub, current[1], onBack = { terminal = false })
+            return
+        }
         BackHandler { open = null }
-        SessionScreen(hubs, hub, current[1], onBack = { open = null })
+        SessionScreen(hubs, hub, current[1], onBack = { open = null }, onTerminal = { terminal = true })
         return
     }
     val canStart = states.any { it.account.role == "owner" }

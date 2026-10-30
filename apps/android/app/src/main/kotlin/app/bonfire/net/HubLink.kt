@@ -195,6 +195,14 @@ class HubLink(
         return reply
     }
 
+    /**
+     * Sends a request without waiting, from the connection's own scope: for
+     * the last word of a page that is going away (its scope is cancelled).
+     */
+    fun send(body: Envelope) {
+        scope.launch { runCatching { call(body) } }
+    }
+
     /** Sends an event; false if not connected. */
     fun notify(body: Envelope): Boolean {
         val socket = ws ?: return false

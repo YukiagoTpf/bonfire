@@ -64,6 +64,14 @@ func TestIdentify(t *testing.T) {
 		t.Fatalf("search: %+v, %v", id, err)
 	}
 
+	// Before the folder is trusted there is no per-process file yet; a
+	// session started with --session-id is still known.
+	early := &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 7777, Argv0: "claude", Argv: []string{"claude", "--session-id", "s-new", "--settings", "/x/claude-hooks.json"}}}}
+	id, err = Identify(cfg, &herdr.Pane{PaneID: "w1:p5", Cwd: "/home/me/new"}, early)
+	if err != nil || id.SessionID != "s-new" || id.Source != "argv" || id.Transcript != "" {
+		t.Fatalf("argv: %+v, %v", id, err)
+	}
+
 	// No claude process and no herdr report.
 	if _, err := Identify(cfg, &herdr.Pane{PaneID: "w1:p4"}, &herdr.ProcessInfo{}); err == nil {
 		t.Fatal("expected an error without a claude process")

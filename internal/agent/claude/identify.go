@@ -103,13 +103,31 @@ func isClaude(s string) bool {
 	return base == "claude" || base == "claude.exe"
 }
 
+// argvSessionID returns the --session-id a Claude process was started with.
+func argvSessionID(info *herdr.ProcessInfo, pid int) string {
+	for _, p := range info.Foreground {
+		if p.PID != pid {
+			continue
+		}
+		for i, a := range p.Argv {
+			if v, ok := strings.CutPrefix(a, "--session-id="); ok {
+				return v
+			}
+			if a == "--session-id" && i+1 < len(p.Argv) {
+				return p.Argv[i+1]
+			}
+		}
+	}
+	return ""
+}
+
 // Identity is what we know about the Claude session in a pane.
 type Identity struct {
 	SessionID  string
 	Cwd        string
 	PID        int
 	Transcript string
-	// "herdr" or "pid_file".
+	// "herdr", "pid_file" or "argv".
 	Source string
 }
 
@@ -127,12 +145,19 @@ func Identify(configDir string, pane *herdr.Pane, info *herdr.ProcessInfo) (*Ide
 		id.SessionID, id.Source = s.Value, "herdr"
 	} else if id.PID != 0 {
 		ps, err := ReadPIDSession(configDir, id.PID)
-		if err != nil {
+		switch {
+		case err == nil:
+			id.SessionID, id.Source = ps.SessionID, "pid_file"
+			if ps.Cwd != "" {
+				id.Cwd = ps.Cwd
+			}
+		case argvSessionID(info, id.PID) != "":
+			// Claude writes its file only once the folder is trusted. A
+			// session Bonfire started names its id on the command line, so
+			// the trust dialog can still be answered remotely.
+			id.SessionID, id.Source = argvSessionID(info, id.PID), "argv"
+		default:
 			return nil, fmt.Errorf("claude session for pane %s: %w", pane.PaneID, err)
-		}
-		id.SessionID, id.Source = ps.SessionID, "pid_file"
-		if ps.Cwd != "" {
-			id.Cwd = ps.Cwd
 		}
 	} else {
 		return nil, fmt.Errorf("no claude process in pane %s", pane.PaneID)

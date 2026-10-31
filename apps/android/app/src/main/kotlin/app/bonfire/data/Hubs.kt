@@ -174,7 +174,10 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
 
     private suspend fun registerPush(l: HubLink) {
         val env = push.registration() ?: return
-        runCatching { l.call(env) }
+        val r = runCatching { l.call(env) }
+        if (env.register_push != null) {
+            push.report(r.fold({ "已登记，hub 会推送到这台手机" }, { "登记失败：${it.message}" }))
+        }
     }
 
     /** Disconnects everything (long in the background; pushes take over). */

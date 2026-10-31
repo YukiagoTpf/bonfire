@@ -1,6 +1,7 @@
 package app.bonfire.push
 
 import android.content.Context
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import bonfire.v1.Envelope
 import bonfire.v1.PushPlatform
@@ -10,6 +11,8 @@ import bonfire.v1.TurnDonePush
 import bonfire.v1.UnregisterPush
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -20,6 +23,15 @@ import kotlin.coroutines.resume
  */
 class Push(private val context: Context) {
     private val prefs = context.getSharedPreferences("push", Context.MODE_PRIVATE)
+
+    private val _status = MutableStateFlow("")
+    /** How pushes stand, in the user's words, for the settings. */
+    val status: StateFlow<String> = _status
+
+    fun report(s: String) {
+        _status.value = s
+        Log.i(TAG, s)
+    }
 
     /** The app was built with a Firebase project. */
     val available: Boolean get() = FirebaseApp.getApps(context).isNotEmpty()
@@ -46,14 +58,17 @@ class Push(private val context: Context) {
         prefs.getString("token", null)?.let { return it }
         // Needs Google's servers; on networks that block them this fails
         // and the app goes without pushes.
+        report("正在向 Google 申请推送 token…")
+        var why = "20 秒没有回应"
         val t = withTimeoutOrNull(TOKEN_TIMEOUT) {
             suspendCancellableCoroutine { cont ->
                 FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                    if (!task.isSuccessful) why = task.exception?.let { it.message ?: it.javaClass.simpleName } ?: "未知原因"
                     cont.resume(if (task.isSuccessful) task.result else null)
                 }
             }
         }
-        t?.let(::newToken)
+        if (t == null) report("拿不到推送 token（$why）。手机要能连上 Google 的服务") else newToken(t)
         return t
     }
 
@@ -64,7 +79,10 @@ class Push(private val context: Context) {
      * not known yet.
      */
     suspend fun registration(): Envelope? {
-        if (!available || !allowed) return Envelope(unregister_push = UnregisterPush())
+        if (!available || !allowed) {
+            report(if (!available) "这个版本没有接 Firebase" else "系统里关了 Bonfire 的通知")
+            return Envelope(unregister_push = UnregisterPush())
+        }
         val token = token() ?: return null
         return Envelope(register_push = RegisterPush(
             platform = PushPlatform.PUSH_PLATFORM_FCM, token = token, app_id = context.packageName,
@@ -74,5 +92,6 @@ class Push(private val context: Context) {
 
     private companion object {
         const val TOKEN_TIMEOUT = 20_000L
+        const val TAG = "BonfirePush"
     }
 }

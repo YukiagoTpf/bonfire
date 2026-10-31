@@ -16,6 +16,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,8 @@ fun NotifySettingsDialog(hubs: Hubs, onDismiss: () -> Unit) {
         title = { Text("通知") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val status by push.status.collectAsState()
+                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = muted)
                 when {
                     !push.available -> Text("这个版本没有接 Firebase，收不到推送。", color = muted)
                     !push.allowed -> Row(verticalAlignment = Alignment.CenterVertically) {

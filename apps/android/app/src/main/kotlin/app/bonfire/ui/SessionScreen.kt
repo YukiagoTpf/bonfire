@@ -163,7 +163,7 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
             },
         )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, state, summary?.agent.orEmpty(),
+            TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty(), summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
                 onQuote = { q -> draft = quote(q) + draft })
             view.error?.let {
@@ -187,7 +187,6 @@ private fun TurnList(
     hasEarlier: Boolean,
     loaded: Boolean,
     cards: List<Interaction>,
-    state: SessionState,
     agent: String,
     queued: List<String>,
     cwd: String,
@@ -197,7 +196,9 @@ private fun TurnList(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val open = remember { mutableStateMapOf<String, Boolean>() }
-    val live = liveTail.isNotBlank() && state == SessionState.SESSION_STATE_WORKING
+    // Until the turn ends: the session's state may change before the words
+    // reach the transcript, and the hub clears them once they have.
+    val live = liveTail.isNotBlank() && turns.lastOrNull()?.state == TurnState.TURN_STATE_RUNNING
     // Follow new content while the user is at the bottom: the list keeps its
     // first visible item in place, so anything added below it would stay
     // out of view.

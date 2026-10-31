@@ -371,6 +371,13 @@ func watchCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 						fmt.Printf("── turn %s %s · %s\n", t.TurnId, enumName(t.State, "TURN_STATE_"), stats(t))
 					}
 				}
+			case ev.GetLiveTail() != nil:
+				// The end is what is being written.
+				if r := []rune(strings.Join(strings.Fields(ev.GetLiveTail().Text), " ")); len(r) > 0 {
+					fmt.Printf("── writing (%d chars) …%s\n", len(r), string(r[max(0, len(r)-60):]))
+				} else {
+					fmt.Println("── writing: done")
+				}
 			case ev.GetFleetUpdate() != nil:
 				u := ev.GetFleetUpdate()
 				f.Apply(u)

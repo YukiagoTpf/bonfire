@@ -16,6 +16,10 @@ const (
 	// The hub renews its watches every 20 seconds; one it stops renewing
 	// lapses (docs/protocol.md §6.4).
 	liveLease = 75 * time.Second
+	// Words gone from the screen reach the transcript a moment later (the
+	// agent's status changes first), and the hub clears them then. Only if
+	// they do not is the end of them sent.
+	liveGoneGrace = 3 * time.Second
 )
 
 // LiveTails reads the answer an agent is writing from its screen, for the
@@ -39,6 +43,8 @@ type liveWatch struct {
 	answers int
 	done    string
 	sent    string
+	goneAt  time.Time // when what was sent left the screen
+	read    string    // the last words read, for an answer taller than the screen
 }
 
 func NewLiveTails(env *Env, log *slog.Logger) *LiveTails {
@@ -110,7 +116,13 @@ func (l *LiveTails) scan(ctx context.Context) {
 		return
 	}
 	for _, sid := range ids {
-		text, ok := l.read(ctx, sid)
+		l.mu.Lock()
+		var prev string
+		if w := l.watched[sid]; w != nil {
+			prev = w.read
+		}
+		l.mu.Unlock()
+		text, ok := l.read(ctx, sid, prev)
 		if !ok {
 			continue
 		}
@@ -123,12 +135,29 @@ func (l *LiveTails) scan(ctx context.Context) {
 			l.mu.Unlock()
 			continue
 		}
+		if text != "" {
+			w.read = text
+		}
 		if answers != w.answers {
+			// The hub cleared what it had on getting the answer.
+			if w.answers >= 0 {
+				w.sent = ""
+			}
 			w.answers, w.done = answers, text
 		}
 		if text == w.done {
 			text = ""
 		}
+		if text == "" && w.sent != "" {
+			if w.goneAt.IsZero() {
+				w.goneAt = now
+			}
+			if now.Sub(w.goneAt) < liveGoneGrace {
+				l.mu.Unlock()
+				continue
+			}
+		}
+		w.goneAt = time.Time{}
 		changed := text != w.sent
 		w.sent = text
 		l.mu.Unlock()
@@ -150,8 +179,8 @@ func (l *LiveTails) scan(ctx context.Context) {
 }
 
 // read returns what the session's agent is writing, "" when it is not;
-// false if that cannot be told.
-func (l *LiveTails) read(ctx context.Context, sid string) (string, bool) {
+// false if that cannot be told. prev is what was read last.
+func (l *LiveTails) read(ctx context.Context, sid, prev string) (string, bool) {
 	paneID, ad, working, ok := l.env.liveState(sid)
 	if !ok {
 		return "", true
@@ -164,5 +193,5 @@ func (l *LiveTails) read(ctx context.Context, sid string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return lt.LiveText(r.Text), true
+	return lt.LiveText(r.Text, prev), true
 }

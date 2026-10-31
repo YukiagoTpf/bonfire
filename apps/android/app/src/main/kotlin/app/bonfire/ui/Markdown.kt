@@ -3,6 +3,8 @@ package app.bonfire.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.em
 import app.bonfire.ui.theme.Mono
@@ -17,7 +19,7 @@ import com.mikepenz.markdown.m3.markdownTypography
  * code is the body in monospace on a light well.
  */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier, small: Boolean = false) {
+fun MarkdownText(text: String, modifier: Modifier = Modifier, small: Boolean = false, color: Color = Color.Unspecified) {
     val t = MaterialTheme.typography
     val body = if (small) t.bodyMedium else t.bodyLarge
     val p = palette
@@ -31,6 +33,6 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, small: Boolean = f
             code = Mono, inlineCode = body.copy(fontFamily = FontFamily.Monospace, fontSize = 0.9.em),
             table = body,
         ),
-        colors = markdownColor(text = p.text, codeBackground = p.well, inlineCodeBackground = p.well, dividerColor = p.separator),
+        colors = markdownColor(text = color.takeOrElse { p.text }, codeBackground = p.well, inlineCodeBackground = p.well, dividerColor = p.separator),
     )
 }

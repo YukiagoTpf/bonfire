@@ -474,15 +474,12 @@ private fun Activity(t: Turn, writing: Boolean) {
 }
 
 /**
- * The answer being written, read off the agent's screen: as large as an
+ * The answer being written, read off the agent's screen: laid out as an
  * answer, fainter, until the transcript has it (docs/protocol.md §6.4).
  */
 @Composable
 private fun LiveWords(text: String) {
-    Text(
-        text, style = MaterialTheme.typography.bodyLarge, color = palette.textSecondary,
-        modifier = Modifier.fillMaxWidth().animateContentSize(Motion.smooth()),
-    )
+    MarkdownText(text, Modifier.fillMaxWidth().animateContentSize(Motion.smooth()), color = palette.textSecondary)
 }
 
 /** Text with a light sweeping across it, for work under way. */

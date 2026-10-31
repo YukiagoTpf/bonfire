@@ -40,8 +40,9 @@ type DialogsWhileIdle interface {
 // written, before it reaches the transcript (docs/protocol.md §6.4).
 type LiveText interface {
 	// LiveText reads the words being written from the visible screen
-	// (ANSI), or "" when the agent is not writing.
-	LiveText(ansi string) string
+	// (ANSI), or "" when the agent is not writing. prev is what it read
+	// last time: a long answer may no longer fit on the screen.
+	LiveText(ansi, prev string) string
 }
 
 // Identity is what we know about the session in a pane.

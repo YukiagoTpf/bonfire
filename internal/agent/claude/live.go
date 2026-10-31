@@ -19,8 +19,9 @@ var (
 // screen, but writes it to the transcript only once the block is complete.
 // That is the last text block (⏺) above the prompt box, with only the
 // spinner below it; a tool call, a finished turn or a prompt there means
-// nothing is being written.
-func (Adapter) LiveText(ansi string) string {
+// nothing is being written. A block taller than the screen has lost its
+// head: what is left continues prev, what was read of it before.
+func (Adapter) LiveText(ansi, prev string) string {
 	lines := screen.Parse(ansi)
 	texts := make([]string, len(lines))
 	for i, l := range lines {
@@ -75,7 +76,32 @@ func (Adapter) LiveText(ansi string) string {
 			return "" // a prompt, the end of a turn, a notice
 		}
 	}
-	return ""
+	// Indented lines up to the top: the rest of a block whose head
+	// scrolled off. The screen is all there is while Claude Code writes;
+	// it puts the conversation back into the scrollback afterwards.
+	return continueText(prev, unwrap(region[:end+1], width))
+}
+
+// continueKey is how much of the screen's part of a block must be found
+// in what was read before.
+const continueKey = 24
+
+// continueText joins the rest of a block, as the screen shows it, to what
+// was read of the block before, from where the screen's part starts in
+// it; "" if they do not overlap (say, the output of a tool).
+func continueText(prev, rest string) string {
+	if prev == "" || rest == "" {
+		return ""
+	}
+	key := rest
+	if r := []rune(rest); len(r) > continueKey {
+		key = string(r[:continueKey])
+	}
+	at := strings.LastIndex(prev, key)
+	if at < 0 {
+		return ""
+	}
+	return prev[:at] + rest
 }
 
 // isToolHead tells a tool call ("Bash(ls -la)") from words.
@@ -157,12 +183,12 @@ func unwrap(lines []string, width int) string {
 				b.WriteString("\n")
 			case displayWidth(prev)+1+displayWidth(first) <= width:
 				b.WriteString("\n")
-			case displayWidth(prev) >= width-1 && displayWidth(last)+displayWidth(first) > width-2:
-				// A full line, and one word cut at its end.
+			case cut(prev, last, rest, width):
 				t = rest
-			case isWide(lastRune(prev)) && isWide(firstRune(rest)):
+			case isWide(lastRune(prev)) && isWide(firstRune(rest)) && !strings.HasPrefix(t, " "):
 				// Moved down whole, but no space would have been between
-				// the two: a break in the text.
+				// the two: a break in the text. Unless the line hangs under
+				// a list item's: it goes on with the item.
 				b.WriteString("\n")
 			default:
 				// Moved down whole: the break took a space.
@@ -173,6 +199,21 @@ func unwrap(lines []string, width int) string {
 		b.WriteString(t)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// cut reports whether a wrapped line ends in a word cut where the line
+// ends, rather than before a word moved down whole. A word longer than a
+// line fills it, short of a wide character that did not fit and a space
+// left at the start, and runs on.
+func cut(prev, last, rest string, width int) bool {
+	first := firstWord(rest)
+	if displayWidth(prev) < width-2 || displayWidth(last)+displayWidth(first) <= width-2 {
+		return false
+	}
+	// A word as wide as the line may just have fit it. Chinese puts spaces
+	// around Latin words, so a word in the other script is a new one.
+	whole := displayWidth(last) >= width-3
+	return !whole || isWide(lastRune(prev)) == isWide(firstRune(rest))
 }
 
 func firstWord(s string) string {

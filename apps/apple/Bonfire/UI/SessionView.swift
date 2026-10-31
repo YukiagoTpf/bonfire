@@ -30,7 +30,9 @@ struct SessionView: View {
 
     var body: some View {
         let cards = hub.fleet.pending.filter { $0.session.key == key }
-        let live = !model.liveTail.isEmpty && state == .working
+        // Until the turn ends: the session's state may change before the
+        // words reach the transcript, and the hub clears them once they have.
+        let live = !model.liveTail.isEmpty && model.turns.last?.state == .running
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 top

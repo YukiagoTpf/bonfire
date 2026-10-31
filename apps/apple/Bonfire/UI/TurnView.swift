@@ -449,15 +449,14 @@ private struct Activity: View {
     }
 }
 
-/// The answer being written, read off the agent's screen: as large as an
+/// The answer being written, read off the agent's screen: laid out as an
 /// answer, fainter, until the transcript has it (docs/protocol.md §6.4).
 private struct LiveWords: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Markdown(text: text)
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .animation(.smooth, value: text)
     }
 }

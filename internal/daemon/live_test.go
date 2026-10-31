@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -51,33 +52,38 @@ func TestLiveTails(t *testing.T) {
 		t.Fatalf("session %v", l.GetSession())
 	}
 
-	// The answer reached the transcript: the same text on screen is done.
+	// The answer reached the transcript, and the hub cleared it with the
+	// answer: the same text on screen is done, and nothing more is sent.
 	r.env.mu.Lock()
 	r.env.sessions["claude:s1"].answers++
 	r.env.mu.Unlock()
 	scan()
-	if got := liveTexts(up); len(got) != 2 || got[1] != "" {
-		t.Fatalf("after the transcript: %q", got)
-	}
 	r.host.setScreen("w1:p1", screenOf(t, "live_tool"))
 	scan()
-	if got := liveTexts(up); len(got) != 2 {
-		t.Fatalf("a tool call sent %q", got)
+	if got := liveTexts(up); len(got) != 1 {
+		t.Fatalf("after the transcript: %q", got)
 	}
 
 	// The next answer streams.
 	r.host.setScreen("w1:p1", screenOf(t, "live_wrapped"))
 	scan()
-	if got := liveTexts(up); len(got) != 3 || got[2] != "sleep 12 已经开始跑了，大约 12 秒后结束，跑完我会告诉你。" {
+	if got := liveTexts(up); len(got) != 2 || got[1] != "sleep 12 已经开始跑了，大约 12 秒后结束，跑完我会告诉你。" {
 		t.Fatalf("next answer: %q", got)
 	}
 
 	// Not working: nothing is being written, whatever the screen shows.
+	// The transcript gets a moment to bring the words before their end is
+	// sent.
 	r.host.setStatus("w1:p1", herdr.StatusIdle)
 	r.env.Kick()
 	waitFor(t, "idle", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusIdle })
 	scan()
-	if got := liveTexts(up); len(got) != 4 || got[3] != "" {
+	if got := liveTexts(up); len(got) != 2 {
+		t.Fatalf("idle at once: %q", got)
+	}
+	lt.now = func() time.Time { return time.Now().Add(liveGoneGrace) }
+	scan()
+	if got := liveTexts(up); len(got) != 3 || got[2] != "" {
 		t.Fatalf("idle: %q", got)
 	}
 
@@ -88,7 +94,7 @@ func TestLiveTails(t *testing.T) {
 	waitFor(t, "working", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusWorking })
 	lt.now = func() time.Time { return time.Now().Add(liveLease + time.Second) }
 	scan()
-	if got := liveTexts(up); len(got) != 4 {
+	if got := liveTexts(up); len(got) != 3 {
 		t.Fatalf("lapsed watch sent %q", got)
 	}
 
@@ -97,7 +103,25 @@ func TestLiveTails(t *testing.T) {
 	lt.Watch(&pb.WatchLive{Session: s1, On: true})
 	lt.Watch(&pb.WatchLive{Session: s1, On: false})
 	scan()
-	if got := liveTexts(up); len(got) != 4 {
+	if got := liveTexts(up); len(got) != 3 {
 		t.Fatalf("stopped watch sent %q", got)
+	}
+}
+
+// An answer taller than the screen goes on being sent after its head
+// scrolls off.
+func TestLiveTailsTallAnswer(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	lt := NewLiveTails(r.env, nil)
+	lt.SetUplink(up)
+	lt.Watch(&pb.WatchLive{Session: s1, On: true})
+	for _, n := range []string{"live_tall_0", "live_tall_1", "live_tall_2", "live_tall_3"} {
+		r.host.setScreen("w1:p1", screenOf(t, n))
+		lt.scan(r.ctx)
+	}
+	got := liveTexts(up) // the first read counts as done
+	if len(got) != 3 || !(len(got[0]) < len(got[1]) && len(got[1]) < len(got[2])) || !strings.HasPrefix(got[2], got[0][:300]) {
+		t.Fatalf("sent %d texts: %q", len(got), got)
 	}
 }

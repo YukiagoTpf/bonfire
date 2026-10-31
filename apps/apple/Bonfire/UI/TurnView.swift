@@ -157,7 +157,8 @@ func relPath(_ path: String, _ cwd: String) -> String {
 }
 
 /// One turn. [open] holds which of its work lines are opened; [loadItems]
-/// fetches a range's items for them; [onQuote] puts an answer into the box.
+/// fetches a range's items for them; [onQuote] puts an answer into the box;
+/// [live] is what the agent writes now, for the turn under way.
 struct TurnView<B: View>: View {
     let turn: Turn
     let cwd: String
@@ -165,6 +166,7 @@ struct TurnView<B: View>: View {
     @Binding var open: Set<String>
     let loadItems: (UInt64, UInt64) async -> Void
     let onQuote: (String) -> Void
+    var live = ""
     @ViewBuilder let bubble: (String, String?) -> B
 
     var body: some View {
@@ -189,7 +191,8 @@ struct TurnView<B: View>: View {
                 }
             }
             if running || lastWords == nil { interjections }
-            if running { Activity(turn: t) }
+            if running && !live.isEmpty { LiveWords(text: live) }
+            if running { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
                 Tag("被中断", color: StateTone.needsYou.text, fill: StateTone.needsYou.tint)
             }
@@ -418,18 +421,22 @@ func noticeLabel(_ kind: String) -> String {
 /// sweeping across the words (docs/ui-polish.md U1).
 private struct Activity: View {
     let turn: Turn
+    let writing: Bool
 
     var body: some View {
+        // Words on screen and no tool running: it writes rather than thinks.
+        let words = writing && turn.activityKind == .unspecified
         TimelineView(.animation) { ctx in
             let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
             let since = turn.activitySinceMs > 0 ? turn.activitySinceMs : turn.startedAtMs
             let total = turn.startedAtMs > 0 ? now - turn.startedAtMs : 0
             let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
             HStack(spacing: 6) {
-                Image(systemName: toolSymbol(turn.activityKind))
+                Image(systemName: words ? "pencil.line" : toolSymbol(turn.activityKind))
                     .foregroundStyle(StateTone.working.dot)
                     .symbolEffect(.pulse)
-                Text(activityLabel(turn.activityKind, turn.activity) + (since > 0 && now - since >= 1000 ? " · \(duration(now - since))" : ""))
+                    .contentTransition(.symbolEffect(.replace))
+                Text((words ? "正在写" : activityLabel(turn.activityKind, turn.activity)) + (since > 0 && now - since >= 1000 ? " · \(duration(now - since))" : ""))
                     .lineLimit(1)
                     .textRenderer(Shimmer(phase: phase))
                 if total >= 60_000 {
@@ -439,6 +446,19 @@ private struct Activity: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// The answer being written, read off the agent's screen: as large as an
+/// answer, fainter, until the transcript has it (docs/protocol.md §6.4).
+private struct LiveWords: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(.smooth, value: text)
     }
 }
 

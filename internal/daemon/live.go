@@ -1,0 +1,168 @@
+package daemon
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+const (
+	liveScanEvery = time.Second
+	// The hub renews its watches every 20 seconds; one it stops renewing
+	// lapses (docs/protocol.md §6.4).
+	liveLease = 75 * time.Second
+)
+
+// LiveTails reads the answer an agent is writing from its screen, for the
+// sessions someone is watching, and sends it on as it changes
+// (docs/protocol.md §6.4).
+type LiveTails struct {
+	env *Env
+	log *slog.Logger
+	now func() time.Time
+
+	mu      sync.Mutex
+	uplink  Uplink
+	watched map[string]*liveWatch // by session id
+}
+
+type liveWatch struct {
+	until time.Time
+	// The session's answers in the transcript when the screen was last
+	// read (-1 before the first read), and what was on screen then: an
+	// answer the transcript already has is not sent again.
+	answers int
+	done    string
+	sent    string
+}
+
+func NewLiveTails(env *Env, log *slog.Logger) *LiveTails {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &LiveTails{env: env, log: log, now: time.Now, watched: map[string]*liveWatch{}}
+}
+
+// SetUplink switches the hub connection. A new hub connection starts from
+// nothing sent.
+func (l *LiveTails) SetUplink(up Uplink) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.uplink = up
+	for _, w := range l.watched {
+		w.sent = ""
+	}
+}
+
+// Watch starts, renews or stops reading a session.
+func (l *LiveTails) Watch(m *pb.WatchLive) {
+	sid := m.GetSession().GetSessionId()
+	if sid == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !m.GetOn() {
+		delete(l.watched, sid)
+		return
+	}
+	w := l.watched[sid]
+	if w == nil {
+		w = &liveWatch{answers: -1}
+		l.watched[sid] = w
+	}
+	w.until = l.now().Add(liveLease)
+}
+
+// Run reads the watched sessions until ctx ends.
+func (l *LiveTails) Run(ctx context.Context) {
+	t := time.NewTicker(liveScanEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			l.scan(ctx)
+		}
+	}
+}
+
+func (l *LiveTails) scan(ctx context.Context) {
+	now := l.now()
+	l.mu.Lock()
+	up := l.uplink
+	var ids []string
+	for sid, w := range l.watched {
+		if now.After(w.until) {
+			delete(l.watched, sid)
+			continue
+		}
+		ids = append(ids, sid)
+	}
+	l.mu.Unlock()
+	if up == nil {
+		return
+	}
+	for _, sid := range ids {
+		text, ok := l.read(ctx, sid)
+		if !ok {
+			continue
+		}
+		// After the screen: an answer that reached the transcript while it
+		// was read counts as done.
+		answers := l.env.answers(sid)
+		l.mu.Lock()
+		w := l.watched[sid]
+		if w == nil {
+			l.mu.Unlock()
+			continue
+		}
+		if answers != w.answers {
+			w.answers, w.done = answers, text
+		}
+		if text == w.done {
+			text = ""
+		}
+		changed := text != w.sent
+		w.sent = text
+		l.mu.Unlock()
+		if !changed {
+			continue
+		}
+		ev := &pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: &pb.LiveTail{
+			Session: &pb.SessionRef{EnvId: l.env.ID, SessionId: sid}, Text: text, TsMs: now.UnixMilli(),
+		}}}
+		if err := up.Notify(ctx, ev); err != nil {
+			l.log.Debug("live tail failed", "session", sid, "err", err)
+			l.mu.Lock()
+			if w := l.watched[sid]; w != nil {
+				w.sent = "\x00" // unknown: send again next time
+			}
+			l.mu.Unlock()
+		}
+	}
+}
+
+// read returns what the session's agent is writing, "" when it is not;
+// false if that cannot be told.
+func (l *LiveTails) read(ctx context.Context, sid string) (string, bool) {
+	paneID, ad, working, ok := l.env.liveState(sid)
+	if !ok {
+		return "", true
+	}
+	lt, can := ad.(agent.LiveText)
+	if !can || !working {
+		return "", true
+	}
+	r, err := l.env.host.Read(ctx, herdr.ReadRequest{PaneID: paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
+	if err != nil {
+		return "", false
+	}
+	return lt.LiveText(r.Text), true
+}

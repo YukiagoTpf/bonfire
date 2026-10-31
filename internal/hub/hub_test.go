@@ -101,6 +101,7 @@ type fakeDaemon struct {
 	termOpens  chan *pb.TerminalOpen
 	termEvents chan *pb.Envelope
 	termReply  func(*pb.TerminalOpen) *pb.TerminalState
+	watches    chan *pb.WatchLive
 }
 
 func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
@@ -139,9 +140,14 @@ func (f *fakeDaemon) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	if a := ev.GetItemsAck(); a != nil {
 		f.acks <- a
 	}
-	switch ev.Body.(type) {
+	switch b := ev.Body.(type) {
 	case *pb.Envelope_TerminalInput, *pb.Envelope_TerminalResize, *pb.Envelope_TerminalScroll, *pb.Envelope_TerminalClose:
 		f.termEvents <- ev
+	case *pb.Envelope_WatchLive:
+		select {
+		case f.watches <- b.WatchLive:
+		default:
+		}
 	}
 }
 
@@ -209,7 +215,7 @@ func (th *testHub) connect(t *testing.T) *fakeDaemon {
 	a, b := protocol.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), sends: make(chan *pb.SendMessage, 8), gone: make(chan struct{}),
-		termOpens: make(chan *pb.TerminalOpen, 16), termEvents: make(chan *pb.Envelope, 64)}
+		termOpens: make(chan *pb.TerminalOpen, 16), termEvents: make(chan *pb.Envelope, 64), watches: make(chan *pb.WatchLive, 64)}
 	go func() {
 		th.ServeDaemon(ctx, a, th.dev)
 		close(f.gone)

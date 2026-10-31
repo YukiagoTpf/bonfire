@@ -88,7 +88,7 @@
    ├ agent 适配器：Claude / Codex / Pi
    │   ├ 启动：只给这个进程注入 hook
    │   ├ 对话记录：增量读取，规范化成条目
-   │   └ 读屏：对话框、草稿
+   │   └ 读屏：对话框、草稿、正在写的回答
    └ 本机 socket ◄── bonfire hook（agent 调用的 hook 进程）
 ```
 

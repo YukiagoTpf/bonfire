@@ -122,6 +122,8 @@ func (d *daemonConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		h.interactionClosed(d, b.InteractionClosed)
 	case *pb.Envelope_PaneSeen:
 		h.paneSeen(d, b.PaneSeen)
+	case *pb.Envelope_LiveTail:
+		h.liveTail(d, b.LiveTail)
 	case *pb.Envelope_TerminalFrame:
 		h.terminalFrame(d, b.TerminalFrame)
 	case *pb.Envelope_TerminalState:
@@ -188,6 +190,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	}
 	h.publishLocked(changed, nil)
 	h.mu.Unlock()
+	h.renewLiveWatches(m)
 
 	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version}
 	for skey, st := range cursors {
@@ -237,6 +240,7 @@ func (h *Hub) daemonGone(d *daemonConn) {
 	}
 	for _, skey := range h.sessionsOfLocked(m + "/") {
 		s := h.sessions[skey]
+		h.clearLiveLocked(s)
 		if st := h.stateLocked(s.sum); st != s.sum.State {
 			s.sum.State = st
 			changed = append(changed, s.sum)
@@ -339,6 +343,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
 		s.sum.Queued = nil
+		h.clearLiveLocked(s)
 		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0
 		// The pane now runs another session (e.g. after /clear).
 		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
@@ -449,6 +454,11 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		}
 		if len(turns) > 0 && !r.Rewritten {
 			s.pushLocked(&pb.Envelope{Body: &pb.Envelope_TurnUpdate{TurnUpdate: &pb.TurnUpdate{Session: ref, Turns: cloneTurns(turns)}}})
+		}
+		// The words written live are in the transcript now, after the
+		// items that hold them.
+		if r.Rewritten || ended || hasAnswer(items) {
+			h.clearLiveLocked(s)
 		}
 	}
 	return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor}

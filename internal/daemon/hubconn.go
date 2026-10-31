@@ -43,7 +43,7 @@ type HubLink struct {
 
 // NewHubLink creates the hub connection manager for one environment.
 func NewHubLink(creds *Credentials, env *Env, ix *Interactions, dialogs *ScreenDialogs, actions *Actions, terms *Terminals, log *slog.Logger) *HubLink {
-	return newHubLink(creds, &stack{env: env, ix: ix, dialogs: dialogs, actions: actions, terms: terms}, log)
+	return newHubLink(creds, &stack{env: env, ix: ix, dialogs: dialogs, actions: actions, terms: terms, live: NewLiveTails(env, log)}, log)
 }
 
 func newHubLink(creds *Credentials, native *stack, log *slog.Logger) *HubLink {

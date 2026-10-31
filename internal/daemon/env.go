@@ -80,6 +80,7 @@ type session struct {
 	tr         agent.Transcript
 	synced     bool   // the hub's cursor for this session is known
 	prevCursor string // cursor the hub holds
+	answers    int    // assistant texts reported, for LiveTails
 }
 
 // NewEnv creates an environment over a host.
@@ -552,7 +553,22 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			return
 		}
 		s.prevCursor = b.Cursor
+		if n := countAnswers(b.Items); n > 0 {
+			e.mu.Lock()
+			s.answers += n
+			e.mu.Unlock()
+		}
 	}
+}
+
+func countAnswers(items []*pb.Item) int {
+	n := 0
+	for _, it := range items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_ASSISTANT {
+			n++
+		}
+	}
+	return n
 }
 
 // truncate shortens long texts; clients fetch the full text by source.
@@ -666,6 +682,28 @@ func (e *Env) lookup(sessionID string) (paneID string, ad agent.Adapter, ident *
 		return "", nil, nil, false
 	}
 	return s.paneID, s.adapter, s.ident, s.live
+}
+
+// liveState tells LiveTails where a session runs and whether its agent is
+// at work; ok is false for a session not running.
+func (e *Env) liveState(sessionID string) (paneID string, ad agent.Adapter, working, ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions[sessionID]
+	if s == nil || !s.live {
+		return "", nil, false, false
+	}
+	return s.paneID, s.adapter, s.status == herdr.StatusWorking, true
+}
+
+// answers counts the assistant texts reported for a session.
+func (e *Env) answers(sessionID string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.sessions[sessionID]; s != nil {
+		return s.answers
+	}
+	return 0
 }
 
 // expectPane remembers a launch whose session id is not known yet (Codex):

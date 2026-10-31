@@ -29,6 +29,7 @@ type stack struct {
 	dialogs *ScreenDialogs
 	actions *Actions
 	terms   *Terminals
+	live    *LiveTails
 	local   *LocalServer
 }
 
@@ -67,6 +68,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.ix = NewInteractions(s.env, adapters, log)
 	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
+	s.live = NewLiveTails(s.env, log)
 	herdrBin := cfg.HerdrPath
 	if herdrBin == "" {
 		if herdrBin, err = herdr.FindBinary(); err != nil {
@@ -96,6 +98,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 func (s *stack) run(ctx context.Context) {
 	go s.env.Run(ctx)
 	go s.dialogs.Run(ctx)
+	go s.live.Run(ctx)
 	if s.terms != nil {
 		go s.terms.Run(ctx)
 	}
@@ -119,6 +122,7 @@ func (s *stack) attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor)
 	}
 	s.ix.SetUplink(ctx, up)
 	s.dialogs.SetUplink(ctx, up)
+	s.live.SetUplink(up)
 	if s.terms != nil {
 		s.terms.SetUplink(up)
 	}
@@ -129,6 +133,7 @@ func (s *stack) detach(ctx context.Context) {
 	if s.terms != nil {
 		s.terms.SetUplink(nil)
 	}
+	s.live.SetUplink(nil)
 	s.dialogs.SetUplink(ctx, nil)
 	s.ix.SetUplink(ctx, nil)
 	s.env.Detach(ctx)
@@ -189,6 +194,10 @@ func wrap(env *pb.Envelope, err error) (*pb.Envelope, error) {
 func (s *stack) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	if ack := ev.GetItemsAck(); ack != nil {
 		s.env.HandleItemsAck(ctx, ack)
+		return
+	}
+	if w := ev.GetWatchLive(); w != nil {
+		s.live.Watch(w)
 		return
 	}
 	if s.terms == nil {

@@ -81,6 +81,7 @@ type session struct {
 	loaded bool    // stream read from the store
 	fold   *folder // nil until needed
 	subs   map[sink]bool
+	live   *pb.LiveTail // what the agent is writing, while followed
 }
 
 type interaction struct {
@@ -202,6 +203,7 @@ func (h *Hub) loadObject(o Object) error {
 // Run does housekeeping until ctx ends.
 func (h *Hub) Run(ctx context.Context) {
 	go h.runTerminalKeepalives(ctx)
+	go h.runLiveWatches(ctx)
 	go h.runPusher(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
@@ -413,8 +415,11 @@ func (h *Hub) drop(s sink) {
 	if c, ok := s.(*clientConn); ok {
 		delete(h.clients, c)
 	}
-	for _, ss := range h.sessions {
-		delete(ss.subs, s)
+	for skey, ss := range h.sessions {
+		if ss.subs[s] {
+			delete(ss.subs, s)
+			h.unfollowedLocked(skey, ss)
+		}
 	}
 	h.mu.Unlock()
 	h.dropTerminals(s)

@@ -37,13 +37,11 @@ struct SessionView: View {
                 ForEach(model.turns, id: \.turnID) { t in
                     TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
                              loadItems: { await model.loadItems(from: $0, to: $1) },
-                             onQuote: { draft = quote($0) + draft }) { text, note in
+                             onQuote: { draft = quote($0) + draft },
+                             // What it writes now goes with the turn under way.
+                             live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "") { text, note in
                         Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble")
                     }
-                }
-                if live {
-                    Text(model.liveTail).font(.subheadline).foregroundStyle(.secondary).lineLimit(12)
-                        .transition(.opacity)
                 }
                 // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
                 ForEach(Array((summary?.queued ?? []).enumerated()), id: \.offset) { _, q in

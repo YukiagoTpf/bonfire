@@ -36,6 +36,14 @@ type DialogsWhileIdle interface {
 	DialogsWhileIdle() bool
 }
 
+// LiveText is implemented by agents whose screen shows an answer as it is
+// written, before it reaches the transcript (docs/protocol.md §6.4).
+type LiveText interface {
+	// LiveText reads the words being written from the visible screen
+	// (ANSI), or "" when the agent is not writing.
+	LiveText(ansi string) string
+}
+
 // Identity is what we know about the session in a pane.
 type Identity struct {
 	SessionID  string

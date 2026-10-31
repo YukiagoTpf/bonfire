@@ -207,7 +207,7 @@ private fun TurnList(
             if (!moving) follow = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 48
         }
     }
-    val bottom = cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: if (live) "live" else turns.lastOrNull()?.turn_id
+    val bottom = cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: turns.lastOrNull()?.turn_id
     LaunchedEffect(bottom) { if (follow) listState.scrollToItem(0) }
     // Newest at the bottom: the list is reversed, so index 0 is the bottom.
     LazyColumn(
@@ -225,16 +225,10 @@ private fun TurnList(
         items(queued.reversed().withIndex().toList(), key = { "q-" + it.index }) { (_, q) ->
             Bubble(q, note = "排队中", modifier = Modifier.animateItem())
         }
-        if (live) {
-            item(key = "live") {
-                Text(
-                    liveTail, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary,
-                    maxLines = 12, overflow = TextOverflow.Ellipsis, modifier = Modifier.animateItem(),
-                )
-            }
-        }
         items(turns.reversed(), key = { "t-" + it.turn_id }) { t ->
-            TurnView(t, cwd, items, open, model::loadItems, onQuote) { text, note -> Bubble(text, note) }
+            // What it writes now goes with the turn under way.
+            val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
+            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail) { text, note -> Bubble(text, note) }
         }
         item(key = "top") {
             when {

@@ -98,7 +98,8 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         ev.session_snapshot?.takeIf { mine(it.session) }?.let { s ->
             _view.update { v ->
                 val base = if (s.rewritten || !v.loaded) emptyList() else v.turns
-                v.copy(turns = merge(base, s.turns), loaded = true, error = null, items = if (s.rewritten) emptyMap() else v.items)
+                // The hub sends what is being written after the snapshot.
+                v.copy(turns = merge(base, s.turns), loaded = true, error = null, items = if (s.rewritten) emptyMap() else v.items, liveTail = "")
             }
         }
         ev.session_items?.takeIf { mine(it.session) }?.let { s ->

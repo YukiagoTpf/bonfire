@@ -142,6 +142,7 @@ final class SessionModel {
         case .sessionSnapshot(let s) where mine(s.session):
             turns = merge(s.rewritten || !loaded ? [] : turns, s.turns)
             if s.rewritten { items = [:] }
+            liveTail = "" // the hub sends what is being written after the snapshot
             loaded = true
             error = nil
             snapshots += 1

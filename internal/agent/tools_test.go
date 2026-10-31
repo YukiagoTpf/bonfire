@@ -4,7 +4,7 @@ import "testing"
 
 func TestLineDelta(t *testing.T) {
 	for _, c := range []struct {
-		old, new         string
+		old, new       string
 		added, removed uint32
 	}{
 		{"a\nb\nc", "a\nB\nc", 1, 1},

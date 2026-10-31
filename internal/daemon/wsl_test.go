@@ -53,7 +53,7 @@ func newChildStack(t *testing.T, id string) (*stack, *fakeHost) {
 	env := NewEnv(id, host, ad, nil)
 	ix := NewInteractions(env, ad, nil)
 	act := NewActions(env, &Config{Launchers: DefaultLaunchers()}, ad, t.TempDir(), "bonfire hook", nil)
-	return &stack{env: env, ix: ix, actions: act, dialogs: NewScreenDialogs(env, ix, act, nil)}, host
+	return &stack{env: env, ix: ix, actions: act, dialogs: NewScreenDialogs(env, ix, act, nil), live: NewLiveTails(env, nil)}, host
 }
 
 func TestWSLFollow(t *testing.T) {
@@ -93,7 +93,7 @@ func TestWSLFollow(t *testing.T) {
 	}
 
 	native := newActionRig(t)
-	link := &HubLink{native: &stack{env: native.env, ix: native.ix, actions: native.act, dialogs: NewScreenDialogs(native.env, native.ix, native.act, nil)}, remotes: w, log: w.log}
+	link := &HubLink{native: &stack{env: native.env, ix: native.ix, actions: native.act, dialogs: NewScreenDialogs(native.env, native.ix, native.act, nil), live: NewLiveTails(native.env, nil)}, remotes: w, log: w.log}
 	if infos := w.infos(); len(infos) != 1 || infos[0].EnvId != id || infos[0].Status != pb.EnvStatus_ENV_STATUS_SLEEPING {
 		t.Fatalf("hello envs %v", infos)
 	}

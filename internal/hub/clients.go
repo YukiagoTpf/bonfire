@@ -270,8 +270,10 @@ func (c *clientConn) unsubscribe(topic string) {
 		return
 	}
 	if ref, ok := parseSessionTopic(topic); ok {
-		if s := h.sessions[sessionKey(ref)]; s != nil {
+		skey := sessionKey(ref)
+		if s := h.sessions[skey]; s != nil && s.subs[c] {
 			delete(s.subs, c)
+			h.unfollowedLocked(skey, s)
 		}
 	}
 }
@@ -331,6 +333,12 @@ func (h *Hub) subscribeSession(c sink, ref *pb.SessionRef, since uint64, history
 	c.push(snap)
 	for _, p := range pages {
 		c.push(p)
+	}
+	if s.live != nil {
+		c.push(&pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: s.live}})
+	}
+	if len(s.subs) == 0 {
+		h.watchLiveLocked(skey, true)
 	}
 	s.subs[c] = true
 	return nil

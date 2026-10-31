@@ -3,6 +3,7 @@ package app.bonfire.ui
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -192,10 +194,12 @@ fun TurnView(
     open: MutableMap<String, Boolean>,
     loadItems: suspend (Long, Long) -> Unit,
     onQuote: (String) -> Unit,
+    live: String = "",
     bubble: @Composable (String, String?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val running = t.state == TurnState.TURN_STATE_RUNNING
+    val writing = running && live.isNotBlank()
     val segs = remember(t.turn_id, t.rev) { segments(t) }
     val lastWords = segs.indexOfLast { it is Segment.Words }
     fun toggle(w: Segment.Work) {
@@ -217,7 +221,8 @@ fun TurnView(
             }
         }
         if (running || lastWords < 0) for (text in t.interjections) bubble(text, "中途补充")
-        if (running) Activity(t)
+        if (writing) LiveWords(live)
+        if (running) Activity(t, writing)
         if (t.state == TurnState.TURN_STATE_INTERRUPTED) {
             Tag("被中断", color = StatePalette.needsYou.text(), fill = StatePalette.needsYou.tint())
         }
@@ -437,7 +442,7 @@ fun noticeLabel(kind: String) = when (kind) {
  * shimmering (docs/ui-polish.md U1).
  */
 @Composable
-private fun Activity(t: Turn) {
+private fun Activity(t: Turn, writing: Boolean) {
     val p = palette
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(t.turn_id) {
@@ -448,17 +453,36 @@ private fun Activity(t: Turn) {
     }
     val since = t.activity_since_ms.takeIf { it > 0 } ?: t.started_at_ms
     val total = if (t.started_at_ms > 0) now - t.started_at_ms else 0
+    // Words on screen and no tool running: it writes rather than thinks.
+    val words = writing && t.activity_kind == ToolKind.TOOL_KIND_UNSPECIFIED
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         Icon(
-            if (t.activity_kind == ToolKind.TOOL_KIND_UNSPECIFIED) Icons.Rounded.Lightbulb else toolIcon(t.activity_kind), null,
-            tint = StatePalette.working.dot, modifier = Modifier.size(14.dp),
+            when {
+                words -> Icons.Rounded.EditNote
+                t.activity_kind == ToolKind.TOOL_KIND_UNSPECIFIED -> Icons.Rounded.Lightbulb
+                else -> toolIcon(t.activity_kind)
+            },
+            null, tint = StatePalette.working.dot, modifier = Modifier.size(14.dp),
         )
         Shimmer(
-            activityLabel(t.activity_kind, t.activity) + if (since > 0 && now - since >= 1_000) " · ${duration(now - since)}" else "",
+            (if (words) "正在写" else activityLabel(t.activity_kind, t.activity)) +
+                if (since > 0 && now - since >= 1_000) " · ${duration(now - since)}" else "",
             MaterialTheme.typography.labelMedium, base = p.textSecondary, light = p.text, modifier = Modifier.weight(1f, fill = false),
         )
         if (total >= 60_000) Text("共 ${duration(total)}", style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
     }
+}
+
+/**
+ * The answer being written, read off the agent's screen: as large as an
+ * answer, fainter, until the transcript has it (docs/protocol.md §6.4).
+ */
+@Composable
+private fun LiveWords(text: String) {
+    Text(
+        text, style = MaterialTheme.typography.bodyLarge, color = palette.textSecondary,
+        modifier = Modifier.fillMaxWidth().animateContentSize(Motion.smooth()),
+    )
 }
 
 /** Text with a light sweeping across it, for work under way. */

@@ -334,7 +334,7 @@ func (r *remoteEnv) run(ctx context.Context) {
 	p, err := r.w.spawn(ctx, r.distro, r.id)
 	if err != nil {
 		log.Warn("cannot start the WSL environment", "err", err)
-		r.ended(false)
+		r.ended(wslRetryAfter)
 		return
 	}
 	conn := protocol.NewConn(protocol.NewStream(p.stdout, p.stdin, p.stdin), r, log)
@@ -347,7 +347,16 @@ func (r *remoteEnv) run(ctx context.Context) {
 	p.stdin.Close()
 	err = p.wait()
 	log.Info("WSL environment ended", "err", err)
-	r.ended(err == nil && ctx.Err() == nil)
+	switch {
+	case ctx.Err() != nil:
+		// The hub connection ended (or the distribution is no longer
+		// followed): start again as soon as it is back.
+		r.ended(0)
+	case err == nil:
+		r.ended(wslIdleRest) // exited on its own: let the distribution stop
+	default:
+		r.ended(wslRetryAfter)
+	}
 }
 
 // stop ends the process (the distribution is no longer followed).
@@ -361,12 +370,8 @@ func (r *remoteEnv) stop() {
 }
 
 // ended tells the hub the environment sleeps: its sessions and cards are
-// gone with it.
-func (r *remoteEnv) ended(idle bool) {
-	rest := wslRetryAfter
-	if idle {
-		rest = wslIdleRest
-	}
+// gone with it. No new process starts for rest.
+func (r *remoteEnv) ended(rest time.Duration) {
 	r.mu.Lock()
 	r.running, r.conn, r.pending, r.cancel = false, nil, nil, nil
 	r.next = r.w.now().Add(rest)

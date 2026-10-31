@@ -162,6 +162,10 @@ func TestWSLFollow(t *testing.T) {
 	clock.Add(int64(wslIdleRest + time.Second))
 	waitFor(t, "started again", func() bool { return spawned.Load() == 2 })
 
+	// The hub connection drops and comes back: started again at once.
+	w.detach(ctx)
+	w.attach(ctx, up, nil)
+	waitFor(t, "started after reconnecting", func() bool { return spawned.Load() == 3 })
 	w.detach(ctx)
 }
 

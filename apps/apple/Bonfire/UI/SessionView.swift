@@ -22,6 +22,7 @@ struct SessionView: View {
     @State private var open: Set<String> = []
     @State private var nearBottom = true
     @State private var loadingEarlier = false
+    @State private var terminal = false
 
     init(hubs: Hubs, hub: Hub, key: String) {
         self.hubs = hubs
@@ -84,6 +85,14 @@ struct SessionView: View {
         .navigationTitle(summary?.displayTitle ?? model.ref.sessionID)
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if summary?.hostStatus != .notRunning {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("终端", systemImage: "apple.terminal") { terminal = true }
+                }
+            }
+        }
+        .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
         .task { await model.run() }
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
         .onChange(of: state) { _, s in

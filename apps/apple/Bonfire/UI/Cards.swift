@@ -89,14 +89,14 @@ func cardIcon(_ ix: Interaction) -> String {
 /// The icon of a card, on a tile of its state's tint.
 struct CardIconTile: View {
     let ix: Interaction
-    var size: CGFloat = 32
+    var size: CGFloat = 30
 
     var body: some View {
         Image(systemName: cardIcon(ix))
-            .font(.system(size: size * 0.44, weight: .semibold))
+            .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(StateTone.needsYou.dot)
             .frame(width: size, height: size)
-            .background(StateTone.needsYou.tint, in: .rect(cornerRadius: 9))
+            .background(StateTone.needsYou.tint, in: .rect(cornerRadius: size * 0.28))
     }
 }
 
@@ -126,14 +126,14 @@ extension String {
 }
 
 /// A "needs you" card with its quick answers (docs/architecture.md §5.6):
-/// who asks and where, what they ask, and the answers that fit a tap.
+/// who asks and where, what they ask, and the answers that fit a tap. Sits
+/// in a list row; the row opens the session.
 struct NeedsYouCard: View {
     let ix: Interaction
     let agent: String
     let sessionTitle: String
     let place: String
     let onAnswer: (Resolution) async -> String?
-    let onOpen: () -> Void
 
     @State private var busy: String?
     @State private var error: String?
@@ -141,48 +141,43 @@ struct NeedsYouCard: View {
     @State private var failed = 0
 
     var body: some View {
-        Panel(border: StateTone.needsYou.dot.opacity(0.28)) {
-            VStack(alignment: .leading, spacing: Space.m + Space.xxs) {
-                Button(action: onOpen) {
-                    HStack(spacing: Space.l - Space.xxs) {
-                        CardIconTile(ix: ix)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(cardTitle(ix, agent: agent)).font(.rowTitle).foregroundStyle(Palette.text).lineLimit(1)
-                            Text([sessionTitle, place].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(Palette.textSecondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textTertiary)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("打开会话")
-
-                if case .permission = ix.content {
-                    Text(cardText(ix)).font(.mono).foregroundStyle(Palette.text).lineLimit(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Space.m + Space.xxs)
-                        .background(Palette.well, in: .rect(cornerRadius: Radius.control))
-                } else {
-                    Text(cardText(ix)).font(.secondary).foregroundStyle(Palette.text).lineLimit(5)
-                }
-                let quick = quickAnswers(ix)
-                if !quick.isEmpty {
-                    FlowLayout(spacing: Space.m) {
-                        ForEach(quick) { q in
-                            Pill(label: q.label, emphasized: q.primary, enabled: busy == nil, busy: busy == q.label) {
-                                answer(q)
-                            }
-                        }
-                    }
-                }
-                if let error {
-                    Text(error).font(.caption).foregroundStyle(StateTone.needsYou.text)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                CardIconTile(ix: ix)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(cardTitle(ix, agent: agent)).font(.headline).lineLimit(1)
+                    Text([sessionTitle, place].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            .padding(Space.l + Space.xxs)
+            if case .permission = ix.content {
+                Text(cardText(ix)).font(.mono).lineLimit(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
+            } else {
+                Text(cardText(ix)).font(.subheadline).lineLimit(5)
+            }
+            let quick = quickAnswers(ix)
+            if !quick.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(quick) { q in
+                        Button { answer(q) } label: {
+                            Text(q.label).lineLimit(1).opacity(busy == q.label ? 0 : 1)
+                                .overlay { if busy == q.label { ProgressView().controlSize(.small) } }
+                        }
+                        .answerStyle(primary: q.primary)
+                        .disabled(busy != nil)
+                    }
+                }
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
+        .padding(.vertical, 6)
+        .animation(.snappy, value: error)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
     }
@@ -195,50 +190,5 @@ struct NeedsYouCard: View {
             if error == nil { answered += 1 } else { failed += 1 }
             busy = nil
         }
-    }
-}
-
-/// Lays out children in rows, wrapping when a row is full.
-struct FlowLayout: Layout {
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(proposal.width ?? .infinity, subviews)
-        let width = rows.map(\.width).max() ?? 0
-        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
-        return CGSize(width: proposal.width ?? width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for row in arrange(bounds.width, subviews) {
-            var x = bounds.minX
-            for i in row.items {
-                let s = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(s.width, bounds.width), height: s.height))
-                x += s.width + spacing
-            }
-            y += row.height + spacing
-        }
-    }
-
-    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
-
-    private func arrange(_ maxWidth: CGFloat, _ subviews: Subviews) -> [Row] {
-        var rows: [Row] = []
-        var row = Row()
-        for (i, v) in subviews.enumerated() {
-            let s = v.sizeThatFits(.unspecified)
-            let w = min(s.width, maxWidth)
-            if !row.items.isEmpty && row.width + spacing + w > maxWidth {
-                rows.append(row)
-                row = Row()
-            }
-            row.width += (row.items.isEmpty ? 0 : spacing) + w
-            row.height = max(row.height, s.height)
-            row.items.append(i)
-        }
-        if !row.items.isEmpty { rows.append(row) }
-        return rows
     }
 }

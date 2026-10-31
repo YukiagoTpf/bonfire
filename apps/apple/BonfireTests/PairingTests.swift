@@ -33,3 +33,9 @@ struct InboxTests {
         #expect(!inbox.take(URL(string: "https://hub.example.com")!))
     }
 }
+
+struct PreviewTests {
+    @Test func dropsMarkdownMarks() {
+        #expect(preview("## Done\n\n- **fixed** the `bug`\n```bash\nmake\n```") == "Done fixed the bug make")
+    }
+}

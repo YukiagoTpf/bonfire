@@ -26,105 +26,79 @@ final class Inbox {
     }
 }
 
-/// The app's window. Narrow (an iPhone, a narrow iPad window): one page at a
-/// time. Wide (an iPad): the sessions on the left, the open one on the right
-/// (docs/architecture.md §5.6).
+/// The app's window: the sessions list beside the open session. On an iPhone
+/// (and narrow iPad windows) the split view folds into a navigation stack
+/// (docs/architecture.md §5.5).
 struct RootView: View {
     let hubs: Hubs
     @Bindable var inbox: Inbox
 
-    @State private var isWide = false
-    @State private var adding = false
-    @State private var creating = false
-    /// The open session: "hubId|machine/env/session".
-    @State private var open: String?
-    @State private var path: [String] = []
+    private enum Sheet: String, Identifiable {
+        case pair, newSession
+        var id: String { rawValue }
+    }
+
+    /// The list's selection: "hubId|machine/env/session", with "#card" when
+    /// a card was tapped.
+    @State private var selection: String?
+    @State private var sheet: Sheet?
 
     var body: some View {
-        if hubs.hubs.isEmpty || adding || inbox.kindle != nil {
-            PairView(
-                hubs: hubs, incoming: inbox.kindle,
-                onDone: { adding = false; inbox.kindle = nil },
-                onCancel: hubs.hubs.isEmpty ? nil : { adding = false; inbox.kindle = nil }
-            )
-            .transition(.opacity)
-        } else {
-            panes
-                .onChange(of: inbox.warp, initial: true) { _, w in
-                    guard let w else { return }
-                    show(w)
-                    inbox.warp = nil
+        Group {
+            if hubs.hubs.isEmpty {
+                NavigationStack {
+                    PairView(hubs: hubs, incoming: inbox.kindle, onDone: { inbox.kindle = nil })
                 }
+            } else {
+                NavigationSplitView {
+                    HomeView(
+                        hubs: hubs, selection: $selection,
+                        onAddHub: { sheet = .pair },
+                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession } : nil
+                    )
+                    .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
+                } detail: {
+                    detail
+                }
+            }
+        }
+        .sheet(item: $sheet) { s in
+            switch s {
+            case .pair:
+                NavigationStack {
+                    PairView(hubs: hubs, incoming: inbox.kindle,
+                             onDone: { inbox.kindle = nil; sheet = nil },
+                             onCancel: { inbox.kindle = nil; sheet = nil })
+                }
+            case .newSession:
+                NewSessionSheet(hubs: hubs) { hub, key in
+                    sheet = nil
+                    selection = hub + "|" + key
+                }
+            }
+        }
+        .onChange(of: inbox.kindle) { _, k in
+            if k != nil && !hubs.hubs.isEmpty { sheet = .pair }
+        }
+        .onChange(of: inbox.warp, initial: true) { _, w in
+            guard let w else { return }
+            sheet = nil
+            selection = w
+            inbox.warp = nil
         }
     }
 
-    /// By the window's width, not the size class (docs/architecture.md §5.5):
-    /// a narrow iPad window gets the phone's layout, a wide iPhone the iPad's.
-    private var panes: some View {
-        GeometryReader { geo in
-            let wide = geo.size.width >= 600
-            Group {
-                if wide {
-                    HStack(spacing: 0) {
-                        home(selected: open)
-                            .frame(width: geo.size.width >= 1000 ? 400 : max(320, geo.size.width * 0.42))
-                        Rectangle().fill(Palette.separator).frame(width: 0.5).ignoresSafeArea()
-                        ZStack {
-                            if let open {
-                                detail(open, onBack: nil).id(open).transition(.opacity)
-                            } else {
-                                Text("选一个会话").font(.secondary).foregroundStyle(Palette.textTertiary)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(Palette.page)
-                            }
-                        }
-                        .animation(Motion.snappy, value: open)
-                    }
-                    .background(Palette.page)
-                } else {
-                    NavigationStack(path: $path) {
-                        home(selected: nil)
-                            .toolbar(.hidden, for: .navigationBar)
-                            .navigationDestination(for: String.self) { s in
-                                detail(s) { path.removeLast() }
-                                    .toolbar(.hidden, for: .navigationBar)
-                            }
-                    }
-                }
-            }
-            // The open session survives the window changing width.
-            .onChange(of: wide, initial: true) { _, w in
-                isWide = w
-                path = !w ? (open.map { [$0] } ?? []) : []
-            }
-            .onChange(of: path) { _, p in if !isWide { open = p.last } }
-        }
-    }
-
-    private func home(selected: String?) -> some View {
-        HomeView(
-            hubs: hubs,
-            onOpen: { hub, key in show(hub + "|" + key) },
-            onAddHub: { adding = true },
-            onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { creating = true } : nil,
-            selected: selected
-        )
-    }
-
-    @ViewBuilder private func detail(_ s: String, onBack: (() -> Void)?) -> some View {
-        let parts = s.split(separator: "|", maxSplits: 1).map(String.init)
+    @ViewBuilder private var detail: some View {
+        let open = selection?.split(separator: "#").first.map(String.init)
+        let parts = open?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
         if parts.count == 2, let hub = hubs.hub(parts[0]) {
-            SessionView(hubs: hubs, hub: hub, key: parts[1], onBack: onBack)
+            NavigationStack {
+                SessionView(hubs: hubs, hub: hub, key: parts[1])
+            }
+            .id(open)
         } else {
-            Text("这个会话不在了").font(.secondary).foregroundStyle(Palette.textTertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.page)
+            ContentUnavailableView("选一个会话", systemImage: "bubble.left.and.text.bubble.right",
+                                   description: Text("在左边点一个会话，在这里看它在做什么、回复它。"))
         }
-    }
-
-    private func show(_ s: String) {
-        creating = false
-        open = s
-        if !isWide { path = [s] }
     }
 }

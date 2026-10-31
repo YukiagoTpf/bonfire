@@ -3,26 +3,17 @@ import SwiftUI
 /// Opens a session: hub id, "machine/env/session".
 typealias OpenSession = (String, String) -> Void
 
-/// Row geometry: the text column starts after the dot.
-private let rowPad: CGFloat = 16
-private let dotColumn: CGFloat = 10
-private let textStart = rowPad + dotColumn + 12
-
-/// The home page: what needs you across all hubs, then every session by
-/// machine, in state order. `selected` ("hubId|key") marks the session open
-/// beside the list.
+/// The sessions list: what needs you across all hubs, then every session by
+/// machine, in state order (docs/architecture.md §6.3). The list's selection
+/// ("hubId|key") is the session open in the detail column.
 struct HomeView: View {
     let hubs: Hubs
-    let onOpen: OpenSession
-    let onAddHub: () -> Void
+    @Binding var selection: String?
+    var onAddHub: () -> Void
     var onNewSession: (() -> Void)?
     var onNotifySettings: (() -> Void)?
-    var selected: String?
 
-    @State private var now = nowMs()
-    /// Machines whose ended sessions are unfolded.
-    @State private var showEnded: Set<String> = []
-    @State private var nearTop = true
+    @State private var query = ""
 
     private var cards: [(Hub, Interaction)] {
         hubs.hubs.flatMap { h in h.fleet.pending.map { (h, $0) } }
@@ -31,67 +22,93 @@ struct HomeView: View {
     /// What moves when the list changes, for its animations.
     private var shape: [String] {
         cards.map { $0.1.id } + hubs.hubs.flatMap { h in h.fleet.sortedSessions.map { "\($0.ref.key)\($0.state.rawValue)\($0.hostStatus.rawValue)" } }
-            + showEnded.sorted() + hubs.hubs.map { "\($0.status)" }
+            + hubs.hubs.map { "\($0.status)" }
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    HomeHeader(hubs: hubs, onAddHub: onAddHub, onNewSession: onNewSession, onNotifySettings: onNotifySettings)
-                        .id("top")
-                    ForEach(hubs.hubs) { h in
-                        if let msg = banner(h) { Banner(text: msg).transition(.opacity) }
-                    }
-                    needsYou
-                    ForEach(hubs.hubs) { h in
-                        ForEach(machines(h), id: \.machineID) { m in
-                            machineSection(h, m)
-                        }
-                    }
-                    if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
-                        Text("还没有机器。在电脑上运行 bonfire kindle 把它加进来。")
-                            .font(.secondary).foregroundStyle(Palette.textSecondary)
-                            .padding(.vertical, Space.xxl)
+        List(selection: $selection) {
+            ForEach(hubs.hubs) { h in
+                if let msg = banner(h) {
+                    Section {
+                        Label(msg, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline).foregroundStyle(StateTone.working.text)
+                            .listRowBackground(StateTone.working.tint)
                     }
                 }
-                .padding(.horizontal, Space.xl)
-                .padding(.bottom, Space.xxxl)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
-                .animation(Motion.smooth, value: shape)
             }
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y < 240 } action: { nearTop = $1 }
-            // A new card goes on top; scrolled down a little, it would be missed.
-            .onChange(of: cards.count) { old, new in
-                if new > old && nearTop { withAnimation(Motion.smooth) { proxy.scrollTo("top", anchor: .top) } }
+            needsYou
+            ForEach(hubs.hubs) { h in
+                ForEach(machines(h), id: \.machineID) { m in
+                    MachineSection(hub: h, machine: m, query: query, multiHub: hubs.hubs.count > 1, hubs: hubs)
+                }
             }
         }
-        .background(Palette.page)
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
-                now = nowMs()
+        .listStyle(.insetGrouped)
+        .animation(.smooth, value: shape)
+        .overlay {
+            if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
+                ContentUnavailableView("还没有电脑", systemImage: "desktopcomputer",
+                                       description: Text("在电脑上运行 bonfire kindle 把它加进来。"))
             }
         }
+        .navigationTitle("Bonfire")
+        .navigationSubtitle(subtitle)
+        .searchable(text: $query, prompt: "搜索会话")
+        .refreshable { await hubs.refresh() }
+        .toolbar {
+            if let onNewSession {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("新建会话", systemImage: "plus", action: onNewSession)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("更多", systemImage: "ellipsis") {
+                    if let onNotifySettings {
+                        Button("通知", systemImage: "bell", action: onNotifySettings)
+                    }
+                    Button("添加 hub", systemImage: "plus.circle", action: onAddHub)
+                    Section {
+                        ForEach(hubs.hubs) { h in
+                            Button("移除 \(h.name)", systemImage: "minus.circle", role: .destructive) { hubs.remove(h.id) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var subtitle: String {
+        let machines = hubs.hubs.flatMap { $0.fleet.machines.values }
+        if !hubs.hubs.isEmpty && !hubs.hubs.contains(where: { $0.status.isOnline }) { return "正在连接…" }
+        if machines.isEmpty { return "还没有电脑" }
+        return "\(machines.filter(\.online).count)/\(machines.count) 台电脑在线"
     }
 
     @ViewBuilder private var needsYou: some View {
         let cards = cards
-        if !cards.isEmpty {
-            SectionHeader(text: "需要你处理") { CountBadge(n: cards.count, color: StateTone.needsYou.dot) }
-            ForEach(cards, id: \.1.id) { h, ix in
-                let s = h.fleet.sessions[ix.session.key]
-                NeedsYouCard(
-                    ix: ix,
-                    agent: s?.agent ?? "",
-                    sessionTitle: s?.displayTitle ?? ix.session.sessionID,
-                    place: h.fleet.machines[ix.session.machineID]?.name ?? "",
-                    onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) },
-                    onOpen: { onOpen(h.id, ix.session.key) }
-                )
-                .padding(.bottom, Space.m + Space.xxs)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity.combined(with: .scale(scale: 0.96))))
+        if !cards.isEmpty && query.isEmpty {
+            Section {
+                ForEach(cards, id: \.1.id) { h, ix in
+                    let s = h.fleet.sessions[ix.session.key]
+                    NeedsYouCard(
+                        ix: ix,
+                        agent: s?.agent ?? "",
+                        sessionTitle: s?.displayTitle ?? ix.session.sessionID,
+                        place: h.fleet.machines[ix.session.machineID]?.name ?? "",
+                        onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) }
+                    )
+                    .tag("\(h.id)|\(ix.session.key)#\(ix.id)")
+                }
+            } header: {
+                HStack(spacing: 6) {
+                    Text("需要你处理")
+                    Text("\(cards.count)")
+                        .font(.caption.weight(.bold)).foregroundStyle(.white)
+                        .contentTransition(.numericText(value: Double(cards.count)))
+                        .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+                        .background(StateTone.needsYou.dot, in: .capsule)
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).textCase(nil)
             }
         }
     }
@@ -100,45 +117,11 @@ struct HomeView: View {
         h.fleet.machines.values.sorted { a, b in a.online != b.online ? a.online : a.name < b.name }
     }
 
-    @ViewBuilder private func machineSection(_ h: Hub, _ m: Bonfire_V1_Machine) -> some View {
-        let sessions = h.fleet.sortedSessions.filter { $0.ref.machineID == m.machineID }
-        // Ended sessions pile up; they wait folded at the bottom.
-        let running = sessions.filter { $0.hostStatus != .notRunning }
-        let ended = sessions.filter { $0.hostStatus == .notRunning }
-        let fold = "\(h.id)-\(m.machineID)"
-        let unfolded = showEnded.contains(fold)
-        let rows = running + (unfolded ? ended : [])
-        let envs = h.fleet.envs.values.filter { $0.machineID == m.machineID }.sorted { $0.envID < $1.envID }
-
-        MachineHeader(machine: m, envs: envs, running: running, hubName: hubs.hubs.count > 1 ? h.name : "")
-        VStack(spacing: 0) {
-            if rows.isEmpty && ended.isEmpty {
-                Text("没有会话").font(.caption).foregroundStyle(Palette.textTertiary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, rowPad).padding(.vertical, 14)
-            }
-            ForEach(Array(rows.enumerated()), id: \.element.ref.key) { i, s in
-                SessionRow(session: s, now: now, first: i == 0, selected: selected == "\(h.id)|\(s.ref.key)") {
-                    onOpen(h.id, s.ref.key)
-                }
-                .transition(.opacity)
-            }
-            if !ended.isEmpty {
-                EndedRow(count: ended.count, open: unfolded, first: rows.isEmpty) {
-                    if unfolded { showEnded.remove(fold) } else { showEnded.insert(fold) }
-                }
-            }
-        }
-        .background(Palette.card, in: .rect(cornerRadius: Radius.card))
-        .clipShape(.rect(cornerRadius: Radius.card))
-    }
-
-    /// Why a hub is not live, once that has lasted 5 s (docs/protocol.md §3.2).
+    /// Why a hub is not live (docs/protocol.md §3.2).
     private func banner(_ h: Hub) -> String? {
         switch h.status {
-        case .offline(let since, _):
-            // Read with `now`, so the banner comes on the next tick at the latest.
-            return Date().timeIntervalSince(since) > 5 && now > 0 ? "\(h.name) 连不上，显示的是缓存的内容" : nil
+        case .offline:
+            return "\(h.name) 连不上，显示的是缓存的内容"
         case .rejected(let code):
             switch code {
             case CloseCode.auth: return "\(h.name) 不认这台设备了，请重新配对"
@@ -152,65 +135,70 @@ struct HomeView: View {
     }
 }
 
-/// The title, how many computers answer, and the page's actions.
-private struct HomeHeader: View {
+/// A machine's sessions: running ones in state order, ended ones folded.
+private struct MachineSection: View {
+    let hub: Hub
+    let machine: Bonfire_V1_Machine
+    let query: String
+    let multiHub: Bool
     let hubs: Hubs
-    let onAddHub: () -> Void
-    let onNewSession: (() -> Void)?
-    let onNotifySettings: (() -> Void)?
+
+    @State private var showEnded = false
 
     var body: some View {
-        let machines = hubs.hubs.flatMap { $0.fleet.machines.values }
-        let online = machines.filter(\.online).count
-        let connected = hubs.hubs.contains { $0.status.isOnline }
-        HStack(spacing: Space.m) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Bonfire").font(.display).foregroundStyle(Palette.text)
-                Text(!connected && !hubs.hubs.isEmpty ? "正在连接…" : machines.isEmpty ? "还没有电脑" : "\(online)/\(machines.count) 台电脑在线")
-                    .font(.caption).foregroundStyle(Palette.textSecondary)
-                    .contentTransition(.numericText())
-                    .animation(Motion.snappy, value: online)
-            }
-            .padding(.leading, Space.xs)
-            Spacer()
-            if let onNewSession {
-                RoundIcon(systemName: "plus", label: "新建会话", action: onNewSession)
-            }
-            Menu {
-                if let onNotifySettings {
-                    Button("通知", systemImage: "bell", action: onNotifySettings)
+        let sessions = hub.fleet.sortedSessions.filter { $0.ref.machineID == machine.machineID && matches($0) }
+        let running = sessions.filter { $0.hostStatus != .notRunning }
+        let ended = sessions.filter { $0.hostStatus == .notRunning }
+        if query.isEmpty || !sessions.isEmpty {
+            Section {
+                if sessions.isEmpty {
+                    Text("没有会话").font(.subheadline).foregroundStyle(.tertiary)
                 }
-                Button("添加 hub", systemImage: "plus", action: onAddHub)
-                ForEach(hubs.hubs) { h in
-                    Button("移除 \(h.name)", systemImage: "minus.circle", role: .destructive) { hubs.remove(h.id) }
+                ForEach(running, id: \.ref.key) { row($0) }
+                if !ended.isEmpty {
+                    // Searching shows them all.
+                    DisclosureGroup(isExpanded: query.isEmpty ? $showEnded : .constant(true)) {
+                        ForEach(ended, id: \.ref.key) { row($0) }
+                    } label: {
+                        Text(showEnded ? "未运行的会话" : "还有 \(ended.count) 个未运行")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Palette.text)
-                    .frame(width: 40, height: 40)
-                    .background(Palette.card, in: .circle)
+            } header: {
+                MachineHeader(machine: machine, envs: envs, running: running, hubName: multiHub ? hub.name : "")
             }
-            .accessibilityLabel("菜单")
         }
-        .padding(.top, Space.l)
-        .padding(.bottom, Space.xs)
+    }
+
+    private var envs: [Bonfire_V1_Env] {
+        hub.fleet.envs.values.filter { $0.machineID == machine.machineID }.sorted { $0.envID < $1.envID }
+    }
+
+    private func matches(_ s: SessionSummary) -> Bool {
+        query.isEmpty || [s.displayTitle, s.workspaceName, s.cwd, s.lastText].contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func row(_ s: SessionSummary) -> some View {
+        SessionRow(session: s)
+            .tag("\(hub.id)|\(s.ref.key)")
+            .swipeActions(edge: .leading) {
+                if s.state == .unread {
+                    Button("已看", systemImage: "checkmark") { hubs.markSeen(hub.id, key: s.ref.key) }
+                        .tint(StateTone.unread.dot)
+                }
+            }
+            .contextMenu {
+                if s.state == .unread {
+                    Button("标为已看", systemImage: "checkmark.circle") { hubs.markSeen(hub.id, key: s.ref.key) }
+                }
+                if !s.cwd.isEmpty {
+                    Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }
+                }
+            }
     }
 }
 
-private struct Banner: View {
-    let text: String
-
-    var body: some View {
-        Text(text).font(.caption).foregroundStyle(StateTone.working.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Space.l).padding(.vertical, Space.m + Space.xxs)
-            .background(StateTone.working.dot.opacity(0.14), in: .rect(cornerRadius: 12))
-            .padding(.top, Space.m)
-    }
-}
-
-/// A machine above its card: name, how it is, and what its sessions are doing.
+/// A machine above its sessions: name, how it is, and what its sessions are doing.
 private struct MachineHeader: View {
     let machine: Bonfire_V1_Machine
     let envs: [Bonfire_V1_Env]
@@ -218,11 +206,11 @@ private struct MachineHeader: View {
     let hubName: String
 
     var body: some View {
-        HStack(spacing: Space.m) {
-            Image(systemName: "desktopcomputer").font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(machine.online ? Palette.text : Palette.textTertiary)
-            Text(machine.name).font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(machine.online ? Palette.text : Palette.textSecondary).lineLimit(1)
+        HStack(spacing: 6) {
+            Label(machine.name, systemImage: "desktopcomputer")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(machine.online ? .primary : .secondary)
+                .lineLimit(1)
             if !hubName.isEmpty { Tag(hubName) }
             if !machine.online {
                 Tag("离线")
@@ -234,17 +222,15 @@ private struct MachineHeader: View {
             ForEach([SessionState.needsYou, .working, .unread], id: \.self) { st in
                 let n = running.filter { $0.state == st }.count
                 if n > 0 {
-                    HStack(spacing: Space.xs) {
+                    HStack(spacing: 3) {
                         Circle().fill(StateTone.of(st).dot).frame(width: 7, height: 7)
-                        Text("\(n)").font(.label).foregroundStyle(Palette.textSecondary)
+                        Text("\(n)").font(.caption).foregroundStyle(.secondary)
                             .contentTransition(.numericText(value: Double(n)))
                     }
                 }
             }
         }
-        .padding(.horizontal, Space.xs)
-        .padding(.top, Space.xxl)
-        .padding(.bottom, Space.m)
+        .textCase(nil)
     }
 
     @ViewBuilder private func envTag(_ e: Bonfire_V1_Env) -> some View {
@@ -258,90 +244,52 @@ private struct MachineHeader: View {
     }
 }
 
-/// A session in its machine's card: the dot, the title, where it runs and its
-/// last words. Only "needs you" is spelled out; the dot says the rest, and
-/// unread makes the title bold.
+/// A session row: the dot, the title, where it runs and its last words.
+/// Only "needs you" is spelled out; the dot says the rest, and unread makes
+/// the title bold.
 struct SessionRow: View {
     let session: SessionSummary
-    let now: Int64
-    let first: Bool
-    var selected = false
-    let action: () -> Void
 
     var body: some View {
         let s = session
         let loud = s.state == .unread || s.state == .needsYou
-        Button(action: action) {
-            VStack(spacing: 0) {
-                if !first { Hairline(leading: textStart) }
-                HStack(alignment: .top, spacing: 12) {
-                    StateDot(state: s.state, size: 9).frame(width: dotColumn, height: 20)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: Space.m) {
-                            Text(s.displayTitle).font(.system(size: 16, weight: loud ? .bold : .medium))
-                                .foregroundStyle(s.state == .offline ? Palette.textSecondary : Palette.text).lineLimit(1)
-                            Spacer(minLength: 0)
-                            Text(ago(s.updatedAtMs, now: now)).font(.label).foregroundStyle(Palette.textTertiary)
-                        }
-                        HStack(spacing: Space.s) {
-                            if s.state == .needsYou {
-                                Text("需要你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
-                                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(StateTone.needsYou.text)
-                            }
-                            Text([agentLabel(s.agent), s.workspaceName].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.label).foregroundStyle(Palette.textSecondary).lineLimit(1)
-                        }
-                        let last = s.lastText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !last.isEmpty {
-                            Text(last).font(.caption).foregroundStyle(Palette.textSecondary).lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            StateDot(state: s.state, size: 9)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(s.displayTitle).font(.body.weight(loud ? .bold : .medium))
+                        .foregroundStyle(s.state == .offline ? .secondary : .primary).lineLimit(1)
+                    Spacer(minLength: 4)
+                    TimelineView(.everyMinute) { _ in
+                        Text(ago(s.updatedAtMs)).font(.caption).foregroundStyle(.tertiary)
                     }
                 }
-                .padding(.horizontal, rowPad)
-                .padding(.vertical, 12)
-            }
-            .background(selected ? Palette.pressed : Palette.card)
-            .contentShape(.rect)
-        }
-        .buttonStyle(RowStyle())
-    }
-}
-
-/// A row darkens while pressed.
-struct RowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .overlay(Palette.pressed.opacity(configuration.isPressed ? 0.6 : 0).allowsHitTesting(false))
-    }
-}
-
-/// The fold at the bottom of a card for sessions that no longer run.
-private struct EndedRow: View {
-    let count: Int
-    let open: Bool
-    let first: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 0) {
-                if !first { Hairline(leading: textStart) }
-                HStack(spacing: Space.m) {
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Palette.textTertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .frame(width: dotColumn + 4)
-                    Text(open ? "收起未运行的会话" : "还有 \(count) 个未运行").font(.caption).foregroundStyle(Palette.textSecondary)
-                    Spacer()
+                HStack(spacing: 6) {
+                    if s.state == .needsYou {
+                        Text("需要你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
+                            .font(.caption.weight(.semibold)).foregroundStyle(StateTone.needsYou.text)
+                    }
+                    Text([agentLabel(s.agent), s.workspaceName].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .padding(.horizontal, rowPad - 2)
-                .frame(height: 44)
+                let last = preview(s.lastText)
+                if !last.isEmpty {
+                    Text(last).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
-            .background(Palette.card)
-            .contentShape(.rect)
         }
-        .buttonStyle(RowStyle())
-        .animation(Motion.snappy, value: open)
+        .padding(.vertical, 2)
     }
+}
+
+/// An agent's last words as one plain paragraph: no Markdown marks, no breaks.
+func preview(_ markdown: String) -> String {
+    let lines = markdown.split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty && !$0.hasPrefix("```") }
+        .map { $0.replacing(/^(#+|[-*+>]|\d+\.)\s+/, with: "") }
+    let text = lines.joined(separator: " ")
+    let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    return (try? AttributedString(markdown: text, options: opts)).map { String($0.characters) } ?? text
 }

@@ -44,7 +44,9 @@ enum LinkStatus: Equatable {
 /// subscribe, and reconnects with backoff until stopped or rejected.
 @Observable
 final class HubLink {
-    private(set) var status: LinkStatus = .connecting
+    private(set) var status: LinkStatus = .connecting {
+        didSet { for l in statusListeners.values { l.yield(status) } }
+    }
 
     @ObservationIgnored private let url: String
     @ObservationIgnored private let token: String
@@ -57,6 +59,7 @@ final class HubLink {
     @ObservationIgnored private var ids: UInt64 = 0
     @ObservationIgnored private var pending: [UInt64: CheckedContinuation<Envelope, Error>] = [:]
     @ObservationIgnored private var listeners: [UUID: AsyncStream<Envelope>.Continuation] = [:]
+    @ObservationIgnored private var statusListeners: [UUID: AsyncStream<LinkStatus>.Continuation] = [:]
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var wake: CheckedContinuation<Bool, Never>?
@@ -92,6 +95,18 @@ final class HubLink {
         listeners[id] = cont
         cont.onTermination = { [weak self] _ in
             Task { @MainActor in self?.listeners[id] = nil }
+        }
+        return stream
+    }
+
+    /// The status now and on every change.
+    func statuses() -> AsyncStream<LinkStatus> {
+        let id = UUID()
+        let (stream, cont) = AsyncStream.makeStream(of: LinkStatus.self, bufferingPolicy: .bufferingNewest(1))
+        statusListeners[id] = cont
+        cont.yield(status)
+        cont.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.statusListeners[id] = nil }
         }
         return stream
     }

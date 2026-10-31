@@ -5,7 +5,8 @@ import XCTest
 ///
 ///   launch             (re)launch the app; TEST_RUNNER_OPEN, if set, is a
 ///                      bonfire:// link it opens on start
-///   tap:<label>        tap the element with this label or identifier
+///   tap:<label>        tap the element with this label or identifier (or, failing
+///                      that, whose label contains it)
 ///   tapxy:<x>,<y>      tap at a point (in points from the top left)
 ///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
 ///   type:<text>        type into the focused field
@@ -70,7 +71,11 @@ final class Driver: XCTestCase {
     }
 
     private func element(_ app: XCUIApplication, _ label: String) throws -> XCUIElement {
-        let candidates = [app.buttons[label], app.staticTexts[label], app.descendants(matching: .any)[label]]
+        // Exact first; list rows read their texts as one label, so then by part.
+        let contains = NSPredicate(format: "label CONTAINS %@", label)
+        let candidates = [app.buttons[label], app.staticTexts[label], app.descendants(matching: .any)[label],
+                          app.buttons.matching(contains).firstMatch, app.cells.matching(contains).firstMatch,
+                          app.descendants(matching: .any).matching(contains).firstMatch]
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
             if let e = candidates.first(where: { $0.exists && $0.isHittable }) { return e }

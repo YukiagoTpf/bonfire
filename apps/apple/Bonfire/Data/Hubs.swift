@@ -123,6 +123,22 @@ final class Hubs {
         }
     }
 
+    /// Pull to refresh: reconnect now, and wait a little for the hubs.
+    func refresh() async {
+        for h in hubs {
+            h.link.start()
+            h.link.kick()
+        }
+        for _ in 0..<25 where !hubs.allSatisfy({ $0.status.isOnline }) {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    /// Marks a session seen without opening it.
+    func markSeen(_ hubId: String, key: String) {
+        hub(hubId)?.link.send(.with { $0.markSeen = .with { $0.session = SessionRef(key: key) } })
+    }
+
     /// Tells every connected hub about this device's pushes again.
     func refreshPush() {
         guard let r = registerPush else { return }

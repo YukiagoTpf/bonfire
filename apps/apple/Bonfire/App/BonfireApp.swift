@@ -12,7 +12,7 @@ struct BonfireApp: App {
         WindowGroup {
             RootView(hubs: hubs, inbox: inbox)
                 .onOpenURL { inbox.take($0) }
-                .animation(Motion.smooth, value: hubs.hubs.isEmpty)
+                .animation(.smooth, value: hubs.hubs.isEmpty)
                 #if DEBUG
                 // Tests open links without the system's "open in" prompt:
                 // SIMCTL_CHILD_BONFIRE_OPEN=bonfire://... xcrun simctl launch ...

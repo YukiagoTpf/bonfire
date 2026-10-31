@@ -152,7 +152,7 @@ private class Tally(steps: List<Step>) {
     init {
         for (s in steps) {
             when (s.kind) {
-                StepKind.STEP_KIND_TOOLS -> if (s.tools.isEmpty()) {
+                StepKind.STEP_KIND_TOOLS -> if (s.tools.isEmpty() && s.count > 0) {
                     // From a daemon that does not tell kinds apart.
                     tools[ToolKind.TOOL_KIND_OTHER] = (tools[ToolKind.TOOL_KIND_OTHER] ?: 0) + s.count
                 } else {
@@ -317,8 +317,7 @@ private fun WorkGroup(w: Segment.Work, cwd: String, items: Map<Long, Item>, expa
                     tally.tools.entries.joinToString(" · ") { (k, n) -> "${toolKindName(k)} $n" }.ifBlank { null },
                     tally.thinking.takeIf { it > 0 }?.let { "思考 $it" },
                     w.steps.count { it.kind == StepKind.STEP_KIND_NOTICE }.takeIf { it > 0 }?.let { "通知 $it" },
-                    if (!live && ms >= 1_000) duration(ms) else null,
-                ).joinToString(" · "),
+                ).ifEmpty { listOf("查看步骤") }.plus(listOfNotNull(if (!live && ms >= 1_000) duration(ms) else null)).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary, modifier = Modifier.size(16.dp).rotate(chevron))

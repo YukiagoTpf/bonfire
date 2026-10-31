@@ -1,0 +1,537 @@
+import SwiftUI
+import UIKit
+
+/*
+ * A turn as the agent went through it (docs/features.md §3.8,
+ * docs/ui-polish.md U1, U2, U3, U5): every answer in order, the work
+ * between two answers folded into one line that opens on its steps, what
+ * the agent does right now while it runs, and chips that sum the turn up.
+ */
+
+typealias Step = Bonfire_V1_Step
+typealias ToolKind = Bonfire_V1_ToolKind
+
+/// A turn's content, in order.
+private enum Segment: Identifiable {
+    case words(Step)
+    /// Tool calls, thoughts and notices between two answers.
+    case work([Step])
+
+    var id: String {
+        switch self {
+        case .words(let s): "a\(s.seqFrom)"
+        case .work(let steps): "w\(steps[0].seqFrom)"
+        }
+    }
+
+    static func of(_ t: Turn) -> [Segment] {
+        // Folded before turns carried every answer: the work, then the last one.
+        if !t.steps.contains(where: { $0.kind == .text && !$0.text.isEmpty }) {
+            var out: [Segment] = []
+            var work = t.steps
+            while work.last?.kind == .text { work.removeLast() }
+            if !work.isEmpty { out.append(.work(work)) }
+            if !t.answer.isEmpty {
+                out.append(.words(.with { $0.kind = .text; $0.text = t.answer; $0.seqFrom = t.seqTo; $0.seqTo = t.seqTo }))
+            }
+            return out
+        }
+        var out: [Segment] = []
+        var work: [Step] = []
+        for s in t.steps {
+            if s.kind == .text {
+                // Folded before the hub kept the words: nothing to show.
+                if s.text.isEmpty { continue }
+                if !work.isEmpty { out.append(.work(work)); work = [] }
+                out.append(.words(s))
+            } else {
+                work.append(s)
+            }
+        }
+        if !work.isEmpty { out.append(.work(work)) }
+        return out
+    }
+}
+
+/// Tool calls by kind, and thoughts, over some steps.
+private struct Tally {
+    struct Count: Identifiable {
+        let kind: ToolKind
+        var n: Int
+        var id: Int { kind.rawValue }
+    }
+
+    var tools: [Count] = []
+    var thinking = 0
+    var notices = 0
+    var calls: Int { tools.reduce(0) { $0 + $1.n } }
+
+    init(_ steps: [Step]) {
+        func add(_ k: ToolKind, _ n: Int) {
+            if let i = tools.firstIndex(where: { $0.kind == k }) { tools[i].n += n } else { tools.append(Count(kind: k, n: n)) }
+        }
+        for s in steps {
+            switch s.kind {
+            case .tools:
+                // From a daemon that does not tell kinds apart.
+                if s.tools.isEmpty && s.count > 0 { add(.other, Int(s.count)) }
+                for c in s.tools { add(c.kind, Int(c.count)) }
+            case .thinking: thinking += Int(s.count)
+            case .notice: notices += 1
+            default: break
+            }
+        }
+    }
+
+    func has(_ k: ToolKind) -> Bool { tools.contains { $0.kind == k } }
+}
+
+func toolSymbol(_ k: ToolKind) -> String {
+    switch k {
+    case .read: "doc.text"
+    case .edit: "pencil"
+    case .run: "apple.terminal"
+    case .search: "magnifyingglass"
+    case .web: "globe"
+    case .agent: "person.2"
+    case .tasks: "checklist"
+    case .unspecified: "lightbulb"
+    default: "wrench.and.screwdriver"
+    }
+}
+
+/// A kind of tool call, short: "跑命令".
+func toolKindName(_ k: ToolKind) -> String {
+    switch k {
+    case .read: "读文件"
+    case .edit: "改代码"
+    case .run: "跑命令"
+    case .search: "搜索"
+    case .web: "上网"
+    case .agent: "子 agent"
+    case .tasks: "待办"
+    default: "其它工具"
+    }
+}
+
+/// A turn's calls of one kind, as a chip: "跑了 2 条命令" (docs/ui-polish.md U5).
+func toolKindChip(_ k: ToolKind, _ n: Int) -> String {
+    switch k {
+    case .read: "读了 \(n) 个文件"
+    case .edit: "改了 \(n) 处"
+    case .run: "跑了 \(n) 条命令"
+    case .search: "搜了 \(n) 次"
+    case .web: "上网 \(n) 次"
+    case .agent: "子 agent \(n) 个"
+    case .tasks: "待办 \(n) 次"
+    default: "其它工具 \(n) 次"
+    }
+}
+
+/// What the agent is doing (docs/ui-polish.md U1): a tool call in flight,
+/// or, with none, thinking.
+func activityLabel(_ k: ToolKind, _ about: String) -> String {
+    switch k {
+    case .unspecified: "思考中"
+    case .read: "读 \(fileName(about))"
+    case .edit: "改 \(fileName(about))"
+    case .run: "运行 \(about)"
+    case .search: "搜索 \(about)"
+    case .web: "上网查 \(about)"
+    case .agent: "子 agent：\(about)"
+    case .tasks: "更新待办"
+    default: "调用 \(about)"
+    }
+}
+
+/// The last part of a path.
+func fileName(_ path: String) -> String {
+    let last = path.split(separator: "/").last.map(String.init) ?? ""
+    return last.isEmpty ? path : last
+}
+
+/// A path inside the session's directory, relative to it.
+func relPath(_ path: String, _ cwd: String) -> String {
+    let dir = cwd.hasSuffix("/") ? String(cwd.dropLast()) : cwd
+    return !dir.isEmpty && path.hasPrefix(dir + "/") ? String(path.dropFirst(dir.count + 1)) : path
+}
+
+/// One turn. [open] holds which of its work lines are opened; [loadItems]
+/// fetches a range's items for them; [onQuote] puts an answer into the box.
+struct TurnView<B: View>: View {
+    let turn: Turn
+    let cwd: String
+    let items: [UInt64: Item]
+    @Binding var open: Set<String>
+    let loadItems: (UInt64, UInt64) async -> Void
+    let onQuote: (String) -> Void
+    @ViewBuilder let bubble: (String, String?) -> B
+
+    var body: some View {
+        let t = turn
+        let running = t.state == .running
+        let segs = Segment.of(t)
+        let lastWords = segs.lastIndex { if case .words = $0 { true } else { false } }
+        VStack(alignment: .leading, spacing: 10) {
+            if !t.prompt.isEmpty { bubble(t.prompt, nil) }
+            ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
+                // Sent while it worked and taken in midway: before the answer
+                // to it, as far as the transcript lets us tell.
+                if i == lastWords && !running { interjections }
+                switch seg {
+                case .words(let s):
+                    Words(step: s, items: items, last: i == lastWords && !running, onQuote: onQuote) {
+                        Task { await loadItems(s.seqFrom, s.seqFrom) }
+                    }
+                case .work(let steps):
+                    WorkGroup(steps: steps, cwd: cwd, items: items, expanded: open.contains(key(seg)),
+                              live: running && i == segs.count - 1) { toggle(seg, steps) }
+                }
+            }
+            if running || lastWords == nil { interjections }
+            if running { Activity(turn: t) }
+            if t.state == .interrupted {
+                Tag("被中断", color: StateTone.needsYou.text, fill: StateTone.needsYou.tint)
+            }
+            if !running {
+                Summary(turn: t, cwd: cwd) { kind in
+                    // A chip opens the work lines with that kind of call.
+                    for seg in segs {
+                        if case .work(let steps) = seg, Tally(steps).has(kind), !open.contains(key(seg)) { toggle(seg, steps) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var interjections: some View {
+        ForEach(Array(turn.interjections.enumerated()), id: \.offset) { _, text in bubble(text, "中途补充") }
+    }
+
+    private func key(_ seg: Segment) -> String { turn.turnID + seg.id }
+
+    private func toggle(_ seg: Segment, _ steps: [Step]) {
+        let k = key(seg)
+        withAnimation(.snappy) {
+            if open.contains(k) { open.remove(k) } else { open.insert(k) }
+        }
+        if open.contains(k), let first = steps.first, let last = steps.last {
+            Task { await loadItems(first.seqFrom, last.seqTo) }
+        }
+    }
+}
+
+/// An answer. A long one shows its first part until asked for the rest.
+private struct Words: View {
+    let step: Step
+    let items: [UInt64: Item]
+    let last: Bool
+    let onQuote: (String) -> Void
+    let onMore: () -> Void
+
+    var body: some View {
+        let full = step.textFullSize > 0 ? items[step.seqFrom].map(\.text).flatMap { $0.count > step.text.count ? $0 : nil } : nil
+        let text = full ?? step.text
+        VStack(alignment: .leading, spacing: 6) {
+            Markdown(text: text).textSelection(.enabled)
+            if step.textFullSize > 0 && full == nil {
+                Button("显示全部", action: onMore).font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+            }
+            if last { AnswerActions(text: text, onQuote: onQuote) }
+        }
+    }
+}
+
+/// Under an answer: copy, share, quote it in a reply (docs/ui-polish.md U3).
+private struct AnswerActions: View {
+    let text: String
+    let onQuote: (String) -> Void
+    @State private var copied = 0
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Button("复制", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
+                UIPasteboard.general.string = text
+                copied += 1
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    copied = 0
+                }
+            }
+            .contentTransition(.symbolEffect(.replace))
+            ShareLink(item: text) { Label("分享", systemImage: "square.and.arrow.up") }
+            Button("引用回复", systemImage: "quote.bubble") { onQuote(text) }
+        }
+        .labelStyle(.iconOnly)
+        .font(.footnote)
+        .foregroundStyle(.tertiary)
+        .buttonStyle(.borderless)
+        .sensoryFeedback(.success, trigger: copied) { _, new in new > 0 }
+        .animation(.snappy, value: copied)
+    }
+}
+
+/// The work between two answers: "跑命令 2 · 读文件 5 · 思考 1 · 1 分 3 秒 ›",
+/// opening on its steps along a thin rule.
+private struct WorkGroup: View {
+    let steps: [Step]
+    let cwd: String
+    let items: [UInt64: Item]
+    let expanded: Bool
+    let live: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        let tally = Tally(steps)
+        // Steps folded before the hub kept times have none.
+        let start = steps.first?.startedAtMs ?? 0, end = steps.last?.endedAtMs ?? 0
+        let ms = start > 0 && end > start ? end - start : 0
+        var parts = tally.tools.map { "\(toolKindName($0.kind)) \($0.n)" }
+        if tally.thinking > 0 { parts.append("思考 \(tally.thinking)") }
+        if tally.notices > 0 { parts.append("通知 \(tally.notices)") }
+        if parts.isEmpty { parts.append("查看步骤") }
+        if !live && ms >= 1000 { parts.append(duration(ms)) }
+        return VStack(alignment: .leading, spacing: 8) {
+            Button(action: onToggle) {
+                HStack(spacing: 6) {
+                    Image(systemName: toolSymbol(tally.tools.first?.kind ?? .unspecified)).foregroundStyle(.tertiary)
+                    Text(parts.joined(separator: " · ")).lineLimit(2)
+                    Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                HStack(alignment: .top, spacing: 12) {
+                    Capsule().fill(.separator).frame(width: 2)
+                    VStack(alignment: .leading, spacing: 10) { calls }
+                }
+                .padding(.leading, 4)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    @ViewBuilder private var calls: some View {
+        let from = steps.first?.seqFrom ?? 0, to = max(from, steps.last?.seqTo ?? 0)
+        let inGroup = (from...to).compactMap { items[$0] }
+        let results = Dictionary(inGroup.filter { $0.kind == .toolResult && !$0.toolUseID.isEmpty }.map { ($0.toolUseID, $0) },
+                                 uniquingKeysWith: { a, _ in a })
+        let paired = Set(inGroup.filter { $0.kind == .toolUse }.compactMap { results[$0.toolUseID]?.seq })
+        if inGroup.isEmpty { ProgressView().controlSize(.small) }
+        ForEach(inGroup.filter { !paired.contains($0.seq) }, id: \.seq) { it in
+            if it.kind == .toolUse {
+                ToolCall(use: it, result: results[it.toolUseID], cwd: cwd)
+            } else {
+                StepItem(item: it)
+            }
+        }
+    }
+}
+
+/// One tool call with its result: an icon for its kind, what it is about,
+/// how long it took. Opening it shows its input and output.
+private struct ToolCall: View {
+    let use: Item
+    let result: Item?
+    let cwd: String
+    @State private var open = false
+
+    var body: some View {
+        let failed = result?.isError == true
+        // Commands' output is worth a glance; a file's content is not.
+        let showResult = open || failed || (use.toolKind == .run && result != nil)
+        let ms = result.map { $0.tsMs > 0 && use.tsMs > 0 ? $0.tsMs - use.tsMs : 0 } ?? 0
+        let about = relPath(use.toolSummary, cwd)
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: toolSymbol(use.toolKind)).font(.caption).foregroundStyle(.secondary)
+                    Text(about.isEmpty ? use.toolName : about).font(.mono).lineLimit(open ? 12 : 2)
+                    if use.linesAdded + use.linesRemoved > 0 {
+                        Text("+\(use.linesAdded) −\(use.linesRemoved)").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if ms >= 1000 { Text(duration(ms)).font(.caption2).foregroundStyle(.tertiary) }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if open && !use.toolInput.isEmpty && use.toolInput != use.toolSummary {
+                Text(use.toolInput).font(.mono).foregroundStyle(.secondary).lineLimit(12)
+            }
+            if showResult, let r = result, !r.text.isEmpty {
+                Text(r.text).font(.mono).foregroundStyle(failed ? StateTone.needsYou.text : .secondary).lineLimit(open ? 40 : 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
+            }
+        }
+    }
+}
+
+/// A step that is not a tool call: a thought, a notice, a message, an image.
+private struct StepItem: View {
+    let item: Item
+
+    var body: some View {
+        let it = item
+        switch it.kind {
+        case .text:
+            Text((it.role == .user ? "你：" : "") + it.text).font(.footnote).lineLimit(12)
+        case .thinking:
+            Label { Text(it.text.isEmpty ? "（思考）" : it.text).italic().lineLimit(6) } icon: { Image(systemName: "lightbulb") }
+                .font(.footnote).foregroundStyle(.secondary)
+        case .toolResult:
+            if !it.text.isEmpty {
+                Text(it.text).font(.mono).foregroundStyle(it.isError ? StateTone.needsYou.text : .secondary).lineLimit(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
+            }
+        case .notice:
+            Label(noticeLabel(it.noticeKind) + (it.text.isEmpty ? "" : "：" + it.text), systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+        case .image:
+            Label("图片", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+func noticeLabel(_ kind: String) -> String {
+    switch kind {
+    case "interrupted": "被中断"
+    case "compacted": "上下文已压缩"
+    case "task_notification": "后台任务"
+    case "api_error": "API 出错"
+    case "local_command": "本地命令"
+    case "away_summary": "离开期间"
+    default: kind
+    }
+}
+
+/// While the turn runs: what the agent does now and for how long, a light
+/// sweeping across the words (docs/ui-polish.md U1).
+private struct Activity: View {
+    let turn: Turn
+
+    var body: some View {
+        TimelineView(.animation) { ctx in
+            let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
+            let since = turn.activitySinceMs > 0 ? turn.activitySinceMs : turn.startedAtMs
+            let total = turn.startedAtMs > 0 ? now - turn.startedAtMs : 0
+            let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
+            HStack(spacing: 6) {
+                Image(systemName: toolSymbol(turn.activityKind))
+                    .foregroundStyle(StateTone.working.dot)
+                    .symbolEffect(.pulse)
+                Text(activityLabel(turn.activityKind, turn.activity) + (since > 0 && now - since >= 1000 ? " · \(duration(now - since))" : ""))
+                    .lineLimit(1)
+                    .textRenderer(Shimmer(phase: phase))
+                if total >= 60_000 {
+                    Text("共 \(duration(total))").foregroundStyle(.tertiary)
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Draws text glyph by glyph, brighter where the sweep is.
+private struct Shimmer: TextRenderer {
+    var phase: Double
+
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        let width = layout.reduce(0) { max($0, $1.typographicBounds.rect.maxX) }
+        let band = max(40, width * 0.3)
+        let x = phase * (width + 2 * band) - band
+        for line in layout {
+            for run in line {
+                for glyph in run {
+                    let d = abs(glyph.typographicBounds.rect.midX - x)
+                    var c = ctx
+                    c.opacity = 0.55 + 0.45 * max(0, 1 - d / band)
+                    c.draw(glyph)
+                }
+            }
+        }
+    }
+}
+
+/// A finished turn summed up in chips: "改了 3 个文件 +42 −7", "跑了 2 条命令",
+/// and how long it took (docs/ui-polish.md U5). The edits chip lists the
+/// files; the others open the work with that kind of call.
+private struct Summary: View {
+    let turn: Turn
+    let cwd: String
+    let onKind: (ToolKind) -> Void
+    @State private var files = false
+
+    var body: some View {
+        let t = turn
+        let tally = Tally(t.steps)
+        if tally.calls == 0 && t.edits.isEmpty {
+            if t.stats.durationMs >= 60_000 {
+                Text(duration(t.stats.durationMs)).font(.caption).foregroundStyle(.tertiary)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                FlowLayout(spacing: 6) {
+                    if !t.edits.isEmpty {
+                        let added = t.edits.reduce(0) { $0 + Int($1.linesAdded) }
+                        let removed = t.edits.reduce(0) { $0 + Int($1.linesRemoved) }
+                        Chip(symbol: "pencil", label: "改了 \(t.edits.count) 个文件 +\(added) −\(removed)", on: files) {
+                            withAnimation(.snappy) { files.toggle() }
+                        }
+                    }
+                    ForEach(tally.tools.filter { !($0.kind == .edit && !t.edits.isEmpty) }) { c in
+                        Chip(symbol: toolSymbol(c.kind), label: toolKindChip(c.kind, c.n), on: false) { onKind(c.kind) }
+                    }
+                    if t.stats.durationMs >= 1000 {
+                        Text(duration(t.stats.durationMs)).font(.caption).foregroundStyle(.tertiary).padding(.vertical, 4)
+                    }
+                }
+                if files {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(t.edits, id: \.path) { e in
+                            let path = relPath(e.path, cwd)
+                            let dir = String(path.dropLast(fileName(path).count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                            HStack(spacing: 6) {
+                                Text(fileName(path)).font(.mono)
+                                Text(dir).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
+                                Spacer(minLength: 4)
+                                Text("+\(e.linesAdded) −\(e.linesRemoved)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        }
+    }
+}
+
+private struct Chip: View {
+    let symbol: String
+    let label: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(label, systemImage: symbol)
+                .font(.caption)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(on ? Color(uiColor: .systemFill) : Color(uiColor: .tertiarySystemFill), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+    }
+}

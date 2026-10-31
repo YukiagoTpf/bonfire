@@ -1,15 +1,5 @@
 import SwiftUI
 
-/// "工具 5 · 思考 1 · 4 分 17 秒" (docs/architecture.md §10).
-func turnStats(_ t: Turn, liveMs: Int64? = nil) -> String {
-    var parts: [String] = []
-    if t.stats.tools > 0 { parts.append("工具 \(t.stats.tools)") }
-    if t.stats.thinking > 0 { parts.append("思考 \(t.stats.thinking)") }
-    let ms = liveMs ?? t.stats.durationMs
-    if ms > 0 { parts.append(duration(ms)) }
-    return parts.joined(separator: " · ")
-}
-
 /// A session: its turns, the cards waiting in it, and a box to write to the
 /// agent (docs/architecture.md §7.3, §7.4).
 struct SessionView: View {
@@ -18,8 +8,12 @@ struct SessionView: View {
     let key: String
 
     @State private var model: SessionModel
-    /// Turns whose steps are open.
+    /// Set when the page first appears; the model follows while it lives.
+    @State private var following: SessionModel.Following?
+    /// Work lines that are open, by turn and segment.
     @State private var open: Set<String> = []
+    /// What is typed, here so that an answer can be quoted into it.
+    @State private var draft = ""
     @State private var nearBottom = true
     @State private var loadingEarlier = false
     @State private var terminal = false
@@ -41,7 +35,11 @@ struct SessionView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 top
                 ForEach(model.turns, id: \.turnID) { t in
-                    TurnView(turn: t, items: model.items, expanded: open.contains(t.turnID)) { toggle(t) }
+                    TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
+                             loadItems: { await model.loadItems(from: $0, to: $1) },
+                             onQuote: { draft = quote($0) + draft }) { text, note in
+                        Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble")
+                    }
                 }
                 if live {
                     Text(model.liveTail).font(.subheadline).foregroundStyle(.secondary).lineLimit(12)
@@ -77,15 +75,18 @@ struct SessionView: View {
         .scrollDismissesKeyboard(.interactively)
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
-            Composer(model: model, working: state == .working, ended: summary?.hostStatus == .notRunning)
+            Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning)
         }
         .overlay(alignment: .top) {
             if let e = model.error {
-                Label(e, systemImage: "exclamationmark.circle.fill")
-                    .font(.footnote).foregroundStyle(StateTone.needsYou.text)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .glassEffect(.regular.tint(StateTone.needsYou.tint), in: .capsule)
-                    .padding(.top, 8)
+                Button { model.retry() } label: {
+                    Label(e, systemImage: "exclamationmark.circle.fill")
+                        .font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(StateTone.needsYou.tint).interactive(), in: .capsule)
+                .padding(.top, 8)
             }
         }
         .navigationTitle(summary?.displayTitle ?? model.ref.sessionID)
@@ -99,7 +100,7 @@ struct SessionView: View {
             }
         }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
-        .task { await model.run() }
+        .onAppear { if following == nil { following = SessionModel.Following(model) } }
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
         .onChange(of: state) { _, s in
             if s == .unread { Task { await model.markSeen() } }
@@ -129,57 +130,14 @@ struct SessionView: View {
             Text("还没有对话").font(.subheadline).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(24)
         }
     }
-
-    private func toggle(_ t: Turn) {
-        withAnimation(.snappy) {
-            if open.contains(t.turnID) { open.remove(t.turnID) } else { open.insert(t.turnID) }
-        }
-        if open.contains(t.turnID) { Task { await model.loadItems(t) } }
-    }
 }
 
-/// One turn: what you said, one line for the work, the answer.
-private struct TurnView: View {
-    let turn: Turn
-    let items: [UInt64: Item]
-    let expanded: Bool
-    let onToggle: () -> Void
-
-    var body: some View {
-        let t = turn
-        let running = t.state == .running
-        VStack(alignment: .leading, spacing: 10) {
-            if !t.prompt.isEmpty {
-                Bubble(text: t.prompt)
-            }
-            if running || t.steps.count > 1 || t.steps.contains(where: { $0.kind != .text }) {
-                WorkLine(turn: t, running: running, expanded: expanded, onToggle: onToggle)
-            }
-            if expanded {
-                // The steps along a thin rule.
-                HStack(alignment: .top, spacing: 12) {
-                    Capsule().fill(.separator).frame(width: 2)
-                    VStack(alignment: .leading, spacing: 8) {
-                        let inTurn = (t.seqFrom...max(t.seqFrom, t.seqTo)).compactMap { items[$0] }
-                        if inTurn.isEmpty { ProgressView().controlSize(.small) }
-                        ForEach(inTurn, id: \.seq) { ItemView(item: $0) }
-                    }
-                }
-                .padding(.leading, 4)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            // Sent while it worked and taken in midway.
-            ForEach(Array(t.interjections.enumerated()), id: \.offset) { _, text in
-                Bubble(text: text, note: "中途补充", systemImage: "text.bubble")
-            }
-            if t.state == .interrupted {
-                Tag("被中断", color: StateTone.needsYou.text, fill: StateTone.needsYou.tint)
-            }
-            if !t.answer.isEmpty {
-                Markdown(text: t.answer).textSelection(.enabled)
-            }
-        }
-    }
+/// An answer quoted at the top of a reply: its start, in 「」.
+private func quote(_ answer: String) -> String {
+    let line = answer.split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#>-* ")) }
+        .first { !$0.isEmpty } ?? ""
+    return "「\(line.count > 80 ? line.prefix(79) + "…" : line)」\n"
 }
 
 /// What you said, on the right. A note under it says when it is not a
@@ -212,92 +170,14 @@ private struct Bubble: View {
     }
 }
 
-/// "工具 5 · 思考 1 · 4 分 17 秒 ›", with a live clock while it runs.
-private struct WorkLine: View {
-    let turn: Turn
-    let running: Bool
-    let expanded: Bool
-    let onToggle: () -> Void
-
-    var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: 6) {
-                if running {
-                    ProgressView().controlSize(.mini).tint(StateTone.working.dot)
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        let ms = turn.startedAtMs > 0 ? Int64(ctx.date.timeIntervalSince1970 * 1000) - turn.startedAtMs : nil
-                        Text(["工作中", turnStats(turn, liveMs: ms)].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .contentTransition(.numericText())
-                    }
-                } else {
-                    Text(turnStats(turn))
-                }
-                Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(.vertical, 4)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// One transcript item inside an opened turn.
-private struct ItemView: View {
-    let item: Item
-
-    var body: some View {
-        let it = item
-        switch it.kind {
-        case .text:
-            Text((it.role == .user ? "你：" : "") + it.text).font(.footnote).lineLimit(it.role == .user ? 6 : 12)
-        case .thinking:
-            Text(it.text.isEmpty ? "（思考）" : it.text).font(.footnote).italic().foregroundStyle(.secondary).lineLimit(6)
-        case .toolUse:
-            VStack(alignment: .leading, spacing: 2) {
-                Text(it.toolName).font(.footnote.weight(.semibold))
-                if !it.toolInput.isEmpty {
-                    Text(it.toolInput).font(.mono).foregroundStyle(.secondary).lineLimit(4)
-                }
-            }
-        case .toolResult:
-            if !it.text.isEmpty {
-                Text(it.text).font(.mono).foregroundStyle(it.isError ? StateTone.needsYou.text : .secondary).lineLimit(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
-            }
-        case .notice:
-            Text(noticeLabel(it.noticeKind) + (it.text.isEmpty ? "" : "：" + it.text)).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-        case .image:
-            Label("图片", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
-        default:
-            EmptyView()
-        }
-    }
-
-    private func noticeLabel(_ kind: String) -> String {
-        switch kind {
-        case "interrupted": "被中断"
-        case "compacted": "上下文已压缩"
-        case "task_notification": "后台任务"
-        case "api_error": "API 出错"
-        case "local_command": "本地命令"
-        case "away_summary": "离开期间"
-        default: kind
-        }
-    }
-}
-
 /// The box to write to the agent, with the refusals explained. The round key
 /// sends; with nothing typed while the agent works it stops the agent.
 private struct Composer: View {
     let model: SessionModel
+    @Binding var text: String
     let working: Bool
     let ended: Bool
 
-    @State private var text = ""
     @State private var sending = false
     @State private var note: String?
     /// A draft on the computer that blocks sending, and the key that clears it.

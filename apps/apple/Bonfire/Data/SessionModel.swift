@@ -23,7 +23,7 @@ extension Bonfire_V1_SessionRef {
 }
 
 /// One open session page: follows `session/<key>` and pages turns and items
-/// (docs/protocol.md §6). Lives while `run()` runs.
+/// (docs/protocol.md §6) while a `Following` of it lives.
 @Observable
 final class SessionModel {
     /// Oldest first.
@@ -39,6 +39,27 @@ final class SessionModel {
     let ref: SessionRef
     @ObservationIgnored private let link: HubLink
     @ObservationIgnored private var topic: String { "session/\(ref.key)" }
+    /// Snapshots taken in, so that a subscription can tell whether its came.
+    @ObservationIgnored private var snapshots = 0
+    @ObservationIgnored private var retries: AsyncStream<Void>.Continuation?
+
+    /// How long a subscription may go without its snapshot before it is
+    /// made again.
+    private static let snapshotWait: Duration = .seconds(5)
+
+    /// Keeps a page's model following its session from the page's first
+    /// appearance until the page's state goes away. Not a view task: on an
+    /// iPhone, SwiftUI cancelled those for pages still on screen, which then
+    /// waited forever for a snapshot (docs/m2.md, known issues).
+    final class Following {
+        private let task: Task<Void, Never>
+
+        init(_ model: SessionModel) {
+            task = Task { await model.run() }
+        }
+
+        deinit { task.cancel() }
+    }
 
     init(link: HubLink, key: String) {
         self.link = link
@@ -47,11 +68,22 @@ final class SessionModel {
 
     /// Follows the session until cancelled, subscribing again whenever the
     /// link comes back.
-    func run() async {
+    private func run() async {
+        appLog.info("session page follows \(self.ref.sessionID, privacy: .public)")
+        let (retried, retry) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        retries = retry
         async let events: Void = pump(link.events())
         async let statuses: Void = follow(link.statuses())
-        _ = await (events, statuses)
+        async let again: Void = { for await _ in retried { await subscribe() } }()
+        _ = await (events, statuses, again)
         link.send(.with { $0.unsubscribe = .with { $0.topic = topic } })
+        appLog.info("session page lets go of \(self.ref.sessionID, privacy: .public)")
+    }
+
+    /// Subscribes again after an error.
+    func retry() {
+        error = nil
+        retries?.yield()
     }
 
     private func pump(_ events: AsyncStream<Envelope>) async {
@@ -66,9 +98,24 @@ final class SessionModel {
         // A session that was just started may not have reached the hub yet.
         for attempt in 0..<20 {
             do {
+                let before = snapshots
                 _ = try await link.call(.with { $0.subscribe = .with { $0.topic = topic; $0.lazyImages = true } })
-                await markSeen()
-                return
+                appLog.info("subscribed to \(self.ref.sessionID, privacy: .public)")
+                if await snapshotCame(after: before) {
+                    await markSeen()
+                    return
+                }
+                // The hub sends the snapshot before its reply; once more, then
+                // say so rather than spin.
+                appLog.error("no snapshot for \(self.ref.sessionID, privacy: .public); subscribing again")
+                let again = snapshots
+                _ = try await link.call(.with { $0.subscribe = .with { $0.topic = topic; $0.lazyImages = true } })
+                if await snapshotCame(after: again) {
+                    await markSeen()
+                    return
+                }
+                appLog.error("still no snapshot for \(self.ref.sessionID, privacy: .public)")
+                throw HubError(code: "no_snapshot", message: "收不到这个会话的内容，点一下重试")
             } catch let e as HubError where e.code == "not_found" && attempt < 19 {
                 try? await Task.sleep(for: .seconds(1))
             } catch {
@@ -77,6 +124,15 @@ final class SessionModel {
                 return
             }
         }
+    }
+
+    /// Waits a little for a snapshot newer than the count given.
+    private func snapshotCame(after count: Int) async -> Bool {
+        let deadline = ContinuousClock.now + Self.snapshotWait
+        while snapshots == count && ContinuousClock.now < deadline && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return snapshots > count
     }
 
     private func mine(_ r: SessionRef) -> Bool { r.key == ref.key }
@@ -88,6 +144,8 @@ final class SessionModel {
             if s.rewritten { items = [:] }
             loaded = true
             error = nil
+            snapshots += 1
+            appLog.info("snapshot of \(self.ref.sessionID, privacy: .public): \(s.turns.count, privacy: .public) turns")
         case .sessionItems(let s) where mine(s.session):
             for i in s.items { items[i.seq] = i }
         case .turnUpdate(let u) where mine(u.session):
@@ -120,13 +178,13 @@ final class SessionModel {
         hasEarlier = page.hasMore_p
     }
 
-    /// Loads a turn's items (when its steps are opened).
-    func loadItems(_ t: Turn) async {
-        if (t.seqFrom...max(t.seqFrom, t.seqTo)).allSatisfy({ items[$0] != nil }) { return }
-        var from = t.seqFrom
-        while from <= t.seqTo {
+    /// Loads the items in a range (when a turn's work is opened).
+    func loadItems(from seqFrom: UInt64, to seqTo: UInt64) async {
+        if (seqFrom...max(seqFrom, seqTo)).allSatisfy({ items[$0] != nil }) { return }
+        var from = seqFrom
+        while from <= seqTo {
             guard let r = try? await link.call(.with {
-                $0.itemsRequest = .with { $0.session = ref; $0.seqFrom = from; $0.seqTo = t.seqTo; $0.lazyImages = true }
+                $0.itemsRequest = .with { $0.session = ref; $0.seqFrom = from; $0.seqTo = seqTo; $0.lazyImages = true }
             }), case .itemsPage(let page) = r.body, let last = page.items.last else { return }
             for i in page.items { items[i.seq] = i }
             from = last.seq + 1

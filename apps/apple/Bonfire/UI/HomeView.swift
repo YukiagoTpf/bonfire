@@ -289,7 +289,11 @@ struct SessionRow: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 let last = preview(s.lastText)
-                if !last.isEmpty {
+                if s.state == .working && s.activitySinceMs > 0 {
+                    // What it does now, in place of what it said last (docs/ui-polish.md U1).
+                    Label(activityLabel(s.activityKind, s.activity), systemImage: toolSymbol(s.activityKind))
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                } else if !last.isEmpty {
                     Text(last).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
             }

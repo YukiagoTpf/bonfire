@@ -1,7 +1,12 @@
 import Foundation
 import Observation
+import OSLog
 import UIKit
 import SwiftProtobuf
+
+/// The app's log (Console on a Mac, connected to the phone: subsystem
+/// app.bonfire). Nothing secret goes in.
+let appLog = Logger(subsystem: "app.bonfire", category: "link")
 
 typealias Envelope = Bonfire_V1_Envelope
 
@@ -57,7 +62,11 @@ final class HubLink {
     @ObservationIgnored var onRejected: ((Int) -> Void)?
 
     @ObservationIgnored private var ids: UInt64 = 0
-    @ObservationIgnored private var pending: [UInt64: CheckedContinuation<Envelope, Error>] = [:]
+    /// Requests waiting for their replies, with the connection they went out
+    /// on: a connection that ends fails its own, not those of the next one.
+    @ObservationIgnored private var pending: [UInt64: (conn: Int, reply: CheckedContinuation<Envelope, Error>)] = [:]
+    /// Counts connections.
+    @ObservationIgnored private var conn = 0
     @ObservationIgnored private var listeners: [UUID: AsyncStream<Envelope>.Continuation] = [:]
     @ObservationIgnored private var statusListeners: [UUID: AsyncStream<LinkStatus>.Continuation] = [:]
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
@@ -94,7 +103,10 @@ final class HubLink {
         let (stream, cont) = AsyncStream.makeStream(of: Envelope.self)
         listeners[id] = cont
         cont.onTermination = { [weak self] _ in
-            Task { @MainActor in self?.listeners[id] = nil }
+            Task { @MainActor in
+                self?.listeners[id] = nil
+                appLog.debug("event listener gone; \(self?.listeners.count ?? 0, privacy: .public) left")
+            }
         }
         return stream
     }
@@ -180,8 +192,11 @@ final class HubLink {
         req.setValue("Bonfire \(token)", forHTTPHeaderField: "Authorization")
         let task = Self.session.webSocketTask(with: req)
         socket = task
+        conn += 1
+        let me = conn
         lastHeard = .now
         task.resume()
+        appLog.info("connection \(me, privacy: .public) opening")
 
         let hello = Task {
             do {
@@ -196,8 +211,10 @@ final class HubLink {
                 })
                 guard case .welcome(let w) = reply.body else { throw HubError(code: "internal", message: "no welcome") }
                 status = .online(w)
+                appLog.info("connection \(me, privacy: .public) online, hub \(w.serverVersion, privacy: .public)")
                 try await onOnline?(self)
             } catch {
+                appLog.error("connection \(me, privacy: .public) hello failed: \(error.localizedDescription, privacy: .public)")
                 if !Task.isCancelled { task.cancel(with: .goingAway, reason: nil) }
             }
         }
@@ -219,9 +236,16 @@ final class HubLink {
         while true {
             guard let msg = try? await task.receive() else { break }
             lastHeard = .now
-            guard case .data(let data) = msg, let env = try? Envelope(serializedBytes: data) else { continue }
+            guard case .data(let data) = msg else { continue }
+            let env: Envelope
+            do {
+                env = try Envelope(serializedBytes: data)
+            } catch {
+                appLog.error("dropped a message of \(data.count, privacy: .public) bytes: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
             if env.replyTo != 0 {
-                pending.removeValue(forKey: env.replyTo)?.resume(returning: env)
+                pending.removeValue(forKey: env.replyTo)?.reply.resume(returning: env)
             } else {
                 for l in listeners.values { l.yield(env) }
             }
@@ -230,8 +254,11 @@ final class HubLink {
         hello.cancel()
         pinger.cancel()
         if socket === task { socket = nil }
-        for (_, c) in pending { c.resume(throwing: HubError.disconnected) }
-        pending.removeAll()
+        for (id, p) in pending where p.conn == me {
+            pending[id] = nil
+            p.reply.resume(throwing: HubError.disconnected)
+        }
+        appLog.info("connection \(me, privacy: .public) closed (\(task.closeCode.rawValue, privacy: .public))")
         return task.closeCode.rawValue
     }
 
@@ -245,6 +272,7 @@ final class HubLink {
     /// Sends a request and waits for the reply; error replies throw HubError.
     func call(_ body: Envelope, timeout: Duration = callTimeout) async throws -> Envelope {
         guard let task = socket else { throw HubError.disconnected }
+        let on = conn
         ids += 1
         let id = ids
         var env = body
@@ -253,14 +281,14 @@ final class HubLink {
         let data: Data = try env.serializedBytes()
         let timer = Task {
             try await Task.sleep(for: timeout)
-            pending.removeValue(forKey: id)?.resume(throwing: HubError(code: "timeout", message: "hub 没有回应"))
+            pending.removeValue(forKey: id)?.reply.resume(throwing: HubError(code: "timeout", message: "hub 没有回应"))
         }
         defer { timer.cancel() }
         let reply = try await withCheckedThrowingContinuation { c in
-            pending[id] = c
+            pending[id] = (on, c)
             task.send(.data(data)) { err in
                 guard err != nil else { return }
-                Task { @MainActor in self.pending.removeValue(forKey: id)?.resume(throwing: HubError.disconnected) }
+                Task { @MainActor in self.pending.removeValue(forKey: id)?.reply.resume(throwing: HubError.disconnected) }
             }
         }
         if reply.hasError {

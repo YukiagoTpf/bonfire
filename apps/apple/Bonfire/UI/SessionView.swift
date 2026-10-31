@@ -26,6 +26,11 @@ struct SessionView: View {
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
+    /// The limits of the session's agent on its computer.
+    private var quotas: [Quota] {
+        guard let s = summary else { return [] }
+        return hub.fleet.machines[s.ref.machineID]?.quotas.filter { $0.agent == s.agent } ?? []
+    }
     private var state: SessionState { summary?.state ?? .unknown }
 
     var body: some View {
@@ -75,7 +80,8 @@ struct SessionView: View {
         .scrollDismissesKeyboard(.interactively)
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
-            Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning)
+            Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
+                     session: summary, quotas: quotas)
         }
         .overlay(alignment: .top) {
             if let e = model.error {
@@ -177,6 +183,8 @@ private struct Composer: View {
     @Binding var text: String
     let working: Bool
     let ended: Bool
+    let session: SessionSummary?
+    let quotas: [Quota]
 
     @State private var sending = false
     @State private var note: String?
@@ -200,30 +208,33 @@ private struct Composer: View {
                     .transition(.blurReplace)
             }
             GlassEffectContainer(spacing: 10) {
-                HStack(alignment: .bottom, spacing: 10) {
-                    TextField(ended ? "发消息会在电脑上恢复这个会话" : "发给 agent", text: $text, axis: .vertical)
-                        .lineLimit(1...8)
-                        .disabled(sending)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-                    Button(action: tapKey) {
-                        ZStack {
-                            if sending {
-                                ProgressView().tint(Color(uiColor: .systemBackground))
-                            } else {
-                                Image(systemName: stop ? "stop.fill" : "arrow.up")
-                                    .contentTransition(.symbolEffect(.replace))
+                VStack(alignment: .leading, spacing: 8) {
+                    if let session { ControlBar(session: session, quotas: quotas) }
+                    HStack(alignment: .bottom, spacing: 10) {
+                        TextField(ended ? "发消息会在电脑上恢复这个会话" : "发给 agent", text: $text, axis: .vertical)
+                            .lineLimit(1...8)
+                            .disabled(sending)
+                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+                        Button(action: tapKey) {
+                            ZStack {
+                                if sending {
+                                    ProgressView().tint(Color(uiColor: .systemBackground))
+                                } else {
+                                    Image(systemName: stop ? "stop.fill" : "arrow.up")
+                                        .contentTransition(.symbolEffect(.replace))
+                                }
                             }
+                            .font(.body.weight(.bold))
+                            .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
+                            .frame(width: 32, height: 32)
                         }
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
-                        .frame(width: 32, height: 32)
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.circle)
+                        .tint(stop ? StateTone.needsYou.dot : .ink)
+                        .disabled(!(stop || canSend))
+                        .accessibilityLabel(stop ? "中断" : "发送")
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.circle)
-                    .tint(stop ? StateTone.needsYou.dot : .ink)
-                    .disabled(!(stop || canSend))
-                    .accessibilityLabel(stop ? "中断" : "发送")
                 }
             }
         }

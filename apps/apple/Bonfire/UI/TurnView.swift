@@ -16,11 +16,14 @@ private enum Segment: Identifiable {
     case words(Step)
     /// Tool calls, thoughts and notices between two answers.
     case work([Step])
+    /// The context compacted: a line across the turn.
+    case compaction(Step)
 
     var id: String {
         switch self {
         case .words(let s): "a\(s.seqFrom)"
         case .work(let steps): "w\(steps[0].seqFrom)"
+        case .compaction(let s): "c\(s.seqFrom)"
         }
     }
 
@@ -44,6 +47,9 @@ private enum Segment: Identifiable {
                 if s.text.isEmpty { continue }
                 if !work.isEmpty { out.append(.work(work)); work = [] }
                 out.append(.words(s))
+            } else if s.kind == .notice && s.label == "compacted" {
+                if !work.isEmpty { out.append(.work(work)); work = [] }
+                out.append(.compaction(s))
             } else {
                 work.append(s)
             }
@@ -188,6 +194,8 @@ struct TurnView<B: View>: View {
                 case .work(let steps):
                     WorkGroup(steps: steps, cwd: cwd, items: items, expanded: open.contains(key(seg)),
                               live: running && i == segs.count - 1) { toggle(seg, steps) }
+                case .compaction(let s):
+                    CompactionLine(compaction: s.hasCompaction ? s.compaction : nil)
                 }
             }
             if running || lastWords == nil { interjections }

@@ -48,6 +48,17 @@ type record struct {
 	Error        json.RawMessage `json:"error"`
 	Operation    string          `json:"operation"`
 	Attachment   *attachment     `json:"attachment"`
+	// The session's settings: the model asked for ("claude-opus-5-5[1m]"),
+	// the thinking effort, the permission mode (on user records).
+	RequestedModel  string `json:"requestedModel"`
+	Effort          string `json:"effort"`
+	PermissionMode  string `json:"permissionMode"`
+	CompactMetadata *struct {
+		Trigger    string `json:"trigger"`
+		PreTokens  uint64 `json:"preTokens"`
+		PostTokens uint64 `json:"postTokens"`
+		DurationMs int64  `json:"durationMs"`
+	} `json:"compactMetadata"`
 }
 
 // attachment is what Claude adds to the conversation besides messages; a
@@ -64,6 +75,12 @@ type attachment struct {
 type message struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+	Model   string          `json:"model"`
+	Usage   *struct {
+		Input         uint64 `json:"input_tokens"`
+		CacheCreation uint64 `json:"cache_creation_input_tokens"`
+		CacheRead     uint64 `json:"cache_read_input_tokens"`
+	} `json:"usage"`
 }
 
 type block struct {
@@ -87,7 +104,7 @@ const interruptedPrefix = "[Request interrupted by user"
 
 // parseLine turns one transcript record into items. off is the line's byte
 // offset, used for Item.source.
-func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
+func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, title string) {
 	if len(line) == 0 {
 		return nil, ""
 	}
@@ -97,6 +114,9 @@ func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
 	}
 	if r.IsSidechain {
 		return nil, ""
+	}
+	if meta != nil {
+		readMeta(&r, meta)
 	}
 	ts := parseTime(r.Timestamp)
 	n := 0
@@ -160,7 +180,11 @@ func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
 		case "turn_duration":
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true})
 		case "compact_boundary":
-			add(notice("compacted", rawString(r.Content)))
+			it := notice("compacted", rawString(r.Content))
+			if c := r.CompactMetadata; c != nil {
+				it.Compaction = &pb.Compaction{Manual: c.Trigger == "manual", TokensBefore: c.PreTokens, TokensAfter: c.PostTokens, DurationMs: c.DurationMs}
+			}
+			add(it)
 		case "api_error":
 			// Claude writes one line per retry; show the first and the last.
 			if r.RetryAttempt <= 1 || r.RetryAttempt >= r.MaxRetries {
@@ -173,6 +197,50 @@ func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
 		}
 	}
 	return items, ""
+}
+
+// Context windows: "[1m]" on the model asks for a million tokens.
+const (
+	contextWindow     = 200_000
+	contextWindowLong = 1_000_000
+)
+
+// readMeta notes what a record says of the session's settings and use
+// (docs/features.md §3.10).
+func readMeta(r *record, m *pb.SessionMeta) {
+	switch r.Type {
+	case "user":
+		if r.PermissionMode != "" {
+			m.PermissionMode = r.PermissionMode
+		}
+	case "assistant":
+		msg := r.Message
+		// Claude writes its own messages (an API error) as "<synthetic>".
+		if msg == nil || msg.Model == "" || strings.HasPrefix(msg.Model, "<") {
+			return
+		}
+		m.Model = msg.Model
+		if r.RequestedModel != "" {
+			m.Model = r.RequestedModel
+		}
+		if r.Effort != "" {
+			m.Effort = r.Effort
+		}
+		m.ContextWindow = contextWindow
+		if strings.HasSuffix(strings.ToLower(m.Model), "[1m]") {
+			m.ContextWindow = contextWindowLong
+		}
+		// As Claude Code's status line counts it.
+		if u := msg.Usage; u != nil {
+			if n := u.Input + u.CacheCreation + u.CacheRead; n > 0 {
+				m.ContextTokens = n
+			}
+		}
+	case "system":
+		if c := r.CompactMetadata; r.Subtype == "compact_boundary" && c != nil && c.PostTokens > 0 {
+			m.ContextTokens = c.PostTokens
+		}
+	}
 }
 
 func parseUser(r *record, add func(*pb.Item)) {

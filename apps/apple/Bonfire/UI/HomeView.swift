@@ -232,6 +232,11 @@ private struct MachineHeader: View {
             } else {
                 ForEach(envs, id: \.envID) { e in envTag(e) }
             }
+            // The accounts' limits, the fullest of each agent's.
+            let glance = quotaGlance(machine.quotas)
+            if !glance.isEmpty {
+                Text(glance).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
             Spacer(minLength: 0)
             // How many need you, work, wait unread: a dot and a number each.
             ForEach([SessionState.needsYou, .working, .unread], id: \.self) { st in

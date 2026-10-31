@@ -18,6 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/jsonl"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -36,6 +38,8 @@ type Transcript struct {
 	// entries appended since are added as they continue it.
 	path   map[string]bool
 	titled bool
+	// The settings of a session resumed midway were looked up.
+	backfilled bool
 }
 
 // OpenTranscript prepares to read path. If history matches the file,
@@ -90,6 +94,11 @@ func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
 		}
 	}
 
+	meta := &pb.SessionMeta{}
+	if !t.backfilled {
+		t.backfilled = true
+		t.backfill(data, meta)
+	}
 	var read int64
 	for read < budget && t.offset < int64(len(data)) {
 		rest := data[t.offset:]
@@ -124,11 +133,30 @@ func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
 			return b, nil
 		}
 		t.last = e.ID
-		items, _ := parseLine(line, off)
+		items, _ := parseLine(line, off, meta)
 		batch.Items = append(batch.Items, items...)
 	}
 	batch.Cursor = t.Cursor()
+	if !proto.Equal(meta, &pb.SessionMeta{}) {
+		batch.Meta = meta
+	}
 	return batch, nil
+}
+
+// backfill reads what the branch before the cursor said of the session's
+// settings: resumed after a restart, the daemon has not seen them. Costs
+// add up and were counted already; they are left out.
+func (t *Transcript) backfill(data []byte, meta *pb.SessionMeta) {
+	if t.offset <= 0 || t.offset > int64(len(data)) {
+		return
+	}
+	for _, line := range bytes.Split(data[:t.offset], []byte{'\n'}) {
+		var e entry
+		if json.Unmarshal(line, &e) == nil && t.path[e.ID] {
+			parseLine(line, 0, meta)
+		}
+	}
+	meta.CostUsd = 0
 }
 
 // activePath returns every entry id of the file, true for those on the
@@ -212,6 +240,16 @@ type message struct {
 	ExitCode *int   `json:"exitCode"`
 	// custom
 	Display bool `json:"display"`
+	// assistant
+	Model string `json:"model"`
+	Usage *struct {
+		Input      uint64 `json:"input"`
+		CacheRead  uint64 `json:"cacheRead"`
+		CacheWrite uint64 `json:"cacheWrite"`
+		Cost       struct {
+			Total float64 `json:"total"`
+		} `json:"cost"`
+	} `json:"usage"`
 }
 
 type block struct {
@@ -227,18 +265,37 @@ type block struct {
 // parseLine turns one session entry into items. A turn starts with a user
 // message and ends with an assistant message that stops for any reason but
 // a tool call.
-func parseLine(line []byte, off int64) ([]*pb.Item, string) {
+func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
 	var e struct {
 		entry
-		Timestamp string          `json:"timestamp"`
-		Message   *message        `json:"message"`
-		Summary   string          `json:"summary"`
-		Content   json.RawMessage `json:"content"`
-		Display   bool            `json:"display"`
-		Name      string          `json:"name"`
+		Timestamp     string          `json:"timestamp"`
+		Message       *message        `json:"message"`
+		Summary       string          `json:"summary"`
+		Content       json.RawMessage `json:"content"`
+		Display       bool            `json:"display"`
+		Name          string          `json:"name"`
+		ModelID       string          `json:"modelId"`
+		ThinkingLevel string          `json:"thinkingLevel"`
+		TokensBefore  uint64          `json:"tokensBefore"`
 	}
 	if json.Unmarshal(line, &e) != nil {
 		return nil, ""
+	}
+	if meta != nil {
+		switch e.Type {
+		case "model_change":
+			setIf(&meta.Model, e.ModelID)
+		case "thinking_level_change":
+			setIf(&meta.Effort, e.ThinkingLevel)
+		case "message":
+			if m := e.Message; m != nil && m.Role == "assistant" && m.Usage != nil {
+				setIf(&meta.Model, m.Model)
+				if n := m.Usage.Input + m.Usage.CacheRead + m.Usage.CacheWrite; n > 0 {
+					meta.ContextTokens = n
+				}
+				meta.CostUsd += m.Usage.Cost.Total
+			}
+		}
 	}
 	ts := parseTime(e.Timestamp)
 	var items []*pb.Item
@@ -252,7 +309,11 @@ func parseLine(line []byte, off int64) ([]*pb.Item, string) {
 			parseMessage(e.Message, add)
 		}
 	case "compaction":
-		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "compacted", Text: "Conversation compacted"})
+		it := &pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "compacted", Text: "Conversation compacted"}
+		if e.TokensBefore > 0 {
+			it.Compaction = &pb.Compaction{TokensBefore: e.TokensBefore}
+		}
+		add(it)
 	case "branch_summary":
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "branch", Text: e.Summary})
 	case "custom_message":
@@ -263,6 +324,12 @@ func parseLine(line []byte, off int64) ([]*pb.Item, string) {
 		return items, e.Name
 	}
 	return items, ""
+}
+
+func setIf(dst *string, v string) {
+	if v != "" {
+		*dst = v
+	}
 }
 
 func parseMessage(m *message, add func(*pb.Item)) {

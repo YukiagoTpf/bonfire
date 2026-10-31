@@ -62,7 +62,7 @@ func firstPrompt(path string) string {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for n := 0; sc.Scan() && n < 200; n++ {
-		items, _ := parseLine(sc.Bytes(), 0)
+		items, _ := parseLine(sc.Bytes(), 0, nil)
 		for _, it := range items {
 			if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER {
 				return title(it.Text)
@@ -90,6 +90,34 @@ type event struct {
 	Type   string          `json:"type"`
 	Item   json.RawMessage `json:"item"`
 	Reason string          `json:"reason"`
+	// token_count
+	Info *struct {
+		Last struct {
+			Total uint64 `json:"total_tokens"`
+		} `json:"last_token_usage"`
+		Window uint64 `json:"model_context_window"`
+	} `json:"info"`
+	RateLimits *struct {
+		Primary   *rateLimit `json:"primary"`
+		Secondary *rateLimit `json:"secondary"`
+		Plan      string     `json:"plan_type"`
+	} `json:"rate_limits"`
+}
+
+type rateLimit struct {
+	UsedPercent   float64 `json:"used_percent"`
+	WindowMinutes uint32  `json:"window_minutes"`
+	ResetsAt      int64   `json:"resets_at"` // Unix seconds
+}
+
+// turnContext is the settings a turn runs with.
+type turnContext struct {
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
+	Approval string `json:"approval_policy"`
+	Sandbox  struct {
+		Type string `json:"type"`
+	} `json:"sandbox_policy"`
 }
 
 type text struct {
@@ -144,13 +172,9 @@ type item struct {
 // task_started and task_complete (or turn_aborted); content comes from the
 // completed items, which are what the TUI shows. The model-level records
 // (response_item) repeat the same content and are skipped.
-func parseLine(line []byte, off int64) ([]*pb.Item, string) {
+func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
 	var r record
-	if json.Unmarshal(line, &r) != nil || r.Type != "event_msg" {
-		return nil, ""
-	}
-	var e event
-	if json.Unmarshal(r.Payload, &e) != nil {
+	if json.Unmarshal(line, &r) != nil {
 		return nil, ""
 	}
 	ts := parseTime(r.Timestamp)
@@ -159,7 +183,33 @@ func parseLine(line []byte, off int64) ([]*pb.Item, string) {
 		it.TsMs, it.Source = ts, jsonl.Source(off, len(items))
 		items = append(items, it)
 	}
+	switch r.Type {
+	case "turn_context":
+		var c turnContext
+		if meta != nil && json.Unmarshal(r.Payload, &c) == nil {
+			setIf(&meta.Model, c.Model)
+			setIf(&meta.Effort, c.Effort)
+			if c.Approval != "" || c.Sandbox.Type != "" {
+				meta.PermissionMode = c.Approval + ":" + c.Sandbox.Type
+			}
+		}
+		return nil, ""
+	case "compacted":
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "compacted", Text: "Conversation compacted"})
+		return items, ""
+	case "event_msg":
+	default:
+		return nil, ""
+	}
+	var e event
+	if json.Unmarshal(r.Payload, &e) != nil {
+		return nil, ""
+	}
 	switch e.Type {
+	case "token_count":
+		if meta != nil {
+			readUsage(&e, ts, meta)
+		}
 	case "task_started":
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnStart: true})
 	case "task_complete":
@@ -173,6 +223,41 @@ func parseLine(line []byte, off int64) ([]*pb.Item, string) {
 		}
 	}
 	return items, ""
+}
+
+func setIf(dst *string, v string) {
+	if v != "" {
+		*dst = v
+	}
+}
+
+// readUsage notes the context a response left and the account's limits.
+func readUsage(e *event, ts int64, m *pb.SessionMeta) {
+	if i := e.Info; i != nil {
+		if i.Last.Total > 0 {
+			m.ContextTokens = i.Last.Total
+		}
+		if i.Window > 0 {
+			m.ContextWindow = i.Window
+		}
+	}
+	rl := e.RateLimits
+	if rl == nil {
+		return
+	}
+	var quotas []*pb.Quota
+	for _, l := range []*rateLimit{rl.Primary, rl.Secondary} {
+		if l == nil || l.WindowMinutes == 0 {
+			continue
+		}
+		quotas = append(quotas, &pb.Quota{
+			Agent: "codex", WindowMinutes: l.WindowMinutes, UsedPercent: l.UsedPercent,
+			ResetsAtMs: l.ResetsAt * 1000, Plan: rl.Plan, UpdatedAtMs: ts,
+		})
+	}
+	if len(quotas) > 0 {
+		m.Quotas = quotas
+	}
 }
 
 func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {

@@ -406,8 +406,14 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	if r.Rewritten {
 		sum.LastText = ""
 		sum.Queued = nil
+		sum.Compactions, sum.CostUsd = 0, 0
 	}
 	sum.Queued = applyQueue(sum.Queued, items)
+	applyMeta(sum, r.Meta, items)
+	var changed []proto.Message
+	if m := h.machines[d.dev.ID]; m != nil && mergeQuotas(m, r.Meta.GetQuotas()) {
+		changed = append(changed, m)
+	}
 	for _, t := range turns {
 		if t.Answer != "" {
 			sum.LastText = lastText(t.Answer)
@@ -437,8 +443,9 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	}
 	sum.State = h.stateLocked(sum)
 	if !proto.Equal(before, sum) {
-		h.publishLocked([]proto.Message{sum}, nil)
+		changed = append(changed, sum)
 	}
+	h.publishLocked(changed, nil)
 
 	if len(s.subs) > 0 {
 		if r.Rewritten {

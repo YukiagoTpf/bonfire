@@ -110,6 +110,9 @@ import kotlinx.coroutines.launch
 private sealed interface Segment {
     data class Words(val step: Step) : Segment
 
+    /** The context compacted: a line across the turn. */
+    data class Compacted(val step: Step) : Segment
+
     /** Tool calls, thoughts and notices between two answers. */
     data class Work(val steps: List<Step>) : Segment {
         val key get() = "w${steps.first().seq_from}"
@@ -137,6 +140,9 @@ private fun segments(t: Turn): List<Segment> {
             if (s.text.isEmpty()) continue
             if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
             out += Segment.Words(s)
+        } else if (s.kind == StepKind.STEP_KIND_NOTICE && s.label == "compacted") {
+            if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
+            out += Segment.Compacted(s)
         } else {
             work += s
         }
@@ -218,6 +224,7 @@ fun TurnView(
                     scope.launch { loadItems(seg.step.seq_from, seg.step.seq_from) }
                 }
                 is Segment.Work -> WorkGroup(seg, cwd, items, open[t.turn_id + seg.key] == true, live = running && i == segs.lastIndex) { toggle(seg) }
+                is Segment.Compacted -> CompactionLine(seg.step.compaction)
             }
         }
         if (running || lastWords < 0) for (text in t.interjections) bubble(text, "中途补充")

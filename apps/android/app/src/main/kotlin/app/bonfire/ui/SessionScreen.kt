@@ -95,8 +95,10 @@ import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.Item
 import bonfire.v1.ItemKind
+import bonfire.v1.Quota
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
+import bonfire.v1.SessionSummary
 import bonfire.v1.StepKind
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
@@ -174,7 +176,9 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
                 )
             }
         }
-        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended)
+        // The limits of the session's agent on its computer.
+        val quotas = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.quotas?.filter { it.agent == s.agent } }.orEmpty()
+        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, quotas = quotas)
     }
 }
 
@@ -284,7 +288,10 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawWith
  * sends; with nothing typed while the agent works it stops the agent.
  */
 @Composable
-private fun Composer(model: SessionModel, text: String, onText: (String) -> Unit, working: Boolean, ended: Boolean) {
+private fun Composer(
+    model: SessionModel, text: String, onText: (String) -> Unit, working: Boolean, ended: Boolean,
+    session: SessionSummary?, quotas: List<Quota>,
+) {
     val p = palette
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -328,6 +335,12 @@ private fun Composer(model: SessionModel, text: String, onText: (String) -> Unit
             Text(
                 note.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(),
                 modifier = Modifier.padding(start = Space.l, bottom = Space.s),
+            )
+        }
+        if (session != null) {
+            ControlBar(
+                session, quotas,
+                Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
             )
         }
         Row(

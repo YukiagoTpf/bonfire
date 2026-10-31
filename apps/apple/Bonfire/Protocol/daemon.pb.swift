@@ -319,9 +319,21 @@ public nonisolated struct Bonfire_V1_ItemsReport: Sendable {
   /// The transcript was rewritten; the hub drops its copy and starts over.
   public var rewritten: Bool = false
 
+  /// What these lines say about the session's settings and use.
+  public var meta: Bonfire_V1_SessionMeta {
+    get {_meta ?? Bonfire_V1_SessionMeta()}
+    set {_meta = newValue}
+  }
+  /// Returns true if `meta` has been explicitly set.
+  public var hasMeta: Bool {self._meta != nil}
+  /// Clears the value of `meta`. Subsequent reads from it will return its default value.
+  public mutating func clearMeta() {self._meta = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _meta: Bonfire_V1_SessionMeta? = nil
 }
 
 /// Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.
@@ -973,7 +985,7 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Bonfire_V1_ItemsReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ItemsReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{3}prev_cursor\0\u{1}cursor\0\u{1}items\0\u{1}rewritten\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{3}prev_cursor\0\u{1}cursor\0\u{1}items\0\u{1}rewritten\0\u{1}meta\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -988,12 +1000,17 @@ nonisolated extension Bonfire_V1_ItemsReport: SwiftProtobuf.Message, SwiftProtob
       case 5: try { try decoder.decodeSingularStringField(value: &self.cursor) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.items) }()
       case 7: try { try decoder.decodeSingularBoolField(value: &self.rewritten) }()
+      case 8: try { try decoder.decodeSingularMessageField(value: &self._meta) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.envID.isEmpty {
       try visitor.visitSingularStringField(value: self.envID, fieldNumber: 1)
     }
@@ -1015,6 +1032,9 @@ nonisolated extension Bonfire_V1_ItemsReport: SwiftProtobuf.Message, SwiftProtob
     if self.rewritten != false {
       try visitor.visitSingularBoolField(value: self.rewritten, fieldNumber: 7)
     }
+    try { if let v = self._meta {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1026,6 +1046,7 @@ nonisolated extension Bonfire_V1_ItemsReport: SwiftProtobuf.Message, SwiftProtob
     if lhs.cursor != rhs.cursor {return false}
     if lhs.items != rhs.items {return false}
     if lhs.rewritten != rhs.rewritten {return false}
+    if lhs._meta != rhs._meta {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

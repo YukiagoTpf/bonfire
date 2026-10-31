@@ -18,8 +18,24 @@ message Machine {
   string daemon_version = 5;
   string os = 6;
   string arch = 7;
+  // The agents' accounts on this machine: their usage limits as last seen
+  // (docs/protocol.md §5).
+  repeated Quota quotas = 8;
   // Fleet revision at which this object last changed.
   uint64 rev = 15;
+}
+
+// One usage limit of an agent's account, e.g. Codex's weekly window.
+message Quota {
+  string agent = 1;
+  // The window's length: 300 is five hours, 10080 a week.
+  uint32 window_minutes = 2;
+  double used_percent = 3;
+  int64 resets_at_ms = 4;
+  // The plan, as the agent names it ("pro").
+  string plan = 5;
+  // When the agent reported it.
+  int64 updated_at_ms = 6;
 }
 
 enum EnvStatus {
@@ -130,7 +146,47 @@ message SessionSummary {
   ToolKind activity_kind = 22;
   string activity = 23;
   int64 activity_since_ms = 24;
+  // The agent's settings as its transcript last showed them, in its own
+  // words (docs/protocol.md §5): the model ("claude-opus-5-5[1m]"), the
+  // thinking effort ("xhigh"), the permission mode (Claude "auto", Codex
+  // "<approval>:<sandbox>").
+  string model = 25;
+  string effort = 26;
+  string permission_mode = 27;
+  // Tokens in the context after the latest response, and the window's
+  // size (0: not known).
+  uint64 context_tokens = 28;
+  uint64 context_window = 29;
+  // Times the context was compacted, and what the session cost when the
+  // agent says (Pi).
+  uint32 compactions = 30;
+  double cost_usd = 32;
   uint64 rev = 31;
+}
+
+// What lines of a transcript say about the session's settings and use, as
+// of the last of them; empty fields were not mentioned. The daemon reads
+// it with the items (ItemsReport.meta).
+message SessionMeta {
+  string model = 1;
+  string effort = 2;
+  string permission_mode = 3;
+  uint64 context_tokens = 4;
+  uint64 context_window = 5;
+  // Spent in these lines.
+  double cost_usd = 6;
+  // The account's limits, as the agent last saw them (Codex).
+  repeated Quota quotas = 7;
+}
+
+// A compaction of the context (ITEM_KIND_NOTICE "compacted").
+message Compaction {
+  // Asked for (/compact) rather than done by the agent when the context
+  // filled up.
+  bool manual = 1;
+  uint64 tokens_before = 2;
+  uint64 tokens_after = 3;
+  int64 duration_ms = 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +284,8 @@ message Item {
   // and the lines an edit adds and removes.
   uint32 lines_added = 20;
   uint32 lines_removed = 21;
+  // For ITEM_KIND_NOTICE "compacted", what the agent says of it.
+  Compaction compaction = 22;
 }
 
 enum TurnState {
@@ -257,6 +315,8 @@ message Step {
   // it); text_full_size is the whole text's size in bytes when cut.
   string text = 6;
   uint32 text_full_size = 10;
+  // STEP_KIND_NOTICE "compacted" (label): the compaction.
+  Compaction compaction = 11;
   // From the end of the step before (when the agent turned to this one) to
   // its last item.
   int64 started_at_ms = 7;

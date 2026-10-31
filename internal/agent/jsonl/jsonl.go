@@ -12,14 +12,17 @@ import (
 	"os"
 	"strconv"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
 // ParseFunc turns one line, found at byte offset off, into items. Items
 // carry Source "o<off>#<n>" so that ReadAt can find them again. A title,
-// if the line names the session, is returned too.
-type ParseFunc func(line []byte, off int64) (items []*pb.Item, title string)
+// if the line names the session, is returned too. What the line says of
+// the session's settings and use goes into meta, unless it is nil.
+type ParseFunc func(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, title string)
 
 // Reader reads a transcript incrementally. The agent only appends to it;
 // if the file is replaced, reading starts over.
@@ -29,7 +32,13 @@ type Reader struct {
 	parse   ParseFunc
 	offset  int64
 	history string
+	// The settings of a transcript resumed midway were looked up.
+	backfilled bool
 }
+
+// backfillBytes is how far back a resumed transcript is read for the
+// session's settings.
+const backfillBytes = 2 << 20
 
 // Open prepares to read path. history identifies the file's content as
 // "<prefix>-<crc32 of the first line>"; if it matches, reading resumes at
@@ -78,6 +87,13 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
 		return nil, err
 	}
+	meta := &pb.SessionMeta{}
+	if !r.backfilled {
+		r.backfilled = true
+		if r.offset > 0 {
+			r.backfill(f, meta)
+		}
+	}
 	br := bufio.NewReaderSize(f, 256<<10)
 	var read int64
 	for read < budget {
@@ -91,14 +107,46 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 		off := r.offset
 		r.offset += int64(len(line))
 		read += int64(len(line))
-		items, title := r.parse(bytes.TrimSpace(line), off)
+		items, title := r.parse(bytes.TrimSpace(line), off, meta)
 		batch.Items = append(batch.Items, items...)
 		if title != "" {
 			batch.Title = title
 		}
 	}
 	batch.Cursor = r.Cursor()
+	if !proto.Equal(meta, &pb.SessionMeta{}) {
+		batch.Meta = meta
+	}
 	return batch, nil
+}
+
+// backfill reads what the lines before the cursor last said of the
+// session's settings: resumed after a restart, the daemon has not seen
+// them. Costs add up and were counted already; they are left out.
+func (r *Reader) backfill(f *os.File, meta *pb.SessionMeta) {
+	start := max(0, r.offset-backfillBytes)
+	buf := make([]byte, r.offset-start)
+	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+		return
+	}
+	if start > 0 {
+		// The first line is cut.
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return
+		}
+		buf = buf[i+1:]
+	}
+	for len(buf) > 0 {
+		line := buf
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+			line, buf = buf[:i], buf[i+1:]
+		} else {
+			buf = nil
+		}
+		r.parse(bytes.TrimSpace(line), 0, meta)
+	}
+	meta.CostUsd = 0
 }
 
 func readFirstLine(f *os.File) ([]byte, error) {
@@ -135,7 +183,7 @@ func ReadAt(path, source string, parse ParseFunc) (*pb.Item, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	items, _ := parse(bytes.TrimSpace(line), off)
+	items, _ := parse(bytes.TrimSpace(line), off, nil)
 	for _, it := range items {
 		if it.Source == source {
 			return it, nil

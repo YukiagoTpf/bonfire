@@ -231,7 +231,7 @@ func addStep(t *pb.Turn, it *pb.Item, prev int64) {
 	}
 	switch kind {
 	case pb.StepKind_STEP_KIND_NOTICE:
-		last.Label = it.NoticeKind
+		last.Label, last.Compaction = it.NoticeKind, it.Compaction
 	case pb.StepKind_STEP_KIND_TEXT:
 		last.Text, last.TextFullSize = clipText(it.Text, maxStepText)
 	}

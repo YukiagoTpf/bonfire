@@ -534,7 +534,7 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			}
 			e.mu.Unlock()
 		}
-		if len(b.Items) == 0 && !b.Reset && b.Cursor == s.prevCursor {
+		if len(b.Items) == 0 && !b.Reset && b.Cursor == s.prevCursor && b.Meta == nil {
 			if !s.live {
 				s.status = "" // fully drained after the session ended
 			}
@@ -542,7 +542,7 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 		}
 		rep := &pb.ItemsReport{
 			EnvId: e.ID, SessionId: s.id, History: s.tr.History(),
-			PrevCursor: s.prevCursor, Cursor: b.Cursor, Items: truncate(b.Items), Rewritten: b.Reset,
+			PrevCursor: s.prevCursor, Cursor: b.Cursor, Items: truncate(b.Items), Rewritten: b.Reset, Meta: b.Meta,
 		}
 		if b.Reset {
 			rep.PrevCursor = ""

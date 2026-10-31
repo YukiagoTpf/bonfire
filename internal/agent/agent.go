@@ -76,6 +76,9 @@ type Batch struct {
 	Cursor string
 	// The file was replaced; Items start from the beginning.
 	Reset bool
+	// What the lines read say about the session's settings and use; nil if
+	// nothing.
+	Meta *pb.SessionMeta
 }
 
 // Hook is one hook invocation from an agent process.

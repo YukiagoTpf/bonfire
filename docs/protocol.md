@@ -182,7 +182,28 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 排序用的键；
 - 最后一句回答的前 200 字；
 - agent 正在做什么：`activity_kind`（工具种类，没在跑工具时不设）、`activity`（命令、路径、搜索词……）、`activity_since_ms`。来自它正在跑的那一轮（第 6.1 节），这一轮结束就清掉；
+- 会话的设置和用量（下面第 5.1 节）；
 - 待处理交互的卡片内容。
+
+### 5.1 设置、用量和额度
+
+都从对话记录读出来，不碰终端（`features.md` 第 3.10 节）。
+
+| 字段 | 在哪 | 说明 |
+| --- | --- | --- |
+| `model`、`effort` | 会话摘要 | agent 自己的叫法：`claude-opus-5-5[1m]`、`xhigh`。客户端负责翻成人话 |
+| `permission_mode` | 会话摘要 | Claude 是 `default`、`acceptEdits`、`plan`、`auto`、`bypassPermissions`；Codex 是 `<approval_policy>:<sandbox>`，比如 `on-request:workspace-write`；Pi 没有 |
+| `context_tokens`、`context_window` | 会话摘要 | 最近一次回答后上下文里的 token 数、窗口大小（0 是不知道）。压缩以后先用压缩后的数 |
+| `compactions` | 会话摘要 | hub 数 `compacted` 通知条目 |
+| `cost_usd` | 会话摘要 | 这个会话花了多少钱，只有 Pi 报 |
+| `quotas` | `Machine` | 账号的额度，同一台机器上的会话共用。每项是 agent、窗口长度（分钟，300 是 5 小时，10080 是一周）、用了百分之几、重置时间、套餐、数据时间。hub 按「agent + 窗口」留最新的一份。现在只有 Codex 的（来自 `token_count`），Claude 的要接状态栏才有 |
+
+怎么传：
+
+- daemon 读对话记录时顺手记下这些行说了什么，作为 `SessionMeta` 放进同一个 `ItemsReport`（第 11.2 节）。只填这批行里提到的，后面的覆盖前面的；`cost_usd` 是这批行的花费，hub 累加。
+- daemon 重启后从 hub 的游标接着读，前面的设置没看到：第一次读时往回扫最多 2 MB，补上设置（花费不补，已经加过了）。这时 `ItemsReport` 可以没有条目，只带 `SessionMeta`。
+- 对话记录被改写时，hub 把 `compactions`、`cost_usd` 清零，重新数。
+- 压缩的通知条目和它所在的步骤带 `Compaction`：手动还是自动、压缩前后的 token 数、耗时（Claude 都有；Pi 只有压缩前的数；Codex 都没有）。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -482,7 +503,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | --- | --- |
 | `EnvStatus` | 环境上线、下线、出错；herdr 没在跑 |
 | `SessionsChanged` | 这个环境里在跑的会话的全量列表：宿主状态、窗格位置、agent 会话 id。列表一变就推，另外每 10 秒兜底推一次 |
-| `ItemsReport` | 新条目。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报 |
+| `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
 | `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |

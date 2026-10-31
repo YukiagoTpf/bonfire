@@ -97,6 +97,8 @@ message ItemsReport {
   repeated Item items = 6;
   // The transcript was rewritten; the hub drops its copy and starts over.
   bool rewritten = 7;
+  // What these lines say about the session's settings and use.
+  SessionMeta meta = 8;
 }
 
 // Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.

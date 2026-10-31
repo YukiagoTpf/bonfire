@@ -700,7 +700,9 @@ type ItemsReport struct {
 	Cursor     string  `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	Items      []*Item `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`
 	// The transcript was rewritten; the hub drops its copy and starts over.
-	Rewritten     bool `protobuf:"varint,7,opt,name=rewritten,proto3" json:"rewritten,omitempty"`
+	Rewritten bool `protobuf:"varint,7,opt,name=rewritten,proto3" json:"rewritten,omitempty"`
+	// What these lines say about the session's settings and use.
+	Meta          *SessionMeta `protobuf:"bytes,8,opt,name=meta,proto3" json:"meta,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -782,6 +784,13 @@ func (x *ItemsReport) GetRewritten() bool {
 		return x.Rewritten
 	}
 	return false
+}
+
+func (x *ItemsReport) GetMeta() *SessionMeta {
+	if x != nil {
+		return x.Meta
+	}
+	return nil
 }
 
 // Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.
@@ -1341,7 +1350,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\ahistory\x18\x11 \x01(\tR\ahistory\"^\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
-	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\"\xdc\x01\n" +
+	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\"\x89\x02\n" +
 	"\vItemsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
@@ -1351,7 +1360,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"prevCursor\x12\x16\n" +
 	"\x06cursor\x18\x05 \x01(\tR\x06cursor\x12&\n" +
 	"\x05items\x18\x06 \x03(\v2\x10.bonfire.v1.ItemR\x05items\x12\x1c\n" +
-	"\trewritten\x18\a \x01(\bR\trewritten\"\x8a\x01\n" +
+	"\trewritten\x18\a \x01(\bR\trewritten\x12+\n" +
+	"\x04meta\x18\b \x01(\v2\x17.bonfire.v1.SessionMetaR\x04meta\"\x8a\x01\n" +
 	"\bItemsAck\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
@@ -1433,8 +1443,9 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*Launcher)(nil),            // 19: bonfire.v1.Launcher
 	(HostStatus)(0),             // 20: bonfire.v1.HostStatus
 	(*Item)(nil),                // 21: bonfire.v1.Item
-	(*Interaction)(nil),         // 22: bonfire.v1.Interaction
-	(*SessionRef)(nil),          // 23: bonfire.v1.SessionRef
+	(*SessionMeta)(nil),         // 22: bonfire.v1.SessionMeta
+	(*Interaction)(nil),         // 23: bonfire.v1.Interaction
+	(*SessionRef)(nil),          // 24: bonfire.v1.SessionRef
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	17, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
@@ -1446,17 +1457,18 @@ var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	20, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
 	6,  // 7: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
 	21, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	22, // 9: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
-	0,  // 10: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	23, // 11: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	21, // 12: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	23, // 13: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	23, // 14: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	22, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	23, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	0,  // 11: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
+	24, // 12: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	21, // 13: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	24, // 14: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	24, // 15: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }

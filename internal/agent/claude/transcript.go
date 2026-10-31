@@ -151,8 +151,8 @@ func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
 			case "text":
 				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: b.Text})
 			case "tool_use":
-				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT,
-					ToolUseId: b.ID, ToolName: b.Name, ToolInput: compactJSON(b.Input)})
+				add(describeTool(b.Name, b.Input).Apply(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT,
+					ToolUseId: b.ID, ToolName: b.Name, ToolInput: compactJSON(b.Input)}))
 			}
 		}
 	case "system":

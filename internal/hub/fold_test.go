@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
@@ -188,5 +190,86 @@ func TestApplyQueue(t *testing.T) {
 	// A take that matches nothing changes nothing.
 	if got := applyQueue([]string{"a"}, []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: "queue_take", Text: "b"}}); len(got) != 1 {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestFoldStepsEditsActivity(t *testing.T) {
+	ts := int64(1_000_000)
+	n := uint64(0)
+	item := func(it *pb.Item) *pb.Item {
+		n++
+		ts += 1000
+		it.Seq, it.TsMs = n, ts
+		return it
+	}
+	use := func(id string, kind pb.ToolKind, summary, path string, added, removed uint32) *pb.Item {
+		return item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: id, ToolName: "T",
+			ToolKind: kind, ToolSummary: summary, FilePath: path, LinesAdded: added, LinesRemoved: removed})
+	}
+	result := func(id string, failed bool) *pb.Item {
+		return item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: id, IsError: failed})
+	}
+	text := func(s string) *pb.Item {
+		return item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: s})
+	}
+	var f folder
+	fold := func(items ...*pb.Item) *pb.Turn {
+		t.Helper()
+		changed, _ := f.apply(items)
+		return changed[len(changed)-1]
+	}
+
+	tr := fold(item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "fix it", TurnStart: true}),
+		text("Looking."),
+		use("a", pb.ToolKind_TOOL_KIND_RUN, "go test ./...", "", 0, 0))
+	if tr.ActivityKind != pb.ToolKind_TOOL_KIND_RUN || tr.Activity != "go test ./..." || tr.ActivitySinceMs != ts {
+		t.Fatalf("running a command: %v %q %d", tr.ActivityKind, tr.Activity, tr.ActivitySinceMs)
+	}
+	tr = fold(result("a", false))
+	if tr.ActivityKind != pb.ToolKind_TOOL_KIND_UNSPECIFIED || tr.Activity != "" || tr.ActivitySinceMs != ts {
+		t.Fatalf("thinking after the command: %v %q", tr.ActivityKind, tr.Activity)
+	}
+	// Two edits to one file and one to another; a rejected one does not count.
+	tr = fold(use("b", pb.ToolKind_TOOL_KIND_EDIT, "a.go", "a.go", 3, 1),
+		use("c", pb.ToolKind_TOOL_KIND_EDIT, "b.go", "b.go", 1, 0),
+		result("b", false), result("c", false),
+		use("d", pb.ToolKind_TOOL_KIND_EDIT, "a.go", "a.go", 2, 2),
+		use("e", pb.ToolKind_TOOL_KIND_EDIT, "c.go", "c.go", 9, 0))
+	if tr.Activity != "c.go" {
+		t.Fatalf("the latest call still running: %q", tr.Activity)
+	}
+	tr = fold(result("d", false), result("e", true), use("f", pb.ToolKind_TOOL_KIND_READ, "x", "x", 0, 0), result("f", false),
+		text(strings.Repeat("长", 2000)),
+		item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true}))
+	if len(tr.Edits) != 2 || tr.Edits[0].Path != "a.go" || tr.Edits[0].LinesAdded != 5 || tr.Edits[0].LinesRemoved != 3 ||
+		tr.Edits[1].Path != "b.go" || tr.Edits[1].LinesAdded != 1 {
+		t.Fatalf("edits %v", tr.Edits)
+	}
+	if tr.State != pb.TurnState_TURN_STATE_DONE || tr.Activity != "" {
+		t.Fatalf("done turn %v %q", tr.State, tr.Activity)
+	}
+	// Text, tools, text: each text in order, the calls tallied by kind.
+	if len(tr.Steps) != 3 {
+		t.Fatalf("steps %v", tr.Steps)
+	}
+	s0, s1, s2 := tr.Steps[0], tr.Steps[1], tr.Steps[2]
+	if s0.Kind != pb.StepKind_STEP_KIND_TEXT || s0.Text != "Looking." || s0.TextFullSize != 0 {
+		t.Fatalf("first text %v", s0)
+	}
+	if s1.Kind != pb.StepKind_STEP_KIND_TOOLS || s1.StartedAtMs != s0.EndedAtMs || s1.EndedAtMs <= s1.StartedAtMs {
+		t.Fatalf("tools step times %v", s1)
+	}
+	tallies := map[pb.ToolKind]uint32{}
+	for _, c := range s1.Tools {
+		tallies[c.Kind] = c.Count
+	}
+	if len(tallies) != 3 || tallies[pb.ToolKind_TOOL_KIND_RUN] != 1 || tallies[pb.ToolKind_TOOL_KIND_EDIT] != 4 || tallies[pb.ToolKind_TOOL_KIND_READ] != 1 {
+		t.Fatalf("tallies %v", s1.Tools)
+	}
+	if s2.TextFullSize != 6000 || len(s2.Text) > maxStepText || !utf8.ValidString(s2.Text) {
+		t.Fatalf("long text cut to %d bytes, full %d", len(s2.Text), s2.TextFullSize)
+	}
+	if tr.Answer != strings.Repeat("长", 2000) {
+		t.Fatal("the answer keeps the whole last text")
 	}
 }

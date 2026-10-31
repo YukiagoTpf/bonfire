@@ -285,7 +285,8 @@ func parseMessage(m *message, add func(*pb.Item)) {
 			case "thinking":
 				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_THINKING, Role: pb.Role_ROLE_ASSISTANT, Text: b.Thinking})
 			case "toolCall":
-				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: b.ID, ToolName: b.Name, ToolInput: compact(b.Arguments)})
+				add(describeTool(b.Name, b.Arguments).Apply(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT,
+					ToolUseId: b.ID, ToolName: b.Name, ToolInput: compact(b.Arguments)}))
 			}
 		}
 		switch m.StopReason {
@@ -307,7 +308,8 @@ func parseMessage(m *message, add func(*pb.Item)) {
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: m.ToolCallID, Text: text, IsError: m.IsError})
 	case "bashExecution":
 		failed := m.ExitCode != nil && *m.ExitCode != 0
-		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_USER, ToolName: "bash", ToolInput: m.Command})
+		add(agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: m.Command}.Apply(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE,
+			Role: pb.Role_ROLE_USER, ToolName: "bash", ToolInput: m.Command}))
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, Text: m.Output, IsError: failed})
 	case "custom":
 		if t, _ := content(m.Content); m.Display && t != "" {

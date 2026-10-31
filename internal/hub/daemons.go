@@ -339,6 +339,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
 		s.sum.Queued = nil
+		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0
 		// The pane now runs another session (e.g. after /clear).
 		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
 			s.sum.ContinuedBy = next
@@ -377,12 +378,9 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	if !r.Rewritten && !follows {
 		return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, Resync: true}
 	}
-	fold := s.fold
+	fold := s.fold.clone() // s.fold stays as it was until the items are stored
 	if r.Rewritten {
 		st, fold = Stream{NextSeq: 1}, &folder{}
-	}
-	if fold.cur != nil {
-		fold.cur = proto.Clone(fold.cur).(*pb.Turn) // keep s.fold intact until stored
 	}
 	items := r.Items
 	from := st.NextSeq
@@ -408,6 +406,14 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	for _, t := range turns {
 		if t.Answer != "" {
 			sum.LastText = lastText(t.Answer)
+		}
+	}
+	// What the agent is doing, from its latest turn.
+	if n := len(turns); n > 0 {
+		if t := turns[n-1]; t.State == pb.TurnState_TURN_STATE_RUNNING {
+			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs = t.ActivityKind, t.Activity, t.ActivitySinceMs
+		} else {
+			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0
 		}
 	}
 	if ended {

@@ -34,6 +34,18 @@ func render(items []*pb.Item) string {
 		if it.ToolName != "" {
 			b.WriteString(" tool=" + it.ToolName)
 		}
+		if it.ToolKind != pb.ToolKind_TOOL_KIND_UNSPECIFIED {
+			fmt.Fprintf(&b, " kind=%s", strings.TrimPrefix(it.ToolKind.String(), "TOOL_KIND_"))
+		}
+		if it.ToolSummary != "" && it.ToolSummary != it.FilePath {
+			fmt.Fprintf(&b, " about=%q", it.ToolSummary)
+		}
+		if it.FilePath != "" {
+			b.WriteString(" path=" + it.FilePath)
+		}
+		if it.LinesAdded+it.LinesRemoved > 0 {
+			fmt.Fprintf(&b, " +%d-%d", it.LinesAdded, it.LinesRemoved)
+		}
 		if it.ToolUseId != "" {
 			b.WriteString(" id=…" + it.ToolUseId[max(0, len(it.ToolUseId)-6):])
 		}

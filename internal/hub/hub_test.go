@@ -351,17 +351,29 @@ func TestItemsFoldAndResync(t *testing.T) {
 	if c := d2.welcome.Cursors; len(c) != 1 || c[0].SessionId != "claude:a" || c[0].Cursor != "200" || c[0].History != "h1" {
 		t.Fatalf("cursors %v", c)
 	}
-	// A rewritten transcript starts over.
+	// A rewritten transcript starts over; it stops in a command.
 	d2.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
-		EnvId: "native", SessionId: "claude:a", History: "h2", Cursor: "5", Rewritten: true, Items: items[:3],
+		EnvId: "native", SessionId: "claude:a", History: "h2", Cursor: "5", Rewritten: true, Items: items[:2],
 	}}})
 	if a := <-d2.acks; a.Resync || a.History != "h2" {
 		t.Fatalf("ack %v", a)
 	}
 	stored, _ = th.store.Items(key, 1, 0, 1000)
-	if len(stored) != 3 {
+	if len(stored) != 2 {
 		t.Fatalf("after rewrite: %d items", len(stored))
 	}
+	waitFor(t, "the command as the session's activity", func() bool {
+		s := th.fleet.session(key)
+		return s.ActivityKind == pb.ToolKind_TOOL_KIND_RUN && s.Activity == "touch spike-marker.txt"
+	})
+	d2.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: "native", SessionId: "claude:a", History: "h2", PrevCursor: "5", Cursor: "6", Items: items[2:5],
+	}}})
+	<-d2.acks
+	waitFor(t, "no activity once the turn ends", func() bool {
+		s := th.fleet.session(key)
+		return s.Activity == "" && s.ActivitySinceMs == 0
+	})
 }
 
 func openQuestion(d *fakeDaemon, t *testing.T, id string) {

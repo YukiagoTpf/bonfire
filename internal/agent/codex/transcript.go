@@ -7,7 +7,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -104,7 +106,10 @@ type item struct {
 	// CommandExecution
 	Command   []string `json:"command"`
 	ParsedCmd []struct {
-		Cmd string `json:"cmd"`
+		Type string `json:"type"` // read, search, list_files, unknown
+		Cmd  string `json:"cmd"`
+		Name string `json:"name"`
+		Path string `json:"path"`
 	} `json:"parsed_cmd"`
 	Status           string `json:"status"`
 	AggregatedOutput string `json:"aggregated_output"`
@@ -126,6 +131,13 @@ type item struct {
 	} `json:"results"`
 	// ImageView
 	Path string `json:"path"`
+	// FileChange: path → {type: add|delete|update, content, unified_diff}
+	Changes map[string]struct {
+		Type        string `json:"type"`
+		Content     string `json:"content"`
+		UnifiedDiff string `json:"unified_diff"`
+		MovePath    string `json:"move_path"`
+	} `json:"changes"`
 }
 
 // parseLine turns one rollout record into items. Turns are marked by
@@ -177,33 +189,102 @@ func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_THINKING, Role: pb.Role_ROLE_ASSISTANT, Text: strings.Join(it.SummaryText, "\n")})
 	case "CommandExecution":
 		failed := it.Status == "failed" || (it.ExitCode != nil && *it.ExitCode != 0)
-		tool(add, it.ID, "exec", commandLine(it), it.AggregatedOutput, failed)
+		tool(add, it.ID, "exec", commandLine(it), it.AggregatedOutput, failed, describeCommand(it))
+	case "FileChange":
+		// One call per file, in a stable order.
+		paths := make([]string, 0, len(it.Changes))
+		for p := range it.Changes {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		failed := it.Status == "failed" || it.Status == "declined"
+		for i, p := range paths {
+			c := it.Changes[p]
+			t := agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: p, Path: p}
+			switch c.Type {
+			case "add":
+				t.Added = agent.Lines(c.Content)
+			case "delete":
+				t.Removed = agent.Lines(c.Content)
+			default:
+				t.Added, t.Removed = agent.DiffDelta(c.UnifiedDiff)
+			}
+			input := c.UnifiedDiff
+			if input == "" {
+				input = c.Content
+			}
+			id := it.ID
+			if i > 0 {
+				id = fmt.Sprintf("%s#%d", it.ID, i)
+			}
+			tool(add, id, "apply_patch", input, "", failed, t)
+		}
 	case "McpToolCall":
 		var out string
 		failed := it.Status == "failed"
 		if it.Result != nil {
 			out, failed = joinText(it.Result.Content), failed || it.Result.IsError
 		}
-		tool(add, it.ID, it.Server+"."+it.Tool, compact(it.Arguments), out, failed)
+		tool(add, it.ID, it.Server+"."+it.Tool, compact(it.Arguments), out, failed,
+			agent.Tool{Kind: pb.ToolKind_TOOL_KIND_OTHER, Summary: it.Server + "." + it.Tool})
 	case "Extension":
 		var lines []string
 		for _, r := range it.Results {
 			lines = append(lines, r.Title+" — "+r.URL)
 		}
-		tool(add, it.ID, it.Kind, it.Query, strings.Join(lines, "\n"), false)
+		tool(add, it.ID, it.Kind, it.Query, strings.Join(lines, "\n"), false, agent.Tool{Kind: pb.ToolKind_TOOL_KIND_WEB, Summary: it.Query})
 	case "ImageView":
-		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: it.ID, ToolName: "view_image",
-			ToolInput: strings.TrimPrefix(it.Path, "file://")})
+		path := strings.TrimPrefix(it.Path, "file://")
+		add(agent.Tool{Kind: pb.ToolKind_TOOL_KIND_READ, Summary: path, Path: path}.Apply(&pb.Item{
+			Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: it.ID, ToolName: "view_image", ToolInput: path}))
 	default:
 		// Kinds we do not know yet still show, as a generic tool call.
-		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: it.ID,
-			ToolName: strings.ToLower(it.Type), ToolInput: compact(raw)})
+		add(agent.Tool{Kind: pb.ToolKind_TOOL_KIND_OTHER, Summary: strings.ToLower(it.Type)}.Apply(&pb.Item{
+			Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: it.ID,
+			ToolName: strings.ToLower(it.Type), ToolInput: compact(raw)}))
 	}
 }
 
-func tool(add func(*pb.Item), id, name, input, output string, failed bool) {
-	add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: id, ToolName: name, ToolInput: input})
+func tool(add func(*pb.Item), id, name, input, output string, failed bool, t agent.Tool) {
+	add(t.Apply(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: id, ToolName: name, ToolInput: input}))
 	add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: id, Text: output, IsError: failed})
+}
+
+// describeCommand says what a command does, from Codex's own parse: only
+// reading files, searching, or anything else.
+func describeCommand(it *item) agent.Tool {
+	t := agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: commandLine(it)}
+	if len(it.ParsedCmd) == 0 {
+		return t
+	}
+	kind := pb.ToolKind_TOOL_KIND_UNSPECIFIED
+	for _, p := range it.ParsedCmd {
+		k := pb.ToolKind_TOOL_KIND_RUN
+		switch p.Type {
+		case "read":
+			k = pb.ToolKind_TOOL_KIND_READ
+		case "search", "list_files":
+			k = pb.ToolKind_TOOL_KIND_SEARCH
+		}
+		if kind != pb.ToolKind_TOOL_KIND_UNSPECIFIED && kind != k {
+			return t // a mix counts as running a command
+		}
+		kind = k
+	}
+	t.Kind = kind
+	if kind == pb.ToolKind_TOOL_KIND_READ && len(it.ParsedCmd) == 1 {
+		t.Path = firstNonEmpty(it.ParsedCmd[0].Path, it.ParsedCmd[0].Name)
+	}
+	return t
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // commandLine is the command as typed: the parsed commands, or the shell's

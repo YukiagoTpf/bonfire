@@ -2,16 +2,39 @@ package hub
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// Limits on what a turn carries.
+const (
+	maxStepText = 4 << 10 // bytes of an answer per text step
+	maxEdits    = 200     // files listed per turn
 )
 
 // folder folds a session's items into turns (docs/protocol.md §6.1). It
 // keeps only the latest turn open; earlier turns are final.
 type folder struct {
 	cur *pb.Turn
+	// In cur: tool calls still running, oldest first, and file edits that
+	// count once their results show they went through. Not stored: after
+	// a hub restart a running turn starts again from nothing here.
+	open    []*pb.Item
+	pending map[string]*pb.FileEdit
+}
+
+func (f *folder) clone() *folder {
+	c := &folder{open: slices.Clone(f.open), pending: maps.Clone(f.pending)}
+	if f.cur != nil {
+		c.cur = proto.Clone(f.cur).(*pb.Turn)
+	}
+	return c
 }
 
 // apply folds items (seq already assigned) and returns the turns that
@@ -39,13 +62,15 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 				ended = true
 			}
 			f.cur = &pb.Turn{
-				TurnId:      fmt.Sprintf("t%d", it.Seq),
-				SeqFrom:     it.Seq,
-				SeqTo:       it.Seq,
-				State:       pb.TurnState_TURN_STATE_RUNNING,
-				StartedAtMs: it.TsMs,
-				Stats:       &pb.TurnStats{},
+				TurnId:          fmt.Sprintf("t%d", it.Seq),
+				SeqFrom:         it.Seq,
+				SeqTo:           it.Seq,
+				State:           pb.TurnState_TURN_STATE_RUNNING,
+				StartedAtMs:     it.TsMs,
+				Stats:           &pb.TurnStats{},
+				ActivitySinceMs: it.TsMs,
 			}
+			f.open, f.pending = nil, nil
 			// A user prompt opens the turn; a wake-up notice opens it with
 			// no prompt and shows as its first step.
 			if it.TurnStart && it.Kind == pb.ItemKind_ITEM_KIND_TEXT {
@@ -58,7 +83,8 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		t := f.cur
 		t.SeqTo = it.Seq
 		t.Rev++
-		addStep(t, it)
+		addStep(t, it, lastTS(t))
+		f.track(t, it)
 		switch {
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_ASSISTANT:
 			t.Answer = it.Text
@@ -81,6 +107,8 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			}
 			t.EndedAtMs = it.TsMs
 			ended = true
+			f.open, f.pending = nil, nil
+			setActivity(t, nil, 0)
 		}
 		if it.TsMs > 0 && t.StartedAtMs > 0 {
 			end := it.TsMs
@@ -94,9 +122,82 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 	return changed, ended
 }
 
+// track follows the tool calls in flight, for what the agent is doing now
+// (Turn.activity), and the files it changed (Turn.edits).
+func (f *folder) track(t *pb.Turn, it *pb.Item) {
+	switch it.Kind {
+	case pb.ItemKind_ITEM_KIND_TOOL_USE:
+		f.open = append(f.open, it)
+		if it.ToolKind == pb.ToolKind_TOOL_KIND_EDIT && it.FilePath != "" {
+			e := &pb.FileEdit{Path: it.FilePath, LinesAdded: it.LinesAdded, LinesRemoved: it.LinesRemoved}
+			if it.ToolUseId == "" {
+				addEdit(t, e)
+			} else {
+				if f.pending == nil {
+					f.pending = map[string]*pb.FileEdit{}
+				}
+				f.pending[it.ToolUseId] = e
+			}
+		}
+	case pb.ItemKind_ITEM_KIND_TOOL_RESULT:
+		// Calls without ids (a command typed into Pi) pair with the
+		// latest such call.
+		for i := len(f.open) - 1; i >= 0; i-- {
+			if f.open[i].ToolUseId == it.ToolUseId {
+				f.open = slices.Delete(f.open, i, i+1)
+				break
+			}
+		}
+		if e := f.pending[it.ToolUseId]; e != nil {
+			delete(f.pending, it.ToolUseId)
+			if !it.IsError {
+				addEdit(t, e)
+			}
+		}
+	case pb.ItemKind_ITEM_KIND_TEXT, pb.ItemKind_ITEM_KIND_THINKING:
+	default:
+		return
+	}
+	if n := len(f.open); n > 0 {
+		setActivity(t, f.open[n-1], f.open[n-1].TsMs)
+	} else {
+		// Thinking or writing since this item.
+		setActivity(t, nil, it.TsMs)
+	}
+}
+
+// setActivity says the agent runs a tool call, or (nil) thinks or writes,
+// since a time.
+func setActivity(t *pb.Turn, call *pb.Item, since int64) {
+	t.ActivityKind, t.Activity, t.ActivitySinceMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", since
+	if call != nil {
+		t.ActivityKind, t.Activity = call.ToolKind, call.ToolSummary
+		if t.ActivityKind == pb.ToolKind_TOOL_KIND_UNSPECIFIED {
+			t.ActivityKind = pb.ToolKind_TOOL_KIND_OTHER
+		}
+		if t.Activity == "" {
+			t.Activity = call.ToolName
+		}
+	}
+}
+
+func addEdit(t *pb.Turn, e *pb.FileEdit) {
+	for _, have := range t.Edits {
+		if have.Path == e.Path {
+			have.LinesAdded += e.LinesAdded
+			have.LinesRemoved += e.LinesRemoved
+			return
+		}
+	}
+	if len(t.Edits) < maxEdits {
+		t.Edits = append(t.Edits, e)
+	}
+}
+
 // addStep extends the last step or starts a new one. Consecutive tool calls
-// with their results form one step; so do consecutive thoughts.
-func addStep(t *pb.Turn, it *pb.Item) {
+// with their results form one step; so do consecutive thoughts. A new step
+// starts when the one before ended (prev).
+func addStep(t *pb.Turn, it *pb.Item, prev int64) {
 	var kind pb.StepKind
 	switch it.Kind {
 	case pb.ItemKind_ITEM_KIND_TOOL_USE, pb.ItemKind_ITEM_KIND_TOOL_RESULT, pb.ItemKind_ITEM_KIND_IMAGE:
@@ -118,12 +219,24 @@ func addStep(t *pb.Turn, it *pb.Item) {
 		last = t.Steps[n-1]
 	}
 	if last == nil || last.Kind != kind || kind == pb.StepKind_STEP_KIND_TEXT || kind == pb.StepKind_STEP_KIND_NOTICE {
-		last = &pb.Step{Kind: kind, SeqFrom: it.Seq}
+		if prev == 0 {
+			prev = it.TsMs
+		}
+		last = &pb.Step{Kind: kind, SeqFrom: it.Seq, StartedAtMs: prev}
 		t.Steps = append(t.Steps, last)
 	}
 	last.SeqTo = it.Seq
-	if kind == pb.StepKind_STEP_KIND_NOTICE {
+	if it.TsMs > 0 {
+		last.EndedAtMs = it.TsMs
+	}
+	switch kind {
+	case pb.StepKind_STEP_KIND_NOTICE:
 		last.Label = it.NoticeKind
+	case pb.StepKind_STEP_KIND_TEXT:
+		last.Text, last.TextFullSize = clipText(it.Text, maxStepText)
+	}
+	if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE {
+		tally(last, it.ToolKind)
 	}
 	if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE || kind == pb.StepKind_STEP_KIND_THINKING || kind == pb.StepKind_STEP_KIND_TEXT || kind == pb.StepKind_STEP_KIND_NOTICE {
 		last.Count++
@@ -137,6 +250,32 @@ func addStep(t *pb.Turn, it *pb.Item) {
 			last.Label = strings.Join(append(names, it.ToolName), ", ")
 		}
 	}
+}
+
+func tally(s *pb.Step, k pb.ToolKind) {
+	if k == pb.ToolKind_TOOL_KIND_UNSPECIFIED {
+		k = pb.ToolKind_TOOL_KIND_OTHER // from daemons that do not say
+	}
+	for _, c := range s.Tools {
+		if c.Kind == k {
+			c.Count++
+			return
+		}
+	}
+	s.Tools = append(s.Tools, &pb.ToolTally{Kind: k, Count: 1})
+}
+
+// clipText cuts s to at most n bytes on a character boundary, and says how
+// long it was if cut.
+func clipText(s string, n int) (string, uint32) {
+	if len(s) <= n {
+		return s, 0
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut], uint32(len(s))
 }
 
 func lastTS(t *pb.Turn) int64 {

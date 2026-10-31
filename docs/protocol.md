@@ -181,6 +181,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 会话的统一状态（`needs_you` / `working` / …）；
 - 排序用的键；
 - 最后一句回答的前 200 字；
+- agent 正在做什么：`activity_kind`（工具种类，没在跑工具时不设）、`activity`（命令、路径、搜索词……）、`activity_since_ms`。来自它正在跑的那一轮（第 6.1 节），这一轮结束就清掉；
 - 待处理交互的卡片内容。
 
 ## 6. `session/<id>`：轮次和条目
@@ -202,6 +203,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `role` | `user`、`assistant`、`system` |
 | `text` | 正文。hub 截断过的话，带 `full_size`（全文字节数），全文另取 |
 | `tool_use_id`、`tool_name`、`tool_input` | 工具调用和结果靠 `tool_use_id` 配对 |
+| `tool_kind`、`tool_summary`、`file_path`、`lines_added`、`lines_removed` | 工具调用是干什么的，由 agent 适配器认出来：种类（读文件、改文件、跑命令、搜代码、上网、子 agent、待办、其它），一句话说明（命令、路径、搜索词），读或改的文件，改动加减的行数 |
 | `ts` | 时间 |
 | `source` | 在 agent 对话记录里的位置，排查问题用 |
 
@@ -211,9 +213,11 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | --- | --- |
 | `turn_id`、`rev` | `rev` 每次更新都变 |
 | `prompt` | 用户的那句话 |
-| `answer` | 最后一段回答文字 |
-| `steps` | 中间过程，已经分好组：连续的工具调用合成一组。每组带种类、数量、条目范围 |
-| `stats` | 用来显示「工具 5 · 思考 1 · 4 分 17 秒」 |
+| `answer` | 最后一段回答文字（全文） |
+| `steps` | 按顺序的每一步：一段话一步；连续的工具调用合成一步，连续的思考也是。每步带种类、数量、条目范围、开始和结束时间（从上一步结束算起）。文字步骤带这段话（`text`，截到 4 KB，截过的话 `text_full_size` 是全文字节数，全文在条目里）；工具步骤带按种类的计数（`tools`） |
+| `edits` | 这一轮改过的文件，按第一次改的先后：路径、加减的行数。工具结果说成功了才算（被拒绝的不算），最多 200 个 |
+| `activity_kind`、`activity`、`activity_since_ms` | 这一轮还在跑时，agent 正在做什么：最近一个还没出结果的工具调用；没有的话是在想或在写（`activity_kind` 不设），从上一条条目算起 |
+| `stats` | 工具和思考的次数、总耗时 |
 | `state` | `running`、`done`、`interrupted` |
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
 | `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |

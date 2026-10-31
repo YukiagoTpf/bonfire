@@ -126,6 +126,10 @@ message SessionSummary {
   // Messages waiting in the agent's input queue, oldest first: typed while
   // it works, not taken in yet.
   repeated string queued = 21;
+  // What the agent is doing now, as on its running turn (Turn.activity).
+  ToolKind activity_kind = 22;
+  string activity = 23;
+  int64 activity_since_ms = 24;
   uint64 rev = 31;
 }
 
@@ -151,6 +155,27 @@ enum ItemKind {
   // input queue (notice_kind "queue_add", "queue_take"). Clients do not
   // render it.
   ITEM_KIND_MARKER = 7;
+}
+
+// What a tool call does, for grouping and summaries (docs/protocol.md §6.1).
+// Set by the agent adapter.
+enum ToolKind {
+  TOOL_KIND_UNSPECIFIED = 0;
+  // Reads a file.
+  TOOL_KIND_READ = 1;
+  // Changes a file.
+  TOOL_KIND_EDIT = 2;
+  // Runs a command.
+  TOOL_KIND_RUN = 3;
+  // Searches files or code.
+  TOOL_KIND_SEARCH = 4;
+  // Searches or fetches the web.
+  TOOL_KIND_WEB = 5;
+  // Starts a subagent.
+  TOOL_KIND_AGENT = 6;
+  // Updates the agent's to-do list.
+  TOOL_KIND_TASKS = 7;
+  TOOL_KIND_OTHER = 8;
 }
 
 message Image {
@@ -194,6 +219,15 @@ message Item {
   // waits in its queue; `text` is the message) or "queue_take" (the agent
   // took it, or it was withdrawn).
   string notice_kind = 16;
+  // For ITEM_KIND_TOOL_USE, set by the agent adapter: what kind of call it is,
+  ToolKind tool_kind = 17;
+  // what it is about in a few words (a command, a path, a query),
+  string tool_summary = 18;
+  // the file a read or an edit touches,
+  string file_path = 19;
+  // and the lines an edit adds and removes.
+  uint32 lines_added = 20;
+  uint32 lines_removed = 21;
 }
 
 enum TurnState {
@@ -219,6 +253,28 @@ message Step {
   uint64 seq_to = 4;
   // Short label, e.g. tool names for a tool run.
   string label = 5;
+  // STEP_KIND_TEXT: the agent's words, cut at 4 KB (the item holds all of
+  // it); text_full_size is the whole text's size in bytes when cut.
+  string text = 6;
+  uint32 text_full_size = 10;
+  // From the end of the step before (when the agent turned to this one) to
+  // its last item.
+  int64 started_at_ms = 7;
+  int64 ended_at_ms = 8;
+  // STEP_KIND_TOOLS: the calls by kind.
+  repeated ToolTally tools = 9;
+}
+
+message ToolTally {
+  ToolKind kind = 1;
+  uint32 count = 2;
+}
+
+// A file a turn changed and by how much.
+message FileEdit {
+  string path = 1;
+  uint32 lines_added = 2;
+  uint32 lines_removed = 3;
 }
 
 message TurnStats {
@@ -243,6 +299,13 @@ message Turn {
   // Messages the user sent while the agent worked, which it took in during
   // this turn, in order.
   repeated string interjections = 12;
+  // Files the turn changed, in the order it first touched them.
+  repeated FileEdit edits = 13;
+  // While it runs, what the agent is doing now: the tool call in progress
+  // (unset while it thinks or writes), and since when.
+  ToolKind activity_kind = 14;
+  string activity = 15;
+  int64 activity_since_ms = 16;
 }
 
 // ---------------------------------------------------------------------------

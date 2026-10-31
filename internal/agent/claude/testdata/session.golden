@@ -1,40 +1,40 @@
 TEXT        USER      +start "Use the Bash tool to run exactly: touch spike-marker.txt — t…"
-TOOL_USE    ASSISTANT tool=Bash id=…3wZzce
+TOOL_USE    ASSISTANT tool=Bash kind=RUN about="touch spike-marker.txt" id=…3wZzce
 TOOL_RESULT USER      id=…3wZzce "(Bash completed with no output)"
 TEXT        ASSISTANT "Done. I ran `touch spike-marker.txt`, which created an empty…"
 MARKER      SYSTEM    +end
 TEXT        USER      +start "Use the Bash tool to run exactly: touch spike-marker-2.txt —…"
-TOOL_USE    ASSISTANT tool=Bash id=…dKN9aQ
+TOOL_USE    ASSISTANT tool=Bash kind=RUN about="touch spike-marker-2.txt" id=…dKN9aQ
 TOOL_RESULT USER      id=…dKN9aQ "(Bash completed with no output)"
 TEXT        ASSISTANT "Done. `spike-marker-2.txt` now exists in the project directo…"
 MARKER      SYSTEM    +end
 TEXT        USER      +start "Use the Bash tool to run exactly: touch spike-marker-3.txt —…"
-TOOL_USE    ASSISTANT tool=Bash id=…JNeKv4
+TOOL_USE    ASSISTANT tool=Bash kind=RUN about="touch spike-marker-3.txt" id=…JNeKv4
 TOOL_RESULT USER      +error id=…JNeKv4 "The user doesn't want to proceed with this tool use. The too…"
 NOTICE      SYSTEM    +end notice=interrupted
 MARKER      SYSTEM    +end
 TEXT        USER      +start "Use the AskUserQuestion tool to ask me one question: 'Pick a…"
 THINKING    ASSISTANT
-TOOL_USE    ASSISTANT tool=AskUserQuestion id=…ASpRZE
+TOOL_USE    ASSISTANT tool=AskUserQuestion kind=OTHER about="AskUserQuestion" id=…ASpRZE
 TOOL_RESULT USER      id=…ASpRZE "Your questions have been answered: \"Pick a color\"=\"Blue\". Yo…"
 THINKING    ASSISTANT
 TEXT        ASSISTANT "You picked **Blue**.⏎⏎Since you rejected the earlier command…"
 MARKER      SYSTEM    +end
 TEXT        USER      +start "Plan to create an empty file named plan-test.txt. Keep the p…"
 THINKING    ASSISTANT
-TOOL_USE    ASSISTANT tool=Write id=…M56ZJw
+TOOL_USE    ASSISTANT tool=Write kind=EDIT path=/home/me/.claude/plans/serene-snacking-pearl.md +1-0 id=…M56ZJw
 TOOL_RESULT USER      id=…M56ZJw "File created successfully at: /home/me/.claude/plans/serene-…"
-TOOL_USE    ASSISTANT tool=ToolSearch id=…GenmQm
+TOOL_USE    ASSISTANT tool=ToolSearch kind=OTHER about="ToolSearch" id=…GenmQm
 TOOL_RESULT USER      id=…GenmQm "→ ExitPlanMode"
-TOOL_USE    ASSISTANT tool=ExitPlanMode id=…7viEuB
+TOOL_USE    ASSISTANT tool=ExitPlanMode kind=OTHER about="ExitPlanMode" id=…7viEuB
 TOOL_RESULT USER      id=…7viEuB "User has approved your plan. You can now start coding. Start…"
-TOOL_USE    ASSISTANT tool=Bash id=…BrymoS
+TOOL_USE    ASSISTANT tool=Bash kind=RUN about="touch plan-test.txt" id=…BrymoS
 TOOL_RESULT USER      id=…BrymoS "(Bash completed with no output)"
 THINKING    ASSISTANT
 TEXT        ASSISTANT "I created `plan-test.txt` in the project root as an empty fi…"
 MARKER      SYSTEM    +end
 TEXT        USER      +start "Show me the screenshot"
-TOOL_USE    ASSISTANT tool=Read id=…lu_img
+TOOL_USE    ASSISTANT tool=Read kind=READ path=/home/me/proj/shot.png id=…lu_img
 MARKER      SYSTEM    notice=queue_add "and make it smaller"
 MARKER      SYSTEM    notice=queue_add "also check the logs"
 MARKER      SYSTEM    notice=queue_take "and make it smaller"

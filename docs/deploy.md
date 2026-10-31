@@ -175,6 +175,7 @@ make release-android        # 编译最新的提交、压缩、签名，传到 h
 - 更新说明是上一个版本以来的提交标题。
 - hub 每个平台留最近 3 个版本，在 `/var/lib/firelink/releases/`。
 - 手机上第一次更新时，系统会要求允许 Bonfire「安装未知应用」。
+- 有 Google Play 服务的手机，Play Protect 每次都会问要不要扫描这个包：展开「More details」可以直接装。
 
 ## 4. iPhone 和 iPad App
 

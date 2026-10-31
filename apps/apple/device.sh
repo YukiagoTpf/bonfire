@@ -82,14 +82,17 @@ renew() {
 }
 
 # build <udid>: build the worktree for a device, registering it with the
-# team if it is new.
+# team if it is new. The compiler's output goes to build.log.
 build() {
   renew
-  (cd "$src/apps/apple" && xcodegen generate --quiet && xcodebuild -quiet \
+  if ! (cd "$src/apps/apple" && xcodegen generate --quiet && xcodebuild -quiet \
     -project Bonfire.xcodeproj -scheme Bonfire -configuration Release \
     -destination "id=$1" -derivedDataPath "$cache/build" \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-    CURRENT_PROJECT_VERSION="$(git -C "$src" rev-list --count HEAD)" build)
+    CURRENT_PROJECT_VERSION="$(git -C "$src" rev-list --count HEAD)" build) >"$cache/build.log" 2>&1; then
+    grep -E 'error|BUILD FAILED' "$cache/build.log" | tail -20
+    return 1
+  fi
 }
 
 # install <udid>: build, install and note what the device has.
@@ -97,7 +100,7 @@ install_on() {
   commit=$(git -C "$src" rev-parse --short HEAD)
   log "building $commit for $1"
   if ! build "$1"; then
-    log "build for $1 failed"
+    log "build for $1 failed; see $cache/build.log"
     return 1
   fi
   if ! xcrun devicectl device install app --quiet --device "$1" "$app" >/dev/null; then

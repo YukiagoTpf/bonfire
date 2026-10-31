@@ -1,35 +1,51 @@
 package app.bonfire.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.QuestionMark
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.bonfire.ui.theme.StateColors
+import app.bonfire.ui.theme.Mono
+import app.bonfire.ui.theme.Radius
+import app.bonfire.ui.theme.Space
+import app.bonfire.ui.theme.StatePalette
+import app.bonfire.ui.theme.palette
+import app.bonfire.ui.theme.text
+import app.bonfire.ui.theme.tint
 import bonfire.v1.Answer
 import bonfire.v1.Answers
 import bonfire.v1.DialogChoice
-import bonfire.v1.HandBack
 import bonfire.v1.Interaction
 import bonfire.v1.PermissionDecision
 import bonfire.v1.PermissionScope
@@ -66,7 +82,11 @@ fun quickAnswers(ix: Interaction): List<QuickAnswer> {
         val only = q.questions.singleOrNull() ?: return emptyList()
         if (only.multi_select) return emptyList()
         return only.options.map { o ->
-            QuickAnswer(o.label, Resolution(answers = Answers(answers = listOf(Answer(question = only.question, selected = listOf(o.label))))))
+            // The words go back as they were; only the display changes.
+            QuickAnswer(
+                displayLabel(o.label), Resolution(answers = Answers(answers = listOf(Answer(question = only.question, selected = listOf(o.label))))),
+                primary = isRecommended(o.label),
+            )
         }
     }
     ix.dialog?.let { d ->
@@ -77,6 +97,13 @@ fun quickAnswers(ix: Interaction): List<QuickAnswer> {
     return emptyList()
 }
 
+private const val RECOMMENDED = "(Recommended)"
+
+fun isRecommended(label: String) = RECOMMENDED in label
+
+/** An option as shown: Claude's "(Recommended)" in our words. */
+fun displayLabel(label: String) = if (isRecommended(label)) label.replace(RECOMMENDED, "").trim() + "（推荐）" else label
+
 /** The text a card shows: the question, plan, command or dialog. */
 fun cardText(ix: Interaction): String = when {
     ix.question != null -> ix.question!!.questions.joinToString("\n") { it.question }
@@ -86,59 +113,100 @@ fun cardText(ix: Interaction): String = when {
     else -> ix.title
 }
 
-/** A "needs you" card with its quick answers (docs/architecture.md §5.6). */
+/** The card's headline: who asks, and for what. */
+fun cardTitle(ix: Interaction, agent: String): String {
+    val who = agentLabel(agent).ifBlank { "agent" }
+    return when {
+        ix.question != null -> "$who 在问你"
+        ix.plan != null -> "计划等你批准"
+        ix.permission != null -> "$who 请求授权"
+        ix.dialog != null -> "$who 等你选择"
+        else -> "需要你"
+    }
+}
+
+/** One icon per kind of card. */
+fun cardIcon(ix: Interaction): ImageVector = when {
+    ix.question != null -> Icons.Rounded.QuestionMark
+    ix.plan != null -> Icons.AutoMirrored.Rounded.Assignment
+    ix.permission != null -> Icons.Rounded.Shield
+    else -> Icons.Rounded.Terminal
+}
+
+/** The icon of a card, on a tile of its state's tint. */
+@Composable
+fun CardIconTile(ix: Interaction, size: Dp = 32.dp) {
+    val tone = StatePalette.needsYou
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(9.dp)).background(tone.tint()),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(cardIcon(ix), null, tint = tone.dot, modifier = Modifier.size(size * 0.56f))
+    }
+}
+
+/**
+ * A "needs you" card with its quick answers (docs/architecture.md §5.6):
+ * who asks and where, what they ask, and the answers that fit a tap.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NeedsYouCard(
     ix: Interaction,
+    agent: String,
     sessionTitle: String,
     place: String,
     onAnswer: suspend (Resolution) -> String?,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var busy by remember(ix.id) { mutableStateOf(false) }
+    var busy by remember(ix.id) { mutableStateOf<String?>(null) }
     var error by remember(ix.id) { mutableStateOf<String?>(null) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    fun answer(r: Resolution) {
-        busy = true
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    fun answer(label: String, r: Resolution) {
+        busy = label
         error = null
         scope.launch {
             error = onAnswer(r)
-            busy = false
+            haptics.performHapticFeedback(if (error == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+            busy = null
         }
     }
-    Card(
-        onClick = onOpen,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StateDot(bonfire.v1.SessionState.SESSION_STATE_NEEDS_YOU)
-                Text(cardKind(ix), style = MaterialTheme.typography.labelLarge, color = StateColors.NeedsYou)
-                Text(
-                    "$sessionTitle · $place", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+    val p = palette
+    Panel(modifier.fillMaxWidth(), border = StatePalette.needsYou.dot.copy(alpha = 0.28f)) {
+        Column(
+            Modifier.clickable(onClick = onOpen).padding(Space.l + Space.xxs),
+            verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l - Space.xxs)) {
+                CardIconTile(ix)
+                Column(Modifier.weight(1f)) {
+                    Text(cardTitle(ix, agent), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(sessionTitle, place).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "打开会话", tint = p.textTertiary)
             }
-            Text(
-                cardText(ix), style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis,
-                fontFamily = if (ix.permission != null) FontFamily.Monospace else FontFamily.Default,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (q in quickAnswers(ix)) {
-                    if (q.primary) {
-                        Button(onClick = { answer(q.resolution) }, enabled = !busy) { Text(q.label) }
-                    } else {
-                        OutlinedButton(onClick = { answer(q.resolution) }, enabled = !busy) { Text(q.label) }
+            if (ix.permission != null) {
+                Text(
+                    cardText(ix), style = Mono, maxLines = 6, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m + Space.xxs),
+                )
+            } else {
+                Text(cardText(ix), style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+            }
+            val quick = quickAnswers(ix)
+            if (quick.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                    for (q in quick) {
+                        Capsule(q.label, { answer(q.label, q.resolution) }, emphasized = q.primary, enabled = busy == null, busy = busy == q.label)
                     }
                 }
-                TextButton(
-                    onClick = { answer(Resolution(hand_back = HandBack())) }, enabled = !busy,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-                ) { Text("交给电脑") }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            error?.let { Text(it, color = StatePalette.needsYou.text(), style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

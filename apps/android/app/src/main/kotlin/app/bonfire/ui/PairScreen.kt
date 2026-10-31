@@ -87,8 +87,8 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                 Text("要配对的 hub：", style = MaterialTheme.typography.labelLarge)
                 Text(k.hubUrl, style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { pair(k) }, enabled = !busy) { Text("配对") }
-                    TextButton(onClick = { link = null }, enabled = !busy) { Text("换一个") }
+                    Capsule("配对", { pair(k) }, emphasized = true, enabled = !busy, busy = busy)
+                    Capsule("换一个", { link = null }, enabled = !busy)
                 }
             } else {
                 Button(
@@ -107,23 +107,17 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                     Spacer(Modifier.padding(4.dp))
                     Text("扫描二维码")
                 }
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it },
-                    label = { Text("或者粘贴链接") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedButton(
-                    onClick = {
-                        val parsed = Pairing.parse(text)
-                        if (parsed == null) error = "链接格式不对，应该是 bonfire://kindle?hub=…&code=…" else link = parsed
-                    },
-                    enabled = text.isNotBlank(),
-                ) { Text("下一步") }
+                WellField(text, { text = it }, "或者粘贴链接")
+                Capsule("下一步", {
+                    val parsed = Pairing.parse(text)
+                    if (parsed == null) error = "链接格式不对，应该是 bonfire://kindle?hub=…&code=…" else link = parsed
+                }, enabled = text.isNotBlank())
             }
             if (busy) CircularProgressIndicator()
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (onCancel != null) {
                 Spacer(Modifier.height(8.dp))
-                TextButton(onClick = onCancel) { Text("取消") }
+                Capsule("取消", onCancel)
             }
         }
     }

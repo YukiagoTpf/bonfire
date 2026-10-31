@@ -14,6 +14,7 @@ import app.bonfire.MainActivity
 import app.bonfire.R
 import app.bonfire.data.Fleet
 import app.bonfire.ui.agentLabel
+import app.bonfire.ui.displayLabel
 import app.bonfire.ui.duration
 import bonfire.v1.Answer
 import bonfire.v1.Answers
@@ -139,7 +140,7 @@ object Notifier {
         "permission" -> listOf("allow" to "允许", "deny" to "拒绝")
         "question", "dialog" -> runCatching {
             val arr = JSONArray(json ?: "[]")
-            (0 until arr.length()).map { arr.getJSONObject(it).let { o -> o.getString("key") to o.getString("label") } }
+            (0 until arr.length()).map { arr.getJSONObject(it).let { o -> o.getString("key") to displayLabel(o.getString("label")) } }
         }.getOrDefault(emptyList())
         else -> emptyList()
     }

@@ -34,6 +34,7 @@ import bonfire.v1.Launcher
 import bonfire.v1.ListLaunchers
 import bonfire.v1.StartSession
 import kotlinx.coroutines.launch
+import app.bonfire.ui.theme.palette
 
 /** An environment a session can start in. */
 private data class Place(val hub: HubState, val machineId: String, val envId: String, val label: String)
@@ -86,23 +87,21 @@ fun NewSessionDialog(hubs: Hubs, states: List<HubState>, onDismiss: () -> Unit, 
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (places.isEmpty()) Text("没有在线的机器")
                 Label("机器")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (p in places) FilterChip(selected = p == place, onClick = { place = p }, label = { Text(p.label) })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (p in places) Capsule(p.label, { place = p }, emphasized = p == place)
                 }
                 Label("启动配置")
                 if (place != null && launchers.isEmpty() && error == null) CircularProgressIndicator()
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (l in launchers) {
-                        FilterChip(selected = l.name == launcher, onClick = { launcher = l.name },
-                            label = { Text(l.description.ifBlank { l.name }) })
-                    }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (l in launchers) Capsule(l.description.ifBlank { l.name }, { launcher = l.name }, emphasized = l.name == launcher)
                 }
                 Label("目录")
-                OutlinedTextField(cwd, { cwd = it }, singleLine = true, placeholder = { Text("/home/me/project") }, modifier = Modifier.fillMaxWidth())
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (d in recent) FilterChip(selected = d == cwd, onClick = { cwd = d }, label = { Text(d.substringAfterLast('/').ifBlank { d }) })
+                WellField(cwd, { cwd = it }, "/home/me/project")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (d in recent) Capsule(d.substringAfterLast('/').ifBlank { d }, { cwd = d }, emphasized = d == cwd)
                 }
-                OutlinedTextField(prompt, { prompt = it }, label = { Text("第一句话（可选）") }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
+                Label("第一句话（可选）")
+                WellField(prompt, { prompt = it }, "要它做什么")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (busy) Text("正在启动，可能要几十秒……", style = MaterialTheme.typography.bodySmall)
             }
@@ -136,5 +135,5 @@ fun NewSessionDialog(hubs: Hubs, states: List<HubState>, onDismiss: () -> Unit, 
 
 @Composable
 private fun Label(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
 }

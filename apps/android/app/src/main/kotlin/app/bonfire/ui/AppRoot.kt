@@ -1,6 +1,13 @@
 package app.bonfire.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -23,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.Hubs
 import app.bonfire.net.KindleLink
+import app.bonfire.ui.theme.Motion
+import app.bonfire.ui.theme.palette
 
 /** How the window is used (docs/architecture.md §5.6): one pane, or the list beside the session. */
 private enum class Panes { ONE, TWO, WIDE }
@@ -56,9 +65,6 @@ fun AppRoot(
         return
     }
     val openSession: OpenSession = { hubId, key -> open = "$hubId|$key"; creating = false; terminal = false }
-    val current = open?.split("|", limit = 2)
-    val hub = current?.let { c -> states.firstOrNull { it.account.hubId == c[0] } }
-    val key = current?.getOrNull(1)
     val canStart = states.any { it.account.role == "owner" }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -90,41 +96,68 @@ fun AppRoot(
             }
         }
 
-        // The open session, or its terminal once asked for.
-        val detail: @Composable (onBack: (() -> Unit)?) -> Unit = { back ->
+        // A pane shows nothing, a session, or its terminal once asked for.
+        // Each frame of a transition draws its own screen, so the page going
+        // away keeps its content while the new one comes in.
+        val screen = Screen(open, terminal && open != null)
+        val detail: @Composable (Screen, (() -> Unit)?) -> Unit = { s, back ->
+            val parts = s.open?.split("|", limit = 2)
+            val h = parts?.let { c -> states.firstOrNull { it.account.hubId == c[0] } }
+            val k = parts?.getOrNull(1)
             when {
-                hub == null || key == null -> Placeholder()
-                terminal -> {
+                h == null || k == null -> Placeholder()
+                s.terminal -> {
                     BackHandler { terminal = false }
                     // Half folded: the terminal above the hinge.
                     val split = if (posture.tabletop) with(LocalDensity.current) { posture.hingeTop.toDp() } else null
-                    TerminalScreen(hubs, hub, key, onBack = { terminal = false }, split = split)
+                    TerminalScreen(hubs, h, k, onBack = { terminal = false }, split = split)
                 }
                 else -> {
                     BackHandler { open = null }
-                    SessionScreen(hubs, hub, key, onBack = back, onTerminal = { terminal = true })
+                    SessionScreen(hubs, h, k, onBack = back, onTerminal = { terminal = true })
                 }
             }
         }
 
         if (panes == Panes.ONE) {
-            if (hub != null && key != null) detail { open = null } else home(Modifier.fillMaxSize())
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val forward = targetState.depth > initialState.depth
+                    val enter = slideInHorizontally(Motion.smooth()) { if (forward) it / 4 else -it / 10 } + fadeIn(Motion.smooth())
+                    val exit = slideOutHorizontally(Motion.smooth()) { if (forward) -it / 10 else it / 4 } + fadeOut(Motion.snappy())
+                    (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
+                },
+                label = "screen",
+            ) { s ->
+                if (s.open == null) home(Modifier.fillMaxSize()) else detail(s) { open = null }
+            }
         } else {
             // Unfolded: the sessions on the left, the open one on the right
             // (docs/architecture.md §5.6).
             Row(Modifier.fillMaxSize()) {
                 home(Modifier.width(if (panes == Panes.WIDE) 400.dp else listWidth).fillMaxHeight())
-                VerticalDivider()
-                Box(Modifier.weight(1f).fillMaxHeight()) { detail(null) }
+                VerticalDivider(color = palette.separator)
+                AnimatedContent(
+                    targetState = screen,
+                    transitionSpec = { fadeIn(Motion.snappy()) togetherWith fadeOut(Motion.snappy()) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    label = "detail",
+                ) { s -> detail(s, null) }
             }
         }
     }
     if (creating) NewSessionDialog(hubs, states, onDismiss = { creating = false }, onStarted = openSession)
 }
 
+/** What a pane shows: [open] is "hubId|key"; deeper screens have a larger [depth]. */
+private data class Screen(val open: String?, val terminal: Boolean) {
+    val depth get() = if (open == null) 0 else if (terminal) 2 else 1
+}
+
 @Composable
 private fun Placeholder() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("选一个会话", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.fillMaxSize().background(palette.page), contentAlignment = Alignment.Center) {
+        Text("选一个会话", style = MaterialTheme.typography.bodyMedium, color = palette.textTertiary)
     }
 }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,20 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +66,10 @@ import bonfire.v1.TerminalMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.bonfire.term.Color as TermColor
+import app.bonfire.ui.theme.text
+import app.bonfire.ui.theme.palette
+import app.bonfire.ui.theme.StatePalette
+import app.bonfire.ui.theme.Space
 
 private val TermBg = Color(0xFF1E1E1E)
 private val TermFg = Color(0xFFD4D4D4)
@@ -149,52 +147,41 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?
         // Half folded: the terminal above the hinge, keys below it.
         Column(Modifier.fillMaxSize()) {
             canvas(Modifier.height(split).fillMaxWidth().background(TermBg).statusBarsPadding())
-            Surface(Modifier.weight(1f).fillMaxWidth(), tonalElevation = 2.dp) {
-                Column(Modifier.imePadding().navigationBarsPadding().padding(top = 8.dp)) {
-                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                        Column(Modifier.weight(1f)) {
-                            Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
-                            Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (driving) TextButton(onClick = { model.release() }) { Text("放手") }
+            Column(Modifier.weight(1f).fillMaxWidth().background(palette.page).imePadding().navigationBarsPadding().padding(top = Space.m)) {
+                Row(Modifier.padding(horizontal = Space.l), verticalAlignment = Alignment.CenterVertically) {
+                    if (onBack != null) {
+                        RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", onBack)
+                        Spacer(Modifier.width(Space.l))
                     }
-                    if (driving) {
-                        KeyBar(model)
-                    } else if (canDrive) {
-                        Button(onClick = takeOver, Modifier.padding(16.dp).fillMaxWidth()) { Text("接管，在这里打字") }
+                    Column(Modifier.weight(1f)) {
+                        Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                        Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                     }
+                    if (driving) Capsule("放手", { model.release() })
+                }
+                if (driving) {
+                    KeyBar(model)
+                } else if (canDrive) {
+                    Capsule("接管，在这里打字", takeOver, Modifier.padding(Space.xl).fillMaxWidth(), emphasized = true)
                 }
             }
         }
         return
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = { if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                title = {
-                    Column {
-                        Text(title, maxLines = 1)
-                        Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                actions = {
-                    when {
-                        driving -> TextButton(onClick = { model.release() }) { Text("放手") }
-                        canDrive -> TextButton(onClick = takeOver) { Text("接管") }
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            if (driving) Column(Modifier.imePadding().navigationBarsPadding()) { KeyBar(model) }
-        },
-    ) { pad ->
-        canvas(Modifier.fillMaxSize().padding(pad))
+    Column(Modifier.fillMaxSize().background(palette.page)) {
+        PageHeader(
+            title, onBack,
+            subtitle = { Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary) },
+            actions = {
+                when {
+                    driving -> Capsule("放手", { model.release() })
+                    canDrive -> Capsule("接管", takeOver, emphasized = true)
+                }
+            },
+        )
+        canvas(Modifier.weight(1f).fillMaxWidth())
+        if (driving) Column(Modifier.imePadding().navigationBarsPadding()) { KeyBar(model) }
     }
 }
 
@@ -221,14 +208,16 @@ private fun Banner(mode: TerminalMode, reason: String, note: String?, onForce: (
         TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台机器上的 herdr 不支持终端流。"
         else -> note
     } ?: return
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            when (mode) {
-                TerminalMode.TERMINAL_MODE_BUSY -> TextButton(onClick = onForce) { Text("强制接管") }
-                TerminalMode.TERMINAL_MODE_ENDED -> if (reason != "session_gone") TextButton(onClick = onReopen) { Text("重新连接") }
-                else -> {}
-            }
+    val tone = StatePalette.working
+    Row(
+        Modifier.fillMaxWidth().background(tone.dot.copy(alpha = 0.14f)).padding(horizontal = Space.l, vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = tone.text())
+        when (mode) {
+            TerminalMode.TERMINAL_MODE_BUSY -> Capsule("强制接管", onForce)
+            TerminalMode.TERMINAL_MODE_ENDED -> if (reason != "session_gone") Capsule("重新连接", onReopen)
+            else -> {}
         }
     }
 }
@@ -363,23 +352,20 @@ private fun KeyBar(model: TerminalModel) {
     var ctrl by remember { mutableStateOf(0) } // 0 off, 1 once, 2 locked
     fun send(bytes: ByteArray) = model.input(bytes)
     fun key(seq: String) = send(seq.toByteArray())
-    Surface(tonalElevation = 3.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = ctrl > 0, onClick = { ctrl = (ctrl + 1) % 3 },
-                    label = { Text(if (ctrl == 2) "Ctrl 🔒" else "Ctrl") })
+    Column(Modifier.fillMaxWidth().background(palette.page).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Capsule(if (ctrl == 2) "Ctrl 🔒" else "Ctrl", { ctrl = (ctrl + 1) % 3 }, emphasized = ctrl > 0)
                 for ((label, seq) in listOf(
                     "Esc" to "\u001b", "Tab" to "\t", "⇧Tab" to "\u001b[Z", "↑" to "\u001b[A", "↓" to "\u001b[B",
                     "←" to "\u001b[D", "→" to "\u001b[C", "↵" to "\r", "^C" to "\u0003", "⌫" to "\u007f",
                 )) {
-                    Button(onClick = { key(seq) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(label) }
+                    Capsule(label, { key(seq) })
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true,
-                    placeholder = { Text(if (ctrl > 0) "Ctrl + 一个字母" else "输入，发送后按 ↵ 提交") })
-                IconButton(onClick = {
-                    if (text.isEmpty()) return@IconButton
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                WellField(text, { text = it }, if (ctrl > 0) "Ctrl + 一个字母" else "输入，发送后按 ↵ 提交", Modifier.weight(1f))
+                RoundIcon(Icons.Rounded.ArrowUpward, "发送", container = palette.ink, tint = palette.onInk, onClick = {
+                    if (text.isEmpty()) return@RoundIcon
                     if (ctrl > 0) {
                         // Ctrl+letter is the letter's code & 0x1F.
                         val c = text[0].lowercaseChar()
@@ -389,8 +375,7 @@ private fun KeyBar(model: TerminalModel) {
                         send(text.toByteArray())
                     }
                     text = ""
-                }) { Icon(Icons.AutoMirrored.Filled.Send, "发送") }
+                })
             }
-        }
     }
 }

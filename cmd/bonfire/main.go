@@ -109,7 +109,12 @@ func daemonCmd(args []string) error {
 	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return daemon.Run(ctx, log)
+	err := daemon.Run(ctx, log)
+	if err != nil {
+		// Under the Windows task there is no stderr: say it in the log.
+		log.Error("daemon stopped", "err", err)
+	}
+	return err
 }
 
 // openLog appends to a log file, starting it afresh (the old one kept as

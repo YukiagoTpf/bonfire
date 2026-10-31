@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"time"
 	"unicode/utf16"
 )
 
@@ -25,8 +26,10 @@ func installTask(home, exe string) error {
 	if err != nil {
 		return err
 	}
-	// Windows will not replace a running binary; stop the daemon first.
+	// Windows will not replace a running binary; stop the daemon first, and
+	// let it go before the new one starts (it holds the daemon's pipe).
 	exec.Command("schtasks", "/End", "/TN", taskName).Run()
+	waitGone("bonfirew.exe", 15*time.Second)
 	gui := filepath.Join(filepath.Dir(exe), "bonfirew.exe")
 	if err := writeGUICopy(exe, gui); err != nil {
 		return fmt.Errorf("write %s: %w", gui, err)
@@ -45,6 +48,16 @@ func installTask(home, exe string) error {
 	}
 	fmt.Printf("Installed the scheduled task %q; the daemon runs now and at logon. Log: %s\n", taskName, logFile)
 	return nil
+}
+
+// waitGone waits until no process has this image name.
+func waitGone(image string, limit time.Duration) {
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		out, err := exec.Command("tasklist", "/FI", "IMAGENAME eq "+image, "/NH").Output()
+		if err != nil || !bytes.Contains(bytes.ToLower(out), []byte(image)) {
+			return
+		}
+	}
 }
 
 func uninstallTask() error {

@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"runtime"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
@@ -14,6 +16,8 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
+
+const localRetries = 15
 
 // stack is one environment's machinery: its herdr, its cards and dialogs,
 // what clients may do there and its terminal streams. The hub's requests
@@ -73,8 +77,16 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 		paneID, _, err := s.actions.pane(ctx, sid)
 		return paneID, err
 	}, log)
-	if s.local, err = ListenLocal(SocketPath(home), s.ix, log); err != nil {
-		return nil, err
+	// A daemon being replaced may hold the socket a moment longer.
+	for try := 0; ; try++ {
+		if s.local, err = ListenLocal(SocketPath(home), s.ix, log); err == nil {
+			break
+		}
+		if try == localRetries {
+			return nil, fmt.Errorf("daemon socket: %w", err)
+		}
+		log.Warn("daemon socket busy; retrying", "err", err)
+		time.Sleep(time.Second)
 	}
 	log.Info("environment ready", "env", id, "herdr", sock)
 	return s, nil

@@ -313,6 +313,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED {
 			sum.HostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
 		}
+		if sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+			sum.Queued = nil // the queue went with the agent
+		}
 		sum.State = h.stateLocked(sum)
 		if !proto.Equal(before, sum) {
 			changed = append(changed, sum)
@@ -335,6 +338,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			continue
 		}
 		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
+		s.sum.Queued = nil
 		// The pane now runs another session (e.g. after /clear).
 		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
 			s.sum.ContinuedBy = next
@@ -398,7 +402,9 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	before := proto.Clone(sum)
 	if r.Rewritten {
 		sum.LastText = ""
+		sum.Queued = nil
 	}
+	sum.Queued = applyQueue(sum.Queued, items)
 	for _, t := range turns {
 		if t.Answer != "" {
 			sum.LastText = lastText(t.Answer)

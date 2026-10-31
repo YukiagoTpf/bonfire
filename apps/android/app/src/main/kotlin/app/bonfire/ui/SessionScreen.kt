@@ -62,6 +62,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -95,7 +100,6 @@ import bonfire.v1.SessionState
 import bonfire.v1.StepKind
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
-import com.mikepenz.markdown.m3.Markdown
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -168,7 +172,7 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
         )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, state, summary?.agent.orEmpty(),
-                onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) })
+                summary?.queued.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) })
             view.error?.let {
                 Text(
                     it, style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(),
@@ -192,6 +196,7 @@ private fun TurnList(
     cards: List<Interaction>,
     state: SessionState,
     agent: String,
+    queued: List<String>,
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
 ) {
     val scope = rememberCoroutineScope()
@@ -207,7 +212,7 @@ private fun TurnList(
             if (!moving) follow = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 48
         }
     }
-    val bottom = cards.lastOrNull()?.id ?: if (live) "live" else turns.lastOrNull()?.turn_id
+    val bottom = cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: if (live) "live" else turns.lastOrNull()?.turn_id
     LaunchedEffect(bottom) { if (follow) listState.scrollToItem(0) }
     // Newest at the bottom: the list is reversed, so index 0 is the bottom.
     LazyColumn(
@@ -220,6 +225,10 @@ private fun TurnList(
             Box(Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy())) {
                 InteractionPanel(ix, agent) { r -> onAnswer(ix, r) }
             }
+        }
+        // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
+        items(queued.reversed().withIndex().toList(), key = { "q-" + it.index }) { (_, q) ->
+            Bubble(q, note = "排队中", modifier = Modifier.animateItem())
         }
         if (live) {
             item(key = "live") {
@@ -258,16 +267,7 @@ private fun TurnList(
 private fun TurnView(t: Turn, items: Map<Long, Item>, expanded: Boolean, onToggle: () -> Unit) {
     val p = palette
     Column(verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs)) {
-        if (t.prompt.isNotBlank()) {
-            Box(Modifier.fillMaxWidth().padding(start = 48.dp), contentAlignment = Alignment.CenterEnd) {
-                SelectionContainer {
-                    Text(
-                        t.prompt, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clip(RoundedCornerShape(Radius.bubble)).background(p.bubble).padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
-            }
-        }
+        if (t.prompt.isNotBlank()) Bubble(t.prompt)
         val running = t.state == TurnState.TURN_STATE_RUNNING
         if (running || t.steps.size > 1 || t.steps.any { it.kind != StepKind.STEP_KIND_TEXT }) {
             WorkLine(t, running, expanded, onToggle)
@@ -291,13 +291,46 @@ private fun TurnView(t: Turn, items: Map<Long, Item>, expanded: Boolean, onToggl
                 }
             }
         }
+        // Sent while it worked and taken in midway.
+        for (text in t.interjections) Bubble(text, note = "中途补充")
         if (t.state == TurnState.TURN_STATE_INTERRUPTED) {
             Tag("被中断", color = StatePalette.needsYou.text(), fill = StatePalette.needsYou.tint())
         }
         if (t.answer.isNotBlank()) {
-            SelectionContainer { Markdown(t.answer) }
+            SelectionContainer { MarkdownText(t.answer) }
         }
     }
+}
+
+/**
+ * What you said, on the right. A note under it says when it is not a plain
+ * prompt: still queued (dashed and faint), or taken in mid-turn.
+ */
+@Composable
+private fun Bubble(text: String, note: String? = null, modifier: Modifier = Modifier) {
+    val p = palette
+    val waiting = note == "排队中"
+    Column(modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        SelectionContainer {
+            Text(
+                text, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.alpha(if (waiting) 0.7f else 1f).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
+                    .then(if (waiting) Modifier.dashedBorder(p.textTertiary, Radius.bubble) else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+        if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+    }
+}
+
+/** A dashed outline, for things not settled yet. */
+private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawWithContent {
+    drawContent()
+    val r = radius.toPx()
+    drawRoundRect(
+        color, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
+        cornerRadius = CornerRadius(r, r),
+    )
 }
 
 /** "工具 5 · 思考 1 · 4 分 17 秒 ›", with a live clock while it runs. */

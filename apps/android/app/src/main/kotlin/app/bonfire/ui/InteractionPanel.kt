@@ -61,7 +61,6 @@ import bonfire.v1.PlanDecision
 import bonfire.v1.PlanMode
 import bonfire.v1.Question
 import bonfire.v1.Resolution
-import com.mikepenz.markdown.m3.Markdown
 import kotlinx.coroutines.launch
 
 /**
@@ -254,7 +253,7 @@ private fun PlanForm(plan: String, busy: Boolean, onSubmit: (Resolution) -> Unit
         Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(Radius.control)).background(p.well)
             .verticalScroll(rememberScrollState()).padding(Space.l),
     ) {
-        Markdown(plan)
+        MarkdownText(plan, small = true)
     }
     var feedback by remember(plan) { mutableStateOf("") }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {

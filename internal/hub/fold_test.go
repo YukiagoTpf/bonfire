@@ -58,8 +58,13 @@ func TestFoldFixture(t *testing.T) {
 		t.Fatalf("plan steps %v", plan.Steps)
 	}
 	// The screenshot turn was superseded by a queued prompt.
-	if shot := turns[order[5]]; shot.State != pb.TurnState_TURN_STATE_DONE || shot.Answer != "" {
+	shot := turns[order[5]]
+	if shot.State != pb.TurnState_TURN_STATE_DONE || shot.Answer != "" {
 		t.Fatalf("screenshot turn %v", shot)
+	}
+	// A message typed meanwhile and taken in mid-turn belongs to it.
+	if len(shot.Interjections) != 1 || shot.Interjections[0] != "and make it smaller" {
+		t.Fatalf("screenshot turn interjections %q", shot.Interjections)
 	}
 	queued := turns[order[6]]
 	if queued.Prompt != "also check the logs" || queued.Answer != "It is a cat." || queued.State != pb.TurnState_TURN_STATE_DONE {
@@ -152,5 +157,36 @@ func TestFoldCodexFixture(t *testing.T) {
 	last := got[order[3]]
 	if last.Answer != "The logo is 256x256, which matches the guidelines." || last.Stats.Tools != 4 || last.Stats.Thinking != 1 {
 		t.Fatalf("last turn %v", last)
+	}
+}
+
+func TestApplyQueue(t *testing.T) {
+	items := fixtureItems(t)
+	var q []string
+	var seen [][]string
+	for _, it := range items {
+		before := len(q)
+		q = applyQueue(q, []*pb.Item{it})
+		if len(q) != before {
+			seen = append(seen, q)
+		}
+	}
+	want := [][]string{
+		{"and make it smaller"},
+		{"and make it smaller", "also check the logs"},
+		{"also check the logs"},
+		nil, // taken as the next prompt
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("queue went %q", seen)
+	}
+	for i := range want {
+		if len(seen[i]) != len(want[i]) || (len(want[i]) > 0 && seen[i][0] != want[i][0]) {
+			t.Fatalf("step %d: %q, want %q", i, seen[i], want[i])
+		}
+	}
+	// A take that matches nothing changes nothing.
+	if got := applyQueue([]string{"a"}, []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: "queue_take", Text: "b"}}); len(got) != 1 {
+		t.Fatalf("got %q", got)
 	}
 }

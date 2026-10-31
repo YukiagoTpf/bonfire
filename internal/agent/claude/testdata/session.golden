@@ -35,8 +35,13 @@ TEXT        ASSISTANT "I created `plan-test.txt` in the project root as an empty
 MARKER      SYSTEM    +end
 TEXT        USER      +start "Show me the screenshot"
 TOOL_USE    ASSISTANT tool=Read id=…lu_img
+MARKER      SYSTEM    notice=queue_add "and make it smaller"
+MARKER      SYSTEM    notice=queue_add "also check the logs"
+MARKER      SYSTEM    notice=queue_take "and make it smaller"
+TEXT        USER      +queued "and make it smaller"
 TOOL_RESULT USER      id=…lu_img
 IMAGE       USER      id=…lu_img image=image/png
+MARKER      SYSTEM    notice=queue_take "also check the logs"
 TEXT        USER      +start +queued "also check the logs"
 NOTICE      SYSTEM    notice=api_error "529 overloaded"
 TEXT        ASSISTANT "It is a cat."

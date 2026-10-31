@@ -46,6 +46,19 @@ type record struct {
 	RetryAttempt int             `json:"retryAttempt"`
 	MaxRetries   int             `json:"maxRetries"`
 	Error        json.RawMessage `json:"error"`
+	Operation    string          `json:"operation"`
+	Attachment   *attachment     `json:"attachment"`
+}
+
+// attachment is what Claude adds to the conversation besides messages; a
+// queued_command is a message typed while it worked, taken in mid-turn.
+type attachment struct {
+	Type        string          `json:"type"`
+	Prompt      json.RawMessage `json:"prompt"`
+	CommandMode string          `json:"commandMode"`
+	Origin      struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
 }
 
 type message struct {
@@ -99,6 +112,27 @@ func parseLine(line []byte, off int64) (items []*pb.Item, title string) {
 		return nil, r.AITitle
 	case "custom-title":
 		return nil, r.CustomTitle
+	case "queue-operation":
+		// Messages typed while Claude works wait in its queue
+		// (docs/protocol.md §6.5). Background task notifications queue up
+		// the same way; they start with a tag.
+		text := rawString(r.Content)
+		if text == "" || strings.HasPrefix(text, "<") {
+			return nil, ""
+		}
+		switch r.Operation {
+		case "enqueue":
+			add(marker("queue_add", text))
+		case "remove":
+			add(marker("queue_take", text))
+		}
+		// "dequeue" names no message; the queued prompt that follows does.
+	case "attachment":
+		if a := r.Attachment; a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && a.Origin.Kind == "human" {
+			if text := promptText(a.Prompt); text != "" {
+				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, Queued: true})
+			}
+		}
 	case "user":
 		// The summary Claude writes after compacting is for the model; the
 		// compact_boundary before it already says what happened.
@@ -162,6 +196,9 @@ func parseUser(r *record, add func(*pb.Item)) {
 		case strings.Contains(s, "<local-command-stdout>"):
 			add(notice("local_command", stripTags(s)))
 		default:
+			if queued {
+				add(marker("queue_take", s))
+			}
 			// Old transcripts have no turnOrigin: a plain string is a prompt.
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: s,
 				TurnStart: prompt || (r.TurnOrigin == "" && r.PromptSource == ""), Queued: queued})
@@ -186,12 +223,34 @@ func parseUser(r *record, add func(*pb.Item)) {
 				add(it)
 				continue
 			}
+			if queued && prompt {
+				add(marker("queue_take", b.Text))
+			}
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: b.Text, TurnStart: prompt, Queued: queued})
 			prompt = false // one turn start per record
 		case "image":
 			add(imageItem(b, pb.Role_ROLE_USER))
 		}
 	}
+}
+
+func marker(kind, text string) *pb.Item {
+	return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, NoticeKind: kind, Text: text}
+}
+
+// promptText is a queued prompt's text: a string, or the text of its blocks.
+func promptText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []string
+	for _, b := range contentBlocks(raw) {
+		if b.Type == "text" && b.Text != "" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func notice(kind, text string) *pb.Item {

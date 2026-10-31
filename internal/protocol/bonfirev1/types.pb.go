@@ -269,7 +269,9 @@ const (
 	ItemKind_ITEM_KIND_TOOL_RESULT ItemKind = 4
 	ItemKind_ITEM_KIND_IMAGE       ItemKind = 5
 	ItemKind_ITEM_KIND_NOTICE      ItemKind = 6
-	// Invisible: carries turn_start / turn_end only. Clients do not render it.
+	// Invisible: carries turn_start / turn_end, or a change to the agent's
+	// input queue (notice_kind "queue_add", "queue_take"). Clients do not
+	// render it.
 	ItemKind_ITEM_KIND_MARKER ItemKind = 7
 )
 
@@ -1193,10 +1195,13 @@ type SessionSummary struct {
 	// Last time any client (or herdr on the computer) showed this session.
 	SeenAtMs int64 `protobuf:"varint,19,opt,name=seen_at_ms,json=seenAtMs,proto3" json:"seen_at_ms,omitempty"`
 	// How long the last ended turn took.
-	LastTurnDurationMs int64  `protobuf:"varint,20,opt,name=last_turn_duration_ms,json=lastTurnDurationMs,proto3" json:"last_turn_duration_ms,omitempty"`
-	Rev                uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	LastTurnDurationMs int64 `protobuf:"varint,20,opt,name=last_turn_duration_ms,json=lastTurnDurationMs,proto3" json:"last_turn_duration_ms,omitempty"`
+	// Messages waiting in the agent's input queue, oldest first: typed while
+	// it works, not taken in yet.
+	Queued        []string `protobuf:"bytes,21,rep,name=queued,proto3" json:"queued,omitempty"`
+	Rev           uint64   `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionSummary) Reset() {
@@ -1369,6 +1374,13 @@ func (x *SessionSummary) GetLastTurnDurationMs() int64 {
 	return 0
 }
 
+func (x *SessionSummary) GetQueued() []string {
+	if x != nil {
+		return x.Queued
+	}
+	return nil
+}
+
 func (x *SessionSummary) GetRev() uint64 {
 	if x != nil {
 		return x.Rev
@@ -1482,6 +1494,9 @@ type Item struct {
 	// For ITEM_KIND_NOTICE, what happened; clients show a localized label and
 	// `text` as detail: "interrupted", "compacted", "task_notification",
 	// "api_error", "local_command", "away_summary".
+	// For ITEM_KIND_MARKER: "queue_add" (a message typed while the agent works
+	// waits in its queue; `text` is the message) or "queue_take" (the agent
+	// took it, or it was withdrawn).
 	NoticeKind    string `protobuf:"bytes,16,opt,name=notice_kind,json=noticeKind,proto3" json:"notice_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1768,18 +1783,21 @@ func (x *TurnStats) GetDurationMs() int64 {
 
 // A folded turn, computed by the hub.
 type Turn struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
-	Rev           uint64                 `protobuf:"varint,2,opt,name=rev,proto3" json:"rev,omitempty"`
-	SeqFrom       uint64                 `protobuf:"varint,3,opt,name=seq_from,json=seqFrom,proto3" json:"seq_from,omitempty"`
-	SeqTo         uint64                 `protobuf:"varint,4,opt,name=seq_to,json=seqTo,proto3" json:"seq_to,omitempty"`
-	Prompt        string                 `protobuf:"bytes,5,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	Answer        string                 `protobuf:"bytes,6,opt,name=answer,proto3" json:"answer,omitempty"`
-	Steps         []*Step                `protobuf:"bytes,7,rep,name=steps,proto3" json:"steps,omitempty"`
-	Stats         *TurnStats             `protobuf:"bytes,8,opt,name=stats,proto3" json:"stats,omitempty"`
-	State         TurnState              `protobuf:"varint,9,opt,name=state,proto3,enum=bonfire.v1.TurnState" json:"state,omitempty"`
-	StartedAtMs   int64                  `protobuf:"varint,10,opt,name=started_at_ms,json=startedAtMs,proto3" json:"started_at_ms,omitempty"`
-	EndedAtMs     int64                  `protobuf:"varint,11,opt,name=ended_at_ms,json=endedAtMs,proto3" json:"ended_at_ms,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	TurnId      string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Rev         uint64                 `protobuf:"varint,2,opt,name=rev,proto3" json:"rev,omitempty"`
+	SeqFrom     uint64                 `protobuf:"varint,3,opt,name=seq_from,json=seqFrom,proto3" json:"seq_from,omitempty"`
+	SeqTo       uint64                 `protobuf:"varint,4,opt,name=seq_to,json=seqTo,proto3" json:"seq_to,omitempty"`
+	Prompt      string                 `protobuf:"bytes,5,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	Answer      string                 `protobuf:"bytes,6,opt,name=answer,proto3" json:"answer,omitempty"`
+	Steps       []*Step                `protobuf:"bytes,7,rep,name=steps,proto3" json:"steps,omitempty"`
+	Stats       *TurnStats             `protobuf:"bytes,8,opt,name=stats,proto3" json:"stats,omitempty"`
+	State       TurnState              `protobuf:"varint,9,opt,name=state,proto3,enum=bonfire.v1.TurnState" json:"state,omitempty"`
+	StartedAtMs int64                  `protobuf:"varint,10,opt,name=started_at_ms,json=startedAtMs,proto3" json:"started_at_ms,omitempty"`
+	EndedAtMs   int64                  `protobuf:"varint,11,opt,name=ended_at_ms,json=endedAtMs,proto3" json:"ended_at_ms,omitempty"`
+	// Messages the user sent while the agent worked, which it took in during
+	// this turn, in order.
+	Interjections []string `protobuf:"bytes,12,rep,name=interjections,proto3" json:"interjections,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1889,6 +1907,13 @@ func (x *Turn) GetEndedAtMs() int64 {
 		return x.EndedAtMs
 	}
 	return 0
+}
+
+func (x *Turn) GetInterjections() []string {
+	if x != nil {
+		return x.Interjections
+	}
+	return nil
 }
 
 type QuestionOption struct {
@@ -3310,7 +3335,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xf5\x05\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\x8d\x06\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -3334,7 +3359,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x15last_turn_ended_at_ms\x18\x12 \x01(\x03R\x11lastTurnEndedAtMs\x12\x1c\n" +
 	"\n" +
 	"seen_at_ms\x18\x13 \x01(\x03R\bseenAtMs\x121\n" +
-	"\x15last_turn_duration_ms\x18\x14 \x01(\x03R\x12lastTurnDurationMs\x12\x10\n" +
+	"\x15last_turn_duration_ms\x18\x14 \x01(\x03R\x12lastTurnDurationMs\x12\x16\n" +
+	"\x06queued\x18\x15 \x03(\tR\x06queued\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"v\n" +
 	"\x05Image\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x17\n" +
@@ -3373,7 +3399,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05tools\x18\x01 \x01(\rR\x05tools\x12\x1a\n" +
 	"\bthinking\x18\x02 \x01(\rR\bthinking\x12\x1f\n" +
 	"\vduration_ms\x18\x03 \x01(\x03R\n" +
-	"durationMs\"\xd9\x02\n" +
+	"durationMs\"\xff\x02\n" +
 	"\x04Turn\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\x04R\x03rev\x12\x19\n" +
@@ -3386,7 +3412,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05state\x18\t \x01(\x0e2\x15.bonfire.v1.TurnStateR\x05state\x12\"\n" +
 	"\rstarted_at_ms\x18\n" +
 	" \x01(\x03R\vstartedAtMs\x12\x1e\n" +
-	"\vended_at_ms\x18\v \x01(\x03R\tendedAtMs\"H\n" +
+	"\vended_at_ms\x18\v \x01(\x03R\tendedAtMs\x12$\n" +
+	"\rinterjections\x18\f \x03(\tR\rinterjections\"H\n" +
 	"\x0eQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\"\x97\x01\n" +

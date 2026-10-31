@@ -123,6 +123,9 @@ message SessionSummary {
   int64 seen_at_ms = 19;
   // How long the last ended turn took.
   int64 last_turn_duration_ms = 20;
+  // Messages waiting in the agent's input queue, oldest first: typed while
+  // it works, not taken in yet.
+  repeated string queued = 21;
   uint64 rev = 31;
 }
 
@@ -144,7 +147,9 @@ enum ItemKind {
   ITEM_KIND_TOOL_RESULT = 4;
   ITEM_KIND_IMAGE = 5;
   ITEM_KIND_NOTICE = 6;
-  // Invisible: carries turn_start / turn_end only. Clients do not render it.
+  // Invisible: carries turn_start / turn_end, or a change to the agent's
+  // input queue (notice_kind "queue_add", "queue_take"). Clients do not
+  // render it.
   ITEM_KIND_MARKER = 7;
 }
 
@@ -185,6 +190,9 @@ message Item {
   // For ITEM_KIND_NOTICE, what happened; clients show a localized label and
   // `text` as detail: "interrupted", "compacted", "task_notification",
   // "api_error", "local_command", "away_summary".
+  // For ITEM_KIND_MARKER: "queue_add" (a message typed while the agent works
+  // waits in its queue; `text` is the message) or "queue_take" (the agent
+  // took it, or it was withdrawn).
   string notice_kind = 16;
 }
 
@@ -232,6 +240,9 @@ message Turn {
   TurnState state = 9;
   int64 started_at_ms = 10;
   int64 ended_at_ms = 11;
+  // Messages the user sent while the agent worked, which it took in during
+  // this turn, in order.
+  repeated string interjections = 12;
 }
 
 // ---------------------------------------------------------------------------

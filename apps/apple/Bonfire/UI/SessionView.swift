@@ -47,6 +47,11 @@ struct SessionView: View {
                     Text(model.liveTail).font(.subheadline).foregroundStyle(.secondary).lineLimit(12)
                         .transition(.opacity)
                 }
+                // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
+                ForEach(Array((summary?.queued ?? []).enumerated()), id: \.offset) { _, q in
+                    Bubble(text: q, note: "排队中", systemImage: "clock")
+                        .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
+                }
                 ForEach(cards, id: \.id) { ix in
                     InteractionPanel(ix: ix, agent: summary?.agent ?? "") {
                         await answerCard(hubs, hub: hub.id, interaction: ix.id, $0)
@@ -59,6 +64,7 @@ struct SessionView: View {
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
             .animation(.smooth, value: cards.map(\.id))
+            .animation(.smooth, value: summary?.queued ?? [])
             .animation(.smooth, value: live)
         }
         .defaultScrollAnchor(.bottom)
@@ -144,13 +150,7 @@ private struct TurnView: View {
         let running = t.state == .running
         VStack(alignment: .leading, spacing: 10) {
             if !t.prompt.isEmpty {
-                HStack {
-                    Spacer(minLength: 48)
-                    Text(t.prompt).lineLimit(30)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
-                        .textSelection(.enabled)
-                }
+                Bubble(text: t.prompt)
             }
             if running || t.steps.count > 1 || t.steps.contains(where: { $0.kind != .text }) {
                 WorkLine(turn: t, running: running, expanded: expanded, onToggle: onToggle)
@@ -168,6 +168,10 @@ private struct TurnView: View {
                 .padding(.leading, 4)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            // Sent while it worked and taken in midway.
+            ForEach(Array(t.interjections.enumerated()), id: \.offset) { _, text in
+                Bubble(text: text, note: "中途补充", systemImage: "text.bubble")
+            }
             if t.state == .interrupted {
                 Tag("被中断", color: StateTone.needsYou.text, fill: StateTone.needsYou.tint)
             }
@@ -175,6 +179,36 @@ private struct TurnView: View {
                 Markdown(text: t.answer).textSelection(.enabled)
             }
         }
+    }
+}
+
+/// What you said, on the right. A note under it says when it is not a
+/// plain prompt: still queued, or taken in mid-turn.
+private struct Bubble: View {
+    let text: String
+    var note: String?
+    var systemImage = ""
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(text).lineLimit(30)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
+                .overlay {
+                    if note == "排队中" {
+                        RoundedRectangle(cornerRadius: 20)
+                            .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    }
+                }
+                .opacity(note == "排队中" ? 0.75 : 1)
+                .textSelection(.enabled)
+            if let note {
+                Label(note, systemImage: systemImage).font(.caption2).foregroundStyle(.secondary)
+                    .symbolEffect(.pulse, isActive: note == "排队中")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 48)
     }
 }
 

@@ -240,7 +240,9 @@ public nonisolated enum Bonfire_V1_ItemKind: SwiftProtobuf.Enum, Swift.CaseItera
   case image // = 5
   case notice // = 6
 
-  /// Invisible: carries turn_start / turn_end only. Clients do not render it.
+  /// Invisible: carries turn_start / turn_end, or a change to the agent's
+  /// input queue (notice_kind "queue_add", "queue_take"). Clients do not
+  /// render it.
   case marker // = 7
   case UNRECOGNIZED(Int)
 
@@ -888,6 +890,13 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
     set {_uniqueStorage()._lastTurnDurationMs = newValue}
   }
 
+  /// Messages waiting in the agent's input queue, oldest first: typed while
+  /// it works, not taken in yet.
+  public var queued: [String] {
+    get {_storage._queued}
+    set {_uniqueStorage()._queued = newValue}
+  }
+
   public var rev: UInt64 {
     get {_storage._rev}
     set {_uniqueStorage()._rev = newValue}
@@ -1017,6 +1026,9 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
   /// For ITEM_KIND_NOTICE, what happened; clients show a localized label and
   /// `text` as detail: "interrupted", "compacted", "task_notification",
   /// "api_error", "local_command", "away_summary".
+  /// For ITEM_KIND_MARKER: "queue_add" (a message typed while the agent works
+  /// waits in its queue; `text` is the message) or "queue_take" (the agent
+  /// took it, or it was withdrawn).
   public var noticeKind: String {
     get {_storage._noticeKind}
     set {_uniqueStorage()._noticeKind = newValue}
@@ -1100,6 +1112,10 @@ public nonisolated struct Bonfire_V1_Turn: Sendable {
   public var startedAtMs: Int64 = 0
 
   public var endedAtMs: Int64 = 0
+
+  /// Messages the user sent while the agent worked, which it took in during
+  /// this turn, in order.
+  public var interjections: [String] = []
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1928,7 +1944,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{2}\u{b}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{2}\u{a}rev\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -1951,6 +1967,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _lastTurnEndedAtMs: Int64 = 0
     var _seenAtMs: Int64 = 0
     var _lastTurnDurationMs: Int64 = 0
+    var _queued: [String] = []
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -1982,6 +1999,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _lastTurnEndedAtMs = source._lastTurnEndedAtMs
       _seenAtMs = source._seenAtMs
       _lastTurnDurationMs = source._lastTurnDurationMs
+      _queued = source._queued
       _rev = source._rev
     }
   }
@@ -2021,6 +2039,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 18: try { try decoder.decodeSingularInt64Field(value: &_storage._lastTurnEndedAtMs) }()
         case 19: try { try decoder.decodeSingularInt64Field(value: &_storage._seenAtMs) }()
         case 20: try { try decoder.decodeSingularInt64Field(value: &_storage._lastTurnDurationMs) }()
+        case 21: try { try decoder.decodeRepeatedStringField(value: &_storage._queued) }()
         case 31: try { try decoder.decodeSingularUInt64Field(value: &_storage._rev) }()
         default: break
         }
@@ -2094,6 +2113,9 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if _storage._lastTurnDurationMs != 0 {
         try visitor.visitSingularInt64Field(value: _storage._lastTurnDurationMs, fieldNumber: 20)
       }
+      if !_storage._queued.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._queued, fieldNumber: 21)
+      }
       if _storage._rev != 0 {
         try visitor.visitSingularUInt64Field(value: _storage._rev, fieldNumber: 31)
       }
@@ -2126,6 +2148,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._lastTurnEndedAtMs != rhs_storage._lastTurnEndedAtMs {return false}
         if _storage._seenAtMs != rhs_storage._seenAtMs {return false}
         if _storage._lastTurnDurationMs != rhs_storage._lastTurnDurationMs {return false}
+        if _storage._queued != rhs_storage._queued {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }
@@ -2453,7 +2476,7 @@ nonisolated extension Bonfire_V1_TurnStats: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Turn"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}interjections\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2472,6 +2495,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 9: try { try decoder.decodeSingularEnumField(value: &self.state) }()
       case 10: try { try decoder.decodeSingularInt64Field(value: &self.startedAtMs) }()
       case 11: try { try decoder.decodeSingularInt64Field(value: &self.endedAtMs) }()
+      case 12: try { try decoder.decodeRepeatedStringField(value: &self.interjections) }()
       default: break
       }
     }
@@ -2515,6 +2539,9 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if self.endedAtMs != 0 {
       try visitor.visitSingularInt64Field(value: self.endedAtMs, fieldNumber: 11)
     }
+    if !self.interjections.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.interjections, fieldNumber: 12)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2530,6 +2557,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.state != rhs.state {return false}
     if lhs.startedAtMs != rhs.startedAtMs {return false}
     if lhs.endedAtMs != rhs.endedAtMs {return false}
+    if lhs.interjections != rhs.interjections {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

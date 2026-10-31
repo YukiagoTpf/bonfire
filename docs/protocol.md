@@ -189,7 +189,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | 字段 | 说明 |
 | --- | --- |
 | `seq` | 在这个会话里从 1 开始连续编号，由 hub 分配 |
-| `kind` | `text`、`thinking`、`tool_use`、`tool_result`、`image`、`notice` |
+| `kind` | `text`、`thinking`、`tool_use`、`tool_result`、`image`、`notice`；还有客户端不显示的 `marker`：一轮的开始、结束，或者 agent 输入队列的变化（第 6.5 节） |
 | `role` | `user`、`assistant`、`system` |
 | `text` | 正文。hub 截断过的话，带 `full_size`（全文字节数），全文另取 |
 | `tool_use_id`、`tool_name`、`tool_input` | 工具调用和结果靠 `tool_use_id` 配对 |
@@ -207,6 +207,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `stats` | 用来显示「工具 5 · 思考 1 · 4 分 17 秒」 |
 | `state` | `running`、`done`、`interrupted` |
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
+| `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |
 
 截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB。全文用 `ItemFull{session, seq}` 取，hub 没有存全文时去问 daemon，最多 1 MB。
 
@@ -238,6 +239,19 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - `LiveTail{session, turn_id, text, ts}`，每次推整段，后一份覆盖前一份。
 - 这一轮的内容写进对话记录以后，hub 推一个空的 `LiveTail`，客户端把它收起来。
 - daemon 只在两个条件都满足时才读屏、产生这份数据：有人订阅了这个会话，而且 agent 正在工作。
+
+### 6.5 排队的消息
+
+agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent 自己的输入队列，之后两种去向：这一轮中途就被收下，或者等这一轮结束，作为下一轮的开头。这段时间里它们不在对话里，要单独显示出来。
+
+| 谁 | 做什么 |
+| --- | --- |
+| daemon | 从对话记录里认出队列的变化，报成 `marker` 条目：`notice_kind` 是 `queue_add`（进队，`text` 是消息）或 `queue_take`（被收下或被撤回）。中途收下的消息另报一条用户文字，带 `queued`、不带 `turn_start` |
+| hub | 按 `marker` 维护会话摘要的 `queued`（还在排队的消息，最多 20 条，每条最多 500 字）；中途收下的记进这一轮的 `interjections`。会话结束、对话记录被改写时清空 |
+| 客户端 | 会话页底部按 `queued` 显示「排队中」的气泡；`interjections` 显示在那一轮里，标「中途补充」 |
+
+- 「收下」认不上（比如对话记录读到一半才开始跟）时，`queue_take` 找不到对应的消息就不管，不会出错；会话结束时队列清空。
+- 现在只有 Claude Code：它把排队写进对话记录（`queue-operation` 记录和 `queued_command` 附件）。后台任务的通知也走这个队列，不算。
 
 ## 7. 交互
 

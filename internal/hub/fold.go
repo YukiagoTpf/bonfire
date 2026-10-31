@@ -23,6 +23,13 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		}
 	}
 	for _, it := range items {
+		if queueMarker(it) {
+			// The queue lives on the session summary (applyQueue).
+			if f.cur != nil {
+				f.cur.SeqTo = it.Seq
+			}
+			continue
+		}
 		if it.TurnStart || f.cur == nil {
 			if f.cur != nil && f.cur.State == pb.TurnState_TURN_STATE_RUNNING {
 				// Superseded (e.g. a queued prompt): the old turn is over.
@@ -55,6 +62,9 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		switch {
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_ASSISTANT:
 			t.Answer = it.Text
+		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && it.Queued:
+			// Typed while the agent worked and taken in mid-turn.
+			t.Interjections = append(t.Interjections, it.Text)
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && t.Prompt == "" && len(t.Steps) == 0:
 			// A turn opened by a marker (Codex) takes the first user text
 			// as its prompt.
@@ -153,6 +163,49 @@ func state(s *pb.SessionSummary, envOnline bool) pb.SessionState {
 		return pb.SessionState_SESSION_STATE_IDLE
 	}
 	return pb.SessionState_SESSION_STATE_UNKNOWN
+}
+
+// Limits on what a session summary carries of its queue.
+const (
+	maxQueued     = 20
+	maxQueuedText = 500 // runes
+)
+
+func queueMarker(it *pb.Item) bool {
+	return it.Kind == pb.ItemKind_ITEM_KIND_MARKER && (it.NoticeKind == "queue_add" || it.NoticeKind == "queue_take")
+}
+
+// applyQueue follows the agent's input queue through a batch of items
+// (docs/protocol.md §6.5). A take that matches nothing is ignored, so a
+// queue picked up midway cannot go wrong for long.
+func applyQueue(q []string, items []*pb.Item) []string {
+	for _, it := range items {
+		if !queueMarker(it) {
+			continue
+		}
+		text := clipRunes(it.Text, maxQueuedText)
+		switch it.NoticeKind {
+		case "queue_add":
+			if len(q) < maxQueued {
+				q = append(q, text)
+			}
+		case "queue_take":
+			if i := slices.Index(q, text); i >= 0 {
+				q = slices.Delete(slices.Clone(q), i, i+1)
+			}
+		}
+	}
+	if len(q) == 0 {
+		return nil
+	}
+	return q
+}
+
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // lastText is the first 200 characters of an answer.

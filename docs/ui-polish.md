@@ -1,6 +1,6 @@
 # 界面优化专项
 
-**状态：草案（2026-10-31），排期见 `features.md` 第 5 节。**
+**状态：已定（2026-10-31），排期见 `features.md` 第 5 节。**
 
 参照 [Beautiful UI](https://beautifului.dev/)（设计工作室 Turbo 做的 agent 产品界面组件集，MIT 许可）。它是网页组件，Bonfire 是两个原生 App：**只借鉴设计，不搬代码**，每一项都按 iOS、Android 各自的平台做法实现（`architecture.md` 第 5.5 节）。
 

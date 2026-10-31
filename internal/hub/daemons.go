@@ -406,6 +406,12 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	}
 	if ended {
 		sum.LastTurnEndedAtMs = h.now().UnixMilli()
+		// Seen as it finishes on a page in front of someone
+		// (docs/architecture.md §6.4). Left to the app, the mark could land
+		// before the turn's end is known here.
+		if s.watchedLocked() {
+			sum.SeenAtMs = sum.LastTurnEndedAtMs
+		}
 		for _, t := range turns {
 			if t.State != pb.TurnState_TURN_STATE_RUNNING {
 				sum.LastTurnDurationMs = t.GetStats().GetDurationMs()

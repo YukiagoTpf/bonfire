@@ -514,6 +514,22 @@ func (h *Hub) sessionsOfLocked(prefix string) []string {
 	return out
 }
 
+// watcher is a sink that can say whether it is in front of someone.
+type watcher interface {
+	inFront() bool
+}
+
+// watchedLocked reports whether someone has the session's page open in the
+// foreground.
+func (s *session) watchedLocked() bool {
+	for c := range s.subs {
+		if w, ok := c.(watcher); ok && w.inFront() {
+			return true
+		}
+	}
+	return false
+}
+
 // pushLocked sends an event to the session's subscribers.
 func (s *session) pushLocked(ev *pb.Envelope) {
 	for c := range s.subs {

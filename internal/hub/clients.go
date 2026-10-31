@@ -41,6 +41,9 @@ type clientConn struct {
 	foreground atomic.Bool
 }
 
+// inFront reports whether the app is in the foreground.
+func (c *clientConn) inFront() bool { return c.foreground.Load() }
+
 // ServeClient runs a client's connection until it ends.
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
 	c := &clientConn{hub: h, dev: dev, t: t, log: h.log.With("device", dev.ID), out: make(chan *pb.Envelope, clientQueue)}

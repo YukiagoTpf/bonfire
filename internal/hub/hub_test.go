@@ -539,3 +539,39 @@ func TestEndedEmptySessionIsDeleted(t *testing.T) {
 	d.send(t, sessionsReport())
 	waitFor(t, "deleted", func() bool { return th.fleet.session(th.skey("codex:pane-w1:p1")) == nil })
 }
+
+// page is a session page subscribed to a session.
+type page struct {
+	*mirror
+	front bool
+}
+
+func (p *page) inFront() bool { return p.front }
+
+func TestSeenWhileWatched(t *testing.T) {
+	for _, front := range []bool{true, false} {
+		th := newTestHub(t)
+		d := th.connect(t)
+		items := fixtureItems(t)
+		key := th.skey("claude:a")
+		d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_DONE}))
+		waitFor(t, "session", func() bool { return th.fleet.session(key) != nil })
+		p := &page{mirror: newMirror(), front: front}
+		if err := th.subscribeSession(p, splitKey(key), 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		th.clock.add(time.Second)
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+			EnvId: "native", SessionId: "claude:a", History: "h1", Cursor: "100", Items: items,
+		}}})
+		<-d.acks
+		want := pb.SessionState_SESSION_STATE_UNREAD
+		if front {
+			want = pb.SessionState_SESSION_STATE_IDLE
+		}
+		waitFor(t, want.String(), func() bool {
+			s := th.fleet.session(key)
+			return s.LastText != "" && s.State == want
+		})
+	}
+}

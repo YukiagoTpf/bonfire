@@ -130,14 +130,14 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         _view.update { v -> v.copy(turns = merge(v.turns, page.turns), hasEarlier = page.has_more) }
     }
 
-    /** Loads a turn's items (when its steps are opened). */
-    suspend fun loadItems(t: Turn) {
+    /** Loads the items in a range (when a turn's work is opened). */
+    suspend fun loadItems(seqFrom: Long, seqTo: Long) {
         val have = _view.value.items
-        if ((t.seq_from..t.seq_to).all { have.containsKey(it) }) return
-        var from = t.seq_from
-        while (from <= t.seq_to) {
+        if ((seqFrom..seqTo).all { have.containsKey(it) }) return
+        var from = seqFrom
+        while (from <= seqTo) {
             val page = runCatching {
-                link.call(Envelope(items_request = ItemsRequest(session = ref, seq_from = from, seq_to = t.seq_to, lazy_images = true))).items_page
+                link.call(Envelope(items_request = ItemsRequest(session = ref, seq_from = from, seq_to = seqTo, lazy_images = true))).items_page
             }.getOrNull() ?: return
             if (page.items.isEmpty()) return
             _view.update { v -> v.copy(items = v.items + page.items.associateBy { it.seq }) }

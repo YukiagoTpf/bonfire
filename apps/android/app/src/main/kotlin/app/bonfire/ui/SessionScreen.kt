@@ -104,16 +104,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** "工具 5 · 思考 1 · 4 分 17 秒" (docs/architecture.md §10). */
-fun turnStats(t: Turn, liveMs: Long? = null): String {
-    val s = t.stats
-    return listOfNotNull(
-        s?.tools?.takeIf { it > 0 }?.let { "工具 $it" },
-        s?.thinking?.takeIf { it > 0 }?.let { "思考 $it" },
-        (liveMs ?: s?.duration_ms)?.takeIf { it > 0 }?.let(::duration),
-    ).joinToString(" · ")
-}
-
 /** Readable width for the conversation, centred on wide screens. */
 private val ReadableWidth = 760.dp
 
@@ -136,6 +126,8 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
         onDispose { model.close() }
     }
     val view by model.view.collectAsStateWithLifecycle()
+    // What is typed, here so that an answer can be quoted into it.
+    var draft by rememberSaveable(key) { mutableStateOf("") }
     val cards = hub.fleet.pending.filter { it.session.key() == key }
     val state = summary?.state ?: SessionState.SESSION_STATE_UNKNOWN
     val ended = summary?.host_status == HostStatus.HOST_STATUS_NOT_RUNNING
@@ -172,7 +164,8 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
         )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, state, summary?.agent.orEmpty(),
-                summary?.queued.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) })
+                summary?.queued.orEmpty(), summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
+                onQuote = { q -> draft = quote(q) + draft })
             view.error?.let {
                 Text(
                     it, style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(),
@@ -181,7 +174,7 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
                 )
             }
         }
-        Composer(model, working = state == SessionState.SESSION_STATE_WORKING, ended = ended)
+        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended)
     }
 }
 
@@ -197,7 +190,9 @@ private fun TurnList(
     state: SessionState,
     agent: String,
     queued: List<String>,
+    cwd: String,
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
+    onQuote: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -239,11 +234,7 @@ private fun TurnList(
             }
         }
         items(turns.reversed(), key = { "t-" + it.turn_id }) { t ->
-            TurnView(t, items, open[t.turn_id] == true) {
-                val now = open[t.turn_id] != true
-                open[t.turn_id] = now
-                if (now) scope.launch { model.loadItems(t) }
-            }
+            TurnView(t, cwd, items, open, model::loadItems, onQuote) { text, note -> Bubble(text, note) }
         }
         item(key = "top") {
             when {
@@ -258,46 +249,6 @@ private fun TurnList(
                 }
                 turns.isEmpty() -> Text("还没有对话", style = MaterialTheme.typography.bodyMedium, color = palette.textTertiary)
             }
-        }
-    }
-}
-
-/** One turn: what you said, one line for the work, the answer. */
-@Composable
-private fun TurnView(t: Turn, items: Map<Long, Item>, expanded: Boolean, onToggle: () -> Unit) {
-    val p = palette
-    Column(verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs)) {
-        if (t.prompt.isNotBlank()) Bubble(t.prompt)
-        val running = t.state == TurnState.TURN_STATE_RUNNING
-        if (running || t.steps.size > 1 || t.steps.any { it.kind != StepKind.STEP_KIND_TEXT }) {
-            WorkLine(t, running, expanded, onToggle)
-        }
-        AnimatedVisibility(
-            expanded,
-            enter = expandVertically(Motion.smooth()) + fadeIn(Motion.smooth()),
-            exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.snappy()),
-        ) {
-            // The steps along a thin rule.
-            Row(Modifier.height(IntrinsicSize.Min).padding(start = Space.xs)) {
-                Box(Modifier.width(2.dp).fillMaxHeight().clip(CircleShape).background(p.separator))
-                Column(Modifier.padding(start = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    val inTurn = (t.seq_from..t.seq_to).mapNotNull { items[it] }
-                    if (inTurn.isEmpty()) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = p.textTertiary)
-                    for (it in inTurn) ItemView(it)
-                    Text(
-                        "收起", style = MaterialTheme.typography.labelSmall, color = p.textTertiary,
-                        modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onToggle).padding(vertical = Space.xs),
-                    )
-                }
-            }
-        }
-        // Sent while it worked and taken in midway.
-        for (text in t.interjections) Bubble(text, note = "中途补充")
-        if (t.state == TurnState.TURN_STATE_INTERRUPTED) {
-            Tag("被中断", color = StatePalette.needsYou.text(), fill = StatePalette.needsYou.tint())
-        }
-        if (t.answer.isNotBlank()) {
-            SelectionContainer { MarkdownText(t.answer) }
         }
     }
 }
@@ -333,89 +284,15 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawWith
     )
 }
 
-/** "工具 5 · 思考 1 · 4 分 17 秒 ›", with a live clock while it runs. */
-@Composable
-private fun WorkLine(t: Turn, running: Boolean, expanded: Boolean, onToggle: () -> Unit) {
-    val p = palette
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    if (running) {
-        LaunchedEffect(t.turn_id) {
-            while (true) {
-                now = System.currentTimeMillis()
-                delay(1_000)
-            }
-        }
-    }
-    val turn by animateFloatAsState(if (expanded) 90f else 0f, Motion.snappy(), label = "chevron")
-    Row(
-        Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onToggle).padding(vertical = Space.xs, horizontal = Space.xxs),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
-    ) {
-        if (running) {
-            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = StatePalette.working.dot)
-        }
-        val live = if (running && t.started_at_ms > 0) now - t.started_at_ms else null
-        Text(
-            listOfNotNull(if (running) "工作中" else null, turnStats(t, live).ifBlank { null }).joinToString(" · "),
-            style = MaterialTheme.typography.labelSmall, color = p.textSecondary,
-        )
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary, modifier = Modifier.size(16.dp).rotate(turn))
-    }
-}
-
-/** One transcript item inside an opened turn. */
-@Composable
-private fun ItemView(it: Item) {
-    val p = palette
-    val muted = p.textSecondary
-    when (it.kind) {
-        ItemKind.ITEM_KIND_TEXT -> if (it.role == bonfire.v1.Role.ROLE_USER) {
-            Text("你：" + it.text, style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = TextOverflow.Ellipsis)
-        } else {
-            Text(it.text, style = MaterialTheme.typography.bodySmall, maxLines = 12, overflow = TextOverflow.Ellipsis)
-        }
-        ItemKind.ITEM_KIND_THINKING -> Text(it.text.ifBlank { "（思考）" }, style = MaterialTheme.typography.bodySmall,
-            fontStyle = FontStyle.Italic, color = muted, maxLines = 6, overflow = TextOverflow.Ellipsis)
-        ItemKind.ITEM_KIND_TOOL_USE -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(it.tool_name, style = MaterialTheme.typography.labelMedium, color = p.text)
-            if (it.tool_input.isNotBlank()) {
-                Text(it.tool_input, style = Mono, color = muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        ItemKind.ITEM_KIND_TOOL_RESULT -> if (it.text.isNotBlank()) {
-            Text(
-                it.text, style = Mono, color = if (it.is_error) StatePalette.needsYou.text() else muted,
-                maxLines = 8, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
-            )
-        }
-        ItemKind.ITEM_KIND_NOTICE -> Text(noticeLabel(it.notice_kind) + if (it.text.isNotBlank()) "：" + it.text else "",
-            style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        ItemKind.ITEM_KIND_IMAGE -> Text("（图片）", style = MaterialTheme.typography.labelSmall, color = muted)
-        else -> {}
-    }
-}
-
-private fun noticeLabel(kind: String) = when (kind) {
-    "interrupted" -> "被中断"
-    "compacted" -> "上下文已压缩"
-    "task_notification" -> "后台任务"
-    "api_error" -> "API 出错"
-    "local_command" -> "本地命令"
-    "away_summary" -> "离开期间"
-    else -> kind
-}
-
 /**
  * The box to write to the agent, with the refusals explained. The round key
  * sends; with nothing typed while the agent works it stops the agent.
  */
 @Composable
-private fun Composer(model: SessionModel, working: Boolean, ended: Boolean) {
+private fun Composer(model: SessionModel, text: String, onText: (String) -> Unit, working: Boolean, ended: Boolean) {
     val p = palette
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    var text by rememberSaveable { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<Pair<String, String>?>(null) } // draft, clearable
@@ -427,7 +304,7 @@ private fun Composer(model: SessionModel, working: Boolean, ended: Boolean) {
         scope.launch {
             when (val r = model.send(text, msgId, clear)) {
                 SendOutcome.Sent -> {
-                    text = ""
+                    onText("")
                     msgId = UUID.randomUUID().toString()
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 }
@@ -474,7 +351,7 @@ private fun Composer(model: SessionModel, working: Boolean, ended: Boolean) {
                     )
                 }
                 BasicTextField(
-                    value = text, onValueChange = { text = it }, enabled = !sending,
+                    value = text, onValueChange = onText, enabled = !sending,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
                     cursorBrush = SolidColor(p.text), maxLines = 8,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
@@ -517,4 +394,11 @@ private fun Composer(model: SessionModel, working: Boolean, ended: Boolean) {
             dismissButton = { TextButton(onClick = { draft = null }) { Text("取消") } },
         )
     }
+}
+
+/** An answer quoted at the top of a reply: its start, in 「」. */
+private fun quote(answer: String): String {
+    val line = answer.lineSequence().map { it.trim().trimStart('#', '>', '-', '*', ' ') }.firstOrNull { it.isNotBlank() }.orEmpty()
+    val short = if (line.length > 80) line.take(79) + "…" else line
+    return "「$short」\n"
 }

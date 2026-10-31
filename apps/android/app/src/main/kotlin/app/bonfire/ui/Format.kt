@@ -3,6 +3,7 @@ package app.bonfire.ui
 import bonfire.v1.Interaction
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
+import bonfire.v1.ToolKind
 
 /** UI words for the unified states (docs/architecture.md §6.3). */
 fun stateLabel(s: SessionState): String = when (s) {
@@ -53,4 +54,47 @@ fun duration(ms: Long): String {
         s < 3600 -> "${s / 60} 分 ${s % 60} 秒"
         else -> "${s / 3600} 小时 ${s % 3600 / 60} 分"
     }
+}
+
+/** The last part of a path. */
+fun fileName(path: String): String = path.trimEnd('/').substringAfterLast('/').ifBlank { path }
+
+/**
+ * What the agent is doing (docs/ui-polish.md U1): a tool call in flight,
+ * or, with none, thinking.
+ */
+fun activityLabel(kind: ToolKind, about: String): String = when (kind) {
+    ToolKind.TOOL_KIND_UNSPECIFIED -> "思考中"
+    ToolKind.TOOL_KIND_READ -> "读 ${fileName(about)}"
+    ToolKind.TOOL_KIND_EDIT -> "改 ${fileName(about)}"
+    ToolKind.TOOL_KIND_RUN -> "运行 $about"
+    ToolKind.TOOL_KIND_SEARCH -> "搜索 $about"
+    ToolKind.TOOL_KIND_WEB -> "上网查 $about"
+    ToolKind.TOOL_KIND_AGENT -> "子 agent：$about"
+    ToolKind.TOOL_KIND_TASKS -> "更新待办"
+    else -> "调用 $about"
+}
+
+/** A kind of tool call, short: "跑命令". */
+fun toolKindName(kind: ToolKind): String = when (kind) {
+    ToolKind.TOOL_KIND_READ -> "读文件"
+    ToolKind.TOOL_KIND_EDIT -> "改代码"
+    ToolKind.TOOL_KIND_RUN -> "跑命令"
+    ToolKind.TOOL_KIND_SEARCH -> "搜索"
+    ToolKind.TOOL_KIND_WEB -> "上网"
+    ToolKind.TOOL_KIND_AGENT -> "子 agent"
+    ToolKind.TOOL_KIND_TASKS -> "待办"
+    else -> "其它工具"
+}
+
+/** A turn's calls of one kind, as a chip: "跑了 2 条命令" (docs/ui-polish.md U5). */
+fun toolKindChip(kind: ToolKind, n: Int): String = when (kind) {
+    ToolKind.TOOL_KIND_READ -> "读了 $n 个文件"
+    ToolKind.TOOL_KIND_EDIT -> "改了 $n 处"
+    ToolKind.TOOL_KIND_RUN -> "跑了 $n 条命令"
+    ToolKind.TOOL_KIND_SEARCH -> "搜了 $n 次"
+    ToolKind.TOOL_KIND_WEB -> "上网 $n 次"
+    ToolKind.TOOL_KIND_AGENT -> "子 agent $n 个"
+    ToolKind.TOOL_KIND_TASKS -> "待办 $n 次"
+    else -> "其它工具 $n 次"
 }

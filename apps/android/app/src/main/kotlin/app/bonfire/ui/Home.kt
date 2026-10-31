@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Remove
@@ -71,6 +72,7 @@ import bonfire.v1.Machine
 import bonfire.v1.Resolution
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
+import bonfire.v1.ToolKind
 import kotlinx.coroutines.delay
 
 /** The answer to a card, or why it did not count. */
@@ -374,7 +376,17 @@ fun SessionRow(
                         style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1,
                     )
                 }
-                if (s.last_text.isNotBlank()) {
+                if (s.state == SessionState.SESSION_STATE_WORKING && s.activity_since_ms > 0) {
+                    // What it does now, in place of what it said last (docs/ui-polish.md U1).
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        Icon(
+                            if (s.activity_kind == ToolKind.TOOL_KIND_UNSPECIFIED) Icons.Rounded.Lightbulb else toolIcon(s.activity_kind), null,
+                            tint = p.textTertiary, modifier = Modifier.size(13.dp),
+                        )
+                        Text(activityLabel(s.activity_kind, s.activity), style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else if (s.last_text.isNotBlank()) {
                     Text(s.last_text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }

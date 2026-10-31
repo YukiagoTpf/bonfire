@@ -495,6 +495,7 @@ func parseDistros(out []byte) []string {
 func (w *WSL) spawnWSL(ctx context.Context, distro, envID string) (*envProcess, error) {
 	cmd := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-lc",
 		"exec $HOME/.bonfire/bin/bonfire env --stdio --id $0", envID)
+	cmd.Env = append(os.Environ(), "WSL_UTF8=1") // its own warnings, readable
 	sysproc.HideWindow(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

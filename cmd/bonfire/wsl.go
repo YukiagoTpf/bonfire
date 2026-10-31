@@ -118,11 +118,14 @@ func wslInstall(home string, args []string) error {
 	const script = "mkdir -p $HOME/.bonfire/bin && cat > $HOME/.bonfire/bin/bonfire.new && " +
 		"chmod 755 $HOME/.bonfire/bin/bonfire.new && mv -f $HOME/.bonfire/bin/bonfire.new $HOME/.bonfire/bin/bonfire"
 	cmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", script)
+	cmd.Env = append(os.Environ(), "WSL_UTF8=1") // its own warnings in UTF-8
 	cmd.Stdin = f
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("copy into %s: %v: %s", distro, err, bytes.TrimSpace(out))
 	}
-	out, err := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-lc", "$HOME/.bonfire/bin/bonfire version; command -v herdr || echo 'no herdr'").CombinedOutput()
+	check := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-lc", "$HOME/.bonfire/bin/bonfire version; command -v herdr || echo 'no herdr'")
+	check.Env = cmd.Env
+	out, err := check.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("run bonfire in %s: %v: %s", distro, err, bytes.TrimSpace(out))
 	}

@@ -237,6 +237,40 @@ message LauncherList {
 }
 
 // ---------------------------------------------------------------------------
+// Session options (docs/features.md §3.9, §3.10)
+
+// Changes what a session runs with, for that session only: the fields set.
+// Reply: Ok.
+message SetSessionOptions {
+  SessionRef session = 1;
+  // A label from ModelList.
+  string model = 2;
+  string effort = 3;
+}
+
+// Asks the agent to compact its context. Reply: Ok.
+message Compact {
+  SessionRef session = 1;
+  // What to keep, in the user's words.
+  string instructions = 2;
+}
+
+// The models the agent offers the session. Reply: ModelList.
+message ListModels {
+  SessionRef session = 1;
+}
+
+message ModelList {
+  repeated ModelOption models = 1;
+}
+
+message ModelOption {
+  string label = 1;
+  string description = 2;
+  bool current = 3;
+}
+
+// ---------------------------------------------------------------------------
 // Push (docs/protocol.md §13)
 
 enum PushPlatform {

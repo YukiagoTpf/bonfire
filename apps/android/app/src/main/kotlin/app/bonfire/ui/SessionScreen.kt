@@ -95,7 +95,7 @@ import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.Item
 import bonfire.v1.ItemKind
-import bonfire.v1.Quota
+import bonfire.v1.AgentUsage
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
@@ -176,9 +176,9 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
                 )
             }
         }
-        // The limits of the session's agent on its computer.
-        val quotas = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.quotas?.filter { it.agent == s.agent } }.orEmpty()
-        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, quotas = quotas)
+        // The accounts of the session's agent on its computer.
+        val usage = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.usage?.firstOrNull { it.agent == s.agent } }
+        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, usage = usage)
     }
 }
 
@@ -290,7 +290,7 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawWith
 @Composable
 private fun Composer(
     model: SessionModel, text: String, onText: (String) -> Unit, working: Boolean, ended: Boolean,
-    session: SessionSummary?, quotas: List<Quota>,
+    session: SessionSummary?, usage: AgentUsage?,
 ) {
     val p = palette
     val scope = rememberCoroutineScope()
@@ -339,7 +339,7 @@ private fun Composer(
         }
         if (session != null) {
             ControlBar(
-                session, quotas,
+                session, usage, model,
                 Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
             )
         }

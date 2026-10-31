@@ -793,6 +793,10 @@ const (
 	Refusal_REFUSAL_PANE_CHANGED    Refusal = 3
 	Refusal_REFUSAL_SESSION_OFFLINE Refusal = 4
 	Refusal_REFUSAL_ENV_OFFLINE     Refusal = 5
+	// The agent is at work; this waits until it is done.
+	Refusal_REFUSAL_BUSY Refusal = 6
+	// Keys were pressed, but the change did not show.
+	Refusal_REFUSAL_NOT_CONFIRMED Refusal = 7
 )
 
 // Enum value maps for Refusal.
@@ -804,6 +808,8 @@ var (
 		3: "REFUSAL_PANE_CHANGED",
 		4: "REFUSAL_SESSION_OFFLINE",
 		5: "REFUSAL_ENV_OFFLINE",
+		6: "REFUSAL_BUSY",
+		7: "REFUSAL_NOT_CONFIRMED",
 	}
 	Refusal_value = map[string]int32{
 		"REFUSAL_UNSPECIFIED":     0,
@@ -812,6 +818,8 @@ var (
 		"REFUSAL_PANE_CHANGED":    3,
 		"REFUSAL_SESSION_OFFLINE": 4,
 		"REFUSAL_ENV_OFFLINE":     5,
+		"REFUSAL_BUSY":            6,
+		"REFUSAL_NOT_CONFIRMED":   7,
 	}
 )
 
@@ -851,9 +859,9 @@ type Machine struct {
 	DaemonVersion string                 `protobuf:"bytes,5,opt,name=daemon_version,json=daemonVersion,proto3" json:"daemon_version,omitempty"`
 	Os            string                 `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
 	Arch          string                 `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
-	// The agents' accounts on this machine: their usage limits as last seen
-	// (docs/protocol.md §5).
-	Quotas []*Quota `protobuf:"bytes,8,rep,name=quotas,proto3" json:"quotas,omitempty"`
+	// The agents' accounts on this machine and their usage limits, as last
+	// seen (docs/protocol.md §5.1).
+	Usage []*AgentUsage `protobuf:"bytes,9,rep,name=usage,proto3" json:"usage,omitempty"`
 	// Fleet revision at which this object last changed.
 	Rev           uint64 `protobuf:"varint,15,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -939,9 +947,9 @@ func (x *Machine) GetArch() string {
 	return ""
 }
 
-func (x *Machine) GetQuotas() []*Quota {
+func (x *Machine) GetUsage() []*AgentUsage {
 	if x != nil {
-		return x.Quotas
+		return x.Usage
 	}
 	return nil
 }
@@ -951,6 +959,180 @@ func (x *Machine) GetRev() uint64 {
 		return x.Rev
 	}
 	return 0
+}
+
+// An agent's accounts on a machine: its own, or those behind its gateway.
+type AgentUsage struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Agent    string                 `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
+	Accounts []*Account             `protobuf:"bytes,2,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	// Spent through the gateway's key today and this week (0: not known).
+	TodayCostUsd  float64 `protobuf:"fixed64,3,opt,name=today_cost_usd,json=todayCostUsd,proto3" json:"today_cost_usd,omitempty"`
+	WeekCostUsd   float64 `protobuf:"fixed64,4,opt,name=week_cost_usd,json=weekCostUsd,proto3" json:"week_cost_usd,omitempty"`
+	UpdatedAtMs   int64   `protobuf:"varint,5,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentUsage) Reset() {
+	*x = AgentUsage{}
+	mi := &file_bonfire_v1_types_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentUsage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentUsage) ProtoMessage() {}
+
+func (x *AgentUsage) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_types_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentUsage.ProtoReflect.Descriptor instead.
+func (*AgentUsage) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *AgentUsage) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *AgentUsage) GetAccounts() []*Account {
+	if x != nil {
+		return x.Accounts
+	}
+	return nil
+}
+
+func (x *AgentUsage) GetTodayCostUsd() float64 {
+	if x != nil {
+		return x.TodayCostUsd
+	}
+	return 0
+}
+
+func (x *AgentUsage) GetWeekCostUsd() float64 {
+	if x != nil {
+		return x.WeekCostUsd
+	}
+	return 0
+}
+
+func (x *AgentUsage) GetUpdatedAtMs() int64 {
+	if x != nil {
+		return x.UpdatedAtMs
+	}
+	return 0
+}
+
+type Account struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The gateway's id; empty for the agent's own account.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Whose account: "claude", "kiro", ...
+	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	Plan     string `protobuf:"bytes,3,opt,name=plan,proto3" json:"plan,omitempty"`
+	// "available"; "restricted": a limit reached, until available_at_ms;
+	// "unavailable", with a reason. Empty when not known.
+	State         string   `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	Reason        string   `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	AvailableAtMs int64    `protobuf:"varint,6,opt,name=available_at_ms,json=availableAtMs,proto3" json:"available_at_ms,omitempty"`
+	Windows       []*Quota `protobuf:"bytes,7,rep,name=windows,proto3" json:"windows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Account) Reset() {
+	*x = Account{}
+	mi := &file_bonfire_v1_types_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Account) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Account) ProtoMessage() {}
+
+func (x *Account) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_types_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Account.ProtoReflect.Descriptor instead.
+func (*Account) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Account) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Account) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *Account) GetPlan() string {
+	if x != nil {
+		return x.Plan
+	}
+	return ""
+}
+
+func (x *Account) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *Account) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *Account) GetAvailableAtMs() int64 {
+	if x != nil {
+		return x.AvailableAtMs
+	}
+	return 0
+}
+
+func (x *Account) GetWindows() []*Quota {
+	if x != nil {
+		return x.Windows
+	}
+	return nil
 }
 
 // One usage limit of an agent's account, e.g. Codex's weekly window.
@@ -964,14 +1146,16 @@ type Quota struct {
 	// The plan, as the agent names it ("pro").
 	Plan string `protobuf:"bytes,5,opt,name=plan,proto3" json:"plan,omitempty"`
 	// When the agent reported it.
-	UpdatedAtMs   int64 `protobuf:"varint,6,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
+	UpdatedAtMs int64 `protobuf:"varint,6,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
+	// A window for one model only ("Fable").
+	Model         string `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Quota) Reset() {
 	*x = Quota{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[1]
+	mi := &file_bonfire_v1_types_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -983,7 +1167,7 @@ func (x *Quota) String() string {
 func (*Quota) ProtoMessage() {}
 
 func (x *Quota) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[1]
+	mi := &file_bonfire_v1_types_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -996,7 +1180,7 @@ func (x *Quota) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Quota.ProtoReflect.Descriptor instead.
 func (*Quota) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{1}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Quota) GetAgent() string {
@@ -1041,6 +1225,13 @@ func (x *Quota) GetUpdatedAtMs() int64 {
 	return 0
 }
 
+func (x *Quota) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
 type AgentInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "claude", "codex", "pi", ...
@@ -1052,7 +1243,7 @@ type AgentInfo struct {
 
 func (x *AgentInfo) Reset() {
 	*x = AgentInfo{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[2]
+	mi := &file_bonfire_v1_types_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1064,7 +1255,7 @@ func (x *AgentInfo) String() string {
 func (*AgentInfo) ProtoMessage() {}
 
 func (x *AgentInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[2]
+	mi := &file_bonfire_v1_types_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1077,7 +1268,7 @@ func (x *AgentInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentInfo.ProtoReflect.Descriptor instead.
 func (*AgentInfo) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{2}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AgentInfo) GetKind() string {
@@ -1115,7 +1306,7 @@ type Env struct {
 
 func (x *Env) Reset() {
 	*x = Env{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[3]
+	mi := &file_bonfire_v1_types_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1127,7 +1318,7 @@ func (x *Env) String() string {
 func (*Env) ProtoMessage() {}
 
 func (x *Env) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[3]
+	mi := &file_bonfire_v1_types_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1140,7 +1331,7 @@ func (x *Env) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Env.ProtoReflect.Descriptor instead.
 func (*Env) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{3}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Env) GetMachineId() string {
@@ -1231,7 +1422,7 @@ type Launcher struct {
 
 func (x *Launcher) Reset() {
 	*x = Launcher{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[4]
+	mi := &file_bonfire_v1_types_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1243,7 +1434,7 @@ func (x *Launcher) String() string {
 func (*Launcher) ProtoMessage() {}
 
 func (x *Launcher) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[4]
+	mi := &file_bonfire_v1_types_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1256,7 +1447,7 @@ func (x *Launcher) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Launcher.ProtoReflect.Descriptor instead.
 func (*Launcher) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{4}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Launcher) GetName() string {
@@ -1293,7 +1484,7 @@ type SessionRef struct {
 
 func (x *SessionRef) Reset() {
 	*x = SessionRef{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[5]
+	mi := &file_bonfire_v1_types_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1305,7 +1496,7 @@ func (x *SessionRef) String() string {
 func (*SessionRef) ProtoMessage() {}
 
 func (x *SessionRef) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[5]
+	mi := &file_bonfire_v1_types_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1318,7 +1509,7 @@ func (x *SessionRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRef.ProtoReflect.Descriptor instead.
 func (*SessionRef) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{5}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SessionRef) GetMachineId() string {
@@ -1390,16 +1581,18 @@ type SessionSummary struct {
 	ContextWindow uint64 `protobuf:"varint,29,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
 	// Times the context was compacted, and what the session cost when the
 	// agent says (Pi).
-	Compactions   uint32  `protobuf:"varint,30,opt,name=compactions,proto3" json:"compactions,omitempty"`
-	CostUsd       float64 `protobuf:"fixed64,32,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
-	Rev           uint64  `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
+	Compactions uint32  `protobuf:"varint,30,opt,name=compactions,proto3" json:"compactions,omitempty"`
+	CostUsd     float64 `protobuf:"fixed64,32,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	// The account the session is on (Account.id), when a gateway says.
+	AccountId     string `protobuf:"bytes,33,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Rev           uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionSummary) Reset() {
 	*x = SessionSummary{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[6]
+	mi := &file_bonfire_v1_types_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1411,7 +1604,7 @@ func (x *SessionSummary) String() string {
 func (*SessionSummary) ProtoMessage() {}
 
 func (x *SessionSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[6]
+	mi := &file_bonfire_v1_types_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1424,7 +1617,7 @@ func (x *SessionSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionSummary.ProtoReflect.Descriptor instead.
 func (*SessionSummary) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{6}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SessionSummary) GetRef() *SessionRef {
@@ -1644,6 +1837,13 @@ func (x *SessionSummary) GetCostUsd() float64 {
 	return 0
 }
 
+func (x *SessionSummary) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
 func (x *SessionSummary) GetRev() uint64 {
 	if x != nil {
 		return x.Rev
@@ -1671,7 +1871,7 @@ type SessionMeta struct {
 
 func (x *SessionMeta) Reset() {
 	*x = SessionMeta{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[7]
+	mi := &file_bonfire_v1_types_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1683,7 +1883,7 @@ func (x *SessionMeta) String() string {
 func (*SessionMeta) ProtoMessage() {}
 
 func (x *SessionMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[7]
+	mi := &file_bonfire_v1_types_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1696,7 +1896,7 @@ func (x *SessionMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionMeta.ProtoReflect.Descriptor instead.
 func (*SessionMeta) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{7}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SessionMeta) GetModel() string {
@@ -1763,7 +1963,7 @@ type Compaction struct {
 
 func (x *Compaction) Reset() {
 	*x = Compaction{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[8]
+	mi := &file_bonfire_v1_types_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1775,7 +1975,7 @@ func (x *Compaction) String() string {
 func (*Compaction) ProtoMessage() {}
 
 func (x *Compaction) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[8]
+	mi := &file_bonfire_v1_types_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1788,7 +1988,7 @@ func (x *Compaction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Compaction.ProtoReflect.Descriptor instead.
 func (*Compaction) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{8}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Compaction) GetManual() bool {
@@ -1833,7 +2033,7 @@ type Image struct {
 
 func (x *Image) Reset() {
 	*x = Image{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[9]
+	mi := &file_bonfire_v1_types_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1845,7 +2045,7 @@ func (x *Image) String() string {
 func (*Image) ProtoMessage() {}
 
 func (x *Image) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[9]
+	mi := &file_bonfire_v1_types_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1858,7 +2058,7 @@ func (x *Image) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Image.ProtoReflect.Descriptor instead.
 func (*Image) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{9}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Image) GetMime() string {
@@ -1946,7 +2146,7 @@ type Item struct {
 
 func (x *Item) Reset() {
 	*x = Item{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[10]
+	mi := &file_bonfire_v1_types_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1958,7 +2158,7 @@ func (x *Item) String() string {
 func (*Item) ProtoMessage() {}
 
 func (x *Item) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[10]
+	mi := &file_bonfire_v1_types_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1971,7 +2171,7 @@ func (x *Item) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Item.ProtoReflect.Descriptor instead.
 func (*Item) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{10}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Item) GetSeq() uint64 {
@@ -2138,6 +2338,7 @@ type Step struct {
 	Label string `protobuf:"bytes,5,opt,name=label,proto3" json:"label,omitempty"`
 	// STEP_KIND_TEXT: the agent's words, cut at 4 KB (the item holds all of
 	// it); text_full_size is the whole text's size in bytes when cut.
+	// STEP_KIND_NOTICE: its detail, the same way.
 	Text         string `protobuf:"bytes,6,opt,name=text,proto3" json:"text,omitempty"`
 	TextFullSize uint32 `protobuf:"varint,10,opt,name=text_full_size,json=textFullSize,proto3" json:"text_full_size,omitempty"`
 	// STEP_KIND_NOTICE "compacted" (label): the compaction.
@@ -2154,7 +2355,7 @@ type Step struct {
 
 func (x *Step) Reset() {
 	*x = Step{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[11]
+	mi := &file_bonfire_v1_types_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2166,7 +2367,7 @@ func (x *Step) String() string {
 func (*Step) ProtoMessage() {}
 
 func (x *Step) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[11]
+	mi := &file_bonfire_v1_types_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2179,7 +2380,7 @@ func (x *Step) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Step.ProtoReflect.Descriptor instead.
 func (*Step) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{11}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Step) GetKind() StepKind {
@@ -2269,7 +2470,7 @@ type ToolTally struct {
 
 func (x *ToolTally) Reset() {
 	*x = ToolTally{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[12]
+	mi := &file_bonfire_v1_types_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2281,7 +2482,7 @@ func (x *ToolTally) String() string {
 func (*ToolTally) ProtoMessage() {}
 
 func (x *ToolTally) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[12]
+	mi := &file_bonfire_v1_types_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2294,7 +2495,7 @@ func (x *ToolTally) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolTally.ProtoReflect.Descriptor instead.
 func (*ToolTally) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{12}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ToolTally) GetKind() ToolKind {
@@ -2323,7 +2524,7 @@ type FileEdit struct {
 
 func (x *FileEdit) Reset() {
 	*x = FileEdit{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[13]
+	mi := &file_bonfire_v1_types_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2335,7 +2536,7 @@ func (x *FileEdit) String() string {
 func (*FileEdit) ProtoMessage() {}
 
 func (x *FileEdit) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[13]
+	mi := &file_bonfire_v1_types_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2348,7 +2549,7 @@ func (x *FileEdit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEdit.ProtoReflect.Descriptor instead.
 func (*FileEdit) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{13}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FileEdit) GetPath() string {
@@ -2383,7 +2584,7 @@ type TurnStats struct {
 
 func (x *TurnStats) Reset() {
 	*x = TurnStats{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[14]
+	mi := &file_bonfire_v1_types_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2395,7 +2596,7 @@ func (x *TurnStats) String() string {
 func (*TurnStats) ProtoMessage() {}
 
 func (x *TurnStats) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[14]
+	mi := &file_bonfire_v1_types_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2408,7 +2609,7 @@ func (x *TurnStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnStats.ProtoReflect.Descriptor instead.
 func (*TurnStats) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{14}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TurnStats) GetTools() uint32 {
@@ -2462,7 +2663,7 @@ type Turn struct {
 
 func (x *Turn) Reset() {
 	*x = Turn{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[15]
+	mi := &file_bonfire_v1_types_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2474,7 +2675,7 @@ func (x *Turn) String() string {
 func (*Turn) ProtoMessage() {}
 
 func (x *Turn) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[15]
+	mi := &file_bonfire_v1_types_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2487,7 +2688,7 @@ func (x *Turn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Turn.ProtoReflect.Descriptor instead.
 func (*Turn) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{15}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Turn) GetTurnId() string {
@@ -2612,7 +2813,7 @@ type QuestionOption struct {
 
 func (x *QuestionOption) Reset() {
 	*x = QuestionOption{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[16]
+	mi := &file_bonfire_v1_types_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2624,7 +2825,7 @@ func (x *QuestionOption) String() string {
 func (*QuestionOption) ProtoMessage() {}
 
 func (x *QuestionOption) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[16]
+	mi := &file_bonfire_v1_types_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2637,7 +2838,7 @@ func (x *QuestionOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuestionOption.ProtoReflect.Descriptor instead.
 func (*QuestionOption) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{16}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *QuestionOption) GetLabel() string {
@@ -2666,7 +2867,7 @@ type Question struct {
 
 func (x *Question) Reset() {
 	*x = Question{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[17]
+	mi := &file_bonfire_v1_types_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2678,7 +2879,7 @@ func (x *Question) String() string {
 func (*Question) ProtoMessage() {}
 
 func (x *Question) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[17]
+	mi := &file_bonfire_v1_types_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2691,7 +2892,7 @@ func (x *Question) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Question.ProtoReflect.Descriptor instead.
 func (*Question) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{17}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Question) GetHeader() string {
@@ -2731,7 +2932,7 @@ type Questions struct {
 
 func (x *Questions) Reset() {
 	*x = Questions{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[18]
+	mi := &file_bonfire_v1_types_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2743,7 +2944,7 @@ func (x *Questions) String() string {
 func (*Questions) ProtoMessage() {}
 
 func (x *Questions) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[18]
+	mi := &file_bonfire_v1_types_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2756,7 +2957,7 @@ func (x *Questions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Questions.ProtoReflect.Descriptor instead.
 func (*Questions) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{18}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Questions) GetQuestions() []*Question {
@@ -2775,7 +2976,7 @@ type PlanReview struct {
 
 func (x *PlanReview) Reset() {
 	*x = PlanReview{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[19]
+	mi := &file_bonfire_v1_types_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2787,7 +2988,7 @@ func (x *PlanReview) String() string {
 func (*PlanReview) ProtoMessage() {}
 
 func (x *PlanReview) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[19]
+	mi := &file_bonfire_v1_types_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2800,7 +3001,7 @@ func (x *PlanReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanReview.ProtoReflect.Descriptor instead.
 func (*PlanReview) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{19}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PlanReview) GetPlanMarkdown() string {
@@ -2825,7 +3026,7 @@ type PermissionRequest struct {
 
 func (x *PermissionRequest) Reset() {
 	*x = PermissionRequest{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[20]
+	mi := &file_bonfire_v1_types_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2837,7 +3038,7 @@ func (x *PermissionRequest) String() string {
 func (*PermissionRequest) ProtoMessage() {}
 
 func (x *PermissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[20]
+	mi := &file_bonfire_v1_types_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2850,7 +3051,7 @@ func (x *PermissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionRequest.ProtoReflect.Descriptor instead.
 func (*PermissionRequest) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{20}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PermissionRequest) GetToolName() string {
@@ -2894,7 +3095,7 @@ type DialogOption struct {
 
 func (x *DialogOption) Reset() {
 	*x = DialogOption{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[21]
+	mi := &file_bonfire_v1_types_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2906,7 +3107,7 @@ func (x *DialogOption) String() string {
 func (*DialogOption) ProtoMessage() {}
 
 func (x *DialogOption) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[21]
+	mi := &file_bonfire_v1_types_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2919,7 +3120,7 @@ func (x *DialogOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DialogOption.ProtoReflect.Descriptor instead.
 func (*DialogOption) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{21}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *DialogOption) GetKey() string {
@@ -2967,7 +3168,7 @@ type Dialog struct {
 
 func (x *Dialog) Reset() {
 	*x = Dialog{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[22]
+	mi := &file_bonfire_v1_types_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2979,7 +3180,7 @@ func (x *Dialog) String() string {
 func (*Dialog) ProtoMessage() {}
 
 func (x *Dialog) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[22]
+	mi := &file_bonfire_v1_types_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2992,7 +3193,7 @@ func (x *Dialog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Dialog.ProtoReflect.Descriptor instead.
 func (*Dialog) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{22}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Dialog) GetHeader() string {
@@ -3048,7 +3249,7 @@ type ResolvedBy struct {
 
 func (x *ResolvedBy) Reset() {
 	*x = ResolvedBy{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[23]
+	mi := &file_bonfire_v1_types_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3060,7 +3261,7 @@ func (x *ResolvedBy) String() string {
 func (*ResolvedBy) ProtoMessage() {}
 
 func (x *ResolvedBy) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[23]
+	mi := &file_bonfire_v1_types_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3073,7 +3274,7 @@ func (x *ResolvedBy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolvedBy.ProtoReflect.Descriptor instead.
 func (*ResolvedBy) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{23}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ResolvedBy) GetDeviceId() string {
@@ -3124,7 +3325,7 @@ type Interaction struct {
 
 func (x *Interaction) Reset() {
 	*x = Interaction{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[24]
+	mi := &file_bonfire_v1_types_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3136,7 +3337,7 @@ func (x *Interaction) String() string {
 func (*Interaction) ProtoMessage() {}
 
 func (x *Interaction) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[24]
+	mi := &file_bonfire_v1_types_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3149,7 +3350,7 @@ func (x *Interaction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Interaction.ProtoReflect.Descriptor instead.
 func (*Interaction) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{24}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Interaction) GetId() string {
@@ -3306,7 +3507,7 @@ type Answer struct {
 
 func (x *Answer) Reset() {
 	*x = Answer{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[25]
+	mi := &file_bonfire_v1_types_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3318,7 +3519,7 @@ func (x *Answer) String() string {
 func (*Answer) ProtoMessage() {}
 
 func (x *Answer) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[25]
+	mi := &file_bonfire_v1_types_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3331,7 +3532,7 @@ func (x *Answer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Answer.ProtoReflect.Descriptor instead.
 func (*Answer) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{25}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Answer) GetQuestion() string {
@@ -3364,7 +3565,7 @@ type Answers struct {
 
 func (x *Answers) Reset() {
 	*x = Answers{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[26]
+	mi := &file_bonfire_v1_types_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3376,7 +3577,7 @@ func (x *Answers) String() string {
 func (*Answers) ProtoMessage() {}
 
 func (x *Answers) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[26]
+	mi := &file_bonfire_v1_types_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3389,7 +3590,7 @@ func (x *Answers) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Answers.ProtoReflect.Descriptor instead.
 func (*Answers) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{26}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Answers) GetAnswers() []*Answer {
@@ -3410,7 +3611,7 @@ type PlanDecision struct {
 
 func (x *PlanDecision) Reset() {
 	*x = PlanDecision{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[27]
+	mi := &file_bonfire_v1_types_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3422,7 +3623,7 @@ func (x *PlanDecision) String() string {
 func (*PlanDecision) ProtoMessage() {}
 
 func (x *PlanDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[27]
+	mi := &file_bonfire_v1_types_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3435,7 +3636,7 @@ func (x *PlanDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanDecision.ProtoReflect.Descriptor instead.
 func (*PlanDecision) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{27}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *PlanDecision) GetApprove() bool {
@@ -3470,7 +3671,7 @@ type PermissionDecision struct {
 
 func (x *PermissionDecision) Reset() {
 	*x = PermissionDecision{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[28]
+	mi := &file_bonfire_v1_types_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3482,7 +3683,7 @@ func (x *PermissionDecision) String() string {
 func (*PermissionDecision) ProtoMessage() {}
 
 func (x *PermissionDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[28]
+	mi := &file_bonfire_v1_types_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3495,7 +3696,7 @@ func (x *PermissionDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionDecision.ProtoReflect.Descriptor instead.
 func (*PermissionDecision) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{28}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *PermissionDecision) GetAllow() bool {
@@ -3531,7 +3732,7 @@ type DialogChoice struct {
 
 func (x *DialogChoice) Reset() {
 	*x = DialogChoice{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[29]
+	mi := &file_bonfire_v1_types_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3543,7 +3744,7 @@ func (x *DialogChoice) String() string {
 func (*DialogChoice) ProtoMessage() {}
 
 func (x *DialogChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[29]
+	mi := &file_bonfire_v1_types_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3556,7 +3757,7 @@ func (x *DialogChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DialogChoice.ProtoReflect.Descriptor instead.
 func (*DialogChoice) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{29}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *DialogChoice) GetOptionKey() string {
@@ -3589,7 +3790,7 @@ type HandBack struct {
 
 func (x *HandBack) Reset() {
 	*x = HandBack{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[30]
+	mi := &file_bonfire_v1_types_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3601,7 +3802,7 @@ func (x *HandBack) String() string {
 func (*HandBack) ProtoMessage() {}
 
 func (x *HandBack) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[30]
+	mi := &file_bonfire_v1_types_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3614,7 +3815,7 @@ func (x *HandBack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandBack.ProtoReflect.Descriptor instead.
 func (*HandBack) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{30}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{32}
 }
 
 type Resolution struct {
@@ -3633,7 +3834,7 @@ type Resolution struct {
 
 func (x *Resolution) Reset() {
 	*x = Resolution{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[31]
+	mi := &file_bonfire_v1_types_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3645,7 +3846,7 @@ func (x *Resolution) String() string {
 func (*Resolution) ProtoMessage() {}
 
 func (x *Resolution) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[31]
+	mi := &file_bonfire_v1_types_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3658,7 +3859,7 @@ func (x *Resolution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resolution.ProtoReflect.Descriptor instead.
 func (*Resolution) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{31}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Resolution) GetDecision() isResolution_Decision {
@@ -3761,7 +3962,7 @@ type SendRefusal struct {
 
 func (x *SendRefusal) Reset() {
 	*x = SendRefusal{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[32]
+	mi := &file_bonfire_v1_types_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3773,7 +3974,7 @@ func (x *SendRefusal) String() string {
 func (*SendRefusal) ProtoMessage() {}
 
 func (x *SendRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[32]
+	mi := &file_bonfire_v1_types_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3786,7 +3987,7 @@ func (x *SendRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRefusal.ProtoReflect.Descriptor instead.
 func (*SendRefusal) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{32}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SendRefusal) GetRefusal() Refusal {
@@ -3827,7 +4028,7 @@ type AlreadyResolved struct {
 
 func (x *AlreadyResolved) Reset() {
 	*x = AlreadyResolved{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[33]
+	mi := &file_bonfire_v1_types_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3839,7 +4040,7 @@ func (x *AlreadyResolved) String() string {
 func (*AlreadyResolved) ProtoMessage() {}
 
 func (x *AlreadyResolved) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[33]
+	mi := &file_bonfire_v1_types_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3852,7 +4053,7 @@ func (x *AlreadyResolved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlreadyResolved.ProtoReflect.Descriptor instead.
 func (*AlreadyResolved) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{33}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *AlreadyResolved) GetResolvedBy() *ResolvedBy {
@@ -3887,7 +4088,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[34]
+	mi := &file_bonfire_v1_types_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3899,7 +4100,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[34]
+	mi := &file_bonfire_v1_types_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3912,7 +4113,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{34}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Error) GetCode() string {
@@ -3982,7 +4183,7 @@ var File_bonfire_v1_types_proto protoreflect.FileDescriptor
 const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"\x16bonfire/v1/types.proto\x12\n" +
-	"bonfire.v1\"\xfe\x01\n" +
+	"bonfire.v1\"\x8f\x02\n" +
 	"\aMachine\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x12\n" +
@@ -3992,9 +4193,24 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"lastSeenMs\x12%\n" +
 	"\x0edaemon_version\x18\x05 \x01(\tR\rdaemonVersion\x12\x0e\n" +
 	"\x02os\x18\x06 \x01(\tR\x02os\x12\x12\n" +
-	"\x04arch\x18\a \x01(\tR\x04arch\x12)\n" +
-	"\x06quotas\x18\b \x03(\v2\x11.bonfire.v1.QuotaR\x06quotas\x12\x10\n" +
-	"\x03rev\x18\x0f \x01(\x04R\x03rev\"\xc1\x01\n" +
+	"\x04arch\x18\a \x01(\tR\x04arch\x12,\n" +
+	"\x05usage\x18\t \x03(\v2\x16.bonfire.v1.AgentUsageR\x05usage\x12\x10\n" +
+	"\x03rev\x18\x0f \x01(\x04R\x03revJ\x04\b\b\x10\tR\x06quotas\"\xc1\x01\n" +
+	"\n" +
+	"AgentUsage\x12\x14\n" +
+	"\x05agent\x18\x01 \x01(\tR\x05agent\x12/\n" +
+	"\baccounts\x18\x02 \x03(\v2\x13.bonfire.v1.AccountR\baccounts\x12$\n" +
+	"\x0etoday_cost_usd\x18\x03 \x01(\x01R\ftodayCostUsd\x12\"\n" +
+	"\rweek_cost_usd\x18\x04 \x01(\x01R\vweekCostUsd\x12\"\n" +
+	"\rupdated_at_ms\x18\x05 \x01(\x03R\vupdatedAtMs\"\xcc\x01\n" +
+	"\aAccount\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x12\n" +
+	"\x04plan\x18\x03 \x01(\tR\x04plan\x12\x14\n" +
+	"\x05state\x18\x04 \x01(\tR\x05state\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12&\n" +
+	"\x0favailable_at_ms\x18\x06 \x01(\x03R\ravailableAtMs\x12+\n" +
+	"\awindows\x18\a \x03(\v2\x11.bonfire.v1.QuotaR\awindows\"\xd7\x01\n" +
 	"\x05Quota\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12%\n" +
 	"\x0ewindow_minutes\x18\x02 \x01(\rR\rwindowMinutes\x12!\n" +
@@ -4002,7 +4218,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\fresets_at_ms\x18\x04 \x01(\x03R\n" +
 	"resetsAtMs\x12\x12\n" +
 	"\x04plan\x18\x05 \x01(\tR\x04plan\x12\"\n" +
-	"\rupdated_at_ms\x18\x06 \x01(\x03R\vupdatedAtMs\"9\n" +
+	"\rupdated_at_ms\x18\x06 \x01(\x03R\vupdatedAtMs\x12\x14\n" +
+	"\x05model\x18\a \x01(\tR\x05model\"9\n" +
 	"\tAgentInfo\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\"\xb9\x02\n" +
@@ -4030,7 +4247,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xf2\b\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\x91\t\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -4065,7 +4282,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x0econtext_tokens\x18\x1c \x01(\x04R\rcontextTokens\x12%\n" +
 	"\x0econtext_window\x18\x1d \x01(\x04R\rcontextWindow\x12 \n" +
 	"\vcompactions\x18\x1e \x01(\rR\vcompactions\x12\x19\n" +
-	"\bcost_usd\x18  \x01(\x01R\acostUsd\x12\x10\n" +
+	"\bcost_usd\x18  \x01(\x01R\acostUsd\x12\x1d\n" +
+	"\n" +
+	"account_id\x18! \x01(\tR\taccountId\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"\xf8\x01\n" +
 	"\vSessionMeta\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x16\n" +
@@ -4358,14 +4577,16 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x14DELIVERY_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fDELIVERY_YES\x10\x01\x12\x11\n" +
 	"\rDELIVERY_NONE\x10\x02\x12\x14\n" +
-	"\x10DELIVERY_UNKNOWN\x10\x03*\xa4\x01\n" +
+	"\x10DELIVERY_UNKNOWN\x10\x03*\xd1\x01\n" +
 	"\aRefusal\x12\x17\n" +
 	"\x13REFUSAL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13REFUSAL_DIALOG_OPEN\x10\x01\x12\x17\n" +
 	"\x13REFUSAL_INPUT_DRAFT\x10\x02\x12\x18\n" +
 	"\x14REFUSAL_PANE_CHANGED\x10\x03\x12\x1b\n" +
 	"\x17REFUSAL_SESSION_OFFLINE\x10\x04\x12\x17\n" +
-	"\x13REFUSAL_ENV_OFFLINE\x10\x05BEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
+	"\x13REFUSAL_ENV_OFFLINE\x10\x05\x12\x10\n" +
+	"\fREFUSAL_BUSY\x10\x06\x12\x19\n" +
+	"\x15REFUSAL_NOT_CONFIRMED\x10\aBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
 	file_bonfire_v1_types_proto_rawDescOnce sync.Once
@@ -4380,7 +4601,7 @@ func file_bonfire_v1_types_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_bonfire_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_bonfire_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_bonfire_v1_types_proto_goTypes = []any{
 	(EnvStatus)(0),             // 0: bonfire.v1.EnvStatus
 	(HostStatus)(0),            // 1: bonfire.v1.HostStatus
@@ -4397,96 +4618,100 @@ var file_bonfire_v1_types_proto_goTypes = []any{
 	(Delivery)(0),              // 12: bonfire.v1.Delivery
 	(Refusal)(0),               // 13: bonfire.v1.Refusal
 	(*Machine)(nil),            // 14: bonfire.v1.Machine
-	(*Quota)(nil),              // 15: bonfire.v1.Quota
-	(*AgentInfo)(nil),          // 16: bonfire.v1.AgentInfo
-	(*Env)(nil),                // 17: bonfire.v1.Env
-	(*Launcher)(nil),           // 18: bonfire.v1.Launcher
-	(*SessionRef)(nil),         // 19: bonfire.v1.SessionRef
-	(*SessionSummary)(nil),     // 20: bonfire.v1.SessionSummary
-	(*SessionMeta)(nil),        // 21: bonfire.v1.SessionMeta
-	(*Compaction)(nil),         // 22: bonfire.v1.Compaction
-	(*Image)(nil),              // 23: bonfire.v1.Image
-	(*Item)(nil),               // 24: bonfire.v1.Item
-	(*Step)(nil),               // 25: bonfire.v1.Step
-	(*ToolTally)(nil),          // 26: bonfire.v1.ToolTally
-	(*FileEdit)(nil),           // 27: bonfire.v1.FileEdit
-	(*TurnStats)(nil),          // 28: bonfire.v1.TurnStats
-	(*Turn)(nil),               // 29: bonfire.v1.Turn
-	(*QuestionOption)(nil),     // 30: bonfire.v1.QuestionOption
-	(*Question)(nil),           // 31: bonfire.v1.Question
-	(*Questions)(nil),          // 32: bonfire.v1.Questions
-	(*PlanReview)(nil),         // 33: bonfire.v1.PlanReview
-	(*PermissionRequest)(nil),  // 34: bonfire.v1.PermissionRequest
-	(*DialogOption)(nil),       // 35: bonfire.v1.DialogOption
-	(*Dialog)(nil),             // 36: bonfire.v1.Dialog
-	(*ResolvedBy)(nil),         // 37: bonfire.v1.ResolvedBy
-	(*Interaction)(nil),        // 38: bonfire.v1.Interaction
-	(*Answer)(nil),             // 39: bonfire.v1.Answer
-	(*Answers)(nil),            // 40: bonfire.v1.Answers
-	(*PlanDecision)(nil),       // 41: bonfire.v1.PlanDecision
-	(*PermissionDecision)(nil), // 42: bonfire.v1.PermissionDecision
-	(*DialogChoice)(nil),       // 43: bonfire.v1.DialogChoice
-	(*HandBack)(nil),           // 44: bonfire.v1.HandBack
-	(*Resolution)(nil),         // 45: bonfire.v1.Resolution
-	(*SendRefusal)(nil),        // 46: bonfire.v1.SendRefusal
-	(*AlreadyResolved)(nil),    // 47: bonfire.v1.AlreadyResolved
-	(*Error)(nil),              // 48: bonfire.v1.Error
+	(*AgentUsage)(nil),         // 15: bonfire.v1.AgentUsage
+	(*Account)(nil),            // 16: bonfire.v1.Account
+	(*Quota)(nil),              // 17: bonfire.v1.Quota
+	(*AgentInfo)(nil),          // 18: bonfire.v1.AgentInfo
+	(*Env)(nil),                // 19: bonfire.v1.Env
+	(*Launcher)(nil),           // 20: bonfire.v1.Launcher
+	(*SessionRef)(nil),         // 21: bonfire.v1.SessionRef
+	(*SessionSummary)(nil),     // 22: bonfire.v1.SessionSummary
+	(*SessionMeta)(nil),        // 23: bonfire.v1.SessionMeta
+	(*Compaction)(nil),         // 24: bonfire.v1.Compaction
+	(*Image)(nil),              // 25: bonfire.v1.Image
+	(*Item)(nil),               // 26: bonfire.v1.Item
+	(*Step)(nil),               // 27: bonfire.v1.Step
+	(*ToolTally)(nil),          // 28: bonfire.v1.ToolTally
+	(*FileEdit)(nil),           // 29: bonfire.v1.FileEdit
+	(*TurnStats)(nil),          // 30: bonfire.v1.TurnStats
+	(*Turn)(nil),               // 31: bonfire.v1.Turn
+	(*QuestionOption)(nil),     // 32: bonfire.v1.QuestionOption
+	(*Question)(nil),           // 33: bonfire.v1.Question
+	(*Questions)(nil),          // 34: bonfire.v1.Questions
+	(*PlanReview)(nil),         // 35: bonfire.v1.PlanReview
+	(*PermissionRequest)(nil),  // 36: bonfire.v1.PermissionRequest
+	(*DialogOption)(nil),       // 37: bonfire.v1.DialogOption
+	(*Dialog)(nil),             // 38: bonfire.v1.Dialog
+	(*ResolvedBy)(nil),         // 39: bonfire.v1.ResolvedBy
+	(*Interaction)(nil),        // 40: bonfire.v1.Interaction
+	(*Answer)(nil),             // 41: bonfire.v1.Answer
+	(*Answers)(nil),            // 42: bonfire.v1.Answers
+	(*PlanDecision)(nil),       // 43: bonfire.v1.PlanDecision
+	(*PermissionDecision)(nil), // 44: bonfire.v1.PermissionDecision
+	(*DialogChoice)(nil),       // 45: bonfire.v1.DialogChoice
+	(*HandBack)(nil),           // 46: bonfire.v1.HandBack
+	(*Resolution)(nil),         // 47: bonfire.v1.Resolution
+	(*SendRefusal)(nil),        // 48: bonfire.v1.SendRefusal
+	(*AlreadyResolved)(nil),    // 49: bonfire.v1.AlreadyResolved
+	(*Error)(nil),              // 50: bonfire.v1.Error
 }
 var file_bonfire_v1_types_proto_depIdxs = []int32{
-	15, // 0: bonfire.v1.Machine.quotas:type_name -> bonfire.v1.Quota
-	0,  // 1: bonfire.v1.Env.status:type_name -> bonfire.v1.EnvStatus
-	16, // 2: bonfire.v1.Env.agents:type_name -> bonfire.v1.AgentInfo
-	19, // 3: bonfire.v1.SessionSummary.ref:type_name -> bonfire.v1.SessionRef
-	1,  // 4: bonfire.v1.SessionSummary.host_status:type_name -> bonfire.v1.HostStatus
-	2,  // 5: bonfire.v1.SessionSummary.state:type_name -> bonfire.v1.SessionState
-	5,  // 6: bonfire.v1.SessionSummary.activity_kind:type_name -> bonfire.v1.ToolKind
-	15, // 7: bonfire.v1.SessionMeta.quotas:type_name -> bonfire.v1.Quota
-	4,  // 8: bonfire.v1.Item.kind:type_name -> bonfire.v1.ItemKind
-	3,  // 9: bonfire.v1.Item.role:type_name -> bonfire.v1.Role
-	23, // 10: bonfire.v1.Item.image:type_name -> bonfire.v1.Image
-	5,  // 11: bonfire.v1.Item.tool_kind:type_name -> bonfire.v1.ToolKind
-	22, // 12: bonfire.v1.Item.compaction:type_name -> bonfire.v1.Compaction
-	7,  // 13: bonfire.v1.Step.kind:type_name -> bonfire.v1.StepKind
-	22, // 14: bonfire.v1.Step.compaction:type_name -> bonfire.v1.Compaction
-	26, // 15: bonfire.v1.Step.tools:type_name -> bonfire.v1.ToolTally
-	5,  // 16: bonfire.v1.ToolTally.kind:type_name -> bonfire.v1.ToolKind
-	25, // 17: bonfire.v1.Turn.steps:type_name -> bonfire.v1.Step
-	28, // 18: bonfire.v1.Turn.stats:type_name -> bonfire.v1.TurnStats
-	6,  // 19: bonfire.v1.Turn.state:type_name -> bonfire.v1.TurnState
-	27, // 20: bonfire.v1.Turn.edits:type_name -> bonfire.v1.FileEdit
-	5,  // 21: bonfire.v1.Turn.activity_kind:type_name -> bonfire.v1.ToolKind
-	30, // 22: bonfire.v1.Question.options:type_name -> bonfire.v1.QuestionOption
-	31, // 23: bonfire.v1.Questions.questions:type_name -> bonfire.v1.Question
-	10, // 24: bonfire.v1.PermissionRequest.scopes:type_name -> bonfire.v1.PermissionScope
-	35, // 25: bonfire.v1.Dialog.options:type_name -> bonfire.v1.DialogOption
-	19, // 26: bonfire.v1.Interaction.session:type_name -> bonfire.v1.SessionRef
-	9,  // 27: bonfire.v1.Interaction.via:type_name -> bonfire.v1.InteractionVia
-	8,  // 28: bonfire.v1.Interaction.state:type_name -> bonfire.v1.InteractionState
-	32, // 29: bonfire.v1.Interaction.question:type_name -> bonfire.v1.Questions
-	33, // 30: bonfire.v1.Interaction.plan:type_name -> bonfire.v1.PlanReview
-	34, // 31: bonfire.v1.Interaction.permission:type_name -> bonfire.v1.PermissionRequest
-	36, // 32: bonfire.v1.Interaction.dialog:type_name -> bonfire.v1.Dialog
-	37, // 33: bonfire.v1.Interaction.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	45, // 34: bonfire.v1.Interaction.resolution:type_name -> bonfire.v1.Resolution
-	39, // 35: bonfire.v1.Answers.answers:type_name -> bonfire.v1.Answer
-	11, // 36: bonfire.v1.PlanDecision.mode:type_name -> bonfire.v1.PlanMode
-	10, // 37: bonfire.v1.PermissionDecision.scope:type_name -> bonfire.v1.PermissionScope
-	40, // 38: bonfire.v1.Resolution.answers:type_name -> bonfire.v1.Answers
-	41, // 39: bonfire.v1.Resolution.plan:type_name -> bonfire.v1.PlanDecision
-	42, // 40: bonfire.v1.Resolution.permission:type_name -> bonfire.v1.PermissionDecision
-	43, // 41: bonfire.v1.Resolution.dialog:type_name -> bonfire.v1.DialogChoice
-	44, // 42: bonfire.v1.Resolution.hand_back:type_name -> bonfire.v1.HandBack
-	13, // 43: bonfire.v1.SendRefusal.refusal:type_name -> bonfire.v1.Refusal
-	12, // 44: bonfire.v1.SendRefusal.delivery:type_name -> bonfire.v1.Delivery
-	37, // 45: bonfire.v1.AlreadyResolved.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	45, // 46: bonfire.v1.AlreadyResolved.resolution:type_name -> bonfire.v1.Resolution
-	46, // 47: bonfire.v1.Error.refusal:type_name -> bonfire.v1.SendRefusal
-	47, // 48: bonfire.v1.Error.already_resolved:type_name -> bonfire.v1.AlreadyResolved
-	49, // [49:49] is the sub-list for method output_type
-	49, // [49:49] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	15, // 0: bonfire.v1.Machine.usage:type_name -> bonfire.v1.AgentUsage
+	16, // 1: bonfire.v1.AgentUsage.accounts:type_name -> bonfire.v1.Account
+	17, // 2: bonfire.v1.Account.windows:type_name -> bonfire.v1.Quota
+	0,  // 3: bonfire.v1.Env.status:type_name -> bonfire.v1.EnvStatus
+	18, // 4: bonfire.v1.Env.agents:type_name -> bonfire.v1.AgentInfo
+	21, // 5: bonfire.v1.SessionSummary.ref:type_name -> bonfire.v1.SessionRef
+	1,  // 6: bonfire.v1.SessionSummary.host_status:type_name -> bonfire.v1.HostStatus
+	2,  // 7: bonfire.v1.SessionSummary.state:type_name -> bonfire.v1.SessionState
+	5,  // 8: bonfire.v1.SessionSummary.activity_kind:type_name -> bonfire.v1.ToolKind
+	17, // 9: bonfire.v1.SessionMeta.quotas:type_name -> bonfire.v1.Quota
+	4,  // 10: bonfire.v1.Item.kind:type_name -> bonfire.v1.ItemKind
+	3,  // 11: bonfire.v1.Item.role:type_name -> bonfire.v1.Role
+	25, // 12: bonfire.v1.Item.image:type_name -> bonfire.v1.Image
+	5,  // 13: bonfire.v1.Item.tool_kind:type_name -> bonfire.v1.ToolKind
+	24, // 14: bonfire.v1.Item.compaction:type_name -> bonfire.v1.Compaction
+	7,  // 15: bonfire.v1.Step.kind:type_name -> bonfire.v1.StepKind
+	24, // 16: bonfire.v1.Step.compaction:type_name -> bonfire.v1.Compaction
+	28, // 17: bonfire.v1.Step.tools:type_name -> bonfire.v1.ToolTally
+	5,  // 18: bonfire.v1.ToolTally.kind:type_name -> bonfire.v1.ToolKind
+	27, // 19: bonfire.v1.Turn.steps:type_name -> bonfire.v1.Step
+	30, // 20: bonfire.v1.Turn.stats:type_name -> bonfire.v1.TurnStats
+	6,  // 21: bonfire.v1.Turn.state:type_name -> bonfire.v1.TurnState
+	29, // 22: bonfire.v1.Turn.edits:type_name -> bonfire.v1.FileEdit
+	5,  // 23: bonfire.v1.Turn.activity_kind:type_name -> bonfire.v1.ToolKind
+	32, // 24: bonfire.v1.Question.options:type_name -> bonfire.v1.QuestionOption
+	33, // 25: bonfire.v1.Questions.questions:type_name -> bonfire.v1.Question
+	10, // 26: bonfire.v1.PermissionRequest.scopes:type_name -> bonfire.v1.PermissionScope
+	37, // 27: bonfire.v1.Dialog.options:type_name -> bonfire.v1.DialogOption
+	21, // 28: bonfire.v1.Interaction.session:type_name -> bonfire.v1.SessionRef
+	9,  // 29: bonfire.v1.Interaction.via:type_name -> bonfire.v1.InteractionVia
+	8,  // 30: bonfire.v1.Interaction.state:type_name -> bonfire.v1.InteractionState
+	34, // 31: bonfire.v1.Interaction.question:type_name -> bonfire.v1.Questions
+	35, // 32: bonfire.v1.Interaction.plan:type_name -> bonfire.v1.PlanReview
+	36, // 33: bonfire.v1.Interaction.permission:type_name -> bonfire.v1.PermissionRequest
+	38, // 34: bonfire.v1.Interaction.dialog:type_name -> bonfire.v1.Dialog
+	39, // 35: bonfire.v1.Interaction.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	47, // 36: bonfire.v1.Interaction.resolution:type_name -> bonfire.v1.Resolution
+	41, // 37: bonfire.v1.Answers.answers:type_name -> bonfire.v1.Answer
+	11, // 38: bonfire.v1.PlanDecision.mode:type_name -> bonfire.v1.PlanMode
+	10, // 39: bonfire.v1.PermissionDecision.scope:type_name -> bonfire.v1.PermissionScope
+	42, // 40: bonfire.v1.Resolution.answers:type_name -> bonfire.v1.Answers
+	43, // 41: bonfire.v1.Resolution.plan:type_name -> bonfire.v1.PlanDecision
+	44, // 42: bonfire.v1.Resolution.permission:type_name -> bonfire.v1.PermissionDecision
+	45, // 43: bonfire.v1.Resolution.dialog:type_name -> bonfire.v1.DialogChoice
+	46, // 44: bonfire.v1.Resolution.hand_back:type_name -> bonfire.v1.HandBack
+	13, // 45: bonfire.v1.SendRefusal.refusal:type_name -> bonfire.v1.Refusal
+	12, // 46: bonfire.v1.SendRefusal.delivery:type_name -> bonfire.v1.Delivery
+	39, // 47: bonfire.v1.AlreadyResolved.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	47, // 48: bonfire.v1.AlreadyResolved.resolution:type_name -> bonfire.v1.Resolution
+	48, // 49: bonfire.v1.Error.refusal:type_name -> bonfire.v1.SendRefusal
+	49, // 50: bonfire.v1.Error.already_resolved:type_name -> bonfire.v1.AlreadyResolved
+	51, // [51:51] is the sub-list for method output_type
+	51, // [51:51] is the sub-list for method input_type
+	51, // [51:51] is the sub-list for extension type_name
+	51, // [51:51] is the sub-list for extension extendee
+	0,  // [0:51] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_types_proto_init() }
@@ -4494,20 +4719,20 @@ func file_bonfire_v1_types_proto_init() {
 	if File_bonfire_v1_types_proto != nil {
 		return
 	}
-	file_bonfire_v1_types_proto_msgTypes[24].OneofWrappers = []any{
+	file_bonfire_v1_types_proto_msgTypes[26].OneofWrappers = []any{
 		(*Interaction_Question)(nil),
 		(*Interaction_Plan)(nil),
 		(*Interaction_Permission)(nil),
 		(*Interaction_Dialog)(nil),
 	}
-	file_bonfire_v1_types_proto_msgTypes[31].OneofWrappers = []any{
+	file_bonfire_v1_types_proto_msgTypes[33].OneofWrappers = []any{
 		(*Resolution_Answers)(nil),
 		(*Resolution_Plan)(nil),
 		(*Resolution_Permission)(nil),
 		(*Resolution_Dialog)(nil),
 		(*Resolution_HandBack)(nil),
 	}
-	file_bonfire_v1_types_proto_msgTypes[34].OneofWrappers = []any{
+	file_bonfire_v1_types_proto_msgTypes[36].OneofWrappers = []any{
 		(*Error_Refusal)(nil),
 		(*Error_AlreadyResolved)(nil),
 	}
@@ -4517,7 +4742,7 @@ func file_bonfire_v1_types_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_types_proto_rawDesc), len(file_bonfire_v1_types_proto_rawDesc)),
 			NumEnums:      14,
-			NumMessages:   35,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

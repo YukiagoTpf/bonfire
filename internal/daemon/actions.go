@@ -39,6 +39,9 @@ type Actions struct {
 
 	mu   sync.Mutex
 	sent map[string]sentMsg // by client_msg_id
+	// One writer at a time per session: a message must not land in a
+	// picker another request has open.
+	typing map[string]*sync.Mutex
 }
 
 type sentMsg struct {
@@ -57,7 +60,7 @@ func NewActions(env *Env, cfg *Config, adapters []agent.Adapter, stateDir, hookC
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}}
+	return &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}, typing: map[string]*sync.Mutex{}}
 }
 
 func refused(r pb.Refusal, msg string) error {
@@ -108,6 +111,7 @@ func (a *Actions) readScreen(ctx context.Context, paneID string, ad agent.Adapte
 // SendMessage types a message into the agent's prompt box and submits it,
 // unless something on screen makes that unsafe.
 func (a *Actions) SendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {
+	defer a.lockTyping(m.GetSession().GetSessionId())()
 	if a.cfg.Policy.DisableSend {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
 	}

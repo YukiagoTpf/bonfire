@@ -138,6 +138,15 @@ message PaneSeen {
   int64 at_ms = 3;
 }
 
+// The agents' accounts as their gateways report them, and the account each
+// session is on (docs/protocol.md §5.1).
+message UsageReport {
+  string env_id = 1;
+  repeated AgentUsage usage = 2;
+  // Session id → Account.id.
+  map<string, string> session_accounts = 3;
+}
+
 // ---------------------------------------------------------------------------
 // Hub → daemon requests (besides the forwarded session actions)
 

@@ -65,6 +65,17 @@ func (l *LiveTails) SetUplink(up Uplink) {
 	}
 }
 
+// watching lists the sessions someone has open.
+func (l *LiveTails) watching() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]string, 0, len(l.watched))
+	for sid := range l.watched {
+		out = append(out, sid)
+	}
+	return out
+}
+
 // Watch starts, renews or stops reading a session.
 func (l *LiveTails) Watch(m *pb.WatchLive) {
 	sid := m.GetSession().GetSessionId()

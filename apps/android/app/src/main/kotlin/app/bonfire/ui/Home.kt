@@ -323,7 +323,7 @@ private fun MachineHeader(m: Machine, envs: List<Pair<String, EnvStatus>>, runni
             }
         }
         // The accounts' limits, the fullest of each agent's.
-        quotaGlance(m.quotas).takeIf { it.isNotEmpty() }?.let {
+        usageGlance(m.usage).takeIf { it.isNotEmpty() }?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.weight(1f))

@@ -196,7 +196,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `context_tokens`、`context_window` | 会话摘要 | 最近一次回答后上下文里的 token 数、窗口大小（0 是不知道）。压缩以后先用压缩后的数 |
 | `compactions` | 会话摘要 | hub 数 `compacted` 通知条目 |
 | `cost_usd` | 会话摘要 | 这个会话花了多少钱，只有 Pi 报 |
-| `quotas` | `Machine` | 账号的额度，同一台机器上的会话共用。每项是 agent、窗口长度（分钟，300 是 5 小时，10080 是一周）、用了百分之几、重置时间、套餐、数据时间。hub 按「agent + 窗口」留最新的一份。现在只有 Codex 的（来自 `token_count`），Claude 的要接状态栏才有 |
+| `usage` | `Machine` | 每个 agent 的账号和额度（`AgentUsage`），同一台机器上的会话共用。见下面「账号和额度」 |
+| `account_id` | 会话摘要 | 这个会话正在用哪个账号（`Account.id`），只有网关会说 |
 
 怎么传：
 
@@ -204,6 +205,14 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - daemon 重启后从 hub 的游标接着读，前面的设置没看到：第一次读时往回扫最多 2 MB，补上设置（花费不补，已经加过了）。这时 `ItemsReport` 可以没有条目，只带 `SessionMeta`。
 - 对话记录被改写时，hub 把 `compactions`、`cost_usd` 清零，重新数。
 - 压缩的通知条目和它所在的步骤带 `Compaction`：手动还是自动、压缩前后的 token 数、耗时（Claude 都有；Pi 只有压缩前的数；Codex 都没有）。
+- Claude 的 `/effort`、`/model` 会在对话记录里写一句「Set effort level to …」「Set model to …」，daemon 也读成设置。
+
+账号和额度：
+
+- `AgentUsage{agent, accounts[], today_cost_usd, week_cost_usd}`；每个 `Account` 有 id、来源（`claude`、`kiro`……）、套餐、状态（`available`、`restricted`（到 `available_at` 恢复）、`unavailable`（带原因））和几个窗口（`Quota`：窗口长度（分钟，300 是 5 小时，10080 是一周）、只算某个模型时的模型名、用了百分之几、重置时间）。
+- **Codex**：自己的账号（id 为空），额度来自对话记录里的 `token_count`，随 `ItemsReport` 上报；hub 按「窗口 + 模型」留最新的一份。
+- **网关**：Claude 的请求走网关时（用户设置里的 `ANTHROPIC_BASE_URL`），一把 key 后面可能有好几个账号。daemon 每分钟用同一把 key 问一次网关的 `GET /me/usage`，把全部账号报成 `UsageReport`（第 11.2 节），hub 整份替换这个 agent 原来的。请求带 `X-Claude-Code-Session-Id` 时网关会标出这个会话用的是哪个号：daemon 只为有人打开着的会话这样问，结果放在 `UsageReport.session_accounts`。网关回 404 就是没有这个接口，什么都不报。key 只发给这个网关。
+- 没有网关的 Claude 订阅用户，额度只在官方给状态栏的数据里（`features.md` 第 3.10 节），还没接。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -391,6 +400,8 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 | `pane_changed` | 窗格里换了程序，或者换了会话 | |
 | `session_offline` | agent 不在运行 | 客户端可以提示「恢复会话再发」 |
 | `env_offline` | 那台机器的环境不在线 | |
+| `busy` | agent 正在工作（只有第 8.3 节的请求会回） | |
+| `not_confirmed` | 按了键，屏上没看到该有的变化（第 8.3 节） | |
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
 
@@ -400,6 +411,19 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 - `Interrupt{session}`：发 agent 对应的中断键。
 
 这两种都不检查草稿，只做窗格身份校验。
+
+### 8.3 会话设置和压缩
+
+| 请求 | 应答 | 说明 |
+| --- | --- | --- |
+| `SetSessionOptions{session, effort, model}` | `Ok` | 只改这个会话，填了哪个改哪个。`model` 是 `ListModels` 给的名字 |
+| `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的 |
+| `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
+
+- 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
+- 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
+- Claude 的做法：打开 `/effort`（滑杆）或 `/model`（列表），每按一次方向键读一次屏，确认到了目标再按 `s`，只用于这个会话（回车会存成用户的默认，不用）。选择器关掉、屏上出现「Set … (this session only)」才算成功，否则按 Esc 退出，回 `not_confirmed`。`ListModels` 读完列表就按 Esc。
+- Codex、Pi 换强度和模型的做法还没在真机上核对，现在回 `unsupported`；压缩三家都能用。
 
 ## 9. 终端
 
@@ -506,6 +530,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
+| `UsageReport` | 网关报的账号和额度，和打开着的会话各用哪个号（第 5.1 节）。每分钟一次 |
 | `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |
 | `TerminalFrame` | 同第 9.1 节 |
 | `TerminalState` | 流自己变了：电脑上的程序抢走了接管位（`taken`，`reason: program`，daemon 接着开观察流）；流结束了（`ended`，带原因） |

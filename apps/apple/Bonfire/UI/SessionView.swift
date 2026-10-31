@@ -26,10 +26,10 @@ struct SessionView: View {
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
-    /// The limits of the session's agent on its computer.
-    private var quotas: [Quota] {
-        guard let s = summary else { return [] }
-        return hub.fleet.machines[s.ref.machineID]?.quotas.filter { $0.agent == s.agent } ?? []
+    /// The accounts of the session's agent on its computer.
+    private var usage: AgentUsage? {
+        guard let s = summary else { return nil }
+        return hub.fleet.machines[s.ref.machineID]?.usage.first { $0.agent == s.agent }
     }
     private var state: SessionState { summary?.state ?? .unknown }
 
@@ -81,7 +81,7 @@ struct SessionView: View {
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
             Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                     session: summary, quotas: quotas)
+                     session: summary, usage: usage)
         }
         .overlay(alignment: .top) {
             if let e = model.error {
@@ -184,7 +184,7 @@ private struct Composer: View {
     let working: Bool
     let ended: Bool
     let session: SessionSummary?
-    let quotas: [Quota]
+    let usage: AgentUsage?
 
     @State private var sending = false
     @State private var note: String?
@@ -209,7 +209,7 @@ private struct Composer: View {
             }
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let session { ControlBar(session: session, quotas: quotas) }
+                    if let session { ControlBar(session: session, usage: usage, model: model) }
                     HStack(alignment: .bottom, spacing: 10) {
                         TextField(ended ? "发消息会在电脑上恢复这个会话" : "发给 agent", text: $text, axis: .vertical)
                             .lineLimit(1...8)

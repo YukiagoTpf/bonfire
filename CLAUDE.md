@@ -9,7 +9,7 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 | --- | --- |
 | 文档（`docs/`、README） | 中文 |
 | 代码注释、标识符、日志、提交信息、PR 描述 | 英文 |
-| 界面文案（App、Telegram bot） | 中文 |
+| 界面文案（App、Telegram bot） | 中文为主；agent 自己的叫法（模型名、强度、模式、Token）保留英文，见 `docs/ui-polish.md` 第 3 节 |
 
 文档写短句，多用列表和表格，少用长段落。
 

@@ -124,6 +124,8 @@ func (d *daemonConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		h.paneSeen(d, b.PaneSeen)
 	case *pb.Envelope_LiveTail:
 		h.liveTail(d, b.LiveTail)
+	case *pb.Envelope_UsageReport:
+		h.usageReport(d, b.UsageReport)
 	case *pb.Envelope_TerminalFrame:
 		h.terminalFrame(d, b.TerminalFrame)
 	case *pb.Envelope_TerminalState:

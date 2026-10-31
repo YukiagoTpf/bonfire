@@ -413,6 +413,25 @@ public nonisolated struct Bonfire_V1_PaneSeen: Sendable {
   public init() {}
 }
 
+/// The agents' accounts as their gateways report them, and the account each
+/// session is on (docs/protocol.md §5.1).
+public nonisolated struct Bonfire_V1_UsageReport: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var envID: String = String()
+
+  public var usage: [Bonfire_V1_AgentUsage] = []
+
+  /// Session id → Account.id.
+  public var sessionAccounts: Dictionary<String,String> = [:]
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 /// Items straight from the transcript, for sessions the hub has no copy of.
 public nonisolated struct Bonfire_V1_SourceItemsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -1216,6 +1235,46 @@ nonisolated extension Bonfire_V1_PaneSeen: SwiftProtobuf.Message, SwiftProtobuf.
     if lhs.envID != rhs.envID {return false}
     if lhs.sessionID != rhs.sessionID {return false}
     if lhs.atMs != rhs.atMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_UsageReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".UsageReport"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}usage\0\u{3}session_accounts\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.usage) }()
+      case 3: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufString>.self, value: &self.sessionAccounts) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 1)
+    }
+    if !self.usage.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.usage, fieldNumber: 2)
+    }
+    if !self.sessionAccounts.isEmpty {
+      try visitor.visitMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufString>.self, value: self.sessionAccounts, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_UsageReport, rhs: Bonfire_V1_UsageReport) -> Bool {
+    if lhs.envID != rhs.envID {return false}
+    if lhs.usage != rhs.usage {return false}
+    if lhs.sessionAccounts != rhs.sessionAccounts {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

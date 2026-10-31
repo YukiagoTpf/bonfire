@@ -222,6 +222,44 @@ final class SessionModel {
         }
     }
 
+    /// Changes the thinking effort or the model for this session only. Nil
+    /// on success, else why not.
+    func setOptions(effort: String = "", model: String = "") async -> String? {
+        await act(.with { $0.setSessionOptions = .with { $0.session = ref; $0.effort = effort; $0.model = model } })
+    }
+
+    /// Asks the agent to compact its context.
+    func compact() async -> String? {
+        await act(.with { $0.compact = .with { $0.session = ref } })
+    }
+
+    /// The models the agent offers, or why not.
+    func listModels() async -> ([Bonfire_V1_ModelOption], String?) {
+        do {
+            let r = try await link.call(.with { $0.listModels = .with { $0.session = ref } })
+            if case .modelList(let l) = r.body { return (l.models, nil) }
+            return ([], nil)
+        } catch {
+            return ([], reason(error))
+        }
+    }
+
+    private func act(_ req: Envelope) async -> String? {
+        do {
+            _ = try await link.call(req)
+            return nil
+        } catch {
+            return reason(error)
+        }
+    }
+
+    private func reason(_ error: Error) -> String {
+        guard let e = error as? HubError else { return error.localizedDescription }
+        if let d = e.detail, case .refusal(let r)? = d.detail { return refusalText(r) }
+        if e.code == "unsupported" { return "这个 agent 还不能在手机上改" }
+        return e.message.isEmpty ? e.code : e.message
+    }
+
     func markSeen() async {
         _ = try? await link.call(.with { $0.markSeen = .with { $0.session = ref } })
     }
@@ -234,6 +272,8 @@ func refusalText(_ r: Bonfire_V1_SendRefusal) -> String {
     case .paneChanged: "那个窗格里已经换成别的程序或会话了"
     case .sessionOffline: "agent 没在运行"
     case .envOffline: "那台机器离线了"
+    case .busy: "Agent 正在工作，等这一轮做完"
+    case .notConfirmed: "没改成，去终端看看"
     default: "没发出去"
     }
 }

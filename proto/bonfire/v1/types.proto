@@ -18,11 +18,37 @@ message Machine {
   string daemon_version = 5;
   string os = 6;
   string arch = 7;
-  // The agents' accounts on this machine: their usage limits as last seen
-  // (docs/protocol.md §5).
-  repeated Quota quotas = 8;
+  reserved 8;
+  reserved "quotas";
+  // The agents' accounts on this machine and their usage limits, as last
+  // seen (docs/protocol.md §5.1).
+  repeated AgentUsage usage = 9;
   // Fleet revision at which this object last changed.
   uint64 rev = 15;
+}
+
+// An agent's accounts on a machine: its own, or those behind its gateway.
+message AgentUsage {
+  string agent = 1;
+  repeated Account accounts = 2;
+  // Spent through the gateway's key today and this week (0: not known).
+  double today_cost_usd = 3;
+  double week_cost_usd = 4;
+  int64 updated_at_ms = 5;
+}
+
+message Account {
+  // The gateway's id; empty for the agent's own account.
+  string id = 1;
+  // Whose account: "claude", "kiro", ...
+  string provider = 2;
+  string plan = 3;
+  // "available"; "restricted": a limit reached, until available_at_ms;
+  // "unavailable", with a reason. Empty when not known.
+  string state = 4;
+  string reason = 5;
+  int64 available_at_ms = 6;
+  repeated Quota windows = 7;
 }
 
 // One usage limit of an agent's account, e.g. Codex's weekly window.
@@ -36,6 +62,8 @@ message Quota {
   string plan = 5;
   // When the agent reported it.
   int64 updated_at_ms = 6;
+  // A window for one model only ("Fable").
+  string model = 7;
 }
 
 enum EnvStatus {
@@ -161,6 +189,8 @@ message SessionSummary {
   // agent says (Pi).
   uint32 compactions = 30;
   double cost_usd = 32;
+  // The account the session is on (Account.id), when a gateway says.
+  string account_id = 33;
   uint64 rev = 31;
 }
 
@@ -313,6 +343,7 @@ message Step {
   string label = 5;
   // STEP_KIND_TEXT: the agent's words, cut at 4 KB (the item holds all of
   // it); text_full_size is the whole text's size in bytes when cut.
+  // STEP_KIND_NOTICE: its detail, the same way.
   string text = 6;
   uint32 text_full_size = 10;
   // STEP_KIND_NOTICE "compacted" (label): the compaction.
@@ -547,6 +578,10 @@ enum Refusal {
   REFUSAL_PANE_CHANGED = 3;
   REFUSAL_SESSION_OFFLINE = 4;
   REFUSAL_ENV_OFFLINE = 5;
+  // The agent is at work; this waits until it is done.
+  REFUSAL_BUSY = 6;
+  // Keys were pressed, but the change did not show.
+  REFUSAL_NOT_CONFIRMED = 7;
 }
 
 message SendRefusal {

@@ -176,6 +176,14 @@ struct TurnView<B: View>: View {
     @ViewBuilder let bubble: (String, String?) -> B
 
     var body: some View {
+        if isCommand(turn) {
+            CommandLine(turn: turn)
+        } else {
+            conversation
+        }
+    }
+
+    @ViewBuilder private var conversation: some View {
         let t = turn
         let running = t.state == .running
         let segs = Segment.of(t)
@@ -229,6 +237,38 @@ struct TurnView<B: View>: View {
         if open.contains(k), let first = steps.first, let last = steps.last {
             Task { await loadItems(first.seqFrom, last.seqTo) }
         }
+    }
+}
+
+/// A turn that only ran a command of the agent's own (/effort, /model,
+/// /compact): no model, nothing to read but what the command said.
+private func isCommand(_ t: Turn) -> Bool {
+    t.prompt.hasPrefix("/") && t.answer.isEmpty && t.steps.allSatisfy { $0.kind == .notice }
+}
+
+/// Such a turn as one quiet line: the command and what it said.
+private struct CommandLine: View {
+    let turn: Turn
+
+    var body: some View {
+        let said = turn.steps.first { $0.label != "compacted" && !$0.text.isEmpty }?.text ?? ""
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(turn.steps.filter { $0.label == "compacted" }, id: \.seqFrom) { s in
+                CompactionLine(compaction: s.hasCompaction ? s.compaction : nil)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "terminal").foregroundStyle(.tertiary)
+                Text(turn.prompt).monospaced()
+                if !said.isEmpty {
+                    Text(said.split(separator: "\n").first.map(String.init) ?? "").lineLimit(1).foregroundStyle(.tertiary)
+                } else if turn.state == .running {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

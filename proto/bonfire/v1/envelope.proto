@@ -60,6 +60,10 @@ message Envelope {
     Screen screen = 249;
     ListLaunchers list_launchers = 250;
     LauncherList launcher_list = 251;
+    SetSessionOptions set_session_options = 252;
+    Compact compact = 253;
+    ListModels list_models = 254;
+    ModelList model_list = 255;
     RegisterPush register_push = 260;
     UnregisterPush unregister_push = 261;
     ClientState client_state = 262;
@@ -71,6 +75,7 @@ message Envelope {
     InteractionOpened interaction_opened = 404;
     InteractionClosed interaction_closed = 405;
     PaneSeen pane_seen = 406;
+    UsageReport usage_report = 407;
 
     SourceItemsRequest source_items_request = 420;
     SourceItemsPage source_items_page = 421;

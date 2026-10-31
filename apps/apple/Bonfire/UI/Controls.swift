@@ -1,153 +1,359 @@
 import SwiftUI
 
 /*
- * A session's settings and use, read from its transcript
- * (docs/features.md §3.10): a bar above the box with the model and its
- * effort, the permission mode and how full the context is; tapped, a panel
- * with the context, the account's limits and what the session took.
+ * A session's settings and use (docs/features.md §3.10), in few words
+ * (docs/ui-polish.md §3): above the box, the model and its effort, the
+ * permission mode and a bar for the context. The model opens the options
+ * (effort, model); the bar opens the usage (context, compaction, the
+ * accounts' limits).
  */
 
 typealias Quota = Bonfire_V1_Quota
+typealias AgentUsage = Bonfire_V1_AgentUsage
 
-/// The bar above the box. Nothing until the transcript has said something.
+/// The row above the box, chips the way the agent's own footer reads: the
+/// model, the effort, the permission mode, the context. Nothing until the
+/// transcript has said something.
 struct ControlBar: View {
     let session: SessionSummary
-    let quotas: [Quota]
-    @State private var usage = false
+    let usage: AgentUsage?
+    let model: SessionModel
+    @State private var models = false
+    @State private var showUsage = false
+    @State private var changing = false
+    @State private var error: String?
+    @State private var done = 0
 
     var body: some View {
         let s = session
+        let changeable = canChangeOptions(s.agent) && s.state != .working
         if !s.model.isEmpty || s.contextWindow > 0 || !s.permissionMode.isEmpty {
-            Button { usage = true } label: {
-                HStack(spacing: 8) {
-                    if !s.model.isEmpty {
-                        Text(modelLine(s)).lineLimit(1)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                    }
-                    if let p = permission(s.agent, s.permissionMode) {
-                        Image(systemName: p.symbol)
-                            .foregroundStyle(p.loud ? Color.ember : .secondary)
-                            .frame(width: 30, height: 30)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                            .accessibilityLabel(p.name)
-                    }
-                    if s.contextWindow > 0 {
-                        ContextRing(used: s.contextTokens, window: s.contextWindow)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                    }
+            VStack(alignment: .leading, spacing: 6) {
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                        .transition(.blurReplace)
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if !s.model.isEmpty {
+                            Button { models = true } label: {
+                                Chip(symbol: "cpu", text: modelName(s.model), menu: canChangeOptions(s.agent))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canChangeOptions(s.agent))
+                            .popover(isPresented: $models) {
+                                ModelPanel(session: s, model: model)
+                                    .presentationCompactAdaptation(.sheet)
+                                    .presentationDetents([.medium, .large])
+                            }
+                        }
+                        if !s.effort.isEmpty {
+                            Menu {
+                                Picker("Effort", selection: Binding(get: { s.effort }, set: { change(effort: $0) })) {
+                                    ForEach(effortLevels(s.agent), id: \.self) { level in
+                                        Label {
+                                            Text(level)
+                                            if let hint = effortHint(level) { Text(hint) }
+                                        } icon: {
+                                            Image(systemName: effortSymbol(level))
+                                        }
+                                        .tag(level)
+                                    }
+                                }
+                                .pickerStyle(.inline)
+                            } label: {
+                                Chip(symbol: effortSymbol(s.effort), text: s.effort, menu: changeable)
+                            }
+                            .disabled(!changeable)
+                        }
+                        if let p = permission(s.agent, s.permissionMode) {
+                            Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .ember : nil)
+                        }
+                        if s.contextWindow > 0 {
+                            Button { showUsage = true } label: {
+                                ContextBar(used: s.contextTokens, window: s.contextWindow)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .popover(isPresented: $showUsage) {
+                                UsagePanel(session: s, usage: usage, model: model)
+                                    .presentationCompactAdaptation(.sheet)
+                                    .presentationDetents([.medium, .large])
+                            }
+                        }
+                        if changing { ProgressView().controlSize(.small) }
+                    }
+                    .padding(.vertical, 1)
+                }
+                .scrollClipDisabled()
             }
-            .buttonStyle(.plain)
-            .popover(isPresented: $usage) {
-                UsagePanel(session: s, quotas: quotas)
-                    .presentationCompactAdaptation(.sheet)
-                    .presentationDetents([.medium, .large])
-            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .sensoryFeedback(.success, trigger: done)
+            .animation(.snappy, value: changing)
+            .animation(.snappy, value: error)
+        }
+    }
+
+    private func change(effort: String) {
+        guard effort != session.effort, !changing else { return }
+        changing = true
+        error = nil
+        Task {
+            let err = await model.setOptions(effort: effort)
+            changing = false
+            if let err { error = err } else { done += 1 }
         }
     }
 }
 
-/// How full the context is: a ring and the share, grey, yellow from 70%,
+/// One chip in the row: a symbol, a word, and a hint of a menu when it
+/// opens one.
+private struct Chip: View {
+    let symbol: String
+    let text: String
+    var tint: Color?
+    var menu = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+            Text(text).lineLimit(1)
+            if menu { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).opacity(0.6) }
+        }
+        .foregroundStyle(tint ?? .primary)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(.capsule)
+    }
+}
+
+/// How full the context is: a short bar and the share; yellow from 70%,
 /// red from 90%.
-struct ContextRing: View {
+struct ContextBar: View {
     let used: UInt64
     let window: UInt64
 
     var body: some View {
         let f = contextFraction(used, window)
-        HStack(spacing: 5) {
-            ZStack {
-                Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
-                Circle().trim(from: 0, to: f)
-                    .stroke(contextTone(f), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 14, height: 14)
+        HStack(spacing: 6) {
+            Capsule().fill(Color.secondary.opacity(0.25))
+                .frame(width: 36, height: 4)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(contextTone(f)).frame(width: max(2, 36 * f), height: 4)
+                }
             Text("\(Int((f * 100).rounded()))%").monospacedDigit()
                 .contentTransition(.numericText(value: f))
         }
         .animation(.smooth, value: f)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("上下文用了 \(Int((f * 100).rounded()))%")
+        .accessibilityLabel("Context \(Int((f * 100).rounded()))%")
     }
 }
 
-/// The context, the account's limits on this computer, the session's own.
+/// The models the agent offers, read from its own list on the computer;
+/// the pick is for this session only.
+struct ModelPanel: View {
+    let session: SessionSummary
+    let model: SessionModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var models: [Bonfire_V1_ModelOption]?
+    @State private var pending: String?
+    @State private var error: String?
+    @State private var done = 0
+
+    var body: some View {
+        let busy = session.state == .working
+        NavigationStack {
+            List {
+                if let error {
+                    Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(StateTone.needsYou.text)
+                }
+                if busy {
+                    Text("Agent 工作中，做完再换").foregroundStyle(.secondary)
+                } else if let models {
+                    ForEach(models, id: \.label) { m in
+                        Button { pick(m.label) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(m.label).foregroundStyle(.primary)
+                                    if !m.description_p.isEmpty {
+                                        Text(m.description_p).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                                if pending == m.label {
+                                    ProgressView()
+                                } else if m.current {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                        .disabled(pending != nil)
+                    }
+                } else if error == nil {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                }
+            }
+            .navigationTitle("Model")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .frame(minWidth: 360, idealWidth: 400, minHeight: 420)
+        .sensoryFeedback(.success, trigger: done)
+        .task {
+            guard !busy else { return }
+            let (list, err) = await model.listModels()
+            models = list
+            error = err
+        }
+    }
+
+    private func pick(_ label: String) {
+        pending = label
+        error = nil
+        Task {
+            let err = await model.setOptions(model: label)
+            pending = nil
+            if let err {
+                error = err
+            } else {
+                done += 1
+                dismiss()
+            }
+        }
+    }
+}
+
+/// The context with a way to compact it, and the accounts' limits.
 struct UsagePanel: View {
     let session: SessionSummary
-    let quotas: [Quota]
+    let usage: AgentUsage?
+    let model: SessionModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var compacting = false
+    @State private var error: String?
+    @State private var done = 0
 
     var body: some View {
         let s = session
+        let f = contextFraction(s.contextTokens, s.contextWindow)
         NavigationStack {
             List {
-                if s.contextTokens > 0 {
-                    Section("上下文") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(contextLine(s)).monospacedDigit()
-                            if s.contextWindow > 0 {
-                                let f = contextFraction(s.contextTokens, s.contextWindow)
-                                ProgressView(value: f).tint(contextTone(f))
-                            }
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("\(Int((f * 100).rounded()))%").font(.title3.weight(.semibold)).monospacedDigit()
+                            Spacer()
+                            Text("\(tokens(s.contextTokens)) / \(tokens(s.contextWindow))")
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: f).tint(contextTone(f))
+                    }
+                    Button(action: compact) {
+                        HStack {
+                            Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
+                            Spacer()
+                            if compacting { ProgressView() }
+                        }
+                    }
+                    .disabled(compacting || s.state == .working)
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                    }
+                } header: {
+                    Text("Context")
+                } footer: {
+                    if s.state == .working { Text("Agent 工作中，做完再压缩") }
+                }
+                if let usage, !usage.accounts.isEmpty {
+                    Section {
+                        ForEach(Array(usage.accounts.enumerated()), id: \.offset) { _, a in
+                            AccountRow(account: a, current: !a.id.isEmpty && a.id == s.accountID)
+                        }
+                    } header: {
+                        Text("额度")
+                    } footer: {
+                        if usage.todayCostUsd > 0 || usage.weekCostUsd > 0 {
+                            Text("今日 \(money(usage.todayCostUsd)) · 本周 \(money(usage.weekCostUsd))")
                         }
                     }
                 }
-                Section {
-                    if quotas.isEmpty {
-                        Text(noQuota(s.agent)).foregroundStyle(.secondary)
-                    }
-                    ForEach(quotas.sorted { $0.windowMinutes < $1.windowMinutes }, id: \.windowMinutes) { q in
-                        QuotaRow(quota: q)
-                    }
-                } header: {
-                    Text("\(agentLabel(s.agent)) 的额度")
-                } footer: {
-                    if let plan = quotas.first?.plan, !plan.isEmpty { Text("套餐：\(plan)") }
-                }
-                Section("这个会话") {
-                    if !s.model.isEmpty { LabeledContent("模型", value: modelName(s.model)) }
-                    if !s.effort.isEmpty { LabeledContent("思考强度", value: effortName(s.effort)) }
-                    if let p = permission(s.agent, s.permissionMode) { LabeledContent("权限", value: p.name) }
-                    LabeledContent("压缩", value: s.compactions == 0 ? "还没压缩过" : "\(s.compactions) 次")
-                    if s.costUsd > 0 { LabeledContent("花费", value: String(format: "$%.2f", s.costUsd)) }
+                if s.costUsd > 0 {
+                    LabeledContent("费用", value: money(s.costUsd))
                 }
             }
-            .navigationTitle("用量")
+            .navigationTitle(modelName(s.model))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .frame(minWidth: 360, idealWidth: 400, minHeight: 560)
+        .frame(minWidth: 360, idealWidth: 420, minHeight: 520)
+        .sensoryFeedback(.success, trigger: done)
     }
-}
 
-/// One limit: how much is used, and when it starts over.
-private struct QuotaRow: View {
-    let quota: Quota
-
-    var body: some View {
-        TimelineView(.everyMinute) { ctx in
-            let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
-            let over = quota.resetsAtMs > 0 && quota.resetsAtMs <= now
-            let used = over ? 0 : quota.usedPercent
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(quotaWindow(quota.windowMinutes))
-                    Spacer()
-                    Text("用了 \(Int(used.rounded()))%").monospacedDigit().foregroundStyle(quotaTone(used))
-                }
-                ProgressView(value: min(100, used), total: 100).tint(quotaTone(used))
-                Text(over ? "已经重置" : resetText(quota.resetsAtMs, now: now)
-                    + (now - quota.updatedAtMs > 120_000 ? " · 数据是\(ago(quota.updatedAtMs, now: now))的" : ""))
-                    .font(.caption).foregroundStyle(.secondary)
+    private func compact() {
+        compacting = true
+        error = nil
+        Task {
+            let err = await model.compact()
+            compacting = false
+            if let err {
+                error = err
+            } else {
+                done += 1
+                dismiss()
             }
         }
     }
 }
 
-/// The context compacted: a quiet line across the turn, with what it took.
+/// One account: its plan, whether it can be used, and its windows.
+private struct AccountRow: View {
+    let account: Bonfire_V1_Account
+    let current: Bool
+
+    var body: some View {
+        let a = account
+        TimelineView(.everyMinute) { ctx in
+            let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(accountName(a)).font(.body.weight(.medium))
+                    if current { Tag("当前", color: StateTone.unread.text, fill: StateTone.unread.tint) }
+                    Spacer()
+                    if let st = accountState(a) {
+                        Text(st).font(.caption).foregroundStyle(a.state == "unavailable" ? StateTone.needsYou.text : StateTone.working.text)
+                    }
+                }
+                ForEach(Array(a.windows.enumerated()), id: \.offset) { _, q in
+                    WindowRow(quota: q, now: now)
+                }
+            }
+            .opacity(a.state == "unavailable" ? 0.6 : 1)
+        }
+    }
+}
+
+/// "5h ▬▬▬ 62% · 11/01 05:40".
+private struct WindowRow: View {
+    let quota: Quota
+    let now: Int64
+
+    var body: some View {
+        let q = quota
+        let over = q.resetsAtMs > 0 && q.resetsAtMs <= now
+        let used = over ? 0 : q.usedPercent
+        HStack(spacing: 8) {
+            Text(windowName(q)).frame(width: 64, alignment: .leading).foregroundStyle(.secondary)
+            ProgressView(value: min(100, used), total: 100).tint(quotaTone(used))
+            Text("\(Int(used.rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+            Text(over ? "" : clock(q.resetsAtMs)).monospacedDigit().foregroundStyle(.secondary)
+                .frame(width: 84, alignment: .trailing)
+        }
+        .font(.caption)
+    }
+}
+
+/// The context compacted: a quiet line across the turn.
 struct CompactionLine: View {
     let compaction: Bonfire_V1_Compaction?
 
@@ -162,15 +368,15 @@ struct CompactionLine: View {
     }
 }
 
-// MARK: - Words
+// MARK: - Words (docs/ui-polish.md §3)
 
-/// "Opus 5.5 · 超高".
+/// "Opus 5.5 · 1M · xhigh".
 func modelLine(_ s: SessionSummary) -> String {
     let m = modelName(s.model)
-    return s.effort.isEmpty ? m : "\(m) · \(effortName(s.effort))"
+    return s.effort.isEmpty ? m : "\(m) · \(s.effort)"
 }
 
-/// Claude's model ids as people say them, "claude-opus-5-5[1m]" as
+/// Claude's model ids as it shows them, "claude-opus-5-5[1m]" as
 /// "Opus 5.5 · 1M"; other agents' as they are.
 func modelName(_ model: String) -> String {
     var m = model
@@ -187,16 +393,38 @@ func modelName(_ model: String) -> String {
     return long ? "\(m) · 1M" : m
 }
 
-func effortName(_ e: String) -> String {
-    switch e {
+/// Whether the effort and model can be changed from here.
+func canChangeOptions(_ agent: String) -> Bool { agent == "claude" }
+
+/// The efforts each agent offers, as it names them.
+func effortLevels(_ agent: String) -> [String] {
+    switch agent {
+    case "codex": ["low", "medium", "high", "xhigh"]
+    case "pi": ["off", "minimal", "low", "medium", "high", "xhigh"]
+    default: ["low", "medium", "high", "xhigh", "max"]
+    }
+}
+
+/// A few words on what an effort costs, under its name in the menu.
+func effortHint(_ level: String) -> String? {
+    switch level {
     case "off": "不思考"
-    case "minimal": "最低"
-    case "low": "低"
-    case "medium": "中"
-    case "high": "高"
-    case "xhigh": "超高"
-    case "max": "最高"
-    default: e
+    case "minimal", "low": "最快"
+    case "medium": "快一些"
+    case "high": "多数任务够用"
+    case "xhigh": "更仔细，也更慢"
+    case "max": "最慢最仔细"
+    default: nil
+    }
+}
+
+func effortSymbol(_ level: String) -> String {
+    switch level {
+    case "off", "minimal", "low": "gauge.with.dots.needle.0percent"
+    case "medium": "gauge.with.dots.needle.33percent"
+    case "high": "gauge.with.dots.needle.50percent"
+    case "xhigh": "gauge.with.dots.needle.67percent"
+    default: "gauge.with.dots.needle.100percent"
     }
 }
 
@@ -207,34 +435,47 @@ struct Permission {
     var loud = false
 }
 
-/// A permission mode in words, as each agent has its own.
+/// A permission mode as the agent shows it.
 func permission(_ agent: String, _ mode: String) -> Permission? {
     if mode.isEmpty { return nil }
     if agent == "codex" {
         let parts = mode.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         switch parts.count > 1 ? parts[1] : "" {
-        case "read-only": return Permission(name: "只读", symbol: "eye")
-        case "workspace-write": return Permission(name: "工作区内自动", symbol: "folder.badge.gearshape")
-        case "danger-full-access": return Permission(name: "全部放行", symbol: "exclamationmark.shield", loud: true)
+        case "read-only": return Permission(name: "read-only", symbol: "eye")
+        case "workspace-write": return Permission(name: "auto", symbol: "folder.badge.gearshape")
+        case "danger-full-access": return Permission(name: "full access", symbol: "exclamationmark.shield", loud: true)
         default: return Permission(name: mode, symbol: "shield")
         }
     }
     switch mode {
-    case "default": return Permission(name: "每次都问", symbol: "hand.raised")
-    case "acceptEdits": return Permission(name: "自动改文件", symbol: "pencil.and.outline")
-    case "plan": return Permission(name: "计划模式", symbol: "list.bullet.clipboard")
-    case "auto": return Permission(name: "自动", symbol: "wand.and.stars")
-    case "dontAsk": return Permission(name: "不问，没放行的拒绝", symbol: "hand.raised.slash")
-    case "bypassPermissions": return Permission(name: "全部放行", symbol: "exclamationmark.shield", loud: true)
+    case "default": return Permission(name: "default", symbol: "hand.raised")
+    case "acceptEdits": return Permission(name: "accept edits", symbol: "pencil.and.outline")
+    case "plan": return Permission(name: "plan", symbol: "list.bullet.clipboard")
+    case "auto": return Permission(name: "auto", symbol: "wand.and.stars")
+    case "dontAsk": return Permission(name: "don't ask", symbol: "hand.raised.slash")
+    case "bypassPermissions": return Permission(name: "bypass", symbol: "exclamationmark.shield", loud: true)
     default: return Permission(name: mode, symbol: "shield")
     }
 }
 
-/// "9000", "1.5 万", "63 万".
+/// "950", "90.00K", "1.00M".
 func tokens(_ n: UInt64) -> String {
-    if n < 10_000 { return "\(n)" }
-    let w = Double(n) / 10_000
-    return w < 10 ? String(format: "%.1f 万", w) : "\(Int(w.rounded())) 万"
+    switch n {
+    case ..<1000: "\(n)"
+    case ..<1_000_000: String(format: "%.2fK", Double(n) / 1000)
+    case ..<1_000_000_000: String(format: "%.2fM", Double(n) / 1_000_000)
+    default: String(format: "%.2fB", Double(n) / 1_000_000_000)
+    }
+}
+
+func money(_ usd: Double) -> String { usd > 0 && usd < 0.01 ? "<$0.01" : String(format: "$%.2f", usd) }
+
+/// "11/01 05:40".
+func clock(_ ms: Int64) -> String {
+    if ms <= 0 { return "" }
+    let f = DateFormatter()
+    f.dateFormat = "MM/dd HH:mm"
+    return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
 }
 
 func contextFraction(_ used: UInt64, _ window: UInt64) -> Double {
@@ -245,71 +486,57 @@ func contextTone(_ f: Double) -> Color {
     f >= 0.9 ? StateTone.needsYou.dot : f >= 0.7 ? StateTone.working.dot : .secondary
 }
 
-/// "用了 45% · 9 万 / 20 万".
-func contextLine(_ s: SessionSummary) -> String {
-    guard s.contextWindow > 0 else { return tokens(s.contextTokens) }
-    let p = Int((contextFraction(s.contextTokens, s.contextWindow) * 100).rounded())
-    return "用了 \(p)% · \(tokens(s.contextTokens)) / \(tokens(s.contextWindow))"
-}
-
-/// "5 小时窗口", "本周".
-func quotaWindow(_ minutes: UInt32) -> String {
-    switch minutes {
-    case 10080: "本周"
-    case 1440: "今天"
-    case ..<1440: "\(max(1, minutes / 60)) 小时窗口"
-    default: "\(minutes / 1440) 天窗口"
-    }
-}
-
 func quotaTone(_ percent: Double) -> Color {
-    percent >= 95 ? StateTone.needsYou.text : percent >= 80 ? StateTone.working.text : .primary
+    percent >= 95 ? StateTone.needsYou.dot : percent >= 80 ? StateTone.working.dot : .secondary
 }
 
-/// "1 小时 20 分后重置" within a day, else "周三 14:00 重置".
-func resetText(_ ms: Int64, now: Int64 = nowMs()) -> String {
-    if ms <= 0 { return "" }
-    let left = ms - now
-    if left < 86_400_000 {
-        let h = left / 3_600_000, m = left % 3_600_000 / 60_000
-        return h > 0 ? "\(h) 小时 \(m) 分后重置" : "\(max(1, m)) 分钟后重置"
+/// "5h", "7d", "7d Fable".
+func windowName(_ q: Quota) -> String {
+    let m = q.windowMinutes
+    let w = m % 1440 == 0 ? "\(m / 1440)d" : "\(max(1, m / 60))h"
+    return q.model.isEmpty ? w : "\(w) \(q.model)"
+}
+
+/// "Max", "Pro", "kiro".
+func accountName(_ a: Bonfire_V1_Account) -> String {
+    let plan = a.plan == "unknown" ? "" : a.plan
+    let name = plan.isEmpty ? a.provider : plan.prefix(1).uppercased() + plan.dropFirst()
+    return a.provider == "claude" || a.provider.isEmpty || plan.isEmpty ? name : "\(a.provider) \(name)"
+}
+
+/// "受限至 11/02 23:59", "不可用"; nil when it can be used.
+func accountState(_ a: Bonfire_V1_Account) -> String? {
+    switch a.state {
+    case "restricted": a.availableAtMs > 0 ? "受限至 \(clock(a.availableAtMs))" : "受限"
+    case "unavailable": "不可用"
+    default: nil
     }
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "zh_CN")
-    f.dateFormat = "EEE HH:mm"
-    return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)) + " 重置"
 }
 
-func noQuota(_ agent: String) -> String {
-    switch agent {
-    case "pi": "Pi 没有额度，按用量计费"
-    case "claude": "Claude 的额度不在对话记录里，还看不到"
-    default: "这台电脑上还没有它的额度，下次回答以后会有"
-    }
-}
-
-/// "上下文已压缩（手动）· 42 万 → 1.1 万 · 1 分 55 秒".
+/// "已压缩 · 633.76K → 14.96K · 1 分 51 秒".
 func compactionText(_ c: Bonfire_V1_Compaction?) -> String {
-    guard let c else { return "上下文已压缩" }
-    var s = "上下文已压缩（\(c.manual ? "手动" : "自动")）"
+    guard let c else { return "已压缩" }
+    var s = "已压缩"
     if c.tokensBefore > 0 && c.tokensAfter > 0 {
         s += " · \(tokens(c.tokensBefore)) → \(tokens(c.tokensAfter))"
     } else if c.tokensBefore > 0 {
-        s += " · 压缩前 \(tokens(c.tokensBefore))"
+        s += " · \(tokens(c.tokensBefore))"
     }
     if c.durationMs >= 1000 { s += " · \(duration(c.durationMs))" }
     return s
 }
 
-/// The machine's limits at a glance: each agent's fullest window,
-/// "Codex 本周 32%".
-func quotaGlance(_ quotas: [Quota], now: Int64 = nowMs()) -> String {
-    var parts: [String] = []
-    for agent in ["claude", "codex", "pi"] {
-        let live = quotas.filter { $0.agent == agent && ($0.resetsAtMs == 0 || $0.resetsAtMs > now) }
-        if let q = live.max(by: { $0.usedPercent < $1.usedPercent }) {
-            parts.append("\(agentLabel(agent)) \(quotaWindow(q.windowMinutes).replacingOccurrences(of: "窗口", with: "")) \(Int(q.usedPercent.rounded()))%")
+/// The machine's limits at a glance: "Claude 2/6" (accounts that can be
+/// used), or an agent's own fullest window, "Codex 7d 39%".
+func usageGlance(_ usage: [AgentUsage], now: Int64 = nowMs()) -> String {
+    usage.compactMap { u -> String? in
+        if u.accounts.count > 1 {
+            let ok = u.accounts.filter { $0.state == "available" }.count
+            return "\(agentLabel(u.agent)) \(ok)/\(u.accounts.count)"
         }
+        let live = u.accounts.flatMap(\.windows).filter { $0.resetsAtMs == 0 || $0.resetsAtMs > now }
+        guard let q = live.max(by: { $0.usedPercent < $1.usedPercent }) else { return nil }
+        return "\(agentLabel(u.agent)) \(windowName(q)) \(Int(q.usedPercent.rounded()))%"
     }
-    return parts.joined(separator: " · ")
+    .joined(separator: " · ")
 }

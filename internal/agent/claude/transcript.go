@@ -199,6 +199,11 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 	return items, ""
 }
 
+var (
+	effortSetRe = regexp.MustCompile(`Set effort level to (\w+)`)
+	modelSetRe  = regexp.MustCompile("Set model to `?([^`<]+?)`?(?: for this session only)?</local-command-stdout>")
+)
+
 // Context windows: "[1m]" on the model asks for a million tokens.
 const (
 	contextWindow     = 200_000
@@ -212,6 +217,23 @@ func readMeta(r *record, m *pb.SessionMeta) {
 	case "user":
 		if r.PermissionMode != "" {
 			m.PermissionMode = r.PermissionMode
+		}
+		// /effort and /model say what they set.
+		var s string
+		if r.Message == nil || json.Unmarshal(r.Message.Content, &s) != nil || !strings.Contains(s, "<local-command-stdout>Set ") {
+			return
+		}
+		if e := effortSetRe.FindStringSubmatch(s); e != nil {
+			m.Effort = e[1]
+		}
+		if e := modelSetRe.FindStringSubmatch(s); e != nil {
+			// "Opus 5.5 (1M context) (default)" as "Opus 5.5[1m]".
+			name := strings.TrimSpace(strings.ReplaceAll(e[1], "(default)", ""))
+			name, long := strings.CutSuffix(name, "(1M context)")
+			m.Model, m.ContextWindow = strings.TrimSpace(name), contextWindow
+			if long {
+				m.Model, m.ContextWindow = m.Model+"[1m]", contextWindowLong
+			}
 		}
 	case "assistant":
 		msg := r.Message

@@ -100,7 +100,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		case it.Kind == pb.ItemKind_ITEM_KIND_THINKING:
 			t.Stats.Thinking++
 		}
-		if it.TurnEnd && t.State == pb.TurnState_TURN_STATE_RUNNING {
+		if (it.TurnEnd || localCommandDone(t, it)) && t.State == pb.TurnState_TURN_STATE_RUNNING {
 			t.State = pb.TurnState_TURN_STATE_DONE
 			if it.NoticeKind == "interrupted" {
 				t.State = pb.TurnState_TURN_STATE_INTERRUPTED
@@ -120,6 +120,14 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		mark(t)
 	}
 	return changed, ended
+}
+
+// localCommandDone tells the output of a command the agent runs itself
+// (/effort, /model, /context): it answers without the model and writes no
+// end of turn, so its output ends a turn that is only such commands.
+func localCommandDone(t *pb.Turn, it *pb.Item) bool {
+	return it.Kind == pb.ItemKind_ITEM_KIND_NOTICE && it.NoticeKind == "local_command" &&
+		strings.HasPrefix(t.Prompt, "/") && t.Answer == "" && t.Stats.GetTools() == 0 && t.Stats.GetThinking() == 0
 }
 
 // track follows the tool calls in flight, for what the agent is doing now
@@ -232,6 +240,7 @@ func addStep(t *pb.Turn, it *pb.Item, prev int64) {
 	switch kind {
 	case pb.StepKind_STEP_KIND_NOTICE:
 		last.Label, last.Compaction = it.NoticeKind, it.Compaction
+		last.Text, last.TextFullSize = clipText(it.Text, maxStepText)
 	case pb.StepKind_STEP_KIND_TEXT:
 		last.Text, last.TextFullSize = clipText(it.Text, maxStepText)
 	}

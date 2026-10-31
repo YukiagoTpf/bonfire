@@ -4,14 +4,18 @@ import app.bonfire.net.HubError
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
 import bonfire.v1.Delivery
+import bonfire.v1.Compact
 import bonfire.v1.Envelope
 import bonfire.v1.Interrupt
 import bonfire.v1.Item
 import bonfire.v1.ItemsRequest
+import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
+import bonfire.v1.ModelOption
 import bonfire.v1.SendMessage
 import bonfire.v1.SendRefusal
 import bonfire.v1.SessionRef
+import bonfire.v1.SetSessionOptions
 import bonfire.v1.Subscribe
 import bonfire.v1.Turn
 import bonfire.v1.TurnsPageRequest
@@ -170,6 +174,30 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         e.message
     }
 
+    /** Changes the thinking effort or the model for this session only; null on success, else why not. */
+    suspend fun setOptions(effort: String = "", model: String = ""): String? =
+        act(Envelope(set_session_options = SetSessionOptions(session = ref, effort = effort, model = model)))
+
+    /** Asks the agent to compact its context. */
+    suspend fun compact(): String? = act(Envelope(compact = Compact(session = ref)))
+
+    /** The models the agent offers, or why not. */
+    suspend fun listModels(): Pair<List<ModelOption>, String?> = try {
+        link.call(Envelope(list_models = ListModels(session = ref))).model_list?.models.orEmpty() to null
+    } catch (e: HubError) {
+        emptyList<ModelOption>() to reason(e)
+    }
+
+    private suspend fun act(req: Envelope): String? = try {
+        link.call(req)
+        null
+    } catch (e: HubError) {
+        reason(e)
+    }
+
+    private fun reason(e: HubError): String = e.detail?.refusal?.let(::refusalText)
+        ?: if (e.code == "unsupported") "这个 agent 还不能在手机上改" else e.message ?: e.code
+
     suspend fun markSeen() {
         runCatching { link.call(Envelope(mark_seen = MarkSeen(session = ref))) }
     }
@@ -181,5 +209,7 @@ fun refusalText(r: SendRefusal): String = when (r.refusal) {
     bonfire.v1.Refusal.REFUSAL_PANE_CHANGED -> "那个窗格里已经换成别的程序或会话了"
     bonfire.v1.Refusal.REFUSAL_SESSION_OFFLINE -> "agent 没在运行"
     bonfire.v1.Refusal.REFUSAL_ENV_OFFLINE -> "那台机器离线了"
+    bonfire.v1.Refusal.REFUSAL_BUSY -> "Agent 正在工作，等这一轮做完"
+    bonfire.v1.Refusal.REFUSAL_NOT_CONFIRMED -> "没改成，去终端看看"
     else -> "没发出去"
 }

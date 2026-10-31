@@ -30,6 +30,7 @@ type stack struct {
 	actions *Actions
 	terms   *Terminals
 	live    *LiveTails
+	usage   *Usage
 	local   *LocalServer
 }
 
@@ -69,6 +70,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
 	s.live = NewLiveTails(s.env, log)
+	s.usage = NewUsage(s.env, s.live, adapters, log)
 	herdrBin := cfg.HerdrPath
 	if herdrBin == "" {
 		if herdrBin, err = herdr.FindBinary(); err != nil {
@@ -99,6 +101,9 @@ func (s *stack) run(ctx context.Context) {
 	go s.env.Run(ctx)
 	go s.dialogs.Run(ctx)
 	go s.live.Run(ctx)
+	if s.usage != nil {
+		go s.usage.Run(ctx)
+	}
 	if s.terms != nil {
 		go s.terms.Run(ctx)
 	}
@@ -123,6 +128,9 @@ func (s *stack) attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor)
 	s.ix.SetUplink(ctx, up)
 	s.dialogs.SetUplink(ctx, up)
 	s.live.SetUplink(up)
+	if s.usage != nil {
+		s.usage.SetUplink(up)
+	}
 	if s.terms != nil {
 		s.terms.SetUplink(up)
 	}
@@ -134,6 +142,9 @@ func (s *stack) detach(ctx context.Context) {
 		s.terms.SetUplink(nil)
 	}
 	s.live.SetUplink(nil)
+	if s.usage != nil {
+		s.usage.SetUplink(nil)
+	}
 	s.dialogs.SetUplink(ctx, nil)
 	s.ix.SetUplink(ctx, nil)
 	s.env.Detach(ctx)
@@ -152,6 +163,13 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 		return nil, s.actions.SendKeys(ctx, b.SendKeys)
 	case *pb.Envelope_Interrupt:
 		return nil, s.actions.Interrupt(ctx, b.Interrupt)
+	case *pb.Envelope_SetSessionOptions:
+		return nil, s.actions.SetSessionOptions(ctx, b.SetSessionOptions)
+	case *pb.Envelope_Compact:
+		return nil, s.actions.Compact(ctx, b.Compact)
+	case *pb.Envelope_ListModels:
+		r, err := s.actions.ListModels(ctx, b.ListModels)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_ModelList{ModelList: r}}, err)
 	case *pb.Envelope_ResolveInteraction:
 		r := b.ResolveInteraction
 		if s.ix.Pending(r.GetInteractionId()) {

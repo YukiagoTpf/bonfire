@@ -273,3 +273,24 @@ func TestFoldStepsEditsActivity(t *testing.T) {
 		t.Fatal("the answer keeps the whole last text")
 	}
 }
+
+// /effort and /model run without the model: their output ends their turn.
+func TestFoldLocalCommand(t *testing.T) {
+	var f folder
+	items := []*pb.Item{
+		{Seq: 1, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "/effort", TurnStart: true, TsMs: 1000},
+		{Seq: 2, Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "local_command", Text: "Set effort level to high (this session only)", TsMs: 1500},
+		{Seq: 3, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "/review", TurnStart: true, TsMs: 2000},
+		{Seq: 4, Kind: pb.ItemKind_ITEM_KIND_THINKING, Role: pb.Role_ROLE_ASSISTANT, TsMs: 2100},
+		{Seq: 5, Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "local_command", Text: "x", TsMs: 2200},
+	}
+	turns, ended := f.apply(items[:2])
+	if !ended || turns[0].State != pb.TurnState_TURN_STATE_DONE || turns[0].Steps[0].Text != "Set effort level to high (this session only)" {
+		t.Fatalf("local command turn %v", turns)
+	}
+	// A command that went to the model ends as usual.
+	turns, _ = f.apply(items[2:])
+	if last := turns[len(turns)-1]; last.State != pb.TurnState_TURN_STATE_RUNNING {
+		t.Fatalf("model turn %v", last)
+	}
+}

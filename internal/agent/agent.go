@@ -3,6 +3,9 @@
 package agent
 
 import (
+	"context"
+	"errors"
+
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/screen"
@@ -35,6 +38,42 @@ type Adapter interface {
 type DialogsWhileIdle interface {
 	DialogsWhileIdle() bool
 }
+
+// Driver works an agent's screen for Options.
+type Driver interface {
+	// Command types a command into the prompt box and submits it.
+	Command(ctx context.Context, text string) error
+	// Keys presses keys: "esc", "enter", "up", "left", "s", ...
+	Keys(ctx context.Context, keys ...string) error
+	// Screen reads the visible screen (ANSI).
+	Screen(ctx context.Context) (string, error)
+}
+
+// Options is implemented by agents whose model and thinking effort can be
+// changed for one session, leaving the user's defaults alone
+// (docs/features.md §3.9).
+type Options interface {
+	SetEffort(ctx context.Context, d Driver, effort string) error
+	// SetModel takes a label from Models.
+	SetModel(ctx context.Context, d Driver, model string) error
+	Models(ctx context.Context, d Driver) ([]*pb.ModelOption, error)
+}
+
+// Accounts is implemented by agents that can tell the accounts behind them
+// and their limits (a gateway with several), and which one each session
+// is on (docs/protocol.md §5.1).
+type Accounts interface {
+	// Accounts returns nil usage when there is nothing to tell. sessions
+	// and the map's keys are Bonfire's session ids.
+	Accounts(ctx context.Context, sessions []string) (*pb.AgentUsage, map[string]string, error)
+}
+
+var (
+	// ErrNotConfirmed: keys were pressed, but the change did not show.
+	ErrNotConfirmed = errors.New("the change did not show")
+	// ErrNoSuchOption: the agent does not offer it.
+	ErrNoSuchOption = errors.New("no such option")
+)
 
 // LiveText is implemented by agents whose screen shows an answer as it is
 // written, before it reaches the transcript (docs/protocol.md §6.4).

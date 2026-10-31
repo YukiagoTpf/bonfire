@@ -1,0 +1,160 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// Session options and compaction (docs/features.md §3.9, §3.10): typed into
+// the agent like a message, so the same checks come first, and only while
+// the agent waits.
+
+// SetSessionOptions changes a session's thinking effort or model, for that
+// session only.
+func (a *Actions) SetSessionOptions(ctx context.Context, m *pb.SetSessionOptions) error {
+	opts, d, done, err := a.options(ctx, m.GetSession().GetSessionId())
+	if err != nil {
+		return err
+	}
+	defer done()
+	if e := m.GetEffort(); e != "" {
+		if err := opts.SetEffort(ctx, d, e); err != nil {
+			return optionError(err)
+		}
+	}
+	if model := m.GetModel(); model != "" {
+		if err := opts.SetModel(ctx, d, model); err != nil {
+			return optionError(err)
+		}
+	}
+	return nil
+}
+
+// ListModels reads the models the agent offers the session.
+func (a *Actions) ListModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, error) {
+	opts, d, done, err := a.options(ctx, m.GetSession().GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	models, err := opts.Models(ctx, d)
+	if err != nil {
+		return nil, optionError(err)
+	}
+	return &pb.ModelList{Models: models}, nil
+}
+
+// Compact asks the agent to compact its context: /compact, the same for
+// every agent.
+func (a *Actions) Compact(ctx context.Context, m *pb.Compact) error {
+	sid := m.GetSession().GetSessionId()
+	paneID, done, err := a.ready(ctx, sid)
+	if err != nil {
+		return err
+	}
+	defer done()
+	cmd := strings.TrimSpace("/compact " + strings.Join(strings.Fields(m.GetInstructions()), " "))
+	_, err = a.env.host.AgentPrompt(ctx, paneID, cmd)
+	return err
+}
+
+// options gets a session ready for its agent's pickers.
+func (a *Actions) options(ctx context.Context, sid string) (agent.Options, agent.Driver, func(), error) {
+	_, ad, _, _ := a.env.lookup(sid)
+	opts, ok := ad.(agent.Options)
+	if !ok {
+		return nil, nil, nil, protocol.Errorf(protocol.CodeUnsupported, "this agent's model and effort cannot be changed from here yet")
+	}
+	paneID, done, err := a.ready(ctx, sid)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return opts, paneDriver{a.env.host, paneID}, done, nil
+}
+
+// ready checks that the agent waits with an empty prompt box, and holds the
+// session's typing lock until done is called.
+func (a *Actions) ready(ctx context.Context, sid string) (paneID string, done func(), err error) {
+	if a.cfg.Policy.DisableSend {
+		return "", nil, protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
+	}
+	paneID, ad, err := a.pane(ctx, sid)
+	if err != nil {
+		return "", nil, err
+	}
+	done = a.lockTyping(sid)
+	fail := func(e error) (string, func(), error) {
+		done()
+		return "", nil, e
+	}
+	switch a.env.statusOfSession(sid) {
+	case herdr.StatusWorking:
+		return fail(refused(pb.Refusal_REFUSAL_BUSY, "the agent is at work"))
+	case herdr.StatusBlocked:
+		return fail(refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer"))
+	}
+	st, err := a.readScreen(ctx, paneID, ad)
+	switch {
+	case err != nil:
+		return fail(refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen"))
+	case st.Dialog != nil || !st.InputVisible:
+		return fail(refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer"))
+	case st.Draft != "":
+		return fail(draftRefusal(st))
+	}
+	a.env.touch(sid)
+	return paneID, done, nil
+}
+
+// lockTyping holds a session's typing lock; call the result to let go.
+func (a *Actions) lockTyping(sid string) func() {
+	a.mu.Lock()
+	l := a.typing[sid]
+	if l == nil {
+		l = &sync.Mutex{}
+		a.typing[sid] = l
+	}
+	a.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+func optionError(err error) error {
+	switch {
+	case errors.Is(err, agent.ErrNotConfirmed):
+		return refused(pb.Refusal_REFUSAL_NOT_CONFIRMED, err.Error())
+	case errors.Is(err, agent.ErrNoSuchOption):
+		return protocol.Errorf(protocol.CodeInvalid, "%v", err)
+	}
+	return err
+}
+
+// paneDriver works a pane for an agent's pickers.
+type paneDriver struct {
+	host   Host
+	paneID string
+}
+
+func (d paneDriver) Command(ctx context.Context, text string) error {
+	_, err := d.host.AgentPrompt(ctx, d.paneID, text)
+	return err
+}
+
+func (d paneDriver) Keys(ctx context.Context, keys ...string) error {
+	return d.host.SendKeys(ctx, d.paneID, keys)
+}
+
+func (d paneDriver) Screen(ctx context.Context) (string, error) {
+	r, err := d.host.Read(ctx, herdr.ReadRequest{PaneID: d.paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
+	if err != nil {
+		return "", err
+	}
+	return r.Text, nil
+}

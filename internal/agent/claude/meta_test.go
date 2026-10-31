@@ -78,3 +78,20 @@ func TestTranscriptMetaResumed(t *testing.T) {
 		t.Fatalf("looked back twice: %v", b.Meta)
 	}
 }
+
+// /effort and /model say what they set for the session.
+func TestTranscriptMetaSetByCommands(t *testing.T) {
+	path := writeLines(t,
+		`{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set effort level to high (this session only): Comprehensive implementation</local-command-stdout>"}}`,
+		"{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<local-command-stdout>Set model to `Opus 5.5 (1M context) (default)` for this session only</local-command-stdout>\"}}",
+	)
+	b, _ := OpenTranscript(path, "", "").Read(1 << 20)
+	if m := b.Meta; m.GetEffort() != "high" || m.GetModel() != "Opus 5.5[1m]" || m.GetContextWindow() != 1_000_000 {
+		t.Fatalf("meta %v", m)
+	}
+	path = writeLines(t, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>\"}}")
+	b, _ = OpenTranscript(path, "", "").Read(1 << 20)
+	if m := b.Meta; m.GetModel() != "Sonnet 5.5" || m.GetContextWindow() != 200_000 {
+		t.Fatalf("meta %v", m)
+	}
+}

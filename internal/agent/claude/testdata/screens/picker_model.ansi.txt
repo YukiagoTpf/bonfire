@@ -1,0 +1,39 @@
+  
+[0m[38;2;153;153;153m  ⎿  [0mSet effort level to xhigh (this session
+     only): Deeper reasoning than high, just below
+     maximum (on supported models)
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯[0m[48;2;55;55;55m [0m[38;2;255;255;255m[48;2;55;55;55m/model[0m[48;2;55;55;55m                                          [0m
+[0m[38;2;153;153;153m  ⎿  [0mSet model to [0m[38;2;177;185;249mOpus 5.5 (1M context) (default)[0m
+     for this session only
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯[0m[48;2;55;55;55m [0m[38;2;255;255;255m[48;2;55;55;55m/effort[0m[48;2;55;55;55m                                         [0m
+[0m[38;2;153;153;153m  ⎿  [0mCancelled
+[0m[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[0m [0m[38;2;153;153;153m◉ xhigh · /effort[0m[38;2;177;185;249m ▔[0m
+   [0m[1m[38;2;177;185;249mSelect model[0m
+   [0m[38;2;153;153;153mSwitch between Claude models. Your pick [0m
+   [0m[38;2;153;153;153mbecomes the default for new sessions. For [0m
+   [0m[38;2;153;153;153mother/previous model names, specify with [0m
+   [0m[38;2;153;153;153m--model.[0m
+
+   [0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m1. [0m[38;2;78;186;101mDefault (recommende…[0m [0m[38;2;78;186;101m✔[0m  [0m[38;2;153;153;153mUse the default[0m
+                                [0m[38;2;153;153;153mmodel [0m
+                                [0m[38;2;153;153;153m(currently [0m[38;2;215;119;87mOpus[0m
+                                [0m[38;2;215;119;87m5.5[0m[38;2;153;153;153m (1M [0m
+                                [0m[38;2;153;153;153mcontext)) · [0m
+                                [0m[38;2;153;153;153m$4/$20 per Mtok[0m
+     [0m[38;2;153;153;153m2. [0mclaude-opus-5-5         [0m[38;2;153;153;153mCustom Opus [0m
+                                [0m[38;2;153;153;153mmodel (1M [0m
+                                [0m[38;2;153;153;153mcontext)[0m
+     [0m[38;2;153;153;153m3. [0mclaude-fable-5-1        [0m[38;2;153;153;153mCustom Fable [0m
+                                [0m[38;2;153;153;153mmodel[0m
+     [0m[38;2;153;153;153m4. [0mclaude-sonnet-5-5       [0m[38;2;153;153;153mCustom Sonnet [0m
+                                [0m[38;2;153;153;153mmodel (1M [0m
+                                [0m[38;2;153;153;153mcontext)[0m
+     [0m[38;2;153;153;153m5. [0mclaude-haiku-5-5        [0m[38;2;153;153;153mCustom Haiku [0m
+                                [0m[38;2;153;153;153mmodel[0m
+
+   [0m[38;2;215;119;87m◉[0m[38;2;153;153;153m xHigh effort[0m[38;2;80;80;80m ←/→ to adjust[0m
+  
+   [0m[38;2;153;153;153mEnter to set as default · s to use this [0m
+   [0m[38;2;153;153;153msession only · Esc to cancel[0m

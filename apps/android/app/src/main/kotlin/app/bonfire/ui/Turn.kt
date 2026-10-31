@@ -203,6 +203,10 @@ fun TurnView(
     live: String = "",
     bubble: @Composable (String, String?) -> Unit,
 ) {
+    if (isCommand(t)) {
+        CommandLine(t)
+        return
+    }
     val scope = rememberCoroutineScope()
     val running = t.state == TurnState.TURN_STATE_RUNNING
     val writing = running && live.isNotBlank()
@@ -239,6 +243,27 @@ fun TurnView(
                 for (seg in segs) {
                     if (seg is Segment.Work && Tally(seg.steps).has(kind) && open[t.turn_id + seg.key] != true) toggle(seg)
                 }
+            }
+        }
+    }
+}
+
+/** A turn that only ran a command of the agent's own (/effort, /model, /compact): no model, nothing to read but what it said. */
+private fun isCommand(t: Turn) = t.prompt.startsWith("/") && t.answer.isEmpty() && t.steps.all { it.kind == StepKind.STEP_KIND_NOTICE }
+
+/** Such a turn as one quiet line: the command and what it said. */
+@Composable
+private fun CommandLine(t: Turn) {
+    val p = palette
+    val said = t.steps.firstOrNull { it.label != "compacted" && it.text.isNotEmpty() }?.text?.lineSequence()?.first().orEmpty()
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        for (s in t.steps) if (s.label == "compacted") CompactionLine(s.compaction)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Icon(Icons.Rounded.Terminal, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
+            Text(t.prompt, style = Mono, color = p.textSecondary, maxLines = 1)
+            when {
+                said.isNotEmpty() -> Text(said, style = MaterialTheme.typography.labelSmall, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                t.state == TurnState.TURN_STATE_RUNNING -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = p.textTertiary)
             }
         }
     }

@@ -1043,6 +1043,69 @@ func (x *PaneSeen) GetAtMs() int64 {
 	return 0
 }
 
+// The agents' accounts as their gateways report them, and the account each
+// session is on (docs/protocol.md §5.1).
+type UsageReport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	EnvId string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Usage []*AgentUsage          `protobuf:"bytes,2,rep,name=usage,proto3" json:"usage,omitempty"`
+	// Session id → Account.id.
+	SessionAccounts map[string]string `protobuf:"bytes,3,rep,name=session_accounts,json=sessionAccounts,proto3" json:"session_accounts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UsageReport) Reset() {
+	*x = UsageReport{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageReport) ProtoMessage() {}
+
+func (x *UsageReport) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageReport.ProtoReflect.Descriptor instead.
+func (*UsageReport) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *UsageReport) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *UsageReport) GetUsage() []*AgentUsage {
+	if x != nil {
+		return x.Usage
+	}
+	return nil
+}
+
+func (x *UsageReport) GetSessionAccounts() map[string]string {
+	if x != nil {
+		return x.SessionAccounts
+	}
+	return nil
+}
+
 // Items straight from the transcript, for sessions the hub has no copy of.
 type SourceItemsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -1057,7 +1120,7 @@ type SourceItemsRequest struct {
 
 func (x *SourceItemsRequest) Reset() {
 	*x = SourceItemsRequest{}
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[12]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1069,7 +1132,7 @@ func (x *SourceItemsRequest) String() string {
 func (*SourceItemsRequest) ProtoMessage() {}
 
 func (x *SourceItemsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[12]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1082,7 +1145,7 @@ func (x *SourceItemsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceItemsRequest.ProtoReflect.Descriptor instead.
 func (*SourceItemsRequest) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{12}
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SourceItemsRequest) GetSession() *SessionRef {
@@ -1125,7 +1188,7 @@ type SourceItemsPage struct {
 
 func (x *SourceItemsPage) Reset() {
 	*x = SourceItemsPage{}
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[13]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1137,7 +1200,7 @@ func (x *SourceItemsPage) String() string {
 func (*SourceItemsPage) ProtoMessage() {}
 
 func (x *SourceItemsPage) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[13]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1150,7 +1213,7 @@ func (x *SourceItemsPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceItemsPage.ProtoReflect.Descriptor instead.
 func (*SourceItemsPage) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{13}
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SourceItemsPage) GetHistory() string {
@@ -1192,7 +1255,7 @@ type SourceItemFull struct {
 
 func (x *SourceItemFull) Reset() {
 	*x = SourceItemFull{}
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[14]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1204,7 +1267,7 @@ func (x *SourceItemFull) String() string {
 func (*SourceItemFull) ProtoMessage() {}
 
 func (x *SourceItemFull) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[14]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1217,7 +1280,7 @@ func (x *SourceItemFull) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceItemFull.ProtoReflect.Descriptor instead.
 func (*SourceItemFull) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{14}
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SourceItemFull) GetSession() *SessionRef {
@@ -1245,7 +1308,7 @@ type WatchLive struct {
 
 func (x *WatchLive) Reset() {
 	*x = WatchLive{}
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[15]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1257,7 +1320,7 @@ func (x *WatchLive) String() string {
 func (*WatchLive) ProtoMessage() {}
 
 func (x *WatchLive) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[15]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1270,7 +1333,7 @@ func (x *WatchLive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchLive.ProtoReflect.Descriptor instead.
 func (*WatchLive) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{15}
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WatchLive) GetSession() *SessionRef {
@@ -1380,7 +1443,14 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x13\n" +
-	"\x05at_ms\x18\x03 \x01(\x03R\x04atMs\"\x99\x01\n" +
+	"\x05at_ms\x18\x03 \x01(\x03R\x04atMs\"\xef\x01\n" +
+	"\vUsageReport\x12\x15\n" +
+	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12,\n" +
+	"\x05usage\x18\x02 \x03(\v2\x16.bonfire.v1.AgentUsageR\x05usage\x12W\n" +
+	"\x10session_accounts\x18\x03 \x03(\v2,.bonfire.v1.UsageReport.SessionAccountsEntryR\x0fsessionAccounts\x1aB\n" +
+	"\x14SessionAccountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x99\x01\n" +
 	"\x12SourceItemsRequest\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x18\n" +
 	"\ahistory\x18\x02 \x01(\tR\ahistory\x12!\n" +
@@ -1419,7 +1489,7 @@ func file_bonfire_v1_daemon_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(InteractionCloseReason)(0), // 0: bonfire.v1.InteractionCloseReason
 	(*EnvInfo)(nil),             // 1: bonfire.v1.EnvInfo
@@ -1434,41 +1504,46 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*InteractionOpened)(nil),   // 10: bonfire.v1.InteractionOpened
 	(*InteractionClosed)(nil),   // 11: bonfire.v1.InteractionClosed
 	(*PaneSeen)(nil),            // 12: bonfire.v1.PaneSeen
-	(*SourceItemsRequest)(nil),  // 13: bonfire.v1.SourceItemsRequest
-	(*SourceItemsPage)(nil),     // 14: bonfire.v1.SourceItemsPage
-	(*SourceItemFull)(nil),      // 15: bonfire.v1.SourceItemFull
-	(*WatchLive)(nil),           // 16: bonfire.v1.WatchLive
-	(EnvStatus)(0),              // 17: bonfire.v1.EnvStatus
-	(*AgentInfo)(nil),           // 18: bonfire.v1.AgentInfo
-	(*Launcher)(nil),            // 19: bonfire.v1.Launcher
-	(HostStatus)(0),             // 20: bonfire.v1.HostStatus
-	(*Item)(nil),                // 21: bonfire.v1.Item
-	(*SessionMeta)(nil),         // 22: bonfire.v1.SessionMeta
-	(*Interaction)(nil),         // 23: bonfire.v1.Interaction
-	(*SessionRef)(nil),          // 24: bonfire.v1.SessionRef
+	(*UsageReport)(nil),         // 13: bonfire.v1.UsageReport
+	(*SourceItemsRequest)(nil),  // 14: bonfire.v1.SourceItemsRequest
+	(*SourceItemsPage)(nil),     // 15: bonfire.v1.SourceItemsPage
+	(*SourceItemFull)(nil),      // 16: bonfire.v1.SourceItemFull
+	(*WatchLive)(nil),           // 17: bonfire.v1.WatchLive
+	nil,                         // 18: bonfire.v1.UsageReport.SessionAccountsEntry
+	(EnvStatus)(0),              // 19: bonfire.v1.EnvStatus
+	(*AgentInfo)(nil),           // 20: bonfire.v1.AgentInfo
+	(*Launcher)(nil),            // 21: bonfire.v1.Launcher
+	(HostStatus)(0),             // 22: bonfire.v1.HostStatus
+	(*Item)(nil),                // 23: bonfire.v1.Item
+	(*SessionMeta)(nil),         // 24: bonfire.v1.SessionMeta
+	(*Interaction)(nil),         // 25: bonfire.v1.Interaction
+	(*AgentUsage)(nil),          // 26: bonfire.v1.AgentUsage
+	(*SessionRef)(nil),          // 27: bonfire.v1.SessionRef
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
-	17, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
-	18, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
-	19, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
+	19, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
+	20, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
+	21, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
 	1,  // 3: bonfire.v1.DaemonHello.envs:type_name -> bonfire.v1.EnvInfo
 	3,  // 4: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
 	1,  // 5: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
-	20, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
+	22, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
 	6,  // 7: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
-	21, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	22, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
-	23, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	23, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
+	24, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	25, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
 	0,  // 11: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	24, // 12: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	21, // 13: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	24, // 14: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	24, // 15: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	26, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
+	18, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
+	27, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	23, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	27, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	27, // 17: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }
@@ -1483,7 +1558,7 @@ func file_bonfire_v1_daemon_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_daemon_proto_rawDesc), len(file_bonfire_v1_daemon_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

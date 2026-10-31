@@ -24,8 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.Hubs
 import app.bonfire.net.KindleLink
 
-/** How much fits side by side (docs/architecture.md §5.5, §5.6). */
-private enum class Panes { ONE, TWO, THREE }
+/** How the window is used (docs/architecture.md §5.6): one pane, or the list beside the session. */
+private enum class Panes { ONE, TWO, WIDE }
 
 @Composable
 fun AppRoot(
@@ -65,13 +65,11 @@ fun AppRoot(
         // Through LocalDensity, so a display size change (the activity
         // handles it without restarting) lays the panes out again.
         val width = with(LocalDensity.current) { constraints.maxWidth.toDp() }
-        val height = with(LocalDensity.current) { constraints.maxHeight.toDp() }
         val panes = when {
             width < 600.dp -> Panes.ONE
             width < 1000.dp -> Panes.TWO
-            else -> Panes.THREE
+            else -> Panes.WIDE
         }
-        val landscape = width > height
         val listWidth = maxOf(320.dp, width * 0.42f)
         // Folded shut: the outer screen starts again from the queue; opened
         // up, the inner screen keeps what the outer one showed.
@@ -92,59 +90,32 @@ fun AppRoot(
             }
         }
 
-        when {
-            // Half folded with a session open: the mini terminal.
-            posture.tabletop && hub != null && key != null -> {
-                val split = with(LocalDensity.current) { posture.hingeTop.toDp() }
-                BackHandler { open = null }
-                TerminalScreen(hubs, hub, key, onBack = { open = null }, split = split)
-            }
-            panes == Panes.ONE -> when {
-                hub != null && key != null && terminal -> {
+        // The open session, or its terminal once asked for.
+        val detail: @Composable (onBack: (() -> Unit)?) -> Unit = { back ->
+            when {
+                hub == null || key == null -> Placeholder()
+                terminal -> {
                     BackHandler { terminal = false }
-                    TerminalScreen(hubs, hub, key, onBack = { terminal = false })
+                    // Half folded: the terminal above the hinge.
+                    val split = if (posture.tabletop) with(LocalDensity.current) { posture.hingeTop.toDp() } else null
+                    TerminalScreen(hubs, hub, key, onBack = { terminal = false }, split = split)
                 }
-                hub != null && key != null -> {
+                else -> {
                     BackHandler { open = null }
-                    SessionScreen(hubs, hub, key, onBack = { open = null }, onTerminal = { terminal = true })
-                }
-                else -> home(Modifier.fillMaxSize())
-            }
-            // Landscape on the inner screen: the conversation and its terminal.
-            panes == Panes.TWO && landscape && hub != null && key != null -> Row(Modifier.fillMaxSize()) {
-                BackHandler { open = null }
-                Box(Modifier.weight(1f).fillMaxHeight()) { SessionScreen(hubs, hub, key, onBack = { open = null }) }
-                VerticalDivider()
-                Box(Modifier.weight(1f).fillMaxHeight()) { TerminalScreen(hubs, hub, key, onBack = null) }
-            }
-            panes == Panes.TWO -> Row(Modifier.fillMaxSize()) {
-                home(Modifier.width(listWidth).fillMaxHeight())
-                VerticalDivider()
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    when {
-                        hub != null && key != null && terminal -> {
-                            BackHandler { terminal = false }
-                            TerminalScreen(hubs, hub, key, onBack = { terminal = false })
-                        }
-                        hub != null && key != null -> {
-                            BackHandler { open = null }
-                            SessionScreen(hubs, hub, key, onBack = null, onTerminal = { terminal = true })
-                        }
-                        else -> Placeholder()
-                    }
+                    SessionScreen(hubs, hub, key, onBack = back, onTerminal = { terminal = true })
                 }
             }
-            else -> Row(Modifier.fillMaxSize()) {
-                home(Modifier.width(360.dp).fillMaxHeight())
+        }
+
+        if (panes == Panes.ONE) {
+            if (hub != null && key != null) detail { open = null } else home(Modifier.fillMaxSize())
+        } else {
+            // Unfolded: the sessions on the left, the open one on the right
+            // (docs/architecture.md §5.6).
+            Row(Modifier.fillMaxSize()) {
+                home(Modifier.width(if (panes == Panes.WIDE) 400.dp else listWidth).fillMaxHeight())
                 VerticalDivider()
-                if (hub != null && key != null) {
-                    BackHandler { open = null }
-                    Box(Modifier.weight(1f).fillMaxHeight()) { SessionScreen(hubs, hub, key, onBack = null) }
-                    VerticalDivider()
-                    Box(Modifier.weight(1f).fillMaxHeight()) { TerminalScreen(hubs, hub, key, onBack = null) }
-                } else {
-                    Box(Modifier.weight(1f).fillMaxHeight()) { Placeholder() }
-                }
+                Box(Modifier.weight(1f).fillMaxHeight()) { detail(null) }
             }
         }
     }

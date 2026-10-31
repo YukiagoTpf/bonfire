@@ -35,8 +35,8 @@ const clientUsage = `client commands (after "bonfire kindle -device"):
   bonfire interrupt <session>
   bonfire screen <session> [-lines N]
   bonfire term <session> [-control] [-force]      show the terminal; Ctrl-] quits
-  bonfire launchers <machine>
-  bonfire start <machine> <launcher> <dir> [prompt...]
+  bonfire launchers <machine>[/<env>]
+  bonfire start <machine>[/<env>] <launcher> <dir> [prompt...]
 
 <session> is a session id, a prefix of the agent's session id, or part of
 the title. Answers: a question takes one label (or free text) per question;
@@ -510,13 +510,13 @@ func screenCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []st
 
 func launchersCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: bonfire launchers <machine>")
+		return errors.New("usage: bonfire launchers <machine>[/<env>]")
 	}
-	m, err := f.FindMachine(args[0])
+	m, env, err := machineEnv(f, args[0])
 	if err != nil {
 		return err
 	}
-	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{MachineId: m.MachineId, EnvId: "native"}}})
+	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{MachineId: m.MachineId, EnvId: env}}})
 	if err != nil {
 		return err
 	}
@@ -526,16 +526,27 @@ func launchersCmd(ctx context.Context, c *client.Client, f *client.Fleet, args [
 	return nil
 }
 
+// machineEnv reads "<machine>[/<env>]"; the environment defaults to the
+// machine's own ("native"), e.g. my-pc/wsl:Ubuntu for its WSL.
+func machineEnv(f *client.Fleet, arg string) (*pb.Machine, string, error) {
+	name, env, ok := strings.Cut(arg, "/")
+	if !ok {
+		env = "native"
+	}
+	m, err := f.FindMachine(name)
+	return m, env, err
+}
+
 func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
 	if len(args) < 3 {
-		return errors.New("usage: bonfire start <machine> <launcher> <dir> [prompt...]")
+		return errors.New("usage: bonfire start <machine>[/<env>] <launcher> <dir> [prompt...]")
 	}
-	m, err := f.FindMachine(args[0])
+	m, env, err := machineEnv(f, args[0])
 	if err != nil {
 		return err
 	}
 	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
-		MachineId: m.MachineId, EnvId: "native", Launcher: args[1], Cwd: args[2], Prompt: strings.Join(args[3:], " "),
+		MachineId: m.MachineId, EnvId: env, Launcher: args[1], Cwd: args[2], Prompt: strings.Join(args[3:], " "),
 	}}})
 	if err != nil {
 		return err

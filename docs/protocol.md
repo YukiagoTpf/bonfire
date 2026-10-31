@@ -128,6 +128,13 @@ message Error {
 | `GET /v1/health` | 不需要 | `{"ok":true}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
 | `GET /v1/blobs/{id}` | token | 图片等大块内容，可以长期缓存 |
+| `GET /v1/app/latest?platform=android` | token | 这个平台的最新版本：`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`、`published_at_ms`。没有发过版回 404。`platform` 是 `android` 或 `ios` |
+| `GET /v1/app/{platform}/{build}/package` | token，或一次性令牌 `?t=` | 安装包（APK 或 IPA），支持 `Range` 续传 |
+| `GET /v1/app/ios/{build}/manifest.plist?t=` | 一次性令牌 | iOS 的安装清单，给 `itms-services://` 用。系统下载时不带 token，所以用令牌：App 先用 token 换一个（`POST /v1/app/ios/{build}/ticket`），10 分钟有效 |
+| `POST /v1/app/ios/{build}/ticket` | token | 换上一行的一次性令牌：`{"ticket", "expires_at_ms"}` |
+| `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。`build` 不比已有的大就回 409 |
+
+App 的更新流程见 `architecture.md` 第 14.3 节。
 
 `POST /v1/pair` 用 JSON：
 

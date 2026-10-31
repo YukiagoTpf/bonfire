@@ -1,7 +1,7 @@
 # Common tasks. Generated protocol code is committed, so `go build` works
 # without buf; run `make proto` after editing proto/.
 
-.PHONY: all build build-linux build-windows test lint proto ios ios-test
+.PHONY: all build build-linux build-windows test lint proto ios ios-test release-android release-ios
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/YukiagoTpf/bonfire/internal/version.Version=$(VERSION)
@@ -44,3 +44,16 @@ ios:
 
 ios-test:
 	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' -only-testing:BonfireTests test
+
+# App updates (docs/architecture.md §14.3). Both build the last commit in
+# a worktree of their own: what is not committed is not released.
+#
+# release-android: a shrunk, signed APK published to the hub, where phones
+# pick it up (docs/deploy.md §3.1).
+release-android:
+	apps/android/release.sh
+
+# release-ios: until the paid developer account is through, straight onto
+# the iPhones and iPads in Wi-Fi reach, with a free signature (docs/m2.md).
+release-ios:
+	apps/apple/device.sh release

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
 import app.bonfire.data.key
@@ -61,6 +63,8 @@ import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
+import app.bonfire.update.UpdateState
+import app.bonfire.update.Updater
 import bonfire.v1.EnvStatus
 import bonfire.v1.HostStatus
 import bonfire.v1.Machine
@@ -103,7 +107,7 @@ private val TextStart = RowPadH + DotColumn + 12.dp
  */
 @Composable
 fun HomeScreen(
-    hubs: Hubs, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
+    hubs: Hubs, updater: Updater, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
     selected: String? = null,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -115,6 +119,8 @@ fun HomeScreen(
     }
     var notifySettings by remember { mutableStateOf(false) }
     if (notifySettings) NotifySettingsDialog(hubs) { notifySettings = false }
+    var updates by remember { mutableStateOf(false) }
+    if (updates) UpdateDialog(updater) { updates = false }
     // Machines whose ended sessions are unfolded.
     val showEnded = remember { mutableStateMapOf<String, Boolean>() }
     val p = palette
@@ -135,8 +141,10 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = Space.xl, end = Space.xl, bottom = Space.xxxl),
         ) {
             item(key = "header") {
-                HomeHeader(states, hubs, onAddHub, onNewSession, onNotifySettings = { notifySettings = true })
+                HomeHeader(states, hubs, updater, onAddHub, onNewSession, onNotifySettings = { notifySettings = true },
+                    onUpdates = { updates = true })
             }
+            item(key = "update") { UpdateHint(updater, onOpen = { updates = true }, Modifier.animateItem()) }
             for (h in states) {
                 hubBanner(h, now)?.let { msg ->
                     item(key = "banner-${h.account.hubId}") { Banner(msg, Modifier.animateItem()) }
@@ -213,7 +221,8 @@ fun HomeScreen(
 /** The title, how many computers answer, and the page's actions. */
 @Composable
 private fun HomeHeader(
-    states: List<HubState>, hubs: Hubs, onAddHub: () -> Unit, onNewSession: (() -> Unit)?, onNotifySettings: () -> Unit,
+    states: List<HubState>, hubs: Hubs, updater: Updater, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
+    onNotifySettings: () -> Unit, onUpdates: () -> Unit,
 ) {
     val p = palette
     var menu by remember { mutableStateOf(false) }
@@ -240,6 +249,12 @@ private fun HomeHeader(
         Box {
             RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val update by updater.state.collectAsStateWithLifecycle()
+                DropdownMenuItem(
+                    text = { Text(if (update is UpdateState.Current) "检查更新" else "有新版本") },
+                    leadingIcon = { Icon(Icons.Rounded.SystemUpdate, null) },
+                    onClick = { menu = false; onUpdates() },
+                )
                 DropdownMenuItem(text = { Text("通知") }, leadingIcon = { Icon(Icons.Rounded.Notifications, null) },
                     onClick = { menu = false; onNotifySettings() })
                 DropdownMenuItem(text = { Text("添加 hub") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },

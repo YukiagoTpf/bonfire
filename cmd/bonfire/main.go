@@ -24,6 +24,7 @@ const usage = `usage:
   bonfire install                                 run the daemon at login
   bonfire uninstall
   bonfire wsl install|remove|list ...             follow WSL distributions (Windows)
+  bonfire release [-version v] android|ios <file> publish an app build to the hub (owner)
   bonfire version
   bonfire hook --agent <agent> --event <event>   (called by agent hooks)
 
@@ -53,6 +54,8 @@ func main() {
 		exit(envCmd(os.Args[2:]))
 	case "wsl":
 		exit(wslCmd(os.Args[2:]))
+	case "release":
+		exit(releaseCmd(os.Args[2:]))
 	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "start":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:

@@ -77,6 +77,7 @@ data class CardAnswer(
 object Notifier {
     private const val NEEDS_YOU = "needs_you"
     private const val TURN_DONE = "turn_done"
+    const val UPDATES = "updates"
     private const val EXTRA_HUB = "bonfire.hub"
     /** Android shows three buttons at most. */
     private const val MAX_ACTIONS = 3
@@ -91,6 +92,9 @@ object Notifier {
             },
             NotificationChannel(TURN_DONE, "做完了", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "agent 做完了一轮"
+            },
+            NotificationChannel(UPDATES, "更新", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "App 的新版本装好了"
             },
         ))
     }

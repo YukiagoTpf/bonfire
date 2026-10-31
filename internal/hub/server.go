@@ -41,6 +41,9 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pair", s.pair)
 	mux.HandleFunc("GET /v1/daemon", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, true) })
 	mux.HandleFunc("GET /v1/client", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, false) })
+	mux.HandleFunc("GET /v1/app/latest", s.appLatest)
+	mux.HandleFunc("GET /v1/app/{platform}/{build}/package", s.appPackage)
+	mux.HandleFunc("POST /v1/app/releases", s.appPublish)
 	return mux
 }
 

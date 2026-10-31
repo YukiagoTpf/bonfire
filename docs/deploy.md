@@ -144,6 +144,51 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - **推送**：用自己的 Firebase 项目。在 Firebase 控制台加一个 Android 应用，包名默认是 `app.bonfire`（想换就在 `~/.gradle/gradle.properties` 里写 `bonfire.applicationId=...`），下载 `google-services.json` 放到 `apps/android/app/`（不进仓库）。没有这个文件也能编译和使用，只是收不到推送。hub 这边的配置见第 1.3 节。
 - **配对**：在 hub 上运行 `fl kindle device <名字>`，用 App 扫它打印的二维码。
 
-## 4. 手机上的代理
+### 3.1 发版：App 自己更新
+
+装过一次以后，新版本经 hub 发到手机上，App 自己检查、下载、安装（`architecture.md` 第 14.3 节）。
+
+准备一次：
+
+1. **签名密钥**：发的版必须一直用同一把密钥签，换了密钥手机上只能卸载重装。用 `keytool` 生成一把（或者沿用已经装在手机上的那把），放在仓库外面，在 `~/.gradle/gradle.properties` 里指过去：
+
+   ```properties
+   bonfire.signing.storeFile=/home/me/.config/bonfire/secrets/android-release.keystore
+   bonfire.signing.storePassword=...
+   bonfire.signing.keyAlias=...
+   bonfire.signing.keyPassword=...
+   ```
+
+   调试版也用这把签，所以 `adb install` 的调试版和发的版能互相覆盖。
+2. **发版的人**：命令行客户端要以 owner 配对（第 2.2 节）。只有 owner 能发版。
+3. **手机**：带更新功能的这一版先用 `adb install -r` 装一次。
+
+以后每次：
+
+```sh
+git commit ...
+make release-android        # 编译最新的提交、压缩、签名，传到 hub
+```
+
+- 在单独的 git worktree 里编译（macOS 上在 `~/Library/Caches/bonfire-android/src`），没提交的改动不会带进去。`google-services.json` 从仓库里拷过去。
+- 版本号是 git 的提交数，所以每次都要有新的提交；版本名（`versionName`）手动改。
+- 更新说明是上一个版本以来的提交标题。
+- hub 每个平台留最近 3 个版本，在 `/var/lib/firelink/releases/`。
+- 手机上第一次更新时，系统会要求允许 Bonfire「安装未知应用」。
+
+## 4. iPhone 和 iPad App
+
+在 `apps/apple/` 里，要 Xcode 和 XcodeGen（`m2.md`）。签名设置写在 `Signing.xcconfig`（从 `Signing.example.xcconfig` 复制，不进仓库）。
+
+没有付费开发者账号时，可以用免费的个人签名经 Wi-Fi 装到自己的设备上，7 天有效：
+
+```sh
+make release-ios                 # 装到所有在局域网里、和 Xcode 配对过的 iPhone、iPad
+apps/apple/device.sh agent       # 每 6 小时检查一次，快过期就重签重装
+```
+
+做法和限制见 `m2.md`「审核期间先自签装到真机」。
+
+## 5. 手机上的代理
 
 手机连 hub 是直连还是走代理，取决于代理软件的分流规则。跨境直连可能不稳，建议给 hub 的域名加一条明确的规则（`architecture.md` 第 14.1 节）。

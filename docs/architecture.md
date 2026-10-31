@@ -729,30 +729,44 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 手机上要经常装新版本，不能每次都插线。新版本放到 hub 上，App 自己检查、下载、安装（2026-10-31 定，排在所有功能前面，见 `features.md` 第 5 节）。
 
-| | Android | iOS：开发者账号审核期间 | iOS：账号通过以后 |
+| | Android | iOS：开发者账号审核期间 | iOS：账号通过以后（还没做） |
 | --- | --- | --- | --- |
-| 怎么装 | App 下载 APK，交给系统安装器（`PackageInstaller`），系统弹一次确认 | Mac 上用 Xcode 通过 Wi-Fi 装（免费个人签名，`m2.md`） | App 打开 `itms-services://` 链接，系统装 Ad Hoc 包（iOS 26 上待实测）。备选：TestFlight |
-| 在哪能装 | 任何地方 | 和 Mac 在同一个 Wi-Fi 下 | 任何地方 |
-| 有效期 | 不过期 | 7 天。Mac 定时自动重签重装 | Ad Hoc 一年；TestFlight 每个版本 90 天 |
+| 怎么装 | App 下载 APK，交给系统安装器（`PackageInstaller`），系统弹一次确认 | Mac 经 Wi-Fi 直接装到手机（免费个人签名，`apps/apple/device.sh`，`m2.md`） | App 打开 `itms-services://` 链接，系统装 Ad Hoc 包（iOS 26 上待实测）。备选：TestFlight |
+| 在哪能装 | 任何地方 | 和 Mac 在同一个局域网 | 任何地方 |
+| 有效期 | 不过期 | 7 天。Mac 每 6 小时看一次，剩不到 2 天就重签重装 | Ad Hoc 一年；TestFlight 每个版本 90 天 |
 | 第一次 | 带更新功能的那一版要连线（或无线调试）装一次；第一次更新时允许 Bonfire「安装未知应用」 | 插一次线配对；Xcode 里登录 Apple ID | 在开发者后台登记 iPhone、iPad 的 UDID |
+| 包多大 | 约 4 MB（R8 压缩后；不压缩约 50 MB，大头是没用到的图标） | — | — |
 
-**流程**：
+**版本号**：一个递增的整数，就是 git 里的提交数（`git rev-list --count HEAD`），Android 的 `versionCode`、iOS 的 `CFBundleVersion` 都用它；再加上提交号。所以每次发版都要有新的提交。版本名（`0.1.0`）手动改。
 
-1. **发版**：Mac 上 `make release`：编译、签名，用 owner 设备的 token 传到 hub（`POST /v1/app/releases`，`protocol.md` 第 3.4 节）。
-   - 版本号：一个递增的整数（Android 的 `versionCode`、iOS 的 `CFBundleVersion`），加上 git 提交号。
-   - 更新说明：上一个版本以来的提交标题。
-2. **存**：hub 每个平台只留最近 3 个版本，放在数据目录的 `releases/` 下。
-3. **检查**：App 启动、回到前台时问 `GET /v1/app/latest`，最多 1 小时一次。有新版本时：
-   - 设置页顶上一行「有新版本 · 更新」；
-   - 首页顶部出现一次小提示，不弹窗打断。
-4. **装**：
-   - Android：下载（显示进度，断了能续）→ 校验 SHA-256 → 交给 `PackageInstaller` → 系统确认 → 装完 App 重新打开。Android 12 起，App 自己是安装来源时可以不弹确认（`USER_ACTION_NOT_REQUIRED`），待实测。
-   - iOS：系统下载安装清单和安装包时不会带 Bonfire 的 token，所以链接里放一个 10 分钟有效的一次性令牌。
-5. **以后**：daemon 也走这条路自动更新（`bonfire update`）。现在每台电脑还是手动拷二进制。
+**发的是最新的提交**：两边都在单独的 git worktree 里编译 HEAD，工作区里没提交的改动（自己的，或者同一个仓库里别的会话的）不会带进去，也不会挡着发版。
+
+**Android 的流程**：
+
+1. **发版**：Mac 上 `make release-android`（`apps/android/release.sh`）：编译、R8 压缩、签名，`bonfire release` 用命令行客户端的 owner token 传到 hub（`POST /v1/app/releases`，`protocol.md` 第 3.4 节）。更新说明是上一个版本以来的提交标题。
+2. **存**：hub 每个平台只留最近 3 个版本，放在数据目录的 `releases/<平台>/` 下（`<版本号>.pkg` 和 `<版本号>.json`）。
+3. **检查**：App 启动、回到前台时问每个 hub 的 `GET /v1/app/latest`，最多 1 小时一次，取版本号最大的。有新版本时：
+   - 首页顶部一行「有新版本 0.1.0（68）· 更新」，关掉或点开后这个版本不再提示；下载、等授权、装失败时这一行一直在，显示进度或原因。
+   - 右上角菜单里「检查更新」变成「有新版本」，点开是更新对话框：当前版本、新版本、更新说明、进度。
+4. **装**：下载（显示进度，断了从断点续）→ 校验大小和 SHA-256 → 没有「安装未知应用」权限就先带用户去系统设置，回来后接着装 → 交给 `PackageInstaller` → 系统确认 → 装好后旧进程被系统关掉，新版本发一条通知「Bonfire 已更新 · 点按打开」。
+   - Android 12 起，上一版是 Bonfire 自己装的，就可以不弹确认（`USER_ACTION_NOT_REQUIRED`）。第一次从 adb 装的那版之后的更新会不会免确认，待实测。
+   - App 在后台时系统不让它弹确认框，改成发一条「新版本已经下载好 · 点按安装」的通知。
+
+**iOS（审核期间）的流程**：
+
+1. **发版**：Mac 上 `make release-ios`（`apps/apple/device.sh release`）：编译最新的提交，装到所有和 Xcode 配对过、现在在局域网里的 iPhone、iPad。
+2. **续签**：`device.sh agent` 装一个 LaunchAgent，每 6 小时跑一次 `device.sh refresh`：某台设备上的版本剩不到 2 天，或者不是最新发的版，就重新编译、安装。
+   - 实测（2026-10-31）：Xcode 有本地缓存的描述文件就一直用它；删掉以后编译，会拿到一个新的、从现在算 7 天的。所以剩不到 3 天时先删掉缓存的那份。
+   - 手机不在家时什么也不做，回到同一个局域网后的下一次就续上。
+
+**以后**：
+
+- iOS 账号通过后，改成经过 hub 的 Ad Hoc 包：系统下载安装清单和安装包时不会带 Bonfire 的 token，所以链接里放一个 10 分钟有效的一次性令牌（`protocol.md` 第 3.4 节）。
+- daemon 也走这条路自动更新（`bonfire update`）。现在每台电脑还是手动拷二进制。
 
 **签名和安全**：
 
-- Android 必须一直用同一把签名密钥。换了密钥，手机上只能卸载重装、重新配对。密钥由发版的人自己保管，不进仓库，路径写在本机配置里。
+- Android 必须一直用同一把签名密钥。换了密钥，手机上只能卸载重装、重新配对。密钥由发版的人自己保管，不进仓库，路径写在 `~/.gradle/gradle.properties`（`deploy.md` 第 3.1 节）。调试版也用这把，这样调试版和发的版能互相覆盖安装。
 - 只有 owner 设备能发版。
 - App 只装从自己的 hub 下载、SHA-256 对得上的包。Android 系统也会拒绝签名不一样的包。
 

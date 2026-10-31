@@ -12,6 +12,7 @@ import app.bonfire.push.CardAnswer
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
 import app.bonfire.ui.answerCard
+import app.bonfire.update.Updater
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -25,6 +26,8 @@ class BonfireApp : Application() {
         private set
     lateinit var push: Push
         private set
+    lateinit var updater: Updater
+        private set
     private var idle: Job? = null
 
     override fun onCreate() {
@@ -32,6 +35,7 @@ class BonfireApp : Application() {
         Notifier.channels(this)
         push = Push(this)
         hubs = Hubs(this, scope, push)
+        updater = Updater(this, scope, hubs)
         ProcessLifecycleOwner.get().lifecycle.addObserver(Foreground())
         // Back on the network: reconnect now rather than after the backoff.
         getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -54,6 +58,7 @@ class BonfireApp : Application() {
             foreground = true
             idle?.cancel()
             hubs.setForeground(true)
+            updater.onForeground()
         }
 
         override fun onStop(owner: LifecycleOwner) {

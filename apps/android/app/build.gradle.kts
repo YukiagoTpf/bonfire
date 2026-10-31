@@ -10,6 +10,24 @@ if (file("google-services.json").exists()) {
     apply(plugin = libs.plugins.google.services.get().pluginId)
 }
 
+// The build number is the number of commits, so every release is newer
+// than the last (docs/architecture.md §14.3); `bonfire release` counts the
+// same way.
+fun git(vararg args: String) = providers.exec {
+    commandLine("git", *args)
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim() }
+val buildNumber = providers.gradleProperty("bonfire.build").orElse(git("rev-list", "--count", "HEAD"))
+    .map { it.toIntOrNull() ?: 1 }
+val commit = git("rev-parse", "--short", "HEAD")
+
+// Releases install over the app on phones, so they must always be signed
+// with the same key (docs/deploy.md). Keep it out of the repository and
+// point to it from ~/.gradle/gradle.properties: bonfire.signing.storeFile,
+// .storePassword, .keyAlias, .keyPassword. Debug builds use it too, so
+// that one can be installed over the other.
+val signingStore = providers.gradleProperty("bonfire.signing.storeFile").orNull
+
 android {
     namespace = "app.bonfire"
     compileSdk = 37
@@ -20,8 +38,34 @@ android {
         applicationId = providers.gradleProperty("bonfire.applicationId").getOrElse("app.bonfire")
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
+        versionCode = buildNumber.get()
         versionName = "0.1.0"
+        buildConfigField("String", "COMMIT", "\"${commit.get()}\"")
+    }
+
+    signingConfigs {
+        if (signingStore != null) {
+            create("release") {
+                storeFile = file(signingStore)
+                storePassword = providers.gradleProperty("bonfire.signing.storePassword").get()
+                keyAlias = providers.gradleProperty("bonfire.signing.keyAlias").get()
+                keyPassword = providers.gradleProperty("bonfire.signing.keyPassword").get()
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            // Updates download the APK; shrinking takes it from about 50 MB
+            // (mostly unused icons) to a few.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        debug {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
 
     buildFeatures {

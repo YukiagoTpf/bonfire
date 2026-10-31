@@ -1,0 +1,177 @@
+package hub
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// App updates over HTTP (docs/protocol.md §3.4): apps ask for the latest
+// build, download its package, and the owner publishes new ones.
+
+const maxReleaseMeta = 64 << 10
+
+// SetReleases turns on app updates from dir's releases.
+func (h *Hub) SetReleases(r *Releases) { h.releases = r }
+
+// authenticate checks a request's token and answers it when the token is
+// missing or bad.
+func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
+	ip := clientIP(r)
+	if s.fails.blocked(ip) {
+		jsonError(w, http.StatusTooManyRequests, "too many attempts")
+		return nil
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire ")
+	if !ok || strings.TrimSpace(token) == "" {
+		s.fails.fail(ip)
+		jsonError(w, http.StatusUnauthorized, "not authorized")
+		return nil
+	}
+	dev, err := s.hub.store.DeviceByToken(strings.TrimSpace(token))
+	switch {
+	case errors.Is(err, ErrRevoked), err == nil && dev == nil:
+		s.fails.fail(ip)
+		jsonError(w, http.StatusUnauthorized, "not authorized")
+		return nil
+	case err != nil:
+		s.hub.log.Error("token lookup failed", "err", err)
+		jsonError(w, http.StatusInternalServerError, "internal error")
+		return nil
+	}
+	return dev
+}
+
+func (s *server) appLatest(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(w, r) == nil {
+		return
+	}
+	platform := r.URL.Query().Get("platform")
+	if !validPlatform(platform) {
+		jsonError(w, http.StatusBadRequest, "platform must be android or ios")
+		return
+	}
+	if s.hub.releases == nil {
+		jsonError(w, http.StatusNotFound, "no release")
+		return
+	}
+	rel, err := s.hub.releases.Latest(platform)
+	if err != nil {
+		s.hub.log.Error("reading releases failed", "err", err)
+		jsonError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if rel == nil {
+		jsonError(w, http.StatusNotFound, "no release")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(rel)
+}
+
+// appPackage serves a package with Range support, so that a broken
+// download resumes where it stopped.
+func (s *server) appPackage(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(w, r) == nil {
+		return
+	}
+	build, err := strconv.ParseInt(r.PathValue("build"), 10, 64)
+	if err != nil || s.hub.releases == nil {
+		jsonError(w, http.StatusNotFound, "no such release")
+		return
+	}
+	platform := r.PathValue("platform")
+	rel, f, err := s.hub.releases.Package(platform, build)
+	if err != nil {
+		s.hub.log.Error("opening package failed", "err", err)
+		jsonError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if rel == nil {
+		jsonError(w, http.StatusNotFound, "no such release")
+		return
+	}
+	defer f.Close()
+	ext, ctype := ".ipa", "application/octet-stream"
+	if platform == "android" {
+		ext, ctype = ".apk", "application/vnd.android.package-archive"
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fmt.Sprintf("bonfire-%d%s", build, ext)}))
+	w.Header().Set("ETag", `"`+rel.SHA256+`"`)
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	http.ServeContent(w, r, "", time.UnixMilli(rel.Published), f)
+}
+
+// appPublish takes a release from an owner device: a multipart form with
+// the "meta" JSON first, then the "package".
+func (s *server) appPublish(w http.ResponseWriter, r *http.Request) {
+	dev := s.authenticate(w, r)
+	if dev == nil {
+		return
+	}
+	if dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+		jsonError(w, http.StatusForbidden, "only owner devices publish releases")
+		return
+	}
+	if s.hub.releases == nil {
+		jsonError(w, http.StatusNotFound, "releases are off on this hub")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxPackage+maxReleaseMeta+1<<20)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, "expected multipart/form-data")
+		return
+	}
+	part, err := mr.NextPart()
+	if err != nil || part.FormName() != "meta" {
+		jsonError(w, http.StatusBadRequest, "the meta part must come first")
+		return
+	}
+	var meta Release
+	if err := json.NewDecoder(io.LimitReader(part, maxReleaseMeta)).Decode(&meta); err != nil {
+		jsonError(w, http.StatusBadRequest, "meta is not valid JSON")
+		return
+	}
+	part, err = mr.NextPart()
+	if err != nil || part.FormName() != "package" {
+		jsonError(w, http.StatusBadRequest, "missing the package part")
+		return
+	}
+	rel, err := s.hub.releases.Publish(meta, part)
+	switch {
+	case errors.Is(err, ErrStaleBuild):
+		jsonError(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, ErrTooLarge):
+		jsonError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	case errors.Is(err, ErrBadRelease):
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	case err != nil:
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			jsonError(w, http.StatusRequestEntityTooLarge, "package too large")
+			return
+		}
+		s.hub.log.Error("publishing a release failed", "device", dev.ID, "err", err)
+		jsonError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.hub.log.Info("app release published", "platform", rel.Platform, "build", rel.Build, "version", rel.Version,
+		"commit", rel.Commit, "size", rel.Size, "device", dev.ID)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(rel)
+}

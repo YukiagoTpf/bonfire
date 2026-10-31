@@ -144,6 +144,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
 
     fun link(hubId: String): HubLink? = open[hubId]?.link
 
+    fun accounts(): List<HubAccount> = open.values.map { it.account }
+
     /** A hub's link, connecting it if need be (a notification's answer). */
     fun connect(hubId: String): HubLink? = link(hubId)?.also { it.start() }
 

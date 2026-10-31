@@ -128,11 +128,13 @@ message Error {
 | `GET /v1/health` | 不需要 | `{"ok":true}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
 | `GET /v1/blobs/{id}` | token | 图片等大块内容，可以长期缓存 |
-| `GET /v1/app/latest?platform=android` | token | 这个平台的最新版本：`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`、`published_at_ms`。没有发过版回 404。`platform` 是 `android` 或 `ios` |
-| `GET /v1/app/{platform}/{build}/package` | token，或一次性令牌 `?t=` | 安装包（APK 或 IPA），支持 `Range` 续传 |
-| `GET /v1/app/ios/{build}/manifest.plist?t=` | 一次性令牌 | iOS 的安装清单，给 `itms-services://` 用。系统下载时不带 token，所以用令牌：App 先用 token 换一个（`POST /v1/app/ios/{build}/ticket`），10 分钟有效 |
-| `POST /v1/app/ios/{build}/ticket` | token | 换上一行的一次性令牌：`{"ticket", "expires_at_ms"}` |
-| `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。`build` 不比已有的大就回 409 |
+| `GET /v1/app/latest?platform=android` | token（任何角色） | 这个平台的最新版本：`platform`、`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`（小写十六进制）、`published_at_ms`。没有发过版回 404。`platform` 是 `android` 或 `ios`，别的回 400 |
+| `GET /v1/app/{platform}/{build}/package` | token（任何角色） | 安装包（APK 或 IPA）。支持 `Range` 续传，`ETag` 是 `"<sha256>"`，可以配 `If-Range`。已经被清掉的版本回 404 |
+| `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`，两部分，`meta` 在前：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。大小、哈希、时间由 hub 算。成功回 201 和这个版本（同 `latest`）。不是 owner 回 403；`build` 不比已有的大回 409；包超过 512 MB 回 413 |
+| `GET /v1/app/ios/{build}/manifest.plist?t=` | 一次性令牌 | **iOS 账号通过后再做。** iOS 的安装清单，给 `itms-services://` 用。系统下载时不带 token，所以用令牌：App 先用 token 换一个（下一行），10 分钟有效。安装包的地址也带这个令牌：`/v1/app/ios/{build}/package?t=` |
+| `POST /v1/app/ios/{build}/ticket` | token | **iOS 账号通过后再做。** 换上一行的一次性令牌：`{"ticket", "expires_at_ms"}` |
+
+这几个接口的错误体都是 `{"error": "..."}`；token 不对回 401，和 WebSocket 认证一起计入失败限频。
 
 App 的更新流程见 `architecture.md` 第 14.3 节。
 

@@ -70,6 +70,9 @@ type Hub struct {
 	// Terminal streams, apart from the fleet lock: frames are frequent.
 	tmu   sync.Mutex
 	terms map[string]*term // by session key
+
+	// App releases for updates; nil turns them off.
+	releases *Releases
 }
 
 type session struct {

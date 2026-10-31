@@ -174,6 +174,11 @@ func serveCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	rel, err := hub.OpenReleases(filepath.Join(cfg.DataDir, "releases"))
+	if err != nil {
+		return err
+	}
+	h.SetReleases(rel)
 	if f := cfg.Push.FCMServiceAccountFile; f != "" {
 		sender, err := fcm.Load(f)
 		if err != nil {

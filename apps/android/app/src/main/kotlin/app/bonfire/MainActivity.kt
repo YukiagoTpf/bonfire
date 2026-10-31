@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             BonfireTheme {
                 AppRoot(
-                    app.hubs, kindle.value, posture.value, warp.value,
+                    app.hubs, app.updater, kindle.value, posture.value, warp.value,
                     onKindleHandled = { kindle.value = null }, onWarpHandled = { warp.value = null },
                 )
             }

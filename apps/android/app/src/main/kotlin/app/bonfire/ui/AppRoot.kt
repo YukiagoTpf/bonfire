@@ -32,13 +32,14 @@ import app.bonfire.data.Hubs
 import app.bonfire.net.KindleLink
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.palette
+import app.bonfire.update.Updater
 
 /** How the window is used (docs/architecture.md §5.6): one pane, or the list beside the session. */
 private enum class Panes { ONE, TWO, WIDE }
 
 @Composable
 fun AppRoot(
-    hubs: Hubs, kindle: KindleLink?, posture: Posture, warp: String?,
+    hubs: Hubs, updater: Updater, kindle: KindleLink?, posture: Posture, warp: String?,
     onKindleHandled: () -> Unit, onWarpHandled: () -> Unit,
 ) {
     val states by hubs.hubs.collectAsStateWithLifecycle()
@@ -90,7 +91,7 @@ fun AppRoot(
 
         val home: @Composable (Modifier) -> Unit = { m ->
             Box(m) {
-                HomeScreen(hubs, states, onOpen = openSession, onAddHub = { adding = true },
+                HomeScreen(hubs, updater, states, onOpen = openSession, onAddHub = { adding = true },
                     onNewSession = if (canStart) ({ creating = true }) else null,
                     selected = if (panes == Panes.ONE) null else open)
             }

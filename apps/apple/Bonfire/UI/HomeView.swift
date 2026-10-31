@@ -12,6 +12,8 @@ struct HomeView: View {
     var onAddHub: () -> Void
     var onNewSession: (() -> Void)?
     var onNotifySettings: (() -> Void)?
+    /// Beside the open session (a wide window), not a page of its own.
+    var sidebar = false
 
     @State private var query = ""
 
@@ -43,7 +45,7 @@ struct HomeView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .modifier(ListLook(sidebar: sidebar))
         .animation(.smooth, value: shape)
         .overlay {
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
@@ -131,6 +133,19 @@ struct HomeView: View {
             }
         default:
             return nil
+        }
+    }
+}
+
+/// A sidebar beside the open session; grouped cards on a phone.
+private struct ListLook: ViewModifier {
+    let sidebar: Bool
+
+    func body(content: Content) -> some View {
+        if sidebar {
+            content.listStyle(.sidebar)
+        } else {
+            content.listStyle(.insetGrouped)
         }
     }
 }

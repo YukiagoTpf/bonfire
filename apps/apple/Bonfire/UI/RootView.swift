@@ -42,6 +42,8 @@ struct RootView: View {
     /// a card was tapped.
     @State private var selection: String?
     @State private var sheet: Sheet?
+    /// The window's, not a column's.
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Group {
@@ -54,7 +56,8 @@ struct RootView: View {
                     HomeView(
                         hubs: hubs, selection: $selection,
                         onAddHub: { sheet = .pair },
-                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession } : nil
+                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession } : nil,
+                        sidebar: sizeClass == .regular
                     )
                     .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
                 } detail: {

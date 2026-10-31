@@ -11,6 +11,7 @@ import XCTest
 ///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
 ///   type:<text>        type into the focused field
 ///   swipe:up|down|left|right
+///   rotate:landscape|portrait
 ///   wait:<seconds>
 ///   shot:<path>        save a screenshot on the Mac
 ///
@@ -50,6 +51,8 @@ final class Driver: XCTestCase {
                 case "right": app.swipeRight()
                 default: app.swipeUp()
                 }
+            case "rotate":
+                XCUIDevice.shared.orientation = arg == "landscape" ? .landscapeLeft : .portrait
             case "wait":
                 Thread.sleep(forTimeInterval: Double(arg) ?? 1)
             case "shot":

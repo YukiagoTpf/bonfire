@@ -119,7 +119,7 @@ struct UsagePanel: View {
             .navigationTitle("用量")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .frame(minWidth: 340, minHeight: 420)
+        .frame(minWidth: 360, idealWidth: 400, minHeight: 560)
     }
 }
 

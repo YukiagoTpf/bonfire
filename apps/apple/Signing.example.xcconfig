@@ -1,0 +1,4 @@
+// Copy to Signing.xcconfig (not committed) and fill in. The simulator needs
+// neither; a phone needs your team, and pushes need a paid account.
+DEVELOPMENT_TEAM =
+BONFIRE_BUNDLE_ID = app.bonfire

@@ -3,3 +3,10 @@ plugins:
   - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"]
     out: .
     opt: module=github.com/YukiagoTpf/bonfire
+  # The iOS app's protocol code (docs/protocol.md §2.1); same version as its
+  # SwiftProtobuf package in apps/apple/project.yml.
+  - remote: buf.build/apple/swift:v1.39.0
+    out: apps/apple/Bonfire/Protocol
+    opt:
+      - FileNaming=DropPath
+      - Visibility=Public

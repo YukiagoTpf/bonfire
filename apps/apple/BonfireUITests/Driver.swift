@@ -1,0 +1,81 @@
+import XCTest
+
+/// Drives the running app from the command line, for checking screens by
+/// hand on a simulator. Steps come in TEST_RUNNER_DRIVE, separated by ";":
+///
+///   launch             (re)launch the app; TEST_RUNNER_OPEN, if set, is a
+///                      bonfire:// link it opens on start
+///   tap:<label>        tap the element with this label or identifier
+///   tapxy:<x>,<y>      tap at a point (in points from the top left)
+///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
+///   type:<text>        type into the focused field
+///   swipe:up|down|left|right
+///   wait:<seconds>
+///   shot:<path>        save a screenshot on the Mac
+///
+///   TEST_RUNNER_DRIVE='tap:配对;wait:2;shot:/tmp/a.png' xcodebuild test-without-building \
+///     -only-testing:BonfireUITests/Driver/testDrive ...
+///
+/// Without "launch" the app is brought to the front as it is.
+@MainActor
+final class Driver: XCTestCase {
+    func testDrive() throws {
+        let steps = (ProcessInfo.processInfo.environment["DRIVE"] ?? "").split(separator: ";").map(String.init)
+        try XCTSkipIf(steps.isEmpty, "no DRIVE steps")
+        let app = XCUIApplication(bundleIdentifier: "app.bonfire")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        app.activate()
+        for step in steps {
+            let (cmd, arg) = split(step)
+            switch cmd {
+            case "launch":
+                if let link = ProcessInfo.processInfo.environment["OPEN"] { app.launchEnvironment["BONFIRE_OPEN"] = link }
+                app.launch()
+            case "tap":
+                try element(app, arg).tap()
+            case "tapxy":
+                let xy = arg.split(separator: ",").compactMap { Double($0) }
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: xy[0], dy: xy[1])).tap()
+            case "sbtap":
+                // Only if the alert is up.
+                let b = springboard.buttons[arg]
+                if b.waitForExistence(timeout: 2) { b.tap() }
+            case "type":
+                app.typeText(arg)
+            case "swipe":
+                switch arg {
+                case "down": app.swipeDown()
+                case "left": app.swipeLeft()
+                case "right": app.swipeRight()
+                default: app.swipeUp()
+                }
+            case "wait":
+                Thread.sleep(forTimeInterval: Double(arg) ?? 1)
+            case "shot":
+                try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: arg))
+            default:
+                XCTFail("unknown step \(step)")
+            }
+        }
+    }
+
+    private struct NotFound: Error, CustomStringConvertible {
+        let label: String
+        var description: String { "nothing labelled \(label)" }
+    }
+
+    private func split(_ step: String) -> (String, String) {
+        guard let i = step.firstIndex(of: ":") else { return (step, "") }
+        return (String(step[..<i]), String(step[step.index(after: i)...]))
+    }
+
+    private func element(_ app: XCUIApplication, _ label: String) throws -> XCUIElement {
+        let candidates = [app.buttons[label], app.staticTexts[label], app.descendants(matching: .any)[label]]
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if let e = candidates.first(where: { $0.exists && $0.isHittable }) { return e }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        throw NotFound(label: label)
+    }
+}

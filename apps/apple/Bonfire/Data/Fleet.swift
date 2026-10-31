@@ -1,0 +1,80 @@
+import Foundation
+
+typealias SessionState = Bonfire_V1_SessionState
+typealias SessionSummary = Bonfire_V1_SessionSummary
+typealias Interaction = Bonfire_V1_Interaction
+typealias SessionRef = Bonfire_V1_SessionRef
+
+extension Bonfire_V1_SessionRef {
+    /// "machine/env/session", the key of a session within one hub.
+    var key: String { "\(machineID)/\(envID)/\(sessionID)" }
+}
+
+/// A hub's fleet as this app mirrors it: the hub computes everything and the
+/// app applies its updates in order (docs/protocol.md §5).
+struct Fleet: Equatable {
+    var rev: UInt64 = 0
+    var machines: [String: Bonfire_V1_Machine] = [:]
+    /// By "machine/env".
+    var envs: [String: Bonfire_V1_Env] = [:]
+    /// By "machine/env/session".
+    var sessions: [String: SessionSummary] = [:]
+    var interactions: [String: Interaction] = [:]
+
+    func applying(_ u: Bonfire_V1_FleetUpdate) -> Fleet {
+        var f = u.full ? Fleet() : self
+        for m in u.machines { f.machines[m.machineID] = m }
+        for e in u.envs { f.envs[e.machineID + "/" + e.envID] = e }
+        for s in u.sessions { f.sessions[s.ref.key] = s }
+        for i in u.interactions { f.interactions[i.id] = i }
+        for d in u.deleted {
+            switch d.kind {
+            case "machine": f.machines[d.key] = nil
+            case "env": f.envs[d.key] = nil
+            case "session": f.sessions[d.key] = nil
+            case "interaction": f.interactions[d.key] = nil
+            default: break
+            }
+        }
+        f.rev = max(u.rev, u.full ? 0 : rev)
+        return f
+    }
+
+    /// The whole fleet as one full update, for the cache.
+    func toUpdate() -> Bonfire_V1_FleetUpdate {
+        .with {
+            $0.rev = rev
+            $0.full = true
+            $0.machines = Array(machines.values)
+            $0.envs = Array(envs.values)
+            $0.sessions = Array(sessions.values)
+            $0.interactions = Array(interactions.values)
+        }
+    }
+
+    /// Cards waiting for someone, oldest first.
+    var pending: [Interaction] {
+        interactions.values.filter { $0.state == .pending }.sorted { $0.createdAtMs < $1.createdAtMs }
+    }
+
+    /// Sessions in list order (docs/architecture.md §6.3).
+    var sortedSessions: [SessionSummary] {
+        sessions.values.sorted {
+            let (a, b) = (stateRank($0.state), stateRank($1.state))
+            return a != b ? a < b : $0.updatedAtMs > $1.updatedAtMs
+        }
+    }
+}
+
+/// Needs you → unread → working → idle → unknown → offline.
+func stateRank(_ s: SessionState) -> Int {
+    switch s {
+    case .needsYou: 0
+    case .unread: 1
+    case .working: 2
+    case .idle: 3
+    case .unknown: 4
+    case .offline: 5
+    default: 6
+    }
+}

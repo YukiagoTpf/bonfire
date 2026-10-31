@@ -1,0 +1,159 @@
+import Foundation
+import Observation
+
+/// One paired hub: its connection and its fleet.
+@Observable
+final class Hub: Identifiable {
+    let account: HubAccount
+    let link: HubLink
+    fileprivate(set) var fleet: Fleet
+
+    var id: String { account.hubId }
+    var status: LinkStatus { link.status }
+    /// The hub's own name, or its address.
+    var name: String { account.hubName.isEmpty ? (URL(string: account.url)?.host ?? account.url) : account.hubName }
+
+    @ObservationIgnored fileprivate var tasks: [Task<Void, Never>] = []
+
+    fileprivate init(account: HubAccount, fleet: Fleet) {
+        self.account = account
+        self.fleet = fleet
+        link = HubLink(url: account.url, token: account.token, deviceId: account.deviceId)
+    }
+}
+
+/// The paired hubs. In the foreground all hubs are connected at once; one that
+/// cannot be reached shows its cached fleet (docs/architecture.md §11).
+@Observable
+final class Hubs {
+    private(set) var hubs: [Hub] = []
+    @ObservationIgnored private var foreground = false
+    /// Tells a hub about this device's pushes; set by the push code.
+    @ObservationIgnored var registerPush: ((HubLink) async -> Void)?
+
+    private static let cacheDir: URL = {
+        let d = URL.applicationSupportDirectory.appending(path: "fleet", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    init() {
+        // Connected when the app comes to the foreground, not at launch in
+        // the background (a notification's answer).
+        for a in AccountStore.load() { add(a, connect: false) }
+    }
+
+    func hub(_ id: String) -> Hub? { hubs.first { $0.id == id } }
+
+    private func add(_ a: HubAccount, connect: Bool) {
+        let hub = Hub(account: a, fleet: Self.loadCache(a.hubId))
+        let link = hub.link
+        link.onOnline = { [weak self] l in
+            guard let self else { return }
+            // A new connection counts as in the foreground (docs/protocol.md §13.1).
+            if !foreground { l.notify(.with { $0.clientState = .with { $0.foreground = false } }) }
+            if let r = registerPush { Task { await r(l) } }
+            _ = try await l.call(.with { $0.subscribe = .with { $0.topic = "fleet"; $0.since = hub.fleet.rev } })
+        }
+        // Listen before connecting: events are not replayed.
+        let events = link.events()
+        hub.tasks.append(Task { [weak hub] in
+            var save: Task<Void, Never>?
+            for await ev in events {
+                guard let hub, case .fleetUpdate(let u) = ev.body else { continue }
+                hub.fleet = hub.fleet.applying(u)
+                save?.cancel()
+                save = Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { Self.saveCache(hub.id, hub.fleet) }
+                }
+            }
+        })
+        link.onRejected = { [weak self] code in
+            // Revoked on the hub: the credentials are useless now.
+            if code == CloseCode.revoked { self?.remove(a.hubId) }
+        }
+        hubs.append(hub)
+        if connect { link.start() }
+    }
+
+    /// Pairs with a hub; pairing again with the same hub replaces the old login.
+    @discardableResult
+    func pair(_ k: KindleLink) async throws -> HubAccount {
+        let a = try await Pairing.redeem(k)
+        stop(a.hubId)
+        AccountStore.save(AccountStore.load().filter { $0.hubId != a.hubId } + [a])
+        add(a, connect: true)
+        return a
+    }
+
+    func remove(_ hubId: String) {
+        // This device no longer answers for the hub's cards.
+        stop(hubId, farewell: .with { $0.unregisterPush = .init() })
+        AccountStore.save(AccountStore.load().filter { $0.hubId != hubId })
+        try? FileManager.default.removeItem(at: Self.cacheDir.appending(path: "\(hubId).pb"))
+    }
+
+    private func stop(_ hubId: String, farewell: Envelope? = nil) {
+        guard let i = hubs.firstIndex(where: { $0.id == hubId }) else { return }
+        let hub = hubs.remove(at: i)
+        hub.tasks.forEach { $0.cancel() }
+        Task {
+            if let farewell { _ = try? await hub.link.call(farewell, timeout: .seconds(5)) }
+            hub.link.stop()
+        }
+    }
+
+    /// A hub's link, connecting it if need be (a notification's answer).
+    func connect(_ hubId: String) -> HubLink? {
+        guard let l = hub(hubId)?.link else { return nil }
+        l.start()
+        return l
+    }
+
+    /// App to the foreground: reconnect now and say so; to the background: say so.
+    func setForeground(_ fg: Bool) {
+        foreground = fg
+        for h in hubs {
+            if fg {
+                h.link.start()
+                h.link.kick()
+            }
+            h.link.notify(.with { $0.clientState = .with { $0.foreground = fg } })
+        }
+    }
+
+    /// Tells every connected hub about this device's pushes again.
+    func refreshPush() {
+        guard let r = registerPush else { return }
+        for h in hubs where h.status.isOnline { Task { await r(h.link) } }
+    }
+
+    /// Disconnects everything (long in the background; pushes take over).
+    func suspendLinks() {
+        for h in hubs { h.link.stop() }
+    }
+
+    func resolve(_ hubId: String, interaction: String, _ r: Bonfire_V1_Resolution) async throws {
+        guard let l = hub(hubId)?.link else { throw HubError.disconnected }
+        _ = try await l.call(.with {
+            $0.resolveInteraction = .with {
+                $0.interactionID = interaction
+                $0.resolution = r
+                $0.requestID = UUID().uuidString
+            }
+        })
+    }
+
+    private static func loadCache(_ hubId: String) -> Fleet {
+        guard let data = try? Data(contentsOf: cacheDir.appending(path: "\(hubId).pb")),
+              let u = try? Bonfire_V1_FleetUpdate(serializedBytes: data)
+        else { return Fleet() }
+        return Fleet().applying(u)
+    }
+
+    private static func saveCache(_ hubId: String, _ fleet: Fleet) {
+        guard let data: Data = try? fleet.toUpdate().serializedBytes() else { return }
+        try? data.write(to: cacheDir.appending(path: "\(hubId).pb"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}

@@ -1,0 +1,50 @@
+import Foundation
+import Testing
+@testable import Bonfire
+
+struct FleetTests {
+    private func session(_ id: String, _ state: SessionState, at: Int64) -> SessionSummary {
+        .with {
+            $0.ref = .with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = id }
+            $0.state = state
+            $0.updatedAtMs = at
+        }
+    }
+
+    @Test func appliesUpdatesInOrder() {
+        var f = Fleet().applying(.with {
+            $0.rev = 3
+            $0.full = true
+            $0.machines = [.with { $0.machineID = "my-mac"; $0.name = "my-mac" }]
+            $0.sessions = [session("a", .idle, at: 1), session("b", .working, at: 2)]
+            $0.interactions = [.with { $0.id = "i1"; $0.state = .pending; $0.createdAtMs = 5 }]
+        })
+        #expect(f.rev == 3)
+        #expect(f.sessions.count == 2)
+        #expect(f.pending.map(\.id) == ["i1"])
+
+        f = f.applying(.with {
+            $0.rev = 4
+            $0.sessions = [session("c", .needsYou, at: 0)]
+            $0.deleted = [.with { $0.kind = "session"; $0.key = "my-mac/native/a" }]
+            $0.interactions = [.with { $0.id = "i1"; $0.state = .resolved }]
+        })
+        #expect(f.rev == 4)
+        #expect(f.sortedSessions.map(\.ref.sessionID) == ["c", "b"])
+        #expect(f.pending.isEmpty)
+
+        // A full update starts over.
+        f = f.applying(.with { $0.rev = 9; $0.full = true })
+        #expect(f.sessions.isEmpty && f.machines.isEmpty && f.rev == 9)
+    }
+
+    @Test func roundTripsThroughTheCache() throws {
+        let f = Fleet().applying(.with {
+            $0.rev = 7
+            $0.full = true
+            $0.sessions = [session("a", .unread, at: 1)]
+        })
+        let data: Data = try f.toUpdate().serializedBytes()
+        #expect(Fleet().applying(try .init(serializedBytes: data)) == f)
+    }
+}

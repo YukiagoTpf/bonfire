@@ -1,0 +1,81 @@
+# Bonfire for iPhone and iPad. The Xcode project is generated from this
+# file and not committed: run `xcodegen` here (docs/m2.md).
+name: Bonfire
+options:
+  bundleIdPrefix: app.bonfire
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+packages:
+  SwiftProtobuf:
+    url: https://github.com/apple/swift-protobuf
+    exactVersion: 1.39.0
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+configFiles:
+  # Your team and bundle id (not committed); see Signing.example.xcconfig.
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+targets:
+  Bonfire:
+    type: application
+    platform: iOS
+    sources:
+      - path: Bonfire
+    dependencies:
+      - package: SwiftProtobuf
+    info:
+      path: Bonfire/Info.plist
+      properties:
+        CFBundleDisplayName: Bonfire
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: 扫描 hub 显示的配对二维码
+        CFBundleURLTypes:
+          - CFBundleURLName: app.bonfire
+            CFBundleURLSchemes: [bonfire]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BONFIRE_BUNDLE_ID)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+  BonfireTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [BonfireTests]
+    dependencies:
+      - target: Bonfire
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+  # Drives the app from the command line for manual checks (see Driver.swift).
+  BonfireUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [BonfireUITests]
+    dependencies:
+      - target: Bonfire
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Bonfire
+schemes:
+  Bonfire:
+    build:
+      targets:
+        Bonfire: all
+        BonfireTests: [test]
+        BonfireUITests: [test]
+    test:
+      targets: [BonfireTests, BonfireUITests]

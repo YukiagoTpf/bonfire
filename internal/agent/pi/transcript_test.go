@@ -1,10 +1,16 @@
 package pi
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -135,5 +141,40 @@ func TestTranscriptResume(t *testing.T) {
 	b, _ := OpenTranscript(path, hist, cursor).Read(1 << 30)
 	if !b.Reset || len(b.Items) == 0 {
 		t.Fatalf("branch while away: reset=%v items=%d", b.Reset, len(b.Items))
+	}
+}
+
+// An image Pi's read tool looked at: the tool's result carries it.
+func TestToolResultImage(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 5, 2))
+	var buf bytes.Buffer
+	png.Encode(&buf, img)
+	data := base64.StdEncoding.EncodeToString(buf.Bytes())
+	lines := []string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-11-01T10:00:00Z","cwd":"/home/me/proj"}`,
+		`{"type":"message","id":"a","parentId":null,"timestamp":"2026-11-01T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"What color?"}]}}`,
+		`{"type":"message","id":"b","parentId":"a","timestamp":"2026-11-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"/home/me/red.png"}}],"stopReason":"toolUse"}}`,
+		`{"type":"message","id":"c","parentId":"b","timestamp":"2026-11-01T10:00:01Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"read","content":[{"type":"text","text":"Read image file [image/png]"},{"type":"image","data":"` + data + `","mimeType":"image/png"}],"isError":false}}`,
+	}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	b, err := OpenTranscript(path, "", "").Read(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var im *pb.Image
+	for _, it := range b.Items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_IMAGE {
+			if it.ToolUseId != "c1" {
+				t.Fatalf("image of tool %q", it.ToolUseId)
+			}
+			im = it.GetImage()
+		}
+	}
+	if im.GetWidth() != 5 || im.GetHeight() != 2 || im.GetBlobId() != agent.BlobID(buf.Bytes()) {
+		t.Fatalf("image %v", im)
+	}
+	if blob, ok := b.Blobs[im.GetBlobId()]; !ok || !bytes.Equal(blob.Data, buf.Bytes()) || blob.Mime != "image/png" {
+		t.Fatalf("blobs %v", b.Blobs)
 	}
 }

@@ -7,12 +7,14 @@ package pi
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,6 +137,14 @@ func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
 		t.last = e.ID
 		items, _ := parseLine(line, off, meta)
 		batch.Items = append(batch.Items, items...)
+		if slices.ContainsFunc(items, func(it *pb.Item) bool { return it.Kind == pb.ItemKind_ITEM_KIND_IMAGE }) {
+			for id, b := range lineImages(line) {
+				if batch.Blobs == nil {
+					batch.Blobs = map[string]agent.Blob{}
+				}
+				batch.Blobs[id] = b
+			}
+		}
 	}
 	batch.Cursor = t.Cursor()
 	if !proto.Equal(meta, &pb.SessionMeta{}) {
@@ -260,6 +270,8 @@ type block struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
 	MimeType  string          `json:"mimeType"`
+	// An image's bytes, base64.
+	Data string `json:"data"`
 }
 
 // parseLine turns one session entry into items. A turn starts with a user
@@ -373,6 +385,10 @@ func parseMessage(m *message, add func(*pb.Item)) {
 	case "toolResult":
 		text, _ := content(m.Content)
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: m.ToolCallID, Text: text, IsError: m.IsError})
+		// An image the agent looked at (its read tool takes images).
+		for _, b := range images(m.Content) {
+			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_IMAGE, Role: pb.Role_ROLE_USER, ToolUseId: m.ToolCallID, Image: agent.Image(b.Mime, b.Data)})
+		}
 	case "bashExecution":
 		failed := m.ExitCode != nil && *m.ExitCode != 0
 		add(agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: m.Command}.Apply(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE,
@@ -383,6 +399,39 @@ func parseMessage(m *message, add func(*pb.Item)) {
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "extension", Text: t})
 		}
 	}
+}
+
+// images decodes the image blocks of a message's content.
+func images(raw json.RawMessage) []agent.Blob {
+	var blocks []block
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil
+	}
+	var out []agent.Blob
+	for _, b := range blocks {
+		if b.Type != "image" || b.Data == "" {
+			continue
+		}
+		if data, err := base64.StdEncoding.DecodeString(b.Data); err == nil {
+			out = append(out, agent.Blob{Mime: b.MimeType, Data: data})
+		}
+	}
+	return out
+}
+
+// lineImages returns the images of a session entry, by blob id.
+func lineImages(line []byte) map[string]agent.Blob {
+	var e struct {
+		Message *message `json:"message"`
+	}
+	if json.Unmarshal(line, &e) != nil || e.Message == nil {
+		return nil
+	}
+	out := map[string]agent.Blob{}
+	for _, b := range images(e.Message.Content) {
+		out[agent.BlobID(b.Data)] = b
+	}
+	return out
 }
 
 // content reads a string or a list of text and image blocks.

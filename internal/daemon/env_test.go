@@ -438,3 +438,16 @@ func TestSessionInTwoPanesIsNotTracked(t *testing.T) {
 	env.Kick()
 	waitFor(t, "tracked again", func() bool { return env.sessionInPane("w1:p1") == "codex:s1" })
 }
+
+// The panes Bonfire started agents in outlive a restart of the daemon.
+func TestKeepLaunches(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launched-panes.json")
+	r := newHookRig(t)
+	r.env.KeepLaunches(path)
+	r.env.expectLaunch("pi:s9", "pi", "w1:p1")
+	again := newHookRig(t)
+	again.env.KeepLaunches(path)
+	if got := again.env.launchedSession("w1:p1"); got != "s9" {
+		t.Fatalf("after a restart: %q", got)
+	}
+}

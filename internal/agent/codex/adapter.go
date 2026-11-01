@@ -43,10 +43,9 @@ func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 // ExitCommand: /quit.
 func (a *Adapter) ExitCommand() string { return "/quit" }
 
-// ImagesInTranscript: a pasted image path becomes an attachment, but the
-// transcript is not read for it, so the note names it too
-// (agent.PastedImages).
-func (a *Adapter) ImagesInTranscript() bool { return false }
+// ImagesInTranscript: a pasted image path becomes an attachment, and the
+// rollout keeps the image (agent.PastedImages).
+func (a *Adapter) ImagesInTranscript() bool { return true }
 
 // Launch returns the launcher's command, with `resume <id>` to continue a
 // session. Codex cannot be told a session id up front, and gets no hooks in

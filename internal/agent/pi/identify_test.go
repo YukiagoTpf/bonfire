@@ -38,21 +38,26 @@ func TestIdentify(t *testing.T) {
 	procs := &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 0, Name: "node", Argv0: "pi"}}}
 
 	pane := &herdr.Pane{PaneID: "w1:p1", Agent: "pi", Cwd: "/home/me/proj"}
-	id, err := Identify(dir, pane, procs)
+	id, err := Identify(dir, pane, procs, nil)
 	if err != nil || id.SessionID != "s-new" || id.Transcript != latest {
 		t.Fatalf("by directory: %+v %v", id, err)
 	}
+	// A session Bonfire started beside it, in another pane, is not this
+	// pane's, though it was written last.
+	if id, _ := Identify(dir, pane, procs, map[string]bool{"s-new": true}); id.SessionID != "s-old" {
+		t.Fatalf("beside a session started by Bonfire: %+v", id)
+	}
 	// herdr's report counts only for the pane's own directory.
 	pane.AgentSession = &herdr.AgentSession{Agent: "pi", Kind: "path", Value: other}
-	if id, _ := Identify(dir, pane, procs); id.SessionID != "s-new" {
+	if id, _ := Identify(dir, pane, procs, nil); id.SessionID != "s-new" {
 		t.Fatalf("a report from another directory must be ignored: %+v", id)
 	}
 	pane = &herdr.Pane{PaneID: "w1:p2", Agent: "pi", Cwd: "/home/me/other", AgentSession: &herdr.AgentSession{Agent: "pi", Kind: "id", Value: "s-other"}}
-	if id, _ := Identify(dir, pane, procs); id.SessionID != "s-other" || id.Transcript != other {
+	if id, _ := Identify(dir, pane, procs, nil); id.SessionID != "s-other" || id.Transcript != other {
 		t.Fatalf("report: %+v", id)
 	}
 	// Before the first message there is no file.
-	id, err = Identify(dir, &herdr.Pane{PaneID: "w1:p3", Agent: "pi", Cwd: "/home/me/fresh"}, procs)
+	id, err = Identify(dir, &herdr.Pane{PaneID: "w1:p3", Agent: "pi", Cwd: "/home/me/fresh"}, procs, nil)
 	if err != nil || !id.Provisional || id.SessionID != "pane-w1:p3" {
 		t.Fatalf("provisional: %+v %v", id, err)
 	}

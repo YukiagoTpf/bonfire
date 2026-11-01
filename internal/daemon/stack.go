@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -72,6 +73,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	hc := herdr.New(sock)
 	s := &stack{env: NewEnv(id, NewHerdrHost(hc), adapters, log), files: NewFiles(home)}
 	s.env.files = s.files
+	s.env.KeepLaunches(filepath.Join(home, "launched-panes.json"))
 	s.ix = NewInteractions(s.env, adapters, log)
 	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)

@@ -91,6 +91,15 @@ var (
 	ErrNoSuchOption = errors.New("no such option")
 )
 
+// IdentifyAmong is implemented by agents that may find a pane's session as
+// the newest one written in its directory (Pi): sessions other panes are
+// known to run (Bonfire started them with their ids) are not taken, so a
+// session started beside another in the same directory is not taken for
+// both.
+type IdentifyAmong interface {
+	IdentifyAmong(pane *herdr.Pane, info *herdr.ProcessInfo, taken map[string]bool) (*Identity, error)
+}
+
 // LiveText is implemented by agents whose screen shows an answer as it is
 // written, before it reaches the transcript (docs/protocol.md §6.4).
 type LiveText interface {

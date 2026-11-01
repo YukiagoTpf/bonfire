@@ -2,8 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -55,8 +58,10 @@ type Env struct {
 	watched   []string
 	expected  map[string]string // session id or "pane:<id>" -> launcher, for our launches
 	ambiguous map[string]bool   // sessions seen in more than one pane
-	// Agent session id of each pane we launched an agent in.
-	paneSession map[string]string
+	// Agent session id of each pane we launched an agent in, kept in
+	// launchesFile ("" keeps it in memory only) across restarts.
+	paneSession  map[string]string
+	launchesFile string
 	// Keeps transcript images and files sent from phones; nil keeps none.
 	files *Files
 }
@@ -268,6 +273,11 @@ func (e *Env) reconcile(ctx context.Context) {
 		tabs[t.TabID] = t.Label
 	}
 
+	// The sessions Bonfire started, by pane: known by their ids.
+	e.mu.Lock()
+	launched := maps.Clone(e.paneSession)
+	e.mu.Unlock()
+
 	// Identify sessions outside the lock: it reads process info and files.
 	var found []paneInfo
 	for _, p := range snap.Panes {
@@ -280,7 +290,18 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.log.Debug("process info failed", "pane", p.PaneID, "err", err)
 			continue
 		}
-		id, err := ad.Identify(&p, info)
+		var id *agent.Identity
+		if among, ok := ad.(agent.IdentifyAmong); ok {
+			taken := map[string]bool{}
+			for pane, sid := range launched {
+				if pane != p.PaneID {
+					taken[sid] = true
+				}
+			}
+			id, err = among.IdentifyAmong(&p, info, taken)
+		} else {
+			id, err = ad.Identify(&p, info)
+		}
 		if err != nil {
 			e.log.Debug("identify failed", "pane", p.PaneID, "err", err)
 			continue
@@ -370,10 +391,15 @@ func (e *Env) reconcile(ctx context.Context) {
 			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, "", "")
 		}
 	}
+	gone := false
 	for pane := range e.paneSession {
 		if !inSnapshot[pane] {
 			delete(e.paneSession, pane)
+			gone = true
 		}
+	}
+	if gone {
+		e.saveLaunchesLocked()
 	}
 	for sid := range ambiguous {
 		if !e.ambiguous[sid] {
@@ -757,6 +783,32 @@ func (e *Env) sessionInPane(paneID string) string {
 	return ""
 }
 
+// KeepLaunches keeps the panes Bonfire started agents in, with their
+// session ids, in path, and reads what a previous run kept: after a
+// restart, a session started beside another in the same directory is
+// still told from it (agent.IdentifyAmong).
+func (e *Env) KeepLaunches(path string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.launchesFile = path
+	if b, err := os.ReadFile(path); err == nil {
+		var kept map[string]string
+		if json.Unmarshal(b, &kept) == nil {
+			maps.Copy(e.paneSession, kept)
+		}
+	}
+}
+
+func (e *Env) saveLaunchesLocked() {
+	if e.launchesFile == "" {
+		return
+	}
+	b, _ := json.Marshal(e.paneSession)
+	if err := os.WriteFile(e.launchesFile, b, 0o600); err != nil {
+		e.log.Debug("launches not kept", "err", err)
+	}
+}
+
 // expectLaunch remembers which launcher started a session we launched, and
 // in which pane: an agent that writes nothing before its first message (Pi)
 // is known by that id until its file appears.
@@ -766,6 +818,7 @@ func (e *Env) expectLaunch(sessionID, launcher, paneID string) {
 	if paneID != "" {
 		if _, agentID, ok := strings.Cut(sessionID, ":"); ok {
 			e.paneSession[paneID] = agentID
+			e.saveLaunchesLocked()
 		}
 	}
 	if s := e.sessions[sessionID]; s != nil {

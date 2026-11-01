@@ -22,7 +22,11 @@ var _ agent.Adapter = (*Adapter)(nil)
 func (a *Adapter) Kind() string { return "pi" }
 
 func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Identity, error) {
-	id, err := Identify(a.SessionsDir, pane, info)
+	return a.IdentifyAmong(pane, info, nil)
+}
+
+func (a *Adapter) IdentifyAmong(pane *herdr.Pane, info *herdr.ProcessInfo, taken map[string]bool) (*agent.Identity, error) {
+	id, err := Identify(a.SessionsDir, pane, info, taken)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +85,9 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	}
 	if req.Effort != "" {
 		argv = append(argv, "--thinking", req.Effort)
+	}
+	if req.ShareCommand != "" {
+		argv = append(argv, "--append-system-prompt", agent.ShareHint(req.ShareCommand))
 	}
 	return &agent.LaunchSpec{Argv: argv, Env: req.Launcher.Env, SessionID: sid}, nil
 }

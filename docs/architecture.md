@@ -211,7 +211,7 @@ type Adapter interface {
 | 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 对话记录里 assistant 消息的 `stopReason` 不是 `toolUse`。被打断记成 `error`，错误信息带 "aborted"（1.4.0） |
 | 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/--<目录>--/<时间>_<会话 id>.jsonl`，第一条消息时才创建。树形结构：只报当前分支（最后一条往上到根），用户切换分支时从头重报 |
 | 谁答的 | 对话记录里的 `permissionDecision.source`：`hook` 是 hook 答的，`user_temporary` 是电脑上答的 | | |
-| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id **只作参考**，目录对得上才用（见下面的要点）；否则找窗格目录里、Codex 进程启动后写过的最新对话记录。第一轮开始前还没有对话记录，先用临时 id，出现后改名 | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
+| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id **只作参考**，目录对得上才用（见下面的要点）；否则找窗格目录里、Codex 进程启动后写过的最新对话记录。第一轮开始前还没有对话记录，先用临时 id，出现后改名 | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件，跳过 Bonfire 在别的窗格里启动的会话（它们的 id 记在 `~/.bonfire/launched-panes.json`，daemon 重启也不丢）；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
 
 几个要点：
 

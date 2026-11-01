@@ -76,8 +76,8 @@ func FindTranscript(dir, cwd, sessionID string) (string, error) {
 }
 
 // FindByCwd returns the most recently written session of a directory that
-// changed since `since`.
-func FindByCwd(dir, cwd string, since time.Time) (path, sessionID string, err error) {
+// changed since `since`, other than those taken.
+func FindByCwd(dir, cwd string, since time.Time, taken map[string]bool) (path, sessionID string, err error) {
 	files, _ := filepath.Glob(filepath.Join(dir, projectDir(cwd), "*.jsonl"))
 	type cand struct {
 		path string
@@ -91,7 +91,7 @@ func FindByCwd(dir, cwd string, since time.Time) (path, sessionID string, err er
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
 	for _, c := range cands {
-		if h, err := readHeader(c.path); err == nil && sameDir(h.Cwd, cwd) {
+		if h, err := readHeader(c.path); err == nil && sameDir(h.Cwd, cwd) && !taken[h.ID] {
 			return c.path, h.ID, nil
 		}
 	}
@@ -135,8 +135,9 @@ type Identity struct {
 
 // Identify maps a pane to its Pi session: herdr's report (with herdr's Pi
 // integration) if its directory matches the pane's, then the newest session
-// written in the pane's directory since the process started.
-func Identify(dir string, pane *herdr.Pane, info *herdr.ProcessInfo) (*Identity, error) {
+// written in the pane's directory since the process started, but for those
+// taken by other panes.
+func Identify(dir string, pane *herdr.Pane, info *herdr.ProcessInfo, taken map[string]bool) (*Identity, error) {
 	id := &Identity{Cwd: pane.ForegroundCwd, PID: PiPID(info)}
 	if id.Cwd == "" {
 		id.Cwd = pane.Cwd
@@ -158,7 +159,7 @@ func Identify(dir string, pane *herdr.Pane, info *herdr.ProcessInfo) (*Identity,
 	if started := proc.StartTime(id.PID); !started.IsZero() {
 		since = started.Add(-5 * time.Second)
 	}
-	if path, sid, err := FindByCwd(dir, id.Cwd, since); err == nil {
+	if path, sid, err := FindByCwd(dir, id.Cwd, since, taken); err == nil {
 		id.SessionID, id.Transcript = sid, path
 		return id, nil
 	}

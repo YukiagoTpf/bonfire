@@ -6,10 +6,12 @@ package codex
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -33,7 +35,10 @@ type Transcript struct {
 // OpenTranscript prepares to read path. If history matches the file, reading
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
-	return &Transcript{Reader: jsonl.Open(path, "x1", history, cursor, (&steering{}).parse)}
+	s := &steering{}
+	r := jsonl.Open(path, "x1", history, cursor, s.parse)
+	r.Images = s.images
+	return &Transcript{Reader: r}
 }
 
 // Read returns new items. The session's title is its first prompt, as
@@ -203,10 +208,38 @@ type item struct {
 // message is recorded in the same turn as one more user message, with no
 // mark (docs/features.md §3.2). The second and later user messages of a
 // turn are marked queued, so they show as taken in mid-turn.
-type steering struct{ inTurn, prompted bool }
+//
+// It also carries the images a prompt came with. Codex writes them, as it
+// sent them, into the model's copy of the message (a response_item), and
+// then the message as the user wrote it (item_completed), "[Image #1]"
+// where each image went: the images follow the prompt's words.
+type steering struct {
+	inTurn, prompted bool
+	pending          []agent.Blob          // images of the next prompt
+	blobs            map[string]agent.Blob // of the line just parsed
+}
 
 func (s *steering) parse(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
+	if imgs := promptImages(line); imgs != nil {
+		s.pending = imgs
+		return nil, ""
+	}
 	items, title := parseLine(line, off, meta)
+	for i, it := range items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && len(s.pending) > 0 {
+			var imgs []*pb.Item
+			s.blobs = map[string]agent.Blob{}
+			for k, b := range s.pending {
+				img := agent.Image(b.Mime, b.Data)
+				s.blobs[img.BlobId] = b
+				imgs = append(imgs, &pb.Item{Kind: pb.ItemKind_ITEM_KIND_IMAGE, Role: pb.Role_ROLE_USER, Image: img,
+					TsMs: it.TsMs, Source: fmt.Sprintf("%s.i%d", it.Source, k)})
+			}
+			s.pending = nil
+			items = slices.Insert(items, i+1, imgs...)
+			break
+		}
+	}
 	for _, it := range items {
 		switch {
 		case it.TurnStart:
@@ -221,6 +254,53 @@ func (s *steering) parse(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.It
 		}
 	}
 	return items, title
+}
+
+// images hands over the images of the line just parsed.
+func (s *steering) images([]byte) map[string]agent.Blob {
+	b := s.blobs
+	s.blobs = nil
+	return b
+}
+
+var imageRef = regexp.MustCompile(`\[Image #\d+\]`)
+
+// promptImages reads the images of a user's message in the model's copy
+// (data: URLs); nil for any other line.
+func promptImages(line []byte) []agent.Blob {
+	if !bytes.Contains(line, []byte(`"input_image"`)) || !bytes.Contains(line, []byte(`"response_item"`)) {
+		return nil
+	}
+	var r struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type    string `json:"type"`
+			Role    string `json:"role"`
+			Content []struct {
+				Type     string `json:"type"`
+				ImageURL string `json:"image_url"`
+			} `json:"content"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &r) != nil || r.Type != "response_item" || r.Payload.Type != "message" || r.Payload.Role != "user" {
+		return nil
+	}
+	var out []agent.Blob
+	for _, c := range r.Payload.Content {
+		if c.Type != "input_image" {
+			continue
+		}
+		head, data, ok := strings.Cut(c.ImageURL, ",")
+		mime, b64 := strings.CutPrefix(head, "data:")
+		mime, base := strings.CutSuffix(mime, ";base64")
+		if !ok || !b64 || !base {
+			continue
+		}
+		if raw, err := base64.StdEncoding.DecodeString(data); err == nil {
+			out = append(out, agent.Blob{Mime: mime, Data: raw})
+		}
+	}
+	return out
 }
 
 // questionReplyTag starts the user message that answers a question Codex
@@ -363,6 +443,10 @@ func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
 	switch it.Type {
 	case "UserMessage":
 		t := joinText(it.Content)
+		if slices.ContainsFunc(it.Content, func(c text) bool { return c.Type == "local_image" }) {
+			// "[Image #1]" where an image went; the images follow.
+			t = strings.TrimSpace(imageRef.ReplaceAllString(t, ""))
+		}
 		if strings.HasPrefix(t, questionReplyTag) {
 			// Always mid-turn: the turn waited for this answer.
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: questionReply(t), Queued: true})

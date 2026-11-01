@@ -34,10 +34,18 @@ final class Updates {
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     static let build = Int64(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+    /// The packages are for devices, not the simulator.
+    static let installable: Bool = {
+        #if targetEnvironment(simulator)
+        false
+        #else
+        true
+        #endif
+    }()
 
     /// Asks the hubs, at most once an hour unless forced.
     func check(_ hubs: Hubs, force: Bool = false) async {
-        if checking || (!force && checked.map { Date().timeIntervalSince($0) < 3600 } == true) { return }
+        if !Self.installable || checking || (!force && checked.map { Date().timeIntervalSince($0) < 3600 } == true) { return }
         checking = true
         defer { checking = false }
         var best: Offer?

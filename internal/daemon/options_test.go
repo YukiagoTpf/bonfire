@@ -50,3 +50,33 @@ func TestNewConversation(t *testing.T) {
 		t.Fatalf("sent %q", got)
 	}
 }
+
+func TestSetPermissionMode(t *testing.T) {
+	r := newActionRig(t)
+	next := map[string]string{"mode_manual": "mode_accept", "mode_accept": "mode_plan", "mode_plan": "mode_auto", "mode_auto": "mode_manual"}
+	at := "mode_manual"
+	r.host.setScreen("w1:p1", screenOf(t, at))
+	r.host.onKeys = func(pane string, keys []string) {
+		if keys[0] == "shift+tab" {
+			at = next[at]
+			r.host.setScreen(pane, screenOf(t, at))
+		}
+	}
+	r.host.setStatus("w1:p1", herdr.StatusIdle)
+	r.env.Kick()
+	waitFor(t, "idle", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusIdle })
+
+	if err := r.act.SetSessionOptions(r.ctx, &pb.SetSessionOptions{Session: s1, PermissionMode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	if at != "mode_plan" || countPrefix(r.host.sentLog(), "keys w1:p1 shift+tab") != 2 {
+		t.Fatalf("at %s after %q", at, r.host.sentLog())
+	}
+	// Reported before the transcript says it.
+	r.env.mu.Lock()
+	m := r.env.sessions["claude:s1"].meta
+	r.env.mu.Unlock()
+	if m.GetPermissionMode() != "plan" {
+		t.Fatalf("meta %v", m)
+	}
+}

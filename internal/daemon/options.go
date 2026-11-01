@@ -16,14 +16,22 @@ import (
 // the agent like a message, so the same checks come first, and only while
 // the agent waits.
 
-// SetSessionOptions changes a session's thinking effort or model, for that
-// session only.
+// SetSessionOptions changes a session's thinking effort, model or
+// permission mode, for that session only.
 func (a *Actions) SetSessionOptions(ctx context.Context, m *pb.SetSessionOptions) error {
-	opts, d, done, err := a.options(ctx, m.GetSession().GetSessionId())
+	sid := m.GetSession().GetSessionId()
+	_, ad, _, _ := a.env.lookup(sid)
+	opts, _ := ad.(agent.Options)
+	perms, _ := ad.(agent.Permissions)
+	if ad != nil && ((m.GetEffort() != "" || m.GetModel() != "") && opts == nil || m.GetPermissionMode() != "" && perms == nil) {
+		return protocol.Errorf(protocol.CodeUnsupported, "this agent's settings cannot be changed from here yet")
+	}
+	paneID, done, err := a.ready(ctx, sid)
 	if err != nil {
 		return err
 	}
 	defer done()
+	d := paneDriver{a.env.host, paneID}
 	if e := m.GetEffort(); e != "" {
 		if err := opts.SetEffort(ctx, d, e); err != nil {
 			return optionError(err)
@@ -33,6 +41,13 @@ func (a *Actions) SetSessionOptions(ctx context.Context, m *pb.SetSessionOptions
 		if err := opts.SetModel(ctx, d, model); err != nil {
 			return optionError(err)
 		}
+	}
+	if mode := m.GetPermissionMode(); mode != "" {
+		if err := perms.SetPermissionMode(ctx, d, mode); err != nil {
+			return optionError(err)
+		}
+		// The transcript says so only with the next prompt.
+		a.env.noteMeta(sid, &pb.SessionMeta{PermissionMode: mode})
 	}
 	return nil
 }

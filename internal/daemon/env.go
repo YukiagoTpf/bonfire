@@ -80,6 +80,9 @@ type session struct {
 	tr         agent.Transcript
 	synced     bool   // the hub's cursor for this session is known
 	prevCursor string // cursor the hub holds
+	// Settings seen on screen before the transcript says them (a
+	// permission mode switched), sent with the next report.
+	meta *pb.SessionMeta
 	answers    int    // assistant texts reported, for LiveTails
 }
 
@@ -526,6 +529,17 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			e.log.Debug("read transcript failed", "session", s.id, "err", err)
 			return
 		}
+		e.mu.Lock()
+		seen := s.meta
+		s.meta = nil
+		e.mu.Unlock()
+		if seen != nil {
+			// The screen is newer than any line just read.
+			if b.Meta == nil {
+				b.Meta = &pb.SessionMeta{}
+			}
+			proto.Merge(b.Meta, seen)
+		}
 		if b.Title != "" {
 			e.mu.Lock()
 			if s.title != b.Title {
@@ -550,6 +564,9 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 		if err := up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: rep}}); err != nil {
 			// Re-read the same lines next time.
 			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, rep.History, s.prevCursor)
+			if seen != nil {
+				e.noteMeta(s.id, seen)
+			}
 			return
 		}
 		s.prevCursor = b.Cursor
@@ -794,6 +811,20 @@ func (e *Env) dialogCandidates() []dialogCandidate {
 }
 
 // touch records that we just wrote to a session's pane.
+// noteMeta keeps settings seen on screen for the session's next report.
+func (e *Env) noteMeta(sessionID string, m *pb.SessionMeta) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions[sessionID]
+	if s == nil {
+		return
+	}
+	if s.meta == nil {
+		s.meta = &pb.SessionMeta{}
+	}
+	proto.Merge(s.meta, m)
+}
+
 func (e *Env) touch(sessionID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

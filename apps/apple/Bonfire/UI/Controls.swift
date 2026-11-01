@@ -67,7 +67,24 @@ struct ControlBar: View {
                             .disabled(!changeable)
                         }
                         if let p = permission(s.agent, s.permissionMode) {
-                            Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .ember : nil)
+                            let modes = permissionModes(s.agent)
+                            if modes.isEmpty {
+                                Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .ember : nil)
+                            } else {
+                                Menu {
+                                    Picker("Permissions", selection: Binding(get: { s.permissionMode }, set: { change(mode: $0) })) {
+                                        ForEach(modes, id: \.self) { mode in
+                                            if let m = permission(s.agent, mode) {
+                                                Label(m.name, systemImage: m.symbol).tag(mode)
+                                            }
+                                        }
+                                    }
+                                    .pickerStyle(.inline)
+                                } label: {
+                                    Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .ember : nil, menu: s.state != .working)
+                                }
+                                .disabled(s.state == .working)
+                            }
                         }
                         if s.contextWindow > 0 {
                             Button { showUsage = true } label: {
@@ -82,6 +99,14 @@ struct ControlBar: View {
                                     .presentationDetents([.medium, .large])
                             }
                         }
+                        // Nearly full: compacting is one tap away.
+                        if contextFraction(s.contextTokens, s.contextWindow) >= 0.9 && s.state != .working {
+                            Button { compact() } label: {
+                                Chip(symbol: "arrow.down.right.and.arrow.up.left", text: "压缩", tint: StateTone.needsYou.text)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(changing)
+                        }
                         if changing { ProgressView().controlSize(.small) }
                     }
                     .padding(.vertical, 1)
@@ -93,6 +118,27 @@ struct ControlBar: View {
             .sensoryFeedback(.success, trigger: done)
             .animation(.snappy, value: changing)
             .animation(.snappy, value: error)
+        }
+    }
+
+    private func change(mode: String) {
+        guard mode != session.permissionMode, !changing else { return }
+        changing = true
+        error = nil
+        Task {
+            let err = await model.setOptions(permissionMode: mode)
+            changing = false
+            if let err { error = err } else { done += 1 }
+        }
+    }
+
+    private func compact() {
+        changing = true
+        error = nil
+        Task {
+            let err = await model.compact()
+            changing = false
+            if let err { error = err } else { done += 1 }
         }
     }
 
@@ -396,6 +442,12 @@ func modelName(_ model: String) -> String {
 /// Whether the effort and model can be changed from here.
 func canChangeOptions(_ agent: String) -> Bool { agent == "claude" }
 
+/// The permission modes the app switches to, by the agent's names. Those
+/// that let everything through are chosen only when a session starts.
+func permissionModes(_ agent: String) -> [String] {
+    agent == "claude" ? ["default", "acceptEdits", "plan", "auto"] : []
+}
+
 /// The efforts each agent offers, as it names them.
 func effortLevels(_ agent: String) -> [String] {
     switch agent {
@@ -448,7 +500,7 @@ func permission(_ agent: String, _ mode: String) -> Permission? {
         }
     }
     switch mode {
-    case "default": return Permission(name: "default", symbol: "hand.raised")
+    case "default": return Permission(name: "manual", symbol: "hand.raised")
     case "acceptEdits": return Permission(name: "accept edits", symbol: "pencil.and.outline")
     case "plan": return Permission(name: "plan", symbol: "list.bullet.clipboard")
     case "auto": return Permission(name: "auto", symbol: "wand.and.stars")

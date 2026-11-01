@@ -796,6 +796,10 @@ public nonisolated struct Bonfire_V1_SetSessionOptions: Sendable {
 
   public var effort: String = String()
 
+  /// The agent's own name for it, as in SessionSummary.permission_mode
+  /// (Claude: "default", "acceptEdits", "plan", "auto").
+  public var permissionMode: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2214,7 +2218,7 @@ nonisolated extension Bonfire_V1_LauncherList: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Bonfire_V1_SetSessionOptions: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SetSessionOptions"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}model\0\u{1}effort\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2225,6 +2229,7 @@ nonisolated extension Bonfire_V1_SetSessionOptions: SwiftProtobuf.Message, Swift
       case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.model) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.effort) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.permissionMode) }()
       default: break
       }
     }
@@ -2244,6 +2249,9 @@ nonisolated extension Bonfire_V1_SetSessionOptions: SwiftProtobuf.Message, Swift
     if !self.effort.isEmpty {
       try visitor.visitSingularStringField(value: self.effort, fieldNumber: 3)
     }
+    if !self.permissionMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.permissionMode, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2251,6 +2259,7 @@ nonisolated extension Bonfire_V1_SetSessionOptions: SwiftProtobuf.Message, Swift
     if lhs._session != rhs._session {return false}
     if lhs.model != rhs.model {return false}
     if lhs.effort != rhs.effort {return false}
+    if lhs.permissionMode != rhs.permissionMode {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

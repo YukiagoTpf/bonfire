@@ -127,3 +127,45 @@ func TestMatchOption(t *testing.T) {
 		}
 	}
 }
+
+func TestSetPermissionMode(t *testing.T) {
+	cycle := map[string]string{"mode_auto": "mode_manual", "mode_manual": "mode_accept", "mode_accept": "mode_plan", "mode_plan": "mode_auto"}
+	for name, want := range map[string]string{"mode_auto": "auto", "mode_manual": "default", "mode_accept": "acceptEdits", "mode_plan": "plan"} {
+		d := &scripted{t: t, at: name}
+		if tx, _ := screenTexts(context.Background(), d); readMode(tx) != want {
+			t.Fatalf("%s reads as %q", name, readMode(tx))
+		}
+	}
+	// Shift+Tab steps round the cycle the screens were recorded in.
+	press := func(d *scripted) func(string) error {
+		return func(string) error { d.at = cycle[d.at]; return nil }
+	}
+	d := &cycling{scripted: scripted{t: t, at: "mode_auto"}}
+	d.press = press(&d.scripted)
+	if err := (Adapter{}).SetPermissionMode(context.Background(), d, "plan"); err != nil || d.at != "mode_plan" || len(d.keys) != 3 {
+		t.Fatalf("to plan: %v at %s after %v", err, d.at, d.keys)
+	}
+	// Not in this session's cycle: one round, back where it began.
+	d = &cycling{scripted: scripted{t: t, at: "mode_manual"}}
+	d.press = press(&d.scripted)
+	err := (Adapter{}).SetPermissionMode(context.Background(), d, "bypassPermissions")
+	if !errors.Is(err, agent.ErrNoSuchOption) || d.at != "mode_manual" || len(d.keys) != 4 {
+		t.Fatalf("bypass: %v at %s after %v", err, d.at, d.keys)
+	}
+}
+
+// cycling is a scripted screen where every key moves on.
+type cycling struct {
+	scripted
+	press func(string) error
+}
+
+func (c *cycling) Keys(_ context.Context, keys ...string) error {
+	for _, k := range keys {
+		c.keys = append(c.keys, k)
+		if err := c.press(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -224,8 +224,10 @@ final class SessionModel {
 
     /// Changes the thinking effort or the model for this session only. Nil
     /// on success, else why not.
-    func setOptions(effort: String = "", model: String = "") async -> String? {
-        await act(.with { $0.setSessionOptions = .with { $0.session = ref; $0.effort = effort; $0.model = model } })
+    func setOptions(effort: String = "", model: String = "", permissionMode: String = "") async -> String? {
+        await act(.with {
+            $0.setSessionOptions = .with { $0.session = ref; $0.effort = effort; $0.model = model; $0.permissionMode = permissionMode }
+        })
     }
 
     /// Asks the agent to compact its context.
@@ -263,6 +265,7 @@ final class SessionModel {
         guard let e = error as? HubError else { return error.localizedDescription }
         if let d = e.detail, case .refusal(let r)? = d.detail { return refusalText(r) }
         if e.code == "unsupported" { return "这个 agent 还不能在手机上改" }
+        if e.code == "invalid" { return "这个会话没有这个选项" }
         return e.message.isEmpty ? e.code : e.message
     }
 

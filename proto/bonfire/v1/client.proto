@@ -246,6 +246,9 @@ message SetSessionOptions {
   // A label from ModelList.
   string model = 2;
   string effort = 3;
+  // The agent's own name for it, as in SessionSummary.permission_mode
+  // (Claude: "default", "acceptEdits", "plan", "auto").
+  string permission_mode = 4;
 }
 
 // Asks the agent to compact its context. Reply: Ok.

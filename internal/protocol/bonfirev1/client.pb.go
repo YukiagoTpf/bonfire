@@ -1972,10 +1972,13 @@ type SetSessionOptions struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// A label from ModelList.
-	Model         string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
-	Effort        string `protobuf:"bytes,3,opt,name=effort,proto3" json:"effort,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Model  string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	Effort string `protobuf:"bytes,3,opt,name=effort,proto3" json:"effort,omitempty"`
+	// The agent's own name for it, as in SessionSummary.permission_mode
+	// (Claude: "default", "acceptEdits", "plan", "auto").
+	PermissionMode string `protobuf:"bytes,4,opt,name=permission_mode,json=permissionMode,proto3" json:"permission_mode,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SetSessionOptions) Reset() {
@@ -2025,6 +2028,13 @@ func (x *SetSessionOptions) GetModel() string {
 func (x *SetSessionOptions) GetEffort() string {
 	if x != nil {
 		return x.Effort
+	}
+	return ""
+}
+
+func (x *SetSessionOptions) GetPermissionMode() string {
+	if x != nil {
+		return x.PermissionMode
 	}
 	return ""
 }
@@ -2638,11 +2648,12 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\"B\n" +
 	"\fLauncherList\x122\n" +
-	"\tlaunchers\x18\x01 \x03(\v2\x14.bonfire.v1.LauncherR\tlaunchers\"s\n" +
+	"\tlaunchers\x18\x01 \x03(\v2\x14.bonfire.v1.LauncherR\tlaunchers\"\x9c\x01\n" +
 	"\x11SetSessionOptions\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x16\n" +
-	"\x06effort\x18\x03 \x01(\tR\x06effort\"_\n" +
+	"\x06effort\x18\x03 \x01(\tR\x06effort\x12'\n" +
+	"\x0fpermission_mode\x18\x04 \x01(\tR\x0epermissionMode\"_\n" +
 	"\aCompact\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\"\n" +
 	"\finstructions\x18\x02 \x01(\tR\finstructions\"C\n" +

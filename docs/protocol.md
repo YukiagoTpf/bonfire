@@ -416,7 +416,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 
 | 请求 | 应答 | 说明 |
 | --- | --- | --- |
-| `SetSessionOptions{session, effort, model}` | `Ok` | 只改这个会话，填了哪个改哪个。`model` 是 `ListModels` 给的名字 |
+| `SetSessionOptions{session, effort, model, permission_mode}` | `Ok` | 只改这个会话，填了哪个改哪个。`model` 是 `ListModels` 给的名字；`permission_mode` 用 agent 自己的叫法（和会话摘要里的一样） |
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的 |
 | `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
 | `NewConversation{session}` | `Ok` | 在同一个窗格里开新对话：Claude 发 `/clear`，Codex、Pi 发 `/new`。窗格里的新会话照常被发现，旧会话的摘要带 `continued_by` 指向它（第 6.1 节） |
@@ -424,6 +424,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
 - Claude 的做法：打开 `/effort`（滑杆）或 `/model`（列表），每按一次方向键读一次屏，确认到了目标再按 `s`，只用于这个会话（回车会存成用户的默认，不用）。选择器关掉、屏上出现「Set … (this session only)」才算成功，否则按 Esc 退出，回 `not_confirmed`。`ListModels` 读完列表就按 Esc。
+- Claude 的权限模式：按一次 Shift+Tab 读一次底栏（「⏵⏵ accept edits on」「⏸ manual mode on」），到目标为止。这个会话能用的模式才在循环里，转一圈没有就回 `invalid`，这时正好回到原来的模式。Claude 要到下一条消息才把新模式写进对话记录，所以切成功后 daemon 在下一次 `ItemsReport` 的 `meta` 里直接报新模式。
 - Codex、Pi 换强度和模型的做法还没在真机上核对，现在回 `unsupported`；压缩、新对话三家都能用。
 - 读模型列表、没选成就退出，Claude 都会在对话记录里留一条命令和一句「Kept model as …」「Cancelled」。daemon 把这句读成通知 `unchanged`，hub 照样用它结束这一轮，App 不显示这种什么都没改的轮次。
 

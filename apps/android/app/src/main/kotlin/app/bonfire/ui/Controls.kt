@@ -106,10 +106,33 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
     var models by remember { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
     var efforts by remember { mutableStateOf(false) }
+    var modesOpen by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val canChange = canChangeOptions(s.agent)
     val idle = s.state != SessionState.SESSION_STATE_WORKING
+
+    fun changeMode(mode: String) {
+        modesOpen = false
+        if (mode == s.permission_mode || changing) return
+        changing = true
+        error = null
+        scope.launch {
+            error = model.setOptions(permissionMode = mode)
+            changing = false
+            haptics.performHapticFeedback(if (error == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+        }
+    }
+
+    fun compact() {
+        changing = true
+        error = null
+        scope.launch {
+            error = model.compact()
+            changing = false
+            haptics.performHapticFeedback(if (error == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+        }
+    }
 
     fun change(effort: String) {
         efforts = false
@@ -154,7 +177,22 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
                 }
             }
             permission(s.agent, s.permission_mode)?.let { pm ->
-                Chip(pm.icon, pm.name, tint = if (pm.loud) p.ember else null, enabled = false) {}
+                val modes = permissionModes(s.agent)
+                Box {
+                    Chip(pm.icon, pm.name, tint = if (pm.loud) p.ember else null, menu = modes.isNotEmpty() && idle,
+                        enabled = modes.isNotEmpty() && idle) { modesOpen = true }
+                    DropdownMenu(modesOpen, onDismissRequest = { modesOpen = false }, containerColor = p.card) {
+                        for (mode in modes) {
+                            val m = permission(s.agent, mode) ?: continue
+                            DropdownMenuItem(
+                                text = { Text(m.name, fontWeight = if (mode == s.permission_mode) FontWeight.SemiBold else FontWeight.Normal) },
+                                leadingIcon = { Icon(m.icon, null) },
+                                trailingIcon = { if (mode == s.permission_mode) Icon(Icons.Rounded.Check, null, tint = p.ink) },
+                                onClick = { changeMode(mode) },
+                            )
+                        }
+                    }
+                }
             }
             if (s.context_window > 0) {
                 val f = contextFraction(s.context_tokens, s.context_window)
@@ -168,6 +206,10 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
                         }
                     },
                 )
+                // Nearly full: compacting is one tap away.
+                if (f >= 0.9 && idle) {
+                    Chip(Icons.Rounded.Compress, "压缩", tint = StatePalette.needsYou.text(), enabled = !changing) { compact() }
+                }
             }
             if (changing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = p.textTertiary)
         }
@@ -423,6 +465,12 @@ fun modelName(model: String): String {
 /** Whether the effort and model can be changed from here. */
 fun canChangeOptions(agent: String) = agent == "claude"
 
+/**
+ * The permission modes the app switches to, by the agent's names. Those
+ * that let everything through are chosen only when a session starts.
+ */
+fun permissionModes(agent: String): List<String> = if (agent == "claude") listOf("default", "acceptEdits", "plan", "auto") else emptyList()
+
 /** The efforts each agent offers, as it names them. */
 fun effortLevels(agent: String): List<String> = when (agent) {
     "codex" -> listOf("low", "medium", "high", "xhigh")
@@ -455,7 +503,7 @@ fun permission(agent: String, mode: String): Permission? {
         }
     }
     return when (mode) {
-        "default" -> Permission("default", Icons.Rounded.PanTool)
+        "default" -> Permission("manual", Icons.Rounded.PanTool)
         "acceptEdits" -> Permission("accept edits", Icons.Rounded.EditNote)
         "plan" -> Permission("plan", Icons.Rounded.Checklist)
         "auto" -> Permission("auto", Icons.Rounded.AutoAwesome)

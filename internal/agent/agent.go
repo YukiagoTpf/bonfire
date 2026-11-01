@@ -62,6 +62,14 @@ type Options interface {
 	Models(ctx context.Context, d Driver) ([]*pb.ModelOption, error)
 }
 
+// Permissions is implemented by agents whose permission mode can be
+// switched for a session from the keyboard (docs/features.md §3.10).
+type Permissions interface {
+	// SetPermissionMode takes the agent's own name for the mode, as its
+	// transcript writes it.
+	SetPermissionMode(ctx context.Context, d Driver, mode string) error
+}
+
 // Accounts is implemented by agents that can tell the accounts behind them
 // and their limits (a gateway with several), and which one each session
 // is on (docs/protocol.md §5.1).

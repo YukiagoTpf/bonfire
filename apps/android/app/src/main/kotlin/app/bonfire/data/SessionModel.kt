@@ -176,8 +176,8 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     }
 
     /** Changes the thinking effort or the model for this session only; null on success, else why not. */
-    suspend fun setOptions(effort: String = "", model: String = ""): String? =
-        act(Envelope(set_session_options = SetSessionOptions(session = ref, effort = effort, model = model)))
+    suspend fun setOptions(effort: String = "", model: String = "", permissionMode: String = ""): String? =
+        act(Envelope(set_session_options = SetSessionOptions(session = ref, effort = effort, model = model, permission_mode = permissionMode)))
 
     /** Asks the agent to compact its context. */
     suspend fun compact(): String? = act(Envelope(compact = Compact(session = ref)))
@@ -203,7 +203,11 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     }
 
     private fun reason(e: HubError): String = e.detail?.refusal?.let(::refusalText)
-        ?: if (e.code == "unsupported") "这个 agent 还不能在手机上改" else e.message ?: e.code
+        ?: when (e.code) {
+            "unsupported" -> "这个 agent 还不能在手机上改"
+            "invalid" -> "这个会话没有这个选项"
+            else -> e.message ?: e.code
+        }
 
     suspend fun markSeen() {
         runCatching { link.call(Envelope(mark_seen = MarkSeen(session = ref))) }

@@ -62,6 +62,8 @@ private struct OptionBox<Footer: View>: View {
     let options: [Option]
     var picked: Set<Int> = []
     let enabled: Bool
+    /// Rows a thumb hits easily: for questions taken one at a time.
+    var tall = false
     let onPick: (Int) -> Void
     @ViewBuilder var footer: Footer
 
@@ -96,7 +98,8 @@ private struct OptionBox<Footer: View>: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .padding(.horizontal, 12).padding(.vertical, tall ? 14 : 10)
+                    .frame(minHeight: tall ? 52 : 0)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -110,11 +113,14 @@ private struct OptionBox<Footer: View>: View {
 }
 
 extension OptionBox where Footer == EmptyView {
-    init(options: [Option], picked: Set<Int> = [], enabled: Bool, onPick: @escaping (Int) -> Void) {
-        self.init(options: options, picked: picked, enabled: enabled, onPick: onPick) { EmptyView() }
+    init(options: [Option], picked: Set<Int> = [], enabled: Bool, tall: Bool = false, onPick: @escaping (Int) -> Void) {
+        self.init(options: options, picked: picked, enabled: enabled, tall: tall, onPick: onPick) { EmptyView() }
     }
 }
 
+/// Questions one at a time (docs/ui-polish.md U4): a pick on a single
+/// choice moves on, "继续" or a swipe otherwise; after the last, a summary
+/// to check and submit. One single-choice question is answered by a tap.
 private struct QuestionsForm: View {
     let questions: [Bonfire_V1_Question]
     let busy: Bool
@@ -123,21 +129,42 @@ private struct QuestionsForm: View {
     @State private var picked: [[String]] = []
     @State private var texts: [String] = []
     @State private var writing: [Bool] = []
+    /// The question showing; questions.count is the summary.
+    @State private var page = 0
+    @State private var forward = true
 
     /// One single-choice question: a tap answers it.
     private var oneTap: Bool { questions.count == 1 && !questions[0].multiSelect }
+    private var paged: Bool { questions.count > 1 }
+
+    private func answered(_ i: Int) -> Bool {
+        !picked[i].isEmpty || !texts[i].trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             if picked.count == questions.count {
-                ForEach(Array(questions.enumerated()), id: \.offset) { i, q in question(i, q) }
-                let ready = questions.indices.allSatisfy { !picked[$0].isEmpty || !texts[$0].trimmingCharacters(in: .whitespaces).isEmpty }
-                if !oneTap || !texts[0].isEmpty {
-                    Button("提交回答") { submit(resolution()) }
-                        .answerStyle(primary: true).disabled(!ready || busy)
+                if paged { progress }
+                Group {
+                    if page < questions.count {
+                        question(page, questions[page])
+                    } else {
+                        summary
+                    }
                 }
+                .id(page)
+                .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                                        removal: .opacity))
+                actions
             }
         }
+        .animation(.snappy, value: page)
+        .contentShape(.rect)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { v in
+            guard paged, abs(v.translation.width) > abs(v.translation.height) else { return }
+            if v.translation.width < -60, page < questions.count, answered(page) { go(page + 1) }
+            if v.translation.width > 60, page > 0 { go(page - 1) }
+        })
         .onAppear {
             picked = questions.map { _ in [] }
             texts = questions.map { _ in "" }
@@ -145,30 +172,111 @@ private struct QuestionsForm: View {
         }
     }
 
+    private func go(_ p: Int) {
+        forward = p > page
+        page = p
+    }
+
+    private var progress: some View {
+        HStack(spacing: 8) {
+            if page > 0 {
+                Button("上一题", systemImage: "chevron.left") { go(page - 1) }
+                    .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).disabled(busy)
+            }
+            Text(page < questions.count ? "第 \(page + 1) / \(questions.count) 题" : "看一下再提交")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+            Spacer()
+            HStack(spacing: 4) {
+                ForEach(0...questions.count, id: \.self) { i in
+                    Capsule()
+                        .fill(i <= page ? Color.ink : Color(uiColor: .tertiarySystemFill))
+                        .frame(width: i == page ? 16 : 6, height: 6)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if !paged {
+            if !oneTap || !texts[0].isEmpty {
+                Button("提交回答") { submit(resolution()) }
+                    .answerStyle(primary: true).disabled(!answered(0) || busy)
+            }
+        } else if page < questions.count {
+            Button(page == questions.count - 1 ? "看一下再提交" : "继续") { go(page + 1) }
+                .answerStyle(primary: true).disabled(!answered(page) || busy)
+        } else {
+            Button("提交回答") { submit(resolution()) }
+                .answerStyle(primary: true).disabled(!questions.indices.allSatisfy(answered) || busy)
+        }
+    }
+
+    /// Each question with its answer; a tap goes back to change it.
+    private var summary: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
+                if i > 0 { Divider().padding(.leading, 12) }
+                Button { go(i) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(q.header.isEmpty ? q.question : q.header)
+                                .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            Text(answerText(i)).font(.subheadline).foregroundStyle(.primary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain).disabled(busy)
+            }
+        }
+        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
+    }
+
+    private func answerText(_ i: Int) -> String {
+        (picked[i].map(displayLabel) + [texts[i].trimmingCharacters(in: .whitespaces)].filter { !$0.isEmpty })
+            .joined(separator: "、")
+    }
+
     @ViewBuilder private func question(_ i: Int, _ q: Bonfire_V1_Question) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if !q.header.isEmpty { Text(q.header).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
             Text(q.question).font(.body)
-            let chosen = Set(q.options.indices.filter { picked[i].contains(q.options[$0].label) })
-            OptionBox(options: q.options.map { .init(label: $0.label, detail: $0.description_p) }, picked: chosen, enabled: !busy) { k in
-                let label = q.options[k].label
+            // The recommended one first; the answer keeps the words, not the place.
+            let order = q.options.indices.filter { isRecommended(q.options[$0].label) }
+                + q.options.indices.filter { !isRecommended(q.options[$0].label) }
+            let chosen = Set(order.indices.filter { picked[i].contains(q.options[order[$0]].label) })
+            OptionBox(options: order.map { .init(label: q.options[$0].label, detail: q.options[$0].description_p) },
+                      picked: chosen, enabled: !busy, tall: true) { k in
+                let label = q.options[order[k]].label
                 if q.multiSelect {
                     if let at = picked[i].firstIndex(of: label) { picked[i].remove(at: at) } else { picked[i].append(label) }
                 } else {
                     picked[i] = [label]
-                    if oneTap && texts[i].isEmpty { submit(resolution()) }
+                    if oneTap && texts[i].isEmpty {
+                        submit(resolution())
+                    } else if paged && texts[i].isEmpty {
+                        // Let the check show, then move on.
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(250))
+                            if page == i { go(i + 1) }
+                        }
+                    }
                 }
             } footer: {
                 Divider().padding(.leading, 48)
                 // "Something else": a row that turns into a field.
                 if writing[i] {
                     TextField("自己写答案", text: $texts[i], axis: .vertical)
-                        .font(.subheadline).padding(.horizontal, 12).padding(.vertical, 10)
+                        .font(.subheadline).padding(.horizontal, 12).padding(.vertical, 12)
                 } else {
                     Button { withAnimation(.snappy) { writing[i] = true } } label: {
                         Text("其他回答…").font(.subheadline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 48).padding(.vertical, 10)
+                            .padding(.leading, 48).padding(.vertical, 12)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain).disabled(busy)

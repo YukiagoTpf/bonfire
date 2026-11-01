@@ -1,13 +1,18 @@
 package app.bonfire.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +30,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,6 +72,7 @@ import bonfire.v1.PlanDecision
 import bonfire.v1.PlanMode
 import bonfire.v1.Question
 import bonfire.v1.Resolution
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -161,7 +173,12 @@ private data class OptionRow(val label: String, val detail: String)
  * while the answer keeps the original words.
  */
 @Composable
-private fun OptionBox(options: List<OptionRow>, picked: Set<Int>, enabled: Boolean, footer: @Composable (() -> Unit)? = null, onPick: (Int) -> Unit) {
+private fun OptionBox(
+    options: List<OptionRow>, picked: Set<Int>, enabled: Boolean,
+    // Rows a thumb hits easily: for questions taken one at a time.
+    tall: Boolean = false,
+    footer: @Composable (() -> Unit)? = null, onPick: (Int) -> Unit,
+) {
     val p = palette
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well)) {
         options.forEachIndexed { i, o ->
@@ -169,7 +186,8 @@ private fun OptionBox(options: List<OptionRow>, picked: Set<Int>, enabled: Boole
             val on = i in picked
             val circle by animateColorAsState(if (on) p.ink else p.chip, Motion.snappy(), label = "pick")
             Row(
-                Modifier.fillMaxWidth().clickable(enabled = enabled) { onPick(i) }.padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
+                Modifier.fillMaxWidth().heightIn(min = if (tall) 56.dp else 0.dp).clickable(enabled = enabled) { onPick(i) }
+                    .padding(horizontal = Space.l, vertical = if (tall) Space.l else Space.m + Space.xxs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(24.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) {
@@ -197,24 +215,73 @@ private fun OptionBox(options: List<OptionRow>, picked: Set<Int>, enabled: Boole
     }
 }
 
+/**
+ * Questions one at a time (docs/ui-polish.md U4): a pick on a single choice
+ * moves on, "继续" or a swipe otherwise; after the last, a summary to check
+ * and submit. One single-choice question is answered by a tap.
+ */
 @Composable
 private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (Resolution) -> Unit) {
     val p = palette
+    val scope = rememberCoroutineScope()
     val picked = remember(questions) { questions.map { mutableStateListOf<String>() } }
     val texts = remember(questions) { questions.map { mutableStateOf("") } }
     val writing = remember(questions) { questions.map { mutableStateOf(false) } }
+    // The question showing; questions.size is the summary.
+    var page by remember(questions) { mutableIntStateOf(0) }
     fun resolution() = Resolution(answers = Answers(answers = questions.mapIndexed { i, q ->
         Answer(question = q.question, selected = picked[i].toList(), text = texts[i].value)
     }))
+    fun answered(i: Int) = picked[i].isNotEmpty() || texts[i].value.isNotBlank()
     // One single-choice question: a tap answers it.
     val oneTap = questions.size == 1 && !questions[0].multi_select
-    questions.forEachIndexed { i, q ->
+    val paged = questions.size > 1
+
+    if (paged) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            if (page > 0) {
+                IconButton({ page-- }, enabled = !busy, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "上一题", modifier = Modifier.size(18.dp))
+                }
+            }
+            Text(
+                if (page < questions.size) "第 ${page + 1} / ${questions.size} 题" else "看一下再提交",
+                style = MaterialTheme.typography.labelLarge, color = p.textSecondary, modifier = Modifier.weight(1f),
+            )
+        }
+        val progress by animateFloatAsState((page + 1f) / (questions.size + 1), Motion.smooth(), label = "progress")
+        LinearProgressIndicator({ progress }, Modifier.fillMaxWidth(), color = p.ink, trackColor = p.chip)
+    }
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            val forward = targetState > initialState
+            (slideInHorizontally(Motion.smooth()) { if (forward) it / 3 else -it / 3 } + fadeIn(Motion.smooth()))
+                .togetherWith(fadeOut(Motion.snappy()))
+        },
+        modifier = Modifier.fillMaxWidth().pointerInput(paged) {
+            if (!paged) return@pointerInput
+            var dx = 0f
+            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+                if (dx < -120 && page < questions.size && answered(page)) page++
+                if (dx > 120 && page > 0) page--
+            }) { _, amount -> dx += amount }
+        },
+        label = "question",
+    ) { i ->
+        if (i >= questions.size) {
+            Summary(questions, { k -> picked[k].map(::displayLabel) + listOf(texts[k].value.trim()).filter { it.isNotEmpty() } }, enabled = !busy) { page = it }
+            return@AnimatedContent
+        }
+        val q = questions[i]
         Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
             if (q.header_.isNotBlank()) Text(q.header_, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
             Text(q.question, style = MaterialTheme.typography.bodyLarge)
-            val chosen = q.options.indices.filter { q.options[it].label in picked[i] }.toSet()
+            // The recommended one first; the answer keeps the words, not the place.
+            val order = q.options.indices.sortedBy { if (isRecommended(q.options[it].label)) 0 else 1 }
+            val chosen = order.indices.filter { q.options[order[it]].label in picked[i] }.toSet()
             OptionBox(
-                q.options.map { OptionRow(it.label, it.description) }, chosen, enabled = !busy,
+                order.map { OptionRow(q.options[it].label, q.options[it].description) }, chosen, enabled = !busy, tall = paged,
                 footer = {
                     // "Something else": a row that turns into a field.
                     if (writing[i].value) {
@@ -228,20 +295,54 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
                     }
                 },
             ) { k ->
-                val label = q.options[k].label
+                val label = q.options[order[k]].label
                 if (q.multi_select) {
                     if (label in picked[i]) picked[i].remove(label) else picked[i].add(label)
                 } else {
                     picked[i].clear()
                     picked[i].add(label)
-                    if (oneTap && texts[i].value.isBlank()) onSubmit(resolution())
+                    if (oneTap && texts[i].value.isBlank()) {
+                        onSubmit(resolution())
+                    } else if (paged && texts[i].value.isBlank()) {
+                        // Let the check show, then move on.
+                        scope.launch {
+                            delay(250)
+                            if (page == i) page = i + 1
+                        }
+                    }
                 }
             }
         }
     }
-    val ready = questions.indices.all { picked[it].isNotEmpty() || texts[it].value.isNotBlank() }
-    if (!oneTap || texts[0].value.isNotBlank()) {
-        Capsule("提交回答", { onSubmit(resolution()) }, emphasized = true, enabled = ready && !busy, busy = busy)
+    when {
+        !paged -> if (!oneTap || texts[0].value.isNotBlank()) {
+            Capsule("提交回答", { onSubmit(resolution()) }, emphasized = true, enabled = answered(0) && !busy, busy = busy)
+        }
+        page < questions.size ->
+            Capsule(if (page == questions.size - 1) "看一下再提交" else "继续", { page++ }, emphasized = true, enabled = answered(page) && !busy)
+        else ->
+            Capsule("提交回答", { onSubmit(resolution()) }, emphasized = true, enabled = questions.indices.all(::answered) && !busy, busy = busy)
+    }
+}
+
+/** Each question with its answer; a tap goes back to change it. */
+@Composable
+private fun Summary(questions: List<Question>, answer: (Int) -> List<String>, enabled: Boolean, onEdit: (Int) -> Unit) {
+    val p = palette
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well)) {
+        questions.forEachIndexed { i, q ->
+            if (i > 0) Hairline(start = Space.l)
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = enabled) { onEdit(i) }.padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
+                    Text(q.header_.ifBlank { q.question }, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(answer(i).joinToString("、"), style = MaterialTheme.typography.bodyMedium)
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }
 

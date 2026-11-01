@@ -289,11 +289,20 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 
 ### 6.4 实时输出
 
-agent 正在写、还没写进对话记录的那段话（Claude 一段写完才写进记录）。
+agent 正在写、还没写进对话记录的那段话（三家都是一段写完才写进记录）。
+
+| agent | 屏上怎么认出正在写的那段 |
+| --- | --- |
+| Claude | 输入框上面最后一个「⏺」开头的块，下面只有转圈那行；工具调用、这一轮结束、用户的话都不算 |
+| Codex | 输入框上面最后一个「•」开头的块：圆点是灰的，后面是普通的字。工具调用的圆点或动词是粗体（「• Ran …」「• Searched the web …」）；Codex 自己的提示（「• Model changed …」「• Permission selection requested …」）按字认出来；「Worked for」「└ Tip」表示这一轮结束了 |
+| Pi | 编辑框（上沿那条线干活时写「⠼ Working」）上面、用户的话（带底色）下面的普通字，缩进一格；工具框带底色，思考是斜体，碰到就停 |
+
+比屏幕还长的一段，开头已经滚出屏幕：剩下的部分接在上一次读到的后面。
 
 - `LiveTail{session, turn_id, text, ts}`，每次推整段，后一份覆盖前一份。`turn_id` 是正在跑的那一轮。
 - 最多 8 KB，太长只留结尾（正在写的是结尾）。
-- daemon 只在两个条件都满足时才读屏、产生这份数据：有人订阅了这个会话，而且 agent 正在工作。
+- daemon 只在有人订阅了这个会话时读屏；agent 正在工作时才产生这份数据。
+- 同一次读屏顺带看屏上的权限模式（Claude 的底栏「⏸ manual mode on」，Codex 最后一行「Permission selection requested: …」），和上次读到的不一样就随下一次 `ItemsReport` 的 `meta` 报上去：电脑上切了模式，手机不用等下一条消息就知道。
 
 开关：
 
@@ -458,7 +467,8 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 - Codex：带参数的 `/model <模型 id>`、`/model --reasoning=<强度>`，只改这个会话（不带参数打开的选择器会存成默认，不用）。Codex 回一行「• Model changed to gpt-6-luna medium for this session only」或「■ Reasoning level … is unavailable … Available: …」。换模型时 Codex 会把强度换成那个模型的默认值。模型列表读它的模型缓存（`models_cache.json`）。
 - Pi：`/model <provider>/<模型>`、`/thinking <级别>`，只改这个会话（选择器里按 Ctrl+S 才存成默认）。看底栏「deepseek-flash • high」确认；级别不支持时 Pi 报出能用的级别；模型名不对时 Pi 停在搜索框里，daemon 按 Esc 退出。模型列表读它的模型库（`models-store.json`），只有自己配过的服务商。
 - Codex、Pi 的对话记录要到下一条消息才写新设置，所以 daemon 把屏幕上看到的结果（模型、强度、能选的强度）放进下一次 `ItemsReport` 的 `meta`。
-- Codex、Pi 的权限还不能改，回 `unsupported`；压缩、新对话、结束会话三家都能用。
+- Codex 的权限：打开 `/permissions`（四个预设，方向键会绕回），移到目标上按回车，屏幕上出现「• Permission selection requested: <预设>」才算成功；Codex 的配置文件不变（2026-11-01 实测）。模式写成 `<approval>:<sandbox>`，Codex 自己审批时（Approve for me，对话记录里 `approvals_reviewer: auto_review`）后面加 `:auto_review`。能切的是 Ask for approval（`on-request:workspace-write`）、Approve for me（`on-request:workspace-write:auto_review`）、Read Only（`on-request:read-only`）；Full Access 会再弹一次确认，和 Claude 的 bypass 一样只在启动时选（`--approve-for-me`、`-a never -s danger-full-access`）。
+- Pi 没有权限模式，回 `unsupported`；压缩、结束会话三家都能用。
 - 读模型列表、没选成就退出，Claude 都会在对话记录里留一条命令和一句「Kept model as …」「Cancelled」。daemon 把这句读成通知 `unchanged`，hub 照样用它结束这一轮，App 不显示这种什么都没改的轮次。
 
 ## 9. 终端

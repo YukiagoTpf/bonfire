@@ -501,7 +501,11 @@ func effortLevels(_ s: SessionSummary) -> [String] {
 /// The permission modes the app switches to, by the agent's names. Those
 /// that let everything through are chosen only when a session starts.
 func permissionModes(_ agent: String) -> [String] {
-    agent == "claude" ? ["default", "acceptEdits", "plan", "auto"] : []
+    switch agent {
+    case "claude": ["default", "acceptEdits", "plan", "auto"]
+    case "codex": ["on-request:workspace-write", "on-request:workspace-write:auto_review", "on-request:read-only"]
+    default: []
+    }
 }
 
 /// The efforts each agent offers, as it names them.
@@ -548,10 +552,14 @@ struct Permission {
 func permission(_ agent: String, _ mode: String) -> Permission? {
     if mode.isEmpty { return nil }
     if agent == "codex" {
+        // "<approval>:<sandbox>", with ":auto_review" when Codex reviews
+        // approvals itself; its presets' names.
         let parts = mode.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         switch parts.count > 1 ? parts[1] : "" {
-        case "read-only": return Permission(name: "read-only", symbol: "eye")
-        case "workspace-write": return Permission(name: "auto", symbol: "folder.badge.gearshape")
+        case "read-only": return Permission(name: "read only", symbol: "eye")
+        case "workspace-write" where parts.count > 2 && parts[2] == "auto_review":
+            return Permission(name: "approve for me", symbol: "wand.and.stars")
+        case "workspace-write": return Permission(name: "ask for approval", symbol: "hand.raised")
         case "danger-full-access": return Permission(name: "full access", symbol: "exclamationmark.shield", loud: true)
         default: return Permission(name: mode, symbol: "shield")
         }

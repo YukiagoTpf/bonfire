@@ -1,0 +1,51 @@
+
+ [0m[38;2;228;138;122m[48;2;79;142;179m▀[0m[38;2;228;138;122m▀█[0m  [0m[38;2;145;130;115mv1.4.0[0m                                                                                                                                                                                                       
+ [0m[38;2;79;142;179m█▀[0m [0m[38;2;234;182;93m█[0m [0m[38;2;145;130;115mescape[0m[38;2;173;160;147m interrupt · [0m[38;2;145;130;115mctrl+c/ctrl+d[0m[38;2;173;160;147m clear/exit · [0m[38;2;145;130;115m/[0m[38;2;173;160;147m commands · [0m[38;2;145;130;115m![0m[38;2;173;160;147m bash · [0m[38;2;145;130;115mctrl+o[0m[38;2;173;160;147m more[0m                                                                                                                              
+ [0m[38;2;145;130;115mPress ctrl+o to show full startup help and loaded resources.[0m                                                                                                                                                      
+                                                                                                                                                                                                                   
+ [0m[38;2;145;130;115mPi can explain its own features and look up its docs. Ask it how to use or extend Pi.[0m                                                                                                                             
+
+[0m[48;2;37;59;60m                                                                                                                                                                                                                   [0m
+[0m[48;2;37;59;60m Write about 350 words, in four plain paragraphs, on why campfires matter in old stories. No headings, no lists.                                                                                                   [0m
+[0m[48;2;37;59;60m                                                                                                                                                                                                                   [0m
+
+ Campfires in old stories are never just scenery. They are the one place where a scattered people become an audience, where the day's hunting and quarreling and silence get gathered into a shape that can be     
+ handed on. Before writing, before libraries, the fire was the archive. The circle it drew was the boundary between the told and the untold, and anyone who sat within it understood that something was being kept 
+ alive rather than merely passed.                                                                                                                                                                                  
+                                                                                                                                                                                                                   
+ The fire also made listening possible in a way nothing else did. Darkness pressed in from every side, and the story became a small lit room carved out of the night. Fear had somewhere to go. A listener could   
+ look at the flames instead of at the speaker and still hear everything, which is perhaps why old tales so often carry shameful acts, broken promises, and griefs that would be unbearable to meet eye to eye. The 
+ fire granted a kind of permission.                                                                                                                                                                                
+                                                                                                                                                                                                                   
+ There is a practical reason too. Fire meant safety, food, and company, so the stories told around it were tied to survival rather than entertainment. Tales of the woman who married a bear, the boy who ignored  
+ the warning, the stranger who arrived at dusk, all taught the cost of carelessness and the value of hospitality. They were instructions disguised as wonders, and the flames made the lesson warm enough to       
+ swallow.                                                                                                                                                                                                          
+                                                                                                                                                                                                                   
+ And the fire was mortal. It had to be fed, it would die down, and someone had to rise and put another log on. That small ritual made the telling feel like a responsibility shared by everyone in the circle. The 
+ story survived because people kept choosing to tend it, night after night, which is exactly how old stories have reached us at all. We are still sitting in that circle, still leaning in, still keeping          
+ something burning.                                                                                                                                                                                                
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[0m[38;2;126;112;98m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[7m [0m                                                                                                                                                                                                                  
+[0m[38;2;126;112;98m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;2;145;130;115m~/scratch/2026-11-01-bonfire-welcome/proj[0m
+[0m[38;2;145;130;115m↑1.6k ↓357 $0.001 0.2%/1.0M (auto)                                                                                                                                                    deepseek-flash • thinking off[0m

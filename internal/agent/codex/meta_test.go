@@ -46,3 +46,17 @@ func TestTranscriptMetaGranular(t *testing.T) {
 		t.Fatalf("meta %v\nwant %v", b.Meta, want)
 	}
 }
+
+// Approve for me: Codex reviews the approvals itself.
+func TestTranscriptMetaAutoReview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	os.WriteFile(path, []byte(`{"timestamp":"2026-11-01T00:00:00Z","type":"turn_context","payload":{"model":"gpt-6-luna","effort":"xhigh","approval_policy":"on-request","sandbox_policy":{"type":"workspace-write","network_access":false},"approvals_reviewer":"auto_review"}}
+`), 0o644)
+	b, err := (&Adapter{Home: "testdata/home"}).OpenTranscript(path, "", "").Read(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Meta.GetPermissionMode(); got != "on-request:workspace-write:auto_review" {
+		t.Fatalf("mode %q", got)
+	}
+}

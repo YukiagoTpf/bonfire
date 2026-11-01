@@ -23,7 +23,7 @@ func ParseScreen(ansi string) *screen.State {
 	for i, l := range lines {
 		texts[i] = strings.TrimRight(l.Text(), "  ")
 	}
-	st := &screen.State{}
+	st := &screen.State{PermissionMode: shownPreset(texts)}
 	if d := findDialog(lines, texts); d != nil {
 		st.Dialog = d
 		return st

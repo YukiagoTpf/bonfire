@@ -21,3 +21,13 @@ func TestLaunchOptions(t *testing.T) {
 		t.Fatalf("the effort is set once it runs: %q", spec.AfterStart)
 	}
 }
+
+func TestLaunchApproveForMe(t *testing.T) {
+	spec, err := (&Adapter{}).Launch(agent.LaunchRequest{PermissionMode: "on-request:workspace-write:auto_review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(spec.Argv, " "); got != "codex --approve-for-me" {
+		t.Fatalf("argv %q", got)
+	}
+}

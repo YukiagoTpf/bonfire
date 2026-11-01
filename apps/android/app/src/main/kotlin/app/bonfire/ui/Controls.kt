@@ -511,7 +511,11 @@ fun effortLevels(s: SessionSummary): List<String> = s.efforts.ifEmpty { effortLe
  * The permission modes the app switches to, by the agent's names. Those
  * that let everything through are chosen only when a session starts.
  */
-fun permissionModes(agent: String): List<String> = if (agent == "claude") listOf("default", "acceptEdits", "plan", "auto") else emptyList()
+fun permissionModes(agent: String): List<String> = when (agent) {
+    "claude" -> listOf("default", "acceptEdits", "plan", "auto")
+    "codex" -> listOf("on-request:workspace-write", "on-request:workspace-write:auto_review", "on-request:read-only")
+    else -> emptyList()
+}
 
 /** The efforts each agent offers, as it names them. */
 fun effortLevels(agent: String): List<String> = when (agent) {
@@ -538,9 +542,12 @@ data class Permission(val name: String, val icon: ImageVector, val loud: Boolean
 fun permission(agent: String, mode: String): Permission? {
     if (mode.isBlank()) return null
     if (agent == "codex") {
-        return when (mode.substringAfter(':', "")) {
-            "read-only" -> Permission("read-only", Icons.Rounded.Visibility)
-            "workspace-write" -> Permission("auto", Icons.Rounded.FolderOpen)
+        // "<approval>:<sandbox>", with ":auto_review" when Codex reviews approvals itself; its presets' names.
+        val parts = mode.split(':')
+        return when (parts.getOrNull(1)) {
+            "read-only" -> Permission("read only", Icons.Rounded.Visibility)
+            "workspace-write" -> if (parts.getOrNull(2) == "auto_review") Permission("approve for me", Icons.Rounded.AutoAwesome)
+                else Permission("ask for approval", Icons.Rounded.PanTool)
             "danger-full-access" -> Permission("full access", Icons.Rounded.GppMaybe, loud = true)
             else -> Permission(mode, Icons.Rounded.Shield)
         }

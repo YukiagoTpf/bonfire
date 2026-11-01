@@ -45,6 +45,7 @@ type liveWatch struct {
 	sent    string
 	goneAt  time.Time // when what was sent left the screen
 	read    string    // the last words read, for an answer taller than the screen
+	mode    string    // the permission mode the screen showed last
 }
 
 func NewLiveTails(env *Env, log *slog.Logger) *LiveTails {
@@ -190,19 +191,33 @@ func (l *LiveTails) scan(ctx context.Context) {
 }
 
 // read returns what the session's agent is writing, "" when it is not;
-// false if that cannot be told. prev is what was read last.
+// false if that cannot be told. prev is what was read last. A permission
+// mode switched on the computer, seen on the same screen, goes out with
+// the session's next report.
 func (l *LiveTails) read(ctx context.Context, sid, prev string) (string, bool) {
 	paneID, ad, working, ok := l.env.liveState(sid)
 	if !ok {
 		return "", true
 	}
-	lt, can := ad.(agent.LiveText)
-	if !can || !working {
-		return "", true
-	}
 	r, err := l.env.host.Read(ctx, herdr.ReadRequest{PaneID: paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
 	if err != nil {
 		return "", false
+	}
+	if mode := ad.ParseScreen(r.Text).PermissionMode; mode != "" {
+		l.mu.Lock()
+		w := l.watched[sid]
+		changed := w != nil && w.mode != mode
+		if changed {
+			w.mode = mode
+		}
+		l.mu.Unlock()
+		if changed {
+			l.env.noteMeta(sid, &pb.SessionMeta{PermissionMode: mode})
+		}
+	}
+	lt, can := ad.(agent.LiveText)
+	if !can || !working {
+		return "", true
 	}
 	return lt.LiveText(r.Text, prev), true
 }

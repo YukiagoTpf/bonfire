@@ -347,7 +347,7 @@ private fun launcherName(l: Launcher) = l.description.ifBlank { l.name }
 /** The permission modes a session may start in, by the agent's names; unlike switching, these include letting everything through. */
 fun startPermissionModes(agent: String): List<String> = when (agent) {
     "claude" -> listOf("default", "acceptEdits", "plan", "auto", "bypassPermissions")
-    "codex" -> listOf("on-request:read-only", "on-request:workspace-write", "never:danger-full-access")
+    "codex" -> listOf("on-request:read-only", "on-request:workspace-write", "on-request:workspace-write:auto_review", "never:danger-full-access")
     else -> emptyList()
 }
 

@@ -24,7 +24,7 @@ func ParseScreen(ansi string) *screen.State {
 	for i, l := range lines {
 		texts[i] = strings.TrimRight(l.Text(), "  ")
 	}
-	st := &screen.State{}
+	st := &screen.State{PermissionMode: readMode(texts)}
 	inputAt := findInputBox(texts)
 	if d := findDialog(texts, inputAt); d != nil {
 		st.Dialog = d

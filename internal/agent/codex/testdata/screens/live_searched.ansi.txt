@@ -1,0 +1,51 @@
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mWrite about 1500 words, in twelve plain paragraphs, on the history of glass. No headings, no lists.                                                                                                              [0m
+  fine mirrors, and decorative effects such as latticino, which embeds white threads in transparent glass. Their wares were luxury goods, sought by courts and wealthy households across Europe. Venetian
+  authorities closely guarded recipes and skills, and glassmakers held an important but carefully regulated place in the city’s economy. The tradition was shaped by exchange with glassmakers in the eastern
+  Mediterranean as well as local invention. [0m[4m[38;2;137;180;250mThe Murano Glass Museum traces the island’s history[0m ([0m[4m[38;2;137;180;250mhttps://museovetro.visitmuve.it/en/il-museo/layout-and-collections/sections/[0m).
+ 
+  In the early modern period, glass began to transform scientific observation. Clearer lenses helped make the telescope and microscope practical instruments in the seventeenth century. With a telescope,
+  observers could examine the Moon, planets, and stars; with a microscope, they could investigate tiny structures invisible to the naked eye. Glass lenses did not produce perfect images at first: impurities,
+  uneven thickness, and imperfect grinding distorted light. Improvements in glass composition and lens-making gradually made instruments more reliable, supporting new work in astronomy, biology, and physics.
+  Glass mirrors also improved over time, offering brighter and lighter reflecting surfaces than polished metal. The history of scientific glass shows how a material once valued mainly for vessels and decoration
+  became central to how people studied the natural world. [0m[4m[38;2;137;180;250mThe Corning Museum explores the relationship between glass and microscopy[0m ([0m[4m[38;2;137;180;250mhttps://whatson.cmog.org/exhibitions-galleries/revealing-invisible-history-[0m
+  [0m[4m[38;2;137;180;250mglass-and-microscope[0m).
+ 
+  Industrialization in the nineteenth century changed glass from a mostly hand-shaped product into a mass-produced material. Mechanical presses formed vessels and tableware more quickly, bringing inexpensive
+  glass goods to a much wider public. Factories expanded production of bottles, jars, lamps, and window glass as urban populations and consumer markets grew. The process of making flat glass also improved,
+  although smooth, large panes remained difficult and costly to produce. Craftspeople continued to make elaborate cut and engraved glass, while factory methods supplied standardized products at higher volumes.
+  Mechanization altered the work of glassmakers: skilled blowing remained important, but some tasks shifted to machines that could shape repeated forms with speed and consistency. [0m[4m[38;2;137;180;250mThe Corning Museum describes[0m
+  [0m[4m[38;2;137;180;250mthe spread of pressed glass from the 1820s onward[0m ([0m[4m[38;2;137;180;250mhttps://info.cmog.org/publication/pressed-glass-1825-1925[0m).
+ 
+  The twentieth century brought major advances in flat glass. Before modern methods, manufacturers made window panes by blowing cylinders or crowns, then cutting, flattening, or polishing them. In 1959,
+  Pilkington announced the float-glass process, in which molten glass flows across a bath of molten tin and forms a smooth, uniform sheet. The method made high-quality large panes practical for buildings and
+  cars, reshaping architecture and transportation. Large windows became easier to manufacture, and windshields and storefronts could be made with greater consistency. Float glass is now the standard process for
+  much flat glass. [0m[4m[38;2;137;180;250mPilkington’s history describes the development and announcement of the process[0m ([0m[4m[38;2;137;180;250mhttps://www.pilkington.com/en-gb/united-kingdom/about-us/pilkington-history/invention-of-float-glass[0m).
+ 
+  Modern glass is also engineered for particular jobs. Chemists adjust its ingredients to make it resist heat, chemicals, impact, or sudden temperature change. Special optical glass supports cameras,
+  microscopes, and telescopes; glass fibers reinforce materials or insulate buildings. In 1970, researchers at Corning developed low-loss optical fiber capable of carrying light signals over significant
+  distances, helping make fiber-optic communication possible. Unlike a window or bottle, optical fiber is designed to guide light through a thin strand, transmitting information across networks. Glass now serves
+  as both a barrier and a conduit: it can protect people from heat or impact, provide sterile containers for medicine, and carry data across continents. [0m[4m[38;2;137;180;250mCorning recounts the development of low-loss optical fiber[0m
+  ([0m[4m[38;2;137;180;250mhttps://www.corning.com/worldwide/en/markets/Optical-Communications-Market/streamlined-connectivity/50YearsOfFiber.html[0m).
+ 
+  Today, glass remains central to buildings, packaging, transport, science, and digital devices. Smartphone screens, laboratory equipment, energy-efficient windows, and fiber-optic cables all depend on different
+  properties of the material. Glass can be recycled by melting it again, and modern manufacturers continue to work on reducing energy use and improving product performance. At the same time, handblown and
+  stained glass remain active art forms, connecting contemporary makers to centuries of craft. The history of glass is not a straight path from crude objects to perfect technology. It is a record of different
+  societies finding new ways to shape light, color, strength, and transparency into tools and images that change how people live and see.
+ 
+[0m[2m  Worked for 41s • 18:36                                                                                                                                                                                           [0m
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74m[<65;106;26MSearch the web for the year the Golden Gate Bridge opened, then answer in one sentence.                                                                                                              [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[1m[38;2;235;219;178m•[0m [0m[1mBrowsing the web[0m
+ 
+[0m[2m•[0m [0m[1mSearched the web [0mfor Golden Gate Bridge opened to traffic May 1937 official
+ 
+[0m[2m• [0mThe Golden Gate Bridge opened in 1937. [0m[4m[38;2;137;180;250mSource[0m ([0m[4m[38;2;137;180;250mhttps://www.goldengate.org/bridge/history-research/statistics-data/faqs/[0m)
+ 
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[1m[48;2;65;65;65m›[0m[48;2;65;65;65m [0m[2m[48;2;65;65;65mAsk Codex to do anything[0m[48;2;65;65;65m                                                                                                                                                                                         [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+  [0m[38;2;246;226;183mGPT-6-Luna xhigh[0m[38;2;157;147;122m · [0m[38;2;242;181;144mContext 82% used[0m[38;2;157;147;122m · [0m[38;2;233;144;169mweekly 60% left[0m
+  [0m[1m[38;2;235;219;178m←[0m[38;2;157;147;122m for agents · [0m[1m[38;2;235;219;178m?[0m[38;2;157;147;122m for shortcuts[0m

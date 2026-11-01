@@ -19,6 +19,10 @@ type State struct {
 	// drafts.
 	Draft      string
 	DraftLines int
+	// The permission mode the screen shows, in the words of the agent's
+	// transcript; "" when it does not show one. A mode switched on the
+	// computer shows here before the transcript says it.
+	PermissionMode string
 }
 
 // Dialog is a selection dialog parsed from the screen.

@@ -125,3 +125,32 @@ func TestLiveTailsTallAnswer(t *testing.T) {
 		t.Fatalf("sent %d texts: %q", len(got), got)
 	}
 }
+
+// A mode switched on the computer (Shift+Tab) goes out while someone has
+// the session open, before the transcript says it.
+func TestLiveTailsMode(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	lt := NewLiveTails(r.env, nil)
+	lt.SetUplink(up)
+	r.host.setStatus("w1:p1", herdr.StatusIdle)
+	r.env.Kick()
+	waitFor(t, "idle", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusIdle })
+	lt.Watch(&pb.WatchLive{Session: s1, On: true})
+
+	noted := func() string {
+		r.env.mu.Lock()
+		defer r.env.mu.Unlock()
+		return r.env.sessions["claude:s1"].meta.GetPermissionMode()
+	}
+	r.host.setScreen("w1:p1", screenOf(t, "mode_manual"))
+	lt.scan(r.ctx)
+	if got := noted(); got != "default" {
+		t.Fatalf("first read: %q", got)
+	}
+	r.host.setScreen("w1:p1", screenOf(t, "mode_accept"))
+	lt.scan(r.ctx)
+	if got := noted(); got != "acceptEdits" {
+		t.Fatalf("after Shift+Tab on the computer: %q", got)
+	}
+}

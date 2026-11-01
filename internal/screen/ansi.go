@@ -9,9 +9,10 @@ import (
 
 // Span is a run of text with one style.
 type Span struct {
-	Text string
-	Dim  bool
-	Bold bool
+	Text   string
+	Dim    bool
+	Bold   bool
+	Italic bool
 	// Foreground color as written, e.g. "38;2;153;153;153"; empty for default.
 	FG string
 	// Background color as written, e.g. "48;2;65;65;65"; empty for default.
@@ -114,8 +115,12 @@ func applySGR(st *Span, params string) {
 			st.Bold = true
 		case n == 2:
 			st.Dim = true
+		case n == 3:
+			st.Italic = true
 		case n == 22:
 			st.Bold, st.Dim = false, false
+		case n == 23:
+			st.Italic = false
 		case n == 39:
 			st.FG = ""
 		case (n >= 30 && n <= 37) || (n >= 90 && n <= 97):

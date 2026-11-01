@@ -146,6 +146,8 @@ type turnContext struct {
 	Sandbox  struct {
 		Type string `json:"type"`
 	} `json:"sandbox_policy"`
+	// "auto_review" when Codex reviews approvals itself (Approve for me).
+	Reviewer string `json:"approvals_reviewer"`
 }
 
 type text struct {
@@ -285,6 +287,9 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string
 			setIf(&meta.Effort, c.Effort)
 			if c.Approval != "" || c.Sandbox.Type != "" {
 				meta.PermissionMode = string(c.Approval) + ":" + c.Sandbox.Type
+				if c.Reviewer == "auto_review" {
+					meta.PermissionMode += ":auto_review"
+				}
 			}
 		}
 		return nil, ""

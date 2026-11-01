@@ -62,7 +62,9 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	if req.Model != "" {
 		argv = append(argv, "-m", req.Model)
 	}
-	if approval, sandbox, ok := strings.Cut(req.PermissionMode, ":"); ok {
+	if req.PermissionMode == "on-request:workspace-write:auto_review" {
+		argv = append(argv, "--approve-for-me")
+	} else if approval, sandbox, ok := strings.Cut(req.PermissionMode, ":"); ok {
 		argv = append(argv, "-a", approval, "-s", sandbox)
 	}
 	spec := &agent.LaunchSpec{Argv: argv, Env: req.Launcher.Env, SessionID: req.ResumeSessionID}

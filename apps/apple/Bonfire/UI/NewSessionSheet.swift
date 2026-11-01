@@ -402,7 +402,7 @@ private func launcherName(_ l: Bonfire_V1_Launcher) -> String {
 func startPermissionModes(_ agent: String) -> [String] {
     switch agent {
     case "claude": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
-    case "codex": ["on-request:read-only", "on-request:workspace-write", "never:danger-full-access"]
+    case "codex": ["on-request:read-only", "on-request:workspace-write", "on-request:workspace-write:auto_review", "never:danger-full-access"]
     default: []
     }
 }

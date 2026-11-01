@@ -15,11 +15,24 @@ struct BlobSource {
 
 extension EnvironmentValues {
     @Entry var blobSource: BlobSource?
+    /// The images the page shows, in order, to swipe through in the viewer
+    /// (docs/ui-polish.md §4, F4).
+    @Entry var gallery: (() -> [Attachment])?
 }
 
 extension Attachment {
     var isImage: Bool { mime.hasPrefix("image/") }
     var isVideo: Bool { mime.hasPrefix("video/") }
+
+    /// An image from the transcript.
+    init(_ img: Bonfire_V1_Image) {
+        self.init()
+        blobID = img.blobID
+        mime = img.mime
+        size = img.size
+        width = img.width
+        height = img.height
+    }
 }
 
 /// Files between the phone and agents (docs/features.md §4): uploads, and
@@ -31,6 +44,9 @@ final class Files {
 
     private let dir: URL
     private var fetching: [String: Task<URL, Error>] = [:]
+    /// Files answers name, by session and path, once fetched.
+    private var named: [String: Attachment] = [:]
+    private var naming: [String: Task<Attachment, Error>] = [:]
     private let thumbs = NSCache<NSString, UIImage>()
 
     /// Uploads wait for the hub to put the file on the machine.
@@ -72,22 +88,41 @@ final class Files {
     /// A file an answer names, fetched from the session's machine to look
     /// at (docs/features.md §4.4).
     func fetch(_ src: BlobSource, path: String) async throws -> URL {
-        let r: Envelope
-        do {
-            r = try await src.link.call(.with {
-                $0.fetchFile = .with { $0.session = Bonfire_V1_SessionRef(key: src.session); $0.path = path }
-            })
-        } catch let e as HubError {
-            switch e.code {
-            case "forbidden": throw HubError(code: e.code, message: "只能看对话里提到的图片、视频、PDF")
-            case "not_found": throw HubError(code: e.code, message: "电脑上没有这个文件")
-            case "env_offline": throw HubError(code: e.code, message: "那台电脑离线了")
-            default: throw e
-            }
-        }
-        guard case .attachment(let a) = r.body else { throw HubError(code: "internal", message: "没取到") }
-        return try await file(src, a)
+        try await file(src, attachment(src, path: path))
     }
+
+    /// What the session's machine made of a path an answer names; asked
+    /// once per page of the app's life.
+    func attachment(_ src: BlobSource, path: String) async throws -> Attachment {
+        let key = src.session + "|" + path
+        if let a = named[key] { return a }
+        if let t = naming[key] { return try await t.value }
+        let t = Task { () throws -> Attachment in
+            let r: Envelope
+            do {
+                r = try await src.link.call(.with {
+                    $0.fetchFile = .with { $0.session = Bonfire_V1_SessionRef(key: src.session); $0.path = path }
+                })
+            } catch let e as HubError {
+                switch e.code {
+                case "forbidden": throw HubError(code: e.code, message: "只能看对话里提到的图片、视频、PDF")
+                case "not_found": throw HubError(code: e.code, message: "电脑上没有这个文件")
+                case "env_offline": throw HubError(code: e.code, message: "那台电脑离线了")
+                default: throw e
+                }
+            }
+            guard case .attachment(let a) = r.body else { throw HubError(code: "internal", message: "没取到") }
+            return a
+        }
+        naming[key] = t
+        defer { naming[key] = nil }
+        let a = try await t.value
+        named[key] = a
+        return a
+    }
+
+    /// A named file already fetched.
+    func named(_ session: String, path: String) -> Attachment? { named[session + "|" + path] }
 
     /// A small image to show, at most size points on its longer side.
     func thumbnail(_ src: BlobSource, _ a: Attachment, size: CGFloat) async throws -> UIImage {

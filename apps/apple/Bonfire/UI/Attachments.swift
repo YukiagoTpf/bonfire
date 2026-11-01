@@ -135,7 +135,7 @@ struct ImageRow: View {
         } else {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    ForEach(Array(images.enumerated()), id: \.offset) { _, a in BlobImage(image: a, height: height * 0.8) }
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, a in BlobImage(image: a, height: height * 0.8, set: images) }
                 }
             }
             .scrollIndicators(.hidden)
@@ -144,14 +144,16 @@ struct ImageRow: View {
     }
 }
 
-/// An image from the hub; Quick Look on a tap.
+/// An image from the hub; Quick Look on a tap, swiping through the page's
+/// images, or through [set] when the page doesn't show this one.
 struct BlobImage: View {
     let image: Attachment
     let height: CGFloat
+    var set: [Attachment] = []
     @Environment(\.blobSource) private var source
+    @Environment(\.gallery) private var gallery
     @State private var thumb: UIImage?
     @State private var failed = false
-    @State private var preview: URL?
 
     var body: some View {
         let a = image
@@ -171,7 +173,6 @@ struct BlobImage: View {
         .contentShape(.rect(cornerRadius: 16))
         .onTapGesture { open() }
         .task(id: a.blobID) { await load() }
-        .quickLookPreview($preview)
         .accessibilityLabel("图片")
         .accessibilityAddTraits(.isButton)
     }
@@ -187,7 +188,143 @@ struct BlobImage: View {
 
     private func open() {
         guard let source, !image.blobID.isEmpty else { return }
-        Task { preview = try? await Files.shared.file(source, image) }
+        let page = gallery?() ?? []
+        var all = page.contains { $0.blobID == image.blobID } ? page : set
+        if !all.contains(where: { $0.blobID == image.blobID }) { all = [image] }
+        let at = all.firstIndex { $0.blobID == image.blobID } ?? 0
+        Task { await Gallery.show(all, at: at, source: source) }
+    }
+}
+
+/// Quick Look over several images, swiping from one to the next
+/// (docs/ui-polish.md §4, F4). Each downloads as it comes into view.
+final class Gallery: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+    /// The one on screen: Quick Look holds its data source weakly.
+    private static var shown: Gallery?
+
+    private let source: BlobSource
+    private let images: [Attachment]
+    private var files: [Int: URL] = [:]
+    private var loading: Set<Int> = []
+    private weak var controller: QLPreviewController?
+
+    private init(source: BlobSource, images: [Attachment]) {
+        self.source = source
+        self.images = images
+    }
+
+    static func show(_ images: [Attachment], at index: Int, source: BlobSource) async {
+        guard shown == nil, images.indices.contains(index) else { return }
+        let g = Gallery(source: source, images: images)
+        shown = g
+        // It opens on the one tapped, already there.
+        guard let first = try? await Files.shared.file(source, images[index]) else { shown = nil; return }
+        g.files[index] = first
+        let ql = QLPreviewController()
+        ql.dataSource = g
+        ql.delegate = g
+        ql.currentPreviewItemIndex = index
+        g.controller = ql
+        guard let top = topController() else { shown = nil; return }
+        top.present(ql, animated: true)
+    }
+
+    private static func topController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        var vc = scene?.keyWindow?.rootViewController
+        while let p = vc?.presentedViewController { vc = p }
+        return vc
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { images.count }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+        if let u = files[index] { return u as NSURL }
+        load(index)
+        return Pending()
+    }
+
+    private func load(_ i: Int) {
+        guard !loading.contains(i) else { return }
+        loading.insert(i)
+        Task {
+            defer { loading.remove(i) }
+            guard let u = try? await Files.shared.file(source, images[i]) else { return }
+            files[i] = u
+            if controller?.currentPreviewItemIndex == i { controller?.refreshCurrentPreviewItem() }
+        }
+    }
+
+    func previewControllerDidDismiss(_ controller: QLPreviewController) { Gallery.shown = nil }
+
+    /// Shown while an image downloads.
+    private final class Pending: NSObject, QLPreviewItem {
+        var previewItemURL: URL? { nil }
+        var previewItemTitle: String? { "" }
+    }
+}
+
+/// Images an answer names, shown in place: fetched from the computer as
+/// they come into view (docs/features.md §4.4).
+struct NamedImages: View {
+    let paths: [String]
+
+    var body: some View {
+        if paths.count == 1 {
+            NamedImage(path: paths[0], height: 150)
+        } else {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(paths, id: \.self) { NamedImage(path: $0, height: 120) }
+                }
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+private struct NamedImage: View {
+    let path: String
+    let height: CGFloat
+    @Environment(\.blobSource) private var source
+    @State private var image: Attachment?
+    @State private var failed: String?
+
+    var body: some View {
+        Group {
+            if let image {
+                BlobImage(image: image, height: height)
+            } else if let failed {
+                Button { Task { await load() } } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                        Text("\((path as NSString).lastPathComponent)：\(failed)").lineLimit(1)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
+                }
+                .buttonStyle(.plain)
+            } else {
+                ProgressView()
+                    .frame(width: height * 1.3, height: height)
+                    .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 16))
+            }
+        }
+        .task(id: path) { await load() }
+    }
+
+    private func load() async {
+        guard let source, image == nil else { return }
+        failed = nil
+        do {
+            let a = try await Files.shared.attachment(source, path: path)
+            if a.isImage { image = a } else { failed = "不是图片" }
+        } catch {
+            failed = error.localizedDescription
+        }
     }
 }
 

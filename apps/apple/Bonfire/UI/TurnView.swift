@@ -27,6 +27,12 @@ private enum Segment: Identifiable {
         }
     }
 
+    /// Work that holds this item: where a file it sent goes.
+    func holds(_ seq: UInt64) -> Bool {
+        guard case .work(let steps) = self, seq > 0, let from = steps.first?.seqFrom, let to = steps.last?.seqTo else { return false }
+        return from <= seq && seq <= to
+    }
+
     static func of(_ t: Turn) -> [Segment] {
         // Folded before turns carried every answer: the work, then the last one.
         if !t.steps.contains(where: { $0.kind == .text && !$0.text.isEmpty }) {
@@ -202,15 +208,17 @@ struct TurnView<B: View>: View {
                 case .work(let steps):
                     WorkGroup(steps: steps, cwd: cwd, items: items, expanded: open.contains(key(seg)),
                               live: running && i == segs.count - 1) { toggle(seg, steps) }
+                    // What it sent to the phone, where it sent it.
+                    let sent = t.shared.filter { seg.holds($0.seq) }
+                    if !sent.isEmpty { AttachmentList(attachments: sent, alignment: .leading) }
                 case .compaction(let s):
                     CompactionLine(compaction: s.hasCompaction ? s.compaction : nil)
                 }
             }
             if running || lastWords == nil { interjections }
-            // Screenshots it took, images it read: without opening the steps.
-            if !t.images.isEmpty { ImageRow(images: t.images, height: 120) }
-            // What it sent to the phone.
-            if !t.shared.isEmpty { AttachmentList(attachments: t.shared, alignment: .leading) }
+            // Sent from work this page can't place (folded by an older hub).
+            let unplaced = t.shared.filter { a in !segs.contains { $0.holds(a.seq) } }
+            if !unplaced.isEmpty { AttachmentList(attachments: unplaced, alignment: .leading) }
             if running && !live.isEmpty { LiveWords(text: live) }
             if running { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
@@ -298,8 +306,11 @@ private struct Words: View {
             if step.textFullSize > 0 && full == nil {
                 Button("显示全部", action: onMore).font(.subheadline.weight(.medium)).buttonStyle(.borderless)
             }
+            // Images it names show in place; videos and PDFs wait for a tap.
             let named = namedFiles(text)
-            if !named.isEmpty { NamedFiles(paths: named) }
+            let images = named.filter { Files.mime(of: $0).hasPrefix("image/") }
+            if !images.isEmpty { NamedImages(paths: images) }
+            if named.count > images.count { NamedFiles(paths: named.filter { !images.contains($0) }) }
             if last { AnswerActions(text: text, onQuote: onQuote) }
         }
     }
@@ -384,10 +395,14 @@ private struct WorkGroup: View {
         let results = Dictionary(inGroup.filter { $0.kind == .toolResult && !$0.toolUseID.isEmpty }.map { ($0.toolUseID, $0) },
                                  uniquingKeysWith: { a, _ in a })
         let paired = Set(inGroup.filter { $0.kind == .toolUse }.compactMap { results[$0.toolUseID]?.seq })
+        // Screenshots it took and images it read: here, not with the answers.
+        let images = inGroup.filter { $0.kind == .image && !$0.image.blobID.isEmpty }.map { Attachment($0.image) }
         if inGroup.isEmpty { ProgressView().controlSize(.small) }
         ForEach(inGroup.filter { !paired.contains($0.seq) }, id: \.seq) { it in
             if it.kind == .toolUse {
                 ToolCall(use: it, result: results[it.toolUseID], cwd: cwd)
+            } else if it.kind == .image && !it.image.blobID.isEmpty {
+                BlobImage(image: Attachment(it.image), height: 100, set: images)
             } else {
                 StepItem(item: it)
             }

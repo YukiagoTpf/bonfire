@@ -259,8 +259,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
 | `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |
 | `prompt_attachments` | 用户这句话带的文件和图 |
-| `images` | 这一轮里出现的图（agent 截的屏、读过的图），最多 20 张；不用展开步骤就能看 |
-| `shared` | 这一轮 agent 用 `bonfire share` 发给手机的文件，最多 20 个 |
+| `images` | 这一轮里出现的图（agent 截的屏、读过的图），最多 20 张。App 把它们显示在各自那一步里，不另外列出 |
+| `shared` | 这一轮 agent 用 `bonfire share` 发给手机的文件，最多 20 个。每个带 `seq`：是哪一条工具结果带来的，App 据此把它放在那段过程后面 |
 
 截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB。全文用 `ItemFull{session, seq}` 取，hub 没有存全文时去问 daemon，最多 1 MB。
 
@@ -431,7 +431,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 
 ### 8.1.1 看电脑上的文件
 
-`FetchFile{session, path}`：回答里提到的图片、视频、PDF，用户点了「查看」才取（`features.md` 第 4.4 节）。hub 转给 daemon；应答是 `Attachment`，再用 `GET /v1/blobs/{id}` 取。owner、limited 设备能用。
+`FetchFile{session, path}`：回答里提到的图片、视频、PDF（`features.md` 第 4.4 节）。图片在回答出现在屏幕上时取，视频和 PDF 在用户点了「查看」时取；App 记住取到的结果，同一个路径不重复问。hub 转给 daemon；应答是 `Attachment`，再用 `GET /v1/blobs/{id}` 取。owner、limited 设备能用。
 
 - `path` 照回答里写的给：绝对路径，`~/` 开头，或者相对会话目录。
 - daemon 只认对话记录里原样出现过的路径（Windows 路径按 JSON 里转义过的样子也找一遍），只认图片、视频、PDF，500 MB 以内。不符合回 `forbidden`；文件不在了回 `not_found`。

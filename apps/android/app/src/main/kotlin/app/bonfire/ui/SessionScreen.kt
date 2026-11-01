@@ -102,7 +102,9 @@ import app.bonfire.data.OutgoingFile
 import app.bonfire.data.Hubs
 import app.bonfire.data.SendOutcome
 import app.bonfire.data.SessionModel
+import app.bonfire.data.isImage
 import app.bonfire.data.key
+import app.bonfire.data.namedFiles
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.Radius
@@ -180,7 +182,8 @@ fun SessionScreen(
     var confirmEnd by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
-    CompositionLocalProvider(LocalBlobSource provides model.blobSource) {
+    val gallery = remember(model) { { pageImages(model.view.value.turns, model.blobSource.session) } }
+    CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery) {
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
         PageHeader(
             title = summary?.displayTitle() ?: ref.session_id,
@@ -619,4 +622,23 @@ private fun quote(answer: String): String {
     val line = answer.lineSequence().map { it.trim().trimStart('#', '>', '-', '*', ' ') }.firstOrNull { it.isNotBlank() }.orEmpty()
     val short = if (line.length > 80) line.take(79) + "…" else line
     return "「$short」\n"
+}
+
+/**
+ * The images a session page shows, in order: what the user sent, what
+ * answers name (once fetched), what the agent sent. The viewer swipes
+ * through them (docs/ui-polish.md §4, F4).
+ */
+fun pageImages(turns: List<Turn>, session: String): List<Attachment> {
+    val out = mutableListOf<Attachment>()
+    for (t in turns) {
+        out += t.prompt_attachments.filter { it.isImage }
+        val placed = t.shared.filter { it.isImage }.map { it.seq to it }.toMutableList()
+        for (s in t.steps) {
+            if (s.kind != StepKind.STEP_KIND_TEXT) continue
+            for (path in namedFiles(s.text)) Files.named(session, path)?.takeIf { it.isImage }?.let { placed += s.seq_from to it }
+        }
+        out += placed.sortedBy { it.first }.map { it.second }
+    }
+    return out.distinctBy { it.blob_id }
 }

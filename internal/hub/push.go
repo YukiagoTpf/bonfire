@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -261,7 +263,7 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 		return // looked at, superseded, or busy again
 	}
 	data := p.base("turn_done", sum, machine)
-	data["text"] = clip(sum.LastText)
+	data["text"] = clip(plain(sum.LastText))
 	data["duration_ms"] = strconv.FormatInt(sum.LastTurnDurationMs, 10)
 	dur := time.Duration(sum.LastTurnDurationMs) * time.Millisecond
 	p.send(PushMessage{Data: data, CollapseKey: "t:" + key, TTL: turnTTL}, func(prefs *pb.PushPrefs) bool {
@@ -327,7 +329,7 @@ func (p *pusher) needsYou(ix *pb.Interaction) {
 		}
 	case *pb.Interaction_Plan:
 		data["ix_kind"] = "plan"
-		data["text"] = clip(d.Plan.GetPlanMarkdown())
+		data["text"] = clip(plain(d.Plan.GetPlanMarkdown()))
 	case *pb.Interaction_Permission:
 		data["ix_kind"] = "permission"
 		data["text"] = clip(d.Permission.GetToolName() + ": " + d.Permission.GetSummary())
@@ -413,6 +415,32 @@ func (h *Hub) deliverPush(s PushSender, t PushTarget, m PushMessage) {
 		time.Sleep(backoff)
 		backoff *= 4
 	}
+}
+
+var (
+	mdLead  = regexp.MustCompile(`^(#+|[-*+>]|\d+[.)])\s+`)
+	mdLink  = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+	mdMarks = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "")
+)
+
+// plain turns Markdown into one line to read on a lock screen: no marks,
+// no code blocks, no breaks.
+func plain(md string) string {
+	var out []string
+	fence := false
+	for l := range strings.Lines(md) {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "```") {
+			fence = !fence
+			continue
+		}
+		if fence || l == "" || strings.Trim(l, "-*_|: ") == "" {
+			continue
+		}
+		l = mdLead.ReplaceAllString(l, "")
+		out = append(out, mdMarks.Replace(mdLink.ReplaceAllString(l, "$1")))
+	}
+	return strings.Join(out, " ")
 }
 
 func clip(s string) string {

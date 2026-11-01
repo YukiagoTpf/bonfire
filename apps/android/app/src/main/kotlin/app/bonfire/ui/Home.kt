@@ -391,7 +391,7 @@ fun SessionRow(
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else if (s.last_text.isNotBlank()) {
-                    Text(s.last_text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(preview(s.last_text), style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

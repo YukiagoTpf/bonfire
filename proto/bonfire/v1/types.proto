@@ -342,6 +342,8 @@ message Attachment {
   // Images.
   uint32 width = 5;
   uint32 height = 6;
+  // In Turn.shared: the item it came with, which places it in the turn.
+  uint64 seq = 7;
 }
 
 enum TurnState {
@@ -426,9 +428,10 @@ message Turn {
   // Files and images the user sent with the prompt.
   repeated Attachment prompt_attachments = 17;
   // Images that came up while the agent worked (screenshots it took, images
-  // it read), shown with the turn without opening its steps.
+  // it read). The apps show them in the steps they came with.
   repeated Attachment images = 18;
-  // Files the agent sent to the phone with `bonfire share`.
+  // Files the agent sent to the phone with `bonfire share`, each with the
+  // seq of the tool result that carried it.
   repeated Attachment shared = 19;
 }
 

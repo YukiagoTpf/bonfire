@@ -2372,8 +2372,10 @@ type Attachment struct {
 	Mime   string `protobuf:"bytes,3,opt,name=mime,proto3" json:"mime,omitempty"`
 	Size   uint64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
 	// Images.
-	Width         uint32 `protobuf:"varint,5,opt,name=width,proto3" json:"width,omitempty"`
-	Height        uint32 `protobuf:"varint,6,opt,name=height,proto3" json:"height,omitempty"`
+	Width  uint32 `protobuf:"varint,5,opt,name=width,proto3" json:"width,omitempty"`
+	Height uint32 `protobuf:"varint,6,opt,name=height,proto3" json:"height,omitempty"`
+	// In Turn.shared: the item it came with, which places it in the turn.
+	Seq           uint64 `protobuf:"varint,7,opt,name=seq,proto3" json:"seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2446,6 +2448,13 @@ func (x *Attachment) GetWidth() uint32 {
 func (x *Attachment) GetHeight() uint32 {
 	if x != nil {
 		return x.Height
+	}
+	return 0
+}
+
+func (x *Attachment) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
 	}
 	return 0
 }
@@ -2782,9 +2791,10 @@ type Turn struct {
 	// Files and images the user sent with the prompt.
 	PromptAttachments []*Attachment `protobuf:"bytes,17,rep,name=prompt_attachments,json=promptAttachments,proto3" json:"prompt_attachments,omitempty"`
 	// Images that came up while the agent worked (screenshots it took, images
-	// it read), shown with the turn without opening its steps.
+	// it read). The apps show them in the steps they came with.
 	Images []*Attachment `protobuf:"bytes,18,rep,name=images,proto3" json:"images,omitempty"`
-	// Files the agent sent to the phone with `bonfire share`.
+	// Files the agent sent to the phone with `bonfire share`, each with the
+	// seq of the tool result that carried it.
 	Shared        []*Attachment `protobuf:"bytes,19,rep,name=shared,proto3" json:"shared,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4489,7 +4499,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"compaction\x18\x16 \x01(\v2\x16.bonfire.v1.CompactionR\n" +
 	"compaction\x128\n" +
-	"\vattachments\x18\x17 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\"\x8f\x01\n" +
+	"\vattachments\x18\x17 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\"\xa1\x01\n" +
 	"\n" +
 	"Attachment\x12\x17\n" +
 	"\ablob_id\x18\x01 \x01(\tR\x06blobId\x12\x12\n" +
@@ -4497,7 +4507,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x04mime\x18\x03 \x01(\tR\x04mime\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x14\n" +
 	"\x05width\x18\x05 \x01(\rR\x05width\x12\x16\n" +
-	"\x06height\x18\x06 \x01(\rR\x06height\"\xf1\x02\n" +
+	"\x06height\x18\x06 \x01(\rR\x06height\x12\x10\n" +
+	"\x03seq\x18\a \x01(\x04R\x03seq\"\xf1\x02\n" +
 	"\x04Step\x12(\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x14.bonfire.v1.StepKindR\x04kind\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12\x19\n" +

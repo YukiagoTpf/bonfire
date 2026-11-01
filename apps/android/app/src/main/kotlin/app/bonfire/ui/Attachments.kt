@@ -10,6 +10,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.mutableIntStateOf
+import app.bonfire.data.FileError
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +91,9 @@ import java.io.File
 /** Where the files of the session on screen come from. */
 val LocalBlobSource = staticCompositionLocalOf<BlobSource?> { null }
 
+/** The images the page shows, in order, to swipe through in the viewer (docs/ui-polish.md §4, F4). */
+val LocalGallery = staticCompositionLocalOf<(() -> List<Attachment>)?> { null }
+
 fun fileIcon(mime: String): ImageVector = when {
     mime.startsWith("image/") -> Icons.Rounded.Image
     mime.startsWith("video/") -> Icons.Rounded.Movie
@@ -157,24 +167,35 @@ fun ImageRow(images: List<Attachment>, height: Dp = 150.dp, end: Boolean = false
             horizontalArrangement = Arrangement.spacedBy(6.dp, if (end) Alignment.End else Alignment.Start),
             reverseLayout = end,
         ) {
-            items(if (end) images.reversed() else images, key = { it.blob_id }) { BlobImage(it, height * 0.8f) }
+            items(if (end) images.reversed() else images, key = { it.blob_id }) { BlobImage(it, height * 0.8f, set = images) }
         }
     }
 }
 
-/** An image from the hub; full screen on a tap. */
+/**
+ * An image from the hub; full screen on a tap, swiping through the page's
+ * images, or through [set] when the page doesn't show this one.
+ */
 @Composable
-fun BlobImage(a: Attachment, height: Dp) {
+fun BlobImage(a: Attachment, height: Dp, set: List<Attachment> = emptyList()) {
     val src = LocalBlobSource.current
+    val gallery = LocalGallery.current
     val px = with(LocalDensity.current) { (height * 1.8f).roundToPx() }
     val thumb by produceState<Result<ImageBitmap>?>(null, a.blob_id, src) {
         value = if (src == null || a.blob_id.isEmpty()) Result.failure(IllegalStateException()) else runCatching { Files.thumbnail(src, a, px) }
     }
-    var viewing by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<List<Attachment>?>(null) }
     val width = if (a.width > 0 && a.height > 0) minOf(height * (a.width.toFloat() / a.height), height * 1.8f) else height
     Box(
         Modifier.size(width, height).clip(RoundedCornerShape(Radius.bubble)).background(palette.card)
-            .clickable(enabled = thumb?.isSuccess == true) { viewing = true },
+            .clickable(enabled = thumb?.isSuccess == true) {
+                val page = gallery?.invoke().orEmpty()
+                viewing = when {
+                    page.any { it.blob_id == a.blob_id } -> page
+                    set.any { it.blob_id == a.blob_id } -> set
+                    else -> listOf(a)
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         val r = thumb
@@ -184,44 +205,108 @@ fun BlobImage(a: Attachment, height: Dp) {
             else -> Icon(Icons.Rounded.BrokenImage, "图片打不开", tint = palette.textTertiary)
         }
     }
-    if (viewing && src != null) ImageViewer(src, a) { viewing = false }
+    viewing?.let { all -> if (src != null) ImageViewer(src, all, all.indexOfFirst { it.blob_id == a.blob_id }.coerceAtLeast(0)) { viewing = null } }
 }
 
-/** An image full screen: pinch to zoom, double tap to zoom in or back, tap to close. */
+/**
+ * Images full screen, swiping from one to the next (docs/ui-polish.md §4,
+ * F4): pinch to zoom, double tap to zoom in or back, tap to close.
+ */
 @Composable
-private fun ImageViewer(src: BlobSource, a: Attachment, onClose: () -> Unit) {
+private fun ImageViewer(src: BlobSource, images: List<Attachment>, start: Int, onClose: () -> Unit) {
+    val pager = rememberPagerState(start) { images.size }
+    var zoomed by remember { mutableStateOf(false) }
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = !zoomed, key = { images[it].blob_id }) { i ->
+                ZoomableImage(src, images[i], onClose) { if (i == pager.currentPage) zoomed = it }
+            }
+            if (images.size > 1) {
+                Text(
+                    "${pager.currentPage + 1} / ${images.size}", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Space.l),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomableImage(src: BlobSource, a: Attachment, onClose: () -> Unit, onZoomed: (Boolean) -> Unit) {
     val full by produceState<ImageBitmap?>(null, a.blob_id) {
         value = runCatching { withContext(Dispatchers.IO) { Files.decode(Files.file(src, a), 4096).asImageBitmap() } }.getOrNull()
     }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val zoom = rememberTransformableState { _, z, pan, _ ->
-        scale = (scale * z).coerceIn(1f, 6f)
-        offset = if (scale == 1f) Offset.Zero else offset + pan
+    fun zoom(to: Float) {
+        scale = to
+        if (to == 1f) offset = Offset.Zero
+        onZoomed(to > 1f)
     }
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(
-            Modifier.fillMaxSize().background(Color.Black)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { onClose() },
-                        onDoubleTap = { if (scale > 1f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f },
-                    )
-                }
-                .transformable(zoom),
-            contentAlignment = Alignment.Center,
-        ) {
-            val img = full
-            if (img == null) {
-                CircularProgressIndicator(color = Color.White)
-            } else {
-                Image(
-                    img, "图片", Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
-                    },
-                    contentScale = ContentScale.Fit,
-                )
+    val gestures = rememberTransformableState { _, z, pan, _ ->
+        zoom((scale * z).coerceIn(1f, 6f))
+        if (scale > 1f) offset += pan
+    }
+    Box(
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onClose() }, onDoubleTap = { zoom(if (scale > 1f) 1f else 2.5f) })
             }
+            // Unzoomed, a swipe turns the page.
+            .transformable(gestures, canPan = { scale > 1f }),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = full
+        if (img == null) {
+            CircularProgressIndicator(color = Color.White)
+        } else {
+            Image(
+                img, "图片", Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
+                },
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
+}
+
+/** Images an answer names, shown in place: fetched from the computer as they come into view (docs/features.md §4.4). */
+@Composable
+fun NamedImages(paths: List<String>) {
+    if (paths.size == 1) {
+        NamedImage(paths[0], 150.dp)
+    } else {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(paths, key = { it }) { NamedImage(it, 120.dp) }
+        }
+    }
+}
+
+@Composable
+private fun NamedImage(path: String, height: Dp) {
+    val src = LocalBlobSource.current ?: return
+    val p = palette
+    var tries by remember { mutableIntStateOf(0) }
+    val got by produceState<Result<Attachment>?>(null, path, tries) {
+        value = null
+        value = runCatching { Files.fetch(src, path) }.mapCatching { if (it.isImage) it else throw FileError("不是图片") }
+    }
+    val r = got
+    when {
+        r == null -> Box(
+            Modifier.size(height * 1.3f, height).clip(RoundedCornerShape(Radius.bubble)).background(p.card),
+            contentAlignment = Alignment.Center,
+        ) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = p.textTertiary) }
+        r.isSuccess -> BlobImage(r.getOrThrow(), height)
+        else -> Row(
+            Modifier.clip(CircleShape).background(p.card).clickable { tries++ }.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Rounded.BrokenImage, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
+            Text(
+                "${path.substringAfterLast('/').substringAfterLast('\\')}：${r.exceptionOrNull()?.message ?: "打不开"}",
+                style = MaterialTheme.typography.labelMedium, color = p.textSecondary, maxLines = 1,
+            )
         }
     }
 }
@@ -324,7 +409,7 @@ fun NamedFiles(paths: List<String>) {
             }
         }
     }
-    viewing?.let { ImageViewer(src, it) { viewing = null } }
+    viewing?.let { ImageViewer(src, listOf(it), 0) { viewing = null } }
     playing?.let { v ->
         VideoPlayer(src, v, onOtherApp = { scope.launch { runCatching { openFile(context, Files.file(src, v), v.mime) } } }) { playing = null }
     }

@@ -312,7 +312,9 @@ struct SessionRow: View {
                 let last = preview(s.lastText)
                 if s.state == .working && s.activitySinceMs > 0 {
                     // What it does now, in place of what it said last (docs/ui-polish.md U1).
-                    Label(activityLabel(s.activityKind, s.activity), systemImage: toolSymbol(s.activityKind))
+                    // An icon in the text, at its size: a Label in a list row
+                    // gets the row's large icon.
+                    Text("\(Image(systemName: toolSymbol(s.activityKind))) \(activityLabel(s.activityKind, s.activity))")
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 } else if !last.isEmpty {
                     Text(last).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
@@ -331,5 +333,5 @@ func preview(_ markdown: String) -> String {
         .map { $0.replacing(/^(#+|[-*+>]|\d+\.)\s+/, with: "") }
     let text = lines.joined(separator: " ")
     let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    return (try? AttributedString(markdown: text, options: opts)).map { String($0.characters) } ?? text
+    return (try? AttributedString(markdown: CJKEmphasis.fix(text), options: opts)).map { String($0.characters) } ?? text
 }

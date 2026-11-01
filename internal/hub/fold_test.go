@@ -338,8 +338,8 @@ func TestFoldAttachments(t *testing.T) {
 	if len(tr.Images) != 1 || tr.Images[0].BlobId != "i2" {
 		t.Fatalf("images of the turn: %v", tr.Images)
 	}
-	if len(tr.Shared) != 1 || tr.Shared[0].Name != "demo.mp4" {
-		t.Fatalf("sent with bonfire share: %v", tr.Shared)
+	if len(tr.Shared) != 1 || tr.Shared[0].Name != "demo.mp4" || tr.Shared[0].Seq != 8 {
+		t.Fatalf("sent with bonfire share, where: %v", tr.Shared)
 	}
 	if len(tr.Steps) != 1 || tr.Steps[0].Kind != pb.StepKind_STEP_KIND_TOOLS {
 		t.Fatalf("the user's image is no step; the screenshot stays in its tools step: %v", tr.Steps)

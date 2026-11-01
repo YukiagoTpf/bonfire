@@ -54,7 +54,7 @@ struct Markdown: View {
 
     private func inline(_ s: String) -> AttributedString {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var a = (try? AttributedString(markdown: s, options: opts)) ?? AttributedString(s)
+        var a = (try? AttributedString(markdown: CJKEmphasis.fix(s), options: opts)) ?? AttributedString(s)
         // Inline code in the mono face, on a light well.
         for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
             a[run.range].font = .mono
@@ -160,5 +160,122 @@ enum MarkdownBlock: Equatable {
             return Row(indent: spaces / 2, marker: digits + ".", text: String(t.dropFirst(digits.count + 2)))
         }
         return nil
+    }
+}
+
+/// CommonMark doesn't end bold right after full-width punctuation when text
+/// follows (`**注意：**这里`), nor start it right before punctuation that
+/// follows text (`这是**「重点」**吗`), and agents writing Chinese do both
+/// all the time. A hair space on the outer side of such a delimiter is
+/// whitespace to the parser and all but invisible next to full-width
+/// punctuation. The same idea as markdown-it's cjk-friendly plugin, without
+/// touching the parser (docs/ui-polish.md §4, F1). Android does the same.
+enum CJKEmphasis {
+    static let hairSpace: Unicode.Scalar = "\u{200A}"
+
+    static func fix(_ text: String) -> String {
+        guard text.contains("*") else { return text }
+        return text.components(separatedBy: "\n").map(line).joined(separator: "\n")
+    }
+
+    private static func line(_ line: String) -> String {
+        let s = Array(line.unicodeScalars)
+        let code = codeSpans(s)
+        // Runs of `*` outside code.
+        var runs: [Range<Int>] = []
+        var i = 0
+        while i < s.count {
+            if s[i] == "*", !code[i] {
+                var j = i
+                while j < s.count, s[j] == "*" { j += 1 }
+                if j - i <= 3 { runs.append(i..<j) }
+                i = j
+            } else {
+                i += 1
+            }
+        }
+        // Pair them as they nest: a run closes the latest open run of its length.
+        var open: [Range<Int>] = []
+        var before = Set<Int>(), after = Set<Int>()
+        for r in runs {
+            guard let k = open.lastIndex(where: { $0.count == r.count }) else { open.append(r); continue }
+            let o = open[k]
+            open.removeSubrange(k...)
+            let (oa, ob) = (o.lowerBound > 0 ? s[o.lowerBound - 1] : nil, o.upperBound < s.count ? s[o.upperBound] : nil)
+            let (ca, cb) = (r.lowerBound > 0 ? s[r.lowerBound - 1] : nil, r.upperBound < s.count ? s[r.upperBound] : nil)
+            // CommonMark's flanking rules, then the CJK cases they reject:
+            // punctuation inside the delimiter, text right outside it.
+            let opens = !isSpace(ob) && (!isPunct(ob) || isSpace(oa) || isPunct(oa))
+            let closes = !isSpace(ca) && (!isPunct(ca) || isSpace(cb) || isPunct(cb))
+            let fixOpen = !opens && isPunct(ob) && (isCJK(oa) || isCJK(ob))
+            let fixClose = !closes && isPunct(ca) && (isCJK(ca) || isCJK(cb))
+            guard opens || fixOpen, closes || fixClose else { continue }
+            if fixOpen { before.insert(o.lowerBound) }
+            if fixClose { after.insert(r.upperBound) }
+        }
+        if before.isEmpty && after.isEmpty { return line }
+        var out = String.UnicodeScalarView()
+        for (i, c) in s.enumerated() {
+            if before.contains(i) || after.contains(i) { out.append(hairSpace) }
+            out.append(c)
+        }
+        return String(out)
+    }
+
+    /// Which scalars are inside inline code: a run of backticks up to the
+    /// next run of the same length.
+    private static func codeSpans(_ s: [Unicode.Scalar]) -> [Bool] {
+        var code = [Bool](repeating: false, count: s.count)
+        var i = 0
+        while i < s.count {
+            guard s[i] == "`" else { i += 1; continue }
+            var j = i
+            while j < s.count, s[j] == "`" { j += 1 }
+            let n = j - i
+            var k = j
+            var end: Int?
+            while k < s.count {
+                guard s[k] == "`" else { k += 1; continue }
+                var m = k
+                while m < s.count, s[m] == "`" { m += 1 }
+                if m - k == n { end = m; break }
+                k = m
+            }
+            guard let e = end else { i = j; continue }
+            for x in i..<e { code[x] = true }
+            i = e
+        }
+        return code
+    }
+
+    /// The start and end of a line count as whitespace.
+    private static func isSpace(_ c: Unicode.Scalar?) -> Bool {
+        guard let c else { return true }
+        return c.properties.isWhitespace
+    }
+
+    private static func isPunct(_ c: Unicode.Scalar?) -> Bool {
+        guard let c else { return false }
+        switch c.properties.generalCategory {
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation,
+             .initialPunctuation, .finalPunctuation, .otherPunctuation,
+             .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Han, kana, hangul and the full-width punctuation that goes with them.
+    private static func isCJK(_ c: Unicode.Scalar?) -> Bool {
+        guard let v = c?.value else { return false }
+        switch v {
+        case 0x1100...0x11FF, 0x2E80...0x2FFF, 0x3000...0x33FF, 0x3400...0x4DBF, 0x4E00...0x9FFF,
+             0xA960...0xA97F, 0xAC00...0xD7FF, 0xF900...0xFAFF, 0xFE30...0xFE4F, 0xFF00...0xFFEF,
+             0x20000...0x3FFFF:
+            return true
+        default:
+            return false
+        }
     }
 }

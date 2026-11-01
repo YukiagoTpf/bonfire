@@ -1411,6 +1411,9 @@ public nonisolated struct Bonfire_V1_Attachment: Sendable {
 
   public var height: UInt32 = 0
 
+  /// In Turn.shared: the item it came with, which places it in the turn.
+  public var seq: UInt64 = 0
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1614,13 +1617,14 @@ public nonisolated struct Bonfire_V1_Turn: @unchecked Sendable {
   }
 
   /// Images that came up while the agent worked (screenshots it took, images
-  /// it read), shown with the turn without opening its steps.
+  /// it read). The apps show them in the steps they came with.
   public var images: [Bonfire_V1_Attachment] {
     get {_storage._images}
     set {_uniqueStorage()._images = newValue}
   }
 
-  /// Files the agent sent to the phone with `bonfire share`.
+  /// Files the agent sent to the phone with `bonfire share`, each with the
+  /// seq of the tool result that carried it.
   public var shared: [Bonfire_V1_Attachment] {
     get {_storage._shared}
     set {_uniqueStorage()._shared = newValue}
@@ -3317,7 +3321,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension Bonfire_V1_Attachment: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Attachment"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}blob_id\0\u{1}name\0\u{1}mime\0\u{1}size\0\u{1}width\0\u{1}height\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}blob_id\0\u{1}name\0\u{1}mime\0\u{1}size\0\u{1}width\0\u{1}height\0\u{1}seq\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3331,6 +3335,7 @@ nonisolated extension Bonfire_V1_Attachment: SwiftProtobuf.Message, SwiftProtobu
       case 4: try { try decoder.decodeSingularUInt64Field(value: &self.size) }()
       case 5: try { try decoder.decodeSingularUInt32Field(value: &self.width) }()
       case 6: try { try decoder.decodeSingularUInt32Field(value: &self.height) }()
+      case 7: try { try decoder.decodeSingularUInt64Field(value: &self.seq) }()
       default: break
       }
     }
@@ -3355,6 +3360,9 @@ nonisolated extension Bonfire_V1_Attachment: SwiftProtobuf.Message, SwiftProtobu
     if self.height != 0 {
       try visitor.visitSingularUInt32Field(value: self.height, fieldNumber: 6)
     }
+    if self.seq != 0 {
+      try visitor.visitSingularUInt64Field(value: self.seq, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3365,6 +3373,7 @@ nonisolated extension Bonfire_V1_Attachment: SwiftProtobuf.Message, SwiftProtobu
     if lhs.size != rhs.size {return false}
     if lhs.width != rhs.width {return false}
     if lhs.height != rhs.height {return false}
+    if lhs.seq != rhs.seq {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -98,3 +98,15 @@ fun toolKindChip(kind: ToolKind, n: Int): String = when (kind) {
     ToolKind.TOOL_KIND_TASKS -> "待办 $n 次"
     else -> "其它工具 $n 次"
 }
+
+private val mdLead = Regex("""^(#+|[-*+>]|\d+[.)])\s+""")
+private val mdLink = Regex("""!?\[([^\]]*)]\([^)]*\)""")
+private val mdMarks = Regex("""\*\*|__|~~|`""")
+
+/** An agent's last words as one plain paragraph: no Markdown marks, no code blocks, no breaks. */
+fun preview(markdown: String): String {
+    var fence = false
+    return markdown.lineSequence().map { it.trim() }.filter { l ->
+        if (l.startsWith("```")) { fence = !fence; false } else !fence && l.isNotEmpty() && l.trim('-', '*', '_', '|', ':', ' ').isNotEmpty()
+    }.joinToString(" ") { mdMarks.replace(mdLink.replace(mdLead.replace(it, ""), "$1"), "") }
+}

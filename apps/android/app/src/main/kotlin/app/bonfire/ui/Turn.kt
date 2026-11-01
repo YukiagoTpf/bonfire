@@ -80,6 +80,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.Files
+import app.bonfire.data.toAttachment
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.Radius
@@ -118,6 +120,9 @@ private sealed interface Segment {
         val key get() = "w${steps.first().seq_from}"
         val from get() = steps.first().seq_from
         val to get() = steps.last().seq_to
+
+        /** Holds this item: where a file it sent goes. */
+        fun holds(seq: Long) = seq > 0 && seq in from..to
     }
 }
 
@@ -227,15 +232,19 @@ fun TurnView(
                 is Segment.Words -> Words(seg.step, items, last = i == lastWords && !running, onQuote = onQuote) {
                     scope.launch { loadItems(seg.step.seq_from, seg.step.seq_from) }
                 }
-                is Segment.Work -> WorkGroup(seg, cwd, items, open[t.turn_id + seg.key] == true, live = running && i == segs.lastIndex) { toggle(seg) }
+                is Segment.Work -> {
+                    WorkGroup(seg, cwd, items, open[t.turn_id + seg.key] == true, live = running && i == segs.lastIndex) { toggle(seg) }
+                    // What it sent to the phone, where it sent it.
+                    val sent = t.shared.filter { seg.holds(it.seq) }
+                    if (sent.isNotEmpty()) AttachmentList(sent, end = false)
+                }
                 is Segment.Compacted -> CompactionLine(seg.step.compaction)
             }
         }
         if (running || lastWords < 0) for (text in t.interjections) bubble(text, "中途补充", emptyList())
-        // Screenshots it took, images it read: without opening the steps.
-        if (t.images.isNotEmpty()) ImageRow(t.images, 120.dp)
-        // What it sent to the phone.
-        if (t.shared.isNotEmpty()) AttachmentList(t.shared, end = false)
+        // Sent from work this page can't place (folded by an older hub).
+        val unplaced = t.shared.filter { a -> segs.none { it is Segment.Work && it.holds(a.seq) } }
+        if (unplaced.isNotEmpty()) AttachmentList(unplaced, end = false)
         if (writing) LiveWords(live)
         if (running) Activity(t, writing)
         if (t.state == TurnState.TURN_STATE_INTERRUPTED) {
@@ -293,8 +302,11 @@ private fun Words(step: Step, items: Map<Long, Item>, last: Boolean, onQuote: (S
                 modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onMore).padding(vertical = Space.xs),
             )
         }
+        // Images it names show in place; videos and PDFs wait for a tap.
         val named = remember(text) { app.bonfire.data.namedFiles(text) }
-        if (named.isNotEmpty()) NamedFiles(named)
+        val images = named.filter { Files.mimeOf(it).startsWith("image/") }
+        if (images.isNotEmpty()) NamedImages(images)
+        if (named.size > images.size) NamedFiles(named - images.toSet())
         if (last) AnswerActions(text, onQuote)
     }
 }
@@ -384,11 +396,15 @@ private fun WorkGroup(w: Segment.Work, cwd: String, items: Map<Long, Item>, expa
                     val results = inGroup.filter { it.kind == ItemKind.ITEM_KIND_TOOL_RESULT && it.tool_use_id.isNotEmpty() }
                         .associateBy { it.tool_use_id }
                     val paired = mutableSetOf<Long>()
+                    // Screenshots it took and images it read: here, not with the answers.
+                    val images = inGroup.mapNotNull { it.image?.takeIf { i -> it.kind == ItemKind.ITEM_KIND_IMAGE && i.blob_id.isNotEmpty() }?.toAttachment() }
                     for (it in inGroup) {
                         if (it.kind == ItemKind.ITEM_KIND_TOOL_USE) {
                             val r = results[it.tool_use_id]
                             if (r != null) paired += r.seq
                             ToolCall(it, r, cwd)
+                        } else if (it.kind == ItemKind.ITEM_KIND_IMAGE && it.image?.blob_id?.isNotEmpty() == true) {
+                            BlobImage(it.image!!.toAttachment(), 100.dp, set = images)
                         } else if (it.seq !in paired) {
                             StepItem(it)
                         }

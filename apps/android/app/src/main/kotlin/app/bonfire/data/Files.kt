@@ -19,6 +19,7 @@ import app.bonfire.net.HubLink
 import bonfire.v1.Attachment
 import bonfire.v1.Envelope
 import bonfire.v1.FetchFile
+import bonfire.v1.Image
 import bonfire.v1.SessionRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,6 +52,9 @@ import kotlin.math.max
 data class BlobSource(val link: HubLink, val session: String)
 
 val Attachment.isImage get() = mime.startsWith("image/")
+
+/** An image from the transcript. */
+fun Image.toAttachment() = Attachment(blob_id = blob_id, mime = mime, size = size, width = width, height = height)
 
 private val namedFile = Regex("""[A-Za-z0-9_\-./~\\:]+\.(?:png|jpe?g|gif|webp|heic|mp4|mov|m4v|webm|pdf)\b""", RegexOption.IGNORE_CASE)
 
@@ -91,6 +95,8 @@ object Files {
     private lateinit var dir: File
     private lateinit var outgoing: File
     private val locks = ConcurrentHashMap<String, Mutex>()
+    /** Files answers name, by session and path, once fetched. */
+    private val named = ConcurrentHashMap<String, Attachment>()
     private val thumbs = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 16).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
@@ -115,6 +121,12 @@ object Files {
 
     fun ext(mime: String): String = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { ".$it" }.orEmpty()
 
+    fun mimeOf(path: String): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()).orEmpty()
+
+    /** A named file already fetched. */
+    fun named(session: String, path: String): Attachment? = named["$session|$path"]
+
     /** The file on this phone, fetched once. Named as sent, so that other apps know what it is. */
     suspend fun file(src: BlobSource, a: Attachment): File = withContext(Dispatchers.IO) {
         val out = File(File(dir, a.blob_id), a.name.ifBlank { "file" + ext(a.mime) })
@@ -133,8 +145,16 @@ object Files {
         }
     }
 
-    /** A file an answer names, fetched from the session's machine to look at (docs/features.md §4.4). */
+    /** A file an answer names, fetched from the session's machine to look at (docs/features.md §4.4); asked once per run of the app. */
     suspend fun fetch(src: BlobSource, path: String): Attachment {
+        val key = "${src.session}|$path"
+        named[key]?.let { return it }
+        return locks.getOrPut(key) { Mutex() }.withLock {
+            named[key] ?: ask(src, path).also { named[key] = it }
+        }
+    }
+
+    private suspend fun ask(src: BlobSource, path: String): Attachment {
         val p = src.session.split("/", limit = 3)
         val ref = SessionRef(machine_id = p[0], env_id = p.getOrElse(1) { "" }, session_id = p.getOrElse(2) { "" })
         val r = try {

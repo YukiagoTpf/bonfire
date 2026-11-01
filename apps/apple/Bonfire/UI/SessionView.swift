@@ -178,6 +178,7 @@ struct SessionView: View {
             Text(actionError ?? "")
         }
         .environment(\.blobSource, model.blobSource)
+        .environment(\.gallery) { [model] in pageImages(model.turns, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
         .onAppear { if following == nil { following = SessionModel.Following(model) } }
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
@@ -528,4 +529,23 @@ private struct Composer: View {
             sending = false
         }
     }
+}
+
+/// The images a session page shows, in order: what the user sent, what
+/// answers name (once fetched), what the agent sent. The viewer swipes
+/// through them (docs/ui-polish.md §4, F4).
+func pageImages(_ turns: [Turn], session: String) -> [Attachment] {
+    var out: [Attachment] = []
+    for t in turns {
+        out += t.promptAttachments.filter(\.isImage)
+        var placed: [(UInt64, Attachment)] = t.shared.filter(\.isImage).map { ($0.seq, $0) }
+        for s in t.steps where s.kind == .text {
+            for p in namedFiles(s.text) {
+                if let a = Files.shared.named(session, path: p), a.isImage { placed.append((s.seqFrom, a)) }
+            }
+        }
+        out += placed.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+    var seen = Set<String>()
+    return out.filter { seen.insert($0.blobID).inserted }
 }

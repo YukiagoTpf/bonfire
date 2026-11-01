@@ -212,3 +212,10 @@ func TestPushPrefsAndDeadTokens(t *testing.T) {
 		t.Fatalf("pushable %d", pushable)
 	}
 }
+
+func TestPushTextIsPlain(t *testing.T) {
+	md := "## 结果\n\n**图标：**6 个方向，见 [文档](https://example.com/a)。\n\n```go\nx := 1\n```\n- 跑了 `go test`\n---\n"
+	if got, want := plain(md), "结果 图标：6 个方向，见 文档。 跑了 go test"; got != want {
+		t.Fatalf("plain = %q, want %q", got, want)
+	}
+}

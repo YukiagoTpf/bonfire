@@ -95,8 +95,12 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			t.Images = append(t.Images, imageAttachment(it))
 		}
 		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT && len(t.Shared) < maxImages {
-			// Sent with `bonfire share`.
-			t.Shared = append(t.Shared, it.Attachments...)
+			// Sent with `bonfire share`, shown where it was sent.
+			for _, a := range it.Attachments {
+				a = proto.Clone(a).(*pb.Attachment)
+				a.Seq = it.Seq
+				t.Shared = append(t.Shared, a)
+			}
 		}
 		addStep(t, it, lastTS(t))
 		f.track(t, it)

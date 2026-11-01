@@ -3,8 +3,7 @@ import UIKit
 
 @main
 struct BonfireApp: App {
-    @State private var hubs = Hubs()
-    @State private var inbox = Inbox()
+    @UIApplicationDelegateAdaptor private var app: AppDelegate
     @Environment(\.scenePhase) private var phase
     @State private var background: UIBackgroundTaskIdentifier = .invalid
 
@@ -13,6 +12,10 @@ struct BonfireApp: App {
             RootView(hubs: hubs, inbox: inbox)
                 .onOpenURL { inbox.take($0) }
                 .animation(.smooth, value: hubs.hubs.isEmpty)
+                // Once paired, ask to show notifications.
+                .task(id: hubs.hubs.isEmpty) {
+                    if !hubs.hubs.isEmpty { await app.authorize() }
+                }
                 #if DEBUG
                 // Tests open links without the system's "open in" prompt:
                 // SIMCTL_CHILD_BONFIRE_OPEN=bonfire://... xcrun simctl launch ...
@@ -26,6 +29,8 @@ struct BonfireApp: App {
             case .active:
                 endBackgroundTask()
                 hubs.setForeground(true)
+                // Notifications may have been turned on or off in Settings.
+                if !hubs.hubs.isEmpty { Task { await app.authorize() } }
             case .background:
                 hubs.setForeground(false)
                 lingerThenDisconnect()
@@ -50,6 +55,9 @@ struct BonfireApp: App {
             endBackgroundTask()
         }
     }
+
+    private var hubs: Hubs { app.hubs }
+    private var inbox: Inbox { app.inbox }
 
     private func endBackgroundTask() {
         guard background != .invalid else { return }

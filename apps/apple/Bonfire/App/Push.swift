@@ -1,0 +1,199 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// The app delegate. It owns the hubs, so that a notification's button can
+/// answer while the app is launched in the background, and handles pushes
+/// (docs/protocol.md §13): the token, the buttons, taking down what was
+/// handled elsewhere.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    let hubs = Hubs()
+    let inbox = Inbox()
+    /// The APNs device token, in hex.
+    private var token: String?
+    private var tidying: [String: Task<Void, Never>] = [:]
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        // Keep the categories the extension made for cards still showing.
+        center.getNotificationCategories { existing in
+            var all = existing
+            for c in PushContent.fixedCategories { all.update(with: c) }
+            UNUserNotificationCenter.current().setNotificationCategories(all)
+        }
+        hubs.registerPush = { [weak self] link in await self?.register(link) }
+        hubs.onFleet = { [weak self] hub in self?.tidy(hub) }
+        application.registerForRemoteNotifications()
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let t = deviceToken.map { String(format: "%02x", $0) }.joined()
+        guard t != token else { return }
+        token = t
+        hubs.refreshPush()
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        appLog.error("no push token: \(error.localizedDescription, privacy: .public)")
+    }
+
+    /// A dismiss: the card was answered or went away.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        let d = PushContent.data(userInfo)
+        guard d["kind"] == "dismiss", let ix = d["ix"] else { return .noData }
+        await remove { $0["kind"] == "needs_you" && $0["ix"] == ix }
+        return .newData
+    }
+
+    /// Asks once to show notifications, then tells the hubs.
+    func authorize() async {
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        hubs.refreshPush()
+    }
+
+    /// Tells a hub where this device gets pushes, or that it gets none: then
+    /// the hub must not count on it to answer (docs/protocol.md §13.1).
+    private func register(_ link: HubLink) async {
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        if status == .denied {
+            _ = try? await link.call(.with { $0.unregisterPush = .init() })
+            return
+        }
+        guard let token, status != .notDetermined else { return }
+        _ = try? await link.call(.with {
+            $0.registerPush = .with {
+                $0.platform = .apns
+                $0.token = token
+                $0.appID = Bundle.main.bundleIdentifier ?? ""
+                $0.sandbox = Self.sandbox
+            }
+        })
+    }
+
+    /// Development builds get their tokens from Apple's sandbox; the
+    /// provisioning profile says which this is.
+    static let sandbox: Bool = {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8)),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any]
+        else { return false }
+        return entitlements["aps-environment"] as? String == "development"
+        #endif
+    }()
+
+    /// Takes down what a hub's fleet shows is handled: cards no longer
+    /// pending, sessions seen or busy again. Pushes skip a device in the
+    /// foreground, so no dismiss comes for these.
+    private func tidy(_ hub: Hub) {
+        tidying[hub.id]?.cancel()
+        tidying[hub.id] = Task { [weak hub] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let hub else { return }
+            await remove { d in
+                guard d["hub"] == hub.id else { return false }
+                switch d["kind"] {
+                case "needs_you":
+                    return hub.fleet.interactions[d["ix"] ?? ""]?.state != .pending
+                case "turn_done":
+                    guard let s = hub.fleet.sessions[d["session"] ?? ""] else { return false }
+                    return s.state != .unread
+                default:
+                    return false
+                }
+            }
+        }
+    }
+
+    private func remove(where match: ([String: String]) -> Bool) async {
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications()
+            .filter { match(PushContent.data($0.request.content.userInfo)) }
+            .map(\.request.identifier)
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
+
+    /// A tap opens the session; a button answers the card.
+    fileprivate func respond(_ d: [String: String], action: String, title: String, subtitle: String, thread: String) async {
+        guard let hub = d["hub"], let session = d["session"] else { return }
+        if action == UNNotificationDefaultActionIdentifier {
+            let path = ([hub] + session.split(separator: "/", maxSplits: 2).map(String.init))
+                .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }
+            if let u = URL(string: "bonfire://warp/" + path.joined(separator: "/")) { inbox.take(u) }
+            return
+        }
+        guard action.hasPrefix(PushContent.optionPrefix), let ix = d["ix"] else { return }
+        let task = UIApplication.shared.beginBackgroundTask(withName: "bonfire.answer", expirationHandler: nil)
+        let why = await answer(d, hub: hub, ix: ix, key: String(action.dropFirst(PushContent.optionPrefix.count)))
+        if UIApplication.shared.applicationState != .active { hubs.suspendLinks() }
+        if let why {
+            let c = UNMutableNotificationContent()
+            c.title = title
+            c.subtitle = subtitle
+            c.body = "「\(PushContent.label(d, action: action))」没有生效：\(why)"
+            c.threadIdentifier = thread
+            var info = d
+            info["kind"] = "answer_failed"
+            c.userInfo = ["bonfire": info]
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "failed:" + ix, content: c, trigger: nil))
+        }
+        UIApplication.shared.endBackgroundTask(task)
+    }
+
+    /// Connects if need be and answers as the card in the app would; nil
+    /// once it counts, else why not.
+    private func answer(_ d: [String: String], hub hubId: String, ix: String, key: String) async -> String? {
+        guard let link = hubs.connect(hubId) else { return "这个 hub 已经移除了" }
+        for _ in 0..<100 where !link.status.isOnline {
+            if case .rejected = link.status { return "hub 不让连了" }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard link.status.isOnline else { return "没连上 hub" }
+        let r: Resolution
+        switch d["ix_kind"] {
+        case "permission":
+            r = .with { $0.permission = .with { $0.allow = key == "allow"; if key == "allow" { $0.scope = .once } } }
+        case "dialog":
+            r = .with { $0.dialog = .with { $0.optionKey = key; $0.rev = d["rev"] ?? "" } }
+        case "question":
+            // The answer quotes the question exactly: wait for the fleet to bring the card.
+            var card = hubs.hub(hubId)?.fleet.interactions[ix]
+            for _ in 0..<15 where card == nil {
+                try? await Task.sleep(for: .milliseconds(200))
+                card = hubs.hub(hubId)?.fleet.interactions[ix]
+            }
+            guard case .question(let q) = card?.content, q.questions.count == 1, let only = q.questions.first else {
+                return "这张卡片已经不在了"
+            }
+            r = .with { $0.answers = .with { $0.answers = [.with { $0.question = only.question; $0.selected = [key] }] } }
+        default:
+            return "请在 App 里回答"
+        }
+        return await answerCard(hubs, hub: hubId, interaction: ix, r)
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    /// In the foreground the hub does not push; one that slips in just
+    /// then still shows.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let c = response.notification.request.content
+        let d = PushContent.data(c.userInfo)
+        let (action, title, subtitle, thread) = (response.actionIdentifier, c.title, c.subtitle, c.threadIdentifier)
+        await respond(d, action: action, title: title, subtitle: subtitle, thread: thread)
+    }
+}

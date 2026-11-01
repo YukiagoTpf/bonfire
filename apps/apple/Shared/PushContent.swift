@@ -1,0 +1,81 @@
+import Foundation
+import UserNotifications
+
+/// How a push reads on iOS (docs/protocol.md §13.3). The hub sends the
+/// session's title and the text as the alert and the rest of the data under
+/// "bonfire"; the words around them are the app's, as on Android. The
+/// notification extension dresses each push; the app answers its buttons.
+enum PushContent {
+    /// Buttons answer with "o:<option key>".
+    nonisolated static let optionPrefix = "o:"
+    /// Categories made for one card's options: "ix:<card id>".
+    nonisolated static let cardPrefix = "ix:"
+    /// The extension keeps this many cards' categories.
+    nonisolated static let keepCards = 16
+
+    nonisolated static func data(_ info: [AnyHashable: Any]) -> [String: String] {
+        info["bonfire"] as? [String: String] ?? [:]
+    }
+
+    /// Words a pushed notification: what it is about goes in the subtitle,
+    /// with the machine.
+    nonisolated static func dress(_ c: UNMutableNotificationContent, _ d: [String: String]) {
+        let machine = d["machine"] ?? ""
+        switch d["kind"] {
+        case "needs_you":
+            c.subtitle = joined(cardHeadline(d["ix_kind"] ?? "", agent: d["agent"] ?? ""), machine)
+        case "turn_done":
+            let took = Int64(d["duration_ms"] ?? "").map { "，用了 " + duration($0) } ?? ""
+            c.subtitle = joined("做完了" + took, machine)
+        default:
+            break
+        }
+    }
+
+    private nonisolated static func joined(_ parts: String...) -> String {
+        parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The buttons a card's push can carry: permissions have their two, a
+    /// dialog or a single question its options; plans need reading first.
+    nonisolated static func options(_ d: [String: String]) -> [(key: String, label: String)] {
+        switch d["ix_kind"] {
+        case "permission":
+            return [("allow", "允许"), ("deny", "拒绝")]
+        case "question", "dialog":
+            guard let b = d["options"]?.data(using: .utf8),
+                  let arr = try? JSONSerialization.jsonObject(with: b) as? [[String: String]]
+            else { return [] }
+            return arr.compactMap { o in o["key"].map { ($0, displayLabel(o["label"] ?? $0)) } }
+        default:
+            return []
+        }
+    }
+
+    nonisolated static func label(_ d: [String: String], action: String) -> String {
+        let key = String(action.dropFirst(optionPrefix.count))
+        return options(d).first { $0.key == key }?.label ?? key
+    }
+
+    /// Permissions answer from the lock screen only once it is unlocked.
+    private nonisolated static func actions(_ opts: [(key: String, label: String)]) -> [UNNotificationAction] {
+        opts.map { o in
+            UNNotificationAction(identifier: optionPrefix + o.key, title: o.label,
+                                 options: o.key == "deny" ? [.authenticationRequired, .destructive] : [.authenticationRequired])
+        }
+    }
+
+    /// The categories the app always has: a permission's two buttons.
+    nonisolated static var fixedCategories: Set<UNNotificationCategory> {
+        [UNNotificationCategory(identifier: "permission", actions: actions(options(["ix_kind": "permission"])), intentIdentifiers: [])]
+    }
+
+    /// A category with this card's own options, or nil when it has none or
+    /// a fixed category covers it.
+    nonisolated static func cardCategory(_ d: [String: String]) -> UNNotificationCategory? {
+        guard let ix = d["ix"], d["ix_kind"] == "question" || d["ix_kind"] == "dialog" else { return nil }
+        let opts = options(d)
+        guard !opts.isEmpty else { return nil }
+        return UNNotificationCategory(identifier: cardPrefix + ix, actions: actions(opts), intentIdentifiers: [])
+    }
+}

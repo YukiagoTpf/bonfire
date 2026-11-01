@@ -44,15 +44,6 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     }
 }
 
-private let recommended = "(Recommended)"
-
-func isRecommended(_ label: String) -> Bool { label.contains(recommended) }
-
-/// An option as shown: Claude's "(Recommended)" in our words.
-func displayLabel(_ label: String) -> String {
-    isRecommended(label) ? label.replacingOccurrences(of: recommended, with: "").trimmingCharacters(in: .whitespaces) + "（推荐）" : label
-}
-
 /// The text a card shows: the question, plan, command or dialog.
 func cardText(_ ix: Interaction) -> String {
     switch ix.content {
@@ -66,14 +57,14 @@ func cardText(_ ix: Interaction) -> String {
 
 /// The card's headline: who asks, and for what.
 func cardTitle(_ ix: Interaction, agent: String) -> String {
-    let who = agentLabel(agent).isEmpty ? "agent" : agentLabel(agent)
-    switch ix.content {
-    case .question: return "\(who) 在问你"
-    case .plan: return "计划等你批准"
-    case .permission: return "\(who) 请求授权"
-    case .dialog: return "\(who) 等你选择"
-    case nil: return "需要你"
+    let kind = switch ix.content {
+    case .question: "question"
+    case .plan: "plan"
+    case .permission: "permission"
+    case .dialog: "dialog"
+    case nil: ""
     }
+    return cardHeadline(kind, agent: agent)
 }
 
 /// One icon per kind of card.

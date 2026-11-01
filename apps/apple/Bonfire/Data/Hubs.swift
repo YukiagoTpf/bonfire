@@ -30,6 +30,8 @@ final class Hubs {
     @ObservationIgnored private var foreground = false
     /// Tells a hub about this device's pushes; set by the push code.
     @ObservationIgnored var registerPush: ((HubLink) async -> Void)?
+    /// A hub's fleet changed; the push code takes down what was handled.
+    @ObservationIgnored var onFleet: ((Hub) -> Void)?
 
     private static let cacheDir: URL = {
         let d = URL.applicationSupportDirectory.appending(path: "fleet", directoryHint: .isDirectory)
@@ -57,11 +59,12 @@ final class Hubs {
         }
         // Listen before connecting: events are not replayed.
         let events = link.events()
-        hub.tasks.append(Task { [weak hub] in
+        hub.tasks.append(Task { [weak hub, weak self] in
             var save: Task<Void, Never>?
             for await ev in events {
                 guard let hub, case .fleetUpdate(let u) = ev.body else { continue }
                 hub.fleet = hub.fleet.applying(u)
+                self?.onFleet?(hub)
                 save?.cancel()
                 save = Task {
                     try? await Task.sleep(for: .seconds(2))

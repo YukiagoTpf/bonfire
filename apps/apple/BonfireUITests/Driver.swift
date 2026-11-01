@@ -9,6 +9,10 @@ import XCTest
 ///                      that, whose label contains it)
 ///   tapxy:<x>,<y>      tap at a point (in points from the top left)
 ///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
+///   home               go to the home screen (the app to the background)
+///   sbpress:<text>     long-press the notification whose text contains this,
+///                      showing its buttons
+///   sbtree:<path>      save the home screen's accessibility tree
 ///   type:<text>        type into the focused field
 ///   swipe:up|down|left|right
 ///   drag:<x1>,<y1>,<x2>,<y2>  drag from one point to another (a list in a popover)
@@ -45,6 +49,14 @@ final class Driver: XCTestCase {
                 // Only if the alert is up.
                 let b = springboard.buttons[arg]
                 if b.waitForExistence(timeout: 2) { b.tap() }
+            case "home":
+                XCUIDevice.shared.press(.home)
+            case "sbpress":
+                let n = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", arg)).firstMatch
+                guard n.waitForExistence(timeout: 60) else { throw NotFound(label: arg) }
+                n.press(forDuration: 1.2)
+            case "sbtree":
+                try springboard.debugDescription.write(toFile: arg, atomically: true, encoding: .utf8)
             case "type":
                 app.typeText(arg)
             case "swipe":

@@ -12,15 +12,6 @@ func stateLabel(_ s: SessionState) -> String {
     }
 }
 
-func agentLabel(_ agent: String) -> String {
-    switch agent {
-    case "claude": "Claude"
-    case "codex": "Codex"
-    case "pi": "Pi"
-    default: agent
-    }
-}
-
 extension Bonfire_V1_SessionSummary {
     /// The session's name: its title, else the last part of its directory.
     var displayTitle: String {
@@ -44,12 +35,3 @@ func ago(_ ms: Int64, now: Int64 = nowMs()) -> String {
     }
 }
 
-/// "4 分 17 秒".
-func duration(_ ms: Int64) -> String {
-    let s = ms / 1000
-    switch s {
-    case ..<60: return "\(s) 秒"
-    case ..<3600: return "\(s / 60) 分 \(s % 60) 秒"
-    default: return "\(s / 3600) 小时 \(s % 3600 / 60) 分"
-    }
-}

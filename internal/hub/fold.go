@@ -110,6 +110,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && it.Queued:
 			// Typed while the agent worked and taken in mid-turn.
 			t.Interjections = append(t.Interjections, it.Text)
+			t.InterjectionSeqs = append(t.InterjectionSeqs, it.Seq)
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && t.Prompt == "" && len(t.Steps) == 0:
 			// A turn opened by a marker (Codex) takes the first user text
 			// as its prompt.
@@ -257,7 +258,9 @@ func addStep(t *pb.Turn, it *pb.Item, prev int64) {
 	if n := len(t.Steps); n > 0 {
 		last = t.Steps[n-1]
 	}
-	if last == nil || last.Kind != kind || kind == pb.StepKind_STEP_KIND_TEXT || kind == pb.StepKind_STEP_KIND_NOTICE {
+	// A message taken in midway ends the step: what follows is its doing.
+	split := last != nil && len(t.InterjectionSeqs) > 0 && t.InterjectionSeqs[len(t.InterjectionSeqs)-1] > last.SeqTo
+	if last == nil || last.Kind != kind || kind == pb.StepKind_STEP_KIND_TEXT || kind == pb.StepKind_STEP_KIND_NOTICE || split {
 		if prev == 0 {
 			prev = it.TsMs
 		}

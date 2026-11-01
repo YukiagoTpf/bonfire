@@ -261,6 +261,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `state` | `running`、`done`、`interrupted` |
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
 | `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |
+| `interjection_seqs` | 每条 `interjections` 随哪一条条目进来，顺序相同。App 把气泡放在这个位置，它引出的过程和回答接在下面。hub 在这里切开过程：插话前后的工具调用是两段 |
 | `prompt_attachments` | 用户这句话带的文件和图 |
 | `images` | 这一轮里出现的图（agent 截的屏、读过的图），最多 20 张。App 把它们显示在各自那一步里，不另外列出 |
 | `shared` | 这一轮 agent 用 `bonfire share` 发给手机的文件，最多 20 个。每个带 `seq`：是哪一条工具结果带来的，App 据此把它放在那段过程后面 |
@@ -341,7 +342,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 | --- | --- |
 | daemon | 从对话记录里认出队列的变化，报成 `marker` 条目：`notice_kind` 是 `queue_add`（进队，`text` 是消息）或 `queue_take`（被收下或被撤回）。中途收下的消息另报一条用户文字，带 `queued`、不带 `turn_start` |
 | hub | 按 `marker` 维护会话摘要的 `queued`（还在排队的消息，最多 20 条，每条最多 500 字）；中途收下的记进这一轮的 `interjections`。会话结束、对话记录被改写时清空 |
-| 客户端 | 会话页底部按 `queued` 显示「排队中」的气泡；`interjections` 显示在那一轮里，标「中途补充」 |
+| 客户端 | 会话页底部按 `queued` 显示「排队中」的气泡；`interjections` 显示在那一轮里它被收下的位置（`interjection_seqs`），标「中途补充」 |
 
 - 「收下」认不上（比如对话记录读到一半才开始跟）时，`queue_take` 找不到对应的消息就不管，不会出错；会话结束时队列清空。
 - Claude Code 把排队写进对话记录（`queue-operation` 记录和 `queued_command` 附件）。后台任务的通知也走这个队列，不算。

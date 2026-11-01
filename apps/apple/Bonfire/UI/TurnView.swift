@@ -18,12 +18,15 @@ private enum Segment: Identifiable {
     case work([Step])
     /// The context compacted: a line across the turn.
     case compaction(Step)
+    /// A message the user sent meanwhile, where the agent took it in.
+    case interjection(String, seq: UInt64)
 
     var id: String {
         switch self {
         case .words(let s): "a\(s.seqFrom)"
         case .work(let steps): "w\(steps[0].seqFrom)"
         case .compaction(let s): "c\(s.seqFrom)"
+        case .interjection(_, let seq): "i\(seq)"
         }
     }
 
@@ -35,7 +38,7 @@ private enum Segment: Identifiable {
 
     static func of(_ t: Turn) -> [Segment] {
         // Folded before turns carried every answer: the work, then the last one.
-        if !t.steps.contains(where: { $0.kind == .text && !$0.text.isEmpty }) {
+        if !t.answer.isEmpty && !t.steps.contains(where: { $0.kind == .text && !$0.text.isEmpty }) {
             var out: [Segment] = []
             var work = t.steps
             while work.last?.kind == .text { work.removeLast() }
@@ -47,7 +50,15 @@ private enum Segment: Identifiable {
         }
         var out: [Segment] = []
         var work: [Step] = []
+        // Messages taken in midway go where they came, when the hub says
+        // where (docs/ui-polish.md §4, F7).
+        var said = placesInterjections(t) ? Array(zip(t.interjections, t.interjectionSeqs)) : []
         for s in t.steps {
+            while let next = said.first, next.1 < s.seqFrom {
+                if !work.isEmpty { out.append(.work(work)); work = [] }
+                out.append(.interjection(next.0, seq: next.1))
+                said.removeFirst()
+            }
             if s.kind == .text {
                 // Folded before the hub kept the words: nothing to show.
                 if s.text.isEmpty { continue }
@@ -61,7 +72,13 @@ private enum Segment: Identifiable {
             }
         }
         if !work.isEmpty { out.append(.work(work)) }
+        out += said.map { .interjection($0.0, seq: $0.1) }
         return out
+    }
+
+    /// Whether the hub said where each message taken in midway came.
+    static func placesInterjections(_ t: Turn) -> Bool {
+        !t.interjections.isEmpty && t.interjectionSeqs.count == t.interjections.count
     }
 }
 
@@ -194,12 +211,13 @@ struct TurnView<B: View>: View {
         let running = t.state == .running
         let segs = Segment.of(t)
         let lastWords = segs.lastIndex { if case .words = $0 { true } else { false } }
+        let placed = Segment.placesInterjections(t)
         VStack(alignment: .leading, spacing: 10) {
             if !t.prompt.isEmpty || !t.promptAttachments.isEmpty { bubble(t.prompt, nil, t.promptAttachments) }
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
-                // Sent while it worked and taken in midway: before the answer
-                // to it, as far as the transcript lets us tell.
-                if i == lastWords && !running { interjections }
+                // Folded by an older hub, which did not say where they came:
+                // before the last answer, as far as the transcript lets us tell.
+                if i == lastWords && !running && !placed { interjections }
                 switch seg {
                 case .words(let s):
                     Words(step: s, items: items, last: i == lastWords && !running, onQuote: onQuote) {
@@ -213,9 +231,11 @@ struct TurnView<B: View>: View {
                     if !sent.isEmpty { AttachmentList(attachments: sent, alignment: .leading) }
                 case .compaction(let s):
                     CompactionLine(compaction: s.hasCompaction ? s.compaction : nil)
+                case .interjection(let text, _):
+                    bubble(text, "中途补充", [])
                 }
             }
-            if running || lastWords == nil { interjections }
+            if (running || lastWords == nil) && !placed { interjections }
             // Sent from work this page can't place (folded by an older hub).
             let unplaced = t.shared.filter { a in !segs.contains { $0.holds(a.seq) } }
             if !unplaced.isEmpty { AttachmentList(attachments: unplaced, alignment: .leading) }

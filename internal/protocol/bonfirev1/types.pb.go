@@ -2807,9 +2807,12 @@ type Turn struct {
 	Images []*Attachment `protobuf:"bytes,18,rep,name=images,proto3" json:"images,omitempty"`
 	// Files the agent sent to the phone with `bonfire share`, each with the
 	// seq of the tool result that carried it.
-	Shared        []*Attachment `protobuf:"bytes,19,rep,name=shared,proto3" json:"shared,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Shared []*Attachment `protobuf:"bytes,19,rep,name=shared,proto3" json:"shared,omitempty"`
+	// The seq of the item each of interjections came in with, in the same
+	// order: where the apps show it, the work it led to following below.
+	InterjectionSeqs []uint64 `protobuf:"varint,20,rep,packed,name=interjection_seqs,json=interjectionSeqs,proto3" json:"interjection_seqs,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Turn) Reset() {
@@ -2971,6 +2974,13 @@ func (x *Turn) GetImages() []*Attachment {
 func (x *Turn) GetShared() []*Attachment {
 	if x != nil {
 		return x.Shared
+	}
+	return nil
+}
+
+func (x *Turn) GetInterjectionSeqs() []uint64 {
+	if x != nil {
+		return x.InterjectionSeqs
 	}
 	return nil
 }
@@ -4549,7 +4559,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05tools\x18\x01 \x01(\rR\x05tools\x12\x1a\n" +
 	"\bthinking\x18\x02 \x01(\rR\bthinking\x12\x1f\n" +
 	"\vduration_ms\x18\x03 \x01(\x03R\n" +
-	"durationMs\"\xd5\x05\n" +
+	"durationMs\"\x82\x06\n" +
 	"\x04Turn\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\x04R\x03rev\x12\x19\n" +
@@ -4570,7 +4580,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x11activity_since_ms\x18\x10 \x01(\x03R\x0factivitySinceMs\x12E\n" +
 	"\x12prompt_attachments\x18\x11 \x03(\v2\x16.bonfire.v1.AttachmentR\x11promptAttachments\x12.\n" +
 	"\x06images\x18\x12 \x03(\v2\x16.bonfire.v1.AttachmentR\x06images\x12.\n" +
-	"\x06shared\x18\x13 \x03(\v2\x16.bonfire.v1.AttachmentR\x06shared\"H\n" +
+	"\x06shared\x18\x13 \x03(\v2\x16.bonfire.v1.AttachmentR\x06shared\x12+\n" +
+	"\x11interjection_seqs\x18\x14 \x03(\x04R\x10interjectionSeqs\"H\n" +
 	"\x0eQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\"\x97\x01\n" +

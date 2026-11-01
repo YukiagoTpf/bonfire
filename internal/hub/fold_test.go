@@ -114,8 +114,9 @@ func TestFoldMarkerStartedTurn(t *testing.T) {
 		{Seq: 2, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "run the tests", TsMs: 1001},
 		{Seq: 3, Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolName: "exec", TsMs: 1500},
 		{Seq: 4, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "also lint", Queued: true, TsMs: 1600}, // steering
-		{Seq: 5, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: "All green.", TsMs: 2000},
-		{Seq: 6, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true, TsMs: 2100},
+		{Seq: 5, Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolName: "exec", TsMs: 1700},
+		{Seq: 6, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: "All green.", TsMs: 2000},
+		{Seq: 7, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true, TsMs: 2100},
 	}
 	var f folder
 	turns, ended := f.apply(items)
@@ -128,6 +129,13 @@ func TestFoldMarkerStartedTurn(t *testing.T) {
 	}
 	if len(tr.Interjections) != 1 || tr.Interjections[0] != "also lint" {
 		t.Fatalf("steering shows as taken in mid-turn: %v", tr.Interjections)
+	}
+	// Where it was taken in: the calls before and after it are two steps.
+	if len(tr.InterjectionSeqs) != 1 || tr.InterjectionSeqs[0] != 4 {
+		t.Fatalf("interjection seqs %v", tr.InterjectionSeqs)
+	}
+	if len(tr.Steps) != 3 || tr.Steps[0].SeqTo != 3 || tr.Steps[1].SeqFrom != 5 {
+		t.Fatalf("steps around the interjection %v", tr.Steps)
 	}
 }
 

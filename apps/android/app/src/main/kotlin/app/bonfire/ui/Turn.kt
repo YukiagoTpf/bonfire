@@ -115,6 +115,9 @@ private sealed interface Segment {
     /** The context compacted: a line across the turn. */
     data class Compacted(val step: Step) : Segment
 
+    /** A message the user sent meanwhile, where the agent took it in. */
+    data class Interjection(val text: String, val seq: Long) : Segment
+
     /** Tool calls, thoughts and notices between two answers. */
     data class Work(val steps: List<Step>) : Segment {
         val key get() = "w${steps.first().seq_from}"
@@ -126,9 +129,12 @@ private sealed interface Segment {
     }
 }
 
+/** Whether the hub said where each message taken in midway came. */
+private fun placesInterjections(t: Turn) = t.interjections.isNotEmpty() && t.interjection_seqs.size == t.interjections.size
+
 private fun segments(t: Turn): List<Segment> {
     // Folded before turns carried every answer: the work, then the last one.
-    if (t.steps.none { it.kind == StepKind.STEP_KIND_TEXT && it.text.isNotEmpty() }) {
+    if (t.answer.isNotBlank() && t.steps.none { it.kind == StepKind.STEP_KIND_TEXT && it.text.isNotEmpty() }) {
         val work = t.steps.dropLastWhile { it.kind == StepKind.STEP_KIND_TEXT }
         return listOfNotNull(
             work.takeIf { it.isNotEmpty() }?.let { Segment.Work(it) },
@@ -139,7 +145,15 @@ private fun segments(t: Turn): List<Segment> {
     }
     val out = mutableListOf<Segment>()
     var work = mutableListOf<Step>()
+    // Messages taken in midway go where they came, when the hub says where
+    // (docs/ui-polish.md §4, F7).
+    val said = ArrayDeque(if (placesInterjections(t)) t.interjections.zip(t.interjection_seqs) else emptyList())
     for (s in t.steps) {
+        while (said.isNotEmpty() && said.first().second < s.seq_from) {
+            if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
+            val (text, seq) = said.removeFirst()
+            out += Segment.Interjection(text, seq)
+        }
         if (s.kind == StepKind.STEP_KIND_TEXT) {
             // Folded before the hub kept the words: nothing to show.
             if (s.text.isEmpty()) continue
@@ -153,6 +167,7 @@ private fun segments(t: Turn): List<Segment> {
         }
     }
     if (work.isNotEmpty()) out += Segment.Work(work)
+    out += said.map { (text, seq) -> Segment.Interjection(text, seq) }
     return out
 }
 
@@ -217,6 +232,7 @@ fun TurnView(
     val writing = running && live.isNotBlank()
     val segs = remember(t.turn_id, t.rev) { segments(t) }
     val lastWords = segs.indexOfLast { it is Segment.Words }
+    val placed = placesInterjections(t)
     fun toggle(w: Segment.Work) {
         val now = open[t.turn_id + w.key] != true
         open[t.turn_id + w.key] = now
@@ -225,9 +241,9 @@ fun TurnView(
     Column(verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs)) {
         if (t.prompt.isNotBlank() || t.prompt_attachments.isNotEmpty()) bubble(t.prompt, null, t.prompt_attachments)
         segs.forEachIndexed { i, seg ->
-            // Sent while it worked and taken in midway: before the answer
-            // to it, as far as the transcript lets us tell.
-            if (i == lastWords && !running) for (text in t.interjections) bubble(text, "中途补充", emptyList())
+            // Folded by an older hub, which did not say where they came:
+            // before the last answer, as far as the transcript lets us tell.
+            if (i == lastWords && !running && !placed) for (text in t.interjections) bubble(text, "中途补充", emptyList())
             when (seg) {
                 is Segment.Words -> Words(seg.step, items, last = i == lastWords && !running, onQuote = onQuote) {
                     scope.launch { loadItems(seg.step.seq_from, seg.step.seq_from) }
@@ -239,9 +255,10 @@ fun TurnView(
                     if (sent.isNotEmpty()) AttachmentList(sent, end = false)
                 }
                 is Segment.Compacted -> CompactionLine(seg.step.compaction)
+                is Segment.Interjection -> bubble(seg.text, "中途补充", emptyList())
             }
         }
-        if (running || lastWords < 0) for (text in t.interjections) bubble(text, "中途补充", emptyList())
+        if ((running || lastWords < 0) && !placed) for (text in t.interjections) bubble(text, "中途补充", emptyList())
         // Sent from work this page can't place (folded by an older hub).
         val unplaced = t.shared.filter { a -> segs.none { it is Segment.Work && it.holds(a.seq) } }
         if (unplaced.isNotEmpty()) AttachmentList(unplaced, end = false)

@@ -438,6 +438,9 @@ message Turn {
   // Files the agent sent to the phone with `bonfire share`, each with the
   // seq of the tool result that carried it.
   repeated Attachment shared = 19;
+  // The seq of the item each of interjections came in with, in the same
+  // order: where the apps show it, the work it led to following below.
+  repeated uint64 interjection_seqs = 20;
 }
 
 // ---------------------------------------------------------------------------

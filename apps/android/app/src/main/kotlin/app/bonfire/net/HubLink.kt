@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -88,6 +89,9 @@ class HubLink(
 
     fun start() {
         if (job != null) return
+        // Lost from now, not from when it was stopped: the first seconds
+        // show no "can't reach" (docs/protocol.md §3.2).
+        if (_status.value is LinkStatus.Offline) _status.value = LinkStatus.Offline(System.currentTimeMillis(), "connecting")
         job = scope.launch { run() }
     }
 
@@ -156,7 +160,7 @@ class HubLink(
         ws = socket
         val hello = scope.launch {
             try {
-                val reply = call(
+                val reply = request(
                     Envelope(client_hello = ClientHello(
                         protocol_version = PROTOCOL_VERSION, app_version = appVersion, platform = "android",
                         device_id = deviceId, capabilities = listOf("terminal"),
@@ -172,7 +176,7 @@ class HubLink(
         val code = closed.await()
         hello.cancel()
         ws = null
-        for ((_, d) in pending) d.completeExceptionally(HubError("disconnected", "connection lost"))
+        for ((_, d) in pending) d.completeExceptionally(HubError("disconnected", DISCONNECTED))
         pending.clear()
         return code
     }
@@ -186,16 +190,44 @@ class HubLink(
         return "$base/v1/client"
     }
 
-    /** Sends a request and waits for the reply; error replies throw HubError. */
+    /**
+     * Sends a request and waits for the reply; error replies throw HubError.
+     * While the hub is being reconnected it waits for it a little first, and
+     * a request the connection could not even take goes again on the next.
+     */
     suspend fun call(body: Envelope, timeoutMs: Long = CALL_TIMEOUT): Envelope {
-        val socket = ws ?: throw HubError("disconnected", "not connected")
+        repeat(2) {
+            if (!waitOnline(minOf(timeoutMs, WAIT_FOR_HUB))) throw HubError("disconnected", DISCONNECTED)
+            try {
+                return request(body, timeoutMs)
+            } catch (_: NotSent) {
+            }
+        }
+        throw HubError("disconnected", DISCONNECTED)
+    }
+
+    /** Never left the phone: safe to send again. */
+    private class NotSent : Exception()
+
+    /** Waits for the hub, waking the loop if it waits out a backoff; false if stopped, turned away or too slow. */
+    private suspend fun waitOnline(timeoutMs: Long): Boolean {
+        if (_status.value is LinkStatus.Online && ws != null) return true
+        if (job == null) return false
+        kick()
+        val st = withTimeoutOrNull(timeoutMs) { _status.first { it is LinkStatus.Online || it is LinkStatus.Rejected } }
+        return st is LinkStatus.Online && ws != null
+    }
+
+    /** One request on the connection there is now. */
+    private suspend fun request(body: Envelope, timeoutMs: Long = CALL_TIMEOUT): Envelope {
+        val socket = ws ?: throw NotSent()
         val id = ids.incrementAndGet()
         val d = CompletableDeferred<Envelope>()
         pending[id] = d
         val env = body.copy(v = PROTOCOL_VERSION, id = id)
         if (!socket.send(Envelope.ADAPTER.encode(env).toByteString())) {
             pending.remove(id)
-            throw HubError("disconnected", "not connected")
+            throw NotSent()
         }
         val reply = try {
             withTimeout(timeoutMs) { d.await() }
@@ -226,5 +258,8 @@ class HubLink(
         const val BACKOFF_MIN = 1_000L
         const val BACKOFF_MAX = 30_000L
         const val STABLE_AFTER = 10_000L
+        /** How long a request waits for the hub to come back before it fails. */
+        const val WAIT_FOR_HUB = 10_000L
+        const val DISCONNECTED = "没连上 hub"
     }
 }

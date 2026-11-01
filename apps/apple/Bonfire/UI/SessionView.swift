@@ -17,8 +17,9 @@ struct SessionView: View {
     @State private var following: SessionModel.Following?
     /// Work lines that are open, by turn and segment.
     @State private var open: Set<String> = []
-    /// What is typed, here so that an answer can be quoted into it.
-    @State private var draft = ""
+    /// What is typed, here so that an answer can be quoted into it; kept
+    /// on the phone until sent (Drafts).
+    @State private var draft: String
     /// Whether the page follows what is added at the bottom: set only by
     /// the user's own scrolling, never by the content growing under them.
     @State private var nearBottom = true
@@ -39,6 +40,7 @@ struct SessionView: View {
         self.onOpen = onOpen
         self.onNewSession = onNewSession
         _model = State(initialValue: SessionModel(link: hub.link, key: key))
+        _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
@@ -124,6 +126,7 @@ struct SessionView: View {
             if new > old && nearBottom && !scrolling && !loadingEarlier { position.scrollTo(edge: .bottom) }
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: draft) { _, t in Drafts.save(t, hub: hub.id, session: key) }
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
             Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
@@ -295,6 +298,7 @@ private struct Composer: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickFiles = false
     @State private var camera = false
+    @FocusState private var focused: Bool
 
     private var typed: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// What follows an "@" at the end of the text (at its start or after a space).
@@ -367,7 +371,9 @@ private struct Composer: View {
                             addMenu
                             TextField("发给 agent", text: $text, axis: .vertical)
                                 .lineLimit(1...8)
-                                .disabled(sending)
+                                // Not disabled while sending: that took the
+                                // keyboard away and brought it back (F5, F6).
+                                .focused($focused)
                                 .padding(.horizontal, 16).padding(.vertical, 12)
                                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
                             Button(action: tapKey) {
@@ -558,15 +564,19 @@ private struct Composer: View {
     private func send(clear: String = "") {
         sending = true
         note = nil
+        let message = text
         Task {
-            switch await model.send(text, attachments: files.compactMap(\.sent), msgID: msgID, clearDraft: clear) {
+            switch await model.send(message, attachments: files.compactMap(\.sent), msgID: msgID, clearDraft: clear) {
             case .sent:
                 // Claude's transcript shows its queue; the others' do not.
-                if working && session?.agent != "claude" { model.notePending(text) }
-                text = ""
+                if working && session?.agent != "claude" { model.notePending(message) }
+                // What was typed meanwhile stays.
+                text = text.hasPrefix(message) ? String(text.dropFirst(message.count)) : text
                 files = []
                 msgID = UUID().uuidString
                 sent += 1
+                // Sent: the keyboard goes; refused or failed it stays, to fix and send again.
+                focused = false
             case .refused(let r, let msg):
                 if !r.clearable.isEmpty { draft = (r.draft, r.clearable) }
                 note = msg + (!r.draft.isEmpty && r.clearable.isEmpty ? "：「\(r.draft)」" : "")

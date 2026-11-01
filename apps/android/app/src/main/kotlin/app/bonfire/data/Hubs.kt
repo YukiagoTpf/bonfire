@@ -126,6 +126,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         // This phone no longer answers for the hub's cards.
         stopHub(hubId, farewell = Envelope(unregister_push = UnregisterPush()))
         accounts.save(accounts.load().filter { it.hubId != hubId })
+        Drafts(context).forget(hubId)
         File(cacheDir, "$hubId.pb").delete()
         states.remove(hubId)
         publish()

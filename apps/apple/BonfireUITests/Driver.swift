@@ -10,6 +10,7 @@ import XCTest
 ///   tapxy:<x>,<y>      tap at a point (in points from the top left)
 ///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
 ///   home               go to the home screen (the app to the background)
+///   activate           bring the app back to the front
 ///   sbpress:<text>     long-press the notification whose text contains this,
 ///                      showing its buttons
 ///   sbtree:<path>      save the home screen's accessibility tree
@@ -51,6 +52,8 @@ final class Driver: XCTestCase {
                 if b.waitForExistence(timeout: 2) { b.tap() }
             case "home":
                 XCUIDevice.shared.press(.home)
+            case "activate":
+                app.activate()
             case "sbpress":
                 let n = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", arg)).firstMatch
                 guard n.waitForExistence(timeout: 60) else { throw NotFound(label: arg) }

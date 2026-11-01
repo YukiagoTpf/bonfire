@@ -94,6 +94,7 @@ final class Hubs {
         // This device no longer answers for the hub's cards.
         stop(hubId, farewell: .with { $0.unregisterPush = .init() })
         AccountStore.save(AccountStore.load().filter { $0.hubId != hubId })
+        Drafts.forget(hub: hubId)
         try? FileManager.default.removeItem(at: Self.cacheDir.appending(path: "\(hubId).pb"))
     }
 

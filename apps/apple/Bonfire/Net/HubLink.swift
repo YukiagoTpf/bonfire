@@ -74,6 +74,10 @@ final class HubLink {
     @ObservationIgnored private var wake: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var pauses = 0
     @ObservationIgnored private var lastHeard = Date()
+    /// When the hub was last lost (or the link started), until it is back.
+    @ObservationIgnored private var downSince: Date?
+    /// The connection just dropped was dead: reconnect without the backoff.
+    @ObservationIgnored private var hurry = false
 
     static let protocolVersion: UInt32 = 1
     static let callTimeout: Duration = .seconds(40)
@@ -83,6 +87,14 @@ final class HubLink {
     private static let pingEvery: Duration = .seconds(20)
     /// Three pings without a pong (docs/protocol.md §3.2).
     private static let deadAfter = 60.0
+    /// Lost for less than this, the link shows as connecting, not offline
+    /// (docs/protocol.md §3.2).
+    private static let offlineAfter = 5.0
+    /// How long a connection that looks open has to answer a ping when the
+    /// app comes back to the foreground.
+    private static let checkTimeout: Duration = .seconds(3)
+    /// How long a request waits for the hub to come back before it fails.
+    private static let waitForHub: Duration = .seconds(10)
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -126,6 +138,7 @@ final class HubLink {
     func start() {
         guard loop == nil else { return }
         if case .rejected = status { return }
+        markDown("connecting")
         loop = Task { await run() }
     }
 
@@ -134,13 +147,56 @@ final class HubLink {
         loop = nil
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
+        downSince = nil
         wakeUp(false)
         if case .rejected = status { return }
         status = .offline(since: .now, reason: "stopped")
     }
 
-    /// Reconnects now instead of waiting out the backoff (back in the foreground).
-    func kick() { wakeUp(true) }
+    /// Back in the foreground, or pulled to refresh: reconnects now instead
+    /// of waiting out the backoff. A connection that looks open may have
+    /// died while the app slept (or the network moved): it must answer a
+    /// ping soon, or it is dropped and dialled again at once.
+    func kick() {
+        wakeUp(true)
+        guard let task = socket, status.isOnline else { return }
+        let asked = Date()
+        task.sendPing { [weak self] err in
+            guard err == nil else { return }
+            Task { @MainActor in self?.lastHeard = .now }
+        }
+        Task {
+            try? await Task.sleep(for: Self.checkTimeout)
+            guard socket === task, lastHeard < asked else { return }
+            appLog.info("connection \(self.conn, privacy: .public) did not answer a ping; dialling again")
+            drop(task)
+        }
+    }
+
+    /// Ends a connection found dead; the loop dials again without waiting.
+    private func drop(_ task: URLSessionWebSocketTask) {
+        guard socket === task else { return }
+        hurry = true
+        task.cancel(with: .goingAway, reason: nil)
+    }
+
+    /// The hub is not there (yet): "connecting" for the first seconds after
+    /// it was lost, offline after that (docs/protocol.md §3.2).
+    private func markDown(_ reason: String) {
+        let since = downSince ?? .now
+        downSince = since
+        let left = Self.offlineAfter - Date().timeIntervalSince(since)
+        guard left > 0 else {
+            if case .offline = status {} else { status = .offline(since: since, reason: reason) }
+            return
+        }
+        if status != .connecting { status = .connecting }
+        Task {
+            try? await Task.sleep(for: .seconds(left))
+            guard downSince == since, status == .connecting else { return }
+            status = .offline(since: since, reason: reason)
+        }
+    }
 
     private func run() async {
         var backoff = Self.backoffMin
@@ -154,7 +210,12 @@ final class HubLink {
                 onRejected?(code)
                 return
             }
-            if case .offline = status {} else { status = .offline(since: .now, reason: "closed \(code)") }
+            markDown("closed \(code)")
+            if hurry {
+                hurry = false
+                backoff = Self.backoffMin
+                continue
+            }
             if Date().timeIntervalSince(opened) > Self.stableAfter { backoff = Self.backoffMin }
             var wait = backoff * Double.random(in: 0.7...1.0)
             if code == CloseCode.overloaded { wait = max(wait, 5) }
@@ -200,7 +261,7 @@ final class HubLink {
 
         let hello = Task {
             do {
-                let reply = try await call(Envelope.with {
+                let reply = try await request(Envelope.with {
                     $0.clientHello = .with {
                         $0.protocolVersion = Self.protocolVersion
                         $0.appVersion = Self.appVersion
@@ -210,6 +271,7 @@ final class HubLink {
                     }
                 })
                 guard case .welcome(let w) = reply.body else { throw HubError(code: "internal", message: "no welcome") }
+                downSince = nil
                 status = .online(w)
                 appLog.info("connection \(me, privacy: .public) online, hub \(w.serverVersion, privacy: .public)")
                 try await onOnline?(self)
@@ -286,8 +348,42 @@ final class HubLink {
     }
 
     /// Sends a request and waits for the reply; error replies throw HubError.
+    /// While the hub is being reconnected it waits for it a little first, and
+    /// a request the connection could not even write goes again on the next.
     func call(_ body: Envelope, timeout: Duration = callTimeout) async throws -> Envelope {
-        guard let task = socket else { throw HubError.disconnected }
+        for attempt in 0..<2 {
+            guard await waitOnline(min(timeout, Self.waitForHub)) else { break }
+            do {
+                return try await request(body, timeout: timeout)
+            } catch is NotSent {
+                appLog.info("a request could not be written (attempt \(attempt + 1, privacy: .public))")
+            }
+        }
+        throw HubError.disconnected
+    }
+
+    /// Never left the phone: safe to send again.
+    private struct NotSent: Error {}
+
+    /// Waits for the hub, waking the loop if it is waiting out a backoff;
+    /// false if it does not come in time, was stopped or turned this device
+    /// away.
+    private func waitOnline(_ timeout: Duration) async -> Bool {
+        if status.isOnline && socket != nil { return true }
+        guard loop != nil else { return false }
+        wakeUp(true)
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+            if status.isOnline && socket != nil { return true }
+            if case .rejected = status { return false }
+        }
+        return false
+    }
+
+    /// One request on the connection there is now.
+    private func request(_ body: Envelope, timeout: Duration = callTimeout) async throws -> Envelope {
+        guard let task = socket else { throw NotSent() }
         let on = conn
         ids += 1
         let id = ids
@@ -304,7 +400,11 @@ final class HubLink {
             pending[id] = (on, c)
             task.send(.data(data)) { err in
                 guard err != nil else { return }
-                Task { @MainActor in self.pending.removeValue(forKey: id)?.reply.resume(throwing: HubError.disconnected) }
+                Task { @MainActor in
+                    // A connection that cannot write is dead.
+                    self.drop(task)
+                    self.pending.removeValue(forKey: id)?.reply.resume(throwing: NotSent())
+                }
             }
         }
         if reply.hasError {

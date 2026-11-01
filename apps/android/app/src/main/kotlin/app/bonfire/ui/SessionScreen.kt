@@ -75,8 +75,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -92,7 +92,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +102,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bonfire.data.Drafts
 import app.bonfire.data.Files
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
@@ -163,8 +166,12 @@ fun SessionScreen(
         onDispose { model.close() }
     }
     val view by model.view.collectAsStateWithLifecycle()
-    // What is typed, here so that an answer can be quoted into it.
-    var draft by rememberSaveable(key) { mutableStateOf("") }
+    // What is typed, here so that an answer can be quoted into it; kept on
+    // the phone until sent.
+    val context = LocalContext.current
+    val drafts = remember { Drafts(context) }
+    var draft by remember(hub.account.hubId, key) { mutableStateOf(drafts.text(hub.account.hubId, key)) }
+    LaunchedEffect(draft) { drafts.save(draft, hub.account.hubId, key) }
     val cards = hub.fleet.pending.filter { it.session.key() == key }
     val state = summary?.state ?: SessionState.SESSION_STATE_UNKNOWN
     val ended = summary?.host_status == HostStatus.HOST_STATUS_NOT_RUNNING
@@ -401,8 +408,11 @@ private fun Composer(
     session: SessionSummary?, usage: AgentUsage?, suggestion: String = "",
 ) {
     val p = palette
+    val currentText by rememberUpdatedState(text)
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     var sending by remember { mutableStateOf(false) }
     var resuming by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -452,6 +462,7 @@ private fun Composer(
     }
 
     fun send(clear: String = "", message: String = text) {
+        val typed = text
         sending = true
         note = null
         scope.launch {
@@ -459,10 +470,14 @@ private fun Composer(
                 SendOutcome.Sent -> {
                     // Claude's transcript shows its queue; the others' do not.
                     if (working && session?.agent != "claude") model.notePending(message)
-                    onText("")
+                    // What was typed meanwhile stays.
+                    onText(currentText.removePrefix(typed))
                     files.clear()
                     msgId = UUID.randomUUID().toString()
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    // Sent: the keyboard goes; refused or failed it stays, to fix and send again.
+                    keyboard?.hide()
+                    focus.clearFocus()
                 }
                 is SendOutcome.Refused -> {
                     if (r.refusal.clearable.isNotEmpty()) draft = r.refusal.draft to r.refusal.clearable
@@ -600,8 +615,9 @@ private fun Composer(
                             style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    // Not disabled while sending: that would take the keyboard away mid-send (F5, F6).
                     BasicTextField(
-                        value = text, onValueChange = onText, enabled = !sending,
+                        value = text, onValueChange = onText,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
                         cursorBrush = SolidColor(p.text), maxLines = 8,
                         modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),

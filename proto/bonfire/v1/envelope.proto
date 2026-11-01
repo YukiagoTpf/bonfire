@@ -65,6 +65,7 @@ message Envelope {
     ListModels list_models = 254;
     ModelList model_list = 255;
     NewConversation new_conversation = 256;
+    EndSession end_session = 257;
     RegisterPush register_push = 260;
     UnregisterPush unregister_push = 261;
     ClientState client_state = 262;

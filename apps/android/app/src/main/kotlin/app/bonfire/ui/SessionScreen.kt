@@ -41,7 +41,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -150,6 +152,7 @@ fun SessionScreen(
     val continued = summary?.continued_by?.takeIf { it.isNotEmpty() }?.let { "${ref.machine_id}/${ref.env_id}/$it" }
     var menu by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
+    var confirmEnd by remember { mutableStateOf(false) }
     // A new conversation was asked for: open it once it shows up.
     var awaitingNew by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -187,6 +190,11 @@ fun SessionScreen(
                             enabled = state != SessionState.SESSION_STATE_WORKING,
                             onClick = { menu = false; confirmNew = true },
                         )
+                        DropdownMenuItem(
+                            text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
+                            enabled = state != SessionState.SESSION_STATE_WORKING,
+                            onClick = { menu = false; confirmEnd = true },
+                        )
                     }
                 }
             },
@@ -206,6 +214,24 @@ fun SessionScreen(
             },
             dismissButton = { TextButton({ confirmNew = false }) { Text("取消") } },
         )
+        if (confirmEnd) {
+            fun end(closePane: Boolean) {
+                confirmEnd = false
+                scope.launch { model.endSession(closePane)?.let { actionError = it } }
+            }
+            AlertDialog(
+                onDismissRequest = { confirmEnd = false },
+                title = { Text("结束会话？") },
+                text = { Text("agent 会正常退出，对话留在已结束里，可以再恢复") },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        TextButton({ end(false) }) { Text("结束") }
+                        TextButton({ end(true) }) { Text("结束并关窗格") }
+                    }
+                },
+                dismissButton = { TextButton({ confirmEnd = false }) { Text("取消") } },
+            )
+        }
         actionError?.let { e ->
             AlertDialog(
                 onDismissRequest = { actionError = null }, title = { Text("没开成") }, text = { Text(e) },
@@ -354,6 +380,7 @@ private fun Composer(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var sending by remember { mutableStateOf(false) }
+    var resuming by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<Pair<String, String>?>(null) } // draft, clearable
     var msgId by remember { mutableStateOf(UUID.randomUUID().toString()) }
@@ -395,50 +422,78 @@ private fun Composer(
                 modifier = Modifier.padding(start = Space.l, bottom = Space.s),
             )
         }
-        if (session != null) {
-            ControlBar(
-                session, usage, model,
-                Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
-            )
-        }
-        Row(
-            Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m),
-        ) {
+        if (ended) {
+            // The session has ended: run the agent again with the same
+            // conversation (docs/features.md §2.2).
             Box(
-                Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
-                    .padding(horizontal = Space.xl, vertical = 10.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (text.isEmpty()) {
-                    Text(
-                        if (ended) "发消息会在电脑上恢复这个会话" else "发给 agent",
-                        style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = text, onValueChange = onText, enabled = !sending,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
-                    cursorBrush = SolidColor(p.text), maxLines = 8,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
-                )
-            }
-            Box(
-                Modifier.size(44.dp).alpha(keyAlpha).clip(CircleShape).background(keyColor)
-                    .clickable(enabled = stop || canSend) {
-                        if (stop) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            scope.launch { model.interrupt() }
-                        } else {
-                            send()
+                Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally)
+                    .heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.ink)
+                    .clickable(enabled = !resuming && session != null) {
+                        val s = session ?: return@clickable
+                        resuming = true
+                        note = null
+                        scope.launch {
+                            note = model.resume(s.cwd, s.launcher, s.workspace_name)
+                            resuming = false
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                when {
-                    sending -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
-                    stop -> Icon(Icons.Rounded.Stop, "中断", tint = Color.White, modifier = Modifier.size(22.dp))
-                    else -> Icon(Icons.Rounded.ArrowUpward, "发送", tint = p.onInk, modifier = Modifier.size(22.dp))
+                if (resuming) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = p.onInk, modifier = Modifier.size(20.dp))
+                        Text("恢复会话", color = p.onInk, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        } else {
+            if (session != null) {
+                ControlBar(
+                    session, usage, model,
+                    Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
+                )
+            }
+            Row(
+                Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                Box(
+                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
+                        .padding(horizontal = Space.xl, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (text.isEmpty()) {
+                        Text(
+                            "发给 agent",
+                            style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = text, onValueChange = onText, enabled = !sending,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
+                        cursorBrush = SolidColor(p.text), maxLines = 8,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                    )
+                }
+                Box(
+                    Modifier.size(44.dp).alpha(keyAlpha).clip(CircleShape).background(keyColor)
+                        .clickable(enabled = stop || canSend) {
+                            if (stop) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                scope.launch { model.interrupt() }
+                            } else {
+                                send()
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        sending -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
+                        stop -> Icon(Icons.Rounded.Stop, "中断", tint = Color.White, modifier = Modifier.size(22.dp))
+                        else -> Icon(Icons.Rounded.ArrowUpward, "发送", tint = p.onInk, modifier = Modifier.size(22.dp))
+                    }
                 }
             }
         }

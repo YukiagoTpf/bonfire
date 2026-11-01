@@ -5,11 +5,18 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// How long EndSession waits for the agent to exit before closing its pane.
+const (
+	endExitWait = 8 * time.Second
+	endExitPoll = 300 * time.Millisecond
 )
 
 // Session options and compaction (docs/features.md §3.9, §3.10): typed into
@@ -104,6 +111,65 @@ func (a *Actions) NewConversation(ctx context.Context, m *pb.NewConversation) er
 	}
 	_, err = a.env.host.AgentPrompt(ctx, paneID, ad.NewConversationCommand())
 	return err
+}
+
+// EndSession makes the agent exit on its own (so it writes its transcript),
+// and with close_pane closes the agent's pane once it is gone. The session
+// then reports not_running and can be resumed with StartSession.
+func (a *Actions) EndSession(ctx context.Context, m *pb.EndSession) error {
+	sid := m.GetSession().GetSessionId()
+	_, ad, _, _ := a.env.lookup(sid)
+	if ad == nil {
+		return protocol.Errorf(protocol.CodeNotFound, "no such session")
+	}
+	paneID, done, err := a.ready(ctx, sid)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if _, err := a.env.host.AgentPrompt(ctx, paneID, ad.ExitCommand()); err != nil {
+		return err
+	}
+	if m.GetClosePane() && a.awaitAgentGone(ctx, paneID) {
+		return a.env.host.PaneClose(ctx, paneID)
+	}
+	return nil
+}
+
+// awaitAgentGone waits for the agent to leave the pane, so its exit finishes
+// before the pane is closed. It returns whether the pane is still there to
+// close: false once the pane itself is gone, true if the agent left (or the
+// wait lapsed, in which case the caller closes anyway).
+func (a *Actions) awaitAgentGone(ctx context.Context, paneID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, endExitWait)
+	defer cancel()
+	for {
+		if snap, err := a.env.host.Snapshot(ctx); err == nil {
+			here, running := paneAgent(snap, paneID)
+			if !here {
+				return false
+			}
+			if running == "" {
+				return true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return true
+		case <-time.After(endExitPoll):
+		}
+	}
+}
+
+// paneAgent reports whether the pane is in the snapshot and which agent, if
+// any, it runs.
+func paneAgent(snap *herdr.Snapshot, paneID string) (here bool, agent string) {
+	for _, p := range snap.Panes {
+		if p.PaneID == paneID {
+			return true, p.Agent
+		}
+	}
+	return false, ""
 }
 
 // options gets a session ready for its agent's pickers.

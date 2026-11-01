@@ -173,6 +173,8 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 		return nil, s.actions.Compact(ctx, b.Compact)
 	case *pb.Envelope_NewConversation:
 		return nil, s.actions.NewConversation(ctx, b.NewConversation)
+	case *pb.Envelope_EndSession:
+		return nil, s.actions.EndSession(ctx, b.EndSession)
 	case *pb.Envelope_ListModels:
 		r, err := s.actions.ListModels(ctx, b.ListModels)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ModelList{ModelList: r}}, err)

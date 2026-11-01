@@ -291,8 +291,13 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	if !filepath.IsAbs(cwd) || !a.cfg.Policy.DirAllowed(cwd) {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "directory %s is not allowed", cwd)
 	}
+	// The session ref is "<agent>:<id>"; resuming wants the agent's own id.
+	resume := m.GetResumeAgentSessionId()
+	if prefix, rest, ok := strings.Cut(resume, ":"); ok && prefix == l.Agent {
+		resume = rest
+	}
 	spec, err := ad.Launch(agent.LaunchRequest{
-		Launcher: l, SessionID: newUUID(), ResumeSessionID: m.GetResumeAgentSessionId(),
+		Launcher: l, SessionID: newUUID(), ResumeSessionID: resume,
 		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
 	})
 	if err != nil {

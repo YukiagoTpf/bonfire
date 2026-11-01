@@ -25,6 +25,7 @@ struct SessionView: View {
     @State private var loadingEarlier = false
     @State private var terminal = false
     @State private var confirmNew = false
+    @State private var confirmEnd = false
     /// A new conversation was asked for: open it once it shows up.
     @State private var awaitingNew = false
     @State private var actionError: String?
@@ -147,6 +148,8 @@ struct SessionView: View {
                     Menu("会话菜单", systemImage: "ellipsis") {
                         Button("新对话", systemImage: "plus.bubble") { confirmNew = true }
                             .disabled(state == .working)
+                        Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
+                            .disabled(state == .working)
                     }
                 }
             }
@@ -166,6 +169,12 @@ struct SessionView: View {
         } message: {
             Text("旧对话留在已结束里")
         }
+        .confirmationDialog("结束会话？", isPresented: $confirmEnd, titleVisibility: .visible) {
+            Button("结束会话") { end(closePane: false) }
+            Button("结束并关掉窗格", role: .destructive) { end(closePane: true) }
+        } message: {
+            Text("agent 会正常退出，对话留在已结束里，可以再恢复")
+        }
         .onChange(of: continuedKey) { _, next in
             if awaitingNew, let next { onOpen(next) }
         }
@@ -180,6 +189,10 @@ struct SessionView: View {
         .onChange(of: state) { _, s in
             if s == .unread { Task { await model.markSeen() } }
         }
+    }
+
+    private func end(closePane: Bool) {
+        Task { if let e = await model.endSession(closePane: closePane) { actionError = e } }
     }
 
     private var subtitle: Text {
@@ -256,6 +269,7 @@ private struct Composer: View {
     let usage: AgentUsage?
 
     @State private var sending = false
+    @State private var resuming = false
     @State private var note: String?
     /// A draft on the computer that blocks sending, and the key that clears it.
     @State private var draft: (text: String, clearable: String)?
@@ -278,31 +292,35 @@ private struct Composer: View {
             }
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let session { ControlBar(session: session, usage: usage, model: model) }
-                    HStack(alignment: .bottom, spacing: 10) {
-                        TextField(ended ? "发消息会在电脑上恢复这个会话" : "发给 agent", text: $text, axis: .vertical)
-                            .lineLimit(1...8)
-                            .disabled(sending)
-                            .padding(.horizontal, 16).padding(.vertical, 12)
-                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-                        Button(action: tapKey) {
-                            ZStack {
-                                if sending {
-                                    ProgressView().tint(Color(uiColor: .systemBackground))
-                                } else {
-                                    Image(systemName: stop ? "stop.fill" : "arrow.up")
-                                        .contentTransition(.symbolEffect(.replace))
+                    if ended {
+                        resumeButton
+                    } else {
+                        if let session { ControlBar(session: session, usage: usage, model: model) }
+                        HStack(alignment: .bottom, spacing: 10) {
+                            TextField("发给 agent", text: $text, axis: .vertical)
+                                .lineLimit(1...8)
+                                .disabled(sending)
+                                .padding(.horizontal, 16).padding(.vertical, 12)
+                                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+                            Button(action: tapKey) {
+                                ZStack {
+                                    if sending {
+                                        ProgressView().tint(Color(uiColor: .systemBackground))
+                                    } else {
+                                        Image(systemName: stop ? "stop.fill" : "arrow.up")
+                                            .contentTransition(.symbolEffect(.replace))
+                                    }
                                 }
+                                .font(.body.weight(.bold))
+                                .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
+                                .frame(width: 32, height: 32)
                             }
-                            .font(.body.weight(.bold))
-                            .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
-                            .frame(width: 32, height: 32)
+                            .buttonStyle(.glassProminent)
+                            .buttonBorderShape(.circle)
+                            .tint(stop ? StateTone.needsYou.dot : .ink)
+                            .disabled(!(stop || canSend))
+                            .accessibilityLabel(stop ? "中断" : "发送")
                         }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.circle)
-                        .tint(stop ? StateTone.needsYou.dot : .ink)
-                        .disabled(!(stop || canSend))
-                        .accessibilityLabel(stop ? "中断" : "发送")
                     }
                 }
             }
@@ -322,6 +340,35 @@ private struct Composer: View {
         } message: { d in
             Text("输入框里现在是：\n\(d.text)\n\n清空它再发你的消息？")
         }
+    }
+
+    /// Shown in place of the box when the session has ended: runs the agent
+    /// again with the same conversation (docs/features.md §2.2).
+    @ViewBuilder private var resumeButton: some View {
+        Button {
+            guard let s = session else { return }
+            resuming = true
+            Task {
+                note = await model.resume(cwd: s.cwd, launcher: s.launcher, workspace: s.workspaceName)
+                resuming = false
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if resuming {
+                    ProgressView().tint(Color(uiColor: .systemBackground))
+                } else {
+                    Image(systemName: "play.fill")
+                }
+                Text("恢复会话")
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Color(uiColor: .systemBackground))
+            .frame(maxWidth: .infinity).frame(height: 44)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(.ink)
+        .disabled(resuming || session == nil)
+        .accessibilityLabel("恢复会话")
     }
 
     private func tapKey() {

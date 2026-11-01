@@ -241,6 +241,27 @@ final class SessionModel {
         await act(.with { $0.newConversation = .with { $0.session = ref } })
     }
 
+    /// Ends the session: the agent exits on its own, and with closePane its
+    /// pane closes once it is gone. It then reports not_running.
+    func endSession(closePane: Bool) async -> String? {
+        await act(.with { $0.endSession = .with { $0.session = ref; $0.closePane = closePane } })
+    }
+
+    /// Resumes an ended session: runs the agent again with --resume, same
+    /// conversation, in a fresh pane. The session comes back under this key.
+    func resume(cwd: String, launcher: String, workspace: String) async -> String? {
+        await act(.with {
+            $0.startSession = .with {
+                $0.machineID = ref.machineID
+                $0.envID = ref.envID
+                $0.cwd = cwd
+                $0.launcher = launcher
+                $0.workspace = workspace
+                $0.resumeAgentSessionID = ref.sessionID
+            }
+        })
+    }
+
     /// The models the agent offers, or why not.
     func listModels() async -> ([Bonfire_V1_ModelOption], String?) {
         do {

@@ -281,3 +281,8 @@ func (c *Client) AgentWait(ctx context.Context, target string, until []string, t
 func (c *Client) WorkspaceClose(ctx context.Context, workspaceID string) error {
 	return c.call(ctx, "workspace.close", map[string]any{"workspace_id": workspaceID}, nil)
 }
+
+// PaneClose closes one pane. The tab or workspace closes with its last pane.
+func (c *Client) PaneClose(ctx context.Context, paneID string) error {
+	return c.call(ctx, "pane.close", map[string]any{"pane_id": paneID}, nil)
+}

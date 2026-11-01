@@ -422,7 +422,9 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的 |
 | `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
 | `NewConversation{session}` | `Ok` | 在同一个窗格里开新对话：Claude 发 `/clear`，Codex、Pi 发 `/new`。窗格里的新会话照常被发现，旧会话的摘要带 `continued_by` 指向它（第 6.1 节） |
+| `EndSession{session, close_pane}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。只有 owner 能发 |
 
+- 恢复已结束的会话：用 `StartSession`（第 8.1 节不在本表，见新建会话），带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`；daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 在新窗格里接着原来那条会话，会话 id 不变，所以它在原来的页上复活。
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
 - Claude 的做法：打开 `/effort`（滑杆）或 `/model`（列表），每按一次方向键读一次屏，确认到了目标再按 `s`，只用于这个会话（回车会存成用户的默认，不用）。选择器关掉、屏上出现「Set … (this session only)」才算成功，否则按 Esc 退出，回 `not_confirmed`。`ListModels` 读完列表就按 Esc。
@@ -430,7 +432,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 - Codex：带参数的 `/model <模型 id>`、`/model --reasoning=<强度>`，只改这个会话（不带参数打开的选择器会存成默认，不用）。Codex 回一行「• Model changed to gpt-6-luna medium for this session only」或「■ Reasoning level … is unavailable … Available: …」。换模型时 Codex 会把强度换成那个模型的默认值。模型列表读它的模型缓存（`models_cache.json`）。
 - Pi：`/model <provider>/<模型>`、`/thinking <级别>`，只改这个会话（选择器里按 Ctrl+S 才存成默认）。看底栏「deepseek-flash • high」确认；级别不支持时 Pi 报出能用的级别；模型名不对时 Pi 停在搜索框里，daemon 按 Esc 退出。模型列表读它的模型库（`models-store.json`），只有自己配过的服务商。
 - Codex、Pi 的对话记录要到下一条消息才写新设置，所以 daemon 把屏幕上看到的结果（模型、强度、能选的强度）放进下一次 `ItemsReport` 的 `meta`。
-- Codex、Pi 的权限还不能改，回 `unsupported`；压缩、新对话三家都能用。
+- Codex、Pi 的权限还不能改，回 `unsupported`；压缩、新对话、结束会话三家都能用。
 - 读模型列表、没选成就退出，Claude 都会在对话记录里留一条命令和一句「Kept model as …」「Cancelled」。daemon 把这句读成通知 `unchanged`，hub 照样用它结束这一轮，App 不显示这种什么都没改的轮次。
 
 ## 9. 终端

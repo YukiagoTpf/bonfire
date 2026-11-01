@@ -33,6 +33,9 @@ type Adapter interface {
 	// NewConversationCommand starts a new conversation in the same pane
 	// (/clear, /new); the old one stays in its transcript.
 	NewConversationCommand() string
+	// ExitCommand makes the agent exit on its own, writing out its
+	// transcript first (Claude /exit, Codex and Pi /quit).
+	ExitCommand() string
 }
 
 // DialogsWhileIdle is implemented by agents whose dialogs do not show as

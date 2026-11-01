@@ -21,6 +21,7 @@ type Host interface {
 	AgentWait(ctx context.Context, target string, until []string, timeout time.Duration) (*herdr.Agent, error)
 	WorkspaceCreate(ctx context.Context, p herdr.WorkspaceCreate) (*herdr.Created, error)
 	TabCreate(ctx context.Context, p herdr.TabCreate) (*herdr.Created, error)
+	PaneClose(ctx context.Context, paneID string) error
 }
 
 // herdrHost adapts herdr.Client to Host.

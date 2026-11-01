@@ -24,8 +24,10 @@ type fakeHost struct {
 	sent   []string // "keys pane k1 k2", "prompt pane text", ...
 	events chan herdr.Event
 	// Called (without the lock) after keys are sent, to change the screen.
-	onKeys  func(pane string, keys []string)
-	lastEnv map[string]string
+	onKeys func(pane string, keys []string)
+	// Called (without the lock) after a prompt is sent, e.g. to end the agent.
+	onPrompt func(pane, text string)
+	lastEnv  map[string]string
 }
 
 func newFakeHost() *fakeHost {
@@ -38,6 +40,16 @@ func (h *fakeHost) setStatus(pane, status string) {
 	for i := range h.snap.Panes {
 		if h.snap.Panes[i].PaneID == pane {
 			h.snap.Panes[i].AgentStatus = status
+		}
+	}
+}
+
+func (h *fakeHost) setAgent(pane, agent string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range h.snap.Panes {
+		if h.snap.Panes[i].PaneID == pane {
+			h.snap.Panes[i].Agent = agent
 		}
 	}
 }
@@ -107,6 +119,9 @@ func (h *fakeHost) SendInput(_ context.Context, pane, text string, keys []string
 }
 func (h *fakeHost) AgentPrompt(_ context.Context, target, text string) (*herdr.Agent, error) {
 	h.record("prompt " + target + " " + text)
+	if h.onPrompt != nil {
+		h.onPrompt(target, text)
+	}
 	return &herdr.Agent{PaneID: target}, nil
 }
 func (h *fakeHost) AgentWait(_ context.Context, target string, _ []string, _ time.Duration) (*herdr.Agent, error) {
@@ -125,6 +140,10 @@ func (h *fakeHost) TabCreate(_ context.Context, p herdr.TabCreate) (*herdr.Creat
 	h.lastEnv = p.Env
 	h.mu.Unlock()
 	return &herdr.Created{RootPane: herdr.Pane{PaneID: "w1:p9"}}, nil
+}
+func (h *fakeHost) PaneClose(_ context.Context, pane string) error {
+	h.record("close " + pane)
+	return nil
 }
 
 func join(ss []string) string {

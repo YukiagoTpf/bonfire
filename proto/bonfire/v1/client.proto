@@ -265,6 +265,16 @@ message NewConversation {
   SessionRef session = 1;
 }
 
+// Ends a session: the agent exits on its own (Claude /exit, Codex and Pi
+// /quit), so it writes out its transcript first. With close_pane, the
+// agent's pane is closed once it is gone. The session then reports
+// not_running, and can be resumed with StartSession.resume_agent_session_id.
+// Reply: Ok.
+message EndSession {
+  SessionRef session = 1;
+  bool close_pane = 2;
+}
+
 // The models the agent offers the session. Reply: ModelList.
 message ListModels {
   SessionRef session = 1;

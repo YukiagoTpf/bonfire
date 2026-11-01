@@ -42,6 +42,9 @@ func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 // NewConversationCommand: /new; Codex's /clear also clears the terminal.
 func (a *Adapter) NewConversationCommand() string { return "/new" }
 
+// ExitCommand: /quit.
+func (a *Adapter) ExitCommand() string { return "/quit" }
+
 // Launch returns the launcher's command, with `resume <id>` to continue a
 // session. Codex cannot be told a session id up front, and gets no hooks in
 // this version (docs/architecture.md §5.3).

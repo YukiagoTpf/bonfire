@@ -56,6 +56,9 @@ func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 
 func (a *Adapter) NewConversationCommand() string { return "/new" }
 
+// ExitCommand: /quit.
+func (a *Adapter) ExitCommand() string { return "/quit" }
+
 // DialogsWhileIdle: herdr does not show a dialog from an extension as
 // blocked (it keeps reporting idle or done), so the screen is checked in
 // any state.

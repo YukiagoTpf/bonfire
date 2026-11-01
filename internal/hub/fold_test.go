@@ -113,7 +113,7 @@ func TestFoldMarkerStartedTurn(t *testing.T) {
 		{Seq: 1, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnStart: true, TsMs: 1000},
 		{Seq: 2, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "run the tests", TsMs: 1001},
 		{Seq: 3, Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolName: "exec", TsMs: 1500},
-		{Seq: 4, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "also lint", TsMs: 1600}, // steering
+		{Seq: 4, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "also lint", Queued: true, TsMs: 1600}, // steering
 		{Seq: 5, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: "All green.", TsMs: 2000},
 		{Seq: 6, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true, TsMs: 2100},
 	}
@@ -125,6 +125,9 @@ func TestFoldMarkerStartedTurn(t *testing.T) {
 	tr := turns[0]
 	if tr.Prompt != "run the tests" || tr.Answer != "All green." || tr.State != pb.TurnState_TURN_STATE_DONE || tr.Stats.DurationMs != 1100 {
 		t.Fatalf("turn %v", tr)
+	}
+	if len(tr.Interjections) != 1 || tr.Interjections[0] != "also lint" {
+		t.Fatalf("steering shows as taken in mid-turn: %v", tr.Interjections)
 	}
 }
 

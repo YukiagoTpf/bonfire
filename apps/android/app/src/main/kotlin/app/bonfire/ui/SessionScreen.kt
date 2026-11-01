@@ -165,6 +165,12 @@ fun SessionScreen(
     // Seen while it finishes in front of the user (docs/architecture.md §6.4).
     LaunchedEffect(state) {
         if (state == SessionState.SESSION_STATE_UNREAD) model.markSeen()
+        // Stopped without taking what was queued: the transcript would have
+        // shown it by now.
+        if (state != SessionState.SESSION_STATE_WORKING && view.pending.isNotEmpty()) {
+            delay(15_000)
+            model.dropPending()
+        }
     }
     // The session the pane went on with (a new conversation), if any.
     val continued = summary?.continued_by?.takeIf { it.isNotEmpty() }?.let { "${ref.machine_id}/${ref.env_id}/$it" }
@@ -259,7 +265,7 @@ fun SessionScreen(
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
-                summary?.queued.orEmpty(), summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
+                summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
             view.error?.let {
                 Text(
@@ -455,6 +461,8 @@ private fun Composer(
         scope.launch {
             when (val r = model.send(text, files.mapNotNull { it.sent }, msgId, clear)) {
                 SendOutcome.Sent -> {
+                    // Claude's transcript shows its queue; the others' do not.
+                    if (working && session?.agent != "claude") model.notePending(text)
                     onText("")
                     files.clear()
                     msgId = UUID.randomUUID().toString()

@@ -35,6 +35,10 @@ final class SessionModel {
     private(set) var liveTail = ""
     private(set) var loaded = false
     private(set) var error: String?
+    /// Sent while the agent worked, until a turn shows it (taken in midway,
+    /// or the next prompt): for agents whose transcript has no queue
+    /// (Codex, Pi; docs/protocol.md §6.5).
+    private(set) var pending: [String] = []
 
     let ref: SessionRef
     @ObservationIgnored private let link: HubLink
@@ -146,16 +150,33 @@ final class SessionModel {
             loaded = true
             error = nil
             snapshots += 1
+            prunePending()
             appLog.info("snapshot of \(self.ref.sessionID, privacy: .public): \(s.turns.count, privacy: .public) turns")
         case .sessionItems(let s) where mine(s.session):
             for i in s.items { items[i.seq] = i }
         case .turnUpdate(let u) where mine(u.session):
             turns = merge(turns, u.turns)
+            prunePending()
         case .liveTail(let t) where mine(t.session):
             liveTail = t.text
         default:
             break
         }
+    }
+
+    /// Shows a message as queued until a turn has it.
+    func notePending(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { pending.append(t) }
+    }
+
+    /// Forgets what is still queued: the agent stopped without taking it.
+    func dropPending() { pending = [] }
+
+    private func prunePending() {
+        guard !pending.isEmpty else { return }
+        let seen = Set(turns.suffix(3).flatMap { [$0.prompt] + $0.interjections }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        pending.removeAll { seen.contains($0) }
     }
 
     /// Upserts turns by id and keeps them in order.

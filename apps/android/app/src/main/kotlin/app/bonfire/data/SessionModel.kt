@@ -45,6 +45,12 @@ data class SessionView(
     val liveTail: String = "",
     val loaded: Boolean = false,
     val error: String? = null,
+    /**
+     * Sent while the agent worked, until a turn shows it (taken in midway,
+     * or the next prompt): for agents whose transcript has no queue (Codex,
+     * Pi; docs/protocol.md §6.5).
+     */
+    val pending: List<String> = emptyList(),
 )
 
 /** How a message went (docs/protocol.md §8.1). */
@@ -108,17 +114,33 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
                 val base = if (s.rewritten || !v.loaded) emptyList() else v.turns
                 // The hub sends what is being written after the snapshot.
                 v.copy(turns = merge(base, s.turns), loaded = true, error = null, items = if (s.rewritten) emptyMap() else v.items, liveTail = "")
+                    .prunePending()
             }
         }
         ev.session_items?.takeIf { mine(it.session) }?.let { s ->
             _view.update { v -> v.copy(items = v.items + s.items.associateBy { it.seq }) }
         }
         ev.turn_update?.takeIf { mine(it.session) }?.let { u ->
-            _view.update { v -> v.copy(turns = merge(v.turns, u.turns)) }
+            _view.update { v -> v.copy(turns = merge(v.turns, u.turns)).prunePending() }
         }
         ev.live_tail?.takeIf { mine(it.session) }?.let { t ->
             _view.update { v -> v.copy(liveTail = t.text) }
         }
+    }
+
+    /** Shows a message as queued until a turn has it. */
+    fun notePending(text: String) {
+        val t = text.trim()
+        if (t.isNotEmpty()) _view.update { it.copy(pending = it.pending + t) }
+    }
+
+    /** Forgets what is still queued: the agent stopped without taking it. */
+    fun dropPending() = _view.update { it.copy(pending = emptyList()) }
+
+    private fun SessionView.prunePending(): SessionView {
+        if (pending.isEmpty()) return this
+        val seen = turns.takeLast(3).flatMap { listOf(it.prompt) + it.interjections }.map { it.trim() }.toSet()
+        return copy(pending = pending.filterNot { it in seen })
     }
 
     /** Upserts turns by id and keeps them in order. */

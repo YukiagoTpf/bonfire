@@ -33,7 +33,7 @@ type Transcript struct {
 // OpenTranscript prepares to read path. If history matches the file, reading
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
-	return &Transcript{Reader: jsonl.Open(path, "x1", history, cursor, parseLine)}
+	return &Transcript{Reader: jsonl.Open(path, "x1", history, cursor, (&steering{}).parse)}
 }
 
 // Read returns new items. The session's title is its first prompt, as
@@ -196,6 +196,72 @@ type item struct {
 	} `json:"changes"`
 }
 
+// steering follows a rollout's turns to tell the user messages Codex takes
+// in while it works: Enter while it works "steers" the turn, and the
+// message is recorded in the same turn as one more user message, with no
+// mark (docs/features.md §3.2). The second and later user messages of a
+// turn are marked queued, so they show as taken in mid-turn.
+type steering struct{ inTurn, prompted bool }
+
+func (s *steering) parse(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
+	items, title := parseLine(line, off, meta)
+	for _, it := range items {
+		switch {
+		case it.TurnStart:
+			s.inTurn, s.prompted = true, false
+		case it.TurnEnd:
+			s.inTurn = false
+		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER:
+			if s.inTurn && s.prompted {
+				it.Queued = true
+			}
+			s.prompted = true
+		}
+	}
+	return items, title
+}
+
+// questionReplyTag starts the user message that answers a question Codex
+// asked (request_user_input): the tag, then JSON with the questions and
+// the answers.
+const questionReplyTag = "<send_user_message_question_reply>"
+
+// questionReply shows an answer to Codex's question as the user's words,
+// quoting the question as the apps quote an answer: 「question」 then the
+// answer.
+func questionReply(s string) string {
+	var qs []struct {
+		Question string          `json:"question"`
+		Answer   json.RawMessage `json:"answer"`
+	}
+	body := strings.TrimSpace(strings.TrimPrefix(s, questionReplyTag))
+	if json.Unmarshal([]byte(body), &qs) != nil || len(qs) == 0 {
+		return body
+	}
+	var out []string
+	for _, q := range qs {
+		var answer string
+		var list []string
+		switch {
+		case json.Unmarshal(q.Answer, &answer) == nil:
+		case json.Unmarshal(q.Answer, &list) == nil:
+			answer = strings.Join(list, "、")
+		default:
+			answer = compact(q.Answer)
+		}
+		question, _, _ := strings.Cut(strings.TrimSpace(q.Question), "\n")
+		if r := []rune(question); len(r) > 60 {
+			question = string(r[:59]) + "…"
+		}
+		if question != "" {
+			out = append(out, "「"+question+"」\n"+answer)
+		} else {
+			out = append(out, answer)
+		}
+	}
+	return strings.Join(out, "\n\n")
+}
+
 // parseLine turns one rollout record into items. Turns are marked by
 // task_started and task_complete (or turn_aborted); content comes from the
 // completed items, which are what the TUI shows. The model-level records
@@ -291,7 +357,11 @@ func readUsage(e *event, ts int64, m *pb.SessionMeta) {
 func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
 	switch it.Type {
 	case "UserMessage":
-		if t := joinText(it.Content); t != "" {
+		t := joinText(it.Content)
+		if strings.HasPrefix(t, questionReplyTag) {
+			// Always mid-turn: the turn waited for this answer.
+			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: questionReply(t), Queued: true})
+		} else if t != "" {
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: t})
 		}
 	case "AgentMessage":

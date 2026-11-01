@@ -70,7 +70,7 @@ struct SessionView: View {
                     }
                 }
                 // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
-                ForEach(Array((summary?.queued ?? []).enumerated()), id: \.offset) { _, q in
+                ForEach(Array(((summary?.queued ?? []) + model.pending).enumerated()), id: \.offset) { _, q in
                     Bubble(text: q, note: "排队中", systemImage: "clock")
                         .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
                 }
@@ -98,7 +98,7 @@ struct SessionView: View {
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
             .animation(.smooth, value: cards.map(\.id))
-            .animation(.smooth, value: summary?.queued ?? [])
+            .animation(.smooth, value: (summary?.queued ?? []) + model.pending)
             .animation(.smooth, value: live)
         }
         .scrollPosition($position)
@@ -190,6 +190,14 @@ struct SessionView: View {
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
         .onChange(of: state) { _, s in
             if s == .unread { Task { await model.markSeen() } }
+            // Stopped without taking what was queued: the transcript would
+            // have shown it by now.
+            if s != .working && !model.pending.isEmpty {
+                Task {
+                    try? await Task.sleep(for: .seconds(15))
+                    if state != .working { model.dropPending() }
+                }
+            }
         }
     }
 
@@ -509,6 +517,8 @@ private struct Composer: View {
         Task {
             switch await model.send(text, attachments: files.compactMap(\.sent), msgID: msgID, clearDraft: clear) {
             case .sent:
+                // Claude's transcript shows its queue; the others' do not.
+                if working && session?.agent != "claude" { model.notePending(text) }
                 text = ""
                 files = []
                 msgID = UUID().uuidString

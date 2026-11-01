@@ -337,6 +337,14 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .modelList(newValue)}
   }
 
+  public var newConversation: Bonfire_V1_NewConversation {
+    get {
+      if case .newConversation(let v)? = _storage._body {return v}
+      return Bonfire_V1_NewConversation()
+    }
+    set {_uniqueStorage()._body = .newConversation(newValue)}
+  }
+
   public var registerPush: Bonfire_V1_RegisterPush {
     get {
       if case .registerPush(let v)? = _storage._body {return v}
@@ -574,6 +582,7 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case compact(Bonfire_V1_Compact)
     case listModels(Bonfire_V1_ListModels)
     case modelList(Bonfire_V1_ModelList)
+    case newConversation(Bonfire_V1_NewConversation)
     case registerPush(Bonfire_V1_RegisterPush)
     case unregisterPush(Bonfire_V1_UnregisterPush)
     case clientState(Bonfire_V1_ClientState)
@@ -613,7 +622,7 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{4}\u{5}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{4}J\u{2}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{4}q\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{4}\u{4}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{4}J\u{2}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{4}q\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0")
 
   fileprivate class _StorageClass {
     var _v: UInt32 = 0
@@ -1098,6 +1107,19 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
           if let v = v {
             if hadOneofValue {try decoder.handleConflictingOneOf()}
             _storage._body = .modelList(v)
+          }
+        }()
+        case 256: try {
+          var v: Bonfire_V1_NewConversation?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .newConversation(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .newConversation(v)
           }
         }()
         case 260: try {
@@ -1585,6 +1607,10 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       case .modelList?: try {
         guard case .modelList(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 255)
+      }()
+      case .newConversation?: try {
+        guard case .newConversation(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 256)
       }()
       case .registerPush?: try {
         guard case .registerPush(let v)? = _storage._body else { preconditionFailure() }

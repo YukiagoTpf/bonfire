@@ -63,6 +63,8 @@ func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(an
 
 func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 
+func (a *Adapter) NewConversationCommand() string { return "/clear" }
+
 // Launch writes the hook settings file and returns
 // `<launcher command> --session-id <id> --settings <file>`.
 func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {

@@ -255,6 +255,13 @@ message Compact {
   string instructions = 2;
 }
 
+// Starts a new conversation in the session's pane (Claude /clear, Codex
+// and Pi /new). The pane's new session shows up as continued_by on this
+// one's summary. Reply: Ok.
+message NewConversation {
+  SessionRef session = 1;
+}
+
 // The models the agent offers the session. Reply: ModelList.
 message ListModels {
   SessionRef session = 1;

@@ -96,7 +96,7 @@ struct RootView: View {
         let parts = open?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
         if parts.count == 2, let hub = hubs.hub(parts[0]) {
             NavigationStack {
-                SessionView(hubs: hubs, hub: hub, key: parts[1])
+                SessionView(hubs: hubs, hub: hub, key: parts[1]) { selection = parts[0] + "|" + $0 }
             }
             .id(open)
         } else {

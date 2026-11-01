@@ -64,6 +64,7 @@ message Envelope {
     Compact compact = 253;
     ListModels list_models = 254;
     ModelList model_list = 255;
+    NewConversation new_conversation = 256;
     RegisterPush register_push = 260;
     UnregisterPush unregister_push = 261;
     ClientState client_state = 262;

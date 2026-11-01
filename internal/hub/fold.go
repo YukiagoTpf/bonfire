@@ -126,7 +126,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 // (/effort, /model, /context): it answers without the model and writes no
 // end of turn, so its output ends a turn that is only such commands.
 func localCommandDone(t *pb.Turn, it *pb.Item) bool {
-	return it.Kind == pb.ItemKind_ITEM_KIND_NOTICE && it.NoticeKind == "local_command" &&
+	return it.Kind == pb.ItemKind_ITEM_KIND_NOTICE && (it.NoticeKind == "local_command" || it.NoticeKind == "unchanged") &&
 		strings.HasPrefix(t.Prompt, "/") && t.Answer == "" && t.Stats.GetTools() == 0 && t.Stats.GetThinking() == 0
 }
 

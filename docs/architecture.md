@@ -334,7 +334,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 - 跨 hub 时，完整引用是 `hub_id/machine_id/env_id/session_id`。客户端里所有缓存都按这个键存。
 - agent 的会话 id 还不知道时（比如 Codex 刚启动，还没写对话记录），先用临时 id `pane-<窗格 id>`。知道以后 daemon 报一次改名（`renamed_from`），hub 删掉临时的那条。Bonfire 启动的 Claude 和 Pi 会预先指定会话 id，一般不会出现临时 id。
-- 同一个窗格里开了新对话（比如 Claude 的 `/clear`）：算新会话。旧会话记一个 `continued_by` 指向新会话，App 在旧会话页底部显示「这个窗格开了新对话 →」。
+- 同一个窗格里开了新对话（比如 Claude 的 `/clear`）：算新会话。旧会话记一个 `continued_by` 指向新会话，App 在旧会话页底部显示「窗格里开了新对话 →」。从 App 里开的新对话（`protocol.md` 第 8.3 节），App 等到 `continued_by` 出现就直接跳过去。
 
 ### 6.2 会话
 

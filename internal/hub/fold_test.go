@@ -293,4 +293,12 @@ func TestFoldLocalCommand(t *testing.T) {
 	if last := turns[len(turns)-1]; last.State != pb.TurnState_TURN_STATE_RUNNING {
 		t.Fatalf("model turn %v", last)
 	}
+	// A picker closed without a choice ends its turn too.
+	turns, ended = f.apply([]*pb.Item{
+		{Seq: 6, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "/model", TurnStart: true, TsMs: 3000},
+		{Seq: 7, Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "unchanged", Text: "Kept model as Opus 5.5", TsMs: 3100},
+	})
+	if last := turns[len(turns)-1]; !ended || last.State != pb.TurnState_TURN_STATE_DONE || last.Steps[0].Label != "unchanged" {
+		t.Fatalf("unchanged turn %v", last)
+	}
 }

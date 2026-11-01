@@ -246,6 +246,12 @@ private func isCommand(_ t: Turn) -> Bool {
     t.prompt.hasPrefix("/") && t.answer.isEmpty && t.steps.allSatisfy { $0.kind == .notice }
 }
 
+/// A command that changed nothing (a picker closed without a choice, as
+/// when the app reads the model list): left out of the page.
+func isUnchanged(_ t: Turn) -> Bool {
+    isCommand(t) && !t.steps.isEmpty && t.steps.allSatisfy { $0.label == "unchanged" }
+}
+
 /// Such a turn as one quiet line: the command and what it said.
 private struct CommandLine: View {
     let turn: Turn
@@ -460,6 +466,7 @@ func noticeLabel(_ kind: String) -> String {
     case "task_notification": "后台任务"
     case "api_error": "API 出错"
     case "local_command": "本地命令"
+    case "unchanged": "未改动"
     case "away_summary": "离开期间"
     default: kind
     }

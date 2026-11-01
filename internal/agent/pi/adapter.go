@@ -37,6 +37,8 @@ func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(an
 
 func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 
+func (a *Adapter) NewConversationCommand() string { return "/new" }
+
 // DialogsWhileIdle: herdr does not show a dialog from an extension as
 // blocked (it keeps reporting idle or done), so the screen is checked in
 // any state.

@@ -14,6 +14,8 @@ import XCTest
 ///   rotate:landscape|portrait
 ///   wait:<seconds>
 ///   shot:<path>        save a screenshot on the Mac
+///   tree:<path>        save the accessibility tree as text
+///   expect:<title>     stop here unless a page with this title is up
 ///
 ///   TEST_RUNNER_DRIVE='tap:配对;wait:2;shot:/tmp/a.png' xcodebuild test-without-building \
 ///     -only-testing:BonfireUITests/Driver/testDrive ...
@@ -57,6 +59,10 @@ final class Driver: XCTestCase {
                 Thread.sleep(forTimeInterval: Double(arg) ?? 1)
             case "shot":
                 try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: arg))
+            case "expect":
+                guard app.navigationBars[arg].waitForExistence(timeout: 5) else { throw NotFound(label: "page " + arg) }
+            case "tree":
+                try app.debugDescription.write(toFile: arg, atomically: true, encoding: .utf8)
             default:
                 XCTFail("unknown step \(step)")
             }

@@ -65,6 +65,23 @@ func (a *Actions) Compact(ctx context.Context, m *pb.Compact) error {
 	return err
 }
 
+// NewConversation starts a new conversation in the session's pane. The
+// pane's next session is found as any other, and continues this one.
+func (a *Actions) NewConversation(ctx context.Context, m *pb.NewConversation) error {
+	sid := m.GetSession().GetSessionId()
+	paneID, done, err := a.ready(ctx, sid)
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, ad, _, _ := a.env.lookup(sid)
+	if ad == nil {
+		return protocol.Errorf(protocol.CodeNotFound, "no such session")
+	}
+	_, err = a.env.host.AgentPrompt(ctx, paneID, ad.NewConversationCommand())
+	return err
+}
+
 // options gets a session ready for its agent's pickers.
 func (a *Actions) options(ctx context.Context, sid string) (agent.Options, agent.Driver, func(), error) {
 	_, ad, _, _ := a.env.lookup(sid)

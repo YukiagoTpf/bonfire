@@ -233,6 +233,12 @@ final class SessionModel {
         await act(.with { $0.compact = .with { $0.session = ref } })
     }
 
+    /// Starts a new conversation in the session's pane; the pane's next
+    /// session shows up as this one's continuedBy.
+    func newConversation() async -> String? {
+        await act(.with { $0.newConversation = .with { $0.session = ref } })
+    }
+
     /// The models the agent offers, or why not.
     func listModels() async -> ([Bonfire_V1_ModelOption], String?) {
         do {

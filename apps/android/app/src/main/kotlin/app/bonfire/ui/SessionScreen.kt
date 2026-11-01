@@ -38,11 +38,15 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -114,7 +118,10 @@ private val ReadableWidth = 760.dp
  * agent (docs/architecture.md §7.3, §7.4).
  */
 @Composable
-fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?, onTerminal: (() -> Unit)? = null) {
+fun SessionScreen(
+    hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?, onTerminal: (() -> Unit)? = null,
+    onOpen: (String) -> Unit = {},
+) {
     val summary = hub.fleet.session(key)
     val link = hubs.link(hub.account.hubId) ?: return
     val scope = rememberCoroutineScope()
@@ -139,6 +146,16 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
     LaunchedEffect(state) {
         if (state == SessionState.SESSION_STATE_UNREAD) model.markSeen()
     }
+    // The session the pane went on with (a new conversation), if any.
+    val continued = summary?.continued_by?.takeIf { it.isNotEmpty() }?.let { "${ref.machine_id}/${ref.env_id}/$it" }
+    var menu by remember { mutableStateOf(false) }
+    var confirmNew by remember { mutableStateOf(false) }
+    // A new conversation was asked for: open it once it shows up.
+    var awaitingNew by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(continued, awaitingNew) {
+        if (awaitingNew && continued != null) onOpen(continued)
+    }
 
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
         PageHeader(
@@ -162,12 +179,43 @@ fun SessionScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?,
             },
             actions = {
                 if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "终端", onTerminal)
+                if (!ended) Box {
+                    RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
+                            enabled = state != SessionState.SESSION_STATE_WORKING,
+                            onClick = { menu = false; confirmNew = true },
+                        )
+                    }
+                }
             },
         )
+        if (confirmNew) AlertDialog(
+            onDismissRequest = { confirmNew = false },
+            title = { Text("开始新对话？") },
+            text = { Text("旧对话留在已结束里") },
+            confirmButton = {
+                TextButton({
+                    confirmNew = false
+                    scope.launch {
+                        val e = model.newConversation()
+                        if (e != null) actionError = e else awaitingNew = true
+                    }
+                }) { Text("新对话") }
+            },
+            dismissButton = { TextButton({ confirmNew = false }) { Text("取消") } },
+        )
+        actionError?.let { e ->
+            AlertDialog(
+                onDismissRequest = { actionError = null }, title = { Text("没开成") }, text = { Text(e) },
+                confirmButton = { TextButton({ actionError = null }) { Text("好") } },
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty(), summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
-                onQuote = { q -> draft = quote(q) + draft })
+                onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
             view.error?.let {
                 Text(
                     it, style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(),
@@ -196,6 +244,7 @@ private fun TurnList(
     cwd: String,
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
     onQuote: (String) -> Unit,
+    onContinued: (() -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -212,7 +261,8 @@ private fun TurnList(
             if (!moving) follow = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 48
         }
     }
-    val bottom = cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: turns.lastOrNull()?.turn_id
+    val bottom = (if (onContinued != null) "continued" else null)
+        ?: cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: turns.lastOrNull()?.turn_id
     LaunchedEffect(bottom) { if (follow) listState.scrollToItem(0) }
     // Newest at the bottom: the list is reversed, so index 0 is the bottom.
     LazyColumn(
@@ -221,6 +271,14 @@ private fun TurnList(
         contentPadding = PaddingValues(horizontal = Space.xl, vertical = Space.l),
         verticalArrangement = Arrangement.spacedBy(Space.xl, Alignment.Bottom),
     ) {
+        if (onContinued != null) item(key = "continued") {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TextButton(onContinued) {
+                    Text("窗格里开了新对话")
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp))
+                }
+            }
+        }
         items(cards.reversed(), key = { "ix-" + it.id }) { ix ->
             Box(Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy())) {
                 InteractionPanel(ix, agent) { r -> onAnswer(ix, r) }
@@ -230,7 +288,7 @@ private fun TurnList(
         items(queued.reversed().withIndex().toList(), key = { "q-" + it.index }) { (_, q) ->
             Bubble(q, note = "排队中", modifier = Modifier.animateItem())
         }
-        items(turns.reversed(), key = { "t-" + it.turn_id }) { t ->
+        items(turns.filterNot(::isUnchanged).reversed(), key = { "t-" + it.turn_id }) { t ->
             // What it writes now goes with the turn under way.
             val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
             TurnView(t, cwd, items, open, model::loadItems, onQuote, tail) { text, note -> Bubble(text, note) }

@@ -3,6 +3,7 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -93,5 +94,33 @@ func TestTranscriptMetaSetByCommands(t *testing.T) {
 	b, _ = OpenTranscript(path, "", "").Read(1 << 20)
 	if m := b.Meta; m.GetModel() != "Sonnet 5.5" || m.GetContextWindow() != 200_000 {
 		t.Fatalf("meta %v", m)
+	}
+}
+
+func TestTranscriptCommandsThatChangedNothing(t *testing.T) {
+	path := writeLines(t,
+		`{"type":"user","message":{"role":"user","content":"<command-name>/effort</command-name>\n            <command-message>effort</command-message>\n            <command-args></command-args>"}}`,
+		`{"type":"user","message":{"role":"user","content":"<local-command-stdout>Cancelled</local-command-stdout>"}}`,
+		`{"type":"system","subtype":"local_command","content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"}`,
+		"{\"type\":\"system\",\"subtype\":\"local_command\",\"content\":\"<local-command-stdout>Kept model as `Opus 5.5 (1M context) (default)`</local-command-stdout>\"}",
+		`{"type":"system","subtype":"local_command","content":"<command-name>/context</command-name>\n            <command-message>context</command-message>\n            <command-args></command-args>"}`,
+		`{"type":"system","subtype":"local_command","content":"<local-command-stdout>Context 5%</local-command-stdout>"}`,
+	)
+	b, _ := OpenTranscript(path, "", "").Read(1 << 20)
+	var got []string
+	for _, it := range b.Items {
+		if it.TurnStart {
+			got = append(got, "start "+it.Text)
+		} else {
+			got = append(got, it.NoticeKind+" "+it.Text)
+		}
+	}
+	want := []string{
+		"start /effort", "unchanged Cancelled",
+		"start /model", "unchanged Kept model as `Opus 5.5 (1M context) (default)`",
+		"start /context", "local_command Context 5%",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("items\n got %q\nwant %q", got, want)
 	}
 }

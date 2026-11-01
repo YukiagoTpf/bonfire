@@ -182,6 +182,8 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return h.forwardSession(b.SetSessionOptions.GetSession(), req)
 	case *pb.Envelope_Compact:
 		return h.forwardSession(b.Compact.GetSession(), req)
+	case *pb.Envelope_NewConversation:
+		return h.forwardSession(b.NewConversation.GetSession(), req)
 	case *pb.Envelope_ListModels:
 		return h.forwardSession(b.ListModels.GetSession(), req)
 	case *pb.Envelope_ReadScreen:

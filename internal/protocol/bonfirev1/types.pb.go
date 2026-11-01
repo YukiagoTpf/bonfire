@@ -2124,7 +2124,8 @@ type Item struct {
 	Queued bool `protobuf:"varint,15,opt,name=queued,proto3" json:"queued,omitempty"`
 	// For ITEM_KIND_NOTICE, what happened; clients show a localized label and
 	// `text` as detail: "interrupted", "compacted", "task_notification",
-	// "api_error", "local_command", "away_summary".
+	// "api_error", "local_command", "unchanged" (a command that changed
+	// nothing, e.g. a picker closed without a choice), "away_summary".
 	// For ITEM_KIND_MARKER: "queue_add" (a message typed while the agent works
 	// waits in its queue; `text` is the message) or "queue_take" (the agent
 	// took it, or it was withdrawn).

@@ -30,6 +30,9 @@ type Adapter interface {
 	DecodeHook(raw []byte) (Hook, error)
 	// InterruptKeys stops the current turn.
 	InterruptKeys() []string
+	// NewConversationCommand starts a new conversation in the same pane
+	// (/clear, /new); the old one stays in its transcript.
+	NewConversationCommand() string
 }
 
 // DialogsWhileIdle is implemented by agents whose dialogs do not show as

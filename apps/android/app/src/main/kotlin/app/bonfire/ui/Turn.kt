@@ -251,6 +251,12 @@ fun TurnView(
 /** A turn that only ran a command of the agent's own (/effort, /model, /compact): no model, nothing to read but what it said. */
 private fun isCommand(t: Turn) = t.prompt.startsWith("/") && t.answer.isEmpty() && t.steps.all { it.kind == StepKind.STEP_KIND_NOTICE }
 
+/**
+ * A command that changed nothing (a picker closed without a choice, as when
+ * the app reads the model list): left out of the page.
+ */
+fun isUnchanged(t: Turn) = isCommand(t) && t.steps.isNotEmpty() && t.steps.all { it.label == "unchanged" }
+
 /** Such a turn as one quiet line: the command and what it said. */
 @Composable
 private fun CommandLine(t: Turn) {
@@ -465,6 +471,7 @@ fun noticeLabel(kind: String) = when (kind) {
     "task_notification" -> "后台任务"
     "api_error" -> "API 出错"
     "local_command" -> "本地命令"
+    "unchanged" -> "未改动"
     "away_summary" -> "离开期间"
     else -> kind
 }

@@ -11,6 +11,7 @@ import bonfire.v1.Item
 import bonfire.v1.ItemsRequest
 import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
+import bonfire.v1.NewConversation
 import bonfire.v1.ModelOption
 import bonfire.v1.SendMessage
 import bonfire.v1.SendRefusal
@@ -180,6 +181,12 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
 
     /** Asks the agent to compact its context. */
     suspend fun compact(): String? = act(Envelope(compact = Compact(session = ref)))
+
+    /**
+     * Starts a new conversation in the session's pane; the pane's next
+     * session shows up as this one's continued_by.
+     */
+    suspend fun newConversation(): String? = act(Envelope(new_conversation = NewConversation(session = ref)))
 
     /** The models the agent offers, or why not. */
     suspend fun listModels(): Pair<List<ModelOption>, String?> = try {

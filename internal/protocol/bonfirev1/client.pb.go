@@ -2083,6 +2083,53 @@ func (x *Compact) GetInstructions() string {
 	return ""
 }
 
+// Starts a new conversation in the session's pane (Claude /clear, Codex
+// and Pi /new). The pane's new session shows up as continued_by on this
+// one's summary. Reply: Ok.
+type NewConversation struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NewConversation) Reset() {
+	*x = NewConversation{}
+	mi := &file_bonfire_v1_client_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NewConversation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NewConversation) ProtoMessage() {}
+
+func (x *NewConversation) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_client_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NewConversation.ProtoReflect.Descriptor instead.
+func (*NewConversation) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *NewConversation) GetSession() *SessionRef {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
 // The models the agent offers the session. Reply: ModelList.
 type ListModels struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2093,7 +2140,7 @@ type ListModels struct {
 
 func (x *ListModels) Reset() {
 	*x = ListModels{}
-	mi := &file_bonfire_v1_client_proto_msgTypes[30]
+	mi := &file_bonfire_v1_client_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2105,7 +2152,7 @@ func (x *ListModels) String() string {
 func (*ListModels) ProtoMessage() {}
 
 func (x *ListModels) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_client_proto_msgTypes[30]
+	mi := &file_bonfire_v1_client_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2118,7 +2165,7 @@ func (x *ListModels) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListModels.ProtoReflect.Descriptor instead.
 func (*ListModels) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{30}
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ListModels) GetSession() *SessionRef {
@@ -2137,7 +2184,7 @@ type ModelList struct {
 
 func (x *ModelList) Reset() {
 	*x = ModelList{}
-	mi := &file_bonfire_v1_client_proto_msgTypes[31]
+	mi := &file_bonfire_v1_client_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2149,7 +2196,7 @@ func (x *ModelList) String() string {
 func (*ModelList) ProtoMessage() {}
 
 func (x *ModelList) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_client_proto_msgTypes[31]
+	mi := &file_bonfire_v1_client_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2162,7 +2209,7 @@ func (x *ModelList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelList.ProtoReflect.Descriptor instead.
 func (*ModelList) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{31}
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ModelList) GetModels() []*ModelOption {
@@ -2183,7 +2230,7 @@ type ModelOption struct {
 
 func (x *ModelOption) Reset() {
 	*x = ModelOption{}
-	mi := &file_bonfire_v1_client_proto_msgTypes[32]
+	mi := &file_bonfire_v1_client_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2195,7 +2242,7 @@ func (x *ModelOption) String() string {
 func (*ModelOption) ProtoMessage() {}
 
 func (x *ModelOption) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_client_proto_msgTypes[32]
+	mi := &file_bonfire_v1_client_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2208,7 +2255,7 @@ func (x *ModelOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelOption.ProtoReflect.Descriptor instead.
 func (*ModelOption) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{32}
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ModelOption) GetLabel() string {
@@ -2245,7 +2292,7 @@ type PushPrefs struct {
 
 func (x *PushPrefs) Reset() {
 	*x = PushPrefs{}
-	mi := &file_bonfire_v1_client_proto_msgTypes[33]
+	mi := &file_bonfire_v1_client_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2257,7 +2304,7 @@ func (x *PushPrefs) String() string {
 func (*PushPrefs) ProtoMessage() {}
 
 func (x *PushPrefs) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_client_proto_msgTypes[33]
+	mi := &file_bonfire_v1_client_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2270,7 +2317,7 @@ func (x *PushPrefs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushPrefs.ProtoReflect.Descriptor instead.
 func (*PushPrefs) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{33}
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PushPrefs) GetTurnDone() TurnDonePush {
@@ -2309,7 +2356,7 @@ type RegisterPush struct {
 
 func (x *RegisterPush) Reset() {
 	*x = RegisterPush{}
-	mi := &file_bonfire_v1_client_proto_msgTypes[34]
+	mi := &file_bonfire_v1_client_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2321,7 +2368,7 @@ func (x *RegisterPush) String() string {
 func (*RegisterPush) ProtoMessage() {}
 
 func (x *RegisterPush) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_client_proto_msgTypes[34]
+	mi := &file_bonfire_v1_client_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2334,7 +2381,7 @@ func (x *RegisterPush) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterPush.ProtoReflect.Descriptor instead.
 func (*RegisterPush) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{34}
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *RegisterPush) GetPlatform() PushPlatform {
@@ -2374,7 +2421,7 @@ type UnregisterPush struct {
 
 func (x *UnregisterPush) Reset() {
 	*x = UnregisterPush{}
-	mi := &file_bonfire_v1_client_proto_msgTypes[35]
+	mi := &file_bonfire_v1_client_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2386,7 +2433,7 @@ func (x *UnregisterPush) String() string {
 func (*UnregisterPush) ProtoMessage() {}
 
 func (x *UnregisterPush) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_client_proto_msgTypes[35]
+	mi := &file_bonfire_v1_client_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2399,7 +2446,7 @@ func (x *UnregisterPush) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnregisterPush.ProtoReflect.Descriptor instead.
 func (*UnregisterPush) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{35}
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{36}
 }
 
 // Event: whether the app is in the foreground. A device with a connection
@@ -2414,7 +2461,7 @@ type ClientState struct {
 
 func (x *ClientState) Reset() {
 	*x = ClientState{}
-	mi := &file_bonfire_v1_client_proto_msgTypes[36]
+	mi := &file_bonfire_v1_client_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2426,7 +2473,7 @@ func (x *ClientState) String() string {
 func (*ClientState) ProtoMessage() {}
 
 func (x *ClientState) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_client_proto_msgTypes[36]
+	mi := &file_bonfire_v1_client_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2439,7 +2486,7 @@ func (x *ClientState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientState.ProtoReflect.Descriptor instead.
 func (*ClientState) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{36}
+	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ClientState) GetForeground() bool {
@@ -2598,7 +2645,9 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x06effort\x18\x03 \x01(\tR\x06effort\"_\n" +
 	"\aCompact\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\"\n" +
-	"\finstructions\x18\x02 \x01(\tR\finstructions\">\n" +
+	"\finstructions\x18\x02 \x01(\tR\finstructions\"C\n" +
+	"\x0fNewConversation\x120\n" +
+	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\">\n" +
 	"\n" +
 	"ListModels\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\"<\n" +
@@ -2651,7 +2700,7 @@ func file_bonfire_v1_client_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_client_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_bonfire_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_bonfire_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_bonfire_v1_client_proto_goTypes = []any{
 	(DeviceRole)(0),            // 0: bonfire.v1.DeviceRole
 	(PushPlatform)(0),          // 1: bonfire.v1.PushPlatform
@@ -2686,68 +2735,70 @@ var file_bonfire_v1_client_proto_goTypes = []any{
 	(*LauncherList)(nil),       // 30: bonfire.v1.LauncherList
 	(*SetSessionOptions)(nil),  // 31: bonfire.v1.SetSessionOptions
 	(*Compact)(nil),            // 32: bonfire.v1.Compact
-	(*ListModels)(nil),         // 33: bonfire.v1.ListModels
-	(*ModelList)(nil),          // 34: bonfire.v1.ModelList
-	(*ModelOption)(nil),        // 35: bonfire.v1.ModelOption
-	(*PushPrefs)(nil),          // 36: bonfire.v1.PushPrefs
-	(*RegisterPush)(nil),       // 37: bonfire.v1.RegisterPush
-	(*UnregisterPush)(nil),     // 38: bonfire.v1.UnregisterPush
-	(*ClientState)(nil),        // 39: bonfire.v1.ClientState
-	(*TerminalSubscribe)(nil),  // 40: bonfire.v1.TerminalSubscribe
-	(*Machine)(nil),            // 41: bonfire.v1.Machine
-	(*Env)(nil),                // 42: bonfire.v1.Env
-	(*SessionSummary)(nil),     // 43: bonfire.v1.SessionSummary
-	(*Interaction)(nil),        // 44: bonfire.v1.Interaction
-	(*SessionRef)(nil),         // 45: bonfire.v1.SessionRef
-	(*Turn)(nil),               // 46: bonfire.v1.Turn
-	(*Item)(nil),               // 47: bonfire.v1.Item
-	(Delivery)(0),              // 48: bonfire.v1.Delivery
-	(*Resolution)(nil),         // 49: bonfire.v1.Resolution
-	(HostStatus)(0),            // 50: bonfire.v1.HostStatus
-	(*Launcher)(nil),           // 51: bonfire.v1.Launcher
+	(*NewConversation)(nil),    // 33: bonfire.v1.NewConversation
+	(*ListModels)(nil),         // 34: bonfire.v1.ListModels
+	(*ModelList)(nil),          // 35: bonfire.v1.ModelList
+	(*ModelOption)(nil),        // 36: bonfire.v1.ModelOption
+	(*PushPrefs)(nil),          // 37: bonfire.v1.PushPrefs
+	(*RegisterPush)(nil),       // 38: bonfire.v1.RegisterPush
+	(*UnregisterPush)(nil),     // 39: bonfire.v1.UnregisterPush
+	(*ClientState)(nil),        // 40: bonfire.v1.ClientState
+	(*TerminalSubscribe)(nil),  // 41: bonfire.v1.TerminalSubscribe
+	(*Machine)(nil),            // 42: bonfire.v1.Machine
+	(*Env)(nil),                // 43: bonfire.v1.Env
+	(*SessionSummary)(nil),     // 44: bonfire.v1.SessionSummary
+	(*Interaction)(nil),        // 45: bonfire.v1.Interaction
+	(*SessionRef)(nil),         // 46: bonfire.v1.SessionRef
+	(*Turn)(nil),               // 47: bonfire.v1.Turn
+	(*Item)(nil),               // 48: bonfire.v1.Item
+	(Delivery)(0),              // 49: bonfire.v1.Delivery
+	(*Resolution)(nil),         // 50: bonfire.v1.Resolution
+	(HostStatus)(0),            // 51: bonfire.v1.HostStatus
+	(*Launcher)(nil),           // 52: bonfire.v1.Launcher
 }
 var file_bonfire_v1_client_proto_depIdxs = []int32{
 	0,  // 0: bonfire.v1.Welcome.role:type_name -> bonfire.v1.DeviceRole
-	40, // 1: bonfire.v1.Subscribe.terminal:type_name -> bonfire.v1.TerminalSubscribe
-	41, // 2: bonfire.v1.FleetUpdate.machines:type_name -> bonfire.v1.Machine
-	42, // 3: bonfire.v1.FleetUpdate.envs:type_name -> bonfire.v1.Env
-	43, // 4: bonfire.v1.FleetUpdate.sessions:type_name -> bonfire.v1.SessionSummary
-	44, // 5: bonfire.v1.FleetUpdate.interactions:type_name -> bonfire.v1.Interaction
+	41, // 1: bonfire.v1.Subscribe.terminal:type_name -> bonfire.v1.TerminalSubscribe
+	42, // 2: bonfire.v1.FleetUpdate.machines:type_name -> bonfire.v1.Machine
+	43, // 3: bonfire.v1.FleetUpdate.envs:type_name -> bonfire.v1.Env
+	44, // 4: bonfire.v1.FleetUpdate.sessions:type_name -> bonfire.v1.SessionSummary
+	45, // 5: bonfire.v1.FleetUpdate.interactions:type_name -> bonfire.v1.Interaction
 	8,  // 6: bonfire.v1.FleetUpdate.deleted:type_name -> bonfire.v1.Deleted
-	45, // 7: bonfire.v1.SessionSnapshot.session:type_name -> bonfire.v1.SessionRef
-	46, // 8: bonfire.v1.SessionSnapshot.turns:type_name -> bonfire.v1.Turn
-	45, // 9: bonfire.v1.SessionItems.session:type_name -> bonfire.v1.SessionRef
-	47, // 10: bonfire.v1.SessionItems.items:type_name -> bonfire.v1.Item
-	45, // 11: bonfire.v1.TurnUpdate.session:type_name -> bonfire.v1.SessionRef
-	46, // 12: bonfire.v1.TurnUpdate.turns:type_name -> bonfire.v1.Turn
-	45, // 13: bonfire.v1.LiveTail.session:type_name -> bonfire.v1.SessionRef
-	45, // 14: bonfire.v1.TurnsPageRequest.session:type_name -> bonfire.v1.SessionRef
-	46, // 15: bonfire.v1.TurnsPage.turns:type_name -> bonfire.v1.Turn
-	45, // 16: bonfire.v1.ItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	47, // 17: bonfire.v1.ItemsPage.items:type_name -> bonfire.v1.Item
-	45, // 18: bonfire.v1.ItemFullRequest.session:type_name -> bonfire.v1.SessionRef
-	45, // 19: bonfire.v1.SendMessage.session:type_name -> bonfire.v1.SessionRef
+	46, // 7: bonfire.v1.SessionSnapshot.session:type_name -> bonfire.v1.SessionRef
+	47, // 8: bonfire.v1.SessionSnapshot.turns:type_name -> bonfire.v1.Turn
+	46, // 9: bonfire.v1.SessionItems.session:type_name -> bonfire.v1.SessionRef
+	48, // 10: bonfire.v1.SessionItems.items:type_name -> bonfire.v1.Item
+	46, // 11: bonfire.v1.TurnUpdate.session:type_name -> bonfire.v1.SessionRef
+	47, // 12: bonfire.v1.TurnUpdate.turns:type_name -> bonfire.v1.Turn
+	46, // 13: bonfire.v1.LiveTail.session:type_name -> bonfire.v1.SessionRef
+	46, // 14: bonfire.v1.TurnsPageRequest.session:type_name -> bonfire.v1.SessionRef
+	47, // 15: bonfire.v1.TurnsPage.turns:type_name -> bonfire.v1.Turn
+	46, // 16: bonfire.v1.ItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	48, // 17: bonfire.v1.ItemsPage.items:type_name -> bonfire.v1.Item
+	46, // 18: bonfire.v1.ItemFullRequest.session:type_name -> bonfire.v1.SessionRef
+	46, // 19: bonfire.v1.SendMessage.session:type_name -> bonfire.v1.SessionRef
 	20, // 20: bonfire.v1.SendMessage.images:type_name -> bonfire.v1.ImageUpload
-	48, // 21: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
-	45, // 22: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
-	45, // 23: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
-	49, // 24: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
-	45, // 25: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
-	45, // 26: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
-	50, // 27: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
-	51, // 28: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
-	45, // 29: bonfire.v1.SetSessionOptions.session:type_name -> bonfire.v1.SessionRef
-	45, // 30: bonfire.v1.Compact.session:type_name -> bonfire.v1.SessionRef
-	45, // 31: bonfire.v1.ListModels.session:type_name -> bonfire.v1.SessionRef
-	35, // 32: bonfire.v1.ModelList.models:type_name -> bonfire.v1.ModelOption
-	2,  // 33: bonfire.v1.PushPrefs.turn_done:type_name -> bonfire.v1.TurnDonePush
-	1,  // 34: bonfire.v1.RegisterPush.platform:type_name -> bonfire.v1.PushPlatform
-	36, // 35: bonfire.v1.RegisterPush.prefs:type_name -> bonfire.v1.PushPrefs
-	36, // [36:36] is the sub-list for method output_type
-	36, // [36:36] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	49, // 21: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
+	46, // 22: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
+	46, // 23: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
+	50, // 24: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
+	46, // 25: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
+	46, // 26: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
+	51, // 27: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
+	52, // 28: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
+	46, // 29: bonfire.v1.SetSessionOptions.session:type_name -> bonfire.v1.SessionRef
+	46, // 30: bonfire.v1.Compact.session:type_name -> bonfire.v1.SessionRef
+	46, // 31: bonfire.v1.NewConversation.session:type_name -> bonfire.v1.SessionRef
+	46, // 32: bonfire.v1.ListModels.session:type_name -> bonfire.v1.SessionRef
+	36, // 33: bonfire.v1.ModelList.models:type_name -> bonfire.v1.ModelOption
+	2,  // 34: bonfire.v1.PushPrefs.turn_done:type_name -> bonfire.v1.TurnDonePush
+	1,  // 35: bonfire.v1.RegisterPush.platform:type_name -> bonfire.v1.PushPlatform
+	37, // 36: bonfire.v1.RegisterPush.prefs:type_name -> bonfire.v1.PushPrefs
+	37, // [37:37] is the sub-list for method output_type
+	37, // [37:37] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_client_proto_init() }
@@ -2763,7 +2814,7 @@ func file_bonfire_v1_client_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_client_proto_rawDesc), len(file_bonfire_v1_client_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   37,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

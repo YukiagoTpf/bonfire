@@ -115,7 +115,7 @@ fun AppRoot(
                 }
                 else -> {
                     BackHandler { open = null }
-                    SessionScreen(hubs, h, k, onBack = back, onTerminal = { terminal = true })
+                    SessionScreen(hubs, h, k, onBack = back, onTerminal = { terminal = true }, onOpen = { openSession(h.account.hubId, it) })
                 }
             }
         }

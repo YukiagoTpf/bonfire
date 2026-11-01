@@ -191,7 +191,13 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 				add(notice("api_error", apiErrorText(r.Error)))
 			}
 		case "local_command":
-			add(notice("local_command", stripTags(rawString(r.Content))))
+			// Newer versions write some commands and their output here
+			// rather than as the user's.
+			if s := rawString(r.Content); strings.Contains(s, "<command-name>") {
+				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: slashCommand(s), TurnStart: true})
+			} else {
+				add(commandOutput(s))
+			}
 		case "away_summary":
 			add(notice("away_summary", rawString(r.Content)))
 		}
@@ -284,7 +290,7 @@ func parseUser(r *record, add func(*pb.Item)) {
 		case strings.Contains(s, "<command-name>"):
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: slashCommand(s), TurnStart: true})
 		case strings.Contains(s, "<local-command-stdout>"):
-			add(notice("local_command", stripTags(s)))
+			add(commandOutput(s))
 		default:
 			if queued {
 				add(marker("queue_take", s))
@@ -322,6 +328,17 @@ func parseUser(r *record, add func(*pb.Item)) {
 			add(imageItem(b, pb.Role_ROLE_USER))
 		}
 	}
+}
+
+// commandOutput is what a command Claude runs itself printed. A picker
+// closed without a choice ("Cancelled", "Kept model as …") changed
+// nothing: "unchanged", which the apps leave out.
+func commandOutput(s string) *pb.Item {
+	text := stripTags(s)
+	if strings.TrimSuffix(text, ".") == "Cancelled" || strings.HasPrefix(text, "Kept ") {
+		return notice("unchanged", text)
+	}
+	return notice("local_command", text)
 }
 
 func marker(kind, text string) *pb.Item {

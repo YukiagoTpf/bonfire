@@ -6,6 +6,8 @@ struct SessionView: View {
     let hubs: Hubs
     let hub: Hub
     let key: String
+    /// Opens another session of the same hub, by key.
+    let onOpen: (String) -> Void
 
     @State private var model: SessionModel
     /// Set when the page first appears; the model follows while it lives.
@@ -14,14 +16,24 @@ struct SessionView: View {
     @State private var open: Set<String> = []
     /// What is typed, here so that an answer can be quoted into it.
     @State private var draft = ""
+    /// Whether the page follows what is added at the bottom: set only by
+    /// the user's own scrolling, never by the content growing under them.
     @State private var nearBottom = true
+    @State private var atBottom = true
+    @State private var scrolling = false
+    @State private var position = ScrollPosition(edge: .bottom)
     @State private var loadingEarlier = false
     @State private var terminal = false
+    @State private var confirmNew = false
+    /// A new conversation was asked for: open it once it shows up.
+    @State private var awaitingNew = false
+    @State private var actionError: String?
 
-    init(hubs: Hubs, hub: Hub, key: String) {
+    init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in }) {
         self.hubs = hubs
         self.hub = hub
         self.key = key
+        self.onOpen = onOpen
         _model = State(initialValue: SessionModel(link: hub.link, key: key))
     }
 
@@ -32,6 +44,11 @@ struct SessionView: View {
         return hub.fleet.machines[s.ref.machineID]?.usage.first { $0.agent == s.agent }
     }
     private var state: SessionState { summary?.state ?? .unknown }
+    /// The session the pane went on with (a new conversation), if any.
+    private var continuedKey: String? {
+        guard let next = summary?.continuedBy, !next.isEmpty else { return nil }
+        return "\(model.ref.machineID)/\(model.ref.envID)/\(next)"
+    }
 
     var body: some View {
         let cards = hub.fleet.pending.filter { $0.session.key == key }
@@ -41,7 +58,7 @@ struct SessionView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 top
-                ForEach(model.turns, id: \.turnID) { t in
+                ForEach(model.turns.filter { !isUnchanged($0) }, id: \.turnID) { t in
                     TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
                              loadItems: { await model.loadItems(from: $0, to: $1) },
                              onQuote: { draft = quote($0) + draft },
@@ -61,6 +78,18 @@ struct SessionView: View {
                     }
                     .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity.combined(with: .scale(scale: 0.95))))
                 }
+                if let next = continuedKey {
+                    Button { onOpen(next) } label: {
+                        HStack(spacing: 6) {
+                            Text("窗格里开了新对话")
+                            Image(systemName: "arrow.right")
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.glass)
+                    .frame(maxWidth: .infinity)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -70,13 +99,26 @@ struct SessionView: View {
             .animation(.smooth, value: summary?.queued ?? [])
             .animation(.smooth, value: live)
         }
+        .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         // Follows new content at the bottom; holds still while reading above,
         // and while earlier turns come in on top.
         .defaultScrollAnchor(nearBottom || loadingEarlier ? .bottom : .top, for: .sizeChanges)
         .onScrollGeometryChange(for: Bool.self) { g in
             g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 80
-        } action: { _, v in nearBottom = v }
+        } action: { _, v in
+            atBottom = v
+            if scrolling { nearBottom = v }
+        }
+        .onScrollPhaseChange { _, phase in
+            scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+            if scrolling { nearBottom = atBottom }
+        }
+        // An answer written live grows by lines at a time, faster than the
+        // anchor alone keeps up with: go down with it.
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
+            if new > old && nearBottom && !scrolling && !loadingEarlier { position.scrollTo(edge: .bottom) }
+        }
         .scrollDismissesKeyboard(.interactively)
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
@@ -100,10 +142,37 @@ struct SessionView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if summary?.hostStatus != .notRunning {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("终端", systemImage: "apple.terminal") { terminal = true }
+                    Menu("会话菜单", systemImage: "ellipsis") {
+                        Button("新对话", systemImage: "plus.bubble") { confirmNew = true }
+                            .disabled(state == .working)
+                    }
                 }
             }
+        }
+        .confirmationDialog("开始新对话？", isPresented: $confirmNew, titleVisibility: .visible) {
+            Button("新对话") {
+                Task {
+                    if let e = await model.newConversation() {
+                        actionError = e
+                    } else if let next = continuedKey {
+                        onOpen(next)
+                    } else {
+                        awaitingNew = true
+                    }
+                }
+            }
+        } message: {
+            Text("旧对话留在已结束里")
+        }
+        .onChange(of: continuedKey) { _, next in
+            if awaitingNew, let next { onOpen(next) }
+        }
+        .alert("没开成", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
         }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
         .onAppear { if following == nil { following = SessionModel.Following(model) } }

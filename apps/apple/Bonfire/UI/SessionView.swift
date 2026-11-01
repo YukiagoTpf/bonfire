@@ -201,7 +201,7 @@ struct SessionView: View {
 
     private var subtitle: Text {
         let tone = StateTone.of(state)
-        let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary?.workspaceName ?? ""]
+        let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: 7))
             + Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
@@ -578,4 +578,12 @@ func pageImages(_ turns: [Turn], session: String) -> [Attachment] {
     }
     var seen = Set<String>()
     return out.filter { seen.insert($0.blobID).inserted }
+}
+
+/// Where a session runs in herdr: "workspace › tab", the tab only when it
+/// has a name of its own rather than a number (docs/features.md §2.2).
+func place(_ s: SessionSummary) -> String {
+    let tab = s.tabName.trimmingCharacters(in: .whitespaces)
+    guard !tab.isEmpty, !tab.allSatisfy(\.isNumber), tab != s.workspaceName else { return s.workspaceName }
+    return s.workspaceName.isEmpty ? tab : "\(s.workspaceName) › \(tab)"
 }

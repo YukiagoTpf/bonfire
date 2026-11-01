@@ -20,6 +20,9 @@ struct HomeView: View {
 
     @State private var query = ""
     @State private var filter = SessionFilter.all
+    /// Sessions under their herdr workspace within each machine
+    /// (docs/features.md §2.2, docs/ui-polish.md U9).
+    @AppStorage("home.byWorkspace") private var byWorkspace = false
 
     private var cards: [(Hub, Interaction)] {
         hubs.hubs.flatMap { h in h.fleet.pending.map { (h, $0) } }
@@ -56,7 +59,8 @@ struct HomeView: View {
             if filter == .all || filter == .needsYou { needsYou }
             ForEach(hubs.hubs) { h in
                 ForEach(machines(h), id: \.machineID) { m in
-                    MachineSection(hub: h, machine: m, query: query, filter: filter, multiHub: hubs.hubs.count > 1, hubs: hubs)
+                    MachineSection(hub: h, machine: m, query: query, filter: filter, byWorkspace: byWorkspace,
+                                   multiHub: hubs.hubs.count > 1, hubs: hubs)
                 }
             }
         }
@@ -89,6 +93,7 @@ struct HomeView: View {
                     if let onUpdates {
                         Button(updates?.offer == nil ? "检查更新" : "有新版本", systemImage: "arrow.down.circle", action: onUpdates)
                     }
+                    Toggle("按工作区分组", systemImage: "folder", isOn: $byWorkspace)
                     Button("添加 hub", systemImage: "plus.circle", action: onAddHub)
                     Section {
                         ForEach(hubs.hubs) { h in
@@ -202,10 +207,13 @@ private struct MachineSection: View {
     let machine: Bonfire_V1_Machine
     let query: String
     let filter: SessionFilter
+    let byWorkspace: Bool
     let multiHub: Bool
     let hubs: Hubs
 
     @State private var showEnded = false
+    /// Workspaces folded, by "hub|machine|workspace", one per line.
+    @AppStorage("home.foldedWorkspaces") private var folded = ""
 
     var body: some View {
         let sessions = hub.fleet.sortedSessions.filter { $0.ref.machineID == machine.machineID && matches($0) }
@@ -217,7 +225,25 @@ private struct MachineSection: View {
                 if sessions.isEmpty {
                     Text("没有会话").font(.subheadline).foregroundStyle(.tertiary)
                 }
-                ForEach(running, id: \.ref.key) { row($0) }
+                if byWorkspace {
+                    // In the order of their most pressing session.
+                    let groups = Dictionary(grouping: running, by: \.workspaceName)
+                    let names = running.map(\.workspaceName).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                    ForEach(names, id: \.self) { ws in
+                        let isOpen = open(ws)
+                        DisclosureGroup(isExpanded: isOpen) {
+                            ForEach(groups[ws] ?? [], id: \.ref.key) { row($0, inWorkspace: true) }
+                        } label: {
+                            // The whole label folds, rather than selecting a row.
+                            Button { withAnimation(.snappy) { isOpen.wrappedValue.toggle() } } label: {
+                                WorkspaceLabel(name: ws, sessions: groups[ws] ?? []).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } else {
+                    ForEach(running, id: \.ref.key) { row($0) }
+                }
                 if !ended.isEmpty {
                     // Searching or filtering shows them all.
                     DisclosureGroup(isExpanded: narrowed ? .constant(true) : $showEnded) {
@@ -233,6 +259,18 @@ private struct MachineSection: View {
         }
     }
 
+    /// A workspace's fold, open unless folded before.
+    private func open(_ ws: String) -> Binding<Bool> {
+        let key = "\(hub.id)|\(machine.machineID)|\(ws)"
+        return Binding {
+            !folded.split(separator: "\n").contains { $0 == key }
+        } set: { on in
+            var keys = folded.split(separator: "\n").map(String.init).filter { $0 != key }
+            if !on { keys.append(key) }
+            folded = keys.joined(separator: "\n")
+        }
+    }
+
     private var envs: [Bonfire_V1_Env] {
         hub.fleet.envs.values.filter { $0.machineID == machine.machineID }.sorted { $0.envID < $1.envID }
     }
@@ -242,8 +280,8 @@ private struct MachineSection: View {
             && (query.isEmpty || [s.displayTitle, s.workspaceName, s.cwd, s.lastText].contains { $0.localizedCaseInsensitiveContains(query) })
     }
 
-    private func row(_ s: SessionSummary) -> some View {
-        SessionRow(session: s)
+    private func row(_ s: SessionSummary, inWorkspace: Bool = false) -> some View {
+        SessionRow(session: s, showWorkspace: !inWorkspace)
             .tag("\(hub.id)|\(s.ref.key)")
             .swipeActions(edge: .leading) {
                 if s.state == .unread {
@@ -259,6 +297,24 @@ private struct MachineSection: View {
                     Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }
                 }
             }
+    }
+}
+
+/// A workspace's fold: its name, its sessions' dots, how many.
+private struct WorkspaceLabel: View {
+    let name: String
+    let sessions: [SessionSummary]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "folder").font(.subheadline).foregroundStyle(.secondary)
+            Text(name.isEmpty ? "其它" : name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            HStack(spacing: 3) {
+                ForEach(sessions.prefix(5), id: \.ref.key) { StateDot(state: $0.state, size: 6) }
+            }
+            Spacer(minLength: 4)
+            Text("\(sessions.count)").font(.caption).foregroundStyle(.tertiary)
+        }
     }
 }
 
@@ -318,6 +374,8 @@ private struct MachineHeader: View {
 /// the title bold.
 struct SessionRow: View {
     let session: SessionSummary
+    /// Off under the workspace's own heading.
+    var showWorkspace = true
 
     var body: some View {
         let s = session
@@ -339,7 +397,7 @@ struct SessionRow: View {
                         Text("需要你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
                             .font(.caption.weight(.semibold)).foregroundStyle(StateTone.needsYou.text)
                     }
-                    Text([agentLabel(s.agent), s.workspaceName].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text([agentLabel(s.agent), showWorkspace ? s.workspaceName : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 let last = preview(s.lastText)

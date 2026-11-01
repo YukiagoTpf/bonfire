@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.rememberScrollState
@@ -130,6 +135,15 @@ fun HomeScreen(
     // Machines whose ended sessions are unfolded.
     val showEnded = remember { mutableStateMapOf<String, Boolean>() }
     var filter by rememberSaveable { mutableStateOf(SessionFilter.ALL) }
+    // Sessions under their herdr workspace (docs/features.md §2.2, docs/ui-polish.md U9), and the folded ones.
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("home", Context.MODE_PRIVATE) }
+    var byWorkspace by remember { mutableStateOf(prefs.getBoolean("byWorkspace", false)) }
+    val folded = remember { mutableStateListOf(*prefs.getStringSet("foldedWorkspaces", emptySet()).orEmpty().toTypedArray()) }
+    fun fold(key: String) {
+        if (key in folded) folded.remove(key) else folded.add(key)
+        prefs.edit().putStringSet("foldedWorkspaces", folded.toSet()).apply()
+    }
     val p = palette
     val allSessions = states.flatMap { it.fleet.sortedSessions() }
     val counts = SessionFilter.entries.associateWith { f -> allSessions.count(f::matches) }
@@ -151,7 +165,10 @@ fun HomeScreen(
         ) {
             item(key = "header") {
                 HomeHeader(states, hubs, updater, onAddHub, onNewSession, onNotifySettings = { notifySettings = true },
-                    onUpdates = { updates = true })
+                    onUpdates = { updates = true }, byWorkspace = byWorkspace) {
+                    byWorkspace = !byWorkspace
+                    prefs.edit().putBoolean("byWorkspace", byWorkspace).apply()
+                }
             }
             item(key = "update") { UpdateHint(updater, onOpen = { updates = true }, Modifier.animateItem()) }
             for (h in states) {
@@ -191,12 +208,11 @@ fun HomeScreen(
                     val (ended, running) = sessions.partition { it.host_status == HostStatus.HOST_STATUS_NOT_RUNNING }
                     val fold = "${h.account.hubId}-${m.machine_id}"
                     val unfolded = showEnded[fold] == true || filter != SessionFilter.ALL
-                    val rows = running + if (unfolded) ended else emptyList()
                     item(key = "m-$fold") {
                         val envs = h.fleet.envs.values.filter { it.machine_id == m.machine_id }.map { it.env_id to it.status }
                         MachineHeader(m, envs, running, hubName = if (states.size > 1) h.account.hubName else "", modifier = Modifier.animateItem())
                     }
-                    if (rows.isEmpty() && ended.isEmpty()) {
+                    if (sessions.isEmpty()) {
                         item(key = "m-empty-$fold") {
                             Text(
                                 "没有会话", style = MaterialTheme.typography.bodySmall, color = p.textTertiary,
@@ -204,17 +220,38 @@ fun HomeScreen(
                             )
                         }
                     }
-                    items(rows, key = { "s-${h.account.hubId}-${it.ref.key()}" }) { s ->
-                        val i = rows.indexOf(s)
-                        SessionRow(
-                            s, now, first = i == 0, last = i == rows.lastIndex && (ended.isEmpty() || filter != SessionFilter.ALL),
-                            selected = selected == "${h.account.hubId}|${s.ref.key()}",
-                            modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy()),
-                        ) { onOpen(h.account.hubId, s.ref.key()) }
+                    // The machine's card, row by row: workspace folds and their sessions, or just sessions; then the ended ones.
+                    val card = mutableListOf<CardRow>()
+                    if (byWorkspace) {
+                        for ((ws, list) in running.groupBy { it.workspace_name }) {
+                            val key = "${h.account.hubId}|${m.machine_id}|$ws"
+                            val open = key !in folded
+                            card += CardRow.Workspace(key, ws, list, open)
+                            if (open) list.forEach { card += CardRow.Session(it, inWorkspace = true) }
+                        }
+                    } else {
+                        running.forEach { card += CardRow.Session(it) }
                     }
-                    if (ended.isNotEmpty() && filter == SessionFilter.ALL) {
-                        item(key = "ended-$fold") {
-                            EndedRow(ended.size, unfolded, first = rows.isEmpty(), modifier = Modifier.animateItem()) { showEnded[fold] = !unfolded }
+                    if (ended.isNotEmpty() && filter == SessionFilter.ALL) card += CardRow.Ended
+                    if (unfolded) ended.forEach { card.add(card.size - (if (filter == SessionFilter.ALL) 1 else 0), CardRow.Session(it)) }
+                    items(card, key = { r ->
+                        when (r) {
+                            is CardRow.Session -> "s-${h.account.hubId}-${r.s.ref.key()}"
+                            is CardRow.Workspace -> "w-${r.key}"
+                            CardRow.Ended -> "ended-$fold"
+                        }
+                    }) { r ->
+                        val i = card.indexOf(r)
+                        val first = i == 0
+                        val last = i == card.lastIndex
+                        when (r) {
+                            is CardRow.Session -> SessionRow(
+                                r.s, now, first = first, last = last, selected = selected == "${h.account.hubId}|${r.s.ref.key()}",
+                                showWorkspace = !r.inWorkspace,
+                                modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy()),
+                            ) { onOpen(h.account.hubId, r.s.ref.key()) }
+                            is CardRow.Workspace -> WorkspaceRow(r.name, r.sessions, r.open, first, last, Modifier.animateItem()) { fold(r.key) }
+                            CardRow.Ended -> EndedRow(ended.size, unfolded, first = first, modifier = Modifier.animateItem()) { showEnded[fold] = !unfolded }
                         }
                     }
                 }
@@ -256,7 +293,7 @@ private fun Filters(filter: SessionFilter, counts: Map<SessionFilter, Int>, modi
 @Composable
 private fun HomeHeader(
     states: List<HubState>, hubs: Hubs, updater: Updater, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
-    onNotifySettings: () -> Unit, onUpdates: () -> Unit,
+    onNotifySettings: () -> Unit, onUpdates: () -> Unit, byWorkspace: Boolean = false, onByWorkspace: () -> Unit = {},
 ) {
     val p = palette
     var menu by remember { mutableStateOf(false) }
@@ -291,6 +328,11 @@ private fun HomeHeader(
                 )
                 DropdownMenuItem(text = { Text("通知") }, leadingIcon = { Icon(Icons.Rounded.Notifications, null) },
                     onClick = { menu = false; onNotifySettings() })
+                DropdownMenuItem(
+                    text = { Text("按工作区分组") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
+                    trailingIcon = { if (byWorkspace) Icon(Icons.Rounded.Check, "已打开") },
+                    onClick = { menu = false; onByWorkspace() },
+                )
                 DropdownMenuItem(text = { Text("添加 hub") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },
                     onClick = { menu = false; onAddHub() })
                 for (h in states) {
@@ -380,7 +422,7 @@ private fun MachineHeader(m: Machine, envs: List<Pair<String, EnvStatus>>, runni
 @Composable
 fun SessionRow(
     s: SessionSummary, now: Long, first: Boolean, last: Boolean, selected: Boolean = false,
-    modifier: Modifier = Modifier, onClick: () -> Unit,
+    showWorkspace: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
     val p = palette
     Column(modifier.fillMaxWidth().cardSlice(first, last, if (selected) p.pressed else p.card).clickable(onClick = onClick)) {
@@ -408,7 +450,7 @@ fun SessionRow(
                         )
                     }
                     Text(
-                        listOf(agentLabel(s.agent), s.workspace_name).filter { it.isNotBlank() }.joinToString(" · "),
+                        listOf(agentLabel(s.agent), if (showWorkspace) s.workspace_name else "").filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1,
                     )
                 }
@@ -426,6 +468,36 @@ fun SessionRow(
                     Text(preview(s.last_text), style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+    }
+}
+
+/** A row in a machine's card. */
+private sealed interface CardRow {
+    data class Session(val s: SessionSummary, val inWorkspace: Boolean = false) : CardRow
+    data class Workspace(val key: String, val name: String, val sessions: List<SessionSummary>, val open: Boolean) : CardRow
+    data object Ended : CardRow
+}
+
+/** A workspace's fold in a machine's card: its name, its sessions' dots, how many. */
+@Composable
+private fun WorkspaceRow(name: String, sessions: List<SessionSummary>, open: Boolean, first: Boolean, last: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    val p = palette
+    val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
+    Column(modifier.fillMaxWidth().cardSlice(first, last, p.card).clickable(onClick = onToggle)) {
+        if (!first) Hairline(start = TextStart)
+        Row(Modifier.padding(start = RowPadH - 4.dp, end = RowPadH).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary, modifier = Modifier.size(18.dp).rotate(turn))
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Rounded.Folder, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(name.ifBlank { "其它" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(Space.s))
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { for (s in sessions.take(5)) StateDot(s.state, 6.dp) }
+            }
+            Text("${sessions.size}", style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
         }
     }
 }

@@ -201,7 +201,7 @@ fun SessionScreen(
                         fontWeight = if (loud) FontWeight.SemiBold else FontWeight.Normal,
                     )
                     Text(
-                        listOfNotNull(summary?.agent?.let(::agentLabel), hub.fleet.machines[ref.machine_id]?.name, summary?.workspace_name)
+                        listOfNotNull(summary?.agent?.let(::agentLabel), hub.fleet.machines[ref.machine_id]?.name, summary?.let(::place))
                             .filter { it.isNotBlank() }.joinToString(" · ", prefix = "· "),
                         style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )

@@ -120,3 +120,13 @@ fun preview(markdown: String): String {
         if (l.startsWith("```")) { fence = !fence; false } else !fence && l.isNotEmpty() && l.trim('-', '*', '_', '|', ':', ' ').isNotEmpty()
     }.joinToString(" ") { mdMarks.replace(mdLink.replace(mdLead.replace(it, ""), "$1"), "") }
 }
+
+/**
+ * Where a session runs in herdr: "workspace › tab", the tab only when it
+ * has a name of its own rather than a number (docs/features.md §2.2).
+ */
+fun place(s: SessionSummary): String {
+    val tab = s.tab_name.trim()
+    if (tab.isEmpty() || tab.all(Char::isDigit) || tab == s.workspace_name) return s.workspace_name
+    return if (s.workspace_name.isEmpty()) tab else "${s.workspace_name} › $tab"
+}

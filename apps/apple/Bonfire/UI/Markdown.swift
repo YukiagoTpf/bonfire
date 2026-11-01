@@ -50,26 +50,30 @@ struct Markdown: View {
         }
     }
 
-    /// A table on a grid, scrolling sideways when wide; the first row is
-    /// its header.
+    /// A table, the first row its header. It fits the width there is, the
+    /// text wrapping in its cells; only one too wide for that even with
+    /// its wide columns narrowed scrolls sideways (docs/ui-polish.md §4, F8).
     private func table(_ rows: [[String]]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            tableGrid(rows, narrowest: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                tableGrid(rows, narrowest: false)
+            }
+        }
+    }
+
+    private func tableGrid(_ rows: [[String]], narrowest: Bool) -> some View {
         let n = rows.map(\.count).max() ?? 0
-        return ScrollView(.horizontal, showsIndicators: false) {
-            SwiftUI.Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                    GridRow(alignment: .firstTextBaseline) {
-                        ForEach(0..<n, id: \.self) { c in
-                            Text(inline(c < row.count ? row[c] : ""))
-                                .font(i == 0 ? font.weight(.semibold) : font)
-                                .frame(maxWidth: 260, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    if i == 0 { Divider().gridCellUnsizedAxes(.horizontal) }
+        return TableLayout(columns: n, narrowest: narrowest) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                ForEach(0..<n, id: \.self) { c in
+                    Text(inline(c < row.count ? row[c] : ""))
+                        .font(i == 0 ? font.weight(.semibold) : font)
                 }
             }
-            .padding(.vertical, 2)
+            Divider().layoutValue(key: TableLayout.Rule.self, value: true)
         }
+        .padding(.vertical, 2)
     }
 
     private func inline(_ s: String) -> AttributedString {
@@ -84,6 +88,102 @@ struct Markdown: View {
             a[run.range].underlineStyle = .single
         }
         return a
+    }
+}
+
+/// A table's cells, row by row, and a rule under the header. Columns are
+/// as wide as their text; when the table must fit a width, the widest are
+/// narrowed first, down to minColumn. Each row is as tall as its tallest
+/// cell at those widths, so wrapped text never runs into the next row.
+struct TableLayout: Layout {
+    let columns: Int
+    /// With no width proposed: the narrowest the table may be, so that
+    /// ViewThatFits can tell whether it fits; or else each column as wide
+    /// as its text up to maxColumn, for a table that scrolls.
+    let narrowest: Bool
+
+    static let minColumn: CGFloat = 80
+    static let maxColumn: CGFloat = 240
+    private let hSpacing: CGFloat = 14
+    private let vSpacing: CGFloat = 7
+
+    /// Marks the header's rule among the subviews.
+    struct Rule: LayoutValueKey { static let defaultValue = false }
+
+    private struct Plan {
+        var widths: [CGFloat]
+        var heights: [CGFloat]
+        var rule: CGFloat
+        var size: CGSize
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        plan(proposal.width, subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let p = plan(bounds.width, subviews)
+        let cells = subviews.filter { !$0[Rule.self] }
+        var y = bounds.minY
+        for (r, h) in p.heights.enumerated() {
+            var x = bounds.minX
+            for (c, w) in p.widths.enumerated() {
+                let k = r * columns + c
+                if k < cells.count {
+                    cells[k].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: w, height: h))
+                }
+                x += w + hSpacing
+            }
+            y += h + vSpacing
+            if r == 0, let rule = subviews.first(where: { $0[Rule.self] }), p.heights.count > 1 {
+                rule.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: p.size.width, height: p.rule))
+                y += p.rule + vSpacing
+            }
+        }
+    }
+
+    private func plan(_ width: CGFloat?, _ subviews: Subviews) -> Plan {
+        let cells = subviews.filter { !$0[Rule.self] }
+        guard columns > 0, !cells.isEmpty else { return Plan(widths: [], heights: [], rule: 0, size: .zero) }
+        var ideal = [CGFloat](repeating: 0, count: columns)
+        for (k, cell) in cells.enumerated() {
+            ideal[k % columns] = max(ideal[k % columns], ceil(cell.sizeThatFits(.unspecified).width))
+        }
+        let gaps = hSpacing * CGFloat(columns - 1)
+        let widths: [CGFloat]
+        if let width, width.isFinite {
+            widths = Self.fit(ideal, into: width - gaps)
+        } else {
+            widths = ideal.map { min($0, narrowest ? Self.minColumn : Self.maxColumn) }
+        }
+        let rows = (cells.count + columns - 1) / columns
+        var heights = [CGFloat](repeating: 0, count: rows)
+        for (k, cell) in cells.enumerated() {
+            let h = cell.sizeThatFits(ProposedViewSize(width: widths[k % columns], height: nil)).height
+            heights[k / columns] = max(heights[k / columns], ceil(h))
+        }
+        let total = widths.reduce(gaps, +)
+        let rule = rows > 1 ? (subviews.first { $0[Rule.self] }?.sizeThatFits(ProposedViewSize(width: total, height: nil)).height ?? 0) : 0
+        let height = heights.reduce(0, +) + vSpacing * CGFloat(rows - 1) + (rows > 1 ? rule + vSpacing : 0)
+        return Plan(widths: widths, heights: heights, rule: rule, size: CGSize(width: total, height: height))
+    }
+
+    /// Column widths that add up to at most `room`: narrow columns keep
+    /// their width, the wide ones share what is left equally, but none
+    /// goes below minColumn.
+    static func fit(_ ideal: [CGFloat], into room: CGFloat) -> [CGFloat] {
+        guard ideal.reduce(0, +) > room else { return ideal }
+        var left = room
+        var wide = ideal.count
+        var cap: CGFloat = 0
+        for w in ideal.sorted() {
+            cap = left / CGFloat(wide)
+            guard w <= cap else { break }
+            left -= w
+            wide -= 1
+        }
+        cap = max(cap, minColumn)
+        return ideal.map { min($0, cap) }
     }
 }
 

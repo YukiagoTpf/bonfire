@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Bonfire
 
@@ -39,5 +40,31 @@ struct MarkdownTests {
             .table([["文件", "改动"], ["`a|b.go`", "+3 −2"]]),
             .code("| not | a table |", language: ""),
         ])
+    }
+
+    @Test func tableColumnsFit() {
+        // Room enough: as wide as the text.
+        #expect(TableLayout.fit([30, 100], into: 300) == [30, 100])
+        // Too wide: the narrow column keeps its width, the wide ones share the rest.
+        #expect(TableLayout.fit([30, 400, 600], into: 330) == [30, 150, 150])
+        // Never below the floor: such a table scrolls instead.
+        #expect(TableLayout.fit([300, 300, 300, 300], into: 200) == [80, 80, 80, 80])
+    }
+
+    /// F8: a two-column table with long cells, on a phone, wraps inside the
+    /// width rather than piling its rows on each other.
+    @MainActor @Test func longTableWrapsOnAPhone() throws {
+        let md = """
+        | # | 问题 |
+        | --- | --- |
+        | F8 | iOS 回答里的表格，长的格子文字叠在一起，压到下一行上，看不清楚写的是什么 |
+        | F9 | iPhone 经常断连：从外面点进 App 显示断连中，打字时提示连不上 hub，打的字也丢了 |
+        """
+        let r = ImageRenderer(content: Markdown(text: md).frame(width: 360))
+        r.scale = 2
+        let img = try #require(r.uiImage)
+        #expect(img.size.width == 360)
+        // Each long row wraps to several lines.
+        #expect(img.size.height > 150)
     }
 }

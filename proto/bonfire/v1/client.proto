@@ -194,6 +194,15 @@ message SendMessage {
   repeated Attachment attachments = 6;
 }
 
+// A file an answer names (an image, a video, a PDF), fetched from the
+// session's machine to look at (docs/features.md §4.4). The reply is the
+// Attachment to fetch with GET /v1/blobs/{id}.
+message FetchFile {
+  SessionRef session = 1;
+  // As the answer wrote it: absolute, or relative to the session's folder.
+  string path = 2;
+}
+
 message SendResult {
   Delivery delivery = 1;
 }

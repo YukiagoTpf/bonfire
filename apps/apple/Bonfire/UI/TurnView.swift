@@ -209,6 +209,8 @@ struct TurnView<B: View>: View {
             if running || lastWords == nil { interjections }
             // Screenshots it took, images it read: without opening the steps.
             if !t.images.isEmpty { ImageRow(images: t.images, height: 120) }
+            // What it sent to the phone.
+            if !t.shared.isEmpty { AttachmentList(attachments: t.shared, alignment: .leading) }
             if running && !live.isEmpty { LiveWords(text: live) }
             if running { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
@@ -296,6 +298,8 @@ private struct Words: View {
             if step.textFullSize > 0 && full == nil {
                 Button("显示全部", action: onMore).font(.subheadline.weight(.medium)).buttonStyle(.borderless)
             }
+            let named = namedFiles(text)
+            if !named.isEmpty { NamedFiles(paths: named) }
             if last { AnswerActions(text: text, onQuote: onQuote) }
         }
     }

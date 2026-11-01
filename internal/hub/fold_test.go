@@ -323,6 +323,9 @@ func TestFoldAttachments(t *testing.T) {
 		item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t1"}),
 		img("i2", "t1"),
 		img("", "t1"), // an image the machine does not keep
+		item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t2", ToolName: "Bash"}),
+		item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t2",
+			Attachments: []*pb.Attachment{{BlobId: "v1", Name: "demo.mp4", Mime: "video/mp4"}}}),
 	})
 	tr := changed[len(changed)-1]
 	if tr.Prompt != "看看" || len(tr.PromptAttachments) != 2 || tr.PromptAttachments[0].Name != "a.pdf" ||
@@ -331,6 +334,9 @@ func TestFoldAttachments(t *testing.T) {
 	}
 	if len(tr.Images) != 1 || tr.Images[0].BlobId != "i2" {
 		t.Fatalf("images of the turn: %v", tr.Images)
+	}
+	if len(tr.Shared) != 1 || tr.Shared[0].Name != "demo.mp4" {
+		t.Fatalf("sent with bonfire share: %v", tr.Shared)
 	}
 	if len(tr.Steps) != 1 || tr.Steps[0].Kind != pb.StepKind_STEP_KIND_TOOLS {
 		t.Fatalf("the user's image is no step; the screenshot stays in its tools step: %v", tr.Steps)

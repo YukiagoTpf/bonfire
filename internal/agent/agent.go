@@ -180,6 +180,17 @@ type LaunchRequest struct {
 	// Directory where files sent from phones land, outside the project
 	// (docs/features.md §4.2); the agent may read it without asking.
 	Inbox string
+	// Command prefix that runs `bonfire share`, already quoted for the
+	// shell; the agent is told about it (docs/features.md §4.4).
+	ShareCommand string
+}
+
+// ShareHint tells an agent how to show the user a file: the user may read
+// the session on a phone, which shows neither the terminal nor the
+// computer's files.
+func ShareHint(shareCommand string) string {
+	return "用户可能在手机上用 Bonfire 看这个会话，看不到终端，也看不到这台电脑上的文件。" +
+		"要给用户看图片、录屏、生成的文件时，运行 `" + shareCommand + " <文件路径>…`，文件会出现在手机上的对话里。"
 }
 
 // LaunchSpec is the command to type into a new pane.

@@ -1,14 +1,20 @@
 package daemon
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"mime"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,8 +28,9 @@ import (
 // read from transcripts, until the hub fetches them. A nil *Files keeps
 // nothing.
 //
-//	<home>/inbox/<agent>-<session>/<blob id>/<name>
-//	<home>/blobs/<blob id>.<ext>
+//	<home>/inbox/<agent>-<session>/<blob id>/<name>   sent from a phone
+//	<home>/blobs/<blob id>.<ext>                       images in transcripts
+//	<home>/shared/<blob id>/<name>                     sent to the phone
 type Files struct {
 	home string
 	now  func() time.Time
@@ -34,13 +41,18 @@ const (
 	filesSweepEvery = 6 * time.Hour
 	maxBlobPart     = 1 << 20
 	partPrefix      = ".part-"
+	// The largest file sent to a phone; above maxShareCopy it is linked,
+	// not copied, when it can be.
+	maxShare     = 500 << 20
+	maxShareCopy = 20 << 20
 )
 
 // NewFiles keeps files under home.
 func NewFiles(home string) *Files { return &Files{home: home, now: time.Now} }
 
-func (f *Files) inbox() string { return filepath.Join(f.home, "inbox") }
-func (f *Files) cache() string { return filepath.Join(f.home, "blobs") }
+func (f *Files) inbox() string  { return filepath.Join(f.home, "inbox") }
+func (f *Files) cache() string  { return filepath.Join(f.home, "blobs") }
+func (f *Files) shared() string { return filepath.Join(f.home, "shared") }
 
 // sessionDir names a session's inbox: "claude:4f1c…" → "claude-4f1c2a9b".
 func sessionDir(sessionID string) string {
@@ -205,9 +217,10 @@ func (f *Files) find(id string) (path, name string) {
 		}
 	}
 	m, _ = filepath.Glob(filepath.Join(f.inbox(), "*", id, "*"))
-	for _, p := range m {
-		if !strings.HasPrefix(filepath.Base(p), partPrefix) {
-			return p, filepath.Base(p)
+	shared, _ := filepath.Glob(filepath.Join(f.shared(), id, "*"))
+	for _, p := range append(m, shared...) {
+		if b := filepath.Base(p); !strings.HasPrefix(b, partPrefix) && !strings.HasSuffix(b, ".tmp") {
+			return p, b
 		}
 	}
 	return "", ""
@@ -291,6 +304,10 @@ func (f *Files) Annotate(items []*pb.Item) {
 	}
 	root := f.inbox() + string(filepath.Separator)
 	for _, it := range items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT && strings.Contains(it.Text, shareMark) {
+			it.Attachments = append(it.Attachments, f.sharedIn(it.Text)...)
+			continue
+		}
 		if it.Kind != pb.ItemKind_ITEM_KIND_TEXT || it.Role != pb.Role_ROLE_USER || !strings.Contains(it.Text, root) {
 			continue
 		}
@@ -336,6 +353,148 @@ func (f *Files) attachmentAt(root, p string) *pb.Attachment {
 	return a
 }
 
+// shareMark ends the line `bonfire share` prints for each file:
+// "bonfire-share:<blob id>/<name>". In the agent's tool output it tells the
+// daemon what was sent (docs/features.md §4.4).
+const shareMark = "bonfire-share:"
+
+var shareRef = regexp.MustCompile(shareMark + `([0-9a-f]{32})/(\S+)`)
+
+// sharedIn finds the files `bonfire share` sent in a tool's output.
+func (f *Files) sharedIn(text string) []*pb.Attachment {
+	var out []*pb.Attachment
+	for _, m := range shareRef.FindAllStringSubmatch(text, -1) {
+		name := protocol.CleanFileName(m[2])
+		a := &pb.Attachment{BlobId: m[1], Name: name, Mime: typeOf(name)}
+		if st, err := os.Stat(filepath.Join(f.shared(), m[1], name)); err == nil {
+			a.Size = uint64(st.Size())
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// ShareFile puts a file where the hub can fetch it for a phone,
+// <home>/shared/<blob id>/<name>, and describes it. Small files are
+// copied; large ones are linked when they can be, as copying a video
+// takes a while.
+func ShareFile(home, path string) (*pb.Attachment, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", path)
+	}
+	if st.Size() > maxShare {
+		return nil, fmt.Errorf("%s is larger than %d MB", path, maxShare>>20)
+	}
+	id, err := hashFile(path)
+	if err != nil {
+		return nil, err
+	}
+	name := protocol.CleanFileName(filepath.Base(path))
+	a := &pb.Attachment{BlobId: id, Name: name, Mime: typeOf(name), Size: uint64(st.Size())}
+	if strings.HasPrefix(a.Mime, "image/") {
+		if r, err := os.Open(path); err == nil {
+			if c, _, err := image.DecodeConfig(r); err == nil {
+				a.Width, a.Height = uint32(c.Width), uint32(c.Height)
+			}
+			r.Close()
+		}
+	}
+	dst := filepath.Join(home, "shared", id, name)
+	if have, err := os.Stat(dst); err == nil && have.Size() == st.Size() {
+		os.Chtimes(dst, time.Now(), time.Now()) // shared again: keep it longer
+		return a, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return nil, err
+	}
+	if st.Size() > maxShareCopy && os.Link(path, dst) == nil {
+		return a, nil
+	}
+	return a, copyFile(path, dst)
+}
+
+func hashFile(path string) (string, error) {
+	r, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil))[:32], nil
+}
+
+func copyFile(src, dst string) error {
+	r, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	tmp := dst + ".tmp"
+	w, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(w, r)
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+// ShareLine is what `bonfire share` prints for a file: for the agent, and
+// with the mark the daemon looks for.
+func ShareLine(a *pb.Attachment) string {
+	return fmt.Sprintf("已发到手机上的对话里：%s（%s，%s）%s%s/%s", a.GetName(), a.GetMime(), humanSize(a.GetSize()), shareMark, a.GetBlobId(), a.GetName())
+}
+
+// fetchable tells the files an answer names that a phone may fetch:
+// images, videos and PDFs (docs/features.md §4.4).
+func fetchable(mime string) bool {
+	return strings.HasPrefix(mime, "image/") || strings.HasPrefix(mime, "video/") || mime == "application/pdf"
+}
+
+// fileContains reports whether a file holds s, reading it in parts.
+func fileContains(path, s string) (bool, error) {
+	r, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	want := []byte(s)
+	br := bufio.NewReaderSize(r, 1<<20)
+	buf := make([]byte, 0, 2<<20)
+	chunk := make([]byte, 1<<20)
+	for {
+		n, err := br.Read(chunk)
+		buf = append(buf, chunk[:n]...)
+		if bytes.Contains(buf, want) {
+			return true, nil
+		}
+		if keep := len(want) - 1; len(buf) > keep {
+			buf = append(buf[:0], buf[len(buf)-keep:]...)
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
 // Run removes files older than a week, now and then.
 func (f *Files) Run(ctx context.Context) {
 	if f == nil {
@@ -355,7 +514,7 @@ func (f *Files) Run(ctx context.Context) {
 
 func (f *Files) sweep() {
 	cut := f.now().Add(-filesKeep)
-	for _, root := range []string{f.inbox(), f.cache()} {
+	for _, root := range []string{f.inbox(), f.cache(), f.shared()} {
 		var dirs []string
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {

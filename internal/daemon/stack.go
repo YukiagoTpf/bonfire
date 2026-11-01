@@ -201,6 +201,9 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 	case *pb.Envelope_PutFile:
 		have, err := s.files.Put(b.PutFile)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_FileState{FileState: &pb.FileState{Have: have}}}, err)
+	case *pb.Envelope_FetchFile:
+		att, err := s.actions.FetchFile(b.FetchFile)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_Attachment{Attachment: att}}, err)
 	case *pb.Envelope_ReadBlob:
 		p, err := s.files.Read(b.ReadBlob)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_BlobPart{BlobPart: p}}, err)

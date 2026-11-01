@@ -99,6 +99,9 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	if req.Inbox != "" {
 		argv = append(argv, "--add-dir", req.Inbox)
 	}
+	if req.ShareCommand != "" {
+		argv = append(argv, "--append-system-prompt", agent.ShareHint(req.ShareCommand))
+	}
 	spec.Argv = append(argv, "--settings", path)
 	return spec, nil
 }

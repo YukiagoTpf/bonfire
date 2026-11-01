@@ -267,3 +267,54 @@ struct CameraPicker: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
     }
 }
+
+/// Files an answer names: fetched from the computer only when tapped
+/// (docs/features.md §4.4).
+struct NamedFiles: View {
+    let paths: [String]
+    @Environment(\.blobSource) private var source
+    @State private var loading: String?
+    @State private var failed: [String: String] = [:]
+    @State private var preview: URL?
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(paths, id: \.self) { p in
+                    Button { open(p) } label: {
+                        HStack(spacing: 6) {
+                            if loading == p {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: failed[p] == nil ? fileSymbol(Files.mime(of: p)) : "exclamationmark.circle")
+                            }
+                            Text(failed[p] ?? "查看 \((p as NSString).lastPathComponent)").lineLimit(1)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(failed[p] == nil ? .secondary : StateTone.needsYou.text)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(loading != nil)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .quickLookPreview($preview)
+    }
+
+    private func open(_ p: String) {
+        guard let source else { return }
+        loading = p
+        failed[p] = nil
+        Task {
+            do {
+                preview = try await Files.shared.fetch(source, path: p)
+            } catch {
+                failed[p] = error.localizedDescription
+            }
+            loading = nil
+        }
+    }
+}

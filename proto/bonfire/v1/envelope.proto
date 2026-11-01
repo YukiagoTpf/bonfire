@@ -66,6 +66,8 @@ message Envelope {
     ModelList model_list = 255;
     NewConversation new_conversation = 256;
     EndSession end_session = 257;
+    FetchFile fetch_file = 258;
+    Attachment attachment = 259;
     RegisterPush register_push = 260;
     UnregisterPush unregister_push = 261;
     ClientState client_state = 262;

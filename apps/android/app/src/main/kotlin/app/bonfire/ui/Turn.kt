@@ -234,6 +234,8 @@ fun TurnView(
         if (running || lastWords < 0) for (text in t.interjections) bubble(text, "中途补充", emptyList())
         // Screenshots it took, images it read: without opening the steps.
         if (t.images.isNotEmpty()) ImageRow(t.images, 120.dp)
+        // What it sent to the phone.
+        if (t.shared.isNotEmpty()) AttachmentList(t.shared, end = false)
         if (writing) LiveWords(live)
         if (running) Activity(t, writing)
         if (t.state == TurnState.TURN_STATE_INTERRUPTED) {
@@ -291,6 +293,8 @@ private fun Words(step: Step, items: Map<Long, Item>, last: Boolean, onQuote: (S
                 modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onMore).padding(vertical = Space.xs),
             )
         }
+        val named = remember(text) { app.bonfire.data.namedFiles(text) }
+        if (named.isNotEmpty()) NamedFiles(named)
         if (last) AnswerActions(text, onQuote)
     }
 }

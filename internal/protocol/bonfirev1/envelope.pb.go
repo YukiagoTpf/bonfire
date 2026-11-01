@@ -77,6 +77,8 @@ type Envelope struct {
 	//	*Envelope_ModelList
 	//	*Envelope_NewConversation
 	//	*Envelope_EndSession
+	//	*Envelope_FetchFile
+	//	*Envelope_Attachment
 	//	*Envelope_RegisterPush
 	//	*Envelope_UnregisterPush
 	//	*Envelope_ClientState
@@ -500,6 +502,24 @@ func (x *Envelope) GetEndSession() *EndSession {
 	return nil
 }
 
+func (x *Envelope) GetFetchFile() *FetchFile {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_FetchFile); ok {
+			return x.FetchFile
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetAttachment() *Attachment {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_Attachment); ok {
+			return x.Attachment
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetRegisterPush() *RegisterPush {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_RegisterPush); ok {
@@ -909,6 +929,14 @@ type Envelope_EndSession struct {
 	EndSession *EndSession `protobuf:"bytes,257,opt,name=end_session,json=endSession,proto3,oneof"`
 }
 
+type Envelope_FetchFile struct {
+	FetchFile *FetchFile `protobuf:"bytes,258,opt,name=fetch_file,json=fetchFile,proto3,oneof"`
+}
+
+type Envelope_Attachment struct {
+	Attachment *Attachment `protobuf:"bytes,259,opt,name=attachment,proto3,oneof"`
+}
+
 type Envelope_RegisterPush struct {
 	RegisterPush *RegisterPush `protobuf:"bytes,260,opt,name=register_push,json=registerPush,proto3,oneof"`
 }
@@ -1097,6 +1125,10 @@ func (*Envelope_NewConversation) isEnvelope_Body() {}
 
 func (*Envelope_EndSession) isEnvelope_Body() {}
 
+func (*Envelope_FetchFile) isEnvelope_Body() {}
+
+func (*Envelope_Attachment) isEnvelope_Body() {}
+
 func (*Envelope_RegisterPush) isEnvelope_Body() {}
 
 func (*Envelope_UnregisterPush) isEnvelope_Body() {}
@@ -1160,7 +1192,7 @@ var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x16bonfire/v1/types.proto\"\xc0!\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x16bonfire/v1/types.proto\"\xb4\"\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -1209,7 +1241,12 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"model_list\x18\xff\x01 \x01(\v2\x15.bonfire.v1.ModelListH\x00R\tmodelList\x12I\n" +
 	"\x10new_conversation\x18\x80\x02 \x01(\v2\x1b.bonfire.v1.NewConversationH\x00R\x0fnewConversation\x12:\n" +
 	"\vend_session\x18\x81\x02 \x01(\v2\x16.bonfire.v1.EndSessionH\x00R\n" +
-	"endSession\x12@\n" +
+	"endSession\x127\n" +
+	"\n" +
+	"fetch_file\x18\x82\x02 \x01(\v2\x15.bonfire.v1.FetchFileH\x00R\tfetchFile\x129\n" +
+	"\n" +
+	"attachment\x18\x83\x02 \x01(\v2\x16.bonfire.v1.AttachmentH\x00R\n" +
+	"attachment\x12@\n" +
 	"\rregister_push\x18\x84\x02 \x01(\v2\x18.bonfire.v1.RegisterPushH\x00R\fregisterPush\x12F\n" +
 	"\x0funregister_push\x18\x85\x02 \x01(\v2\x1a.bonfire.v1.UnregisterPushH\x00R\x0eunregisterPush\x12=\n" +
 	"\fclient_state\x18\x86\x02 \x01(\v2\x17.bonfire.v1.ClientStateH\x00R\vclientState\x127\n" +
@@ -1296,35 +1333,37 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*ModelList)(nil),          // 35: bonfire.v1.ModelList
 	(*NewConversation)(nil),    // 36: bonfire.v1.NewConversation
 	(*EndSession)(nil),         // 37: bonfire.v1.EndSession
-	(*RegisterPush)(nil),       // 38: bonfire.v1.RegisterPush
-	(*UnregisterPush)(nil),     // 39: bonfire.v1.UnregisterPush
-	(*ClientState)(nil),        // 40: bonfire.v1.ClientState
-	(*EnvUpdate)(nil),          // 41: bonfire.v1.EnvUpdate
-	(*SessionsReport)(nil),     // 42: bonfire.v1.SessionsReport
-	(*ItemsReport)(nil),        // 43: bonfire.v1.ItemsReport
-	(*ItemsAck)(nil),           // 44: bonfire.v1.ItemsAck
-	(*InteractionOpened)(nil),  // 45: bonfire.v1.InteractionOpened
-	(*InteractionClosed)(nil),  // 46: bonfire.v1.InteractionClosed
-	(*PaneSeen)(nil),           // 47: bonfire.v1.PaneSeen
-	(*UsageReport)(nil),        // 48: bonfire.v1.UsageReport
-	(*SourceItemsRequest)(nil), // 49: bonfire.v1.SourceItemsRequest
-	(*SourceItemsPage)(nil),    // 50: bonfire.v1.SourceItemsPage
-	(*SourceItemFull)(nil),     // 51: bonfire.v1.SourceItemFull
-	(*WatchLive)(nil),          // 52: bonfire.v1.WatchLive
-	(*PutFile)(nil),            // 53: bonfire.v1.PutFile
-	(*FileState)(nil),          // 54: bonfire.v1.FileState
-	(*ReadBlob)(nil),           // 55: bonfire.v1.ReadBlob
-	(*BlobPart)(nil),           // 56: bonfire.v1.BlobPart
-	(*TerminalFrame)(nil),      // 57: bonfire.v1.TerminalFrame
-	(*TerminalState)(nil),      // 58: bonfire.v1.TerminalState
-	(*TerminalControl)(nil),    // 59: bonfire.v1.TerminalControl
-	(*TerminalInput)(nil),      // 60: bonfire.v1.TerminalInput
-	(*TerminalResize)(nil),     // 61: bonfire.v1.TerminalResize
-	(*TerminalScroll)(nil),     // 62: bonfire.v1.TerminalScroll
-	(*TerminalRelease)(nil),    // 63: bonfire.v1.TerminalRelease
-	(*TerminalOpen)(nil),       // 64: bonfire.v1.TerminalOpen
-	(*TerminalClose)(nil),      // 65: bonfire.v1.TerminalClose
-	(*TerminalKeepalive)(nil),  // 66: bonfire.v1.TerminalKeepalive
+	(*FetchFile)(nil),          // 38: bonfire.v1.FetchFile
+	(*Attachment)(nil),         // 39: bonfire.v1.Attachment
+	(*RegisterPush)(nil),       // 40: bonfire.v1.RegisterPush
+	(*UnregisterPush)(nil),     // 41: bonfire.v1.UnregisterPush
+	(*ClientState)(nil),        // 42: bonfire.v1.ClientState
+	(*EnvUpdate)(nil),          // 43: bonfire.v1.EnvUpdate
+	(*SessionsReport)(nil),     // 44: bonfire.v1.SessionsReport
+	(*ItemsReport)(nil),        // 45: bonfire.v1.ItemsReport
+	(*ItemsAck)(nil),           // 46: bonfire.v1.ItemsAck
+	(*InteractionOpened)(nil),  // 47: bonfire.v1.InteractionOpened
+	(*InteractionClosed)(nil),  // 48: bonfire.v1.InteractionClosed
+	(*PaneSeen)(nil),           // 49: bonfire.v1.PaneSeen
+	(*UsageReport)(nil),        // 50: bonfire.v1.UsageReport
+	(*SourceItemsRequest)(nil), // 51: bonfire.v1.SourceItemsRequest
+	(*SourceItemsPage)(nil),    // 52: bonfire.v1.SourceItemsPage
+	(*SourceItemFull)(nil),     // 53: bonfire.v1.SourceItemFull
+	(*WatchLive)(nil),          // 54: bonfire.v1.WatchLive
+	(*PutFile)(nil),            // 55: bonfire.v1.PutFile
+	(*FileState)(nil),          // 56: bonfire.v1.FileState
+	(*ReadBlob)(nil),           // 57: bonfire.v1.ReadBlob
+	(*BlobPart)(nil),           // 58: bonfire.v1.BlobPart
+	(*TerminalFrame)(nil),      // 59: bonfire.v1.TerminalFrame
+	(*TerminalState)(nil),      // 60: bonfire.v1.TerminalState
+	(*TerminalControl)(nil),    // 61: bonfire.v1.TerminalControl
+	(*TerminalInput)(nil),      // 62: bonfire.v1.TerminalInput
+	(*TerminalResize)(nil),     // 63: bonfire.v1.TerminalResize
+	(*TerminalScroll)(nil),     // 64: bonfire.v1.TerminalScroll
+	(*TerminalRelease)(nil),    // 65: bonfire.v1.TerminalRelease
+	(*TerminalOpen)(nil),       // 66: bonfire.v1.TerminalOpen
+	(*TerminalClose)(nil),      // 67: bonfire.v1.TerminalClose
+	(*TerminalKeepalive)(nil),  // 68: bonfire.v1.TerminalKeepalive
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,  // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -1364,40 +1403,42 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	35, // 34: bonfire.v1.Envelope.model_list:type_name -> bonfire.v1.ModelList
 	36, // 35: bonfire.v1.Envelope.new_conversation:type_name -> bonfire.v1.NewConversation
 	37, // 36: bonfire.v1.Envelope.end_session:type_name -> bonfire.v1.EndSession
-	38, // 37: bonfire.v1.Envelope.register_push:type_name -> bonfire.v1.RegisterPush
-	39, // 38: bonfire.v1.Envelope.unregister_push:type_name -> bonfire.v1.UnregisterPush
-	40, // 39: bonfire.v1.Envelope.client_state:type_name -> bonfire.v1.ClientState
-	41, // 40: bonfire.v1.Envelope.env_update:type_name -> bonfire.v1.EnvUpdate
-	42, // 41: bonfire.v1.Envelope.sessions_report:type_name -> bonfire.v1.SessionsReport
-	43, // 42: bonfire.v1.Envelope.items_report:type_name -> bonfire.v1.ItemsReport
-	44, // 43: bonfire.v1.Envelope.items_ack:type_name -> bonfire.v1.ItemsAck
-	45, // 44: bonfire.v1.Envelope.interaction_opened:type_name -> bonfire.v1.InteractionOpened
-	46, // 45: bonfire.v1.Envelope.interaction_closed:type_name -> bonfire.v1.InteractionClosed
-	47, // 46: bonfire.v1.Envelope.pane_seen:type_name -> bonfire.v1.PaneSeen
-	48, // 47: bonfire.v1.Envelope.usage_report:type_name -> bonfire.v1.UsageReport
-	49, // 48: bonfire.v1.Envelope.source_items_request:type_name -> bonfire.v1.SourceItemsRequest
-	50, // 49: bonfire.v1.Envelope.source_items_page:type_name -> bonfire.v1.SourceItemsPage
-	51, // 50: bonfire.v1.Envelope.source_item_full:type_name -> bonfire.v1.SourceItemFull
-	52, // 51: bonfire.v1.Envelope.watch_live:type_name -> bonfire.v1.WatchLive
-	53, // 52: bonfire.v1.Envelope.put_file:type_name -> bonfire.v1.PutFile
-	54, // 53: bonfire.v1.Envelope.file_state:type_name -> bonfire.v1.FileState
-	55, // 54: bonfire.v1.Envelope.read_blob:type_name -> bonfire.v1.ReadBlob
-	56, // 55: bonfire.v1.Envelope.blob_part:type_name -> bonfire.v1.BlobPart
-	57, // 56: bonfire.v1.Envelope.terminal_frame:type_name -> bonfire.v1.TerminalFrame
-	58, // 57: bonfire.v1.Envelope.terminal_state:type_name -> bonfire.v1.TerminalState
-	59, // 58: bonfire.v1.Envelope.terminal_control:type_name -> bonfire.v1.TerminalControl
-	60, // 59: bonfire.v1.Envelope.terminal_input:type_name -> bonfire.v1.TerminalInput
-	61, // 60: bonfire.v1.Envelope.terminal_resize:type_name -> bonfire.v1.TerminalResize
-	62, // 61: bonfire.v1.Envelope.terminal_scroll:type_name -> bonfire.v1.TerminalScroll
-	63, // 62: bonfire.v1.Envelope.terminal_release:type_name -> bonfire.v1.TerminalRelease
-	64, // 63: bonfire.v1.Envelope.terminal_open:type_name -> bonfire.v1.TerminalOpen
-	65, // 64: bonfire.v1.Envelope.terminal_close:type_name -> bonfire.v1.TerminalClose
-	66, // 65: bonfire.v1.Envelope.terminal_keepalive:type_name -> bonfire.v1.TerminalKeepalive
-	66, // [66:66] is the sub-list for method output_type
-	66, // [66:66] is the sub-list for method input_type
-	66, // [66:66] is the sub-list for extension type_name
-	66, // [66:66] is the sub-list for extension extendee
-	0,  // [0:66] is the sub-list for field type_name
+	38, // 37: bonfire.v1.Envelope.fetch_file:type_name -> bonfire.v1.FetchFile
+	39, // 38: bonfire.v1.Envelope.attachment:type_name -> bonfire.v1.Attachment
+	40, // 39: bonfire.v1.Envelope.register_push:type_name -> bonfire.v1.RegisterPush
+	41, // 40: bonfire.v1.Envelope.unregister_push:type_name -> bonfire.v1.UnregisterPush
+	42, // 41: bonfire.v1.Envelope.client_state:type_name -> bonfire.v1.ClientState
+	43, // 42: bonfire.v1.Envelope.env_update:type_name -> bonfire.v1.EnvUpdate
+	44, // 43: bonfire.v1.Envelope.sessions_report:type_name -> bonfire.v1.SessionsReport
+	45, // 44: bonfire.v1.Envelope.items_report:type_name -> bonfire.v1.ItemsReport
+	46, // 45: bonfire.v1.Envelope.items_ack:type_name -> bonfire.v1.ItemsAck
+	47, // 46: bonfire.v1.Envelope.interaction_opened:type_name -> bonfire.v1.InteractionOpened
+	48, // 47: bonfire.v1.Envelope.interaction_closed:type_name -> bonfire.v1.InteractionClosed
+	49, // 48: bonfire.v1.Envelope.pane_seen:type_name -> bonfire.v1.PaneSeen
+	50, // 49: bonfire.v1.Envelope.usage_report:type_name -> bonfire.v1.UsageReport
+	51, // 50: bonfire.v1.Envelope.source_items_request:type_name -> bonfire.v1.SourceItemsRequest
+	52, // 51: bonfire.v1.Envelope.source_items_page:type_name -> bonfire.v1.SourceItemsPage
+	53, // 52: bonfire.v1.Envelope.source_item_full:type_name -> bonfire.v1.SourceItemFull
+	54, // 53: bonfire.v1.Envelope.watch_live:type_name -> bonfire.v1.WatchLive
+	55, // 54: bonfire.v1.Envelope.put_file:type_name -> bonfire.v1.PutFile
+	56, // 55: bonfire.v1.Envelope.file_state:type_name -> bonfire.v1.FileState
+	57, // 56: bonfire.v1.Envelope.read_blob:type_name -> bonfire.v1.ReadBlob
+	58, // 57: bonfire.v1.Envelope.blob_part:type_name -> bonfire.v1.BlobPart
+	59, // 58: bonfire.v1.Envelope.terminal_frame:type_name -> bonfire.v1.TerminalFrame
+	60, // 59: bonfire.v1.Envelope.terminal_state:type_name -> bonfire.v1.TerminalState
+	61, // 60: bonfire.v1.Envelope.terminal_control:type_name -> bonfire.v1.TerminalControl
+	62, // 61: bonfire.v1.Envelope.terminal_input:type_name -> bonfire.v1.TerminalInput
+	63, // 62: bonfire.v1.Envelope.terminal_resize:type_name -> bonfire.v1.TerminalResize
+	64, // 63: bonfire.v1.Envelope.terminal_scroll:type_name -> bonfire.v1.TerminalScroll
+	65, // 64: bonfire.v1.Envelope.terminal_release:type_name -> bonfire.v1.TerminalRelease
+	66, // 65: bonfire.v1.Envelope.terminal_open:type_name -> bonfire.v1.TerminalOpen
+	67, // 66: bonfire.v1.Envelope.terminal_close:type_name -> bonfire.v1.TerminalClose
+	68, // 67: bonfire.v1.Envelope.terminal_keepalive:type_name -> bonfire.v1.TerminalKeepalive
+	68, // [68:68] is the sub-list for method output_type
+	68, // [68:68] is the sub-list for method input_type
+	68, // [68:68] is the sub-list for extension type_name
+	68, // [68:68] is the sub-list for extension extendee
+	0,  // [0:68] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -1446,6 +1487,8 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_ModelList)(nil),
 		(*Envelope_NewConversation)(nil),
 		(*Envelope_EndSession)(nil),
+		(*Envelope_FetchFile)(nil),
+		(*Envelope_Attachment)(nil),
 		(*Envelope_RegisterPush)(nil),
 		(*Envelope_UnregisterPush)(nil),
 		(*Envelope_ClientState)(nil),

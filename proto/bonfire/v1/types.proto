@@ -327,6 +327,7 @@ message Item {
   Compaction compaction = 22;
   // For user text: files sent with it from a phone, which the agent got as
   // paths (docs/features.md §4.2); the note naming them is cut from text.
+  // For a tool result: files the agent sent with `bonfire share` (§4.4).
   repeated Attachment attachments = 23;
 }
 
@@ -427,6 +428,8 @@ message Turn {
   // Images that came up while the agent worked (screenshots it took, images
   // it read), shown with the turn without opening its steps.
   repeated Attachment images = 18;
+  // Files the agent sent to the phone with `bonfire share`.
+  repeated Attachment shared = 19;
 }
 
 // ---------------------------------------------------------------------------

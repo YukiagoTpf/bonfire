@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,5 +145,63 @@ func TestSendMessageWithAttachments(t *testing.T) {
 	}
 	if len(r.host.sentLog()) != n {
 		t.Fatal("nothing is typed when a file is missing")
+	}
+}
+
+func TestShareFile(t *testing.T) {
+	home := t.TempDir()
+	src := filepath.Join(t.TempDir(), "report final.pdf")
+	os.WriteFile(src, []byte("%PDF report"), 0o600)
+	a, err := ShareFile(home, src)
+	if err != nil || a.BlobId != agent.BlobID([]byte("%PDF report")) || a.Name != "report_final.pdf" || a.Mime != "application/pdf" || a.Size != 11 {
+		t.Fatalf("share: %v %v", a, err)
+	}
+	line := ShareLine(a)
+	if !strings.HasSuffix(line, shareMark+a.BlobId+"/report_final.pdf") {
+		t.Fatalf("line %q", line)
+	}
+	// The line, in the agent's tool output, puts the file in the conversation.
+	f := NewFiles(home)
+	items := []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Text: "$ bonfire share out/report.pdf\n" + line + "\n"}}
+	f.Annotate(items)
+	if got := items[0].Attachments; len(got) != 1 || got[0].BlobId != a.BlobId || got[0].Size != 11 || got[0].Name != "report_final.pdf" {
+		t.Fatalf("annotated: %v", got)
+	}
+	part, err := f.Read(&pb.ReadBlob{BlobId: a.BlobId})
+	if err != nil || string(part.Data) != "%PDF report" || part.Name != "report_final.pdf" {
+		t.Fatalf("read: %v %v", part, err)
+	}
+	if _, err := ShareFile(home, t.TempDir()); err == nil {
+		t.Fatal("a folder is not a file")
+	}
+}
+
+func TestFetchFile(t *testing.T) {
+	r := newActionRig(t)
+	r.env.files = NewFiles(t.TempDir())
+	_, _, ident, _ := r.env.lookup("claude:s1")
+	dir := t.TempDir()
+	shot := filepath.Join(dir, "shot.png")
+	os.WriteFile(shot, []byte("png"), 0o600)
+	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("txt"), 0o600)
+	// The answer names the screenshot.
+	tr, _ := os.OpenFile(ident.Transcript, os.O_APPEND|os.O_WRONLY, 0)
+	fmt.Fprintf(tr, `{"type":"assistant","message":{"content":[{"type":"text","text":"截图在 %s，笔记在 %s/notes.txt"}]}}`+"\n", shot, dir)
+	tr.Close()
+
+	a, err := r.act.FetchFile(&pb.FetchFile{Session: s1, Path: shot})
+	if err != nil || a.BlobId != agent.BlobID([]byte("png")) || a.Mime != "image/png" {
+		t.Fatalf("fetch: %v %v", a, err)
+	}
+	if _, err := r.env.files.Read(&pb.ReadBlob{BlobId: a.BlobId}); err != nil {
+		t.Fatalf("the hub can read it now: %v", err)
+	}
+	other := filepath.Join(dir, "other.png")
+	os.WriteFile(other, []byte("png2"), 0o600)
+	if _, err := r.act.FetchFile(&pb.FetchFile{Session: s1, Path: other}); protocol.CodeOf(err) != protocol.CodeForbidden {
+		t.Fatalf("a file the conversation does not name: %v", err)
+	}
+	if _, err := r.act.FetchFile(&pb.FetchFile{Session: s1, Path: dir + "/notes.txt"}); protocol.CodeOf(err) != protocol.CodeForbidden {
+		t.Fatalf("not an image, video or PDF: %v", err)
 	}
 }

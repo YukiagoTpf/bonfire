@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -353,7 +355,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	spec, err := ad.Launch(agent.LaunchRequest{
 		Launcher: l, SessionID: newUUID(), ResumeSessionID: resume,
 		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
-		Inbox: a.env.files.InboxRoot(),
+		Inbox: a.env.files.InboxRoot(), ShareCommand: strings.TrimSuffix(a.hookCmd, " hook") + " share",
 	})
 	if err != nil {
 		return nil, err
@@ -493,6 +495,50 @@ func (a *Actions) SourceItemFull(m *pb.SourceItemFull) (*pb.Item, error) {
 		it.FullSize, it.Text = uint64(len(it.Text)), cutUTF8(it.Text, 1<<20)
 	}
 	return it, nil
+}
+
+// FetchFile fetches a file an answer names, for a phone to look at
+// (docs/features.md §4.4): only a path the conversation wrote, only
+// images, videos and PDFs.
+func (a *Actions) FetchFile(m *pb.FetchFile) (*pb.Attachment, error) {
+	_, ad, ident, _ := a.env.lookup(m.GetSession().GetSessionId())
+	if ad == nil || ident == nil || ident.Transcript == "" || a.env.files == nil {
+		return nil, protocol.Errorf(protocol.CodeNotFound, "no such session")
+	}
+	p := strings.TrimSpace(m.GetPath())
+	if p == "" {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "no path")
+	}
+	full := p
+	switch {
+	case strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`):
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		full = filepath.Join(home, p[2:])
+	case !filepath.IsAbs(p):
+		full = filepath.Join(ident.Cwd, p)
+	}
+	if !fetchable(typeOf(full)) {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "only images, videos and PDFs")
+	}
+	// Transcripts are JSON: a Windows path has its backslashes doubled.
+	named, err := fileContains(ident.Transcript, p)
+	if err == nil && !named && strings.Contains(p, `\`) {
+		named, err = fileContains(ident.Transcript, strings.ReplaceAll(p, `\`, `\\`))
+	}
+	if err != nil || !named {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "only files the conversation names")
+	}
+	att, err := ShareFile(a.env.files.home, full)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, protocol.Errorf(protocol.CodeNotFound, "%s is not there", p)
+	}
+	if err != nil {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "%v", err)
+	}
+	return att, nil
 }
 
 // shellJoin quotes argv for a POSIX shell.

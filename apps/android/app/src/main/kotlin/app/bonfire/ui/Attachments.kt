@@ -68,6 +68,7 @@ import androidx.core.content.FileProvider
 import app.bonfire.data.BlobSource
 import app.bonfire.data.Files
 import app.bonfire.data.OutgoingFile
+import android.webkit.MimeTypeMap
 import app.bonfire.data.isImage
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
@@ -270,4 +271,50 @@ private fun openFile(context: Context, f: File, mime: String) {
     } catch (_: ActivityNotFoundException) {
         throw IllegalStateException("没有能打开它的应用")
     }
+}
+
+/** Files an answer names: fetched from the computer only when tapped (docs/features.md §4.4). */
+@Composable
+fun NamedFiles(paths: List<String>) {
+    val src = LocalBlobSource.current ?: return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val p = palette
+    var loading by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(mapOf<String, String>()) }
+    var viewing by remember { mutableStateOf<Attachment?>(null) }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        items(paths, key = { it }) { path ->
+            val error = failed[path]
+            Row(
+                Modifier.clip(CircleShape).background(p.card)
+                    .clickable(enabled = loading == null) {
+                        loading = path
+                        failed = failed - path
+                        scope.launch {
+                            runCatching {
+                                val a = Files.fetch(src, path)
+                                if (a.mime.startsWith("image/")) viewing = a else openFile(context, Files.file(src, a), a.mime)
+                            }.onFailure { failed = failed + (path to (it.message ?: "打不开")) }
+                            loading = null
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (loading == path) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = p.textSecondary)
+                } else {
+                    val ext = path.substringAfterLast('.', "").lowercase()
+                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: ""
+                    Icon(fileIcon(mime), null, tint = if (error == null) p.textSecondary else StatePalette.needsYou.text(), modifier = Modifier.size(16.dp))
+                }
+                Text(
+                    error ?: "查看 ${path.substringAfterLast('/').substringAfterLast('\\')}", style = MaterialTheme.typography.labelMedium,
+                    color = if (error == null) p.textSecondary else StatePalette.needsYou.text(), maxLines = 1,
+                )
+            }
+        }
+    }
+    viewing?.let { ImageViewer(src, it) { viewing = null } }
 }

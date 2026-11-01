@@ -1377,6 +1377,7 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
 
   /// For user text: files sent with it from a phone, which the agent got as
   /// paths (docs/features.md §4.2); the note naming them is cut from text.
+  /// For a tool result: files the agent sent with `bonfire share` (§4.4).
   public var attachments: [Bonfire_V1_Attachment] {
     get {_storage._attachments}
     set {_uniqueStorage()._attachments = newValue}
@@ -1617,6 +1618,12 @@ public nonisolated struct Bonfire_V1_Turn: @unchecked Sendable {
   public var images: [Bonfire_V1_Attachment] {
     get {_storage._images}
     set {_uniqueStorage()._images = newValue}
+  }
+
+  /// Files the agent sent to the phone with `bonfire share`.
+  public var shared: [Bonfire_V1_Attachment] {
+    get {_storage._shared}
+    set {_uniqueStorage()._shared = newValue}
   }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3564,7 +3571,7 @@ nonisolated extension Bonfire_V1_TurnStats: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Turn"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}interjections\0\u{1}edits\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{3}prompt_attachments\0\u{1}images\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}interjections\0\u{1}edits\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{3}prompt_attachments\0\u{1}images\0\u{1}shared\0")
 
   fileprivate class _StorageClass {
     var _turnID: String = String()
@@ -3585,6 +3592,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _activitySinceMs: Int64 = 0
     var _promptAttachments: [Bonfire_V1_Attachment] = []
     var _images: [Bonfire_V1_Attachment] = []
+    var _shared: [Bonfire_V1_Attachment] = []
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3613,6 +3621,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _activitySinceMs = source._activitySinceMs
       _promptAttachments = source._promptAttachments
       _images = source._images
+      _shared = source._shared
     }
   }
 
@@ -3649,6 +3658,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 16: try { try decoder.decodeSingularInt64Field(value: &_storage._activitySinceMs) }()
         case 17: try { try decoder.decodeRepeatedMessageField(value: &_storage._promptAttachments) }()
         case 18: try { try decoder.decodeRepeatedMessageField(value: &_storage._images) }()
+        case 19: try { try decoder.decodeRepeatedMessageField(value: &_storage._shared) }()
         default: break
         }
       }
@@ -3715,6 +3725,9 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
       if !_storage._images.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._images, fieldNumber: 18)
       }
+      if !_storage._shared.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._shared, fieldNumber: 19)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3742,6 +3755,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._activitySinceMs != rhs_storage._activitySinceMs {return false}
         if _storage._promptAttachments != rhs_storage._promptAttachments {return false}
         if _storage._images != rhs_storage._images {return false}
+        if _storage._shared != rhs_storage._shared {return false}
         return true
       }
       if !storagesAreEqual {return false}

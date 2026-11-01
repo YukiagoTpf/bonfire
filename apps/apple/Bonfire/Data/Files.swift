@@ -69,6 +69,26 @@ final class Files {
         return try await t.value
     }
 
+    /// A file an answer names, fetched from the session's machine to look
+    /// at (docs/features.md §4.4).
+    func fetch(_ src: BlobSource, path: String) async throws -> URL {
+        let r: Envelope
+        do {
+            r = try await src.link.call(.with {
+                $0.fetchFile = .with { $0.session = Bonfire_V1_SessionRef(key: src.session); $0.path = path }
+            })
+        } catch let e as HubError {
+            switch e.code {
+            case "forbidden": throw HubError(code: e.code, message: "只能看对话里提到的图片、视频、PDF")
+            case "not_found": throw HubError(code: e.code, message: "电脑上没有这个文件")
+            case "env_offline": throw HubError(code: e.code, message: "那台电脑离线了")
+            default: throw e
+            }
+        }
+        guard case .attachment(let a) = r.body else { throw HubError(code: "internal", message: "没取到") }
+        return try await file(src, a)
+    }
+
     /// A small image to show, at most size points on its longer side.
     func thumbnail(_ src: BlobSource, _ a: Attachment, size: CGFloat) async throws -> UIImage {
         let key = "\(a.blobID)@\(Int(size))" as NSString
@@ -125,6 +145,10 @@ final class Files {
         return UIImage(cgImage: cg)
     }
 
+    nonisolated static func mime(of path: String) -> String {
+        UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    }
+
     nonisolated static func ext(for mime: String) -> String {
         UTType(mimeType: mime)?.preferredFilenameExtension.map { "." + $0 } ?? ""
     }
@@ -166,6 +190,23 @@ final class Files {
     nonisolated static func limit(for mime: String) -> Int64 {
         mime.hasPrefix("image/") ? 20 << 20 : mime.hasPrefix("video/") ? 500 << 20 : 100 << 20
     }
+}
+
+/// The images, videos and PDFs an answer names by path, at most a few.
+func namedFiles(_ text: String) -> [String] {
+    guard text.contains(".") else { return [] }
+    let pattern = #"[A-Za-z0-9_\-./~\\:]+\.(?:png|jpe?g|gif|webp|heic|mp4|mov|m4v|webm|pdf)\b"#
+    guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+    var out: [String] = []
+    for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+        guard let r = Range(m.range, in: text) else { continue }
+        let path = String(text[r]).trimmingCharacters(in: CharacterSet(charactersIn: ":."))
+        // Web addresses are not files on the computer.
+        if path.contains("//") || text[..<r.lowerBound].hasSuffix("//") { continue }
+        if !out.contains(path) { out.append(path) }
+        if out.count == 5 { break }
+    }
+    return out
 }
 
 /// Reports how much of an upload went out.

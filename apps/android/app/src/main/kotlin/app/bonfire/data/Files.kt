@@ -14,8 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.bonfire.net.HubError
 import app.bonfire.net.HubLink
 import bonfire.v1.Attachment
+import bonfire.v1.Envelope
+import bonfire.v1.FetchFile
+import bonfire.v1.SessionRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -47,6 +51,22 @@ import kotlin.math.max
 data class BlobSource(val link: HubLink, val session: String)
 
 val Attachment.isImage get() = mime.startsWith("image/")
+
+private val namedFile = Regex("""[A-Za-z0-9_\-./~\\:]+\.(?:png|jpe?g|gif|webp|heic|mp4|mov|m4v|webm|pdf)\b""", RegexOption.IGNORE_CASE)
+
+/** The images, videos and PDFs an answer names by path, at most a few. */
+fun namedFiles(text: String): List<String> {
+    if ('.' !in text) return emptyList()
+    val out = mutableListOf<String>()
+    for (m in namedFile.findAll(text)) {
+        val path = m.value.trim(':', '.')
+        // Web addresses are not files on the computer.
+        if ("//" in path || text.substring(0, m.range.first).endsWith("//")) continue
+        if (path !in out) out += path
+        if (out.size == 5) break
+    }
+    return out
+}
 
 /** Why a file did not go or come. */
 class FileError(message: String) : Exception(message)
@@ -111,6 +131,25 @@ object Files {
             }
             out
         }
+    }
+
+    /** A file an answer names, fetched from the session's machine to look at (docs/features.md §4.4). */
+    suspend fun fetch(src: BlobSource, path: String): Attachment {
+        val p = src.session.split("/", limit = 3)
+        val ref = SessionRef(machine_id = p[0], env_id = p.getOrElse(1) { "" }, session_id = p.getOrElse(2) { "" })
+        val r = try {
+            src.link.call(Envelope(fetch_file = FetchFile(session = ref, path = path)))
+        } catch (e: HubError) {
+            throw FileError(
+                when (e.code) {
+                    "forbidden" -> "只能看对话里提到的图片、视频、PDF"
+                    "not_found" -> "电脑上没有这个文件"
+                    "env_offline" -> "那台电脑离线了"
+                    else -> e.message ?: e.code
+                },
+            )
+        }
+        return r.attachment ?: throw FileError("没取到")
     }
 
     /** A small image to show, at most px pixels on its longer side. */

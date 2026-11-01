@@ -1,0 +1,148 @@
+package daemon
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+func TestFilesInbox(t *testing.T) {
+	f := NewFiles(t.TempDir())
+	data := []byte("%PDF-1.7 hello")
+	file := &pb.Attachment{BlobId: agent.BlobID(data), Name: "../report 1.pdf", Mime: "application/pdf", Size: uint64(len(data))}
+	put := func(off int, part []byte, last bool) bool {
+		t.Helper()
+		have, err := f.Put(&pb.PutFile{Session: s1, File: file, Offset: uint64(off), Data: part, Last: last})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return have
+	}
+	if put(0, data[:5], false) {
+		t.Fatal("not whole yet")
+	}
+	if _, err := f.Put(&pb.PutFile{Session: s1, File: file, Offset: 3, Data: data[3:], Last: true}); protocol.CodeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("a part out of order: %v", err)
+	}
+	if !put(5, data[5:], true) {
+		t.Fatal("whole")
+	}
+	p, err := f.Inbox("claude:s1", file)
+	want := filepath.Join(f.home, "inbox", "claude-s1", file.BlobId, "report_1.pdf")
+	if err != nil || p != want {
+		t.Fatalf("inbox path %q, %v; want %q", p, err, want)
+	}
+	if got, _ := os.ReadFile(p); !bytes.Equal(got, data) {
+		t.Fatalf("content %q", got)
+	}
+	if !put(0, data[:5], false) {
+		t.Fatal("sent again: the machine has it")
+	}
+
+	part, err := f.Read(&pb.ReadBlob{BlobId: file.BlobId, Offset: 9, Limit: 100})
+	if err != nil || string(part.Data) != "hello" || part.Size != uint64(len(data)) || part.Mime != "application/pdf" || part.Name != "report_1.pdf" {
+		t.Fatalf("read: %v %v", part, err)
+	}
+	if _, err := f.Read(&pb.ReadBlob{BlobId: agent.BlobID([]byte("x"))}); protocol.CodeOf(err) != protocol.CodeNotFound {
+		t.Fatalf("unknown: %v", err)
+	}
+
+	f.now = func() time.Time { return time.Now().Add(8 * 24 * time.Hour) }
+	f.sweep()
+	if _, err := f.Inbox("claude:s1", file); err == nil {
+		t.Fatal("a week later the inbox is empty")
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "inbox", "claude-s1")); !os.IsNotExist(err) {
+		t.Fatalf("empty folders go too: %v", err)
+	}
+}
+
+func TestFilesKeepTranscriptImages(t *testing.T) {
+	f := NewFiles(t.TempDir())
+	png := []byte("\x89PNG fake")
+	id := agent.BlobID(png)
+	f.Keep(map[string]agent.Blob{id: {Mime: "image/png", Data: png}})
+	part, err := f.Read(&pb.ReadBlob{BlobId: id})
+	if err != nil || !bytes.Equal(part.Data, png) || part.Mime != "image/png" || part.Name != "image.png" {
+		t.Fatalf("read: %v %v", part, err)
+	}
+}
+
+func TestFilesNote(t *testing.T) {
+	f := NewFiles(t.TempDir())
+	root := filepath.Join(f.home, "inbox")
+	id1, id2 := agent.BlobID([]byte("a")), agent.BlobID([]byte("b"))
+	files := []sentFile{
+		{path: filepath.Join(root, "claude-s1", id1, "log.txt"), a: &pb.Attachment{BlobId: id1, Mime: "text/plain", Size: 2048}},
+		{path: filepath.Join(root, "claude-s1", id2, "clip.mp4"), a: &pb.Attachment{BlobId: id2, Mime: "video/mp4", Size: 3 << 20}},
+	}
+	text := "看看这两个" + note(files)
+	if !strings.Contains(text, "\n- "+files[0].path+"（text/plain，2 KB）") || !strings.HasSuffix(text, videoHint) {
+		t.Fatalf("note:\n%s", text)
+	}
+	items := []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text}}
+	f.Annotate(items)
+	if it := items[0]; it.Text != "看看这两个" || len(it.Attachments) != 2 || it.Attachments[0].Name != "log.txt" ||
+		it.Attachments[1].BlobId != id2 || it.Attachments[1].Mime != "video/mp4" {
+		t.Fatalf("annotated: %q %v", it.Text, it.Attachments)
+	}
+	// A path outside the inbox is the user's own text.
+	plain := []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "附件：\n- /etc/hosts（text/plain，1 KB）"}}
+	f.Annotate(plain)
+	if len(plain[0].Attachments) != 0 {
+		t.Fatalf("not ours: %v", plain[0].Attachments)
+	}
+}
+
+func TestSendMessageWithAttachments(t *testing.T) {
+	r := newActionRig(t)
+	r.env.files = NewFiles(t.TempDir())
+	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
+	put := func(name, mime string, data []byte) *pb.Attachment {
+		a := &pb.Attachment{BlobId: agent.BlobID(data), Name: name, Mime: mime, Size: uint64(len(data))}
+		if _, err := r.env.files.Put(&pb.PutFile{Session: s1, File: a, Data: data, Last: true}); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	img := put("shot.png", "image/png", []byte("png"))
+	pdf := put("spec.pdf", "application/pdf", []byte("pdf"))
+	imgPath, _ := r.env.files.Inbox("claude:s1", img)
+	pdfPath, _ := r.env.files.Inbox("claude:s1", pdf)
+
+	if _, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "看图", Attachments: []*pb.Attachment{img, pdf}}); err != nil {
+		t.Fatal(err)
+	}
+	log := r.host.sentLog()
+	if countPrefix(log, "input w1:p1 "+imgPath) != 1 {
+		t.Fatalf("Claude gets the image path pasted on its own: %q", log)
+	}
+	last := log[len(log)-1]
+	if !strings.HasPrefix(last, "prompt w1:p1 看图\n\n附件：\n- "+pdfPath+"（application/pdf") || strings.Contains(last, imgPath) {
+		t.Fatalf("the note names the PDF, not the pasted image: %q", last)
+	}
+
+	// Only an image: paste it and press Enter.
+	if _, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Attachments: []*pb.Attachment{img}}); err != nil {
+		t.Fatal(err)
+	}
+	if log := r.host.sentLog(); log[len(log)-1] != "keys w1:p1 enter" {
+		t.Fatalf("image only: %q", log[len(log)-2:])
+	}
+
+	gone := &pb.Attachment{BlobId: agent.BlobID([]byte("gone")), Name: "gone.png", Mime: "image/png"}
+	n := len(r.host.sentLog())
+	if _, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "x", Attachments: []*pb.Attachment{gone}}); protocol.CodeOf(err) != protocol.CodeNotFound {
+		t.Fatalf("a file not on the machine: %v", err)
+	}
+	if len(r.host.sentLog()) != n {
+		t.Fatal("nothing is typed when a file is missing")
+	}
+}

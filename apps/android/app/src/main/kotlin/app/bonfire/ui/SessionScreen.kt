@@ -1,5 +1,9 @@
 package app.bonfire.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,7 +42,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -54,11 +62,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,13 +88,17 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bonfire.data.Files
 import app.bonfire.data.HubState
+import app.bonfire.data.OutgoingFile
 import app.bonfire.data.Hubs
 import app.bonfire.data.SendOutcome
 import app.bonfire.data.SessionModel
@@ -102,14 +116,18 @@ import bonfire.v1.Interaction
 import bonfire.v1.Item
 import bonfire.v1.ItemKind
 import bonfire.v1.AgentUsage
+import bonfire.v1.Attachment
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import bonfire.v1.StepKind
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /** Readable width for the conversation, centred on wide screens. */
@@ -160,6 +178,7 @@ fun SessionScreen(
         if (awaitingNew && continued != null) onOpen(continued)
     }
 
+    CompositionLocalProvider(LocalBlobSource provides model.blobSource) {
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
         PageHeader(
             title = summary?.displayTitle() ?: ref.session_id,
@@ -254,6 +273,7 @@ fun SessionScreen(
         val usage = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.usage?.firstOrNull { it.agent == s.agent } }
         Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, usage = usage)
     }
+    }
 }
 
 @Composable
@@ -317,7 +337,7 @@ private fun TurnList(
         items(turns.filterNot(::isUnchanged).reversed(), key = { "t-" + it.turn_id }) { t ->
             // What it writes now goes with the turn under way.
             val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
-            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail) { text, note -> Bubble(text, note) }
+            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail) { text, note, files -> Bubble(text, note, files) }
         }
         item(key = "top") {
             when {
@@ -337,15 +357,17 @@ private fun TurnList(
 }
 
 /**
- * What you said, on the right. A note under it says when it is not a plain
- * prompt: still queued (dashed and faint), or taken in mid-turn.
+ * What you said, on the right, with the files sent with it. A note under it
+ * says when it is not a plain prompt: still queued (dashed and faint), or
+ * taken in mid-turn.
  */
 @Composable
-private fun Bubble(text: String, note: String? = null, modifier: Modifier = Modifier) {
+private fun Bubble(text: String, note: String? = null, attachments: List<Attachment> = emptyList(), modifier: Modifier = Modifier) {
     val p = palette
     val waiting = note == "排队中"
     Column(modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        SelectionContainer {
+        if (attachments.isNotEmpty()) AttachmentList(attachments)
+        if (text.isNotBlank()) SelectionContainer {
             Text(
                 text, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.alpha(if (waiting) 0.7f else 1f).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
@@ -384,14 +406,57 @@ private fun Composer(
     var note by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<Pair<String, String>?>(null) } // draft, clearable
     var msgId by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    // Files to go with the message, uploading or uploaded.
+    val files = remember { mutableStateListOf<OutgoingFile>() }
+    val context = LocalContext.current
+    var adding by remember { mutableStateOf(false) }
+
+    fun upload(f: OutgoingFile) {
+        f.error = null
+        f.progress = 0f
+        f.job = scope.launch {
+            try {
+                f.sent = model.upload(f)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                f.error = e.message ?: "传不上去"
+            }
+        }
+    }
+
+    fun add(make: () -> OutgoingFile) {
+        scope.launch {
+            val f = runCatching { withContext(Dispatchers.IO) { make() } }
+                .onFailure { note = it.message ?: "读不了这个文件" }.getOrNull() ?: return@launch
+            files += f
+            upload(f)
+        }
+    }
+
+    fun add(uri: Uri) {
+        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val name = Files.nameOf(context, uri) ?: (if (mime.startsWith("video/")) "video" else "photo") + "-${Files.stamp()}-${files.size + 1}${Files.ext(mime)}"
+        // Images are sent smaller and without their metadata; the rest as they are.
+        add { if (mime.startsWith("image/")) Files.prepareImage(context, uri, name) else Files.copyToTemp(context, uri, name, mime) }
+    }
+
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris -> uris.forEach(::add) }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach(::add) }
+    var shot by remember { mutableStateOf<File?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = shot ?: return@rememberLauncherForActivityResult
+        if (ok) add { Files.prepareImage(context, Uri.fromFile(f), f.name) }
+    }
 
     fun send(clear: String = "") {
         sending = true
         note = null
         scope.launch {
-            when (val r = model.send(text, msgId, clear)) {
+            when (val r = model.send(text, files.mapNotNull { it.sent }, msgId, clear)) {
                 SendOutcome.Sent -> {
                     onText("")
+                    files.clear()
                     msgId = UUID.randomUUID().toString()
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 }
@@ -410,8 +475,8 @@ private fun Composer(
         }
     }
 
-    val stop = working && text.isBlank()
-    val canSend = !sending && text.isNotBlank()
+    val stop = working && text.isBlank() && files.isEmpty()
+    val canSend = !sending && (text.isNotBlank() || files.isNotEmpty()) && files.all { it.sent != null }
     val keyColor by animateColorAsState(if (stop) StatePalette.needsYou.dot else p.ink, Motion.snappy(), label = "key")
     val keyAlpha by animateFloatAsState(if (stop || canSend || sending) 1f else 0.18f, Motion.snappy(), label = "keyAlpha")
 
@@ -455,10 +520,46 @@ private fun Composer(
                     Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
                 )
             }
+            AnimatedVisibility(files.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                OutgoingFiles(
+                    files, onRemove = { it.job?.cancel(); files.remove(it) }, onRetry = ::upload,
+                    modifier = Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s),
+                )
+            }
             Row(
                 Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m),
             ) {
+                // Photos, the camera, files.
+                Box {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).background(p.card).clickable(enabled = !sending) { adding = true },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Add, "添加照片或文件", tint = p.text, modifier = Modifier.size(24.dp)) }
+                    DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
+                        DropdownMenuItem(
+                            text = { Text("照片") }, leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, null) },
+                            onClick = {
+                                adding = false
+                                pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("拍照") }, leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null) },
+                            onClick = {
+                                adding = false
+                                val f = Files.cameraFile(context)
+                                shot = f
+                                runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", f)) }
+                                    .onFailure { note = "没有相机" }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("文件") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
+                            onClick = { adding = false; pickFiles.launch(arrayOf("*/*")) },
+                        )
+                    }
+                }
                 Box(
                     Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
                         .padding(horizontal = Space.xl, vertical = 10.dp),

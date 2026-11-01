@@ -302,3 +302,37 @@ func TestFoldLocalCommand(t *testing.T) {
 		t.Fatalf("unchanged turn %v", last)
 	}
 }
+
+func TestFoldAttachments(t *testing.T) {
+	seq := uint64(0)
+	item := func(it *pb.Item) *pb.Item {
+		seq++
+		it.Seq = seq
+		return it
+	}
+	img := func(id, toolUse string) *pb.Item {
+		return item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_IMAGE, Role: pb.Role_ROLE_USER, ToolUseId: toolUse,
+			Image: &pb.Image{BlobId: id, Mime: "image/png", Width: 4, Height: 3}})
+	}
+	pdf := &pb.Attachment{BlobId: "f1", Name: "a.pdf", Mime: "application/pdf"}
+	var f folder
+	changed, _ := f.apply([]*pb.Item{
+		item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "看看", TurnStart: true, Attachments: []*pb.Attachment{pdf}}),
+		img("i1", ""),
+		item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t1", ToolName: "screenshot"}),
+		item(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t1"}),
+		img("i2", "t1"),
+		img("", "t1"), // an image the machine does not keep
+	})
+	tr := changed[len(changed)-1]
+	if tr.Prompt != "看看" || len(tr.PromptAttachments) != 2 || tr.PromptAttachments[0].Name != "a.pdf" ||
+		tr.PromptAttachments[1].BlobId != "i1" || tr.PromptAttachments[1].Width != 4 {
+		t.Fatalf("prompt attachments: %v", tr.PromptAttachments)
+	}
+	if len(tr.Images) != 1 || tr.Images[0].BlobId != "i2" {
+		t.Fatalf("images of the turn: %v", tr.Images)
+	}
+	if len(tr.Steps) != 1 || tr.Steps[0].Kind != pb.StepKind_STEP_KIND_TOOLS {
+		t.Fatalf("the user's image is no step; the screenshot stays in its tools step: %v", tr.Steps)
+	}
+}

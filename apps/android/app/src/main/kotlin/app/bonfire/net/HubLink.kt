@@ -16,6 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -75,6 +76,15 @@ class HubLink(
     @Volatile private var ws: WebSocket? = null
     private var job: Job? = null
     private val kicks = Channel<Unit>(Channel.CONFLATED)
+
+    /** The HTTP client the connection uses, for files. */
+    val http: OkHttpClient get() = client
+
+    /** An HTTP request to the hub with this device's token (docs/protocol.md §3.4), for files. */
+    fun httpRequest(path: String, query: Map<String, String> = emptyMap()): Request.Builder {
+        val u = (url + path).toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+        return Request.Builder().url(u).header("Authorization", "Bonfire $token")
+    }
 
     fun start() {
         if (job != null) return

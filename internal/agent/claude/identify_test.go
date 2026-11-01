@@ -92,11 +92,13 @@ func TestAdapterLaunchAndHooksAttached(t *testing.T) {
 		SessionID:   "11111111-2222-3333-4444-555555555555",
 		HookCommand: `'/opt/bonfire' hook --agent claude --event`,
 		StateDir:    state,
+		Inbox:       "/home/me/.bonfire/inbox",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"claude", "--dangerously-skip-permissions", "--session-id", "11111111-2222-3333-4444-555555555555", "--settings", filepath.Join(state, settingsFile)}
+	want := []string{"claude", "--dangerously-skip-permissions", "--session-id", "11111111-2222-3333-4444-555555555555",
+		"--add-dir", "/home/me/.bonfire/inbox", "--settings", filepath.Join(state, settingsFile)}
 	if strings.Join(spec.Argv, " ") != strings.Join(want, " ") || spec.SessionID != want[3] {
 		t.Fatalf("argv %q", spec.Argv)
 	}

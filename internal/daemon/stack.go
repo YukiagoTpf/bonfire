@@ -32,6 +32,7 @@ type stack struct {
 	live    *LiveTails
 	usage   *Usage
 	local   *LocalServer
+	files   *Files
 }
 
 // buildStack sets up an environment on this computer: id names it to the
@@ -69,7 +70,8 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	hookCmd := hookCommand(runtime.GOOS, exe) + " hook"
 
 	hc := herdr.New(sock)
-	s := &stack{env: NewEnv(id, NewHerdrHost(hc), adapters, log)}
+	s := &stack{env: NewEnv(id, NewHerdrHost(hc), adapters, log), files: NewFiles(home)}
+	s.env.files = s.files
 	s.ix = NewInteractions(s.env, adapters, log)
 	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
@@ -105,6 +107,7 @@ func (s *stack) run(ctx context.Context) {
 	go s.env.Run(ctx)
 	go s.dialogs.Run(ctx)
 	go s.live.Run(ctx)
+	go s.files.Run(ctx)
 	if s.usage != nil {
 		go s.usage.Run(ctx)
 	}
@@ -195,6 +198,12 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 	case *pb.Envelope_SourceItemsRequest:
 		p, err := s.actions.SourceItems(b.SourceItemsRequest)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_SourceItemsPage{SourceItemsPage: p}}, err)
+	case *pb.Envelope_PutFile:
+		have, err := s.files.Put(b.PutFile)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_FileState{FileState: &pb.FileState{Have: have}}}, err)
+	case *pb.Envelope_ReadBlob:
+		p, err := s.files.Read(b.ReadBlob)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_BlobPart{BlobPart: p}}, err)
 	case *pb.Envelope_SourceItemFull:
 		it, err := s.actions.SourceItemFull(b.SourceItemFull)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_Item{Item: it}}, err)

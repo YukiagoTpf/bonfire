@@ -1215,7 +1215,9 @@ public nonisolated struct Bonfire_V1_Image: Sendable {
 
   public var mime: String = String()
 
-  /// Fetch with GET /v1/blobs/{blob_id}. Empty until the hub stores the bytes.
+  /// Fetch with GET /v1/blobs/{blob_id}?session=… (docs/protocol.md §3.4):
+  /// the hub asks the machine for it the first time. Empty when the machine
+  /// does not keep the bytes.
   public var blobID: String = String()
 
   public var width: UInt32 = 0
@@ -1373,11 +1375,44 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
   /// Clears the value of `compaction`. Subsequent reads from it will return its default value.
   public mutating func clearCompaction() {_uniqueStorage()._compaction = nil}
 
+  /// For user text: files sent with it from a phone, which the agent got as
+  /// paths (docs/features.md §4.2); the note naming them is cut from text.
+  public var attachments: [Bonfire_V1_Attachment] {
+    get {_storage._attachments}
+    set {_uniqueStorage()._attachments = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// A file on its way between a phone and an agent (docs/features.md §4).
+public nonisolated struct Bonfire_V1_Attachment: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The first 32 hex digits of the content's SHA-256. Fetch with
+  /// GET /v1/blobs/{blob_id}?session=….
+  public var blobID: String = String()
+
+  public var name: String = String()
+
+  public var mime: String = String()
+
+  public var size: UInt64 = 0
+
+  /// Images.
+  public var width: UInt32 = 0
+
+  public var height: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Bonfire_V1_Step: Sendable {
@@ -1569,6 +1604,19 @@ public nonisolated struct Bonfire_V1_Turn: @unchecked Sendable {
   public var activitySinceMs: Int64 {
     get {_storage._activitySinceMs}
     set {_uniqueStorage()._activitySinceMs = newValue}
+  }
+
+  /// Files and images the user sent with the prompt.
+  public var promptAttachments: [Bonfire_V1_Attachment] {
+    get {_storage._promptAttachments}
+    set {_uniqueStorage()._promptAttachments = newValue}
+  }
+
+  /// Images that came up while the agent worked (screenshots it took, images
+  /// it read), shown with the turn without opening its steps.
+  public var images: [Bonfire_V1_Attachment] {
+    get {_storage._images}
+    set {_uniqueStorage()._images = newValue}
   }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3038,7 +3086,7 @@ nonisolated extension Bonfire_V1_Image: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Item"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0")
 
   fileprivate class _StorageClass {
     var _seq: UInt64 = 0
@@ -3063,6 +3111,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _linesAdded: UInt32 = 0
     var _linesRemoved: UInt32 = 0
     var _compaction: Bonfire_V1_Compaction? = nil
+    var _attachments: [Bonfire_V1_Attachment] = []
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3095,6 +3144,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _linesAdded = source._linesAdded
       _linesRemoved = source._linesRemoved
       _compaction = source._compaction
+      _attachments = source._attachments
     }
   }
 
@@ -3135,6 +3185,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 20: try { try decoder.decodeSingularUInt32Field(value: &_storage._linesAdded) }()
         case 21: try { try decoder.decodeSingularUInt32Field(value: &_storage._linesRemoved) }()
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._compaction) }()
+        case 23: try { try decoder.decodeRepeatedMessageField(value: &_storage._attachments) }()
         default: break
         }
       }
@@ -3213,6 +3264,9 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       try { if let v = _storage._compaction {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 22)
       } }()
+      if !_storage._attachments.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._attachments, fieldNumber: 23)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3244,10 +3298,66 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._linesAdded != rhs_storage._linesAdded {return false}
         if _storage._linesRemoved != rhs_storage._linesRemoved {return false}
         if _storage._compaction != rhs_storage._compaction {return false}
+        if _storage._attachments != rhs_storage._attachments {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_Attachment: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Attachment"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}blob_id\0\u{1}name\0\u{1}mime\0\u{1}size\0\u{1}width\0\u{1}height\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.blobID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.mime) }()
+      case 4: try { try decoder.decodeSingularUInt64Field(value: &self.size) }()
+      case 5: try { try decoder.decodeSingularUInt32Field(value: &self.width) }()
+      case 6: try { try decoder.decodeSingularUInt32Field(value: &self.height) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.blobID.isEmpty {
+      try visitor.visitSingularStringField(value: self.blobID, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.mime.isEmpty {
+      try visitor.visitSingularStringField(value: self.mime, fieldNumber: 3)
+    }
+    if self.size != 0 {
+      try visitor.visitSingularUInt64Field(value: self.size, fieldNumber: 4)
+    }
+    if self.width != 0 {
+      try visitor.visitSingularUInt32Field(value: self.width, fieldNumber: 5)
+    }
+    if self.height != 0 {
+      try visitor.visitSingularUInt32Field(value: self.height, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_Attachment, rhs: Bonfire_V1_Attachment) -> Bool {
+    if lhs.blobID != rhs.blobID {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.mime != rhs.mime {return false}
+    if lhs.size != rhs.size {return false}
+    if lhs.width != rhs.width {return false}
+    if lhs.height != rhs.height {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3454,7 +3564,7 @@ nonisolated extension Bonfire_V1_TurnStats: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Turn"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}interjections\0\u{1}edits\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}interjections\0\u{1}edits\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{3}prompt_attachments\0\u{1}images\0")
 
   fileprivate class _StorageClass {
     var _turnID: String = String()
@@ -3473,6 +3583,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _activityKind: Bonfire_V1_ToolKind = .unspecified
     var _activity: String = String()
     var _activitySinceMs: Int64 = 0
+    var _promptAttachments: [Bonfire_V1_Attachment] = []
+    var _images: [Bonfire_V1_Attachment] = []
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3499,6 +3611,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _activityKind = source._activityKind
       _activity = source._activity
       _activitySinceMs = source._activitySinceMs
+      _promptAttachments = source._promptAttachments
+      _images = source._images
     }
   }
 
@@ -3533,6 +3647,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 14: try { try decoder.decodeSingularEnumField(value: &_storage._activityKind) }()
         case 15: try { try decoder.decodeSingularStringField(value: &_storage._activity) }()
         case 16: try { try decoder.decodeSingularInt64Field(value: &_storage._activitySinceMs) }()
+        case 17: try { try decoder.decodeRepeatedMessageField(value: &_storage._promptAttachments) }()
+        case 18: try { try decoder.decodeRepeatedMessageField(value: &_storage._images) }()
         default: break
         }
       }
@@ -3593,6 +3709,12 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
       if _storage._activitySinceMs != 0 {
         try visitor.visitSingularInt64Field(value: _storage._activitySinceMs, fieldNumber: 16)
       }
+      if !_storage._promptAttachments.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._promptAttachments, fieldNumber: 17)
+      }
+      if !_storage._images.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._images, fieldNumber: 18)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3618,6 +3740,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._activityKind != rhs_storage._activityKind {return false}
         if _storage._activity != rhs_storage._activity {return false}
         if _storage._activitySinceMs != rhs_storage._activitySinceMs {return false}
+        if _storage._promptAttachments != rhs_storage._promptAttachments {return false}
+        if _storage._images != rhs_storage._images {return false}
         return true
       }
       if !storagesAreEqual {return false}

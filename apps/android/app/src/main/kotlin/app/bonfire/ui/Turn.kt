@@ -201,7 +201,7 @@ fun TurnView(
     loadItems: suspend (Long, Long) -> Unit,
     onQuote: (String) -> Unit,
     live: String = "",
-    bubble: @Composable (String, String?) -> Unit,
+    bubble: @Composable (String, String?, List<bonfire.v1.Attachment>) -> Unit,
 ) {
     if (isCommand(t)) {
         CommandLine(t)
@@ -218,11 +218,11 @@ fun TurnView(
         if (now) scope.launch { loadItems(w.from, w.to) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs)) {
-        if (t.prompt.isNotBlank()) bubble(t.prompt, null)
+        if (t.prompt.isNotBlank() || t.prompt_attachments.isNotEmpty()) bubble(t.prompt, null, t.prompt_attachments)
         segs.forEachIndexed { i, seg ->
             // Sent while it worked and taken in midway: before the answer
             // to it, as far as the transcript lets us tell.
-            if (i == lastWords && !running) for (text in t.interjections) bubble(text, "中途补充")
+            if (i == lastWords && !running) for (text in t.interjections) bubble(text, "中途补充", emptyList())
             when (seg) {
                 is Segment.Words -> Words(seg.step, items, last = i == lastWords && !running, onQuote = onQuote) {
                     scope.launch { loadItems(seg.step.seq_from, seg.step.seq_from) }
@@ -231,7 +231,9 @@ fun TurnView(
                 is Segment.Compacted -> CompactionLine(seg.step.compaction)
             }
         }
-        if (running || lastWords < 0) for (text in t.interjections) bubble(text, "中途补充")
+        if (running || lastWords < 0) for (text in t.interjections) bubble(text, "中途补充", emptyList())
+        // Screenshots it took, images it read: without opening the steps.
+        if (t.images.isNotEmpty()) ImageRow(t.images, 120.dp)
         if (writing) LiveWords(live)
         if (running) Activity(t, writing)
         if (t.state == TurnState.TURN_STATE_INTERRUPTED) {

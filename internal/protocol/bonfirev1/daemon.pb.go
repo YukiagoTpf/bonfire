@@ -1297,6 +1297,270 @@ func (x *SourceItemFull) GetSource() string {
 	return ""
 }
 
+// Hub → daemon: part of a file uploaded from a phone for a session, in
+// order; the daemon keeps it in its inbox (docs/protocol.md §11.8). The
+// last part comes with last set. If the whole file is there already when
+// the first part comes, the reply says so and no more parts follow.
+type PutFile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	File          *Attachment            `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	Offset        uint64                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	Data          []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	Last          bool                   `protobuf:"varint,5,opt,name=last,proto3" json:"last,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutFile) Reset() {
+	*x = PutFile{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutFile) ProtoMessage() {}
+
+func (x *PutFile) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutFile.ProtoReflect.Descriptor instead.
+func (*PutFile) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *PutFile) GetSession() *SessionRef {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *PutFile) GetFile() *Attachment {
+	if x != nil {
+		return x.File
+	}
+	return nil
+}
+
+func (x *PutFile) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *PutFile) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *PutFile) GetLast() bool {
+	if x != nil {
+		return x.Last
+	}
+	return false
+}
+
+type FileState struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The machine has the whole file.
+	Have          bool `protobuf:"varint,1,opt,name=have,proto3" json:"have,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileState) Reset() {
+	*x = FileState{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileState) ProtoMessage() {}
+
+func (x *FileState) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileState.ProtoReflect.Descriptor instead.
+func (*FileState) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *FileState) GetHave() bool {
+	if x != nil {
+		return x.Have
+	}
+	return false
+}
+
+// Hub → daemon: part of a file the machine keeps (an image from a
+// transcript, a file in its inbox), by blob id (reply BlobPart).
+type ReadBlob struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	BlobId        string                 `protobuf:"bytes,2,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"`
+	Offset        uint64                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	Limit         uint32                 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadBlob) Reset() {
+	*x = ReadBlob{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadBlob) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadBlob) ProtoMessage() {}
+
+func (x *ReadBlob) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadBlob.ProtoReflect.Descriptor instead.
+func (*ReadBlob) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ReadBlob) GetSession() *SessionRef {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *ReadBlob) GetBlobId() string {
+	if x != nil {
+		return x.BlobId
+	}
+	return ""
+}
+
+func (x *ReadBlob) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *ReadBlob) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type BlobPart struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Data  []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	// Size of the whole file, and its type.
+	Size          uint64 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Mime          string `protobuf:"bytes,3,opt,name=mime,proto3" json:"mime,omitempty"`
+	Name          string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlobPart) Reset() {
+	*x = BlobPart{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlobPart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlobPart) ProtoMessage() {}
+
+func (x *BlobPart) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlobPart.ProtoReflect.Descriptor instead.
+func (*BlobPart) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *BlobPart) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *BlobPart) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *BlobPart) GetMime() string {
+	if x != nil {
+		return x.Mime
+	}
+	return ""
+}
+
+func (x *BlobPart) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 // Start or stop sampling LiveTail for a session (someone is watching it).
 type WatchLive struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1308,7 +1572,7 @@ type WatchLive struct {
 
 func (x *WatchLive) Reset() {
 	*x = WatchLive{}
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[16]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1320,7 +1584,7 @@ func (x *WatchLive) String() string {
 func (*WatchLive) ProtoMessage() {}
 
 func (x *WatchLive) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_daemon_proto_msgTypes[16]
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1333,7 +1597,7 @@ func (x *WatchLive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchLive.ProtoReflect.Descriptor instead.
 func (*WatchLive) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{16}
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *WatchLive) GetSession() *SessionRef {
@@ -1463,7 +1727,25 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x04more\x18\x04 \x01(\bR\x04more\"Z\n" +
 	"\x0eSourceItemFull\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x16\n" +
-	"\x06source\x18\x02 \x01(\tR\x06source\"M\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\"\xa7\x01\n" +
+	"\aPutFile\x120\n" +
+	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12*\n" +
+	"\x04file\x18\x02 \x01(\v2\x16.bonfire.v1.AttachmentR\x04file\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x04R\x06offset\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\x12\x12\n" +
+	"\x04last\x18\x05 \x01(\bR\x04last\"\x1f\n" +
+	"\tFileState\x12\x12\n" +
+	"\x04have\x18\x01 \x01(\bR\x04have\"\x83\x01\n" +
+	"\bReadBlob\x120\n" +
+	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x17\n" +
+	"\ablob_id\x18\x02 \x01(\tR\x06blobId\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x04R\x06offset\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\rR\x05limit\"Z\n" +
+	"\bBlobPart\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x12\n" +
+	"\x04mime\x18\x03 \x01(\tR\x04mime\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\"M\n" +
 	"\tWatchLive\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on*\xbd\x02\n" +
@@ -1489,7 +1771,7 @@ func file_bonfire_v1_daemon_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(InteractionCloseReason)(0), // 0: bonfire.v1.InteractionCloseReason
 	(*EnvInfo)(nil),             // 1: bonfire.v1.EnvInfo
@@ -1508,42 +1790,50 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*SourceItemsRequest)(nil),  // 14: bonfire.v1.SourceItemsRequest
 	(*SourceItemsPage)(nil),     // 15: bonfire.v1.SourceItemsPage
 	(*SourceItemFull)(nil),      // 16: bonfire.v1.SourceItemFull
-	(*WatchLive)(nil),           // 17: bonfire.v1.WatchLive
-	nil,                         // 18: bonfire.v1.UsageReport.SessionAccountsEntry
-	(EnvStatus)(0),              // 19: bonfire.v1.EnvStatus
-	(*AgentInfo)(nil),           // 20: bonfire.v1.AgentInfo
-	(*Launcher)(nil),            // 21: bonfire.v1.Launcher
-	(HostStatus)(0),             // 22: bonfire.v1.HostStatus
-	(*Item)(nil),                // 23: bonfire.v1.Item
-	(*SessionMeta)(nil),         // 24: bonfire.v1.SessionMeta
-	(*Interaction)(nil),         // 25: bonfire.v1.Interaction
-	(*AgentUsage)(nil),          // 26: bonfire.v1.AgentUsage
-	(*SessionRef)(nil),          // 27: bonfire.v1.SessionRef
+	(*PutFile)(nil),             // 17: bonfire.v1.PutFile
+	(*FileState)(nil),           // 18: bonfire.v1.FileState
+	(*ReadBlob)(nil),            // 19: bonfire.v1.ReadBlob
+	(*BlobPart)(nil),            // 20: bonfire.v1.BlobPart
+	(*WatchLive)(nil),           // 21: bonfire.v1.WatchLive
+	nil,                         // 22: bonfire.v1.UsageReport.SessionAccountsEntry
+	(EnvStatus)(0),              // 23: bonfire.v1.EnvStatus
+	(*AgentInfo)(nil),           // 24: bonfire.v1.AgentInfo
+	(*Launcher)(nil),            // 25: bonfire.v1.Launcher
+	(HostStatus)(0),             // 26: bonfire.v1.HostStatus
+	(*Item)(nil),                // 27: bonfire.v1.Item
+	(*SessionMeta)(nil),         // 28: bonfire.v1.SessionMeta
+	(*Interaction)(nil),         // 29: bonfire.v1.Interaction
+	(*AgentUsage)(nil),          // 30: bonfire.v1.AgentUsage
+	(*SessionRef)(nil),          // 31: bonfire.v1.SessionRef
+	(*Attachment)(nil),          // 32: bonfire.v1.Attachment
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
-	19, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
-	20, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
-	21, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
+	23, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
+	24, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
+	25, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
 	1,  // 3: bonfire.v1.DaemonHello.envs:type_name -> bonfire.v1.EnvInfo
 	3,  // 4: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
 	1,  // 5: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
-	22, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
+	26, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
 	6,  // 7: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
-	23, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	24, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
-	25, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	27, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
+	28, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	29, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
 	0,  // 11: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	26, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
-	18, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
-	27, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	23, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	27, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	27, // 17: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	30, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
+	22, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
+	31, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	27, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	31, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	31, // 17: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
+	32, // 18: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
+	31, // 19: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
+	31, // 20: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }
@@ -1558,7 +1848,7 @@ func file_bonfire_v1_daemon_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_daemon_proto_rawDesc), len(file_bonfire_v1_daemon_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   18,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

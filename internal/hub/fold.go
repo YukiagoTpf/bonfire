@@ -16,6 +16,7 @@ import (
 const (
 	maxStepText = 4 << 10 // bytes of an answer per text step
 	maxEdits    = 200     // files listed per turn
+	maxImages   = 20      // images shown with a turn
 )
 
 // folder folds a session's items into turns (docs/protocol.md §6.1). It
@@ -75,6 +76,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			// no prompt and shows as its first step.
 			if it.TurnStart && it.Kind == pb.ItemKind_ITEM_KIND_TEXT {
 				f.cur.Prompt = it.Text
+				f.cur.PromptAttachments = append(f.cur.PromptAttachments, it.Attachments...)
 				f.cur.Rev++
 				mark(f.cur)
 				continue
@@ -83,6 +85,15 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		t := f.cur
 		t.SeqTo = it.Seq
 		t.Rev++
+		if userImage(t, it) {
+			// Sent with the prompt: shown with it, not as a step.
+			t.PromptAttachments = append(t.PromptAttachments, imageAttachment(it))
+			mark(t)
+			continue
+		}
+		if it.Kind == pb.ItemKind_ITEM_KIND_IMAGE && it.GetImage().GetBlobId() != "" && len(t.Images) < maxImages {
+			t.Images = append(t.Images, imageAttachment(it))
+		}
 		addStep(t, it, lastTS(t))
 		f.track(t, it)
 		switch {
@@ -95,6 +106,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			// A turn opened by a marker (Codex) takes the first user text
 			// as its prompt.
 			t.Prompt = it.Text
+			t.PromptAttachments = append(t.PromptAttachments, it.Attachments...)
 		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE:
 			t.Stats.Tools++
 		case it.Kind == pb.ItemKind_ITEM_KIND_THINKING:
@@ -120,6 +132,17 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		mark(t)
 	}
 	return changed, ended
+}
+
+// userImage tells an image the user sent with the prompt: from the user,
+// not a tool's, before the agent did anything.
+func userImage(t *pb.Turn, it *pb.Item) bool {
+	return it.Kind == pb.ItemKind_ITEM_KIND_IMAGE && it.Role == pb.Role_ROLE_USER && it.ToolUseId == "" && len(t.Steps) == 0
+}
+
+func imageAttachment(it *pb.Item) *pb.Attachment {
+	img := it.GetImage()
+	return &pb.Attachment{BlobId: img.GetBlobId(), Mime: img.GetMime(), Size: img.GetSize(), Width: img.GetWidth(), Height: img.GetHeight()}
 }
 
 // localCommandDone tells the output of a command the agent runs itself

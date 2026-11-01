@@ -473,6 +473,38 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .watchLive(newValue)}
   }
 
+  public var putFile: Bonfire_V1_PutFile {
+    get {
+      if case .putFile(let v)? = _storage._body {return v}
+      return Bonfire_V1_PutFile()
+    }
+    set {_uniqueStorage()._body = .putFile(newValue)}
+  }
+
+  public var fileState: Bonfire_V1_FileState {
+    get {
+      if case .fileState(let v)? = _storage._body {return v}
+      return Bonfire_V1_FileState()
+    }
+    set {_uniqueStorage()._body = .fileState(newValue)}
+  }
+
+  public var readBlob: Bonfire_V1_ReadBlob {
+    get {
+      if case .readBlob(let v)? = _storage._body {return v}
+      return Bonfire_V1_ReadBlob()
+    }
+    set {_uniqueStorage()._body = .readBlob(newValue)}
+  }
+
+  public var blobPart: Bonfire_V1_BlobPart {
+    get {
+      if case .blobPart(let v)? = _storage._body {return v}
+      return Bonfire_V1_BlobPart()
+    }
+    set {_uniqueStorage()._body = .blobPart(newValue)}
+  }
+
   public var terminalFrame: Bonfire_V1_TerminalFrame {
     get {
       if case .terminalFrame(let v)? = _storage._body {return v}
@@ -607,6 +639,10 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case sourceItemsPage(Bonfire_V1_SourceItemsPage)
     case sourceItemFull(Bonfire_V1_SourceItemFull)
     case watchLive(Bonfire_V1_WatchLive)
+    case putFile(Bonfire_V1_PutFile)
+    case fileState(Bonfire_V1_FileState)
+    case readBlob(Bonfire_V1_ReadBlob)
+    case blobPart(Bonfire_V1_BlobPart)
     case terminalFrame(Bonfire_V1_TerminalFrame)
     case terminalState(Bonfire_V1_TerminalState)
     case terminalControl(Bonfire_V1_TerminalControl)
@@ -631,7 +667,7 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{4}\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{4}J\u{2}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{4}q\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{4}\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{4}J\u{2}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{4}m\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0")
 
   fileprivate class _StorageClass {
     var _v: UInt32 = 0
@@ -1339,6 +1375,58 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
             _storage._body = .watchLive(v)
           }
         }()
+        case 424: try {
+          var v: Bonfire_V1_PutFile?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .putFile(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .putFile(v)
+          }
+        }()
+        case 425: try {
+          var v: Bonfire_V1_FileState?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .fileState(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .fileState(v)
+          }
+        }()
+        case 426: try {
+          var v: Bonfire_V1_ReadBlob?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .readBlob(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .readBlob(v)
+          }
+        }()
+        case 427: try {
+          var v: Bonfire_V1_BlobPart?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .blobPart(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .blobPart(v)
+          }
+        }()
         case 600: try {
           var v: Bonfire_V1_TerminalFrame?
           var hadOneofValue = false
@@ -1697,6 +1785,22 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       case .watchLive?: try {
         guard case .watchLive(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 423)
+      }()
+      case .putFile?: try {
+        guard case .putFile(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 424)
+      }()
+      case .fileState?: try {
+        guard case .fileState(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 425)
+      }()
+      case .readBlob?: try {
+        guard case .readBlob(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 426)
+      }()
+      case .blobPart?: try {
+        guard case .blobPart(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 427)
       }()
       case .terminalFrame?: try {
         guard case .terminalFrame(let v)? = _storage._body else { preconditionFailure() }

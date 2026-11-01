@@ -557,6 +557,7 @@ public nonisolated struct Bonfire_V1_StartSession: Sendable {
   public init() {}
 }
 
+/// Not used: files go up with POST /v1/uploads and are sent as attachments.
 public nonisolated struct Bonfire_V1_ImageUpload: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -585,14 +586,20 @@ public nonisolated struct Bonfire_V1_SendMessage: Sendable {
   /// Clears the value of `session`. Subsequent reads from it will return its default value.
   public mutating func clearSession() {self._session = nil}
 
+  /// May be empty when there are attachments.
   public var text: String = String()
 
+  /// Not used; see attachments.
   public var images: [Bonfire_V1_ImageUpload] = []
 
   public var clientMsgID: String = String()
 
   /// Echo of SendRefusal.clearable: clear this exact draft, then send.
   public var clearDraft_p: String = String()
+
+  /// Files uploaded with POST /v1/uploads for this session; the hub has
+  /// already put them on the machine.
+  public var attachments: [Bonfire_V1_Attachment] = []
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1857,7 +1864,7 @@ nonisolated extension Bonfire_V1_ImageUpload: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SendMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}text\0\u{1}images\0\u{3}client_msg_id\0\u{3}clear_draft\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}text\0\u{1}images\0\u{3}client_msg_id\0\u{3}clear_draft\0\u{1}attachments\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1870,6 +1877,7 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
       case 3: try { try decoder.decodeRepeatedMessageField(value: &self.images) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.clientMsgID) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.clearDraft_p) }()
+      case 6: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
       default: break
       }
     }
@@ -1895,6 +1903,9 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
     if !self.clearDraft_p.isEmpty {
       try visitor.visitSingularStringField(value: self.clearDraft_p, fieldNumber: 5)
     }
+    if !self.attachments.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.attachments, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1904,6 +1915,7 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
     if lhs.images != rhs.images {return false}
     if lhs.clientMsgID != rhs.clientMsgID {return false}
     if lhs.clearDraft_p != rhs.clearDraft_p {return false}
+    if lhs.attachments != rhs.attachments {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

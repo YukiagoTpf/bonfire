@@ -9,6 +9,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"mime"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -29,7 +32,7 @@ import (
 const clientUsage = `client commands (after "bonfire kindle -device"):
   bonfire fleet [-watch]                          machines, sessions and open cards
   bonfire watch <session>                         follow a session's turns and items
-  bonfire send <session> <text...>                type a message into the agent
+  bonfire send [-file path]... <session> <text...> type a message, with files
   bonfire answer <card> <answer...>               answer a card (see below)
   bonfire keys <session> <key...>                 press keys: esc, enter, up, ctrl+c, ...
   bonfire interrupt <session>
@@ -454,15 +457,33 @@ func sessionArg(f *client.Fleet, q string) (*pb.SessionRef, error) {
 	return s.Ref, nil
 }
 
+// fileList collects repeated -file flags.
+type fileList []string
+
+func (l *fileList) String() string     { return strings.Join(*l, ",") }
+func (l *fileList) Set(v string) error { *l = append(*l, v); return nil }
+
 func sendCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
-	if len(args) < 2 {
-		return errors.New("usage: bonfire send <session> <text...>")
+	fs := flag.NewFlagSet("send", flag.ContinueOnError)
+	var files fileList
+	fs.Var(&files, "file", "send a file with the message (repeatable)")
+	pos, err := parseArgs(fs, args)
+	if err != nil || len(pos) < 1 || (len(pos) < 2 && len(files) == 0) {
+		return errors.New("usage: bonfire send [-file path]... <session> <text...>")
 	}
-	ref, err := sessionArg(f, args[0])
+	ref, err := sessionArg(f, pos[0])
 	if err != nil {
 		return err
 	}
-	msg := &pb.SendMessage{Session: ref, Text: strings.Join(args[1:], " "), ClientMsgId: uuid()}
+	var atts []*pb.Attachment
+	for _, p := range files {
+		a, err := uploadFile(ctx, ref, p)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		atts = append(atts, a)
+	}
+	msg := &pb.SendMessage{Session: ref, Text: strings.Join(pos[1:], " "), ClientMsgId: uuid(), Attachments: atts}
 	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: msg}})
 	if err != nil {
 		var pe *protocol.Error
@@ -478,6 +499,44 @@ func sendCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []stri
 	}
 	fmt.Println("delivery:", enumName(reply.GetSendResult().GetDelivery(), "DELIVERY_"))
 	return nil
+}
+
+// uploadFile sends a file to the hub for a session (POST /v1/uploads); the
+// hub puts it on the session's machine.
+func uploadFile(ctx context.Context, ref *pb.SessionRef, path string) (*pb.Attachment, error) {
+	home, err := daemon.Home()
+	if err != nil {
+		return nil, err
+	}
+	creds, err := client.LoadCredentials(clientPath(home))
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	ctype := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	q := url.Values{"session": {ref.MachineId + "/" + ref.EnvId + "/" + ref.SessionId}, "name": {filepath.Base(path)}}
+	uctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(uctx, "POST", creds.HubURL+"/v1/uploads?"+q.Encode(), file)
+	req.Header.Set("Authorization", "Bonfire "+creds.Token)
+	req.Header.Set("Content-Type", ctype)
+	var out struct {
+		BlobID string `json:"blob_id"`
+		Name   string `json:"name"`
+		Mime   string `json:"mime"`
+		Size   uint64 `json:"size"`
+	}
+	if err := doJSON(req, http.StatusCreated, &out); err != nil {
+		return nil, err
+	}
+	return &pb.Attachment{BlobId: out.BlobID, Name: out.Name, Mime: out.Mime, Size: out.Size}, nil
 }
 
 func keysCmd(ctx context.Context, c *client.Client, f *client.Fleet, name string, args []string) error {

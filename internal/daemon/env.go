@@ -57,6 +57,8 @@ type Env struct {
 	ambiguous map[string]bool   // sessions seen in more than one pane
 	// Agent session id of each pane we launched an agent in.
 	paneSession map[string]string
+	// Keeps transcript images and files sent from phones; nil keeps none.
+	files *Files
 }
 
 type session struct {
@@ -554,6 +556,8 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			}
 			return
 		}
+		e.files.Keep(b.Blobs)
+		e.files.Annotate(b.Items)
 		rep := &pb.ItemsReport{
 			EnvId: e.ID, SessionId: s.id, History: s.tr.History(),
 			PrevCursor: s.prevCursor, Cursor: b.Cursor, Items: truncate(b.Items), Rewritten: b.Reset, Meta: b.Meta,

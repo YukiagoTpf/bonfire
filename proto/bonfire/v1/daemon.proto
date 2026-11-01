@@ -172,6 +172,40 @@ message SourceItemFull {
   string source = 2;
 }
 
+// Hub → daemon: part of a file uploaded from a phone for a session, in
+// order; the daemon keeps it in its inbox (docs/protocol.md §11.8). The
+// last part comes with last set. If the whole file is there already when
+// the first part comes, the reply says so and no more parts follow.
+message PutFile {
+  SessionRef session = 1;
+  Attachment file = 2;
+  uint64 offset = 3;
+  bytes data = 4;
+  bool last = 5;
+}
+
+message FileState {
+  // The machine has the whole file.
+  bool have = 1;
+}
+
+// Hub → daemon: part of a file the machine keeps (an image from a
+// transcript, a file in its inbox), by blob id (reply BlobPart).
+message ReadBlob {
+  SessionRef session = 1;
+  string blob_id = 2;
+  uint64 offset = 3;
+  uint32 limit = 4;
+}
+
+message BlobPart {
+  bytes data = 1;
+  // Size of the whole file, and its type.
+  uint64 size = 2;
+  string mime = 3;
+  string name = 4;
+}
+
 // Start or stop sampling LiveTail for a session (someone is watching it).
 message WatchLive {
   SessionRef session = 1;

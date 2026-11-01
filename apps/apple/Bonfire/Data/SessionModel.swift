@@ -193,11 +193,23 @@ final class SessionModel {
         }
     }
 
-    func send(_ text: String, msgID: String, clearDraft: String = "") async -> SendOutcome {
+    /// Where this session's files come from.
+    var blobSource: BlobSource { BlobSource(link: link, session: ref.key) }
+
+    /// Sends a file to the session's machine, ahead of the message it goes
+    /// with.
+    func upload(_ f: OutgoingFile) async throws -> Attachment {
+        if f.size > Files.limit(for: f.mime) { throw HubError(code: "too_large", message: "文件太大了") }
+        return try await Files.shared.upload(link, session: ref.key, file: f.url, name: f.name, mime: f.mime) { f.progress = $0 }
+    }
+
+    func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "") async -> SendOutcome {
         let unsure = "不确定有没有发出去，看看电脑上的终端"
         do {
             let r = try await link.call(.with {
-                $0.sendMessage = .with { $0.session = ref; $0.text = text; $0.clientMsgID = msgID; $0.clearDraft_p = clearDraft }
+                $0.sendMessage = .with {
+                    $0.session = ref; $0.text = text; $0.attachments = attachments; $0.clientMsgID = msgID; $0.clearDraft_p = clearDraft
+                }
             })
             if case .sendResult(let res) = r.body, res.delivery == .unknown { return .failed(unsure, maybeSent: true) }
             return .sent

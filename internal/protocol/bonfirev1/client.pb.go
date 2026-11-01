@@ -1366,6 +1366,7 @@ func (x *StartSession) GetResumeAgentSessionId() string {
 	return ""
 }
 
+// Not used: files go up with POST /v1/uploads and are sent as attachments.
 type ImageUpload struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mime          string                 `protobuf:"bytes,1,opt,name=mime,proto3" json:"mime,omitempty"`
@@ -1419,13 +1420,18 @@ func (x *ImageUpload) GetData() []byte {
 }
 
 type SendMessage struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Session     *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	Text        string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Images      []*ImageUpload         `protobuf:"bytes,3,rep,name=images,proto3" json:"images,omitempty"`
-	ClientMsgId string                 `protobuf:"bytes,4,opt,name=client_msg_id,json=clientMsgId,proto3" json:"client_msg_id,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// May be empty when there are attachments.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Not used; see attachments.
+	Images      []*ImageUpload `protobuf:"bytes,3,rep,name=images,proto3" json:"images,omitempty"`
+	ClientMsgId string         `protobuf:"bytes,4,opt,name=client_msg_id,json=clientMsgId,proto3" json:"client_msg_id,omitempty"`
 	// Echo of SendRefusal.clearable: clear this exact draft, then send.
-	ClearDraft    string `protobuf:"bytes,5,opt,name=clear_draft,json=clearDraft,proto3" json:"clear_draft,omitempty"`
+	ClearDraft string `protobuf:"bytes,5,opt,name=clear_draft,json=clearDraft,proto3" json:"clear_draft,omitempty"`
+	// Files uploaded with POST /v1/uploads for this session; the hub has
+	// already put them on the machine.
+	Attachments   []*Attachment `protobuf:"bytes,6,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1493,6 +1499,13 @@ func (x *SendMessage) GetClearDraft() string {
 		return x.ClearDraft
 	}
 	return ""
+}
+
+func (x *SendMessage) GetAttachments() []*Attachment {
+	if x != nil {
+		return x.Attachments
+	}
+	return nil
 }
 
 type SendResult struct {
@@ -2664,14 +2677,15 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x17resume_agent_session_id\x18\a \x01(\tR\x14resumeAgentSessionId\"5\n" +
 	"\vImageUpload\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xc9\x01\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\x83\x02\n" +
 	"\vSendMessage\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12/\n" +
 	"\x06images\x18\x03 \x03(\v2\x17.bonfire.v1.ImageUploadR\x06images\x12\"\n" +
 	"\rclient_msg_id\x18\x04 \x01(\tR\vclientMsgId\x12\x1f\n" +
 	"\vclear_draft\x18\x05 \x01(\tR\n" +
-	"clearDraft\">\n" +
+	"clearDraft\x128\n" +
+	"\vattachments\x18\x06 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\">\n" +
 	"\n" +
 	"SendResult\x120\n" +
 	"\bdelivery\x18\x01 \x01(\x0e2\x14.bonfire.v1.DeliveryR\bdelivery\"d\n" +
@@ -2825,10 +2839,11 @@ var file_bonfire_v1_client_proto_goTypes = []any{
 	(*SessionRef)(nil),         // 47: bonfire.v1.SessionRef
 	(*Turn)(nil),               // 48: bonfire.v1.Turn
 	(*Item)(nil),               // 49: bonfire.v1.Item
-	(Delivery)(0),              // 50: bonfire.v1.Delivery
-	(*Resolution)(nil),         // 51: bonfire.v1.Resolution
-	(HostStatus)(0),            // 52: bonfire.v1.HostStatus
-	(*Launcher)(nil),           // 53: bonfire.v1.Launcher
+	(*Attachment)(nil),         // 50: bonfire.v1.Attachment
+	(Delivery)(0),              // 51: bonfire.v1.Delivery
+	(*Resolution)(nil),         // 52: bonfire.v1.Resolution
+	(HostStatus)(0),            // 53: bonfire.v1.HostStatus
+	(*Launcher)(nil),           // 54: bonfire.v1.Launcher
 }
 var file_bonfire_v1_client_proto_depIdxs = []int32{
 	0,  // 0: bonfire.v1.Welcome.role:type_name -> bonfire.v1.DeviceRole
@@ -2852,28 +2867,29 @@ var file_bonfire_v1_client_proto_depIdxs = []int32{
 	47, // 18: bonfire.v1.ItemFullRequest.session:type_name -> bonfire.v1.SessionRef
 	47, // 19: bonfire.v1.SendMessage.session:type_name -> bonfire.v1.SessionRef
 	20, // 20: bonfire.v1.SendMessage.images:type_name -> bonfire.v1.ImageUpload
-	50, // 21: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
-	47, // 22: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
-	47, // 23: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
-	51, // 24: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
-	47, // 25: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
-	47, // 26: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
-	52, // 27: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
-	53, // 28: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
-	47, // 29: bonfire.v1.SetSessionOptions.session:type_name -> bonfire.v1.SessionRef
-	47, // 30: bonfire.v1.Compact.session:type_name -> bonfire.v1.SessionRef
-	47, // 31: bonfire.v1.NewConversation.session:type_name -> bonfire.v1.SessionRef
-	47, // 32: bonfire.v1.EndSession.session:type_name -> bonfire.v1.SessionRef
-	47, // 33: bonfire.v1.ListModels.session:type_name -> bonfire.v1.SessionRef
-	37, // 34: bonfire.v1.ModelList.models:type_name -> bonfire.v1.ModelOption
-	2,  // 35: bonfire.v1.PushPrefs.turn_done:type_name -> bonfire.v1.TurnDonePush
-	1,  // 36: bonfire.v1.RegisterPush.platform:type_name -> bonfire.v1.PushPlatform
-	38, // 37: bonfire.v1.RegisterPush.prefs:type_name -> bonfire.v1.PushPrefs
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	50, // 21: bonfire.v1.SendMessage.attachments:type_name -> bonfire.v1.Attachment
+	51, // 22: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
+	47, // 23: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
+	47, // 24: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
+	52, // 25: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
+	47, // 26: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
+	47, // 27: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
+	53, // 28: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
+	54, // 29: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
+	47, // 30: bonfire.v1.SetSessionOptions.session:type_name -> bonfire.v1.SessionRef
+	47, // 31: bonfire.v1.Compact.session:type_name -> bonfire.v1.SessionRef
+	47, // 32: bonfire.v1.NewConversation.session:type_name -> bonfire.v1.SessionRef
+	47, // 33: bonfire.v1.EndSession.session:type_name -> bonfire.v1.SessionRef
+	47, // 34: bonfire.v1.ListModels.session:type_name -> bonfire.v1.SessionRef
+	37, // 35: bonfire.v1.ModelList.models:type_name -> bonfire.v1.ModelOption
+	2,  // 36: bonfire.v1.PushPrefs.turn_done:type_name -> bonfire.v1.TurnDonePush
+	1,  // 37: bonfire.v1.RegisterPush.platform:type_name -> bonfire.v1.PushPlatform
+	38, // 38: bonfire.v1.RegisterPush.prefs:type_name -> bonfire.v1.PushPrefs
+	39, // [39:39] is the sub-list for method output_type
+	39, // [39:39] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_client_proto_init() }

@@ -137,6 +137,8 @@ type Batch struct {
 	// What the lines read say about the session's settings and use; nil if
 	// nothing.
 	Meta *pb.SessionMeta
+	// The bytes of the images among Items, by blob id.
+	Blobs map[string]Blob
 }
 
 // Hook is one hook invocation from an agent process.
@@ -175,6 +177,9 @@ type LaunchRequest struct {
 	HookCommand string
 	// Directory for files the adapter writes (hook settings).
 	StateDir string
+	// Directory where files sent from phones land, outside the project
+	// (docs/features.md §4.2); the agent may read it without asking.
+	Inbox string
 }
 
 // LaunchSpec is the command to type into a new pane.

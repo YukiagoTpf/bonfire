@@ -68,6 +68,10 @@ func (a *Adapter) NewConversationCommand() string { return "/clear" }
 // ExitCommand: /exit; Claude quits and writes its transcript.
 func (a *Adapter) ExitCommand() string { return "/exit" }
 
+// ImagesInTranscript: a pasted image path becomes an attachment, and the
+// transcript keeps the image (agent.PastedImages).
+func (a *Adapter) ImagesInTranscript() bool { return true }
+
 // Launch writes the hook settings file and returns
 // `<launcher command> --session-id <id> --settings <file>`.
 func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
@@ -91,6 +95,9 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	} else if req.SessionID != "" {
 		argv = append(argv, "--session-id", req.SessionID)
 		spec.SessionID = req.SessionID
+	}
+	if req.Inbox != "" {
+		argv = append(argv, "--add-dir", req.Inbox)
 	}
 	spec.Argv = append(argv, "--settings", path)
 	return spec, nil

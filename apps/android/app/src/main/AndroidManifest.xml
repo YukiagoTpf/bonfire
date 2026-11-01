@@ -48,6 +48,18 @@
             android:name=".push.AnswerReceiver"
             android:exported="false" />
 
+        <!-- Photos taken for a message, and fetched files opened in other
+             apps (docs/features.md §4). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- How an update went, from the system installer. -->
         <receiver
             android:name=".update.InstallReceiver"

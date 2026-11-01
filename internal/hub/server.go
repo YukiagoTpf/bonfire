@@ -44,6 +44,8 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/app/latest", s.appLatest)
 	mux.HandleFunc("GET /v1/app/{platform}/{build}/package", s.appPackage)
 	mux.HandleFunc("POST /v1/app/releases", s.appPublish)
+	mux.HandleFunc("POST /v1/uploads", s.upload)
+	mux.HandleFunc("GET /v1/blobs/{id}", s.blob)
 	return mux
 }
 

@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// A session: its turns, the cards waiting in it, and a box to write to the
@@ -64,8 +65,8 @@ struct SessionView: View {
                              loadItems: { await model.loadItems(from: $0, to: $1) },
                              onQuote: { draft = quote($0) + draft },
                              // What it writes now goes with the turn under way.
-                             live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "") { text, note in
-                        Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble")
+                             live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "") { text, note, files in
+                        Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
                     }
                 }
                 // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
@@ -183,6 +184,7 @@ struct SessionView: View {
         } message: {
             Text(actionError ?? "")
         }
+        .environment(\.blobSource, model.blobSource)
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
         .onAppear { if following == nil { following = SessionModel.Following(model) } }
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
@@ -228,26 +230,31 @@ private func quote(_ answer: String) -> String {
     return "「\(line.count > 80 ? line.prefix(79) + "…" : line)」\n"
 }
 
-/// What you said, on the right. A note under it says when it is not a
-/// plain prompt: still queued, or taken in mid-turn.
+/// What you said, on the right, with the files sent with it. A note under
+/// it says when it is not a plain prompt: still queued, or taken in
+/// mid-turn.
 private struct Bubble: View {
     let text: String
     var note: String?
     var systemImage = ""
+    var attachments: [Attachment] = []
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(text).lineLimit(30)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
-                .overlay {
-                    if note == "排队中" {
-                        RoundedRectangle(cornerRadius: 20)
-                            .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            if !attachments.isEmpty { AttachmentList(attachments: attachments) }
+            if !text.isEmpty {
+                Text(text).lineLimit(30)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
+                    .overlay {
+                        if note == "排队中" {
+                            RoundedRectangle(cornerRadius: 20)
+                                .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        }
                     }
-                }
-                .opacity(note == "排队中" ? 0.75 : 1)
-                .textSelection(.enabled)
+                    .opacity(note == "排队中" ? 0.75 : 1)
+                    .textSelection(.enabled)
+            }
             if let note {
                 Label(note, systemImage: systemImage).font(.caption2).foregroundStyle(.secondary)
                     .symbolEffect(.pulse, isActive: note == "排队中")
@@ -277,9 +284,16 @@ private struct Composer: View {
     @State private var sent = 0
     @State private var failed = 0
     @State private var stopped = 0
+    /// Files to go with the message, uploading or uploaded.
+    @State private var files: [OutgoingFile] = []
+    @State private var pickPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var pickFiles = false
+    @State private var camera = false
 
-    private var stop: Bool { working && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var typed: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var stop: Bool { working && !typed && files.isEmpty }
+    private var canSend: Bool { !sending && (typed || !files.isEmpty) && files.allSatisfy { $0.sent != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -296,7 +310,12 @@ private struct Composer: View {
                         resumeButton
                     } else {
                         if let session { ControlBar(session: session, usage: usage, model: model) }
+                        if !files.isEmpty {
+                            OutgoingFiles(files: $files, retry: upload)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                         HStack(alignment: .bottom, spacing: 10) {
+                            addMenu
                             TextField("发给 agent", text: $text, axis: .vertical)
                                 .lineLimit(1...8)
                                 .disabled(sending)
@@ -331,6 +350,24 @@ private struct Composer: View {
         .frame(maxWidth: .infinity)
         .animation(.snappy, value: stop)
         .animation(.snappy, value: note)
+        .animation(.snappy, value: files.map(\.id))
+        .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .onChange(of: photos) { _, picked in
+            guard !picked.isEmpty else { return }
+            photos = []
+            for item in picked { Task { await add(item) } }
+        }
+        .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for u in urls { add(file: u) }
+        }
+        .fullScreenCover(isPresented: $camera) {
+            CameraPicker { img in
+                guard let data = img.jpegData(compressionQuality: 0.9) else { return }
+                addImage(data, name: "photo-\(Self.stamp()).jpg")
+            }
+            .ignoresSafeArea()
+        }
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
         .sensoryFeedback(.impact(weight: .heavy), trigger: stopped)
@@ -371,6 +408,90 @@ private struct Composer: View {
         .accessibilityLabel("恢复会话")
     }
 
+    /// Photos, the camera, files.
+    private var addMenu: some View {
+        Menu {
+            Button("照片", systemImage: "photo.on.rectangle") { pickPhotos = true }
+            if CameraPicker.available { Button("拍照", systemImage: "camera") { camera = true } }
+            Button("文件", systemImage: "folder") { pickFiles = true }
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .disabled(sending)
+        .accessibilityLabel("添加照片或文件")
+    }
+
+    private static func stamp() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f.string(from: .now)
+    }
+
+    private func add(_ item: PhotosPickerItem) async {
+        let n = files.count + 1
+        if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+            guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
+                note = "读不了这段视频"
+                return
+            }
+            let ext = movie.url.pathExtension.isEmpty ? "mov" : movie.url.pathExtension
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "video/quicktime"
+            start(OutgoingFile(url: movie.url, name: "video-\(Self.stamp())-\(n).\(ext)", mime: mime, thumb: nil))
+        } else if let data = try? await item.loadTransferable(type: Data.self) {
+            addImage(data, name: "photo-\(Self.stamp())-\(n).jpg")
+        } else {
+            note = "读不了这张图"
+        }
+    }
+
+    private func addImage(_ data: Data, name: String) {
+        do {
+            let (url, final, mime) = try Files.prepareImage(data, name: name)
+            let thumb = try? Files.downsample(url, maxPixels: 200)
+            start(OutgoingFile(url: url, name: final, mime: mime, thumb: thumb))
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+
+    private func add(file u: URL) {
+        let scoped = u.startAccessingSecurityScopedResource()
+        defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+        let type = (try? u.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: u.pathExtension)
+        // Images from Files are sent like photos: smaller, without metadata.
+        if let type, type.conforms(to: .image), let data = try? Data(contentsOf: u) {
+            addImage(data, name: u.lastPathComponent)
+            return
+        }
+        do {
+            let copy = try Files.copyToTemp(u)
+            start(OutgoingFile(url: copy, name: u.lastPathComponent, mime: type?.preferredMIMEType ?? "application/octet-stream", thumb: nil))
+        } catch {
+            note = "读不了 \(u.lastPathComponent)"
+        }
+    }
+
+    private func start(_ f: OutgoingFile) {
+        files.append(f)
+        upload(f)
+    }
+
+    private func upload(_ f: OutgoingFile) {
+        f.error = nil
+        f.progress = 0
+        f.task = Task {
+            do {
+                f.sent = try await model.upload(f)
+            } catch {
+                if !Task.isCancelled { f.error = error.localizedDescription }
+            }
+        }
+    }
+
     private func tapKey() {
         if stop {
             stopped += 1
@@ -386,9 +507,10 @@ private struct Composer: View {
         sending = true
         note = nil
         Task {
-            switch await model.send(text, msgID: msgID, clearDraft: clear) {
+            switch await model.send(text, attachments: files.compactMap(\.sent), msgID: msgID, clearDraft: clear) {
             case .sent:
                 text = ""
+                files = []
                 msgID = UUID().uuidString
                 sent += 1
             case .refused(let r, let msg):

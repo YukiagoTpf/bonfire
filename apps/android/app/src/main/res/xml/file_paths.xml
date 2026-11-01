@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What FileProvider shares: fetched files and photos for messages. -->
+<paths>
+    <cache-path name="blobs" path="blobs/" />
+    <cache-path name="camera" path="camera/" />
+</paths>

@@ -3,6 +3,7 @@ package app.bonfire.data
 import app.bonfire.net.HubError
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
+import bonfire.v1.Attachment
 import bonfire.v1.Delivery
 import bonfire.v1.Compact
 import bonfire.v1.EndSession
@@ -154,8 +155,21 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         }
     }
 
-    suspend fun send(text: String, clientMsgId: String = UUID.randomUUID().toString(), clearDraft: String = ""): SendOutcome = try {
-        val r = link.call(Envelope(send_message = SendMessage(session = ref, text = text, client_msg_id = clientMsgId, clear_draft = clearDraft)))
+    /** Where this session's files come from. */
+    val blobSource get() = BlobSource(link, "${ref.machine_id}/${ref.env_id}/${ref.session_id}")
+
+    /** Sends a file to the session's machine, ahead of the message it goes with. */
+    suspend fun upload(f: OutgoingFile): Attachment {
+        if (f.size > Files.limit(f.mime)) throw FileError("文件太大了")
+        return Files.upload(link, blobSource.session, f) { f.progress = it }
+    }
+
+    suspend fun send(
+        text: String, attachments: List<Attachment> = emptyList(), clientMsgId: String = UUID.randomUUID().toString(), clearDraft: String = "",
+    ): SendOutcome = try {
+        val r = link.call(
+            Envelope(send_message = SendMessage(session = ref, text = text, attachments = attachments, client_msg_id = clientMsgId, clear_draft = clearDraft)),
+        )
         when (r.send_result?.delivery) {
             Delivery.DELIVERY_UNKNOWN -> SendOutcome.Failed("不确定有没有发出去，看看电脑上的终端", maybeSent = true)
             else -> SendOutcome.Sent

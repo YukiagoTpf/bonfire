@@ -262,6 +262,22 @@ final class HubLink {
         return task.closeCode.rawValue
     }
 
+    /// An HTTP request to the hub with this device's token (docs/protocol.md
+    /// §3.4), for files.
+    func httpRequest(_ path: String, query: [URLQueryItem] = [], method: String = "GET") -> URLRequest? {
+        guard var c = URLComponents(string: url + path) else { return nil }
+        if !query.isEmpty {
+            c.queryItems = query
+            // A "+" would read as a space.
+            c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let u = c.url else { return nil }
+        var req = URLRequest(url: u)
+        req.httpMethod = method
+        req.setValue("Bonfire \(token)", forHTTPHeaderField: "Authorization")
+        return req
+    }
+
     private func wsURL() -> URL? {
         var s = url
         if s.hasPrefix("https://") { s = "wss://" + s.dropFirst(8) }

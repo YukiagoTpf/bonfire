@@ -26,6 +26,8 @@ const (
 	shellSettle = 300 * time.Millisecond
 	// How long a new session may take before its first prompt is dropped.
 	firstPromptWait = 5 * time.Minute
+	// An agent reads a pasted image path and turns it into an attachment.
+	imagePasteSettle = 400 * time.Millisecond
 )
 
 // Actions carries out what clients ask for on this machine's environment.
@@ -115,11 +117,11 @@ func (a *Actions) SendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 	if a.cfg.Policy.DisableSend {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
 	}
-	if strings.TrimSpace(m.GetText()) == "" {
+	if strings.TrimSpace(m.GetText()) == "" && len(m.GetAttachments()) == 0 {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "empty message")
 	}
 	if len(m.GetImages()) > 0 {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "images are not supported yet")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "send images as attachments")
 	}
 	id := m.GetClientMsgId()
 	if prev, ok := a.lookupSent(id); ok {
@@ -157,9 +159,22 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 			return nil, err
 		}
 	}
+	files, err := a.sentFiles(sid, m.GetAttachments())
+	if err != nil {
+		return nil, err
+	}
 	a.env.touch(sid)
-	if _, err := a.env.host.AgentPrompt(ctx, paneID, m.GetText()); err != nil {
-		if herdr.IsCode(err, "agent_blocked") {
+	rest, pasted, err := a.pasteImages(ctx, paneID, ad, files)
+	if err == nil {
+		text := strings.TrimLeft(m.GetText()+note(rest), "\n")
+		if strings.TrimSpace(text) == "" {
+			err = a.env.host.SendKeys(ctx, paneID, []string{"enter"}) // only pasted images
+		} else {
+			_, err = a.env.host.AgentPrompt(ctx, paneID, text)
+		}
+	}
+	if err != nil {
+		if herdr.IsCode(err, "agent_blocked") && !pasted {
 			return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog appeared")
 		}
 		return nil, &protocol.Error{Msg: &pb.Error{
@@ -167,6 +182,45 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 			Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Delivery: pb.Delivery_DELIVERY_UNKNOWN}}}}
 	}
 	return &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}, nil
+}
+
+// sentFiles finds the files sent with a message in the session's inbox.
+func (a *Actions) sentFiles(sid string, atts []*pb.Attachment) ([]sentFile, error) {
+	var out []sentFile
+	for _, at := range atts {
+		p, err := a.env.files.Inbox(sid, at)
+		if err != nil {
+			return nil, err
+		}
+		c := &pb.Attachment{BlobId: at.GetBlobId(), Name: filepath.Base(p), Mime: at.GetMime(), Size: at.GetSize()}
+		if c.Mime == "" {
+			c.Mime = typeOf(p)
+		}
+		out = append(out, sentFile{path: p, a: c})
+	}
+	return out, nil
+}
+
+// pasteImages pastes each image's path on its own, for agents that take
+// that as an attachment (docs/features.md §4.2), and returns the files the
+// note still has to name. pasted tells whether anything was typed.
+func (a *Actions) pasteImages(ctx context.Context, paneID string, ad agent.Adapter, files []sentFile) (rest []sentFile, pasted bool, err error) {
+	pi, ok := ad.(agent.PastedImages)
+	for _, f := range files {
+		if !ok || !strings.HasPrefix(f.a.GetMime(), "image/") {
+			rest = append(rest, f)
+			continue
+		}
+		if err := a.env.host.SendInput(ctx, paneID, f.path, nil); err != nil {
+			return nil, pasted, err
+		}
+		pasted = true
+		time.Sleep(imagePasteSettle)
+		if !pi.ImagesInTranscript() {
+			rest = append(rest, f)
+		}
+	}
+	return rest, pasted, nil
 }
 
 func draftRefusal(st *screen.State) error {
@@ -299,6 +353,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	spec, err := ad.Launch(agent.LaunchRequest{
 		Launcher: l, SessionID: newUUID(), ResumeSessionID: resume,
 		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
+		Inbox: a.env.files.InboxRoot(),
 	})
 	if err != nil {
 		return nil, err
@@ -411,6 +466,8 @@ func (a *Actions) SourceItems(m *pb.SourceItemsRequest) (*pb.SourceItemsPage, er
 		if err != nil {
 			return nil, err
 		}
+		a.env.files.Keep(b.Blobs)
+		a.env.files.Annotate(b.Items)
 		page.Items = append(page.Items, truncate(b.Items)...)
 		page.Cursor = b.Cursor
 		if len(b.Items) == 0 {

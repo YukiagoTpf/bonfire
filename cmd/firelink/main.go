@@ -179,6 +179,15 @@ func serveCmd(args []string) error {
 		return err
 	}
 	h.SetReleases(rel)
+	blobsMax := int64(hub.DefaultBlobsMax)
+	if cfg.FilesMaxMB > 0 {
+		blobsMax = int64(cfg.FilesMaxMB) << 20
+	}
+	blobs, err := hub.OpenBlobs(filepath.Join(cfg.DataDir, "blobs"), blobsMax)
+	if err != nil {
+		return err
+	}
+	h.SetBlobs(blobs)
 	if f := cfg.Push.FCMServiceAccountFile; f != "" {
 		sender, err := fcm.Load(f)
 		if err != nil {

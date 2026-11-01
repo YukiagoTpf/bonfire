@@ -73,6 +73,11 @@ type Hub struct {
 
 	// App releases for updates; nil turns them off.
 	releases *Releases
+
+	// Files between phones and machines; nil turns them off.
+	blobs *Blobs
+	pmu   sync.Mutex
+	pulls map[string]*blobPull // fetches from machines in flight, by id
 }
 
 type session struct {
@@ -116,6 +121,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		sendLocks: map[string]*sync.Mutex{},
 		terms:     map[string]*term{},
 		senders:   map[pb.PushPlatform]PushSender{},
+		pulls:     map[string]*blobPull{},
 	}
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err
@@ -214,6 +220,9 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-t.C:
 			h.sweep()
 			h.closeRevoked()
+			if h.blobs != nil {
+				h.blobs.Sweep()
+			}
 		}
 	}
 }

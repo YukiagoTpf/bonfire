@@ -272,7 +272,9 @@ enum ToolKind {
 
 message Image {
   string mime = 1;
-  // Fetch with GET /v1/blobs/{blob_id}. Empty until the hub stores the bytes.
+  // Fetch with GET /v1/blobs/{blob_id}?session=… (docs/protocol.md §3.4):
+  // the hub asks the machine for it the first time. Empty when the machine
+  // does not keep the bytes.
   string blob_id = 2;
   uint32 width = 3;
   uint32 height = 4;
@@ -323,6 +325,22 @@ message Item {
   uint32 lines_removed = 21;
   // For ITEM_KIND_NOTICE "compacted", what the agent says of it.
   Compaction compaction = 22;
+  // For user text: files sent with it from a phone, which the agent got as
+  // paths (docs/features.md §4.2); the note naming them is cut from text.
+  repeated Attachment attachments = 23;
+}
+
+// A file on its way between a phone and an agent (docs/features.md §4).
+message Attachment {
+  // The first 32 hex digits of the content's SHA-256. Fetch with
+  // GET /v1/blobs/{blob_id}?session=….
+  string blob_id = 1;
+  string name = 2;
+  string mime = 3;
+  uint64 size = 4;
+  // Images.
+  uint32 width = 5;
+  uint32 height = 6;
 }
 
 enum TurnState {
@@ -404,6 +422,11 @@ message Turn {
   ToolKind activity_kind = 14;
   string activity = 15;
   int64 activity_since_ms = 16;
+  // Files and images the user sent with the prompt.
+  repeated Attachment prompt_attachments = 17;
+  // Images that came up while the agent worked (screenshots it took, images
+  // it read), shown with the turn without opening its steps.
+  repeated Attachment images = 18;
 }
 
 // ---------------------------------------------------------------------------

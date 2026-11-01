@@ -6,6 +6,7 @@ import android.net.Network
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.bonfire.data.Files
 import app.bonfire.data.Hubs
 import app.bonfire.net.LinkStatus
 import app.bonfire.push.CardAnswer
@@ -33,6 +34,7 @@ class BonfireApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifier.channels(this)
+        Files.init(this)
         push = Push(this)
         hubs = Hubs(this, scope, push)
         updater = Updater(this, scope, hubs)

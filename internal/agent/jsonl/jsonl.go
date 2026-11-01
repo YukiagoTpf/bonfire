@@ -24,12 +24,18 @@ import (
 // the session's settings and use goes into meta, unless it is nil.
 type ParseFunc func(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, title string)
 
+// ImagesFunc returns the bytes of the images on a line, by blob id. It is
+// called only for lines whose items include images.
+type ImagesFunc func(line []byte) map[string]agent.Blob
+
 // Reader reads a transcript incrementally. The agent only appends to it;
 // if the file is replaced, reading starts over.
 type Reader struct {
-	Path    string
-	prefix  string
-	parse   ParseFunc
+	Path   string
+	prefix string
+	parse  ParseFunc
+	// Images, if set, fills Batch.Blobs.
+	Images  ImagesFunc
 	offset  int64
 	history string
 	// The settings of a transcript resumed midway were looked up.
@@ -109,6 +115,14 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 		read += int64(len(line))
 		items, title := r.parse(bytes.TrimSpace(line), off, meta)
 		batch.Items = append(batch.Items, items...)
+		if r.Images != nil && hasImage(items) {
+			for id, b := range r.Images(bytes.TrimSpace(line)) {
+				if batch.Blobs == nil {
+					batch.Blobs = map[string]agent.Blob{}
+				}
+				batch.Blobs[id] = b
+			}
+		}
 		if title != "" {
 			batch.Title = title
 		}
@@ -147,6 +161,15 @@ func (r *Reader) backfill(f *os.File, meta *pb.SessionMeta) {
 		r.parse(bytes.TrimSpace(line), 0, meta)
 	}
 	meta.CostUsd = 0
+}
+
+func hasImage(items []*pb.Item) bool {
+	for _, it := range items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_IMAGE {
+			return true
+		}
+	}
+	return false
 }
 
 func readFirstLine(f *os.File) ([]byte, error) {

@@ -4,11 +4,13 @@ package claude
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/jsonl"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -19,7 +21,9 @@ type Transcript = jsonl.Reader
 // OpenTranscript prepares to read path. If history matches the file, reading
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
-	return jsonl.Open(path, "c1", history, cursor, parseLine)
+	r := jsonl.Open(path, "c1", history, cursor, parseLine)
+	r.Images = lineImages
+	return r
 }
 
 // ReadItemAt re-reads one item for its full text. source is Item.source
@@ -136,7 +140,7 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 		// Messages typed while Claude works wait in its queue
 		// (docs/protocol.md §6.5). Background task notifications queue up
 		// the same way; they start with a tag.
-		text := rawString(r.Content)
+		text := unwrapPasted(rawString(r.Content))
 		if text == "" || strings.HasPrefix(text, "<") {
 			return nil, ""
 		}
@@ -149,7 +153,7 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 		// "dequeue" names no message; the queued prompt that follows does.
 	case "attachment":
 		if a := r.Attachment; a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && a.Origin.Kind == "human" {
-			if text := promptText(a.Prompt); text != "" {
+			if text := unwrapPasted(promptText(a.Prompt)); text != "" {
 				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, Queued: true})
 			}
 		}
@@ -278,6 +282,7 @@ func parseUser(r *record, add func(*pb.Item)) {
 
 	var s string
 	if json.Unmarshal(r.Message.Content, &s) == nil {
+		s = unwrapPasted(s)
 		switch {
 		case r.TurnOrigin == "task_notification":
 			it := notice("task_notification", stripTags(s))
@@ -302,7 +307,9 @@ func parseUser(r *record, add func(*pb.Item)) {
 		return
 	}
 
-	for _, b := range contentBlocks(r.Message.Content) {
+	blocks := contentBlocks(r.Message.Content)
+	var images []*pb.Item
+	for _, b := range blocks {
 		switch b.Type {
 		case "tool_result":
 			text, images := toolResultContent(b.Content)
@@ -322,12 +329,45 @@ func parseUser(r *record, add func(*pb.Item)) {
 			if queued && prompt {
 				add(marker("queue_take", b.Text))
 			}
-			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: b.Text, TurnStart: prompt, Queued: queued})
+			text := unwrapPasted(b.Text)
+			if hasImageBlock(blocks) {
+				// Pasted images show as "[Image #1]" in the prompt; the
+				// images themselves follow.
+				text = strings.TrimSpace(imageRef.ReplaceAllString(text, ""))
+			}
+			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, TurnStart: prompt, Queued: queued})
 			prompt = false // one turn start per record
 		case "image":
-			add(imageItem(b, pb.Role_ROLE_USER))
+			images = append(images, imageItem(b, pb.Role_ROLE_USER))
 		}
 	}
+	// After the prompt they came with, wherever they stand in the record.
+	for _, img := range images {
+		add(img)
+	}
+}
+
+var imageRef = regexp.MustCompile(`\[Image #\d+\]`)
+
+// pastedTag marks text pasted into the prompt box, as Claude Code 2.1.3xx
+// writes it: <pasted_content id="d87e">\n…\n</pasted_content id="d87e">.
+var pastedTag = regexp.MustCompile(`(?s)<pasted_content id="([0-9a-zA-Z]*)">\n?(.*?)\n?</pasted_content(?: id="[0-9a-zA-Z]*")?>\n?`)
+
+// unwrapPasted keeps what was pasted, without the tags around it.
+func unwrapPasted(s string) string {
+	if !strings.Contains(s, "<pasted_content") {
+		return s
+	}
+	return strings.TrimSpace(pastedTag.ReplaceAllString(s, "$2"))
+}
+
+func hasImageBlock(blocks []block) bool {
+	for _, b := range blocks {
+		if b.Type == "image" {
+			return true
+		}
+	}
+	return false
 }
 
 // commandOutput is what a command Claude runs itself printed. A picker
@@ -394,11 +434,53 @@ func toolResultContent(raw json.RawMessage) (string, []*pb.Item) {
 
 func imageItem(b block, role pb.Role) *pb.Item {
 	img := &pb.Image{}
-	if b.Source != nil {
+	if data := imageData(b); data != nil {
+		img = agent.Image(b.Source.MediaType, data)
+	} else if b.Source != nil {
 		img.Mime = b.Source.MediaType
-		img.Size = uint64(len(b.Source.Data) * 3 / 4) // decoded size of the base64 data
 	}
 	return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_IMAGE, Role: role, Image: img}
+}
+
+// imageData decodes an image block's inline bytes; nil for images given
+// by URL or not readable.
+func imageData(b block) []byte {
+	if b.Source == nil || b.Source.Data == "" {
+		return nil
+	}
+	data, err := base64.StdEncoding.DecodeString(b.Source.Data)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// lineImages returns the bytes of the images in a record: the user's and
+// those in tool results.
+func lineImages(line []byte) map[string]agent.Blob {
+	var r record
+	if json.Unmarshal(line, &r) != nil || r.Message == nil {
+		return nil
+	}
+	out := map[string]agent.Blob{}
+	keep := func(b block) {
+		if data := imageData(b); data != nil {
+			out[agent.BlobID(data)] = agent.Blob{Mime: b.Source.MediaType, Data: data}
+		}
+	}
+	for _, b := range contentBlocks(r.Message.Content) {
+		switch b.Type {
+		case "image":
+			keep(b)
+		case "tool_result":
+			for _, c := range contentBlocks(b.Content) {
+				if c.Type == "image" {
+					keep(c)
+				}
+			}
+		}
+	}
+	return out
 }
 
 func compactJSON(raw json.RawMessage) string {

@@ -128,7 +128,8 @@ message Error {
 | --- | --- | --- |
 | `GET /v1/health` | 不需要 | `{"ok":true}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
-| `GET /v1/blobs/{id}` | token | 图片等大块内容，可以长期缓存 |
+| `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；会话不存在回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节 |
+| `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，可以一直缓存。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
 | `GET /v1/app/latest?platform=android` | token（任何角色） | 这个平台的最新版本：`platform`、`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`（小写十六进制）、`published_at_ms`。没有发过版回 404。`platform` 是 `android` 或 `ios`，别的回 400 |
 | `GET /v1/app/{platform}/{build}/package` | token（任何角色） | 安装包（APK 或 IPA）。支持 `Range` 续传，`ETag` 是 `"<sha256>"`，可以配 `If-Range`。已经被清掉的版本回 404 |
 | `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`，两部分，`meta` 在前：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。大小、哈希、时间由 hub 算。成功回 201 和这个版本（同 `latest`）。不是 owner 回 403；`build` 不比已有的大回 409；包超过 512 MB 回 413 |
@@ -136,6 +137,8 @@ message Error {
 | `POST /v1/app/ios/{build}/ticket` | token | **iOS 账号通过后再做。** 换上一行的一次性令牌：`{"ticket", "expires_at_ms"}` |
 
 这几个接口的错误体都是 `{"error": "..."}`；token 不对回 401，和 WebSocket 认证一起计入失败限频。
+
+hub 上的文件 7 天没人取就删；总量满了（默认 2 GB，配置 `files_max_mb`）先删最久没人取的。
 
 App 的更新流程见 `architecture.md` 第 14.3 节。
 
@@ -238,6 +241,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `tool_kind`、`tool_summary`、`file_path`、`lines_added`、`lines_removed` | 工具调用是干什么的，由 agent 适配器认出来：种类（读文件、改文件、跑命令、搜代码、上网、子 agent、待办、其它），一句话说明（命令、路径、搜索词），读或改的文件，改动加减的行数 |
 | `ts` | 时间 |
 | `source` | 在 agent 对话记录里的位置，排查问题用 |
+| `image` | `kind` 是 `image` 时：类型、大小、尺寸、`blob_id`。daemon 读得到图的内容时才有 `blob_id`，用 `GET /v1/blobs/{id}` 取（第 3.4 节） |
+| `attachments` | 用户的话带的文件（第 8.1 节）：`blob_id`、文件名、类型、大小。agent 收到的是路径和一段说明，daemon 认出来以后把说明从 `text` 里去掉 |
 
 `Turn` 的主要字段：
 
@@ -253,6 +258,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `state` | `running`、`done`、`interrupted` |
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
 | `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |
+| `prompt_attachments` | 用户这句话带的文件和图 |
+| `images` | 这一轮里出现的图（agent 截的屏、读过的图），最多 20 张；不用展开步骤就能看 |
 
 截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB。全文用 `ItemFull{session, seq}` 取，hub 没有存全文时去问 daemon，最多 1 MB。
 
@@ -376,7 +383,10 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 
 ### 8.1 发消息
 
-请求：`SendMessage{session, text, images[], client_msg_id, clear_draft}`。
+请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft}`。
+
+- `attachments`：先用 `POST /v1/uploads` 传上去的文件（第 3.4 节），传完它们就已经在那台机器上了。有附件时 `text` 可以为空。daemon 怎么交给 agent 见 `features.md` 第 4.2 节。文件不在机器上（比如过了 7 天被清掉）回 `not_found`，什么都不打。
+- `images[]`（字节直接放在消息里）不再用，daemon 回 `unsupported`。
 
 - `client_msg_id`：客户端给每条待发消息生成一个 UUID，重发时沿用。
   - hub 和 daemon 都记 10 分钟。
@@ -616,6 +626,19 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 - **传输**：`wss://…/v1/hublink` 可以直连，也可以跑在两个 hub 之间的 tailcat 隧道转发出来的本地端口上（`architecture.md` 第 11.2 节）。隧道只是载体，这套信封协议本身不变。
 - **范围和吊销**：远端 hub 按 `hublink` token 的范围决定 `DaemonHello.envs[]` 里有哪些环境；吊销 token 立刻关连接（4410），和机器 token 一样。
 - 只增不改：新端点 `/v1/hublink`、新 token 角色 `hublink`（第 13.2 节）；信封全部复用。
+
+### 11.8 文件
+
+手机和 agent 之间的文件（`features.md` 第 4 节）走机器连接，分块传，每块最多 1 MB。不让 daemon 自己用 HTTP 找 hub 取：WSL 环境没有自己的 token，它的请求都由 Windows 上的 daemon 转（第 11.4 节）；走连接就和别的请求一样转过去。
+
+hub 发给 daemon 的请求：
+
+| 消息 | 应答 | 说明 |
+| --- | --- | --- |
+| `PutFile{session, file, offset, data, last}` | `FileState{have}` | 手机传上来的文件，按顺序一块块给。daemon 放进 inbox：`~/.bonfire/inbox/<agent>-<会话 id 前 8 位>/<blob id>/<文件名>`。第一块到时机器上已经有完整的这个文件，就回 `have`，hub 不再传 |
+| `ReadBlob{session, blob_id, offset, limit}` | `BlobPart{data, size, mime, name}` | hub 要取机器上的文件：对话记录里的图（daemon 读对话记录时存一份到 `~/.bonfire/blobs/`），或者 inbox 里的文件。只认这两处、只认 blob id，别的路径一概不给 |
+
+daemon 上的 inbox 和图片缓存 7 天后删。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 

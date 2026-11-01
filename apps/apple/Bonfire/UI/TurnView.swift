@@ -173,7 +173,7 @@ struct TurnView<B: View>: View {
     let loadItems: (UInt64, UInt64) async -> Void
     let onQuote: (String) -> Void
     var live = ""
-    @ViewBuilder let bubble: (String, String?) -> B
+    @ViewBuilder let bubble: (String, String?, [Attachment]) -> B
 
     var body: some View {
         if isCommand(turn) {
@@ -189,7 +189,7 @@ struct TurnView<B: View>: View {
         let segs = Segment.of(t)
         let lastWords = segs.lastIndex { if case .words = $0 { true } else { false } }
         VStack(alignment: .leading, spacing: 10) {
-            if !t.prompt.isEmpty { bubble(t.prompt, nil) }
+            if !t.prompt.isEmpty || !t.promptAttachments.isEmpty { bubble(t.prompt, nil, t.promptAttachments) }
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 // Sent while it worked and taken in midway: before the answer
                 // to it, as far as the transcript lets us tell.
@@ -207,6 +207,8 @@ struct TurnView<B: View>: View {
                 }
             }
             if running || lastWords == nil { interjections }
+            // Screenshots it took, images it read: without opening the steps.
+            if !t.images.isEmpty { ImageRow(images: t.images, height: 120) }
             if running && !live.isEmpty { LiveWords(text: live) }
             if running { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
@@ -224,7 +226,7 @@ struct TurnView<B: View>: View {
     }
 
     @ViewBuilder private var interjections: some View {
-        ForEach(Array(turn.interjections.enumerated()), id: \.offset) { _, text in bubble(text, "中途补充") }
+        ForEach(Array(turn.interjections.enumerated()), id: \.offset) { _, text in bubble(text, "中途补充", []) }
     }
 
     private func key(_ seg: Segment) -> String { turn.turnID + seg.id }

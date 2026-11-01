@@ -12,6 +12,9 @@ struct HomeView: View {
     var onAddHub: () -> Void
     var onNewSession: (() -> Void)?
     var onNotifySettings: (() -> Void)?
+    /// A newer build from a hub, and what opens the update page.
+    var updates: Updates?
+    var onUpdates: (() -> Void)?
     /// Beside the open session (a wide window), not a page of its own.
     var sidebar = false
 
@@ -29,6 +32,16 @@ struct HomeView: View {
 
     var body: some View {
         List(selection: $selection) {
+            if let updates, let o = updates.offer, o.build != updates.dismissed, let onUpdates {
+                Section {
+                    Button(action: onUpdates) {
+                        Label("有新版本 \(o.version)（\(o.build)）", systemImage: "arrow.down.circle.fill")
+                    }
+                    .swipeActions {
+                        Button("不再提示", systemImage: "xmark") { updates.dismissed = o.build }
+                    }
+                }
+            }
             ForEach(hubs.hubs) { h in
                 if let msg = banner(h) {
                     Section {
@@ -67,6 +80,9 @@ struct HomeView: View {
                 Menu("更多", systemImage: "ellipsis") {
                     if let onNotifySettings {
                         Button("通知", systemImage: "bell", action: onNotifySettings)
+                    }
+                    if let onUpdates {
+                        Button(updates?.offer == nil ? "检查更新" : "有新版本", systemImage: "arrow.down.circle", action: onUpdates)
                     }
                     Button("添加 hub", systemImage: "plus.circle", action: onAddHub)
                     Section {

@@ -22,6 +22,7 @@ type appTestServer struct {
 	url    string
 	dir    string
 	tokens map[pb.DeviceRole]string
+	clock  *clock
 }
 
 func newAppTestServer(t *testing.T) *appTestServer {
@@ -35,7 +36,7 @@ func newAppTestServer(t *testing.T) *appTestServer {
 	th.SetReleases(rel)
 	srv := httptest.NewServer(th.Handler())
 	t.Cleanup(srv.Close)
-	s := &appTestServer{url: srv.URL, dir: dir, tokens: map[pb.DeviceRole]string{}}
+	s := &appTestServer{url: srv.URL, dir: dir, tokens: map[pb.DeviceRole]string{}, clock: th.clock}
 	for _, role := range []pb.DeviceRole{pb.DeviceRole_DEVICE_ROLE_OWNER, pb.DeviceRole_DEVICE_ROLE_LIMITED, pb.DeviceRole_DEVICE_ROLE_MACHINE} {
 		code, _ := th.store.CreatePairCode(role, role.String(), time.Minute)
 		_, token, err := th.store.RedeemPairCode(code, "test")
@@ -175,5 +176,55 @@ func TestAppReleasesKeepTheLastFew(t *testing.T) {
 	}
 	if code, _ := s.publish(t, owner, map[string]any{"platform": "android", "build": 9}, nil); code != http.StatusBadRequest {
 		t.Fatalf("empty package: %d", code)
+	}
+}
+
+func TestIOSInstall(t *testing.T) {
+	s := newAppTestServer(t)
+	owner := s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER]
+	limited := s.tokens[pb.DeviceRole_DEVICE_ROLE_LIMITED]
+	pkg := bytes.Repeat([]byte("ipa!"), 1000)
+	if code, b := s.publish(t, owner, map[string]any{"platform": "ios", "build": 20, "version": "0.1.0", "commit": "abc"}, pkg); code != http.StatusCreated {
+		t.Fatalf("publish: %d %s", code, b)
+	}
+
+	if resp, _ := s.do(t, "POST", "/v1/app/ios/20/ticket?bundle_id=com.example.app", "", nil, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("ticket without a token: %d", resp.StatusCode)
+	}
+	if resp, _ := s.do(t, "POST", "/v1/app/ios/20/ticket", limited, nil, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ticket without a bundle id: %d", resp.StatusCode)
+	}
+	if resp, _ := s.do(t, "POST", "/v1/app/ios/21/ticket?bundle_id=com.example.app", limited, nil, nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("ticket for a build that is not there: %d", resp.StatusCode)
+	}
+	resp, b := s.do(t, "POST", "/v1/app/ios/20/ticket?bundle_id=com.example.app", limited, nil, nil)
+	var tk struct {
+		Ticket  string `json:"ticket"`
+		Expires int64  `json:"expires_at_ms"`
+	}
+	json.Unmarshal(b, &tk)
+	if resp.StatusCode != 200 || len(tk.Ticket) != 32 || tk.Expires != s.clock.now().Add(ticketTTL).UnixMilli() {
+		t.Fatalf("ticket: %d %s", resp.StatusCode, b)
+	}
+
+	// The system fetches the manifest and the package with the ticket only.
+	resp, b = s.do(t, "GET", "/v1/app/ios/20/manifest.plist?t="+tk.Ticket, "", nil, nil)
+	m := string(b)
+	if resp.StatusCode != 200 || !bytes.Contains(b, []byte("<string>com.example.app</string>")) ||
+		!bytes.Contains(b, []byte("/v1/app/ios/20/package?t="+tk.Ticket+"</string>")) || !bytes.Contains(b, []byte("<string>0.1.0</string>")) {
+		t.Fatalf("manifest: %d %s", resp.StatusCode, m)
+	}
+	resp, got := s.do(t, "GET", "/v1/app/ios/20/package?t="+tk.Ticket, "", nil, nil)
+	if resp.StatusCode != 200 || !bytes.Equal(got, pkg) {
+		t.Fatalf("package with a ticket: %d %d bytes", resp.StatusCode, len(got))
+	}
+	for _, path := range []string{"/v1/app/ios/20/package?t=wrong", "/v1/app/ios/20/manifest.plist", "/v1/app/android/20/package?t=" + tk.Ticket} {
+		if resp, _ := s.do(t, "GET", path, "", nil, nil); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s: %d", path, resp.StatusCode)
+		}
+	}
+	s.clock.add(ticketTTL + time.Second)
+	if resp, _ := s.do(t, "GET", "/v1/app/ios/20/manifest.plist?t="+tk.Ticket, "", nil, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expired ticket: %d", resp.StatusCode)
 	}
 }

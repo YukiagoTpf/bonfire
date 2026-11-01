@@ -53,7 +53,7 @@ ios-test:
 release-android:
 	apps/android/release.sh
 
-# release-ios: until the paid developer account is through, straight onto
-# the iPhones and iPads in Wi-Fi reach, with a free signature (docs/m2.md).
+# release-ios: an Ad Hoc package published to the hub, where iPhones and
+# iPads pick it up; devices in Wi-Fi reach get it right away (docs/m2.md).
 release-ios:
-	apps/apple/device.sh release
+	apps/apple/release.sh

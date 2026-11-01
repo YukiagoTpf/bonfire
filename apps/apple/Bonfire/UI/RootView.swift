@@ -32,14 +32,20 @@ final class Inbox {
 struct RootView: View {
     let hubs: Hubs
     @Bindable var inbox: Inbox
+    let push: PushSettings
+    let updates: Updates
 
     private enum Sheet: Identifiable {
         case pair
         case newSession(NewSessionSeed)
+        case notify
+        case update
         var id: String {
             switch self {
             case .pair: "pair"
             case .newSession(let seed): "new|" + seed.id
+            case .notify: "notify"
+            case .update: "update"
             }
         }
     }
@@ -63,6 +69,9 @@ struct RootView: View {
                         hubs: hubs, selection: $selection,
                         onAddHub: { sheet = .pair },
                         onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession(NewSessionSeed()) } : nil,
+                        onNotifySettings: { sheet = .notify },
+                        updates: updates,
+                        onUpdates: { sheet = .update },
                         sidebar: sizeClass == .regular
                     )
                     .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
@@ -84,6 +93,10 @@ struct RootView: View {
                     sheet = nil
                     selection = hub + "|" + key
                 }
+            case .notify:
+                NotifySettingsSheet(settings: push) { hubs.refreshPush() }
+            case .update:
+                UpdateSheet(hubs: hubs, updates: updates)
             }
         }
         .onChange(of: inbox.kindle) { _, k in

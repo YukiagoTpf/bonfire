@@ -133,8 +133,8 @@ message Error {
 | `GET /v1/app/latest?platform=android` | token（任何角色） | 这个平台的最新版本：`platform`、`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`（小写十六进制）、`published_at_ms`。没有发过版回 404。`platform` 是 `android` 或 `ios`，别的回 400 |
 | `GET /v1/app/{platform}/{build}/package` | token（任何角色） | 安装包（APK 或 IPA）。支持 `Range` 续传，`ETag` 是 `"<sha256>"`，可以配 `If-Range`。已经被清掉的版本回 404 |
 | `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`，两部分，`meta` 在前：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。大小、哈希、时间由 hub 算。成功回 201 和这个版本（同 `latest`）。不是 owner 回 403；`build` 不比已有的大回 409；包超过 512 MB 回 413 |
-| `GET /v1/app/ios/{build}/manifest.plist?t=` | 一次性令牌 | **iOS 账号通过后再做。** iOS 的安装清单，给 `itms-services://` 用。系统下载时不带 token，所以用令牌：App 先用 token 换一个（下一行），10 分钟有效。安装包的地址也带这个令牌：`/v1/app/ios/{build}/package?t=` |
-| `POST /v1/app/ios/{build}/ticket` | token | **iOS 账号通过后再做。** 换上一行的一次性令牌：`{"ticket", "expires_at_ms"}` |
+| `GET /v1/app/ios/{build}/manifest.plist?t=` | 票 | iOS 的安装清单，给 `itms-services://` 用。系统下载时不带 token，所以用票：App 先用 token 换一张（下一行）。清单里安装包的地址也带这张票：`/v1/app/ios/{build}/package?t=`。票不对、过期、不是这一版的回 401，计入失败限频 |
+| `POST /v1/app/ios/{build}/ticket?bundle_id=` | token（任何角色） | 换上一行用的票：`{"ticket", "expires_at_ms"}`。只对这一版有效，10 分钟内可以用几次（清单一次，安装包可能分段续传）。`bundle_id` 是 App 自己的，写进清单。没有这一版回 404。票放在内存里，hub 重启就失效 |
 
 这几个接口的错误体都是 `{"error": "..."}`；token 不对回 401，和 WebSocket 认证一起计入失败限频。
 

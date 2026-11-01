@@ -201,16 +201,26 @@ make release-android        # 编译最新的提交、压缩、签名，传到 h
 
 ## 4. iPhone 和 iPad App
 
-在 `apps/apple/` 里，要 Xcode 和 XcodeGen（`m2.md`）。签名设置写在 `Signing.xcconfig`（从 `Signing.example.xcconfig` 复制，不进仓库）。
+在 `apps/apple/` 里，要 Xcode 和 XcodeGen（`m2.md`）。签名设置写在 `Signing.xcconfig`（从 `Signing.example.xcconfig` 复制，不进仓库）：付费开发者账号的 Team ID 和自己的 Bundle ID。
 
-没有付费开发者账号时，可以用免费的个人签名经 Wi-Fi 装到自己的设备上，7 天有效：
+和 Android 一样经过 hub 发版：Ad Hoc 包，一年有效，App 里点「更新」在哪都能装（`architecture.md` 第 14.3 节）。
+
+第一次：
+
+1. Xcode 里登录开发者账号（设置 → Accounts）。
+2. 每台 iPhone、iPad 用线连一次 Mac，信任这台电脑，打开开发者模式（设置 → 隐私与安全性 → 开发者模式，会重启），然后 `apps/apple/release.sh register`，把它登记到账号里。Ad Hoc 包只能装在登记过的设备上。
+3. 命令行客户端以 owner 配对（第 2.2 节）。
+
+以后每次：
 
 ```sh
-make release-ios                 # 装到所有在局域网里、和 Xcode 配对过的 iPhone、iPad
-apps/apple/device.sh agent       # 每 6 小时检查一次，快过期就重签重装
+git commit ...
+make release-ios     # 编译最新的提交，导出 Ad Hoc 包，传到 hub；局域网里的设备顺便装上
+apps/apple/release.sh publish   # 只传到 hub，设备自己更新
 ```
 
-做法和限制见 `m2.md`「审核期间先自签装到真机」。
+- 新登记了设备，要再发一版，新的包才带上它。
+- 推送：Xcode 直接装的开发版走苹果的 sandbox，Ad Hoc 包走正式环境，App 登记时自己说明。hub 要配 APNs 密钥（第 1.3 节）。
 
 ## 5. 手机上的代理
 

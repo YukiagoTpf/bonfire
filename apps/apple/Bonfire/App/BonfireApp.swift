@@ -9,7 +9,7 @@ struct BonfireApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(hubs: hubs, inbox: inbox)
+            RootView(hubs: hubs, inbox: inbox, push: app.pushSettings, updates: app.updates)
                 .onOpenURL { inbox.take($0) }
                 .animation(.smooth, value: hubs.hubs.isEmpty)
                 // Once paired, ask to show notifications.
@@ -30,7 +30,12 @@ struct BonfireApp: App {
                 endBackgroundTask()
                 hubs.setForeground(true)
                 // Notifications may have been turned on or off in Settings.
-                if !hubs.hubs.isEmpty { Task { await app.authorize() } }
+                if !hubs.hubs.isEmpty {
+                    Task {
+                        await app.authorize()
+                        await app.updates.check(hubs)
+                    }
+                }
             case .background:
                 hubs.setForeground(false)
                 lingerThenDisconnect()

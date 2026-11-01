@@ -35,7 +35,7 @@ const (
 
 // Handler serves the hub's HTTP routes (docs/protocol.md §3.4).
 func (h *Hub) Handler() http.Handler {
-	s := &server{hub: h, fails: newLimiter()}
+	s := &server{hub: h, fails: newLimiter(), tickets: newTickets()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("POST /v1/pair", s.pair)
@@ -44,15 +44,18 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/app/latest", s.appLatest)
 	mux.HandleFunc("GET /v1/app/{platform}/{build}/package", s.appPackage)
 	mux.HandleFunc("POST /v1/app/releases", s.appPublish)
+	mux.HandleFunc("POST /v1/app/ios/{build}/ticket", s.appTicket)
+	mux.HandleFunc("GET /v1/app/ios/{build}/manifest.plist", s.appManifest)
 	mux.HandleFunc("POST /v1/uploads", s.upload)
 	mux.HandleFunc("GET /v1/blobs/{id}", s.blob)
 	return mux
 }
 
 type server struct {
-	hub   *Hub
-	fails *limiter
-	conns atomic.Int64
+	hub     *Hub
+	fails   *limiter
+	conns   atomic.Int64
+	tickets *tickets
 }
 
 // health says only that the hub is up: no version, no id (§13.5).

@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -9,6 +10,8 @@ import UserNotifications
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let hubs = Hubs()
     let inbox = Inbox()
+    let pushSettings = PushSettings()
+    let updates = Updates()
     /// The APNs device token, in hex.
     private var token: String?
     private var tidying: [String: Task<Void, Never>] = [:]
@@ -53,6 +56,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if await center.notificationSettings().authorizationStatus == .notDetermined {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
+        pushSettings.denied = await center.notificationSettings().authorizationStatus == .denied
         hubs.refreshPush()
     }
 
@@ -71,6 +75,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 $0.token = token
                 $0.appID = Bundle.main.bundleIdentifier ?? ""
                 $0.sandbox = Self.sandbox
+                $0.prefs = pushSettings.prefs
             }
         })
     }
@@ -195,5 +200,27 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let d = PushContent.data(c.userInfo)
         let (action, title, subtitle, thread) = (response.actionIdentifier, c.title, c.subtitle, c.threadIdentifier)
         await respond(d, action: action, title: title, subtitle: subtitle, thread: thread)
+    }
+}
+
+/// Which pushes this device wants (docs/architecture.md §9.1). Kept on the
+/// device and sent with every registration.
+@Observable
+final class PushSettings {
+    /// Cards ("needs you").
+    var cards = !UserDefaults.standard.bool(forKey: "push.muteNeedsYou") {
+        didSet { UserDefaults.standard.set(!cards, forKey: "push.muteNeedsYou") }
+    }
+    var turnDone = Bonfire_V1_TurnDonePush(rawValue: UserDefaults.standard.integer(forKey: "push.turnDone")).flatMap { $0 == .unspecified ? nil : $0 } ?? .long {
+        didSet { UserDefaults.standard.set(turnDone.rawValue, forKey: "push.turnDone") }
+    }
+    /// Notifications are turned off in Settings.
+    var denied = false
+
+    var prefs: Bonfire_V1_PushPrefs {
+        .with {
+            $0.muteNeedsYou = !cards
+            $0.turnDone = turnDone
+        }
     }
 }

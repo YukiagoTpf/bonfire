@@ -79,17 +79,22 @@ func (s *server) appLatest(w http.ResponseWriter, r *http.Request) {
 }
 
 // appPackage serves a package with Range support, so that a broken
-// download resumes where it stopped.
+// download resumes where it stopped. iOS installs it with a ticket instead
+// of the token (install.go).
 func (s *server) appPackage(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(w, r) == nil {
+	build, err := strconv.ParseInt(r.PathValue("build"), 10, 64)
+	platform := r.PathValue("platform")
+	if platform == "ios" && r.URL.Query().Has("t") && err == nil {
+		if _, ok := s.withTicket(w, r, build); !ok {
+			return
+		}
+	} else if s.authenticate(w, r) == nil {
 		return
 	}
-	build, err := strconv.ParseInt(r.PathValue("build"), 10, 64)
 	if err != nil || s.hub.releases == nil {
 		jsonError(w, http.StatusNotFound, "no such release")
 		return
 	}
-	platform := r.PathValue("platform")
 	rel, f, err := s.hub.releases.Package(platform, build)
 	if err != nil {
 		s.hub.log.Error("opening package failed", "err", err)

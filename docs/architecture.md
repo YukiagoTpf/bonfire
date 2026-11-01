@@ -762,13 +762,13 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 手机上要经常装新版本，不能每次都插线。新版本放到 hub 上，App 自己检查、下载、安装（2026-10-31 定，排在所有功能前面，见 `features.md` 第 5 节）。
 
-| | Android | iOS：开发者账号审核期间 | iOS：账号通过以后（还没做） |
-| --- | --- | --- | --- |
-| 怎么装 | App 下载 APK，交给系统安装器（`PackageInstaller`），系统弹一次确认 | Mac 经 Wi-Fi 直接装到手机（免费个人签名，`apps/apple/device.sh`，`m2.md`） | App 打开 `itms-services://` 链接，系统装 Ad Hoc 包（iOS 26 上待实测）。备选：TestFlight |
-| 在哪能装 | 任何地方 | 和 Mac 在同一个局域网 | 任何地方 |
-| 有效期 | 不过期 | 7 天。Mac 每 6 小时看一次，剩不到 2 天就重签重装 | Ad Hoc 一年；TestFlight 每个版本 90 天 |
-| 第一次 | 带更新功能的那一版要连线（或无线调试）装一次；第一次更新时允许 Bonfire「安装未知应用」 | 插一次线配对；Xcode 里登录 Apple ID | 在开发者后台登记 iPhone、iPad 的 UDID |
-| 包多大 | 约 4 MB（R8 压缩后；不压缩约 50 MB，大头是没用到的图标） | — | — |
+| | Android | iOS |
+| --- | --- | --- |
+| 怎么装 | App 下载 APK，交给系统安装器（`PackageInstaller`），系统弹一次确认 | App 打开 `itms-services://` 链接，系统下载 Ad Hoc 包、问一句就装 |
+| 在哪能装 | 任何地方 | 任何地方 |
+| 有效期 | 不过期 | 一年（付费开发者账号的 Ad Hoc 签名） |
+| 第一次 | 带更新功能的那一版要连线（或无线调试）装一次；第一次更新时允许 Bonfire「安装未知应用」 | 每台设备连一次线、打开开发者模式，登记到开发者账号里：Ad Hoc 包只能装在登记过的设备上 |
+| 包多大 | 约 4 MB（R8 压缩后；不压缩约 50 MB，大头是没用到的图标） | — |
 
 **版本号**：一个递增的整数，就是 git 里的提交数（`git rev-list --count HEAD`），Android 的 `versionCode`、iOS 的 `CFBundleVersion` 都用它；再加上提交号。所以每次发版都要有新的提交。版本名（`0.1.0`）手动改。
 
@@ -787,16 +787,15 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
    - 装完系统把 App 重新放回前台（模拟器上实测）。
    - App 在后台时系统不让它弹确认框，改成发一条「新版本已经下载好 · 点按安装」的通知。
 
-**iOS（审核期间）的流程**：
+**iOS 的流程**（2026-11-01 起；开发者账号审核期间是 Mac 经 Wi-Fi 装免费签名的版本，7 天有效、定时续签）：
 
-1. **发版**：Mac 上 `make release-ios`（`apps/apple/device.sh release`）：编译最新的提交，装到所有和 Xcode 配对过、现在在局域网里的 iPhone、iPad。
-2. **续签**：`device.sh agent` 装一个 LaunchAgent，每 6 小时跑一次 `device.sh refresh`：某台设备上的版本剩不到 2 天，或者不是最新发的版，就重新编译、安装。
-   - 实测（2026-10-31）：Xcode 有本地缓存的描述文件就一直用它；删掉以后编译，会拿到一个新的、从现在算 7 天的。所以剩不到 3 天时先删掉缓存的那份。
-   - 手机不在家时什么也不做，回到同一个局域网后的下一次就续上。
+1. **发版**：Mac 上 `make release-ios`（`apps/apple/release.sh`）：编译最新的提交，导出 Ad Hoc 包（自动签名，带上开发者账号里登记过的设备），`bonfire release` 传到 hub。局域网里、打开了开发者模式的设备顺便直接装上。
+2. **检查**：App 启动、回到前台时问 `GET /v1/app/latest?platform=ios`，最多 1 小时一次。有新版本时首页顶上一行「有新版本」，菜单里「检查更新」变成「有新版本」，点开是更新页：当前版本、新版本、更新说明。
+3. **装**：点「更新」，App 先用 token 换一张票（`POST /v1/app/ios/{build}/ticket`），再打开 `itms-services://?action=download-manifest&url=<安装清单>`。系统下载清单和安装包时不带 Bonfire 的 token，所以两个地址都带这张票：只对这一版有效，10 分钟（`protocol.md` 第 3.4 节）。系统问一句后装上，App 被换掉，配对和设置都在。
+4. **新设备**：连线、打开开发者模式后运行 `release.sh register` 登记，再发一版，新包才带上它。
 
 **以后**：
 
-- iOS 账号通过后，改成经过 hub 的 Ad Hoc 包：系统下载安装清单和安装包时不会带 Bonfire 的 token，所以链接里放一个 10 分钟有效的一次性令牌（`protocol.md` 第 3.4 节）。
 - daemon 也走这条路自动更新（`bonfire update`）。现在每台电脑还是手动拷二进制。
 
 **签名和安全**：

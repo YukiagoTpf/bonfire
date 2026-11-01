@@ -235,16 +235,18 @@ fun FileCard(a: Attachment) {
     val p = palette
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    fun open() {
+        loading = true
+        failed = null
+        scope.launch {
+            failed = runCatching { openFile(context, Files.file(src!!, a), a.mime) }.exceptionOrNull()?.let { it.message ?: "打不开" }
+            loading = false
+        }
+    }
     Row(
         Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
-            .clickable(enabled = !loading && src != null) {
-                loading = true
-                failed = null
-                scope.launch {
-                    failed = runCatching { openFile(context, Files.file(src!!, a), a.mime) }.exceptionOrNull()?.let { it.message ?: "打不开" }
-                    loading = false
-                }
-            }
+            .clickable(enabled = !loading && src != null) { if (a.mime.startsWith("video/")) playing = true else open() }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -260,9 +262,10 @@ fun FileCard(a: Attachment) {
             )
         }
     }
+    if (playing && src != null) VideoPlayer(src, a, onOtherApp = { open() }) { playing = false }
 }
 
-/** Opens a fetched file in the app that handles its type (a video player, a PDF reader). */
+/** Opens a fetched file in the app that handles its type (a PDF reader, a video it cannot play). */
 private fun openFile(context: Context, f: File, mime: String) {
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -283,6 +286,7 @@ fun NamedFiles(paths: List<String>) {
     var loading by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(mapOf<String, String>()) }
     var viewing by remember { mutableStateOf<Attachment?>(null) }
+    var playing by remember { mutableStateOf<Attachment?>(null) }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         items(paths, key = { it }) { path ->
             val error = failed[path]
@@ -294,7 +298,11 @@ fun NamedFiles(paths: List<String>) {
                         scope.launch {
                             runCatching {
                                 val a = Files.fetch(src, path)
-                                if (a.mime.startsWith("image/")) viewing = a else openFile(context, Files.file(src, a), a.mime)
+                                when {
+                                    a.mime.startsWith("image/") -> viewing = a
+                                    a.mime.startsWith("video/") -> playing = a
+                                    else -> openFile(context, Files.file(src, a), a.mime)
+                                }
                             }.onFailure { failed = failed + (path to (it.message ?: "打不开")) }
                             loading = null
                         }
@@ -317,4 +325,7 @@ fun NamedFiles(paths: List<String>) {
         }
     }
     viewing?.let { ImageViewer(src, it) { viewing = null } }
+    playing?.let { v ->
+        VideoPlayer(src, v, onOtherApp = { scope.launch { runCatching { openFile(context, Files.file(src, v), v.mime) } } }) { playing = null }
+    }
 }

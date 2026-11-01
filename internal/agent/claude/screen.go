@@ -210,36 +210,41 @@ func describe(texts []string, optionsStart, inputAt int) (question, header, deta
 			seen++
 		}
 	}
-	// Lines that run on from the one above without a blank line between
-	// them belong to the same paragraph.
+	// Lines without a blank line between them are one paragraph: a sentence
+	// too long for one row wraps onto the next.
 	var body []string
-	var runsOn []bool
+	var paras []int // where each paragraph starts in body
 	for i := top; i < optionsStart; i++ {
 		t := strings.TrimSpace(texts[i])
 		if t == "" || screen.IsRule(t) {
 			continue
 		}
+		if i == top || strings.TrimSpace(texts[i-1]) == "" || screen.IsRule(texts[i-1]) {
+			paras = append(paras, len(body))
+		}
 		body = append(body, t)
-		runsOn = append(runsOn, i > top && strings.TrimSpace(texts[i-1]) != "")
 	}
 	if len(body) == 0 {
 		return "", "", ""
 	}
-	q := len(body) - 1
-	for i := len(body) - 1; i >= 0 && i >= len(body)-4; i-- {
-		if strings.Contains(body[i], "?") {
-			q = i
+	text := func(p int) string {
+		end := len(body)
+		if p+1 < len(paras) {
+			end = paras[p+1]
+		}
+		return strings.Join(body[paras[p]:end], " ")
+	}
+	q := len(paras) - 1
+	for p := len(paras) - 1; p >= 0 && p >= len(paras)-4; p-- {
+		if strings.Contains(text(p), "?") {
+			q = p
 			break
 		}
 	}
-	question = body[q]
-	// A question too long for one row wraps onto the next.
-	for k := q + 1; k < len(body) && runsOn[k]; k++ {
-		question += " " + body[k]
-	}
-	if q > 0 {
+	question = text(q)
+	if at := paras[q]; at > 0 {
 		header = body[0]
-		detail = strings.Join(body[1:q], "\n")
+		detail = strings.Join(body[1:at], "\n")
 	}
 	if utf8.RuneCountInString(detail) > 2000 {
 		detail = string([]rune(detail)[:2000]) + "…"

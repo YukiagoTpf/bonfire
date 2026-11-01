@@ -4,12 +4,13 @@
 
 ## 1. 范围
 
-Bonfire 里有四种连接：
+Bonfire 里有五种连接：
 
 | 连接 | 两端 | 载体 | 本文 |
 | --- | --- | --- | --- |
 | 客户端连接 | App ↔ firelink（hub） | WSS | 第 3–10 节 |
 | 机器连接 | bonfire（daemon）↔ firelink | WSS，daemon 主动连出 | 第 11 节 |
+| hub 串联 | 汇聚 hub ↔ 远端 hub | WSS（可跑在 tailcat 隧道上），汇聚 hub 主动连出 | 第 11.7 节 |
 | 环境连接 | Windows 上的 daemon ↔ WSL 里的 daemon | `wsl.exe` 的 stdin / stdout | 第 11.4 节 |
 | 本机连接 | hook 进程、`bonfire` 命令 ↔ 本机 daemon | 本机 socket | 第 12 节 |
 
@@ -602,6 +603,17 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 - daemon 一个会话只开一条流：要么观察流，要么接管流。接管成功后关掉观察流，所有观看者看的都是接管流的帧。
 - 接管失败（herdr 说已经有别的客户端接着）时，daemon 回 `busy`，接着开观察流。
 - herdr 的终端流只能通过命令行用（`architecture.md` 第 5.2 节）。daemon 按 PATH、常见安装位置找 `herdr`，也可以在配置里写 `herdr_path`。找不到时回 `unsupported`。
+
+### 11.7 hub 串联（hub ↔ hub）
+
+一个 hub 把另一个 hub 的环境接过来，呈现给自己的客户端（`architecture.md` 第 11.2 节）。链路复用第 11.1–11.6 节机器连接的那套信封和流程：远端 hub 对汇聚 hub 来说就是一个一次暴露很多个环境的「超级 daemon」。
+
+- **握手**：汇聚 hub 连远端 hub 的 `wss://<远端 hub>/v1/hublink`，带 `hublink` token。发 `DaemonHello`，`envs[]` 是远端授权范围内的全部环境，每个带远端 hub 的 `hub_id` 前缀。远端 hub 回 `DaemonWelcome`，带这些会话的游标。
+- **上报**：远端 hub 像 daemon 一样推 `EnvStatus`、`SessionsChanged`、`ItemsReport`、`InteractionOpened/Closed`、终端流、`LiveTail`、`UsageReport`，`env_id` 都带远端 `hub_id` 前缀。
+- **转发**：汇聚 hub 把客户端发来、目标是远端环境的请求（发消息、按键、`ResolveInteraction`、终端、`ListModels`、会话设置等）按 `hub_id` / `env_id` 分流，原样转给远端 hub，和第 11.4 节替 WSL 环境转发是同一个套路，只是搬到了两个 hub 之间、走网络。
+- **传输**：`wss://…/v1/hublink` 可以直连，也可以跑在两个 hub 之间的 tailcat 隧道转发出来的本地端口上（`architecture.md` 第 11.2 节）。隧道只是载体，这套信封协议本身不变。
+- **范围和吊销**：远端 hub 按 `hublink` token 的范围决定 `DaemonHello.envs[]` 里有哪些环境；吊销 token 立刻关连接（4410），和机器 token 一样。
+- 只增不改：新端点 `/v1/hublink`、新 token 角色 `hublink`（第 13.2 节）；信封全部复用。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 

@@ -37,6 +37,11 @@ type Config struct {
 type PushConfig struct {
 	// Firebase service account key (JSON) for Android pushes.
 	FCMServiceAccountFile string `toml:"fcm_service_account_file"`
+	// Apple push key (AuthKey_<key id>.p8) for iPhone and iPad, with its
+	// key id and the team id of the developer account.
+	APNsKeyFile string `toml:"apns_key_file"`
+	APNsKeyID   string `toml:"apns_key_id"`
+	APNsTeamID  string `toml:"apns_team_id"`
 }
 
 // TLSConfig picks where the certificate comes from.

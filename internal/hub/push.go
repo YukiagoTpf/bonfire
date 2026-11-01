@@ -84,11 +84,14 @@ func (h *Hub) registerPush(dev *Device, r *pb.RegisterPush) error {
 	if r.Token == "" || len(r.Token) > 4096 || (r.Platform != pb.PushPlatform_PUSH_PLATFORM_FCM && r.Platform != pb.PushPlatform_PUSH_PLATFORM_APNS) {
 		return protocol.Errorf(protocol.CodeInvalid, "bad push registration")
 	}
+	if r.Platform == pb.PushPlatform_PUSH_PLATFORM_APNS && r.AppId == "" {
+		return protocol.Errorf(protocol.CodeInvalid, "APNs needs the app's bundle id")
+	}
 	prefs := r.GetPrefs()
 	if prefs == nil {
 		prefs = &pb.PushPrefs{}
 	}
-	if err := h.store.PutPushTarget(PushTarget{DeviceID: dev.ID, Platform: r.Platform, Token: r.Token, AppID: r.AppId, Prefs: prefs}); err != nil {
+	if err := h.store.PutPushTarget(PushTarget{DeviceID: dev.ID, Platform: r.Platform, Token: r.Token, AppID: r.AppId, Prefs: prefs, Sandbox: r.Sandbox}); err != nil {
 		return err
 	}
 	h.refreshPushable()

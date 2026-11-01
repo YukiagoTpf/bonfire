@@ -536,7 +536,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 渠道 | 说明 |
 | --- | --- |
 | Android | FCM 高优先级的数据消息，由 App 自己生成通知，通知上可以直接带「允许 / 拒绝」按钮。按了按钮，App 在后台临时连上 hub 把回答发出去。国内网络下，FCM 需要手机能连上 Google 的推送服务器（`mtalk.google.com`） |
-| iOS | APNs，需要付费的 Apple 开发者账号。hub 没配 APNs 密钥时，iOS 设备收不到 App 推送，改发 Telegram（绑了的话） |
+| iOS | APNs，需要付费的 Apple 开发者账号。hub 用 `.p8` 密钥签 JWT，经 HTTP/2 推送（`internal/push/apns`）。通知由 App 的通知扩展改写、加按钮，按钮在后台临时连上 hub 回答，和 Android 一样（`protocol.md` 第 13.3 节）。hub 没配 APNs 密钥时，iOS 设备收不到 App 推送，改发 Telegram（绑了的话） |
 | Telegram | 本身就是一个推送渠道（第 10 节） |
 | App 在前台时 | 直接走 WSS，不另外推。App 进后台时告诉 hub（`protocol.md` 第 13.1 节） |
 

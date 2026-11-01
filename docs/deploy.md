@@ -68,6 +68,28 @@ Android 的推送走 FCM，要一个自己的 Firebase 项目。App 也要用同
 
 服务器要能连上 `oauth2.googleapis.com` 和 `fcm.googleapis.com`。
 
+iPhone、iPad 的推送走 APNs，要付费的 Apple 开发者账号，App 也要用这个账号签名：
+
+1. 开发者后台「Certificates, Identifiers & Profiles › Keys」新建一个密钥，勾 Apple Push Notifications service (APNs)，环境选 Sandbox & Production。下载 `AuthKey_<密钥 ID>.p8`，只能下载一次。
+2. 传到服务器，只给 firelink 读：
+
+   ```sh
+   install -m 640 -o root -g firelink /tmp/AuthKey_ABC123DEFG.p8 /etc/firelink/apns-key.p8
+   rm /tmp/AuthKey_ABC123DEFG.p8
+   ```
+
+3. 在 `config.toml` 的 `[push]` 里加上密钥 ID 和账号的 Team ID：
+
+   ```toml
+   apns_key_file = "/etc/firelink/apns-key.p8"
+   apns_key_id = "ABC123DEFG"
+   apns_team_id = "TEAM123456"
+   ```
+
+4. 重启，日志里有 `pushes on apns_key=…`。一个密钥两种环境都能推：开发版 App 的 token 走 sandbox，Ad Hoc 包走正式环境，App 登记时自己说明。
+
+服务器要能连上 `api.push.apple.com` 和 `api.sandbox.push.apple.com` 的 443 端口。
+
 ### 1.4 日常
 
 管理命令都以 `firelink` 用户运行（数据库只有它能读写）：

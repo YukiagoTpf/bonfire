@@ -103,3 +103,37 @@ func TestStorePairing(t *testing.T) {
 		t.Fatal("expired codes must fail")
 	}
 }
+
+func TestStoreAddsColumns(t *testing.T) {
+	// A hub from before push_targets.sandbox.
+	path := filepath.Join(t.TempDir(), "hub.db")
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE push_targets DROP COLUMN sandbox`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	code, err := s.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "phone", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, _, err := s.RedeemPairCode(code, "ios")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutPushTarget(PushTarget{DeviceID: dev.ID, Platform: pb.PushPlatform_PUSH_PLATFORM_APNS, Token: "tok", Prefs: &pb.PushPrefs{}, Sandbox: true}); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := s.PushTargets()
+	if err != nil || len(ts) != 1 || !ts[0].Sandbox {
+		t.Fatalf("targets %+v, %v", ts, err)
+	}
+}

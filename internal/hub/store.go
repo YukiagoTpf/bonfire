@@ -80,9 +80,15 @@ CREATE TABLE IF NOT EXISTS push_targets (
   token TEXT NOT NULL UNIQUE,
   app_id TEXT NOT NULL DEFAULT '',
   prefs BLOB,
-  updated_ms INTEGER NOT NULL
+  updated_ms INTEGER NOT NULL,
+  sandbox INTEGER NOT NULL DEFAULT 0
 );
 `
+
+// columns added after a table was first made: table, column, definition.
+var columns = [][3]string{
+	{"push_targets", "sandbox", "INTEGER NOT NULL DEFAULT 0"},
+}
 
 // Object kinds in the fleet feed.
 const (
@@ -108,7 +114,37 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	for _, c := range columns {
+		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("schema: %s.%s: %w", c[0], c[1], err)
+		}
+	}
 	return &Store{db: db}, nil
+}
+
+// addColumn adds a column to a table made by an older hub.
+func addColumn(db *sql.DB, table, column, def string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + def)
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -571,6 +607,8 @@ type PushTarget struct {
 	Token    string
 	AppID    string
 	Prefs    *pb.PushPrefs
+	// APNs: the token is from the sandbox.
+	Sandbox bool
 }
 
 // PutPushTarget registers a device's token. A token belongs to one device:
@@ -588,10 +626,10 @@ func (s *Store) PutPushTarget(t PushTarget) error {
 	if _, err := tx.Exec(`DELETE FROM push_targets WHERE token = ? AND device_id != ?`, t.Token, t.DeviceID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO push_targets (device_id, platform, token, app_id, prefs, updated_ms) VALUES (?, ?, ?, ?, ?, ?)
+	if _, err := tx.Exec(`INSERT INTO push_targets (device_id, platform, token, app_id, prefs, updated_ms, sandbox) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (device_id) DO UPDATE SET platform = excluded.platform, token = excluded.token, app_id = excluded.app_id,
-		prefs = excluded.prefs, updated_ms = excluded.updated_ms`,
-		t.DeviceID, int(t.Platform), t.Token, t.AppID, prefs, time.Now().UnixMilli()); err != nil {
+		prefs = excluded.prefs, updated_ms = excluded.updated_ms, sandbox = excluded.sandbox`,
+		t.DeviceID, int(t.Platform), t.Token, t.AppID, prefs, time.Now().UnixMilli(), t.Sandbox); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -605,7 +643,7 @@ func (s *Store) DeletePushTarget(deviceID string) error {
 
 // PushTargets lists the push targets of devices that are not revoked.
 func (s *Store) PushTargets() ([]PushTarget, error) {
-	rows, err := s.db.Query(`SELECT p.device_id, p.platform, p.token, p.app_id, p.prefs FROM push_targets p
+	rows, err := s.db.Query(`SELECT p.device_id, p.platform, p.token, p.app_id, p.prefs, p.sandbox FROM push_targets p
 		JOIN devices d ON d.id = p.device_id WHERE d.revoked = 0 ORDER BY p.device_id`)
 	if err != nil {
 		return nil, err
@@ -616,7 +654,7 @@ func (s *Store) PushTargets() ([]PushTarget, error) {
 		var t PushTarget
 		var platform int
 		var prefs []byte
-		if err := rows.Scan(&t.DeviceID, &platform, &t.Token, &t.AppID, &prefs); err != nil {
+		if err := rows.Scan(&t.DeviceID, &platform, &t.Token, &t.AppID, &prefs, &t.Sandbox); err != nil {
 			return nil, err
 		}
 		t.Platform, t.Prefs = pb.PushPlatform(platform), &pb.PushPrefs{}

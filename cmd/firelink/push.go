@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/hub"
+	"github.com/YukiagoTpf/bonfire/internal/push/apns"
 	"github.com/YukiagoTpf/bonfire/internal/push/fcm"
 )
 
@@ -14,6 +16,21 @@ type fcmSender struct{ s *fcm.Sender }
 func (f fcmSender) Send(ctx context.Context, t hub.PushTarget, m hub.PushMessage) error {
 	err := f.s.Send(ctx, fcm.Message{Token: t.Token, Data: m.Data, CollapseKey: m.CollapseKey, TTL: m.TTL})
 	if errors.Is(err, fcm.ErrBadToken) {
+		return errors.Join(hub.ErrPushTokenGone, err)
+	}
+	return err
+}
+
+// apnsSender adapts the APNs client to the hub.
+type apnsSender struct{ s *apns.Sender }
+
+func (a apnsSender) Send(ctx context.Context, t hub.PushTarget, m hub.PushMessage) error {
+	p := m.ForAPNs(time.Now())
+	err := a.s.Send(ctx, apns.Notification{
+		Token: t.Token, Topic: t.AppID, Sandbox: t.Sandbox, PushType: p.Type, Priority: p.Priority,
+		CollapseID: p.CollapseID, Expiration: p.Expiration, Payload: p.Payload,
+	})
+	if errors.Is(err, apns.ErrBadToken) {
 		return errors.Join(hub.ErrPushTokenGone, err)
 	}
 	return err

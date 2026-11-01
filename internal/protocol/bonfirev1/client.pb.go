@@ -2558,7 +2558,10 @@ type RegisterPush struct {
 	Token    string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
 	Prefs    *PushPrefs             `protobuf:"bytes,3,opt,name=prefs,proto3" json:"prefs,omitempty"`
 	// The app's package or bundle id (the APNs topic).
-	AppId         string `protobuf:"bytes,4,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	AppId string `protobuf:"bytes,4,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	// APNs: the token is from Apple's sandbox, as a development build's is;
+	// otherwise from production (Ad Hoc, TestFlight).
+	Sandbox       bool `protobuf:"varint,5,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2619,6 +2622,13 @@ func (x *RegisterPush) GetAppId() string {
 		return x.AppId
 	}
 	return ""
+}
+
+func (x *RegisterPush) GetSandbox() bool {
+	if x != nil {
+		return x.Sandbox
+	}
+	return false
 }
 
 // Stops pushes to this device. Replied with Ok.
@@ -2889,12 +2899,13 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\tPushPrefs\x125\n" +
 	"\tturn_done\x18\x01 \x01(\x0e2\x18.bonfire.v1.TurnDonePushR\bturnDone\x12*\n" +
 	"\x11long_turn_seconds\x18\x02 \x01(\rR\x0flongTurnSeconds\x12$\n" +
-	"\x0emute_needs_you\x18\x03 \x01(\bR\fmuteNeedsYou\"\x9e\x01\n" +
+	"\x0emute_needs_you\x18\x03 \x01(\bR\fmuteNeedsYou\"\xb8\x01\n" +
 	"\fRegisterPush\x124\n" +
 	"\bplatform\x18\x01 \x01(\x0e2\x18.bonfire.v1.PushPlatformR\bplatform\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12+\n" +
 	"\x05prefs\x18\x03 \x01(\v2\x15.bonfire.v1.PushPrefsR\x05prefs\x12\x15\n" +
-	"\x06app_id\x18\x04 \x01(\tR\x05appId\"\x10\n" +
+	"\x06app_id\x18\x04 \x01(\tR\x05appId\x12\x18\n" +
+	"\asandbox\x18\x05 \x01(\bR\asandbox\"\x10\n" +
 	"\x0eUnregisterPush\"-\n" +
 	"\vClientState\x12\x1e\n" +
 	"\n" +

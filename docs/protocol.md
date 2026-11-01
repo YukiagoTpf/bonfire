@@ -717,7 +717,7 @@ daemon 启动 agent 时：
 
 | 消息 | 说明 |
 | --- | --- |
-| `RegisterPush{platform, token, prefs, app_id}` | 请求，应答 `Ok`。一台设备一个 token，重新注册就覆盖。同一个 token 只属于一台设备：App 重新配对后，旧设备的登记被删掉 |
+| `RegisterPush{platform, token, prefs, app_id, sandbox}` | 请求，应答 `Ok`。一台设备一个 token，重新注册就覆盖。同一个 token 只属于一台设备：App 重新配对后，旧设备的登记被删掉。APNs 要带 `app_id`（Bundle ID，也就是推送的 topic）；`sandbox` 说明 token 来自苹果的测试环境（开发版 App），否则是正式环境（Ad Hoc、TestFlight） |
 | `UnregisterPush{}` | 请求，应答 `Ok` |
 | `ClientState{foreground}` | 事件。App 进后台时发 `false`，回到前台发 `true`。新连接算在前台 |
 
@@ -727,7 +727,7 @@ daemon 启动 agent 时：
   - `mute_needs_you`：卡片不推。
 - 登记了推送、没静音卡片的设备，算「能回答」：hook 卡片不交回终端（`architecture.md` 第 8.2 节）。所以系统里关了 App 的通知时，App 要发 `UnregisterPush`。
 - App 每次连上都重新登记一次（token 会变、偏好会改）。连上时如果在后台，先发 `ClientState{false}`。
-- hub 配了 FCM 凭据才推 Android。FCM 说 token 已失效时，hub 删掉这个登记。
+- hub 配了 FCM 凭据才推 Android，配了 APNs 密钥才推 iOS。FCM 或 APNs 说 token 已失效时，hub 删掉这个登记。
 
 ### 13.2 什么时候推
 
@@ -759,3 +759,16 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 
 - collapse key：卡片和收起都是 `i:<卡片 id>`，所以手机离线时，收起会替换掉还没送到的卡片推送；一轮做完是 `t:<会话>`。
 - 有效期：卡片 30 分钟，一轮做完 1 小时。
+
+**APNs**（iOS）上的样子。iOS 不让 App 在后台自己弹通知，所以卡片和一轮做完都是看得见的通知：
+
+| | 卡片、一轮做完 | 收起 |
+| --- | --- | --- |
+| 类型 | `alert`，优先级 10 | `background`（`content-available`），优先级 5 |
+| `aps` | `alert`：标题是会话标题，副标题「机器 · agent」，正文是 `text`；`mutable-content: 1`；`thread-id` 是 `<hub>/<会话>`；`category` 是卡片种类或 `turn_done` | 只有 `content-available` |
+| 其余字段 | 放在 `bonfire` 下，同上表，去掉已经在 `alert` 里的 `title`、`text`；选项文字最多 60 字 | 同左 |
+| 苹果保留多久 | 同上面的有效期 | 不保留 |
+
+- App 的通知扩展收到后改成 App 自己的说法（副标题「Claude 请求授权 · 机器」「做完了，用了 4 分 17 秒 · 机器」），并给卡片加按钮：授权固定是「允许」「拒绝」；对话框和单选问题的按钮按这张卡片的选项现做一个 category（`ix:<卡片 id>`），按钮的 id 是 `o:<选项 key>`。按按钮要先解锁。
+- 收起不保留：手机关机时苹果只留最后一条推送，收起不能顶掉还没送到的卡片。收不到的收起，由 App 打开后按 fleet 补上：不再待处理的卡片、看过的会话，它们的通知都撤掉。
+- collapse id 最多 64 字节，超长的换成 `h:<哈希>`。

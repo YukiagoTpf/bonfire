@@ -1034,6 +1034,10 @@ public nonisolated struct Bonfire_V1_RegisterPush: Sendable {
   /// The app's package or bundle id (the APNs topic).
   public var appID: String = String()
 
+  /// APNs: the token is from Apple's sandbox, as a development build's is;
+  /// otherwise from production (Ad Hoc, TestFlight).
+  public var sandbox: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2694,7 +2698,7 @@ nonisolated extension Bonfire_V1_PushPrefs: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_RegisterPush: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".RegisterPush"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}platform\0\u{1}token\0\u{1}prefs\0\u{3}app_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}platform\0\u{1}token\0\u{1}prefs\0\u{3}app_id\0\u{1}sandbox\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2706,6 +2710,7 @@ nonisolated extension Bonfire_V1_RegisterPush: SwiftProtobuf.Message, SwiftProto
       case 2: try { try decoder.decodeSingularStringField(value: &self.token) }()
       case 3: try { try decoder.decodeSingularMessageField(value: &self._prefs) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.appID) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.sandbox) }()
       default: break
       }
     }
@@ -2728,6 +2733,9 @@ nonisolated extension Bonfire_V1_RegisterPush: SwiftProtobuf.Message, SwiftProto
     if !self.appID.isEmpty {
       try visitor.visitSingularStringField(value: self.appID, fieldNumber: 4)
     }
+    if self.sandbox != false {
+      try visitor.visitSingularBoolField(value: self.sandbox, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2736,6 +2744,7 @@ nonisolated extension Bonfire_V1_RegisterPush: SwiftProtobuf.Message, SwiftProto
     if lhs.token != rhs.token {return false}
     if lhs._prefs != rhs._prefs {return false}
     if lhs.appID != rhs.appID {return false}
+    if lhs.sandbox != rhs.sandbox {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

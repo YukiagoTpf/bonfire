@@ -22,6 +22,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/hub"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/push/apns"
 	"github.com/YukiagoTpf/bonfire/internal/push/fcm"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
@@ -195,6 +196,14 @@ func serveCmd(args []string) error {
 		}
 		h.SetPushSender(pb.PushPlatform_PUSH_PLATFORM_FCM, fcmSender{sender})
 		log.Info("pushes on", "fcm_project", sender.ProjectID)
+	}
+	if p := cfg.Push; p.APNsKeyFile != "" {
+		sender, err := apns.Load(p.APNsKeyFile, p.APNsKeyID, p.APNsTeamID)
+		if err != nil {
+			return err
+		}
+		h.SetPushSender(pb.PushPlatform_PUSH_PLATFORM_APNS, apnsSender{sender})
+		log.Info("pushes on", "apns_key", p.APNsKeyID)
 	}
 	tlsCfg, err := tlsConfig(ctx, cfg, log)
 	if err != nil {

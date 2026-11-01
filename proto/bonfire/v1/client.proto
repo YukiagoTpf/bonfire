@@ -357,6 +357,9 @@ message RegisterPush {
   PushPrefs prefs = 3;
   // The app's package or bundle id (the APNs topic).
   string app_id = 4;
+  // APNs: the token is from Apple's sandbox, as a development build's is;
+  // otherwise from production (Ad Hoc, TestFlight).
+  bool sandbox = 5;
 }
 
 // Stops pushes to this device. Replied with Ok.

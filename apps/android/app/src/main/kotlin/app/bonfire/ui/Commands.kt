@@ -14,22 +14,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.SessionModel
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.palette
 import bonfire.v1.CommandOption
+import kotlinx.coroutines.delay
 
 private val RowHeight = 40.dp
 
@@ -61,6 +66,38 @@ fun CommandPalette(commands: List<CommandOption>?, query: String, modifier: Modi
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     if (c.kind == "skill") Icon(Icons.Rounded.AutoAwesome, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Files of the session's directory for an "@" being typed; a tap puts the path in the message (docs/ui-polish.md U7). */
+@Composable
+fun FilePalette(model: SessionModel, query: String, modifier: Modifier = Modifier, onPick: (String) -> Unit) {
+    val p = palette
+    val paths by produceState<List<String>?>(null, query) {
+        delay(200) // once typing pauses
+        value = model.listFiles(query)
+    }
+    val list = paths
+    val box = modifier.clip(RoundedCornerShape(Radius.bubble)).background(p.card)
+    when {
+        list == null -> Box(box.height(RowHeight), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.textTertiary)
+        }
+        list.isNotEmpty() -> LazyColumn(box.heightIn(max = RowHeight * 6)) {
+            items(list, key = { it }) { path ->
+                Row(
+                    Modifier.fillMaxWidth().height(RowHeight).clickable { onPick(path) }.padding(horizontal = Space.l),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
+                    Text(path.substringAfterLast('/'), style = Mono, color = p.text, maxLines = 1)
+                    Text(
+                        path.substringBeforeLast('/', ""), style = MaterialTheme.typography.labelSmall, color = p.textSecondary,
+                        maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }

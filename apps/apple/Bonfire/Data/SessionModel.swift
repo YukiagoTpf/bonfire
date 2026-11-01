@@ -324,6 +324,13 @@ final class SessionModel {
         }
     }
 
+    /// Files of the session's directory whose path has query, for "@" (docs/ui-polish.md U7).
+    func listFiles(_ query: String) async -> [String] {
+        guard let r = try? await link.call(.with { $0.listFiles = .with { $0.session = ref; $0.query = query } }),
+              case .fileList(let l) = r.body else { return [] }
+        return l.paths
+    }
+
     /// The slash commands to offer, asked for once (docs/features.md §3.7).
     private(set) var commands: [Bonfire_V1_CommandOption]?
     @ObservationIgnored private var askingCommands = false

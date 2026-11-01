@@ -532,6 +532,13 @@ private fun Composer(
                     send(message = "/$name")
                 }
             }
+            // Typing "@": the directory's files to pick from.
+            val at = AtWord.find(text)?.takeIf { it.range.first == 0 || text[it.range.first - 1].isWhitespace() }
+            AnimatedVisibility(at != null && !sending, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                FilePalette(model, at?.value?.drop(1).orEmpty(), Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s)) { path ->
+                    AtWord.find(text)?.let { m -> onText(text.replaceRange(m.range, "@$path ")) }
+                }
+            }
             // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
             val offer = suggestion.takeIf { !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
             AnimatedVisibility(offer.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
@@ -671,3 +678,6 @@ fun pageImages(turns: List<Turn>, session: String): List<Attachment> {
     }
     return out.distinctBy { it.blob_id }
 }
+
+/** An "@" being typed at the end of the message, and what follows it. */
+private val AtWord = Regex("""@[^\s@]*$""")

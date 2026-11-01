@@ -201,6 +201,9 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 	case *pb.Envelope_PutFile:
 		have, err := s.files.Put(b.PutFile)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_FileState{FileState: &pb.FileState{Have: have}}}, err)
+	case *pb.Envelope_ListFiles:
+		l, err := s.actions.ListFiles(ctx, b.ListFiles)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_FileList{FileList: l}}, err)
 	case *pb.Envelope_ListChanges:
 		l, err := s.actions.ListChanges(ctx, b.ListChanges)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ChangeList{ChangeList: l}}, err)

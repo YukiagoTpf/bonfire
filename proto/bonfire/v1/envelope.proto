@@ -75,6 +75,8 @@ message Envelope {
     CommandList command_list = 264;
     ListChanges list_changes = 265;
     ChangeList change_list = 266;
+    ListFiles list_files = 267;
+    FileList file_list = 268;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

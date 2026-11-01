@@ -370,6 +370,18 @@ message ChangedFile {
   bool binary = 6;
 }
 
+// Files in the session's directory whose path has query, for "@" in the
+// message box (docs/ui-polish.md U7). Reply: FileList.
+message ListFiles {
+  SessionRef session = 1;
+  string query = 2;
+}
+
+message FileList {
+  // Relative to the session's directory, best match first.
+  repeated string paths = 1;
+}
+
 // ---------------------------------------------------------------------------
 // Push (docs/protocol.md §13)
 

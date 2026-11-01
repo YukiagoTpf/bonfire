@@ -18,6 +18,7 @@ import bonfire.v1.Item
 import bonfire.v1.ItemsRequest
 import bonfire.v1.ListChanges
 import bonfire.v1.ListCommands
+import bonfire.v1.ListFiles
 import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
 import bonfire.v1.ModelOption
@@ -257,6 +258,13 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         link.call(Envelope(list_changes = ListChanges(session = ref)), timeoutMs = 30_000).change_list to null
     } catch (e: HubError) {
         null to reason(e)
+    }
+
+    /** Files of the session's directory whose path has query, for "@" (docs/ui-polish.md U7). */
+    suspend fun listFiles(query: String): List<String> = try {
+        link.call(Envelope(list_files = ListFiles(session = ref, query = query))).file_list?.paths.orEmpty()
+    } catch (_: HubError) {
+        emptyList()
     }
 
     /** The slash commands to offer, asked for once (docs/features.md §3.7); null until they come. */

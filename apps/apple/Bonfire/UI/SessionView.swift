@@ -297,6 +297,13 @@ private struct Composer: View {
     @State private var camera = false
 
     private var typed: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What follows an "@" at the end of the text (at its start or after a space).
+    private var atQuery: String? {
+        guard let r = text.range(of: #"@[^\s@]*$"#, options: .regularExpression) else { return nil }
+        if r.lowerBound > text.startIndex && !text[text.index(before: r.lowerBound)].isWhitespace { return nil }
+        return String(text[r].dropFirst())
+    }
+
     /// What follows the slash while a slash command is typed, before any space.
     private var slashQuery: String? {
         text.hasPrefix("/") && !text.contains(where: \.isWhitespace) ? String(text.dropFirst()) : nil
@@ -326,6 +333,15 @@ private struct Composer: View {
                                 send()
                             }
                             .task { await model.loadCommands() }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        // Typing "@": the directory's files to pick from.
+                        if let q = atQuery, !sending {
+                            FilePalette(model: model, query: q) { path in
+                                if let r = text.range(of: #"@[^\s@]*$"#, options: .regularExpression) {
+                                    text.replaceSubrange(r, with: "@" + path + " ")
+                                }
+                            }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
@@ -385,6 +401,7 @@ private struct Composer: View {
         .animation(.snappy, value: note)
         .animation(.snappy, value: model.suggestion)
         .animation(.snappy, value: slashQuery == nil)
+        .animation(.snappy, value: atQuery == nil)
         .animation(.snappy, value: files.map(\.id))
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, picked in

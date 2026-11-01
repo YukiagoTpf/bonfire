@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -125,7 +129,10 @@ fun HomeScreen(
     if (updates) UpdateDialog(updater) { updates = false }
     // Machines whose ended sessions are unfolded.
     val showEnded = remember { mutableStateMapOf<String, Boolean>() }
+    var filter by rememberSaveable { mutableStateOf(SessionFilter.ALL) }
     val p = palette
+    val allSessions = states.flatMap { it.fleet.sortedSessions() }
+    val counts = SessionFilter.entries.associateWith { f -> allSessions.count(f::matches) }
 
     val cards = states.flatMap { h -> h.fleet.pending.map { h to it } }
     val listState = rememberLazyListState()
@@ -152,7 +159,10 @@ fun HomeScreen(
                     item(key = "banner-${h.account.hubId}") { Banner(msg, Modifier.animateItem()) }
                 }
             }
-            if (cards.isNotEmpty()) {
+            if (allSessions.isNotEmpty()) {
+                item(key = "filters") { Filters(filter, counts, Modifier.animateItem()) { filter = it } }
+            }
+            if (cards.isNotEmpty() && (filter == SessionFilter.ALL || filter == SessionFilter.NEEDS_YOU)) {
                 item(key = "needs-you") {
                     SectionHeader("需要你处理", Modifier.animateItem()) { CountBadge(cards.size, StatePalette.needsYou.dot) }
                 }
@@ -174,11 +184,13 @@ fun HomeScreen(
                 val byMachine = h.fleet.sortedSessions().groupBy { it.ref?.machine_id.orEmpty() }
                 val machines = h.fleet.machines.values.sortedWith(compareBy({ !it.online }, { it.name }))
                 for (m in machines) {
-                    val sessions = byMachine[m.machine_id].orEmpty()
+                    val sessions = byMachine[m.machine_id].orEmpty().filter(filter::matches)
+                    // Filtered, only machines with such sessions show, all of them unfolded.
+                    if (filter != SessionFilter.ALL && sessions.isEmpty()) continue
                     // Ended sessions pile up; they wait folded at the bottom.
                     val (ended, running) = sessions.partition { it.host_status == HostStatus.HOST_STATUS_NOT_RUNNING }
                     val fold = "${h.account.hubId}-${m.machine_id}"
-                    val unfolded = showEnded[fold] == true
+                    val unfolded = showEnded[fold] == true || filter != SessionFilter.ALL
                     val rows = running + if (unfolded) ended else emptyList()
                     item(key = "m-$fold") {
                         val envs = h.fleet.envs.values.filter { it.machine_id == m.machine_id }.map { it.env_id to it.status }
@@ -195,12 +207,12 @@ fun HomeScreen(
                     items(rows, key = { "s-${h.account.hubId}-${it.ref.key()}" }) { s ->
                         val i = rows.indexOf(s)
                         SessionRow(
-                            s, now, first = i == 0, last = i == rows.lastIndex && ended.isEmpty(),
+                            s, now, first = i == 0, last = i == rows.lastIndex && (ended.isEmpty() || filter != SessionFilter.ALL),
                             selected = selected == "${h.account.hubId}|${s.ref.key()}",
                             modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy()),
                         ) { onOpen(h.account.hubId, s.ref.key()) }
                     }
-                    if (ended.isNotEmpty()) {
+                    if (ended.isNotEmpty() && filter == SessionFilter.ALL) {
                         item(key = "ended-$fold") {
                             EndedRow(ended.size, unfolded, first = rows.isEmpty(), modifier = Modifier.animateItem()) { showEnded[fold] = !unfolded }
                         }
@@ -216,6 +228,26 @@ fun HomeScreen(
                 }
             }
             item(key = "end") { Spacer(Modifier.navigationBarsPadding()) }
+        }
+    }
+}
+
+/** All, needs you, working, done and unseen, with how many (docs/ui-polish.md U8); an empty kind can't be picked. */
+@Composable
+private fun Filters(filter: SessionFilter, counts: Map<SessionFilter, Int>, modifier: Modifier = Modifier, onPick: (SessionFilter) -> Unit) {
+    // Back to all once the kind picked runs out.
+    LaunchedEffect(filter, counts[filter]) { if (filter != SessionFilter.ALL && counts[filter] == 0) onPick(SessionFilter.ALL) }
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = Space.s),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        for (f in SessionFilter.entries) {
+            val n = counts[f] ?: 0
+            FilterChip(
+                selected = f == filter, onClick = { onPick(f) },
+                enabled = f == SessionFilter.ALL || n > 0 || f == filter,
+                label = { Text(if (f == SessionFilter.ALL || n == 0) f.label else "${f.label} $n") },
+            )
         }
     }
 }

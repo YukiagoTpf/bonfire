@@ -19,6 +19,7 @@ struct HomeView: View {
     var sidebar = false
 
     @State private var query = ""
+    @State private var filter = SessionFilter.all
 
     private var cards: [(Hub, Interaction)] {
         hubs.hubs.flatMap { h in h.fleet.pending.map { (h, $0) } }
@@ -51,19 +52,23 @@ struct HomeView: View {
                     }
                 }
             }
-            needsYou
+            filters
+            if filter == .all || filter == .needsYou { needsYou }
             ForEach(hubs.hubs) { h in
                 ForEach(machines(h), id: \.machineID) { m in
-                    MachineSection(hub: h, machine: m, query: query, multiHub: hubs.hubs.count > 1, hubs: hubs)
+                    MachineSection(hub: h, machine: m, query: query, filter: filter, multiHub: hubs.hubs.count > 1, hubs: hubs)
                 }
             }
         }
         .modifier(ListLook(sidebar: sidebar))
         .animation(.smooth, value: shape)
+        .animation(.smooth, value: filter)
         .overlay {
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 ContentUnavailableView("还没有电脑", systemImage: "desktopcomputer",
                                        description: Text("在电脑上运行 bonfire kindle 把它加进来。"))
+            } else if filter != .all && count(filter) == 0 {
+                ContentUnavailableView("没有\(filter.label)的会话", systemImage: "line.3.horizontal.decrease")
             }
         }
         .navigationTitle("Bonfire")
@@ -93,6 +98,31 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    /// All, needs you, working, done and unseen, with how many
+    /// (docs/ui-polish.md U8). A segmented control: search scopes would
+    /// only show while searching.
+    @ViewBuilder private var filters: some View {
+        if hubs.hubs.contains(where: { !$0.fleet.sessions.isEmpty }) {
+            Section {
+                Picker("筛选", selection: $filter) {
+                    ForEach(SessionFilter.allCases, id: \.self) { f in
+                        let n = count(f)
+                        Text(f == .all || n == 0 ? f.label : "\(f.label) \(n)").tag(f)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+            .listSectionSpacing(.compact)
+        }
+    }
+
+    private func count(_ f: SessionFilter) -> Int {
+        hubs.hubs.reduce(0) { n, h in n + h.fleet.sessions.values.filter(f.matches).count }
     }
 
     private var subtitle: String {
@@ -171,6 +201,7 @@ private struct MachineSection: View {
     let hub: Hub
     let machine: Bonfire_V1_Machine
     let query: String
+    let filter: SessionFilter
     let multiHub: Bool
     let hubs: Hubs
 
@@ -180,15 +211,16 @@ private struct MachineSection: View {
         let sessions = hub.fleet.sortedSessions.filter { $0.ref.machineID == machine.machineID && matches($0) }
         let running = sessions.filter { $0.hostStatus != .notRunning }
         let ended = sessions.filter { $0.hostStatus == .notRunning }
-        if query.isEmpty || !sessions.isEmpty {
+        let narrowed = !query.isEmpty || filter != .all
+        if !narrowed || !sessions.isEmpty {
             Section {
                 if sessions.isEmpty {
                     Text("没有会话").font(.subheadline).foregroundStyle(.tertiary)
                 }
                 ForEach(running, id: \.ref.key) { row($0) }
                 if !ended.isEmpty {
-                    // Searching shows them all.
-                    DisclosureGroup(isExpanded: query.isEmpty ? $showEnded : .constant(true)) {
+                    // Searching or filtering shows them all.
+                    DisclosureGroup(isExpanded: narrowed ? .constant(true) : $showEnded) {
                         ForEach(ended, id: \.ref.key) { row($0) }
                     } label: {
                         Text(showEnded ? "未运行的会话" : "还有 \(ended.count) 个未运行")
@@ -206,7 +238,8 @@ private struct MachineSection: View {
     }
 
     private func matches(_ s: SessionSummary) -> Bool {
-        query.isEmpty || [s.displayTitle, s.workspaceName, s.cwd, s.lastText].contains { $0.localizedCaseInsensitiveContains(query) }
+        filter.matches(s)
+            && (query.isEmpty || [s.displayTitle, s.workspaceName, s.cwd, s.lastText].contains { $0.localizedCaseInsensitiveContains(query) })
     }
 
     private func row(_ s: SessionSummary) -> some View {

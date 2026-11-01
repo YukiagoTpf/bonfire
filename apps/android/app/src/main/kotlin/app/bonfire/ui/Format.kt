@@ -15,6 +15,16 @@ fun stateLabel(s: SessionState): String = when (s) {
     else -> "未知"
 }
 
+/** The home list's filter by state (docs/ui-polish.md U8). */
+enum class SessionFilter(val state: SessionState?) {
+    ALL(null), NEEDS_YOU(SessionState.SESSION_STATE_NEEDS_YOU), WORKING(SessionState.SESSION_STATE_WORKING),
+    UNREAD(SessionState.SESSION_STATE_UNREAD);
+
+    val label get() = state?.let(::stateLabel) ?: "全部"
+
+    fun matches(s: SessionSummary) = state == null || s.state == state
+}
+
 fun cardKind(ix: Interaction): String = when {
     ix.question != null -> "提问"
     ix.plan != null -> "计划审批"

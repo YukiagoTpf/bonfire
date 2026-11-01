@@ -12,6 +12,24 @@ func stateLabel(_ s: SessionState) -> String {
     }
 }
 
+/// The home list's filter by state (docs/ui-polish.md U8).
+enum SessionFilter: CaseIterable, Hashable {
+    case all, needsYou, working, unread
+
+    var state: SessionState? {
+        switch self {
+        case .all: nil
+        case .needsYou: .needsYou
+        case .working: .working
+        case .unread: .unread
+        }
+    }
+
+    var label: String { state.map(stateLabel) ?? "全部" }
+
+    func matches(_ s: Bonfire_V1_SessionSummary) -> Bool { state.map { s.state == $0 } ?? true }
+}
+
 extension Bonfire_V1_SessionSummary {
     /// The session's name: its title, else the last part of its directory.
     var displayTitle: String {

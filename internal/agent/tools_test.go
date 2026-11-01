@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLineDelta(t *testing.T) {
 	for _, c := range []struct {
@@ -31,5 +34,35 @@ func TestBrief(t *testing.T) {
 	}
 	if got := Brief("abcdef", 4); got != "abc…" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestEditDiff(t *testing.T) {
+	old := "a\nb\nc\nd\ne\nf\ng\nh\ni\nj"
+	new := "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\nk"
+	want := " a\n-b\n+B\n c\n d\n e\n@@\n h\n i\n j\n+k"
+	if got := EditDiff(old, new); got != want {
+		t.Fatalf("EditDiff:\n%s\nwant:\n%s", got, want)
+	}
+	if got := EditDiff("x\ny", "x\nz\ny"); got != " x\n+z\n y" {
+		t.Fatalf("insert: %q", got)
+	}
+	if got := JoinDiffs(AddedDiff("one\ntwo\n"), "", RemovedDiff("gone")); got != "+one\n+two\n@@\n-gone" {
+		t.Fatalf("joined: %q", got)
+	}
+}
+
+func TestUnifiedDiff(t *testing.T) {
+	got := UnifiedDiff("--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n a\n-b\n+B\n+c\n\\ No newline at end of file\n")
+	if want := "@@ -1,2 +1,3 @@\n a\n-b\n+B\n+c"; got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+}
+
+func TestCutDiff(t *testing.T) {
+	long := strings.Repeat("+0123456789\n", 3000)
+	got := cutDiff(long)
+	if len(got) > maxDiff+3 || !strings.HasSuffix(got, "\n@@") || !strings.HasPrefix(got, "+0123456789\n") {
+		t.Fatalf("cut to %d bytes, ends %q", len(got), got[len(got)-10:])
 	}
 }

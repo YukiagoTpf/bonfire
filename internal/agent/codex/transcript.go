@@ -475,11 +475,12 @@ func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
 			t := agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: p, Path: p}
 			switch c.Type {
 			case "add":
-				t.Added = agent.Lines(c.Content)
+				t.Added, t.Diff = agent.Lines(c.Content), agent.AddedDiff(c.Content)
 			case "delete":
-				t.Removed = agent.Lines(c.Content)
+				t.Removed, t.Diff = agent.Lines(c.Content), agent.RemovedDiff(c.Content)
 			default:
 				t.Added, t.Removed = agent.DiffDelta(c.UnifiedDiff)
+				t.Diff = agent.UnifiedDiff(c.UnifiedDiff)
 			}
 			input := c.UnifiedDiff
 			if input == "" {

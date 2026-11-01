@@ -9,6 +9,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.em
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.palette
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
+import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
@@ -16,7 +19,8 @@ import com.mikepenz.markdown.m3.markdownTypography
 /**
  * An answer or plan in Markdown, on the app's type scale: headings stay
  * near the body size (the library's defaults are display sizes), inline
- * code is the body in monospace on a light well.
+ * code is the body in monospace on a light well, code blocks are ours
+ * ([CodeBlock]).
  */
 @Composable
 fun MarkdownText(text: String, modifier: Modifier = Modifier, small: Boolean = false, color: Color = Color.Unspecified) {
@@ -34,6 +38,10 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, small: Boolean = f
             table = body,
         ),
         colors = markdownColor(text = color.takeOrElse { p.text }, codeBackground = p.well, inlineCodeBackground = p.well, dividerColor = p.separator),
+        components = markdownComponents(
+            codeFence = { m -> MarkdownCodeFence(m.content, m.node, m.typography.code) { code, language, _ -> CodeBlock(code, language) } },
+            codeBlock = { m -> MarkdownCodeBlock(m.content, m.node, m.typography.code) { code, language, _ -> CodeBlock(code, language) } },
+        ),
     )
 }
 

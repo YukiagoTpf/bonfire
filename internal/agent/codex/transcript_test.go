@@ -83,3 +83,24 @@ func TestTranscriptIncremental(t *testing.T) {
 		t.Fatalf("%d + %d items", len(b1.Items), len(b2.Items))
 	}
 }
+
+func TestFileChangeDiffs(t *testing.T) {
+	line := `{"timestamp":"2026-11-01T14:00:00.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"fc1","status":"completed","changes":{` +
+		`"a.go":{"type":"update","unified_diff":"--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,2 @@\n x\n-y\n+z\n"},` +
+		`"b.txt":{"type":"add","content":"one\ntwo\n"}}}}}` + "\n"
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	os.WriteFile(path, []byte(line), 0o644)
+	b, err := OpenTranscript(path, "", "").Read(1 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs := map[string]string{}
+	for _, it := range b.Items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE {
+			diffs[it.FilePath] = it.Diff
+		}
+	}
+	if diffs["a.go"] != "@@ -1,2 +1,2 @@\n x\n-y\n+z" || diffs["b.txt"] != "+one\n+two" {
+		t.Fatalf("diffs %q", diffs)
+	}
+}

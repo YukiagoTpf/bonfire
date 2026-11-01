@@ -420,8 +420,9 @@ private struct ToolCall: View {
 
     var body: some View {
         let failed = result?.isError == true
-        // Commands' output is worth a glance; a file's content is not.
-        let showResult = open || failed || (use.toolKind == .run && result != nil)
+        // Commands' output is worth a glance; a file's content is not, nor
+        // an edit's "updated successfully" under its diff.
+        let showResult = failed || (use.toolKind == .run && result != nil) || (open && use.diff.isEmpty)
         let ms = result.map { $0.tsMs > 0 && use.tsMs > 0 ? $0.tsMs - use.tsMs : 0 } ?? 0
         let about = relPath(use.toolSummary, cwd)
         VStack(alignment: .leading, spacing: 4) {
@@ -437,7 +438,9 @@ private struct ToolCall: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if open && !use.toolInput.isEmpty && use.toolInput != use.toolSummary {
+            if open && !use.diff.isEmpty {
+                DiffView(diff: use.diff)
+            } else if open && !use.toolInput.isEmpty && use.toolInput != use.toolSummary {
                 Text(use.toolInput).font(.mono).foregroundStyle(.secondary).lineLimit(12)
             }
             if showResult, let r = result, !r.text.isEmpty {

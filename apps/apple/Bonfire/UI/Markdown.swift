@@ -41,14 +41,34 @@ struct Markdown: View {
                 Text(inline(s)).font(font).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
-        case .code(let s):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(s).font(.mono).fixedSize()
-                    .padding(10)
-            }
-            .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
+        case .code(let s, let language):
+            CodeBlock(code: s, language: language)
+        case .table(let rows):
+            table(rows)
         case .rule:
             Divider()
+        }
+    }
+
+    /// A table on a grid, scrolling sideways when wide; the first row is
+    /// its header.
+    private func table(_ rows: [[String]]) -> some View {
+        let n = rows.map(\.count).max() ?? 0
+        return ScrollView(.horizontal, showsIndicators: false) {
+            SwiftUI.Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                    GridRow(alignment: .firstTextBaseline) {
+                        ForEach(0..<n, id: \.self) { c in
+                            Text(inline(c < row.count ? row[c] : ""))
+                                .font(i == 0 ? font.weight(.semibold) : font)
+                                .frame(maxWidth: 260, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if i == 0 { Divider().gridCellUnsizedAxes(.horizontal) }
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -78,8 +98,10 @@ enum MarkdownBlock: Equatable {
     case paragraph(String)
     case list([Row])
     case quote(String)
-    /// Fenced code and tables, kept as typed.
-    case code(String)
+    /// Fenced code, kept as typed, and the language its fence names.
+    case code(String, language: String)
+    /// Cells by row, the header first.
+    case table([[String]])
     case rule
 
     static func parse(_ text: String) -> [MarkdownBlock] {
@@ -89,19 +111,20 @@ enum MarkdownBlock: Equatable {
         var quote: [String] = []
         var table: [String] = []
         var fence: [String]?
+        var language = ""
 
         func flush() {
             if !para.isEmpty { out.append(.paragraph(para.joined(separator: "\n"))); para = [] }
             if !rows.isEmpty { out.append(.list(rows)); rows = [] }
             if !quote.isEmpty { out.append(.quote(quote.joined(separator: "\n"))); quote = [] }
-            if !table.isEmpty { out.append(.code(table.joined(separator: "\n"))); table = [] }
+            if !table.isEmpty { out.append(tableBlock(table)); table = [] }
         }
 
         for line in text.components(separatedBy: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
             if var f = fence {
                 if t.hasPrefix("```") {
-                    out.append(.code(f.joined(separator: "\n")))
+                    out.append(.code(f.joined(separator: "\n"), language: language))
                     fence = nil
                 } else {
                     f.append(line)
@@ -109,7 +132,12 @@ enum MarkdownBlock: Equatable {
                 }
                 continue
             }
-            if t.hasPrefix("```") { flush(); fence = []; continue }
+            if t.hasPrefix("```") {
+                flush()
+                fence = []
+                language = String(t.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                continue
+            }
             if t.isEmpty { flush(); continue }
             if t.hasPrefix("|") { if table.isEmpty { flush() }; table.append(t); continue }
             if !table.isEmpty { flush() }
@@ -134,9 +162,33 @@ enum MarkdownBlock: Equatable {
             if !rows.isEmpty || !quote.isEmpty { flush() }
             para.append(line)
         }
-        if let f = fence { out.append(.code(f.joined(separator: "\n"))) }
+        if let f = fence { out.append(.code(f.joined(separator: "\n"), language: language)) }
         flush()
         return out
+    }
+
+    /// Rows of `| a | b |`, without the `|---|` line under the header. Not
+    /// a table without that line: kept as typed.
+    private static func tableBlock(_ lines: [String]) -> MarkdownBlock {
+        func cells(_ l: String) -> [String] {
+            var t = l.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("|") { t.removeFirst() }
+            if t.hasSuffix("|") && !t.hasSuffix("\\|") { t.removeLast() }
+            // Pipes inside code or escaped stay in the cell.
+            var out: [String] = [], cur = "", code = false, prev: Character = " "
+            for ch in t {
+                if ch == "`" { code.toggle() }
+                if ch == "|" && !code && prev != "\\" { out.append(cur.trimmingCharacters(in: .whitespaces)); cur = "" } else { cur.append(ch) }
+                prev = ch
+            }
+            out.append(cur.trimmingCharacters(in: .whitespaces))
+            return out
+        }
+        let rows = lines.map(cells)
+        guard rows.count >= 2, rows[1].allSatisfy({ $0.range(of: #"^:?-{1,}:?$"#, options: .regularExpression) != nil }) else {
+            return .code(lines.joined(separator: "\n"), language: "")
+        }
+        return .table([rows[0]] + rows.dropFirst(2))
     }
 
     private static func heading(_ t: String) -> MarkdownBlock? {

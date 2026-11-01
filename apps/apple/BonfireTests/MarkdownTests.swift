@@ -31,4 +31,13 @@ struct MarkdownTests {
         // The hair space goes outside the bold only.
         #expect(CJKEmphasis.fix("**图标：**6") == "**图标：**\u{200A}6")
     }
+
+    @Test func codeAndTables() {
+        let md = "```go\nfunc main() {}\n```\n\n| 文件 | 改动 |\n| --- | ---: |\n| `a|b.go` | +3 −2 |\n\n| not | a table |"
+        #expect(MarkdownBlock.parse(md) == [
+            .code("func main() {}", language: "go"),
+            .table([["文件", "改动"], ["`a|b.go`", "+3 −2"]]),
+            .code("| not | a table |", language: ""),
+        ])
+    }
 }

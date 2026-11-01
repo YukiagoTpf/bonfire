@@ -1383,6 +1383,15 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
     set {_uniqueStorage()._attachments = newValue}
   }
 
+  /// For ITEM_KIND_TOOL_USE that changes a file, set by the agent adapter:
+  /// the change, one line per line: "+" added, "-" removed, " " unchanged
+  /// around them; a line starting "@@" stands for lines left out (it may
+  /// carry a unified diff's hunk header). Cut at 24 KB, ending in "@@".
+  public var diff: String {
+    get {_storage._diff}
+    set {_uniqueStorage()._diff = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3097,7 +3106,7 @@ nonisolated extension Bonfire_V1_Image: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Item"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0")
 
   fileprivate class _StorageClass {
     var _seq: UInt64 = 0
@@ -3123,6 +3132,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _linesRemoved: UInt32 = 0
     var _compaction: Bonfire_V1_Compaction? = nil
     var _attachments: [Bonfire_V1_Attachment] = []
+    var _diff: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3156,6 +3166,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _linesRemoved = source._linesRemoved
       _compaction = source._compaction
       _attachments = source._attachments
+      _diff = source._diff
     }
   }
 
@@ -3197,6 +3208,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 21: try { try decoder.decodeSingularUInt32Field(value: &_storage._linesRemoved) }()
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._compaction) }()
         case 23: try { try decoder.decodeRepeatedMessageField(value: &_storage._attachments) }()
+        case 24: try { try decoder.decodeSingularStringField(value: &_storage._diff) }()
         default: break
         }
       }
@@ -3278,6 +3290,9 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       if !_storage._attachments.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._attachments, fieldNumber: 23)
       }
+      if !_storage._diff.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._diff, fieldNumber: 24)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3310,6 +3325,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._linesRemoved != rhs_storage._linesRemoved {return false}
         if _storage._compaction != rhs_storage._compaction {return false}
         if _storage._attachments != rhs_storage._attachments {return false}
+        if _storage._diff != rhs_storage._diff {return false}
         return true
       }
       if !storagesAreEqual {return false}

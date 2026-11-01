@@ -329,6 +329,11 @@ message Item {
   // paths (docs/features.md §4.2); the note naming them is cut from text.
   // For a tool result: files the agent sent with `bonfire share` (§4.4).
   repeated Attachment attachments = 23;
+  // For ITEM_KIND_TOOL_USE that changes a file, set by the agent adapter:
+  // the change, one line per line: "+" added, "-" removed, " " unchanged
+  // around them; a line starting "@@" stands for lines left out (it may
+  // carry a unified diff's hunk header). Cut at 24 KB, ending in "@@".
+  string diff = 24;
 }
 
 // A file on its way between a phone and an agent (docs/features.md §4).

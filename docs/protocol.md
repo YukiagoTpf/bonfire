@@ -239,6 +239,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `text` | 正文。hub 截断过的话，带 `full_size`（全文字节数），全文另取 |
 | `tool_use_id`、`tool_name`、`tool_input` | 工具调用和结果靠 `tool_use_id` 配对 |
 | `tool_kind`、`tool_summary`、`file_path`、`lines_added`、`lines_removed` | 工具调用是干什么的，由 agent 适配器认出来：种类（读文件、改文件、跑命令、搜代码、上网、子 agent、待办、其它），一句话说明（命令、路径、搜索词），读或改的文件，改动加减的行数 |
+| `diff` | 改文件的工具调用改了什么，由 agent 适配器算好，App 直接画成红绿行：每行一个记号，`+` 加的、`-` 删的、空格是前后没改的（只留改动前后各 3 行）；`@@` 开头的一行表示中间省掉了没改的行（Codex 的补丁会带原来的位置，如 `@@ -12,7 +12,8 @@`）。Claude 的 Edit、MultiEdit、Write，Codex 的补丁，Pi 的 edit、write 都有。新建的文件整个算加的。最多 24 KB，截断时最后一行是 `@@` |
 | `ts` | 时间 |
 | `source` | 在 agent 对话记录里的位置，排查问题用 |
 | `image` | `kind` 是 `image` 时：类型、大小、尺寸、`blob_id`。daemon 读得到图的内容时才有 `blob_id`，用 `GET /v1/blobs/{id}` 取（第 3.4 节） |

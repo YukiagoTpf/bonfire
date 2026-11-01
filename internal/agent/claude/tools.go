@@ -35,14 +35,19 @@ func describeTool(name string, input json.RawMessage) agent.Tool {
 	case "Edit":
 		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.FilePath, Path: in.FilePath}
 		t.Added, t.Removed = agent.LineDelta(in.OldString, in.NewString)
+		t.Diff = agent.EditDiff(in.OldString, in.NewString)
 	case "MultiEdit":
 		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.FilePath, Path: in.FilePath}
+		var diffs []string
 		for _, e := range in.Edits {
 			a, r := agent.LineDelta(e.OldString, e.NewString)
 			t.Added, t.Removed = t.Added+a, t.Removed+r
+			diffs = append(diffs, agent.EditDiff(e.OldString, e.NewString))
 		}
+		t.Diff = agent.JoinDiffs(diffs...)
 	case "Write":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.FilePath, Path: in.FilePath, Added: agent.Lines(in.Content)}
+		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.FilePath, Path: in.FilePath, Added: agent.Lines(in.Content),
+			Diff: agent.AddedDiff(in.Content)}
 	case "NotebookEdit":
 		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.NotebookPath, Path: in.NotebookPath}
 	case "Bash", "PowerShell":

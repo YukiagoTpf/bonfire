@@ -424,8 +424,9 @@ private fun ToolCall(use: Item, result: Item?, cwd: String) {
     val p = palette
     var open by remember { mutableStateOf(false) }
     val failed = result?.is_error == true
-    // Commands' output is worth a glance; a file's content is not.
-    val showResult = open || failed || (use.tool_kind == ToolKind.TOOL_KIND_RUN && result != null)
+    // Commands' output is worth a glance; a file's content is not, nor an
+    // edit's "updated successfully" under its diff.
+    val showResult = failed || (use.tool_kind == ToolKind.TOOL_KIND_RUN && result != null) || (open && use.diff.isEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(
             Modifier.clip(RoundedCornerShape(Radius.badge)).clickable { open = !open }.padding(vertical = 2.dp),
@@ -442,7 +443,9 @@ private fun ToolCall(use: Item, result: Item?, cwd: String) {
             val ms = if (result != null && result.ts_ms > 0 && use.ts_ms > 0) result.ts_ms - use.ts_ms else 0
             if (ms >= 1_000) Text(duration(ms), style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
         }
-        if (open && use.tool_input.isNotBlank() && use.tool_input != use.tool_summary) {
+        if (open && use.diff.isNotEmpty()) {
+            DiffView(use.diff)
+        } else if (open && use.tool_input.isNotBlank() && use.tool_input != use.tool_summary) {
             Text(use.tool_input, style = Mono, color = p.textSecondary, maxLines = 12, overflow = TextOverflow.Ellipsis)
         }
         if (showResult && result != null && result.text.isNotBlank()) {

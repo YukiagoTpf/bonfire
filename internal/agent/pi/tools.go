@@ -32,16 +32,21 @@ func describeTool(name string, input json.RawMessage) agent.Tool {
 		return agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: in.Command}
 	case "edit":
 		t := agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.Path, Path: in.Path}
+		var diffs []string
 		if in.OldText != "" || in.NewText != "" {
 			t.Added, t.Removed = agent.LineDelta(in.OldText, in.NewText)
+			diffs = append(diffs, agent.EditDiff(in.OldText, in.NewText))
 		}
 		for _, e := range in.Edits {
 			a, r := agent.LineDelta(e.OldText, e.NewText)
 			t.Added, t.Removed = t.Added+a, t.Removed+r
+			diffs = append(diffs, agent.EditDiff(e.OldText, e.NewText))
 		}
+		t.Diff = agent.JoinDiffs(diffs...)
 		return t
 	case "write":
-		return agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.Path, Path: in.Path, Added: agent.Lines(in.Content)}
+		return agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.Path, Path: in.Path, Added: agent.Lines(in.Content),
+			Diff: agent.AddedDiff(in.Content)}
 	case "grep", "find":
 		return agent.Tool{Kind: pb.ToolKind_TOOL_KIND_SEARCH, Summary: in.Pattern}
 	case "ls":

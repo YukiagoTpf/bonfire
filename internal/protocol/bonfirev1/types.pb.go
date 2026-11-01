@@ -2166,7 +2166,12 @@ type Item struct {
 	// For user text: files sent with it from a phone, which the agent got as
 	// paths (docs/features.md §4.2); the note naming them is cut from text.
 	// For a tool result: files the agent sent with `bonfire share` (§4.4).
-	Attachments   []*Attachment `protobuf:"bytes,23,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	Attachments []*Attachment `protobuf:"bytes,23,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	// For ITEM_KIND_TOOL_USE that changes a file, set by the agent adapter:
+	// the change, one line per line: "+" added, "-" removed, " " unchanged
+	// around them; a line starting "@@" stands for lines left out (it may
+	// carry a unified diff's hunk header). Cut at 24 KB, ending in "@@".
+	Diff          string `protobuf:"bytes,24,opt,name=diff,proto3" json:"diff,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2360,6 +2365,13 @@ func (x *Item) GetAttachments() []*Attachment {
 		return x.Attachments
 	}
 	return nil
+}
+
+func (x *Item) GetDiff() string {
+	if x != nil {
+		return x.Diff
+	}
+	return ""
 }
 
 // A file on its way between a phone and an agent (docs/features.md §4).
@@ -4468,7 +4480,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\ablob_id\x18\x02 \x01(\tR\x06blobId\x12\x14\n" +
 	"\x05width\x18\x03 \x01(\rR\x05width\x12\x16\n" +
 	"\x06height\x18\x04 \x01(\rR\x06height\x12\x12\n" +
-	"\x04size\x18\x05 \x01(\x04R\x04size\"\x84\x06\n" +
+	"\x04size\x18\x05 \x01(\x04R\x04size\"\x98\x06\n" +
 	"\x04Item\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12(\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x14.bonfire.v1.ItemKindR\x04kind\x12$\n" +
@@ -4499,7 +4511,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"compaction\x18\x16 \x01(\v2\x16.bonfire.v1.CompactionR\n" +
 	"compaction\x128\n" +
-	"\vattachments\x18\x17 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\"\xa1\x01\n" +
+	"\vattachments\x18\x17 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\x12\x12\n" +
+	"\x04diff\x18\x18 \x01(\tR\x04diff\"\xa1\x01\n" +
 	"\n" +
 	"Attachment\x12\x17\n" +
 	"\ablob_id\x18\x01 \x01(\tR\x06blobId\x12\x12\n" +

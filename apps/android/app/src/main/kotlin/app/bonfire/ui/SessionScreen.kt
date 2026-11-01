@@ -517,6 +517,14 @@ private fun Composer(
                     Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
                 )
             }
+            // Typing a slash command: the agent's commands to pick from.
+            val slash = text.takeIf { it.startsWith("/") && it.none(Char::isWhitespace) }?.drop(1)
+            AnimatedVisibility(slash != null && files.isEmpty() && !sending, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                LaunchedEffect(Unit) { model.loadCommands() }
+                CommandPalette(model.commands, slash.orEmpty(), Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s)) { name ->
+                    send(message = "/$name")
+                }
+            }
             // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
             val offer = suggestion.takeIf { !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
             AnimatedVisibility(offer.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {

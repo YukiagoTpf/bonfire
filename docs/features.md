@@ -140,15 +140,17 @@
 
 ### 3.7 斜杠命令
 
-手机上不打斜杠命令，给一个**命令面板**：按 agent 列常用的，点一下就发。选择器之类的界面弹出来时，按读屏卡片处理。
+手机上不打斜杠命令，给一个**命令面板**：在输入框里打「/」，上方列出这个 agent 的命令，接着打字就筛（名字里含这几个字的，开头对上的排前面），点一下就发。选择器之类的界面弹出来时，按读屏卡片处理。2026-11-02 做完（P1 第一项）。
 
 | agent | 放进面板的 |
 | --- | --- |
-| Claude Code | `/clear`、`/compact`、`/model`、`/effort`、`/plan`、`/usage`、`/context`、`/rewind`、`/review`；项目和用户的技能、自定义命令（daemon 从 `.claude/` 里列出来） |
-| Codex | `/new`、`/compact`、`/model`、`/permissions`、`/plan`、`/status`、`/diff`、`/review` |
-| Pi | `/new`、`/compact`、`/model`、`/thinking`、`/session`、`/tree` |
+| Claude Code | `/compact`、`/context`、`/usage`、`/model`、`/effort`、`/review`、`/rewind`、`/init`；然后是技能（`.claude/skills/*/SKILL.md`）、自定义命令（`.claude/commands/**/*.md`，子目录用「:」连起来），项目的和用户的都列，同名时项目的优先 |
+| Codex | `/compact`、`/status`、`/model`、`/permissions`、`/diff`、`/review`、`/init`；然后是用户的自定义提示（`~/.codex/prompts/*.md`，叫 `/prompts:名字`） |
+| Pi | `/compact`、`/model`、`/session`、`/tree` |
 
-待验证：斜杠命令用括号粘贴（Bonfire 发消息的方式）送进去时，三家是不是都当命令处理。不是的话，命令面板改成逐字打。
+- 新对话的命令（Claude 的 `/clear`、Codex 和 Pi 的 `/new`）不放：新对话走欢迎页（第 3.11 节）。
+- 列表由 daemon 现读（`ListCommands`，`protocol.md` 第 8 节），说明取文件开头的 `description`，没有就取第一行。每个会话页问一次。
+- 实测（2026-11-02，Claude）：斜杠命令按 Bonfire 发消息的方式（括号粘贴再回车）送进去，Claude 当命令处理；自定义命令要在会话启动前就有，启动后新建的 Claude 不认（回「Unknown command」）。Codex、Pi 还没实测。
 
 ### 3.8 看 agent 的输出
 
@@ -486,7 +488,7 @@ P0 里的每一项 iOS 和 Android 一起做，界面各按各的平台（`archi
    6. 欢迎页：新对话和新建会话合成一个页面（第 3.11 节）。2026-11-01 用户定：放进 P0，不插队。**2026-11-01 做完**：两端的欢迎页，选模型、强度、权限，会话菜单的「新对话」进欢迎页、新开标签页；原来的 `/clear` 用户定了不要，拿掉了。
    - 网关上的模型（第 3.9 节「网关上的模型」）：2026-11-01 用户定放进 P0、不插队。不单独排一项，拆进上面几项里——自动发现和选择器里切换跟着第 2 项、选择器里没有的模型重开会话跟着第 3 项、欢迎页选模型跟着第 6 项。
 2. 界面第二批（`ui-polish.md` 第 2 节）。2026-11-01 开始，顺序 U4 → U11 → U8 → U7；U4、U11、U8、U7 做完，第二批完成。U7 的 `/` 命令面板、`@` 文件补全分别跟着 P1、P2 做。
-3. P1，穿插界面第三批。
+3. P1，穿插界面第三批。2026-11-02 开始：命令面板做完；待办清单先放着（这台机器上的 Claude Code 2.1.308 没有任务清单工具，TaskCreate、TodoWrite 都没有，对话记录里算不出清单）。
 4. P2，然后 M3（Telegram）、M4（系统集成）。
 
 插队的：

@@ -1,16 +1,21 @@
 package app.bonfire.data
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.bonfire.net.HubError
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
 import bonfire.v1.Attachment
-import bonfire.v1.Delivery
+import bonfire.v1.CommandOption
 import bonfire.v1.Compact
+import bonfire.v1.Delivery
 import bonfire.v1.EndSession
 import bonfire.v1.Envelope
 import bonfire.v1.Interrupt
 import bonfire.v1.Item
 import bonfire.v1.ItemsRequest
+import bonfire.v1.ListCommands
 import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
 import bonfire.v1.ModelOption
@@ -24,6 +29,7 @@ import bonfire.v1.Subscribe
 import bonfire.v1.Turn
 import bonfire.v1.TurnsPageRequest
 import bonfire.v1.Unsubscribe
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -32,7 +38,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.UUID
 
 /** What the session page shows. */
 data class SessionView(
@@ -243,6 +248,22 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         link.call(Envelope(list_models = ListModels(session = ref))).model_list?.models.orEmpty() to null
     } catch (e: HubError) {
         emptyList<ModelOption>() to reason(e)
+    }
+
+    /** The slash commands to offer, asked for once (docs/features.md §3.7); null until they come. */
+    var commands by mutableStateOf<List<CommandOption>?>(null)
+        private set
+    private var askingCommands = false
+
+    suspend fun loadCommands() {
+        if (commands != null || askingCommands) return
+        askingCommands = true
+        try {
+            commands = link.call(Envelope(list_commands = ListCommands(session = ref))).command_list?.commands.orEmpty()
+        } catch (_: HubError) {
+        } finally {
+            askingCommands = false
+        }
     }
 
     private suspend fun act(req: Envelope): String? = try {

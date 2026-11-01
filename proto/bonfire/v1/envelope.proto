@@ -71,6 +71,8 @@ message Envelope {
     RegisterPush register_push = 260;
     UnregisterPush unregister_push = 261;
     ClientState client_state = 262;
+    ListCommands list_commands = 263;
+    CommandList command_list = 264;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

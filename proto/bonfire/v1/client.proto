@@ -325,6 +325,24 @@ message ModelOption {
   bool relaunch = 5;
 }
 
+// The slash commands to offer for a session: the agent's common ones, its
+// custom commands and skills (docs/features.md §3.7). Reply: CommandList.
+message ListCommands {
+  SessionRef session = 1;
+}
+
+message CommandList {
+  repeated CommandOption commands = 1;
+}
+
+message CommandOption {
+  // As typed, without the slash: "compact", "review", "frontend:lint".
+  string name = 1;
+  string description = 2;
+  // "builtin", "custom" (a command file) or "skill".
+  string kind = 3;
+}
+
 // ---------------------------------------------------------------------------
 // Push (docs/protocol.md §13)
 

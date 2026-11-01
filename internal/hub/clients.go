@@ -193,6 +193,8 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return h.forward(m.MachineId, m.EnvId, req, callTimeout)
 		}
 		return h.forwardSession(b.ListModels.GetSession(), req)
+	case *pb.Envelope_ListCommands:
+		return h.forwardSession(b.ListCommands.GetSession(), req)
 	case *pb.Envelope_FetchFile:
 		if !canAnswer(c.dev.Role) {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not fetch files")

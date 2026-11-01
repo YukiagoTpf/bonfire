@@ -523,6 +523,20 @@ func (a *Actions) SourceItemFull(m *pb.SourceItemFull) (*pb.Item, error) {
 // FetchFile fetches a file an answer names, for a phone to look at
 // (docs/features.md §4.4): only a path the conversation wrote, only
 // images, videos and PDFs.
+// ListCommands lists the slash commands to offer for a session
+// (docs/features.md §3.7).
+func (a *Actions) ListCommands(m *pb.ListCommands) (*pb.CommandList, error) {
+	_, ad, ident, _ := a.env.lookup(m.GetSession().GetSessionId())
+	if ad == nil || ident == nil {
+		return nil, protocol.Errorf(protocol.CodeNotFound, "no such session")
+	}
+	c, ok := ad.(agent.Commands)
+	if !ok {
+		return &pb.CommandList{}, nil
+	}
+	return &pb.CommandList{Commands: c.Commands(ident.Cwd)}, nil
+}
+
 func (a *Actions) FetchFile(m *pb.FetchFile) (*pb.Attachment, error) {
 	_, ad, ident, _ := a.env.lookup(m.GetSession().GetSessionId())
 	if ad == nil || ident == nil || ident.Transcript == "" || a.env.files == nil {

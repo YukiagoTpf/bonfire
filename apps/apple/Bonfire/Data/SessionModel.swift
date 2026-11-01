@@ -313,6 +313,19 @@ final class SessionModel {
         }
     }
 
+    /// The slash commands to offer, asked for once (docs/features.md §3.7).
+    private(set) var commands: [Bonfire_V1_CommandOption]?
+    @ObservationIgnored private var askingCommands = false
+
+    func loadCommands() async {
+        guard commands == nil, !askingCommands else { return }
+        askingCommands = true
+        defer { askingCommands = false }
+        if let r = try? await link.call(.with { $0.listCommands = .with { $0.session = ref } }), case .commandList(let l) = r.body {
+            commands = l.commands
+        }
+    }
+
     private func act(_ req: Envelope) async -> String? {
         do {
             _ = try await link.call(req)

@@ -294,6 +294,10 @@ private struct Composer: View {
     @State private var camera = false
 
     private var typed: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What follows the slash while a slash command is typed, before any space.
+    private var slashQuery: String? {
+        text.hasPrefix("/") && !text.contains(where: \.isWhitespace) ? String(text.dropFirst()) : nil
+    }
     private var stop: Bool { working && !typed && files.isEmpty }
     private var canSend: Bool { !sending && (typed || !files.isEmpty) && files.allSatisfy { $0.sent != nil } }
 
@@ -312,6 +316,15 @@ private struct Composer: View {
                         resumeButton
                     } else {
                         if let session { ControlBar(session: session, usage: usage, model: model) }
+                        // Typing a slash command: the agent's commands to pick from.
+                        if let q = slashQuery, files.isEmpty, !sending {
+                            CommandPalette(commands: model.commands, query: q) { name in
+                                text = "/" + name
+                                send()
+                            }
+                            .task { await model.loadCommands() }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                         // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
                         if !working && !typed && files.isEmpty && !sending && !model.suggestion.isEmpty {
                             Button {
@@ -368,6 +381,7 @@ private struct Composer: View {
         .animation(.snappy, value: stop)
         .animation(.snappy, value: note)
         .animation(.snappy, value: model.suggestion)
+        .animation(.snappy, value: slashQuery == nil)
         .animation(.snappy, value: files.map(\.id))
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, picked in

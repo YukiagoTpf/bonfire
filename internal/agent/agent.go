@@ -201,6 +201,13 @@ type NewSessionModels interface {
 	NewSessionModels(ctx context.Context) ([]*pb.ModelOption, error)
 }
 
+// Commands is implemented by agents with slash commands to offer for a
+// session in cwd: common ones, then custom commands and skills
+// (docs/features.md §3.7).
+type Commands interface {
+	Commands(cwd string) []*pb.CommandOption
+}
+
 // ShareHint tells an agent how to show the user a file: the user may read
 // the session on a phone, which shows neither the terminal nor the
 // computer's files.

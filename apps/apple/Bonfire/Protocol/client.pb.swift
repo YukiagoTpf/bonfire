@@ -552,6 +552,16 @@ public nonisolated struct Bonfire_V1_StartSession: Sendable {
   /// Resume an existing agent session instead of starting a new one.
   public var resumeAgentSessionID: String = String()
 
+  /// For this session only, as launch arguments (docs/features.md §3.11);
+  /// empty: the agent's own setting. model is a label from ListModels;
+  /// effort and permission_mode use the agent's names (Codex's
+  /// permission_mode is "<approval>:<sandbox>").
+  public var model: String = String()
+
+  public var effort: String = String()
+
+  public var permissionMode: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -933,6 +943,14 @@ public nonisolated struct Bonfire_V1_ListModels: Sendable {
   /// Clears the value of `session`. Subsequent reads from it will return its default value.
   public mutating func clearSession() {self._session = nil}
 
+  /// Without a session: the models a new session with this launcher can
+  /// start with (the welcome page, docs/features.md §3.11).
+  public var machineID: String = String()
+
+  public var envID: String = String()
+
+  public var launcher: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -962,6 +980,9 @@ public nonisolated struct Bonfire_V1_ModelOption: Sendable {
   public var description_p: String = String()
 
   public var current: Bool = false
+
+  /// The efforts it offers, when the agent tells (new sessions).
+  public var efforts: [String] = []
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1796,7 +1817,7 @@ nonisolated extension Bonfire_V1_ItemFullRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StartSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1811,6 +1832,9 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       case 5: try { try decoder.decodeSingularStringField(value: &self.prompt) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.workspace) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.resumeAgentSessionID) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.model) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.effort) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.permissionMode) }()
       default: break
       }
     }
@@ -1838,6 +1862,15 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     if !self.resumeAgentSessionID.isEmpty {
       try visitor.visitSingularStringField(value: self.resumeAgentSessionID, fieldNumber: 7)
     }
+    if !self.model.isEmpty {
+      try visitor.visitSingularStringField(value: self.model, fieldNumber: 8)
+    }
+    if !self.effort.isEmpty {
+      try visitor.visitSingularStringField(value: self.effort, fieldNumber: 9)
+    }
+    if !self.permissionMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.permissionMode, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1849,6 +1882,9 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     if lhs.prompt != rhs.prompt {return false}
     if lhs.workspace != rhs.workspace {return false}
     if lhs.resumeAgentSessionID != rhs.resumeAgentSessionID {return false}
+    if lhs.model != rhs.model {return false}
+    if lhs.effort != rhs.effort {return false}
+    if lhs.permissionMode != rhs.permissionMode {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2485,7 +2521,7 @@ nonisolated extension Bonfire_V1_EndSession: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_ListModels: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ListModels"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{3}machine_id\0\u{3}env_id\0\u{1}launcher\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2494,6 +2530,9 @@ nonisolated extension Bonfire_V1_ListModels: SwiftProtobuf.Message, SwiftProtobu
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.launcher) }()
       default: break
       }
     }
@@ -2507,11 +2546,23 @@ nonisolated extension Bonfire_V1_ListModels: SwiftProtobuf.Message, SwiftProtobu
     try { if let v = self._session {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
     } }()
+    if !self.machineID.isEmpty {
+      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 2)
+    }
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 3)
+    }
+    if !self.launcher.isEmpty {
+      try visitor.visitSingularStringField(value: self.launcher, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_ListModels, rhs: Bonfire_V1_ListModels) -> Bool {
     if lhs._session != rhs._session {return false}
+    if lhs.machineID != rhs.machineID {return false}
+    if lhs.envID != rhs.envID {return false}
+    if lhs.launcher != rhs.launcher {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2549,7 +2600,7 @@ nonisolated extension Bonfire_V1_ModelList: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ModelOption"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0\u{1}current\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0\u{1}current\0\u{1}efforts\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2560,6 +2611,7 @@ nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtob
       case 1: try { try decoder.decodeSingularStringField(value: &self.label) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.description_p) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.current) }()
+      case 4: try { try decoder.decodeRepeatedStringField(value: &self.efforts) }()
       default: break
       }
     }
@@ -2575,6 +2627,9 @@ nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtob
     if self.current != false {
       try visitor.visitSingularBoolField(value: self.current, fieldNumber: 3)
     }
+    if !self.efforts.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.efforts, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2582,6 +2637,7 @@ nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtob
     if lhs.label != rhs.label {return false}
     if lhs.description_p != rhs.description_p {return false}
     if lhs.current != rhs.current {return false}
+    if lhs.efforts != rhs.efforts {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

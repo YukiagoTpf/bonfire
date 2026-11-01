@@ -440,11 +440,17 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 | --- | --- | --- |
 | `SetSessionOptions{session, effort, model, permission_mode}` | `Ok` | 只改这个会话，填了哪个改哪个。`model` 是 `ListModels` 给的名字；`permission_mode` 用 agent 自己的叫法（和会话摘要里的一样） |
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的 |
+| `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个带它支持的强度 `efforts`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库 |
 | `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
 | `NewConversation{session}` | `Ok` | 在同一个窗格里开新对话：Claude 发 `/clear`，Codex、Pi 发 `/new`。窗格里的新会话照常被发现，旧会话的摘要带 `continued_by` 指向它（第 6.1 节） |
 | `EndSession{session, close_pane}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。只有 owner 能发 |
 
-- 恢复已结束的会话：用 `StartSession`（第 8.1 节不在本表，见新建会话），带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`；daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 在新窗格里接着原来那条会话，会话 id 不变，所以它在原来的页上复活。
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, model, effort, permission_mode}`，应答是会话摘要。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+  - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
+  - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
+  - Pi：`--model <provider>/<模型>`、`--thinking`。
+  - 三个值都只能是 120 字以内、不带空白和控制字符的词，否则回 `invalid`。
+- 恢复已结束的会话：也用 `StartSession`，带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`；daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 在新窗格里接着原来那条会话，会话 id 不变，所以它在原来的页上复活。
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
 - Claude 的做法：打开 `/effort`（滑杆）或 `/model`（列表），每按一次方向键读一次屏，确认到了目标再按 `s`，只用于这个会话（回车会存成用户的默认，不用）。选择器关掉、屏上出现「Set … (this session only)」才算成功，否则按 Esc 退出，回 `not_confirmed`。`ListModels` 读完列表就按 Esc。

@@ -1283,8 +1283,15 @@ type StartSession struct {
 	Workspace string `protobuf:"bytes,6,opt,name=workspace,proto3" json:"workspace,omitempty"`
 	// Resume an existing agent session instead of starting a new one.
 	ResumeAgentSessionId string `protobuf:"bytes,7,opt,name=resume_agent_session_id,json=resumeAgentSessionId,proto3" json:"resume_agent_session_id,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// For this session only, as launch arguments (docs/features.md §3.11);
+	// empty: the agent's own setting. model is a label from ListModels;
+	// effort and permission_mode use the agent's names (Codex's
+	// permission_mode is "<approval>:<sandbox>").
+	Model          string `protobuf:"bytes,8,opt,name=model,proto3" json:"model,omitempty"`
+	Effort         string `protobuf:"bytes,9,opt,name=effort,proto3" json:"effort,omitempty"`
+	PermissionMode string `protobuf:"bytes,10,opt,name=permission_mode,json=permissionMode,proto3" json:"permission_mode,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *StartSession) Reset() {
@@ -1362,6 +1369,27 @@ func (x *StartSession) GetWorkspace() string {
 func (x *StartSession) GetResumeAgentSessionId() string {
 	if x != nil {
 		return x.ResumeAgentSessionId
+	}
+	return ""
+}
+
+func (x *StartSession) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *StartSession) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
+}
+
+func (x *StartSession) GetPermissionMode() string {
+	if x != nil {
+		return x.PermissionMode
 	}
 	return ""
 }
@@ -2268,8 +2296,13 @@ func (x *EndSession) GetClosePane() bool {
 
 // The models the agent offers the session. Reply: ModelList.
 type ListModels struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// Without a session: the models a new session with this launcher can
+	// start with (the welcome page, docs/features.md §3.11).
+	MachineId     string `protobuf:"bytes,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	EnvId         string `protobuf:"bytes,3,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Launcher      string `protobuf:"bytes,4,opt,name=launcher,proto3" json:"launcher,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2309,6 +2342,27 @@ func (x *ListModels) GetSession() *SessionRef {
 		return x.Session
 	}
 	return nil
+}
+
+func (x *ListModels) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+func (x *ListModels) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *ListModels) GetLauncher() string {
+	if x != nil {
+		return x.Launcher
+	}
+	return ""
 }
 
 type ModelList struct {
@@ -2356,10 +2410,12 @@ func (x *ModelList) GetModels() []*ModelOption {
 }
 
 type ModelOption struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	Current       bool                   `protobuf:"varint,3,opt,name=current,proto3" json:"current,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Label       string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Current     bool                   `protobuf:"varint,3,opt,name=current,proto3" json:"current,omitempty"`
+	// The efforts it offers, when the agent tells (new sessions).
+	Efforts       []string `protobuf:"bytes,4,rep,name=efforts,proto3" json:"efforts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2413,6 +2469,13 @@ func (x *ModelOption) GetCurrent() bool {
 		return x.Current
 	}
 	return false
+}
+
+func (x *ModelOption) GetEfforts() []string {
+	if x != nil {
+		return x.Efforts
+	}
+	return nil
 }
 
 type PushPrefs struct {
@@ -2721,7 +2784,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"more_after\x18\x04 \x01(\bR\tmoreAfter\"U\n" +
 	"\x0fItemFullRequest\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\xdf\x01\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\xb6\x02\n" +
 	"\fStartSession\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
@@ -2730,7 +2793,11 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\blauncher\x18\x04 \x01(\tR\blauncher\x12\x16\n" +
 	"\x06prompt\x18\x05 \x01(\tR\x06prompt\x12\x1c\n" +
 	"\tworkspace\x18\x06 \x01(\tR\tworkspace\x125\n" +
-	"\x17resume_agent_session_id\x18\a \x01(\tR\x14resumeAgentSessionId\"5\n" +
+	"\x17resume_agent_session_id\x18\a \x01(\tR\x14resumeAgentSessionId\x12\x14\n" +
+	"\x05model\x18\b \x01(\tR\x05model\x12\x16\n" +
+	"\x06effort\x18\t \x01(\tR\x06effort\x12'\n" +
+	"\x0fpermission_mode\x18\n" +
+	" \x01(\tR\x0epermissionMode\"5\n" +
 	"\vImageUpload\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\"\x83\x02\n" +
@@ -2793,16 +2860,21 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"EndSession\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x1d\n" +
 	"\n" +
-	"close_pane\x18\x02 \x01(\bR\tclosePane\">\n" +
+	"close_pane\x18\x02 \x01(\bR\tclosePane\"\x90\x01\n" +
 	"\n" +
 	"ListModels\x120\n" +
-	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\"<\n" +
+	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x02 \x01(\tR\tmachineId\x12\x15\n" +
+	"\x06env_id\x18\x03 \x01(\tR\x05envId\x12\x1a\n" +
+	"\blauncher\x18\x04 \x01(\tR\blauncher\"<\n" +
 	"\tModelList\x12/\n" +
-	"\x06models\x18\x01 \x03(\v2\x17.bonfire.v1.ModelOptionR\x06models\"_\n" +
+	"\x06models\x18\x01 \x03(\v2\x17.bonfire.v1.ModelOptionR\x06models\"y\n" +
 	"\vModelOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +
-	"\acurrent\x18\x03 \x01(\bR\acurrent\"\x94\x01\n" +
+	"\acurrent\x18\x03 \x01(\bR\acurrent\x12\x18\n" +
+	"\aefforts\x18\x04 \x03(\tR\aefforts\"\x94\x01\n" +
 	"\tPushPrefs\x125\n" +
 	"\tturn_done\x18\x01 \x01(\x0e2\x18.bonfire.v1.TurnDonePushR\bturnDone\x12*\n" +
 	"\x11long_turn_seconds\x18\x02 \x01(\rR\x0flongTurnSeconds\x12$\n" +

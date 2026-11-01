@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -193,4 +195,98 @@ func localZone() string {
 		}
 	}
 	return ""
+}
+
+// gatewayDiscovery turns on Claude Code's own listing of a gateway's
+// models in its /model picker (docs/features.md §3.9).
+const gatewayDiscovery = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"
+
+// NewSessionModels lists what a new session may start with: the models
+// behind the gateway when Claude talks to one, else the aliases of the
+// latest models (agent.NewSessionModels).
+func (a *Adapter) NewSessionModels(ctx context.Context) ([]*pb.ModelOption, error) {
+	if base, token := gateway(a.ConfigDir); base != "" && token != "" {
+		if ms, err := gatewayModels(ctx, base, token); err == nil && len(ms) > 0 {
+			return ms, nil
+		}
+	}
+	return []*pb.ModelOption{
+		{Label: "opus", Description: "最新的 Opus"},
+		{Label: "sonnet", Description: "最新的 Sonnet"},
+		{Label: "haiku", Description: "最新的 Haiku"},
+	}, nil
+}
+
+// gatewayModels asks the gateway for its models (GET /v1/models, as the
+// Anthropic API answers it).
+func gatewayModels(ctx context.Context, base, token string) ([]*pb.ModelOption, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models?limit=100", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("x-api-key", token)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	resp, err := gatewayClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("gateway models: %s", resp.Status)
+	}
+	var r struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+			MaxInput    uint64 `json:"max_input_tokens"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return nil, fmt.Errorf("gateway models: %w", err)
+	}
+	var out []*pb.ModelOption
+	for _, m := range r.Data {
+		var desc []string
+		if m.DisplayName != "" && m.DisplayName != m.ID {
+			desc = append(desc, m.DisplayName)
+		}
+		if m.MaxInput > 0 {
+			desc = append(desc, "上下文 "+contextSize(m.MaxInput))
+		}
+		out = append(out, &pb.ModelOption{Label: m.ID, Description: strings.Join(desc, " · ")})
+	}
+	// By family, the latest first: the gateway lists them by name.
+	slices.SortStableFunc(out, func(a, b *pb.ModelOption) int {
+		fa, va := modelVersion(a.Label)
+		fb, vb := modelVersion(b.Label)
+		if c := strings.Compare(fa, fb); c != 0 {
+			return c
+		}
+		return slices.Compare(vb, va)
+	})
+	return out, nil
+}
+
+// modelVersion reads "claude-opus-4-5-20251101" as "opus" and [4 5]; a
+// date at the end is not part of the version.
+func modelVersion(id string) (family string, version []int) {
+	for _, p := range strings.Split(strings.TrimPrefix(id, "claude-"), "-") {
+		n, err := strconv.Atoi(p)
+		switch {
+		case err != nil && family == "":
+			family = p
+		case err == nil && len(p) < 8:
+			version = append(version, n)
+		}
+	}
+	return family, version
+}
+
+// contextSize writes a context window short: 1M, 200K.
+func contextSize(n uint64) string {
+	if n >= 1_000_000 && n%1_000_000 == 0 {
+		return fmt.Sprintf("%dM", n/1_000_000)
+	}
+	return fmt.Sprintf("%dK", n/1000)
 }

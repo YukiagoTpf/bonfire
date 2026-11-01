@@ -236,7 +236,9 @@ func envOf(env *pb.Envelope) string {
 	body := m.Get(fd).Message()
 	fields := body.Descriptor().Fields()
 	if f := fields.ByName("env_id"); f != nil && f.Kind() == protoreflect.StringKind {
-		return body.Get(f).String()
+		if id := body.Get(f).String(); id != "" {
+			return id
+		}
 	}
 	if f := fields.ByName("session"); f != nil && f.Message() != nil && !f.IsList() {
 		if ref, ok := body.Get(f).Message().Interface().(*pb.SessionRef); ok {

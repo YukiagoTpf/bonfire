@@ -172,6 +172,13 @@ message StartSession {
   string workspace = 6;
   // Resume an existing agent session instead of starting a new one.
   string resume_agent_session_id = 7;
+  // For this session only, as launch arguments (docs/features.md §3.11);
+  // empty: the agent's own setting. model is a label from ListModels;
+  // effort and permission_mode use the agent's names (Codex's
+  // permission_mode is "<approval>:<sandbox>").
+  string model = 8;
+  string effort = 9;
+  string permission_mode = 10;
 }
 
 // Not used: files go up with POST /v1/uploads and are sent as attachments.
@@ -293,6 +300,11 @@ message EndSession {
 // The models the agent offers the session. Reply: ModelList.
 message ListModels {
   SessionRef session = 1;
+  // Without a session: the models a new session with this launcher can
+  // start with (the welcome page, docs/features.md §3.11).
+  string machine_id = 2;
+  string env_id = 3;
+  string launcher = 4;
 }
 
 message ModelList {
@@ -303,6 +315,8 @@ message ModelOption {
   string label = 1;
   string description = 2;
   bool current = 3;
+  // The efforts it offers, when the agent tells (new sessions).
+  repeated string efforts = 4;
 }
 
 // ---------------------------------------------------------------------------

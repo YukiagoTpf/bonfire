@@ -70,6 +70,9 @@ func (a *Actions) SetSessionOptions(ctx context.Context, m *pb.SetSessionOptions
 
 // ListModels reads the models the agent offers the session.
 func (a *Actions) ListModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, error) {
+	if m.GetSession().GetSessionId() == "" {
+		return a.newSessionModels(ctx, m.GetLauncher())
+	}
 	opts, d, done, err := a.options(ctx, m.GetSession().GetSessionId())
 	if err != nil {
 		return nil, err
@@ -78,6 +81,24 @@ func (a *Actions) ListModels(ctx context.Context, m *pb.ListModels) (*pb.ModelLi
 	models, err := opts.Models(ctx, d)
 	if err != nil {
 		return nil, optionError(err)
+	}
+	return &pb.ModelList{Models: models}, nil
+}
+
+// newSessionModels lists what a new session with a launcher may start
+// with (the welcome page, docs/features.md §3.11).
+func (a *Actions) newSessionModels(ctx context.Context, launcher string) (*pb.ModelList, error) {
+	l, ok := a.cfg.Launcher(launcher)
+	if !ok {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "no launcher %q on this machine", launcher)
+	}
+	nm, ok := a.adapters[l.Agent].(agent.NewSessionModels)
+	if !ok {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "agent %q lists no models", l.Agent)
+	}
+	models, err := nm.NewSessionModels(ctx)
+	if err != nil {
+		return nil, err
 	}
 	return &pb.ModelList{Models: models}, nil
 }

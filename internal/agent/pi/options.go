@@ -178,3 +178,14 @@ func (a *Adapter) storedModels() (map[string]storedProvider, error) {
 	}
 	return out, nil
 }
+
+// NewSessionModels lists the models of the providers set up in Pi, each
+// with the thinking levels it offers (agent.NewSessionModels).
+func (a *Adapter) NewSessionModels(ctx context.Context) ([]*pb.ModelOption, error) {
+	models, err := a.Models(ctx, nil)
+	for _, m := range models {
+		_, id, _ := strings.Cut(m.Label, "/")
+		m.Efforts = a.efforts(id)
+	}
+	return models, err
+}

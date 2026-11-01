@@ -59,7 +59,7 @@ func main() {
 		exit(releaseCmd(os.Args[2:]))
 	case "share":
 		exit(shareCmd(os.Args[2:]))
-	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "start":
+	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "models", "start":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:
 		fmt.Fprint(os.Stderr, usage)

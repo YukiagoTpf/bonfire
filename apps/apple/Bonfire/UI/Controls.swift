@@ -49,18 +49,9 @@ struct ControlBar: View {
                         }
                         if !s.effort.isEmpty {
                             Menu {
-                                Picker("Effort", selection: Binding(get: { s.effort }, set: { change(effort: $0) })) {
-                                    ForEach(effortLevels(s), id: \.self) { level in
-                                        Label {
-                                            Text(level)
-                                            if let hint = effortHint(level) { Text(hint) }
-                                        } icon: {
-                                            Image(systemName: effortSymbol(level))
-                                        }
-                                        .tag(level)
-                                    }
+                                ForEach(effortLevels(s), id: \.self) { level in
+                                    Choice(title: level, subtitle: effortHint(level) ?? "", on: level == s.effort) { change(effort: level) }
                                 }
-                                .pickerStyle(.inline)
                             } label: {
                                 Chip(symbol: effortSymbol(s.effort), text: s.effort, menu: changeable)
                             }
@@ -150,6 +141,22 @@ struct ControlBar: View {
             let err = await model.setOptions(effort: effort)
             changing = false
             if let err { error = err } else { done += 1 }
+        }
+    }
+}
+
+/// An item of a menu with a line under it, ticked when picked. (A
+/// picker's items show no second line.)
+struct Choice: View {
+    let title: String
+    var subtitle = ""
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { on }, set: { _ in action() })) {
+            Text(title)
+            if !subtitle.isEmpty { Text(subtitle) }
         }
     }
 }

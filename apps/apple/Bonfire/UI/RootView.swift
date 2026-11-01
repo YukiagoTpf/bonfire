@@ -33,9 +33,15 @@ struct RootView: View {
     let hubs: Hubs
     @Bindable var inbox: Inbox
 
-    private enum Sheet: String, Identifiable {
-        case pair, newSession
-        var id: String { rawValue }
+    private enum Sheet: Identifiable {
+        case pair
+        case newSession(NewSessionSeed)
+        var id: String {
+            switch self {
+            case .pair: "pair"
+            case .newSession(let seed): "new|" + seed.id
+            }
+        }
     }
 
     /// The list's selection: "hubId|machine/env/session", with "#card" when
@@ -56,7 +62,7 @@ struct RootView: View {
                     HomeView(
                         hubs: hubs, selection: $selection,
                         onAddHub: { sheet = .pair },
-                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession } : nil,
+                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession(NewSessionSeed()) } : nil,
                         sidebar: sizeClass == .regular
                     )
                     .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
@@ -73,8 +79,8 @@ struct RootView: View {
                              onDone: { inbox.kindle = nil; sheet = nil },
                              onCancel: { inbox.kindle = nil; sheet = nil })
                 }
-            case .newSession:
-                NewSessionSheet(hubs: hubs) { hub, key in
+            case .newSession(let seed):
+                NewSessionSheet(hubs: hubs, seed: seed) { hub, key in
                     sheet = nil
                     selection = hub + "|" + key
                 }
@@ -96,7 +102,9 @@ struct RootView: View {
         let parts = open?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
         if parts.count == 2, let hub = hubs.hub(parts[0]) {
             NavigationStack {
-                SessionView(hubs: hubs, hub: hub, key: parts[1]) { selection = parts[0] + "|" + $0 }
+                SessionView(hubs: hubs, hub: hub, key: parts[1],
+                            onOpen: { selection = parts[0] + "|" + $0 },
+                            onNewSession: hub.account.role == "owner" ? { sheet = .newSession($0) } : nil)
             }
             .id(open)
         } else {

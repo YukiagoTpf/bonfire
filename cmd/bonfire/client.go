@@ -39,7 +39,8 @@ const clientUsage = `client commands (after "bonfire kindle -device"):
   bonfire screen <session> [-lines N]
   bonfire term <session> [-control] [-force]      show the terminal; Ctrl-] quits
   bonfire launchers <machine>[/<env>]
-  bonfire start <machine>[/<env>] <launcher> <dir> [prompt...]
+  bonfire models <machine>[/<env>] <launcher>    models a new session may start with
+  bonfire start [-model m] [-effort e] [-mode p] <machine>[/<env>] <launcher> <dir> [prompt...]
 
 <session> is a session id, a prefix of the agent's session id, or part of
 the title. Answers: a question takes one label (or free text) per question;
@@ -159,6 +160,8 @@ func clientCmd(name string, args []string) error {
 		return termCmd(ctx, c, fleet, args)
 	case "launchers":
 		return launchersCmd(ctx, c, fleet, args)
+	case "models":
+		return modelsCmd(ctx, c, fleet, args)
 	case "start":
 		return startCmd(ctx, c, fleet, args)
 	}
@@ -603,9 +606,36 @@ func machineEnv(f *client.Fleet, arg string) (*pb.Machine, string, error) {
 	return m, env, err
 }
 
+// modelsCmd lists what a new session with a launcher may start with.
+func modelsCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: bonfire models <machine>[/<env>] <launcher>")
+	}
+	m, env, err := machineEnv(f, args[0])
+	if err != nil {
+		return err
+	}
+	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_ListModels{ListModels: &pb.ListModels{MachineId: m.MachineId, EnvId: env, Launcher: args[1]}}})
+	if err != nil {
+		return err
+	}
+	for _, o := range reply.GetModelList().GetModels() {
+		fmt.Printf("%-32s %-28s %s\n", o.Label, o.Description, strings.Join(o.Efforts, " "))
+	}
+	return nil
+}
+
 func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
+	fs := flag.NewFlagSet("start", flag.ContinueOnError)
+	model := fs.String("model", "", "the model, for this session only (see `bonfire models`)")
+	effort := fs.String("effort", "", "the thinking effort, in the agent's words")
+	mode := fs.String("mode", "", "the permission mode, in the agent's words (Codex: <approval>:<sandbox>)")
+	args, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
 	if len(args) < 3 {
-		return errors.New("usage: bonfire start <machine>[/<env>] <launcher> <dir> [prompt...]")
+		return errors.New("usage: bonfire start [-model m] [-effort e] [-mode p] <machine>[/<env>] <launcher> <dir> [prompt...]")
 	}
 	m, env, err := machineEnv(f, args[0])
 	if err != nil {
@@ -613,6 +643,7 @@ func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 	}
 	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
 		MachineId: m.MachineId, EnvId: env, Launcher: args[1], Cwd: args[2], Prompt: strings.Join(args[3:], " "),
+		Model: *model, Effort: *effort, PermissionMode: *mode,
 	}}})
 	if err != nil {
 		return err

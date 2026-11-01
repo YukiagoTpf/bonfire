@@ -9,6 +9,8 @@ struct SessionView: View {
     let key: String
     /// Opens another session of the same hub, by key.
     let onOpen: (String) -> Void
+    /// Opens the welcome page with this session's machine, project and agent.
+    let onNewSession: ((NewSessionSeed) -> Void)?
 
     @State private var model: SessionModel
     /// Set when the page first appears; the model follows while it lives.
@@ -31,11 +33,13 @@ struct SessionView: View {
     @State private var awaitingNew = false
     @State private var actionError: String?
 
-    init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in }) {
+    init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
+         onNewSession: ((NewSessionSeed) -> Void)? = nil) {
         self.hubs = hubs
         self.hub = hub
         self.key = key
         self.onOpen = onOpen
+        self.onNewSession = onNewSession
         _model = State(initialValue: SessionModel(link: hub.link, key: key))
     }
 
@@ -143,20 +147,32 @@ struct SessionView: View {
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if summary?.hostStatus != .notRunning {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+            let running = summary?.hostStatus != .notRunning
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if running {
                     Button("终端", systemImage: "apple.terminal") { terminal = true }
+                }
+                if running || onNewSession != nil {
                     Menu("会话菜单", systemImage: "ellipsis") {
-                        Button("新对话", systemImage: "plus.bubble") { confirmNew = true }
-                            .disabled(state == .working)
-                        Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
-                            .disabled(state == .working)
+                        if let onNewSession, let s = summary {
+                            // A new tab beside this one; this session stays as it is.
+                            Button("新对话", systemImage: "plus.bubble") {
+                                onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: s.ref.envID,
+                                                            cwd: s.cwd, launcher: s.launcher, agent: s.agent))
+                            }
+                        }
+                        if running {
+                            Button("在这个窗格里重来", systemImage: "arrow.counterclockwise") { confirmNew = true }
+                                .disabled(state == .working)
+                            Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
+                                .disabled(state == .working)
+                        }
                     }
                 }
             }
         }
-        .confirmationDialog("开始新对话？", isPresented: $confirmNew, titleVisibility: .visible) {
-            Button("新对话") {
+        .confirmationDialog("在这个窗格里重来？", isPresented: $confirmNew, titleVisibility: .visible) {
+            Button("重来") {
                 Task {
                     if let e = await model.newConversation() {
                         actionError = e

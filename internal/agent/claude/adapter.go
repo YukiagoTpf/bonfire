@@ -102,6 +102,27 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	if req.ShareCommand != "" {
 		argv = append(argv, "--append-system-prompt", agent.ShareHint(req.ShareCommand))
 	}
+	if req.Model != "" {
+		argv = append(argv, "--model", req.Model)
+	}
+	if req.Effort != "" {
+		argv = append(argv, "--effort", req.Effort)
+	}
+	if mode := req.PermissionMode; mode != "" {
+		if mode == "default" {
+			mode = "manual" // the transcript's name for it; the flag's is manual
+		}
+		argv = append(argv, "--permission-mode", mode)
+	}
+	// Models behind a gateway show in this session's /model picker
+	// (docs/features.md §3.9); only this process, the user's settings stay.
+	if base, _ := gateway(a.ConfigDir); base != "" && os.Getenv(gatewayDiscovery) == "" {
+		env := map[string]string{gatewayDiscovery: "1"}
+		for k, v := range spec.Env {
+			env[k] = v
+		}
+		spec.Env = env
+	}
 	spec.Argv = append(argv, "--settings", path)
 	return spec, nil
 }

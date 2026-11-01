@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
@@ -141,6 +142,8 @@ private val ReadableWidth = 760.dp
 fun SessionScreen(
     hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?, onTerminal: (() -> Unit)? = null,
     onOpen: (String) -> Unit = {},
+    /** Opens the welcome page with this session's machine, project and agent. */
+    onNewSession: ((NewSessionSeed) -> Unit)? = null,
 ) {
     val summary = hub.fleet.session(key)
     val link = hubs.link(hub.account.hubId) ?: return
@@ -207,26 +210,34 @@ fun SessionScreen(
             },
             actions = {
                 if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "终端", onTerminal)
-                if (!ended) Box {
+                val newSession = onNewSession?.let { open -> summary?.let { s -> { open(s.seed(hub.account.hubId)) } } }
+                if (!ended || newSession != null) Box {
                     RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
+                        // A new tab beside this one; this session stays as it is.
+                        if (newSession != null) DropdownMenuItem(
                             text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
-                            enabled = state != SessionState.SESSION_STATE_WORKING,
-                            onClick = { menu = false; confirmNew = true },
+                            onClick = { menu = false; newSession() },
                         )
-                        DropdownMenuItem(
-                            text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
-                            enabled = state != SessionState.SESSION_STATE_WORKING,
-                            onClick = { menu = false; confirmEnd = true },
-                        )
+                        if (!ended) {
+                            DropdownMenuItem(
+                                text = { Text("在这个窗格里重来") }, leadingIcon = { Icon(Icons.Rounded.Replay, null) },
+                                enabled = state != SessionState.SESSION_STATE_WORKING,
+                                onClick = { menu = false; confirmNew = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
+                                enabled = state != SessionState.SESSION_STATE_WORKING,
+                                onClick = { menu = false; confirmEnd = true },
+                            )
+                        }
                     }
                 }
             },
         )
         if (confirmNew) AlertDialog(
             onDismissRequest = { confirmNew = false },
-            title = { Text("开始新对话？") },
+            title = { Text("在这个窗格里重来？") },
             text = { Text("旧对话留在已结束里") },
             confirmButton = {
                 TextButton({
@@ -235,7 +246,7 @@ fun SessionScreen(
                         val e = model.newConversation()
                         if (e != null) actionError = e else awaitingNew = true
                     }
-                }) { Text("新对话") }
+                }) { Text("重来") }
             },
             dismissButton = { TextButton({ confirmNew = false }) { Text("取消") } },
         )
@@ -625,6 +636,12 @@ private fun Composer(
         )
     }
 }
+
+/** The welcome page's picks for a new session beside this one. */
+private fun SessionSummary.seed(hubId: String) = NewSessionSeed(
+    hubId = hubId, machineId = ref?.machine_id.orEmpty(), envId = ref?.env_id.orEmpty(),
+    cwd = cwd, launcher = launcher, agent = agent,
+)
 
 /** An answer quoted at the top of a reply: its start, in 「」. */
 private fun quote(answer: String): String {

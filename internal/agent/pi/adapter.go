@@ -78,6 +78,12 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	if sid != "" {
 		argv = append(argv, "--session-id", sid)
 	}
+	if req.Model != "" {
+		argv = append(argv, "--model", req.Model)
+	}
+	if req.Effort != "" {
+		argv = append(argv, "--thinking", req.Effort)
+	}
 	return &agent.LaunchSpec{Argv: argv, Env: req.Launcher.Env, SessionID: sid}, nil
 }
 

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
@@ -61,7 +62,19 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	if req.ResumeSessionID != "" {
 		argv = append(argv, "resume", req.ResumeSessionID)
 	}
-	return &agent.LaunchSpec{Argv: argv, Env: req.Launcher.Env, SessionID: req.ResumeSessionID}, nil
+	if req.Model != "" {
+		argv = append(argv, "-m", req.Model)
+	}
+	if approval, sandbox, ok := strings.Cut(req.PermissionMode, ":"); ok {
+		argv = append(argv, "-a", approval, "-s", sandbox)
+	}
+	spec := &agent.LaunchSpec{Argv: argv, Env: req.Launcher.Env, SessionID: req.ResumeSessionID}
+	// No flag sets the effort but -c, which has started Codex in a wrong
+	// mode before; the same command as in a running session does it.
+	if req.Effort != "" {
+		spec.AfterStart = []string{"/model --reasoning=" + req.Effort}
+	}
+	return spec, nil
 }
 
 var errNoHooks = errors.New("codex sessions run without Bonfire hooks")

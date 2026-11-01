@@ -183,6 +183,16 @@ type LaunchRequest struct {
 	// Command prefix that runs `bonfire share`, already quoted for the
 	// shell; the agent is told about it (docs/features.md §4.4).
 	ShareCommand string
+	// For this session only (docs/features.md §3.11); empty: the agent's
+	// own setting. Model is a label from NewSessionModels.
+	Model, Effort, PermissionMode string
+}
+
+// NewSessionModels is implemented by agents that can list the models a new
+// session may start with, without a running session (the welcome page,
+// docs/features.md §3.11).
+type NewSessionModels interface {
+	NewSessionModels(ctx context.Context) ([]*pb.ModelOption, error)
 }
 
 // ShareHint tells an agent how to show the user a file: the user may read
@@ -199,4 +209,7 @@ type LaunchSpec struct {
 	Env  map[string]string
 	// Known before the process starts, or "".
 	SessionID string
+	// Commands to type once the agent's prompt box is up, before the first
+	// message: settings with no launch argument (Codex's effort).
+	AfterStart []string
 }

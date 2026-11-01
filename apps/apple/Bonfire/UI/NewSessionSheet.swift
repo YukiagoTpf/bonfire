@@ -1,10 +1,25 @@
 import SwiftUI
 
-/// Starts a session: machine and environment, launcher (only those set up on
-/// that machine), directory, and an optional first message
-/// (docs/architecture.md §7.1).
+/// What the welcome page starts with picked: from a session's menu, the
+/// same machine, project and agent.
+struct NewSessionSeed: Identifiable, Hashable {
+    var id: String { [hubId, machineId, envId, cwd, launcher, agent].joined(separator: "|") }
+    var hubId = ""
+    var machineId = ""
+    var envId = ""
+    var cwd = ""
+    var launcher = ""
+    /// For sessions not started from a launcher: the first launcher of it.
+    var agent = ""
+}
+
+/// The welcome page (docs/features.md §3.11): a quiet page with, at the
+/// bottom, the machine, the project and the agent, and a box for the first
+/// message with the model, effort and permissions. Nothing starts until the
+/// message goes; leaving before that leaves nothing behind.
 struct NewSessionSheet: View {
     let hubs: Hubs
+    var seed = NewSessionSeed()
     let onStarted: OpenSession
 
     /// An environment a session can start in.
@@ -21,8 +36,17 @@ struct NewSessionSheet: View {
     @State private var launcher: String?
     @State private var cwd = ""
     @State private var prompt = ""
+    @State private var models: [Bonfire_V1_ModelOption] = []
+    @State private var modelLabel = ""
+    @State private var effort = ""
+    @State private var permissionMode = ""
+    @State private var typingDir = false
+    @State private var dirDraft = ""
+    @State private var typingModel = false
+    @State private var modelDraft = ""
     @State private var busy = false
     @State private var error: String?
+    @FocusState private var focused: Bool
 
     private var places: [Place] {
         hubs.hubs.filter { $0.status.isOnline && $0.account.role == "owner" }.flatMap { h in
@@ -36,7 +60,7 @@ struct NewSessionSheet: View {
         }
     }
 
-    /// Directories recently used there.
+    /// Directories sessions there used, latest first.
     private var recent: [String] {
         guard let p = place, let h = hubs.hub(p.hubId) else { return [] }
         var seen = Set<String>()
@@ -45,91 +69,301 @@ struct NewSessionSheet: View {
             .sorted { $0.updatedAtMs > $1.updatedAtMs }
             .map(\.cwd)
             .filter { seen.insert($0).inserted }
-            .prefix(8).map { $0 }
+            .prefix(10).map { $0 }
+    }
+
+    private var agent: String { launchers.first { $0.name == launcher }?.agent ?? "" }
+
+    private var efforts: [String] {
+        let m = models.first { $0.label == modelLabel }
+        return m.map(\.efforts).flatMap { $0.isEmpty ? nil : $0 } ?? effortLevels(agent)
+    }
+
+    private var canStart: Bool {
+        !busy && place != nil && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
+            && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                if places.isEmpty {
-                    ContentUnavailableView("没有在线的机器", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
-                } else {
-                    Picker("机器", selection: $place) {
-                        ForEach(places, id: \.self) { Text($0.label).tag(Optional($0)) }
-                    }
-                    Picker("启动配置", selection: $launcher) {
-                        if launchers.isEmpty { Text("正在读取…").tag(String?.none) }
-                        ForEach(launchers, id: \.name) { l in
-                            Text(l.description_p.isEmpty ? l.name : l.description_p).tag(Optional(l.name))
-                        }
-                    }
-                    Section {
-                        TextField("/home/me/project", text: $cwd)
-                            .font(.mono)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !recent.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(recent, id: \.self) { d in
-                                        Button(d.split(separator: "/").last.map(String.init) ?? d) { cwd = d }
-                                            .answerStyle(primary: d == cwd)
-                                            .controlSize(.small)
-                                    }
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("目录")
-                    } footer: {
-                        if !recent.isEmpty { Text("最近在这台机器上用过的目录") }
-                    }
-                    Section("第一句话（可选）") {
-                        TextField("要它做什么", text: $prompt, axis: .vertical).lineLimit(2...6)
-                    }
-                }
-                if let error {
-                    Section { Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(StateTone.needsYou.text) }
-                }
+            VStack(spacing: 10) {
+                Spacer()
+                Image(systemName: "flame")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .symbolEffect(.breathe, isActive: busy)
                 if busy {
-                    Section { Label("正在启动，可能要几十秒……", systemImage: "hourglass").symbolEffect(.pulse) }
+                    Text("正在启动，可能要几十秒……").font(.subheadline).foregroundStyle(.secondary)
+                } else if places.isEmpty {
+                    Text("没有在线的机器").font(.subheadline).foregroundStyle(.secondary)
                 }
+                Spacer()
             }
-            .navigationTitle("新建会话")
-            .navigationBarTitleDisplayMode(.inline)
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
+            .onTapGesture { focused = false }
+            .safeAreaBar(edge: .bottom) { bottom }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", role: .cancel) { dismiss() }.disabled(busy)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("启动", action: start)
-                        .disabled(busy || place == nil || launcher == nil || cwd.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button(role: .close) { dismiss() }.disabled(busy)
                 }
             }
             .task(id: place) { await loadLaunchers() }
-            .onAppear { if place == nil { place = places.first } }
+            .task(id: [place?.machineId ?? "", place?.envId ?? "", launcher ?? ""]) { await loadModels() }
+            .onAppear(perform: pickSeed)
             .interactiveDismissDisabled(busy)
+            .alert("项目目录", isPresented: $typingDir) {
+                TextField("/home/me/project", text: $dirDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("好") { cwd = dirDraft.trimmingCharacters(in: .whitespaces) }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("电脑上的完整路径")
+            }
+            .alert("Model", isPresented: $typingModel) {
+                TextField("model", text: $modelDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("好") { pick(model: modelDraft.trimmingCharacters(in: .whitespaces)) }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("agent 认得的模型名字")
+            }
         }
-        .presentationDetents([.medium, .large])
+    }
+
+    // MARK: - The bottom
+
+    private var bottom: some View {
+        VStack(spacing: 10) {
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle.fill")
+                    .font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .glassEffect(.regular, in: .capsule)
+                    .transition(.blurReplace)
+            }
+            VStack(spacing: 0) {
+                machineRow
+                Divider().padding(.leading, 48)
+                projectRow
+                Divider().padding(.leading, 48)
+                agentRow
+            }
+            .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            composer
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+        .frame(maxWidth: readableWidth)
+        .frame(maxWidth: .infinity)
+        .disabled(busy)
+        .animation(.snappy, value: error)
+    }
+
+    private var machineRow: some View {
+        Menu {
+            Picker("机器", selection: $place) {
+                ForEach(places, id: \.self) { Text($0.label).tag(Optional($0)) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            PickRow(symbol: "desktopcomputer", text: place?.label ?? "选择机器", placeholder: place == nil)
+        }
+        .disabled(places.isEmpty)
+    }
+
+    private var projectRow: some View {
+        Menu {
+            if !recent.isEmpty {
+                Picker("项目", selection: $cwd) {
+                    ForEach(recent, id: \.self) { d in
+                        Text(lastComponent(d)).tag(d)
+                    }
+                }
+                .pickerStyle(.inline)
+            }
+            Button("输入目录…", systemImage: "keyboard") {
+                dirDraft = cwd
+                typingDir = true
+            }
+        } label: {
+            PickRow(symbol: "folder", text: cwd.isEmpty ? "选择项目" : lastComponent(cwd),
+                    detail: cwd.isEmpty ? nil : cwd, placeholder: cwd.isEmpty)
+        }
+        .disabled(place == nil)
+    }
+
+    private var agentRow: some View {
+        Menu {
+            Picker("Agent", selection: $launcher) {
+                ForEach(launchers, id: \.name) { l in
+                    Text(launcherName(l)).tag(Optional(l.name))
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            let l = launchers.first { $0.name == launcher }
+            PickRow(symbol: "sparkle", text: l.map(launcherName) ?? (place == nil ? "选择 agent" : "正在读取…"),
+                    placeholder: l == nil)
+        }
+        .disabled(launchers.isEmpty)
+    }
+
+    private var composer: some View {
+        GlassEffectContainer(spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                if launcher != nil {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            modelChip
+                            effortChip
+                            permissionChip
+                        }
+                        .padding(.vertical, 1)
+                    }
+                    .scrollClipDisabled()
+                    .font(.footnote)
+                }
+                HStack(alignment: .bottom, spacing: 10) {
+                    TextField("输入首条消息", text: $prompt, axis: .vertical)
+                        .lineLimit(1...8)
+                        .focused($focused)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+                    Button(action: start) {
+                        ZStack {
+                            if busy {
+                                ProgressView().tint(Color(uiColor: .systemBackground))
+                            } else {
+                                Image(systemName: "arrow.up")
+                            }
+                        }
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(Color(uiColor: .systemBackground))
+                        .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.circle)
+                    .tint(.ink)
+                    .disabled(!canStart)
+                    .accessibilityLabel("发送")
+                }
+            }
+        }
+    }
+
+    private var modelChip: some View {
+        Menu {
+            Choice(title: "默认", subtitle: "电脑上的设置", on: modelLabel.isEmpty) { pick(model: "") }
+            Section {
+                ForEach(models, id: \.label) { m in
+                    Choice(title: modelName(m.label), subtitle: m.description_p, on: m.label == modelLabel) { pick(model: m.label) }
+                }
+                if !modelLabel.isEmpty && !models.contains(where: { $0.label == modelLabel }) {
+                    Choice(title: modelLabel, on: true) {}
+                }
+            }
+            Button("输入名字…", systemImage: "keyboard") {
+                modelDraft = modelLabel
+                typingModel = true
+            }
+        } label: {
+            OptionChip(symbol: "cpu", text: modelLabel.isEmpty ? "Model" : modelName(modelLabel), chosen: !modelLabel.isEmpty)
+        }
+    }
+
+    private var effortChip: some View {
+        Menu {
+            Choice(title: "默认", subtitle: "电脑上的设置", on: effort.isEmpty) { effort = "" }
+            Section {
+                ForEach(efforts, id: \.self) { level in
+                    Choice(title: level, subtitle: effortHint(level) ?? "", on: level == effort) { effort = level }
+                }
+            }
+        } label: {
+            OptionChip(symbol: effort.isEmpty ? "gauge.with.dots.needle.50percent" : effortSymbol(effort),
+                       text: effort.isEmpty ? "Effort" : effort, chosen: !effort.isEmpty)
+        }
+    }
+
+    @ViewBuilder private var permissionChip: some View {
+        let modes = startPermissionModes(agent)
+        if !modes.isEmpty {
+            let p = permission(agent, permissionMode)
+            Menu {
+                Choice(title: "默认", subtitle: "电脑上的设置", on: permissionMode.isEmpty) { permissionMode = "" }
+                Section {
+                    ForEach(modes, id: \.self) { mode in
+                        if let m = permission(agent, mode) {
+                            Choice(title: m.name, subtitle: m.loud ? "什么都不问" : "", on: mode == permissionMode) { permissionMode = mode }
+                        }
+                    }
+                }
+            } label: {
+                OptionChip(symbol: p?.symbol ?? "hand.raised", text: p?.name ?? "Permissions", chosen: p != nil,
+                           tint: p?.loud == true ? .ember : nil)
+            }
+        }
+    }
+
+    // MARK: - Loading and starting
+
+    /// The seed's picks, else the first machine and its latest project.
+    private func pickSeed() {
+        guard place == nil else { return }
+        place = places.first { $0.hubId == seed.hubId && $0.machineId == seed.machineId && $0.envId == seed.envId } ?? places.first
+        cwd = seed.cwd.isEmpty ? recent.first ?? "" : seed.cwd
     }
 
     private func loadLaunchers() async {
-        launchers = []
-        launcher = nil
+        let previous = launchers.first { $0.name == launcher }
         guard let p = place, let link = hubs.hub(p.hubId)?.link else { return }
+        // Another machine: its latest project, unless this is the seed's.
+        if !(p.hubId == seed.hubId && p.machineId == seed.machineId && p.envId == seed.envId) && !recent.contains(cwd) {
+            cwd = recent.first ?? ""
+        }
         do {
             let r = try await link.call(.with { $0.listLaunchers = .with { $0.machineID = p.machineId; $0.envID = p.envId } })
-            if case .launcherList(let l) = r.body {
-                launchers = l.launchers
-                launcher = l.launchers.first?.name
-            }
+            guard case .launcherList(let l) = r.body else { return }
+            launchers = l.launchers
+            // Keep what was picked when the new machine has it.
+            let want = launcher.flatMap { n in l.launchers.first { $0.name == n } }
+                ?? l.launchers.first { $0.name == seed.launcher }
+                ?? l.launchers.first { $0.agent == (previous?.agent ?? seed.agent) }
+                ?? l.launchers.first
+            launcher = want?.name
+            error = nil
         } catch {
+            launchers = []
+            launcher = nil
             self.error = error.localizedDescription
         }
     }
 
-    private func start() {
+    /// The models the agent offers there; a new agent starts from its own
+    /// settings.
+    private func loadModels() async {
+        models = []
+        modelLabel = ""
+        effort = ""
+        permissionMode = ""
         guard let p = place, let launcher, let link = hubs.hub(p.hubId)?.link else { return }
+        let r = try? await link.call(.with {
+            $0.listModels = .with { $0.machineID = p.machineId; $0.envID = p.envId; $0.launcher = launcher }
+        })
+        if case .modelList(let l)? = r?.body { models = l.models }
+    }
+
+    private func pick(model: String) {
+        modelLabel = model
+        if !effort.isEmpty && !efforts.contains(effort) { effort = "" }
+    }
+
+    private func start() {
+        guard canStart, let p = place, let launcher, let link = hubs.hub(p.hubId)?.link else { return }
+        focused = false
         busy = true
         error = nil
         Task {
@@ -141,6 +375,9 @@ struct NewSessionSheet: View {
                         $0.cwd = cwd.trimmingCharacters(in: .whitespaces)
                         $0.launcher = launcher
                         $0.prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        $0.model = modelLabel
+                        $0.effort = effort
+                        $0.permissionMode = permissionMode
                     }
                 }, timeout: .seconds(90))
                 if case .sessionSummary(let s) = r.body { onStarted(p.hubId, s.ref.key) }
@@ -149,5 +386,73 @@ struct NewSessionSheet: View {
             }
             busy = false
         }
+    }
+}
+
+private func lastComponent(_ path: String) -> String {
+    path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
+}
+
+private func launcherName(_ l: Bonfire_V1_Launcher) -> String {
+    l.description_p.isEmpty ? l.name : l.description_p
+}
+
+/// The permission modes a session may start in, by the agent's names;
+/// unlike switching, these include letting everything through.
+func startPermissionModes(_ agent: String) -> [String] {
+    switch agent {
+    case "claude": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
+    case "codex": ["on-request:read-only", "on-request:workspace-write", "never:danger-full-access"]
+    default: []
+    }
+}
+
+/// One of the three picks: a symbol, the pick, and ⇕.
+private struct PickRow: View {
+    let symbol: String
+    let text: String
+    var detail: String?
+    var placeholder = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(text).foregroundStyle(placeholder ? .secondary : .primary).lineLimit(1)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                }
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .contentShape(.rect)
+    }
+}
+
+/// A launch option above the box; quiet until something is picked.
+private struct OptionChip: View {
+    let symbol: String
+    let text: String
+    let chosen: Bool
+    var tint: Color?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+            Text(text).lineLimit(1)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).opacity(0.6)
+        }
+        .foregroundStyle(tint ?? (chosen ? .primary : .secondary))
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(.capsule)
     }
 }

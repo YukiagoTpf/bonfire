@@ -183,3 +183,21 @@ func TestHubLinkReplacedStops(t *testing.T) {
 		t.Fatal("a replaced daemon must not reconnect")
 	}
 }
+
+func TestEnvOf(t *testing.T) {
+	wsl := &pb.SessionRef{EnvId: "wsl:Ubuntu", SessionId: "claude:s1"}
+	for _, c := range []struct {
+		env  *pb.Envelope
+		want string
+	}{
+		{&pb.Envelope{Body: &pb.Envelope_ListModels{ListModels: &pb.ListModels{Session: wsl}}}, "wsl:Ubuntu"},
+		{&pb.Envelope{Body: &pb.Envelope_ListModels{ListModels: &pb.ListModels{EnvId: "wsl:Ubuntu", Launcher: "claude"}}}, "wsl:Ubuntu"},
+		{&pb.Envelope{Body: &pb.Envelope_PutFile{PutFile: &pb.PutFile{Session: wsl}}}, "wsl:Ubuntu"},
+		{&pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "native"}}}, "native"},
+		{&pb.Envelope{Body: &pb.Envelope_ItemsAck{ItemsAck: &pb.ItemsAck{}}}, ""},
+	} {
+		if got := envOf(c.env); got != c.want {
+			t.Errorf("%T: %q, want %q", c.env.Body, got, c.want)
+		}
+	}
+}

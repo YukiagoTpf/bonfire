@@ -147,3 +147,13 @@ func (a *Adapter) cachedModels() ([]cachedModel, error) {
 	}
 	return c.Models, nil
 }
+
+// NewSessionModels lists the models in Codex's cache, each with the
+// efforts it offers (agent.NewSessionModels).
+func (a *Adapter) NewSessionModels(ctx context.Context) ([]*pb.ModelOption, error) {
+	models, err := a.Models(ctx, nil)
+	for _, m := range models {
+		m.Efforts = a.efforts(m.Label)
+	}
+	return models, err
+}

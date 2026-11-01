@@ -138,6 +138,18 @@ func TestStartSession(t *testing.T) {
 		t.Fatal("launched process must carry BONFIRE_LAUNCH and BONFIRE_HOME")
 	}
 
+	// What the welcome page picked goes on the command line.
+	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{EnvId: "native", Cwd: "/home/me/proj", Launcher: "claude", Model: "sonnet", Effort: "high", PermissionMode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	log = r.host.sentLog()
+	if typed := log[len(log)-1]; !strings.Contains(typed, "--model sonnet --effort high --permission-mode plan") {
+		t.Fatalf("typed command %q", typed)
+	}
+	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{Cwd: "/home/me/proj", Launcher: "claude", Model: "sonnet; echo hi"}); protocol.CodeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("an option with spaces: %v", err)
+	}
+
 	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{Cwd: "/home/me/proj", Launcher: "nope"}); protocol.CodeOf(err) != protocol.CodeInvalid {
 		t.Fatalf("unknown launcher: %v", err)
 	}
@@ -223,5 +235,29 @@ func TestHookCommand(t *testing.T) {
 		if got := hookCommand(c.goos, c.exe); got != c.want {
 			t.Errorf("%s %s: got %s", c.goos, c.exe, got)
 		}
+	}
+}
+
+func TestFirstPromptCommands(t *testing.T) {
+	r := newActionRig(t)
+	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
+	r.act.firstPrompt(r.ctx, "claude:s1", "w1:p1", []string{"/model --reasoning=high"}, "run the tests")
+	log := r.host.sentLog()
+	if len(log) != 2 || log[0] != "prompt w1:p1 /model --reasoning=high" || !strings.HasPrefix(log[1], "prompt w1:p1 run the tests") {
+		t.Fatalf("typed %q", log)
+	}
+}
+
+func TestNewSessionModels(t *testing.T) {
+	for _, k := range []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+		t.Setenv(k, "")
+	}
+	r := newActionRig(t)
+	list, err := r.act.ListModels(r.ctx, &pb.ListModels{Launcher: "claude"})
+	if err != nil || len(list.GetModels()) == 0 || list.Models[0].Label != "opus" {
+		t.Fatalf("models for a new session: %v, %v", list, err)
+	}
+	if _, err := r.act.ListModels(r.ctx, &pb.ListModels{Launcher: "nope"}); protocol.CodeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("unknown launcher: %v", err)
 	}
 }

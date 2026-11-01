@@ -347,6 +347,11 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	if !filepath.IsAbs(cwd) || !a.cfg.Policy.DirAllowed(cwd) {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "directory %s is not allowed", cwd)
 	}
+	for _, opt := range []string{m.GetModel(), m.GetEffort(), m.GetPermissionMode()} {
+		if !launchOption(opt) {
+			return nil, protocol.Errorf(protocol.CodeInvalid, "bad option %q", opt)
+		}
+	}
 	// The session ref is "<agent>:<id>"; resuming wants the agent's own id.
 	resume := m.GetResumeAgentSessionId()
 	if prefix, rest, ok := strings.Cut(resume, ":"); ok && prefix == l.Agent {
@@ -356,6 +361,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		Launcher: l, SessionID: newUUID(), ResumeSessionID: resume,
 		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
 		Inbox: a.env.files.InboxRoot(), ShareCommand: strings.TrimSuffix(a.hookCmd, " hook") + " share",
+		Model: m.GetModel(), Effort: m.GetEffort(), PermissionMode: m.GetPermissionMode(),
 	})
 	if err != nil {
 		return nil, err
@@ -383,8 +389,8 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		a.env.expectPane(paneID, l.Name)
 	}
 	a.env.Kick()
-	if p := m.GetPrompt(); p != "" {
-		go a.firstPrompt(context.WithoutCancel(ctx), sid, paneID, p)
+	if p := m.GetPrompt(); p != "" || len(spec.AfterStart) > 0 {
+		go a.firstPrompt(context.WithoutCancel(ctx), sid, paneID, spec.AfterStart, p)
 	}
 	return &pb.SessionSummary{
 		Ref:   &pb.SessionRef{EnvId: a.env.ID, SessionId: sid},
@@ -421,10 +427,11 @@ func (a *Actions) openTab(ctx context.Context, cwd, workspace string, env map[st
 }
 
 // firstPrompt waits until the new agent shows an empty prompt box, then
-// sends the first message. Dialogs on the way (folder trust) are answered
-// by the user through their cards. Without a session id up front (Codex),
-// the session is found by its pane.
-func (a *Actions) firstPrompt(ctx context.Context, sid, pane, text string) {
+// types the commands that set what no launch argument could, and sends the
+// first message. Dialogs on the way (folder trust) are answered by the user
+// through their cards. Without a session id up front (Codex), the session
+// is found by its pane.
+func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []string, text string) {
 	ctx, cancel := context.WithTimeout(ctx, firstPromptWait)
 	defer cancel()
 	for {
@@ -434,6 +441,17 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane, text string) {
 		paneID, ad, _, live := a.env.lookup(sid)
 		if live && ad != nil && sid != "" {
 			if st, err := a.readScreen(ctx, paneID, ad); err == nil && st.Dialog == nil && st.InputVisible && st.Draft == "" {
+				if len(commands) > 0 {
+					if _, err := a.env.host.AgentPrompt(ctx, paneID, commands[0]); err != nil {
+						a.log.Warn("start command not typed", "session", sid, "command", commands[0], "err", err)
+					}
+					commands = commands[1:]
+					time.Sleep(time.Second) // let it answer before the next
+					continue
+				}
+				if text == "" {
+					return
+				}
 				_, err := a.SendMessage(ctx, &pb.SendMessage{Session: &pb.SessionRef{EnvId: a.env.ID, SessionId: sid}, Text: text, ClientMsgId: "first-" + sid})
 				if err != nil {
 					a.log.Warn("first prompt not sent", "session", sid, "err", err)
@@ -539,6 +557,12 @@ func (a *Actions) FetchFile(m *pb.FetchFile) (*pb.Attachment, error) {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "%v", err)
 	}
 	return att, nil
+}
+
+// launchOption tells a model, effort or permission mode fit for a launch
+// argument: short, one word.
+func launchOption(s string) bool {
+	return len(s) <= 120 && !strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f })
 }
 
 // shellJoin quotes argv for a POSIX shell.

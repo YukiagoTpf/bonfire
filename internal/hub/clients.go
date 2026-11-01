@@ -190,6 +190,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		}
 		return h.forwardSession(b.EndSession.GetSession(), req)
 	case *pb.Envelope_ListModels:
+		if m := b.ListModels; m.GetSession() == nil {
+			// For a new session: by machine and launcher.
+			return h.forward(m.MachineId, m.EnvId, req, callTimeout)
+		}
 		return h.forwardSession(b.ListModels.GetSession(), req)
 	case *pb.Envelope_FetchFile:
 		if !canAnswer(c.dev.Role) {

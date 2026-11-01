@@ -44,7 +44,8 @@ fun AppRoot(
 ) {
     val states by hubs.hubs.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
-    var creating by rememberSaveable { mutableStateOf(false) }
+    // The welcome page, when open, and what it starts with picked.
+    var creating by rememberSaveable(stateSaver = NewSessionSeed.Saver) { mutableStateOf<NewSessionSeed?>(null) }
     // The open session: "hubId|machine/env/session", and whether its
     // terminal is showing.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -53,7 +54,7 @@ fun AppRoot(
         if (warp == null) return@LaunchedEffect
         open = warp
         terminal = false
-        creating = false
+        creating = null
         onWarpHandled()
     }
 
@@ -65,7 +66,7 @@ fun AppRoot(
         )
         return
     }
-    val openSession: OpenSession = { hubId, key -> open = "$hubId|$key"; creating = false; terminal = false }
+    val openSession: OpenSession = { hubId, key -> open = "$hubId|$key"; creating = null; terminal = false }
     val canStart = states.any { it.account.role == "owner" }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -92,7 +93,7 @@ fun AppRoot(
         val home: @Composable (Modifier) -> Unit = { m ->
             Box(m) {
                 HomeScreen(hubs, updater, states, onOpen = openSession, onAddHub = { adding = true },
-                    onNewSession = if (canStart) ({ creating = true }) else null,
+                    onNewSession = if (canStart) ({ creating = NewSessionSeed() }) else null,
                     selected = if (panes == Panes.ONE) null else open)
             }
         }
@@ -100,12 +101,16 @@ fun AppRoot(
         // A pane shows nothing, a session, or its terminal once asked for.
         // Each frame of a transition draws its own screen, so the page going
         // away keeps its content while the new one comes in.
-        val screen = Screen(open, terminal && open != null)
+        val screen = Screen(open, terminal && open != null, creating)
         val detail: @Composable (Screen, (() -> Unit)?) -> Unit = { s, back ->
             val parts = s.open?.split("|", limit = 2)
             val h = parts?.let { c -> states.firstOrNull { it.account.hubId == c[0] } }
             val k = parts?.getOrNull(1)
             when {
+                s.creating != null -> {
+                    BackHandler { creating = null }
+                    NewSessionScreen(hubs, states, s.creating, onBack = { creating = null }, onStarted = openSession)
+                }
                 h == null || k == null -> Placeholder()
                 s.terminal -> {
                     BackHandler { terminal = false }
@@ -115,7 +120,10 @@ fun AppRoot(
                 }
                 else -> {
                     BackHandler { open = null }
-                    SessionScreen(hubs, h, k, onBack = back, onTerminal = { terminal = true }, onOpen = { openSession(h.account.hubId, it) })
+                    SessionScreen(
+                        hubs, h, k, onBack = back, onTerminal = { terminal = true }, onOpen = { openSession(h.account.hubId, it) },
+                        onNewSession = if (h.account.role == "owner") ({ creating = it }) else null,
+                    )
                 }
             }
         }
@@ -131,7 +139,7 @@ fun AppRoot(
                 },
                 label = "screen",
             ) { s ->
-                if (s.open == null) home(Modifier.fillMaxSize()) else detail(s) { open = null }
+                if (s.open == null && s.creating == null) home(Modifier.fillMaxSize()) else detail(s) { open = null }
             }
         } else {
             // Unfolded: the sessions on the left, the open one on the right
@@ -148,12 +156,14 @@ fun AppRoot(
             }
         }
     }
-    if (creating) NewSessionDialog(hubs, states, onDismiss = { creating = false }, onStarted = openSession)
 }
 
-/** What a pane shows: [open] is "hubId|key"; deeper screens have a larger [depth]. */
-private data class Screen(val open: String?, val terminal: Boolean) {
-    val depth get() = if (open == null) 0 else if (terminal) 2 else 1
+/**
+ * What a pane shows: [open] is "hubId|key", [creating] the welcome page
+ * over it; deeper screens have a larger [depth].
+ */
+private data class Screen(val open: String?, val terminal: Boolean, val creating: NewSessionSeed? = null) {
+    val depth get() = (if (open == null) 0 else if (terminal) 2 else 1) + (if (creating != null) 1 else 0)
 }
 
 @Composable

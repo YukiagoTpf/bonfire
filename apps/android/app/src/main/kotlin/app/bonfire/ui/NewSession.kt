@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -82,6 +83,7 @@ import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import bonfire.v1.EnvStatus
 import bonfire.v1.Envelope
+import bonfire.v1.HostStatus
 import bonfire.v1.Launcher
 import bonfire.v1.ListLaunchers
 import bonfire.v1.ListModels
@@ -156,6 +158,15 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
     var error by remember { mutableStateOf<String?>(null) }
     var typingDir by remember { mutableStateOf<String?>(null) }
     var typingModel by remember { mutableStateOf<String?>(null) }
+    // The herdr workspace to open the tab in; "": the one named like the project, made if missing (docs/features.md §2.2).
+    var workspace by remember(placeKey) { mutableStateOf("") }
+    var typingWorkspace by remember { mutableStateOf<String?>(null) }
+    // Workspaces with sessions running there.
+    val workspaces = place?.let { pl ->
+        pl.hub.fleet.sessions.values.filter {
+            it.ref?.machine_id == pl.machineId && it.ref?.env_id == pl.envId && it.host_status != HostStatus.HOST_STATUS_NOT_RUNNING && it.workspace_name.isNotBlank()
+        }.map { it.workspace_name }.distinct().sorted()
+    }.orEmpty()
 
     val agent = launchers.firstOrNull { it.name == launcher }?.agent.orEmpty()
     val efforts = models.firstOrNull { it.label == model }?.efforts?.ifEmpty { null } ?: effortLevels(agent)
@@ -213,7 +224,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                 val s = link.call(
                     Envelope(start_session = StartSession(
                         machine_id = pl.machineId, env_id = pl.envId, cwd = cwd.trim(), launcher = l, prompt = prompt.trim(),
-                        model = model, effort = effort, permission_mode = mode,
+                        model = model, effort = effort, permission_mode = mode, workspace = workspace,
                     )),
                     timeoutMs = 90_000,
                 ).session_summary
@@ -254,12 +265,24 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                 HorizontalDivider(color = p.separator, modifier = Modifier.padding(start = 54.dp))
                 PickRow(
                     Icons.Rounded.Folder, if (cwd.isBlank()) "选择项目" else lastComponent(cwd),
-                    detail = cwd.ifBlank { null }, placeholder = cwd.isBlank(), enabled = !busy && place != null,
+                    detail = cwd.ifBlank { null }?.let { if (workspace.isEmpty()) it else "工作区 $workspace · $it" },
+                    placeholder = cwd.isBlank(), enabled = !busy && place != null,
                 ) { close ->
                     for (d in recent) Choice(lastComponent(d), d, on = d == cwd) { close(); cwd = d }
                     DropdownMenuItem(
                         text = { Text("输入目录…") }, leadingIcon = { Icon(Icons.Rounded.Keyboard, null) },
                         onClick = { close(); typingDir = cwd },
+                    )
+                    HorizontalDivider(color = p.separator)
+                    Text("放进工作区", style = MaterialTheme.typography.labelMedium, color = p.textSecondary,
+                        modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
+                    Choice("跟项目同名", on = workspace.isEmpty()) { close(); workspace = "" }
+                    for (w in workspaces.filter { it != lastComponent(cwd) } + listOfNotNull(workspace.takeIf { it.isNotEmpty() && it !in workspaces })) {
+                        Choice(w, on = w == workspace) { close(); workspace = w }
+                    }
+                    DropdownMenuItem(
+                        text = { Text("新的工作区…") }, leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
+                        onClick = { close(); typingWorkspace = "" },
                     )
                 }
                 HorizontalDivider(color = p.separator, modifier = Modifier.padding(start = 54.dp))
@@ -332,6 +355,9 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
         }
     }
 
+    typingWorkspace?.let { draft ->
+        TypeIn("新的工作区", "在电脑上新建一个这个名字的工作区", draft, "名字", onDone = { workspace = it.trim(); typingWorkspace = null }, onDismiss = { typingWorkspace = null })
+    }
     typingDir?.let { draft ->
         TypeIn("项目目录", "电脑上的完整路径", draft, "/home/me/project", onDone = { cwd = it.trim(); typingDir = null }, onDismiss = { typingDir = null })
     }

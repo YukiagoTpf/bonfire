@@ -42,6 +42,11 @@ struct NewSessionSheet: View {
     @State private var permissionMode = ""
     @State private var typingDir = false
     @State private var dirDraft = ""
+    /// The herdr workspace to open the tab in; "": the one named like the
+    /// project, made if missing (docs/features.md §2.2).
+    @State private var workspace = ""
+    @State private var typingWorkspace = false
+    @State private var workspaceDraft = ""
     @State private var typingModel = false
     @State private var modelDraft = ""
     @State private var busy = false
@@ -70,6 +75,14 @@ struct NewSessionSheet: View {
             .map(\.cwd)
             .filter { seen.insert($0).inserted }
             .prefix(10).map { $0 }
+    }
+
+    /// Workspaces with sessions running there.
+    private var workspaces: [String] {
+        guard let p = place, let h = hubs.hub(p.hubId) else { return [] }
+        return Set(h.fleet.sessions.values
+            .filter { $0.ref.machineID == p.machineId && $0.ref.envID == p.envId && $0.hostStatus != .notRunning && !$0.workspaceName.isEmpty }
+            .map(\.workspaceName)).sorted()
     }
 
     private var agent: String { launchers.first { $0.name == launcher }?.agent ?? "" }
@@ -121,6 +134,16 @@ struct NewSessionSheet: View {
             } message: {
                 Text("电脑上的完整路径")
             }
+            .alert("新的工作区", isPresented: $typingWorkspace) {
+                TextField("名字", text: $workspaceDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("好") { workspace = workspaceDraft.trimmingCharacters(in: .whitespaces) }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("在电脑上新建一个这个名字的工作区")
+            }
+            .onChange(of: place) { workspace = "" }
             .alert("Model", isPresented: $typingModel) {
                 TextField("model", text: $modelDraft)
                     .textInputAutocapitalization(.never)
@@ -188,9 +211,21 @@ struct NewSessionSheet: View {
                 dirDraft = cwd
                 typingDir = true
             }
+            Section("放进工作区") {
+                Picker("工作区", selection: $workspace) {
+                    Text("跟项目同名").tag("")
+                    ForEach(workspaces.filter { $0 != lastComponent(cwd) }, id: \.self) { Text($0).tag($0) }
+                    if !workspace.isEmpty && !workspaces.contains(workspace) { Text(workspace).tag(workspace) }
+                }
+                .pickerStyle(.inline)
+                Button("新的工作区…", systemImage: "plus.rectangle.on.folder") {
+                    workspaceDraft = ""
+                    typingWorkspace = true
+                }
+            }
         } label: {
             PickRow(symbol: "folder", text: cwd.isEmpty ? "选择项目" : lastComponent(cwd),
-                    detail: cwd.isEmpty ? nil : cwd, placeholder: cwd.isEmpty)
+                    detail: cwd.isEmpty ? nil : workspace.isEmpty ? cwd : "工作区 \(workspace) · \(cwd)", placeholder: cwd.isEmpty)
         }
         .disabled(place == nil)
     }
@@ -378,6 +413,7 @@ struct NewSessionSheet: View {
                         $0.model = modelLabel
                         $0.effort = effort
                         $0.permissionMode = permissionMode
+                        $0.workspace = workspace
                     }
                 }, timeout: .seconds(90))
                 if case .sessionSummary(let s) = r.body { onStarted(p.hubId, s.ref.key) }

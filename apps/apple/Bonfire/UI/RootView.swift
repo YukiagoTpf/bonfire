@@ -68,7 +68,7 @@ struct RootView: View {
                     HomeView(
                         hubs: hubs, selection: $selection,
                         onAddHub: { sheet = .pair },
-                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession(NewSessionSeed()) } : nil,
+                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession($0) } : nil,
                         onNotifySettings: { sheet = .notify },
                         updates: updates,
                         onUpdates: { sheet = .update },

@@ -10,7 +10,8 @@ struct HomeView: View {
     let hubs: Hubs
     @Binding var selection: String?
     var onAddHub: () -> Void
-    var onNewSession: (() -> Void)?
+    /// Opens the welcome page, with a machine picked or not.
+    var onNewSession: ((NewSessionSeed) -> Void)?
     var onNotifySettings: (() -> Void)?
     /// A newer build from a hub, and what opens the update page.
     var updates: Updates?
@@ -56,6 +57,7 @@ struct HomeView: View {
                 }
             }
             filters
+            actions
             if filter == .all || filter == .needsYou { needsYou }
             ForEach(hubs.hubs) { h in
                 ForEach(machines(h), id: \.machineID) { m in
@@ -71,6 +73,8 @@ struct HomeView: View {
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 ContentUnavailableView("还没有电脑", systemImage: "desktopcomputer",
                                        description: Text("在电脑上运行 bonfire kindle 把它加进来。"))
+            } else if !query.isEmpty && searchActions.isEmpty && !hubs.hubs.contains(where: { h in h.fleet.sessions.values.contains { matchesQuery($0, h) } }) {
+                ContentUnavailableView.search(text: query)
             } else if filter != .all && count(filter) == 0 {
                 ContentUnavailableView("没有\(filter.label)的会话", systemImage: "line.3.horizontal.decrease")
             }
@@ -82,7 +86,7 @@ struct HomeView: View {
         .toolbar {
             if let onNewSession {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("新建会话", systemImage: "plus", action: onNewSession)
+                    Button("新建会话", systemImage: "plus") { onNewSession(NewSessionSeed()) }
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -124,6 +128,61 @@ struct HomeView: View {
             }
             .listSectionSpacing(.compact)
         }
+    }
+
+    /// What a search can do besides finding sessions (docs/ui-polish.md U10).
+    private struct SearchAction: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let words: [String]
+        let run: () -> Void
+    }
+
+    private var searchActions: [SearchAction] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return [] }
+        var all: [SearchAction] = []
+        if let onNewSession {
+            all.append(SearchAction(id: "new", title: "新建会话", symbol: "plus", words: ["新建", "会话", "new", "start"]) { onNewSession(NewSessionSeed()) })
+            for h in hubs.hubs where h.account.role == "owner" {
+                for e in h.fleet.envs.values where e.status == .online {
+                    let m = h.fleet.machines[e.machineID]?.name ?? e.machineID
+                    let place = e.envID == "native" ? m : "\(m) · \(e.envID)"
+                    all.append(SearchAction(id: "new|\(h.id)|\(e.machineID)|\(e.envID)", title: "在 \(place) 上新建会话", symbol: "desktopcomputer",
+                                            words: [m.lowercased(), e.envID.lowercased(), "新建"]) {
+                        onNewSession(NewSessionSeed(hubId: h.id, machineId: e.machineID, envId: e.envID))
+                    })
+                }
+            }
+        }
+        if let onNotifySettings {
+            all.append(SearchAction(id: "notify", title: "通知", symbol: "bell", words: ["通知", "推送", "notify"], run: onNotifySettings))
+        }
+        if let onUpdates {
+            all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: onUpdates))
+        }
+        all.append(SearchAction(id: "group", title: byWorkspace ? "不按工作区分组" : "按工作区分组", symbol: "folder",
+                                words: ["工作区", "分组", "workspace"]) { byWorkspace.toggle() })
+        all.append(SearchAction(id: "hub", title: "添加 hub", symbol: "plus.circle", words: ["hub", "配对", "添加"], run: onAddHub))
+        return all.filter { a in a.title.lowercased().contains(q) || a.words.contains { $0.contains(q) || (q.count > 1 && q.contains($0)) } }
+    }
+
+    @ViewBuilder private var actions: some View {
+        let list = searchActions
+        if !list.isEmpty {
+            Section {
+                ForEach(list) { a in
+                    Button(action: a.run) { Label(a.title, systemImage: a.symbol) }
+                }
+            }
+        }
+    }
+
+    /// A session a search finds: by its words, or its machine's name.
+    private func matchesQuery(_ s: SessionSummary, _ h: Hub) -> Bool {
+        [s.displayTitle, s.workspaceName, s.cwd, s.lastText, h.fleet.machines[s.ref.machineID]?.name ?? ""]
+            .contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     private func count(_ f: SessionFilter) -> Int {
@@ -277,7 +336,7 @@ private struct MachineSection: View {
 
     private func matches(_ s: SessionSummary) -> Bool {
         filter.matches(s)
-            && (query.isEmpty || [s.displayTitle, s.workspaceName, s.cwd, s.lastText].contains { $0.localizedCaseInsensitiveContains(query) })
+            && (query.isEmpty || [s.displayTitle, s.workspaceName, s.cwd, s.lastText, machine.name].contains { $0.localizedCaseInsensitiveContains(query) })
     }
 
     private func row(_ s: SessionSummary, inWorkspace: Bool = false) -> some View {

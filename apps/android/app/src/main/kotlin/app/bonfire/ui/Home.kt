@@ -1,8 +1,10 @@
 package app.bonfire.ui
 
+import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,46 +21,50 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.ui.platform.LocalContext
-import android.content.Context
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.FilterChip
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -118,7 +124,7 @@ private val TextStart = RowPadH + DotColumn + 12.dp
  */
 @Composable
 fun HomeScreen(
-    hubs: Hubs, updater: Updater, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
+    hubs: Hubs, updater: Updater, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: ((NewSessionSeed) -> Unit)?,
     selected: String? = null,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -135,6 +141,7 @@ fun HomeScreen(
     // Machines whose ended sessions are unfolded.
     val showEnded = remember { mutableStateMapOf<String, Boolean>() }
     var filter by rememberSaveable { mutableStateOf(SessionFilter.ALL) }
+    var query by rememberSaveable { mutableStateOf("") }
     // Sessions under their herdr workspace (docs/features.md §2.2, docs/ui-polish.md U9), and the folded ones.
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("home", Context.MODE_PRIVATE) }
@@ -164,7 +171,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = Space.xl, end = Space.xl, bottom = Space.xxxl),
         ) {
             item(key = "header") {
-                HomeHeader(states, hubs, updater, onAddHub, onNewSession, onNotifySettings = { notifySettings = true },
+                HomeHeader(states, hubs, updater, onAddHub, onNewSession?.let { { it(NewSessionSeed()) } }, onNotifySettings = { notifySettings = true },
                     onUpdates = { updates = true }, byWorkspace = byWorkspace) {
                     byWorkspace = !byWorkspace
                     prefs.edit().putBoolean("byWorkspace", byWorkspace).apply()
@@ -177,9 +184,39 @@ fun HomeScreen(
                 }
             }
             if (allSessions.isNotEmpty()) {
+                item(key = "search") { SearchField(query, Modifier.animateItem()) { query = it } }
                 item(key = "filters") { Filters(filter, counts, Modifier.animateItem()) { filter = it } }
             }
-            if (cards.isNotEmpty() && (filter == SessionFilter.ALL || filter == SessionFilter.NEEDS_YOU)) {
+            // What a search can do besides finding sessions (docs/ui-polish.md U10).
+            val actions = searchActions(query, states, onNewSession, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true },
+                byWorkspace = byWorkspace, onByWorkspace = {
+                    byWorkspace = !byWorkspace
+                    prefs.edit().putBoolean("byWorkspace", byWorkspace).apply()
+                }, onAddHub = onAddHub)
+            if (actions.isNotEmpty()) {
+                item(key = "actions") {
+                    Column(Modifier.animateItem().fillMaxWidth().padding(bottom = Space.m)) {
+                        actions.forEachIndexed { i, a ->
+                            Column(Modifier.fillMaxWidth().cardSlice(i == 0, i == actions.lastIndex, p.card).clickable(onClick = a.run)) {
+                                if (i > 0) Hairline(start = TextStart)
+                                Row(Modifier.padding(horizontal = RowPadH).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(a.icon, null, tint = p.textSecondary, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(a.title, style = MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val searching = query.isNotBlank()
+            if (searching && actions.isEmpty() && states.none { h -> h.fleet.sessions.values.any { matchesQuery(it, query, h.fleet.machines[it.ref?.machine_id]?.name.orEmpty()) } }) {
+                item(key = "no-results") {
+                    Text("没有「${query.trim()}」的结果", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
+                        modifier = Modifier.animateItem().padding(vertical = Space.xxl).fillMaxWidth(), textAlign = TextAlign.Center)
+                }
+            }
+            if (!searching && cards.isNotEmpty() && (filter == SessionFilter.ALL || filter == SessionFilter.NEEDS_YOU)) {
                 item(key = "needs-you") {
                     SectionHeader("需要你处理", Modifier.animateItem()) { CountBadge(cards.size, StatePalette.needsYou.dot) }
                 }
@@ -201,13 +238,14 @@ fun HomeScreen(
                 val byMachine = h.fleet.sortedSessions().groupBy { it.ref?.machine_id.orEmpty() }
                 val machines = h.fleet.machines.values.sortedWith(compareBy({ !it.online }, { it.name }))
                 for (m in machines) {
-                    val sessions = byMachine[m.machine_id].orEmpty().filter(filter::matches)
-                    // Filtered, only machines with such sessions show, all of them unfolded.
-                    if (filter != SessionFilter.ALL && sessions.isEmpty()) continue
+                    val sessions = byMachine[m.machine_id].orEmpty().filter { filter.matches(it) && matchesQuery(it, query, m.name) }
+                    // Filtered or searched, only machines with such sessions show, all of them unfolded.
+                    val narrowed = filter != SessionFilter.ALL || searching
+                    if (narrowed && sessions.isEmpty()) continue
                     // Ended sessions pile up; they wait folded at the bottom.
                     val (ended, running) = sessions.partition { it.host_status == HostStatus.HOST_STATUS_NOT_RUNNING }
                     val fold = "${h.account.hubId}-${m.machine_id}"
-                    val unfolded = showEnded[fold] == true || filter != SessionFilter.ALL
+                    val unfolded = showEnded[fold] == true || narrowed
                     item(key = "m-$fold") {
                         val envs = h.fleet.envs.values.filter { it.machine_id == m.machine_id }.map { it.env_id to it.status }
                         MachineHeader(m, envs, running, hubName = if (states.size > 1) h.account.hubName else "", modifier = Modifier.animateItem())
@@ -232,8 +270,8 @@ fun HomeScreen(
                     } else {
                         running.forEach { card += CardRow.Session(it) }
                     }
-                    if (ended.isNotEmpty() && filter == SessionFilter.ALL) card += CardRow.Ended
-                    if (unfolded) ended.forEach { card.add(card.size - (if (filter == SessionFilter.ALL) 1 else 0), CardRow.Session(it)) }
+                    if (ended.isNotEmpty() && !narrowed) card += CardRow.Ended
+                    if (unfolded) ended.forEach { card.add(card.size - (if (!narrowed) 1 else 0), CardRow.Session(it)) }
                     items(card, key = { r ->
                         when (r) {
                             is CardRow.Session -> "s-${h.account.hubId}-${r.s.ref.key()}"
@@ -470,6 +508,58 @@ fun SessionRow(
             }
         }
     }
+}
+
+/** A session a search finds: by its words, or its machine's name. */
+private fun matchesQuery(s: SessionSummary, query: String, machine: String): Boolean {
+    val q = query.trim()
+    return q.isEmpty() || listOf(s.displayTitle(), s.workspace_name, s.cwd, s.last_text, machine).any { it.contains(q, ignoreCase = true) }
+}
+
+private class SearchAction(val title: String, val icon: ImageVector, val words: List<String>, val run: () -> Unit)
+
+/** The actions a search finds (docs/ui-polish.md U10). */
+private fun searchActions(
+    query: String, states: List<HubState>, onNewSession: ((NewSessionSeed) -> Unit)?, onNotifySettings: () -> Unit, onUpdates: () -> Unit,
+    byWorkspace: Boolean, onByWorkspace: () -> Unit, onAddHub: () -> Unit,
+): List<SearchAction> {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return emptyList()
+    val all = mutableListOf<SearchAction>()
+    if (onNewSession != null) {
+        all += SearchAction("新建会话", Icons.Rounded.Add, listOf("新建", "会话", "new", "start")) { onNewSession(NewSessionSeed()) }
+        for (h in states) {
+            if (h.account.role != "owner") continue
+            for (e in h.fleet.envs.values) {
+                if (e.status != EnvStatus.ENV_STATUS_ONLINE) continue
+                val m = h.fleet.machines[e.machine_id]?.name ?: e.machine_id
+                val place = if (e.env_id == "native") m else "$m · ${e.env_id}"
+                all += SearchAction("在 $place 上新建会话", Icons.Rounded.Computer, listOf(m.lowercase(), e.env_id.lowercase(), "新建")) {
+                    onNewSession(NewSessionSeed(hubId = h.account.hubId, machineId = e.machine_id, envId = e.env_id))
+                }
+            }
+        }
+    }
+    all += SearchAction("通知", Icons.Rounded.Notifications, listOf("通知", "推送", "notify"), onNotifySettings)
+    all += SearchAction("检查更新", Icons.Rounded.SystemUpdate, listOf("更新", "版本", "update"), onUpdates)
+    all += SearchAction(if (byWorkspace) "不按工作区分组" else "按工作区分组", Icons.Rounded.Folder, listOf("工作区", "分组", "workspace"), onByWorkspace)
+    all += SearchAction("添加 hub", Icons.Rounded.Add, listOf("hub", "配对", "添加"), onAddHub)
+    return all.filter { a -> q in a.title.lowercase() || a.words.any { q in it || (q.length > 1 && it in q) } }
+}
+
+/** The search field over the list. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchField(query: String, modifier: Modifier = Modifier, onQuery: (String) -> Unit) {
+    val p = palette
+    SearchBarDefaults.InputField(
+        query = query, onQueryChange = onQuery, onSearch = {}, expanded = false, onExpandedChange = {},
+        placeholder = { Text("搜索会话") },
+        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        trailingIcon = { if (query.isNotEmpty()) Icon(Icons.Rounded.Close, "清除", Modifier.clip(CircleShape).clickable { onQuery("") }) },
+        colors = SearchBarDefaults.inputFieldColors(focusedContainerColor = p.card, unfocusedContainerColor = p.card),
+        modifier = modifier.fillMaxWidth().padding(bottom = Space.s).clip(CircleShape),
+    )
 }
 
 /** A row in a machine's card. */

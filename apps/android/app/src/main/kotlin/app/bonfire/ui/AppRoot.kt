@@ -93,7 +93,7 @@ fun AppRoot(
         val home: @Composable (Modifier) -> Unit = { m ->
             Box(m) {
                 HomeScreen(hubs, updater, states, onOpen = openSession, onAddHub = { adding = true },
-                    onNewSession = if (canStart) ({ creating = NewSessionSeed() }) else null,
+                    onNewSession = if (canStart) ({ creating = it }) else null,
                     selected = if (panes == Panes.ONE) null else open)
             }
         }

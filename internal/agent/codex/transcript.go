@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +26,8 @@ import (
 type Transcript struct {
 	*jsonl.Reader
 	titled bool
+	// efforts, if set, tells the efforts a model offers.
+	efforts func(model string) []string
 }
 
 // OpenTranscript prepares to read path. If history matches the file, reading
@@ -43,6 +47,9 @@ func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
 		if title := firstPrompt(t.Path); title != "" {
 			b.Title, t.titled = title, true
 		}
+	}
+	if m := b.Meta; m != nil && m.Model != "" && t.efforts != nil {
+		m.Efforts = t.efforts(m.Model)
 	}
 	return b, nil
 }
@@ -110,11 +117,32 @@ type rateLimit struct {
 	ResetsAt      int64   `json:"resets_at"` // Unix seconds
 }
 
+// approval is a turn's approval policy: a name ("on-request"), or since
+// Codex 0.166 an object named by its one key ({"granular": {...}}).
+type approval string
+
+func (a *approval) UnmarshalJSON(b []byte) error {
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		*a = approval(name)
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(b, &obj); err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
+		*a = approval(k)
+		break
+	}
+	return nil
+}
+
 // turnContext is the settings a turn runs with.
 type turnContext struct {
-	Model    string `json:"model"`
-	Effort   string `json:"effort"`
-	Approval string `json:"approval_policy"`
+	Model    string   `json:"model"`
+	Effort   string   `json:"effort"`
+	Approval approval `json:"approval_policy"`
 	Sandbox  struct {
 		Type string `json:"type"`
 	} `json:"sandbox_policy"`
@@ -190,7 +218,7 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string
 			setIf(&meta.Model, c.Model)
 			setIf(&meta.Effort, c.Effort)
 			if c.Approval != "" || c.Sandbox.Type != "" {
-				meta.PermissionMode = c.Approval + ":" + c.Sandbox.Type
+				meta.PermissionMode = string(c.Approval) + ":" + c.Sandbox.Type
 			}
 		}
 		return nil, ""

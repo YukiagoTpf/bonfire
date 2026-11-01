@@ -191,6 +191,9 @@ message SessionSummary {
   double cost_usd = 32;
   // The account the session is on (Account.id), when a gateway says.
   string account_id = 33;
+  // The thinking efforts the session's model offers, as the agent names
+  // them; empty when it does not tell (SessionMeta.efforts).
+  repeated string efforts = 34;
   uint64 rev = 31;
 }
 
@@ -207,6 +210,9 @@ message SessionMeta {
   double cost_usd = 6;
   // The account's limits, as the agent last saw them (Codex).
   repeated Quota quotas = 7;
+  // The thinking efforts the session's model offers, when the agent tells
+  // (Codex, Pi); they replace those known before.
+  repeated string efforts = 8;
 }
 
 // A compaction of the context (ITEM_KIND_NOTICE "compacted").

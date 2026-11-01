@@ -192,7 +192,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | 字段 | 在哪 | 说明 |
 | --- | --- | --- |
 | `model`、`effort` | 会话摘要 | agent 自己的叫法：`claude-opus-5-5[1m]`、`xhigh`。客户端负责翻成人话 |
-| `permission_mode` | 会话摘要 | Claude 是 `default`、`acceptEdits`、`plan`、`auto`、`bypassPermissions`；Codex 是 `<approval_policy>:<sandbox>`，比如 `on-request:workspace-write`；Pi 没有 |
+| `efforts` | 会话摘要 | 这个模型能选的强度，agent 自己的叫法。Codex 从它的模型缓存查，Pi 从它的模型库查；Claude 不报，客户端用自己的列表。每次报都整份替换 |
+| `permission_mode` | 会话摘要 | Claude 是 `default`、`acceptEdits`、`plan`、`auto`、`bypassPermissions`；Codex 是 `<approval_policy>:<sandbox>`，比如 `on-request:workspace-write`（0.166 起审批策略可能是对象，取它的键名，比如 `granular:workspace-write`）；Pi 没有 |
 | `context_tokens`、`context_window` | 会话摘要 | 最近一次回答后上下文里的 token 数、窗口大小（0 是不知道）。压缩以后先用压缩后的数 |
 | `compactions` | 会话摘要 | hub 数 `compacted` 通知条目 |
 | `cost_usd` | 会话摘要 | 这个会话花了多少钱，只有 Pi 报 |
@@ -425,7 +426,10 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
 - Claude 的做法：打开 `/effort`（滑杆）或 `/model`（列表），每按一次方向键读一次屏，确认到了目标再按 `s`，只用于这个会话（回车会存成用户的默认，不用）。选择器关掉、屏上出现「Set … (this session only)」才算成功，否则按 Esc 退出，回 `not_confirmed`。`ListModels` 读完列表就按 Esc。
 - Claude 的权限模式：按一次 Shift+Tab 读一次底栏（「⏵⏵ accept edits on」「⏸ manual mode on」），到目标为止。这个会话能用的模式才在循环里，转一圈没有就回 `invalid`，这时正好回到原来的模式。Claude 要到下一条消息才把新模式写进对话记录，所以切成功后 daemon 在下一次 `ItemsReport` 的 `meta` 里直接报新模式。
-- Codex、Pi 换强度和模型的做法还没在真机上核对，现在回 `unsupported`；压缩、新对话三家都能用。
+- Codex：带参数的 `/model <模型 id>`、`/model --reasoning=<强度>`，只改这个会话（不带参数打开的选择器会存成默认，不用）。Codex 回一行「• Model changed to gpt-6-luna medium for this session only」或「■ Reasoning level … is unavailable … Available: …」。换模型时 Codex 会把强度换成那个模型的默认值。模型列表读它的模型缓存（`models_cache.json`）。
+- Pi：`/model <provider>/<模型>`、`/thinking <级别>`，只改这个会话（选择器里按 Ctrl+S 才存成默认）。看底栏「deepseek-flash • high」确认；级别不支持时 Pi 报出能用的级别；模型名不对时 Pi 停在搜索框里，daemon 按 Esc 退出。模型列表读它的模型库（`models-store.json`），只有自己配过的服务商。
+- Codex、Pi 的对话记录要到下一条消息才写新设置，所以 daemon 把屏幕上看到的结果（模型、强度、能选的强度）放进下一次 `ItemsReport` 的 `meta`。
+- Codex、Pi 的权限还不能改，回 `unsupported`；压缩、新对话三家都能用。
 - 读模型列表、没选成就退出，Claude 都会在对话记录里留一条命令和一句「Kept model as …」「Cancelled」。daemon 把这句读成通知 `unchanged`，hub 照样用它结束这一轮，App 不显示这种什么都没改的轮次。
 
 ## 9. 终端

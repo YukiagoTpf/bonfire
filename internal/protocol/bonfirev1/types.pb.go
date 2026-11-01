@@ -1584,8 +1584,11 @@ type SessionSummary struct {
 	Compactions uint32  `protobuf:"varint,30,opt,name=compactions,proto3" json:"compactions,omitempty"`
 	CostUsd     float64 `protobuf:"fixed64,32,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	// The account the session is on (Account.id), when a gateway says.
-	AccountId     string `protobuf:"bytes,33,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	Rev           uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
+	AccountId string `protobuf:"bytes,33,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// The thinking efforts the session's model offers, as the agent names
+	// them; empty when it does not tell (SessionMeta.efforts).
+	Efforts       []string `protobuf:"bytes,34,rep,name=efforts,proto3" json:"efforts,omitempty"`
+	Rev           uint64   `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1844,6 +1847,13 @@ func (x *SessionSummary) GetAccountId() string {
 	return ""
 }
 
+func (x *SessionSummary) GetEfforts() []string {
+	if x != nil {
+		return x.Efforts
+	}
+	return nil
+}
+
 func (x *SessionSummary) GetRev() uint64 {
 	if x != nil {
 		return x.Rev
@@ -1864,7 +1874,10 @@ type SessionMeta struct {
 	// Spent in these lines.
 	CostUsd float64 `protobuf:"fixed64,6,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	// The account's limits, as the agent last saw them (Codex).
-	Quotas        []*Quota `protobuf:"bytes,7,rep,name=quotas,proto3" json:"quotas,omitempty"`
+	Quotas []*Quota `protobuf:"bytes,7,rep,name=quotas,proto3" json:"quotas,omitempty"`
+	// The thinking efforts the session's model offers, when the agent tells
+	// (Codex, Pi); they replace those known before.
+	Efforts       []string `protobuf:"bytes,8,rep,name=efforts,proto3" json:"efforts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1944,6 +1957,13 @@ func (x *SessionMeta) GetCostUsd() float64 {
 func (x *SessionMeta) GetQuotas() []*Quota {
 	if x != nil {
 		return x.Quotas
+	}
+	return nil
+}
+
+func (x *SessionMeta) GetEfforts() []string {
+	if x != nil {
+		return x.Efforts
 	}
 	return nil
 }
@@ -4248,7 +4268,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\x91\t\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xab\t\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -4285,8 +4305,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\vcompactions\x18\x1e \x01(\rR\vcompactions\x12\x19\n" +
 	"\bcost_usd\x18  \x01(\x01R\acostUsd\x12\x1d\n" +
 	"\n" +
-	"account_id\x18! \x01(\tR\taccountId\x12\x10\n" +
-	"\x03rev\x18\x1f \x01(\x04R\x03rev\"\xf8\x01\n" +
+	"account_id\x18! \x01(\tR\taccountId\x12\x18\n" +
+	"\aefforts\x18\" \x03(\tR\aefforts\x12\x10\n" +
+	"\x03rev\x18\x1f \x01(\x04R\x03rev\"\x92\x02\n" +
 	"\vSessionMeta\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x16\n" +
 	"\x06effort\x18\x02 \x01(\tR\x06effort\x12'\n" +
@@ -4294,7 +4315,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x0econtext_tokens\x18\x04 \x01(\x04R\rcontextTokens\x12%\n" +
 	"\x0econtext_window\x18\x05 \x01(\x04R\rcontextWindow\x12\x19\n" +
 	"\bcost_usd\x18\x06 \x01(\x01R\acostUsd\x12)\n" +
-	"\x06quotas\x18\a \x03(\v2\x11.bonfire.v1.QuotaR\x06quotas\"\x8d\x01\n" +
+	"\x06quotas\x18\a \x03(\v2\x11.bonfire.v1.QuotaR\x06quotas\x12\x18\n" +
+	"\aefforts\x18\b \x03(\tR\aefforts\"\x8d\x01\n" +
 	"\n" +
 	"Compaction\x12\x16\n" +
 	"\x06manual\x18\x01 \x01(\bR\x06manual\x12#\n" +

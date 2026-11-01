@@ -50,7 +50,7 @@ struct ControlBar: View {
                         if !s.effort.isEmpty {
                             Menu {
                                 Picker("Effort", selection: Binding(get: { s.effort }, set: { change(effort: $0) })) {
-                                    ForEach(effortLevels(s.agent), id: \.self) { level in
+                                    ForEach(effortLevels(s), id: \.self) { level in
                                         Label {
                                             Text(level)
                                             if let hint = effortHint(level) { Text(hint) }
@@ -231,7 +231,7 @@ struct ModelPanel: View {
                                 Spacer()
                                 if pending == m.label {
                                     ProgressView()
-                                } else if m.current {
+                                } else if m.current || isCurrentModel(m.label, session.model) {
                                     Image(systemName: "checkmark").foregroundStyle(.tint)
                                 }
                             }
@@ -440,7 +440,19 @@ func modelName(_ model: String) -> String {
 }
 
 /// Whether the effort and model can be changed from here.
-func canChangeOptions(_ agent: String) -> Bool { agent == "claude" }
+func canChangeOptions(_ agent: String) -> Bool { ["claude", "codex", "pi"].contains(agent) }
+
+/// Whether a label from the model list names the session's model: the
+/// same, or with its provider in front (Pi's "deepseek/deepseek-flash").
+func isCurrentModel(_ label: String, _ model: String) -> Bool {
+    !model.isEmpty && (label == model || label.hasSuffix("/" + model))
+}
+
+/// The efforts the session's model offers: as its agent told, else all the
+/// agent may.
+func effortLevels(_ s: SessionSummary) -> [String] {
+    s.efforts.isEmpty ? effortLevels(s.agent) : s.efforts
+}
 
 /// The permission modes the app switches to, by the agent's names. Those
 /// that let everything through are chosen only when a session starts.
@@ -451,8 +463,8 @@ func permissionModes(_ agent: String) -> [String] {
 /// The efforts each agent offers, as it names them.
 func effortLevels(_ agent: String) -> [String] {
     switch agent {
-    case "codex": ["low", "medium", "high", "xhigh"]
-    case "pi": ["off", "minimal", "low", "medium", "high", "xhigh"]
+    case "codex": ["low", "medium", "high", "xhigh", "max"]
+    case "pi": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
     default: ["low", "medium", "high", "xhigh", "max"]
     }
 }
@@ -465,7 +477,8 @@ func effortHint(_ level: String) -> String? {
     case "medium": "快一些"
     case "high": "多数任务够用"
     case "xhigh": "更仔细，也更慢"
-    case "max": "最慢最仔细"
+    case "max": "很慢，很仔细"
+    case "ultra": "最慢最仔细"
     default: nil
     }
 }

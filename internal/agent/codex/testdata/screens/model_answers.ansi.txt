@@ -1,0 +1,39 @@
+[0m[2m• [0mModel changed to gpt-6-astra high for this session only
+ 
+[0m[2m• [0mModel changed to gpt-6.1-sol low for this session only
+ 
+[0m[2m• [0mModel changed to gpt-6-astra xhigh for this session only
+ 
+[0m[2m• [0mModel changed to gpt-6-astra medium for this session only
+ 
+[0m[2m• [0mModel changed to gpt-6-luna medium for this session only
+ 
+[0m[38;5;1m■ Model 'nosuch-model' is unavailable. Use /model to see available models.[0m
+ 
+[0m[2m• [0mModel changed to gpt-6-astra xhigh for this session only
+ 
+[0m[38;5;1m■ Reasoning level 'ultra' is unavailable for gpt-6-luna. Available: low, medium, high, xhigh, max.[0m
+ 
+[0m[38;5;1m■ Reasoning level 'bogus' is unavailable for gpt-6-astra. Available: low, medium, high, xhigh, max, ultra.[0m
+ 
+[0m[2m• [0mModel changed to gpt-6-astra xhigh for this session only
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[1m[48;2;65;65;65m›[0m[48;2;65;65;65m [0m[2m[48;2;65;65;65mAsk Codex to do anything[0m[48;2;65;65;65m                                                                                                                                                                                         [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+  [0m[38;2;246;226;183mGPT-6-Astra xhigh[0m[38;2;157;147;122m · [0m[38;2;242;181;144mContext 0% used[0m[38;2;157;147;122m · [0m[38;2;233;144;169mweekly 60% left[0m
+  [0m[1m[38;2;235;219;178m←[0m[38;2;157;147;122m for agents · [0m[1m[38;2;235;219;178m?[0m[38;2;157;147;122m for shortcuts[0m

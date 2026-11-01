@@ -1135,6 +1135,13 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
     set {_uniqueStorage()._accountID = newValue}
   }
 
+  /// The thinking efforts the session's model offers, as the agent names
+  /// them; empty when it does not tell (SessionMeta.efforts).
+  public var efforts: [String] {
+    get {_storage._efforts}
+    set {_uniqueStorage()._efforts = newValue}
+  }
+
   public var rev: UInt64 {
     get {_storage._rev}
     set {_uniqueStorage()._rev = newValue}
@@ -1170,6 +1177,10 @@ public nonisolated struct Bonfire_V1_SessionMeta: Sendable {
 
   /// The account's limits, as the agent last saw them (Codex).
   public var quotas: [Bonfire_V1_Quota] = []
+
+  /// The thinking efforts the session's model offers, when the agent tells
+  /// (Codex, Pi); they replace those known before.
+  public var efforts: [String] = []
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2566,7 +2577,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -2601,6 +2612,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _compactions: UInt32 = 0
     var _costUsd: Double = 0
     var _accountID: String = String()
+    var _efforts: [String] = []
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -2644,6 +2656,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _compactions = source._compactions
       _costUsd = source._costUsd
       _accountID = source._accountID
+      _efforts = source._efforts
       _rev = source._rev
     }
   }
@@ -2696,6 +2709,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 31: try { try decoder.decodeSingularUInt64Field(value: &_storage._rev) }()
         case 32: try { try decoder.decodeSingularDoubleField(value: &_storage._costUsd) }()
         case 33: try { try decoder.decodeSingularStringField(value: &_storage._accountID) }()
+        case 34: try { try decoder.decodeRepeatedStringField(value: &_storage._efforts) }()
         default: break
         }
       }
@@ -2807,6 +2821,9 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if !_storage._accountID.isEmpty {
         try visitor.visitSingularStringField(value: _storage._accountID, fieldNumber: 33)
       }
+      if !_storage._efforts.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._efforts, fieldNumber: 34)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2848,6 +2865,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._compactions != rhs_storage._compactions {return false}
         if _storage._costUsd != rhs_storage._costUsd {return false}
         if _storage._accountID != rhs_storage._accountID {return false}
+        if _storage._efforts != rhs_storage._efforts {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }
@@ -2860,7 +2878,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionMeta"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{3}cost_usd\0\u{1}quotas\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{3}cost_usd\0\u{1}quotas\0\u{1}efforts\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2875,6 +2893,7 @@ nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtob
       case 5: try { try decoder.decodeSingularUInt64Field(value: &self.contextWindow) }()
       case 6: try { try decoder.decodeSingularDoubleField(value: &self.costUsd) }()
       case 7: try { try decoder.decodeRepeatedMessageField(value: &self.quotas) }()
+      case 8: try { try decoder.decodeRepeatedStringField(value: &self.efforts) }()
       default: break
       }
     }
@@ -2902,6 +2921,9 @@ nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtob
     if !self.quotas.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.quotas, fieldNumber: 7)
     }
+    if !self.efforts.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.efforts, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2913,6 +2935,7 @@ nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtob
     if lhs.contextWindow != rhs.contextWindow {return false}
     if lhs.costUsd != rhs.costUsd {return false}
     if lhs.quotas != rhs.quotas {return false}
+    if lhs.efforts != rhs.efforts {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

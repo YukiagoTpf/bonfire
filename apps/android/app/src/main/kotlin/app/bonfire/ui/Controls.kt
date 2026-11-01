@@ -161,7 +161,7 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
                 Box {
                     Chip(Icons.Rounded.Psychology, s.effort, menu = canChange, enabled = canChange && idle) { efforts = true }
                     DropdownMenu(efforts, onDismissRequest = { efforts = false }, containerColor = p.card) {
-                        for (level in effortLevels(s.agent)) {
+                        for (level in effortLevels(s)) {
                             DropdownMenuItem(
                                 text = {
                                     Column {
@@ -316,7 +316,7 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
                     }
                     when {
                         pending == m.label -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.textTertiary)
-                        m.current -> Icon(Icons.Rounded.Check, null, tint = p.ink)
+                        m.current || isCurrentModel(m.label, s.model) -> Icon(Icons.Rounded.Check, null, tint = p.ink)
                     }
                 }
             }
@@ -463,7 +463,16 @@ fun modelName(model: String): String {
 }
 
 /** Whether the effort and model can be changed from here. */
-fun canChangeOptions(agent: String) = agent == "claude"
+fun canChangeOptions(agent: String) = agent in setOf("claude", "codex", "pi")
+
+/**
+ * Whether a label from the model list names the session's model: the same,
+ * or with its provider in front (Pi's "deepseek/deepseek-flash").
+ */
+fun isCurrentModel(label: String, model: String) = model.isNotEmpty() && (label == model || label.endsWith("/$model"))
+
+/** The efforts the session's model offers: as its agent told, else all the agent may. */
+fun effortLevels(s: SessionSummary): List<String> = s.efforts.ifEmpty { effortLevels(s.agent) }
 
 /**
  * The permission modes the app switches to, by the agent's names. Those
@@ -473,8 +482,8 @@ fun permissionModes(agent: String): List<String> = if (agent == "claude") listOf
 
 /** The efforts each agent offers, as it names them. */
 fun effortLevels(agent: String): List<String> = when (agent) {
-    "codex" -> listOf("low", "medium", "high", "xhigh")
-    "pi" -> listOf("off", "minimal", "low", "medium", "high", "xhigh")
+    "codex" -> listOf("low", "medium", "high", "xhigh", "max")
+    "pi" -> listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
     else -> listOf("low", "medium", "high", "xhigh", "max")
 }
 
@@ -485,7 +494,8 @@ fun effortHint(level: String): String? = when (level) {
     "medium" -> "快一些"
     "high" -> "多数任务够用"
     "xhigh" -> "更仔细，也更慢"
-    "max" -> "最慢最仔细"
+    "max" -> "很慢，很仔细"
+    "ultra" -> "最慢最仔细"
     else -> null
 }
 

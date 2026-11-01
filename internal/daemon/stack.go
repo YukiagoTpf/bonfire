@@ -56,7 +56,11 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	if err != nil {
 		return nil, err
 	}
-	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions}}
+	piDir, err := pi.AgentDir()
+	if err != nil {
+		return nil, err
+	}
+	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions, Dir: piDir}}
 
 	exe, err := os.Executable()
 	if err != nil {

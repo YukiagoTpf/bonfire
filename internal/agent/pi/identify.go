@@ -20,13 +20,9 @@ func SessionsDir() (string, error) {
 	if d := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); d != "" {
 		return d, nil
 	}
-	agentDir := os.Getenv("PI_CODING_AGENT_DIR")
-	if agentDir == "" {
-		h, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		agentDir = filepath.Join(h, ".pi", "agent")
+	agentDir, err := AgentDir()
+	if err != nil {
+		return "", err
 	}
 	if b, err := os.ReadFile(filepath.Join(agentDir, "settings.json")); err == nil {
 		var s struct {
@@ -39,6 +35,18 @@ func SessionsDir() (string, error) {
 		}
 	}
 	return filepath.Join(agentDir, "sessions"), nil
+}
+
+// AgentDir is Pi's own directory: PI_CODING_AGENT_DIR or ~/.pi/agent.
+func AgentDir() (string, error) {
+	if d := os.Getenv("PI_CODING_AGENT_DIR"); d != "" {
+		return d, nil
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(h, ".pi", "agent"), nil
 }
 
 // projectDir names a working directory's session folder: "--<path>--" with

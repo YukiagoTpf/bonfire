@@ -13,6 +13,8 @@ import (
 type Adapter struct {
 	// SessionsDir is where Pi keeps session files (see SessionsDir).
 	SessionsDir string
+	// Dir is Pi's own directory (see AgentDir), for its model list.
+	Dir string
 }
 
 var _ agent.Adapter = (*Adapter)(nil)
@@ -28,7 +30,22 @@ func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Id
 }
 
 func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
-	return OpenTranscript(path, history, cursor)
+	return withEfforts{OpenTranscript(path, history, cursor), a}
+}
+
+// withEfforts adds the efforts a session's model offers to what its
+// transcript says of it.
+type withEfforts struct {
+	*Transcript
+	a *Adapter
+}
+
+func (t withEfforts) Read(budget int64) (*agent.Batch, error) {
+	b, err := t.Transcript.Read(budget)
+	if b != nil && b.Meta != nil && b.Meta.Model != "" {
+		b.Meta.Efforts = t.a.efforts(b.Meta.Model)
+	}
+	return b, err
 }
 
 func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }

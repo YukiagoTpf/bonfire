@@ -43,7 +43,7 @@ func (s *scripted) to(event string) error {
 func TestReadPickers(t *testing.T) {
 	texts := func(name string) []string {
 		d := &scripted{t: t, at: name}
-		tx, err := screenTexts(context.Background(), d)
+		tx, err := agent.ScreenTexts(context.Background(), d)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +83,7 @@ func TestSetEffort(t *testing.T) {
 	d := &scripted{t: t, at: "picker_after_esc", steps: map[string]string{
 		"cmd /effort": "picker_effort", "key left": "picker_effort_left", "key s": "picker_effort_set",
 	}}
-	if err := (Adapter{}).SetEffort(context.Background(), d, "high"); err != nil {
+	if _, err := (Adapter{}).SetEffort(context.Background(), d, "high"); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(d.keys, []string{"left", "s"}) {
@@ -91,7 +91,7 @@ func TestSetEffort(t *testing.T) {
 	}
 
 	d = &scripted{t: t, at: "picker_after_esc", steps: map[string]string{"cmd /effort": "picker_effort", "key esc": "picker_after_esc"}}
-	if err := (Adapter{}).SetEffort(context.Background(), d, "turbo"); !errors.Is(err, agent.ErrNoSuchOption) || !slices.Equal(d.keys, []string{"esc"}) {
+	if _, err := (Adapter{}).SetEffort(context.Background(), d, "turbo"); !errors.Is(err, agent.ErrNoSuchOption) || !slices.Equal(d.keys, []string{"esc"}) {
 		t.Fatalf("turbo: %v, keys %v", err, d.keys)
 	}
 }
@@ -100,7 +100,7 @@ func TestSetModel(t *testing.T) {
 	d := &scripted{t: t, at: "picker_after_esc", steps: map[string]string{
 		"cmd /model": "picker_model", "key down": "picker_model_down", "key s": "picker_model_set",
 	}}
-	if err := (Adapter{}).SetModel(context.Background(), d, "claude-opus-5-5"); err != nil {
+	if _, err := (Adapter{}).SetModel(context.Background(), d, "claude-opus-5-5"); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(d.keys, []string{"down", "s"}) {
@@ -132,7 +132,7 @@ func TestSetPermissionMode(t *testing.T) {
 	cycle := map[string]string{"mode_auto": "mode_manual", "mode_manual": "mode_accept", "mode_accept": "mode_plan", "mode_plan": "mode_auto"}
 	for name, want := range map[string]string{"mode_auto": "auto", "mode_manual": "default", "mode_accept": "acceptEdits", "mode_plan": "plan"} {
 		d := &scripted{t: t, at: name}
-		if tx, _ := screenTexts(context.Background(), d); readMode(tx) != want {
+		if tx, _ := agent.ScreenTexts(context.Background(), d); readMode(tx) != want {
 			t.Fatalf("%s reads as %q", name, readMode(tx))
 		}
 	}

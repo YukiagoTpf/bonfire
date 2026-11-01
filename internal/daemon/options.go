@@ -32,13 +32,22 @@ func (a *Actions) SetSessionOptions(ctx context.Context, m *pb.SetSessionOptions
 	}
 	defer done()
 	d := paneDriver{a.env.host, paneID}
-	if e := m.GetEffort(); e != "" {
-		if err := opts.SetEffort(ctx, d, e); err != nil {
+	// What the screen said goes out before the transcript says it.
+	if model := m.GetModel(); model != "" {
+		seen, err := opts.SetModel(ctx, d, model)
+		if seen != nil {
+			a.env.noteMeta(sid, seen)
+		}
+		if err != nil {
 			return optionError(err)
 		}
 	}
-	if model := m.GetModel(); model != "" {
-		if err := opts.SetModel(ctx, d, model); err != nil {
+	if e := m.GetEffort(); e != "" {
+		seen, err := opts.SetEffort(ctx, d, e)
+		if seen != nil {
+			a.env.noteMeta(sid, seen)
+		}
+		if err != nil {
 			return optionError(err)
 		}
 	}

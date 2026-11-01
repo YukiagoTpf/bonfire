@@ -55,10 +55,15 @@ type Driver interface {
 // Options is implemented by agents whose model and thinking effort can be
 // changed for one session, leaving the user's defaults alone
 // (docs/features.md §3.9).
+//
+// SetEffort and SetModel return what the screen said of the session's
+// settings when the transcript will not say it before the next prompt
+// (nil if it will), even with an error: a refusal may name the efforts the
+// model offers.
 type Options interface {
-	SetEffort(ctx context.Context, d Driver, effort string) error
+	SetEffort(ctx context.Context, d Driver, effort string) (*pb.SessionMeta, error)
 	// SetModel takes a label from Models.
-	SetModel(ctx context.Context, d Driver, model string) error
+	SetModel(ctx context.Context, d Driver, model string) (*pb.SessionMeta, error)
 	Models(ctx context.Context, d Driver) ([]*pb.ModelOption, error)
 }
 

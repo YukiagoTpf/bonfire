@@ -52,7 +52,7 @@ func (Adapter) SetPermissionMode(ctx context.Context, d agent.Driver, mode strin
 	if _, ok := modeIndicators[mode]; !ok {
 		return fmt.Errorf("%w: permission mode %q", agent.ErrNoSuchOption, mode)
 	}
-	texts, err := screenTexts(ctx, d)
+	texts, err := agent.ScreenTexts(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func (Adapter) SetPermissionMode(ctx context.Context, d agent.Driver, mode strin
 		if err := d.Keys(ctx, "shift+tab"); err != nil {
 			return err
 		}
-		texts, ok := await(ctx, d, func(t []string) bool { m := readMode(t); return m != "" && m != from })
+		texts, ok := agent.Await(ctx, d, func(t []string) bool { m := readMode(t); return m != "" && m != from })
 		if !ok {
 			return fmt.Errorf("%w: the mode stayed %s", agent.ErrNotConfirmed, from)
 		}

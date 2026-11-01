@@ -28,7 +28,9 @@ func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Id
 }
 
 func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
-	return OpenTranscript(path, history, cursor)
+	t := OpenTranscript(path, history, cursor)
+	t.efforts = a.efforts
+	return t
 }
 
 func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }

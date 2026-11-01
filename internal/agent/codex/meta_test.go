@@ -29,3 +29,20 @@ func TestTranscriptMeta(t *testing.T) {
 		t.Fatalf("items %v", b.Items)
 	}
 }
+
+// Since 0.166 the approval policy may be an object; the efforts come from
+// the models cache.
+func TestTranscriptMetaGranular(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	os.WriteFile(path, []byte(`{"timestamp":"2026-11-01T00:00:00Z","type":"turn_context","payload":{"model":"gpt-6-luna","effort":"medium","approval_policy":{"granular":{"sandbox_approval":false,"request_permissions":true}},"sandbox_policy":{"type":"workspace-write"}}}
+`), 0o644)
+	b, err := (&Adapter{Home: "testdata/home"}).OpenTranscript(path, "", "").Read(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &pb.SessionMeta{Model: "gpt-6-luna", Effort: "medium", PermissionMode: "granular:workspace-write",
+		Efforts: []string{"low", "medium", "high", "xhigh", "max"}}
+	if !proto.Equal(b.Meta, want) {
+		t.Fatalf("meta %v\nwant %v", b.Meta, want)
+	}
+}

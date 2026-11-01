@@ -22,6 +22,9 @@ func applyMeta(sum *pb.SessionSummary, m *pb.SessionMeta, items []*pb.Item) {
 			*dst = v
 		}
 	}
+	if len(m.Efforts) > 0 {
+		sum.Efforts = m.Efforts
+	}
 	if m.ContextTokens > 0 {
 		sum.ContextTokens = m.ContextTokens
 	}

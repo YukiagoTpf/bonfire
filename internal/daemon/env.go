@@ -80,10 +80,10 @@ type session struct {
 	tr         agent.Transcript
 	synced     bool   // the hub's cursor for this session is known
 	prevCursor string // cursor the hub holds
+	answers    int    // assistant texts reported, for LiveTails
 	// Settings seen on screen before the transcript says them (a
 	// permission mode switched), sent with the next report.
 	meta *pb.SessionMeta
-	answers    int    // assistant texts reported, for LiveTails
 }
 
 // NewEnv creates an environment over a host.

@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
-	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
 
 // Claude Code changes the model and the effort for one session from its
@@ -17,17 +15,17 @@ import (
 // this session only, where Enter would make it the user's default
 // (docs/features.md §3.9). Each key is checked on screen before the next.
 
-const (
-	pickerWait = 3 * time.Second
-	pickerPoll = 150 * time.Millisecond
-)
-
 // SetEffort moves the /effort slider to effort and applies it.
-func (Adapter) SetEffort(ctx context.Context, d agent.Driver, effort string) error {
+func (Adapter) SetEffort(ctx context.Context, d agent.Driver, effort string) (*pb.SessionMeta, error) {
+	// Claude's note on /effort goes into the transcript at once.
+	return nil, setEffort(ctx, d, effort)
+}
+
+func setEffort(ctx context.Context, d agent.Driver, effort string) error {
 	if err := d.Command(ctx, "/effort"); err != nil {
 		return err
 	}
-	texts, ok := await(ctx, d, func(t []string) bool { _, ok := readSlider(t); return ok })
+	texts, ok := agent.Await(ctx, d, func(t []string) bool { _, ok := readSlider(t); return ok })
 	if !ok {
 		return fmt.Errorf("%w: the effort slider did not open", agent.ErrNotConfirmed)
 	}
@@ -49,7 +47,7 @@ func (Adapter) SetEffort(ctx context.Context, d agent.Driver, effort string) err
 		if err := d.Keys(ctx, key); err != nil {
 			return err
 		}
-		texts, ok = await(ctx, d, func(t []string) bool { n, ok := readSlider(t); return ok && n.at != from })
+		texts, ok = agent.Await(ctx, d, func(t []string) bool { n, ok := readSlider(t); return ok && n.at != from })
 		if !ok {
 			break
 		}
@@ -67,11 +65,15 @@ func (Adapter) SetEffort(ctx context.Context, d agent.Driver, effort string) err
 
 // SetModel moves the /model list to the option labelled model and applies
 // it.
-func (Adapter) SetModel(ctx context.Context, d agent.Driver, model string) error {
+func (Adapter) SetModel(ctx context.Context, d agent.Driver, model string) (*pb.SessionMeta, error) {
+	return nil, setModel(ctx, d, model)
+}
+
+func setModel(ctx context.Context, d agent.Driver, model string) error {
 	if err := d.Command(ctx, "/model"); err != nil {
 		return err
 	}
-	texts, ok := await(ctx, d, func(t []string) bool { _, ok := readModels(t); return ok })
+	texts, ok := agent.Await(ctx, d, func(t []string) bool { _, ok := readModels(t); return ok })
 	if !ok {
 		return fmt.Errorf("%w: the model list did not open", agent.ErrNotConfirmed)
 	}
@@ -94,7 +96,7 @@ func (Adapter) SetModel(ctx context.Context, d agent.Driver, model string) error
 		if err := d.Keys(ctx, key); err != nil {
 			return err
 		}
-		texts, ok = await(ctx, d, func(t []string) bool { o, ok := readModels(t); return ok && cursorOf(o) != at })
+		texts, ok = agent.Await(ctx, d, func(t []string) bool { o, ok := readModels(t); return ok && cursorOf(o) != at })
 		if !ok {
 			break
 		}
@@ -112,7 +114,7 @@ func (Adapter) Models(ctx context.Context, d agent.Driver) ([]*pb.ModelOption, e
 	if err := d.Command(ctx, "/model"); err != nil {
 		return nil, err
 	}
-	texts, ok := await(ctx, d, func(t []string) bool { _, ok := readModels(t); return ok })
+	texts, ok := agent.Await(ctx, d, func(t []string) bool { _, ok := readModels(t); return ok })
 	if !ok {
 		return nil, fmt.Errorf("%w: the model list did not open", agent.ErrNotConfirmed)
 	}
@@ -120,7 +122,7 @@ func (Adapter) Models(ctx context.Context, d agent.Driver) ([]*pb.ModelOption, e
 	if err := d.Keys(ctx, "esc"); err != nil {
 		return nil, err
 	}
-	await(ctx, d, func(t []string) bool { _, open := readModels(t); return !open })
+	agent.Await(ctx, d, func(t []string) bool { _, open := readModels(t); return !open })
 	out := make([]*pb.ModelOption, len(opts))
 	for i, o := range opts {
 		out[i] = &pb.ModelOption{Label: o.label, Description: o.description, Current: o.current}
@@ -134,8 +136,8 @@ func apply(ctx context.Context, d agent.Driver, command string, said func(note s
 	if err := d.Keys(ctx, "s"); err != nil {
 		return err
 	}
-	if _, ok := await(ctx, d, func(t []string) bool { return said(noteAfter(t, command)) }); !ok {
-		if t, err := screenTexts(ctx, d); err == nil {
+	if _, ok := agent.Await(ctx, d, func(t []string) bool { return said(noteAfter(t, command)) }); !ok {
+		if t, err := agent.ScreenTexts(ctx, d); err == nil {
 			if _, open := readSlider(t); open {
 				d.Keys(ctx, "esc")
 			} else if _, open := readModels(t); open {
@@ -336,37 +338,4 @@ func abs(n int) int {
 		return -n
 	}
 	return n
-}
-
-// screenTexts reads the screen as lines of text.
-func screenTexts(ctx context.Context, d agent.Driver) ([]string, error) {
-	ansi, err := d.Screen(ctx)
-	if err != nil {
-		return nil, err
-	}
-	lines := screen.Parse(ansi)
-	texts := make([]string, len(lines))
-	for i, l := range lines {
-		texts[i] = strings.TrimRight(l.Text(), "  ")
-	}
-	return texts, nil
-}
-
-// await reads the screen until ok holds, for a few seconds at most.
-func await(ctx context.Context, d agent.Driver, ok func([]string) bool) ([]string, bool) {
-	deadline := time.Now().Add(pickerWait)
-	for {
-		texts, err := screenTexts(ctx, d)
-		if err == nil && ok(texts) {
-			return texts, true
-		}
-		if time.Now().After(deadline) {
-			return texts, false
-		}
-		select {
-		case <-ctx.Done():
-			return texts, false
-		case <-time.After(pickerPoll):
-		}
-	}
 }

@@ -131,3 +131,129 @@ private struct Rows: Layout {
         }
     }
 }
+
+typealias ChangedFile = Bonfire_V1_ChangedFile
+
+/// What the session's directory changed, as git sees it: the files, then
+/// each one's diff (docs/features.md §3.6).
+struct ChangesView: View {
+    let model: SessionModel
+
+    @State private var list: Bonfire_V1_ChangeList?
+    @State private var error: String?
+    @State private var loading = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let error {
+                    ContentUnavailableView("没取到", systemImage: "exclamationmark.triangle", description: Text(error))
+                } else if let list, !list.note.isEmpty {
+                    ContentUnavailableView(list.note, systemImage: "plus.forwardslash.minus")
+                } else if let list, list.files.isEmpty {
+                    ContentUnavailableView("没有改动", systemImage: "checkmark.circle")
+                } else if let list {
+                    List {
+                        Section {
+                            ForEach(list.files, id: \.path) { f in
+                                NavigationLink(value: f.path) { ChangeRow(file: f) }
+                            }
+                        } footer: {
+                            if list.more { Text("改动的文件太多，只列出前 \(list.files.count) 个") }
+                        }
+                    }
+                    .navigationDestination(for: String.self) { path in
+                        if let f = list.files.first(where: { $0.path == path }) { FileDiffPage(file: f) }
+                    }
+                } else {
+                    ProgressView()
+                }
+            }
+            .navigationTitle("改动")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成", systemImage: "checkmark") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("刷新", systemImage: "arrow.clockwise") { Task { await load() } }.disabled(loading)
+                }
+            }
+            .task { await load() }
+            .refreshable { await load() }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        let (l, e) = await model.listChanges()
+        list = l
+        error = l == nil ? (e ?? "没取到") : nil
+        loading = false
+    }
+}
+
+private struct ChangeRow: View {
+    let file: ChangedFile
+
+    var body: some View {
+        let name = (file.path as NSString).lastPathComponent
+        let dir = (file.path as NSString).deletingLastPathComponent
+        HStack(spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(tint).frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.body.monospaced()).lineLimit(1).truncationMode(.middle)
+                if !dir.isEmpty { Text(dir).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head) }
+            }
+            Spacer(minLength: 6)
+            if file.linesAdded + file.linesRemoved > 0 {
+                HStack(spacing: 4) {
+                    Text("+\(file.linesAdded)").foregroundStyle(.green)
+                    Text("−\(file.linesRemoved)").foregroundStyle(.red)
+                }
+                .font(.caption.monospacedDigit())
+            }
+        }
+    }
+
+    private var symbol: String {
+        switch file.status {
+        case "added", "untracked": "plus.circle"
+        case "deleted": "minus.circle"
+        case "renamed": "arrow.right.circle"
+        default: "plusminus.circle"
+        }
+    }
+
+    private var tint: Color {
+        switch file.status {
+        case "added", "untracked": .green
+        case "deleted": .red
+        default: .secondary
+        }
+    }
+}
+
+/// One file's diff, full page.
+private struct FileDiffPage: View {
+    let file: ChangedFile
+
+    var body: some View {
+        ScrollView {
+            Group {
+                if !file.diff.isEmpty {
+                    DiffView(diff: file.diff)
+                } else {
+                    Text(file.binary ? "二进制文件" : file.status == "deleted" ? "删掉了" : "太大，没显示")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.top, 40)
+                }
+            }
+            .padding(12)
+        }
+        .navigationTitle((file.path as NSString).lastPathComponent)
+        .navigationSubtitle(file.path)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

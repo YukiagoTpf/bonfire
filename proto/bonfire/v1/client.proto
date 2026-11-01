@@ -343,6 +343,33 @@ message CommandOption {
   string kind = 3;
 }
 
+// What the session's directory has changed, as git sees it: against the
+// last commit, and the files git does not track yet (docs/features.md
+// §3.6). Reply: ChangeList.
+message ListChanges {
+  SessionRef session = 1;
+}
+
+message ChangeList {
+  // Why there are no files to show: not a git repository, no git.
+  string note = 1;
+  repeated ChangedFile files = 2;
+  // More files changed than listed.
+  bool more = 3;
+}
+
+message ChangedFile {
+  // Relative to the repository's root.
+  string path = 1;
+  // "modified", "added", "deleted", "renamed", "untracked".
+  string status = 2;
+  uint32 lines_added = 3;
+  uint32 lines_removed = 4;
+  // As Item.diff; empty for binary files.
+  string diff = 5;
+  bool binary = 6;
+}
+
 // ---------------------------------------------------------------------------
 // Push (docs/protocol.md §13)
 

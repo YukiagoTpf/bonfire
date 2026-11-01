@@ -313,6 +313,17 @@ final class SessionModel {
         }
     }
 
+    /// What the session's directory changed, as git sees it (docs/features.md §3.6), or why not.
+    func listChanges() async -> (Bonfire_V1_ChangeList?, String?) {
+        do {
+            let r = try await link.call(.with { $0.listChanges = .with { $0.session = ref } }, timeout: .seconds(30))
+            if case .changeList(let l) = r.body { return (l, nil) }
+            return (nil, nil)
+        } catch {
+            return (nil, reason(error))
+        }
+    }
+
     /// The slash commands to offer, asked for once (docs/features.md §3.7).
     private(set) var commands: [Bonfire_V1_CommandOption]?
     @ObservationIgnored private var askingCommands = false

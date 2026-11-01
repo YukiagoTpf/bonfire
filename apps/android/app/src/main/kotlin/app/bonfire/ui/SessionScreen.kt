@@ -44,11 +44,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
@@ -59,19 +61,18 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material3.SuggestionChipDefaults
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,28 +82,28 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.Files
 import app.bonfire.data.HubState
-import app.bonfire.data.OutgoingFile
 import app.bonfire.data.Hubs
+import app.bonfire.data.OutgoingFile
 import app.bonfire.data.SendOutcome
 import app.bonfire.data.SessionModel
 import app.bonfire.data.isImage
@@ -116,24 +117,24 @@ import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import app.bonfire.ui.theme.tint
+import bonfire.v1.AgentUsage
+import bonfire.v1.Attachment
 import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.Item
 import bonfire.v1.ItemKind
-import bonfire.v1.AgentUsage
-import bonfire.v1.Attachment
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import bonfire.v1.StepKind
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 
 /** Readable width for the conversation, centred on wide screens. */
 private val ReadableWidth = 760.dp
@@ -183,6 +184,8 @@ fun SessionScreen(
     val continued = summary?.continued_by?.takeIf { it.isNotEmpty() }?.let { "${ref.machine_id}/${ref.env_id}/$it" }
     var menu by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
+    var changes by remember { mutableStateOf(false) }
+    if (changes) ChangesDialog(model) { changes = false }
     var actionError by remember { mutableStateOf<String?>(null) }
 
     val gallery = remember(model) { { pageImages(model.view.value.turns, model.blobSource.session) } }
@@ -217,6 +220,10 @@ fun SessionScreen(
                         if (newSession != null) DropdownMenuItem(
                             text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
                             onClick = { menu = false; newSession() },
+                        )
+                        if (!ended) DropdownMenuItem(
+                            text = { Text("改动") }, leadingIcon = { Icon(Icons.Rounded.Difference, null) },
+                            onClick = { menu = false; changes = true },
                         )
                         if (!ended) DropdownMenuItem(
                             text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },

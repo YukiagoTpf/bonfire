@@ -27,6 +27,7 @@ struct SessionView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var loadingEarlier = false
     @State private var terminal = false
+    @State private var changes = false
     @State private var confirmEnd = false
     @State private var actionError: String?
 
@@ -159,6 +160,7 @@ struct SessionView: View {
                             }
                         }
                         if running {
+                            Button("改动", systemImage: "plus.forwardslash.minus") { changes = true }
                             Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
                                 .disabled(state == .working)
                         }
@@ -180,6 +182,7 @@ struct SessionView: View {
         .environment(\.blobSource, model.blobSource)
         .environment(\.gallery) { [model] in pageImages(model.turns, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
+        .sheet(isPresented: $changes) { ChangesView(model: model) }
         .onAppear { if following == nil { following = SessionModel.Following(model) } }
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
         .onChange(of: state) { _, s in

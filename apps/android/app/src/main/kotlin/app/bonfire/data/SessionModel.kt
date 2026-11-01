@@ -7,6 +7,7 @@ import app.bonfire.net.HubError
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
 import bonfire.v1.Attachment
+import bonfire.v1.ChangeList
 import bonfire.v1.CommandOption
 import bonfire.v1.Compact
 import bonfire.v1.Delivery
@@ -15,6 +16,7 @@ import bonfire.v1.Envelope
 import bonfire.v1.Interrupt
 import bonfire.v1.Item
 import bonfire.v1.ItemsRequest
+import bonfire.v1.ListChanges
 import bonfire.v1.ListCommands
 import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
@@ -248,6 +250,13 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         link.call(Envelope(list_models = ListModels(session = ref))).model_list?.models.orEmpty() to null
     } catch (e: HubError) {
         emptyList<ModelOption>() to reason(e)
+    }
+
+    /** What the session's directory changed, as git sees it (docs/features.md §3.6), or why not. */
+    suspend fun listChanges(): Pair<ChangeList?, String?> = try {
+        link.call(Envelope(list_changes = ListChanges(session = ref)), timeoutMs = 30_000).change_list to null
+    } catch (e: HubError) {
+        null to reason(e)
     }
 
     /** The slash commands to offer, asked for once (docs/features.md §3.7); null until they come. */

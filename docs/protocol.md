@@ -450,6 +450,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 | 请求 | 应答 | 说明 |
 | --- | --- | --- |
 | `SetSessionOptions{session, effort, model, permission_mode}` | `Ok` | 只改这个会话，填了哪个改哪个。`model` 是 `ListModels` 给的名字；`permission_mode` 用 agent 自己的叫法（和会话摘要里的一样） |
+| `ListChanges{session}` | `ChangeList{note, files[], more}` | 「改动」页（`features.md` 第 3.6 节）：会话目录和上次提交比改了什么，加上 git 还没跟踪的新文件。每个文件：路径（相对仓库根）、状态（`modified`、`added`、`deleted`、`renamed`、`untracked`）、增删行数、`diff`（格式同 `Item.diff`）、是不是二进制。最多 100 个文件，diff 合计 1 MB，新文件 64 KB 以内才整个显示。不是 git 仓库、没装 git 时只有 `note` |
 | `ListCommands{session}` | `CommandList{commands[]}` | 命令面板要列的斜杠命令（`features.md` 第 3.7 节）：名字（不带斜杠）、一句说明、种类（`builtin`、`custom`、`skill`）。daemon 每次现读文件，最多 200 个 |
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的。Claude 的选择器会翻到底读全。Claude 启动时没开网关发现的，后面再列网关上它看不到的模型，带 `relaunch`：要结束会话、带 `--model` 恢复才能换（App 用 `EndSession{close_pane}` 加 `StartSession{resume_agent_session_id, model, permission_mode}`） |
 | `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个带它支持的强度 `efforts`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库 |

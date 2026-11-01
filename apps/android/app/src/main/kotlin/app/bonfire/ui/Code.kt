@@ -1,30 +1,44 @@
 package app.bonfire.ui
 
 import android.content.ClipData
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Difference
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,12 +56,18 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.bonfire.data.SessionModel
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.palette
+import bonfire.v1.ChangeList
+import bonfire.v1.ChangedFile
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -151,5 +171,98 @@ private fun DiffLine(l: String) {
     ) {
         Text(when (sign) { '+' -> "+"; '-' -> "−"; else -> " " }, style = Mono, color = if (tint == Color.Unspecified) p.textTertiary else tint)
         Text(l.drop(1).replace("\t", "    "), style = Mono, color = if (sign == ' ') p.textSecondary else p.text, softWrap = false)
+    }
+}
+
+/**
+ * What the session's directory changed, as git sees it: the files, then
+ * each one's diff (docs/features.md §3.6). Full screen; back goes from a
+ * file to the list, then out.
+ */
+@Composable
+fun ChangesDialog(model: SessionModel, onClose: () -> Unit) {
+    val p = palette
+    val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf<ChangeList?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf<ChangedFile?>(null) }
+    fun load() {
+        loading = true
+        scope.launch {
+            val (l, e) = model.listChanges()
+            list = l
+            error = if (l == null) e ?: "没取到" else null
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) { load() }
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        BackHandler(open != null) { open = null }
+        Column(Modifier.fillMaxSize().background(p.page).systemBarsPadding()) {
+            val f = open
+            PageHeader(title = f?.path?.substringAfterLast('/') ?: "改动", onBack = { if (f != null) open = null else onClose() }) {
+                if (f == null) {
+                    if (loading) CircularProgressIndicator(Modifier.padding(Space.m).size(20.dp), strokeWidth = 2.dp, color = p.textTertiary)
+                    else RoundIcon(Icons.Rounded.Refresh, "刷新", { load() })
+                }
+            }
+            val l = list
+            when {
+                f != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l)) {
+                    if (f.diff.isNotEmpty()) DiffView(f.diff)
+                    else Note(if (f.binary) "二进制文件" else if (f.status == "deleted") "删掉了" else "太大，没显示")
+                }
+                error != null -> Note(error.orEmpty())
+                l == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.textTertiary) }
+                l.note.isNotEmpty() -> Note(l.note)
+                l.files.isEmpty() -> Note("没有改动")
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Space.l)) {
+                    items(l.files.size) { i ->
+                        val file = l.files[i]
+                        ChangeRow(file, first = i == 0, last = i == l.files.lastIndex) { open = file }
+                    }
+                    if (l.more) item {
+                        Text("改动的文件太多，只列出前 ${l.files.size} 个", style = MaterialTheme.typography.labelSmall, color = p.textSecondary,
+                            modifier = Modifier.padding(Space.m))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+    }
+}
+
+@Composable
+private fun ChangeRow(f: ChangedFile, first: Boolean, last: Boolean, onClick: () -> Unit) {
+    val p = palette
+    val (icon, tint) = when (f.status) {
+        "added", "untracked" -> Icons.Rounded.AddCircleOutline to Added
+        "deleted" -> Icons.Rounded.RemoveCircleOutline to Removed
+        "renamed" -> Icons.Rounded.DriveFileRenameOutline to p.textSecondary
+        else -> Icons.Rounded.Difference to p.textSecondary
+    }
+    Column(Modifier.fillMaxWidth().cardSlice(first, last, p.card).clickable(onClick = onClick)) {
+        if (!first) Hairline(start = 52.dp)
+        Row(Modifier.padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(Space.m))
+            Column(Modifier.weight(1f)) {
+                Text(f.path.substringAfterLast('/'), style = Mono, color = p.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                val dir = f.path.substringBeforeLast('/', "")
+                if (dir.isNotEmpty()) Text(dir, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            }
+            if (f.lines_added + f.lines_removed > 0) {
+                Text("+${f.lines_added}", style = MaterialTheme.typography.labelSmall, color = Added)
+                Spacer(Modifier.width(Space.xs))
+                Text("−${f.lines_removed}", style = MaterialTheme.typography.labelSmall, color = Removed)
+            }
+        }
     }
 }

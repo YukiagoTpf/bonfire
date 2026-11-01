@@ -68,6 +68,9 @@ func TestScreenDialogs(t *testing.T) {
 		{"dialog_plan", "Ready to code?", "Claude has written up a plan and is ready to execute. Would you like to proceed?",
 			[]string{"Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"}, 0, nil},
 		{"dialog_trust", "Accessing workspace:", "", []string{"No, exit", "Yes, I trust this folder"}, 0, nil},
+		{"dialog_trust_windows", "Accessing workspace:",
+			"Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.",
+			[]string{"No, exit", "Yes, I trust this folder"}, 0, nil},
 	}
 	for _, c := range cases {
 		st := ParseScreen(screenFixture(t, c.name, "ansi"))
@@ -118,6 +121,14 @@ func TestDialogRevIgnoresCursorButNotChecks(t *testing.T) {
 	}
 	if m2.Options[1].Check != "on" || m2.Options[0].Check != "off" {
 		t.Fatalf("checkbox state %+v", m2.Options)
+	}
+}
+
+func TestDialogWindowsPath(t *testing.T) {
+	// Read from herdr on Windows; the path keeps its backslashes.
+	d := ParseScreen(screenFixture(t, "dialog_trust_windows", "ansi")).Dialog
+	if d.Detail != `C:\Users\me\projects\bonfire` {
+		t.Fatalf("detail %q", d.Detail)
 	}
 }
 

@@ -210,13 +210,17 @@ func describe(texts []string, optionsStart, inputAt int) (question, header, deta
 			seen++
 		}
 	}
+	// Lines that run on from the one above without a blank line between
+	// them belong to the same paragraph.
 	var body []string
+	var runsOn []bool
 	for i := top; i < optionsStart; i++ {
 		t := strings.TrimSpace(texts[i])
 		if t == "" || screen.IsRule(t) {
 			continue
 		}
 		body = append(body, t)
+		runsOn = append(runsOn, i > top && strings.TrimSpace(texts[i-1]) != "")
 	}
 	if len(body) == 0 {
 		return "", "", ""
@@ -229,6 +233,10 @@ func describe(texts []string, optionsStart, inputAt int) (question, header, deta
 		}
 	}
 	question = body[q]
+	// A question too long for one row wraps onto the next.
+	for k := q + 1; k < len(body) && runsOn[k]; k++ {
+		question += " " + body[k]
+	}
 	if q > 0 {
 		header = body[0]
 		detail = strings.Join(body[1:q], "\n")

@@ -336,6 +336,11 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		return nil, protocol.Errorf(protocol.CodeForbidden, "starting sessions is disabled on this machine")
 	}
 	l, ok := a.cfg.Launcher(m.GetLauncher())
+	if prefix, _, cut := strings.Cut(m.GetResumeAgentSessionId(), ":"); !ok && m.GetLauncher() == "" && cut {
+		// A session the user started on the computer has no launcher:
+		// resume it with the first one of its agent.
+		l, ok = a.cfg.LauncherOf(prefix)
+	}
 	if !ok {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "no launcher %q on this machine", m.GetLauncher())
 	}

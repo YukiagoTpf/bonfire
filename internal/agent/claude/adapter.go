@@ -54,7 +54,9 @@ func hasOurSettings(argv []string) bool {
 }
 
 func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
-	return OpenTranscript(path, history, cursor)
+	t := OpenTranscript(path, history, cursor)
+	t.Meta = a.fitWindow
+	return t
 }
 
 func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }
@@ -62,8 +64,6 @@ func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadI
 func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(ansi) }
 
 func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
-
-func (a *Adapter) NewConversationCommand() string { return "/clear" }
 
 // ExitCommand: /exit; Claude quits and writes its transcript.
 func (a *Adapter) ExitCommand() string { return "/exit" }

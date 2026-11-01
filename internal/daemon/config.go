@@ -97,6 +97,16 @@ func (c *Config) Launcher(name string) (agent.Launcher, bool) {
 	return agent.Launcher{}, false
 }
 
+// LauncherOf finds the first launcher of an agent.
+func (c *Config) LauncherOf(kind string) (agent.Launcher, bool) {
+	for _, l := range c.Launchers {
+		if l.Agent == kind {
+			return l, true
+		}
+	}
+	return agent.Launcher{}, false
+}
+
 // DirAllowed reports whether a new session may start in dir.
 func (p Policy) DirAllowed(dir string) bool {
 	if len(p.AllowedDirs) == 0 {

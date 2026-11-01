@@ -117,23 +117,6 @@ func (a *Actions) Compact(ctx context.Context, m *pb.Compact) error {
 	return err
 }
 
-// NewConversation starts a new conversation in the session's pane. The
-// pane's next session is found as any other, and continues this one.
-func (a *Actions) NewConversation(ctx context.Context, m *pb.NewConversation) error {
-	sid := m.GetSession().GetSessionId()
-	paneID, done, err := a.ready(ctx, sid)
-	if err != nil {
-		return err
-	}
-	defer done()
-	_, ad, _, _ := a.env.lookup(sid)
-	if ad == nil {
-		return protocol.Errorf(protocol.CodeNotFound, "no such session")
-	}
-	_, err = a.env.host.AgentPrompt(ctx, paneID, ad.NewConversationCommand())
-	return err
-}
-
 // EndSession makes the agent exit on its own (so it writes its transcript),
 // and with close_pane closes the agent's pane once it is gone. The session
 // then reports not_running and can be resumed with StartSession.

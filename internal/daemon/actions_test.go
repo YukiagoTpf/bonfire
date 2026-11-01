@@ -150,6 +150,15 @@ func TestStartSession(t *testing.T) {
 		t.Fatalf("an option with spaces: %v", err)
 	}
 
+	// A session started on the computer has no launcher: its agent's first.
+	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{EnvId: "native", Cwd: "/home/me/proj", ResumeAgentSessionId: "claude:abc", Model: "claude-opus-4-7"}); err != nil {
+		t.Fatal(err)
+	}
+	log = r.host.sentLog()
+	if typed := log[len(log)-1]; !strings.Contains(typed, "claude --resume abc") || !strings.Contains(typed, "--model claude-opus-4-7") {
+		t.Fatalf("typed command %q", typed)
+	}
+
 	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{Cwd: "/home/me/proj", Launcher: "nope"}); protocol.CodeOf(err) != protocol.CodeInvalid {
 		t.Fatalf("unknown launcher: %v", err)
 	}

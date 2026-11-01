@@ -1,0 +1,51 @@
+
+[0m[38;2;215;119;87m ▐[0m[38;2;215;119;87m[48;2;0;0;0m▛███▛█   [0m[1mClaude Code [0m[38;2;153;153;153mv2.1.308[0m
+[0m[38;2;215;119;87m▝▜[0m[38;2;215;119;87m[48;2;0;0;0m█████[0m[38;2;215;119;87m█▀  [0m[38;2;153;153;153mHaiku 4.5 · API Usage Billing[0m
+[0m[38;2;215;119;87m ▝▝   ▝▝   [0m[38;2;153;153;153m~/scratch/2026-11-01-bonfire-welcome/proj[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[0m[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[0m
+   [0m[1m[38;2;177;185;249mSelect model[0m
+   [0m[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[0m
+
+   [0m[38;2;153;153;153m↑ 2.  [0mclaude-opus-5-5        [0m[38;2;153;153;153mCustom Opus model (1M context)[0m
+     [0m[38;2;153;153;153m3.  [0mclaude-fable-5-1       [0m[38;2;153;153;153mCustom Fable model[0m
+     [0m[38;2;153;153;153m4.  [0mFable 5                [0m[38;2;153;153;153mFrom gateway (claude-fable-5)[0m
+     [0m[38;2;153;153;153m5.  [0mclaude-sonnet-5-5      [0m[38;2;153;153;153mCustom Sonnet model (1M context)[0m
+     [0m[38;2;153;153;153m6.  [0mclaude-haiku-5-5       [0m[38;2;153;153;153mCustom Haiku model[0m
+     [0m[38;2;153;153;153m7.  [0m[38;2;78;186;101mHaiku 4.5[0m [0m[38;2;78;186;101m✔[0m            [0m[38;2;153;153;153mFrom gateway (claude-haiku-4-5-20251001)[0m
+     [0m[38;2;153;153;153m8.  [0mOpus 4.5               [0m[38;2;153;153;153mFrom gateway (claude-opus-4-5-20251101)[0m
+     [0m[38;2;153;153;153m9.  [0mOpus 4.6               [0m[38;2;153;153;153mFrom gateway (claude-opus-4-6)[0m
+     [0m[38;2;153;153;153m10. [0mOpus 4.7               [0m[38;2;153;153;153mFrom gateway (claude-opus-4-7)[0m
+   [0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m11. [0m[38;2;177;185;249mOpus 4.8[0m               [0m[38;2;153;153;153mFrom gateway (claude-opus-4-8)[0m
+      [0m[38;2;153;153;153m… +4 models[0m
+
+   [0m[38;2;215;119;87m●[0m[38;2;153;153;153m High effort (default)[0m[38;2;80;80;80m ←/→ to adjust[0m
+
+   [0m[38;2;153;153;153mEnter to set as default · s to use this session only · Esc to cancel[0m

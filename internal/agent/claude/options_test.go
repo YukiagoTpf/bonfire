@@ -2,8 +2,15 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
@@ -109,8 +116,9 @@ func TestSetModel(t *testing.T) {
 }
 
 func TestModels(t *testing.T) {
+	noGateway(t)
 	d := &scripted{t: t, at: "picker_after_esc", steps: map[string]string{"cmd /model": "picker_model", "key esc": "picker_after_esc"}}
-	models, err := (Adapter{}).Models(context.Background(), d)
+	models, err := (&Adapter{}).Models(context.Background(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,4 +176,144 @@ func (c *cycling) Keys(_ context.Context, keys ...string) error {
 		}
 	}
 	return nil
+}
+
+func TestReadGatewayModels(t *testing.T) {
+	texts := func(name string) []string {
+		tx, err := agent.ScreenTexts(context.Background(), &scripted{t: t, at: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	tx := texts("picker_model_gateway")
+	opts, ok := readModels(tx)
+	if !ok || len(opts) != 10 || opts[0].num != 1 || cursorNum(opts) != 1 || opts[9].num != 10 || opts[9].label != "Opus 4.7" ||
+		opts[3].description != "From gateway (claude-fable-5)" || !opts[6].current || moreBelow(tx) != 5 {
+		t.Fatalf("first screen: %+v, more %d", opts, moreBelow(tx))
+	}
+	tx = texts("picker_model_gateway_scrolled")
+	opts, _ = readModels(tx)
+	if len(opts) != 10 || opts[0].num != 2 || cursorNum(opts) != 11 || opts[9].label != "Opus 4.8" || moreBelow(tx) != 4 {
+		t.Fatalf("scrolled: %+v, more %d", opts, moreBelow(tx))
+	}
+}
+
+// scrolling draws a /model list ten rows at a time, as Claude Code does:
+// up and down move the cursor, wrapping around, and the rows follow it.
+type scrolling struct {
+	labels  []string
+	at, top int
+	open    bool
+	set     string
+	keys    []string
+}
+
+func (s *scrolling) Command(_ context.Context, text string) error {
+	s.open = text == "/model"
+	return nil
+}
+
+func (s *scrolling) Keys(_ context.Context, keys ...string) error {
+	n := len(s.labels)
+	for _, k := range keys {
+		s.keys = append(s.keys, k)
+		switch k {
+		case "down":
+			s.at = (s.at + 1) % n
+		case "up":
+			s.at = (s.at - 1 + n) % n
+		case "esc":
+			s.open = false
+		case "s":
+			s.open, s.set = false, s.labels[s.at]
+		}
+		s.top = min(max(s.top, s.at-9), s.at)
+	}
+	return nil
+}
+
+func (s *scrolling) Screen(context.Context) (string, error) {
+	if !s.open {
+		if s.set != "" {
+			return "❯ /model\n  ⎿  Set model to " + s.set + " for this session only\n\n❯ \n", nil
+		}
+		return "❯ \n", nil
+	}
+	n := len(s.labels)
+	lines := []string{"   Select model", "   Switch between Claude models.", ""}
+	for i := s.top; i < min(n, s.top+10); i++ {
+		mark := "     "
+		switch {
+		case i == s.at:
+			mark = "   ❯ "
+		case i == s.top && s.top > 0:
+			mark = "   ↑ "
+		case i == s.top+9 && s.top+10 < n:
+			mark = "   ↓ "
+		}
+		lines = append(lines, fmt.Sprintf("%s%-4s%-22s From gateway (m%d)", mark, fmt.Sprintf("%d.", i+1), s.labels[i], i+1))
+	}
+	if s.top+10 < n {
+		lines = append(lines, fmt.Sprintf("      … +%d models", n-s.top-10))
+	}
+	lines = append(lines, "   Enter to set as default · s to use this session only · Esc to cancel")
+	return strings.Join(lines, "\n"), nil
+}
+
+func TestLongModelList(t *testing.T) {
+	noGateway(t)
+	labels := make([]string, 15)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("Model %d", i+1)
+	}
+	// Opened on the model in use, the seventh.
+	d := &scrolling{labels: labels, at: 6}
+	models, err := (&Adapter{}).Models(context.Background(), d)
+	if err != nil || len(models) != 15 || models[14].Label != "Model 15" || models[14].Description != "From gateway (m15)" {
+		t.Fatalf("models %v %v", models, err)
+	}
+	if d.open {
+		t.Fatal("the list stays open")
+	}
+
+	// Far down, then back up past the wrap.
+	for _, c := range []struct {
+		at   int
+		want string
+	}{{6, "Model 14"}, {0, "Model 2"}, {13, "Model 1"}} {
+		d = &scrolling{labels: labels, at: c.at}
+		if _, err := (Adapter{}).SetModel(context.Background(), d, c.want); err != nil || d.set != c.want {
+			t.Fatalf("from %d to %s: %v, set %q, keys %v", c.at+1, c.want, err, d.set, d.keys)
+		}
+	}
+}
+
+func TestModelsToRelaunch(t *testing.T) {
+	noGateway(t)
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+			{"id": "claude-opus-5-5", "max_input_tokens": 1000000},
+			{"id": "claude-opus-4-7", "max_input_tokens": 1000000},
+		}})
+	}))
+	defer gw.Close()
+	cfg := t.TempDir()
+	os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"`+gw.URL+`","ANTHROPIC_AUTH_TOKEN":"k"}}`), 0o600)
+	a := &Adapter{ConfigDir: cfg}
+	if n := shownName("claude-haiku-4-5-20251001"); n != "Haiku 4.5" {
+		t.Fatalf("shown as %q", n)
+	}
+
+	// Started without the gateway's models: the one missing comes after.
+	d := &scripted{t: t, at: "picker_after_esc", steps: map[string]string{"cmd /model": "picker_model", "key esc": "picker_after_esc"}}
+	models, err := a.Models(context.Background(), d)
+	if err != nil || len(models) != 6 || models[5].Label != "claude-opus-4-7" || !models[5].Relaunch || models[5].Description != "上下文 1M" {
+		t.Fatalf("models %v %v", models, err)
+	}
+	// Started with them: nothing to add.
+	d2 := &scrolling{labels: []string{"Opus 4.7", "Opus 5.5"}}
+	if models, err = a.Models(context.Background(), d2); err != nil || len(models) != 2 {
+		t.Fatalf("discovered: %v %v", models, err)
+	}
 }

@@ -268,12 +268,6 @@ final class SessionModel {
         await act(.with { $0.compact = .with { $0.session = ref } })
     }
 
-    /// Starts a new conversation in the session's pane; the pane's next
-    /// session shows up as this one's continuedBy.
-    func newConversation() async -> String? {
-        await act(.with { $0.newConversation = .with { $0.session = ref } })
-    }
-
     /// Ends the session: the agent exits on its own, and with closePane its
     /// pane closes once it is gone. It then reports not_running.
     func endSession(closePane: Bool) async -> String? {
@@ -282,7 +276,7 @@ final class SessionModel {
 
     /// Resumes an ended session: runs the agent again with --resume, same
     /// conversation, in a fresh pane. The session comes back under this key.
-    func resume(cwd: String, launcher: String, workspace: String) async -> String? {
+    func resume(cwd: String, launcher: String, workspace: String, model: String = "", permissionMode: String = "") async -> String? {
         await act(.with {
             $0.startSession = .with {
                 $0.machineID = ref.machineID
@@ -291,8 +285,17 @@ final class SessionModel {
                 $0.launcher = launcher
                 $0.workspace = workspace
                 $0.resumeAgentSessionID = ref.sessionID
+                $0.model = model
+                $0.permissionMode = permissionMode
             }
         })
+    }
+
+    /// Ends the session and resumes it with a model the agent was started
+    /// without (ModelOption.relaunch), in the same permission mode.
+    func relaunch(_ s: SessionSummary, model: String) async -> String? {
+        if let e = await endSession(closePane: true) { return e }
+        return await resume(cwd: s.cwd, launcher: s.launcher, workspace: s.workspaceName, model: model, permissionMode: s.permissionMode)
     }
 
     /// The models the agent offers, or why not.

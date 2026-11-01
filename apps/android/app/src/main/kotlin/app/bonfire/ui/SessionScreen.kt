@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
@@ -178,14 +177,8 @@ fun SessionScreen(
     // The session the pane went on with (a new conversation), if any.
     val continued = summary?.continued_by?.takeIf { it.isNotEmpty() }?.let { "${ref.machine_id}/${ref.env_id}/$it" }
     var menu by remember { mutableStateOf(false) }
-    var confirmNew by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
-    // A new conversation was asked for: open it once it shows up.
-    var awaitingNew by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(continued, awaitingNew) {
-        if (awaitingNew && continued != null) onOpen(continued)
-    }
 
     CompositionLocalProvider(LocalBlobSource provides model.blobSource) {
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
@@ -219,36 +212,14 @@ fun SessionScreen(
                             text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
                             onClick = { menu = false; newSession() },
                         )
-                        if (!ended) {
-                            DropdownMenuItem(
-                                text = { Text("在这个窗格里重来") }, leadingIcon = { Icon(Icons.Rounded.Replay, null) },
-                                enabled = state != SessionState.SESSION_STATE_WORKING,
-                                onClick = { menu = false; confirmNew = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
-                                enabled = state != SessionState.SESSION_STATE_WORKING,
-                                onClick = { menu = false; confirmEnd = true },
-                            )
-                        }
+                        if (!ended) DropdownMenuItem(
+                            text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
+                            enabled = state != SessionState.SESSION_STATE_WORKING,
+                            onClick = { menu = false; confirmEnd = true },
+                        )
                     }
                 }
             },
-        )
-        if (confirmNew) AlertDialog(
-            onDismissRequest = { confirmNew = false },
-            title = { Text("在这个窗格里重来？") },
-            text = { Text("旧对话留在已结束里") },
-            confirmButton = {
-                TextButton({
-                    confirmNew = false
-                    scope.launch {
-                        val e = model.newConversation()
-                        if (e != null) actionError = e else awaitingNew = true
-                    }
-                }) { Text("重来") }
-            },
-            dismissButton = { TextButton({ confirmNew = false }) { Text("取消") } },
         )
         if (confirmEnd) {
             fun end(closePane: Boolean) {

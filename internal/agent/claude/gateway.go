@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -217,9 +218,16 @@ func (a *Adapter) NewSessionModels(ctx context.Context) ([]*pb.ModelOption, erro
 	}, nil
 }
 
-// gatewayModels asks the gateway for its models (GET /v1/models, as the
-// Anthropic API answers it).
-func gatewayModels(ctx context.Context, base, token string) ([]*pb.ModelOption, error) {
+// gatewayModel is one model as the gateway lists it.
+type gatewayModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	MaxInput    uint64 `json:"max_input_tokens"`
+}
+
+// fetchGatewayModels asks the gateway for its models (GET /v1/models, as
+// the Anthropic API answers it).
+func fetchGatewayModels(ctx context.Context, base, token string) ([]gatewayModel, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models?limit=100", nil)
 	if err != nil {
 		return nil, err
@@ -236,17 +244,23 @@ func gatewayModels(ctx context.Context, base, token string) ([]*pb.ModelOption, 
 		return nil, fmt.Errorf("gateway models: %s", resp.Status)
 	}
 	var r struct {
-		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-			MaxInput    uint64 `json:"max_input_tokens"`
-		} `json:"data"`
+		Data []gatewayModel `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
 		return nil, fmt.Errorf("gateway models: %w", err)
 	}
+	return r.Data, nil
+}
+
+// gatewayModels lists the gateway's models as options: by family, the
+// latest first (the gateway lists them by name), with their context.
+func gatewayModels(ctx context.Context, base, token string) ([]*pb.ModelOption, error) {
+	ms, err := fetchGatewayModels(ctx, base, token)
+	if err != nil {
+		return nil, err
+	}
 	var out []*pb.ModelOption
-	for _, m := range r.Data {
+	for _, m := range ms {
 		var desc []string
 		if m.DisplayName != "" && m.DisplayName != m.ID {
 			desc = append(desc, m.DisplayName)
@@ -256,7 +270,6 @@ func gatewayModels(ctx context.Context, base, token string) ([]*pb.ModelOption, 
 		}
 		out = append(out, &pb.ModelOption{Label: m.ID, Description: strings.Join(desc, " · ")})
 	}
-	// By family, the latest first: the gateway lists them by name.
 	slices.SortStableFunc(out, func(a, b *pb.ModelOption) int {
 		fa, va := modelVersion(a.Label)
 		fb, vb := modelVersion(b.Label)
@@ -266,6 +279,89 @@ func gatewayModels(ctx context.Context, base, token string) ([]*pb.ModelOption, 
 		return slices.Compare(vb, va)
 	})
 	return out, nil
+}
+
+// The gateway's context windows by model, looked up at most hourly: a
+// model without "[1m]" gets the window Claude Code gives it, which the
+// gateway tells (Opus 4.7: a million; Haiku 4.5: 200K), not a guess.
+var gatewayWindows struct {
+	sync.Mutex
+	base     string
+	at       time.Time
+	fetching bool
+	windows  map[string]uint64
+}
+
+const gatewayWindowsTTL = time.Hour
+
+// gatewayWindow is the context window the gateway gives model, or 0 when
+// it is not known yet; a stale table is refreshed in the background.
+func gatewayWindow(configDir, model string) uint64 {
+	base, token := gateway(configDir)
+	if base == "" || token == "" {
+		return 0
+	}
+	g := &gatewayWindows
+	g.Lock()
+	defer g.Unlock()
+	if g.base != base {
+		g.base, g.windows, g.at = base, nil, time.Time{}
+	}
+	if time.Since(g.at) > gatewayWindowsTTL && !g.fetching {
+		g.fetching = true
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			ms, err := fetchGatewayModels(ctx, base, token)
+			g.Lock()
+			defer g.Unlock()
+			g.fetching = false
+			if err != nil || g.base != base {
+				g.at = time.Now().Add(-gatewayWindowsTTL + time.Minute) // try again in a minute
+				return
+			}
+			g.windows, g.at = map[string]uint64{}, time.Now()
+			for _, m := range ms {
+				if m.MaxInput > 0 {
+					g.windows[m.ID] = m.MaxInput
+				}
+			}
+		}()
+	}
+	return g.windows[model]
+}
+
+// fitWindow sets the context window the gateway gives the session's model,
+// when the model is named without "[1m]" (which asks for a million).
+func (a *Adapter) fitWindow(m *pb.SessionMeta) {
+	if m.Model == "" || strings.HasSuffix(strings.ToLower(m.Model), "[1m]") {
+		return
+	}
+	if w := gatewayWindow(a.ConfigDir, m.Model); w > 0 {
+		m.ContextWindow = w
+	}
+}
+
+// contextSize writes a context window short: 1M, 200K.
+func contextSize(n uint64) string {
+	if n >= 1_000_000 && n%1_000_000 == 0 {
+		return fmt.Sprintf("%dM", n/1_000_000)
+	}
+	return fmt.Sprintf("%dK", n/1000)
+}
+
+// shownName is a model id as Claude Code shows it: "claude-haiku-4-5-
+// 20251001" as "Haiku 4.5".
+func shownName(id string) string {
+	family, version := modelVersion(id)
+	if family == "" || len(version) == 0 || !strings.HasPrefix(id, "claude-") {
+		return id
+	}
+	v := make([]string, len(version))
+	for i, n := range version {
+		v[i] = strconv.Itoa(n)
+	}
+	return strings.ToUpper(family[:1]) + family[1:] + " " + strings.Join(v, ".")
 }
 
 // modelVersion reads "claude-opus-4-5-20251101" as "opus" and [4 5]; a
@@ -281,12 +377,4 @@ func modelVersion(id string) (family string, version []int) {
 		}
 	}
 	return family, version
-}
-
-// contextSize writes a context window short: 1M, 200K.
-func contextSize(n uint64) string {
-	if n >= 1_000_000 && n%1_000_000 == 0 {
-		return fmt.Sprintf("%dM", n/1_000_000)
-	}
-	return fmt.Sprintf("%dK", n/1000)
 }

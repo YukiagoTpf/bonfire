@@ -2,8 +2,10 @@ package claude
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
@@ -77,40 +79,89 @@ func setModel(ctx context.Context, d agent.Driver, model string) error {
 	if !ok {
 		return fmt.Errorf("%w: the model list did not open", agent.ErrNotConfirmed)
 	}
-	opts, _ := readModels(texts)
-	target := matchOption(opts, model)
-	if target < 0 {
+	all, at, err := listAll(ctx, d, texts)
+	if err != nil {
+		d.Keys(ctx, "esc")
+		return err
+	}
+	i := matchOption(all, model)
+	if i < 0 {
 		d.Keys(ctx, "esc")
 		return fmt.Errorf("%w: model %q", agent.ErrNoSuchOption, model)
 	}
+	target, total := all[i].num, len(all)
 	// The list wraps around: go the short way, and look after each key.
-	for range 2 * len(opts) {
-		at := cursorOf(opts)
+	for range 2 * total {
 		if at == target {
 			break
 		}
 		key := "down"
-		if target < at {
+		if (at-target+total)%total < (target-at+total)%total {
 			key = "up"
 		}
 		if err := d.Keys(ctx, key); err != nil {
 			return err
 		}
-		texts, ok = agent.Await(ctx, d, func(t []string) bool { o, ok := readModels(t); return ok && cursorOf(o) != at })
+		from := at
+		texts, ok = agent.Await(ctx, d, func(t []string) bool { o, ok := readModels(t); return ok && cursorNum(o) != from })
 		if !ok {
 			break
 		}
-		opts, _ = readModels(texts)
+		opts, _ := readModels(texts)
+		at = cursorNum(opts)
 	}
-	if cursorOf(opts) != target {
+	if at != target {
 		d.Keys(ctx, "esc")
 		return fmt.Errorf("%w: the list did not reach %s", agent.ErrNotConfirmed, model)
 	}
 	return apply(ctx, d, "/model", func(note string) bool { return strings.HasPrefix(note, "Set model to ") })
 }
 
-// Models reads the /model list and closes it.
-func (Adapter) Models(ctx context.Context, d agent.Driver) ([]*pb.ModelOption, error) {
+// listAll reads every option of the open /model list. It shows ten at a
+// time ("… +5 models" under them) and wraps around, so the cursor goes
+// down until every number has been on screen. It returns the options in
+// order and the number the cursor ends on.
+func listAll(ctx context.Context, d agent.Driver, texts []string) ([]option, int, error) {
+	seen := map[int]option{}
+	total := 0
+	for range 100 {
+		opts, ok := readModels(texts)
+		if !ok {
+			return nil, 0, fmt.Errorf("%w: the model list closed", agent.ErrNotConfirmed)
+		}
+		for _, o := range opts {
+			o.cursor = false
+			seen[o.num] = o
+		}
+		total = max(total, opts[len(opts)-1].num+moreBelow(texts))
+		at := cursorNum(opts)
+		if len(seen) >= total {
+			out := make([]option, 0, total)
+			for n := 1; n <= total; n++ {
+				o, ok := seen[n]
+				if !ok {
+					return nil, 0, fmt.Errorf("%w: option %d of the model list not seen", agent.ErrNotConfirmed, n)
+				}
+				o.cursor = n == at
+				out = append(out, o)
+			}
+			return out, at, nil
+		}
+		if err := d.Keys(ctx, "down"); err != nil {
+			return nil, 0, err
+		}
+		texts, ok = agent.Await(ctx, d, func(t []string) bool { o, ok := readModels(t); return ok && cursorNum(o) != at })
+		if !ok {
+			return nil, 0, fmt.Errorf("%w: the model list did not move", agent.ErrNotConfirmed)
+		}
+	}
+	return nil, 0, fmt.Errorf("%w: the model list is too long", agent.ErrNotConfirmed)
+}
+
+// Models reads the whole /model list and closes it. When Claude talks to a
+// gateway but was started without listing its models, the gateway's other
+// models follow, to be picked by resuming the session with them.
+func (a *Adapter) Models(ctx context.Context, d agent.Driver) ([]*pb.ModelOption, error) {
 	if err := d.Command(ctx, "/model"); err != nil {
 		return nil, err
 	}
@@ -118,14 +169,30 @@ func (Adapter) Models(ctx context.Context, d agent.Driver) ([]*pb.ModelOption, e
 	if !ok {
 		return nil, fmt.Errorf("%w: the model list did not open", agent.ErrNotConfirmed)
 	}
-	opts, _ := readModels(texts)
-	if err := d.Keys(ctx, "esc"); err != nil {
+	opts, _, err := listAll(ctx, d, texts)
+	if err := errors.Join(err, d.Keys(ctx, "esc")); err != nil {
 		return nil, err
 	}
 	agent.Await(ctx, d, func(t []string) bool { _, open := readModels(t); return !open })
 	out := make([]*pb.ModelOption, len(opts))
+	have := map[string]bool{}
+	discovered := false
 	for i, o := range opts {
 		out[i] = &pb.ModelOption{Label: o.label, Description: o.description, Current: o.current}
+		have[o.label] = true
+		discovered = discovered || strings.HasPrefix(o.description, "From gateway")
+	}
+	if base, token := gateway(a.ConfigDir); !discovered && base != "" && token != "" {
+		if more, err := gatewayModels(ctx, base, token); err == nil {
+			for _, m := range more {
+				// The list names models by id or as Claude shows them.
+				if have[m.Label] || have[shownName(m.Label)] {
+					continue
+				}
+				m.Relaunch = true
+				out = append(out, m)
+			}
+		}
 	}
 	return out, nil
 }
@@ -255,15 +322,21 @@ func words(line string) []word {
 
 // option is one model in the /model list.
 type option struct {
+	num                int
 	label, description string
 	current, cursor    bool
 }
 
-var modelRe = regexp.MustCompile(`^\s*(❯\s+)?(\d+)\.\s+(.*)$`)
+// A row: the cursor (❯), or an arrow when more rows are above (↑) or
+// below (↓), then the option's number.
+var (
+	modelRe = regexp.MustCompile(`^\s*(?:([❯↑↓])\s+)?(\d+)\.\s+(.*)$`)
+	moreRe  = regexp.MustCompile(`^\s*… \+(\d+) models?\b`)
+)
 
 // readModels finds the /model list: numbered options under "Select model",
 // the cursor (❯) on one, a tick (✔) on the one in use. Descriptions
-// wrap in a column on the right.
+// wrap in a column on the right. It shows ten at a time; see moreBelow.
 func readModels(texts []string) ([]option, bool) {
 	start := -1
 	for i, t := range texts {
@@ -278,7 +351,8 @@ func readModels(texts []string) ([]option, bool) {
 	for _, t := range texts[start+1:] {
 		if m := modelRe.FindStringSubmatch(t); m != nil {
 			label, desc, _ := strings.Cut(m[3], "  ")
-			o := option{cursor: m[1] != ""}
+			num, _ := strconv.Atoi(m[2])
+			o := option{num: num, cursor: m[1] == "❯"}
 			label, o.current = strings.CutSuffix(strings.TrimSpace(label), "✔")
 			o.label, o.description = strings.TrimSpace(label), strings.TrimSpace(desc)
 			opts = append(opts, o)
@@ -297,11 +371,31 @@ func readModels(texts []string) ([]option, bool) {
 	return opts, len(opts) > 0
 }
 
+// moreBelow reads how many options the open /model list has below those
+// on screen ("… +5 models").
+func moreBelow(texts []string) int {
+	for _, t := range texts {
+		if m := moreRe.FindStringSubmatch(t); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+	}
+	return 0
+}
+
 func cursorOf(opts []option) int {
 	for i, o := range opts {
 		if o.cursor {
 			return i
 		}
+	}
+	return -1
+}
+
+// cursorNum is the number of the option under the cursor, or -1.
+func cursorNum(opts []option) int {
+	if i := cursorOf(opts); i >= 0 {
+		return opts[i].num
 	}
 	return -1
 }

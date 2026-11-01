@@ -13,11 +13,11 @@ import bonfire.v1.Item
 import bonfire.v1.ItemsRequest
 import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
-import bonfire.v1.NewConversation
 import bonfire.v1.ModelOption
 import bonfire.v1.SendMessage
 import bonfire.v1.SendRefusal
 import bonfire.v1.SessionRef
+import bonfire.v1.SessionSummary
 import bonfire.v1.SetSessionOptions
 import bonfire.v1.StartSession
 import bonfire.v1.Subscribe
@@ -220,22 +220,21 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     /** Asks the agent to compact its context. */
     suspend fun compact(): String? = act(Envelope(compact = Compact(session = ref)))
 
-    /**
-     * Starts a new conversation in the session's pane; the pane's next
-     * session shows up as this one's continued_by.
-     */
-    suspend fun newConversation(): String? = act(Envelope(new_conversation = NewConversation(session = ref)))
-
     /** Ends the session: the agent exits on its own, and with closePane its pane closes once it is gone. */
     suspend fun endSession(closePane: Boolean): String? =
         act(Envelope(end_session = EndSession(session = ref, close_pane = closePane)))
 
     /** Resumes an ended session: runs the agent again with --resume, same conversation, in a fresh pane. */
-    suspend fun resume(cwd: String, launcher: String, workspace: String): String? =
+    suspend fun resume(cwd: String, launcher: String, workspace: String, model: String = "", permissionMode: String = ""): String? =
         act(Envelope(start_session = StartSession(
             machine_id = ref.machine_id, env_id = ref.env_id, cwd = cwd,
             launcher = launcher, workspace = workspace, resume_agent_session_id = ref.session_id,
+            model = model, permission_mode = permissionMode,
         )))
+
+    /** Ends the session and resumes it with a model the agent was started without (ModelOption.relaunch), in the same permission mode. */
+    suspend fun relaunch(s: SessionSummary, model: String): String? =
+        endSession(closePane = true) ?: resume(s.cwd, s.launcher, s.workspace_name, model, s.permission_mode)
 
     /** The models the agent offers, or why not. */
     suspend fun listModels(): Pair<List<ModelOption>, String?> = try {

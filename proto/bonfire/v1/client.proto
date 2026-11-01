@@ -280,9 +280,8 @@ message Compact {
   string instructions = 2;
 }
 
-// Starts a new conversation in the session's pane (Claude /clear, Codex
-// and Pi /new). The pane's new session shows up as continued_by on this
-// one's summary. Reply: Ok.
+// Not used: a new conversation starts in a new tab from the welcome page
+// (StartSession). It once typed /clear or /new into the session's pane.
 message NewConversation {
   SessionRef session = 1;
 }
@@ -317,6 +316,10 @@ message ModelOption {
   bool current = 3;
   // The efforts it offers, when the agent tells (new sessions).
   repeated string efforts = 4;
+  // Not in the agent's own list (a gateway's model that Claude Code was
+  // started without seeing): picking it means ending the session and
+  // resuming it with this model (docs/features.md §3.9).
+  bool relaunch = 5;
 }
 
 // ---------------------------------------------------------------------------

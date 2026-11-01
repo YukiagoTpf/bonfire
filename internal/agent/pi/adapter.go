@@ -54,8 +54,6 @@ func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(an
 
 func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 
-func (a *Adapter) NewConversationCommand() string { return "/new" }
-
 // ExitCommand: /quit.
 func (a *Adapter) ExitCommand() string { return "/quit" }
 

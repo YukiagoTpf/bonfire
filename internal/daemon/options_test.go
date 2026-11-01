@@ -34,23 +34,6 @@ func TestCompact(t *testing.T) {
 	}
 }
 
-func TestNewConversation(t *testing.T) {
-	r := newActionRig(t)
-	r.host.setScreen("w1:p1", screenOf(t, "idle_done"))
-	if err := r.act.NewConversation(r.ctx, &pb.NewConversation{Session: s1}); refusalOf(err) != pb.Refusal_REFUSAL_BUSY {
-		t.Fatalf("working: %v", err)
-	}
-	r.host.setStatus("w1:p1", herdr.StatusIdle)
-	r.env.Kick()
-	waitFor(t, "idle", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusIdle })
-	if err := r.act.NewConversation(r.ctx, &pb.NewConversation{Session: s1}); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.host.sentLog(); len(got) != 1 || got[0] != "prompt w1:p1 /clear" {
-		t.Fatalf("sent %q", got)
-	}
-}
-
 func TestEndSession(t *testing.T) {
 	r := newActionRig(t)
 	r.host.setScreen("w1:p1", screenOf(t, "idle_done"))

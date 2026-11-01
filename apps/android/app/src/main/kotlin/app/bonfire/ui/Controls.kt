@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -277,6 +279,7 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
     var models by remember { mutableStateOf<List<ModelOption>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
+    var relaunching by remember { mutableStateOf<ModelOption?>(null) }
     val busy = s.state == SessionState.SESSION_STATE_WORKING
     LaunchedEffect(Unit) {
         if (busy) return@LaunchedEffect
@@ -284,6 +287,39 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
         models = list
         error = err
     }
+
+    fun change(label: String, how: suspend () -> String?) {
+        pending = label
+        error = null
+        scope.launch {
+            val err = how()
+            pending = null
+            if (err == null) {
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                close()
+            } else {
+                error = err
+            }
+        }
+    }
+
+    @Composable
+    fun ModelRow(m: ModelOption, title: String, onClick: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = pending == null, onClick = onClick).padding(horizontal = Space.xl, vertical = Space.m),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = p.text)
+                if (m.description.isNotBlank()) Text(m.description, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 2)
+            }
+            when {
+                pending == m.label -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.textTertiary)
+                m.current || isCurrentModel(m.label, s.model) -> Icon(Icons.Rounded.Check, null, tint = p.ink)
+            }
+        }
+    }
+
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = Space.xl)) {
         Text("Model", style = MaterialTheme.typography.titleMedium, color = p.text, modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.s))
         error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = StatePalette.needsYou.text(), modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.s)) }
@@ -292,35 +328,32 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
             models == null && error == null -> Box(Modifier.fillMaxWidth().padding(Space.xl), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = p.textTertiary)
             }
-            else -> for (m in models.orEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = pending == null) {
-                        pending = m.label
-                        error = null
-                        scope.launch {
-                            val err = model.setOptions(model = m.label)
-                            pending = null
-                            if (err == null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                close()
-                            } else {
-                                error = err
-                            }
-                        }
-                    }.padding(horizontal = Space.xl, vertical = Space.m),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(m.label, style = MaterialTheme.typography.bodyLarge, color = p.text)
-                        if (m.description.isNotBlank()) Text(m.description, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 2)
-                    }
-                    when {
-                        pending == m.label -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.textTertiary)
-                        m.current || isCurrentModel(m.label, s.model) -> Icon(Icons.Rounded.Check, null, tint = p.ink)
-                    }
+            else -> {
+                val (more, own) = models.orEmpty().partition { it.relaunch }
+                for (m in own) ModelRow(m, m.label) { change(m.label) { model.setOptions(model = m.label) } }
+                if (more.isNotEmpty()) {
+                    Text(
+                        "重开会话才能用", style = MaterialTheme.typography.labelMedium, color = p.textSecondary,
+                        modifier = Modifier.padding(start = Space.xl, end = Space.xl, top = Space.l, bottom = Space.xs),
+                    )
+                    for (m in more) ModelRow(m, modelName(m.label)) { relaunching = m }
                 }
             }
         }
+    }
+    relaunching?.let { m ->
+        AlertDialog(
+            onDismissRequest = { relaunching = null },
+            title = { Text("重开会话换成 ${modelName(m.label)}？") },
+            text = { Text("agent 先退出，再带着这个模型接着这段对话") },
+            confirmButton = {
+                TextButton({
+                    relaunching = null
+                    change(m.label) { model.relaunch(s, m.label) }
+                }) { Text("重开") }
+            },
+            dismissButton = { TextButton({ relaunching = null }) { Text("取消") } },
+        )
     }
 }
 

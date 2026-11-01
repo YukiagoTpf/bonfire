@@ -35,7 +35,10 @@ type Reader struct {
 	prefix string
 	parse  ParseFunc
 	// Images, if set, fills Batch.Blobs.
-	Images  ImagesFunc
+	Images ImagesFunc
+	// Meta, if set, adjusts what the lines said of the session's settings
+	// before it goes out.
+	Meta    func(*pb.SessionMeta)
 	offset  int64
 	history string
 	// The settings of a transcript resumed midway were looked up.
@@ -128,6 +131,9 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 		}
 	}
 	batch.Cursor = r.Cursor()
+	if r.Meta != nil {
+		r.Meta(meta)
+	}
 	if !proto.Equal(meta, &pb.SessionMeta{}) {
 		batch.Meta = meta
 	}

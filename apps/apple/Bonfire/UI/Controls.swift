@@ -215,6 +215,7 @@ struct ModelPanel: View {
     @State private var pending: String?
     @State private var error: String?
     @State private var done = 0
+    @State private var relaunching: Bonfire_V1_ModelOption?
 
     var body: some View {
         let busy = session.state == .working
@@ -226,24 +227,18 @@ struct ModelPanel: View {
                 if busy {
                     Text("Agent 工作中，做完再换").foregroundStyle(.secondary)
                 } else if let models {
-                    ForEach(models, id: \.label) { m in
-                        Button { pick(m.label) } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(m.label).foregroundStyle(.primary)
-                                    if !m.description_p.isEmpty {
-                                        Text(m.description_p).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                    }
-                                }
-                                Spacer()
-                                if pending == m.label {
-                                    ProgressView()
-                                } else if m.current || isCurrentModel(m.label, session.model) {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                                }
+                    ForEach(models.filter { !$0.relaunch }, id: \.label) { m in
+                        row(m, title: m.label) { pick(m.label) }
+                    }
+                    let more = models.filter(\.relaunch)
+                    if !more.isEmpty {
+                        Section {
+                            ForEach(more, id: \.label) { m in
+                                row(m, title: modelName(m.label)) { relaunching = m }
                             }
+                        } header: {
+                            Text("重开会话才能用")
                         }
-                        .disabled(pending != nil)
                     }
                 } else if error == nil {
                     HStack { Spacer(); ProgressView(); Spacer() }
@@ -259,6 +254,48 @@ struct ModelPanel: View {
             let (list, err) = await model.listModels()
             models = list
             error = err
+        }
+        .confirmationDialog("重开会话换成 \(relaunching.map { modelName($0.label) } ?? "")？",
+                            isPresented: Binding(get: { relaunching != nil }, set: { if !$0 { relaunching = nil } }),
+                            titleVisibility: .visible, presenting: relaunching) { m in
+            Button("重开") { relaunch(m.label) }
+        } message: { _ in
+            Text("agent 先退出，再带着这个模型接着这段对话")
+        }
+    }
+
+    private func row(_ m: Bonfire_V1_ModelOption, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(.primary)
+                    if !m.description_p.isEmpty {
+                        Text(m.description_p).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer()
+                if pending == m.label {
+                    ProgressView()
+                } else if m.current || isCurrentModel(m.label, session.model) {
+                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                }
+            }
+        }
+        .disabled(pending != nil)
+    }
+
+    private func relaunch(_ label: String) {
+        pending = label
+        error = nil
+        Task {
+            let err = await model.relaunch(session, model: label)
+            pending = nil
+            if let err {
+                error = err
+            } else {
+                done += 1
+                dismiss()
+            }
         }
     }
 

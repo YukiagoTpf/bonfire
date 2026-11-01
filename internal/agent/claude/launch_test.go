@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
 // noGateway keeps the gateway of the machine running the tests out.
@@ -75,5 +77,39 @@ func TestNewSessionModels(t *testing.T) {
 	}
 	if err != nil || !slices.Equal(labels, []string{"glm-5 GLM 5", "claude-opus-5 Opus 5 · 上下文 1M", "claude-opus-4-5-20251101 上下文 200K"}) {
 		t.Fatalf("the gateway's models: %q %v", labels, err)
+	}
+}
+
+func TestFitWindow(t *testing.T) {
+	noGateway(t)
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+			{"id": "claude-opus-4-7", "max_input_tokens": 1000000},
+			{"id": "claude-haiku-4-5-20251001", "max_input_tokens": 200000},
+		}})
+	}))
+	defer gw.Close()
+	cfg := t.TempDir()
+	os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"`+gw.URL+`","ANTHROPIC_AUTH_TOKEN":"k"}}`), 0o600)
+	a := &Adapter{ConfigDir: cfg}
+	deadline := time.Now().Add(5 * time.Second)
+	for gatewayWindow(cfg, "claude-opus-4-7") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the gateway's windows never came")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	m := &pb.SessionMeta{Model: "claude-opus-4-7", ContextWindow: contextWindow}
+	a.fitWindow(m)
+	if m.ContextWindow != 1_000_000 {
+		t.Fatalf("opus 4.7: %d", m.ContextWindow)
+	}
+	m = &pb.SessionMeta{Model: "claude-opus-5-5[1m]", ContextWindow: contextWindowLong}
+	if a.fitWindow(m); m.ContextWindow != contextWindowLong {
+		t.Fatalf("[1m] stays: %d", m.ContextWindow)
+	}
+	m = &pb.SessionMeta{ContextTokens: 5}
+	if a.fitWindow(m); m.ContextWindow != 0 {
+		t.Fatal("no model, no window")
 	}
 }

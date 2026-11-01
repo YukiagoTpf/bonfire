@@ -2190,9 +2190,8 @@ func (x *Compact) GetInstructions() string {
 	return ""
 }
 
-// Starts a new conversation in the session's pane (Claude /clear, Codex
-// and Pi /new). The pane's new session shows up as continued_by on this
-// one's summary. Reply: Ok.
+// Not used: a new conversation starts in a new tab from the welcome page
+// (StartSession). It once typed /clear or /new into the session's pane.
 type NewConversation struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -2415,7 +2414,11 @@ type ModelOption struct {
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	Current     bool                   `protobuf:"varint,3,opt,name=current,proto3" json:"current,omitempty"`
 	// The efforts it offers, when the agent tells (new sessions).
-	Efforts       []string `protobuf:"bytes,4,rep,name=efforts,proto3" json:"efforts,omitempty"`
+	Efforts []string `protobuf:"bytes,4,rep,name=efforts,proto3" json:"efforts,omitempty"`
+	// Not in the agent's own list (a gateway's model that Claude Code was
+	// started without seeing): picking it means ending the session and
+	// resuming it with this model (docs/features.md §3.9).
+	Relaunch      bool `protobuf:"varint,5,opt,name=relaunch,proto3" json:"relaunch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2476,6 +2479,13 @@ func (x *ModelOption) GetEfforts() []string {
 		return x.Efforts
 	}
 	return nil
+}
+
+func (x *ModelOption) GetRelaunch() bool {
+	if x != nil {
+		return x.Relaunch
+	}
+	return false
 }
 
 type PushPrefs struct {
@@ -2869,12 +2879,13 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x06env_id\x18\x03 \x01(\tR\x05envId\x12\x1a\n" +
 	"\blauncher\x18\x04 \x01(\tR\blauncher\"<\n" +
 	"\tModelList\x12/\n" +
-	"\x06models\x18\x01 \x03(\v2\x17.bonfire.v1.ModelOptionR\x06models\"y\n" +
+	"\x06models\x18\x01 \x03(\v2\x17.bonfire.v1.ModelOptionR\x06models\"\x95\x01\n" +
 	"\vModelOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +
 	"\acurrent\x18\x03 \x01(\bR\acurrent\x12\x18\n" +
-	"\aefforts\x18\x04 \x03(\tR\aefforts\"\x94\x01\n" +
+	"\aefforts\x18\x04 \x03(\tR\aefforts\x12\x1a\n" +
+	"\brelaunch\x18\x05 \x01(\bR\brelaunch\"\x94\x01\n" +
 	"\tPushPrefs\x125\n" +
 	"\tturn_done\x18\x01 \x01(\x0e2\x18.bonfire.v1.TurnDonePushR\bturnDone\x12*\n" +
 	"\x11long_turn_seconds\x18\x02 \x01(\rR\x0flongTurnSeconds\x12$\n" +

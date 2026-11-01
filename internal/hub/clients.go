@@ -182,8 +182,6 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return h.forwardSession(b.SetSessionOptions.GetSession(), req)
 	case *pb.Envelope_Compact:
 		return h.forwardSession(b.Compact.GetSession(), req)
-	case *pb.Envelope_NewConversation:
-		return h.forwardSession(b.NewConversation.GetSession(), req)
 	case *pb.Envelope_EndSession:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not end sessions")

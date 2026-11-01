@@ -27,10 +27,7 @@ struct SessionView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var loadingEarlier = false
     @State private var terminal = false
-    @State private var confirmNew = false
     @State private var confirmEnd = false
-    /// A new conversation was asked for: open it once it shows up.
-    @State private var awaitingNew = false
     @State private var actionError: String?
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
@@ -162,8 +159,6 @@ struct SessionView: View {
                             }
                         }
                         if running {
-                            Button("在这个窗格里重来", systemImage: "arrow.counterclockwise") { confirmNew = true }
-                                .disabled(state == .working)
                             Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
                                 .disabled(state == .working)
                         }
@@ -171,29 +166,11 @@ struct SessionView: View {
                 }
             }
         }
-        .confirmationDialog("在这个窗格里重来？", isPresented: $confirmNew, titleVisibility: .visible) {
-            Button("重来") {
-                Task {
-                    if let e = await model.newConversation() {
-                        actionError = e
-                    } else if let next = continuedKey {
-                        onOpen(next)
-                    } else {
-                        awaitingNew = true
-                    }
-                }
-            }
-        } message: {
-            Text("旧对话留在已结束里")
-        }
         .confirmationDialog("结束会话？", isPresented: $confirmEnd, titleVisibility: .visible) {
             Button("结束会话") { end(closePane: false) }
             Button("结束并关掉窗格", role: .destructive) { end(closePane: true) }
         } message: {
             Text("agent 会正常退出，对话留在已结束里，可以再恢复")
-        }
-        .onChange(of: continuedKey) { _, next in
-            if awaitingNew, let next { onOpen(next) }
         }
         .alert("没开成", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("好", role: .cancel) {}

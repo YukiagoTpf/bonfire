@@ -876,9 +876,8 @@ public nonisolated struct Bonfire_V1_Compact: Sendable {
   fileprivate var _session: Bonfire_V1_SessionRef? = nil
 }
 
-/// Starts a new conversation in the session's pane (Claude /clear, Codex
-/// and Pi /new). The pane's new session shows up as continued_by on this
-/// one's summary. Reply: Ok.
+/// Not used: a new conversation starts in a new tab from the welcome page
+/// (StartSession). It once typed /clear or /new into the session's pane.
 public nonisolated struct Bonfire_V1_NewConversation: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -983,6 +982,11 @@ public nonisolated struct Bonfire_V1_ModelOption: Sendable {
 
   /// The efforts it offers, when the agent tells (new sessions).
   public var efforts: [String] = []
+
+  /// Not in the agent's own list (a gateway's model that Claude Code was
+  /// started without seeing): picking it means ending the session and
+  /// resuming it with this model (docs/features.md §3.9).
+  public var relaunch: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2600,7 +2604,7 @@ nonisolated extension Bonfire_V1_ModelList: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ModelOption"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0\u{1}current\0\u{1}efforts\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0\u{1}current\0\u{1}efforts\0\u{1}relaunch\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2612,6 +2616,7 @@ nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtob
       case 2: try { try decoder.decodeSingularStringField(value: &self.description_p) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.current) }()
       case 4: try { try decoder.decodeRepeatedStringField(value: &self.efforts) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.relaunch) }()
       default: break
       }
     }
@@ -2630,6 +2635,9 @@ nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtob
     if !self.efforts.isEmpty {
       try visitor.visitRepeatedStringField(value: self.efforts, fieldNumber: 4)
     }
+    if self.relaunch != false {
+      try visitor.visitSingularBoolField(value: self.relaunch, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2638,6 +2646,7 @@ nonisolated extension Bonfire_V1_ModelOption: SwiftProtobuf.Message, SwiftProtob
     if lhs.description_p != rhs.description_p {return false}
     if lhs.current != rhs.current {return false}
     if lhs.efforts != rhs.efforts {return false}
+    if lhs.relaunch != rhs.relaunch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

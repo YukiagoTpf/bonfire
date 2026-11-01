@@ -791,7 +791,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 1. **发版**：Mac 上 `make release-ios`（`apps/apple/release.sh`）：编译最新的提交，导出 Ad Hoc 包（自动签名，带上开发者账号里登记过的设备），`bonfire release` 传到 hub。局域网里、打开了开发者模式的设备顺便直接装上。
 2. **检查**：App 启动、回到前台时问 `GET /v1/app/latest?platform=ios`，最多 1 小时一次。有新版本时首页顶上一行「有新版本」，菜单里「检查更新」变成「有新版本」，点开是更新页：当前版本、新版本、更新说明。
-3. **装**：点「更新」，App 先用 token 换一张票（`POST /v1/app/ios/{build}/ticket`），再打开 `itms-services://?action=download-manifest&url=<安装清单>`。系统下载清单和安装包时不带 Bonfire 的 token，所以两个地址都带这张票：只对这一版有效，10 分钟（`protocol.md` 第 3.4 节）。系统问一句后装上，App 被换掉，配对和设置都在。
+3. **装**：点「更新」，App 先用 token 换一张票（`POST /v1/app/ios/{build}/ticket`），再打开 `itms-services://?action=download-manifest&url=<安装清单>`。系统下载清单和安装包时不带 Bonfire 的 token，所以两个地址都带这张票：只对这一版有效，10 分钟（`protocol.md` 第 3.4 节）。系统问一句后装上，App 被换掉，配对和设置都在。实测（2026-11-01，iOS 27）可用。
 4. **新设备**：连线、打开开发者模式后运行 `release.sh register` 登记，再发一版，新包才带上它。
 
 **以后**：

@@ -154,3 +154,37 @@ func TestLiveTailsMode(t *testing.T) {
 		t.Fatalf("after Shift+Tab on the computer: %q", got)
 	}
 }
+
+// While it waits, the next message Claude suggests goes out with the live
+// tail, and goes away once the box is used.
+func TestLiveTailsSuggestion(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	lt := NewLiveTails(r.env, nil)
+	lt.SetUplink(up)
+	r.host.setStatus("w1:p1", herdr.StatusIdle)
+	r.env.Kick()
+	waitFor(t, "idle", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusIdle })
+	lt.Watch(&pb.WatchLive{Session: s1, On: true})
+
+	suggestions := func() []string {
+		var out []string
+		for _, ev := range up.snapshot() {
+			if l := ev.GetLiveTail(); l != nil {
+				out = append(out, l.Suggestion)
+			}
+		}
+		return out
+	}
+	r.host.setScreen("w1:p1", screenOf(t, "idle_suggestion"))
+	lt.scan(r.ctx)
+	lt.scan(r.ctx) // unchanged: not sent again
+	if got := suggestions(); len(got) != 1 || got[0] != "run the tests again" {
+		t.Fatalf("suggested: %q", got)
+	}
+	r.host.setScreen("w1:p1", screenOf(t, "idle_draft"))
+	lt.scan(r.ctx)
+	if got := suggestions(); len(got) != 2 || got[1] != "" {
+		t.Fatalf("after typing: %q", got)
+	}
+}

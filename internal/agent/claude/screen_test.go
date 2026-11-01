@@ -151,3 +151,16 @@ func TestDialogKeys(t *testing.T) {
 		t.Error("unknown option must fail")
 	}
 }
+
+func TestScreenSuggestion(t *testing.T) {
+	for _, c := range []struct{ name, want string }{
+		{"idle_suggestion", "run the tests again"},
+		{"idle_fresh", ""}, // an example, not a suggestion
+		{"idle_done", ""},
+		{"idle_draft", ""}, // typed text wins
+	} {
+		if got := ParseScreen(screenFixture(t, c.name, "ansi")).Suggestion; got != c.want {
+			t.Errorf("%s: suggestion %q, want %q", c.name, got, c.want)
+		}
+	}
+}

@@ -43,6 +43,8 @@ data class SessionView(
     val items: Map<Long, Item> = emptyMap(),
     /** What the agent is writing right now (docs/protocol.md §6.4). */
     val liveTail: String = "",
+    /** While the agent waits, the next message it suggests (docs/ui-polish.md U7). */
+    val suggestion: String = "",
     val loaded: Boolean = false,
     val error: String? = null,
     /**
@@ -113,7 +115,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
             _view.update { v ->
                 val base = if (s.rewritten || !v.loaded) emptyList() else v.turns
                 // The hub sends what is being written after the snapshot.
-                v.copy(turns = merge(base, s.turns), loaded = true, error = null, items = if (s.rewritten) emptyMap() else v.items, liveTail = "")
+                v.copy(turns = merge(base, s.turns), loaded = true, error = null, items = if (s.rewritten) emptyMap() else v.items, liveTail = "", suggestion = "")
                     .prunePending()
             }
         }
@@ -124,7 +126,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
             _view.update { v -> v.copy(turns = merge(v.turns, u.turns)).prunePending() }
         }
         ev.live_tail?.takeIf { mine(it.session) }?.let { t ->
-            _view.update { v -> v.copy(liveTail = t.text) }
+            _view.update { v -> v.copy(liveTail = t.text, suggestion = t.suggestion) }
         }
     }
 

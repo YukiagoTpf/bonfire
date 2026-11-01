@@ -33,6 +33,8 @@ final class SessionModel {
     private(set) var items: [UInt64: Item] = [:]
     /// What the agent is writing right now (docs/protocol.md §6.4).
     private(set) var liveTail = ""
+    /// While the agent waits, the next message it suggests (docs/ui-polish.md U7).
+    private(set) var suggestion = ""
     private(set) var loaded = false
     private(set) var error: String?
     /// Sent while the agent worked, until a turn shows it (taken in midway,
@@ -147,6 +149,7 @@ final class SessionModel {
             turns = merge(s.rewritten || !loaded ? [] : turns, s.turns)
             if s.rewritten { items = [:] }
             liveTail = "" // the hub sends what is being written after the snapshot
+            suggestion = ""
             loaded = true
             error = nil
             snapshots += 1
@@ -159,6 +162,7 @@ final class SessionModel {
             prunePending()
         case .liveTail(let t) where mine(t.session):
             liveTail = t.text
+            suggestion = t.suggestion
         default:
             break
         }

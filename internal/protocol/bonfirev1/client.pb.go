@@ -877,11 +877,14 @@ func (x *TurnUpdate) GetTurns() []*Turn {
 
 // Ephemeral, latest wins; empty text clears it.
 type LiveTail struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	TurnId        string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
-	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	TsMs          int64                  `protobuf:"varint,4,opt,name=ts_ms,json=tsMs,proto3" json:"ts_ms,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	TurnId  string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	TsMs    int64                  `protobuf:"varint,4,opt,name=ts_ms,json=tsMs,proto3" json:"ts_ms,omitempty"`
+	// While the agent waits: the next message it suggests in its empty
+	// prompt box (Claude), which the app offers to send.
+	Suggestion    string `protobuf:"bytes,5,opt,name=suggestion,proto3" json:"suggestion,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -942,6 +945,13 @@ func (x *LiveTail) GetTsMs() int64 {
 		return x.TsMs
 	}
 	return 0
+}
+
+func (x *LiveTail) GetSuggestion() string {
+	if x != nil {
+		return x.Suggestion
+	}
+	return ""
 }
 
 type TurnsPageRequest struct {
@@ -2774,12 +2784,15 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\n" +
 	"TurnUpdate\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12&\n" +
-	"\x05turns\x18\x02 \x03(\v2\x10.bonfire.v1.TurnR\x05turns\"~\n" +
+	"\x05turns\x18\x02 \x03(\v2\x10.bonfire.v1.TurnR\x05turns\"\x9e\x01\n" +
 	"\bLiveTail\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x17\n" +
 	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x13\n" +
-	"\x05ts_ms\x18\x04 \x01(\x03R\x04tsMs\"\x80\x01\n" +
+	"\x05ts_ms\x18\x04 \x01(\x03R\x04tsMs\x12\x1e\n" +
+	"\n" +
+	"suggestion\x18\x05 \x01(\tR\n" +
+	"suggestion\"\x80\x01\n" +
 	"\x10TurnsPageRequest\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12$\n" +
 	"\x0ebefore_turn_id\x18\x02 \x01(\tR\fbeforeTurnId\x12\x14\n" +

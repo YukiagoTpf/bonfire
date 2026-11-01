@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -15,6 +16,7 @@ const (
 	// The daemon drops a watch not renewed for 75 seconds.
 	liveRenewEvery = 20 * time.Second
 	maxLiveText    = 8 << 10
+	maxSuggestion  = 500 // runes of a suggested next message
 )
 
 // watchLiveLocked tells the session's machine to start (or renew) or stop
@@ -76,18 +78,19 @@ func (h *Hub) liveTail(d *daemonConn, t *pb.LiveTail) {
 		return
 	}
 	text := tailOf(t.GetText(), maxLiveText)
-	if text == "" {
+	sugg := clipRunes(strings.TrimSpace(t.GetSuggestion()), maxSuggestion)
+	if text == "" && sugg == "" {
 		h.clearLiveLocked(s)
 		return
 	}
-	if text == s.live.GetText() {
+	if s.live != nil && text == s.live.Text && sugg == s.live.Suggestion {
 		return
 	}
 	turnID := ""
 	if s.fold != nil && s.fold.cur.GetState() == pb.TurnState_TURN_STATE_RUNNING {
 		turnID = s.fold.cur.TurnId
 	}
-	s.live = &pb.LiveTail{Session: ref, TurnId: turnID, Text: text, TsMs: h.now().UnixMilli()}
+	s.live = &pb.LiveTail{Session: ref, TurnId: turnID, Text: text, Suggestion: sugg, TsMs: h.now().UnixMilli()}
 	s.pushLocked(&pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: s.live}})
 }
 

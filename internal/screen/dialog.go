@@ -19,6 +19,10 @@ type State struct {
 	// drafts.
 	Draft      string
 	DraftLines int
+	// The gray text an agent offers in an empty prompt box as the next
+	// message (Claude's prompt suggestions); "" if none, or if it is only
+	// an example ("Try …").
+	Suggestion string
 	// The permission mode the screen shows, in the words of the agent's
 	// transcript; "" when it does not show one. A mode switched on the
 	// computer shows here before the transcript says it.

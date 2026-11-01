@@ -109,6 +109,18 @@ func TestLiveTail(t *testing.T) {
 		t.Fatal("the tail must clear after the answer arrives")
 	}
 
+	// Waiting, the agent suggests a next message: it goes out alone, and
+	// goes when the box is used.
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: &pb.LiveTail{
+		Session: &pb.SessionRef{EnvId: "native", SessionId: "claude:a"}, Suggestion: " run the tests ",
+	}}})
+	waitFor(t, "suggestion", func() bool { return lastLive(p).GetSuggestion() == "run the tests" })
+	if l := lastLive(p); l.GetText() != "" {
+		t.Fatalf("suggestion with text %q", l.GetText())
+	}
+	tail(d, "")
+	waitFor(t, "suggestion gone", func() bool { return lastLive(p).GetSuggestion() == "" })
+
 	// Pages leave: once the last one has, the machine stops reading and
 	// the tail is forgotten.
 	tail(d, "more")

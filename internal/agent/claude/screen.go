@@ -33,8 +33,33 @@ func ParseScreen(ansi string) *screen.State {
 	if inputAt >= 0 {
 		st.InputVisible = true
 		st.Draft, st.DraftLines = readDraft(lines, texts, inputAt)
+		if st.Draft == "" {
+			st.Suggestion = readSuggestion(lines, texts, inputAt)
+		}
 	}
 	return st
+}
+
+// readSuggestion reads the gray text in an empty prompt box: what Claude
+// suggests sending next, unless it is a fresh session's example.
+func readSuggestion(lines []screen.Line, texts []string, at int) string {
+	var parts []string
+	for i := at; i < len(texts) && !screen.IsRule(texts[i]); i++ {
+		var b strings.Builder
+		for _, sp := range lines[i].Spans {
+			if sp.Dim {
+				b.WriteString(sp.Text)
+			}
+		}
+		if line := strings.TrimSpace(b.String()); line != "" {
+			parts = append(parts, line)
+		}
+	}
+	s := strings.Join(parts, "\n")
+	if strings.HasPrefix(s, `Try "`) {
+		return ""
+	}
+	return s
 }
 
 // findInputBox returns the index of the prompt line ("❯" + no-break space,

@@ -407,6 +407,10 @@ public nonisolated struct Bonfire_V1_LiveTail: Sendable {
 
   public var tsMs: Int64 = 0
 
+  /// While the agent waits: the next message it suggests in its empty
+  /// prompt box (Claude), which the app offers to send.
+  public var suggestion: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1549,7 +1553,7 @@ nonisolated extension Bonfire_V1_TurnUpdate: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_LiveTail: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".LiveTail"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{3}turn_id\0\u{1}text\0\u{3}ts_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{3}turn_id\0\u{1}text\0\u{3}ts_ms\0\u{1}suggestion\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1561,6 +1565,7 @@ nonisolated extension Bonfire_V1_LiveTail: SwiftProtobuf.Message, SwiftProtobuf.
       case 2: try { try decoder.decodeSingularStringField(value: &self.turnID) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 4: try { try decoder.decodeSingularInt64Field(value: &self.tsMs) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.suggestion) }()
       default: break
       }
     }
@@ -1583,6 +1588,9 @@ nonisolated extension Bonfire_V1_LiveTail: SwiftProtobuf.Message, SwiftProtobuf.
     if self.tsMs != 0 {
       try visitor.visitSingularInt64Field(value: self.tsMs, fieldNumber: 4)
     }
+    if !self.suggestion.isEmpty {
+      try visitor.visitSingularStringField(value: self.suggestion, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1591,6 +1599,7 @@ nonisolated extension Bonfire_V1_LiveTail: SwiftProtobuf.Message, SwiftProtobuf.
     if lhs.turnID != rhs.turnID {return false}
     if lhs.text != rhs.text {return false}
     if lhs.tsMs != rhs.tsMs {return false}
+    if lhs.suggestion != rhs.suggestion {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

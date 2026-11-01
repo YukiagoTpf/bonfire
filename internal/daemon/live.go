@@ -46,6 +46,7 @@ type liveWatch struct {
 	goneAt  time.Time // when what was sent left the screen
 	read    string    // the last words read, for an answer taller than the screen
 	mode    string    // the permission mode the screen showed last
+	sugg    string    // the suggestion sent
 }
 
 func NewLiveTails(env *Env, log *slog.Logger) *LiveTails {
@@ -62,7 +63,7 @@ func (l *LiveTails) SetUplink(up Uplink) {
 	defer l.mu.Unlock()
 	l.uplink = up
 	for _, w := range l.watched {
-		w.sent = ""
+		w.sent, w.sugg = "", ""
 	}
 }
 
@@ -134,7 +135,7 @@ func (l *LiveTails) scan(ctx context.Context) {
 			prev = w.read
 		}
 		l.mu.Unlock()
-		text, ok := l.read(ctx, sid, prev)
+		text, sugg, ok := l.read(ctx, sid, prev)
 		if !ok {
 			continue
 		}
@@ -153,7 +154,7 @@ func (l *LiveTails) scan(ctx context.Context) {
 		if answers != w.answers {
 			// The hub cleared what it had on getting the answer.
 			if w.answers >= 0 {
-				w.sent = ""
+				w.sent, w.sugg = "", ""
 			}
 			w.answers, w.done = answers, text
 		}
@@ -170,14 +171,14 @@ func (l *LiveTails) scan(ctx context.Context) {
 			}
 		}
 		w.goneAt = time.Time{}
-		changed := text != w.sent
-		w.sent = text
+		changed := text != w.sent || sugg != w.sugg
+		w.sent, w.sugg = text, sugg
 		l.mu.Unlock()
 		if !changed {
 			continue
 		}
 		ev := &pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: &pb.LiveTail{
-			Session: &pb.SessionRef{EnvId: l.env.ID, SessionId: sid}, Text: text, TsMs: now.UnixMilli(),
+			Session: &pb.SessionRef{EnvId: l.env.ID, SessionId: sid}, Text: text, Suggestion: sugg, TsMs: now.UnixMilli(),
 		}}}
 		if err := up.Notify(ctx, ev); err != nil {
 			l.log.Debug("live tail failed", "session", sid, "err", err)
@@ -190,20 +191,22 @@ func (l *LiveTails) scan(ctx context.Context) {
 	}
 }
 
-// read returns what the session's agent is writing, "" when it is not;
-// false if that cannot be told. prev is what was read last. A permission
-// mode switched on the computer, seen on the same screen, goes out with
-// the session's next report.
-func (l *LiveTails) read(ctx context.Context, sid, prev string) (string, bool) {
+// read returns what the session's agent is writing, "" when it is not,
+// and while it waits, the message it suggests next; false if that cannot
+// be told. prev is what was read last. A permission mode switched on the
+// computer, seen on the same screen, goes out with the session's next
+// report.
+func (l *LiveTails) read(ctx context.Context, sid, prev string) (string, string, bool) {
 	paneID, ad, working, ok := l.env.liveState(sid)
 	if !ok {
-		return "", true
+		return "", "", true
 	}
 	r, err := l.env.host.Read(ctx, herdr.ReadRequest{PaneID: paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
-	if mode := ad.ParseScreen(r.Text).PermissionMode; mode != "" {
+	st := ad.ParseScreen(r.Text)
+	if mode := st.PermissionMode; mode != "" {
 		l.mu.Lock()
 		w := l.watched[sid]
 		changed := w != nil && w.mode != mode
@@ -215,9 +218,15 @@ func (l *LiveTails) read(ctx context.Context, sid, prev string) (string, bool) {
 			l.env.noteMeta(sid, &pb.SessionMeta{PermissionMode: mode})
 		}
 	}
-	lt, can := ad.(agent.LiveText)
-	if !can || !working {
-		return "", true
+	if !working {
+		if st.Dialog != nil {
+			return "", "", true
+		}
+		return "", st.Suggestion, true
 	}
-	return lt.LiveText(r.Text, prev), true
+	lt, can := ad.(agent.LiveText)
+	if !can {
+		return "", "", true
+	}
+	return lt.LiveText(r.Text, prev), "", true
 }

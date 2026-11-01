@@ -63,6 +63,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material3.SuggestionChipDefaults
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -262,7 +265,8 @@ fun SessionScreen(
         }
         // The accounts of the session's agent on its computer.
         val usage = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.usage?.firstOrNull { it.agent == s.agent } }
-        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, usage = usage)
+        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, usage = usage,
+            suggestion = view.suggestion)
     }
     }
 }
@@ -387,7 +391,7 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawWith
 @Composable
 private fun Composer(
     model: SessionModel, text: String, onText: (String) -> Unit, working: Boolean, ended: Boolean,
-    session: SessionSummary?, usage: AgentUsage?,
+    session: SessionSummary?, usage: AgentUsage?, suggestion: String = "",
 ) {
     val p = palette
     val scope = rememberCoroutineScope()
@@ -440,14 +444,14 @@ private fun Composer(
         if (ok) add { Files.prepareImage(context, Uri.fromFile(f), f.name) }
     }
 
-    fun send(clear: String = "") {
+    fun send(clear: String = "", message: String = text) {
         sending = true
         note = null
         scope.launch {
-            when (val r = model.send(text, files.mapNotNull { it.sent }, msgId, clear)) {
+            when (val r = model.send(message, files.mapNotNull { it.sent }, msgId, clear)) {
                 SendOutcome.Sent -> {
                     // Claude's transcript shows its queue; the others' do not.
-                    if (working && session?.agent != "claude") model.notePending(text)
+                    if (working && session?.agent != "claude") model.notePending(message)
                     onText("")
                     files.clear()
                     msgId = UUID.randomUUID().toString()
@@ -511,6 +515,16 @@ private fun Composer(
                 ControlBar(
                     session, usage, model,
                     Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
+                )
+            }
+            // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
+            val offer = suggestion.takeIf { !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
+            AnimatedVisibility(offer.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                SuggestionChip(
+                    onClick = { send(message = offer) },
+                    label = { Text(offer, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    icon = { Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(SuggestionChipDefaults.IconSize)) },
+                    modifier = Modifier.widthIn(max = ReadableWidth).padding(bottom = Space.xs),
                 )
             }
             AnimatedVisibility(files.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {

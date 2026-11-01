@@ -117,6 +117,9 @@ message LiveTail {
   string turn_id = 2;
   string text = 3;
   int64 ts_ms = 4;
+  // While the agent waits: the next message it suggests in its empty
+  // prompt box (Claude), which the app offers to send.
+  string suggestion = 5;
 }
 
 // ---------------------------------------------------------------------------

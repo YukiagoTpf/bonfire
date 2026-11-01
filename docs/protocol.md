@@ -303,6 +303,7 @@ agent 正在写、还没写进对话记录的那段话（三家都是一段写�
 - `LiveTail{session, turn_id, text, ts}`，每次推整段，后一份覆盖前一份。`turn_id` 是正在跑的那一轮。
 - 最多 8 KB，太长只留结尾（正在写的是结尾）。
 - daemon 只在有人订阅了这个会话时读屏；agent 正在工作时才产生这份数据。
+- agent 停下来等人时，同一份 `LiveTail` 带上 `suggestion`：Claude 在空输入框里给出的灰色建议（下一句可以发什么），App 显示在输入框上方，点了直接发。新会话里「Try "…"」那种示例不算；输入框里有字、有对话框时没有。建议变了、没了都推一次，`text` 是空的。
 - 同一次读屏顺带看屏上的权限模式（Claude 的底栏「⏸ manual mode on」，Codex 最后一行「Permission selection requested: …」），和上次读到的不一样就随下一次 `ItemsReport` 的 `meta` 报上去：电脑上切了模式，手机不用等下一条消息就知道。
 
 开关：

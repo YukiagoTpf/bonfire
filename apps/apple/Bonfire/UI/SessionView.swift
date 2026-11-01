@@ -312,6 +312,21 @@ private struct Composer: View {
                         resumeButton
                     } else {
                         if let session { ControlBar(session: session, usage: usage, model: model) }
+                        // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
+                        if !working && !typed && files.isEmpty && !sending && !model.suggestion.isEmpty {
+                            Button {
+                                text = model.suggestion
+                                send()
+                            } label: {
+                                Label(model.suggestion, systemImage: "sparkles")
+                                    .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                                    .padding(.horizontal, 14).padding(.vertical, 9)
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+                            .accessibilityHint("发送")
+                            .transition(.blurReplace)
+                        }
                         if !files.isEmpty {
                             OutgoingFiles(files: $files, retry: upload)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -352,6 +367,7 @@ private struct Composer: View {
         .frame(maxWidth: .infinity)
         .animation(.snappy, value: stop)
         .animation(.snappy, value: note)
+        .animation(.snappy, value: model.suggestion)
         .animation(.snappy, value: files.map(\.id))
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, picked in

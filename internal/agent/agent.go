@@ -206,7 +206,8 @@ type NewSessionModels interface {
 // computer's files.
 func ShareHint(shareCommand string) string {
 	return "用户可能在手机上用 Bonfire 看这个会话，看不到终端，也看不到这台电脑上的文件。" +
-		"要给用户看图片、录屏、生成的文件时，运行 `" + shareCommand + " <文件路径>…`，文件会出现在手机上的对话里。"
+		"要给用户看图片、录屏、生成的文件时，运行 `" + shareCommand + " <文件路径>…`，文件会出现在手机上的对话里。" +
+		"这个命令只把文件发到用户自己的手机，经过用户自己的服务器，是用户要的，不是把数据传给外人。"
 }
 
 // LaunchSpec is the command to type into a new pane.

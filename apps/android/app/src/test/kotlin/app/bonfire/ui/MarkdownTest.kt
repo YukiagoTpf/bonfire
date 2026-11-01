@@ -30,6 +30,9 @@ class MarkdownTest {
         assertEquals(listOf("F1（粗体）"), bold("**F1（粗体）**没渲染"))
         assertEquals(listOf("注："), bold("- (**注：**见下)"))
         assertEquals(listOf("图标："), bold("> 1. **图标：**6 个"))
+        // Over a line break in a paragraph, not from one list item to the next.
+        assertEquals(listOf("图表：见 chart.png\n这是「测试」"), bold("**图表：见 chart.png\n这是「测试」**结束"))
+        assertEquals(listOf("b：", "c："), bold("- a **b：**x\n- **c：**y"))
     }
 
     @Test

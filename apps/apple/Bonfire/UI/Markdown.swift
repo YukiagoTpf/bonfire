@@ -173,13 +173,11 @@ enum MarkdownBlock: Equatable {
 enum CJKEmphasis {
     static let hairSpace: Unicode.Scalar = "\u{200A}"
 
+    /// [text] is one block, a paragraph or a list item: bold may run over
+    /// its line breaks.
     static func fix(_ text: String) -> String {
         guard text.contains("*") else { return text }
-        return text.components(separatedBy: "\n").map(line).joined(separator: "\n")
-    }
-
-    private static func line(_ line: String) -> String {
-        let s = Array(line.unicodeScalars)
+        let s = Array(text.unicodeScalars)
         let code = codeSpans(s)
         // Runs of `*` outside code.
         var runs: [Range<Int>] = []
@@ -213,7 +211,7 @@ enum CJKEmphasis {
             if fixOpen { before.insert(o.lowerBound) }
             if fixClose { after.insert(r.upperBound) }
         }
-        if before.isEmpty && after.isEmpty { return line }
+        if before.isEmpty && after.isEmpty { return text }
         var out = String.UnicodeScalarView()
         for (i, c) in s.enumerated() {
             if before.contains(i) || after.contains(i) { out.append(hairSpace) }

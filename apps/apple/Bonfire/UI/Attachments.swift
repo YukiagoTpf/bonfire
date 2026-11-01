@@ -240,7 +240,7 @@ final class Gallery: NSObject, QLPreviewControllerDataSource, QLPreviewControlle
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { images.count }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-        if let u = files[index] { return u as NSURL }
+        if let u = files[index] ?? Files.shared.cached(images[index]) { return u as NSURL }
         load(index)
         return Pending()
     }
@@ -252,7 +252,8 @@ final class Gallery: NSObject, QLPreviewControllerDataSource, QLPreviewControlle
             defer { loading.remove(i) }
             guard let u = try? await Files.shared.file(source, images[i]) else { return }
             files[i] = u
-            if controller?.currentPreviewItemIndex == i { controller?.refreshCurrentPreviewItem() }
+            // Quick Look asks for its neighbours ahead and keeps what it got.
+            if controller?.currentPreviewItemIndex == i { controller?.refreshCurrentPreviewItem() } else { controller?.reloadData() }
         }
     }
 

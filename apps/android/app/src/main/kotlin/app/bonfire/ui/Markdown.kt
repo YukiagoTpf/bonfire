@@ -54,18 +54,40 @@ object CjkEmphasis {
 
     fun fix(text: String): String {
         if ('*' !in text) return text
-        var fenced = false
-        return text.split('\n').joinToString("\n") { l ->
-            if (l.trimStart().startsWith("```")) fenced = !fenced
-            if (fenced || l.trimStart().startsWith("```")) l else {
-                val head = container.find(l)?.value.orEmpty()
-                head + line(l.substring(head.length))
-            }
+        val out = mutableListOf<String>()
+        // A paragraph's lines go through together, without their list and
+        // quote marks: bold may run over a line break.
+        val heads = mutableListOf<String>()
+        val bodies = mutableListOf<String>()
+        fun flush() {
+            if (bodies.isEmpty()) return
+            span(bodies.joinToString("\n")).split('\n').forEachIndexed { i, b -> out += heads[i] + b }
+            heads.clear()
+            bodies.clear()
         }
+        var fenced = false
+        for (l in text.split('\n')) {
+            val fence = l.trimStart().startsWith("```")
+            if (fence) fenced = !fenced
+            if (fence || fenced || l.isBlank()) {
+                flush()
+                out += l
+                continue
+            }
+            val head = container.find(l)?.value.orEmpty()
+            val t = l.trimStart()
+            // List items, quotes, headings and table rows start blocks of their own.
+            if (head.isNotBlank() || t.startsWith("#") || t.startsWith("|")) flush()
+            heads += head
+            bodies += l.substring(head.length)
+            if (t.startsWith("#") || t.startsWith("|")) flush()
+        }
+        flush()
+        return out.joinToString("\n")
     }
 
-    private fun line(line: String): String {
-        val s = line.codePoints().toArray()
+    private fun span(text: String): String {
+        val s = text.codePoints().toArray()
         val code = codeSpans(s)
         // Runs of `*` outside code.
         val runs = mutableListOf<IntRange>()
@@ -100,7 +122,7 @@ object CjkEmphasis {
             if (fixOpen) before += o.first
             if (fixClose) after += r.last + 1
         }
-        if (before.isEmpty() && after.isEmpty()) return line
+        if (before.isEmpty() && after.isEmpty()) return text
         val out = StringBuilder()
         s.forEachIndexed { k, c ->
             if (k in before || k in after) out.appendCodePoint(HAIR_SPACE)

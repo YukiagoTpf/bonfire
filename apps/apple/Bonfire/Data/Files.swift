@@ -65,8 +65,7 @@ final class Files {
     /// The file on this phone, fetched once. Named as sent, so that Quick
     /// Look knows what it is.
     func file(_ src: BlobSource, _ a: Attachment) async throws -> URL {
-        let name = a.name.isEmpty ? "file" + Self.ext(for: a.mime) : a.name
-        let url = dir.appending(path: a.blobID).appending(path: name)
+        let url = place(a)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         if let t = fetching[a.blobID] { return try await t.value }
         let t = Task { () throws -> URL in
@@ -83,6 +82,16 @@ final class Files {
         fetching[a.blobID] = t
         defer { fetching[a.blobID] = nil }
         return try await t.value
+    }
+
+    /// The file if this phone has it already.
+    func cached(_ a: Attachment) -> URL? {
+        let url = place(a)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private func place(_ a: Attachment) -> URL {
+        dir.appending(path: a.blobID).appending(path: a.name.isEmpty ? "file" + Self.ext(for: a.mime) : a.name)
     }
 
     /// A file an answer names, fetched from the session's machine to look

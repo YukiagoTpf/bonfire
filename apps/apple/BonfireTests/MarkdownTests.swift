@@ -19,6 +19,8 @@ struct MarkdownTests {
         #expect(bold("他说**“好”**然后") == ["“好”"])
         #expect(bold("**F1（粗体）**没渲染") == ["F1（粗体）"])
         #expect(bold("(**注：**见下)") == ["注："])
+        // Over a line break in a paragraph.
+        #expect(bold("**图表：见 chart.png\n这是「测试」**结束") == ["图表：见 chart.png\n这是「测试」"])
     }
 
     @Test func otherTextUntouched() {

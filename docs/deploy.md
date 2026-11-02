@@ -141,6 +141,8 @@ bonfire wsl list
 
 `bonfire uninstall` 去掉后台服务，配对和设置保留。
 
+**更新**：装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）。发布新版：在开发机上 `make dist`，再用 owner 的命令行客户端 `bonfire release dist dist/<版本>`，或者把 dist 目录拷到 hub 那台机器上运行 `sudo -u firelink firelink release <目录>`。电脑 30 分钟内自己换上；`bonfire update` 马上换。不想自动更新的电脑，在 `~/.bonfire/config.toml` 里写 `auto_update = false`。
+
 ### 2.2 命令行客户端
 
 调试用，也可以在没有 App 时用：

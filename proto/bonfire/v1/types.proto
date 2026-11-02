@@ -212,6 +212,9 @@ message SessionSummary {
   // monitors; the latest 20, running ones first kept (docs/protocol.md
   // §6.7).
   repeated BackgroundTask background = 36;
+  // When the turn under way started; 0 when none runs. How long the agent
+  // has worked, on the iPhone's lock screen (docs/protocol.md §13.4).
+  int64 turn_started_at_ms = 60;
   uint64 rev = 31;
 }
 

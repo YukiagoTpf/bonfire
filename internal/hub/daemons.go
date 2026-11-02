@@ -372,7 +372,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
 		s.sum.Queued = nil
 		h.clearLiveLocked(s)
-		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0
+		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs, s.sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		// The pane now runs another session (e.g. after /clear).
 		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
 			s.sum.ContinuedBy = next
@@ -459,9 +459,9 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	// What the agent is doing, from its latest turn.
 	if n := len(turns); n > 0 {
 		if t := turns[n-1]; t.State == pb.TurnState_TURN_STATE_RUNNING {
-			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs = t.ActivityKind, t.Activity, t.ActivitySinceMs
+			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = t.ActivityKind, t.Activity, t.ActivitySinceMs, t.StartedAtMs
 		} else {
-			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0
+			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		}
 	}
 	if ended {

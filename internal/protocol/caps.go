@@ -12,6 +12,9 @@ const (
 	CapUpdate = "update"
 	// Port forwarding (§9.6): TunnelOpen and the messages that follow.
 	CapTunnel = "tunnel"
+	// The hub keeps the iPhone's Live Activity up to date over APNs
+	// (§13.4): RegisterLiveActivity.
+	CapLiveActivity = "live_activity"
 )
 
 // HasCap reports whether a capability list contains c.

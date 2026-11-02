@@ -76,6 +76,8 @@ type Hub struct {
 	// push.
 	senders  map[pb.PushPlatform]PushSender
 	pushable int
+	// Keeps iPhones' Live Activities while it runs (live_activity.go).
+	activities *liveActivities
 
 	// Terminal streams, apart from the fleet lock: frames are frequent.
 	tmu   sync.Mutex
@@ -229,6 +231,7 @@ func (h *Hub) Run(ctx context.Context) {
 	go h.runTerminalKeepalives(ctx)
 	go h.runLiveWatches(ctx)
 	go h.runPusher(ctx)
+	go h.runLiveActivities(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
 	for {

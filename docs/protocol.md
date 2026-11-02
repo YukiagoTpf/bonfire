@@ -97,7 +97,7 @@ message Error {
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
-| `server_version`、`capabilities` | |
+| `server_version`、`capabilities` | `capabilities`：`terminal`；`live_activity`：hub 能推 iPhone 的实时活动（第 13.4 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
 
 ### 3.2 保活和重连
@@ -222,7 +222,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 会话的统一状态（`needs_you` / `working` / …）；
 - 排序用的键；
 - 最后一句回答的前 200 字；
-- agent 正在做什么：`activity_kind`（工具种类，没在跑工具时不设）、`activity`（命令、路径、搜索词……）、`activity_since_ms`。来自它正在跑的那一轮（第 6.1 节），这一轮结束就清掉；
+- agent 正在做什么：`activity_kind`（工具种类，没在跑工具时不设）、`activity`（命令、路径、搜索词……）、`activity_since_ms`，还有这一轮开始的时间 `turn_started_at_ms`。来自它正在跑的那一轮（第 6.1 节），这一轮结束就清掉；
 - 会话的设置和用量（下面第 5.1 节）；
 - 某台设备上没发出去的草稿（`draft`，第 8.4 节）；
 - 待处理交互的卡片内容。
@@ -910,6 +910,7 @@ daemon 启动 agent 时：
 | `RegisterPush{platform, token, prefs, app_id, sandbox}` | 请求，应答 `Ok`。一台设备一个 token，重新注册就覆盖。同一个 token 只属于一台设备：App 重新配对后，旧设备的登记被删掉。APNs 要带 `app_id`（Bundle ID，也就是推送的 topic）；`sandbox` 说明 token 来自苹果的测试环境（开发版 App），否则是正式环境（Ad Hoc、TestFlight） |
 | `UnregisterPush{}` | 请求，应答 `Ok` |
 | `ClientState{foreground}` | 事件。App 进后台时发 `false`，回到前台发 `true`。新连接算在前台 |
+| `RegisterLiveActivity{…}` | 请求，应答 `Ok`。iPhone 实时活动的 token，见第 13.4 节 |
 
 - 有前台连接的设备不推，它从连接上就能看到变化。
 - 偏好 `PushPrefs`：
@@ -962,3 +963,66 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 - App 的通知扩展收到后改成 App 自己的说法（副标题「Claude 请求授权 · 机器」「做完了，用了 4 分 17 秒 · 机器」），并给卡片加按钮：授权固定是「允许」「拒绝」；对话框和单选问题的按钮按这张卡片的选项现做一个 category（`ix:<卡片 id>`），按钮的 id 是 `o:<选项 key>`。按按钮要先解锁。
 - 收起不保留：手机关机时苹果只留最后一条推送，收起不能顶掉还没送到的卡片。收不到的收起，由 App 打开后按 fleet 补上：不再待处理的卡片、看过的会话，它们的通知都撤掉。
 - collapse id 最多 64 字节，超长的换成 `h:<哈希>`。
+
+### 13.4 iPhone 的实时活动
+
+锁屏和灵动岛上的实时活动（Live Activity），2026-11-03 加（`m4.md`）。
+
+- **整台手机一个活动**，不是每个会话一个（`ui-research.md` R22）。内容是三种状态各有几个会话，加上最急的几个会话。
+- App 在前台时自己更新，内容来自所有 hub 的 fleet。App 在后台时由 hub 用 APNs 推。
+- 只有能推 APNs 的 hub 才做：握手时 `Welcome.capabilities` 里带 `live_activity`。
+
+**登记**
+
+| 消息 | 说明 |
+| --- | --- |
+| `RegisterLiveActivity{app_id, sandbox, start_token, update_token, running}` | 请求，应答 `Ok`，整份替换。<br>- `start_token`：push-to-start 的 token，hub 用它开活动；<br>- `update_token`：正在跑的那个活动的 token；<br>- `running`：手机上有活动在跑。它的 token 还没拿到时，hub 等着，不另开一个；<br>- 两个 token 都空：hub 忘掉这台设备 |
+
+- App 每次连上都登记一次，token 变了、活动开了或结束了也登记。
+- **多 hub**：一个活动只有一份内容，两个 hub 都推会互相覆盖。所以 App 只把 token 交给一个 hub（「主 hub」），给别的 hub 发空的。
+  - 主 hub：第一个连上、带 `live_activity` 的 hub。之后不换，除非它被移除，或者不再带这个能力。
+  - App 在后台时，活动里只有主 hub 的会话。
+
+**内容**（`content-state`，JSON）
+
+| 字段 | 说明 |
+| --- | --- |
+| `needs_you`、`working`、`unseen` | 「需要你」「工作中」「完成未看」的会话数 |
+| `sessions` | 最急的 3 个会话。先「需要你」，等得最久的在前；再「工作中」，干得最久的在前；再「完成未看」，最近做完的在前 |
+
+每个会话：
+
+| 字段 | 说明 |
+| --- | --- |
+| `hub`、`session` | hub id，`<机器>/<环境>/<会话>`。点一下打开它 |
+| `title`、`machine`、`agent` | 标题（最多 60 字）、机器名、agent 种类 |
+| `state` | `needs_you`、`working`、`unseen` |
+| `card` | 「需要你」：卡片种类，`question`、`plan`、`permission`、`dialog`；宿主报卡住、没有卡片时为空 |
+| `tool` | 「工作中」：正在跑的工具种类（`read`、`edit`、`run`……，同 `ToolKind`）；在想、在写时为空 |
+| `text` | 卡片的问题、工具的命令或路径、最后一句回答，最多 80 字 |
+| `since` | 卡片来的时间、这一轮开始的时间、这一轮做完的时间 |
+
+- 时间一律是 **Unix 秒**（R22），不是毫秒。
+- 字段都会带上，`sessions` 没有时是 `[]`。App 解不开的字段按空值处理。
+
+**什么时候推**
+
+| 情况 | 推什么 |
+| --- | --- |
+| 新的「需要你」：新卡片，或者会话变成需要你 | 马上推 `update`，优先级 10 |
+| 别的变化 | 攒 2.5 秒再推 `update`，优先级 5。内容没变不推 |
+| 有活在干或需要你，手机上没有活动，有 `start_token` | `start`，优先级 10，带一条不响的提醒（标题和正文是最急的那个会话）。点过「回到电脑」、还在静音期的设备不开（`architecture.md` 第 9.1 节） |
+| 没活在干、也没人需要你，满 5 分钟 | `end`，马上收起；hub 丢掉 `update_token` |
+| 活动在跑，15 分钟没推过 | 原样再推一次，续上过期时间 |
+
+- App 在前台的设备不推，App 自己更新。App 回到后台后，hub 在下一次检查时（15 秒内）推一次自己算的内容。
+- 每台设备的推送一条一条按顺序发，`timestamp` 严格递增：苹果会丢掉比上一条旧的。
+- APNs 说 token 失效时丢掉它：`start_token` 失效就不再开；`update_token` 失效就当活动没了，之后可以再开。
+- hub 开的活动，要等 App 在后台被叫醒、把它的 `update_token` 报上来，才能更新。报上来之前不更新也不重开；过了 8 小时（iOS 的上限）当它没了。
+
+**APNs 上的样子**
+
+| | 说明 |
+| --- | --- |
+| 头 | `apns-push-type: liveactivity`；`apns-topic: <app_id>.push-type.liveactivity`；苹果保留 30 分钟 |
+| `aps` | `event`（`start`、`update`、`end`）、`timestamp`、`content-state`。<br>- `start` 另带 `attributes-type: BonfireActivityAttributes`、`attributes: {}`、`input-push-token: 1`、`alert`；<br>- `start`、`update` 带 `stale-date`（30 分钟后，过了显示为可能过时）；<br>- `end` 带 `dismissal-date`（现在） |

@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// The iPhone's Live Activity (docs/protocol.md §13.4): one for the whole
+// phone, on the lock screen and in the Dynamic Island, showing what needs
+// you and what works. While the app is in the background, the hub keeps it
+// up to date with "liveactivity" pushes, and can start one. Sent only to
+// hubs that announced the "live_activity" capability (they push to APNs).
+
+// Client → hub request: the phone's Live Activity tokens, replacing any
+// sent before. Both empty: this hub no longer drives the activity (it was
+// turned off, or another hub drives it). Replied with Ok.
+message RegisterLiveActivity {
+  // The app's bundle id; the pushes go to "<app_id>.push-type.liveactivity".
+  string app_id = 1;
+  // The tokens are from Apple's sandbox (a development build).
+  bool sandbox = 2;
+  // Starts an activity on the phone (push-to-start); empty when the user
+  // turned the activity off.
+  string start_token = 3;
+  // Updates and ends the activity running now; empty when none runs, or
+  // its token has not come yet.
+  string update_token = 4;
+  // An activity runs on the phone. Without update_token, the hub waits for
+  // it rather than start another.
+  bool running = 5;
+}

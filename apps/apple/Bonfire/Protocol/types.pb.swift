@@ -1176,6 +1176,13 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
     set {_uniqueStorage()._background = newValue}
   }
 
+  /// When the turn under way started; 0 when none runs. How long the agent
+  /// has worked, on the iPhone's lock screen (docs/protocol.md §13.4).
+  public var turnStartedAtMs: Int64 {
+    get {_storage._turnStartedAtMs}
+    set {_uniqueStorage()._turnStartedAtMs = newValue}
+  }
+
   public var rev: UInt64 {
     get {_storage._rev}
     set {_uniqueStorage()._rev = newValue}
@@ -2849,7 +2856,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{4}\u{18}turn_started_at_ms\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -2887,6 +2894,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _efforts: [String] = []
     var _draft: Bonfire_V1_Draft? = nil
     var _background: [Bonfire_V1_BackgroundTask] = []
+    var _turnStartedAtMs: Int64 = 0
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -2933,6 +2941,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _efforts = source._efforts
       _draft = source._draft
       _background = source._background
+      _turnStartedAtMs = source._turnStartedAtMs
       _rev = source._rev
     }
   }
@@ -2988,6 +2997,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 34: try { try decoder.decodeRepeatedStringField(value: &_storage._efforts) }()
         case 35: try { try decoder.decodeSingularMessageField(value: &_storage._draft) }()
         case 36: try { try decoder.decodeRepeatedMessageField(value: &_storage._background) }()
+        case 60: try { try decoder.decodeSingularInt64Field(value: &_storage._turnStartedAtMs) }()
         default: break
         }
       }
@@ -3108,6 +3118,9 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if !_storage._background.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._background, fieldNumber: 36)
       }
+      if _storage._turnStartedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._turnStartedAtMs, fieldNumber: 60)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3152,6 +3165,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._efforts != rhs_storage._efforts {return false}
         if _storage._draft != rhs_storage._draft {return false}
         if _storage._background != rhs_storage._background {return false}
+        if _storage._turnStartedAtMs != rhs_storage._turnStartedAtMs {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }

@@ -1633,10 +1633,13 @@ type SessionSummary struct {
 	// What the agent runs in the background: shell commands, subagents,
 	// monitors; the latest 20, running ones first kept (docs/protocol.md
 	// §6.7).
-	Background    []*BackgroundTask `protobuf:"bytes,36,rep,name=background,proto3" json:"background,omitempty"`
-	Rev           uint64            `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Background []*BackgroundTask `protobuf:"bytes,36,rep,name=background,proto3" json:"background,omitempty"`
+	// When the turn under way started; 0 when none runs. How long the agent
+	// has worked, on the iPhone's lock screen (docs/protocol.md §13.4).
+	TurnStartedAtMs int64  `protobuf:"varint,60,opt,name=turn_started_at_ms,json=turnStartedAtMs,proto3" json:"turn_started_at_ms,omitempty"`
+	Rev             uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SessionSummary) Reset() {
@@ -1912,6 +1915,13 @@ func (x *SessionSummary) GetBackground() []*BackgroundTask {
 		return x.Background
 	}
 	return nil
+}
+
+func (x *SessionSummary) GetTurnStartedAtMs() int64 {
+	if x != nil {
+		return x.TurnStartedAtMs
+	}
+	return 0
 }
 
 func (x *SessionSummary) GetRev() uint64 {
@@ -4780,7 +4790,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\x90\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xbd\n" +
 	"\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
@@ -4823,7 +4833,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05draft\x18# \x01(\v2\x11.bonfire.v1.DraftR\x05draft\x12:\n" +
 	"\n" +
 	"background\x18$ \x03(\v2\x1a.bonfire.v1.BackgroundTaskR\n" +
-	"background\x12\x10\n" +
+	"background\x12+\n" +
+	"\x12turn_started_at_ms\x18< \x01(\x03R\x0fturnStartedAtMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"m\n" +
 	"\bApiError\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +

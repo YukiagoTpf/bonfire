@@ -1310,8 +1310,14 @@ func (x *Quota) GetModel() string {
 type AgentInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "claude", "codex", "pi", ...
-	Kind          string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Version       string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Kind    string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	// What a phone may ask of this agent's sessions here, beyond messages
+	// and keys (docs/protocol.md §6.5–6.7): "queue.send_now",
+	// "queue.withdraw", "rewind", "rewind.code", "background.stop",
+	// "background.stop_all". Unset by older daemons: Claude then had the
+	// queue and rewind ones, the others none.
+	Actions       []string `protobuf:"bytes,90,rep,name=actions,proto3" json:"actions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1358,6 +1364,13 @@ func (x *AgentInfo) GetVersion() string {
 		return x.Version
 	}
 	return ""
+}
+
+func (x *AgentInfo) GetActions() []string {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
 }
 
 type Env struct {
@@ -4889,10 +4902,11 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"resetsAtMs\x12\x12\n" +
 	"\x04plan\x18\x05 \x01(\tR\x04plan\x12\"\n" +
 	"\rupdated_at_ms\x18\x06 \x01(\x03R\vupdatedAtMs\x12\x14\n" +
-	"\x05model\x18\a \x01(\tR\x05model\"9\n" +
+	"\x05model\x18\a \x01(\tR\x05model\"S\n" +
 	"\tAgentInfo\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\"\xb9\x02\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
+	"\aactions\x18Z \x03(\tR\aactions\"\xb9\x02\n" +
 	"\x03Env\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +

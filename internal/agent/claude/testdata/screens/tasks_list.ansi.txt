@@ -1,0 +1,23 @@
+
+  [0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command [0m
+
+[0m[38;2;255;255;255m⏺ [0mstarted
+
+[0m[38;2;153;153;153m✻ Baked for 7s · done 12:12 AM · 2 shells still running[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mUse the Bash tool with run_in_background=true to run [0m[38;2;177;185;249m[48;2;55;55;55msleep 700 && echo later[0m[38;2;255;255;255m[48;2;55;55;55m with description [0m[48;2;55;55;55m       [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55m"second sleeper". Do not wait. Reply started.[0m[48;2;55;55;55m                                                        [0m
+
+  [0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command [0m
+
+[0m[38;2;255;255;255m⏺ [0mstarted
+
+[0m[38;2;153;153;153m✻ Crunched for 5s · done 12:12 AM · 2 shells still running[0m
+[0m[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[0m
+   [0m[1m[38;2;0;204;204mBackground[0m                   
+   [0m[38;2;153;153;153m2 active shells[0m
+
+   [0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m⏺[0m [0m[38;2;177;185;249msleep 700 && echo later[0m   [0m[38;2;153;153;153mrunning[0m
+     [0m[38;2;153;153;153m⏺[0m sleep 600 && echo late    [0m[38;2;153;153;153mrunning[0m
+
+   [0m[3m[38;2;153;153;153m↑/↓ to select · Enter to view · x to stop · Esc to close[0m

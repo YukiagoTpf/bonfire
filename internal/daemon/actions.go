@@ -47,6 +47,8 @@ type Actions struct {
 	// One writer at a time per session: a message must not land in a
 	// picker another request has open.
 	typing map[string]*sync.Mutex
+	// What was typed into each session lately (queue.go).
+	typedTexts map[string][]typedText
 }
 
 type sentMsg struct {
@@ -172,8 +174,8 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 	if err == nil {
 		if strings.TrimSpace(text) == "" {
 			err = a.env.host.SendKeys(ctx, paneID, []string{"enter"}) // only pasted images
-		} else {
-			_, err = a.env.host.AgentPrompt(ctx, paneID, text)
+		} else if _, err = a.env.host.AgentPrompt(ctx, paneID, text); err == nil {
+			a.noteTyped(sid, text)
 		}
 	}
 	if err != nil {

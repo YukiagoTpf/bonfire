@@ -64,7 +64,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	if err != nil {
 		return nil, err
 	}
-	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions, Dir: piDir}}
+	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions, Dir: piDir, WindowsKeys: pi.WindowsKeys()}}
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -196,6 +196,8 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 	case *pb.Envelope_QueueAction:
 		r, err := s.actions.QueueAction(ctx, b.QueueAction)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_QueueActionResult{QueueActionResult: r}}, err)
+	case *pb.Envelope_StopBackgroundTask:
+		return nil, s.actions.StopBackgroundTask(ctx, b.StopBackgroundTask)
 	case *pb.Envelope_Interrupt:
 		return nil, s.actions.Interrupt(ctx, b.Interrupt)
 	case *pb.Envelope_SetSessionOptions:

@@ -50,8 +50,9 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		}
 	}
 	for _, it := range items {
-		if queueMarker(it) {
-			// The queue lives on the session summary (applyQueue).
+		if queueMarker(it) || backgroundMarker(it) {
+			// The queue and background tasks live on the session summary
+			// (applyQueue, applyBackground).
 			if f.cur != nil {
 				f.cur.SeqTo = it.Seq
 			}

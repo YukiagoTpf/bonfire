@@ -922,6 +922,13 @@ public nonisolated struct Bonfire_V1_AgentInfo: Sendable {
 
   public var version: String = String()
 
+  /// What a phone may ask of this agent's sessions here, beyond messages
+  /// and keys (docs/protocol.md §6.5–6.7): "queue.send_now",
+  /// "queue.withdraw", "rewind", "rewind.code", "background.stop",
+  /// "background.stop_all". Unset by older daemons: Claude then had the
+  /// queue and rewind ones, the others none.
+  public var actions: [String] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2736,7 +2743,7 @@ nonisolated extension Bonfire_V1_Quota: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentInfo"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}version\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}version\0\u{2}X\u{1}actions\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2746,6 +2753,7 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.version) }()
+      case 90: try { try decoder.decodeRepeatedStringField(value: &self.actions) }()
       default: break
       }
     }
@@ -2758,12 +2766,16 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
     if !self.version.isEmpty {
       try visitor.visitSingularStringField(value: self.version, fieldNumber: 2)
     }
+    if !self.actions.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.actions, fieldNumber: 90)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_AgentInfo, rhs: Bonfire_V1_AgentInfo) -> Bool {
     if lhs.kind != rhs.kind {return false}
     if lhs.version != rhs.version {return false}
+    if lhs.actions != rhs.actions {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

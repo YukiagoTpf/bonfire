@@ -3,21 +3,25 @@ package claude
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
 
 // Claude's input queue, worked from the phone (docs/protocol.md §6.5).
 
-// SendNowKeys hands the queued messages to Claude now (chat:sendNow, also
-// Ctrl+Enter): a command running in the foreground moves to the
-// background, and the messages join the turn.
-func (a *Adapter) SendNowKeys() []string { return []string{"ctrl+x", "ctrl+s"} }
+// SendQueued hands the queued messages to Claude now (chat:sendNow, Ctrl+X
+// Ctrl+S, also Ctrl+Enter): a command running in the foreground moves to
+// the background, and the messages join the turn.
+func (a *Adapter) SendQueued(ctx context.Context, d agent.Driver) error {
+	return d.Keys(ctx, "ctrl+x", "ctrl+s")
+}
 
 // PullQueueKeys takes every queued message back into an empty prompt box,
 // one per line.
@@ -29,15 +33,15 @@ func (a *Adapter) ClearLineKeys() []string { return []string{"ctrl+u"} }
 
 // QueueReady reports a prompt box that is empty with messages waiting:
 // Claude says "Press up to edit queued messages" in it.
-func (a *Adapter) QueueReady(st *screen.State) bool {
+func (a *Adapter) QueueReady(st *screen.State, _ string) bool {
 	return st.Dialog == nil && st.InputVisible && st.Draft == "" && strings.HasPrefix(st.Suggestion, "Press up to edit queued")
 }
 
 // Queued reads what waits in the queue now, in full and in order, from
 // the transcript's queue operations. Background task notifications wait
 // there too and are left out.
-func (a *Adapter) Queued(path string) ([]string, error) {
-	f, err := os.Open(path)
+func (a *Adapter) Queued(src agent.QueueSource) ([]string, error) {
+	f, err := os.Open(src.Transcript)
 	if err != nil {
 		return nil, err
 	}

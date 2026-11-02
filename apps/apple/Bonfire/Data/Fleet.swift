@@ -52,6 +52,16 @@ struct Fleet: Equatable {
         }
     }
 
+    /// What the phone may ask of a session's agent beyond messages and keys,
+    /// as its machine says (AgentInfo.actions, docs/protocol.md §6.5–6.7):
+    /// "queue.send_now", "rewind", "background.stop", … Older daemons say
+    /// nothing; Claude then had the queue and going back.
+    func actions(_ s: SessionSummary) -> Set<String> {
+        let info = envs[s.ref.machineID + "/" + s.ref.envID]?.agents.first { $0.kind == s.agent }
+        if let info, !info.actions.isEmpty { return Set(info.actions) }
+        return s.agent == "claude" ? ["queue.send_now", "queue.withdraw", "rewind", "rewind.code"] : []
+    }
+
     /// Cards waiting for someone, oldest first.
     var pending: [Interaction] {
         interactions.values.filter { $0.state == .pending }.sorted { $0.createdAtMs < $1.createdAtMs }

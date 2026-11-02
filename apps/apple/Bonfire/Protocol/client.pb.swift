@@ -767,7 +767,9 @@ public nonisolated struct Bonfire_V1_QueueAction: Sendable {
 
   public var action: Bonfire_V1_QueueActionKind = .unspecified
 
-  /// QUEUE_ACTION_WITHDRAW: which message, as in SessionSummary.queued.
+  /// QUEUE_ACTION_WITHDRAW: which message, as in SessionSummary.queued. For
+  /// agents whose queue only the app shows (Pi), the position among the
+  /// app's own queued messages, and text is the message as sent.
   public var index: UInt32 = 0
 
   public var text: String = String()
@@ -840,6 +842,37 @@ public nonisolated struct Bonfire_V1_Rewound: Sendable {
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+}
+
+/// Client → hub → daemon: stop something the agent runs in the background
+/// (docs/protocol.md §6.7). Reply: Ok. Only for agents whose AgentInfo
+/// lists "background.stop" (one task) or "background.stop_all" (all).
+public nonisolated struct Bonfire_V1_StopBackgroundTask: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: Bonfire_V1_SessionRef {
+    get {_session ?? Bonfire_V1_SessionRef()}
+    set {_session = newValue}
+  }
+  /// Returns true if `session` has been explicitly set.
+  public var hasSession: Bool {self._session != nil}
+  /// Clears the value of `session`. Subsequent reads from it will return its default value.
+  public mutating func clearSession() {self._session = nil}
+
+  /// The task, as in SessionSummary.background.
+  public var toolUseID: String = String()
+
+  /// Stop every background task of the session: the agent cannot stop one
+  /// by itself (Codex's /stop).
+  public var all: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _session: Bonfire_V1_SessionRef? = nil
 }
 
 public nonisolated struct Bonfire_V1_SendKeys: Sendable {
@@ -2757,6 +2790,50 @@ nonisolated extension Bonfire_V1_Rewound: SwiftProtobuf.Message, SwiftProtobuf._
 
   public static func ==(lhs: Bonfire_V1_Rewound, rhs: Bonfire_V1_Rewound) -> Bool {
     if lhs.codeRestored != rhs.codeRestored {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_StopBackgroundTask: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".StopBackgroundTask"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{3}tool_use_id\0\u{1}all\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.toolUseID) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.all) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._session {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.toolUseID.isEmpty {
+      try visitor.visitSingularStringField(value: self.toolUseID, fieldNumber: 2)
+    }
+    if self.all != false {
+      try visitor.visitSingularBoolField(value: self.all, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_StopBackgroundTask, rhs: Bonfire_V1_StopBackgroundTask) -> Bool {
+    if lhs._session != rhs._session {return false}
+    if lhs.toolUseID != rhs.toolUseID {return false}
+    if lhs.all != rhs.all {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

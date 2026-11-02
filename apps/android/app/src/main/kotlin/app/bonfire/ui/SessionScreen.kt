@@ -218,10 +218,13 @@ fun SessionScreen(
     val snackbar = remember { SnackbarHostState() }
     // The terminal and the cards go back to the computer, and herdr there
     // shows this session (docs/architecture.md §8.6).
-    // Going back to before one of the user's messages works for Claude, from a device that may write, while
-    // it does nothing (docs/protocol.md §6.6). The message comes back into the box.
-    val canRewind = summary?.agent == "claude" && !ended && state != SessionState.SESSION_STATE_WORKING &&
-        (hub.account.role == "owner" || hub.account.role == "limited")
+    // What the session's agent lets the phone do (docs/protocol.md §6.5–6.7).
+    val canWrite = hub.account.role == "owner" || hub.account.role == "limited"
+    val actions = summary?.let { hub.fleet.actions(it) }.orEmpty()
+    // Going back to before one of the user's messages works where the agent offers it, from a device that
+    // may write, while it does nothing (docs/protocol.md §6.6). The message comes back into the box. Only
+    // Claude puts the code back too.
+    val canRewind = "rewind" in actions && !ended && state != SessionState.SESSION_STATE_WORKING && canWrite
     fun rewind(t: Turn, code: Boolean) = scope.launch {
         val first = { s: String -> s.trim().substringBefore('\n') }
         // Later turns with the same words, to tell them apart.
@@ -246,14 +249,16 @@ fun SessionScreen(
         }
     }
 
-    // Long press on a queued message: send now, or take it back into the box.
-    fun queue(kind: QueueActionKind, index: Int, text: String) = scope.launch {
+    // Long press on a queued message: send now, or take it back into the box. local: one the app shows
+    // itself (Codex, Pi); Codex and Pi stop what runs to send now.
+    fun queue(kind: QueueActionKind, index: Int, text: String, local: Boolean) = scope.launch {
         val msg = model.queueAction(kind, index, text).fold(
             { taken ->
                 if (kind == QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW && taken.isNotEmpty()) {
                     draft = if (draft.isEmpty()) taken else draft + "\n" + taken
+                    if (local) model.forgetPending(text)
                     "已撤回，放回输入框了"
-                } else "已交给 agent"
+                } else if (summary?.agent == "claude") "已交给 agent" else "已打断，交给 agent 了"
             },
             { e -> e.message.orEmpty() },
         )
@@ -368,10 +373,13 @@ fun SessionScreen(
         ) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
-                // Claude's queue shows in its transcript and can be worked from here; the app's own pending ones cannot.
-                workable = if (hub.account.role == "owner" || hub.account.role == "limited") summary?.queued.orEmpty().size else 0,
+                // Claude's queue shows in its transcript; Codex's and Pi's only in the app (pending). Either is
+                // worked where the agent allows.
+                hubQueued = summary?.queued.orEmpty().size,
+                queueActions = if (canWrite) actions.filter { it.startsWith("queue.") }.toSet() else emptySet(),
                 onQueue = ::queue,
                 onRewind = if (canRewind) { t, code -> rewind(t, code) } else null,
+                rewindsCode = "rewind.code" in actions,
                 onRetry = if (canRetry) ({ retry() }) else null,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
@@ -388,8 +396,15 @@ fun SessionScreen(
         AnimatedVisibility(away != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
             AwayLine(away.orEmpty()) { awayDismissed = true }
         }
+        // How its background tasks can be stopped from here (docs/protocol.md §6.7).
+        val taskStop = when {
+            !canWrite -> TaskStop.NONE
+            "background.stop" in actions -> TaskStop.EACH
+            "background.stop_all" in actions -> TaskStop.ALL
+            else -> TaskStop.NONE
+        }
         Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, usage = usage,
-            suggestion = view.suggestion)
+            suggestion = view.suggestion, taskStop = taskStop)
     }
     }
     }
@@ -440,9 +455,12 @@ private fun TurnList(
     queued: List<String>,
     cwd: String,
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
-    workable: Int,
-    onQueue: (QueueActionKind, Int, String) -> Unit,
+    /** How many of queued come from the agent's transcript (the hub); the rest are the app's own. */
+    hubQueued: Int,
+    queueActions: Set<String>,
+    onQueue: (kind: QueueActionKind, index: Int, text: String, local: Boolean) -> Unit,
     onRewind: ((Turn, Boolean) -> Unit)?,
+    rewindsCode: Boolean,
     onRetry: (() -> Unit)?,
     onQuote: (String) -> Unit,
     onContinued: (() -> Unit)?,
@@ -488,8 +506,10 @@ private fun TurnList(
         // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
         items(queued.reversed().withIndex().toList(), key = { "q-" + it.index }) { (ri, q) ->
             val i = queued.size - 1 - ri
-            if (i < workable) {
-                QueuedBubble(q, { kind -> onQueue(kind, i, q) }, Modifier.animateItem())
+            val local = i >= hubQueued
+            val index = if (local) i - hubQueued else i
+            if (queueActions.isNotEmpty()) {
+                QueuedBubble(q, queueActions, { kind -> onQueue(kind, index, q, local) }, Modifier.animateItem())
             } else {
                 Bubble(q, note = "排队中", modifier = Modifier.animateItem())
             }
@@ -499,7 +519,7 @@ private fun TurnList(
             // What it writes now goes with the turn under way.
             val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
             TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == turns.last().turn_id) onRetry else null) { text, note, files ->
-                if (note == null && onRewind != null) PromptBubble(text, files) { code -> onRewind(t, code) } else Bubble(text, note, files)
+                if (note == null && onRewind != null) PromptBubble(text, files, rewindsCode) { code -> onRewind(t, code) } else Bubble(text, note, files)
             }
         }
         item(key = "top") {
@@ -557,26 +577,36 @@ internal fun Bubble(
     }
 }
 
-/** The user's message: a long press goes back to before it (docs/protocol.md §6.6). */
+/**
+ * The user's message: a long press goes back to before it (docs/protocol.md §6.6). withCode: the agent can
+ * put the code back too (Claude).
+ */
 @Composable
-private fun PromptBubble(text: String, attachments: List<Attachment>, onRewind: (code: Boolean) -> Unit) {
+private fun PromptBubble(text: String, attachments: List<Attachment>, withCode: Boolean, onRewind: (code: Boolean) -> Unit) {
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     Bubble(text, attachments = attachments) { open, close ->
         LaunchedEffect(open) { if (open) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
         DropdownMenu(open, onDismissRequest = close) {
-            Text(
-                "从这里重来", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary,
-                modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s),
-            )
-            DropdownMenuItem(
-                text = { Text("回退对话和代码") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
-                onClick = { close(); onRewind(true) },
-            )
-            DropdownMenuItem(
-                text = { Text("只回退对话") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
-                onClick = { close(); onRewind(false) },
-            )
+            if (withCode) {
+                Text(
+                    "从这里重来", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary,
+                    modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s),
+                )
+                DropdownMenuItem(
+                    text = { Text("回退对话和代码") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
+                    onClick = { close(); onRewind(true) },
+                )
+                DropdownMenuItem(
+                    text = { Text("只回退对话") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
+                    onClick = { close(); onRewind(false) },
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text("从这里重来") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
+                    onClick = { close(); onRewind(false) },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("拷贝") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                 onClick = { close(); clipboard.setText(AnnotatedString(text)) },
@@ -585,19 +615,22 @@ private fun PromptBubble(text: String, attachments: List<Attachment>, onRewind: 
     }
 }
 
-/** A message in Claude's queue: a long press sends it now or takes it back (docs/protocol.md §6.5). */
+/**
+ * A queued message: a long press sends it now or takes it back, as far as the agent allows
+ * (docs/protocol.md §6.5).
+ */
 @Composable
-private fun QueuedBubble(text: String, onAction: (QueueActionKind) -> Unit, modifier: Modifier = Modifier) {
+private fun QueuedBubble(text: String, actions: Set<String>, onAction: (QueueActionKind) -> Unit, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     Bubble(text, note = "排队中", modifier = modifier) { open, close ->
         LaunchedEffect(open) { if (open) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
         DropdownMenu(open, onDismissRequest = close) {
-            DropdownMenuItem(
+            if ("queue.send_now" in actions) DropdownMenuItem(
                 text = { Text("立即发送") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, null) },
                 onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_SEND_NOW) },
             )
-            DropdownMenuItem(
+            if ("queue.withdraw" in actions) DropdownMenuItem(
                 text = { Text("撤回") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
                 onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW) },
             )
@@ -626,7 +659,7 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawWith
 @Composable
 private fun Composer(
     model: SessionModel, text: String, onText: (String) -> Unit, working: Boolean, ended: Boolean,
-    session: SessionSummary?, usage: AgentUsage?, suggestion: String = "",
+    session: SessionSummary?, usage: AgentUsage?, suggestion: String = "", taskStop: TaskStop = TaskStop.NONE,
 ) {
     val p = palette
     val currentText by rememberUpdatedState(text)
@@ -758,6 +791,7 @@ private fun Composer(
                 ControlBar(
                     session, usage, model,
                     Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
+                    taskStop,
                 )
             }
             // Typing a slash command: the agent's commands to pick from.

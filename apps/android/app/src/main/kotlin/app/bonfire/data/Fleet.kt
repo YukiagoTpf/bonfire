@@ -85,6 +85,18 @@ data class Fleet(
         sessions.values.sortedWith(compareBy<SessionSummary> { stateRank(it.state) }.thenByDescending { sortTime(it) })
 
     fun session(key: String): SessionSummary? = sessions[key]
+
+    /**
+     * What the phone may ask of a session's agent beyond messages and keys,
+     * as its machine says (AgentInfo.actions, docs/protocol.md §6.5–6.7):
+     * "queue.send_now", "rewind", "background.stop", … Older daemons say
+     * nothing; Claude then had the queue and going back.
+     */
+    fun actions(s: SessionSummary): Set<String> {
+        val info = envs["${s.ref?.machine_id}/${s.ref?.env_id}"]?.agents?.firstOrNull { it.kind == s.agent }
+        if (info != null && info.actions.isNotEmpty()) return info.actions.toSet()
+        return if (s.agent == "claude") setOf("queue.send_now", "queue.withdraw", "rewind", "rewind.code") else emptySet()
+    }
 }
 
 /** When a working session's turn started (its last update from a hub too old to say); else its last update. */

@@ -137,6 +137,7 @@ type Envelope struct {
 	//	*Envelope_RegisterLiveActivity
 	//	*Envelope_InputIdleRequest
 	//	*Envelope_InputIdle
+	//	*Envelope_StopBackgroundTask
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1062,6 +1063,15 @@ func (x *Envelope) GetInputIdle() *InputIdle {
 	return nil
 }
 
+func (x *Envelope) GetStopBackgroundTask() *StopBackgroundTask {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_StopBackgroundTask); ok {
+			return x.StopBackgroundTask
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -1447,6 +1457,10 @@ type Envelope_InputIdle struct {
 	InputIdle *InputIdle `protobuf:"bytes,761,opt,name=input_idle,json=inputIdle,proto3,oneof"`
 }
 
+type Envelope_StopBackgroundTask struct {
+	StopBackgroundTask *StopBackgroundTask `protobuf:"bytes,780,opt,name=stop_background_task,json=stopBackgroundTask,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -1637,12 +1651,14 @@ func (*Envelope_InputIdleRequest) isEnvelope_Body() {}
 
 func (*Envelope_InputIdle) isEnvelope_Body() {}
 
+func (*Envelope_StopBackgroundTask) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\xc20\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\x971\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -1765,7 +1781,8 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\x16register_live_activity\x18\xe4\x05 \x01(\v2 .bonfire.v1.RegisterLiveActivityH\x00R\x14registerLiveActivity\x12M\n" +
 	"\x12input_idle_request\x18\xf8\x05 \x01(\v2\x1c.bonfire.v1.InputIdleRequestH\x00R\x10inputIdleRequest\x127\n" +
 	"\n" +
-	"input_idle\x18\xf9\x05 \x01(\v2\x15.bonfire.v1.InputIdleH\x00R\tinputIdleB\x06\n" +
+	"input_idle\x18\xf9\x05 \x01(\v2\x15.bonfire.v1.InputIdleH\x00R\tinputIdle\x12S\n" +
+	"\x14stop_background_task\x18\x8c\x06 \x01(\v2\x1e.bonfire.v1.StopBackgroundTaskH\x00R\x12stopBackgroundTaskB\x06\n" +
 	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
@@ -1879,6 +1896,7 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*RegisterLiveActivity)(nil), // 94: bonfire.v1.RegisterLiveActivity
 	(*InputIdleRequest)(nil),     // 95: bonfire.v1.InputIdleRequest
 	(*InputIdle)(nil),            // 96: bonfire.v1.InputIdle
+	(*StopBackgroundTask)(nil),   // 97: bonfire.v1.StopBackgroundTask
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,  // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -1977,11 +1995,12 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	94, // 93: bonfire.v1.Envelope.register_live_activity:type_name -> bonfire.v1.RegisterLiveActivity
 	95, // 94: bonfire.v1.Envelope.input_idle_request:type_name -> bonfire.v1.InputIdleRequest
 	96, // 95: bonfire.v1.Envelope.input_idle:type_name -> bonfire.v1.InputIdle
-	96, // [96:96] is the sub-list for method output_type
-	96, // [96:96] is the sub-list for method input_type
-	96, // [96:96] is the sub-list for extension type_name
-	96, // [96:96] is the sub-list for extension extendee
-	0,  // [0:96] is the sub-list for field type_name
+	97, // 96: bonfire.v1.Envelope.stop_background_task:type_name -> bonfire.v1.StopBackgroundTask
+	97, // [97:97] is the sub-list for method output_type
+	97, // [97:97] is the sub-list for method input_type
+	97, // [97:97] is the sub-list for extension type_name
+	97, // [97:97] is the sub-list for extension extendee
+	0,  // [0:97] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -2092,6 +2111,7 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_RegisterLiveActivity)(nil),
 		(*Envelope_InputIdleRequest)(nil),
 		(*Envelope_InputIdle)(nil),
+		(*Envelope_StopBackgroundTask)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

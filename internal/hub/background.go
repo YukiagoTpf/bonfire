@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -49,12 +50,25 @@ func backgroundStart(call, result *pb.Item) *pb.BackgroundTask {
 	return &pb.BackgroundTask{ToolUseId: result.ToolUseId, Kind: kind, Description: d, StartedAtMs: result.TsMs, State: "running"}
 }
 
+// backgroundMarker is a task an agent says it left running, with no tool
+// result to read it from (Codex's background terminals): ToolUseId names
+// it, ToolName is its kind, Text is what it runs.
+func backgroundMarker(it *pb.Item) bool {
+	return it.Kind == pb.ItemKind_ITEM_KIND_MARKER && it.NoticeKind == "background_start"
+}
+
 // applyBackground adds the tasks started and ends the ones whose
 // notification came, keeping the latest few (running ones first).
 func applyBackground(tasks, started []*pb.BackgroundTask, items []*pb.Item) []*pb.BackgroundTask {
 	out := slices.Clone(tasks)
 	find := func(id string) int {
 		return slices.IndexFunc(out, func(t *pb.BackgroundTask) bool { return t.ToolUseId == id })
+	}
+	for _, it := range items {
+		if backgroundMarker(it) && it.ToolUseId != "" {
+			started = append(started, &pb.BackgroundTask{ToolUseId: it.ToolUseId, Kind: cmp.Or(it.ToolName, "shell"),
+				Description: it.Text, StartedAtMs: it.TsMs, State: "running"})
+		}
 	}
 	for _, t := range started {
 		if i := find(t.ToolUseId); i >= 0 {

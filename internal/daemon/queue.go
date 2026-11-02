@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/screen"
@@ -28,15 +30,20 @@ func (a *Actions) QueueAction(ctx context.Context, m *pb.QueueAction) (*pb.Queue
 	if err != nil {
 		return nil, err
 	}
-	q, ok := ad.(agent.Queue)
-	if !ok {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "this agent's queue cannot be worked from the phone")
-	}
-	a.env.touch(sid)
 	switch m.GetAction() {
 	case pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW:
-		return &pb.QueueActionResult{}, a.env.host.SendKeys(ctx, paneID, q.SendNowKeys())
+		qs, ok := ad.(agent.QueueSender)
+		if !ok {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "this agent's queue cannot be sent from the phone")
+		}
+		a.env.touch(sid)
+		return &pb.QueueActionResult{}, queueError(qs.SendQueued(ctx, paneDriver{a.env.host, paneID}))
 	case pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW:
+		q, ok := ad.(agent.Queue)
+		if !ok {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "this agent's queued messages cannot be taken back from the phone")
+		}
+		a.env.touch(sid)
 		text, err := a.withdraw(ctx, paneID, ad, q, sid, int(m.GetIndex()), m.GetText())
 		if err != nil {
 			return nil, err
@@ -46,30 +53,46 @@ func (a *Actions) QueueAction(ctx context.Context, m *pb.QueueAction) (*pb.Queue
 	return nil, protocol.Errorf(protocol.CodeInvalid, "unknown queue action")
 }
 
+// queueError turns what an agent said into what the phone is told.
+func queueError(err error) error {
+	var draft *agent.InputDraft
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, agent.ErrNothingQueued):
+		return protocol.Errorf(protocol.CodeNotFound, "nothing is queued now")
+	case errors.As(err, &draft):
+		return draftRefusal(&screen.State{Draft: draft.Draft, DraftLines: draft.Lines})
+	}
+	return optionError(err)
+}
+
 // withdraw takes one message out of the queue. Agents only give the whole
 // queue back, so: take it all into the prompt box, empty the box, and queue
 // the others again in their order.
 func (a *Actions) withdraw(ctx context.Context, paneID string, ad agent.Adapter, q agent.Queue, sid string, index int, text string) (string, error) {
 	_, _, ident, _ := a.env.lookup(sid)
-	if ident == nil || ident.Transcript == "" {
-		return "", protocol.Errorf(protocol.CodeNotFound, "no transcript to read the queue from")
-	}
-	queued, err := q.Queued(ident.Transcript)
+	r, err := a.env.host.Read(ctx, herdr.ReadRequest{PaneID: paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
 	if err != nil {
 		return "", err
+	}
+	src := agent.QueueSource{Screen: r.Text, Typed: a.typed(sid)}
+	if ident != nil {
+		src.Transcript = ident.Transcript
+	}
+	queued, err := q.Queued(src)
+	if err != nil {
+		return "", protocol.Errorf(protocol.CodeInvalid, "%v", err)
 	}
 	i := findQueued(queued, index, text)
 	if i < 0 {
 		return "", protocol.Errorf(protocol.CodeNotFound, "that message is not queued any more")
 	}
-	st, err := a.readScreen(ctx, paneID, ad)
-	if err != nil {
-		return "", err
-	}
+	st := ad.ParseScreen(r.Text)
 	if st.Draft != "" {
 		return "", draftRefusal(st)
 	}
-	if !q.QueueReady(st) {
+	if !q.QueueReady(st, r.Text) {
 		// Up in an empty box with nothing queued brings back the last
 		// prompt; better not.
 		return "", protocol.Errorf(protocol.CodeNotFound, "nothing is queued now")
@@ -90,6 +113,7 @@ func (a *Actions) withdraw(ctx context.Context, paneID string, ad agent.Adapter,
 		if _, err := a.env.host.AgentPrompt(ctx, paneID, t); err != nil {
 			return "", err
 		}
+		a.noteTyped(sid, t)
 	}
 	a.log.Info("queued message withdrawn", "session", sid, "kept", len(queued)-1)
 	return queued[i], nil
@@ -116,10 +140,14 @@ func (a *Actions) emptyBox(ctx context.Context, paneID string, ad agent.Adapter,
 	return nil
 }
 
-// findQueued finds a message the hub showed (clipped) in the queue,
-// preferring the position it showed it at.
+// findQueued finds a message the phone showed in the queue (the hub keeps
+// the first 500 characters; the app keeps what it sent, maybe without a
+// note on files), preferring the position it showed it at.
 func findQueued(queued []string, index int, text string) int {
-	same := func(j int) bool { return clipRunes(queued[j], maxQueuedText) == text }
+	text = clipRunes(text, maxQueuedText)
+	same := func(j int) bool {
+		return clipRunes(queued[j], maxQueuedText) == text || (text != "" && strings.HasPrefix(queued[j], text))
+	}
 	if index >= 0 && index < len(queued) && same(index) {
 		return index
 	}
@@ -129,6 +157,49 @@ func findQueued(queued []string, index int, text string) int {
 		}
 	}
 	return -1
+}
+
+// typedKeep is how long and how many of the messages typed into a pane are
+// remembered: an agent that shows its queue cut short (Pi) is told them in
+// full (agent.QueueSource.Typed).
+const (
+	typedKeep  = 30 * time.Minute
+	typedLimit = 20
+)
+
+type typedText struct {
+	text string
+	at   time.Time
+}
+
+// noteTyped remembers a message typed into a session's prompt box.
+func (a *Actions) noteTyped(sid, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.typedTexts == nil {
+		a.typedTexts = map[string][]typedText{}
+	}
+	l := append(a.typedTexts[sid], typedText{text, time.Now()})
+	if len(l) > typedLimit {
+		l = l[len(l)-typedLimit:]
+	}
+	a.typedTexts[sid] = l
+}
+
+// typed returns what was typed into a session lately, oldest first.
+func (a *Actions) typed(sid string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, t := range a.typedTexts[sid] {
+		if time.Since(t.at) < typedKeep {
+			out = append(out, t.text)
+		}
+	}
+	return out
 }
 
 // waitScreen reads the screen until ok holds, for up to two seconds.

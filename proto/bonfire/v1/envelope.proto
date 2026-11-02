@@ -135,5 +135,6 @@ message Envelope {
     RegisterLiveActivity register_live_activity = 740;
     InputIdleRequest input_idle_request = 760;
     InputIdle input_idle = 761;
+    StopBackgroundTask stop_background_task = 780;
   }
 }

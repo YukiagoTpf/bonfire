@@ -101,8 +101,11 @@ struct SessionView: View {
                         .contextMenu { queueMenu(i, q) }
                         .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
                 }
-                ForEach(Array(model.pending.enumerated()), id: \.offset) { _, q in
+                // Sent from here while Codex or Pi worked: the app's own queue,
+                // worked where the agent allows (AgentInfo.actions).
+                ForEach(Array(model.pending.enumerated()), id: \.offset) { i, q in
                     Bubble(text: q, note: "排队中", systemImage: "clock")
+                        .contextMenu { queueMenu(i, q, local: true) }
                         .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
                 }
                 ForEach(cards, id: \.id) { ix in
@@ -180,7 +183,7 @@ struct SessionView: View {
                     .transition(.blurReplace)
                 }
                 Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                         session: summary, usage: usage, pickPhotos: $pickPhotos, photos: $photos)
+                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos)
             }
             .animation(.snappy, value: awayLine)
         }
@@ -312,19 +315,34 @@ struct SessionView: View {
         }
     }
 
-    /// Going back works for Claude, from a device that may write, while it
-    /// does nothing.
+    /// What the session's agent lets the phone do (docs/protocol.md §6.5–6.7).
+    private var actions: Set<String> { summary.map { hub.fleet.actions($0) } ?? [] }
+
+    /// How its background tasks can be stopped from here.
+    private var taskStop: TaskStop {
+        guard hub.account.role == "owner" || hub.account.role == "limited" else { return .none }
+        if actions.contains("background.stop") { return .each }
+        return actions.contains("background.stop_all") ? .all : .none
+    }
+
+    /// Going back works where the agent offers it, from a device that may
+    /// write, while it does nothing.
     private var canRewind: Bool {
-        summary?.agent == "claude" && summary?.hostStatus != .notRunning && state != .working
+        actions.contains("rewind") && summary?.hostStatus != .notRunning && state != .working
             && (hub.account.role == "owner" || hub.account.role == "limited")
     }
 
     /// Long press on one of the user's messages: go back to before it, the
-    /// message back in the box (docs/protocol.md §6.6).
+    /// message back in the box (docs/protocol.md §6.6). Only Claude puts
+    /// the code back too.
     @ViewBuilder private func promptMenu(_ t: Turn) -> some View {
-        Menu("从这里重来", systemImage: "arrow.uturn.backward") {
-            Button("回退对话和代码") { rewind(t, code: true) }
-            Button("只回退对话") { rewind(t, code: false) }
+        if actions.contains("rewind.code") {
+            Menu("从这里重来", systemImage: "arrow.uturn.backward") {
+                Button("回退对话和代码") { rewind(t, code: true) }
+                Button("只回退对话") { rewind(t, code: false) }
+            }
+        } else {
+            Button("从这里重来", systemImage: "arrow.uturn.backward") { rewind(t, code: false) }
         }
         Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = t.prompt }
     }
@@ -346,24 +364,32 @@ struct SessionView: View {
         }
     }
 
-    /// Long press on a queued message.
-    @ViewBuilder private func queueMenu(_ i: Int, _ text: String) -> some View {
+    /// Long press on a queued message: what the agent allows. local: one
+    /// the app shows itself (Codex, Pi).
+    @ViewBuilder private func queueMenu(_ i: Int, _ text: String, local: Bool = false) -> some View {
         if hub.account.role == "owner" || hub.account.role == "limited" {
-            Button("立即发送", systemImage: "paperplane") { queue(.sendNow, i, text) }
-            Button("撤回", systemImage: "arrow.uturn.backward") { queue(.withdraw, i, text) }
+            if actions.contains("queue.send_now") {
+                Button("立即发送", systemImage: "paperplane") { queue(.sendNow, i, text, local: local) }
+            }
+            if actions.contains("queue.withdraw") {
+                Button("撤回", systemImage: "arrow.uturn.backward") { queue(.withdraw, i, text, local: local) }
+            }
         }
         Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
     }
 
-    /// Send now hands every queued message over mid-turn; withdraw puts
-    /// the message back in the box, after what is typed there.
-    private func queue(_ kind: Bonfire_V1_QueueActionKind, _ i: Int, _ text: String) {
+    /// Send now hands every queued message over mid-turn (Codex and Pi stop
+    /// what runs to do it); withdraw puts the message back in the box,
+    /// after what is typed there.
+    private func queue(_ kind: Bonfire_V1_QueueActionKind, _ i: Int, _ text: String, local: Bool = false) {
         Task {
             let (taken, error) = await model.queueAction(kind, index: i, text: text)
             if let taken, kind == .withdraw {
                 draft = draft.isEmpty ? taken : draft + "\n" + taken
+                if local { withAnimation(.smooth) { model.forgetPending(text) } }
             }
-            let text = error ?? (kind == .withdraw ? "已撤回，放回输入框了" : "已交给 agent")
+            let sent = summary?.agent == "claude" ? "已交给 agent" : "已打断，交给 agent 了"
+            let text = error ?? (kind == .withdraw ? "已撤回，放回输入框了" : sent)
             withAnimation(.smooth) { notice = (text, error == nil) }
             try? await Task.sleep(for: .seconds(3))
             withAnimation(.smooth) { notice = nil }
@@ -465,6 +491,7 @@ private struct Composer: View {
     let ended: Bool
     let session: SessionSummary?
     let usage: AgentUsage?
+    let taskStop: TaskStop
     @Binding var pickPhotos: Bool
     @Binding var photos: [PhotosPickerItem]
 
@@ -516,7 +543,7 @@ private struct Composer: View {
                     if ended {
                         resumeButton
                     } else {
-                        if let session { ControlBar(session: session, usage: usage, model: model) }
+                        if let session { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop) }
                         // Typing a slash command: the agent's commands to pick from.
                         if let q = slashQuery, files.isEmpty, !sending {
                             CommandPalette(commands: model.commands, query: q) { name in

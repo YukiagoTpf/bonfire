@@ -134,7 +134,7 @@ private val TextStart = RowPadH + DotColumn + 12.dp
 @Composable
 fun HomeScreen(
     hubs: Hubs, updater: Updater, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: ((NewSessionSeed) -> Unit)?,
-    selected: String? = null,
+    selected: String? = null, showFilter: SessionFilter? = null, onFilterShown: () -> Unit = {},
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -168,6 +168,14 @@ fun HomeScreen(
     // Cards of hubs in reach: the others' cannot be answered.
     val cards = states.filter { !it.stale(now) }.flatMap { h -> h.fleet.pending.map { h to it } }
     val listState = rememberLazyListState()
+    // Asked for from outside the app (the widget, the tile): that filter, from the top.
+    LaunchedEffect(showFilter) {
+        if (showFilter == null) return@LaunchedEffect
+        filter = showFilter
+        query = ""
+        listState.scrollToItem(0)
+        onFilterShown()
+    }
     // A new card goes on top; the list would otherwise stay anchored on
     // what was first on screen and hide it.
     var seenCards by remember { mutableStateOf(cards.size) }

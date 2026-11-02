@@ -3651,7 +3651,11 @@ type PushPrefs struct {
 	// For LONG; 0 means the hub's default (120).
 	LongTurnSeconds uint32 `protobuf:"varint,2,opt,name=long_turn_seconds,json=longTurnSeconds,proto3" json:"long_turn_seconds,omitempty"`
 	// No pushes for cards ("needs you").
-	MuteNeedsYou  bool `protobuf:"varint,3,opt,name=mute_needs_you,json=muteNeedsYou,proto3" json:"mute_needs_you,omitempty"`
+	MuteNeedsYou bool `protobuf:"varint,3,opt,name=mute_needs_you,json=muteNeedsYou,proto3" json:"mute_needs_you,omitempty"`
+	// Summary pushes: how all sessions stand, sent as they change, for the
+	// phone's live notification, widget and tile (docs/protocol.md §13.4).
+	// FCM only; the hub announces them with the "summary_push" capability.
+	Summary       bool `protobuf:"varint,70,opt,name=summary,proto3" json:"summary,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3703,6 +3707,13 @@ func (x *PushPrefs) GetLongTurnSeconds() uint32 {
 func (x *PushPrefs) GetMuteNeedsYou() bool {
 	if x != nil {
 		return x.MuteNeedsYou
+	}
+	return false
+}
+
+func (x *PushPrefs) GetSummary() bool {
+	if x != nil {
+		return x.Summary
 	}
 	return false
 }
@@ -4130,11 +4141,12 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\"?\n" +
 	"\rUpdateStarted\x12\x14\n" +
 	"\x05build\x18\x01 \x01(\x03R\x05build\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x94\x01\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xae\x01\n" +
 	"\tPushPrefs\x125\n" +
 	"\tturn_done\x18\x01 \x01(\x0e2\x18.bonfire.v1.TurnDonePushR\bturnDone\x12*\n" +
 	"\x11long_turn_seconds\x18\x02 \x01(\rR\x0flongTurnSeconds\x12$\n" +
-	"\x0emute_needs_you\x18\x03 \x01(\bR\fmuteNeedsYou\"\xb8\x01\n" +
+	"\x0emute_needs_you\x18\x03 \x01(\bR\fmuteNeedsYou\x12\x18\n" +
+	"\asummary\x18F \x01(\bR\asummary\"\xb8\x01\n" +
 	"\fRegisterPush\x124\n" +
 	"\bplatform\x18\x01 \x01(\x0e2\x18.bonfire.v1.PushPlatformR\bplatform\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12+\n" +

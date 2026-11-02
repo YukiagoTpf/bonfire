@@ -520,6 +520,10 @@ message PushPrefs {
   uint32 long_turn_seconds = 2;
   // No pushes for cards ("needs you").
   bool mute_needs_you = 3;
+  // Summary pushes: how all sessions stand, sent as they change, for the
+  // phone's live notification, widget and tile (docs/protocol.md §13.4).
+  // FCM only; the hub announces them with the "summary_push" capability.
+  bool summary = 70;
 }
 
 // Registers this device's push token, replacing any earlier one. Replied

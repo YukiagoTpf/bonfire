@@ -212,6 +212,10 @@ message SessionSummary {
   // monitors; the latest 20, running ones first kept (docs/protocol.md
   // §6.7).
   repeated BackgroundTask background = 36;
+  // When the running turn started (Turn.started_at_ms); 0 when none runs
+  // or its start is not known. For "working for 4 minutes" outside the
+  // app (docs/protocol.md §13.4).
+  int64 turn_started_at_ms = 70;
   uint64 rev = 31;
 }
 

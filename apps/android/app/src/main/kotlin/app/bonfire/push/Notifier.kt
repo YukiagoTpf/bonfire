@@ -13,6 +13,8 @@ import androidx.core.app.NotificationManagerCompat
 import app.bonfire.MainActivity
 import app.bonfire.R
 import app.bonfire.data.Fleet
+import app.bonfire.live.Live
+import app.bonfire.live.LiveNotification
 import app.bonfire.ui.agentLabel
 import app.bonfire.ui.displayLabel
 import app.bonfire.ui.duration
@@ -96,6 +98,7 @@ object Notifier {
             NotificationChannel(UPDATES, "更新", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "App 的新版本装好了"
             },
+            LiveNotification.channel(),
         ))
     }
 
@@ -115,6 +118,8 @@ object Notifier {
             "needs_you" -> card(ctx, d)
             "dismiss" -> d["ix"]?.let { NotificationManagerCompat.from(ctx).cancel(cardTag(it), 0) }
             "turn_done" -> turnDone(ctx, d)
+            // Not a notification of its own: the live one, the widget and the tile.
+            "summary" -> Live.fromPush(ctx, d)
         }
     }
 

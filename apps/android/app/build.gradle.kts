@@ -114,6 +114,8 @@ dependencies {
     implementation(libs.firebase.messaging)
     implementation(libs.code.scanner)
     implementation(libs.markdown.m3)
+    // The home-screen widget (docs/m4.md).
+    implementation(libs.glance.appwidget)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

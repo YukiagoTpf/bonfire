@@ -545,7 +545,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 | 渠道 | 说明 |
 | --- | --- |
-| Android | FCM 高优先级的数据消息，由 App 自己生成通知，通知上可以直接带「允许 / 拒绝」按钮。按了按钮，App 在后台临时连上 hub 把回答发出去。国内网络下，FCM 需要手机能连上 Google 的推送服务器（`mtalk.google.com`） |
+| Android | FCM 高优先级的数据消息，由 App 自己生成通知，通知上可以直接带「允许 / 拒绝」按钮。按了按钮，App 在后台临时连上 hub 把回答发出去。国内网络下，FCM 需要手机能连上 Google 的推送服务器（`mtalk.google.com`）。另有摘要推送，给常驻通知、小组件、快捷设置磁贴用（`protocol.md` 第 13.4 节、`m4.md`） |
 | iOS | APNs，需要付费的 Apple 开发者账号。hub 用 `.p8` 密钥签 JWT，经 HTTP/2 推送（`internal/push/apns`）。通知由 App 的通知扩展改写、加按钮，按钮在后台临时连上 hub 回答，和 Android 一样（`protocol.md` 第 13.3 节）。hub 没配 APNs 密钥时，iOS 设备收不到 App 推送，改发 Telegram（绑了的话） |
 | Telegram | 本身就是一个推送渠道（第 10 节） |
 | App 在前台时 | 直接走 WSS，不另外推。App 进后台时告诉 hub（`protocol.md` 第 13.1 节） |
@@ -908,8 +908,10 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | M1 | Windows：原生和 WSL 两个环境 | Android App，含折叠屏适配（第 5.6 节）和 FCM 推送 | 所有电脑都接进来；主力手机上用 App |
 | M2 | — | iOS / iPadOS App，含 APNs 推送（用付费的 Apple 开发者账号） | iPhone、iPad 上用 App |
 | M3 | — | Telegram bot | 没装 App 的设备上也能收推送、回答交互 |
-| M4 | — | 系统集成：Android 的实时通知、小组件、快捷设置磁贴；iOS 的 Live Activity 和小组件 | |
+| M4 | — | 系统集成：Android 的实时通知、小组件、快捷设置磁贴；iOS 的 Live Activity 和小组件 | 不打开 App 也能看到哪些在等你、哪些在干活（`m4.md`） |
 | M5 | 更多 agent、herdr-core 适配器、公司 hub | | |
+
+- M4 的 Android 部分（2026-11-03）：常驻通知、小组件、快捷设置磁贴和 hub 的摘要推送，代码做完、能编译，还没上真机（`m4.md`）。
 
 ## 17. 验证
 

@@ -44,6 +44,7 @@ private enum class Panes { ONE, TWO, WIDE }
 fun AppRoot(
     hubs: Hubs, updater: Updater, kindle: KindleLink?, posture: Posture, warp: String?,
     onKindleHandled: () -> Unit, onWarpHandled: () -> Unit,
+    home: SessionFilter? = null, onHomeHandled: () -> Unit = {},
 ) {
     val states by hubs.hubs.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -62,6 +63,14 @@ fun AppRoot(
         terminal = false
         creating = null
         onWarpHandled()
+    }
+    // From the widget or the tile: the home page, maybe filtered. The list
+    // takes the filter, then says it is handled.
+    LaunchedEffect(home) {
+        if (home == null) return@LaunchedEffect
+        open = null
+        terminal = false
+        creating = null
     }
 
     if (states.isEmpty() || adding || kindle != null) {
@@ -113,7 +122,8 @@ fun AppRoot(
             Box(m) {
                 HomeScreen(hubs, updater, states, onOpen = openSession, onAddHub = { adding = true },
                     onNewSession = if (canStart) ({ creating = it }) else null,
-                    selected = if (panes == Panes.ONE) null else open)
+                    selected = if (panes == Panes.ONE) null else open,
+                    showFilter = home, onFilterShown = onHomeHandled)
             }
         }
 

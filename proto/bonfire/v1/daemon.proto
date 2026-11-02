@@ -226,3 +226,16 @@ message FocusSession {
 // is a newer build downloads it and restarts into it. Only daemons with
 // the "update" capability take it.
 message UpdateDaemon {}
+
+// Hub → daemon request: how long since the computer's last keyboard or
+// mouse input (docs/architecture.md §9.1). The machine's, not an
+// environment's: a WSL environment's is its Windows host's. Replied with
+// InputIdle; daemons before it answer "unsupported".
+message InputIdleRequest {}
+
+message InputIdle {
+  // False where the system does not tell (a server, a Linux without a
+  // desktop session).
+  bool known = 1;
+  uint64 idle_ms = 2;
+}

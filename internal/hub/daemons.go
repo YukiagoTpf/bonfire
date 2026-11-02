@@ -463,6 +463,11 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		} else {
 			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0
 		}
+		// Working sessions sort by it: it stays put while the turn runs
+		// (docs/architecture.md §6.3).
+		if t := turns[n-1]; !t.Abandoned && t.StartedAtMs > 0 {
+			sum.TurnStartedAtMs = t.StartedAtMs
+		}
 	}
 	if ended {
 		sum.LastTurnEndedAtMs = h.now().UnixMilli()

@@ -520,6 +520,9 @@ message PushPrefs {
   uint32 long_turn_seconds = 2;
   // No pushes for cards ("needs you").
   bool mute_needs_you = 3;
+  // "Done" pushes even while someone uses the session's computer; by
+  // default the hub holds them then (docs/architecture.md §9.1).
+  bool push_at_computer = 80;
 }
 
 // Registers this device's push token, replacing any earlier one. Replied

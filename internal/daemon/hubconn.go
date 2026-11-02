@@ -206,6 +206,10 @@ func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Enve
 		}
 		return &pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: r}}, nil
 	}
+	if req.GetInputIdleRequest() != nil {
+		// The machine's too: a WSL environment's is its Windows host's.
+		return inputIdleReply(ctx), nil
+	}
 	if r := h.remoteFor(req); r != nil {
 		return r.call(ctx, req)
 	}

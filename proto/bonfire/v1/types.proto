@@ -212,6 +212,10 @@ message SessionSummary {
   // monitors; the latest 20, running ones first kept (docs/protocol.md
   // §6.7).
   repeated BackgroundTask background = 36;
+  // When its latest turn started (Turn.started_at_ms): the apps sort
+  // working sessions by it, which does not move with every update
+  // (docs/architecture.md §6.3).
+  int64 turn_started_at_ms = 80;
   uint64 rev = 31;
 }
 
@@ -697,6 +701,11 @@ enum Refusal {
   REFUSAL_BUSY = 6;
   // Keys were pressed, but the change did not show.
   REFUSAL_NOT_CONFIRMED = 7;
+  // The setting is fixed on the computer (Claude's effort by
+  // CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
+  REFUSAL_PINNED = 80;
+  // A resumed session is open already, in more than one pane.
+  REFUSAL_OPEN_ELSEWHERE = 81;
 }
 
 message SendRefusal {

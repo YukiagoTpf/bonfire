@@ -111,6 +111,14 @@ type fakeDaemon struct {
 	// Tunnels: what the hub opened, and what it passed on.
 	tunnelOpens chan *pb.TunnelOpen
 	tunnelEvs   chan *pb.Envelope
+	// The computer's input idle time; nil answers "unsupported".
+	idle *pb.InputIdle
+}
+
+func (f *fakeDaemon) setIdle(idle *pb.InputIdle) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.idle = idle
 }
 
 func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
@@ -176,6 +184,14 @@ func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	}
 	if req.GetUpdateDaemon() != nil {
 		return &pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: &pb.UpdateStarted{Build: 141, Message: "updating to build 141"}}}, nil
+	}
+	if req.GetInputIdleRequest() != nil {
+		f.mu.Lock()
+		idle := f.idle
+		f.mu.Unlock()
+		if idle != nil {
+			return &pb.Envelope{Body: &pb.Envelope_InputIdle{InputIdle: idle}}, nil
+		}
 	}
 	if m := req.GetSendMessage(); m != nil {
 		f.sends <- m

@@ -707,6 +707,13 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
 
   /// Keys were pressed, but the change did not show.
   case notConfirmed // = 7
+
+  /// The setting is fixed on the computer (Claude's effort by
+  /// CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
+  case pinned // = 80
+
+  /// A resumed session is open already, in more than one pane.
+  case openElsewhere // = 81
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -723,6 +730,8 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     case 5: self = .envOffline
     case 6: self = .busy
     case 7: self = .notConfirmed
+    case 80: self = .pinned
+    case 81: self = .openElsewhere
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -737,6 +746,8 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     case .envOffline: return 5
     case .busy: return 6
     case .notConfirmed: return 7
+    case .pinned: return 80
+    case .openElsewhere: return 81
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -751,6 +762,8 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     .envOffline,
     .busy,
     .notConfirmed,
+    .pinned,
+    .openElsewhere,
   ]
 
 }
@@ -1174,6 +1187,14 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   public var background: [Bonfire_V1_BackgroundTask] {
     get {_storage._background}
     set {_uniqueStorage()._background = newValue}
+  }
+
+  /// When its latest turn started (Turn.started_at_ms): the apps sort
+  /// working sessions by it, which does not move with every update
+  /// (docs/architecture.md §6.3).
+  public var turnStartedAtMs: Int64 {
+    get {_storage._turnStartedAtMs}
+    set {_uniqueStorage()._turnStartedAtMs = newValue}
   }
 
   public var rev: UInt64 {
@@ -2389,7 +2410,7 @@ nonisolated extension Bonfire_V1_Delivery: SwiftProtobuf._ProtoNameProviding {
 }
 
 nonisolated extension Bonfire_V1_Refusal: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REFUSAL_UNSPECIFIED\0\u{1}REFUSAL_DIALOG_OPEN\0\u{1}REFUSAL_INPUT_DRAFT\0\u{1}REFUSAL_PANE_CHANGED\0\u{1}REFUSAL_SESSION_OFFLINE\0\u{1}REFUSAL_ENV_OFFLINE\0\u{1}REFUSAL_BUSY\0\u{1}REFUSAL_NOT_CONFIRMED\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REFUSAL_UNSPECIFIED\0\u{1}REFUSAL_DIALOG_OPEN\0\u{1}REFUSAL_INPUT_DRAFT\0\u{1}REFUSAL_PANE_CHANGED\0\u{1}REFUSAL_SESSION_OFFLINE\0\u{1}REFUSAL_ENV_OFFLINE\0\u{1}REFUSAL_BUSY\0\u{1}REFUSAL_NOT_CONFIRMED\0\u{2}I\u{1}REFUSAL_PINNED\0\u{1}REFUSAL_OPEN_ELSEWHERE\0")
 }
 
 nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -2849,7 +2870,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{4},turn_started_at_ms\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -2887,6 +2908,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _efforts: [String] = []
     var _draft: Bonfire_V1_Draft? = nil
     var _background: [Bonfire_V1_BackgroundTask] = []
+    var _turnStartedAtMs: Int64 = 0
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -2933,6 +2955,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _efforts = source._efforts
       _draft = source._draft
       _background = source._background
+      _turnStartedAtMs = source._turnStartedAtMs
       _rev = source._rev
     }
   }
@@ -2988,6 +3011,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 34: try { try decoder.decodeRepeatedStringField(value: &_storage._efforts) }()
         case 35: try { try decoder.decodeSingularMessageField(value: &_storage._draft) }()
         case 36: try { try decoder.decodeRepeatedMessageField(value: &_storage._background) }()
+        case 80: try { try decoder.decodeSingularInt64Field(value: &_storage._turnStartedAtMs) }()
         default: break
         }
       }
@@ -3108,6 +3132,9 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if !_storage._background.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._background, fieldNumber: 36)
       }
+      if _storage._turnStartedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._turnStartedAtMs, fieldNumber: 80)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3152,6 +3179,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._efforts != rhs_storage._efforts {return false}
         if _storage._draft != rhs_storage._draft {return false}
         if _storage._background != rhs_storage._background {return false}
+        if _storage._turnStartedAtMs != rhs_storage._turnStartedAtMs {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }

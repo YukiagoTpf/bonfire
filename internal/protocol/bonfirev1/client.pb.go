@@ -3651,9 +3651,12 @@ type PushPrefs struct {
 	// For LONG; 0 means the hub's default (120).
 	LongTurnSeconds uint32 `protobuf:"varint,2,opt,name=long_turn_seconds,json=longTurnSeconds,proto3" json:"long_turn_seconds,omitempty"`
 	// No pushes for cards ("needs you").
-	MuteNeedsYou  bool `protobuf:"varint,3,opt,name=mute_needs_you,json=muteNeedsYou,proto3" json:"mute_needs_you,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MuteNeedsYou bool `protobuf:"varint,3,opt,name=mute_needs_you,json=muteNeedsYou,proto3" json:"mute_needs_you,omitempty"`
+	// "Done" pushes even while someone uses the session's computer; by
+	// default the hub holds them then (docs/architecture.md §9.1).
+	PushAtComputer bool `protobuf:"varint,80,opt,name=push_at_computer,json=pushAtComputer,proto3" json:"push_at_computer,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PushPrefs) Reset() {
@@ -3703,6 +3706,13 @@ func (x *PushPrefs) GetLongTurnSeconds() uint32 {
 func (x *PushPrefs) GetMuteNeedsYou() bool {
 	if x != nil {
 		return x.MuteNeedsYou
+	}
+	return false
+}
+
+func (x *PushPrefs) GetPushAtComputer() bool {
+	if x != nil {
+		return x.PushAtComputer
 	}
 	return false
 }
@@ -4130,11 +4140,12 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\"?\n" +
 	"\rUpdateStarted\x12\x14\n" +
 	"\x05build\x18\x01 \x01(\x03R\x05build\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x94\x01\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xbe\x01\n" +
 	"\tPushPrefs\x125\n" +
 	"\tturn_done\x18\x01 \x01(\x0e2\x18.bonfire.v1.TurnDonePushR\bturnDone\x12*\n" +
 	"\x11long_turn_seconds\x18\x02 \x01(\rR\x0flongTurnSeconds\x12$\n" +
-	"\x0emute_needs_you\x18\x03 \x01(\bR\fmuteNeedsYou\"\xb8\x01\n" +
+	"\x0emute_needs_you\x18\x03 \x01(\bR\fmuteNeedsYou\x12(\n" +
+	"\x10push_at_computer\x18P \x01(\bR\x0epushAtComputer\"\xb8\x01\n" +
 	"\fRegisterPush\x124\n" +
 	"\bplatform\x18\x01 \x01(\x0e2\x18.bonfire.v1.PushPlatformR\bplatform\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12+\n" +

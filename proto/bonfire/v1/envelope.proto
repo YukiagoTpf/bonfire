@@ -124,5 +124,8 @@ message Envelope {
     TunnelData tunnel_data = 642;
     TunnelAck tunnel_ack = 643;
     TunnelClose tunnel_close = 644;
+
+    InputIdleRequest input_idle_request = 760;
+    InputIdle input_idle = 761;
   }
 }

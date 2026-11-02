@@ -1449,6 +1449,10 @@ public nonisolated struct Bonfire_V1_PushPrefs: Sendable {
   /// No pushes for cards ("needs you").
   public var muteNeedsYou: Bool = false
 
+  /// "Done" pushes even while someone uses the session's computer; by
+  /// default the hub holds them then (docs/architecture.md §9.1).
+  public var pushAtComputer: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3833,7 +3837,7 @@ nonisolated extension Bonfire_V1_UpdateStarted: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Bonfire_V1_PushPrefs: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PushPrefs"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_done\0\u{3}long_turn_seconds\0\u{3}mute_needs_you\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_done\0\u{3}long_turn_seconds\0\u{3}mute_needs_you\0\u{4}M\u{1}push_at_computer\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3844,6 +3848,7 @@ nonisolated extension Bonfire_V1_PushPrefs: SwiftProtobuf.Message, SwiftProtobuf
       case 1: try { try decoder.decodeSingularEnumField(value: &self.turnDone) }()
       case 2: try { try decoder.decodeSingularUInt32Field(value: &self.longTurnSeconds) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.muteNeedsYou) }()
+      case 80: try { try decoder.decodeSingularBoolField(value: &self.pushAtComputer) }()
       default: break
       }
     }
@@ -3859,6 +3864,9 @@ nonisolated extension Bonfire_V1_PushPrefs: SwiftProtobuf.Message, SwiftProtobuf
     if self.muteNeedsYou != false {
       try visitor.visitSingularBoolField(value: self.muteNeedsYou, fieldNumber: 3)
     }
+    if self.pushAtComputer != false {
+      try visitor.visitSingularBoolField(value: self.pushAtComputer, fieldNumber: 80)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3866,6 +3874,7 @@ nonisolated extension Bonfire_V1_PushPrefs: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.turnDone != rhs.turnDone {return false}
     if lhs.longTurnSeconds != rhs.longTurnSeconds {return false}
     if lhs.muteNeedsYou != rhs.muteNeedsYou {return false}
+    if lhs.pushAtComputer != rhs.pushAtComputer {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

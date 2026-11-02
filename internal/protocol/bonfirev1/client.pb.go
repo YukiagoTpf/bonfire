@@ -1943,7 +1943,11 @@ type Rewind struct {
 	Prompt string `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Skip   uint32 `protobuf:"varint,3,opt,name=skip,proto3" json:"skip,omitempty"`
 	// Put the files the agent changed since then back too, if it can.
-	RestoreCode   bool `protobuf:"varint,4,opt,name=restore_code,json=restoreCode,proto3" json:"restore_code,omitempty"`
+	RestoreCode bool `protobuf:"varint,4,opt,name=restore_code,json=restoreCode,proto3" json:"restore_code,omitempty"`
+	// The turn the message opened: once the agent went back, the hub marks
+	// it and the ones after abandoned rather than wait for the agent's next
+	// record.
+	TurnId        string `protobuf:"bytes,5,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2004,6 +2008,13 @@ func (x *Rewind) GetRestoreCode() bool {
 		return x.RestoreCode
 	}
 	return false
+}
+
+func (x *Rewind) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
 }
 
 type Rewound struct {
@@ -4003,12 +4014,13 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x05index\x18\x03 \x01(\rR\x05index\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\"'\n" +
 	"\x11QueueActionResult\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text\"\x89\x01\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"\xa2\x01\n" +
 	"\x06Rewind\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x16\n" +
 	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x12\n" +
 	"\x04skip\x18\x03 \x01(\rR\x04skip\x12!\n" +
-	"\frestore_code\x18\x04 \x01(\bR\vrestoreCode\".\n" +
+	"\frestore_code\x18\x04 \x01(\bR\vrestoreCode\x12\x17\n" +
+	"\aturn_id\x18\x05 \x01(\tR\x06turnId\".\n" +
 	"\aRewound\x12#\n" +
 	"\rcode_restored\x18\x01 \x01(\bR\fcodeRestored\"d\n" +
 	"\bSendKeys\x120\n" +

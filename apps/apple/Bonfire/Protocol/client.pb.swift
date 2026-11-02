@@ -811,6 +811,11 @@ public nonisolated struct Bonfire_V1_Rewind: Sendable {
   /// Put the files the agent changed since then back too, if it can.
   public var restoreCode: Bool = false
 
+  /// The turn the message opened: once the agent went back, the hub marks
+  /// it and the ones after abandoned rather than wait for the agent's next
+  /// record.
+  public var turnID: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2659,7 +2664,7 @@ nonisolated extension Bonfire_V1_QueueActionResult: SwiftProtobuf.Message, Swift
 
 nonisolated extension Bonfire_V1_Rewind: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Rewind"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}prompt\0\u{1}skip\0\u{3}restore_code\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}prompt\0\u{1}skip\0\u{3}restore_code\0\u{3}turn_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2671,6 +2676,7 @@ nonisolated extension Bonfire_V1_Rewind: SwiftProtobuf.Message, SwiftProtobuf._M
       case 2: try { try decoder.decodeSingularStringField(value: &self.prompt) }()
       case 3: try { try decoder.decodeSingularUInt32Field(value: &self.skip) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.restoreCode) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.turnID) }()
       default: break
       }
     }
@@ -2693,6 +2699,9 @@ nonisolated extension Bonfire_V1_Rewind: SwiftProtobuf.Message, SwiftProtobuf._M
     if self.restoreCode != false {
       try visitor.visitSingularBoolField(value: self.restoreCode, fieldNumber: 4)
     }
+    if !self.turnID.isEmpty {
+      try visitor.visitSingularStringField(value: self.turnID, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2701,6 +2710,7 @@ nonisolated extension Bonfire_V1_Rewind: SwiftProtobuf.Message, SwiftProtobuf._M
     if lhs.prompt != rhs.prompt {return false}
     if lhs.skip != rhs.skip {return false}
     if lhs.restoreCode != rhs.restoreCode {return false}
+    if lhs.turnID != rhs.turnID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

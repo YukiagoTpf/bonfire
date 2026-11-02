@@ -412,7 +412,7 @@ Claude 的对话记录是一棵树：每条记录写着父记录（`parentUuid`�
 | hub | 每一轮记下它从对话记录哪里开始（`Turn.source_from`）。收到 `branch`，把开始位置落在那一段里的轮标成 `abandoned`（本次报告里的和存着的都看），推 `TurnUpdate`。被撤掉的轮的回答不算「最后一句」 |
 | 客户端 | 不显示 `abandoned` 的轮，看图时也不翻它们的图 |
 
-**从这里重来**（2026-11-02，只有 Claude）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」。`Rewind{session, prompt, skip, restore_code}`，应答 `Rewound{code_restored}`。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒。
+**从这里重来**（2026-11-02，只有 Claude）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」。`Rewind{session, prompt, skip, restore_code, turn_id}`，应答 `Rewound{code_restored}`。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒；成功后马上把 `turn_id` 那一轮和之后的标成 `abandoned`，不等 Claude 写下一条记录。
 
 1. 和发消息一样先查：agent 空闲、没有对话框、输入框是空的，否则拒绝（`busy`、`dialog_open`、`input_draft`）。
 2. 打 `/rewind`，出来一列说过的话，最新的在下面，选中的是最底下的「(current)」。

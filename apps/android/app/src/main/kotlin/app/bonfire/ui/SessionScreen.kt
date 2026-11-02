@@ -224,7 +224,7 @@ fun SessionScreen(
         val first = { s: String -> s.trim().substringBefore('\n') }
         // Later turns with the same words, to tell them apart.
         val skip = model.view.value.turns.count { it.seq_from > t.seq_from && !it.abandoned && first(it.prompt) == first(t.prompt) }
-        val msg = model.rewind(t.prompt, skip, code).fold(
+        val msg = model.rewind(t, skip, code).fold(
             { r ->
                 draft = if (draft.isEmpty()) t.prompt else draft + "\n" + t.prompt
                 "已回到这句话之前，这句话放回输入框了" + if (code && !r.code_restored) "（这一段没有可回退的代码）" else ""

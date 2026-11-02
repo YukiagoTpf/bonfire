@@ -187,7 +187,11 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_QueueAction:
 		return h.queueAction(b.QueueAction.GetSession(), req, callTimeout)
 	case *pb.Envelope_Rewind:
-		return h.queueAction(b.Rewind.GetSession(), req, rewindTimeout)
+		reply, err := h.queueAction(b.Rewind.GetSession(), req, rewindTimeout)
+		if err == nil && b.Rewind.GetTurnId() != "" {
+			h.abandonFrom(b.Rewind.GetSession(), b.Rewind.GetTurnId())
+		}
+		return reply, err
 	case *pb.Envelope_Interrupt:
 		return h.forwardSession(b.Interrupt.GetSession(), req)
 	case *pb.Envelope_SetSessionOptions:

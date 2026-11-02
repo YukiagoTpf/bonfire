@@ -58,3 +58,29 @@ func TestBranchAbandonsTurns(t *testing.T) {
 		}
 	}
 }
+
+func TestRewindFromThePhone(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
+	var items []*pb.Item
+	for i, p := range []string{"one", "two", "three"} {
+		items = append(items, turnAt(int64(100*(i+1)), p, "answer "+p)...)
+	}
+	feedSession(t, d, items, "", "1")
+	turns, _ := th.store.Turns(th.skey("claude:a"), 0, 10)
+
+	// Back to before "two": it and "three" go at once, before the agent
+	// writes anything.
+	c := th.client(t, pb.DeviceRole_DEVICE_ROLE_LIMITED)
+	ref := &pb.SessionRef{MachineId: th.dev.ID, EnvId: "native", SessionId: "claude:a"}
+	if _, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, Prompt: "two", TurnId: turns[1].TurnId}}}); err != nil {
+		t.Fatal(err)
+	}
+	turns, _ = th.store.Turns(th.skey("claude:a"), 0, 10)
+	for i, want := range []bool{false, true, true} {
+		if turns[i].Abandoned != want {
+			t.Fatalf("turn %d (%q) abandoned %v", i, turns[i].Prompt, turns[i].Abandoned)
+		}
+	}
+}

@@ -265,7 +265,7 @@ struct SessionView: View {
         let first = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")[0] }
         let skip = model.turns.filter { $0.seqFrom > t.seqFrom && !$0.abandoned && first($0.prompt) == first(t.prompt) }.count
         Task {
-            let (done, error) = await model.rewind(prompt: t.prompt, skip: skip, restoreCode: code)
+            let (done, error) = await model.rewind(t, skip: skip, restoreCode: code)
             if error == nil {
                 draft = draft.isEmpty ? t.prompt : draft + "\n" + t.prompt
             }

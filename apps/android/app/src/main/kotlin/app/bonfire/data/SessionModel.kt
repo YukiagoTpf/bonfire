@@ -261,8 +261,11 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     }
 
     /** Goes back to before one of the user's messages (docs/protocol.md §6.6). */
-    suspend fun rewind(prompt: String, skip: Int, restoreCode: Boolean): Result<Rewound> = try {
-        val r = link.call(Envelope(rewind = Rewind(session = ref, prompt = prompt, skip = skip, restore_code = restoreCode)), timeoutMs = 100_000)
+    suspend fun rewind(t: Turn, skip: Int, restoreCode: Boolean): Result<Rewound> = try {
+        val r = link.call(
+            Envelope(rewind = Rewind(session = ref, prompt = t.prompt, skip = skip, restore_code = restoreCode, turn_id = t.turn_id)),
+            timeoutMs = 100_000,
+        )
         Result.success(r.rewound ?: Rewound())
     } catch (e: HubError) {
         Result.failure(Exception(if (e.code == "not_found") "agent 的列表里找不到这句话" else reason(e)))

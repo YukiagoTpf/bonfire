@@ -161,6 +161,9 @@ func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		f.focuses <- fs
 		return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
 	}
+	if req.GetRewind() != nil {
+		return &pb.Envelope{Body: &pb.Envelope_Rewound{Rewound: &pb.Rewound{}}}, nil
+	}
 	if req.GetUpdateDaemon() != nil {
 		return &pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: &pb.UpdateStarted{Build: 141, Message: "updating to build 141"}}}, nil
 	}

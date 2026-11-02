@@ -274,6 +274,10 @@ message Rewind {
   uint32 skip = 3;
   // Put the files the agent changed since then back too, if it can.
   bool restore_code = 4;
+  // The turn the message opened: once the agent went back, the hub marks
+  // it and the ones after abandoned rather than wait for the agent's next
+  // record.
+  string turn_id = 5;
 }
 
 message Rewound {

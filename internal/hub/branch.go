@@ -33,6 +33,52 @@ func sourceOffset(src string) (int64, bool) {
 	return off, err == nil
 }
 
+// abandonFrom marks a turn and the ones after it abandoned, once the agent
+// went back to before it from the phone.
+func (h *Hub) abandonFrom(ref *pb.SessionRef, turnID string) {
+	skey := sessionKey(ref)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[skey]
+	if s == nil || h.streamLocked(skey, s) != nil {
+		return
+	}
+	var gone []*pb.Turn
+	for before := uint64(0); ; {
+		page, err := h.store.Turns(skey, before, 20)
+		if err != nil || len(page) == 0 {
+			return // no such turn
+		}
+		at := slices.IndexFunc(page, func(t *pb.Turn) bool { return t.TurnId == turnID })
+		from := 0
+		if at >= 0 {
+			from = at
+		}
+		for _, t := range page[from:] {
+			if !t.Abandoned {
+				t.Abandoned = true
+				t.Rev++
+				gone = append(gone, t)
+			}
+		}
+		if at >= 0 {
+			break
+		}
+		before = page[0].SeqFrom
+	}
+	if s.fold != nil && s.fold.cur != nil && slices.ContainsFunc(gone, func(t *pb.Turn) bool { return t.TurnId == s.fold.cur.TurnId }) {
+		s.fold.cur.Abandoned = true
+	}
+	slices.SortFunc(gone, func(a, b *pb.Turn) int { return int(a.SeqFrom) - int(b.SeqFrom) })
+	if err := h.store.AppendItems(skey, false, nil, gone, s.stream); err != nil {
+		h.log.Warn("marking turns left behind failed", "session", skey, "err", err)
+		return
+	}
+	if len(gone) > 0 && len(s.subs) > 0 {
+		s.pushLocked(&pb.Envelope{Body: &pb.Envelope_TurnUpdate{TurnUpdate: &pb.TurnUpdate{Session: ref, Turns: cloneTurns(gone)}}})
+	}
+}
+
 // abandonLocked marks the turns the cuts left behind, among those of this
 // report and (with stored) the latest stored, and returns the stored ones it
 // changed.

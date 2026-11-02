@@ -424,6 +424,19 @@ Claude 的对话记录是一棵树：每条记录写着父记录（`parentUuid`�
 - Codex（空输入框按两次 Esc）、Pi（`/tree`）还没做，回 `unsupported`，App 菜单里也没有。
 - Claude 只能回退用 Edit、Write 这类工具改的文件，用 Bash 或手动改的不管（确认页上也这么写）。
 
+### 6.7 后台任务
+
+agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor），会话摘要里列在 `background`：最近 20 个，先丢已经结束的。
+
+| 谁 | 做什么 |
+| --- | --- |
+| daemon | Claude 的任务通知（`<task-notification>`）报成 `task_notification` 条目，正文是它的 `<summary>`，`tool_use_id` 是启动它的那次工具调用，失败时带 `is_error`。一轮结束后才收下的报成 `notice`（对话里显示「后台任务」）；干活中途收下的（`queued_command` 附件）报成 `marker`，不显示 |
+| hub | 工具结果里出现下面这些话，就算这次调用启动了后台任务，说明取调用的 `description`，没有就用命令：<br>- `Command running in background with ID:`（`run_in_background`）；<br>- `moved to the background (ID:`（Ctrl+B，或者第 6.5 节的立即发送）；<br>- `Monitor started (task`；<br>- `Async agent launched successfully`（后台子 agent）。<br>收到同一个 `tool_use_id` 的通知就结束：`failed`（带 `is_error`）、`stopped`（总结里有 killed、stopped）或 `completed`。对话记录被改写时清空 |
+| 客户端 | 有在跑的（会话还在运行）就在控制条上显示「后台 N」，点开列出在跑的和结束了的：说明、种类、跑了多久或结束的时间、结束时的总结 |
+
+- 2026-11-02 实测的说法（Claude Code 2.1.308）。hub 开始跟这个会话之前就在跑的任务，看不到开始，也就不列。
+- 还不能在手机上停掉后台任务。
+
 ## 7. 交互
 
 需要人处理的事统称交互（`Interaction`）。不管它来自 hook 还是读屏，客户端看到的都是同一种结构。

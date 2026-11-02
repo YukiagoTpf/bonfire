@@ -20,6 +20,7 @@ struct ControlBar: View {
     let model: SessionModel
     @State private var models = false
     @State private var showUsage = false
+    @State private var showBackground = false
     @State private var changing = false
     @State private var error: String?
     @State private var done = 0
@@ -86,6 +87,19 @@ struct ControlBar: View {
                             .buttonStyle(.plain)
                             .popover(isPresented: $showUsage) {
                                 UsagePanel(session: s, usage: usage, model: model)
+                                    .presentationCompactAdaptation(.sheet)
+                                    .presentationDetents([.medium, .large])
+                            }
+                        }
+                        // What it left running (docs/protocol.md §6.7).
+                        let running = s.hostStatus == .notRunning ? 0 : s.background.filter { $0.state == "running" }.count
+                        if running > 0 {
+                            Button { showBackground = true } label: {
+                                Chip(symbol: "gearshape.2", text: "后台 \(running)")
+                            }
+                            .buttonStyle(.plain)
+                            .popover(isPresented: $showBackground) {
+                                BackgroundPanel(session: s)
                                     .presentationCompactAdaptation(.sheet)
                                     .presentationDetents([.medium, .large])
                             }
@@ -316,6 +330,62 @@ struct ModelPanel: View {
 }
 
 /// The context with a way to compact it, and the accounts' limits.
+/// What the agent runs in the background, running ones first.
+struct BackgroundPanel: View {
+    let session: SessionSummary
+
+    var body: some View {
+        let tasks = session.background
+        let running = tasks.filter { $0.state == "running" }.reversed()
+        let done = tasks.filter { $0.state != "running" }.reversed()
+        NavigationStack {
+            List {
+                if !running.isEmpty {
+                    Section("在跑") { ForEach(Array(running), id: \.toolUseID) { row($0) } }
+                }
+                if !done.isEmpty {
+                    Section("结束了") { ForEach(Array(done), id: \.toolUseID) { row($0) } }
+                }
+            }
+            .navigationTitle("后台任务")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func row(_ t: Bonfire_V1_BackgroundTask) -> some View {
+        let (symbol, kind): (String, String) = switch t.kind {
+        case "shell": ("terminal", "命令")
+        case "agent": ("person.2", "子 agent")
+        case "monitor": ("eye", "监视")
+        default: ("gearshape", t.kind)
+        }
+        let when = t.state == "running" ? "已跑 " + elapsed(since: t.startedAtMs) : ago(t.endedAtMs)
+        let tone: Color = switch t.state {
+        case "failed": StateTone.needsYou.text
+        case "running": StateTone.working.text
+        default: .secondary
+        }
+        return VStack(alignment: .leading, spacing: 3) {
+            Label(t.description_p.isEmpty ? kind : t.description_p, systemImage: symbol).lineLimit(2)
+            Text([kind, stateWord(t.state), when].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.footnote).foregroundStyle(tone)
+            if !t.summary.isEmpty, t.state != "running" {
+                Text(t.summary).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+
+    private func stateWord(_ s: String) -> String {
+        switch s {
+        case "running": "在跑"
+        case "completed": "完成"
+        case "failed": "失败"
+        case "stopped": "停了"
+        default: s
+        }
+    }
+}
+
 struct UsagePanel: View {
     let session: SessionSummary
     let usage: AgentUsage?

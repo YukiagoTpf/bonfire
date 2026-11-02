@@ -159,6 +159,14 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 			if text := unwrapPasted(promptText(a.Prompt)); text != "" {
 				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, Queued: true})
 			}
+		} else if a != nil && a.Type == "queued_command" {
+			// A background task ended while Claude worked: taken in
+			// mid-turn, not shown, but its task is over.
+			if text := promptText(a.Prompt); strings.HasPrefix(strings.TrimSpace(text), "<task-notification>") {
+				it := taskNotice(text)
+				it.Kind = pb.ItemKind_ITEM_KIND_MARKER
+				add(it)
+			}
 		}
 	case "user":
 		// The summary Claude writes after compacting is for the model; the
@@ -288,7 +296,7 @@ func parseUser(r *record, add func(*pb.Item)) {
 		s = unwrapPasted(s)
 		switch {
 		case r.TurnOrigin == "task_notification":
-			it := notice("task_notification", stripTags(s))
+			it := taskNotice(s)
 			it.TurnStart = true
 			add(it)
 		case strings.HasPrefix(s, interruptedPrefix):
@@ -529,6 +537,27 @@ var (
 )
 
 func stripTags(s string) string { return strings.TrimSpace(tagRe.ReplaceAllString(s, "")) }
+
+// taskNotice reads a background task's notification: the agent's summary
+// of how it ended, the tool call that started it (tool_use_id), and
+// whether it failed (docs/protocol.md §6.7).
+func taskNotice(s string) *pb.Item {
+	tag := func(name string) string {
+		_, rest, ok := strings.Cut(s, "<"+name+">")
+		if !ok {
+			return ""
+		}
+		v, _, _ := strings.Cut(rest, "</"+name+">")
+		return strings.TrimSpace(v)
+	}
+	it := notice("task_notification", tag("summary"))
+	if it.Text == "" {
+		it.Text = stripTags(s)
+	}
+	it.ToolUseId = tag("tool-use-id")
+	it.IsError = tag("status") == "failed"
+	return it
+}
 
 func slashCommand(s string) string {
 	name := ""

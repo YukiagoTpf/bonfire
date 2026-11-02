@@ -28,6 +28,8 @@ type folder struct {
 	// a hub restart a running turn starts again from nothing here.
 	open    []*pb.Item
 	pending map[string]*pb.FileEdit
+	// Background tasks started in the items of the latest apply.
+	started []*pb.BackgroundTask
 }
 
 func (f *folder) clone() *folder {
@@ -41,6 +43,7 @@ func (f *folder) clone() *folder {
 // apply folds items (seq already assigned) and returns the turns that
 // changed, oldest first, and whether any turn ended.
 func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
+	f.started = nil
 	mark := func(t *pb.Turn) {
 		if len(changed) == 0 || changed[len(changed)-1] != t {
 			changed = append(changed, t)
@@ -107,6 +110,13 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			}
 		}
 		addStep(t, it, lastTS(t))
+		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT && it.ToolUseId != "" {
+			if i := slices.IndexFunc(f.open, func(c *pb.Item) bool { return c.ToolUseId == it.ToolUseId }); i >= 0 {
+				if bg := backgroundStart(f.open[i], it); bg != nil {
+					f.started = append(f.started, bg)
+				}
+			}
+		}
 		f.track(t, it)
 		switch {
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_ASSISTANT:

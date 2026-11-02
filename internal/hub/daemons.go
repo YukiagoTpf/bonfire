@@ -431,9 +431,11 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	if r.Rewritten {
 		sum.LastText = ""
 		sum.Queued = nil
+		sum.Background = nil
 		sum.Compactions, sum.CostUsd = 0, 0
 	}
 	sum.Queued = applyQueue(sum.Queued, items)
+	sum.Background = applyBackground(sum.Background, fold.started, items)
 	applyMeta(sum, r.Meta, items)
 	var changed []proto.Message
 	if m := h.machines[d.dev.ID]; m != nil && mergeQuotas(m, r.Meta.GetQuotas()) {

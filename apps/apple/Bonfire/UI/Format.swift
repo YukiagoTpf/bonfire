@@ -41,6 +41,16 @@ extension Bonfire_V1_SessionSummary {
 
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
+/// "不到 1 分钟", "5 分钟", "2 小时 10 分".
+func elapsed(since ms: Int64, now: Int64 = nowMs()) -> String {
+    let s = max(0, (now - ms) / 1000)
+    switch s {
+    case ..<60: return "不到 1 分钟"
+    case ..<3600: return "\(s / 60) 分钟"
+    default: return "\(s / 3600) 小时 \(s % 3600 / 60) 分"
+    }
+}
+
 /// "刚刚", "5 分钟前", "3 小时前", "2 天前".
 func ago(_ ms: Int64, now: Int64 = nowMs()) -> String {
     if ms <= 0 { return "" }

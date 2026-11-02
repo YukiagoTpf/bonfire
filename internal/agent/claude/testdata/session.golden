@@ -39,6 +39,7 @@ MARKER      SYSTEM    notice=queue_add "and make it smaller"
 MARKER      SYSTEM    notice=queue_add "also check the logs"
 MARKER      SYSTEM    notice=queue_take "and make it smaller"
 TEXT        USER      +queued "and make it smaller"
+MARKER      SYSTEM    notice=task_notification "b1"
 TOOL_RESULT USER      id=…lu_img
 IMAGE       USER      id=…lu_img image=image/png
 MARKER      SYSTEM    notice=queue_take "also check the logs"

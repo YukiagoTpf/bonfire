@@ -30,10 +30,13 @@ import androidx.compose.material.icons.rounded.DoNotTouch
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -76,7 +79,9 @@ import app.bonfire.ui.theme.text
 import app.bonfire.ui.theme.tint
 import bonfire.v1.Account
 import bonfire.v1.AgentUsage
+import bonfire.v1.BackgroundTask
 import bonfire.v1.Compaction
+import bonfire.v1.HostStatus
 import bonfire.v1.ModelOption
 import bonfire.v1.Quota
 import bonfire.v1.SessionState
@@ -107,6 +112,7 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
     val haptics = LocalHapticFeedback.current
     var models by remember { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
+    var backgroundOpen by remember { mutableStateOf(false) }
     var efforts by remember { mutableStateOf(false) }
     var modesOpen by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
@@ -213,7 +219,15 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
                     Chip(Icons.Rounded.Compress, "压缩", tint = StatePalette.needsYou.text(), enabled = !changing) { compact() }
                 }
             }
+            // What it left running (docs/protocol.md §6.7).
+            val running = if (s.host_status == HostStatus.HOST_STATUS_NOT_RUNNING) 0 else s.background.count { it.state == "running" }
+            if (running > 0) Chip(Icons.Rounded.Settings, "后台 $running") { backgroundOpen = true }
             if (changing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = p.textTertiary)
+        }
+    }
+    if (backgroundOpen) {
+        ModalBottomSheet(onDismissRequest = { backgroundOpen = false }, containerColor = p.card) {
+            BackgroundPanel(s)
         }
     }
     if (models) {
@@ -358,6 +372,61 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
 }
 
 /** The context with a way to compact it, and the accounts' limits. */
+/** What the agent runs in the background, running ones first. */
+@Composable
+private fun BackgroundPanel(s: SessionSummary) {
+    val p = palette
+    val running = s.background.filter { it.state == "running" }.reversed()
+    val done = s.background.filter { it.state != "running" }.reversed()
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
+            .padding(start = Space.xl, end = Space.xl, bottom = Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.l),
+    ) {
+        Text("后台任务", style = MaterialTheme.typography.titleMedium, color = p.text)
+        for ((title, list) in listOf("在跑" to running, "结束了" to done)) {
+            if (list.isEmpty()) continue
+            Text(title, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+            for (t in list) BackgroundRow(t)
+        }
+    }
+}
+
+@Composable
+private fun BackgroundRow(t: BackgroundTask) {
+    val p = palette
+    val (icon, kind) = when (t.kind) {
+        "shell" -> Icons.Rounded.Terminal to "命令"
+        "agent" -> Icons.Rounded.Groups to "子 agent"
+        "monitor" -> Icons.Rounded.Visibility to "监视"
+        else -> Icons.Rounded.Settings to t.kind
+    }
+    val state = when (t.state) {
+        "running" -> "在跑"
+        "completed" -> "完成"
+        "failed" -> "失败"
+        "stopped" -> "停了"
+        else -> t.state
+    }
+    val now = System.currentTimeMillis()
+    val whenText = if (t.state == "running") "已跑 " + duration(now - t.started_at_ms) else ago(t.ended_at_ms)
+    val tone = when (t.state) {
+        "failed" -> StatePalette.needsYou.text()
+        "running" -> StatePalette.working.text()
+        else -> p.textSecondary
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Icon(icon, null, tint = p.textSecondary, modifier = Modifier.size(20.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(t.description.ifBlank { kind }, style = MaterialTheme.typography.bodyMedium, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOf(kind, state, whenText).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = tone)
+            if (t.summary.isNotBlank() && t.state != "running") {
+                Text(t.summary, style = MaterialTheme.typography.labelMedium, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 @Composable
 private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, model: SessionModel, close: () -> Unit) {
     val p = palette

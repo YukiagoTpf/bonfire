@@ -208,7 +208,27 @@ message SessionSummary {
   // sent yet, so another device goes on with it (docs/architecture.md
   // §8.6). Unset: none was ever saved.
   Draft draft = 35;
+  // What the agent runs in the background: shell commands, subagents,
+  // monitors; the latest 20, running ones first kept (docs/protocol.md
+  // §6.7).
+  repeated BackgroundTask background = 36;
   uint64 rev = 31;
+}
+
+message BackgroundTask {
+  // The tool call that started it; its end names the same.
+  string tool_use_id = 1;
+  // "shell", "agent", "monitor", or the tool's name.
+  string kind = 2;
+  // What it is, as the agent described it, else the command.
+  string description = 3;
+  int64 started_at_ms = 4;
+  // "running", "completed", "failed", "stopped".
+  string state = 5;
+  int64 ended_at_ms = 6;
+  // How it ended, in the agent's words: Background command "..." completed
+  // (exit code 0).
+  string summary = 7;
 }
 
 // A message being written on a device (docs/protocol.md §8.4). Empty text:

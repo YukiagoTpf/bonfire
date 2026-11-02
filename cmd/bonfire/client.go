@@ -46,7 +46,7 @@ const clientUsage = `client commands (after "bonfire kindle -device"):
 <session> is a session id, a prefix of the agent's session id, or part of
 the title. Answers: a question takes one label (or free text) per question;
 a plan "approve [auto|accept-edits|default|bypass]" or "reject <feedback>";
-a permission "allow", "always" or "deny [message]"; a terminal dialog the
+a permission "allow", "session", "always" or "deny [reason]"; a terminal dialog the
 option number, plus text for a type-in option. "handback" leaves any card
 to the computer.
 `
@@ -320,6 +320,12 @@ func printCard(ix *pb.Interaction) {
 		fmt.Printf("    plan:\n%s\n", indent(short(c.Plan.PlanMarkdown, 600), "      "))
 	case *pb.Interaction_Permission:
 		fmt.Printf("    %s: %s\n", c.Permission.ToolName, short(c.Permission.Summary, 120))
+		if c.Permission.Reason != "" {
+			fmt.Printf("    %s\n", short(c.Permission.Reason, 200))
+		}
+		for _, g := range c.Permission.Grants {
+			fmt.Printf("      %s: %s\n", strings.ToLower(strings.TrimPrefix(g.Scope.String(), "PERMISSION_SCOPE_")), g.Note)
+		}
 	case *pb.Interaction_Dialog:
 		d := c.Dialog
 		if d.Header != "" {
@@ -759,12 +765,18 @@ func resolution(ix *pb.Interaction, args []string) (*pb.Resolution, error) {
 		switch args[0] {
 		case "allow":
 			d.Allow = true
-		case "always":
+		case "session":
 			d.Allow, d.Scope = true, pb.PermissionScope_PERMISSION_SCOPE_SESSION
+		case "always":
+			// Cards without an "always" (Claude's) take it as this session.
+			d.Allow, d.Scope = true, pb.PermissionScope_PERMISSION_SCOPE_SESSION
+			if slices.Contains(c.Permission.GetScopes(), pb.PermissionScope_PERMISSION_SCOPE_ALWAYS) {
+				d.Scope = pb.PermissionScope_PERMISSION_SCOPE_ALWAYS
+			}
 		case "deny":
 			d.Message = strings.Join(args[1:], " ")
 		default:
-			return nil, errors.New(`a permission takes "allow", "always" or "deny [message]"`)
+			return nil, errors.New(`a permission takes "allow", "session", "always" or "deny [reason]"`)
 		}
 		return &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: d}}, nil
 	case *pb.Interaction_Dialog:

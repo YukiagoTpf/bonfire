@@ -37,6 +37,17 @@ func TestResolution(t *testing.T) {
 	if p := r.GetPermission(); !p.Allow || p.Scope != pb.PermissionScope_PERMISSION_SCOPE_SESSION {
 		t.Fatalf("permission %v", p)
 	}
+	// Codex keeps a rule for good.
+	codexPerm := &pb.Interaction{Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+		Scopes: []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_ONCE, pb.PermissionScope_PERMISSION_SCOPE_ALWAYS}}}}
+	r, _ = resolution(codexPerm, []string{"always"})
+	if p := r.GetPermission(); !p.Allow || p.Scope != pb.PermissionScope_PERMISSION_SCOPE_ALWAYS {
+		t.Fatalf("permission %v", p)
+	}
+	r, _ = resolution(codexPerm, []string{"deny", "not", "there"})
+	if p := r.GetPermission(); p.Allow || p.Message != "not there" {
+		t.Fatalf("permission %v", p)
+	}
 	dlg := &pb.Interaction{Content: &pb.Interaction_Dialog{Dialog: &pb.Dialog{Rev: "r1", Options: []*pb.DialogOption{{Key: "1", Label: "Yes"}, {Key: "2", Label: "No"}}}}}
 	r, _ = resolution(dlg, []string{"no"})
 	if d := r.GetDialog(); d.OptionKey != "2" || d.Rev != "r1" {

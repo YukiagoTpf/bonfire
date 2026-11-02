@@ -1,0 +1,30 @@
+package app.bonfire.ui
+
+import bonfire.v1.Interaction
+import bonfire.v1.PermissionGrant
+import bonfire.v1.PermissionRequest
+import bonfire.v1.PermissionScope
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class CardsTest {
+    @Test
+    fun codexPermissionOffersWhatItSays() {
+        // Codex: once, or always for a command prefix (docs/protocol.md §7.3).
+        val p = PermissionRequest(
+            tool_name = "exec", summary = "npm test",
+            scopes = listOf(PermissionScope.PERMISSION_SCOPE_ONCE, PermissionScope.PERMISSION_SCOPE_ALWAYS),
+            grants = listOf(PermissionGrant(scope = PermissionScope.PERMISSION_SCOPE_ALWAYS, note = "以 `npm test` 开头的命令以后都不再问")),
+        )
+        val quick = quickAnswers(Interaction(permission = p))
+        assertEquals(listOf("允许", "总是允许", "拒绝"), quick.map { it.label })
+        assertEquals(PermissionScope.PERMISSION_SCOPE_ALWAYS, quick[1].resolution.permission!!.scope)
+    }
+
+    @Test
+    fun claudePermissionKeepsThisSession() {
+        val p = PermissionRequest(tool_name = "Bash", scopes = listOf(PermissionScope.PERMISSION_SCOPE_ONCE, PermissionScope.PERMISSION_SCOPE_SESSION))
+        assertEquals(listOf("允许", "本会话都允许", "拒绝"), quickAnswers(Interaction(permission = p)).map { it.label })
+        assertEquals("", permissionGrants(p).single().note)
+    }
+}

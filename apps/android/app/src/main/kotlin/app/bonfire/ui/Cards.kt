@@ -48,6 +48,8 @@ import bonfire.v1.Answers
 import bonfire.v1.DialogChoice
 import bonfire.v1.Interaction
 import bonfire.v1.PermissionDecision
+import bonfire.v1.PermissionGrant
+import bonfire.v1.PermissionRequest
 import bonfire.v1.PermissionScope
 import bonfire.v1.PlanDecision
 import bonfire.v1.PlanMode
@@ -66,8 +68,8 @@ fun quickAnswers(ix: Interaction): List<QuickAnswer> {
         val out = mutableListOf(
             QuickAnswer("允许", Resolution(permission = PermissionDecision(allow = true, scope = PermissionScope.PERMISSION_SCOPE_ONCE)), primary = true),
         )
-        if (PermissionScope.PERMISSION_SCOPE_SESSION in p.scopes) {
-            out += QuickAnswer("本会话都允许", Resolution(permission = PermissionDecision(allow = true, scope = PermissionScope.PERMISSION_SCOPE_SESSION)))
+        for (g in permissionGrants(p)) {
+            out += QuickAnswer(grantLabel(g.scope), Resolution(permission = PermissionDecision(allow = true, scope = g.scope)))
         }
         out += QuickAnswer("拒绝", Resolution(permission = PermissionDecision(allow = false)))
         return out
@@ -96,6 +98,17 @@ fun quickAnswers(ix: Interaction): List<QuickAnswer> {
     }
     return emptyList()
 }
+
+/**
+ * The ways a permission card allows beyond once, each with what it lets
+ * through. Claude's "this session" comes without a note.
+ */
+fun permissionGrants(p: PermissionRequest): List<PermissionGrant> = p.grants.ifEmpty {
+    if (PermissionScope.PERMISSION_SCOPE_SESSION in p.scopes) listOf(PermissionGrant(scope = PermissionScope.PERMISSION_SCOPE_SESSION)) else emptyList()
+}
+
+/** A way to allow, in our words; its note says what it lets through. */
+fun grantLabel(scope: PermissionScope) = if (scope == PermissionScope.PERMISSION_SCOPE_ALWAYS) "总是允许" else "本会话都允许"
 
 private const val RECOMMENDED = "(Recommended)"
 
@@ -195,6 +208,10 @@ fun NeedsYouCard(
                     cardText(ix), style = Mono, maxLines = 6, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m + Space.xxs),
                 )
+                // What "always" lets through, before anyone taps it.
+                for (g in ix.permission!!.grants) {
+                    Text("${grantLabel(g.scope)}：${g.note}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
             } else {
                 Text(cardText(ix), style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
             }

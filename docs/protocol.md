@@ -388,7 +388,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 
 - 「收下」认不上（比如对话记录读到一半才开始跟）时，`queue_take` 找不到对应的消息就不管，不会出错；会话结束时队列清空。
 - Claude Code 把排队写进对话记录（`queue-operation` 记录和 `queued_command` 附件）。后台任务的通知也走这个队列，不算。
-- Codex 不记排队。干活时按回车的话（「引导」）在被收下时记成同一轮里的又一条用户消息，没有标记。daemon 跟着 `task_started`、`task_complete` 数：一轮里第二条起的用户消息带 `queued`，hub 就记进 `interjections`。Codex 提问后用户的回答（`<send_user_message_question_reply>` 加 JSON）也这样报，正文改成「「问题」+ 换行 + 回答」。
+- Codex 不记排队。干活时按回车的话（「引导」）在被收下时记成同一轮里的又一条用户消息，没有标记。daemon 跟着 `task_started`、`task_complete` 数：一轮里第二条起的用户消息带 `queued`，hub 就记进 `interjections`。Codex 提问后用户的回答（`<send_user_message_question_reply>` 加 JSON，第 7.3 节）也这样报，正文改成「「问题」+ 换行 + 回答」。
 - Codex、Pi 的排队看不到：App 在 agent 干活时发出一条消息后，自己在底部先显示一个「排队中」气泡，等它出现在某一轮里（成了中途补充，或者下一轮的提问）就去掉；agent 停下 15 秒后还没出现也去掉。
 - Claude 的排队记录（2.1.308 实测）：
   - `enqueue`：进队；
@@ -468,7 +468,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `id` | 由 daemon 确定性地生成：同一件事重报多次，id 也相同 |
 | `session_id` | |
 | `kind` | `question`（提问）、`plan`（计划审批）、`permission`（权限）、`dialog`（读屏解析出来的终端对话框） |
-| `via` | `hook` 或 `screen`，只给排查问题用，客户端不按它分支 |
+| `via` | `hook`、`screen` 或 `transcript`（等在对话记录里的提问，第 7.3 节），只给排查问题用，客户端不按它分支 |
 | `state` | `pending`、`resolved`、`expired`、`cancelled`、`handed_back`（交回终端了） |
 | `created_at`、`expires_at` | |
 | `resolved_by` | 设备 id、设备名、时间。在电脑上答的，设备 id 是 `local` |
@@ -480,7 +480,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | --- | --- |
 | `question` | `questions[]`，每题有 `header`、`question`、`multi_select`、`options[]`（`label`、`description`） |
 | `plan` | `plan_markdown` |
-| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本）、`scopes`（agent 支持「本会话总是允许」时才有） |
+| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`；`note` 写明放行什么，卡片原样显示；`agent_label` 是 agent 自己的说法。agent 不说时为空，比如 Claude 的「本会话」） |
 | `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示） |
 
 ### 7.2 回答
@@ -491,7 +491,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | --- | --- |
 | `answers` | 每题选中的 label（多选可以选多个），或者自己填的文字 |
 | `plan` | `approve`；批准时带 `mode`（自动执行 / 自动接受编辑 / 逐个确认）；打回时带 `feedback` |
-| `permission` | `allow`；`scope`（`once` / `session`）；拒绝时可以带 `message` |
+| `permission` | `allow`；`scope`（`once` / `session` / `always`：`always` 是以后的会话也算，agent 记成规则）；拒绝时可以带 `message`（理由） |
 | `dialog` | `option_key`；选的是输入框时带 `text`；还有当时看到的 `rev` |
 | `hand_back` | 交回电脑上的终端处理 |
 
@@ -503,6 +503,64 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 - `expired`：交互已经过期，或者已经交回终端了。
 
 **谁先答算谁的**：hub 按交互 id 做一次比较并交换（compare-and-swap），只有第一个回答生效，并转给 daemon。daemon 那边同一个交互也只执行一次。
+
+### 7.3 Codex 的卡片
+
+2026-11-03 起（Codex 0.166 实测）。Codex 不注入 hook（`architecture.md` 第 5.3 节），卡片从屏幕和对话记录来：
+
+| 来源 | 怎么认 | 卡片 | 怎么答 |
+| --- | --- | --- | --- |
+| 审批（跑命令、改文件、联网、授权、MCP） | 读屏：底部带底色的面板，问题是 Codex 固定的几句，如「Would you like to run the following command?」 | `permission` | 按键 |
+| Plan 模式的提问（`request_user_input`） | 读屏：「Question 1/2」开头的面板 | `question`，一题一张 | 按键 |
+| 异步提问（`request_user_input_async`） | 对话记录 | `question`，一次问的几题一张 | 发一条消息，用 Codex 自己的回复格式 |
+| 其它（「Implement this plan?」、选择器……） | 读屏 | `dialog`，选项带右边那列说明（`detail`） | 按键 |
+
+**审批**：每个选项对上一种回答。
+
+| Codex 的选项 | 卡片 |
+| --- | --- |
+| Yes, proceed；Yes, just this once；Yes, grant these permissions for this turn；Yes, provide the requested info | `once` |
+| Yes, and don't ask again for this command in this session；…allow this host for this conversation；…don't ask again for these files；…these permissions for this session | `session`，`note` 写明范围，如「本会话里改这些文件不再问」 |
+| Yes, and don't ask again for commands that start with `前缀`；Yes, and allow this host in the future | `always`，`note` 写明前缀或主机。Codex 记成规则，以后的会话也算 |
+| No, continue without running it；No, continue without permissions；No, but continue without it | 拒绝，agent 接着干 |
+| No, and tell Codex what to do differently | 拒绝，这一轮停下 |
+
+- 拒绝不带理由：有「接着干」的拒绝就选它，没有就选「tell Codex」。
+- 带理由：优先选「tell Codex」。对话框关掉、输入框回来以后，理由作为下一条消息发出；只有「接着干」的拒绝时，理由成了中途补充。理由发不出去（又弹了对话框）只记日志，拒绝照样生效。
+- `summary` 是命令（`$ ` 那行）、改的文件（`Destination:`）或主机；`reason` 是 `Reason:` 那行。改文件的审批，面板上方那段改动（「• Added 路径 (+1 -0)」和红绿行）也放进 `input`。
+- 永久拒绝某个主机、更严的自动审查这类选项不上卡片，留给电脑。
+
+**Plan 模式的提问**：
+
+- `header` 只取「Question 1/2」：后面的「(2 unanswered)」和倒计时会变。
+- 选项右边那列是 `description`。「None of the above」不上卡片：自己写的答案填进它的备注。
+- 按键：
+  - 选一项：方向键移过去，回车；
+  - 选一项再加几句：移过去，Tab 打开备注，粘贴，回车；
+  - 只写自己的话：移到「None of the above」，Tab，粘贴，回车；
+  - 只收文字的题（没有选项）：粘贴，回车。
+- 备注栏开着、空着：先按 Tab 关掉。电脑上有人正在备注里打字：什么都不按，回 `refused`（`input_draft`）。
+- 答完一题 Codex 换到下一题，屏幕变了，下一张卡跟着出来；最后一题答完一起提交。
+
+**异步提问**：Codex 问了不停下，接着干。
+
+- 认出来：对话记录里 `item_completed` 的 `AgentMessage` 带 `delivery: "async"` 和 `questions`（每题 `title`，可选的 `options`）。Codex 的界面在输入框上方显示「? 1 question」，herdr 把这个窗格当成 blocked。
+- 问题 id：`["request_user_input_async","<消息 id>",<第几题>]` 这段 JSON 文本。
+- 回答是一条用户消息。daemon 发的是一行：
+
+  ```
+  <send_user_message_question_reply>[{"answer":"blue","question":"Pick a color","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"}]</send_user_message_question_reply>
+  ```
+
+  - `question` 截到 512 字节，换行换成空格，和 Codex 一样。
+  - Codex 认得它：界面上显示「↪ Re: 问题」，收起那道题；模型读到的就是回答。
+  - 答案里词首的 `@`、`$` 写成 `@`、`$`：直接打进 Codex 的输入框会弹出文件、技能的选择器，回车就选了它，消息发不出去。
+- 发送：和发消息一样先看输入框，有对话框、有草稿就拒绝。herdr 不给 blocked 的 agent 发 prompt（`agent_blocked`），这时改成粘贴，再单独按回车。
+- 卡片什么时候收起：
+  - 对话记录里出现回答它的消息，不管在哪答的；
+  - 这一轮结束以后，用户又说了别的话（换话题了）。Codex 自己的界面在一轮结束时就收起提问，Bonfire 留着：模型什么时候收到这种回复都当回答。
+- 一次问的几题一张卡。电脑上答了其中几题，剩下的换一张新卡。手机上答了以后、对话记录里还没出现之前不再显示，2 分钟还没出现就当没发成，卡片回来。交回电脑的不再显示。
+- daemon 每秒读一次对话记录新写的部分；刚开始跟一个会话时只看最后 4 MB。
 
 ## 8. 发消息和按键
 
@@ -772,11 +830,11 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 不用一个一直挂着的请求来等回答，原因是：挂着的请求在连接断开以后很难接回来。
 
 1. daemon 发现需要人处理的事，推 `InteractionOpened{interaction}`。
-   - 来源可能是 hook，也可能是读屏发现了对话框。
+   - 来源可能是 hook，也可能是读屏发现了对话框，或者对话记录里等着回答的提问（Codex 的异步提问，第 7.3 节）。
    - 来自 hook 的，如果这时没有任何一端能回答（`architecture.md` 第 8.2 节），hub 立刻回 `hand_back`，不建卡片。
    - `id` 是确定性的：会话、事件、工具名和 tool_use_id 一起算哈希；hook 拿不到 tool_use_id 时，改用 hook 进程自己的编号。
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
-3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，然后应答 hub。
+3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，或者把回答作为一条消息发给 agent，然后应答 hub。
 4. 结束有三种情况：
    - 回答生效；
    - 用户在电脑上自己答了；

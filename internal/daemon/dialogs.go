@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
 
 const dialogScanEvery = time.Second
@@ -113,9 +116,8 @@ func (d *ScreenDialogs) scan(ctx context.Context) {
 			Via:         pb.InteractionVia_INTERACTION_VIA_SCREEN,
 			State:       pb.InteractionState_INTERACTION_STATE_PENDING,
 			CreatedAtMs: time.Now().UnixMilli(),
-			Title:       firstNonEmpty(dlg.Question, dlg.Header),
-			Content:     &pb.Interaction_Dialog{Dialog: dlg.Proto()},
 		}
+		fillCard(ix, dlg)
 		d.mu.Lock()
 		d.open[sid] = &screenIx{ix: ix, rev: dlg.Rev}
 		d.mu.Unlock()
@@ -175,7 +177,7 @@ func (d *ScreenDialogs) Resolve(ctx context.Context, id string, res *pb.Resoluti
 		return true, nil
 	}
 	choice := res.GetDialog()
-	if choice == nil {
+	if choice == nil && res.GetPermission() == nil && res.GetAnswers() == nil {
 		return true, protocol.Errorf(protocol.CodeInvalid, "a screen dialog needs a dialog choice")
 	}
 	paneID, ad, err := d.actions.pane(ctx, sid)
@@ -184,26 +186,107 @@ func (d *ScreenDialogs) Resolve(ctx context.Context, id string, res *pb.Resoluti
 	}
 	// Re-read right before pressing anything: the dialog may have changed.
 	st, err := d.actions.readScreen(ctx, paneID, ad)
-	if err != nil || st.Dialog == nil || st.Dialog.Rev != choice.GetRev() || choice.GetRev() != cur.rev {
+	if err != nil || st.Dialog == nil || st.Dialog.Rev != cur.rev || (choice != nil && choice.GetRev() != cur.rev) {
 		d.close(ctx, sid, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY)
 		return true, protocol.Errorf(protocol.CodePromptChanged, "the dialog changed; nothing was pressed")
 	}
-	keys, err := st.Dialog.KeysFor(choice.GetOptionKey())
+	keys, text, then, err := dialogKeys(st.Dialog, res)
+	if errors.Is(err, screen.ErrTyping) {
+		return true, refused(pb.Refusal_REFUSAL_INPUT_DRAFT, err.Error())
+	}
 	if err != nil {
 		return true, protocol.Errorf(protocol.CodeInvalid, "%v", err)
 	}
 	d.env.touch(sid)
-	if err := d.env.host.SendKeys(ctx, paneID, keys); err != nil {
-		return true, err
+	if len(keys) > 0 {
+		if err := d.env.host.SendKeys(ctx, paneID, keys); err != nil {
+			return true, err
+		}
 	}
-	if t := choice.GetText(); t != "" && optionKind(st.Dialog, choice.GetOptionKey()) == "type_something" {
+	if text != "" {
 		time.Sleep(200 * time.Millisecond)
-		if err := d.env.host.SendInput(ctx, paneID, t, []string{"enter"}); err != nil {
+		if err := d.env.host.SendInput(ctx, paneID, text, []string{"enter"}); err != nil {
 			return true, err
 		}
 	}
 	d.close(ctx, sid, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED)
+	if then != "" {
+		d.tell(ctx, cur.ix.GetSession(), paneID, ad, then)
+	}
 	return true, nil
+}
+
+// dialogKeys turns an answer into keys to press, then words to type and
+// Enter, and a message to send once the dialog is gone.
+func dialogKeys(dlg *screen.Dialog, res *pb.Resolution) (keys []string, text, then string, err error) {
+	switch {
+	case res.GetDialog() != nil:
+		choice := res.GetDialog()
+		if keys, err = dlg.KeysFor(choice.GetOptionKey()); err != nil {
+			return nil, "", "", err
+		}
+		if optionKind(dlg, choice.GetOptionKey()) == "type_something" {
+			text = choice.GetText()
+		}
+		return keys, text, "", nil
+	case res.GetPermission() != nil && dlg.Approval != nil:
+		key, then, err := dlg.Approval.Choose(res.GetPermission())
+		if err != nil {
+			return nil, "", "", err
+		}
+		keys, err = dlg.KeysFor(key)
+		return keys, "", then, err
+	case res.GetAnswers() != nil && dlg.Ask != nil:
+		as := res.GetAnswers().GetAnswers()
+		if len(as) != 1 {
+			return nil, "", "", errors.New("the question takes one answer")
+		}
+		keys, text, err = dlg.AnswerKeys(as[0])
+		return keys, text, "", err
+	}
+	return nil, "", "", errors.New("the answer does not fit the card")
+}
+
+// tell sends a denial's reason as the next message, once the dialog is
+// gone. The denial stands either way; a reason that cannot go (another
+// dialog came up) is only logged.
+func (d *ScreenDialogs) tell(ctx context.Context, ref *pb.SessionRef, paneID string, ad agent.Adapter, reason string) {
+	deadline := time.Now().Add(agent.ScreenWait)
+	for {
+		st, err := d.actions.readScreen(ctx, paneID, ad)
+		if err == nil && st.Dialog == nil && st.InputVisible {
+			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			d.log.Warn("denial's reason not sent: the prompt box did not come back", "session", ref.GetSessionId())
+			return
+		}
+		time.Sleep(agent.ScreenPoll)
+	}
+	if _, err := d.actions.SendMessage(ctx, &pb.SendMessage{Session: ref, Text: reason}); err != nil {
+		d.log.Warn("denial's reason not sent", "session", ref.GetSessionId(), "err", err)
+	}
+}
+
+// fillCard sets a screen card's title and content: a permission card for
+// an approval, a question card for a question of the agent's own form,
+// the generic dialog card otherwise.
+func fillCard(ix *pb.Interaction, dlg *screen.Dialog) {
+	switch {
+	case dlg.Approval != nil:
+		p := dlg.Approval.Proto()
+		ix.Title = p.GetToolName()
+		if p.GetSummary() != "" {
+			ix.Title += ": " + p.GetSummary()
+		}
+		ix.Content = &pb.Interaction_Permission{Permission: p}
+	case dlg.Ask != nil:
+		ix.Title = firstNonEmpty(dlg.Question, dlg.Header)
+		ix.Content = &pb.Interaction_Question{Question: dlg.Questions()}
+	default:
+		ix.Title = firstNonEmpty(dlg.Question, dlg.Header)
+		ix.Content = &pb.Interaction_Dialog{Dialog: dlg.Proto()}
+	}
 }
 
 func optionKind(dlg interface{ Proto() *pb.Dialog }, key string) string {

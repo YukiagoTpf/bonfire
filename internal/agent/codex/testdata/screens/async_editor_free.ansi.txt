@@ -1,0 +1,51 @@
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mUse request_user_input_async to ask me: Pick a color, with options red and blue. Then wait for my answer and reply with only the color.                                                                          [0m
+ 
+  [0m[38;2;148;226;213m• [0mred
+  [0m[38;2;148;226;213m• [0mblue
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[38;2;136;189;249m[48;2;74;74;74m↪ [0m[2m[38;2;136;189;249m[48;2;74;74;74mRe: Pick a color[0m[48;2;74;74;74m                                                                                                                                                                                                 [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[48;2;74;74;74m  blue                                                                                                                                                                                                             [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[2m• [0mblue
+ 
+[0m[2m  Worked for 1m 6s • 00:10                                                                                                                                                                                         [0m
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mUse request_user_input_async once with two questions: 'Pick a fruit' with options apple and pear, and 'Name a city' with no options. Then wait for both answers and reply with them.                             [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[38;2;157;147;122m■ Conversation interrupted - use /feedback if something went wrong[0m
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mCall request_user_input_async with two questions: Pick a fruit (options apple, pear) and Name a city (no options). Then wait for the answers.                                                                    [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[38;2;157;147;122m■ Conversation interrupted - use /feedback if something went wrong[0m
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mCall request_user_input_async with two questions: 'Pick a fruit' (options apple, pear) and 'Name a city' (no options). Then sleep until answered.                                                                [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[38;2;99;168;248m? Pick a fruit[0m
+ 
+  [0m[38;2;148;226;213m• [0mapple
+  [0m[38;2;148;226;213m• [0mpear
+ 
+[0m[38;2;99;168;248m? Name a city[0m
+ 
+[0m[1m[38;2;235;219;178m• [0m[38;2;137;129;109mWo[0m[38;2;145;136;114mr[0m[38;2;188;175;144mk[0m[38;2;229;213;174mi[0m[38;2;227;212;172mn[0m[38;2;184;172;142mg [0m[2m(20s • [0m[1m[38;2;235;219;178mesc[0m[2m to interrupt)[0m
+ 
+[0m[2m• [0mQueued follow-up inputs
+ 
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[48;2;65;65;65m  [0m[2m[48;2;65;65;65m2 of 2[0m[48;2;65;65;65m                                                                                                                                                                                                           [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[48;2;65;65;65m  [0m[38;2;99;168;248m[48;2;65;65;65mName a city[0m[48;2;65;65;65m                                                                                                                                                                                                      [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[48;2;65;65;65m  [0m[2m[48;2;65;65;65mType your answer[0m[48;2;65;65;65m                                                                                                                                                                                                 [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[48;2;65;65;65m  [0m[1m[38;2;235;219;178m[48;2;65;65;65menter[0m[38;2;157;147;122m[48;2;65;65;65m submit[0m[48;2;65;65;65m   [0m[1m[38;2;235;219;178m[48;2;65;65;65m⌃][0m[38;2;157;147;122m[48;2;65;65;65m skip[0m[48;2;65;65;65m   [0m[1m[38;2;235;219;178m[48;2;65;65;65m⇧→[0m[38;2;157;147;122m[48;2;65;65;65m prev question[0m[48;2;65;65;65m                                                                                                                                                                        [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m

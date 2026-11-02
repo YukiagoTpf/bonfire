@@ -40,6 +40,11 @@ type Dialog struct {
 	Numbered bool
 	// Hash of header, question and option labels, without the cursor.
 	Rev string
+	// Set when the dialog asks to allow something or is one question of
+	// the agent's own form: the card is then a permission or question card
+	// instead of the generic one (cards.go).
+	Approval *Approval
+	Ask      *Ask
 }
 
 type DialogOption struct {
@@ -67,6 +72,15 @@ func (d *Dialog) ComputeRev() string {
 // cursor, then Enter. For a "type_something" option the caller then types
 // the text and presses Enter.
 func (d *Dialog) KeysFor(key string) ([]string, error) {
+	keys, err := d.MoveTo(key)
+	if err != nil {
+		return nil, err
+	}
+	return append(keys, "enter"), nil
+}
+
+// MoveTo returns the arrows that move the cursor to an option.
+func (d *Dialog) MoveTo(key string) ([]string, error) {
 	target := -1
 	for i, o := range d.Options {
 		if o.Key == key {
@@ -86,7 +100,7 @@ func (d *Dialog) KeysFor(key string) ([]string, error) {
 	for i := d.Cursor; i > target; i-- {
 		keys = append(keys, "up")
 	}
-	return append(keys, "enter"), nil
+	return keys, nil
 }
 
 // Proto converts the dialog for an interaction card.

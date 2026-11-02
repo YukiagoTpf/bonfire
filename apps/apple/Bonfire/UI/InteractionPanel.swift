@@ -336,32 +336,38 @@ private struct PermissionForm: View {
 
     var body: some View {
         let p = request
+        let grants = permissionGrants(p)
         VStack(alignment: .leading, spacing: 6) {
             Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
+            if !p.reason.isEmpty {
+                Text(p.reason).font(.footnote).foregroundStyle(.secondary)
+            }
             if !p.input.isEmpty && !p.summary.isEmpty && p.input != p.summary {
                 ScrollView { Text(p.input).font(.mono).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 160)
             }
         }
-        FlowLayout(spacing: 8) {
-            Button("允许") { submit(.with { $0.permission = .with { $0.allow = true; $0.scope = .once } }) }
-                .answerStyle(primary: true)
-            if p.scopes.contains(.session) {
-                Button("本会话都允许") { submit(.with { $0.permission = .with { $0.allow = true; $0.scope = .session } }) }
-                    .answerStyle(primary: false)
-            }
-            Button("拒绝") { submit(.with { $0.permission = .with { $0.allow = false; $0.message = reason } }) }
+        // Each way to allow on its own row, with what it lets through.
+        OptionBox(options: [.init(label: "允许")] + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
+            let scope: Bonfire_V1_PermissionScope = i == 0 ? .once : grants[i - 1].scope
+            submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } })
+        }
+        // One field for the reason; the button says whether it goes along.
+        HStack(spacing: 8) {
+            TextField("拒绝的理由（可选）", text: $reason, axis: .vertical)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
+            let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            Button(why.isEmpty ? "拒绝" : "拒绝并说明") { submit(.with { $0.permission = .with { $0.allow = false; $0.message = why } }) }
                 .answerStyle(primary: false)
+                .contentTransition(.interpolate)
         }
         .disabled(busy)
-        TextField("拒绝的理由（可选）", text: $reason, axis: .vertical)
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
-            .disabled(busy)
+        .animation(.snappy, value: reason.isEmpty)
     }
 }
 
@@ -382,7 +388,7 @@ private struct DialogForm: View {
                 .frame(maxHeight: 200)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
         }
-        OptionBox(options: choices.map { .init(label: $0.label) }, enabled: !busy) { i in
+        OptionBox(options: choices.map { .init(label: $0.label, detail: $0.detail) }, enabled: !busy) { i in
             submit(.with { $0.dialog = .with { $0.optionKey = choices[i].key; $0.rev = d.rev } })
         }
         if let typeIn = d.options.first(where: { $0.kind == "type_something" }) {

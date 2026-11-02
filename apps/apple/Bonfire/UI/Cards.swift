@@ -17,8 +17,8 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     switch ix.content {
     case .permission(let p):
         var out = [QuickAnswer(label: "允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .once } }, primary: true)]
-        if p.scopes.contains(.session) {
-            out.append(QuickAnswer(label: "本会话都允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .session } }))
+        for g in permissionGrants(p) {
+            out.append(QuickAnswer(label: grantLabel(g.scope), resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = g.scope } }))
         }
         out.append(QuickAnswer(label: "拒绝", resolution: .with { $0.permission = .with { $0.allow = false } }))
         return out
@@ -42,6 +42,18 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     case nil:
         return []
     }
+}
+
+/// The ways a permission card allows beyond once, each with what it lets
+/// through. Claude's "this session" comes without a note.
+func permissionGrants(_ p: Bonfire_V1_PermissionRequest) -> [Bonfire_V1_PermissionGrant] {
+    if !p.grants.isEmpty { return p.grants }
+    return p.scopes.contains(.session) ? [.with { $0.scope = .session }] : []
+}
+
+/// A way to allow, in our words; its note says what it lets through.
+func grantLabel(_ scope: Bonfire_V1_PermissionScope) -> String {
+    scope == .always ? "总是允许" : "本会话都允许"
 }
 
 /// The text a card shows: the question, plan, command or dialog.
@@ -141,11 +153,15 @@ struct NeedsYouCard: View {
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            if case .permission = ix.content {
+            if case .permission(let p) = ix.content {
                 Text(cardText(ix)).font(.mono).lineLimit(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
+                // What "always" lets through, before anyone taps it.
+                ForEach(Array(p.grants.enumerated()), id: \.offset) { _, g in
+                    Text("\(grantLabel(g.scope))：\(g.note)").font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                }
             } else {
                 Text(cardText(ix)).font(.subheadline).lineLimit(5)
             }

@@ -42,6 +42,7 @@ type record struct {
 	IsMeta       bool            `json:"isMeta"`
 	IsSummary    bool            `json:"isCompactSummary"`
 	IsSidechain  bool            `json:"isSidechain"`
+	IsAPIError   bool            `json:"isApiErrorMessage"`
 	TurnOrigin   string          `json:"turnOrigin"`
 	PromptSource string          `json:"promptSource"`
 	Message      *message        `json:"message"`
@@ -179,6 +180,18 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 		if r.Message == nil {
 			return nil, ""
 		}
+		if r.IsAPIError {
+			// Claude gave up on the turn: its words are the error, not an
+			// answer (docs/protocol.md §6.8).
+			for _, b := range contentBlocks(r.Message.Content) {
+				if b.Type == "text" {
+					it := notice("api_error", b.Text)
+					it.ApiError = agent.ClassifyAPIError(b.Text, true)
+					add(it)
+				}
+			}
+			return items, ""
+		}
 		for _, b := range contentBlocks(r.Message.Content) {
 			switch b.Type {
 			case "thinking", "redacted_thinking":
@@ -203,7 +216,9 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 		case "api_error":
 			// Claude writes one line per retry; show the first and the last.
 			if r.RetryAttempt <= 1 || r.RetryAttempt >= r.MaxRetries {
-				add(notice("api_error", apiErrorText(r.Error)))
+				it := notice("api_error", apiErrorText(r.Error))
+				it.ApiError = agent.ClassifyAPIError(it.Text, r.MaxRetries > 0 && r.RetryAttempt >= r.MaxRetries)
+				add(it)
 			}
 		case "local_command":
 			// Newer versions write some commands and their output here

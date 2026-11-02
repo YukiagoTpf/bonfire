@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,13 +46,16 @@ import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +82,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,6 +96,7 @@ import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import app.bonfire.ui.theme.tint
+import bonfire.v1.ApiError
 import bonfire.v1.Item
 import bonfire.v1.ItemKind
 import bonfire.v1.Role
@@ -114,6 +121,9 @@ private sealed interface Segment {
 
     /** The context compacted: a line across the turn. */
     data class Compacted(val step: Step) : Segment
+
+    /** Model API errors in a row: a card (docs/protocol.md §6.8). */
+    data class ApiFailure(val step: Step) : Segment
 
     /** A message the user sent meanwhile, where the agent took it in. */
     data class Interjection(val text: String, val seq: Long) : Segment
@@ -162,6 +172,9 @@ private fun segments(t: Turn): List<Segment> {
         } else if (s.kind == StepKind.STEP_KIND_NOTICE && s.label == "compacted") {
             if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
             out += Segment.Compacted(s)
+        } else if (s.kind == StepKind.STEP_KIND_NOTICE && s.label == "api_error" && s.api_error != null) {
+            if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
+            out += Segment.ApiFailure(s)
         } else {
             work += s
         }
@@ -221,6 +234,8 @@ fun TurnView(
     loadItems: suspend (Long, Long) -> Unit,
     onQuote: (String) -> Unit,
     live: String = "",
+    // Tries the turn again after the agent gave up on a passing error; given for the latest turn only.
+    onRetry: (() -> Unit)? = null,
     bubble: @Composable (String, String?, List<bonfire.v1.Attachment>) -> Unit,
 ) {
     if (isCommand(t)) {
@@ -255,6 +270,11 @@ fun TurnView(
                     if (sent.isNotEmpty()) AttachmentList(sent, end = false)
                 }
                 is Segment.Compacted -> CompactionLine(seg.step.compaction)
+                is Segment.ApiFailure -> {
+                    val e = seg.step.api_error
+                    val last = i == segs.lastIndex && !running && e?.gave_up == true && e.temporary
+                    ApiErrorCard(seg.step, if (last) onRetry else null)
+                }
                 is Segment.Interjection -> bubble(seg.text, "中途补充", emptyList())
             }
         }
@@ -647,4 +667,70 @@ private fun Chip(icon: ImageVector, label: String, on: Boolean, onClick: () -> U
 fun relPath(path: String, cwd: String): String {
     val dir = cwd.trimEnd('/')
     return if (dir.isNotEmpty() && path.startsWith("$dir/")) path.removePrefix("$dir/") else path
+}
+
+/**
+ * Model API errors in a row, in plain words: what went wrong, whether it
+ * passes by itself, and the agent's own words on demand (docs/protocol.md §6.8).
+ */
+@Composable
+private fun ApiErrorCard(step: Step, onRetry: (() -> Unit)?) {
+    val p = palette
+    val e = step.api_error ?: return
+    val tone = if (e.temporary) StatePalette.working else StatePalette.needsYou
+    var raw by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tone.tint().copy(alpha = 0.5f)).padding(Space.l),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Icon(Icons.Rounded.Warning, null, tint = tone.text(), modifier = Modifier.size(18.dp))
+            Text(apiErrorReason(e), style = MaterialTheme.typography.titleSmall, color = p.text, modifier = Modifier.weight(1f, fill = false))
+            if (step.count > 1) Text("× ${step.count}", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+            Spacer(Modifier.weight(1f))
+            Tag(if (e.temporary) "临时故障" else "要处理", color = tone.text(), fill = tone.tint())
+        }
+        Text(if (e.gave_up) apiErrorHint(e) else "Agent 在自己重试", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            if (onRetry != null) {
+                OutlinedButton(onRetry, contentPadding = PaddingValues(horizontal = Space.l, vertical = 0.dp)) {
+                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(Space.xs))
+                    Text("重试")
+                }
+            }
+            Text(
+                if (raw) "收起原文" else "看原文", style = MaterialTheme.typography.labelMedium, color = p.textSecondary,
+                modifier = Modifier.clickable { raw = !raw }.padding(vertical = Space.xs),
+            )
+        }
+        if (raw) SelectionContainer {
+            Text(step.text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = p.textSecondary)
+        }
+    }
+}
+
+fun apiErrorReason(e: ApiError): String {
+    val code = if (e.status > 0) "（${e.status}）" else ""
+    return when (e.kind) {
+        "auth" -> "登录过期，或者密钥不对"
+        "billing" -> "余额或额度不够了"
+        "rate_limit" -> "被限流了，或者额度用完了"
+        "overloaded" -> "模型那边太忙"
+        "server" -> "模型服务出错$code"
+        "network" -> "网络不通或者超时"
+        "context" -> "上下文太长，装不下了"
+        "request" -> "请求被拒绝$code"
+        else -> "模型 API 出错$code"
+    }
+}
+
+fun apiErrorHint(e: ApiError): String = when (e.kind) {
+    "auth" -> "在电脑上重新登录（/login），或者检查网关的密钥。"
+    "billing" -> "充值，或者换一个账号。"
+    "rate_limit" -> "等一会儿再试；额度用完的话要等重置。"
+    "overloaded", "server" -> "多半一会儿就好，可以重试。"
+    "network" -> "检查电脑的网络和代理，再重试。"
+    "context" -> "压缩一下上下文再继续。"
+    else -> "看原文找原因。"
 }

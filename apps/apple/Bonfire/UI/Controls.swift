@@ -528,6 +528,71 @@ struct CompactionLine: View {
     }
 }
 
+/// Model API errors in a row, in plain words: what went wrong, whether it
+/// passes by itself, and the agent's own words on demand
+/// (docs/protocol.md §6.8).
+struct ApiErrorCard: View {
+    let step: Step
+    var onRetry: (() -> Void)?
+    @State private var raw = false
+
+    var body: some View {
+        let e = step.apiError
+        let tone = e.temporary ? StateTone.working : StateTone.needsYou
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(tone.text)
+                Text(apiErrorReason(e)).font(.subheadline.weight(.medium))
+                if step.count > 1 { Text("× \(step.count)").font(.caption).foregroundStyle(.secondary) }
+                Spacer(minLength: 0)
+                Tag(e.temporary ? "临时故障" : "要处理", color: tone.text, fill: tone.tint)
+            }
+            Text(e.gaveUp ? apiErrorHint(e) : "Agent 在自己重试").font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                if let onRetry {
+                    Button("重试", systemImage: "arrow.clockwise", action: onRetry)
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+                Button(raw ? "收起原文" : "看原文") { withAnimation(.snappy) { raw.toggle() } }
+                    .font(.footnote).buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            if raw {
+                Text(step.text).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tone.tint.opacity(0.5), in: .rect(cornerRadius: 14))
+    }
+}
+
+func apiErrorReason(_ e: Bonfire_V1_ApiError) -> String {
+    let code = e.status > 0 ? "（\(e.status)）" : ""
+    switch e.kind {
+    case "auth": return "登录过期，或者密钥不对"
+    case "billing": return "余额或额度不够了"
+    case "rate_limit": return "被限流了，或者额度用完了"
+    case "overloaded": return "模型那边太忙"
+    case "server": return "模型服务出错" + code
+    case "network": return "网络不通或者超时"
+    case "context": return "上下文太长，装不下了"
+    case "request": return "请求被拒绝" + code
+    default: return "模型 API 出错" + code
+    }
+}
+
+func apiErrorHint(_ e: Bonfire_V1_ApiError) -> String {
+    switch e.kind {
+    case "auth": return "在电脑上重新登录（/login），或者检查网关的密钥。"
+    case "billing": return "充值，或者换一个账号。"
+    case "rate_limit": return "等一会儿再试；额度用完的话要等重置。"
+    case "overloaded", "server": return "多半一会儿就好，可以重试。"
+    case "network": return "检查电脑的网络和代理，再重试。"
+    case "context": return "压缩一下上下文再继续。"
+    default: return "看原文找原因。"
+    }
+}
+
 // MARK: - Words (docs/ui-polish.md §3)
 
 /// "Opus 5.5 · 1M · xhigh".

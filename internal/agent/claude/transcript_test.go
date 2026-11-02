@@ -182,3 +182,15 @@ func fileSize(t *testing.T, path string) int64 {
 	}
 	return st.Size()
 }
+
+func TestAPIErrorAnswer(t *testing.T) {
+	// Claude gave up: its last words are the error, not an answer.
+	line := `{"type":"assistant","isApiErrorMessage":true,"timestamp":"2026-11-02T12:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}"}]}}`
+	items, _ := parseLine([]byte(line), 0, nil)
+	if len(items) != 1 || items[0].NoticeKind != "api_error" || items[0].Kind != pb.ItemKind_ITEM_KIND_NOTICE {
+		t.Fatalf("items %v", items)
+	}
+	if e := items[0].ApiError; e.Kind != "overloaded" || e.Status != 529 || !e.Temporary || !e.GaveUp {
+		t.Fatalf("error %v", e)
+	}
+}

@@ -18,6 +18,8 @@ private enum Segment: Identifiable {
     case work([Step])
     /// The context compacted: a line across the turn.
     case compaction(Step)
+    /// Model API errors in a row: a card (docs/protocol.md §6.8).
+    case apiError(Step)
     /// A message the user sent meanwhile, where the agent took it in.
     case interjection(String, seq: UInt64)
 
@@ -26,6 +28,7 @@ private enum Segment: Identifiable {
         case .words(let s): "a\(s.seqFrom)"
         case .work(let steps): "w\(steps[0].seqFrom)"
         case .compaction(let s): "c\(s.seqFrom)"
+        case .apiError(let s): "e\(s.seqFrom)"
         case .interjection(_, let seq): "i\(seq)"
         }
     }
@@ -67,6 +70,9 @@ private enum Segment: Identifiable {
             } else if s.kind == .notice && s.label == "compacted" {
                 if !work.isEmpty { out.append(.work(work)); work = [] }
                 out.append(.compaction(s))
+            } else if s.kind == .notice && s.label == "api_error" && s.hasApiError {
+                if !work.isEmpty { out.append(.work(work)); work = [] }
+                out.append(.apiError(s))
             } else {
                 work.append(s)
             }
@@ -196,6 +202,9 @@ struct TurnView<B: View>: View {
     let loadItems: (UInt64, UInt64) async -> Void
     let onQuote: (String) -> Void
     var live = ""
+    /// Tries the turn again after the agent gave up on a passing error;
+    /// given for the latest turn only.
+    var onRetry: (() -> Void)?
     @ViewBuilder let bubble: (String, String?, [Attachment]) -> B
 
     var body: some View {
@@ -231,6 +240,9 @@ struct TurnView<B: View>: View {
                     if !sent.isEmpty { AttachmentList(attachments: sent, alignment: .leading) }
                 case .compaction(let s):
                     CompactionLine(compaction: s.hasCompaction ? s.compaction : nil)
+                case .apiError(let s):
+                    let last = i == segs.count - 1 && !running && s.apiError.gaveUp && s.apiError.temporary
+                    ApiErrorCard(step: s, onRetry: last ? onRetry : nil)
                 case .interjection(let text, _):
                     bubble(text, "中途补充", [])
                 }

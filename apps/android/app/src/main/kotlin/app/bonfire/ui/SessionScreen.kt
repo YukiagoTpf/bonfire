@@ -234,6 +234,16 @@ fun SessionScreen(
         snackbar.showSnackbar(msg)
     }
 
+    // After the agent gave up on a passing error: go on (docs/protocol.md §6.8).
+    val canRetry = !ended && state != SessionState.SESSION_STATE_WORKING && (hub.account.role == "owner" || hub.account.role == "limited")
+    fun retry() = scope.launch {
+        when (val o = model.send("继续")) {
+            is SendOutcome.Refused -> snackbar.showSnackbar(o.message)
+            is SendOutcome.Failed -> snackbar.showSnackbar(o.message)
+            else -> {}
+        }
+    }
+
     // Long press on a queued message: send now, or take it back into the box.
     fun queue(kind: QueueActionKind, index: Int, text: String) = scope.launch {
         val msg = model.queueAction(kind, index, text).fold(
@@ -337,6 +347,7 @@ fun SessionScreen(
                 workable = if (hub.account.role == "owner" || hub.account.role == "limited") summary?.queued.orEmpty().size else 0,
                 onQueue = ::queue,
                 onRewind = if (canRewind) { t, code -> rewind(t, code) } else null,
+                onRetry = if (canRetry) ({ retry() }) else null,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             view.error?.let {
@@ -371,6 +382,7 @@ private fun TurnList(
     workable: Int,
     onQueue: (QueueActionKind, Int, String) -> Unit,
     onRewind: ((Turn, Boolean) -> Unit)?,
+    onRetry: (() -> Unit)?,
     onQuote: (String) -> Unit,
     onContinued: (() -> Unit)?,
 ) {
@@ -425,7 +437,7 @@ private fun TurnList(
         items(turns.filterNot { isUnchanged(it) || it.abandoned }.reversed(), key = { "t-" + it.turn_id }) { t ->
             // What it writes now goes with the turn under way.
             val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
-            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail) { text, note, files ->
+            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == turns.last().turn_id) onRetry else null) { text, note, files ->
                 if (note == null && onRewind != null) PromptBubble(text, files) { code -> onRewind(t, code) } else Bubble(text, note, files)
             }
         }

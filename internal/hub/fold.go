@@ -274,7 +274,10 @@ func addStep(t *pb.Turn, it *pb.Item, prev int64) {
 	}
 	// A message taken in midway ends the step: what follows is its doing.
 	split := last != nil && len(t.InterjectionSeqs) > 0 && t.InterjectionSeqs[len(t.InterjectionSeqs)-1] > last.SeqTo
-	if last == nil || last.Kind != kind || kind == pb.StepKind_STEP_KIND_TEXT || kind == pb.StepKind_STEP_KIND_NOTICE || split {
+	// Model errors in a row are one step, which counts them.
+	errors := kind == pb.StepKind_STEP_KIND_NOTICE && it.NoticeKind == "api_error" && last != nil &&
+		last.Kind == kind && last.Label == "api_error" && !split
+	if !errors && (last == nil || last.Kind != kind || kind == pb.StepKind_STEP_KIND_TEXT || kind == pb.StepKind_STEP_KIND_NOTICE || split) {
 		if prev == 0 {
 			prev = it.TsMs
 		}
@@ -287,7 +290,7 @@ func addStep(t *pb.Turn, it *pb.Item, prev int64) {
 	}
 	switch kind {
 	case pb.StepKind_STEP_KIND_NOTICE:
-		last.Label, last.Compaction = it.NoticeKind, it.Compaction
+		last.Label, last.Compaction, last.ApiError = it.NoticeKind, it.Compaction, it.ApiError
 		last.Text, last.TextFullSize = clipText(it.Text, maxStepText)
 	case pb.StepKind_STEP_KIND_TEXT:
 		last.Text, last.TextFullSize = clipText(it.Text, maxStepText)

@@ -1188,6 +1188,30 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   fileprivate var _storage = _StorageClass.defaultInstance
 }
 
+/// A model API error, read for what went wrong (docs/protocol.md §6.8).
+public nonisolated struct Bonfire_V1_ApiError: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "auth", "billing", "rate_limit", "overloaded", "server", "network",
+  /// "context", "request", "other".
+  public var kind: String = String()
+
+  /// The HTTP status; 0 when not known.
+  public var status: UInt32 = 0
+
+  /// Likely to pass by itself: trying again helps.
+  public var temporary: Bool = false
+
+  /// The agent gave up on the turn; else it retries by itself.
+  public var gaveUp: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 public nonisolated struct Bonfire_V1_BackgroundTask: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1479,6 +1503,16 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
     set {_uniqueStorage()._diff = newValue}
   }
 
+  /// NOTICE "api_error": what went wrong (docs/protocol.md §6.8).
+  public var apiError: Bonfire_V1_ApiError {
+    get {_storage._apiError ?? Bonfire_V1_ApiError()}
+    set {_uniqueStorage()._apiError = newValue}
+  }
+  /// Returns true if `apiError` has been explicitly set.
+  public var hasApiError: Bool {_storage._apiError != nil}
+  /// Clears the value of `apiError`. Subsequent reads from it will return its default value.
+  public mutating func clearApiError() {_uniqueStorage()._apiError = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1515,53 +1549,94 @@ public nonisolated struct Bonfire_V1_Attachment: Sendable {
   public init() {}
 }
 
-public nonisolated struct Bonfire_V1_Step: Sendable {
+public nonisolated struct Bonfire_V1_Step: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  public var kind: Bonfire_V1_StepKind = .unspecified
+  public var kind: Bonfire_V1_StepKind {
+    get {_storage._kind}
+    set {_uniqueStorage()._kind = newValue}
+  }
 
-  public var count: UInt32 = 0
+  public var count: UInt32 {
+    get {_storage._count}
+    set {_uniqueStorage()._count = newValue}
+  }
 
-  public var seqFrom: UInt64 = 0
+  public var seqFrom: UInt64 {
+    get {_storage._seqFrom}
+    set {_uniqueStorage()._seqFrom = newValue}
+  }
 
-  public var seqTo: UInt64 = 0
+  public var seqTo: UInt64 {
+    get {_storage._seqTo}
+    set {_uniqueStorage()._seqTo = newValue}
+  }
 
   /// Short label, e.g. tool names for a tool run.
-  public var label: String = String()
+  public var label: String {
+    get {_storage._label}
+    set {_uniqueStorage()._label = newValue}
+  }
 
   /// STEP_KIND_TEXT: the agent's words, cut at 4 KB (the item holds all of
   /// it); text_full_size is the whole text's size in bytes when cut.
   /// STEP_KIND_NOTICE: its detail, the same way.
-  public var text: String = String()
+  public var text: String {
+    get {_storage._text}
+    set {_uniqueStorage()._text = newValue}
+  }
 
-  public var textFullSize: UInt32 = 0
+  public var textFullSize: UInt32 {
+    get {_storage._textFullSize}
+    set {_uniqueStorage()._textFullSize = newValue}
+  }
 
   /// STEP_KIND_NOTICE "compacted" (label): the compaction.
   public var compaction: Bonfire_V1_Compaction {
-    get {_compaction ?? Bonfire_V1_Compaction()}
-    set {_compaction = newValue}
+    get {_storage._compaction ?? Bonfire_V1_Compaction()}
+    set {_uniqueStorage()._compaction = newValue}
   }
   /// Returns true if `compaction` has been explicitly set.
-  public var hasCompaction: Bool {self._compaction != nil}
+  public var hasCompaction: Bool {_storage._compaction != nil}
   /// Clears the value of `compaction`. Subsequent reads from it will return its default value.
-  public mutating func clearCompaction() {self._compaction = nil}
+  public mutating func clearCompaction() {_uniqueStorage()._compaction = nil}
+
+  /// STEP_KIND_NOTICE "api_error": the latest of the errors in a row, which
+  /// count says how many.
+  public var apiError: Bonfire_V1_ApiError {
+    get {_storage._apiError ?? Bonfire_V1_ApiError()}
+    set {_uniqueStorage()._apiError = newValue}
+  }
+  /// Returns true if `apiError` has been explicitly set.
+  public var hasApiError: Bool {_storage._apiError != nil}
+  /// Clears the value of `apiError`. Subsequent reads from it will return its default value.
+  public mutating func clearApiError() {_uniqueStorage()._apiError = nil}
 
   /// From the end of the step before (when the agent turned to this one) to
   /// its last item.
-  public var startedAtMs: Int64 = 0
+  public var startedAtMs: Int64 {
+    get {_storage._startedAtMs}
+    set {_uniqueStorage()._startedAtMs = newValue}
+  }
 
-  public var endedAtMs: Int64 = 0
+  public var endedAtMs: Int64 {
+    get {_storage._endedAtMs}
+    set {_uniqueStorage()._endedAtMs = newValue}
+  }
 
   /// STEP_KIND_TOOLS: the calls by kind.
-  public var tools: [Bonfire_V1_ToolTally] = []
+  public var tools: [Bonfire_V1_ToolTally] {
+    get {_storage._tools}
+    set {_uniqueStorage()._tools = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _compaction: Bonfire_V1_Compaction? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 public nonisolated struct Bonfire_V1_ToolTally: Sendable {
@@ -3087,6 +3162,51 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
   }
 }
 
+nonisolated extension Bonfire_V1_ApiError: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ApiError"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}status\0\u{1}temporary\0\u{3}gave_up\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.status) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.temporary) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.gaveUp) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 1)
+    }
+    if self.status != 0 {
+      try visitor.visitSingularUInt32Field(value: self.status, fieldNumber: 2)
+    }
+    if self.temporary != false {
+      try visitor.visitSingularBoolField(value: self.temporary, fieldNumber: 3)
+    }
+    if self.gaveUp != false {
+      try visitor.visitSingularBoolField(value: self.gaveUp, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_ApiError, rhs: Bonfire_V1_ApiError) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.status != rhs.status {return false}
+    if lhs.temporary != rhs.temporary {return false}
+    if lhs.gaveUp != rhs.gaveUp {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Bonfire_V1_BackgroundTask: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".BackgroundTask"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_use_id\0\u{1}kind\0\u{1}description\0\u{3}started_at_ms\0\u{1}state\0\u{3}ended_at_ms\0\u{1}summary\0")
@@ -3354,7 +3474,7 @@ nonisolated extension Bonfire_V1_Image: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Item"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0\u{3}api_error\0")
 
   fileprivate class _StorageClass {
     var _seq: UInt64 = 0
@@ -3381,6 +3501,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _compaction: Bonfire_V1_Compaction? = nil
     var _attachments: [Bonfire_V1_Attachment] = []
     var _diff: String = String()
+    var _apiError: Bonfire_V1_ApiError? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3415,6 +3536,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _compaction = source._compaction
       _attachments = source._attachments
       _diff = source._diff
+      _apiError = source._apiError
     }
   }
 
@@ -3457,6 +3579,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._compaction) }()
         case 23: try { try decoder.decodeRepeatedMessageField(value: &_storage._attachments) }()
         case 24: try { try decoder.decodeSingularStringField(value: &_storage._diff) }()
+        case 25: try { try decoder.decodeSingularMessageField(value: &_storage._apiError) }()
         default: break
         }
       }
@@ -3541,6 +3664,9 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       if !_storage._diff.isEmpty {
         try visitor.visitSingularStringField(value: _storage._diff, fieldNumber: 24)
       }
+      try { if let v = _storage._apiError {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 25)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3574,6 +3700,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._compaction != rhs_storage._compaction {return false}
         if _storage._attachments != rhs_storage._attachments {return false}
         if _storage._diff != rhs_storage._diff {return false}
+        if _storage._apiError != rhs_storage._apiError {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -3645,83 +3772,146 @@ nonisolated extension Bonfire_V1_Attachment: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_Step: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Step"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}count\0\u{3}seq_from\0\u{3}seq_to\0\u{1}label\0\u{1}text\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}tools\0\u{3}text_full_size\0\u{1}compaction\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}count\0\u{3}seq_from\0\u{3}seq_to\0\u{1}label\0\u{1}text\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}tools\0\u{3}text_full_size\0\u{1}compaction\0\u{3}api_error\0")
+
+  fileprivate class _StorageClass {
+    var _kind: Bonfire_V1_StepKind = .unspecified
+    var _count: UInt32 = 0
+    var _seqFrom: UInt64 = 0
+    var _seqTo: UInt64 = 0
+    var _label: String = String()
+    var _text: String = String()
+    var _textFullSize: UInt32 = 0
+    var _compaction: Bonfire_V1_Compaction? = nil
+    var _apiError: Bonfire_V1_ApiError? = nil
+    var _startedAtMs: Int64 = 0
+    var _endedAtMs: Int64 = 0
+    var _tools: [Bonfire_V1_ToolTally] = []
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _kind = source._kind
+      _count = source._count
+      _seqFrom = source._seqFrom
+      _seqTo = source._seqTo
+      _label = source._label
+      _text = source._text
+      _textFullSize = source._textFullSize
+      _compaction = source._compaction
+      _apiError = source._apiError
+      _startedAtMs = source._startedAtMs
+      _endedAtMs = source._endedAtMs
+      _tools = source._tools
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularEnumField(value: &self.kind) }()
-      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.count) }()
-      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.seqFrom) }()
-      case 4: try { try decoder.decodeSingularUInt64Field(value: &self.seqTo) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.label) }()
-      case 6: try { try decoder.decodeSingularStringField(value: &self.text) }()
-      case 7: try { try decoder.decodeSingularInt64Field(value: &self.startedAtMs) }()
-      case 8: try { try decoder.decodeSingularInt64Field(value: &self.endedAtMs) }()
-      case 9: try { try decoder.decodeRepeatedMessageField(value: &self.tools) }()
-      case 10: try { try decoder.decodeSingularUInt32Field(value: &self.textFullSize) }()
-      case 11: try { try decoder.decodeSingularMessageField(value: &self._compaction) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularEnumField(value: &_storage._kind) }()
+        case 2: try { try decoder.decodeSingularUInt32Field(value: &_storage._count) }()
+        case 3: try { try decoder.decodeSingularUInt64Field(value: &_storage._seqFrom) }()
+        case 4: try { try decoder.decodeSingularUInt64Field(value: &_storage._seqTo) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._label) }()
+        case 6: try { try decoder.decodeSingularStringField(value: &_storage._text) }()
+        case 7: try { try decoder.decodeSingularInt64Field(value: &_storage._startedAtMs) }()
+        case 8: try { try decoder.decodeSingularInt64Field(value: &_storage._endedAtMs) }()
+        case 9: try { try decoder.decodeRepeatedMessageField(value: &_storage._tools) }()
+        case 10: try { try decoder.decodeSingularUInt32Field(value: &_storage._textFullSize) }()
+        case 11: try { try decoder.decodeSingularMessageField(value: &_storage._compaction) }()
+        case 12: try { try decoder.decodeSingularMessageField(value: &_storage._apiError) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    if self.kind != .unspecified {
-      try visitor.visitSingularEnumField(value: self.kind, fieldNumber: 1)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if _storage._kind != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._kind, fieldNumber: 1)
+      }
+      if _storage._count != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._count, fieldNumber: 2)
+      }
+      if _storage._seqFrom != 0 {
+        try visitor.visitSingularUInt64Field(value: _storage._seqFrom, fieldNumber: 3)
+      }
+      if _storage._seqTo != 0 {
+        try visitor.visitSingularUInt64Field(value: _storage._seqTo, fieldNumber: 4)
+      }
+      if !_storage._label.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._label, fieldNumber: 5)
+      }
+      if !_storage._text.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._text, fieldNumber: 6)
+      }
+      if _storage._startedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._startedAtMs, fieldNumber: 7)
+      }
+      if _storage._endedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._endedAtMs, fieldNumber: 8)
+      }
+      if !_storage._tools.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._tools, fieldNumber: 9)
+      }
+      if _storage._textFullSize != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._textFullSize, fieldNumber: 10)
+      }
+      try { if let v = _storage._compaction {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+      } }()
+      try { if let v = _storage._apiError {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+      } }()
     }
-    if self.count != 0 {
-      try visitor.visitSingularUInt32Field(value: self.count, fieldNumber: 2)
-    }
-    if self.seqFrom != 0 {
-      try visitor.visitSingularUInt64Field(value: self.seqFrom, fieldNumber: 3)
-    }
-    if self.seqTo != 0 {
-      try visitor.visitSingularUInt64Field(value: self.seqTo, fieldNumber: 4)
-    }
-    if !self.label.isEmpty {
-      try visitor.visitSingularStringField(value: self.label, fieldNumber: 5)
-    }
-    if !self.text.isEmpty {
-      try visitor.visitSingularStringField(value: self.text, fieldNumber: 6)
-    }
-    if self.startedAtMs != 0 {
-      try visitor.visitSingularInt64Field(value: self.startedAtMs, fieldNumber: 7)
-    }
-    if self.endedAtMs != 0 {
-      try visitor.visitSingularInt64Field(value: self.endedAtMs, fieldNumber: 8)
-    }
-    if !self.tools.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.tools, fieldNumber: 9)
-    }
-    if self.textFullSize != 0 {
-      try visitor.visitSingularUInt32Field(value: self.textFullSize, fieldNumber: 10)
-    }
-    try { if let v = self._compaction {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
-    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_Step, rhs: Bonfire_V1_Step) -> Bool {
-    if lhs.kind != rhs.kind {return false}
-    if lhs.count != rhs.count {return false}
-    if lhs.seqFrom != rhs.seqFrom {return false}
-    if lhs.seqTo != rhs.seqTo {return false}
-    if lhs.label != rhs.label {return false}
-    if lhs.text != rhs.text {return false}
-    if lhs.textFullSize != rhs.textFullSize {return false}
-    if lhs._compaction != rhs._compaction {return false}
-    if lhs.startedAtMs != rhs.startedAtMs {return false}
-    if lhs.endedAtMs != rhs.endedAtMs {return false}
-    if lhs.tools != rhs.tools {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._kind != rhs_storage._kind {return false}
+        if _storage._count != rhs_storage._count {return false}
+        if _storage._seqFrom != rhs_storage._seqFrom {return false}
+        if _storage._seqTo != rhs_storage._seqTo {return false}
+        if _storage._label != rhs_storage._label {return false}
+        if _storage._text != rhs_storage._text {return false}
+        if _storage._textFullSize != rhs_storage._textFullSize {return false}
+        if _storage._compaction != rhs_storage._compaction {return false}
+        if _storage._apiError != rhs_storage._apiError {return false}
+        if _storage._startedAtMs != rhs_storage._startedAtMs {return false}
+        if _storage._endedAtMs != rhs_storage._endedAtMs {return false}
+        if _storage._tools != rhs_storage._tools {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

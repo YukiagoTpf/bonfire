@@ -78,7 +78,8 @@ struct SessionView: View {
                              loadItems: { await model.loadItems(from: $0, to: $1) },
                              onQuote: { draft = quote($0) + draft },
                              // What it writes now goes with the turn under way.
-                             live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "") { text, note, files in
+                             live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "",
+                             onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil) { text, note, files in
                         let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
                         if note == nil, canRewind {
                             bubble.contextMenu { promptMenu(t) }
@@ -241,6 +242,21 @@ struct SessionView: View {
 
     private func end(closePane: Bool) {
         Task { if let e = await model.endSession(closePane: closePane) { actionError = e } }
+    }
+
+    private var canRetry: Bool {
+        summary?.hostStatus != .notRunning && state != .working && (hub.account.role == "owner" || hub.account.role == "limited")
+    }
+
+    /// After the agent gave up on a passing error: go on.
+    private func retry() {
+        Task {
+            switch await model.send("继续", msgID: UUID().uuidString) {
+            case .sent: break
+            case .refused(let r, _): withAnimation(.smooth) { notice = (refusalText(r), false) }
+            case .failed(let why, _): withAnimation(.smooth) { notice = (why, false) }
+            }
+        }
     }
 
     /// Going back works for Claude, from a device that may write, while it

@@ -215,6 +215,19 @@ message SessionSummary {
   uint64 rev = 31;
 }
 
+// A model API error, read for what went wrong (docs/protocol.md §6.8).
+message ApiError {
+  // "auth", "billing", "rate_limit", "overloaded", "server", "network",
+  // "context", "request", "other".
+  string kind = 1;
+  // The HTTP status; 0 when not known.
+  uint32 status = 2;
+  // Likely to pass by itself: trying again helps.
+  bool temporary = 3;
+  // The agent gave up on the turn; else it retries by itself.
+  bool gave_up = 4;
+}
+
 message BackgroundTask {
   // The tool call that started it; its end names the same.
   string tool_use_id = 1;
@@ -380,6 +393,8 @@ message Item {
   // around them; a line starting "@@" stands for lines left out (it may
   // carry a unified diff's hunk header). Cut at 24 KB, ending in "@@".
   string diff = 24;
+  // NOTICE "api_error": what went wrong (docs/protocol.md §6.8).
+  ApiError api_error = 25;
 }
 
 // A file on its way between a phone and an agent (docs/features.md §4).
@@ -427,6 +442,9 @@ message Step {
   uint32 text_full_size = 10;
   // STEP_KIND_NOTICE "compacted" (label): the compaction.
   Compaction compaction = 11;
+  // STEP_KIND_NOTICE "api_error": the latest of the errors in a row, which
+  // count says how many.
+  ApiError api_error = 12;
   // From the end of the step before (when the agent turned to this one) to
   // its last item.
   int64 started_at_ms = 7;

@@ -46,3 +46,19 @@ func TestBackgroundTasks(t *testing.T) {
 		t.Fatalf("ended %v", got)
 	}
 }
+
+func TestAPIErrorsInARow(t *testing.T) {
+	f := &folder{}
+	notice := func(seq uint64, status uint32, gaveUp bool) *pb.Item {
+		return &pb.Item{Seq: seq, Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "api_error",
+			Text: "overloaded", ApiError: &pb.ApiError{Kind: "overloaded", Status: status, Temporary: true, GaveUp: gaveUp}}
+	}
+	turns, _ := f.apply([]*pb.Item{
+		{Seq: 1, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "go", TurnStart: true},
+		notice(2, 529, false), notice(3, 529, false), notice(4, 529, true),
+	})
+	steps := turns[len(turns)-1].Steps
+	if len(steps) != 1 || steps[0].Count != 3 || !steps[0].ApiError.GaveUp {
+		t.Fatalf("steps %v", steps)
+	}
+}

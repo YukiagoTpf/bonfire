@@ -437,6 +437,22 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 - 2026-11-02 实测的说法（Claude Code 2.1.308）。hub 开始跟这个会话之前就在跑的任务，看不到开始，也就不列。
 - 还不能在手机上停掉后台任务。
 
+### 6.8 模型 API 出错
+
+模型 API 出错的提示是 `api_error` 条目，带结构化的 `api_error`（`ApiError`）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `kind` | `auth`（登录过期、密钥不对）、`billing`（余额、额度）、`rate_limit`（限流、用量到顶）、`overloaded`（529、overloaded）、`server`（其它 5xx）、`network`（超时、连不上）、`context`（上下文太长）、`request`（其它 4xx）、`other` |
+| `status` | HTTP 状态码，不知道是 0 |
+| `temporary` | 多半会自己好：限流、过载、5xx、网络 |
+| `gave_up` | agent 已经放弃这一轮；为假时它还在自己重试 |
+
+- daemon 按报错原文分类（`agent.ClassifyAPIError`）。Claude 的来源有两种：重试时的 `system` `api_error` 记录（只报第一次和最后一次，最后一次 `gave_up`）；放弃以后写的那条回答（`isApiErrorMessage`），以前当成回答显示（一大段 JSON），现在报成 `api_error` 提示。
+- hub 把一轮里连着的几次报错合成一步：`count` 是次数，`api_error` 和正文是最后一次的。
+- 客户端显示成卡片：一句白话原因，「临时故障」或「要处理」，一句怎么办；原文点开才看。最新一轮的最后一步是这张卡、agent 已经放弃、而且是临时故障时，给「重试」：发一句「继续」。
+- Codex、Pi 的报错还是普通提示。
+
 ## 7. 交互
 
 需要人处理的事统称交互（`Interaction`）。不管它来自 hook 还是读屏，客户端看到的都是同一种结构。

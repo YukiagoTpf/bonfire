@@ -551,6 +551,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | App 在前台时 | 直接走 WSS，不另外推。App 进后台时告诉 hub（`protocol.md` 第 13.1 节） |
 
 - 一个人有好几个渠道时，按设备偏好决定。默认：有能用的 App 推送就不再发 Telegram；没有就发 Telegram。
+- iPhone 锁屏和灵动岛上的实时活动也走 APNs，和通知分开：整台手机一个，App 在后台时由一个 hub 更新、开、结束（`protocol.md` 第 13.4 节，`m4.md`）。
 - 推送正文只写必要的内容（会话名和一句话），细节在 App 里看。
 - 推送凭据（FCM 服务账号、APNs 密钥）放在 hub 的配置里。开源以后，自己部署的人用自己编译的 App 和自己的凭据。要不要做一个公共的推送中转，以后再说。
 
@@ -910,6 +911,8 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | M3 | — | Telegram bot | 没装 App 的设备上也能收推送、回答交互 |
 | M4 | — | 系统集成：Android 的实时通知、小组件、快捷设置磁贴；iOS 的 Live Activity 和小组件 | |
 | M5 | 更多 agent、herdr-core 适配器、公司 hub | | |
+
+- M4 的进度见 `m4.md`。iOS 的实时活动和小组件 2026-11-03 做完，等真机验证：整台手机一个活动，App 在后台时由一个 hub 经 APNs 更新（`protocol.md` 第 13.4 节）；小组件读 App 写进 App Group 的快照。
 
 ## 17. 验证
 

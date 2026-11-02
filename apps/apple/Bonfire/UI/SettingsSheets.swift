@@ -32,6 +32,17 @@ struct NotifySettingsSheet: View {
                 } footer: {
                     Text("看过的不会再通知；App 开着时也不通知。")
                 }
+                // The Live Activity (docs/m4.md): its own switch in Settings.
+                Section {
+                    Toggle("锁屏和灵动岛上的实时活动", isOn: $settings.liveActivity)
+                    if settings.activitiesDenied {
+                        Button("在设置里打开 Bonfire 的实时活动", systemImage: "gear") {
+                            if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) }
+                        }
+                    }
+                } footer: {
+                    Text("有 agent 在干活或等你时显示几个会话和它们在做什么；都停下几分钟后收起。")
+                }
             }
             .navigationTitle("通知")
             .navigationBarTitleDisplayMode(.inline)

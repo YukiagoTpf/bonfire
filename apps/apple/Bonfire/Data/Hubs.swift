@@ -174,19 +174,20 @@ final class Hubs {
     }
 
     func remove(_ hubId: String) {
-        // This device no longer answers for the hub's cards.
-        stop(hubId, farewell: .with { $0.unregisterPush = .init() })
+        // This device no longer answers for the hub's cards, nor shows its
+        // sessions in the Live Activity.
+        stop(hubId, farewell: [.with { $0.unregisterPush = .init() }, .with { $0.registerLiveActivity = .init() }])
         AccountStore.save(AccountStore.load().filter { $0.hubId != hubId })
         Drafts.forget(hub: hubId)
         try? FileManager.default.removeItem(at: Self.cacheDir.appending(path: "\(hubId).pb"))
     }
 
-    private func stop(_ hubId: String, farewell: Envelope? = nil) {
+    private func stop(_ hubId: String, farewell: [Envelope] = []) {
         guard let i = hubs.firstIndex(where: { $0.id == hubId }) else { return }
         let hub = hubs.remove(at: i)
         hub.tasks.forEach { $0.cancel() }
         Task {
-            if let farewell { _ = try? await hub.link.call(farewell, timeout: .seconds(5)) }
+            for f in farewell { _ = try? await hub.link.call(f, timeout: .seconds(5)) }
             hub.link.stop()
         }
     }

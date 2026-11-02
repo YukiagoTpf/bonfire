@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let inbox = Inbox()
     let pushSettings = PushSettings()
     let updates = Updates()
+    /// The widgets' snapshot and the Live Activity (docs/m4.md).
+    lazy var glances = Glances(hubs: hubs, settings: pushSettings)
     /// The APNs device token, in hex.
     private var token: String?
     private var tidying: [String: Task<Void, Never>] = [:]
@@ -28,7 +30,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             UNUserNotificationCenter.current().setNotificationCategories(all)
         }
         hubs.registerPush = { [weak self] link in await self?.register(link) }
-        hubs.onFleet = { [weak self] hub in self?.tidy(hub) }
+        hubs.onFleet = { [weak self] hub in
+            self?.tidy(hub)
+            self?.glances.changed()
+        }
+        // Follows the activity's tokens from launch: a hub that started one
+        // wakes the app for its token.
+        _ = glances
         application.registerForRemoteNotifications()
         return true
     }
@@ -65,6 +73,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// Tells a hub where this device gets pushes, or that it gets none: then
     /// the hub must not count on it to answer (docs/protocol.md §13.1).
     private func register(_ link: HubLink) async {
+        // Live Activities are allowed apart from notifications.
+        await glances.register(link)
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         if status == .denied {
             _ = try? await link.call(.with { $0.unregisterPush = .init() })
@@ -229,6 +239,13 @@ final class PushSettings {
     }
     /// Notifications are turned off in Settings.
     var denied = false
+    /// The Live Activity on the lock screen and in the Dynamic Island
+    /// (docs/m4.md).
+    var liveActivity = !UserDefaults.standard.bool(forKey: "push.liveActivityOff") {
+        didSet { UserDefaults.standard.set(!liveActivity, forKey: "push.liveActivityOff") }
+    }
+    /// Live Activities are turned off in Settings.
+    var activitiesDenied = false
 
     var prefs: Bonfire_V1_PushPrefs {
         .with {

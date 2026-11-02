@@ -92,6 +92,12 @@ message AgentInfo {
   // "claude", "codex", "pi", ...
   string kind = 1;
   string version = 2;
+  // What a phone may ask of this agent's sessions here, beyond messages
+  // and keys (docs/protocol.md §6.5–6.7): "queue.send_now",
+  // "queue.withdraw", "rewind", "rewind.code", "background.stop",
+  // "background.stop_all". Unset by older daemons: Claude then had the
+  // queue and rewind ones, the others none.
+  repeated string actions = 90;
 }
 
 message Env {

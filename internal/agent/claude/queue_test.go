@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 )
 
 // queueTranscript writes queue operations the way Claude Code 2.1.308 does
@@ -50,7 +52,7 @@ func TestQueued(t *testing.T) {
 		[2]string{"enqueue", "two\nlines"},
 		[2]string{"enqueue", "three"},
 	)
-	got, err := a.Queued(p)
+	got, err := a.Queued(agent.QueueSource{Transcript: p})
 	if err != nil || !slices.Equal(got, []string{"one", "two\nlines", "three"}) {
 		t.Fatalf("queued %q %v", got, err)
 	}
@@ -63,7 +65,7 @@ func TestQueued(t *testing.T) {
 		[2]string{"popAll", "two"},
 		[2]string{"enqueue", "two"},
 	)
-	if got, _ := a.Queued(p); !slices.Equal(got, []string{"two"}) {
+	if got, _ := a.Queued(agent.QueueSource{Transcript: p}); !slices.Equal(got, []string{"two"}) {
 		t.Fatalf("after Up and queueing one again: %q", got)
 	}
 	batch, err := OpenTranscript(p, "", "").Read(1 << 30)
@@ -123,7 +125,7 @@ func TestScheduledWakeup(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("items\n%s", strings.Join(got, "\n"))
 	}
-	if q, _ := (&Adapter{}).Queued(p); len(q) != 0 {
+	if q, _ := (&Adapter{}).Queued(agent.QueueSource{Transcript: p}); len(q) != 0 {
 		t.Fatalf("still queued: %q", q)
 	}
 }
@@ -139,16 +141,16 @@ func TestQueueScreens(t *testing.T) {
 	}
 	// Busy, three messages queued, the prompt box empty.
 	st := ParseScreen(read("busy_queued"))
-	if !a.QueueReady(st) {
+	if !a.QueueReady(st, "") {
 		t.Fatalf("queued screen %+v", st)
 	}
 	// After Up: all three back in the box, one per line.
 	st = ParseScreen(read("busy_queue_pulled"))
-	if a.QueueReady(st) || st.Draft != "first queued: reply A\nsecond queued: reply B\nthird queued: reply C" || st.DraftLines != 3 {
+	if a.QueueReady(st, "") || st.Draft != "first queued: reply A\nsecond queued: reply B\nthird queued: reply C" || st.DraftLines != 3 {
 		t.Fatalf("pulled screen %q %d", st.Draft, st.DraftLines)
 	}
 	// A fresh session's example is no queue.
-	if a.QueueReady(ParseScreen(read("idle_fresh"))) {
+	if a.QueueReady(ParseScreen(read("idle_fresh")), "") {
 		t.Fatal("idle screen")
 	}
 }

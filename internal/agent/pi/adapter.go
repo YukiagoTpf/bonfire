@@ -15,6 +15,8 @@ type Adapter struct {
 	SessionsDir string
 	// Dir is Pi's own directory (see AgentDir), for its model list.
 	Dir string
+	// Pi binds keys the Windows way here (see WindowsKeys).
+	WindowsKeys bool
 }
 
 var _ agent.Adapter = (*Adapter)(nil)

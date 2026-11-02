@@ -36,7 +36,8 @@ func FindTranscript(home, sessionID string) (string, error) {
 	if len(matches) == 0 {
 		return "", os.ErrNotExist
 	}
-	return matches[0], nil
+	// Gone back since: the file it went on in (forks.go).
+	return latest(home, sessionID, matches[0]), nil
 }
 
 // meta is the first record of a rollout file.
@@ -169,7 +170,7 @@ func Identify(home string, pane *herdr.Pane, info *herdr.ProcessInfo) (*Identity
 			path, _ = FindTranscript(home, s.Value)
 		}
 		if m, err := readMeta(path); err == nil && sameDir(m.Cwd, id.Cwd) && (s.Kind != "id" || m.ID == s.Value) {
-			id.SessionID, id.Transcript = m.ID, path
+			id.SessionID, id.Transcript = m.ID, latest(home, m.ID, path)
 			return id, nil
 		}
 	}

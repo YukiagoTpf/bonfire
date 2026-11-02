@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 
@@ -48,12 +49,22 @@ func BranchMarker(from, at int64) *pb.Item {
 		Text: fmt.Sprintf("%d %d", from, at), Source: fmt.Sprintf("o%d#branch", at)}
 }
 
+// File is a transcript as Reader reads it: an *os.File, or several files
+// read as one (Codex after going back, codex.forks).
+type File interface {
+	io.ReadSeekCloser
+	io.ReaderAt
+	Stat() (fs.FileInfo, error)
+}
+
 // Reader reads a transcript incrementally. The agent only appends to it;
 // if the file is replaced, reading starts over.
 type Reader struct {
 	Path   string
 	prefix string
 	parse  ParseFunc
+	// Open, if set, opens the transcript instead of os.Open(Path).
+	Open func() (File, error)
 	// Images, if set, fills Batch.Blobs.
 	Images ImagesFunc
 	// Branches, if set, puts a BranchMarker before a line that goes back.
@@ -93,7 +104,11 @@ func (r *Reader) Cursor() string { return strconv.FormatInt(r.offset, 10) }
 // Read returns the records appended since the last call, up to roughly
 // budget bytes of complete lines. A trailing partial line is left for later.
 func (r *Reader) Read(budget int64) (*agent.Batch, error) {
-	f, err := os.Open(r.Path)
+	open := r.Open
+	if open == nil {
+		open = func() (File, error) { return os.Open(r.Path) }
+	}
+	f, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +195,7 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 
 // seeBefore shows Branches the lines before a resumed cursor, so that going
 // back to one of them is noticed.
-func (r *Reader) seeBefore(f *os.File) error {
+func (r *Reader) seeBefore(f File) error {
 	if r.offset == 0 {
 		return nil
 	}
@@ -203,7 +218,7 @@ func (r *Reader) seeBefore(f *os.File) error {
 // backfill reads what the lines before the cursor last said of the
 // session's settings: resumed after a restart, the daemon has not seen
 // them. Costs add up and were counted already; they are left out.
-func (r *Reader) backfill(f *os.File, meta *pb.SessionMeta) {
+func (r *Reader) backfill(f File, meta *pb.SessionMeta) {
 	start := max(0, r.offset-backfillBytes)
 	buf := make([]byte, r.offset-start)
 	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
@@ -238,7 +253,7 @@ func hasImage(items []*pb.Item) bool {
 	return false
 }
 
-func readFirstLine(f *os.File) ([]byte, error) {
+func readFirstLine(f File) ([]byte, error) {
 	r := bufio.NewReader(f)
 	line, err := r.ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
@@ -255,16 +270,21 @@ func Source(off int64, n int) string { return fmt.Sprintf("o%d#%d", off, n) }
 
 // ReadAt re-reads the line an item came from, for its full text.
 func ReadAt(path, source string, parse ParseFunc) (*pb.Item, error) {
-	var off int64
-	var n int
-	if _, err := fmt.Sscanf(source, "o%d#%d", &off, &n); err != nil {
-		return nil, fmt.Errorf("bad source %q", source)
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return ReadAtFile(f, source, parse)
+}
+
+// ReadAtFile is ReadAt on a transcript opened already.
+func ReadAtFile(f File, source string, parse ParseFunc) (*pb.Item, error) {
+	var off int64
+	var n int
+	if _, err := fmt.Sscanf(source, "o%d#%d", &off, &n); err != nil {
+		return nil, fmt.Errorf("bad source %q", source)
+	}
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return nil, err
 	}

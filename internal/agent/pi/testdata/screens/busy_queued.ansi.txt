@@ -1,0 +1,49 @@
+
+ [0m[38;2;228;138;122m[48;2;79;142;179m▀[0m[38;2;228;138;122m▀█[0m  [0m[38;2;145;130;115mv1.4.0[0m                                                                                           
+ [0m[38;2;79;142;179m█▀[0m [0m[38;2;234;182;93m█[0m [0m[38;2;145;130;115mescape[0m[38;2;173;160;147m interrupt · [0m[38;2;145;130;115mctrl+c/ctrl+d[0m[38;2;173;160;147m clear/exit · [0m[38;2;145;130;115m/[0m[38;2;173;160;147m commands · [0m[38;2;145;130;115m![0m[38;2;173;160;147m bash · [0m[38;2;145;130;115mctrl+o[0m[38;2;173;160;147m more[0m                  
+ [0m[38;2;145;130;115mPress ctrl+o to show full startup help and loaded resources.[0m                                          
+                                                                                                       
+ [0m[38;2;145;130;115mPi can explain its own features and look up its docs. Ask it how to use or extend Pi.[0m                 
+
+
+[0m[38;2;210;150;31m───────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+ [0m[1m[38;2;210;150;31mUpdate Available[0m                                                                                      
+ [0m[38;2;173;160;147mNew version 1.5.0 is available. Run [0m[38;2;203;141;168mpi update[0m                                                         
+ [0m[38;2;173;160;147mChangelog: [0m[38;2;203;141;168mhttps://pi.dev/changelog[0m                                                                   
+[0m[38;2;210;150;31m───────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+
+[0m[48;2;37;59;60m                                                                                                       [0m
+[0m[48;2;37;59;60m Run the shell command [0m[38;2;203;142;168m[48;2;37;59;60msleep 30 && echo first[0m[48;2;37;59;60m, then run [0m[38;2;203;142;168m[48;2;37;59;60msleep 30 && echo second[0m[48;2;37;59;60m, one after the other.  [0m
+[0m[48;2;37;59;60m Then reply done.                                                                                      [0m
+[0m[48;2;37;59;60m                                                                                                       [0m
+
+ [0m[3m[38;2;167;153;140mThe user wants me to run two shell commands one after the other. First [0m[38;2;203;142;168msleep 30 && echo first[0m[3m[38;2;167;153;140m, then   [0m
+ [0m[38;2;203;142;168msleep 30 && echo second[0m[3m[38;2;167;153;140m. Then reply done.[0m                                                             
+                                                                                                       
+ [0m[3m[38;2;167;153;140mThese are sequential, so I must run the first, wait for it to finish, then run the second.[0m            
+                                                                                                       
+ [0m[3m[38;2;167;153;140mLet me run the first command with a timeout. The command takes 30 seconds, so I should give a timeout [0m
+ [0m[3m[38;2;167;153;140mof at least 35-40 seconds.[0m                                                                            
+
+[0m[48;2;59;54;48m                                                                                                       [0m
+[0m[48;2;59;54;48m [0m[1m[48;2;59;54;48m$ sleep 30 && echo first[0m[38;2;173;160;147m[48;2;59;54;48m (timeout 40s)[0m[48;2;59;54;48m                                                                [0m
+[0m[48;2;59;54;48m                                                                                                       [0m
+[0m[48;2;59;54;48m [0m[38;2;173;160;147m[48;2;59;54;48mElapsed 11.0s[0m[48;2;59;54;48m                                                                                         [0m
+[0m[48;2;59;54;48m                                                                                                       [0m
+
+
+
+
+
+
+
+ [0m[38;2;145;130;115mSteering: steer one: also say hi[0m                                                                      
+ [0m[38;2;145;130;115mSteering: steer three: and count them[0m                                                                 
+ [0m[38;2;145;130;115mFollow-up: followup two: then list files[0m                                                              
+ [0m[38;2;145;130;115m↳ Option+Up to edit all queued messages[0m                                                               
+
+[0m[38;2;190;112;147m── ⠏[0m [0m[38;2;190;112;147mWorking ──────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[7m [0m                                                                                                      
+[0m[38;2;190;112;147m───────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;2;145;130;115m~/project[0m
+[0m[38;2;145;130;115m↑1.1k ↓155 R640 CH36.7% $0.002 0.2%/1.0M (auto)                                  deepseek-v4-pro • high[0m

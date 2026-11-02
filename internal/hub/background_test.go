@@ -47,6 +47,32 @@ func TestBackgroundTasks(t *testing.T) {
 	}
 }
 
+// Codex's terminals left running come as markers (no tool result says so);
+// they are no step of the turn.
+func TestBackgroundMarkers(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "start the server"},
+		{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "background_start", ToolUseId: "proc-222", ToolName: "shell", Text: "npm run dev", TsMs: 1000},
+		{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true},
+		{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "task_notification", ToolUseId: "proc-222", Text: `Background terminal "npm run dev" was stopped`, TsMs: 9000},
+	}, "", "1")
+	th.mu.Lock()
+	s := th.sessions[th.skey("claude:a")] // feedSession reports this one
+	got := s.sum.Background
+	steps := len(s.fold.cur.GetSteps())
+	th.mu.Unlock()
+	if len(got) != 1 || got[0].Kind != "shell" || got[0].Description != "npm run dev" || got[0].StartedAtMs != 1000 || got[0].State != "stopped" || got[0].EndedAtMs != 9000 {
+		t.Fatalf("tasks %v", got)
+	}
+	if steps != 0 {
+		t.Fatalf("%d steps", steps)
+	}
+}
+
 func TestAPIErrorsInARow(t *testing.T) {
 	f := &folder{}
 	notice := func(seq uint64, status uint32, gaveUp bool) *pb.Item {

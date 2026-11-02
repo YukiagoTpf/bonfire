@@ -130,6 +130,7 @@ type Envelope struct {
 	//	*Envelope_TunnelData
 	//	*Envelope_TunnelAck
 	//	*Envelope_TunnelClose
+	//	*Envelope_StopBackgroundTask
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1001,6 +1002,15 @@ func (x *Envelope) GetTunnelClose() *TunnelClose {
 	return nil
 }
 
+func (x *Envelope) GetStopBackgroundTask() *StopBackgroundTask {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_StopBackgroundTask); ok {
+			return x.StopBackgroundTask
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -1361,6 +1371,10 @@ type Envelope_TunnelClose struct {
 	TunnelClose *TunnelClose `protobuf:"bytes,644,opt,name=tunnel_close,json=tunnelClose,proto3,oneof"`
 }
 
+type Envelope_StopBackgroundTask struct {
+	StopBackgroundTask *StopBackgroundTask `protobuf:"bytes,780,opt,name=stop_background_task,json=stopBackgroundTask,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -1539,12 +1553,14 @@ func (*Envelope_TunnelAck) isEnvelope_Body() {}
 
 func (*Envelope_TunnelClose) isEnvelope_Body() {}
 
+func (*Envelope_StopBackgroundTask) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\xae-\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\x83.\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -1658,7 +1674,8 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"tunnelData\x127\n" +
 	"\n" +
 	"tunnel_ack\x18\x83\x05 \x01(\v2\x15.bonfire.v1.TunnelAckH\x00R\ttunnelAck\x12=\n" +
-	"\ftunnel_close\x18\x84\x05 \x01(\v2\x17.bonfire.v1.TunnelCloseH\x00R\vtunnelCloseB\x06\n" +
+	"\ftunnel_close\x18\x84\x05 \x01(\v2\x17.bonfire.v1.TunnelCloseH\x00R\vtunnelClose\x12S\n" +
+	"\x14stop_background_task\x18\x8c\x06 \x01(\v2\x1e.bonfire.v1.StopBackgroundTaskH\x00R\x12stopBackgroundTaskB\x06\n" +
 	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
@@ -1766,6 +1783,7 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*TunnelData)(nil),         // 88: bonfire.v1.TunnelData
 	(*TunnelAck)(nil),          // 89: bonfire.v1.TunnelAck
 	(*TunnelClose)(nil),        // 90: bonfire.v1.TunnelClose
+	(*StopBackgroundTask)(nil), // 91: bonfire.v1.StopBackgroundTask
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,  // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -1858,11 +1876,12 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	88, // 87: bonfire.v1.Envelope.tunnel_data:type_name -> bonfire.v1.TunnelData
 	89, // 88: bonfire.v1.Envelope.tunnel_ack:type_name -> bonfire.v1.TunnelAck
 	90, // 89: bonfire.v1.Envelope.tunnel_close:type_name -> bonfire.v1.TunnelClose
-	90, // [90:90] is the sub-list for method output_type
-	90, // [90:90] is the sub-list for method input_type
-	90, // [90:90] is the sub-list for extension type_name
-	90, // [90:90] is the sub-list for extension extendee
-	0,  // [0:90] is the sub-list for field type_name
+	91, // 90: bonfire.v1.Envelope.stop_background_task:type_name -> bonfire.v1.StopBackgroundTask
+	91, // [91:91] is the sub-list for method output_type
+	91, // [91:91] is the sub-list for method input_type
+	91, // [91:91] is the sub-list for extension type_name
+	91, // [91:91] is the sub-list for extension extendee
+	0,  // [0:91] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -1965,6 +1984,7 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_TunnelData)(nil),
 		(*Envelope_TunnelAck)(nil),
 		(*Envelope_TunnelClose)(nil),
+		(*Envelope_StopBackgroundTask)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

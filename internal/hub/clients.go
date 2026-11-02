@@ -198,6 +198,11 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return h.forwardSession(b.SendKeys.GetSession(), req)
 	case *pb.Envelope_QueueAction:
 		return h.queueAction(b.QueueAction.GetSession(), req, callTimeout)
+	case *pb.Envelope_StopBackgroundTask:
+		if !canAnswer(c.dev.Role) {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not stop tasks")
+		}
+		return h.queueAction(b.StopBackgroundTask.GetSession(), req, callTimeout)
 	case *pb.Envelope_Rewind:
 		reply, err := h.queueAction(b.Rewind.GetSession(), req, rewindTimeout)
 		if err == nil && b.Rewind.GetTurnId() != "" {

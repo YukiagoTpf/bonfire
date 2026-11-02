@@ -385,6 +385,12 @@ func (e *Env) reconcile(ctx context.Context) {
 		if f.ident.HooksAttached {
 			s.launched = true
 		}
+		if s.ident != nil && s.tr != nil && f.ident.Transcript != "" && f.ident.Transcript != s.ident.Transcript {
+			// The agent writes on elsewhere (Codex after going back): read
+			// there; a new history makes the hub read it all again.
+			e.log.Info("transcript moved", "session", sid, "path", f.ident.Transcript)
+			s.tr = s.adapter.OpenTranscript(f.ident.Transcript, s.tr.History(), s.prevCursor)
+		}
 		if s.ident == nil || f.ident.Transcript != "" {
 			s.ident = f.ident
 		}
@@ -525,8 +531,8 @@ func (e *Env) Info() *pb.EnvInfo {
 	if !e.hostUp {
 		info.Status = pb.EnvStatus_ENV_STATUS_HOST_DOWN
 	}
-	for kind := range e.adapters {
-		info.Agents = append(info.Agents, &pb.AgentInfo{Kind: kind})
+	for kind, ad := range e.adapters {
+		info.Agents = append(info.Agents, &pb.AgentInfo{Kind: kind, Actions: agent.Actions(ad)})
 	}
 	slices.SortFunc(info.Agents, func(a, b *pb.AgentInfo) int { return strings.Compare(a.Kind, b.Kind) })
 	return info

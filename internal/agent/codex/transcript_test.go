@@ -49,9 +49,20 @@ func TestTranscriptFixture(t *testing.T) {
 			t.Errorf("no %s call in %v", name, tools)
 		}
 	}
-	// The model-level copies (response_item) are not doubled.
-	if len(b.Items) != 31 {
+	// The model-level copies (response_item) are not doubled. Two markers:
+	// the interrupt left a command running, and it ended later.
+	if len(b.Items) != 33 {
 		t.Fatalf("%d items", len(b.Items))
+	}
+	var bg []string
+	for _, it := range b.Items {
+		if it.NoticeKind == "background_start" || it.NoticeKind == "task_notification" {
+			bg = append(bg, it.NoticeKind+" "+it.ToolUseId+" "+it.Text)
+		}
+	}
+	if len(bg) != 2 || bg[0] != "background_start proc-57544 sleep 30 && echo finished" ||
+		bg[1] != `task_notification proc-57544 Background terminal "sleep 30 && echo finished" completed (exit code 0)` {
+		t.Fatalf("background %q", bg)
 	}
 	last := b.Items[len(b.Items)-2]
 	if last.Text != "The logo is 256x256, which matches the guidelines." {
@@ -79,7 +90,7 @@ func TestTranscriptIncremental(t *testing.T) {
 	if err != nil || b2.Reset {
 		t.Fatalf("resume: %v reset=%v", err, b2.Reset)
 	}
-	if len(b1.Items)+len(b2.Items) != 31 {
+	if len(b1.Items)+len(b2.Items) != 33 {
 		t.Fatalf("%d + %d items", len(b1.Items), len(b2.Items))
 	}
 }

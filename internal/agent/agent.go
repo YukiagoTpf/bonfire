@@ -42,24 +42,87 @@ type DialogsWhileIdle interface {
 	DialogsWhileIdle() bool
 }
 
-// Queue is implemented by agents whose input queue can be worked from the
-// phone (docs/protocol.md §6.5).
-type Queue interface {
-	// SendNowKeys hands every queued message to the agent now.
-	SendNowKeys() []string
-	// PullQueueKeys takes every queued message back into an empty prompt
-	// box, one per line.
-	PullQueueKeys() []string
+// What a phone may ask of an agent's sessions beyond messages and keys,
+// as AgentInfo.actions names it (docs/protocol.md §6.5–6.7).
+const (
+	ActionSendNow           = "queue.send_now"
+	ActionWithdraw          = "queue.withdraw"
+	ActionRewind            = "rewind"
+	ActionRewindCode        = "rewind.code"
+	ActionStopBackground    = "background.stop"
+	ActionStopAllBackground = "background.stop_all"
+)
+
+// Actions lists what a phone may ask of an adapter's sessions.
+func Actions(a Adapter) []string {
+	var out []string
+	if _, ok := a.(QueueSender); ok {
+		out = append(out, ActionSendNow)
+	}
+	if _, ok := a.(Queue); ok {
+		out = append(out, ActionWithdraw)
+	}
+	if _, ok := a.(Rewinder); ok {
+		out = append(out, ActionRewind, ActionRewindCode)
+	} else if _, ok := a.(RewindSteps); ok {
+		out = append(out, ActionRewind)
+	}
+	if _, ok := a.(BackgroundStopper); ok {
+		out = append(out, ActionStopBackground)
+	}
+	if _, ok := a.(BackgroundStopperAll); ok {
+		out = append(out, ActionStopAllBackground)
+	}
+	return out
+}
+
+// QueueSender is implemented by agents that can hand the messages waiting
+// in their input queue over at once (docs/protocol.md §6.5).
+type QueueSender interface {
+	// SendQueued hands every queued message to the agent now. It returns
+	// ErrNothingQueued, having pressed nothing, when none waits; an
+	// *InputDraft when text typed on the computer is in the way.
+	SendQueued(ctx context.Context, d Driver) error
+}
+
+// LineClearer is implemented by agents whose prompt box can be emptied a
+// line at a time.
+type LineClearer interface {
 	// ClearLineKeys deletes the prompt box's last line.
 	ClearLineKeys() []string
-	// QueueReady reports a prompt box that is empty with messages waiting.
-	QueueReady(st *screen.State) bool
-	// Queued reads what waits in the queue, in full and in order.
-	Queued(transcript string) ([]string, error)
+}
+
+// Queue is implemented by agents one of whose queued messages can be taken
+// back from the phone (docs/protocol.md §6.5): the whole queue comes back
+// into the prompt box, which is emptied, and the others are queued again.
+type Queue interface {
+	LineClearer
+	// PullQueueKeys takes every queued message back into an empty prompt
+	// box.
+	PullQueueKeys() []string
+	// QueueReady reports a prompt box that is empty with messages waiting,
+	// from the parsed and the ANSI screen.
+	QueueReady(st *screen.State, ansi string) bool
+	// Queued reads what waits in the queue, in full and in order. It fails
+	// when a message cannot be told in full: queuing the others again would
+	// lose it.
+	Queued(src QueueSource) ([]string, error)
+}
+
+// QueueSource is what an agent's queue may be read from.
+type QueueSource struct {
+	// The session's transcript, if the agent writes its queue there.
+	Transcript string
+	// The visible screen, ANSI.
+	Screen string
+	// What Bonfire typed into the pane lately, oldest first: an agent that
+	// shows its queue only cut short knows these in full.
+	Typed []string
 }
 
 // Rewinder is implemented by agents that can go back to before an earlier
-// message (docs/protocol.md §6.6).
+// message by a list of messages, then a confirmation that may restore the
+// code too (Claude's /rewind, docs/protocol.md §6.6).
 type Rewinder interface {
 	// RewindCommand opens the list of earlier messages.
 	RewindCommand() string
@@ -74,6 +137,39 @@ type Rewinder interface {
 	// the confirmation is not on screen.
 	RewindChoice(text string, restoreCode bool) (move int, code bool, ok bool)
 }
+
+// RewindSteps is implemented by agents that go back to before an earlier
+// message by steps of their own, leaving the code as it is (Codex's Esc Esc,
+// Pi's /tree; docs/protocol.md §6.6). The agent puts the message back in its
+// prompt box.
+type RewindSteps interface {
+	// RewindTo goes back to before the message: the skip+1-th from the
+	// latest with these words. ErrNoSuchMessage when it is not there, with
+	// the agent's lists closed again.
+	RewindTo(ctx context.Context, d Driver, prompt string, skip int) error
+}
+
+// BackgroundStopper is implemented by agents that can stop one task they
+// run in the background (docs/protocol.md §6.7).
+type BackgroundStopper interface {
+	// StopBackground stops the task the tool call toolUseID started, as
+	// the transcript tells it. ErrNoSuchTask when it does not run.
+	StopBackground(ctx context.Context, d Driver, transcript, toolUseID string) error
+}
+
+// BackgroundStopperAll is implemented by agents that can only stop all
+// their background tasks at once (Codex's /stop).
+type BackgroundStopperAll interface {
+	StopAllBackground(ctx context.Context, d Driver) error
+}
+
+// InputDraft: text typed on the computer is in the prompt box.
+type InputDraft struct {
+	Draft string
+	Lines int
+}
+
+func (e *InputDraft) Error() string { return "the prompt box has unsent text" }
 
 // Driver works an agent's screen for Options.
 type Driver interface {
@@ -122,6 +218,12 @@ var (
 	ErrNotConfirmed = errors.New("the change did not show")
 	// ErrNoSuchOption: the agent does not offer it.
 	ErrNoSuchOption = errors.New("no such option")
+	// ErrNothingQueued: no message waits in the agent's queue.
+	ErrNothingQueued = errors.New("nothing is queued")
+	// ErrNoSuchMessage: the message is not among the agent's earlier ones.
+	ErrNoSuchMessage = errors.New("no such message")
+	// ErrNoSuchTask: the agent does not run that background task.
+	ErrNoSuchTask = errors.New("no such background task")
 )
 
 // IdentifyAmong is implemented by agents that may find a pane's session as

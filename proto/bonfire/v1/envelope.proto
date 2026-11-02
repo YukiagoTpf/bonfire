@@ -124,5 +124,7 @@ message Envelope {
     TunnelData tunnel_data = 642;
     TunnelAck tunnel_ack = 643;
     TunnelClose tunnel_close = 644;
+
+    StopBackgroundTask stop_background_task = 780;
   }
 }

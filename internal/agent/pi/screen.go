@@ -63,7 +63,8 @@ func editorArea(texts []string) (top, bottom int) {
 		return -1, -1
 	}
 	for i := bottom - 1; i >= 0 && i >= bottom-60; i-- {
-		if screen.IsRule(texts[i]) {
+		// While Pi works, the upper rule says so: "── ⠼ Working ───".
+		if t := strings.TrimSpace(texts[i]); screen.IsRule(t) || (strings.HasPrefix(t, "── ") && strings.HasSuffix(t, "──")) {
 			return i, bottom
 		}
 	}

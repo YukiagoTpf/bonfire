@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
@@ -24,6 +25,9 @@ func (a *Actions) Rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error)
 	_, ad, _, _ := a.env.lookup(sid)
 	if ad == nil {
 		return nil, protocol.Errorf(protocol.CodeNotFound, "no such session")
+	}
+	if steps, ok := ad.(agent.RewindSteps); ok {
+		return a.rewindSteps(ctx, sid, ad, steps, m)
 	}
 	rw, ok := ad.(agent.Rewinder)
 	if !ok {
@@ -102,13 +106,48 @@ func (a *Actions) Rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error)
 	}); err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternal, "went back, but the message did not come back into the prompt box")
 	}
-	if q, ok := ad.(agent.Queue); ok {
-		if err := a.emptyBox(ctx, paneID, ad, q.ClearLineKeys()); err != nil {
-			a.log.Warn("prompt box not emptied after going back", "session", sid, "err", err)
-		}
-	}
+	a.emptyAfterRewind(ctx, sid, paneID, ad)
 	a.log.Info("went back", "session", sid, "code", code)
 	return &pb.Rewound{CodeRestored: code}, nil
+}
+
+// rewindSteps goes back by the agent's own steps (Codex, Pi). The code
+// stays as it is.
+func (a *Actions) rewindSteps(ctx context.Context, sid string, ad agent.Adapter, steps agent.RewindSteps, m *pb.Rewind) (*pb.Rewound, error) {
+	paneID, done, err := a.ready(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	err = steps.RewindTo(ctx, paneDriver{a.env.host, paneID}, m.GetPrompt(), int(m.GetSkip()))
+	if err == nil {
+		// Wait for the message to come back into the box first.
+		a.waitScreen(ctx, paneID, ad, func(st *screen.State) bool { return st.Draft != "" })
+	}
+	// The box was empty before: what is in it now, the agent put there.
+	a.emptyAfterRewind(ctx, sid, paneID, ad)
+	switch {
+	case errors.Is(err, agent.ErrNoSuchMessage):
+		return nil, protocol.Errorf(protocol.CodeNotFound, "that message is not in the agent's list")
+	case errors.Is(err, agent.ErrNotConfirmed):
+		return nil, protocol.Errorf(protocol.CodeInternal, "the agent did not go back as expected")
+	case err != nil:
+		return nil, err
+	}
+	a.log.Info("went back", "session", sid)
+	return &pb.Rewound{}, nil
+}
+
+// emptyAfterRewind empties the prompt box the agent put the message back
+// in, as the phone puts it in its own.
+func (a *Actions) emptyAfterRewind(ctx context.Context, sid, paneID string, ad agent.Adapter) {
+	lc, ok := ad.(agent.LineClearer)
+	if !ok {
+		return
+	}
+	if err := a.emptyBox(ctx, paneID, ad, lc.ClearLineKeys()); err != nil {
+		a.log.Warn("prompt box not emptied after going back", "session", sid, "err", err)
+	}
 }
 
 // closeRewind leaves the list (Esc goes back a step at a time).

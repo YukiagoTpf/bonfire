@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -36,7 +35,14 @@ type Transcript struct {
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
 	s := &steering{}
-	r := jsonl.Open(path, "x1", history, cursor, s.parse)
+	segs, err := chain(path) // after going back, several files (forks.go)
+	if err != nil {
+		segs = []segment{{path: path, to: -1}}
+	}
+	r := jsonl.Open(path, historyPrefix(path, segs), history, cursor, s.parse)
+	if len(segs) > 1 {
+		r.Open = func() (jsonl.File, error) { return openChain(segs) }
+	}
 	r.Images = s.images
 	return &Transcript{Reader: r}
 }
@@ -61,12 +67,25 @@ func (t *Transcript) Read(budget int64) (*agent.Batch, error) {
 
 // ReadItemAt re-reads one item for its full text.
 func ReadItemAt(path, source string) (*pb.Item, error) {
-	return jsonl.ReadAt(path, source, parseLine)
+	segs, err := chain(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := openChain(segs)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return jsonl.ReadAtFile(f, source, parseLine)
 }
 
 // firstPrompt returns the first user message, shortened to a title.
 func firstPrompt(path string) string {
-	f, err := os.Open(path)
+	segs, err := chain(path)
+	if err != nil {
+		return ""
+	}
+	f, err := openChain(segs)
 	if err != nil {
 		return ""
 	}
@@ -217,6 +236,7 @@ type steering struct {
 	inTurn, prompted bool
 	pending          []agent.Blob          // images of the next prompt
 	blobs            map[string]agent.Blob // of the line just parsed
+	bg               bgTracker             // background terminals (background.go)
 }
 
 func (s *steering) parse(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
@@ -253,7 +273,7 @@ func (s *steering) parse(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.It
 			s.prompted = true
 		}
 	}
-	return items, title
+	return s.bg.see(line, off, items), title
 }
 
 // images hands over the images of the line just parsed.

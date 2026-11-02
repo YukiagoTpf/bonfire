@@ -245,7 +245,9 @@ message SendResult {
 message QueueAction {
   SessionRef session = 1;
   QueueActionKind action = 2;
-  // QUEUE_ACTION_WITHDRAW: which message, as in SessionSummary.queued.
+  // QUEUE_ACTION_WITHDRAW: which message, as in SessionSummary.queued. For
+  // agents whose queue only the app shows (Pi), the position among the
+  // app's own queued messages, and text is the message as sent.
   uint32 index = 3;
   string text = 4;
 }
@@ -282,6 +284,18 @@ message Rewind {
 
 message Rewound {
   bool code_restored = 1;
+}
+
+// Client → hub → daemon: stop something the agent runs in the background
+// (docs/protocol.md §6.7). Reply: Ok. Only for agents whose AgentInfo
+// lists "background.stop" (one task) or "background.stop_all" (all).
+message StopBackgroundTask {
+  SessionRef session = 1;
+  // The task, as in SessionSummary.background.
+  string tool_use_id = 2;
+  // Stop every background task of the session: the agent cannot stop one
+  // by itself (Codex's /stop).
+  bool all = 3;
 }
 
 message SendKeys {

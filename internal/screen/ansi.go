@@ -13,6 +13,8 @@ type Span struct {
 	Dim    bool
 	Bold   bool
 	Italic bool
+	// Reverse video (SGR 7): how some agents mark a selection.
+	Reverse bool
 	// Foreground color as written, e.g. "38;2;153;153;153"; empty for default.
 	FG string
 	// Background color as written, e.g. "48;2;65;65;65"; empty for default.
@@ -121,6 +123,10 @@ func applySGR(st *Span, params string) {
 			st.Bold, st.Dim = false, false
 		case n == 23:
 			st.Italic = false
+		case n == 7:
+			st.Reverse = true
+		case n == 27:
+			st.Reverse = false
 		case n == 39:
 			st.FG = ""
 		case (n >= 30 && n <= 37) || (n >= 90 && n <= 97):

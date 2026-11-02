@@ -396,14 +396,23 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
   - `popAll`：电脑上在空输入框里按上键，排队的全部拉回输入框，每条一个记录。daemon 也报成 `queue_take`。
   - 定时唤醒（`/loop`、`ScheduleWakeup`）：唤醒的提示先 `enqueue`、马上 `dequeue`，再记一条 `system` `scheduled_task_fire` 和一条 `isMeta` 的用户消息（`turnOrigin: scheduled`，内容就是提示）。daemon 把这条用户消息报成 `queue_take` 和一条开始新一轮的 `notice`（`notice_kind: wakeup`，`text` 是提示）。两端把它显示成一行「定时唤醒」加提示，不当成用户的气泡。
 
-**立即发送、撤回**（2026-11-02，只有 Claude）：`QueueAction{session, action, index, text}`，应答 `QueueActionResult{text}`。hub 和这个会话的 `SendMessage` 用同一把锁，一个一个转给 daemon。
+**立即发送、撤回**（Claude 2026-11-02，Codex、Pi 2026-11-03）：`QueueAction{session, action, index, text}`，应答 `QueueActionResult{text}`。hub 和这个会话的 `SendMessage` 用同一把锁，一个一个转给 daemon。Claude 这样做：
 
 | `action` | daemon 做什么 |
 | --- | --- |
 | `SEND_NOW` | 按 Ctrl+X Ctrl+S（Claude 的 `chat:sendNow`，同 Ctrl+Enter）：前台在跑的命令挪到后台，排队的消息马上交给模型，算这一轮的中途补充 |
 | `WITHDRAW` | 撤回 `queued` 里的第 `index` 条（`text` 是 hub 显示的那段，用来核对）。Claude 只能整队拉回，所以：<br>1. 从对话记录算出完整的排队（hub 只存前 500 字）；<br>2. 屏幕上输入框空着、有「Press up to edit queued messages」才继续，输入框里有字回 `refused`（`input_draft`），已经没有排队回 `not_found`；<br>3. 按上键，全部拉回输入框；<br>4. 一次按一下 Ctrl+U，每次读屏，删空就停。空输入框里的 Ctrl+U 是往上翻半页，不能多按；<br>5. 剩下的按原来的顺序重新排进去；<br>6. 撤回的那条整段回给 App，App 接在输入框已有的字后面 |
 
-- Codex（`Esc` 立即发送、`Alt+Up` 撤回）和 Pi（`Alt+Up` 撤回）还没做，回 `unsupported`。它们的排队只在 App 自己显示，菜单里没有这两项。
+Codex、Pi（0.166、1.4 实测）：
+
+| | Codex | Pi |
+| --- | --- | --- |
+| 手机发的消息 | 回车是「引导」：马上交给 Codex，模型下一个工具调用后读到。屏上列在「Messages to be submitted after next tool call」下面 | 回车是「Steering:」，等这一轮的工具调用结束（Alt+Enter 是「Follow-up:」）。屏上只显示每条的第一行，太长截成「...」 |
+| `SEND_NOW` | 屏上有等着的引导才按 Esc（「press esc to interrupt and send immediately」）：打断这一轮，引导的消息作为新一轮马上发出。没有就回 `not_found`，什么都不按（这时 Esc 只会停下这一轮） | 屏上有排队才做；编辑框里有字回 `refused`（`input_draft`）。按 Esc：停下这一轮，排队的回到编辑框（`\n\n` 隔开）；等它停下、编辑框有字，回车发出。Pi 没有不打断就交出去的键 |
+| `WITHDRAW` | 不支持（`unsupported`）：引导的已经交给 Codex。Tab 排的（「Queued follow-up inputs」）能用 Shift+Left 拉回最后一条，但会顶掉输入框里的字，手机发的也不是这种 | 和 Claude 一样整队拉回（Alt+Up；Windows、WSL 上 Pi 绑的是 Alt+Q）、清空、其余排回去。完整的文字：daemon 记着最近 30 分钟往这个窗格打过的字（最多 20 条），和屏上每条的第一行对上。对不上的（电脑上打的、Follow-up）回 `invalid`，什么都不按：排回去会弄丢它 |
+
+- Codex、Pi 的「排队中」是 App 自己显示的（发出后、还没出现在哪一轮里）。撤回时 `index` 是它在 App 自己那几条里的位置，`text` 是发出的原文。
+- 哪些能用，daemon 在 `AgentInfo.actions` 里说（第 11.1 节），App 按它显示菜单：`queue.send_now`、`queue.withdraw`。老的 daemon 不报，App 当作只有 Claude 能用这两项。
 
 ### 6.6 回到之前某一句
 
@@ -415,7 +424,7 @@ Claude 的对话记录是一棵树：每条记录写着父记录（`parentUuid`�
 | hub | 每一轮记下它从对话记录哪里开始（`Turn.source_from`）。收到 `branch`，把开始位置落在那一段里的轮标成 `abandoned`（本次报告里的和存着的都看），推 `TurnUpdate`。被撤掉的轮的回答不算「最后一句」 |
 | 客户端 | 不显示 `abandoned` 的轮，看图时也不翻它们的图 |
 
-**从这里重来**（2026-11-02，只有 Claude）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」。`Rewind{session, prompt, skip, restore_code, turn_id}`，应答 `Rewound{code_restored}`。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒；成功后马上把 `turn_id` 那一轮和之后的标成 `abandoned`，不等 Claude 写下一条记录。
+**从这里重来**（Claude 2026-11-02，Codex、Pi 2026-11-03）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」（Codex、Pi 只有「从这里重来」一项）。`Rewind{session, prompt, skip, restore_code, turn_id}`，应答 `Rewound{code_restored}`。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒；成功后马上把 `turn_id` 那一轮和之后的标成 `abandoned`，不等 Claude 写下一条记录。
 
 1. 和发消息一样先查：agent 空闲、没有对话框、输入框是空的，否则拒绝（`busy`、`dialog_open`、`input_draft`）。
 2. 打 `/rewind`，出来一列说过的话，最新的在下面，选中的是最底下的「(current)」。
@@ -424,8 +433,24 @@ Claude 的对话记录是一棵树：每条记录写着父记录（`parentUuid`�
 5. Claude 把那句话放回输入框，daemon 一次一个 Ctrl+U 清掉（同第 6.5 节），App 把它放进自己的输入框，改了再发。
 6. 之后 Claude 写下一条记录时，daemon 报 `branch`，hub 把那句话和之后的轮标成 `abandoned`。
 
-- Codex（空输入框按两次 Esc）、Pi（`/tree`）还没做，回 `unsupported`，App 菜单里也没有。
 - Claude 只能回退用 Edit、Write 这类工具改的文件，用 Bash 或手动改的不管（确认页上也这么写）。
+- App 按 `AgentInfo.actions` 显示：有 `rewind` 才有这一项，有 `rewind.code` 才分两项。老的 daemon 不报，App 当作只有 Claude 能用。
+
+Codex、Pi 不回退代码，`code_restored` 总是假。前后的检查、清空输入框同 Claude。
+
+Codex（0.166 实测）：
+
+1. 按 Esc，等屏上出现「esc again to edit previous message」；再按 Esc，开始浏览：「Browsing transcript · … ←→/hl prompts · … ↵ rewind · esc back」，最新的一句反白。
+2. 一次按一下左键，每次读屏，看反白的是不是这句话（折行拼起来比）。到最早一句左键不动了，就按 Esc 退出浏览，回 `not_found`。**不在浏览时不能按左键**：空输入框里左键会打开 Codex 的 agent 列表。引导的消息也在这一列里，但 Codex 不让回到它前面。
+3. 回车：屏上「Conversation reverted to this point. File changes are unchanged.」，那句话回到输入框。
+4. 之后 Codex 在**新的对话记录文件**里接着写：`rollout-<时间>-<会话 id>_<文件 id>.jsonl`，第一行 `session_meta` 带 `history_base{thread_id, end_byte_offset}`：接在哪个文件（会话 id 指第一个文件，否则是 `_` 后面的文件 id）的哪个字节之前。daemon 把这一串文件拼成一份读：前面的文件读到那个字节，新文件跳过第一行；回退几次就串几个。每换一个文件，这一份的 `history` 就变，hub 整份重读（第 6.2 节的 `rewritten`），撤掉的几轮自然没了。电脑上回退的也一样。
+
+Pi（1.4 实测）：
+
+1. 打 `/tree`，出来整棵树；按 Ctrl+U 只列用户的话（计数行带 `[user]`）。当前分支上的标「•」，选中的是「›」。
+2. 一次按一下上键，每次读屏，只认当前分支上的（别的分支是以前回退留下的），比法同上（Pi 把换行变成空格，太长截断）。计数到 1 还没找到，按 Esc 关掉，回 `not_found`。
+3. 回车，Pi 问「Summarize branch?」，选第一项「No summary」（最接近只回退对话），屏上「Navigated to selected point」，那句话回到编辑框。
+4. Pi 这时什么都不写。下一条消息挂在那句话之前，成了新分支；daemon 读到就从头重读当前分支（第 6.1 节），hub 整份重读。
 
 ### 6.7 后台任务
 
@@ -438,7 +463,20 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | 客户端 | 有在跑的（会话还在运行）就在控制条上显示「后台 N」，点开列出在跑的和结束了的：说明、种类、跑了多久或结束的时间、结束时的总结 |
 
 - 2026-11-02 实测的说法（Claude Code 2.1.308）。hub 开始跟这个会话之前就在跑的任务，看不到开始，也就不列。
-- 还不能在手机上停掉后台任务。
+- **Codex**（0.166 实测）：命令跑在「后台终端」里，工具调用先返回（`yield_time_ms` 到了），模型再去轮询；底栏写着「1 background terminal running · /ps to view · /stop to close」。daemon 从对话记录里认：
+  - 开始：代码模式的 `exec`（`tools.exec_command({cmd:"…"})`）或者普通的 `exec_command` 调用，输出里有 `session_id`、没有 `exit_code`（或者「Process running with session ID N」），就是还在跑；
+  - 结束：`process_id` 是那个号的 `CommandExecution`，什么时候都可能来（`/stop` 停掉的退出码是 -1）；
+  - 这一轮结束（`task_complete`、`turn_aborted`）时还在跑的才算后台任务：daemon 在结束标记前报一个 `marker` 条目，`notice_kind` 是 `background_start`，`tool_use_id` 是 `proc-<号>`，`tool_name` 是 `shell`，正文是命令。它结束时报 `task_notification` 的 `marker`（失败带 `is_error`，停掉的写「was stopped」）。一轮里开始又结束的是普通命令，不报；
+  - hub 收到 `background_start` 就加一个任务，不算这一轮的步骤。
+- Pi 没有后台任务。
+
+**在手机上停掉**（2026-11-03）：在跑的任务旁边有「停掉」。`StopBackgroundTask{session, tool_use_id, all}`，应答 `Ok`。只有 owner、limited 设备能发；hub 和这个会话的 `SendMessage` 用同一把锁。daemon 像打字一样先查：没有对话框、输入框是空的；agent 可以在干活。
+
+| agent | `AgentInfo.actions` | 怎么停 |
+| --- | --- | --- |
+| Claude（2.1.308 实测） | `background.stop` | 打 `/tasks`（干活时也能开）。只有一个任务时直接是详情（「Shell details」「Command: …」），否则是列表（最新的在上面，「❯」是选中的，底下「↑/↓ to select · Enter to view · x to stop · Esc to close」）。从对话记录里找到启动它的那次调用，拿命令和说明去对；一次按一下上下键挪到那一行，按 x。详情页按完就关了；列表还开着、少了一行，daemon 按 Esc 关掉（只在列表还在屏上时按：别处的 Esc 会打断这一轮）。对不上回 `not_found`。Claude 随后排进一条 `<task-notification>`（`killed`，「was stopped by the user」），hub 把它标成 `stopped` |
+| Codex（0.166 实测） | `background.stop_all` | 只能 `/stop` 全部停掉（屏上「Stopping all background terminals.」）。App 发 `all: true`，按钮是「全部停掉」 |
+| Pi | 无 | |
 
 ### 6.8 模型 API 出错
 
@@ -731,7 +769,7 @@ agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里�
 | `daemon_version` | |
 | `daemon_build` | build 号，本地编译的是 0 |
 | `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节） |
-| `envs[]` | 每个环境的 `env_id`、操作系统、CPU 架构，以及 `host`（`kind: herdr`、版本）、`agents[]`（种类、版本） |
+| `envs[]` | 每个环境的 `env_id`、操作系统、CPU 架构，以及 `host`（`kind: herdr`、版本）、`agents[]`（种类、版本，和手机能让它做的事 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
 - hub 回 `DaemonWelcome`，里面带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。

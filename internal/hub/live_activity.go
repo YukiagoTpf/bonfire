@@ -19,8 +19,12 @@ import (
 // something works or needs you, and ends it a while after all is quiet. In
 // the foreground the app keeps the activity itself.
 
-// iOS ends an activity after 8 hours.
-const activityMaxAge = 8 * time.Hour
+const (
+	// iOS ends an activity after 8 hours.
+	activityMaxAge = 8 * time.Hour
+	// A start APNs did not take is tried again this much later.
+	activityRetry = 5 * time.Minute
+)
 
 // Variables for tests.
 var (
@@ -172,6 +176,8 @@ type activityDev struct {
 	// When its activity started; zero when it has none. Set without an
 	// update token: it runs, started by a push, and its token has not come.
 	since time.Time
+	// A start that failed is tried again from then.
+	retry time.Time
 	out   *activityOutbox
 }
 
@@ -381,7 +387,7 @@ func (a *liveActivities) result(r activityResult) {
 	t, ok := a.targets[r.t.DeviceID]
 	d := a.dev(r.t.DeviceID)
 	if r.p.Event == "start" && t.UpdateToken == "" {
-		d.since = time.Time{}
+		d.since, d.retry = time.Time{}, a.h.now().Add(activityRetry)
 	}
 	if !ok || !errors.Is(r.err, ErrPushTokenGone) {
 		return
@@ -446,7 +452,7 @@ func (a *liveActivities) flush(urgent bool) {
 				prio = 10
 			}
 			a.send(t, d, "update", t.UpdateToken, prio, now)
-		case t.StartToken != "" && active && !h.atComputer(id):
+		case t.StartToken != "" && active && !now.Before(d.retry) && !h.atComputer(id):
 			// Its owner is away from the computer, as far as the hub knows.
 			a.send(t, d, "start", t.StartToken, 10, now)
 			d.since = now

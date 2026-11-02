@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,6 +111,9 @@ type fakeActivitySender struct {
 	fakeSender
 	amu    sync.Mutex
 	pushes []LiveActivityPush
+	// Pushes that fail, counted.
+	fails  int
+	broken bool
 }
 
 func (f *fakeActivitySender) SendLiveActivity(_ context.Context, _ LiveActivityTarget, p LiveActivityPush) error {
@@ -118,8 +122,18 @@ func (f *fakeActivitySender) SendLiveActivity(_ context.Context, _ LiveActivityT
 	if f.gone[p.Token] {
 		return ErrPushTokenGone
 	}
+	if f.broken {
+		f.fails++
+		return errors.New("apns: 400 TopicDisallowed")
+	}
 	f.pushes = append(f.pushes, p)
 	return nil
+}
+
+func (f *fakeActivitySender) failed() int {
+	f.amu.Lock()
+	defer f.amu.Unlock()
+	return f.fails
 }
 
 func (f *fakeActivitySender) all() []LiveActivityPush {
@@ -422,5 +436,26 @@ func TestLiveActivityCapability(t *testing.T) {
 	}
 	if ts, _ := th.store.LiveActivities(); len(ts) != 1 || ts[0].AppID != "app.bonfire" || ts[0].StartToken != "x" {
 		t.Fatalf("stored %+v", ts)
+	}
+}
+
+func TestLiveActivityStartRetriedLater(t *testing.T) {
+	r := newActivityRig(t)
+	r.fs.amu.Lock()
+	r.fs.broken = true
+	r.fs.amu.Unlock()
+	r.register(t, "start-tok", "", false)
+	r.working(t, "fix login")
+	waitFor(t, "a failed start", func() bool { return r.fs.failed() == 1 })
+	time.Sleep(5 * activityTick)
+	if n := r.fs.failed(); n != 1 {
+		t.Fatalf("tried %d times at once", n)
+	}
+	r.fs.amu.Lock()
+	r.fs.broken = false
+	r.fs.amu.Unlock()
+	r.clock.add(activityRetry)
+	if e := r.waitPushes(t, 1); e[0] != "start:start-tok:10" {
+		t.Fatalf("retry %v", e)
 	}
 }

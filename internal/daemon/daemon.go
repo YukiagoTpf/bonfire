@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
+
+	"github.com/YukiagoTpf/bonfire/internal/version"
 )
 
 // Paths under the Bonfire home directory.
@@ -46,7 +48,12 @@ func Run(ctx context.Context, log *slog.Logger) error {
 		<-ctx.Done()
 		return nil
 	}
-	log.Info("bonfire daemon started", "hub", creds.HubURL)
+	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
+	upd := NewUpdater(creds, home, cancel, log)
+	st.local.update = upd.Check
+	if cfg.AutoUpdate == nil || *cfg.AutoUpdate {
+		go upd.Run(ctx)
+	}
 	link := newHubLink(creds, st, log)
 	// WSL distributions this machine follows (docs/architecture.md §12.2).
 	if runtime.GOOS == "windows" {

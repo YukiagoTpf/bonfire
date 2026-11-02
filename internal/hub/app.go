@@ -56,7 +56,7 @@ func (s *server) appLatest(w http.ResponseWriter, r *http.Request) {
 	}
 	platform := r.URL.Query().Get("platform")
 	if !validPlatform(platform) {
-		jsonError(w, http.StatusBadRequest, "platform must be android or ios")
+		jsonError(w, http.StatusBadRequest, "unknown platform")
 		return
 	}
 	if s.hub.releases == nil {
@@ -106,12 +106,17 @@ func (s *server) appPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	ext, ctype := ".ipa", "application/octet-stream"
-	if platform == "android" {
-		ext, ctype = ".apk", "application/vnd.android.package-archive"
+	name, ctype := fmt.Sprintf("bonfire-%d.ipa", build), "application/octet-stream"
+	switch {
+	case platform == "android":
+		name, ctype = fmt.Sprintf("bonfire-%d.apk", build), "application/vnd.android.package-archive"
+	case strings.HasSuffix(platform, "-windows-amd64"):
+		name = platform + ".exe"
+	case strings.HasPrefix(platform, "bonfire-"):
+		name = platform
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fmt.Sprintf("bonfire-%d%s", build, ext)}))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	w.Header().Set("ETag", `"`+rel.SHA256+`"`)
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeContent(w, r, "", time.UnixMilli(rel.Published), f)

@@ -3,8 +3,9 @@
 
 .PHONY: all build build-linux build-windows dist test lint proto ios ios-test release-android release-ios
 
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -X github.com/YukiagoTpf/bonfire/internal/version.Version=$(VERSION)
+VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
+BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
+LDFLAGS := -X github.com/YukiagoTpf/bonfire/internal/version.Version=$(VERSION) -X github.com/YukiagoTpf/bonfire/internal/version.Build=$(BUILD)
 
 all: lint test build
 
@@ -35,7 +36,8 @@ dist:
 	GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-linux-arm64 ./cmd/bonfire
 	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-windows-amd64.exe ./cmd/bonfire
 	cp deploy/firelink/firelink.service deploy/firelink/config.example.toml $(DIST)/
-	cd $(DIST) && shasum -a 256 firelink-* bonfire-* firelink.service config.example.toml > SHA256SUMS
+	printf '{"version": "%s", "build": %s, "commit": "%s"}\n' "$(VERSION)" "$(BUILD)" "$$(git rev-parse --short HEAD)" > $(DIST)/dist.json
+	cd $(DIST) && shasum -a 256 firelink-* bonfire-* firelink.service config.example.toml dist.json > SHA256SUMS
 
 test:
 	go test -race ./...

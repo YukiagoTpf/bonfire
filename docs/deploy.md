@@ -272,7 +272,7 @@ chmod +x bonfire-darwin-arm64
 ```
 
 - Linux 一样，用 `bonfire-linux-amd64`；服务器上记得开 linger（第 2 节）。
-- Windows：`bonfire-windows-amd64.exe` 改名成 `bonfire.exe`，把 `bonfire-linux-amd64` 改名成 `bonfire-linux` 放在旁边，再运行同样的 `kindle`、`install`；WSL 用 `bonfire wsl install <发行版>`（第 2.1 节）。
+- Windows：把 `bonfire-windows-amd64.exe` 和 `bonfire-linux-amd64` 放在同一个文件夹，用 `bonfire-windows-amd64.exe` 运行同样的 `kindle`、`install`，不用改名；WSL 再运行 `bonfire-windows-amd64.exe wsl install <发行版>`（第 2.1 节）。
 - 一台电脑只连一个 hub（`architecture.md` 第 11.1 节）。家里的电脑继续连家里的 hub。
 
 ### 6.4 手机、平板
@@ -280,4 +280,24 @@ chmod +x bonfire-darwin-arm64
 - 在 hub 上 `sudo -u firelink firelink kindle device <名字>`，用 App 扫二维码。App 会多出一个 hub，首页每台电脑旁边标出它在哪个 hub。
 - Android 17 起会先问「附近的设备」权限（连内网地址要它），要允许；iOS 第一次连会问「本地网络」，也要允许。
 - 手机上开着别的 VPN 或代理（比如 Clash）时，要让这个内网地址走那个网络的 VPN，或者直连。
+
+### 6.5 更新
+
+电脑上的 bonfire 会自己更新（`architecture.md` 第 14.2 节），只需要更新 hub、再把新的 bonfire 发布到 hub 上：
+
+```sh
+# 新版的 dist 目录下载到 hub 那台机器上，核对
+sha256sum -c SHA256SUMS
+# hub 自己
+sudo install -m 755 firelink-linux-amd64 /usr/local/bin/firelink
+sudo systemctl restart firelink
+# 给电脑们的 bonfire，不用重启 hub
+sudo -u firelink firelink release .
+```
+
+- 30 分钟内，每台电脑会自己下载、换上新版、重启 daemon。想马上更新，就在那台电脑上运行 `bonfire update`。
+- 在 hub 上看每台电脑的版本：`sudo journalctl -u firelink --since "-1h" | grep "machine connected"`。
+- 不想让某台电脑自己更新：在它的 `~/.bonfire/config.toml` 里写 `auto_update = false`，这时只能在那台电脑上手动运行 `bonfire update`。
+- 新版改了后台服务的配置时，发布说明里会写，要在电脑上再运行一次 `bonfire install`。
+- 2026-11-02 以前装的 bonfire 还没有自动更新：要按第 6.3 节手动装一次新版，以后就不用了。
 

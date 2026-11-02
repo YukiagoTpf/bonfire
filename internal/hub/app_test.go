@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -226,5 +227,34 @@ func TestIOSInstall(t *testing.T) {
 	s.clock.add(ticketTTL + time.Second)
 	if resp, _ := s.do(t, "GET", "/v1/app/ios/20/manifest.plist?t="+tk.Ticket, "", nil, nil); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expired ticket: %d", resp.StatusCode)
+	}
+}
+
+func TestDaemonBuilds(t *testing.T) {
+	s := newAppTestServer(t)
+	owner := s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER]
+	machine := s.tokens[pb.DeviceRole_DEVICE_ROLE_MACHINE]
+	prog := bytes.Repeat([]byte("MZ"), 5_000)
+	for _, p := range []string{"bonfire-windows-amd64", "bonfire-linux-amd64"} {
+		if code, b := s.publish(t, owner, map[string]any{"platform": p, "build": 140, "version": "abc1234"}, prog); code != http.StatusCreated {
+			t.Fatalf("publish %s: %d %s", p, code, b)
+		}
+	}
+	// A machine asks for its own platform's build and fetches it.
+	resp, b := s.do(t, "GET", "/v1/app/latest?platform=bonfire-windows-amd64", machine, nil, nil)
+	var rel Release
+	json.Unmarshal(b, &rel)
+	if resp.StatusCode != http.StatusOK || rel.Build != 140 || rel.Size != int64(len(prog)) {
+		t.Fatalf("latest %d %s", resp.StatusCode, b)
+	}
+	resp, b = s.do(t, "GET", "/v1/app/bonfire-windows-amd64/140/package", machine, nil, nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(b, prog) || !strings.Contains(resp.Header.Get("Content-Disposition"), "bonfire-windows-amd64.exe") {
+		t.Fatalf("package %d %v", resp.StatusCode, resp.Header)
+	}
+	if resp, _ := s.do(t, "GET", "/v1/app/latest?platform=bonfire-darwin-arm64", machine, nil, nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("a platform without builds: %d", resp.StatusCode)
+	}
+	if code, _ := s.publish(t, machine, map[string]any{"platform": "bonfire-linux-amd64", "build": 141, "version": "x"}, prog); code != http.StatusForbidden {
+		t.Fatalf("a machine published: %d", code)
 	}
 }

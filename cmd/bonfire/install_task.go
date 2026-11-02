@@ -19,7 +19,7 @@ import (
 	"unicode/utf16"
 )
 
-const taskName = "Bonfire"
+const taskName = "Bonfire" // daemon.TaskName runs it again after an update
 
 func installTask(home, exe string) error {
 	u, err := user.Current()

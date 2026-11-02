@@ -18,6 +18,8 @@ type LocalServer struct {
 	ln  net.Listener
 	// `bonfire warp`; nil answers nothing.
 	warp func(ctx context.Context, target string) WarpResponse
+	// `bonfire update`; nil when not paired.
+	update func(ctx context.Context) (string, error)
 
 	mu      sync.Mutex
 	closing bool
@@ -72,6 +74,18 @@ func (s *LocalServer) handle(ctx context.Context, c net.Conn) {
 	var req HookRequest
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeJSON(c, HookResponse{})
+		return
+	}
+	if req.Kind == "update" {
+		resp := UpdateResponse{Error: "not paired with a hub"}
+		if s.update != nil {
+			msg, err := s.update(ctx)
+			resp = UpdateResponse{Message: msg}
+			if err != nil {
+				resp.Error = err.Error()
+			}
+		}
+		writeJSON(c, resp)
 		return
 	}
 	if req.Kind == "warp" {

@@ -25,6 +25,8 @@ const usage = `usage:
   bonfire uninstall
   bonfire wsl install|remove|list ...             follow WSL distributions (Windows)
   bonfire release [-version v] android|ios <file> publish an app build to the hub (owner)
+  bonfire release dist <dir>                      publish bonfire for machines to update to (owner)
+  bonfire update                                  update this machine's bonfire from its hub now
   bonfire version
   bonfire share <file>...                         send files to the phone (run by agents)
   bonfire warp [session]                          show a session used on the phone in herdr here
@@ -41,7 +43,11 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "version":
-		fmt.Println("bonfire", version.Version)
+		if version.Build != "" {
+			fmt.Printf("bonfire %s (build %s)\n", version.Version, version.Build)
+		} else {
+			fmt.Println("bonfire", version.Version)
+		}
 	case "hook":
 		os.Exit(hookCmd(os.Args[2:]))
 	case "daemon":
@@ -60,6 +66,8 @@ func main() {
 		exit(releaseCmd(os.Args[2:]))
 	case "share":
 		exit(shareCmd(os.Args[2:]))
+	case "update":
+		exit(updateCmd(os.Args[2:]))
 	case "warp":
 		exit(warpCmd(os.Args[2:]))
 	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "models", "start":
@@ -119,6 +127,11 @@ func daemonCmd(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err := daemon.Run(ctx, log)
+	if daemon.Updated() {
+		// The service manager starts the new build (docs/architecture.md §14.2).
+		log.Info("exiting for the new build")
+		os.Exit(daemon.ExitUpdated)
+	}
 	if err != nil {
 		// Under the Windows task there is no stderr: say it in the log.
 		log.Error("daemon stopped", "err", err)

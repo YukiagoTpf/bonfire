@@ -102,24 +102,53 @@ func installBinary(home string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
-	src, err := os.Open(self)
-	if err != nil {
+	if err := copyInto(self, dst); err != nil {
 		return "", err
+	}
+	// The Linux build beside it, for WSL: kept with the program, which
+	// copies it into the distributions (docs/architecture.md §14.2).
+	if runtime.GOOS == "windows" {
+		if linux := linuxBeside(self); linux != "" {
+			if err := copyInto(linux, filepath.Join(home, "bin", "bonfire-linux")); err != nil {
+				return "", err
+			}
+		}
+	}
+	return dst, nil
+}
+
+// linuxBeside finds the Linux build next to a Windows program, as `make
+// build-windows` or `make dist` names it; "" if there is none.
+func linuxBeside(self string) string {
+	for _, n := range []string{"bonfire-linux", "bonfire-linux-amd64"} {
+		p := filepath.Join(filepath.Dir(self), n)
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// copyInto copies a program to dst through a temporary file.
+func copyInto(srcPath, dst string) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
 	}
 	defer src.Close()
 	tmp := dst + ".new"
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if _, err := io.Copy(out, src); err != nil {
 		out.Close()
-		return "", err
+		return err
 	}
 	if err := out.Close(); err != nil {
-		return "", err
+		return err
 	}
-	return dst, replaceFile(tmp, dst)
+	return replaceFile(tmp, dst)
 }
 
 // replaceFile renames src over dst. A running program keeps its open copy;

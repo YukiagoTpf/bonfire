@@ -749,6 +749,11 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
   - tailcat 地址当机密保管（只在汇聚 hub 的配置里，不打印、不记日志、不发给 App）；
   - 链路由汇聚 hub 持有，随时能断；
   - 只串联自己运维、或已获对方授权串联的 hub。
+- **自动更新**（第 14.2 节）：hub 能给它的电脑换程序，被攻破时不用打字也能直接拿到这些电脑。缓解：
+  - 只有 owner 设备、或者 hub 那台机器上的 `firelink release` 能发布；
+  - daemon 只接受比自己新的 build，核对大小和哈希，试运行后才换；
+  - 电脑可以在本机配置里关掉自动更新（`auto_update = false`），hub 改不了；
+  - 以后：发布的程序带签名，daemon 只认固定公钥签过的。
 
 ## 14. 部署
 
@@ -782,7 +787,26 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 本机 socket | `~/.bonfire/run/daemon.sock` |
 
 - **代理**：遵守 `HTTPS_PROXY` 环境变量。
-- **版本**：daemon 把自己的版本报给 hub。版本和 hub 不匹配时，App 的「设置 › 机器」里会提示。
+- **版本**：daemon 把自己的版本报给 hub。版本和 hub 不匹配时，App 的「设置 › 机器」里会提示（还没做）。
+- **自动更新**（2026-11-02 做了）：
+  - build 号是源码的提交数（`git rev-list --count HEAD`），编译时写进程序，和 App 的 build 号一个算法。`bonfire version` 会显示。
+  - hub 像存 App 安装包一样，存 bonfire 各平台的程序（平台名 `bonfire-<系统>-<架构>`，每个平台留最近 3 个）。发布有两种办法：
+    - 在 hub 那台机器上：`sudo -u firelink firelink release <dist 目录>`，不用重启 hub；
+    - 从别处用 owner 的命令行客户端：`bonfire release dist <dist 目录>`。
+    - 都先按 `SHA256SUMS` 核对每个文件。`dist` 目录来自 `make dist`。
+  - daemon 启动 2 分钟后问一次 hub，以后每 30 分钟问一次。hub 上这个平台的 build 比自己新，就：
+    1. 下载，核对大小和 SHA-256；
+    2. 试运行一次新程序的 `version`，跑不起来就放弃；
+    3. 把 `~/.bonfire/bin` 里的程序换掉，旧的留成 `.old`，出问题时可以手动换回去；
+    4. 退出，退出码 75，由服务管理器启动新程序。macOS 的 launchd 一直保持运行，Linux 的 systemd 在失败时重启；Windows 的任务计划程序不会自己重启，daemon 退出前安排几秒后再运行一次任务。
+  - 在电脑上运行 `bonfire update` 可以马上检查、马上更新，不用等 30 分钟。
+  - 不自己更新的情况：
+    - 本地编译、没有 build 号的程序；
+    - 不是从 `~/.bonfire/bin` 运行的（比如开发时前台跑的）；
+    - 配置里写了 `auto_update = false` 的。这时只是不定时检查，`bonfire update` 照样能用。
+  - Windows：更新时顺便下载 Linux 版，放在 `~/.bonfire/bin/bonfire-linux`。daemon 每次带起一个正在运行的 WSL 发行版之前，比一下里面那份的校验和，不一样就拷进去。不会为了更新去启动没在运行的发行版。
+  - 改服务配置（plist、unit、任务）的改动，自动更新带不过去，要在电脑上再运行一次 `bonfire install`。
+  - 信任：hub 能给自己的电脑换程序。这和 hub 本来就能往 agent 里打字是同一级的信任（第 13.5 节）。以后可以给发布的程序加签名，daemon 只认签过名的。
 
 ### 14.3 App 的更新
 

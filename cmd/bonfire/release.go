@@ -20,6 +20,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/client"
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/dist"
 )
 
 // appRelease is what the hub says about a release (docs/protocol.md §3.4).
@@ -44,8 +45,12 @@ func releaseCmd(args []string) error {
 	commit := fs.String("commit", "", "commit (default: git HEAD)")
 	notes := fs.String("notes", "", "what changed (default: commit subjects since the last release)")
 	pos, err := parseArgs(fs, args)
+	if err == nil && len(pos) == 2 && pos[0] == "dist" {
+		return releaseDist(pos[1])
+	}
 	if err != nil || len(pos) != 2 || (pos[0] != "android" && pos[0] != "ios") {
-		return errors.New("usage: bonfire release [-version v] [-build n] [-commit c] [-notes text] android|ios <package>")
+		return errors.New("usage: bonfire release [-version v] [-build n] [-commit c] [-notes text] android|ios <package>\n" +
+			"       bonfire release dist <dist directory>")
 	}
 	platform, path := pos[0], pos[1]
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -103,11 +108,61 @@ func releaseCmd(args []string) error {
 	if *notes != "" {
 		fmt.Printf("\n%s\n\n", *notes)
 	}
-	meta, _ := json.Marshal(appRelease{Platform: platform, Build: *build, Version: *version, Commit: *commit, Notes: *notes})
+	rel, err := publish(ctx, creds, appRelease{Platform: platform, Build: *build, Version: *version, Commit: *commit, Notes: *notes}, pkg)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Published: build %d, sha256 %s\n", rel.Build, rel.SHA256)
+	return nil
+}
+
+// releaseDist publishes the bonfire builds `make dist` made, checked
+// against SHA256SUMS; the hub's machines update themselves to them
+// (docs/architecture.md §14.2).
+func releaseDist(dir string) error {
+	m, builds, err := dist.Read(dir)
+	if err != nil {
+		return err
+	}
+	home, err := daemon.Home()
+	if err != nil {
+		return err
+	}
+	creds, err := client.LoadCredentials(clientPath(home))
+	if err != nil {
+		return fmt.Errorf("pair the command-line client as an owner first (bonfire kindle -device): %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Printf("Publishing bonfire build %d (%s) to %s\n", m.Build, m.Version, creds.HubName)
+	for _, b := range builds {
+		f, err := os.Open(b.Path)
+		if err != nil {
+			return err
+		}
+		_, err = publish(ctx, creds, appRelease{Platform: b.Platform, Build: m.Build, Version: m.Version, Commit: m.Commit}, f)
+		f.Close()
+		var he *httpError
+		switch {
+		case errors.As(err, &he) && he.status == http.StatusConflict:
+			fmt.Printf("  %s: this build or a newer one is there already\n", b.Platform)
+		case err != nil:
+			return fmt.Errorf("%s: %w", b.Platform, err)
+		default:
+			fmt.Printf("  %s\n", b.Platform)
+		}
+	}
+	fmt.Println("Machines update themselves within 30 minutes; `bonfire update` on one does it now.")
+	return nil
+}
+
+// publish uploads one release to the hub.
+func publish(ctx context.Context, creds *client.Credentials, meta appRelease, pkg io.Reader) (*appRelease, error) {
+	mb, _ := json.Marshal(meta)
 	body, w := io.Pipe()
 	mw := multipart.NewWriter(w)
 	go func() {
-		err := mw.WriteField("meta", string(meta))
+		err := mw.WriteField("meta", string(mb))
 		if err == nil {
 			var fw io.Writer
 			if fw, err = mw.CreateFormFile("package", "package"); err == nil {
@@ -126,10 +181,9 @@ func releaseCmd(args []string) error {
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	var rel appRelease
 	if err := doJSON(certpin.Client(creds.Pin), req, http.StatusCreated, &rel); err != nil {
-		return err
+		return nil, err
 	}
-	fmt.Printf("Published: build %d, sha256 %s\n", rel.Build, rel.SHA256)
-	return nil
+	return &rel, nil
 }
 
 func latestRelease(ctx context.Context, creds *client.Credentials, platform string) (*appRelease, error) {

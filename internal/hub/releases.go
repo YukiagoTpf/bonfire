@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +17,8 @@ import (
 	"time"
 )
 
-// App releases on the hub (docs/architecture.md §14.3).
+// App releases on the hub (docs/architecture.md §14.3), and the builds of
+// bonfire that machines update themselves from (§14.2).
 const (
 	releasesKept = 3
 	maxPackage   = 512 << 20
@@ -25,7 +27,12 @@ const (
 // AppPlatforms are the platforms the hub keeps app releases for.
 var AppPlatforms = []string{"android", "ios"}
 
-// Release is an app build published to the hub.
+// DaemonPlatforms are bonfire's builds, "bonfire-<os>-<arch>".
+var DaemonPlatforms = []string{
+	"bonfire-darwin-arm64", "bonfire-darwin-amd64", "bonfire-linux-amd64", "bonfire-linux-arm64", "bonfire-windows-amd64",
+}
+
+// Release is a build published to the hub.
 type Release struct {
 	Platform  string `json:"platform"`
 	Build     int64  `json:"build"`
@@ -59,7 +66,7 @@ type Releases struct {
 // OpenReleases opens (and creates) the releases directory, removing
 // uploads a crash left behind.
 func OpenReleases(dir string) (*Releases, error) {
-	for _, p := range AppPlatforms {
+	for _, p := range append(slices.Clone(AppPlatforms), DaemonPlatforms...) {
 		pd := filepath.Join(dir, p)
 		if err := os.MkdirAll(pd, 0o700); err != nil {
 			return nil, err
@@ -73,12 +80,7 @@ func OpenReleases(dir string) (*Releases, error) {
 }
 
 func validPlatform(p string) bool {
-	for _, q := range AppPlatforms {
-		if p == q {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(AppPlatforms, p) || slices.Contains(DaemonPlatforms, p)
 }
 
 // list returns a platform's releases, newest first.

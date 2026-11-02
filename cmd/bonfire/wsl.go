@@ -89,7 +89,7 @@ func wslCmd(args []string) error {
 
 func wslInstall(home string, args []string) error {
 	fs := flag.NewFlagSet("wsl install", flag.ContinueOnError)
-	bin := fs.String("bin", "", "the Linux build of bonfire (default: bonfire-linux next to this program)")
+	bin := fs.String("bin", "", "the Linux build of bonfire (default: bonfire-linux or bonfire-linux-amd64 next to this program)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -102,7 +102,9 @@ func wslInstall(home string, args []string) error {
 		if err != nil {
 			return err
 		}
-		*bin = filepath.Join(filepath.Dir(self), "bonfire-linux")
+		if *bin = linuxBeside(self); *bin == "" {
+			*bin = filepath.Join(filepath.Dir(self), "bonfire-linux")
+		}
 	}
 	f, err := os.Open(*bin)
 	if err != nil {
@@ -114,10 +116,7 @@ func wslInstall(home string, args []string) error {
 		return fmt.Errorf("%s is not a Linux program", *bin)
 	}
 
-	// Through stdin: no path translation between Windows and WSL.
-	const script = "mkdir -p $HOME/.bonfire/bin && cat > $HOME/.bonfire/bin/bonfire.new && " +
-		"chmod 755 $HOME/.bonfire/bin/bonfire.new && mv -f $HOME/.bonfire/bin/bonfire.new $HOME/.bonfire/bin/bonfire"
-	cmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", script)
+	cmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", daemon.WSLInstallScript)
 	cmd.Env = append(os.Environ(), "WSL_UTF8=1") // its own warnings in UTF-8
 	cmd.Stdin = f
 	if out, err := cmd.CombinedOutput(); err != nil {

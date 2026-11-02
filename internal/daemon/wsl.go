@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/YukiagoTpf/bonfire/internal/dist"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
@@ -495,9 +496,45 @@ func parseDistros(out []byte) []string {
 	return names
 }
 
+// WSLInstallScript copies bonfire from stdin into a distribution, through
+// stdin so no paths need translating between Windows and WSL.
+const WSLInstallScript = "mkdir -p $HOME/.bonfire/bin && cat > $HOME/.bonfire/bin/bonfire.new && " +
+	"chmod 755 $HOME/.bonfire/bin/bonfire.new && mv -f $HOME/.bonfire/bin/bonfire.new $HOME/.bonfire/bin/bonfire"
+
+// syncLinux copies the Linux build kept beside this program into a
+// running distribution when its copy differs: an update brought a new one
+// (docs/architecture.md §14.2).
+func (w *WSL) syncLinux(ctx context.Context, distro string) {
+	src := filepath.Join(w.home, "bin", "bonfire-linux")
+	want, err := dist.FileSHA256(src)
+	if err != nil {
+		return // none kept
+	}
+	sum := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-c", "sha256sum $HOME/.bonfire/bin/bonfire 2>/dev/null | cut -c1-64")
+	sysproc.HideWindow(sum)
+	if out, err := sum.Output(); err == nil && strings.TrimSpace(string(out)) == want {
+		return
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	cp := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-c", WSLInstallScript)
+	cp.Env = append(os.Environ(), "WSL_UTF8=1")
+	cp.Stdin = f
+	sysproc.HideWindow(cp)
+	if out, err := cp.CombinedOutput(); err != nil {
+		w.log.Warn("copying the new bonfire into WSL failed", "distro", distro, "err", err, "out", strings.TrimSpace(string(out)))
+		return
+	}
+	w.log.Info("copied the new bonfire into WSL", "distro", distro)
+}
+
 // spawnWSL starts `bonfire env --stdio` inside a distribution, through a
 // login shell so its PATH is the user's.
 func (w *WSL) spawnWSL(ctx context.Context, distro, envID string) (*envProcess, error) {
+	w.syncLinux(ctx, distro)
 	cmd := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-lc",
 		"exec $HOME/.bonfire/bin/bonfire env --stdio --id $0", envID)
 	cmd.Env = append(os.Environ(), "WSL_UTF8=1") // its own warnings, readable

@@ -26,6 +26,9 @@ type Config struct {
 	HerdrSocket string `toml:"herdr_socket"`
 	// herdr executable for terminal streams; empty to look it up.
 	HerdrPath string `toml:"herdr_path"`
+	// Update to newer builds from the hub on its own; on unless set to
+	// false (docs/architecture.md §14.2). `bonfire update` works either way.
+	AutoUpdate *bool `toml:"auto_update"`
 }
 
 // Policy limits what remote devices can do on this machine.

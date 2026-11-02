@@ -1,0 +1,50 @@
+› Use request_user_input_async to ask me: Pick a color, with options red and blue. Then wait for my answer and reply with only the color.
+  • red
+  • blue
+
+
+↪ Re: Pick a color
+
+  blue
+
+
+• blue
+
+  Worked for 1m 6s • 00:10
+
+
+› Use request_user_input_async once with two questions: 'Pick a fruit' with options apple and pear, and 'Name a city' with no options. Then wait for both answers and reply with them.
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› Call request_user_input_async with two questions: Pick a fruit (options apple, pear) and Name a city (no options). Then wait for the answers.
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› Call request_user_input_async with two questions: 'Pick a fruit' (options apple, pear) and 'Name a city' (no options). Then sleep until answered.
+
+
+? Pick a fruit
+
+  • apple
+  • pear
+
+? Name a city
+
+• Working (13s • esc to interrupt)
+
+• Queued follow-up inputs
+
+
+  1 of 2
+  Pick a fruit
+
+  › 1. apple
+    2. pear
+    3. Other
+
+  enter submit   ⌃] skip   ⇧→ main prompt   ⇧← next question

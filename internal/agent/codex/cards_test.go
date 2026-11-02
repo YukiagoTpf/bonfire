@@ -151,6 +151,13 @@ func TestOtherDialogs(t *testing.T) {
 	if st.Dialog != nil || !st.InputVisible || st.Draft != "" {
 		t.Fatalf("waiting: %+v", st)
 	}
+	// Its editor (⇧← on the computer) is neither a dialog nor the prompt
+	// box: the card comes from the transcript, and nothing is typed.
+	for _, name := range []string{"async_editor", "async_editor_free"} {
+		if st := screenOf(t, name); st.Dialog != nil || st.InputVisible {
+			t.Fatalf("%s: %+v", name, st)
+		}
+	}
 }
 
 // A long option wraps under its label; a freeform question has no options.

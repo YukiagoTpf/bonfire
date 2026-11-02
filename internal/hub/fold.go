@@ -54,6 +54,9 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			}
 			continue
 		}
+		if it.Kind == pb.ItemKind_ITEM_KIND_MARKER && it.NoticeKind == "branch" {
+			continue // the hub marks the turns left behind (abandon)
+		}
 		if it.TurnStart || f.cur == nil {
 			if f.cur != nil && f.cur.State == pb.TurnState_TURN_STATE_RUNNING {
 				// Superseded (e.g. a queued prompt): the old turn is over.
@@ -64,6 +67,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			}
 			f.cur = &pb.Turn{
 				TurnId:          fmt.Sprintf("t%d", it.Seq),
+				SourceFrom:      it.Source,
 				SeqFrom:         it.Seq,
 				SeqTo:           it.Seq,
 				State:           pb.TurnState_TURN_STATE_RUNNING,

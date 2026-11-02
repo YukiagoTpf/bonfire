@@ -402,6 +402,28 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 
 - Codex（`Esc` 立即发送、`Alt+Up` 撤回）和 Pi（`Alt+Up` 撤回）还没做，回 `unsupported`。它们的排队只在 App 自己显示，菜单里没有这两项。
 
+### 6.6 回到之前某一句
+
+Claude 的对话记录是一棵树：每条记录写着父记录（`parentUuid`）。回到之前某一句（`/rewind`、Esc Esc）以后，下一条记录的父记录在那句话之前，中间那段还留在文件里，只是不再算进对话。发出去马上中断、还没回答的那句话，Claude 也是这样收回输入框的。
+
+| 谁 | 做什么 |
+| --- | --- |
+| daemon | 读对话记录时跟着这棵树：一条记录的父记录在最近一次提问之前，就在它前面报一个 `marker` 条目，`notice_kind` 是 `branch`，`text` 是「被撤掉的第一行的位置 这一行的位置」（两个字节偏移）。并行的工具调用也会指回前面，但不会跨过这一轮的提问，不算。压缩（`compact_boundary`）没有父记录，也不算。从游标接着读时，先把游标之前的记录过一遍，回退到那之前的位置也认得出 |
+| hub | 每一轮记下它从对话记录哪里开始（`Turn.source_from`）。收到 `branch`，把开始位置落在那一段里的轮标成 `abandoned`（本次报告里的和存着的都看），推 `TurnUpdate`。被撤掉的轮的回答不算「最后一句」 |
+| 客户端 | 不显示 `abandoned` 的轮，看图时也不翻它们的图 |
+
+**从这里重来**（2026-11-02，只有 Claude）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」。`Rewind{session, prompt, skip, restore_code}`，应答 `Rewound{code_restored}`。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒。
+
+1. 和发消息一样先查：agent 空闲、没有对话框、输入框是空的，否则拒绝（`busy`、`dialog_open`、`input_draft`）。
+2. 打 `/rewind`，出来一列说过的话，最新的在下面，选中的是最底下的「(current)」。
+3. 一次按一下上键，每次读屏，看选中的是不是这句话（比第一行，屏幕上被截断的用「…」前面的部分比）。`skip` 是后面有几轮说的是同一句话，跳过这么多个才算。到顶还没找到，按 Esc 关掉列表，回 `not_found`。
+4. 回车，出来确认页。没有代码改动时是「Restore conversation / Summarize from here / Summarize up to here / Never mind」；有改动时前面多「Restore code and conversation」「Restore code」。按 `restore_code` 选「Restore code and conversation」，或者「Restore conversation」；没有前者就只回退对话，`code_restored` 为假。
+5. Claude 把那句话放回输入框，daemon 一次一个 Ctrl+U 清掉（同第 6.5 节），App 把它放进自己的输入框，改了再发。
+6. 之后 Claude 写下一条记录时，daemon 报 `branch`，hub 把那句话和之后的轮标成 `abandoned`。
+
+- Codex（空输入框按两次 Esc）、Pi（`/tree`）还没做，回 `unsupported`，App 菜单里也没有。
+- Claude 只能回退用 Edit、Write 这类工具改的文件，用 Bash 或手动改的不管（确认页上也这么写）。
+
 ## 7. 交互
 
 需要人处理的事统称交互（`Interaction`）。不管它来自 hook 还是读屏，客户端看到的都是同一种结构。

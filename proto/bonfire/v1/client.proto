@@ -263,6 +263,23 @@ message QueueActionResult {
   string text = 1;
 }
 
+// Client → hub → daemon: go back to before one of the user's messages
+// ("从这里重来", docs/protocol.md §6.6). The agent must be idle with an empty
+// prompt box. Reply: Rewound.
+message Rewind {
+  SessionRef session = 1;
+  // The message, as the turn's prompt, and how many later turns had the
+  // same one (to tell them apart).
+  string prompt = 2;
+  uint32 skip = 3;
+  // Put the files the agent changed since then back too, if it can.
+  bool restore_code = 4;
+}
+
+message Rewound {
+  bool code_restored = 1;
+}
+
 message SendKeys {
   SessionRef session = 1;
   // Normalized key names: "esc", "enter", "up", "ctrl+c", ...

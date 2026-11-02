@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
@@ -76,21 +77,10 @@ func (a *Actions) withdraw(ctx context.Context, paneID string, ad agent.Adapter,
 	if err := a.env.host.SendKeys(ctx, paneID, q.PullQueueKeys()); err != nil {
 		return "", err
 	}
-	st, err = a.waitScreen(ctx, paneID, ad, func(st *screen.State) bool { return st.Draft != "" })
-	if err != nil {
+	if _, err := a.waitScreen(ctx, paneID, ad, func(st *screen.State) bool { return st.Draft != "" }); err != nil {
 		return "", protocol.Errorf(protocol.CodeInternal, "the queued messages did not come back into the prompt box")
 	}
-	// Empty the box one key at a time: in an empty box the same key does
-	// something else (Claude scrolls up).
-	for n := 4*st.DraftLines + 4; st.Draft != "" && n > 0; n-- {
-		if err := a.env.host.SendKeys(ctx, paneID, q.ClearLineKeys()); err != nil {
-			return "", err
-		}
-		if st, err = a.readScreen(ctx, paneID, ad); err != nil {
-			return "", err
-		}
-	}
-	if st.Draft != "" {
+	if err := a.emptyBox(ctx, paneID, ad, q.ClearLineKeys()); err != nil {
 		return "", protocol.Errorf(protocol.CodeInternal, "the prompt box did not empty; the queued messages are in it on the computer")
 	}
 	for j, t := range queued {
@@ -103,6 +93,27 @@ func (a *Actions) withdraw(ctx context.Context, paneID string, ad agent.Adapter,
 	}
 	a.log.Info("queued message withdrawn", "session", sid, "kept", len(queued)-1)
 	return queued[i], nil
+}
+
+// emptyBox empties the prompt box one key at a time, checking as it goes:
+// in an empty box the same key does something else (Claude scrolls up).
+func (a *Actions) emptyBox(ctx context.Context, paneID string, ad agent.Adapter, clear []string) error {
+	st, err := a.readScreen(ctx, paneID, ad)
+	if err != nil {
+		return err
+	}
+	for n := 4*st.DraftLines + 4; st.Draft != "" && n > 0; n-- {
+		if err := a.env.host.SendKeys(ctx, paneID, clear); err != nil {
+			return err
+		}
+		if st, err = a.readScreen(ctx, paneID, ad); err != nil {
+			return err
+		}
+	}
+	if st.Draft != "" {
+		return errors.New("the prompt box did not empty")
+	}
+	return nil
 }
 
 // findQueued finds a message the hub showed (clipped) in the queue,
@@ -122,7 +133,11 @@ func findQueued(queued []string, index int, text string) int {
 
 // waitScreen reads the screen until ok holds, for up to two seconds.
 func (a *Actions) waitScreen(ctx context.Context, paneID string, ad agent.Adapter, ok func(*screen.State) bool) (*screen.State, error) {
-	end := time.Now().Add(2 * time.Second)
+	return a.waitScreenFor(ctx, paneID, ad, 2*time.Second, ok)
+}
+
+func (a *Actions) waitScreenFor(ctx context.Context, paneID string, ad agent.Adapter, d time.Duration, ok func(*screen.State) bool) (*screen.State, error) {
+	end := time.Now().Add(d)
 	for {
 		st, err := a.readScreen(ctx, paneID, ad)
 		if err != nil {

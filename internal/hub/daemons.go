@@ -412,6 +412,13 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		st.NextSeq++
 	}
 	turns, ended := fold.apply(items)
+	if cuts := branchCuts(items); len(cuts) > 0 {
+		gone, err := h.abandonLocked(skey, turns, cuts, !r.Rewritten)
+		if err != nil {
+			h.log.Warn("marking turns left behind failed", "session", skey, "err", err)
+		}
+		turns = append(gone, turns...)
+	}
 	st.History, st.Cursor = r.History, r.Cursor
 	if err := h.store.AppendItems(skey, r.Rewritten, items, turns, st); err != nil {
 		h.log.Error("storing items failed", "session", skey, "err", err)
@@ -433,7 +440,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		changed = append(changed, m)
 	}
 	for _, t := range turns {
-		if t.Answer != "" {
+		if t.Answer != "" && !t.Abandoned {
 			sum.LastText = lastText(t.Answer)
 		}
 	}

@@ -171,6 +171,9 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 		return wrap(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: r}}, err)
 	case *pb.Envelope_SendKeys:
 		return nil, s.actions.SendKeys(ctx, b.SendKeys)
+	case *pb.Envelope_Rewind:
+		r, err := s.actions.Rewind(ctx, b.Rewind)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_Rewound{Rewound: r}}, err)
 	case *pb.Envelope_QueueAction:
 		r, err := s.actions.QueueAction(ctx, b.QueueAction)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_QueueActionResult{QueueActionResult: r}}, err)

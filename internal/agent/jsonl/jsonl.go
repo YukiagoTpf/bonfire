@@ -28,6 +28,26 @@ type ParseFunc func(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.I
 // called only for lines whose items include images.
 type ImagesFunc func(line []byte) map[string]agent.Blob
 
+// Branches follows a transcript whose records form a tree: going back to
+// an earlier message (Claude's /rewind) goes on from there, and the lines
+// after that point stay in the file.
+type Branches interface {
+	// See notes the line at off. When the line goes on from an earlier
+	// point than the conversation had reached, it returns the offset of the
+	// first line left behind, else -1.
+	See(line []byte, off int64) (leftFrom int64)
+	// Reset forgets the lines seen.
+	Reset()
+}
+
+// BranchMarker tells the hub that the conversation went back: the lines
+// from offset from up to the line at at were left behind
+// (docs/protocol.md §6.6).
+func BranchMarker(from, at int64) *pb.Item {
+	return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "branch",
+		Text: fmt.Sprintf("%d %d", from, at), Source: fmt.Sprintf("o%d#branch", at)}
+}
+
 // Reader reads a transcript incrementally. The agent only appends to it;
 // if the file is replaced, reading starts over.
 type Reader struct {
@@ -36,6 +56,8 @@ type Reader struct {
 	parse  ParseFunc
 	// Images, if set, fills Batch.Blobs.
 	Images ImagesFunc
+	// Branches, if set, puts a BranchMarker before a line that goes back.
+	Branches Branches
 	// Meta, if set, adjusts what the lines said of the session's settings
 	// before it goes out.
 	Meta    func(*pb.SessionMeta)
@@ -43,6 +65,8 @@ type Reader struct {
 	history string
 	// The settings of a transcript resumed midway were looked up.
 	backfilled bool
+	// Branches saw the lines before a resumed cursor.
+	branched bool
 }
 
 // backfillBytes is how far back a resumed transcript is read for the
@@ -91,6 +115,9 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 	if hist != r.history || st.Size() < r.offset {
 		batch.Reset = r.history != "" || r.offset != 0
 		r.history, r.offset = hist, 0
+		if r.Branches != nil {
+			r.Branches.Reset()
+		}
 	}
 
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
@@ -101,6 +128,12 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 		r.backfilled = true
 		if r.offset > 0 {
 			r.backfill(f, meta)
+		}
+	}
+	if r.Branches != nil && !r.branched {
+		r.branched = true
+		if err := r.seeBefore(f); err != nil {
+			return nil, err
 		}
 	}
 	br := bufio.NewReaderSize(f, 256<<10)
@@ -116,6 +149,11 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 		off := r.offset
 		r.offset += int64(len(line))
 		read += int64(len(line))
+		if r.Branches != nil {
+			if from := r.Branches.See(bytes.TrimSpace(line), off); from >= 0 {
+				batch.Items = append(batch.Items, BranchMarker(from, off))
+			}
+		}
 		items, title := r.parse(bytes.TrimSpace(line), off, meta)
 		batch.Items = append(batch.Items, items...)
 		if r.Images != nil && hasImage(items) {
@@ -138,6 +176,28 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 		batch.Meta = meta
 	}
 	return batch, nil
+}
+
+// seeBefore shows Branches the lines before a resumed cursor, so that going
+// back to one of them is noticed.
+func (r *Reader) seeBefore(f *os.File) error {
+	if r.offset == 0 {
+		return nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	defer f.Seek(r.offset, io.SeekStart)
+	br := bufio.NewReaderSize(f, 256<<10)
+	for off := int64(0); off < r.offset; {
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			return nil // shorter than the cursor: Read starts over
+		}
+		r.Branches.See(bytes.TrimSpace(line), off)
+		off += int64(len(line))
+	}
+	return nil
 }
 
 // backfill reads what the lines before the cursor last said of the

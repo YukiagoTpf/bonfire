@@ -23,6 +23,7 @@ type Transcript = jsonl.Reader
 func OpenTranscript(path, history, cursor string) *Transcript {
 	r := jsonl.Open(path, "c1", history, cursor, parseLine)
 	r.Images = lineImages
+	r.Branches = newBranches()
 	return r
 }
 

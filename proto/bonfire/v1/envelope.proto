@@ -84,6 +84,8 @@ message Envelope {
     UpdateStarted update_started = 273;
     QueueAction queue_action = 274;
     QueueActionResult queue_action_result = 275;
+    Rewind rewind = 276;
+    Rewound rewound = 277;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

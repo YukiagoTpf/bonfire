@@ -372,6 +372,20 @@ final class SessionModel {
         }
     }
 
+    /// Goes back to before one of the user's messages (docs/protocol.md §6.6).
+    func rewind(prompt: String, skip: Int, restoreCode: Bool) async -> (done: Bonfire_V1_Rewound?, error: String?) {
+        do {
+            let r = try await link.call(.with {
+                $0.rewind = .with { $0.session = ref; $0.prompt = prompt; $0.skip = UInt32(skip); $0.restoreCode = restoreCode }
+            }, timeout: .seconds(100))
+            return (r.rewound, nil)
+        } catch let e as HubError where e.code == "not_found" {
+            return (nil, "agent 的列表里找不到这句话")
+        } catch {
+            return (nil, reason(error))
+        }
+    }
+
     private func act(_ req: Envelope) async -> String? {
         do {
             _ = try await link.call(req)

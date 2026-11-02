@@ -72,13 +72,19 @@ struct SessionView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 top
-                ForEach(model.turns.filter { !isUnchanged($0) }, id: \.turnID) { t in
+                // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
+                ForEach(model.turns.filter { !isUnchanged($0) && !$0.abandoned }, id: \.turnID) { t in
                     TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
                              loadItems: { await model.loadItems(from: $0, to: $1) },
                              onQuote: { draft = quote($0) + draft },
                              // What it writes now goes with the turn under way.
                              live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "") { text, note, files in
-                        Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
+                        let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
+                        if note == nil, canRewind {
+                            bubble.contextMenu { promptMenu(t) }
+                        } else {
+                            bubble
+                        }
                     }
                 }
                 // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
@@ -211,7 +217,7 @@ struct SessionView: View {
             Text(actionError ?? "")
         }
         .environment(\.blobSource, model.blobSource)
-        .environment(\.gallery) { [model] in pageImages(model.turns, session: model.ref.key) }
+        .environment(\.gallery) { [model] in pageImages(model.turns.filter { !$0.abandoned }, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
         .sheet(isPresented: $changes) { ChangesView(model: model) }
         .onAppear { if following == nil { following = SessionModel.Following(model) } }
@@ -235,6 +241,40 @@ struct SessionView: View {
 
     private func end(closePane: Bool) {
         Task { if let e = await model.endSession(closePane: closePane) { actionError = e } }
+    }
+
+    /// Going back works for Claude, from a device that may write, while it
+    /// does nothing.
+    private var canRewind: Bool {
+        summary?.agent == "claude" && summary?.hostStatus != .notRunning && state != .working
+            && (hub.account.role == "owner" || hub.account.role == "limited")
+    }
+
+    /// Long press on one of the user's messages: go back to before it, the
+    /// message back in the box (docs/protocol.md §6.6).
+    @ViewBuilder private func promptMenu(_ t: Turn) -> some View {
+        Menu("从这里重来", systemImage: "arrow.uturn.backward") {
+            Button("回退对话和代码") { rewind(t, code: true) }
+            Button("只回退对话") { rewind(t, code: false) }
+        }
+        Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = t.prompt }
+    }
+
+    private func rewind(_ t: Turn, code: Bool) {
+        // Later turns with the same words, to tell them apart.
+        let first = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")[0] }
+        let skip = model.turns.filter { $0.seqFrom > t.seqFrom && !$0.abandoned && first($0.prompt) == first(t.prompt) }.count
+        Task {
+            let (done, error) = await model.rewind(prompt: t.prompt, skip: skip, restoreCode: code)
+            if error == nil {
+                draft = draft.isEmpty ? t.prompt : draft + "\n" + t.prompt
+            }
+            var text = error ?? "已回到这句话之前，这句话放回输入框了"
+            if code, error == nil, done?.codeRestored == false { text += "（这一段没有可回退的代码）" }
+            withAnimation(.smooth) { notice = (text, error == nil) }
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(.smooth) { notice = nil }
+        }
     }
 
     /// Long press on a queued message.

@@ -1,0 +1,50 @@
+                                                                                                                         │                                                                                       ✕
+                                                                                                                         │1 file changed                                                         source: Current ▾
+⏺ ok                                                                                                                     │no commits yet — showing staged and new files
+                                                                                                                         │
+✻ Sautéed for 12s · done 7:54 PM                                                                                         │notes.txt
+                                                                                                                         │
+❯ Append a line beta to notes.txt. Then reply ok.                                                                        │────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                         │notes.txt (untracked)
+⏺ Bash(printf 'beta\n' >> notes.txt && cat notes.txt)                                                                    │────────────────────────────────────────────────────────────────────────────────────────
+  ⎿  alpha                                                                                                               │New file not yet staged.
+     beta                                                                                                                │Run `git add :/notes.txt` to see line counts.
+  ⎿  Updated notes.txt (+1 -0)                                                                                           │
+      1  alpha                                                                                                           │
+      2 +beta                                                                                                            │
+                                                                                                                         │
+⏺ ok                                                                                                                     │
+                                                                                                                         │
+✻ Brewed for 9s · done 7:55 PM                                                                                           │
+                                                                                                                         │
+❯ Use the Edit tool (not Bash) to change alpha to gamma in notes.txt. Then reply ok.                                     │
+                                                                                                                         │
+  Read 1 file                                                                                                            │
+                                                                                                                         │
+⏺ Update(notes.txt)                                                                                                      │
+  ⎿  Added 1 line, removed 1 line                                                                                        │
+      1 -alpha                                                                                                           │
+      1 +gamma                                                                                                           │
+      2  beta                                                                                                            │
+                                                                                                                         │
+⏺ ok                                                                                                                     │
+                                                                                                                         │
+✻ Sautéed for 12s · done 7:55 PM                                                                                         │
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Rewind
+
+   Confirm you want to restore to the point before you sent this message:
+
+   │ Use the Edit tool (not Bash) to change alpha to gamma in notes.txt. Then reply ok.
+   │ (3m ago)
+
+   The conversation will be forked.
+   The code will be restored +1 -1 in notes.txt.
+
+   ❯ 1. Restore code and conversation
+     2. Restore conversation
+     3. Restore code
+     4. Summarize from here
+   ↓ 5. Summarize up to here
+
+   ⚠ Rewinding does not affect files edited manually or via bash.

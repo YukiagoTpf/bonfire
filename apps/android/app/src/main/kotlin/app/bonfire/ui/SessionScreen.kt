@@ -216,6 +216,24 @@ fun SessionScreen(
     val snackbar = remember { SnackbarHostState() }
     // The terminal and the cards go back to the computer, and herdr there
     // shows this session (docs/architecture.md §8.6).
+    // Going back to before one of the user's messages works for Claude, from a device that may write, while
+    // it does nothing (docs/protocol.md §6.6). The message comes back into the box.
+    val canRewind = summary?.agent == "claude" && !ended && state != SessionState.SESSION_STATE_WORKING &&
+        (hub.account.role == "owner" || hub.account.role == "limited")
+    fun rewind(t: Turn, code: Boolean) = scope.launch {
+        val first = { s: String -> s.trim().substringBefore('\n') }
+        // Later turns with the same words, to tell them apart.
+        val skip = model.view.value.turns.count { it.seq_from > t.seq_from && !it.abandoned && first(it.prompt) == first(t.prompt) }
+        val msg = model.rewind(t.prompt, skip, code).fold(
+            { r ->
+                draft = if (draft.isEmpty()) t.prompt else draft + "\n" + t.prompt
+                "已回到这句话之前，这句话放回输入框了" + if (code && !r.code_restored) "（这一段没有可回退的代码）" else ""
+            },
+            { e -> e.message.orEmpty() },
+        )
+        snackbar.showSnackbar(msg)
+    }
+
     // Long press on a queued message: send now, or take it back into the box.
     fun queue(kind: QueueActionKind, index: Int, text: String) = scope.launch {
         val msg = model.queueAction(kind, index, text).fold(
@@ -238,7 +256,7 @@ fun SessionScreen(
         snackbar.showSnackbar(text)
     }
 
-    val gallery = remember(model) { { pageImages(model.view.value.turns, model.blobSource.session) } }
+    val gallery = remember(model) { { pageImages(model.view.value.turns.filterNot { it.abandoned }, model.blobSource.session) } }
     CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery) {
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
         PageHeader(
@@ -318,6 +336,7 @@ fun SessionScreen(
                 // Claude's queue shows in its transcript and can be worked from here; the app's own pending ones cannot.
                 workable = if (hub.account.role == "owner" || hub.account.role == "limited") summary?.queued.orEmpty().size else 0,
                 onQueue = ::queue,
+                onRewind = if (canRewind) { t, code -> rewind(t, code) } else null,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             view.error?.let {
@@ -351,6 +370,7 @@ private fun TurnList(
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
     workable: Int,
     onQueue: (QueueActionKind, Int, String) -> Unit,
+    onRewind: ((Turn, Boolean) -> Unit)?,
     onQuote: (String) -> Unit,
     onContinued: (() -> Unit)?,
 ) {
@@ -401,10 +421,13 @@ private fun TurnList(
                 Bubble(q, note = "排队中", modifier = Modifier.animateItem())
             }
         }
-        items(turns.filterNot(::isUnchanged).reversed(), key = { "t-" + it.turn_id }) { t ->
+        // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
+        items(turns.filterNot { isUnchanged(it) || it.abandoned }.reversed(), key = { "t-" + it.turn_id }) { t ->
             // What it writes now goes with the turn under way.
             val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
-            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail) { text, note, files -> Bubble(text, note, files) }
+            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail) { text, note, files ->
+                if (note == null && onRewind != null) PromptBubble(text, files) { code -> onRewind(t, code) } else Bubble(text, note, files)
+            }
         }
         item(key = "top") {
             when {
@@ -458,6 +481,34 @@ private fun Bubble(
             }
         }
         if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+    }
+}
+
+/** The user's message: a long press goes back to before it (docs/protocol.md §6.6). */
+@Composable
+private fun PromptBubble(text: String, attachments: List<Attachment>, onRewind: (code: Boolean) -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    Bubble(text, attachments = attachments) { open, close ->
+        LaunchedEffect(open) { if (open) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+        DropdownMenu(open, onDismissRequest = close) {
+            Text(
+                "从这里重来", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary,
+                modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s),
+            )
+            DropdownMenuItem(
+                text = { Text("回退对话和代码") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
+                onClick = { close(); onRewind(true) },
+            )
+            DropdownMenuItem(
+                text = { Text("只回退对话") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
+                onClick = { close(); onRewind(false) },
+            )
+            DropdownMenuItem(
+                text = { Text("拷贝") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                onClick = { close(); clipboard.setText(AnnotatedString(text)) },
+            )
+        }
     }
 }
 

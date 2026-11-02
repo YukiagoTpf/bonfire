@@ -467,6 +467,13 @@ message Turn {
   // The seq of the item each of interjections came in with, in the same
   // order: where the apps show it, the work it led to following below.
   repeated uint64 interjection_seqs = 20;
+  // Where in the transcript the turn starts (the first item's source); the
+  // hub's own, to find turns a branch left behind.
+  string source_from = 21;
+  // The conversation went back to before this turn (Claude's /rewind, or
+  // a prompt interrupted before any answer): it is no longer part of it,
+  // and the apps leave it out (docs/protocol.md §6.6).
+  bool abandoned = 22;
 }
 
 // ---------------------------------------------------------------------------

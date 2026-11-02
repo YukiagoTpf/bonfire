@@ -2933,8 +2933,15 @@ type Turn struct {
 	// The seq of the item each of interjections came in with, in the same
 	// order: where the apps show it, the work it led to following below.
 	InterjectionSeqs []uint64 `protobuf:"varint,20,rep,packed,name=interjection_seqs,json=interjectionSeqs,proto3" json:"interjection_seqs,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Where in the transcript the turn starts (the first item's source); the
+	// hub's own, to find turns a branch left behind.
+	SourceFrom string `protobuf:"bytes,21,opt,name=source_from,json=sourceFrom,proto3" json:"source_from,omitempty"`
+	// The conversation went back to before this turn (Claude's /rewind, or
+	// a prompt interrupted before any answer): it is no longer part of it,
+	// and the apps leave it out (docs/protocol.md §6.6).
+	Abandoned     bool `protobuf:"varint,22,opt,name=abandoned,proto3" json:"abandoned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Turn) Reset() {
@@ -3105,6 +3112,20 @@ func (x *Turn) GetInterjectionSeqs() []uint64 {
 		return x.InterjectionSeqs
 	}
 	return nil
+}
+
+func (x *Turn) GetSourceFrom() string {
+	if x != nil {
+		return x.SourceFrom
+	}
+	return ""
+}
+
+func (x *Turn) GetAbandoned() bool {
+	if x != nil {
+		return x.Abandoned
+	}
+	return false
 }
 
 type QuestionOption struct {
@@ -4695,7 +4716,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05tools\x18\x01 \x01(\rR\x05tools\x12\x1a\n" +
 	"\bthinking\x18\x02 \x01(\rR\bthinking\x12\x1f\n" +
 	"\vduration_ms\x18\x03 \x01(\x03R\n" +
-	"durationMs\"\x82\x06\n" +
+	"durationMs\"\xc1\x06\n" +
 	"\x04Turn\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\x04R\x03rev\x12\x19\n" +
@@ -4717,7 +4738,10 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x12prompt_attachments\x18\x11 \x03(\v2\x16.bonfire.v1.AttachmentR\x11promptAttachments\x12.\n" +
 	"\x06images\x18\x12 \x03(\v2\x16.bonfire.v1.AttachmentR\x06images\x12.\n" +
 	"\x06shared\x18\x13 \x03(\v2\x16.bonfire.v1.AttachmentR\x06shared\x12+\n" +
-	"\x11interjection_seqs\x18\x14 \x03(\x04R\x10interjectionSeqs\"H\n" +
+	"\x11interjection_seqs\x18\x14 \x03(\x04R\x10interjectionSeqs\x12\x1f\n" +
+	"\vsource_from\x18\x15 \x01(\tR\n" +
+	"sourceFrom\x12\x1c\n" +
+	"\tabandoned\x18\x16 \x01(\bR\tabandoned\"H\n" +
 	"\x0eQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\"\x97\x01\n" +

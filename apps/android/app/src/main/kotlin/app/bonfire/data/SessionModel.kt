@@ -28,6 +28,8 @@ import bonfire.v1.QueueAction
 import bonfire.v1.QueueActionKind
 import bonfire.v1.ReturnToComputer
 import bonfire.v1.ReturnedToComputer
+import bonfire.v1.Rewind
+import bonfire.v1.Rewound
 import bonfire.v1.SendMessage
 import bonfire.v1.SendRefusal
 import bonfire.v1.SessionRef
@@ -256,6 +258,14 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         Result.success(r.queue_action_result?.text.orEmpty())
     } catch (e: HubError) {
         Result.failure(Exception(if (e.code == "not_found") "那条已经不在排队了" else reason(e)))
+    }
+
+    /** Goes back to before one of the user's messages (docs/protocol.md §6.6). */
+    suspend fun rewind(prompt: String, skip: Int, restoreCode: Boolean): Result<Rewound> = try {
+        val r = link.call(Envelope(rewind = Rewind(session = ref, prompt = prompt, skip = skip, restore_code = restoreCode)), timeoutMs = 100_000)
+        Result.success(r.rewound ?: Rewound())
+    } catch (e: HubError) {
+        Result.failure(Exception(if (e.code == "not_found") "agent 的列表里找不到这句话" else reason(e)))
     }
 
     suspend fun returnToComputer(): Result<ReturnedToComputer> = try {

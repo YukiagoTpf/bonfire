@@ -26,6 +26,8 @@ const (
 	maxTurnsPage = 100
 	sentKeep     = 10 * time.Minute
 	startTimeout = 30 * time.Second
+	// Going back walks the agent's list of messages a key at a time.
+	rewindTimeout = 90 * time.Second
 )
 
 // clientConn is one app or CLI connection (docs/protocol.md §3).
@@ -183,7 +185,9 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_SendKeys:
 		return h.forwardSession(b.SendKeys.GetSession(), req)
 	case *pb.Envelope_QueueAction:
-		return h.queueAction(b.QueueAction, req)
+		return h.queueAction(b.QueueAction.GetSession(), req, callTimeout)
+	case *pb.Envelope_Rewind:
+		return h.queueAction(b.Rewind.GetSession(), req, rewindTimeout)
 	case *pb.Envelope_Interrupt:
 		return h.forwardSession(b.Interrupt.GetSession(), req)
 	case *pb.Envelope_SetSessionOptions:
@@ -577,16 +581,17 @@ func (h *Hub) sendLock(skey string) *sync.Mutex {
 	return lock
 }
 
-// queueAction passes a session's queue action to its machine, between its
-// messages rather than amid one (docs/protocol.md §6.5).
-func (h *Hub) queueAction(m *pb.QueueAction, req *pb.Envelope) (*pb.Envelope, error) {
-	lock := h.sendLock(sessionKey(m.GetSession()))
+// queueAction passes a request that types into a session (its queue,
+// going back) to its machine, between its messages rather than amid one
+// (docs/protocol.md §6.5, §6.6).
+func (h *Hub) queueAction(ref *pb.SessionRef, req *pb.Envelope, timeout time.Duration) (*pb.Envelope, error) {
+	lock := h.sendLock(sessionKey(ref))
 	if lock == nil {
 		return nil, errNotFound("session")
 	}
 	lock.Lock()
 	defer lock.Unlock()
-	return h.forwardSession(m.GetSession(), req)
+	return h.forward(ref.GetMachineId(), ref.GetEnvId(), req, timeout)
 }
 
 // sendMessage passes messages of a session to its machine one at a time and

@@ -58,6 +58,23 @@ type Queue interface {
 	Queued(transcript string) ([]string, error)
 }
 
+// Rewinder is implemented by agents that can go back to before an earlier
+// message (docs/protocol.md §6.6).
+type Rewinder interface {
+	// RewindCommand opens the list of earlier messages.
+	RewindCommand() string
+	// RewindSelected reads the list from a plain-text screen: the message
+	// selected now; ok is false when the list is not on screen.
+	RewindSelected(text string) (selected string, ok bool)
+	// RewindMatches tells whether a selected entry is the message.
+	RewindMatches(selected, prompt string) bool
+	// RewindChoice reads the confirmation from a plain-text screen and says
+	// how far to move from the cursor to the option that restores the
+	// conversation (and the code, if asked and offered); ok is false when
+	// the confirmation is not on screen.
+	RewindChoice(text string, restoreCode bool) (move int, code bool, ok bool)
+}
+
 // Driver works an agent's screen for Options.
 type Driver interface {
 	// Command types a command into the prompt box and submits it.

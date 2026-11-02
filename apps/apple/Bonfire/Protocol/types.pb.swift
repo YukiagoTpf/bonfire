@@ -1695,6 +1695,21 @@ public nonisolated struct Bonfire_V1_Turn: @unchecked Sendable {
     set {_uniqueStorage()._interjectionSeqs = newValue}
   }
 
+  /// Where in the transcript the turn starts (the first item's source); the
+  /// hub's own, to find turns a branch left behind.
+  public var sourceFrom: String {
+    get {_storage._sourceFrom}
+    set {_uniqueStorage()._sourceFrom = newValue}
+  }
+
+  /// The conversation went back to before this turn (Claude's /rewind, or
+  /// a prompt interrupted before any answer): it is no longer part of it,
+  /// and the apps leave it out (docs/protocol.md §6.6).
+  public var abandoned: Bool {
+    get {_storage._abandoned}
+    set {_uniqueStorage()._abandoned = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3724,7 +3739,7 @@ nonisolated extension Bonfire_V1_TurnStats: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Turn"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}interjections\0\u{1}edits\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{3}prompt_attachments\0\u{1}images\0\u{1}shared\0\u{3}interjection_seqs\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}turn_id\0\u{1}rev\0\u{3}seq_from\0\u{3}seq_to\0\u{1}prompt\0\u{1}answer\0\u{1}steps\0\u{1}stats\0\u{1}state\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}interjections\0\u{1}edits\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{3}prompt_attachments\0\u{1}images\0\u{1}shared\0\u{3}interjection_seqs\0\u{3}source_from\0\u{1}abandoned\0")
 
   fileprivate class _StorageClass {
     var _turnID: String = String()
@@ -3747,6 +3762,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _images: [Bonfire_V1_Attachment] = []
     var _shared: [Bonfire_V1_Attachment] = []
     var _interjectionSeqs: [UInt64] = []
+    var _sourceFrom: String = String()
+    var _abandoned: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3777,6 +3794,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _images = source._images
       _shared = source._shared
       _interjectionSeqs = source._interjectionSeqs
+      _sourceFrom = source._sourceFrom
+      _abandoned = source._abandoned
     }
   }
 
@@ -3815,6 +3834,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 18: try { try decoder.decodeRepeatedMessageField(value: &_storage._images) }()
         case 19: try { try decoder.decodeRepeatedMessageField(value: &_storage._shared) }()
         case 20: try { try decoder.decodeRepeatedUInt64Field(value: &_storage._interjectionSeqs) }()
+        case 21: try { try decoder.decodeSingularStringField(value: &_storage._sourceFrom) }()
+        case 22: try { try decoder.decodeSingularBoolField(value: &_storage._abandoned) }()
         default: break
         }
       }
@@ -3887,6 +3908,12 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
       if !_storage._interjectionSeqs.isEmpty {
         try visitor.visitPackedUInt64Field(value: _storage._interjectionSeqs, fieldNumber: 20)
       }
+      if !_storage._sourceFrom.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._sourceFrom, fieldNumber: 21)
+      }
+      if _storage._abandoned != false {
+        try visitor.visitSingularBoolField(value: _storage._abandoned, fieldNumber: 22)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3916,6 +3943,8 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._images != rhs_storage._images {return false}
         if _storage._shared != rhs_storage._shared {return false}
         if _storage._interjectionSeqs != rhs_storage._interjectionSeqs {return false}
+        if _storage._sourceFrom != rhs_storage._sourceFrom {return false}
+        if _storage._abandoned != rhs_storage._abandoned {return false}
         return true
       }
       if !storagesAreEqual {return false}

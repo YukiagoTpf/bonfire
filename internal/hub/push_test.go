@@ -219,3 +219,84 @@ func TestPushTextIsPlain(t *testing.T) {
 		t.Fatalf("plain = %q, want %q", got, want)
 	}
 }
+
+func screenCard(id, rev string) *pb.Envelope {
+	return &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id: id, Session: &pb.SessionRef{SessionId: "claude:a"}, Via: pb.InteractionVia_INTERACTION_VIA_SCREEN,
+			Content: &pb.Interaction_Dialog{Dialog: &pb.Dialog{Question: "Which hub?", Rev: rev, Options: []*pb.DialogOption{{Key: "1", Label: "Home"}}}},
+		},
+	}}}
+}
+
+func closedLocally(id string) *pb.Envelope {
+	return &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+		EnvId: "native", InteractionId: id, Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY,
+	}}}
+}
+
+func TestPushDialogChangesBuzzOnce(t *testing.T) {
+	old := cardSettle
+	cardSettle = 500 * time.Millisecond
+	t.Cleanup(func() { cardSettle = old })
+	r := newPushRig(t, nil)
+	r.d.send(t, screenCard("d1", "r1"))
+	waitFor(t, "card push", func() bool { return len(r.fs.kinds()) == 1 })
+	// Four questions in one dialog, answered on the computer with typing:
+	// each change of the screen is a new card.
+	prev := "d1"
+	for _, id := range []string{"d2", "d3", "d4"} {
+		r.d.send(t, closedLocally(prev))
+		r.d.send(t, screenCard(id, "r-"+id))
+		prev = id
+	}
+	waitFor(t, "last card", func() bool {
+		ix := r.fleet.ix("d4")
+		return ix != nil && ix.State == pb.InteractionState_INTERACTION_STATE_PENDING
+	})
+	time.Sleep(cardSettle + 200*time.Millisecond)
+	if k := r.fs.kinds(); len(k) != 1 {
+		t.Fatalf("changes of one dialog pushed again: %v", k)
+	}
+	// Done: the notification of the first card goes, once.
+	r.d.send(t, closedLocally("d4"))
+	waitFor(t, "dismiss", func() bool { return len(r.fs.kinds()) == 2 })
+	if d := r.fs.last().Data; d["kind"] != "dismiss" || d["ix"] != "d1" || d["by"] != "local" {
+		t.Fatalf("dismiss %v", d)
+	}
+	time.Sleep(cardSettle + 200*time.Millisecond)
+	if k := r.fs.kinds(); len(k) != 2 {
+		t.Fatalf("pushes %v", k)
+	}
+}
+
+func TestPushOneNotificationPerSession(t *testing.T) {
+	r := newPushRig(t, nil)
+	openQuestion(r.d, t, "q1")
+	waitFor(t, "card push", func() bool { return len(r.fs.kinds()) == 1 })
+	openQuestion(r.d, t, "q2")
+	waitFor(t, "second card", func() bool { return r.fleet.ix("q2") != nil })
+	time.Sleep(100 * time.Millisecond)
+	if k := r.fs.kinds(); len(k) != 1 {
+		t.Fatalf("a second card of the session pushed: %v", k)
+	}
+	// Answered on the phone: that notification goes, the next card's comes.
+	if err := r.resolve(r.phone, &pb.ResolveInteraction{InteractionId: "q1", Resolution: answer("Blue")}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "next card's push", func() bool { return len(r.fs.kinds()) == 3 })
+	r.fs.mu.Lock()
+	got := []string{r.fs.sent[1].Data["kind"] + " " + r.fs.sent[1].Data["ix"], r.fs.sent[2].Data["kind"] + " " + r.fs.sent[2].Data["ix"]}
+	r.fs.mu.Unlock()
+	if got[0] != "dismiss q1" || got[1] != "needs_you q2" {
+		t.Fatalf("pushes %v", got)
+	}
+	if err := r.resolve(r.phone, &pb.ResolveInteraction{InteractionId: "q2", Resolution: answer("Red")}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "dismiss", func() bool { return len(r.fs.kinds()) == 4 })
+	if d := r.fs.last().Data; d["kind"] != "dismiss" || d["ix"] != "q2" {
+		t.Fatalf("dismiss %v", d)
+	}
+}

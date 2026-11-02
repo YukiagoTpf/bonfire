@@ -36,6 +36,12 @@ const (
 // before it is pushed (a variable for tests).
 var turnDoneDelay = 60 * time.Second
 
+// cardSettle is how long a card answered on the computer keeps its
+// notification up for the session's next card. A dialog read off the screen
+// becomes a new card on every change (the next question, each typed word);
+// pushing each would buzz the phone again and again (a variable for tests).
+var cardSettle = 3 * time.Second
+
 // ErrPushTokenGone from a sender means the device's token is dead.
 var ErrPushTokenGone = errors.New("push token is gone")
 
@@ -132,7 +138,15 @@ type pusher struct {
 	sessions map[string]*pb.SessionSummary
 	machines map[string]string // id → name
 	timers   map[string]*time.Timer
+	// Per session: its pending cards, the card whose notification phones
+	// show (one per session), and a take-down held back for cardSettle.
+	cards map[string]map[string]bool
+	shown map[string]string
+	held  map[string]*heldDismiss
 }
+
+// heldDismiss is a take-down waiting for cardSettle.
+type heldDismiss struct{ t *time.Timer }
 
 func (p *pusher) push(ev *pb.Envelope) {
 	u := ev.GetFleetUpdate()
@@ -156,7 +170,8 @@ func (h *Hub) runPusher(ctx context.Context) {
 	}
 	h.refreshPushable()
 	p := &pusher{h: h, in: make(chan *pb.FleetUpdate, pushQueue), ixs: map[string]*pb.Interaction{},
-		sessions: map[string]*pb.SessionSummary{}, machines: map[string]string{}, timers: map[string]*time.Timer{}}
+		sessions: map[string]*pb.SessionSummary{}, machines: map[string]string{}, timers: map[string]*time.Timer{},
+		cards: map[string]map[string]bool{}, shown: map[string]string{}, held: map[string]*heldDismiss{}}
 	if err := h.subscribeFleet(p, 0); err != nil {
 		h.log.Error("push: following the fleet failed", "err", err)
 		return
@@ -168,6 +183,9 @@ func (h *Hub) runPusher(ctx context.Context) {
 			p.mu.Lock()
 			for _, t := range p.timers {
 				t.Stop()
+			}
+			for _, d := range p.held {
+				d.t.Stop()
 			}
 			p.mu.Unlock()
 			return
@@ -185,6 +203,7 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 	if u.Full {
 		p.ixs = map[string]*pb.Interaction{}
 		p.sessions = map[string]*pb.SessionSummary{}
+		p.cards, p.shown = map[string]map[string]bool{}, map[string]string{}
 	}
 	for _, m := range u.Machines {
 		p.machines[m.MachineId] = m.Name
@@ -215,16 +234,13 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 	for _, ix := range u.Interactions {
 		prev := p.ixs[ix.Id]
 		p.ixs[ix.Id] = ix
-		if first {
-			continue
-		}
 		pending := ix.State == pb.InteractionState_INTERACTION_STATE_PENDING
 		was := prev != nil && prev.State == pb.InteractionState_INTERACTION_STATE_PENDING
 		switch {
 		case pending && !was:
-			p.needsYou(ix)
+			p.cardOpened(ix, !first)
 		case was && !pending:
-			p.dismiss(ix)
+			p.cardClosed(ix)
 		}
 	}
 	for _, d := range u.Deleted {
@@ -232,10 +248,106 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 			continue
 		}
 		if prev := p.ixs[d.Key]; prev != nil && prev.State == pb.InteractionState_INTERACTION_STATE_PENDING {
-			p.dismiss(prev)
+			p.cardClosed(prev)
 		}
 		delete(p.ixs, d.Key)
 	}
+}
+
+// cardOpened pushes a new card, unless its session's notification is up
+// already (docs/protocol.md §13.2).
+func (p *pusher) cardOpened(ix *pb.Interaction, push bool) {
+	key := sessionKey(ix.Session)
+	p.mu.Lock()
+	if p.cards[key] == nil {
+		p.cards[key] = map[string]bool{}
+	}
+	p.cards[key][ix.Id] = true
+	if d := p.held[key]; d != nil {
+		d.t.Stop()
+		delete(p.held, key)
+	}
+	push = push && p.shown[key] == ""
+	p.mu.Unlock()
+	if push && p.needsYou(ix) > 0 {
+		p.mu.Lock()
+		if p.shown[key] == "" {
+			p.shown[key] = ix.Id
+		}
+		p.mu.Unlock()
+	}
+}
+
+// cardClosed takes the session's notification down once it has no card
+// left; after an answer on the computer, a moment later, in case the
+// dialog only changed.
+func (p *pusher) cardClosed(ix *pb.Interaction) {
+	key := sessionKey(ix.Session)
+	local := ix.GetResolvedBy().GetDeviceId() == localDeviceID
+	p.mu.Lock()
+	delete(p.cards[key], ix.Id)
+	shown := p.shown[key]
+	if left := p.cards[key]; len(left) > 0 {
+		// Still needs you. A card answered away from the computer takes
+		// its notification along, and the next card gets one.
+		var next *pb.Interaction
+		if shown == ix.Id && !local {
+			for id := range left {
+				if c := p.ixs[id]; c != nil && (next == nil || c.CreatedAtMs < next.CreatedAtMs) {
+					next = c
+				}
+			}
+		}
+		if next != nil {
+			delete(p.shown, key)
+		}
+		p.mu.Unlock()
+		if next != nil {
+			p.dismiss(ix)
+			if p.needsYou(next) > 0 {
+				p.mu.Lock()
+				p.shown[key] = next.Id
+				p.mu.Unlock()
+			}
+		}
+		return
+	}
+	delete(p.cards, key)
+	if shown != "" && local {
+		d := &heldDismiss{}
+		d.t = time.AfterFunc(cardSettle, func() { p.settled(key, d, ix) })
+		p.held[key] = d
+		p.mu.Unlock()
+		return
+	}
+	delete(p.shown, key)
+	p.mu.Unlock()
+	p.dismiss(shownAs(ix, shown))
+}
+
+// settled takes down a notification held back, if no card came after.
+func (p *pusher) settled(key string, d *heldDismiss, ix *pb.Interaction) {
+	p.mu.Lock()
+	if p.held[key] != d {
+		p.mu.Unlock()
+		return
+	}
+	delete(p.held, key)
+	shown := p.shown[key]
+	delete(p.shown, key)
+	p.mu.Unlock()
+	p.dismiss(shownAs(ix, shown))
+}
+
+// shownAs is a closed card as the notification phones show for its
+// session, which may be an earlier card's.
+func shownAs(ix *pb.Interaction, shown string) *pb.Interaction {
+	if shown == "" || shown == ix.Id {
+		return ix
+	}
+	c := proto.Clone(ix).(*pb.Interaction)
+	c.Id = shown
+	return c
 }
 
 // scheduleLocked pushes a finished turn later, unless someone looks first.
@@ -309,8 +421,9 @@ type pushOption struct {
 	Label string `json:"label"`
 }
 
-// needsYou pushes a new card with what a notification needs to answer it.
-func (p *pusher) needsYou(ix *pb.Interaction) {
+// needsYou pushes a new card with what a notification needs to answer it,
+// returning to how many devices.
+func (p *pusher) needsYou(ix *pb.Interaction) int {
 	s, machine := p.sessionOf(ix)
 	data := p.base("needs_you", s, machine)
 	data["ix"] = ix.Id
@@ -351,7 +464,7 @@ func (p *pusher) needsYou(ix *pb.Interaction) {
 		b, _ := json.Marshal(opts)
 		data["options"] = string(b)
 	}
-	p.send(PushMessage{Data: data, CollapseKey: "i:" + ix.Id, TTL: cardTTL}, func(prefs *pb.PushPrefs) bool {
+	return p.send(PushMessage{Data: data, CollapseKey: "i:" + ix.Id, TTL: cardTTL}, func(prefs *pb.PushPrefs) bool {
 		return !prefs.GetMuteNeedsYou()
 	})
 }
@@ -375,14 +488,15 @@ func (p *pusher) dismiss(ix *pb.Interaction) {
 }
 
 // send delivers a push to every device that wants it and is not looking at
-// the app.
-func (p *pusher) send(m PushMessage, wants func(*pb.PushPrefs) bool) {
+// the app, returning to how many.
+func (p *pusher) send(m PushMessage, wants func(*pb.PushPrefs) bool) int {
 	h := p.h
 	targets, err := h.store.PushTargets()
 	if err != nil {
 		h.log.Warn("listing push targets failed", "err", err)
-		return
+		return 0
 	}
+	n := 0
 	for _, t := range targets {
 		h.mu.Lock()
 		sender := h.senders[t.Platform]
@@ -390,8 +504,10 @@ func (p *pusher) send(m PushMessage, wants func(*pb.PushPrefs) bool) {
 		if sender == nil || !wants(t.Prefs) || h.foreground(t.DeviceID) {
 			continue
 		}
+		n++
 		go h.deliverPush(sender, t, m)
 	}
+	return n
 }
 
 func (h *Hub) deliverPush(s PushSender, t PushTarget, m PushMessage) {

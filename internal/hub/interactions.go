@@ -47,7 +47,10 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 		it.ix = ix
 		it.closedAt, it.delivered = time.Time{}, false
 	} else {
-		if !h.canAnswerLocked() && ix.Via != pb.InteractionVia_INTERACTION_VIA_SCREEN {
+		// Cards read off the screen or a transcript are in the terminal
+		// already; the others hold the agent until answered.
+		inTerminal := ix.Via == pb.InteractionVia_INTERACTION_VIA_SCREEN || ix.Via == pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT
+		if !h.canAnswerLocked() && !inTerminal {
 			// Nobody could answer: let the agent ask in its terminal.
 			go h.deliver(d, &interaction{ix: ix, machine: m}, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
 			return

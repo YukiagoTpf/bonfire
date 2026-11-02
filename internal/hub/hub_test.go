@@ -524,6 +524,22 @@ func TestNobodyToAnswerHandsBack(t *testing.T) {
 	if th.fleet.ix("ix_1") != nil {
 		t.Fatal("a handed-back card must not reach the fleet")
 	}
+
+	// A question waiting in a transcript is on the computer's screen
+	// already: it stays for whoever comes.
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id: "ix_2", Session: &pb.SessionRef{SessionId: "codex:a"}, Via: pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT,
+			Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{Question: "Pick a color"}}}},
+		},
+	}}})
+	waitFor(t, "transcript card", func() bool { return th.fleet.ix("ix_2") != nil })
+	select {
+	case r := <-d.resolves:
+		t.Fatalf("handed back %v", r)
+	default:
+	}
 }
 
 func TestAnsweredOnComputer(t *testing.T) {

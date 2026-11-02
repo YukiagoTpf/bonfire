@@ -67,6 +67,48 @@ public nonisolated enum Bonfire_V1_DeviceRole: SwiftProtobuf.Enum, Swift.CaseIte
 
 }
 
+public nonisolated enum Bonfire_V1_QueueActionKind: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// Hand every queued message to the agent now, mid-turn.
+  case sendNow // = 1
+
+  /// Take one message out of the queue; the others stay, in order.
+  case withdraw // = 2
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .sendNow
+    case 2: self = .withdraw
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .sendNow: return 1
+    case .withdraw: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_QueueActionKind] = [
+    .unspecified,
+    .sendNow,
+    .withdraw,
+  ]
+
+}
+
 public nonisolated enum Bonfire_V1_PushPlatform: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -694,6 +736,49 @@ public nonisolated struct Bonfire_V1_SendResult: Sendable {
   // methods supported on all messages.
 
   public var delivery: Bonfire_V1_Delivery = .unspecified
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Client → hub → daemon: work a session's queued messages
+/// (docs/protocol.md §6.5). Reply: QueueActionResult.
+public nonisolated struct Bonfire_V1_QueueAction: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: Bonfire_V1_SessionRef {
+    get {_session ?? Bonfire_V1_SessionRef()}
+    set {_session = newValue}
+  }
+  /// Returns true if `session` has been explicitly set.
+  public var hasSession: Bool {self._session != nil}
+  /// Clears the value of `session`. Subsequent reads from it will return its default value.
+  public mutating func clearSession() {self._session = nil}
+
+  public var action: Bonfire_V1_QueueActionKind = .unspecified
+
+  /// QUEUE_ACTION_WITHDRAW: which message, as in SessionSummary.queued.
+  public var index: UInt32 = 0
+
+  public var text: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _session: Bonfire_V1_SessionRef? = nil
+}
+
+public nonisolated struct Bonfire_V1_QueueActionResult: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// QUEUE_ACTION_KIND_WITHDRAW: the message taken back, in full.
+  public var text: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1385,6 +1470,10 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_DeviceRole: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0DEVICE_ROLE_UNSPECIFIED\0\u{1}DEVICE_ROLE_OWNER\0\u{1}DEVICE_ROLE_LIMITED\0\u{1}DEVICE_ROLE_MACHINE\0")
+}
+
+nonisolated extension Bonfire_V1_QueueActionKind: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0QUEUE_ACTION_KIND_UNSPECIFIED\0\u{1}QUEUE_ACTION_KIND_SEND_NOW\0\u{1}QUEUE_ACTION_KIND_WITHDRAW\0")
 }
 
 nonisolated extension Bonfire_V1_PushPlatform: SwiftProtobuf._ProtoNameProviding {
@@ -2439,6 +2528,85 @@ nonisolated extension Bonfire_V1_SendResult: SwiftProtobuf.Message, SwiftProtobu
 
   public static func ==(lhs: Bonfire_V1_SendResult, rhs: Bonfire_V1_SendResult) -> Bool {
     if lhs.delivery != rhs.delivery {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_QueueAction: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".QueueAction"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}action\0\u{1}index\0\u{1}text\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.action) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.index) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._session {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if self.action != .unspecified {
+      try visitor.visitSingularEnumField(value: self.action, fieldNumber: 2)
+    }
+    if self.index != 0 {
+      try visitor.visitSingularUInt32Field(value: self.index, fieldNumber: 3)
+    }
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_QueueAction, rhs: Bonfire_V1_QueueAction) -> Bool {
+    if lhs._session != rhs._session {return false}
+    if lhs.action != rhs.action {return false}
+    if lhs.index != rhs.index {return false}
+    if lhs.text != rhs.text {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_QueueActionResult: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".QueueActionResult"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_QueueActionResult, rhs: Bonfire_V1_QueueActionResult) -> Bool {
+    if lhs.text != rhs.text {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

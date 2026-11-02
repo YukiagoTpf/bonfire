@@ -182,6 +182,8 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return reply, err
 	case *pb.Envelope_SendKeys:
 		return h.forwardSession(b.SendKeys.GetSession(), req)
+	case *pb.Envelope_QueueAction:
+		return h.queueAction(b.QueueAction, req)
 	case *pb.Envelope_Interrupt:
 		return h.forwardSession(b.Interrupt.GetSession(), req)
 	case *pb.Envelope_SetSessionOptions:
@@ -559,24 +561,44 @@ type sentEntry struct {
 	at     time.Time
 }
 
-// sendMessage passes messages of a session to its machine one at a time and
-// remembers what was typed, so a retried client_msg_id never types twice
-// (docs/protocol.md §8.1).
-func (h *Hub) sendMessage(m *pb.SendMessage) (*pb.SendResult, error) {
-	ref := m.GetSession()
-	skey := sessionKey(ref)
+// sendLock is what keeps a session's typing in order; nil when there is no
+// such session.
+func (h *Hub) sendLock(skey string) *sync.Mutex {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.sessions[skey] == nil {
-		h.mu.Unlock()
-		return nil, errNotFound("session")
+		return nil
 	}
 	lock := h.sendLocks[skey]
 	if lock == nil {
 		lock = &sync.Mutex{}
 		h.sendLocks[skey] = lock
 	}
-	h.mu.Unlock()
+	return lock
+}
 
+// queueAction passes a session's queue action to its machine, between its
+// messages rather than amid one (docs/protocol.md §6.5).
+func (h *Hub) queueAction(m *pb.QueueAction, req *pb.Envelope) (*pb.Envelope, error) {
+	lock := h.sendLock(sessionKey(m.GetSession()))
+	if lock == nil {
+		return nil, errNotFound("session")
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	return h.forwardSession(m.GetSession(), req)
+}
+
+// sendMessage passes messages of a session to its machine one at a time and
+// remembers what was typed, so a retried client_msg_id never types twice
+// (docs/protocol.md §8.1).
+func (h *Hub) sendMessage(m *pb.SendMessage) (*pb.SendResult, error) {
+	ref := m.GetSession()
+	skey := sessionKey(ref)
+	lock := h.sendLock(skey)
+	if lock == nil {
+		return nil, errNotFound("session")
+	}
 	lock.Lock()
 	defer lock.Unlock()
 	key := skey + "\x00" + m.ClientMsgId

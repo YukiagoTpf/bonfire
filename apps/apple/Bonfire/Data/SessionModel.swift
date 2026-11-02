@@ -357,6 +357,21 @@ final class SessionModel {
         }
     }
 
+    /// Hands the queued messages to the agent now, or takes one back out of
+    /// the queue; a taken one comes back in full (docs/protocol.md §6.5).
+    func queueAction(_ kind: Bonfire_V1_QueueActionKind, index: Int, text: String) async -> (text: String?, error: String?) {
+        do {
+            let r = try await link.call(.with {
+                $0.queueAction = .with { $0.session = ref; $0.action = kind; $0.index = UInt32(index); $0.text = text }
+            })
+            return (r.queueActionResult.text, nil)
+        } catch let e as HubError where e.code == "not_found" {
+            return (nil, "那条已经不在排队了")
+        } catch {
+            return (nil, reason(error))
+        }
+    }
+
     private func act(_ req: Envelope) async -> String? {
         do {
             _ = try await link.call(req)

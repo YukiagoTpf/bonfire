@@ -24,6 +24,8 @@ import bonfire.v1.ListFiles
 import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
 import bonfire.v1.ModelOption
+import bonfire.v1.QueueAction
+import bonfire.v1.QueueActionKind
 import bonfire.v1.ReturnToComputer
 import bonfire.v1.ReturnedToComputer
 import bonfire.v1.SendMessage
@@ -245,6 +247,17 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
      * terminal, hands the cards back to it, and herdr there shows the pane.
      * What was done, or why not.
      */
+    /**
+     * Hands the queued messages to the agent now, or takes one back out of
+     * the queue; a taken one comes back in full (docs/protocol.md §6.5).
+     */
+    suspend fun queueAction(kind: QueueActionKind, index: Int, text: String): Result<String> = try {
+        val r = link.call(Envelope(queue_action = QueueAction(session = ref, action = kind, index = index, text = text)))
+        Result.success(r.queue_action_result?.text.orEmpty())
+    } catch (e: HubError) {
+        Result.failure(Exception(if (e.code == "not_found") "那条已经不在排队了" else reason(e)))
+    }
+
     suspend fun returnToComputer(): Result<ReturnedToComputer> = try {
         Result.success(link.call(Envelope(return_to_computer = ReturnToComputer(session = ref, focus = true))).returned_to_computer ?: ReturnedToComputer())
     } catch (e: HubError) {

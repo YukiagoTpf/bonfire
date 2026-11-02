@@ -387,6 +387,20 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 - Claude Code 把排队写进对话记录（`queue-operation` 记录和 `queued_command` 附件）。后台任务的通知也走这个队列，不算。
 - Codex 不记排队。干活时按回车的话（「引导」）在被收下时记成同一轮里的又一条用户消息，没有标记。daemon 跟着 `task_started`、`task_complete` 数：一轮里第二条起的用户消息带 `queued`，hub 就记进 `interjections`。Codex 提问后用户的回答（`<send_user_message_question_reply>` 加 JSON）也这样报，正文改成「「问题」+ 换行 + 回答」。
 - Codex、Pi 的排队看不到：App 在 agent 干活时发出一条消息后，自己在底部先显示一个「排队中」气泡，等它出现在某一轮里（成了中途补充，或者下一轮的提问）就去掉；agent 停下 15 秒后还没出现也去掉。
+- Claude 的排队记录（2.1.308 实测）：
+  - `enqueue`：进队；
+  - `remove`：中途收下（后面跟 `queued_command` 附件），或者被撤掉；
+  - `dequeue`：一轮结束后取走第一条（不带内容，后面跟那条用户消息）；
+  - `popAll`：电脑上在空输入框里按上键，排队的全部拉回输入框，每条一个记录。daemon 也报成 `queue_take`。
+
+**立即发送、撤回**（2026-11-02，只有 Claude）：`QueueAction{session, action, index, text}`，应答 `QueueActionResult{text}`。hub 和这个会话的 `SendMessage` 用同一把锁，一个一个转给 daemon。
+
+| `action` | daemon 做什么 |
+| --- | --- |
+| `SEND_NOW` | 按 Ctrl+X Ctrl+S（Claude 的 `chat:sendNow`，同 Ctrl+Enter）：前台在跑的命令挪到后台，排队的消息马上交给模型，算这一轮的中途补充 |
+| `WITHDRAW` | 撤回 `queued` 里的第 `index` 条（`text` 是 hub 显示的那段，用来核对）。Claude 只能整队拉回，所以：<br>1. 从对话记录算出完整的排队（hub 只存前 500 字）；<br>2. 屏幕上输入框空着、有「Press up to edit queued messages」才继续，输入框里有字回 `refused`（`input_draft`），已经没有排队回 `not_found`；<br>3. 按上键，全部拉回输入框；<br>4. 一次按一下 Ctrl+U，每次读屏，删空就停。空输入框里的 Ctrl+U 是往上翻半页，不能多按；<br>5. 剩下的按原来的顺序重新排进去；<br>6. 撤回的那条整段回给 App，App 接在输入框已有的字后面 |
+
+- Codex（`Esc` 立即发送、`Alt+Up` 撤回）和 Pi（`Alt+Up` 撤回）还没做，回 `unsupported`。它们的排队只在 App 自己显示，菜单里没有这两项。
 
 ## 7. 交互
 

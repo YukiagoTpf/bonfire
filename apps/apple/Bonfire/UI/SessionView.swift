@@ -82,7 +82,13 @@ struct SessionView: View {
                     }
                 }
                 // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
-                ForEach(Array(((summary?.queued ?? []) + model.pending).enumerated()), id: \.offset) { _, q in
+                // Claude's queue shows in its transcript and can be worked from here.
+                ForEach(Array((summary?.queued ?? []).enumerated()), id: \.offset) { i, q in
+                    Bubble(text: q, note: "排队中", systemImage: "clock")
+                        .contextMenu { queueMenu(i, q) }
+                        .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
+                }
+                ForEach(Array(model.pending.enumerated()), id: \.offset) { _, q in
                     Bubble(text: q, note: "排队中", systemImage: "clock")
                         .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
                 }
@@ -229,6 +235,30 @@ struct SessionView: View {
 
     private func end(closePane: Bool) {
         Task { if let e = await model.endSession(closePane: closePane) { actionError = e } }
+    }
+
+    /// Long press on a queued message.
+    @ViewBuilder private func queueMenu(_ i: Int, _ text: String) -> some View {
+        if hub.account.role == "owner" || hub.account.role == "limited" {
+            Button("立即发送", systemImage: "paperplane") { queue(.sendNow, i, text) }
+            Button("撤回", systemImage: "arrow.uturn.backward") { queue(.withdraw, i, text) }
+        }
+        Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+    }
+
+    /// Send now hands every queued message over mid-turn; withdraw puts
+    /// the message back in the box, after what is typed there.
+    private func queue(_ kind: Bonfire_V1_QueueActionKind, _ i: Int, _ text: String) {
+        Task {
+            let (taken, error) = await model.queueAction(kind, index: i, text: text)
+            if let taken, kind == .withdraw {
+                draft = draft.isEmpty ? taken : draft + "\n" + taken
+            }
+            let text = error ?? (kind == .withdraw ? "已撤回，放回输入框了" : "已交给 agent")
+            withAnimation(.smooth) { notice = (text, error == nil) }
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(.smooth) { notice = nil }
+        }
     }
 
     /// The terminal and the cards go back to the computer, and herdr there

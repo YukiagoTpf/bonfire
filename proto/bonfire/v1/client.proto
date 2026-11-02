@@ -240,6 +240,29 @@ message SendResult {
   Delivery delivery = 1;
 }
 
+// Client → hub → daemon: work a session's queued messages
+// (docs/protocol.md §6.5). Reply: QueueActionResult.
+message QueueAction {
+  SessionRef session = 1;
+  QueueActionKind action = 2;
+  // QUEUE_ACTION_WITHDRAW: which message, as in SessionSummary.queued.
+  uint32 index = 3;
+  string text = 4;
+}
+
+enum QueueActionKind {
+  QUEUE_ACTION_KIND_UNSPECIFIED = 0;
+  // Hand every queued message to the agent now, mid-turn.
+  QUEUE_ACTION_KIND_SEND_NOW = 1;
+  // Take one message out of the queue; the others stay, in order.
+  QUEUE_ACTION_KIND_WITHDRAW = 2;
+}
+
+message QueueActionResult {
+  // QUEUE_ACTION_KIND_WITHDRAW: the message taken back, in full.
+  string text = 1;
+}
+
 message SendKeys {
   SessionRef session = 1;
   // Normalized key names: "esc", "enter", "up", "ctrl+c", ...

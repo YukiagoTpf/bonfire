@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,11 +43,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -78,8 +82,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -94,10 +98,13 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,6 +137,7 @@ import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.Item
 import bonfire.v1.ItemKind
+import bonfire.v1.QueueActionKind
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
@@ -208,6 +216,20 @@ fun SessionScreen(
     val snackbar = remember { SnackbarHostState() }
     // The terminal and the cards go back to the computer, and herdr there
     // shows this session (docs/architecture.md §8.6).
+    // Long press on a queued message: send now, or take it back into the box.
+    fun queue(kind: QueueActionKind, index: Int, text: String) = scope.launch {
+        val msg = model.queueAction(kind, index, text).fold(
+            { taken ->
+                if (kind == QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW && taken.isNotEmpty()) {
+                    draft = if (draft.isEmpty()) taken else draft + "\n" + taken
+                    "已撤回，放回输入框了"
+                } else "已交给 agent"
+            },
+            { e -> e.message.orEmpty() },
+        )
+        snackbar.showSnackbar(msg)
+    }
+
     fun returnToComputer() = scope.launch {
         val text = model.returnToComputer().fold(
             { r -> "电脑上已切到这个会话" + if (r.handed_back > 0) " · ${r.handed_back} 个问题交回终端" else "" },
@@ -293,6 +315,9 @@ fun SessionScreen(
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
+                // Claude's queue shows in its transcript and can be worked from here; the app's own pending ones cannot.
+                workable = if (hub.account.role == "owner" || hub.account.role == "limited") summary?.queued.orEmpty().size else 0,
+                onQueue = ::queue,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             view.error?.let {
@@ -324,6 +349,8 @@ private fun TurnList(
     queued: List<String>,
     cwd: String,
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
+    workable: Int,
+    onQueue: (QueueActionKind, Int, String) -> Unit,
     onQuote: (String) -> Unit,
     onContinued: (() -> Unit)?,
 ) {
@@ -366,8 +393,13 @@ private fun TurnList(
             }
         }
         // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
-        items(queued.reversed().withIndex().toList(), key = { "q-" + it.index }) { (_, q) ->
-            Bubble(q, note = "排队中", modifier = Modifier.animateItem())
+        items(queued.reversed().withIndex().toList(), key = { "q-" + it.index }) { (ri, q) ->
+            val i = queued.size - 1 - ri
+            if (i < workable) {
+                QueuedBubble(q, { kind -> onQueue(kind, i, q) }, Modifier.animateItem())
+            } else {
+                Bubble(q, note = "排队中", modifier = Modifier.animateItem())
+            }
         }
         items(turns.filterNot(::isUnchanged).reversed(), key = { "t-" + it.turn_id }) { t ->
             // What it writes now goes with the turn under way.
@@ -397,20 +429,59 @@ private fun TurnList(
  * taken in mid-turn.
  */
 @Composable
-private fun Bubble(text: String, note: String? = null, attachments: List<Attachment> = emptyList(), modifier: Modifier = Modifier) {
+private fun Bubble(
+    text: String, note: String? = null, attachments: List<Attachment> = emptyList(), modifier: Modifier = Modifier,
+    // With a menu, a long press opens it rather than selecting text.
+    menu: (@Composable (open: Boolean, close: () -> Unit) -> Unit)? = null,
+) {
     val p = palette
     val waiting = note == "排队中"
     Column(modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         if (attachments.isNotEmpty()) AttachmentList(attachments)
-        if (text.isNotBlank()) SelectionContainer {
-            Text(
-                text, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.alpha(if (waiting) 0.7f else 1f).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
-                    .then(if (waiting) Modifier.dashedBorder(p.textTertiary, Radius.bubble) else Modifier)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            )
+        if (text.isNotBlank()) {
+            val look = Modifier.alpha(if (waiting) 0.7f else 1f).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
+                .then(if (waiting) Modifier.dashedBorder(p.textTertiary, Radius.bubble) else Modifier)
+            val body = @Composable { m: Modifier ->
+                Text(
+                    text, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
+                    modifier = m.then(look).padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+            if (menu == null) {
+                SelectionContainer { body(Modifier) }
+            } else {
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    body(Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { open = true }) })
+                    menu(open) { open = false }
+                }
+            }
         }
         if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+    }
+}
+
+/** A message in Claude's queue: a long press sends it now or takes it back (docs/protocol.md §6.5). */
+@Composable
+private fun QueuedBubble(text: String, onAction: (QueueActionKind) -> Unit, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    Bubble(text, note = "排队中", modifier = modifier) { open, close ->
+        LaunchedEffect(open) { if (open) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+        DropdownMenu(open, onDismissRequest = close) {
+            DropdownMenuItem(
+                text = { Text("立即发送") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, null) },
+                onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_SEND_NOW) },
+            )
+            DropdownMenuItem(
+                text = { Text("撤回") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
+                onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW) },
+            )
+            DropdownMenuItem(
+                text = { Text("拷贝") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                onClick = { close(); clipboard.setText(AnnotatedString(text)) },
+            )
+        }
     }
 }
 

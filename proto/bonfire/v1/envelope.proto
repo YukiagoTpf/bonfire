@@ -82,6 +82,8 @@ message Envelope {
     ReturnedToComputer returned_to_computer = 271;
     UpdateMachine update_machine = 272;
     UpdateStarted update_started = 273;
+    QueueAction queue_action = 274;
+    QueueActionResult queue_action_result = 275;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

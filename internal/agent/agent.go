@@ -42,6 +42,22 @@ type DialogsWhileIdle interface {
 	DialogsWhileIdle() bool
 }
 
+// Queue is implemented by agents whose input queue can be worked from the
+// phone (docs/protocol.md §6.5).
+type Queue interface {
+	// SendNowKeys hands every queued message to the agent now.
+	SendNowKeys() []string
+	// PullQueueKeys takes every queued message back into an empty prompt
+	// box, one per line.
+	PullQueueKeys() []string
+	// ClearLineKeys deletes the prompt box's last line.
+	ClearLineKeys() []string
+	// QueueReady reports a prompt box that is empty with messages waiting.
+	QueueReady(st *screen.State) bool
+	// Queued reads what waits in the queue, in full and in order.
+	Queued(transcript string) ([]string, error)
+}
+
 // Driver works an agent's screen for Options.
 type Driver interface {
 	// Command types a command into the prompt box and submits it.

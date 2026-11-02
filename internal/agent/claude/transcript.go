@@ -147,7 +147,9 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 		switch r.Operation {
 		case "enqueue":
 			add(marker("queue_add", text))
-		case "remove":
+		case "remove", "popAll":
+			// popAll: Up took every queued message back into the
+			// prompt box, one record each.
 			add(marker("queue_take", text))
 		}
 		// "dequeue" names no message; the queued prompt that follows does.

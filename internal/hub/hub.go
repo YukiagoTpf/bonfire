@@ -66,6 +66,11 @@ type Hub struct {
 	// (handoff.go).
 	quiet map[string]quiet
 
+	// Hub chaining (docs/architecture.md §11.2): the hubs that chain this
+	// one (hublink_peer.go), and this hub's links to others (hublink.go).
+	peers   map[*linkPeer]bool
+	uplinks []*uplink
+
 	// Port forwarding (tunnels.go), apart from the fleet lock: by the
 	// hub's id, and the hub's id by the phone's.
 	unMu      sync.Mutex
@@ -140,6 +145,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		senders:   map[pb.PushPlatform]PushSender{},
 		pulls:     map[string]*blobPull{},
 		quiet:     map[string]quiet{},
+		peers:     map[*linkPeer]bool{},
 		tunnels:   map[string]*tunnel{},
 		tunnelIDs: map[tunnelKey]string{},
 	}
@@ -316,6 +322,11 @@ func (h *Hub) closeRevoked() {
 	for c := range h.clients {
 		if revoked[c.dev.ID] {
 			gone = append(gone, func() { c.close(protocol.CloseRevoked, "revoked") })
+		}
+	}
+	for p := range h.peers {
+		if revoked[p.dev.ID] {
+			gone = append(gone, func() { p.close(protocol.CloseRevoked, "revoked") })
 		}
 	}
 	h.mu.Unlock()
@@ -587,6 +598,10 @@ func (h *Hub) markSeen(ref *pb.SessionRef) error {
 		return errNotFound("session")
 	}
 	h.seenLocked(skey, s, h.now())
+	if d := h.daemons[ref.GetMachineId()]; d != nil && d.link != nil {
+		// Seen on the chained hub too, for its own apps.
+		go d.call(&pb.Envelope{Body: &pb.Envelope_MarkSeen{MarkSeen: &pb.MarkSeen{Session: ref}}})
+	}
 	return nil
 }
 

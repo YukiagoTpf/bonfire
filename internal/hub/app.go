@@ -44,7 +44,8 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
 	}
 	dev, err := s.hub.store.DeviceByToken(strings.TrimSpace(token))
 	switch {
-	case errors.Is(err, ErrRevoked), err == nil && dev == nil:
+	// A hublink token is for /v1/hublink only: its scope holds there.
+	case errors.Is(err, ErrRevoked), err == nil && (dev == nil || dev.Role == pb.DeviceRole_DEVICE_ROLE_HUBLINK):
 		s.fails.fail(ip)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return nil

@@ -881,6 +881,11 @@ type Machine struct {
 	// The daemon updates itself from the hub (auto_update is on and it runs
 	// the installed program), so UpdateMachine can ask it to now.
 	UpdatesItself bool `protobuf:"varint,13,opt,name=updates_itself,json=updatesItself,proto3" json:"updates_itself,omitempty"`
+	// Set on an aggregating hub for a machine of a hub chained to it
+	// (docs/architecture.md §11.2): that hub's id and name. Its machine_id
+	// is "<hub_id>:<its id there>". Empty for the hub's own machines.
+	HubId   string `protobuf:"bytes,50,opt,name=hub_id,json=hubId,proto3" json:"hub_id,omitempty"`
+	HubName string `protobuf:"bytes,51,opt,name=hub_name,json=hubName,proto3" json:"hub_name,omitempty"`
 	// Fleet revision at which this object last changed.
 	Rev           uint64 `protobuf:"varint,15,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -999,6 +1004,20 @@ func (x *Machine) GetUpdatesItself() bool {
 		return x.UpdatesItself
 	}
 	return false
+}
+
+func (x *Machine) GetHubId() string {
+	if x != nil {
+		return x.HubId
+	}
+	return ""
+}
+
+func (x *Machine) GetHubName() string {
+	if x != nil {
+		return x.HubName
+	}
+	return ""
 }
 
 func (x *Machine) GetRev() uint64 {
@@ -4731,7 +4750,7 @@ var File_bonfire_v1_types_proto protoreflect.FileDescriptor
 const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"\x16bonfire/v1/types.proto\x12\n" +
-	"bonfire.v1\"\x9e\x03\n" +
+	"bonfire.v1\"\xd0\x03\n" +
 	"\aMachine\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x12\n" +
@@ -4748,7 +4767,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\flatest_build\x18\v \x01(\x03R\vlatestBuild\x12 \n" +
 	"\flatest_at_ms\x18\f \x01(\x03R\n" +
 	"latestAtMs\x12%\n" +
-	"\x0eupdates_itself\x18\r \x01(\bR\rupdatesItself\x12\x10\n" +
+	"\x0eupdates_itself\x18\r \x01(\bR\rupdatesItself\x12\x15\n" +
+	"\x06hub_id\x182 \x01(\tR\x05hubId\x12\x19\n" +
+	"\bhub_name\x183 \x01(\tR\ahubName\x12\x10\n" +
 	"\x03rev\x18\x0f \x01(\x04R\x03revJ\x04\b\b\x10\tR\x06quotas\"\xc1\x01\n" +
 	"\n" +
 	"AgentUsage\x12\x14\n" +

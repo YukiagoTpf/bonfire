@@ -149,7 +149,7 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 `POST /v1/pair` 用 JSON：
 
 - 请求：`{"code": "<一次性码>", "platform": "darwin"}`。
-- 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner` 或 `limited`。
+- 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。
 - 失败：401（码不对、过期或已用过）、400（请求格式不对）、429（失败太多）。错误体是 `{"error": "..."}`。
 - 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。
 
@@ -823,14 +823,70 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 
 ### 11.7 hub 串联（hub ↔ hub）
 
-一个 hub 把另一个 hub 的环境接过来，呈现给自己的客户端（`architecture.md` 第 11.2 节）。链路复用第 11.1–11.6 节机器连接的那套信封和流程：远端 hub 对汇聚 hub 来说就是一个一次暴露很多个环境的「超级 daemon」。
+一个 hub 把另一个 hub 的环境接过来，呈现给自己的客户端（`architecture.md` 第 11.2 节）。链路复用第 11.1–11.6、11.8 节机器连接的那套信封和流程：远端 hub 对汇聚 hub 来说就是一个一次暴露好几台机器的「超级 daemon」。消息在 `hublink.proto`，加的字段都在 50–59 号。
 
-- **握手**：汇聚 hub 连远端 hub 的 `wss://<远端 hub>/v1/hublink`，带 `hublink` token。发 `DaemonHello`，`envs[]` 是远端授权范围内的全部环境，每个带远端 hub 的 `hub_id` 前缀。远端 hub 回 `DaemonWelcome`，带这些会话的游标。
-- **上报**：远端 hub 像 daemon 一样推 `EnvStatus`、`SessionsChanged`、`ItemsReport`、`InteractionOpened/Closed`、终端流、`LiveTail`、`UsageReport`，`env_id` 都带远端 `hub_id` 前缀。
-- **转发**：汇聚 hub 把客户端发来、目标是远端环境的请求（发消息、按键、`ResolveInteraction`、终端、`ListModels`、会话设置等）按 `hub_id` / `env_id` 分流，原样转给远端 hub，和第 11.4 节替 WSL 环境转发是同一个套路，只是搬到了两个 hub 之间、走网络。
-- **传输**：`wss://…/v1/hublink` 可以直连，也可以跑在两个 hub 之间的 tailcat 隧道转发出来的本地端口上（`architecture.md` 第 11.2 节）。隧道只是载体，这套信封协议本身不变。
-- **范围和吊销**：远端 hub 按 `hublink` token 的范围决定 `DaemonHello.envs[]` 里有哪些环境；吊销 token 立刻关连接（4410），和机器 token 一样。
-- 只增不改：新端点 `/v1/hublink`、新 token 角色 `hublink`（第 13.2 节）；信封全部复用。
+**token 和连接**：
+
+- 远端 hub 签发：`firelink link token` 建一个一次性码，角色 `hublink`，范围（`LinkScope`，JSON）跟着码存。汇聚 hub 用 `POST /v1/pair` 换 token（第 3.4 节），回的 `role` 是 `hublink`，设备 id 以 `l` 开头。
+- 汇聚 hub 连 `wss://<远端 hub>/v1/hublink`，带 `Authorization: Bonfire <token>`。不是 `hublink` 的 token 被拒（4401）；`hublink` 的 token 连 `/v1/client`、`/v1/daemon` 或调 HTTP 接口也被拒。
+- 双方每 30 秒 ping 一次，60 秒没有 pong 就断开。断了汇聚 hub 按第 3.2 节的退避重连。
+- 吊销后远端 hub 关掉连接（4410）。汇聚 hub 删掉这个 hub 的机器，不再拿这个 token 重连。
+
+**握手**（方向和机器连接反过来：连的一方是「hub」，被连的一方是「daemon」）：
+
+1. 远端 hub 发请求 `LinkHello{protocol_version, hub_id, hub_name, server_version, capabilities, machines[]}`。
+   - `capabilities`：它能转的，`terminal`、`tunnel`。
+   - `machines[]` 是 `LinkMachine{machine, envs[], gone}`：范围里它自己的机器（`Machine`，用它自己的 id）和范围里的环境（`EnvInfo`）。
+2. 汇聚 hub 回 `DaemonWelcome{hub_id, server_version, capabilities, cursors[]}`：`cursors` 是它手里每个串联会话的游标，`ItemCursor` 带 `machine_id`。
+3. 汇聚 hub 接着发 `LinkState{can_answer}`，之后变了再发。
+
+`hub_id` 不能和汇聚 hub 自己的一样。同一个 `[[links]]` 连到了另一个 `hub_id`，汇聚 hub 先删掉原来那个 hub 的机器。
+
+**id**：
+
+- 链路上的 id 都是远端 hub 自己的。机器连接的消息本来只带 `env_id`，在链路上另带 `machine_id`：`EnvUpdate`、`SessionsReport`、`ItemsReport`、`ItemsAck`、`ItemCursor`、`InteractionClosed`。带 `SessionRef` 的（`InteractionOpened` 里的交互、`LiveTail`、终端帧）看它的 `machine_id`。
+- 汇聚 hub 给客户端的机器 id 是 `<远端 hub_id>:<远端的机器 id>`，`Machine.hub_id`、`hub_name` 是远端 hub 的。环境、会话、交互的 id 不变。
+- 汇聚 hub 往链路上发的消息，把所有 `machine_id` 字段去掉前缀；收到的回复加上前缀。
+- 只传远端 hub 自己的机器：`Machine.hub_id` 不为空的（它自己串联来的）不传，汇聚 hub 收到也不收。
+
+**远端 hub 报的**（事件）：
+
+| 事件 | 什么时候 | 说明 |
+| --- | --- | --- |
+| `LinkMachine` | 机器变了（上下线、名字、build、用量），或进出范围 | 汇聚 hub 照抄名字、在线、版本、build、系统、`usage`、`latest_build`、`updates_itself`。`gone` 为真：删掉这台机器连同它的环境、会话、条目、交互 |
+| `EnvUpdate{machine_id, env}` | 环境变了 | 同第 11.2 节 |
+| `SessionsReport{machine_id, env_id, sessions[]}` | 这个环境的会话有变化，只在列表和上次发的不一样时发 | 列出远端 hub 上这个环境的**全部**会话，已结束的也在，`host_status` 是 `not_running`。不在列表里的，汇聚 hub 当成没了（第 11.2 节的规则）。`DaemonSession` 另带 `settings`（`SessionMeta`：模型、强度、权限模式、能选的强度、上下文、窗口，`cost_usd` 是总数）、`seen_at_ms`、`account_id`，汇聚 hub 照抄；已读时间取两边较晚的 |
+| `ItemsReport{machine_id, …}` | 远端 hub 存下新条目以后 | 见下面「条目」。不带 `meta` |
+| `InteractionOpened` | 卡片变成待处理 | 同第 11.3 节。汇聚 hub 不替它交回终端（远端 hub 已经按 `LinkState` 判断过） |
+| `InteractionClosed{machine_id, interaction_id, reason, resolved_by, resolution}` | 卡片不再待处理 | `reason` 按远端的状态：已回答 `resolved`（电脑上答的是 `answered_locally`）、`handed_back`、`expired`，其它 `session_gone`。汇聚 hub 上还待处理的，照抄 `resolved_by`、`resolution` |
+| `LiveTail` | 汇聚 hub 要了这个会话的实时输出 | 同第 6.4 节 |
+| `TerminalFrame`、`TerminalState` | 汇聚 hub 开了这个会话的终端流 | 帧照转。状态只转 `taken`（远端 hub 的别的设备抢走了接管）和 `ended` |
+| `TunnelData`、`TunnelClose` | 汇聚 hub 开的隧道 | 按汇聚 hub 的隧道 id |
+
+远端 hub 不发 `PaneSeen`、`UsageReport`：已读、用量、账号已经在会话列表和 `LinkMachine` 里了。
+
+**条目**：远端 hub 从它存的那份里发，游标是 `seq`（十进制字符串，0 写成空串）。
+
+- 每个会话同时只有一批在路上：汇聚 hub 回了 `ItemsAck{machine_id, …}` 才发下一批，一批最多 500 条、1 MB（第 6.2 节的分页）。30 秒没回就重发。
+- `prev_cursor` 是汇聚 hub 已有的最后一个 `seq`，`cursor` 是这批的最后一个。汇聚 hub 自己重新编 `seq`，从 1 开始连续，所以两边一样。
+- 汇聚 hub 的 `history` 和远端的不一样，或者它的 `seq` 比远端的还大：从头发，`rewritten` 为真。远端的对话记录被改写了也一样。
+- 握手后远端 hub 把范围里每个会话都从 `DaemonWelcome` 的游标接着发一遍；之后存下新条目就发。
+
+**汇聚 hub 发的**：
+
+- 请求：客户端对串联机器发的请求，原样转过去（去掉 id 前缀）。远端 hub 像自己的 App 发来的一样处理：发消息按 `client_msg_id` 去重、一个会话一条条来；排队操作和从这里重来用同一把锁；`ResolveInteraction` 再比较并交换一次，回 `already_resolved` 时带着远端那边的回答。都先查范围，范围外的回 `forbidden`。
+  - 发消息、按键、中断、会话设置、压缩、列命令/文件/改动/模型/启动配置、读屏、看电脑上的文件、`SourceItemFull`：交给那台机器。
+  - 新建会话、结束会话、`FocusSession`、`TunnelOpen`、`UpdateMachine`、终端接管：只有 owner 范围的链路能发（`-limited` 的回 `forbidden`）。`UpdateMachine` 代替 `UpdateDaemon`（那个不带机器 id）。
+  - `MarkSeen`：汇聚 hub 上标为已看时也转过去。
+  - `TerminalOpen`：远端 hub 把链路当成一个终端订阅者。不带 `control` 是看（链路在驾驶就先放手），带了就接管。回 `TerminalState`：`mirror`、`control`、`busy`、`unsupported`、`ended`。
+  - `PutFile`：每一块直接转给那台机器，远端 hub 不存。`ReadBlob`：远端 hub 有这个文件就从自己那里读，没有就转给那台机器。
+- 事件：`ItemsAck`、`LinkState`、`WatchLive`（远端 hub 把链路当成会话页的订阅者，开始或停止实时输出）、`TerminalInput`/`Resize`/`Scroll`（链路在驾驶时转给机器）、`TerminalClose`（链路退订）、`TunnelData`/`TunnelAck`/`TunnelClose`。`TerminalKeepalive` 远端不用：链路断了它自己放掉链路的流。
+
+**能不能回答**：远端 hub 判断「至少有一端能回答」（`architecture.md` 第 8.2 节）时，把 `can_answer` 为真的链路也算上。汇聚 hub 只算自己的 App 和推送设备，不算串联它的 hub。
+
+**传输**：`wss://…/v1/hublink` 可以直连，也可以跑在 tailcat 隧道转发出来的本地端口上（`architecture.md` 第 11.2 节）：汇聚 hub 运行 `tailcat forward <地址> 0:<端口>`，从它 stderr 的 `# forwarding 127.0.0.1:<本地端口> -> remote …` 读出端口，连 `wss://127.0.0.1:<本地端口>/v1/hublink`，按 `pin` 认证书。隧道只是载体，这套信封协议本身不变。
+
+只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、三个新消息（信封 720–722）、上面列的字段（50–52 号）。
 
 ### 11.8 文件
 

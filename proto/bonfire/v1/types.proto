@@ -33,6 +33,11 @@ message Machine {
   // The daemon updates itself from the hub (auto_update is on and it runs
   // the installed program), so UpdateMachine can ask it to now.
   bool updates_itself = 13;
+  // Set on an aggregating hub for a machine of a hub chained to it
+  // (docs/architecture.md §11.2): that hub's id and name. Its machine_id
+  // is "<hub_id>:<its id there>". Empty for the hub's own machines.
+  string hub_id = 50;
+  string hub_name = 51;
   // Fleet revision at which this object last changed.
   uint64 rev = 15;
 }

@@ -51,6 +51,8 @@ func (m *mirror) push(ev *pb.Envelope) {
 			delete(m.sessions, d.Key)
 		case kindInteraction:
 			delete(m.ixs, d.Key)
+		case kindMachine:
+			delete(m.machines, d.Key)
 		}
 	}
 }
@@ -284,6 +286,12 @@ func (th *testHub) connect(t *testing.T) *fakeDaemon {
 // connectWith connects a daemon whose hello edit changes.
 func (th *testHub) connectWith(t *testing.T, edit func(*pb.DaemonHello)) *fakeDaemon {
 	t.Helper()
+	return th.connectDev(t, th.dev, edit)
+}
+
+// connectDev connects the daemon of a machine device.
+func (th *testHub) connectDev(t *testing.T, dev *Device, edit func(*pb.DaemonHello)) *fakeDaemon {
+	t.Helper()
 	a, b := protocol.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), sends: make(chan *pb.SendMessage, 8), gone: make(chan struct{}),
@@ -291,7 +299,7 @@ func (th *testHub) connectWith(t *testing.T, edit func(*pb.DaemonHello)) *fakeDa
 		focuses: make(chan *pb.FocusSession, 8), tunnelOpens: make(chan *pb.TunnelOpen, 8), tunnelEvs: make(chan *pb.Envelope, 64),
 		put: map[string][]byte{}, kept: map[string][]byte{}}
 	go func() {
-		th.ServeDaemon(ctx, a, th.dev)
+		th.ServeDaemon(ctx, a, dev)
 		close(f.gone)
 	}()
 	f.conn = protocol.NewConn(b, f, nil)

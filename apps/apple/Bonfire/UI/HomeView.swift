@@ -38,7 +38,9 @@ struct HomeView: View {
 
     /// Cards of hubs in reach: the others' cannot be answered.
     private var cards: [(Hub, Interaction)] {
-        hubs.hubs.filter { !$0.isStale }.flatMap { h in fleet(h).pending.map { (h, $0) } }
+        hubs.hubs.filter { !$0.isStale }.flatMap { h in
+            fleet(h).pending.filter { hubs.shows(h, machineID: $0.session.machineID) }.map { (h, $0) }
+        }
     }
 
     /// What moves when the list changes, for its animations.
@@ -159,7 +161,7 @@ struct HomeView: View {
         if let onNewSession {
             all.append(SearchAction(id: "new", title: "新建会话", symbol: "plus", words: ["新建", "会话", "new", "start"]) { onNewSession(NewSessionSeed()) })
             for h in hubs.hubs where h.account.role == "owner" {
-                for e in h.fleet.envs.values where e.status == .online {
+                for e in h.fleet.envs.values where e.status == .online && hubs.shows(h, machineID: e.machineID) {
                     let m = h.fleet.machines[e.machineID]?.name ?? e.machineID
                     let place = e.envID == "native" ? m : "\(m) · \(e.envID)"
                     all.append(SearchAction(id: "new|\(h.id)|\(e.machineID)|\(e.envID)", title: "在 \(place) 上新建会话", symbol: "desktopcomputer",
@@ -199,7 +201,9 @@ struct HomeView: View {
     }
 
     private func count(_ f: SessionFilter) -> Int {
-        hubs.hubs.reduce(0) { n, h in n + fleet(h).sessions.values.filter { f.matches($0, stale: h.isStale) }.count }
+        hubs.hubs.reduce(0) { n, h in
+            n + fleet(h).sessions.values.filter { f.matches($0, stale: h.isStale) && hubs.shows(h, machineID: $0.ref.machineID) }.count
+        }
     }
 
     /// A finger on the list, or the list still moving: hold what it shows;
@@ -225,13 +229,13 @@ struct HomeView: View {
     }
 
     private var subtitle: String {
-        let machines = hubs.hubs.flatMap { $0.fleet.machines.values }
+        let machines = hubs.hubs.flatMap { h in self.machines(h).map { (h, $0) } }
         if !hubs.hubs.isEmpty && !hubs.hubs.contains(where: { $0.status.isOnline }) {
             return hubs.hubs.allSatisfy(\.isStale) ? "连不上 hub" : "正在连接…"
         }
         if machines.isEmpty { return "还没有电脑" }
         // A hub out of reach: whether its machines are on is not known.
-        let on = hubs.hubs.filter { !$0.isStale }.flatMap { $0.fleet.machines.values }.filter(\.online).count
+        let on = machines.filter { h, m in !h.isStale && m.online }.count
         return "\(on)/\(machines.count) 台电脑在线"
     }
 
@@ -264,8 +268,11 @@ struct HomeView: View {
         }
     }
 
+    /// A hub's machines in list order, without those shown from another
+    /// hub (a chained hub's, docs/architecture.md §11.2).
     private func machines(_ h: Hub) -> [Bonfire_V1_Machine] {
-        fleet(h).machines.values.sorted { a, b in a.online != b.online ? a.online : a.name < b.name }
+        fleet(h).machines.values.filter { hubs.shows(h, machineID: $0.machineID) }
+            .sorted { a, b in a.online != b.online ? a.online : a.name < b.name }
     }
 
     /// What needs doing about a hub. One out of reach says so by the dot
@@ -354,7 +361,7 @@ private struct MachineSection: View {
                     }
                 }
             } header: {
-                MachineHeader(machine: machine, envs: envs, running: running, hub: showHub ? hub : nil) {
+                MachineHeader(machine: machine, envs: envs, running: running, hub: showHub || !machine.hubID.isEmpty ? hub : nil) {
                     Task { await hubs.refresh() }
                 }
                     .contextMenu { machineMenu }
@@ -441,7 +448,8 @@ private struct MachineHeader: View {
     let machine: Bonfire_V1_Machine
     let envs: [Bonfire_V1_Env]
     let running: [SessionSummary]
-    /// The hub, when its tag shows: several hubs, or this one out of reach.
+    /// The hub, when its tag shows: several hubs, this one out of reach, or
+    /// the machine is another hub's that this one chains.
     let hub: Hub?
     let onReconnect: () -> Void
 
@@ -455,7 +463,12 @@ private struct MachineHeader: View {
                 .lineLimit(1)
                 // The name goes last when the row is short.
                 .layoutPriority(1)
-            if let hub { HubTag(name: hub.name, status: hub.status, heardAt: hub.heardAt, onReconnect: onReconnect) }
+            if let hub {
+                // A chained hub's machine wears that hub's name, reached
+                // through this one (docs/architecture.md §11.2).
+                HubTag(name: machine.hubID.isEmpty ? hub.name : (machine.hubName.isEmpty ? machine.hubID : machine.hubName),
+                       status: hub.status, heardAt: hub.heardAt, via: machine.hubID.isEmpty ? nil : hub.name, onReconnect: onReconnect)
+            }
             if stale {
             } else if !machine.online {
                 Tag("离线")
@@ -503,10 +516,14 @@ private struct HubTag: View {
     let name: String
     let status: LinkStatus
     let heardAt: Date?
+    /// The hub a chained hub's machine comes through; its connection is
+    /// the dot's.
+    var via: String?
     let onReconnect: () -> Void
 
     var body: some View {
         Menu {
+            if let via { Text("经 \(via) 传火") }
             Text(line)
             if !status.isOnline {
                 Button("重新连接", systemImage: "arrow.clockwise", action: onReconnect)
@@ -514,6 +531,7 @@ private struct HubTag: View {
         } label: {
             HStack(spacing: 4) {
                 Circle().fill(color).frame(width: 6, height: 6)
+                if via != nil { Image(systemName: "link").imageScale(.small) }
                 Text(name).lineLimit(1)
             }
             .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
@@ -521,7 +539,7 @@ private struct HubTag: View {
             .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 6))
             .fixedSize()
         }
-        .accessibilityLabel("\(name)，\(line)")
+        .accessibilityLabel(via.map { "\(name)，经 \($0) 传火，\(line)" } ?? "\(name)，\(line)")
     }
 
     private var color: Color {

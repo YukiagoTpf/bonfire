@@ -493,7 +493,7 @@ P0 里的每一项 iOS 和 Android 一起做，界面各按各的平台（`archi
 
 插队的：
 
-- **多 hub：公司单独一个 hub**（2026-11-02 用户插队）。第一版：hub 支持自签证书，配对时带证书指纹，daemon 和两个 App 按指纹认证书；公司电脑连公司 hub，手机在公司网络或开 VPN 时直接连（`architecture.md` 第 11.1、13.1 节，`deploy.md` 第 6 节）。在外面也能看的 hub 串联（传火）以后做，走 tailcat（`architecture.md` 第 11.2 节）。
+- **多 hub：公司单独一个 hub**（2026-11-02 用户插队）。第一版：hub 支持自签证书，配对时带证书指纹，daemon 和两个 App 按指纹认证书；公司电脑连公司 hub，手机在公司网络或开 VPN 时直接连（`architecture.md` 第 11.1、13.1 节，`deploy.md` 第 6 节）。在外面也能看的 hub 串联（传火）2026-11-03 做了，见下面。
 - **bonfire 自动更新**（2026-11-02 用户要求，`ui-research.md` R14）：hub 存各平台的 bonfire，daemon 定时检查、自己换新版重启（`architecture.md` 第 14.2 节）。同一天收尾：首页标出旧版的电脑，长按电脑标题可以让它现在更新。
 - **2026-11-02 晚上用户定的顺序**：自动更新收尾 → P2 剩下的（排队消息的「立即发送」「撤回」、从某一句重来、后台任务列表；普通 shell 窗格和多个 herdr 不做）→ `ui-research.md` 的 R10、R17、R16、R13。F15 只记下来（`ui-polish.md` 第 4 节）。
 
@@ -504,6 +504,11 @@ P0 里的每一项 iOS 和 Android 一起做，界面各按各的平台（`archi
 
 `ui-research.md` 第 10 节的建议还没排，等用户定。每一项都是 iOS、Android 一起做。
 
-**不在 P0、先记设计的：**
+**不在 P0 的：**
 
-- **hub 串联（传火）**：一个 hub 的客户端看到、操纵另一个 hub 上的机器，传输走直连 WSS 或两 hub 间的 tailcat 隧道，链路随时能断。设计写进 `architecture.md` 第 11.2 节、`protocol.md` 第 11.7 节（2026-11-01）。只串联自己运维、或已获对方授权串联的 hub。待用户定何时开发。
+- **hub 串联（传火）**：一个 hub 的客户端看到、操纵另一个 hub 上的机器，传输走直连 WSS 或两 hub 间的 tailcat 隧道，链路随时能断。设计 2026-11-01 记下，**2026-11-03 做了**（`architecture.md` 第 11.2 节、`protocol.md` 第 11.7 节、`deploy.md` 第 7 节）：
+  - 远端 hub 签带范围的 token（`firelink link token`），汇聚 hub 在 `[[links]]` 里配、`firelink link add` 换 token，`link list`、`drop`、`up` 管理，远端 `firelink revoke` 吊销；
+  - 远端的电脑挂在汇聚 hub 下，标出它在哪个 hub；两个 hub 都配对了的 App 只显示一份；
+  - 发消息、卡片、终端、实时输出、文件、端口转发、更新电脑都经链路；推送由汇聚 hub 发；
+  - tailcat 作为单独的程序由 firelink 运行，只用假的 tailcat 测过；App 里 owner 断开链路的开关还没做，现在用命令。
+  - 只串联自己运维、或已获对方授权串联的 hub。

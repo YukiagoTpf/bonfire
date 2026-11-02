@@ -13,20 +13,21 @@ import (
 // both ways. It holds at most the daemon's window of them for a phone.
 
 type tunnel struct {
-	id  string // the hub's, towards the daemon
-	c   *clientConn
+	id string // the hub's, towards the daemon
+	// The phone's connection, or a link from a hub chaining this one.
+	c   sink
 	cid string // the client's
 	d   *daemonConn
 	env string
 }
 
 type tunnelKey struct {
-	c   *clientConn
+	c   sink
 	cid string
 }
 
 // openTunnel connects a phone to a port on a machine.
-func (h *Hub) openTunnel(c *clientConn, m *pb.TunnelOpen) (*pb.TunnelOpened, error) {
+func (h *Hub) openTunnel(c sink, m *pb.TunnelOpen) (*pb.TunnelOpened, error) {
 	if m.GetPort() == 0 || m.GetPort() > 65535 || m.GetTunnelId() == "" {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "a tunnel needs a port and an id")
 	}
@@ -71,7 +72,7 @@ func (h *Hub) forgetTunnel(t *tunnel) {
 }
 
 // tunnelFromClient passes a phone's bytes, acknowledgement or close on.
-func (h *Hub) tunnelFromClient(c *clientConn, ev *pb.Envelope) {
+func (h *Hub) tunnelFromClient(c sink, ev *pb.Envelope) {
 	var cid string
 	switch b := ev.Body.(type) {
 	case *pb.Envelope_TunnelData:
@@ -126,7 +127,7 @@ func (h *Hub) tunnelFromDaemon(d *daemonConn, ev *pb.Envelope) {
 
 // closeTunnels ends the tunnels of a phone or a machine that went away,
 // telling the other end.
-func (h *Hub) closeTunnels(c *clientConn, d *daemonConn) {
+func (h *Hub) closeTunnels(c sink, d *daemonConn) {
 	h.unMu.Lock()
 	var gone []*tunnel
 	for _, t := range h.tunnels {

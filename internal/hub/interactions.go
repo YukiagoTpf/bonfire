@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"errors"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -47,7 +48,9 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 		it.ix = ix
 		it.closedAt, it.delivered = time.Time{}, false
 	} else {
-		if !h.canAnswerLocked() && ix.Via != pb.InteractionVia_INTERACTION_VIA_SCREEN {
+		// A chained hub decided that already, knowing whether this one
+		// could answer (LinkState).
+		if d.link == nil && !h.canAnswerLocked() && ix.Via != pb.InteractionVia_INTERACTION_VIA_SCREEN {
 			// Nobody could answer: let the agent ask in its terminal.
 			go h.deliver(d, &interaction{ix: ix, machine: m}, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
 			return
@@ -66,10 +69,18 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 }
 
 // canAnswerLocked reports whether anyone could answer a card: a connected
-// app or CLI, or a device that gets pushes. Telegram counts too once it
-// exists.
+// app or CLI, a device that gets pushes, or a hub chaining this one that
+// says it has one of those. Telegram counts too once it exists.
 func (h *Hub) canAnswerLocked() bool {
-	return h.answerers > 0 || h.pushable > 0
+	if h.answerers > 0 || h.pushable > 0 {
+		return true
+	}
+	for p := range h.peers {
+		if p.canAnswer.Load() {
+			return true
+		}
+	}
+	return false
 }
 
 // deliver sends a resolution the hub already accepted to the machine.
@@ -119,6 +130,10 @@ func (h *Hub) interactionClosed(d *daemonConn, r *pb.InteractionClosed) {
 		if cur == pb.InteractionState_INTERACTION_STATE_PENDING || !it.delivered {
 			next = pb.InteractionState_INTERACTION_STATE_CANCELLED
 		}
+	}
+	if d.link != nil && r.ResolvedBy != nil && cur == pb.InteractionState_INTERACTION_STATE_PENDING {
+		// Answered on the chained hub, by one of its own devices.
+		it.ix.ResolvedBy, it.ix.Resolution = r.ResolvedBy, r.Resolution
 	}
 	it.delivered = true
 	if next == cur && r.Reason != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
@@ -208,6 +223,15 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 	switch protocol.CodeOf(err) {
 	case protocol.CodeAlreadyResolved:
 		it.delivered = true
+		var pe *protocol.Error
+		if d.link != nil && errors.As(err, &pe) && pe.Msg.GetAlreadyResolved() != nil {
+			// A device of the chained hub answered first: its answer
+			// stands, not this one.
+			ar := pe.Msg.GetAlreadyResolved()
+			it.ix.ResolvedBy, it.ix.Resolution = ar.GetResolvedBy(), ar.GetResolution()
+			h.publishIxLocked(it)
+			return alreadyResolved(it.ix)
+		}
 		return nil
 	case protocol.CodeDisconnected, "":
 		// Lost on the way or timed out; the hub sends it again when the

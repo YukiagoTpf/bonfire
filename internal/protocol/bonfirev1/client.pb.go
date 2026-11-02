@@ -28,21 +28,26 @@ const (
 	DeviceRole_DEVICE_ROLE_OWNER       DeviceRole = 1
 	DeviceRole_DEVICE_ROLE_LIMITED     DeviceRole = 2
 	DeviceRole_DEVICE_ROLE_MACHINE     DeviceRole = 3
+	// An aggregating hub that chains this one (docs/architecture.md §11.2):
+	// only /v1/hublink, within the environments its token names.
+	DeviceRole_DEVICE_ROLE_HUBLINK DeviceRole = 50
 )
 
 // Enum value maps for DeviceRole.
 var (
 	DeviceRole_name = map[int32]string{
-		0: "DEVICE_ROLE_UNSPECIFIED",
-		1: "DEVICE_ROLE_OWNER",
-		2: "DEVICE_ROLE_LIMITED",
-		3: "DEVICE_ROLE_MACHINE",
+		0:  "DEVICE_ROLE_UNSPECIFIED",
+		1:  "DEVICE_ROLE_OWNER",
+		2:  "DEVICE_ROLE_LIMITED",
+		3:  "DEVICE_ROLE_MACHINE",
+		50: "DEVICE_ROLE_HUBLINK",
 	}
 	DeviceRole_value = map[string]int32{
 		"DEVICE_ROLE_UNSPECIFIED": 0,
 		"DEVICE_ROLE_OWNER":       1,
 		"DEVICE_ROLE_LIMITED":     2,
 		"DEVICE_ROLE_MACHINE":     3,
+		"DEVICE_ROLE_HUBLINK":     50,
 	}
 )
 
@@ -4168,13 +4173,14 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\vClientState\x12\x1e\n" +
 	"\n" +
 	"foreground\x18\x01 \x01(\bR\n" +
-	"foreground*r\n" +
+	"foreground*\x8b\x01\n" +
 	"\n" +
 	"DeviceRole\x12\x1b\n" +
 	"\x17DEVICE_ROLE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11DEVICE_ROLE_OWNER\x10\x01\x12\x17\n" +
 	"\x13DEVICE_ROLE_LIMITED\x10\x02\x12\x17\n" +
-	"\x13DEVICE_ROLE_MACHINE\x10\x03*t\n" +
+	"\x13DEVICE_ROLE_MACHINE\x10\x03\x12\x17\n" +
+	"\x13DEVICE_ROLE_HUBLINK\x102*t\n" +
 	"\x0fQueueActionKind\x12!\n" +
 	"\x1dQUEUE_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aQUEUE_ACTION_KIND_SEND_NOW\x10\x01\x12\x1e\n" +

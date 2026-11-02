@@ -44,3 +44,18 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 # Android pushes: a Firebase service account key (Project settings ›
 # Service accounts › Generate new private key). Readable by firelink only.
 #fcm_service_account_file = "/etc/firelink/fcm-service-account.json"
+
+# Hub chaining (docs/deploy.md §7): another hub whose machines this hub
+# shows its apps. `firelink link token` on that hub prints what goes here
+# and a code; `firelink link add <name> <code>` here keeps the token in
+# data_dir/links/<name>.token. Restart firelink after adding an entry.
+#[[links]]
+#name = "work"
+#url = "https://10.0.0.5:8443"
+# For a self-signed hub: its pin.
+#pin = "sha256:..."
+# A hub with no address reachable from here: through a tailcat tunnel.
+# The file holds the address `tailcat serve` printed there (a secret).
+#transport = "tailcat"
+#tailcat_address_file = "/etc/firelink/work.tailcat"
+#tailcat_port = 8443

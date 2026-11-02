@@ -6,9 +6,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/YukiagoTpf/bonfire/internal/certpin"
+	"github.com/YukiagoTpf/bonfire/internal/hub"
+	"github.com/YukiagoTpf/bonfire/internal/pairing"
 )
 
 // defaultConfigPath is where a packaged hub keeps its configuration
@@ -31,6 +36,93 @@ type Config struct {
 	TLS        TLSConfig      `toml:"tls"`
 	Push       PushConfig     `toml:"push"`
 	Releases   ReleasesConfig `toml:"releases"`
+	// Remote hubs whose machines this hub shows its clients: hub chaining
+	// (docs/architecture.md §11.2).
+	Links []LinkConfig `toml:"links"`
+}
+
+// LinkConfig is a remote hub to chain ([[links]]). Its token comes from
+// `firelink link add`, which keeps it in a file of its own: tokens are
+// never written into the config or printed.
+type LinkConfig struct {
+	// Name is how commands name the link.
+	Name string `toml:"name"`
+	// URL is the remote hub's address, e.g. "https://hub.example.com:8443";
+	// not used through tailcat.
+	URL string `toml:"url"`
+	// Pin is the remote hub's certificate pin when it is self-signed.
+	Pin string `toml:"pin"`
+	// TokenFile holds the hublink token; <data_dir>/links/<name>.token by
+	// default.
+	TokenFile string `toml:"token_file"`
+	// Transport is "direct" (the default) or "tailcat": through a tailcat
+	// tunnel to a hub in a private network.
+	Transport string `toml:"transport"`
+	// tailcat: the file with the remote side's tailcat address (a secret),
+	// the port tailcat serves there (8443 by default), and the program
+	// ("tailcat" in PATH by default).
+	TailcatAddressFile string `toml:"tailcat_address_file"`
+	TailcatPort        int    `toml:"tailcat_port"`
+	TailcatBin         string `toml:"tailcat_bin"`
+}
+
+// hub is the link as the hub runs it.
+func (l LinkConfig) hub() hub.LinkConfig {
+	c := hub.LinkConfig{Name: l.Name, URL: l.URL, Pin: l.Pin, TokenFile: l.TokenFile}
+	if l.Transport == "tailcat" {
+		c.Tailcat = &hub.TailcatConfig{Bin: l.TailcatBin, AddressFile: l.TailcatAddressFile, Port: l.TailcatPort}
+	}
+	return c
+}
+
+// link finds a [[links]] entry by name.
+func (c *Config) link(name string) (LinkConfig, error) {
+	for _, l := range c.Links {
+		if l.Name == name {
+			return l, nil
+		}
+	}
+	return LinkConfig{}, fmt.Errorf("no [[links]] named %q in the config", name)
+}
+
+var linkName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// checkLinks fills in the links' defaults and checks them.
+func (c *Config) checkLinks() error {
+	seen := map[string]bool{}
+	for i := range c.Links {
+		l := &c.Links[i]
+		if !linkName.MatchString(l.Name) {
+			return fmt.Errorf("links: %q is not a name (letters, digits, '.', '_', '-')", l.Name)
+		}
+		if seen[l.Name] {
+			return fmt.Errorf("links: %q twice", l.Name)
+		}
+		seen[l.Name] = true
+		if l.TokenFile == "" {
+			l.TokenFile = filepath.Join(c.DataDir, "links", l.Name+".token")
+		}
+		if l.Pin != "" && !certpin.Valid(l.Pin) {
+			return fmt.Errorf("links %s: pin is not like sha256:<64 hex digits>", l.Name)
+		}
+		switch l.Transport {
+		case "", "direct":
+			l.Transport = "direct"
+			if _, err := pairing.NormalizeURL(l.URL); err != nil {
+				return fmt.Errorf("links %s: %w", l.Name, err)
+			}
+		case "tailcat":
+			if l.TailcatAddressFile == "" {
+				return fmt.Errorf("links %s: tailcat needs tailcat_address_file", l.Name)
+			}
+			if l.TailcatPort == 0 {
+				l.TailcatPort = 8443
+			}
+		default:
+			return fmt.Errorf("links %s: unknown transport %q", l.Name, l.Transport)
+		}
+	}
+	return nil
 }
 
 // ReleasesConfig is about the builds the hub hands out
@@ -107,6 +199,9 @@ func loadConfig(path string) (*Config, error) {
 	case "off":
 	default:
 		return nil, fmt.Errorf("tls: unknown mode %q", cfg.TLS.Mode)
+	}
+	if err := cfg.checkLinks(); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }

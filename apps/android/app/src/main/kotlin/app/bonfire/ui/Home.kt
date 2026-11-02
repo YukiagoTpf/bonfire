@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
@@ -82,6 +83,7 @@ import app.bonfire.data.Hubs
 import app.bonfire.data.buildLine
 import app.bonfire.data.isBehind
 import app.bonfire.data.key
+import app.bonfire.data.shows
 import app.bonfire.net.CloseCode
 import app.bonfire.net.HubError
 import app.bonfire.net.LinkStatus
@@ -183,10 +185,14 @@ fun HomeScreen(
     }
     val p = palette
     val allSessions = states.flatMap { it.fleet.sortedSessions() }
-    val counts = SessionFilter.entries.associateWith { f -> states.sumOf { h -> h.fleet.sessions.values.count { f.matches(it, h.stale(now)) } } }
+    val counts = SessionFilter.entries.associateWith { f ->
+        states.sumOf { h -> h.fleet.sessions.values.count { f.matches(it, h.stale(now)) && states.shows(h, it.ref?.machine_id, now) } }
+    }
 
     // Cards of hubs in reach: the others' cannot be answered.
-    val cards = states.filter { !it.stale(now) }.flatMap { h -> h.fleet.pending.map { h to it } }
+    val cards = states.filter { !it.stale(now) }.flatMap { h ->
+        h.fleet.pending.filter { states.shows(h, it.session?.machine_id, now) }.map { h to it }
+    }
     // Asked for from outside the app (the widget, the tile): that filter, from the top.
     LaunchedEffect(showFilter) {
         if (showFilter == null) return@LaunchedEffect
@@ -286,7 +292,9 @@ fun HomeScreen(
             for (h in states) {
                 val stale = h.stale(now)
                 val byMachine = h.fleet.sortedSessions().groupBy { it.ref?.machine_id.orEmpty() }
-                val machines = h.fleet.machines.values.sortedWith(compareBy({ !it.online }, { it.name }))
+                // Without those shown from another hub (a chained hub's, docs/architecture.md §11.2).
+                val machines = h.fleet.machines.values.filter { states.shows(h, it.machine_id, now) }
+                    .sortedWith(compareBy({ !it.online }, { it.name }))
                 for (m in machines) {
                     val sessions = byMachine[m.machine_id].orEmpty().filter { filter.matches(it, stale) && matchesQuery(it, query, m.name) }
                     // Filtered or searched, only machines with such sessions show, all of them unfolded.
@@ -300,7 +308,8 @@ fun HomeScreen(
                         val envs = h.fleet.envs.values.filter { it.machine_id == m.machine_id }.map { it.env_id to it.status }
                         val canUpdate = h.account.role == "owner" && !stale && m.online && m.updates_itself && m.latest_build > m.daemon_build
                         MachineHeader(
-                            m, envs, running, hub = h.takeIf { states.size > 1 || stale }, now = now, modifier = Modifier.animateItem(),
+                            m, envs, running, hub = h.takeIf { states.size > 1 || stale || m.hub_id.isNotEmpty() }, now = now,
+                            modifier = Modifier.animateItem(),
                             onReconnect = { hubs.reconnect(h.account.hubId) },
                             onUpdate = if (canUpdate) {
                                 { scope.launch { Toast.makeText(context, hubs.updateMachine(h.account.hubId, m.machine_id), Toast.LENGTH_LONG).show() } }
@@ -392,9 +401,9 @@ private fun HomeHeader(
 ) {
     val p = palette
     var menu by remember { mutableStateOf(false) }
-    val machines = states.flatMap { it.fleet.machines.values }
+    val machines = states.flatMap { h -> h.fleet.machines.values.filter { states.shows(h, it.machine_id, now) }.map { h to it } }
     // A hub out of reach: whether its machines are on is not known.
-    val online = states.filter { !it.stale(now) }.sumOf { h -> h.fleet.machines.values.count { it.online } }
+    val online = machines.count { (h, m) -> !h.stale(now) && m.online }
     val connected = states.any { it.status is LinkStatus.Online }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(top = Space.l, bottom = Space.xs),
@@ -496,7 +505,8 @@ private fun MachineHeader(
         }
         Icon(Icons.Rounded.Computer, null, tint = if (on) p.text else p.textTertiary, modifier = Modifier.size(18.dp))
         Text(m.name, style = MaterialTheme.typography.titleSmall, color = if (on) p.text else p.textSecondary, maxLines = 1)
-        if (hub != null) HubTag(hub, now, onReconnect)
+        // A chained hub's machine wears that hub's name, reached through this one (docs/architecture.md §11.2).
+        if (hub != null) HubTag(hub, now, onReconnect, chained = m.hub_name.ifBlank { m.hub_id }.takeIf { m.hub_id.isNotEmpty() })
         if (stale) {
         } else if (!m.online) {
             Tag("离线")
@@ -534,13 +544,15 @@ private fun MachineHeader(
 
 /**
  * A hub's name with a dot for its connection: green connected, amber connecting, grey out of reach,
- * red turned away. A tap says what it means (docs/ui-polish.md §4, F16).
+ * red turned away. A tap says what it means (docs/ui-polish.md §4, F16). For a machine of a hub
+ * that h chains, that hub's name (chained), with a link mark; the dot is still h's connection.
  */
 @Composable
-private fun HubTag(h: HubState, now: Long, onReconnect: () -> Unit) {
+private fun HubTag(h: HubState, now: Long, onReconnect: () -> Unit, chained: String? = null) {
     val p = palette
     var menu by remember { mutableStateOf(false) }
-    val name = h.account.hubName.ifBlank { h.account.hubId }
+    val via = h.account.hubName.ifBlank { h.account.hubId }
+    val name = chained ?: via
     val (dot, line) = when (val st = h.status) {
         is LinkStatus.Online -> StatePalette.unread.dot to "已连接"
         is LinkStatus.Rejected -> StatePalette.needsYou.dot to "被 hub 拒绝了"
@@ -558,9 +570,11 @@ private fun HubTag(h: HubState, now: Long, onReconnect: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+            if (chained != null) Icon(Icons.Rounded.Link, null, tint = p.textSecondary, modifier = Modifier.size(12.dp))
             Text(name, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
         }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            if (chained != null) DropdownMenuItem(text = { Text("经 $via 传火") }, onClick = {}, enabled = false)
             DropdownMenuItem(text = { Text(line) }, onClick = {}, enabled = false)
             if (h.status !is LinkStatus.Online) {
                 DropdownMenuItem(
@@ -661,10 +675,11 @@ private fun searchActions(
     val all = mutableListOf<SearchAction>()
     if (onNewSession != null) {
         all += SearchAction("新建会话", Icons.Rounded.Add, listOf("新建", "会话", "new", "start")) { onNewSession(NewSessionSeed()) }
+        val now = System.currentTimeMillis()
         for (h in states) {
             if (h.account.role != "owner") continue
             for (e in h.fleet.envs.values) {
-                if (e.status != EnvStatus.ENV_STATUS_ONLINE) continue
+                if (e.status != EnvStatus.ENV_STATUS_ONLINE || !states.shows(h, e.machine_id, now)) continue
                 val m = h.fleet.machines[e.machine_id]?.name ?: e.machine_id
                 val place = if (e.env_id == "native") m else "$m · ${e.env_id}"
                 all += SearchAction("在 $place 上新建会话", Icons.Rounded.Computer, listOf(m.lowercase(), e.env_id.lowercase(), "新建")) {

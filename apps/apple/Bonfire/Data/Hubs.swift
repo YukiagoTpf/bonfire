@@ -115,6 +115,20 @@ final class Hubs {
 
     func hub(_ id: String) -> Hub? { hubs.first { $0.id == id } }
 
+    /// Whether this copy of a machine is the one to show. A hub can chain
+    /// another (docs/architecture.md §11.2); paired with both, the app gets
+    /// that hub's machines twice. Straight from their own hub while it is in
+    /// reach, else through the hub that chains it.
+    func shows(_ hub: Hub, machineID: String) -> Bool {
+        guard let m = hub.fleet.machines[machineID] else { return true }
+        if !m.hubID.isEmpty {
+            return !hubs.contains { $0.id == m.hubID && !$0.isStale }
+        }
+        return !hub.isStale || !hubs.contains { other in
+            other.id != hub.id && !other.isStale && other.fleet.machines["\(hub.id):\(machineID)"] != nil
+        }
+    }
+
     private func add(_ a: HubAccount, connect: Bool) {
         HubTrust.shared.register(url: a.url, pin: a.pin)
         let hub = Hub(account: a, fleet: Self.loadCache(a.hubId))

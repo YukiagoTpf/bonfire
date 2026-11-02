@@ -30,6 +30,7 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
 ///   200–399 client connection
 ///   400–599 machine connection
 ///   600–699 terminal
+///   720–739 hub chaining
 public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -777,6 +778,30 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .tunnelClose(newValue)}
   }
 
+  public var linkHello: Bonfire_V1_LinkHello {
+    get {
+      if case .linkHello(let v)? = _storage._body {return v}
+      return Bonfire_V1_LinkHello()
+    }
+    set {_uniqueStorage()._body = .linkHello(newValue)}
+  }
+
+  public var linkMachine: Bonfire_V1_LinkMachine {
+    get {
+      if case .linkMachine(let v)? = _storage._body {return v}
+      return Bonfire_V1_LinkMachine()
+    }
+    set {_uniqueStorage()._body = .linkMachine(newValue)}
+  }
+
+  public var linkState: Bonfire_V1_LinkState {
+    get {
+      if case .linkState(let v)? = _storage._body {return v}
+      return Bonfire_V1_LinkState()
+    }
+    set {_uniqueStorage()._body = .linkState(newValue)}
+  }
+
   /// The iPhone's Live Activity (live_activity.proto).
   public var registerLiveActivity: Bonfire_V1_RegisterLiveActivity {
     get {
@@ -894,6 +919,9 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case tunnelData(Bonfire_V1_TunnelData)
     case tunnelAck(Bonfire_V1_TunnelAck)
     case tunnelClose(Bonfire_V1_TunnelClose)
+    case linkHello(Bonfire_V1_LinkHello)
+    case linkMachine(Bonfire_V1_LinkMachine)
+    case linkState(Bonfire_V1_LinkState)
     /// The iPhone's Live Activity (live_activity.proto).
     case registerLiveActivity(Bonfire_V1_RegisterLiveActivity)
     case inputIdleRequest(Bonfire_V1_InputIdleRequest)
@@ -912,7 +940,7 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{4}{\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{4}k\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}`\u{1}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{4}{\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{4}k\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}L\u{1}link_hello\0\u{3}link_machine\0\u{3}link_state\0\u{4}\u{12}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0")
 
   fileprivate class _StorageClass {
     var _v: UInt32 = 0
@@ -2114,6 +2142,45 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
             _storage._body = .tunnelClose(v)
           }
         }()
+        case 720: try {
+          var v: Bonfire_V1_LinkHello?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .linkHello(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .linkHello(v)
+          }
+        }()
+        case 721: try {
+          var v: Bonfire_V1_LinkMachine?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .linkMachine(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .linkMachine(v)
+          }
+        }()
+        case 722: try {
+          var v: Bonfire_V1_LinkState?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .linkState(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .linkState(v)
+          }
+        }()
         case 740: try {
           var v: Bonfire_V1_RegisterLiveActivity?
           var hadOneofValue = false
@@ -2533,6 +2600,18 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       case .tunnelClose?: try {
         guard case .tunnelClose(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 644)
+      }()
+      case .linkHello?: try {
+        guard case .linkHello(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 720)
+      }()
+      case .linkMachine?: try {
+        guard case .linkMachine(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 721)
+      }()
+      case .linkState?: try {
+        guard case .linkState(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 722)
       }()
       case .registerLiveActivity?: try {
         guard case .registerLiveActivity(let v)? = _storage._body else { preconditionFailure() }

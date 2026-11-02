@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+import "bonfire/v1/daemon.proto";
+import "bonfire/v1/types.proto";
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// Hub chaining (传火, docs/protocol.md §11.7). The aggregating hub dials
+// the remote hub's /v1/hublink with a hublink token. On that connection
+// the remote hub is a daemon of many machines: it reports them with the
+// machine connection's messages (§11.2), which carry machine_id here, and
+// takes the requests the aggregating hub passes on for its clients.
+//
+// Ids on the link are the remote hub's own. The aggregating hub shows the
+// remote machines to its clients as "<remote hub_id>:<machine_id>", with
+// Machine.hub_id set.
+
+// Remote → aggregating hub, the first request on a link. Reply:
+// DaemonWelcome, its cursors with machine_id set.
+message LinkHello {
+  uint32 protocol_version = 1;
+  string hub_id = 2;
+  string hub_name = 3;
+  string server_version = 4;
+  // What the remote hub passes on: "terminal", "tunnel".
+  repeated string capabilities = 5;
+  // The machines in the token's scope, as the remote hub has them.
+  repeated LinkMachine machines = 6;
+}
+
+// A machine of the remote hub: in LinkHello, then as an event when it
+// changes or leaves the scope (gone).
+message LinkMachine {
+  // As the remote hub has it: its id, name, whether it is online, its
+  // build and its agents' usage.
+  Machine machine = 1;
+  // Its environments in the scope.
+  repeated EnvInfo envs = 2;
+  bool gone = 3;
+}
+
+// Aggregating → remote hub event: whether anyone there can answer a card
+// (a connected app, a device with pushes). Like its own apps, a link that
+// can answer keeps the remote hub from handing a hook's question back to
+// the terminal (docs/architecture.md §8.2). Sent after the welcome and
+// whenever it changes.
+message LinkState {
+  bool can_answer = 1;
+}

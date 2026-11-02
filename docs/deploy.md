@@ -241,7 +241,7 @@ apps/apple/release.sh publish   # 只传到 hub，设备自己更新
 
 - 不要域名、不要 Cloudflare token，用自签证书（`tls.mode = "self"`），地址可以是内网 IP。
 - 配对命令和二维码里带证书指纹（`-pin sha256:…`），daemon 和 App 只认这张证书（`architecture.md` 第 13.1 节）。
-- 手机在那个网络里、或者开着那个网络的 VPN 时才连得上。第一版不推送。
+- 手机在那个网络里、或者开着那个网络的 VPN 时才连得上。第一版不推送。在外面也要看，就把它串联到个人的 hub 上（第 7 节）。
 
 ### 6.1 拿到程序
 
@@ -312,3 +312,134 @@ sudo -u firelink firelink release .
 - 这个 hub 默认不让手机和别的设备经网络发布 bonfire（`releases.bonfire_uploads` 关着），只能在 hub 本机 `firelink release`，保持这样就好。
 - 2026-11-02 以前装的 bonfire 还没有自动更新：要按第 6.3 节手动装一次新版，以后就不用了。
 
+
+## 7. hub 串联（传火）：在外面也能看内网 hub 的电脑
+
+第 6 节的公司 hub 只在公司网络里连得上。串联以后，个人 VPS 上的 hub（第 1 节，下面叫「汇聚 hub」）把公司 hub（「远端 hub」）的电脑接过来，手机在哪都能看、能操作（`architecture.md` 第 11.2 节）。
+
+先想清楚：
+
+- 汇聚 hub 会存一份串联来的对话记录，它被攻破，这些也就泄露了。只授权需要的电脑，只串联自己运维、或已获对方授权串联的 hub。
+- 推送由汇聚 hub 发，远端 hub 不放推送密钥。
+- 远端 hub 没有能从外面连到的地址时，走 tailcat（第 7.3 节）；有的话直连（第 7.2 节）。
+
+下面的 `10.0.0.5`、`work`、`my-mac` 都换成自己的。命令在 hub 上用 root 运行。
+
+### 7.1 在远端 hub 上签一个 token
+
+```sh
+sudo -u firelink firelink link token work -env my-mac -env my-pc/wsl:Ubuntu -config /etc/firelink/config.toml
+```
+
+- `-env` 写电脑的名字或 id（`firelink devices` 里的），整台电脑；`<电脑>/<环境>` 只给一个环境。可以写好几个。
+- `-all`：全部电脑，以后配对的也算。`-limited`：只能看、答卡片、发消息，不能新建会话、接管终端、转发端口。
+- 打出来的是一个一次性码（10 分钟），和要填进汇聚 hub 配置的 `url`、`pin`。token 本身不打印。
+- 以后在这里 `firelink devices` 能看到它（角色 `hublink`，最后一列是它能到哪）；`firelink revoke <设备 id>` 吊销，链路一分钟内断开，汇聚 hub 上的这些电脑随之消失。要改范围就再签一个、吊销旧的。
+
+### 7.2 直连：远端 hub 有能连到的地址
+
+在汇聚 hub 的 `/etc/firelink/config.toml` 末尾加：
+
+```toml
+[[links]]
+name = "work"
+url = "https://work-hub.example.com:8443"
+# 远端 hub 是自签证书时（第 6 节）：
+pin = "sha256:…"
+```
+
+然后：
+
+```sh
+sudo -u firelink firelink link add work <一次性码> -config /etc/firelink/config.toml
+systemctl restart firelink
+sudo -u firelink firelink link list -config /etc/firelink/config.toml   # STATE 是 connected
+```
+
+- `link add` 换到 token，存进 `/var/lib/firelink/links/work.token`（只有 firelink 能读）。不打印，也不写进配置。
+- App 里，远端的电脑出现在汇聚 hub 下，电脑标题旁标着远端 hub 的名字和一个链接记号。手机同时配对了远端 hub、又在公司网络里时，只显示直连的那份。
+
+### 7.3 tailcat：远端 hub 在内网里
+
+[tailcat](https://github.com/tailscale/tailcat)（BSD-3-Clause）在两台机器之间打一条用户态的 WireGuard 隧道：先经它的 DERP 中继握手，能打洞就直连。不要账号、root、TUN，公司防火墙上也不用开端口，只要远端那台服务器能连外网。两台 hub 机器都装它（Releases 页有 Linux 的静态程序和 deb、rpm），放在 `/usr/local/bin/tailcat`。
+
+**汇聚 hub**：先建一个客户端钥匙，让远端只认它：
+
+```sh
+sudo -u firelink -H tailcat genkey --client --key=client-default
+# 打出 nodekey:…，下一步要用
+```
+
+**远端 hub**：用 firelink 用户存一把固定的服务端钥匙，常驻 `tailcat serve`，把 hub 的端口露进隧道：
+
+```sh
+sudo -u firelink -H tailcat genkey --key=default --fixed-region
+# 打出 tc… 地址：这就是机密，下一步要用，别贴到聊天里
+cat > /etc/systemd/system/firelink-tailcat.service <<'EOF'
+[Unit]
+Description=tailcat tunnel to firelink
+After=network-online.target firelink.service
+Wants=network-online.target
+
+[Service]
+User=firelink
+ExecStart=/usr/local/bin/tailcat serve --allow=nodekey:<汇聚 hub 的 nodekey> 8443
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now firelink-tailcat
+```
+
+- `8443` 是远端 hub 的端口，`tailcat serve` 转给本机的这个端口。
+- `--allow` 让隧道只接汇聚 hub：地址万一漏了，别人也连不上。
+
+**汇聚 hub**：把 `tc…` 地址存进一个只有 firelink 能读的文件，配置里写 tailcat：
+
+```sh
+install -m 640 -o root -g firelink /dev/null /etc/firelink/work.tailcat
+# 把地址写进去（一行），别留在 shell 历史里
+```
+
+```toml
+[[links]]
+name = "work"
+transport = "tailcat"
+tailcat_address_file = "/etc/firelink/work.tailcat"
+# 远端 hub 的端口，默认 8443
+tailcat_port = 8443
+# 远端 hub 的自签证书指纹，第 7.1 节打出来的
+pin = "sha256:…"
+```
+
+firelink 自己运行 `tailcat forward`，隧道断了会重起。tailcat 要用 netlink 看网络的变化，而 `firelink.service` 只放行了 IPv4、IPv6 和 Unix socket，所以给它加一条：
+
+```sh
+systemctl edit firelink
+# 写入：
+# [Service]
+# RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+```
+
+然后和第 7.2 节一样 `sudo -u firelink -H firelink link add work <一次性码>`（它会临时开一条隧道去换 token；`-H` 让 tailcat 找到 firelink 用户的客户端钥匙）、重启 firelink、`firelink link list` 看状态。
+
+- tailcat 只认命令行参数里的地址，汇聚 hub 那台机器上的其他用户用 `ps` 能看到它。那台机器上不要有不信任的用户。
+- 不想让 firelink 自己运行 tailcat，也可以像远端那样写一个 systemd 服务常驻 `tailcat forward <地址> 18443:8443`，再按第 7.2 节直连 `url = "https://127.0.0.1:18443"`（带 `pin`）。
+- 2026-11-03 只用一个假的 tailcat 测过这条路，真的 tailcat 还没在两台机器之间试过。
+
+### 7.4 日常
+
+| 想做什么 | 在哪 | 命令 |
+| --- | --- | --- |
+| 看链路连没连上 | 汇聚 hub | `firelink link list`（STATE：connected、offline、dropped、no token、revoked、rejected；ERROR 是最近的错误） |
+| 暂时断开，远端电脑从 App 里消失 | 汇聚 hub | `firelink link drop work`，几秒内生效 |
+| 恢复 | 汇聚 hub | `firelink link up work` |
+| 永久去掉 | 汇聚 hub | 删掉 `[[links]]` 那段、重启 firelink：它的电脑和对话记录一起删掉。再到远端 hub 吊销 token |
+| 不再让对方看 | 远端 hub | `firelink revoke <设备 id>` |
+| 看链路的连接日志 | 两边 | `journalctl -u firelink | grep -E "linked|hub link|link lost"` |
+
+- 吊销以后，汇聚 hub 不再拿旧 token 重连（STATE 是 revoked）。要恢复，到远端 hub 重新签一个码，在汇聚 hub 上再 `firelink link add`。
+- 远端 hub 上的电脑开着自动更新时，汇聚 hub 的 owner 设备长按电脑标题也能「更新到 build N」，换成远端 hub 上发布的那个 build。

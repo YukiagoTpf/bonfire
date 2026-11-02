@@ -12,3 +12,7 @@
 # Build output
 /bin/
 /dist/
+# `go build ./cmd/...` at the root
+/bonfire
+/bonfire.exe
+/firelink

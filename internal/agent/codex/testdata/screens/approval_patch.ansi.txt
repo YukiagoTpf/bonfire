@@ -1,0 +1,51 @@
+  /permissions[0m[2m - choose what Codex is allowed to do[0m
+  /model[0m[2m - choose what model and reasoning effort to use[0m
+  /review[0m[2m - review any changes and find issues[0m
+ 
+[0m[2m• [0mModel changed to gpt-6-astra low for this session only
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mRun exactly this shell command and nothing else: touch ../outside.txt                                                                                                                                            [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[2m• [0mI’ll run the command exactly as provided.
+ 
+[0m[2m• [0mThe command failed: [0m[38;2;166;227;161mtouch: ../outside.txt: Operation not permitted[0m.
+ 
+[0m[2m  Worked for 9s • 00:06                                                                                                                                                                                            [0m
+ 
+[0m[2m• [0mPermission selection requested: Ask for approval
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mRun exactly this shell command again, asking me for approval to run it outside the sandbox: touch ../outside.txt                                                                                                 [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[38;5;1m✗ [0mYou [0m[1mcanceled[0m the request to run [0m[2mtouch ../outside.txt[0m
+ 
+[0m[1m•[0m [0m[1mExited (status 1)[0m [0m[38;2;137;180;250mtouch[0m[38;2;205;214;244m ../outside.txt[0m
+[0m[2m  └ (no output)[0m
+ 
+[0m[38;2;157;147;122m■ Conversation interrupted - use /feedback if something went wrong[0m
+ 
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+[0m[1m[2m[48;2;74;74;74m› [0m[48;2;74;74;74mUse apply_patch (not a shell command) to create the file ../note.txt containing the word hi.                                                                                                                     [0m
+[0m[48;2;74;74;74m                                                                                                                                                                                                                   [0m
+ 
+[0m[2m• [0mI’ll use [0m[38;2;166;227;161mapply_patch [0mto create [0m[38;2;166;227;161m../note.txt [0mcontaining [0m[38;2;166;227;161mhi[0m.
+ 
+[0m[2m• [0m[1mAdded[0m ~/scratch/scratch-codex/note.txt ([0m[38;5;2m+1[0m [0m[38;5;1m-0[0m)
+[0m[48;2;33;58;43m    [0m[2m[48;2;33;58;43m1 [0m[38;5;2m[48;2;33;58;43m+[0m[38;2;205;214;244m[48;2;33;58;43mhi[0m[48;2;33;58;43m                                                                                                                                                                                                          [0m
+[0m[2m    + Show details                                                                                                                                                                                                 [0m
+ 
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[48;2;65;65;65m  [0m[1m[48;2;65;65;65mWould you like to make the following edits?[0m[48;2;65;65;65m                                                                                                                                                                      [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[48;2;65;65;65m  Description: [0m[3m[48;2;65;65;65mApply proposed file edits[0m[48;2;65;65;65m                                                                                                                                                                           [0m
+[0m[48;2;65;65;65m  Destination: [0m[1m[48;2;65;65;65m/home/me/scratch/scratch-codex/note.txt[0m[48;2;65;65;65m                                                                                                                                      [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+[0m[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Yes, proceed ([0m[1m[38;2;63;59;48m[48;2;99;168;248my[0m[1m[38;2;0;0;46m[48;2;99;168;248m)                                                                                                                                                                                              [0m
+[0m[48;2;65;65;65m  2. Yes, and don't ask again for these files ([0m[1m[38;2;235;219;178m[48;2;65;65;65ma[0m[48;2;65;65;65m)                                                                                                                                                                  [0m
+[0m[48;2;65;65;65m  3. No, and tell Codex what to do differently ([0m[1m[38;2;235;219;178m[48;2;65;65;65mesc[0m[48;2;65;65;65m)                                                                                                                                                               [0m
+[0m[48;2;65;65;65m                                                                                                                                                                                                                   [0m
+  [0m[2mPress [0m[1m[38;2;235;219;178menter[0m[2m to confirm or [0m[1m[38;2;235;219;178mesc[0m[2m to cancel                                                                                                                                                                          [0m

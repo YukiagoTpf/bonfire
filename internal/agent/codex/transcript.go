@@ -317,6 +317,7 @@ func questionReply(s string) string {
 		Answer   json.RawMessage `json:"answer"`
 	}
 	body := strings.TrimSpace(strings.TrimPrefix(s, questionReplyTag))
+	body = strings.TrimSpace(strings.TrimSuffix(body, questionReplyEnd))
 	if json.Unmarshal([]byte(body), &qs) != nil || len(qs) == 0 {
 		return body
 	}

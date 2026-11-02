@@ -28,6 +28,7 @@ type stack struct {
 	env     *Env
 	ix      *Interactions
 	dialogs *ScreenDialogs
+	asks    *AskCards
 	actions *Actions
 	terms   *Terminals
 	tunnels *Tunnels
@@ -78,6 +79,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.ix = NewInteractions(s.env, adapters, log)
 	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
+	s.asks = NewAskCards(s.env, s.actions, log)
 	s.live = NewLiveTails(s.env, log)
 	s.usage = NewUsage(s.env, s.live, adapters, log)
 	s.tunnels = NewTunnels(cfg.Policy.DisablePortForward, log)
@@ -111,6 +113,9 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 func (s *stack) run(ctx context.Context) {
 	go s.env.Run(ctx)
 	go s.dialogs.Run(ctx)
+	if s.asks != nil {
+		go s.asks.Run(ctx)
+	}
 	go s.live.Run(ctx)
 	go s.files.Run(ctx)
 	if s.usage != nil {
@@ -139,6 +144,9 @@ func (s *stack) attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor)
 	}
 	s.ix.SetUplink(ctx, up)
 	s.dialogs.SetUplink(ctx, up)
+	if s.asks != nil {
+		s.asks.SetUplink(ctx, up)
+	}
 	s.live.SetUplink(up)
 	if s.usage != nil {
 		s.usage.SetUplink(up)
@@ -162,6 +170,9 @@ func (s *stack) detach(ctx context.Context) {
 	s.live.SetUplink(nil)
 	if s.usage != nil {
 		s.usage.SetUplink(nil)
+	}
+	if s.asks != nil {
+		s.asks.SetUplink(ctx, nil)
 	}
 	s.dialogs.SetUplink(ctx, nil)
 	s.ix.SetUplink(ctx, nil)
@@ -210,6 +221,11 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 		}
 		if handled, err := s.dialogs.Resolve(ctx, r.GetInteractionId(), r.GetResolution()); handled {
 			return nil, err
+		}
+		if s.asks != nil {
+			if handled, err := s.asks.Resolve(ctx, r.GetInteractionId(), r.GetResolution()); handled {
+				return nil, err
+			}
 		}
 		return nil, protocol.Errorf(protocol.CodeExpired, "interaction %s is gone", r.GetInteractionId())
 	case *pb.Envelope_ReadScreen:

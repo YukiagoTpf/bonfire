@@ -1,0 +1,51 @@
+
+  >_ OpenAI Codex (v0.166.0)
+     ~/scratch/scratch-codex/proj
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+• Model changed to gpt-6-astra low for this session only
+
+
+› Run exactly this shell command and nothing else: touch ../outside.txt
+
+
+• I’ll run the command exactly as provided.
+
+• The command failed: touch: ../outside.txt: Operation not permitted.
+
+  Worked for 9s • 00:06
+
+• Permission selection requested: Ask for approval
+
+
+› Run exactly this shell command again, asking me for approval to run it outside the sandbox: touch ../outside.txt
+
+
+• Running touch ../outside.txt
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Do you approve running touch ../outside.txt outside the sandbox?
+
+  $ touch ../outside.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch ../outside.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

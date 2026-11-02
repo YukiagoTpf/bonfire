@@ -16,3 +16,6 @@
 /bonfire
 /bonfire.exe
 /firelink
+
+# Agent worktrees (local)
+/.claude/worktrees/

@@ -2,22 +2,34 @@ import Foundation
 
 /// What is typed in a session's box and not sent yet, by hub and session,
 /// with when it was last edited. Kept on the phone, so leaving the page,
-/// losing the hub or the app being killed does not lose it; sending clears
-/// it (docs/ui-polish.md §4, F9). The hub keeps a copy for the other
+/// losing the hub or the app being killed does not lose it (all but the
+/// last second of typing); sending clears it (docs/ui-polish.md §4, F9). The hub keeps a copy for the other
 /// devices; the latest edit wins (docs/architecture.md §8.6).
 enum Drafts {
     private static let textsKey = "drafts"
     private static let timesKey = "draftTimes"
 
-    private static var texts: [String: String] {
-        get { UserDefaults.standard.dictionary(forKey: textsKey) as? [String: String] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: textsKey) }
+    // Read once and written back a second after the last change: a write
+    // to UserDefaults on every key would wake every @AppStorage view.
+    private static var texts = UserDefaults.standard.dictionary(forKey: textsKey) as? [String: String] ?? [:]
+    /// Unix milliseconds; missing for drafts kept before the hub had them.
+    private static var times = UserDefaults.standard.dictionary(forKey: timesKey) as? [String: Int64] ?? [:]
+    private static var writing: Task<Void, Never>?
+
+    private static func changed() {
+        writing?.cancel()
+        writing = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { flush() }
+        }
     }
 
-    /// Unix milliseconds; missing for drafts kept before the hub had them.
-    private static var times: [String: Int64] {
-        get { UserDefaults.standard.dictionary(forKey: timesKey) as? [String: Int64] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: timesKey) }
+    /// Writes what changed now (the app goes to the background).
+    static func flush() {
+        writing?.cancel()
+        writing = nil
+        UserDefaults.standard.set(texts, forKey: textsKey)
+        UserDefaults.standard.set(times, forKey: timesKey)
     }
 
     static func text(hub: String, session: String) -> String {
@@ -31,12 +43,9 @@ enum Drafts {
 
     static func save(_ text: String, at: Int64, hub: String, session: String) {
         let k = "\(hub)|\(session)"
-        var t = texts
-        t[k] = text.isEmpty ? nil : text
-        texts = t
-        var a = times
-        a[k] = at
-        times = a
+        texts[k] = text.isEmpty ? nil : text
+        times[k] = at
+        changed()
     }
 
     /// The sessions of a hub that have a draft or a time.
@@ -49,5 +58,6 @@ enum Drafts {
     static func forget(hub: String) {
         texts = texts.filter { !$0.key.hasPrefix("\(hub)|") }
         times = times.filter { !$0.key.hasPrefix("\(hub)|") }
+        flush()
     }
 }

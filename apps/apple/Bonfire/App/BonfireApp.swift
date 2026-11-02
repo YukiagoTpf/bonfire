@@ -37,6 +37,7 @@ struct BonfireApp: App {
                     }
                 }
             case .background:
+                Drafts.flush()
                 hubs.setForeground(false)
                 lingerThenDisconnect()
             default:

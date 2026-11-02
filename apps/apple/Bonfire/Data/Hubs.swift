@@ -43,15 +43,15 @@ final class Hub: Identifiable {
         link.send(.with { $0.saveDraft = .with { $0.session = SessionRef(key: key); $0.text = text; $0.editedAtMs = at } })
     }
 
-    /// Takes the drafts edited later on other devices, and sends those
-    /// edited later here (while offline).
-    fileprivate func mergeDrafts(_ sessions: [SessionSummary]) {
+    /// Takes the drafts edited later on other devices, and with send,
+    /// sends those edited later here (while offline).
+    fileprivate func mergeDrafts(_ sessions: [SessionSummary], send: Bool = true) {
         for s in sessions {
             let key = s.ref.key
             let at = Drafts.editedAt(hub: id, session: key), text = Drafts.text(hub: id, session: key)
             if s.draft.editedAtMs > at {
                 Drafts.save(s.draft.text, at: s.draft.editedAtMs, hub: id, session: key)
-            } else if at > s.draft.editedAtMs && text != s.draft.text && draftSaves[key] == nil {
+            } else if send && at > s.draft.editedAtMs && text != s.draft.text && draftSaves[key] == nil {
                 saveDraft(key)
             }
         }
@@ -90,6 +90,8 @@ final class Hubs {
 
     private func add(_ a: HubAccount, connect: Bool) {
         let hub = Hub(account: a, fleet: Self.loadCache(a.hubId))
+        // The cache may hold drafts no update will bring again.
+        hub.mergeDrafts(Array(hub.fleet.sessions.values), send: false)
         let link = hub.link
         link.onOnline = { [weak self] l in
             guard let self else { return }

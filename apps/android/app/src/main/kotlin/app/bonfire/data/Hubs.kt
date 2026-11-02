@@ -82,6 +82,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
 
     private fun start(a: HubAccount, connect: Boolean = true) {
         val fleet = MutableStateFlow(loadCache(a.hubId))
+        // The cache may hold drafts no update will bring again.
+        mergeDrafts(a.hubId, fleet.value.sessions.values, send = false)
         val link = HubLink(a.url, a.token, a.deviceId, BuildConfig.VERSION_NAME, http, scope) { l ->
             // A new connection counts as in the foreground (docs/protocol.md §13.1).
             if (!foreground) l.notify(Envelope(client_state = ClientState(foreground = false)))
@@ -182,8 +184,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         scope.launch { runCatching { link.call(env) } }
     }
 
-    /** Takes the drafts edited later on other devices, and sends those edited later here (while offline). */
-    private fun mergeDrafts(hubId: String, sessions: Collection<SessionSummary>) {
+    /** Takes the drafts edited later on other devices, and with send, sends those edited later here (while offline). */
+    private fun mergeDrafts(hubId: String, sessions: Collection<SessionSummary>, send: Boolean = true) {
         for (s in sessions) {
             val key = s.ref.key()
             val at = drafts.editedAt(hubId, key)
@@ -191,7 +193,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             val remote = s.draft?.text.orEmpty()
             if (remoteAt > at) {
                 drafts.save(remote, remoteAt, hubId, key)
-            } else if (at > remoteAt && drafts.text(hubId, key) != remote && "$hubId|$key" !in draftSaves) {
+            } else if (send && at > remoteAt && drafts.text(hubId, key) != remote && "$hubId|$key" !in draftSaves) {
                 saveDraft(hubId, key)
             }
         }

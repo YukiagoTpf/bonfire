@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
@@ -39,7 +40,7 @@ type clientConn struct {
 	dropped atomic.Bool
 	// The app is in the foreground (docs/protocol.md §13).
 	foreground atomic.Bool
-	// From the hello, for the log.
+	// From the hello; set under the hub's lock.
 	platform, app string
 }
 
@@ -238,21 +239,43 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")
 	}
 	h := c.hub
+	h.mu.Lock()
+	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
 	if canAnswer(c.dev.Role) {
-		h.mu.Lock()
 		h.answerers++
-		h.mu.Unlock()
 	}
+	h.mu.Unlock()
 	if err := h.store.TouchDevice(c.dev.ID); err != nil {
 		c.log.Warn("touching device failed", "err", err)
 	}
-	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
+	c.replaceOlder()
 	return &pb.Envelope{Body: &pb.Envelope_Welcome{Welcome: &pb.Welcome{
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
 		Capabilities: []string{protocol.CapTerminal},
 	}}}, nil
+}
+
+// replaceOlder closes the app's other connections: it keeps one, so those
+// are dead ones the hub has not noticed yet, still counted as in front
+// (docs/protocol.md §3.2). Command lines may run side by side.
+func (c *clientConn) replaceOlder() {
+	if strings.HasPrefix(c.platform, "cli") {
+		return
+	}
+	h := c.hub
+	var old []*clientConn
+	h.mu.Lock()
+	for o := range h.clients {
+		if o != c && o.dev.ID == c.dev.ID && o.platform != "" && !strings.HasPrefix(o.platform, "cli") {
+			old = append(old, o)
+		}
+	}
+	h.mu.Unlock()
+	for _, o := range old {
+		go o.close(websocket.StatusGoingAway, "replaced by a newer connection")
+	}
 }
 
 func okReply(err error) (*pb.Envelope, error) {

@@ -23,14 +23,19 @@ import (
 
 // HTTP limits.
 const (
-	maxConns     = 256
-	pingEvery    = 30 * time.Second
-	pingTimeout  = 60 * time.Second // ~90 s without a pong ends the connection
-	failWindow   = 10 * time.Minute
-	failsPerIP   = 10
-	failsGlobal  = 100
-	maxPairBody  = 4 << 10
-	sniffTimeout = 10 * time.Second
+	maxConns    = 256
+	pingEvery   = 30 * time.Second
+	pingTimeout = 60 * time.Second // ~90 s without a pong ends the connection
+	// Apps are pinged more often: a dead one still counts as in front, and
+	// the hub then neither pushes to it nor leaves the turns it watched
+	// unseen (docs/protocol.md §3.2).
+	appPingEvery   = 15 * time.Second
+	appPingTimeout = 20 * time.Second
+	failWindow     = 10 * time.Minute
+	failsPerIP     = 10
+	failsGlobal    = 100
+	maxPairBody    = 4 << 10
+	sniffTimeout   = 10 * time.Second
 )
 
 // Handler serves the hub's HTTP routes (docs/protocol.md §3.4).
@@ -150,12 +155,13 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, machine bool) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	m := newMeter(protocol.NewWebSocket(ws), s.hub.log.With("device", dev.ID), ip)
-	go keepalive(ctx, ws, m)
 	kind := "client"
 	if machine {
 		kind = "machine"
+		go keepalive(ctx, ws, m, pingEvery, pingTimeout)
 		err = s.hub.ServeDaemon(ctx, m, dev)
 	} else {
+		go keepalive(ctx, ws, m, appPingEvery, appPingTimeout)
 		err = s.hub.ServeClient(ctx, m, dev)
 	}
 	m.closed(kind, err)
@@ -163,15 +169,15 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, machine bool) {
 }
 
 // keepalive pings the peer and drops it when pongs stop.
-func keepalive(ctx context.Context, ws *websocket.Conn, m *meter) {
-	t := time.NewTicker(pingEvery)
+func keepalive(ctx context.Context, ws *websocket.Conn, m *meter, every, timeout time.Duration) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			pctx, cancel := context.WithTimeout(ctx, pingTimeout)
+			pctx, cancel := context.WithTimeout(ctx, timeout)
 			sent := time.Now()
 			err := ws.Ping(pctx)
 			cancel()

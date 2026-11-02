@@ -103,3 +103,49 @@ func TestFrameBody(t *testing.T) {
 		t.Errorf("clipped %q", got)
 	}
 }
+
+// An app keeps one connection: a new one ends the old, which may be dead
+// and still count as in front.
+func TestNewerConnectionReplacesOlder(t *testing.T) {
+	h := newTestHub(t)
+	srv := httptest.NewServer(h.Handler())
+	defer srv.Close()
+	code, _ := h.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "phone", time.Minute)
+	got, _ := pairHTTP(t, srv.URL, code)
+	hello := func(platform string) (*websocket.Conn, chan error) {
+		ws := dialWS(t, srv.URL, "/v1/client", got.Token)
+		conn := protocol.NewConn(protocol.NewWebSocket(ws), &fakeDaemon{}, nil)
+		done := make(chan error, 1)
+		go func() { done <- conn.Run(context.Background()) }()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
+			ProtocolVersion: protocol.Version, Platform: platform, DeviceId: got.DeviceID,
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+		return ws, done
+	}
+
+	_, cli := hello("cli/darwin")
+	_, first := hello("ios")
+	select {
+	case err := <-cli:
+		t.Fatalf("a command line's connection ended: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_, second := hello("ios")
+	select {
+	case err := <-first:
+		if c := websocket.CloseStatus(err); c != websocket.StatusGoingAway {
+			t.Fatalf("older connection: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("older connection stays open")
+	}
+	select {
+	case err := <-second:
+		t.Fatalf("newer connection ended: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+}

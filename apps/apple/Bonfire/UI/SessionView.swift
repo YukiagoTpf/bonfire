@@ -38,6 +38,11 @@ struct SessionView: View {
     /// redraws while the agent works (F12).
     @State private var pickPhotos = false
     @State private var photos: [PhotosPickerItem] = []
+    /// When the user last looked at the session, from anywhere, as the
+    /// page opened: what finished after it is summed up above the box
+    /// until tapped away (docs/ui-research.md R20).
+    @State private var lastLooked: Int64
+    @State private var awayDismissed = false
     @Environment(\.scenePhase) private var phase
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
@@ -49,6 +54,7 @@ struct SessionView: View {
         self.onNewSession = onNewSession
         _model = State(initialValue: SessionModel(link: hub.link, key: key))
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
+        _lastLooked = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
@@ -147,6 +153,8 @@ struct SessionView: View {
             if new > old && nearBottom && !scrolling && !loadingEarlier { position.scrollTo(edge: .bottom) }
         }
         .scrollDismissesKeyboard(.interactively)
+        // A tap on the page, off any control, puts the keyboard away.
+        .onTapGesture { hideKeyboard() }
         .onChange(of: draft) { _, t in hub.editDraft(key, t) }
         // Edited later on another device: go on from there.
         .onChange(of: summary?.draft.editedAtMs) {
@@ -155,8 +163,26 @@ struct SessionView: View {
         }
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
-            Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                     session: summary, usage: usage, pickPhotos: $pickPhotos, photos: $photos)
+            VStack(spacing: 6) {
+                if let line = awayLine {
+                    Button { withAnimation(.snappy) { awayDismissed = true } } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath")
+                            Text(line).lineLimit(1)
+                            Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                        }
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .accessibilityHint("关掉")
+                    .transition(.blurReplace)
+                }
+                Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
+                         session: summary, usage: usage, pickPhotos: $pickPhotos, photos: $photos)
+            }
+            .animation(.snappy, value: awayLine)
         }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .overlay(alignment: .top) {
@@ -187,7 +213,7 @@ struct SessionView: View {
                 if running {
                     Button("终端", systemImage: "apple.terminal") { terminal = true }
                 }
-                if running || onNewSession != nil {
+                if running || onNewSession != nil || summary?.resumeCommand != nil {
                     Menu("会话菜单", systemImage: "ellipsis") {
                         if let onNewSession, let s = summary {
                             // A new tab beside this one; this session stays as it is.
@@ -201,6 +227,19 @@ struct SessionView: View {
                             Button("改动", systemImage: "plus.forwardslash.minus") { changes = true }
                             Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
                                 .disabled(state == .working)
+                        }
+                        // To go on with it in a terminal on the computer (docs/ui-research.md R20).
+                        if let cmd = summary?.resumeCommand {
+                            Section {
+                                Button("拷贝恢复命令", systemImage: "terminal") {
+                                    UIPasteboard.general.string = cmd
+                                    withAnimation(.smooth) { notice = ("已拷贝：\(cmd)", true) }
+                                    Task {
+                                        try? await Task.sleep(for: .seconds(3))
+                                        withAnimation(.smooth) { notice = nil }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -238,6 +277,20 @@ struct SessionView: View {
                 }
             }
         }
+    }
+
+    /// "离开期间做完 2 轮 · 改了 5 个文件": the turns that ended since the
+    /// user last looked, from anywhere (docs/ui-research.md R20). The
+    /// transcript's clock is the computer's; a few seconds of leeway.
+    private var awayLine: String? {
+        guard !awayDismissed, lastLooked > 0 else { return nil }
+        let done = model.turns.filter { !$0.abandoned && !isUnchanged($0) && $0.state != .running && $0.endedAtMs > lastLooked + 5000 }
+        guard !done.isEmpty else { return nil }
+        let files = Set(done.flatMap { $0.edits.map(\.path) })
+        var parts = ["做完 \(done.count) 轮"]
+        if !files.isEmpty { parts.append("改了 \(files.count) 个文件") }
+        if state == .working { parts.append("还在干活") }
+        return "离开期间" + parts.joined(separator: " · ")
     }
 
     private func end(closePane: Bool) {
@@ -353,6 +406,11 @@ struct SessionView: View {
             Text("还没有对话").font(.subheadline).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(24)
         }
     }
+}
+
+/// Puts the keyboard away, whichever field has it.
+@MainActor func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
 /// An answer quoted at the top of a reply: its start, in 「」.
@@ -498,7 +556,8 @@ private struct Composer: View {
                         }
                         HStack(alignment: .bottom, spacing: 10) {
                             addMenu
-                            TextField("发给 agent", text: $text, axis: .vertical)
+                            // While it works, what is sent waits its turn (docs/ui-research.md R20).
+                            TextField(working ? "补充说明（会排队发送）" : "发给 agent", text: $text, axis: .vertical)
                                 .lineLimit(1...8)
                                 // Not disabled while sending: that took the
                                 // keyboard away and brought it back (F5, F6).

@@ -797,19 +797,26 @@ const (
 	Refusal_REFUSAL_BUSY Refusal = 6
 	// Keys were pressed, but the change did not show.
 	Refusal_REFUSAL_NOT_CONFIRMED Refusal = 7
+	// The setting is fixed on the computer (Claude's effort by
+	// CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
+	Refusal_REFUSAL_PINNED Refusal = 80
+	// A resumed session is open already, in more than one pane.
+	Refusal_REFUSAL_OPEN_ELSEWHERE Refusal = 81
 )
 
 // Enum value maps for Refusal.
 var (
 	Refusal_name = map[int32]string{
-		0: "REFUSAL_UNSPECIFIED",
-		1: "REFUSAL_DIALOG_OPEN",
-		2: "REFUSAL_INPUT_DRAFT",
-		3: "REFUSAL_PANE_CHANGED",
-		4: "REFUSAL_SESSION_OFFLINE",
-		5: "REFUSAL_ENV_OFFLINE",
-		6: "REFUSAL_BUSY",
-		7: "REFUSAL_NOT_CONFIRMED",
+		0:  "REFUSAL_UNSPECIFIED",
+		1:  "REFUSAL_DIALOG_OPEN",
+		2:  "REFUSAL_INPUT_DRAFT",
+		3:  "REFUSAL_PANE_CHANGED",
+		4:  "REFUSAL_SESSION_OFFLINE",
+		5:  "REFUSAL_ENV_OFFLINE",
+		6:  "REFUSAL_BUSY",
+		7:  "REFUSAL_NOT_CONFIRMED",
+		80: "REFUSAL_PINNED",
+		81: "REFUSAL_OPEN_ELSEWHERE",
 	}
 	Refusal_value = map[string]int32{
 		"REFUSAL_UNSPECIFIED":     0,
@@ -820,6 +827,8 @@ var (
 		"REFUSAL_ENV_OFFLINE":     5,
 		"REFUSAL_BUSY":            6,
 		"REFUSAL_NOT_CONFIRMED":   7,
+		"REFUSAL_PINNED":          80,
+		"REFUSAL_OPEN_ELSEWHERE":  81,
 	}
 )
 
@@ -1635,8 +1644,9 @@ type SessionSummary struct {
 	// §6.7).
 	Background []*BackgroundTask `protobuf:"bytes,36,rep,name=background,proto3" json:"background,omitempty"`
 	// When the running turn started (Turn.started_at_ms); 0 when none runs
-	// or its start is not known. For "working for 4 minutes" outside the
-	// app (docs/protocol.md §13.4).
+	// or its start is not known. The apps sort working sessions by it, as it
+	// does not move with every update (docs/architecture.md §6.3); outside
+	// the app it says "working for 4 minutes" (docs/protocol.md §13.4).
 	TurnStartedAtMs int64  `protobuf:"varint,70,opt,name=turn_started_at_ms,json=turnStartedAtMs,proto3" json:"turn_started_at_ms,omitempty"`
 	Rev             uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields   protoimpl.UnknownFields
@@ -5169,7 +5179,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x14DELIVERY_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fDELIVERY_YES\x10\x01\x12\x11\n" +
 	"\rDELIVERY_NONE\x10\x02\x12\x14\n" +
-	"\x10DELIVERY_UNKNOWN\x10\x03*\xd1\x01\n" +
+	"\x10DELIVERY_UNKNOWN\x10\x03*\x81\x02\n" +
 	"\aRefusal\x12\x17\n" +
 	"\x13REFUSAL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13REFUSAL_DIALOG_OPEN\x10\x01\x12\x17\n" +
@@ -5178,7 +5188,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x17REFUSAL_SESSION_OFFLINE\x10\x04\x12\x17\n" +
 	"\x13REFUSAL_ENV_OFFLINE\x10\x05\x12\x10\n" +
 	"\fREFUSAL_BUSY\x10\x06\x12\x19\n" +
-	"\x15REFUSAL_NOT_CONFIRMED\x10\aBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
+	"\x15REFUSAL_NOT_CONFIRMED\x10\a\x12\x12\n" +
+	"\x0eREFUSAL_PINNED\x10P\x12\x1a\n" +
+	"\x16REFUSAL_OPEN_ELSEWHERE\x10QBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
 	file_bonfire_v1_types_proto_rawDescOnce sync.Once

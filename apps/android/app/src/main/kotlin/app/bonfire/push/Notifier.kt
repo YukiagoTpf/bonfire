@@ -142,6 +142,8 @@ object Notifier {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
         post(ctx, cardTag(ix), b)
+        // One notification per session (docs/protocol.md §13.2): the card takes the place of its "done".
+        NotificationManagerCompat.from(ctx).cancel(turnTag(hub, session), 0)
     }
 
     /** The buttons: plans need reading, and typed answers the app. */

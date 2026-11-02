@@ -220,7 +220,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 `fleet` 推的是**算好的结果**，客户端直接画：
 
 - 会话的统一状态（`needs_you` / `working` / …）；
-- 排序用的键；
+- 排序用的键。`turn_started_at_ms`：最近一轮开始的时间（`Turn.started_at_ms`），工作中的会话按它排，不随每次更新跳（`architecture.md` 第 6.3 节）；
 - 最后一句回答的前 200 字；
 - agent 正在做什么：`activity_kind`（工具种类，没在跑工具时不设）、`activity`（命令、路径、搜索词……）、`activity_since_ms`。来自它正在跑的那一轮（第 6.1 节），这一轮结束就清掉；
 - 正在跑的这一轮从什么时候开始：`turn_started_at_ms`（不知道、没在跑是 0）。给「已经跑了 4 分钟」用（第 13.4 节）；
@@ -539,6 +539,10 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `env_offline` | 那台机器的环境不在线 | |
 | `busy` | agent 正在工作（只有第 8.3 节的请求会回） | |
 | `not_confirmed` | 按了键，屏上没看到该有的变化（第 8.3 节） | |
+| `pinned` | 这个设置被电脑上定死了，改了也不生效：Claude 的强度被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 定住（第 8.3 节） | `message` 里写是哪个变量、什么值 |
+| `open_elsewhere` | 要恢复的会话已经在好几个窗格里开着，或者开着却要换启动参数恢复（第 8.3 节） | |
+
+带图的消息：Claude、Codex 把贴进去的图片路径换成附件要一会儿，回车有时被吃掉。daemon 发完 2 秒再读一次屏，输入框里还是刚发的那段字（去掉「[Image #1]」这样的标记，不管怎么折行），就再按一次回车；是别的字（电脑上有人在打）就不动（`ui-research.md` R18）。
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
 
@@ -576,9 +580,11 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
   - Pi：`--model <provider>/<模型>`、`--thinking`。
   - 三个值都只能是 120 字以内、不带空白和控制字符的词，否则回 `invalid`。
 - 恢复已结束的会话：也用 `StartSession`。用户在电脑上自己开的会话没有启动配置，`launcher` 留空时 daemon 按会话 id 前面的 agent 用它的第一个启动配置；带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`；daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 在新窗格里接着原来那条会话，会话 id 不变，所以它在原来的页上复活。
+  - 恢复之前 daemon 先现看一遍 herdr（`ui-research.md` R18）：这个会话已经在一个窗格里开着（比如刚在电脑上开的），就不再开第二份，直接回那个会话的摘要，App 接着往那里发；开在好几个窗格里、或者要带别的模型、强度、权限恢复，回 `refused`、`open_elsewhere`。两份 agent 写同一个对话记录会互相盖掉。
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
 - Claude 的做法：打开 `/effort`（滑杆）或 `/model`（列表），每按一次方向键读一次屏，确认到了目标再按 `s`，只用于这个会话（回车会存成用户的默认，不用）。选择器关掉、屏上出现「Set … (this session only)」才算成功，否则按 Esc 退出，回 `not_confirmed`。`ListModels` 读完列表就按 Esc。
+- Claude 的强度被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 定住时，`/effort` 照样说改好了，其实不生效。daemon 先看这个变量：进程的环境（macOS、Linux 能读到时），再看设置文件的 `env`（项目的 `.claude/settings.local.json`、`.claude/settings.json`，用户的 `settings.json`）。设了就不打 `/effort`，回 `refused`、`pinned`，App 如实告诉用户（`ui-research.md` R18）。
 - Claude 的权限模式：按一次 Shift+Tab 读一次底栏（「⏵⏵ accept edits on」「⏸ manual mode on」），到目标为止。这个会话能用的模式才在循环里，转一圈没有就回 `invalid`，这时正好回到原来的模式。Claude 要到下一条消息才把新模式写进对话记录，所以切成功后 daemon 在下一次 `ItemsReport` 的 `meta` 里直接报新模式。
 - Codex：带参数的 `/model <模型 id>`、`/model --reasoning=<强度>`，只改这个会话（不带参数打开的选择器会存成默认，不用）。Codex 回一行「• Model changed to gpt-6-luna medium for this session only」或「■ Reasoning level … is unavailable … Available: …」。换模型时 Codex 会把强度换成那个模型的默认值。模型列表读它的模型缓存（`models_cache.json`）。
 - Pi：`/model <provider>/<模型>`、`/thinking <级别>`，只改这个会话（选择器里按 Ctrl+S 才存成默认）。看底栏「deepseek-flash • high」确认；级别不支持时 Pi 报出能用的级别；模型名不对时 Pi 停在搜索框里，daemon 按 Esc 退出。模型列表读它的模型库（`models-store.json`），只有自己配过的服务商。
@@ -839,6 +845,19 @@ hub 发给 daemon 的请求：
 
 daemon 上的 inbox、图片缓存和 `shared/` 7 天后删。
 
+### 11.9 电脑前有没有人
+
+hub 推「做完了」之前问一下那台电脑（`architecture.md` 第 9.1 节）：
+
+| 消息 | 应答 | 说明 |
+| --- | --- | --- |
+| `InputIdleRequest{}` | `InputIdle{known, idle_ms}` | 键盘、鼠标多久没动了。是机器的，不是环境的：不带 `env_id`，Windows 上的 daemon 自己答，不转给 WSL 环境 |
+
+- macOS：IOKit 的 `HIDIdleTime`（`ioreg -c IOHIDSystem`）。
+- Windows：`GetLastInputInfo`，daemon 作为计划任务跑在用户的登录会话里。
+- Linux：不知道，回 `known: false`（服务器没人坐；桌面要会话自己配合）。
+- 旧的 daemon 回 `unsupported`，hub 当作不知道。
+
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 
 ### 12.1 socket 路径
@@ -917,6 +936,7 @@ daemon 启动 agent 时：
   - `turn_done`：一轮做完推不推。`always`、`long`（默认，只推耗时 `long_turn_seconds` 以上的，默认 120 秒）、`never`；
   - `mute_needs_you`：卡片不推；
   - `summary`：要摘要推送（第 13.4 节）。
+  - `push_at_computer`：电脑前有人时也推「做完了」。默认不推（`architecture.md` 第 9.1 节）。
 - 登记了推送、没静音卡片的设备，算「能回答」：hook 卡片不交回终端（`architecture.md` 第 8.2 节）。所以系统里关了 App 的通知时，App 要发 `UnregisterPush`。
 - App 每次连上都重新登记一次（token 会变、偏好会改）。连上时如果在后台，先发 `ClientState{false}`。
 - hub 配了 FCM 凭据才推 Android，配了 APNs 密钥才推 iOS。FCM 或 APNs 说 token 已失效时，hub 删掉这个登记。
@@ -925,9 +945,9 @@ daemon 启动 agent 时：
 
 | `kind` | 什么时候 |
 | --- | --- |
-| `needs_you` | 卡片变成待处理时立即推。一个会话在手机上只挂一条：这个会话已经有一条推出去、还没撤的，新卡片不再推 |
+| `needs_you` | 卡片变成待处理时立即推。一个会话在手机上只挂一条：这个会话已经有一条推出去、还没撤的，新卡片不再推。<br>有一台能回答的设备正在前台开着这个会话的页面时先不推：人已经看到了。没人开着这一页满 60 秒、卡片还在等，再推（`ui-research.md` R5） |
 | `dismiss` | 会话没有待处理的卡片了，撤掉它那一条（`ix` 是当初推的那张卡片）。在电脑上答掉的，等 3 秒再撤：读屏来的对话框一变（换到下一题、多打一个字）就是一张新卡片，3 秒内同一个会话又有新卡片，就当作同一件事，通知留着、不重推。会话里还有别的卡片时，挂着通知的那张在手机或别的设备上答掉了，撤掉它、给下一张推一条 |
-| `turn_done` | 一轮结束后等 60 秒。这期间有人看过（`seen_at` 不早于结束时间）、又开始干活、或者又结束了一轮，就不推 |
+| `turn_done` | 一轮结束后等 60 秒。这期间有人看过（`seen_at` 不早于结束时间）、又开始干活、或者又结束了一轮，就不推。<br>推之前问那台电脑键盘鼠标多久没动（第 11.9 节）：2 分钟内动过、而且是这一轮开始 15 秒以后动的，算电脑前有人，不推；设备偏好开了 `push_at_computer` 的照推 |
 
 ### 13.3 推送内容
 
@@ -949,6 +969,7 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 | `state`、`by` | `dismiss`：卡片的新状态；谁答的（设备名；电脑上答的是 `local`） |
 | `duration_ms` | `turn_done`：这一轮用了多久 |
 
+- 一个会话在手机上只留最新的一条：「需要你」到了，App 撤掉同一个会话还挂着的「做完了」。
 - collapse key：卡片和收起都是 `i:<卡片 id>`，所以手机离线时，收起会替换掉还没送到的卡片推送；一轮做完是 `t:<会话>`。
 - 有效期：卡片 30 分钟，一轮做完 1 小时。
 

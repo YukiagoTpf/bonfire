@@ -240,7 +240,7 @@ struct TurnView<B: View>: View {
                     }
                 case .work(let steps):
                     WorkGroup(steps: steps, cwd: cwd, items: items, expanded: open.contains(key(seg)),
-                              live: running && i == segs.count - 1) { toggle(seg, steps) }
+                              live: running && i == segs.count - 1, open: $open) { toggle(seg, steps) }
                     // What it sent to the phone, where it sent it.
                     let sent = t.shared.filter { seg.holds($0.seq) }
                     if !sent.isEmpty { AttachmentList(attachments: sent, alignment: .leading) }
@@ -406,6 +406,9 @@ private struct WorkGroup: View {
     let items: [UInt64: Item]
     let expanded: Bool
     let live: Bool
+    /// The page's open lines: its tool calls' too, which an update to the
+    /// turn would otherwise close (docs/ui-research.md R8).
+    @Binding var open: Set<String>
     let onToggle: () -> Void
 
     var body: some View {
@@ -442,6 +445,14 @@ private struct WorkGroup: View {
         }
     }
 
+    /// Whether a tool call is open, by its item's place in the session.
+    private func callOpen(_ seq: UInt64) -> Binding<Bool> {
+        let k = "call:\(seq)"
+        return Binding { open.contains(k) } set: { on in
+            if on { open.insert(k) } else { open.remove(k) }
+        }
+    }
+
     @ViewBuilder private var calls: some View {
         let from = steps.first?.seqFrom ?? 0, to = max(from, steps.last?.seqTo ?? 0)
         let inGroup = (from...to).compactMap { items[$0] }
@@ -453,7 +464,7 @@ private struct WorkGroup: View {
         if inGroup.isEmpty { ProgressView().controlSize(.small) }
         ForEach(inGroup.filter { !paired.contains($0.seq) }, id: \.seq) { it in
             if it.kind == .toolUse {
-                ToolCall(use: it, result: results[it.toolUseID], cwd: cwd)
+                ToolCall(use: it, result: results[it.toolUseID], cwd: cwd, open: callOpen(it.seq))
             } else if it.kind == .image && !it.image.blobID.isEmpty {
                 BlobImage(image: Attachment(it.image), height: 100, set: images)
             } else {
@@ -469,7 +480,7 @@ private struct ToolCall: View {
     let use: Item
     let result: Item?
     let cwd: String
-    @State private var open = false
+    @Binding var open: Bool
 
     var body: some View {
         let failed = result?.isError == true

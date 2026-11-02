@@ -270,7 +270,7 @@ fun TurnView(
                     scope.launch { loadItems(seg.step.seq_from, seg.step.seq_from) }
                 }
                 is Segment.Work -> {
-                    WorkGroup(seg, cwd, items, open[t.turn_id + seg.key] == true, live = running && i == segs.lastIndex) { toggle(seg) }
+                    WorkGroup(seg, cwd, items, open[t.turn_id + seg.key] == true, live = running && i == segs.lastIndex, open = open) { toggle(seg) }
                     // What it sent to the phone, where it sent it.
                     val sent = t.shared.filter { seg.holds(it.seq) }
                     if (sent.isNotEmpty()) AttachmentList(sent, end = false)
@@ -401,7 +401,13 @@ private fun SmallAction(icon: ImageVector, description: String, onClick: () -> U
  * opening on its steps along a thin rule.
  */
 @Composable
-private fun WorkGroup(w: Segment.Work, cwd: String, items: Map<Long, Item>, expanded: Boolean, live: Boolean, onToggle: () -> Unit) {
+private fun WorkGroup(
+    w: Segment.Work, cwd: String, items: Map<Long, Item>, expanded: Boolean, live: Boolean,
+    // The page's open lines: its tool calls' too, which an update to the turn would otherwise close
+    // (docs/ui-research.md R8).
+    open: MutableMap<String, Boolean>,
+    onToggle: () -> Unit,
+) {
     val p = palette
     val tally = remember(w) { Tally(w.steps) }
     val chevron by animateFloatAsState(if (expanded) 90f else 0f, Motion.snappy(), label = "chevron")
@@ -448,7 +454,8 @@ private fun WorkGroup(w: Segment.Work, cwd: String, items: Map<Long, Item>, expa
                         if (it.kind == ItemKind.ITEM_KIND_TOOL_USE) {
                             val r = results[it.tool_use_id]
                             if (r != null) paired += r.seq
-                            ToolCall(it, r, cwd)
+                            val k = "call:${it.seq}"
+                            ToolCall(it, r, cwd, open[k] == true) { open[k] = open[k] != true }
                         } else if (it.kind == ItemKind.ITEM_KIND_IMAGE && it.image?.blob_id?.isNotEmpty() == true) {
                             BlobImage(it.image!!.toAttachment(), 100.dp, set = images)
                         } else if (it.seq !in paired) {
@@ -466,16 +473,15 @@ private fun WorkGroup(w: Segment.Work, cwd: String, items: Map<Long, Item>, expa
  * how long it took. Opening it shows its input and output.
  */
 @Composable
-private fun ToolCall(use: Item, result: Item?, cwd: String) {
+private fun ToolCall(use: Item, result: Item?, cwd: String, open: Boolean, onToggle: () -> Unit) {
     val p = palette
-    var open by remember { mutableStateOf(false) }
     val failed = result?.is_error == true
     // Commands' output is worth a glance; a file's content is not, nor an
     // edit's "updated successfully" under its diff.
     val showResult = failed || (use.tool_kind == ToolKind.TOOL_KIND_RUN && result != null) || (open && use.diff.isEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(
-            Modifier.clip(RoundedCornerShape(Radius.badge)).clickable { open = !open }.padding(vertical = 2.dp),
+            Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onToggle).padding(vertical = 2.dp),
             verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Icon(toolIcon(use.tool_kind), null, tint = p.textSecondary, modifier = Modifier.padding(top = 2.dp).size(14.dp))

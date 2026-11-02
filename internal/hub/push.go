@@ -146,6 +146,9 @@ type pusher struct {
 	cards map[string]map[string]bool
 	shown map[string]string
 	held  map[string]*heldDismiss
+	// Per session: cards held back while someone has it open
+	// (push_watched.go).
+	watched map[string]*watchedHold
 }
 
 // heldDismiss is a take-down waiting for cardSettle.
@@ -174,7 +177,8 @@ func (h *Hub) runPusher(ctx context.Context) {
 	h.refreshPushable()
 	p := &pusher{h: h, in: make(chan *pb.FleetUpdate, pushQueue), ixs: map[string]*pb.Interaction{},
 		sessions: map[string]*pb.SessionSummary{}, machines: map[string]string{}, timers: map[string]*time.Timer{},
-		cards: map[string]map[string]bool{}, shown: map[string]string{}, held: map[string]*heldDismiss{}}
+		cards: map[string]map[string]bool{}, shown: map[string]string{}, held: map[string]*heldDismiss{},
+		watched: map[string]*watchedHold{}}
 	if err := h.subscribeFleet(p, 0); err != nil {
 		h.log.Error("push: following the fleet failed", "err", err)
 		return
@@ -190,6 +194,7 @@ func (h *Hub) runPusher(ctx context.Context) {
 			for _, d := range p.held {
 				d.t.Stop()
 			}
+			p.stopWatchedLocked()
 			p.mu.Unlock()
 			return
 		case u := <-p.in:
@@ -207,6 +212,7 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 		p.ixs = map[string]*pb.Interaction{}
 		p.sessions = map[string]*pb.SessionSummary{}
 		p.cards, p.shown = map[string]map[string]bool{}, map[string]string{}
+		p.stopWatchedLocked()
 	}
 	for _, m := range u.Machines {
 		p.machines[m.MachineId] = m.Name
@@ -272,6 +278,9 @@ func (p *pusher) cardOpened(ix *pb.Interaction, push bool) {
 	}
 	push = push && p.shown[key] == ""
 	p.mu.Unlock()
+	if push && p.holdWhileWatched(key, ix) {
+		return
+	}
 	if push && p.needsYou(ix) > 0 {
 		p.mu.Lock()
 		if p.shown[key] == "" {
@@ -381,23 +390,33 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 	data["text"] = clip(plain(sum.LastText))
 	data["duration_ms"] = strconv.FormatInt(sum.LastTurnDurationMs, 10)
 	dur := time.Duration(sum.LastTurnDurationMs) * time.Millisecond
+	inUse := p.h.computerInUseOnce(sum)
 	p.send(PushMessage{Data: data, CollapseKey: "t:" + key, TTL: turnTTL}, func(t PushTarget) bool {
 		prefs := t.Prefs
 		if p.h.atComputer(t.DeviceID) {
 			return false // its owner went back to the computer (handoff.go)
 		}
-		switch prefs.GetTurnDone() {
-		case pb.TurnDonePush_TURN_DONE_PUSH_NEVER:
+		if !wantsTurnDone(prefs, dur) {
 			return false
-		case pb.TurnDonePush_TURN_DONE_PUSH_ALWAYS:
-			return true
 		}
-		long := defaultLongTurn
-		if s := prefs.GetLongTurnSeconds(); s > 0 {
-			long = time.Duration(s) * time.Second
-		}
-		return dur >= long
+		// Someone uses the computer the session runs on (presence.go).
+		return prefs.GetPushAtComputer() || !inUse()
 	})
+}
+
+// wantsTurnDone tells whether a device's prefs ask for a turn of dur.
+func wantsTurnDone(prefs *pb.PushPrefs, dur time.Duration) bool {
+	switch prefs.GetTurnDone() {
+	case pb.TurnDonePush_TURN_DONE_PUSH_NEVER:
+		return false
+	case pb.TurnDonePush_TURN_DONE_PUSH_ALWAYS:
+		return true
+	}
+	long := defaultLongTurn
+	if s := prefs.GetLongTurnSeconds(); s > 0 {
+		long = time.Duration(s) * time.Second
+	}
+	return dur >= long
 }
 
 // base is what every push about a session carries.

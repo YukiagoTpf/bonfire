@@ -524,6 +524,9 @@ message PushPrefs {
   // phone's live notification, widget and tile (docs/protocol.md §13.4).
   // FCM only; the hub announces them with the "summary_push" capability.
   bool summary = 70;
+  // "Done" pushes even while someone uses the session's computer; by
+  // default the hub holds them then (docs/architecture.md §9.1).
+  bool push_at_computer = 80;
 }
 
 // Registers this device's push token, replacing any earlier one. Replied

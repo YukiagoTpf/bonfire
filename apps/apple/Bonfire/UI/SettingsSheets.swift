@@ -32,6 +32,13 @@ struct NotifySettingsSheet: View {
                 } footer: {
                     Text("看过的不会再通知；App 开着时也不通知。")
                 }
+                if settings.turnDone != .never {
+                    Section {
+                        Toggle("电脑前有人时也通知", isOn: $settings.atComputer)
+                    } footer: {
+                        Text("关着时，那台电脑的键盘、鼠标 2 分钟内动过，就不通知「做完了」。")
+                    }
+                }
             }
             .navigationTitle("通知")
             .navigationBarTitleDisplayMode(.inline)
@@ -42,6 +49,7 @@ struct NotifySettingsSheet: View {
             }
             .onChange(of: settings.cards) { onChange() }
             .onChange(of: settings.turnDone) { onChange() }
+            .onChange(of: settings.atComputer) { onChange() }
         }
         .presentationDetents([.medium, .large])
     }

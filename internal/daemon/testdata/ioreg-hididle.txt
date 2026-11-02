@@ -1,0 +1,13 @@
++-o IOHIDSystem  <class IOHIDSystem, id 0x100000643, registered, matched, active, busy 0 (211 ms), retain 16>
+    {
+      "IOClass" = "IOHIDSystem"
+      "HIDScrollCountMaxTimeDeltaBetween" = 600
+      "IOPersonalityPublisher" = "com.apple.iokit.IOHIDFamily"
+      "IOProviderClass" = "IOResources"
+      "HIDIdleTime" = 168044787500
+      "HIDScrollCountIgnoreMomentumScrolls" = Yes
+      "VendorID" = 1452
+      "CursorState" = {}
+      "HIDPowerOnDelayNS" = 500000000
+      "HIDScrollCountMax" = 2000
+    }

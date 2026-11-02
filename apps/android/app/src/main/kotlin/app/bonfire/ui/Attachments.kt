@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -184,17 +185,19 @@ fun BlobImage(a: Attachment, height: Dp, set: List<Attachment> = emptyList()) {
     val thumb by produceState<Result<ImageBitmap>?>(null, a.blob_id, src) {
         value = if (src == null || a.blob_id.isEmpty()) Result.failure(IllegalStateException()) else runCatching { Files.thumbnail(src, a, px) }
     }
+    val viewer = LocalImageViewer.current
     var viewing by remember { mutableStateOf<List<Attachment>?>(null) }
     val width = if (a.width > 0 && a.height > 0) minOf(height * (a.width.toFloat() / a.height), height * 1.8f) else height
     Box(
         Modifier.size(width, height).clip(RoundedCornerShape(Radius.bubble)).background(palette.card)
             .clickable(enabled = thumb?.isSuccess == true) {
                 val page = gallery?.invoke().orEmpty()
-                viewing = when {
+                val all = when {
                     page.any { it.blob_id == a.blob_id } -> page
                     set.any { it.blob_id == a.blob_id } -> set
                     else -> listOf(a)
                 }
+                if (viewer != null) viewer(all, all.indexOfFirst { it.blob_id == a.blob_id }.coerceAtLeast(0)) else viewing = all
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -206,6 +209,23 @@ fun BlobImage(a: Attachment, height: Dp, set: List<Attachment> = emptyList()) {
         }
     }
     viewing?.let { all -> if (src != null) ImageViewer(src, all, all.indexOfFirst { it.blob_id == a.blob_id }.coerceAtLeast(0)) { viewing = null } }
+}
+
+/**
+ * Opens images full screen from the page rather than from the row that
+ * shows them: an update that rebuilds the row would close the viewer
+ * (docs/ui-research.md R8). Null outside a page that holds one.
+ */
+val LocalImageViewer = staticCompositionLocalOf<((List<Attachment>, Int) -> Unit)?> { null }
+
+/** Holds the full-screen images of what [content] shows. */
+@Composable
+fun ImageViewerHost(content: @Composable () -> Unit) {
+    val src = LocalBlobSource.current
+    var viewing by remember { mutableStateOf<Pair<List<Attachment>, Int>?>(null) }
+    val open = remember { { all: List<Attachment>, at: Int -> viewing = all to at } }
+    CompositionLocalProvider(LocalImageViewer provides open) { content() }
+    viewing?.let { (all, at) -> if (src != null) ImageViewer(src, all, at) { viewing = null } }
 }
 
 /**
@@ -372,6 +392,7 @@ fun NamedFiles(paths: List<String>) {
     var failed by remember { mutableStateOf(mapOf<String, String>()) }
     var viewing by remember { mutableStateOf<Attachment?>(null) }
     var playing by remember { mutableStateOf<Attachment?>(null) }
+    val viewer = LocalImageViewer.current
     LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         items(paths, key = { it }) { path ->
             val error = failed[path]
@@ -384,7 +405,7 @@ fun NamedFiles(paths: List<String>) {
                             runCatching {
                                 val a = Files.fetch(src, path)
                                 when {
-                                    a.mime.startsWith("image/") -> viewing = a
+                                    a.mime.startsWith("image/") -> viewer?.invoke(listOf(a), 0) ?: run { viewing = a }
                                     a.mime.startsWith("video/") -> playing = a
                                     else -> openFile(context, Files.file(src, a), a.mime)
                                 }

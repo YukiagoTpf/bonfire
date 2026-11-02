@@ -5,6 +5,8 @@ import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +61,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -133,9 +137,25 @@ private val TextStart = RowPadH + DotColumn + 12.dp
  */
 @Composable
 fun HomeScreen(
-    hubs: Hubs, updater: Updater, states: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: ((NewSessionSeed) -> Unit)?,
+    hubs: Hubs, updater: Updater, live: List<HubState>, onOpen: OpenSession, onAddHub: () -> Unit, onNewSession: ((NewSessionSeed) -> Unit)?,
     selected: String? = null, showFilter: SessionFilter? = null, onFilterShown: () -> Unit = {},
 ) {
+    val listState = rememberLazyListState()
+    // Hands on the list: what it showed when a finger came on it holds while the finger is there, while the
+    // list still scrolls and for 1.5 seconds after; then what came meanwhile, in one go (docs/ui-research.md R8).
+    var touching by remember { mutableStateOf(false) }
+    val latest by rememberUpdatedState(live)
+    var held by remember { mutableStateOf<List<HubState>?>(null) }
+    val busy = touching || listState.isScrollInProgress
+    LaunchedEffect(busy) {
+        if (busy) {
+            if (held == null) held = latest
+        } else if (held != null) {
+            delay(1_500)
+            held = null
+        }
+    }
+    val states = held ?: live
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -167,7 +187,6 @@ fun HomeScreen(
 
     // Cards of hubs in reach: the others' cannot be answered.
     val cards = states.filter { !it.stale(now) }.flatMap { h -> h.fleet.pending.map { h to it } }
-    val listState = rememberLazyListState()
     // Asked for from outside the app (the widget, the tile): that filter, from the top.
     LaunchedEffect(showFilter) {
         if (showFilter == null) return@LaunchedEffect
@@ -186,7 +205,18 @@ fun HomeScreen(
 
     Box(Modifier.fillMaxSize().background(p.page), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            Modifier.widthIn(max = 720.dp).fillMaxSize(), state = listState,
+            Modifier.widthIn(max = 720.dp).fillMaxSize().pointerInput(Unit) {
+                // Watches fingers without taking them: rows and the list still get theirs.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    touching = true
+                    do {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (e.changes.any { it.pressed })
+                    touching = false
+                }
+            },
+            state = listState,
             contentPadding = PaddingValues(start = Space.xl, end = Space.xl, bottom = Space.xxxl),
         ) {
             item(key = "header") {

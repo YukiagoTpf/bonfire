@@ -76,12 +76,20 @@ data class Fleet(
             .filter { it.state == InteractionState.INTERACTION_STATE_PENDING }
             .sortedBy { it.created_at_ms }
 
-    /** Sessions in list order (docs/architecture.md §6.3). */
+    /**
+     * Sessions in list order (docs/architecture.md §6.3). Working ones go by
+     * when their turn started, which stays put while they work
+     * (docs/ui-research.md R8).
+     */
     fun sortedSessions(): List<SessionSummary> =
-        sessions.values.sortedWith(compareBy<SessionSummary> { stateRank(it.state) }.thenByDescending { it.updated_at_ms })
+        sessions.values.sortedWith(compareBy<SessionSummary> { stateRank(it.state) }.thenByDescending { sortTime(it) })
 
     fun session(key: String): SessionSummary? = sessions[key]
 }
+
+/** When a working session's turn started (its last update from a hub too old to say); else its last update. */
+private fun sortTime(s: SessionSummary): Long =
+    if (s.state == SessionState.SESSION_STATE_WORKING && s.turn_started_at_ms > 0) s.turn_started_at_ms else s.updated_at_ms
 
 /** Needs you → unread → working → idle → unknown → offline. */
 fun stateRank(s: SessionState): Int = when (s) {

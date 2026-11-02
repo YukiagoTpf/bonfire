@@ -721,6 +721,23 @@ func (e *Env) send(ctx context.Context, up Uplink, evs ...*pb.Envelope) {
 	}
 }
 
+// refresh looks at the host now, rather than at the next tick, and waits
+// for it.
+func (e *Env) refresh(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
+	e.do(ctx, func() { e.reconcile(ctx) })
+}
+
+const refreshTimeout = 5 * time.Second
+
+// ambiguousSession tells a session seen in more than one pane.
+func (e *Env) ambiguousSession(sessionID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.ambiguous[sessionID]
+}
+
 // lookup returns a copy of what actions need to know about a session.
 func (e *Env) lookup(sessionID string) (paneID string, ad agent.Adapter, ident *agent.Identity, live bool) {
 	e.mu.Lock()

@@ -83,6 +83,15 @@ CREATE TABLE IF NOT EXISTS push_targets (
   updated_ms INTEGER NOT NULL,
   sandbox INTEGER NOT NULL DEFAULT 0
 );
+-- iPhones' Live Activity tokens, one row per device (live_activity.go).
+CREATE TABLE IF NOT EXISTS live_activities (
+  device_id TEXT PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  sandbox INTEGER NOT NULL DEFAULT 0,
+  start_token TEXT NOT NULL DEFAULT '',
+  update_token TEXT NOT NULL DEFAULT '',
+  updated_ms INTEGER NOT NULL
+);
 `
 
 // columns added after a table was first made: table, column, definition.

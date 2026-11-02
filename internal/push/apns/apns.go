@@ -92,7 +92,7 @@ type Notification struct {
 	// The app's bundle id.
 	Topic   string
 	Sandbox bool
-	// "alert" or "background".
+	// "alert", "background" or "liveactivity".
 	PushType string
 	// 10: now; 5: when it suits the phone (required for background).
 	Priority   int

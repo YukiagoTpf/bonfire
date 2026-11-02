@@ -6,3 +6,5 @@ Signing.xcconfig
 Bonfire/Info.plist
 Notify/Info.plist
 Bonfire/Bonfire.entitlements
+Widgets/Info.plist
+Widgets/BonfireWidgets.entitlements

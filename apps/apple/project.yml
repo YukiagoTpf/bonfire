@@ -29,11 +29,14 @@ targets:
     dependencies:
       - package: SwiftProtobuf
       - target: BonfireNotify
+      - target: BonfireWidgets
     # Development signing; exporting for Ad Hoc turns it into production.
+    # The App Group is where the app leaves the widgets' snapshot (docs/m4.md).
     entitlements:
       path: Bonfire/Bonfire.entitlements
       properties:
         aps-environment: development
+        com.apple.security.application-groups: [group.$(BONFIRE_BUNDLE_ID)]
     info:
       path: Bonfire/Info.plist
       properties:
@@ -55,6 +58,11 @@ targets:
             CFBundleURLSchemes: [bonfire]
         # A dismiss push wakes the app to take a card's notification down.
         UIBackgroundModes: [remote-notification]
+        # One Live Activity for the whole phone, kept by a hub in the
+        # background (docs/protocol.md §13.4).
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        BonfireAppGroup: group.$(BONFIRE_BUNDLE_ID)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BONFIRE_BUNDLE_ID)
@@ -83,6 +91,32 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BONFIRE_BUNDLE_ID).notify
+        CODE_SIGN_STYLE: Automatic
+  # The sessions widgets and the Live Activity's look (docs/m4.md). They read
+  # what the app leaves in the App Group; a hub's pushes go to the activity.
+  BonfireWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared
+    entitlements:
+      path: Widgets/BonfireWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(BONFIRE_BUNDLE_ID)]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Bonfire
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BonfireAppGroup: group.$(BONFIRE_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BONFIRE_BUNDLE_ID).widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
   BonfireTests:
     type: bundle.unit-test

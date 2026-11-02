@@ -264,6 +264,8 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return okReply(h.registerPush(c.dev, b.RegisterPush))
 	case *pb.Envelope_UnregisterPush:
 		return okReply(h.unregisterPush(c.dev))
+	case *pb.Envelope_RegisterLiveActivity:
+		return okReply(h.registerLiveActivity(c.dev, b.RegisterLiveActivity))
 	case *pb.Envelope_TerminalControl:
 		st, err := h.terminalControl(c, c.dev, b.TerminalControl)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
@@ -296,9 +298,13 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
+	caps := []string{protocol.CapTerminal}
+	if h.liveActivitySender() != nil {
+		caps = append(caps, protocol.CapLiveActivity)
+	}
 	return &pb.Envelope{Body: &pb.Envelope_Welcome{Welcome: &pb.Welcome{
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
-		Capabilities: append([]string{protocol.CapTerminal}, h.summaryCaps()...),
+		Capabilities: append(caps, h.summaryCaps()...),
 	}}}, nil
 }
 

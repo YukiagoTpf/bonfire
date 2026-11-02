@@ -15,6 +15,9 @@ const (
 	// The hub sends summary pushes to Android phones that ask
 	// (PushPrefs.summary, §13.4).
 	CapSummaryPush = "summary_push"
+	// The hub keeps the iPhone's Live Activity up to date over APNs
+	// (§13.5): RegisterLiveActivity.
+	CapLiveActivity = "live_activity"
 )
 
 // HasCap reports whether a capability list contains c.

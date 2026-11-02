@@ -4,6 +4,7 @@ package bonfire.v1;
 
 import "bonfire/v1/client.proto";
 import "bonfire/v1/daemon.proto";
+import "bonfire/v1/live_activity.proto";
 import "bonfire/v1/terminal.proto";
 import "bonfire/v1/tunnel.proto";
 import "bonfire/v1/types.proto";
@@ -125,6 +126,8 @@ message Envelope {
     TunnelAck tunnel_ack = 643;
     TunnelClose tunnel_close = 644;
 
+    // The iPhone's Live Activity (live_activity.proto).
+    RegisterLiveActivity register_live_activity = 740;
     InputIdleRequest input_idle_request = 760;
     InputIdle input_idle = 761;
   }

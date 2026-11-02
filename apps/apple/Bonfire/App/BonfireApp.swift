@@ -29,6 +29,7 @@ struct BonfireApp: App {
             case .active:
                 endBackgroundTask()
                 hubs.setForeground(true)
+                app.glances.setForeground(true)
                 // Notifications may have been turned on or off in Settings.
                 if !hubs.hubs.isEmpty {
                     Task {
@@ -39,6 +40,7 @@ struct BonfireApp: App {
             case .background:
                 Drafts.flush()
                 hubs.setForeground(false)
+                app.glances.setForeground(false)
                 lingerThenDisconnect()
             default:
                 break

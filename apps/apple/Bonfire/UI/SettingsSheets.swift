@@ -39,6 +39,17 @@ struct NotifySettingsSheet: View {
                         Text("关着时，那台电脑的键盘、鼠标 2 分钟内动过，就不通知「做完了」。")
                     }
                 }
+                // The Live Activity (docs/m4.md): its own switch in Settings.
+                Section {
+                    Toggle("锁屏和灵动岛上的实时活动", isOn: $settings.liveActivity)
+                    if settings.activitiesDenied {
+                        Button("在设置里打开 Bonfire 的实时活动", systemImage: "gear") {
+                            if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) }
+                        }
+                    }
+                } footer: {
+                    Text("有 agent 在干活或等你时显示几个会话和它们在做什么；都停下几分钟后收起。")
+                }
             }
             .navigationTitle("通知")
             .navigationBarTitleDisplayMode(.inline)

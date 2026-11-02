@@ -130,6 +130,7 @@ type Envelope struct {
 	//	*Envelope_TunnelData
 	//	*Envelope_TunnelAck
 	//	*Envelope_TunnelClose
+	//	*Envelope_RegisterLiveActivity
 	//	*Envelope_InputIdleRequest
 	//	*Envelope_InputIdle
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
@@ -1003,6 +1004,15 @@ func (x *Envelope) GetTunnelClose() *TunnelClose {
 	return nil
 }
 
+func (x *Envelope) GetRegisterLiveActivity() *RegisterLiveActivity {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RegisterLiveActivity); ok {
+			return x.RegisterLiveActivity
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetInputIdleRequest() *InputIdleRequest {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_InputIdleRequest); ok {
@@ -1381,6 +1391,11 @@ type Envelope_TunnelClose struct {
 	TunnelClose *TunnelClose `protobuf:"bytes,644,opt,name=tunnel_close,json=tunnelClose,proto3,oneof"`
 }
 
+type Envelope_RegisterLiveActivity struct {
+	// The iPhone's Live Activity (live_activity.proto).
+	RegisterLiveActivity *RegisterLiveActivity `protobuf:"bytes,740,opt,name=register_live_activity,json=registerLiveActivity,proto3,oneof"`
+}
+
 type Envelope_InputIdleRequest struct {
 	InputIdleRequest *InputIdleRequest `protobuf:"bytes,760,opt,name=input_idle_request,json=inputIdleRequest,proto3,oneof"`
 }
@@ -1567,6 +1582,8 @@ func (*Envelope_TunnelAck) isEnvelope_Body() {}
 
 func (*Envelope_TunnelClose) isEnvelope_Body() {}
 
+func (*Envelope_RegisterLiveActivity) isEnvelope_Body() {}
+
 func (*Envelope_InputIdleRequest) isEnvelope_Body() {}
 
 func (*Envelope_InputIdle) isEnvelope_Body() {}
@@ -1576,7 +1593,7 @@ var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\xb6.\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\x91/\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -1690,7 +1707,8 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"tunnelData\x127\n" +
 	"\n" +
 	"tunnel_ack\x18\x83\x05 \x01(\v2\x15.bonfire.v1.TunnelAckH\x00R\ttunnelAck\x12=\n" +
-	"\ftunnel_close\x18\x84\x05 \x01(\v2\x17.bonfire.v1.TunnelCloseH\x00R\vtunnelClose\x12M\n" +
+	"\ftunnel_close\x18\x84\x05 \x01(\v2\x17.bonfire.v1.TunnelCloseH\x00R\vtunnelClose\x12Y\n" +
+	"\x16register_live_activity\x18\xe4\x05 \x01(\v2 .bonfire.v1.RegisterLiveActivityH\x00R\x14registerLiveActivity\x12M\n" +
 	"\x12input_idle_request\x18\xf8\x05 \x01(\v2\x1c.bonfire.v1.InputIdleRequestH\x00R\x10inputIdleRequest\x127\n" +
 	"\n" +
 	"input_idle\x18\xf9\x05 \x01(\v2\x15.bonfire.v1.InputIdleH\x00R\tinputIdleB\x06\n" +
@@ -1710,99 +1728,100 @@ func file_bonfire_v1_envelope_proto_rawDescGZIP() []byte {
 
 var file_bonfire_v1_envelope_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_bonfire_v1_envelope_proto_goTypes = []any{
-	(*Envelope)(nil),           // 0: bonfire.v1.Envelope
-	(*Error)(nil),              // 1: bonfire.v1.Error
-	(*ClientHello)(nil),        // 2: bonfire.v1.ClientHello
-	(*Welcome)(nil),            // 3: bonfire.v1.Welcome
-	(*DaemonHello)(nil),        // 4: bonfire.v1.DaemonHello
-	(*DaemonWelcome)(nil),      // 5: bonfire.v1.DaemonWelcome
-	(*Ok)(nil),                 // 6: bonfire.v1.Ok
-	(*Subscribe)(nil),          // 7: bonfire.v1.Subscribe
-	(*Unsubscribe)(nil),        // 8: bonfire.v1.Unsubscribe
-	(*FleetUpdate)(nil),        // 9: bonfire.v1.FleetUpdate
-	(*SessionSnapshot)(nil),    // 10: bonfire.v1.SessionSnapshot
-	(*SessionItems)(nil),       // 11: bonfire.v1.SessionItems
-	(*TurnUpdate)(nil),         // 12: bonfire.v1.TurnUpdate
-	(*LiveTail)(nil),           // 13: bonfire.v1.LiveTail
-	(*TurnsPageRequest)(nil),   // 14: bonfire.v1.TurnsPageRequest
-	(*TurnsPage)(nil),          // 15: bonfire.v1.TurnsPage
-	(*ItemsRequest)(nil),       // 16: bonfire.v1.ItemsRequest
-	(*ItemsPage)(nil),          // 17: bonfire.v1.ItemsPage
-	(*ItemFullRequest)(nil),    // 18: bonfire.v1.ItemFullRequest
-	(*Item)(nil),               // 19: bonfire.v1.Item
-	(*StartSession)(nil),       // 20: bonfire.v1.StartSession
-	(*SessionSummary)(nil),     // 21: bonfire.v1.SessionSummary
-	(*SendMessage)(nil),        // 22: bonfire.v1.SendMessage
-	(*SendResult)(nil),         // 23: bonfire.v1.SendResult
-	(*SendKeys)(nil),           // 24: bonfire.v1.SendKeys
-	(*Interrupt)(nil),          // 25: bonfire.v1.Interrupt
-	(*ResolveInteraction)(nil), // 26: bonfire.v1.ResolveInteraction
-	(*MarkSeen)(nil),           // 27: bonfire.v1.MarkSeen
-	(*ReadScreen)(nil),         // 28: bonfire.v1.ReadScreen
-	(*Screen)(nil),             // 29: bonfire.v1.Screen
-	(*ListLaunchers)(nil),      // 30: bonfire.v1.ListLaunchers
-	(*LauncherList)(nil),       // 31: bonfire.v1.LauncherList
-	(*SetSessionOptions)(nil),  // 32: bonfire.v1.SetSessionOptions
-	(*Compact)(nil),            // 33: bonfire.v1.Compact
-	(*ListModels)(nil),         // 34: bonfire.v1.ListModels
-	(*ModelList)(nil),          // 35: bonfire.v1.ModelList
-	(*NewConversation)(nil),    // 36: bonfire.v1.NewConversation
-	(*EndSession)(nil),         // 37: bonfire.v1.EndSession
-	(*FetchFile)(nil),          // 38: bonfire.v1.FetchFile
-	(*Attachment)(nil),         // 39: bonfire.v1.Attachment
-	(*RegisterPush)(nil),       // 40: bonfire.v1.RegisterPush
-	(*UnregisterPush)(nil),     // 41: bonfire.v1.UnregisterPush
-	(*ClientState)(nil),        // 42: bonfire.v1.ClientState
-	(*ListCommands)(nil),       // 43: bonfire.v1.ListCommands
-	(*CommandList)(nil),        // 44: bonfire.v1.CommandList
-	(*ListChanges)(nil),        // 45: bonfire.v1.ListChanges
-	(*ChangeList)(nil),         // 46: bonfire.v1.ChangeList
-	(*ListFiles)(nil),          // 47: bonfire.v1.ListFiles
-	(*FileList)(nil),           // 48: bonfire.v1.FileList
-	(*SaveDraft)(nil),          // 49: bonfire.v1.SaveDraft
-	(*ReturnToComputer)(nil),   // 50: bonfire.v1.ReturnToComputer
-	(*ReturnedToComputer)(nil), // 51: bonfire.v1.ReturnedToComputer
-	(*UpdateMachine)(nil),      // 52: bonfire.v1.UpdateMachine
-	(*UpdateStarted)(nil),      // 53: bonfire.v1.UpdateStarted
-	(*QueueAction)(nil),        // 54: bonfire.v1.QueueAction
-	(*QueueActionResult)(nil),  // 55: bonfire.v1.QueueActionResult
-	(*Rewind)(nil),             // 56: bonfire.v1.Rewind
-	(*Rewound)(nil),            // 57: bonfire.v1.Rewound
-	(*EnvUpdate)(nil),          // 58: bonfire.v1.EnvUpdate
-	(*SessionsReport)(nil),     // 59: bonfire.v1.SessionsReport
-	(*ItemsReport)(nil),        // 60: bonfire.v1.ItemsReport
-	(*ItemsAck)(nil),           // 61: bonfire.v1.ItemsAck
-	(*InteractionOpened)(nil),  // 62: bonfire.v1.InteractionOpened
-	(*InteractionClosed)(nil),  // 63: bonfire.v1.InteractionClosed
-	(*PaneSeen)(nil),           // 64: bonfire.v1.PaneSeen
-	(*UsageReport)(nil),        // 65: bonfire.v1.UsageReport
-	(*SourceItemsRequest)(nil), // 66: bonfire.v1.SourceItemsRequest
-	(*SourceItemsPage)(nil),    // 67: bonfire.v1.SourceItemsPage
-	(*SourceItemFull)(nil),     // 68: bonfire.v1.SourceItemFull
-	(*WatchLive)(nil),          // 69: bonfire.v1.WatchLive
-	(*PutFile)(nil),            // 70: bonfire.v1.PutFile
-	(*FileState)(nil),          // 71: bonfire.v1.FileState
-	(*ReadBlob)(nil),           // 72: bonfire.v1.ReadBlob
-	(*BlobPart)(nil),           // 73: bonfire.v1.BlobPart
-	(*FocusSession)(nil),       // 74: bonfire.v1.FocusSession
-	(*UpdateDaemon)(nil),       // 75: bonfire.v1.UpdateDaemon
-	(*TerminalFrame)(nil),      // 76: bonfire.v1.TerminalFrame
-	(*TerminalState)(nil),      // 77: bonfire.v1.TerminalState
-	(*TerminalControl)(nil),    // 78: bonfire.v1.TerminalControl
-	(*TerminalInput)(nil),      // 79: bonfire.v1.TerminalInput
-	(*TerminalResize)(nil),     // 80: bonfire.v1.TerminalResize
-	(*TerminalScroll)(nil),     // 81: bonfire.v1.TerminalScroll
-	(*TerminalRelease)(nil),    // 82: bonfire.v1.TerminalRelease
-	(*TerminalOpen)(nil),       // 83: bonfire.v1.TerminalOpen
-	(*TerminalClose)(nil),      // 84: bonfire.v1.TerminalClose
-	(*TerminalKeepalive)(nil),  // 85: bonfire.v1.TerminalKeepalive
-	(*TunnelOpen)(nil),         // 86: bonfire.v1.TunnelOpen
-	(*TunnelOpened)(nil),       // 87: bonfire.v1.TunnelOpened
-	(*TunnelData)(nil),         // 88: bonfire.v1.TunnelData
-	(*TunnelAck)(nil),          // 89: bonfire.v1.TunnelAck
-	(*TunnelClose)(nil),        // 90: bonfire.v1.TunnelClose
-	(*InputIdleRequest)(nil),   // 91: bonfire.v1.InputIdleRequest
-	(*InputIdle)(nil),          // 92: bonfire.v1.InputIdle
+	(*Envelope)(nil),             // 0: bonfire.v1.Envelope
+	(*Error)(nil),                // 1: bonfire.v1.Error
+	(*ClientHello)(nil),          // 2: bonfire.v1.ClientHello
+	(*Welcome)(nil),              // 3: bonfire.v1.Welcome
+	(*DaemonHello)(nil),          // 4: bonfire.v1.DaemonHello
+	(*DaemonWelcome)(nil),        // 5: bonfire.v1.DaemonWelcome
+	(*Ok)(nil),                   // 6: bonfire.v1.Ok
+	(*Subscribe)(nil),            // 7: bonfire.v1.Subscribe
+	(*Unsubscribe)(nil),          // 8: bonfire.v1.Unsubscribe
+	(*FleetUpdate)(nil),          // 9: bonfire.v1.FleetUpdate
+	(*SessionSnapshot)(nil),      // 10: bonfire.v1.SessionSnapshot
+	(*SessionItems)(nil),         // 11: bonfire.v1.SessionItems
+	(*TurnUpdate)(nil),           // 12: bonfire.v1.TurnUpdate
+	(*LiveTail)(nil),             // 13: bonfire.v1.LiveTail
+	(*TurnsPageRequest)(nil),     // 14: bonfire.v1.TurnsPageRequest
+	(*TurnsPage)(nil),            // 15: bonfire.v1.TurnsPage
+	(*ItemsRequest)(nil),         // 16: bonfire.v1.ItemsRequest
+	(*ItemsPage)(nil),            // 17: bonfire.v1.ItemsPage
+	(*ItemFullRequest)(nil),      // 18: bonfire.v1.ItemFullRequest
+	(*Item)(nil),                 // 19: bonfire.v1.Item
+	(*StartSession)(nil),         // 20: bonfire.v1.StartSession
+	(*SessionSummary)(nil),       // 21: bonfire.v1.SessionSummary
+	(*SendMessage)(nil),          // 22: bonfire.v1.SendMessage
+	(*SendResult)(nil),           // 23: bonfire.v1.SendResult
+	(*SendKeys)(nil),             // 24: bonfire.v1.SendKeys
+	(*Interrupt)(nil),            // 25: bonfire.v1.Interrupt
+	(*ResolveInteraction)(nil),   // 26: bonfire.v1.ResolveInteraction
+	(*MarkSeen)(nil),             // 27: bonfire.v1.MarkSeen
+	(*ReadScreen)(nil),           // 28: bonfire.v1.ReadScreen
+	(*Screen)(nil),               // 29: bonfire.v1.Screen
+	(*ListLaunchers)(nil),        // 30: bonfire.v1.ListLaunchers
+	(*LauncherList)(nil),         // 31: bonfire.v1.LauncherList
+	(*SetSessionOptions)(nil),    // 32: bonfire.v1.SetSessionOptions
+	(*Compact)(nil),              // 33: bonfire.v1.Compact
+	(*ListModels)(nil),           // 34: bonfire.v1.ListModels
+	(*ModelList)(nil),            // 35: bonfire.v1.ModelList
+	(*NewConversation)(nil),      // 36: bonfire.v1.NewConversation
+	(*EndSession)(nil),           // 37: bonfire.v1.EndSession
+	(*FetchFile)(nil),            // 38: bonfire.v1.FetchFile
+	(*Attachment)(nil),           // 39: bonfire.v1.Attachment
+	(*RegisterPush)(nil),         // 40: bonfire.v1.RegisterPush
+	(*UnregisterPush)(nil),       // 41: bonfire.v1.UnregisterPush
+	(*ClientState)(nil),          // 42: bonfire.v1.ClientState
+	(*ListCommands)(nil),         // 43: bonfire.v1.ListCommands
+	(*CommandList)(nil),          // 44: bonfire.v1.CommandList
+	(*ListChanges)(nil),          // 45: bonfire.v1.ListChanges
+	(*ChangeList)(nil),           // 46: bonfire.v1.ChangeList
+	(*ListFiles)(nil),            // 47: bonfire.v1.ListFiles
+	(*FileList)(nil),             // 48: bonfire.v1.FileList
+	(*SaveDraft)(nil),            // 49: bonfire.v1.SaveDraft
+	(*ReturnToComputer)(nil),     // 50: bonfire.v1.ReturnToComputer
+	(*ReturnedToComputer)(nil),   // 51: bonfire.v1.ReturnedToComputer
+	(*UpdateMachine)(nil),        // 52: bonfire.v1.UpdateMachine
+	(*UpdateStarted)(nil),        // 53: bonfire.v1.UpdateStarted
+	(*QueueAction)(nil),          // 54: bonfire.v1.QueueAction
+	(*QueueActionResult)(nil),    // 55: bonfire.v1.QueueActionResult
+	(*Rewind)(nil),               // 56: bonfire.v1.Rewind
+	(*Rewound)(nil),              // 57: bonfire.v1.Rewound
+	(*EnvUpdate)(nil),            // 58: bonfire.v1.EnvUpdate
+	(*SessionsReport)(nil),       // 59: bonfire.v1.SessionsReport
+	(*ItemsReport)(nil),          // 60: bonfire.v1.ItemsReport
+	(*ItemsAck)(nil),             // 61: bonfire.v1.ItemsAck
+	(*InteractionOpened)(nil),    // 62: bonfire.v1.InteractionOpened
+	(*InteractionClosed)(nil),    // 63: bonfire.v1.InteractionClosed
+	(*PaneSeen)(nil),             // 64: bonfire.v1.PaneSeen
+	(*UsageReport)(nil),          // 65: bonfire.v1.UsageReport
+	(*SourceItemsRequest)(nil),   // 66: bonfire.v1.SourceItemsRequest
+	(*SourceItemsPage)(nil),      // 67: bonfire.v1.SourceItemsPage
+	(*SourceItemFull)(nil),       // 68: bonfire.v1.SourceItemFull
+	(*WatchLive)(nil),            // 69: bonfire.v1.WatchLive
+	(*PutFile)(nil),              // 70: bonfire.v1.PutFile
+	(*FileState)(nil),            // 71: bonfire.v1.FileState
+	(*ReadBlob)(nil),             // 72: bonfire.v1.ReadBlob
+	(*BlobPart)(nil),             // 73: bonfire.v1.BlobPart
+	(*FocusSession)(nil),         // 74: bonfire.v1.FocusSession
+	(*UpdateDaemon)(nil),         // 75: bonfire.v1.UpdateDaemon
+	(*TerminalFrame)(nil),        // 76: bonfire.v1.TerminalFrame
+	(*TerminalState)(nil),        // 77: bonfire.v1.TerminalState
+	(*TerminalControl)(nil),      // 78: bonfire.v1.TerminalControl
+	(*TerminalInput)(nil),        // 79: bonfire.v1.TerminalInput
+	(*TerminalResize)(nil),       // 80: bonfire.v1.TerminalResize
+	(*TerminalScroll)(nil),       // 81: bonfire.v1.TerminalScroll
+	(*TerminalRelease)(nil),      // 82: bonfire.v1.TerminalRelease
+	(*TerminalOpen)(nil),         // 83: bonfire.v1.TerminalOpen
+	(*TerminalClose)(nil),        // 84: bonfire.v1.TerminalClose
+	(*TerminalKeepalive)(nil),    // 85: bonfire.v1.TerminalKeepalive
+	(*TunnelOpen)(nil),           // 86: bonfire.v1.TunnelOpen
+	(*TunnelOpened)(nil),         // 87: bonfire.v1.TunnelOpened
+	(*TunnelData)(nil),           // 88: bonfire.v1.TunnelData
+	(*TunnelAck)(nil),            // 89: bonfire.v1.TunnelAck
+	(*TunnelClose)(nil),          // 90: bonfire.v1.TunnelClose
+	(*RegisterLiveActivity)(nil), // 91: bonfire.v1.RegisterLiveActivity
+	(*InputIdleRequest)(nil),     // 92: bonfire.v1.InputIdleRequest
+	(*InputIdle)(nil),            // 93: bonfire.v1.InputIdle
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,  // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -1895,13 +1914,14 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	88, // 87: bonfire.v1.Envelope.tunnel_data:type_name -> bonfire.v1.TunnelData
 	89, // 88: bonfire.v1.Envelope.tunnel_ack:type_name -> bonfire.v1.TunnelAck
 	90, // 89: bonfire.v1.Envelope.tunnel_close:type_name -> bonfire.v1.TunnelClose
-	91, // 90: bonfire.v1.Envelope.input_idle_request:type_name -> bonfire.v1.InputIdleRequest
-	92, // 91: bonfire.v1.Envelope.input_idle:type_name -> bonfire.v1.InputIdle
-	92, // [92:92] is the sub-list for method output_type
-	92, // [92:92] is the sub-list for method input_type
-	92, // [92:92] is the sub-list for extension type_name
-	92, // [92:92] is the sub-list for extension extendee
-	0,  // [0:92] is the sub-list for field type_name
+	91, // 90: bonfire.v1.Envelope.register_live_activity:type_name -> bonfire.v1.RegisterLiveActivity
+	92, // 91: bonfire.v1.Envelope.input_idle_request:type_name -> bonfire.v1.InputIdleRequest
+	93, // 92: bonfire.v1.Envelope.input_idle:type_name -> bonfire.v1.InputIdle
+	93, // [93:93] is the sub-list for method output_type
+	93, // [93:93] is the sub-list for method input_type
+	93, // [93:93] is the sub-list for extension type_name
+	93, // [93:93] is the sub-list for extension extendee
+	0,  // [0:93] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -1911,6 +1931,7 @@ func file_bonfire_v1_envelope_proto_init() {
 	}
 	file_bonfire_v1_client_proto_init()
 	file_bonfire_v1_daemon_proto_init()
+	file_bonfire_v1_live_activity_proto_init()
 	file_bonfire_v1_terminal_proto_init()
 	file_bonfire_v1_tunnel_proto_init()
 	file_bonfire_v1_types_proto_init()
@@ -2004,6 +2025,7 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_TunnelData)(nil),
 		(*Envelope_TunnelAck)(nil),
 		(*Envelope_TunnelClose)(nil),
+		(*Envelope_RegisterLiveActivity)(nil),
 		(*Envelope_InputIdleRequest)(nil),
 		(*Envelope_InputIdle)(nil),
 	}

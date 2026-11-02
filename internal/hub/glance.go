@@ -17,7 +17,7 @@ const (
 
 // Glance is how the fleet stands, at a glance: what needs you, what works,
 // what is done and not seen, and the few most pressing sessions. It is the
-// content-state of the iPhone's Live Activity (docs/protocol.md §13.4), as
+// content-state of the iPhone's Live Activity (docs/protocol.md §13.5), as
 // the app's Glance decodes it (apps/apple/Shared/Glance.swift); times are
 // Unix seconds.
 type Glance struct {

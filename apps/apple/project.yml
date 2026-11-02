@@ -59,7 +59,7 @@ targets:
         # A dismiss push wakes the app to take a card's notification down.
         UIBackgroundModes: [remote-notification]
         # One Live Activity for the whole phone, kept by a hub in the
-        # background (docs/protocol.md §13.4).
+        # background (docs/protocol.md §13.5).
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         BonfireAppGroup: group.$(BONFIRE_BUNDLE_ID)

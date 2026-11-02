@@ -384,8 +384,8 @@ public nonisolated struct Bonfire_V1_FleetUpdate: Sendable {
   public init() {}
 }
 
-/// Reply to Subscribe{session/...}. Items after `since` follow as SessionItems
-/// events with backlog = true.
+/// Sent as an event right after the Ok to Subscribe{session/...}. Items after
+/// `since` follow as SessionItems events with backlog = true.
 public nonisolated struct Bonfire_V1_SessionSnapshot: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for

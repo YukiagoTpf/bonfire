@@ -825,8 +825,8 @@ func (x *FleetUpdate) GetDeleted() []*Deleted {
 	return nil
 }
 
-// Reply to Subscribe{session/...}. Items after `since` follow as SessionItems
-// events with backlog = true.
+// Sent as an event right after the Ok to Subscribe{session/...}. Items after
+// `since` follow as SessionItems events with backlog = true.
 type SessionSnapshot struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`

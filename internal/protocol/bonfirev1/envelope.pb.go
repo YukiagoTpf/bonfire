@@ -31,8 +31,11 @@ const (
 //	100–199 handshake and generic replies
 //	200–399 client connection
 //	400–599 machine connection
-//	600–699 terminal
+//	600–699 terminal (640–644 port-forward tunnels)
 //	720–739 hub chaining
+//	740–749 iPhone Live Activity
+//	760–779 presence (input idle)
+//	780–799 agent actions (background tasks)
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Protocol major version; bumped only for incompatible changes.

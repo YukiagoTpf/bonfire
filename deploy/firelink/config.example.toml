@@ -7,6 +7,8 @@ listen = ":8443"
 # How machines and phones reach the hub. Used in pairing commands.
 url = "https://hub.example.com:8443"
 data_dir = "/var/lib/firelink"
+# Room for files on their way between phones and machines, in MB.
+#files_max_mb = 2048
 
 [tls]
 # "acme": issue and renew a Let's Encrypt certificate over Cloudflare DNS-01
@@ -44,6 +46,11 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 # Android pushes: a Firebase service account key (Project settings ›
 # Service accounts › Generate new private key). Readable by firelink only.
 #fcm_service_account_file = "/etc/firelink/fcm-service-account.json"
+# iPhone and iPad pushes, Live Activity included: an APNs key
+# (AuthKey_<key id>.p8), its key id and the developer account's team id.
+#apns_key_file = "/etc/firelink/apns-key.p8"
+#apns_key_id = "ABC123DEFG"
+#apns_team_id = "TEAM123456"
 
 # Hub chaining (docs/deploy.md §7): another hub whose machines this hub
 # shows its apps. `firelink link token` on that hub prints what goes here
@@ -54,8 +61,12 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 #url = "https://10.0.0.5:8443"
 # For a self-signed hub: its pin.
 #pin = "sha256:..."
+# Where `firelink link add` keeps the token; this is the default.
+#token_file = "/var/lib/firelink/links/work.token"
 # A hub with no address reachable from here: through a tailcat tunnel.
 # The file holds the address `tailcat serve` printed there (a secret).
 #transport = "tailcat"
 #tailcat_address_file = "/etc/firelink/work.tailcat"
 #tailcat_port = 8443
+# The tailcat program; "tailcat" in PATH by default.
+#tailcat_bin = "/usr/local/bin/tailcat"

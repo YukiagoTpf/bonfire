@@ -29,8 +29,11 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
 ///   100–199 handshake and generic replies
 ///   200–399 client connection
 ///   400–599 machine connection
-///   600–699 terminal
+///   600–699 terminal (640–644 port-forward tunnels)
 ///   720–739 hub chaining
+///   740–749 iPhone Live Activity
+///   760–779 presence (input idle)
+///   780–799 agent actions (background tasks)
 public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for

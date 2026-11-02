@@ -37,7 +37,7 @@ func (a apnsSender) Send(ctx context.Context, t hub.PushTarget, m hub.PushMessag
 }
 
 // SendLiveActivity pushes to an iPhone's Live Activity (docs/protocol.md
-// §13.4): its own push type, on the app's ".push-type.liveactivity" topic.
+// §13.5): its own push type, on the app's ".push-type.liveactivity" topic.
 func (a apnsSender) SendLiveActivity(ctx context.Context, t hub.LiveActivityTarget, p hub.LiveActivityPush) error {
 	err := a.s.Send(ctx, apns.Notification{
 		Token: p.Token, Topic: t.AppID + ".push-type.liveactivity", Sandbox: t.Sandbox, PushType: "liveactivity",

@@ -516,6 +516,9 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
   case hook // = 1
   case screen // = 2
   case `extension` // = 3
+
+  /// A question waiting in the transcript (Codex's async questions).
+  case transcript // = 40
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -528,6 +531,7 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
     case 1: self = .hook
     case 2: self = .screen
     case 3: self = .extension
+    case 40: self = .transcript
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -538,6 +542,7 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
     case .hook: return 1
     case .screen: return 2
     case .extension: return 3
+    case .transcript: return 40
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -548,6 +553,7 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
     .hook,
     .screen,
     .extension,
+    .transcript,
   ]
 
 }
@@ -557,6 +563,10 @@ public nonisolated enum Bonfire_V1_PermissionScope: SwiftProtobuf.Enum, Swift.Ca
   case unspecified // = 0
   case once // = 1
   case session // = 2
+
+  /// From now on, in later sessions too: the agent keeps a rule (Codex's
+  /// "don't ask again for commands that start with …").
+  case always // = 40
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -568,6 +578,7 @@ public nonisolated enum Bonfire_V1_PermissionScope: SwiftProtobuf.Enum, Swift.Ca
     case 0: self = .unspecified
     case 1: self = .once
     case 2: self = .session
+    case 40: self = .always
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -577,6 +588,7 @@ public nonisolated enum Bonfire_V1_PermissionScope: SwiftProtobuf.Enum, Swift.Ca
     case .unspecified: return 0
     case .once: return 1
     case .session: return 2
+    case .always: return 40
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -586,6 +598,7 @@ public nonisolated enum Bonfire_V1_PermissionScope: SwiftProtobuf.Enum, Swift.Ca
     .unspecified,
     .once,
     .session,
+    .always,
   ]
 
 }
@@ -1886,6 +1899,28 @@ public nonisolated struct Bonfire_V1_PlanReview: Sendable {
   public init() {}
 }
 
+/// One way to allow beyond this once, as the agent offers it
+/// (docs/protocol.md §7.1).
+public nonisolated struct Bonfire_V1_PermissionGrant: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// SESSION or ALWAYS.
+  public var scope: Bonfire_V1_PermissionScope = .unspecified
+
+  /// What allowing this way lets through, for the card, e.g. "以
+  /// `npm test` 开头的命令以后都不再问".
+  public var note: String = String()
+
+  /// The option in the agent's own words.
+  public var agentLabel: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 public nonisolated struct Bonfire_V1_PermissionRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1896,11 +1931,19 @@ public nonisolated struct Bonfire_V1_PermissionRequest: Sendable {
   /// One line for display, e.g. the shell command.
   public var summary: String = String()
 
-  /// JSON text of the tool input.
+  /// JSON text of the tool input, or what the agent's dialog shows.
   public var input: String = String()
 
   /// Scopes the agent supports for this request.
   public var scopes: [Bonfire_V1_PermissionScope] = []
+
+  /// The ways beyond ONCE in scopes, each with what it lets through; empty
+  /// when the agent does not say (Claude: SESSION allows the tool, or what
+  /// its suggestions say, for this session).
+  public var grants: [Bonfire_V1_PermissionGrant] = []
+
+  /// Why the agent asks, in its words; "" if it does not say.
+  public var reason: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2373,11 +2416,11 @@ nonisolated extension Bonfire_V1_InteractionState: SwiftProtobuf._ProtoNameProvi
 }
 
 nonisolated extension Bonfire_V1_InteractionVia: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0INTERACTION_VIA_UNSPECIFIED\0\u{1}INTERACTION_VIA_HOOK\0\u{1}INTERACTION_VIA_SCREEN\0\u{1}INTERACTION_VIA_EXTENSION\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0INTERACTION_VIA_UNSPECIFIED\0\u{1}INTERACTION_VIA_HOOK\0\u{1}INTERACTION_VIA_SCREEN\0\u{1}INTERACTION_VIA_EXTENSION\0\u{2}%INTERACTION_VIA_TRANSCRIPT\0")
 }
 
 nonisolated extension Bonfire_V1_PermissionScope: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PERMISSION_SCOPE_UNSPECIFIED\0\u{1}PERMISSION_SCOPE_ONCE\0\u{1}PERMISSION_SCOPE_SESSION\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PERMISSION_SCOPE_UNSPECIFIED\0\u{1}PERMISSION_SCOPE_ONCE\0\u{1}PERMISSION_SCOPE_SESSION\0\u{2}&PERMISSION_SCOPE_ALWAYS\0")
 }
 
 nonisolated extension Bonfire_V1_PlanMode: SwiftProtobuf._ProtoNameProviding {
@@ -4389,9 +4432,49 @@ nonisolated extension Bonfire_V1_PlanReview: SwiftProtobuf.Message, SwiftProtobu
   }
 }
 
+nonisolated extension Bonfire_V1_PermissionGrant: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PermissionGrant"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}scope\0\u{1}note\0\u{3}agent_label\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.scope) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.note) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.agentLabel) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.scope != .unspecified {
+      try visitor.visitSingularEnumField(value: self.scope, fieldNumber: 1)
+    }
+    if !self.note.isEmpty {
+      try visitor.visitSingularStringField(value: self.note, fieldNumber: 2)
+    }
+    if !self.agentLabel.isEmpty {
+      try visitor.visitSingularStringField(value: self.agentLabel, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_PermissionGrant, rhs: Bonfire_V1_PermissionGrant) -> Bool {
+    if lhs.scope != rhs.scope {return false}
+    if lhs.note != rhs.note {return false}
+    if lhs.agentLabel != rhs.agentLabel {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PermissionRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_name\0\u{1}summary\0\u{1}input\0\u{1}scopes\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_name\0\u{1}summary\0\u{1}input\0\u{1}scopes\0\u{2}$grants\0\u{1}reason\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4403,6 +4486,8 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
       case 2: try { try decoder.decodeSingularStringField(value: &self.summary) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.input) }()
       case 4: try { try decoder.decodeRepeatedEnumField(value: &self.scopes) }()
+      case 40: try { try decoder.decodeRepeatedMessageField(value: &self.grants) }()
+      case 41: try { try decoder.decodeSingularStringField(value: &self.reason) }()
       default: break
       }
     }
@@ -4421,6 +4506,12 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
     if !self.scopes.isEmpty {
       try visitor.visitPackedEnumField(value: self.scopes, fieldNumber: 4)
     }
+    if !self.grants.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.grants, fieldNumber: 40)
+    }
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 41)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4429,6 +4520,8 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
     if lhs.summary != rhs.summary {return false}
     if lhs.input != rhs.input {return false}
     if lhs.scopes != rhs.scopes {return false}
+    if lhs.grants != rhs.grants {return false}
+    if lhs.reason != rhs.reason {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

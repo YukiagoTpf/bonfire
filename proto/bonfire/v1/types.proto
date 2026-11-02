@@ -531,6 +531,8 @@ enum InteractionVia {
   INTERACTION_VIA_HOOK = 1;
   INTERACTION_VIA_SCREEN = 2;
   INTERACTION_VIA_EXTENSION = 3;
+  // A question waiting in the transcript (Codex's async questions).
+  INTERACTION_VIA_TRANSCRIPT = 40;
 }
 
 message QuestionOption {
@@ -557,16 +559,37 @@ enum PermissionScope {
   PERMISSION_SCOPE_UNSPECIFIED = 0;
   PERMISSION_SCOPE_ONCE = 1;
   PERMISSION_SCOPE_SESSION = 2;
+  // From now on, in later sessions too: the agent keeps a rule (Codex's
+  // "don't ask again for commands that start with …").
+  PERMISSION_SCOPE_ALWAYS = 40;
+}
+
+// One way to allow beyond this once, as the agent offers it
+// (docs/protocol.md §7.1).
+message PermissionGrant {
+  // SESSION or ALWAYS.
+  PermissionScope scope = 1;
+  // What allowing this way lets through, for the card, e.g. "以
+  // `npm test` 开头的命令以后都不再问".
+  string note = 2;
+  // The option in the agent's own words.
+  string agent_label = 3;
 }
 
 message PermissionRequest {
   string tool_name = 1;
   // One line for display, e.g. the shell command.
   string summary = 2;
-  // JSON text of the tool input.
+  // JSON text of the tool input, or what the agent's dialog shows.
   string input = 3;
   // Scopes the agent supports for this request.
   repeated PermissionScope scopes = 4;
+  // The ways beyond ONCE in scopes, each with what it lets through; empty
+  // when the agent does not say (Claude: SESSION allows the tool, or what
+  // its suggestions say, for this session).
+  repeated PermissionGrant grants = 40;
+  // Why the agent asks, in its words; "" if it does not say.
+  string reason = 41;
 }
 
 message DialogOption {

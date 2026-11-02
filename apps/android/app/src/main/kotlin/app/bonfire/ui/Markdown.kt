@@ -1,20 +1,48 @@
 package app.bonfire.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import app.bonfire.ui.theme.Mono
+import app.bonfire.ui.theme.Radius
+import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.palette
+import com.mikepenz.markdown.annotator.annotatorSettings
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
+import com.mikepenz.markdown.compose.elements.MarkdownTableBasicText
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import org.intellij.markdown.ast.ASTNode
+import org.intellij.markdown.flavours.gfm.GFMElementTypes
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 
 /**
  * An answer or plan in Markdown, on the app's type scale: headings stay
@@ -41,8 +69,122 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, small: Boolean = f
         components = markdownComponents(
             codeFence = { m -> MarkdownCodeFence(m.content, m.node, m.typography.code) { code, language, _ -> CodeBlock(code, language) } },
             codeBlock = { m -> MarkdownCodeBlock(m.content, m.node, m.typography.code) { code, language, _ -> CodeBlock(code, language) } },
+            table = { m -> Table(m.content, m.node, m.typography.table) },
         ),
     )
+}
+
+/**
+ * A table: columns as wide as their text, the text wrapping in its cells
+ * when the table must fit the screen, every row as tall as its tallest
+ * cell. Only a table too wide even with its wide columns narrowed scrolls
+ * sideways. The library's own gives every column the same width and cuts
+ * each cell to one line.
+ */
+@Composable
+private fun Table(content: String, node: ASTNode, style: TextStyle) {
+    val rows = remember(node) {
+        node.children.filter { it.type == GFMElementTypes.HEADER || it.type == GFMElementTypes.ROW }
+            .map { r -> r.children.filter { it.type == GFMTokenTypes.CELL } }
+    }
+    val columns = rows.maxOfOrNull { it.size } ?: 0
+    if (columns == 0) return
+    val p = palette
+    val annotator = annotatorSettings()
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.l),
+    ) {
+        val room = constraints.maxWidth
+        TableGrid(room, columns, Modifier.horizontalScroll(rememberScrollState())) {
+            rows.forEachIndexed { i, row ->
+                for (c in 0 until columns) {
+                    val cell = row.getOrNull(c)
+                    if (cell == null) {
+                        Spacer(Modifier)
+                    } else {
+                        MarkdownTableBasicText(
+                            content, cell, if (i == 0) style.copy(fontWeight = FontWeight.SemiBold) else style,
+                            Int.MAX_VALUE, TextOverflow.Clip, annotator,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.layoutId(RULE), color = p.separator)
+        }
+    }
+}
+
+private const val RULE = "rule"
+
+/** Cells row by row, then the rule under the header; see [fitColumns]. */
+@Composable
+private fun TableGrid(room: Int, columns: Int, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, _ ->
+        val cells = measurables.filter { it.layoutId != RULE }
+        val gapX = 14.dp.roundToPx()
+        val gapY = 7.dp.roundToPx()
+        val ideal = IntArray(columns)
+        cells.forEachIndexed { k, m -> ideal[k % columns] = maxOf(ideal[k % columns], m.maxIntrinsicWidth(Constraints.Infinity)) }
+        val gaps = gapX * (columns - 1)
+        val widths = fitColumns(
+            ideal, if (room == Constraints.Infinity) Int.MAX_VALUE else room - gaps,
+            TableMinColumn.roundToPx(), TableMaxColumn.roundToPx(),
+        )
+        val placed = cells.mapIndexed { k, m -> m.measure(Constraints(maxWidth = widths[k % columns])) }
+        val rows = (cells.size + columns - 1) / columns
+        // A row's cells share their first baseline: Latin and Chinese text
+        // sit at different heights in their lines.
+        fun baseline(pl: Placeable) = pl[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: 0
+        val baselines = IntArray(rows)
+        placed.forEachIndexed { k, pl -> baselines[k / columns] = maxOf(baselines[k / columns], baseline(pl)) }
+        val heights = IntArray(rows)
+        placed.forEachIndexed { k, pl ->
+            val r = k / columns
+            heights[r] = maxOf(heights[r], baselines[r] - baseline(pl) + pl.height)
+        }
+        val width = widths.sum() + gaps
+        val rule = if (rows > 1) measurables.firstOrNull { it.layoutId == RULE }?.measure(Constraints.fixedWidth(width)) else null
+        val height = heights.sum() + gapY * (rows - 1) + (rule?.let { it.height + gapY } ?: 0)
+        layout(width, height) {
+            var y = 0
+            for (r in 0 until rows) {
+                var x = 0
+                for (c in 0 until columns) {
+                    placed.getOrNull(r * columns + c)?.let { it.place(x, y + baselines[r] - baseline(it)) }
+                    x += widths[c] + gapX
+                }
+                y += heights[r] + gapY
+                if (r == 0 && rule != null) {
+                    rule.place(0, y)
+                    y += rule.height + gapY
+                }
+            }
+        }
+    }
+}
+
+private val TableMinColumn = 80.dp
+private val TableMaxColumn = 240.dp
+
+/**
+ * Column widths for a table given [room]: as wide as their text when that
+ * fits; else the narrow columns keep their width and the wide ones share
+ * what is left equally. When that would take a column below [min], the
+ * table scrolls instead, its columns up to [max] (the same as iOS).
+ */
+fun fitColumns(ideal: IntArray, room: Int, min: Int, max: Int): IntArray {
+    if (ideal.sum() <= room) return ideal.copyOf()
+    var left = room
+    var wide = ideal.size
+    var cap = 0
+    for (w in ideal.sorted()) {
+        cap = left / wide
+        if (w > cap) break
+        left -= w
+        wide--
+    }
+    if (cap < min) return IntArray(ideal.size) { minOf(ideal[it], max) }
+    return IntArray(ideal.size) { minOf(ideal[it], cap) }
 }
 
 /**

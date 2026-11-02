@@ -51,4 +51,14 @@ class MarkdownTest {
         val md = "## 结果\n\n**图标：**6 个方向，见 [文档](https://example.com/a)。\n\n```go\nx := 1\n```\n- 跑了 `go test`\n---\n"
         assertEquals("结果 图标：6 个方向，见 文档。 跑了 go test", preview(md))
     }
+
+    @Test
+    fun tableColumnsFit() {
+        // Room enough: as wide as the text.
+        assertEquals(listOf(30, 100), fitColumns(intArrayOf(30, 100), 300, 80, 240).toList())
+        // Too wide: the narrow column keeps its width, the wide ones share the rest.
+        assertEquals(listOf(30, 150, 150), fitColumns(intArrayOf(30, 400, 600), 330, 80, 240).toList())
+        // Would go below the floor: scrolls instead, columns up to the cap.
+        assertEquals(listOf(240, 50, 240), fitColumns(intArrayOf(300, 50, 900), 200, 80, 240).toList())
+    }
 }

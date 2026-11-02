@@ -2,3 +2,8 @@
 # crash reports.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Glance brings WorkManager 2.7, whose Room 2.2 makes the database by name
+# with newInstance(). Room's own rule keeps the class but, in R8's full mode,
+# not its constructor: the app then dies at start.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }

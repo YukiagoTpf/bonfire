@@ -1,6 +1,8 @@
 package app.bonfire.ui
 
+import android.app.NotificationManager
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.bonfire.data.Hubs
+import app.bonfire.live.LiveNotification
 import bonfire.v1.TurnDonePush
 
 /** Which pushes this phone wants (docs/architecture.md §9.1). */
@@ -35,6 +38,7 @@ fun NotifySettingsDialog(hubs: Hubs, onDismiss: () -> Unit) {
     val push = hubs.push
     val ctx = LocalContext.current
     var cards by remember { mutableStateOf(!push.muteNeedsYou) }
+    var live by remember { mutableStateOf(LiveNotification.enabled(ctx)) }
     // Unspecified is the hub's default: long turns only.
     var turnDone by remember {
         mutableStateOf(push.turnDone.takeIf { it != TurnDonePush.TURN_DONE_PUSH_UNSPECIFIED } ?: TurnDonePush.TURN_DONE_PUSH_LONG)
@@ -90,6 +94,30 @@ fun NotifySettingsDialog(hubs: Hubs, onDismiss: () -> Unit) {
                 }
                 Text("看过的不会再通知；App 开着时也不通知。", style = MaterialTheme.typography.bodySmall, color = muted,
                     modifier = Modifier.padding(top = 8.dp))
+                // One ongoing notification for all sessions (docs/m4.md).
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp).toggleable(live, role = Role.Switch) {
+                        live = it
+                        LiveNotification.setEnabled(ctx, it)
+                        hubs.refreshPush()
+                    }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("常驻通知", modifier = Modifier.weight(1f))
+                    Switch(checked = live, onCheckedChange = null)
+                }
+                Text("一直显示哪些在等你、哪些在干活，没事时收起。", style = MaterialTheme.typography.bodySmall, color = muted)
+                // Android 16 and later show it in the status bar, unless turned off for the app.
+                if (live && Build.VERSION.SDK_INT >= 36 && !ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("系统里关了 Bonfire 的实时更新，不会显示在状态栏。", style = MaterialTheme.typography.bodySmall, color = muted,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                        }) { Text("去打开") }
+                    }
+                }
             }
         },
     )

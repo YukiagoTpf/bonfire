@@ -9,6 +9,7 @@ import app.bonfire.net.HubLink
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LinkStatus
 import app.bonfire.net.Pairing
+import app.bonfire.live.Live
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
 import bonfire.v1.ClientState
@@ -39,6 +40,7 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** What the app shows about one hub; heardAt is when it was last in reach (ms, 0 if never). */
@@ -87,6 +89,11 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     private val drafts = Drafts(context)
     /** Drafts edited here and waiting to go to the hub, by "hub|session". */
     private val draftSaves = mutableMapOf<String, Job>()
+    /**
+     * Hubs that send this phone summary pushes (docs/protocol.md §13.4):
+     * their summary outside the app stays good while disconnected.
+     */
+    private val summaryHubs: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     init {
         // Connected when the app comes to the foreground, not when a push
@@ -109,7 +116,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         val link = HubLink(a.url, a.token, a.deviceId, BuildConfig.VERSION_NAME, httpFor(a.pin), scope) { l ->
             // A new connection counts as in the foreground (docs/protocol.md §13.1).
             if (!foreground) l.notify(Envelope(client_state = ClientState(foreground = false)))
-            scope.launch { registerPush(l) }
+            scope.launch { registerPush(l, a.hubId) }
             l.call(Envelope(subscribe = Subscribe(topic = "fleet", since = fleet.value.rev)))
             // What was edited here while away.
             scope.launch { mergeDrafts(a.hubId, drafts.sessions(a.hubId).mapNotNull { fleet.value.sessions[it] }) }
@@ -124,6 +131,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 mergeDrafts(a.hubId, u.sessions)
                 fleet.value = fleet.value.apply(u)
                 Notifier.sync(context, a.hubId, fleet.value)
+                Live.fromFleet(context, a.hubId, fleet.value, a.hubId in summaryHubs)
                 save?.cancel()
                 save = scope.launch(Dispatchers.IO) {
                     delay(2_000)
@@ -134,7 +142,14 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         jobs += scope.launch {
             var was = false
             link.status.collect { st ->
-                if (st is LinkStatus.Online) was = true else if (was) { heard.value = System.currentTimeMillis(); was = false }
+                if (st is LinkStatus.Online) {
+                    was = true
+                } else if (was) {
+                    heard.value = System.currentTimeMillis()
+                    was = false
+                    // Nothing will keep its summary up now.
+                    if (a.hubId !in summaryHubs) Live.forget(context, a.hubId)
+                }
             }
         }
         jobs += scope.launch {
@@ -167,6 +182,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         stopHub(hubId, farewell = Envelope(unregister_push = UnregisterPush()))
         accounts.save(accounts.load().filter { it.hubId != hubId })
         drafts.forget(hubId)
+        Live.forget(context, hubId)
         File(cacheDir, "$hubId.pb").delete()
         states.remove(hubId)
         publish()
@@ -258,13 +274,17 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     /** Tells every connected hub about this phone's pushes again. */
     fun refreshPush() {
         for (o in open.values) {
-            if (o.link.status.value is LinkStatus.Online) scope.launch { registerPush(o.link) }
+            if (o.link.status.value is LinkStatus.Online) scope.launch { registerPush(o.link, o.account.hubId) }
         }
     }
 
-    private suspend fun registerPush(l: HubLink) {
+    private suspend fun registerPush(l: HubLink, hubId: String) {
         val env = push.registration() ?: return
         val r = runCatching { l.call(env) }
+        val caps = (l.status.value as? LinkStatus.Online)?.welcome?.capabilities.orEmpty()
+        if (r.isSuccess && env.register_push?.prefs?.summary == true && SUMMARY_PUSH in caps) summaryHubs += hubId else summaryHubs -= hubId
+        // The fleet may have come first.
+        open[hubId]?.let { Live.fromFleet(context, hubId, it.fleet.value, hubId in summaryHubs) }
         if (env.register_push != null) {
             push.report(r.fold({ "已登记，hub 会推送到这台手机" }, { "登记失败：${it.message}" }))
         }
@@ -307,5 +327,10 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         val tmp = File(cacheDir, "$hubId.pb.tmp")
         tmp.writeBytes(FleetUpdate.ADAPTER.encode(fleet.toUpdate()))
         tmp.renameTo(File(cacheDir, "$hubId.pb"))
+    }
+
+    private companion object {
+        /** The hub's capability for summary pushes (docs/protocol.md §13.4). */
+        const val SUMMARY_PUSH = "summary_push"
     }
 }

@@ -5,6 +5,8 @@
     <!-- A hub in a company's or a home network (Android 17). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The live notification as a Live Update (Android 16+, docs/m4.md). -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Updates from the hub (docs/architecture.md §14.3). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
@@ -50,6 +52,35 @@
         <receiver
             android:name=".push.AnswerReceiver"
             android:exported="false" />
+
+        <!-- Outside the app (docs/m4.md): the live notification swiped
+             away, the home-screen widget, the Quick Settings tile. -->
+        <receiver
+            android:name=".live.LiveNotification$Dismissed"
+            android:exported="false" />
+
+        <receiver
+            android:name=".live.SummaryWidget$Receiver"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/summary_widget_info" />
+        </receiver>
+
+        <service
+            android:name=".live.NeedsYouTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Photos taken for a message, and fetched files opened in other
              apps (docs/features.md §4). -->

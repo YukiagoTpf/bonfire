@@ -3,6 +3,7 @@ package app.bonfire.push
 import android.content.Context
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import app.bonfire.live.Live
 import bonfire.v1.Envelope
 import bonfire.v1.PushPlatform
 import bonfire.v1.PushPrefs
@@ -86,7 +87,7 @@ class Push(private val context: Context) {
         val token = token() ?: return null
         return Envelope(register_push = RegisterPush(
             platform = PushPlatform.PUSH_PLATFORM_FCM, token = token, app_id = context.packageName,
-            prefs = PushPrefs(turn_done = turnDone, mute_needs_you = muteNeedsYou),
+            prefs = PushPrefs(turn_done = turnDone, mute_needs_you = muteNeedsYou, summary = Live.wantsSummaries(context)),
         ))
     }
 

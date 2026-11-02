@@ -11,8 +11,10 @@ import XCTest
 ///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
 ///   home               go to the home screen (the app to the background)
 ///   activate           bring the app back to the front
+///   terminate          quit the app (a notification then launches it cold)
 ///   sbpress:<text>     long-press the notification whose text contains this,
 ///                      showing its buttons
+///   sbopen:<text>      tap the notification whose text contains this
 ///   sbtree:<path>      save the home screen's accessibility tree
 ///   type:<text>        type into the focused field
 ///   swipe:up|down|left|right
@@ -54,10 +56,16 @@ final class Driver: XCTestCase {
                 XCUIDevice.shared.press(.home)
             case "activate":
                 app.activate()
+            case "terminate":
+                app.terminate()
             case "sbpress":
                 let n = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", arg)).firstMatch
                 guard n.waitForExistence(timeout: 60) else { throw NotFound(label: arg) }
                 n.press(forDuration: 1.2)
+            case "sbopen":
+                let n = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", arg)).firstMatch
+                guard n.waitForExistence(timeout: 60) else { throw NotFound(label: arg) }
+                n.tap()
             case "sbtree":
                 try springboard.debugDescription.write(toFile: arg, atomically: true, encoding: .utf8)
             case "type":

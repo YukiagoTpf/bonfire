@@ -55,6 +55,19 @@ data class HubState(val account: HubAccount, val status: LinkStatus, val fleet: 
 }
 
 /**
+ * Whether this copy of a machine is the one to show. A hub can chain another
+ * (docs/architecture.md §11.2); paired with both, the app gets that hub's
+ * machines twice. Straight from their own hub while it is in reach, else
+ * through the hub that chains it.
+ */
+fun List<HubState>.shows(h: HubState, machineId: String?, now: Long): Boolean {
+    val m = h.fleet.machines[machineId] ?: return true
+    if (m.hub_id.isNotEmpty()) return none { it.account.hubId == m.hub_id && !it.stale(now) }
+    val id = h.account.hubId
+    return !h.stale(now) || none { o -> o.account.hubId != id && !o.stale(now) && o.fleet.machines["$id:$machineId"] != null }
+}
+
+/**
  * The paired hubs: their connections and fleets. In the foreground all hubs
  * are connected at once; one that cannot be reached shows its cached fleet
  * (docs/architecture.md §11).

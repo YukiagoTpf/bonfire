@@ -15,6 +15,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +40,7 @@ object PortForwards {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val forwards = ConcurrentHashMap<String, PortForward>()
     private val pages = ConcurrentHashMap<String, Page>()
+    private val checks = ConcurrentHashMap<String, Deferred<Page>>()
     private val lock = Mutex()
     private const val RECHECK_AFTER = 60_000L
     private val http = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build()
@@ -62,23 +66,32 @@ object PortForwards {
         pages[key] = Page(up = true, title = title)
     }
 
-    /** Whether the page answers and its title, asked through the tunnel once a minute at most. */
+    /**
+     * Whether the page answers and its title, asked through the tunnel once a minute at most. Not cancelled
+     * with the chip that asked: the others asking wait for the same answer.
+     */
     suspend fun page(link: HubLink, machine: String, env: String, port: Int): Page {
         val k = key(link, machine, env, port)
         pages[k]?.takeIf { System.currentTimeMillis() - it.at < RECHECK_AFTER }?.let { return it }
-        pages[k] = Page()
-        val p = withContext(Dispatchers.IO) {
-            runCatching {
-                val local = open(link, machine, env, port)
-                http.newCall(Request.Builder().url("http://127.0.0.1:$local/").header("Accept", "text/html").build()).execute().use { r ->
-                    val html = r.body?.source()?.let { s -> s.request(64L shl 10); s.buffer.snapshot().utf8() } ?: ""
-                    Page(up = true, title = htmlTitle(html) ?: "")
-                }
-            }.getOrDefault(Page())
+        val check = checks.computeIfAbsent(k) {
+            // Lazy: it starts once in the map, so it is out of it when done.
+            scope.async(start = CoroutineStart.LAZY) {
+                val p = fetch(link, machine, env, port)
+                pages[k] = p
+                checks.remove(k)
+                p
+            }
         }
-        pages[k] = p
-        return p
+        return check.await()
     }
+
+    private suspend fun fetch(link: HubLink, machine: String, env: String, port: Int): Page = runCatching {
+        val local = open(link, machine, env, port)
+        http.newCall(Request.Builder().url("http://127.0.0.1:$local/").header("Accept", "text/html").build()).execute().use { r ->
+            val html = r.body?.source()?.let { s -> s.request(64L shl 10); s.buffer.snapshot().utf8() } ?: ""
+            Page(up = true, title = htmlTitle(html) ?: "")
+        }
+    }.getOrDefault(Page())
 
     fun htmlTitle(html: String): String? {
         val m = Regex("""<title[^>]*>([^<]*)</title>""", RegexOption.IGNORE_CASE).find(html) ?: return null

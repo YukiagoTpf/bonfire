@@ -680,7 +680,8 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 
 agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里打开它，热更新照常（`ui-research.md` R13）。消息在 `tunnel.proto`。
 
-- 手机在本机回环地址上听一个端口：先试同一个端口号（页面里写死了自己地址的也能用），被占了就随便换一个。网页的每条 TCP 连接各开一条隧道。
+- 手机在本机回环地址（127.0.0.1 和 ::1）上听一个端口：先试同一个端口号（页面里写死了自己地址的也能用），被占了就随便换一个。网页的每条 TCP 连接各开一条隧道。
+  - iOS 模拟器、Mac 上跑的 iPad 版和电脑共用回环地址，只用随机端口：同一个端口号会让 daemon 连回手机自己的监听，一圈圈开下去。
 - 开隧道：客户端发请求 `TunnelOpen{machine_id, env_id, port, tunnel_id}`，应答 `TunnelOpened{tunnel_id}`。
   - `tunnel_id` 由客户端取，在这条连接上不重复。hub 另取一个自己的 id 发给 daemon，两头各用各的。
   - hub 转给 daemon 同样的请求。daemon 连本机的 `127.0.0.1:<port>`，不通再试 `[::1]:<port>`，连上才回。

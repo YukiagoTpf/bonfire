@@ -40,11 +40,12 @@ struct PortChips: View {
         let down = page != nil && page?.up == false
         return HStack(spacing: 6) {
             Image(systemName: down ? "globe.badge.chevron.backward" : "globe")
-            Text(":\(String(port))").monospacedDigit()
             if let page, page.up, !page.title.isEmpty {
-                Text("· " + page.title).lineLimit(1)
+                Text(":\(String(port)) · \(page.title)").lineLimit(1)
             } else if down {
-                Text("· 没在运行")
+                Text(":\(String(port)) · 没在运行")
+            } else {
+                Text(":\(String(port))")
             }
         }
         .font(.caption)

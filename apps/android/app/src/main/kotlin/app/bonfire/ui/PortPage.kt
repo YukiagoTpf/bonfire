@@ -48,11 +48,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import app.bonfire.data.BlobSource
 import app.bonfire.net.PortForwards
 import app.bonfire.ui.theme.Space
@@ -157,6 +160,13 @@ fun PortPageDialog(src: BlobSource, page: PortPage, onClose: () -> Unit) {
     }
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BackHandler { if (web.canGoBack()) web.goBack() else onClose() }
+        // The dialog's own window: dark icons over a light page.
+        val view = LocalView.current
+        LaunchedEffect(p.dark) {
+            (view.parent as? DialogWindowProvider)?.window?.let { w ->
+                WindowCompat.getInsetsController(w, view).isAppearanceLightStatusBars = !p.dark
+            }
+        }
         Column(Modifier.fillMaxSize().background(p.page)) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "关闭", tint = p.text) }

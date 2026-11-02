@@ -10,6 +10,7 @@ final class PortForwards {
     private var forwards: [String: PortForward] = [:]
     /// What the pages' chips say, by key.
     private var pages: [String: Page] = [:]
+    private var checks: [String: Task<Page, Never>] = [:]
 
     struct Page {
         /// Something answered on the port.
@@ -43,19 +44,27 @@ final class PortForwards {
     }
 
     /// Whether the page answers and its title, asked through the tunnel
-    /// once a minute at most.
+    /// once a minute at most. Not cancelled with the chip that asked: the
+    /// others asking wait for the same answer.
     func page(_ link: HubLink, machine: String, env: String, port: UInt16) async -> Page {
         let k = Self.key(link, machine, env, port)
         if let p = pages[k], Date.now.timeIntervalSince(p.at) < Self.recheckAfter { return p }
-        pages[k] = Page()
+        if let c = checks[k] { return await c.value }
+        let c = Task { await fetch(link, machine: machine, env: env, port: port) }
+        checks[k] = c
+        let p = await c.value
+        checks[k] = nil
+        pages[k] = p
+        return p
+    }
+
+    private func fetch(_ link: HubLink, machine: String, env: String, port: UInt16) async -> Page {
         guard let local = try? await open(link, machine: machine, env: env, port: port),
               let url = URL(string: "http://localhost:\(local)/") else { return Page() }
         var req = URLRequest(url: url, timeoutInterval: 8)
         req.setValue("text/html", forHTTPHeaderField: "Accept")
         guard let (data, _) = try? await URLSession.shared.data(for: req) else { return Page() }
-        let p = Page(up: true, title: Self.htmlTitle(String(decoding: data.prefix(64 << 10), as: UTF8.self)) ?? "")
-        pages[k] = p
-        return p
+        return Page(up: true, title: Self.htmlTitle(String(decoding: data.prefix(64 << 10), as: UTF8.self)) ?? "")
     }
 
     static func htmlTitle(_ html: String) -> String? {
@@ -78,7 +87,7 @@ private final class PortForward {
 
     private(set) var failure: String?
 
-    private var listener: NWListener?
+    private var listeners: [NWListener] = []
     private var conns: [String: Tunnel] = [:]
     private var pumps: [Task<Void, Never>] = []
     private let onGone: () -> Void
@@ -103,9 +112,15 @@ private final class PortForward {
     func start() async throws -> UInt16 {
         if let local { return local }
         var last: Error = HubError(code: "internal", message: "listen failed")
-        for want in [NWEndpoint.Port(rawValue: port) ?? .any, .any] {
+        // In the simulator, or as an iPad app on a Mac, the phone's loopback
+        // is the computer's: the same port would have the machine dial the
+        // phone's own listener, round and round.
+        let sameHost = ProcessInfo.processInfo.isiOSAppOnMac || ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != nil
+        for want in sameHost ? [0] : [port, 0] {
             do {
-                let p = try await listen(want)
+                let p = try await listen("127.0.0.1", want)
+                // localhost may be ::1 to the page: the same port there too, if it can.
+                _ = try? await listen("::1", p)
                 local = p
                 follow()
                 return p
@@ -116,12 +131,11 @@ private final class PortForward {
         throw last
     }
 
-    private func listen(_ port: NWEndpoint.Port) async throws -> UInt16 {
+    /// Listens on a loopback address: this phone's own apps only.
+    private func listen(_ host: NWEndpoint.Host, _ port: UInt16) async throws -> UInt16 {
         let params = NWParameters.tcp
-        // This phone's apps only, on 127.0.0.1 and ::1 alike.
-        params.requiredInterfaceType = .loopback
-        params.acceptLocalOnly = true
-        let l = try NWListener(using: params, on: port)
+        params.requiredLocalEndpoint = .hostPort(host: host, port: port == 0 ? .any : NWEndpoint.Port(rawValue: port) ?? .any)
+        let l = try NWListener(using: params)
         l.newConnectionHandler = { [weak self] c in
             MainActor.assumeIsolated { self?.accept(c) }
         }
@@ -133,7 +147,7 @@ private final class PortForward {
                     case .ready:
                         if !done, let p = l.port?.rawValue {
                             done = true
-                            self?.listener = l
+                            self?.listeners.append(l)
                             cont.resume(returning: p)
                         }
                     case .failed(let e), .waiting(let e):
@@ -251,8 +265,8 @@ private final class PortForward {
 
     private func stop() {
         closeAll()
-        listener?.cancel()
-        listener = nil
+        for l in listeners { l.cancel() }
+        listeners = []
         local = nil
         for p in pumps { p.cancel() }
         onGone()

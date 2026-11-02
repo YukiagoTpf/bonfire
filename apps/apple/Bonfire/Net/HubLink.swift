@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import OSLog
 import UIKit
@@ -78,6 +79,13 @@ final class HubLink {
     @ObservationIgnored private var downSince: Date?
     /// The connection just dropped was dead: reconnect without the backoff.
     @ObservationIgnored private var hurry = false
+    /// Why and when the app ended a connection, by its number, for its
+    /// drop: the end itself may only come once the app is back from being
+    /// suspended.
+    @ObservationIgnored private var ending: [Int: (why: String, at: Date)] = [:]
+    /// How the connections ended since the last hello, for the next one
+    /// (docs/protocol.md §3.5).
+    @ObservationIgnored private var drops: [Bonfire_V1_LinkDrop] = []
 
     static let protocolVersion: UInt32 = 1
     static let callTimeout: Duration = .seconds(40)
@@ -95,6 +103,10 @@ final class HubLink {
     private static let checkTimeout: Duration = .seconds(3)
     /// How long a request waits for the hub to come back before it fails.
     private static let waitForHub: Duration = .seconds(10)
+    /// The hub sends up to 2 MiB in a message; the system's default is 1 MiB,
+    /// and a bigger one ends the connection.
+    private static let maxMessage = 4 << 20
+    private static let maxDrops = 10
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -145,6 +157,7 @@ final class HubLink {
     func stop() {
         loop?.cancel()
         loop = nil
+        if socket != nil { ending[conn] = ("stopped", .now) }
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         downSince = nil
@@ -169,14 +182,15 @@ final class HubLink {
             try? await Task.sleep(for: Self.checkTimeout)
             guard socket === task, lastHeard < asked else { return }
             appLog.info("connection \(self.conn, privacy: .public) did not answer a ping; dialling again")
-            drop(task)
+            drop(task, "foreground check")
         }
     }
 
     /// Ends a connection found dead; the loop dials again without waiting.
-    private func drop(_ task: URLSessionWebSocketTask) {
+    private func drop(_ task: URLSessionWebSocketTask, _ why: String) {
         guard socket === task else { return }
         hurry = true
+        ending[conn] = (why, .now)
         task.cancel(with: .goingAway, reason: nil)
     }
 
@@ -252,15 +266,20 @@ final class HubLink {
         var req = URLRequest(url: u)
         req.setValue("Bonfire \(token)", forHTTPHeaderField: "Authorization")
         let task = Self.session.webSocketTask(with: req)
+        task.maximumMessageSize = Self.maxMessage
         socket = task
         conn += 1
         let me = conn
+        let opened = Date()
+        let network = NetworkWatch.shared.now
+        var welcomed = false
         lastHeard = .now
         task.resume()
-        appLog.info("connection \(me, privacy: .public) opening")
+        appLog.info("connection \(me, privacy: .public) opening on \(network, privacy: .public)")
 
         let hello = Task {
             do {
+                let told = drops
                 let reply = try await request(Envelope.with {
                     $0.clientHello = .with {
                         $0.protocolVersion = Self.protocolVersion
@@ -268,16 +287,22 @@ final class HubLink {
                         $0.platform = Self.platform
                         $0.deviceID = deviceId
                         $0.capabilities = ["terminal"]
+                        $0.drops = told
                     }
                 })
                 guard case .welcome(let w) = reply.body else { throw HubError(code: "internal", message: "no welcome") }
+                welcomed = true
+                drops.removeFirst(min(told.count, drops.count))
                 downSince = nil
                 status = .online(w)
                 appLog.info("connection \(me, privacy: .public) online, hub \(w.serverVersion, privacy: .public)")
                 try await onOnline?(self)
             } catch {
                 appLog.error("connection \(me, privacy: .public) hello failed: \(error.localizedDescription, privacy: .public)")
-                if !Task.isCancelled { task.cancel(with: .goingAway, reason: nil) }
+                if !Task.isCancelled {
+                    if ending[me] == nil { ending[me] = ("hello failed: \(Self.describe(error))", .now) }
+                    task.cancel(with: .goingAway, reason: nil)
+                }
             }
         }
         let pinger = Task {
@@ -285,6 +310,7 @@ final class HubLink {
                 try? await Task.sleep(for: Self.pingEvery)
                 if Task.isCancelled { return }
                 if Date().timeIntervalSince(lastHeard) > Self.deadAfter {
+                    ending[me] = ("no pong", .now)
                     task.cancel(with: .goingAway, reason: nil)
                     return
                 }
@@ -295,8 +321,15 @@ final class HubLink {
             }
         }
 
+        var failure: Error?
         while true {
-            guard let msg = try? await task.receive() else { break }
+            let msg: URLSessionWebSocketTask.Message
+            do {
+                msg = try await task.receive()
+            } catch {
+                failure = error
+                break
+            }
             lastHeard = .now
             guard case .data(let data) = msg else { continue }
             let env: Envelope
@@ -320,8 +353,31 @@ final class HubLink {
             pending[id] = nil
             p.reply.resume(throwing: HubError.disconnected)
         }
-        appLog.info("connection \(me, privacy: .public) closed (\(task.closeCode.rawValue, privacy: .public))")
+        let end = ending.removeValue(forKey: me) ?? (failure.map { "receive failed: \(Self.describe($0))" } ?? "closed", .now)
+        let reason = end.why
+        let now = NetworkWatch.shared.now
+        drops.append(.with {
+            $0.conn = UInt32(me)
+            $0.openedAt = Int64(opened.timeIntervalSince1970 * 1000)
+            $0.closedAt = Int64(end.at.timeIntervalSince1970 * 1000)
+            $0.reason = reason
+            $0.closeCode = Int32(task.closeCode.rawValue)
+            $0.network = now == network ? now : "\(network)->\(now)"
+            $0.foreground = UIApplication.shared.applicationState != .background
+            $0.welcomed = welcomed
+        })
+        if drops.count > Self.maxDrops { drops.removeFirst(drops.count - Self.maxDrops) }
+        appLog.info("connection \(me, privacy: .public) closed (\(task.closeCode.rawValue, privacy: .public)): \(reason, privacy: .public)")
         return task.closeCode.rawValue
+    }
+
+    /// An error with its domain and code, and the underlying one's, e.g.
+    /// "NSPOSIXErrorDomain 57: Socket is not connected".
+    nonisolated private static func describe(_ error: Error) -> String {
+        let e = error as NSError
+        var s = "\(e.domain) \(e.code): \(e.localizedDescription)"
+        if let u = e.userInfo[NSUnderlyingErrorKey] as? NSError { s += " (\(u.domain) \(u.code))" }
+        return s
     }
 
     /// An HTTP request to the hub with this device's token (docs/protocol.md
@@ -399,10 +455,11 @@ final class HubLink {
         let reply = try await withCheckedThrowingContinuation { c in
             pending[id] = (on, c)
             task.send(.data(data)) { err in
-                guard err != nil else { return }
+                guard let err else { return }
+                let why = "send failed: \(Self.describe(err))"
                 Task { @MainActor in
                     // A connection that cannot write is dead.
-                    self.drop(task)
+                    self.drop(task, why)
                     self.pending.removeValue(forKey: id)?.reply.resume(throwing: NotSent())
                 }
             }
@@ -436,5 +493,30 @@ final class HubLink {
     /// "ios" or "ipados" (docs/protocol.md §3.1).
     static var platform: String {
         ProcessInfo.processInfo.isiOSAppOnMac ? "macos" : (UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios")
+    }
+}
+
+/// The network the phone is on, for the drops' log (docs/protocol.md §3.5):
+/// "wifi", "cellular", "wired", "other" or "none", with "+vpn" when a VPN
+/// (such as Clash) carries the traffic.
+final class NetworkWatch {
+    static let shared = NetworkWatch()
+
+    private(set) var now = "unknown"
+    private let monitor = NWPathMonitor()
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            MainActor.assumeIsolated { self?.now = Self.describe(path) }
+        }
+        monitor.start(queue: .main)
+    }
+
+    private static func describe(_ p: NWPath) -> String {
+        guard p.status == .satisfied else { return "none" }
+        let kinds: [(NWInterface.InterfaceType, String)] = [(.wifi, "wifi"), (.cellular, "cellular"), (.wiredEthernet, "wired")]
+        let real = kinds.first { k in p.availableInterfaces.contains { $0.type == k.0 } }?.1 ?? "other"
+        let vpn = p.availableInterfaces.contains { $0.type == .other && ($0.name.hasPrefix("utun") || $0.name.hasPrefix("ipsec")) }
+        return vpn ? real + "+vpn" : real
     }
 }

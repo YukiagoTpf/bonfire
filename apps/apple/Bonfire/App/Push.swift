@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
+        // Knows the network by the first connection (docs/protocol.md §3.5).
+        _ = NetworkWatch.shared
         // Keep the categories the extension made for cards still showing.
         center.getNotificationCategories { existing in
             var all = existing
@@ -46,7 +48,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         let d = PushContent.data(userInfo)
         guard d["kind"] == "dismiss", let ix = d["ix"] else { return .noData }
-        await remove { $0["kind"] == "needs_you" && $0["ix"] == ix }
+        await remove(because: "dismiss push") { $0["kind"] == "needs_you" && $0["ix"] == ix }
         return .newData
     }
 
@@ -98,21 +100,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }()
 
     /// Takes down what a hub's fleet shows is handled: cards no longer
-    /// pending, sessions seen or busy again. Pushes skip a device in the
-    /// foreground, so no dismiss comes for these.
+    /// pending, finished turns seen since. A session busy again, or a
+    /// computer gone, leaves its notification up: nobody saw it (F11).
+    /// Pushes skip a device in the foreground, so no dismiss comes for these.
     private func tidy(_ hub: Hub) {
         tidying[hub.id]?.cancel()
         tidying[hub.id] = Task { [weak hub] in
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, let hub else { return }
-            await remove { d in
+            await remove(because: "handled on hub \(hub.id)") { d in
                 guard d["hub"] == hub.id else { return false }
                 switch d["kind"] {
                 case "needs_you":
                     return hub.fleet.interactions[d["ix"] ?? ""]?.state != .pending
                 case "turn_done":
                     guard let s = hub.fleet.sessions[d["session"] ?? ""] else { return false }
-                    return s.state != .unread
+                    return s.lastTurnEndedAtMs > 0 && s.seenAtMs >= s.lastTurnEndedAtMs
                 default:
                     return false
                 }
@@ -120,12 +123,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
 
-    private func remove(where match: ([String: String]) -> Bool) async {
+    /// Takes notifications down, and says which and why in the log.
+    private func remove(because why: String, where match: ([String: String]) -> Bool) async {
         let center = UNUserNotificationCenter.current()
-        let ids = await center.deliveredNotifications()
-            .filter { match(PushContent.data($0.request.content.userInfo)) }
-            .map(\.request.identifier)
-        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        let gone = await center.deliveredNotifications().filter { match(PushContent.data($0.request.content.userInfo)) }
+        guard !gone.isEmpty else { return }
+        for n in gone {
+            let d = PushContent.data(n.request.content.userInfo)
+            appLog.info("notification taken down (\(why, privacy: .public)): \(d["kind"] ?? "", privacy: .public) \(d["session"] ?? "", privacy: .public)")
+        }
+        center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
     }
 
     /// A tap opens the session; a button answers the card.
@@ -188,18 +195,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-extension AppDelegate: UNUserNotificationCenterDelegate {
+/// On the main actor, with completion handlers called there: the async
+/// forms finished on a background thread, and the system killed the app
+/// opened by a tap on a notification (F10).
+extension AppDelegate: @MainActor UNUserNotificationCenterDelegate {
     /// In the foreground the hub does not push; one that slips in just
     /// then still shows.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let c = response.notification.request.content
         let d = PushContent.data(c.userInfo)
         let (action, title, subtitle, thread) = (response.actionIdentifier, c.title, c.subtitle, c.threadIdentifier)
-        await respond(d, action: action, title: title, subtitle: subtitle, thread: thread)
+        Task {
+            await respond(d, action: action, title: title, subtitle: subtitle, thread: thread)
+            completionHandler()
+        }
     }
 }
 

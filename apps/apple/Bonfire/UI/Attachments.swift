@@ -44,6 +44,8 @@ func byteSize(_ n: some BinaryInteger) -> String {
 /// The files waiting to go with the message, above the box.
 struct OutgoingFiles: View {
     @Binding var files: [OutgoingFile]
+    /// Picked photos not read yet.
+    var loading = 0
     let retry: (OutgoingFile) -> Void
 
     var body: some View {
@@ -54,6 +56,13 @@ struct OutgoingFiles: View {
                         f.task?.cancel()
                         withAnimation(.snappy) { files.removeAll { $0.id == f.id } }
                     } retry: { retry(f) }
+                }
+                ForEach(0..<loading, id: \.self) { _ in
+                    ProgressView()
+                        .frame(width: 64, height: 64)
+                        .background(Color(uiColor: .secondarySystemBackground))
+                        .clipShape(.rect(cornerRadius: 14))
+                        .accessibilityLabel("正在读取照片")
                 }
             }
             .padding(.top, 8).padding(.horizontal, 4)

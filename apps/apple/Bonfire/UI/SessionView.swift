@@ -31,6 +31,11 @@ struct SessionView: View {
     @State private var changes = false
     @State private var confirmEnd = false
     @State private var actionError: String?
+    /// The photo picker hangs here, on the page, not on the bar that
+    /// redraws while the agent works (F12).
+    @State private var pickPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    @Environment(\.scenePhase) private var phase
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
          onNewSession: ((NewSessionSeed) -> Void)? = nil) {
@@ -130,8 +135,9 @@ struct SessionView: View {
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
             Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                     session: summary, usage: usage)
+                     session: summary, usage: usage, pickPhotos: $pickPhotos, photos: $photos)
         }
+        .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .overlay(alignment: .top) {
             if let e = model.error {
                 Button { model.retry() } label: {
@@ -188,6 +194,10 @@ struct SessionView: View {
         .sheet(isPresented: $changes) { ChangesView(model: model) }
         .onAppear { if following == nil { following = SessionModel.Following(model) } }
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
+        // Back in front on this page: what finished meanwhile is seen now.
+        .onChange(of: phase) { _, p in
+            if p == .active && state == .unread { Task { await model.markSeen() } }
+        }
         .onChange(of: state) { _, s in
             if s == .unread { Task { await model.markSeen() } }
             // Stopped without taking what was queued: the transcript would
@@ -282,6 +292,8 @@ private struct Composer: View {
     let ended: Bool
     let session: SessionSummary?
     let usage: AgentUsage?
+    @Binding var pickPhotos: Bool
+    @Binding var photos: [PhotosPickerItem]
 
     @State private var sending = false
     @State private var resuming = false
@@ -294,9 +306,11 @@ private struct Composer: View {
     @State private var stopped = 0
     /// Files to go with the message, uploading or uploaded.
     @State private var files: [OutgoingFile] = []
-    @State private var pickPhotos = false
-    @State private var photos: [PhotosPickerItem] = []
+    /// Picked photos still being read from the library (iCloud may have to
+    /// download them first): shown as placeholders at once (F12).
+    @State private var loading = 0
     @State private var pickFiles = false
+    @State private var adding = false
     @State private var camera = false
     @FocusState private var focused: Bool
 
@@ -312,8 +326,8 @@ private struct Composer: View {
     private var slashQuery: String? {
         text.hasPrefix("/") && !text.contains(where: \.isWhitespace) ? String(text.dropFirst()) : nil
     }
-    private var stop: Bool { working && !typed && files.isEmpty }
-    private var canSend: Bool { !sending && (typed || !files.isEmpty) && files.allSatisfy { $0.sent != nil } }
+    private var stop: Bool { working && !typed && files.isEmpty && loading == 0 }
+    private var canSend: Bool { !sending && loading == 0 && (typed || !files.isEmpty) && files.allSatisfy { $0.sent != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -363,8 +377,8 @@ private struct Composer: View {
                             .accessibilityHint("发送")
                             .transition(.blurReplace)
                         }
-                        if !files.isEmpty {
-                            OutgoingFiles(files: $files, retry: upload)
+                        if !files.isEmpty || loading > 0 {
+                            OutgoingFiles(files: $files, loading: loading, retry: upload)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         HStack(alignment: .bottom, spacing: 10) {
@@ -409,11 +423,17 @@ private struct Composer: View {
         .animation(.snappy, value: slashQuery == nil)
         .animation(.snappy, value: atQuery == nil)
         .animation(.snappy, value: files.map(\.id))
-        .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .animation(.snappy, value: loading)
         .onChange(of: photos) { _, picked in
             guard !picked.isEmpty else { return }
             photos = []
-            for item in picked { Task { await add(item) } }
+            loading += picked.count
+            for item in picked {
+                Task {
+                    await add(item)
+                    loading -= 1
+                }
+            }
         }
         .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
@@ -466,12 +486,17 @@ private struct Composer: View {
         .accessibilityLabel("恢复会话")
     }
 
-    /// Photos, the camera, files.
+    /// Photos, the camera, files. Not a menu: one opened over the keyboard
+    /// jumped a row as it settled, and the tap on 照片 went nowhere (F12).
+    /// The keyboard goes down first.
     private var addMenu: some View {
-        Menu {
-            Button("照片", systemImage: "photo.on.rectangle") { pickPhotos = true }
-            if CameraPicker.available { Button("拍照", systemImage: "camera") { camera = true } }
-            Button("文件", systemImage: "folder") { pickFiles = true }
+        Button {
+            guard focused else { adding = true; return }
+            focused = false
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                adding = true
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.body.weight(.semibold))
@@ -480,6 +505,20 @@ private struct Composer: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .disabled(sending)
+        .confirmationDialog("添加", isPresented: $adding) {
+            Button("照片") {
+                // A picker that never came up left the flag set, and every
+                // later tap changed nothing: lower it, then raise it.
+                guard pickPhotos else { pickPhotos = true; return }
+                pickPhotos = false
+                Task {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    pickPhotos = true
+                }
+            }
+            if CameraPicker.available { Button("拍照") { camera = true } }
+            Button("文件") { pickFiles = true }
+        }
         .accessibilityLabel("添加照片或文件")
     }
 

@@ -101,6 +101,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.Drafts
 import app.bonfire.data.Files
@@ -177,6 +179,10 @@ fun SessionScreen(
     val ended = summary?.host_status == HostStatus.HOST_STATUS_NOT_RUNNING
     val p = palette
 
+    // Back in front on this page: what finished meanwhile is seen now.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (state == SessionState.SESSION_STATE_UNREAD) scope.launch { model.markSeen() }
+    }
     // Seen while it finishes in front of the user (docs/architecture.md §6.4).
     LaunchedEffect(state) {
         if (state == SessionState.SESSION_STATE_UNREAD) model.markSeen()

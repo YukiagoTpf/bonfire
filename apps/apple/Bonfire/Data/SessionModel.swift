@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 typealias Turn = Bonfire_V1_Turn
 typealias Item = Bonfire_V1_Item
@@ -361,7 +362,10 @@ final class SessionModel {
         return e.message.isEmpty ? e.code : e.message
     }
 
+    /// Only with the app in front: the page stays open in the background,
+    /// and a turn ending there was not seen, nor its notification (F11).
     func markSeen() async {
+        guard UIApplication.shared.applicationState == .active else { return }
         _ = try? await link.call(.with { $0.markSeen = .with { $0.session = ref } })
     }
 }

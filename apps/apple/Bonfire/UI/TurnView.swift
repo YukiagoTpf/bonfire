@@ -300,7 +300,10 @@ private struct CommandLine: View {
                 if !said.isEmpty {
                     Text(said.split(separator: "\n").first.map(String.init) ?? "").lineLimit(1).foregroundStyle(.tertiary)
                 } else if turn.state == .running {
+                    // No baseline of its own: its middle goes on the
+                    // middle of the lowercase letters (F13).
                     ProgressView().controlSize(.mini)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + UIFont.preferredFont(forTextStyle: .caption1).xHeight / 2 }
                 }
             }
             .font(.caption)

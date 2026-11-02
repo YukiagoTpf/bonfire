@@ -3,6 +3,8 @@ package app.bonfire.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.bonfire.net.HubError
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
@@ -35,12 +37,14 @@ import bonfire.v1.Unsubscribe
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the session page shows. */
 data class SessionView(
@@ -297,7 +301,15 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
             else -> e.message ?: e.code
         }
 
+    /**
+     * Only with the app in front: a page left open in the background did not
+     * see a turn end there, nor its notification (docs/ui-polish.md F11).
+     */
     suspend fun markSeen() {
+        val front = withContext(Dispatchers.Main) {
+            ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        if (!front) return
         runCatching { link.call(Envelope(mark_seen = MarkSeen(session = ref))) }
     }
 }

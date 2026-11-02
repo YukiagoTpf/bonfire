@@ -7,6 +7,7 @@ import XCTest
 ///                      bonfire:// link it opens on start
 ///   tap:<label>        tap the element with this label or identifier (or, failing
 ///                      that, whose label contains it)
+///   tapif:<label>      tap it if it shows within 2 seconds
 ///   tapxy:<x>,<y>      tap at a point (in points from the top left)
 ///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
 ///   home               go to the home screen (the app to the background)
@@ -26,6 +27,8 @@ import XCTest
 ///   shot:<path>        save a screenshot on the Mac
 ///   tree:<path>        save the accessibility tree as text
 ///   expect:<title>     stop here unless a page with this title is up
+///   check:<label>      note in /tmp/bonfire-checks.txt whether something
+///                      with this label shows within 3 seconds (1 or 0)
 ///
 ///   TEST_RUNNER_DRIVE='tap:配对;wait:2;shot:/tmp/a.png' xcodebuild test-without-building \
 ///     -only-testing:BonfireUITests/Driver/testDrive ...
@@ -47,6 +50,9 @@ final class Driver: XCTestCase {
                 app.launch()
             case "tap":
                 try element(app, arg).tap()
+            case "tapif":
+                let e = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", arg)).firstMatch
+                if e.waitForExistence(timeout: 2), e.isHittable { e.tap() }
             case "tapxy":
                 let xy = arg.split(separator: ",").compactMap { Double($0) }
                 app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: xy[0], dy: xy[1])).tap()
@@ -99,6 +105,17 @@ final class Driver: XCTestCase {
                 guard app.navigationBars[arg].waitForExistence(timeout: 5) else { throw NotFound(label: "page " + arg) }
             case "tree":
                 try app.debugDescription.write(toFile: arg, atomically: true, encoding: .utf8)
+            case "check":
+                let found = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", arg)).firstMatch.waitForExistence(timeout: 3)
+                let path = "/tmp/bonfire-checks.txt"
+                let line = Data("\(arg)=\(found ? 1 : 0)\n".utf8)
+                if let h = FileHandle(forWritingAtPath: path) {
+                    h.seekToEndOfFile()
+                    h.write(line)
+                    h.closeFile()
+                } else {
+                    FileManager.default.createFile(atPath: path, contents: line)
+                }
             default:
                 XCTFail("unknown step \(step)")
             }

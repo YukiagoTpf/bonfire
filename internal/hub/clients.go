@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -104,11 +105,16 @@ func (c *clientConn) push(ev *pb.Envelope) {
 	}
 }
 
+// clientWriteTimeout is how long one message may take to go out to an
+// app. On a slow mobile link a page of turns takes a while; whether the
+// app is still there is the pings' business (F14).
+const clientWriteTimeout = 45 * time.Second
+
 func (c *clientConn) writeLoop() {
 	for {
 		select {
 		case ev := <-c.out:
-			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), clientWriteTimeout)
 			err := c.conn.Notify(ctx, ev)
 			cancel()
 			if err != nil {
@@ -401,6 +407,13 @@ func (h *Hub) subscribeSession(c sink, ref *pb.SessionRef, since uint64, history
 	snap, err := h.snapshotLocked(skey, s, rewritten)
 	if err != nil {
 		return err
+	}
+	if since > 0 && history != "" && !rewritten {
+		// The client has the session up to since (back after a drop): only
+		// what changed after that, not 20 turns again over a slow link
+		// (docs/protocol.md §6.2, ui-polish.md F14).
+		ss := snap.GetSessionSnapshot()
+		ss.Turns = slices.DeleteFunc(ss.Turns, func(t *pb.Turn) bool { return t.SeqTo <= since && !t.Abandoned })
 	}
 	from := since + 1
 	if since == 0 || rewritten {

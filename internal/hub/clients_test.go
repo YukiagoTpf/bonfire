@@ -150,6 +150,15 @@ func TestClientSubscriptions(t *testing.T) {
 	if back := evs[1].GetSessionItems(); back.FromSeq != 46 || back.ToSeq != uint64(len(items)) {
 		t.Fatalf("resume %v", back)
 	}
+	// And only the turns that changed after 45 (F14).
+	for _, tn := range evs[0].GetSessionSnapshot().GetTurns() {
+		if tn.SeqTo <= 45 {
+			t.Fatalf("resent turn %s (to %d)", tn.TurnId, tn.SeqTo)
+		}
+	}
+	if len(evs[0].GetSessionSnapshot().GetTurns()) == 0 {
+		t.Fatal("no changed turns")
+	}
 	// Another history means the client's copy is stale.
 	c2.call(t, subscribe(topic, 45, "old"))
 	if snap := c2.take(t, 2)[0].GetSessionSnapshot(); !snap.Rewritten {

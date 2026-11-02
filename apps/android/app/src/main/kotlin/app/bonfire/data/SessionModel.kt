@@ -89,6 +89,8 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     private val _view = MutableStateFlow(SessionView())
     val view: StateFlow<SessionView> = _view
     private val jobs = mutableListOf<Job>()
+    /** The transcript the turns here come from (docs/protocol.md §6.2). */
+    @Volatile private var history = ""
 
     fun open() {
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -105,11 +107,25 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         link.send(Envelope(unsubscribe = Unsubscribe(topic = topic)))
     }
 
+    /**
+     * The subscription: back after a drop, from where the page is, so the hub sends what changed rather than the
+     * latest turns again (docs/protocol.md §6.2, F14).
+     */
+    private fun resume(): Subscribe {
+        val v = _view.value
+        val last = v.turns.maxOfOrNull { it.seq_to } ?: 0L
+        return if (v.loaded && history.isNotEmpty() && last > 0) {
+            Subscribe(topic = topic, lazy_images = true, since = last, history = history)
+        } else {
+            Subscribe(topic = topic, lazy_images = true)
+        }
+    }
+
     private suspend fun subscribe() {
         // A session that was just started may not have reached the hub yet.
         repeat(SUBSCRIBE_TRIES) { attempt ->
             try {
-                link.call(Envelope(subscribe = Subscribe(topic = topic, lazy_images = true)))
+                link.call(Envelope(subscribe = resume()))
                 markSeen()
                 return
             } catch (e: HubError) {
@@ -130,6 +146,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
 
     private fun handle(ev: Envelope) {
         ev.session_snapshot?.takeIf { mine(it.session) }?.let { s ->
+            history = s.history
             _view.update { v ->
                 val base = if (s.rewritten || !v.loaded) emptyList() else v.turns
                 // The hub sends what is being written after the snapshot.

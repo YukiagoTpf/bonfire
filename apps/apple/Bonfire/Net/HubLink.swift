@@ -79,6 +79,11 @@ final class HubLink {
     @ObservationIgnored private var downSince: Date?
     /// The connection just dropped was dead: reconnect without the backoff.
     @ObservationIgnored private var hurry = false
+    /// Dial on a new TCP connection, not one kept from before: back from
+    /// the background, the system may hand out one that died meanwhile, and
+    /// every dial on it fails at once ("The network connection was lost",
+    /// ten in a row on an iPhone, F14).
+    @ObservationIgnored private var freshSocket = false
     /// Why and when the app ended a connection, by its number, for its
     /// drop: the end itself may only come once the app is back from being
     /// suspended.
@@ -171,6 +176,7 @@ final class HubLink {
     /// died while the app slept (or the network moved): it must answer a
     /// ping soon, or it is dropped and dialled again at once.
     func kick() {
+        freshSocket = true
         wakeUp(true)
         guard let task = socket, status.isOnline else { return }
         let asked = Date()
@@ -263,6 +269,10 @@ final class HubLink {
     /// One connection, from dial to close. Returns the close code (0 if none).
     private func connect() async -> Int {
         guard let u = wsURL() else { return 0 }
+        if freshSocket {
+            freshSocket = false
+            await Self.session.flush()
+        }
         var req = URLRequest(url: u)
         req.setValue("Bonfire \(token)", forHTTPHeaderField: "Authorization")
         let task = Self.session.webSocketTask(with: req)
@@ -349,6 +359,7 @@ final class HubLink {
         hello.cancel()
         pinger.cancel()
         if socket === task { socket = nil }
+        if !welcomed { freshSocket = true }
         for (id, p) in pending where p.conn == me {
             pending[id] = nil
             p.reply.resume(throwing: HubError.disconnected)

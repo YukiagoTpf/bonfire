@@ -48,6 +48,8 @@ final class SessionModel {
     @ObservationIgnored private var topic: String { "session/\(ref.key)" }
     /// Snapshots taken in, so that a subscription can tell whether its came.
     @ObservationIgnored private var snapshots = 0
+    /// The transcript the turns here come from (docs/protocol.md §6.2).
+    @ObservationIgnored private var history = ""
     @ObservationIgnored private var retries: AsyncStream<Void>.Continuation?
 
     /// How long a subscription may go without its snapshot before it is
@@ -101,12 +103,26 @@ final class SessionModel {
         for await st in statuses where st.isOnline { await subscribe() }
     }
 
+    /// The subscription: back after a drop, from where the page is, so
+    /// the hub sends what changed rather than the latest turns again
+    /// (docs/protocol.md §6.2, F14).
+    private var resume: Bonfire_V1_Subscribe {
+        .with {
+            $0.topic = topic
+            $0.lazyImages = true
+            if loaded && !history.isEmpty, let last = turns.map(\.seqTo).max(), last > 0 {
+                $0.since = last
+                $0.history = history
+            }
+        }
+    }
+
     private func subscribe() async {
         // A session that was just started may not have reached the hub yet.
         for attempt in 0..<20 {
             do {
                 let before = snapshots
-                _ = try await link.call(.with { $0.subscribe = .with { $0.topic = topic; $0.lazyImages = true } })
+                _ = try await link.call(.with { $0.subscribe = resume })
                 appLog.info("subscribed to \(self.ref.sessionID, privacy: .public)")
                 if await snapshotCame(after: before) {
                     await markSeen()
@@ -116,7 +132,7 @@ final class SessionModel {
                 // say so rather than spin.
                 appLog.error("no snapshot for \(self.ref.sessionID, privacy: .public); subscribing again")
                 let again = snapshots
-                _ = try await link.call(.with { $0.subscribe = .with { $0.topic = topic; $0.lazyImages = true } })
+                _ = try await link.call(.with { $0.subscribe = resume })
                 if await snapshotCame(after: again) {
                     await markSeen()
                     return
@@ -147,6 +163,7 @@ final class SessionModel {
     private func handle(_ ev: Envelope) {
         switch ev.body {
         case .sessionSnapshot(let s) where mine(s.session):
+            history = s.history
             turns = merge(s.rewritten || !loaded ? [] : turns, s.turns)
             if s.rewritten { items = [:] }
             liveTail = "" // the hub sends what is being written after the snapshot

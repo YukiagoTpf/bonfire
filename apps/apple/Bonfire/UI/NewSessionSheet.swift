@@ -20,7 +20,8 @@ struct NewSessionSeed: Identifiable, Hashable {
 struct NewSessionSheet: View {
     let hubs: Hubs
     var seed = NewSessionSeed()
-    let onStarted: OpenSession
+    /// Starts it: the session's page shows at once (Starting).
+    let onStart: (Starting) -> Void
 
     /// An environment a session can start in.
     private struct Place: Hashable {
@@ -397,31 +398,22 @@ struct NewSessionSheet: View {
     }
 
     private func start() {
-        guard canStart, let p = place, let launcher, let link = hubs.hub(p.hubId)?.link else { return }
+        guard canStart, let p = place, let launcher else { return }
         focused = false
-        busy = true
-        error = nil
-        Task {
-            do {
-                let r = try await link.call(.with {
-                    $0.startSession = .with {
-                        $0.machineID = p.machineId
-                        $0.envID = p.envId
-                        $0.cwd = cwd.trimmingCharacters(in: .whitespaces)
-                        $0.launcher = launcher
-                        $0.prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                        $0.model = modelLabel
-                        $0.effort = effort
-                        $0.permissionMode = permissionMode
-                        $0.workspace = workspace
-                    }
-                }, timeout: .seconds(90))
-                if case .sessionSummary(let s) = r.body { onStarted(p.hubId, s.ref.key) }
-            } catch {
-                self.error = error.localizedDescription
-            }
-            busy = false
+        let req = Bonfire_V1_StartSession.with {
+            $0.machineID = p.machineId
+            $0.envID = p.envId
+            $0.cwd = cwd.trimmingCharacters(in: .whitespaces)
+            $0.launcher = launcher
+            $0.prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            $0.model = modelLabel
+            $0.effort = effort
+            $0.permissionMode = permissionMode
+            $0.workspace = workspace
         }
+        let l = launchers.first { $0.name == launcher }
+        let agent = l.map { agentLabel($0.agent) }.flatMap { $0.isEmpty ? nil : $0 } ?? l.map(launcherName) ?? launcher
+        onStart(Starting(hubId: p.hubId, request: req, agent: agent, title: lastComponent(req.cwd)))
     }
 }
 

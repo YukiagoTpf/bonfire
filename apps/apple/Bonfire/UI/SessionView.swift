@@ -350,7 +350,7 @@ private func quote(_ answer: String) -> String {
 /// What you said, on the right, with the files sent with it. A note under
 /// it says when it is not a plain prompt: still queued, or taken in
 /// mid-turn.
-private struct Bubble: View {
+struct Bubble: View {
     let text: String
     var note: String?
     var systemImage = ""

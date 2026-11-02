@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,6 +35,7 @@ import app.bonfire.net.KindleLink
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.palette
 import app.bonfire.update.Updater
+import kotlinx.coroutines.launch
 
 /** How the window is used (docs/architecture.md §5.6): one pane, or the list beside the session. */
 private enum class Panes { ONE, TWO, WIDE }
@@ -50,6 +53,9 @@ fun AppRoot(
     // terminal is showing.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var terminal by rememberSaveable { mutableStateOf(false) }
+    // A session being started, open as "starting|<id>".
+    var starting by remember { mutableStateOf<Starting?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(warp) {
         if (warp == null) return@LaunchedEffect
         open = warp
@@ -67,6 +73,19 @@ fun AppRoot(
         return
     }
     val openSession: OpenSession = { hubId, key -> open = "$hubId|$key"; creating = null; terminal = false }
+    // The session's page shows at once; once it runs, its page takes over,
+    // unless another was opened meanwhile.
+    val begin: (Starting) -> Unit = { st ->
+        starting = st
+        open = "starting|${st.id}"
+        creating = null
+        terminal = false
+        scope.launch {
+            val key = st.run(hubs, scope) ?: return@launch
+            if (open == "starting|${st.id}") open = "${st.hubId}|$key"
+            if (starting === st) starting = null
+        }
+    }
     val canStart = states.any { it.account.role == "owner" }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -109,7 +128,16 @@ fun AppRoot(
             when {
                 s.creating != null -> {
                     BackHandler { creating = null }
-                    NewSessionScreen(hubs, states, s.creating, onBack = { creating = null }, onStarted = openSession)
+                    NewSessionScreen(hubs, states, s.creating, onBack = { creating = null }, onStart = begin)
+                }
+                s.open?.startsWith("starting|") == true -> {
+                    val st = starting
+                    if (st != null && s.open == "starting|${st.id}") {
+                        BackHandler { open = null }
+                        StartingScreen(st, onBack = back, onClose = { open = null; starting = null })
+                    } else {
+                        Placeholder()
+                    }
                 }
                 h == null || k == null -> Placeholder()
                 s.terminal -> {

@@ -123,7 +123,7 @@ private data class Place(val hub: HubState, val machineId: String, val envId: St
  * message goes; leaving before that leaves nothing behind.
  */
 @Composable
-fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, onBack: () -> Unit, onStarted: OpenSession) {
+fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, onBack: () -> Unit, onStart: (Starting) -> Unit) {
     val p = palette
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -213,30 +213,17 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
         if (effort.isNotEmpty() && effort !in offered) effort = ""
     }
 
+    // The session's page shows at once; it starts there (Starting).
     fun start() {
         val pl = place ?: return
         val l = launcher ?: return
-        val link = hubs.link(pl.hub.account.hubId) ?: return
-        busy = true
-        error = null
-        scope.launch {
-            try {
-                val s = link.call(
-                    Envelope(start_session = StartSession(
-                        machine_id = pl.machineId, env_id = pl.envId, cwd = cwd.trim(), launcher = l, prompt = prompt.trim(),
-                        model = model, effort = effort, permission_mode = mode, workspace = workspace,
-                    )),
-                    timeoutMs = 90_000,
-                ).session_summary
-                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                onStarted(pl.hub.account.hubId, s?.ref.key())
-            } catch (e: HubError) {
-                error = e.message
-                haptics.performHapticFeedback(HapticFeedbackType.Reject)
-            } finally {
-                busy = false
-            }
-        }
+        val req = StartSession(
+            machine_id = pl.machineId, env_id = pl.envId, cwd = cwd.trim(), launcher = l, prompt = prompt.trim(),
+            model = model, effort = effort, permission_mode = mode, workspace = workspace,
+        )
+        val who = agentLabel(agent).ifBlank { launchers.firstOrNull { it.name == l }?.description?.ifBlank { null } ?: l }
+        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        onStart(Starting(pl.hub.account.hubId, req, who, fileName(req.cwd)))
     }
 
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {

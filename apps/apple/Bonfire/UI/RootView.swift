@@ -54,6 +54,8 @@ struct RootView: View {
     /// a card was tapped.
     @State private var selection: String?
     @State private var sheet: Sheet?
+    /// A session being started, shown as "starting|<id>".
+    @State private var starting: Starting?
     /// The window's, not a column's.
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -89,9 +91,9 @@ struct RootView: View {
                              onCancel: { inbox.kindle = nil; sheet = nil })
                 }
             case .newSession(let seed):
-                NewSessionSheet(hubs: hubs, seed: seed) { hub, key in
+                NewSessionSheet(hubs: hubs, seed: seed) { st in
                     sheet = nil
-                    selection = hub + "|" + key
+                    begin(st)
                 }
             case .notify:
                 NotifySettingsSheet(settings: push) { hubs.refreshPush() }
@@ -110,10 +112,30 @@ struct RootView: View {
         }
     }
 
+    /// Shows the session's page at once and starts it; once it runs, its
+    /// page takes over, unless another was opened meanwhile.
+    private func begin(_ st: Starting) {
+        starting = st
+        selection = "starting|" + st.id
+        Task {
+            guard let key = await st.run(hubs) else { return }
+            if selection == "starting|" + st.id { selection = st.hubId + "|" + key }
+            if starting === st { starting = nil }
+        }
+    }
+
     @ViewBuilder private var detail: some View {
         let open = selection?.split(separator: "#").first.map(String.init)
         let parts = open?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
-        if parts.count == 2, let hub = hubs.hub(parts[0]) {
+        if let st = starting, open == "starting|" + st.id {
+            NavigationStack {
+                StartingView(starting: st) {
+                    selection = nil
+                    starting = nil
+                }
+            }
+            .id(open)
+        } else if parts.count == 2, let hub = hubs.hub(parts[0]) {
             NavigationStack {
                 SessionView(hubs: hubs, hub: hub, key: parts[1],
                             onOpen: { selection = parts[0] + "|" + $0 },

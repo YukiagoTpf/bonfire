@@ -452,7 +452,7 @@ private fun TurnList(
  * taken in mid-turn.
  */
 @Composable
-private fun Bubble(
+internal fun Bubble(
     text: String, note: String? = null, attachments: List<Attachment> = emptyList(), modifier: Modifier = Modifier,
     // With a menu, a long press opens it rather than selecting text.
     menu: (@Composable (open: Boolean, close: () -> Unit) -> Unit)? = null,

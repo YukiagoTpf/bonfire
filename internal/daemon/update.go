@@ -90,11 +90,18 @@ func NewUpdater(creds *Credentials, home string, stop func(), log *slog.Logger) 
 	if err == nil {
 		self, err = filepath.EvalSymlinks(self)
 	}
-	if want, werr := filepath.EvalSymlinks(installed); err == nil && werr == nil && strings.EqualFold(self, want) {
-		u.exe = installed
+	// On Windows the task runs bonfirew.exe, the windowless copy.
+	for _, p := range []string{installed, filepath.Join(home, "bin", guiName)} {
+		if want, werr := filepath.EvalSymlinks(p); err == nil && werr == nil && strings.EqualFold(self, want) {
+			u.exe = installed
+		}
 	}
 	return u
 }
+
+// guiName is the copy of bonfire.exe the Windows task runs without a
+// console window (bonfire install).
+const guiName = "bonfirew.exe"
 
 // Run checks a little after start and then every half hour.
 func (u *Updater) Run(ctx context.Context) {
@@ -151,14 +158,27 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	if err := u.tryRun(ctx, next); err != nil {
 		return "", fmt.Errorf("build %d does not run here: %w", rel.Build, err)
 	}
+	gui := filepath.Join(dir, guiName)
+	guiNext := filepath.Join(dir, "bonfirew.new.exe")
+	defer os.Remove(guiNext)
 	if u.goos == "windows" {
 		// The Linux build, for the WSL environments (WSL.syncLinux).
 		if err := u.fetchLinux(ctx, dir); err != nil {
 			u.log.Warn("no Linux build for WSL with this update", "err", err)
 		}
+		if _, err := os.Stat(gui); err == nil {
+			if err := writeGUICopy(next, guiNext); err != nil {
+				return "", err
+			}
+		}
 	}
 	if err := replace(u.exe, next); err != nil {
 		return "", err
+	}
+	if _, err := os.Stat(guiNext); err == nil {
+		if err := replace(gui, guiNext); err != nil {
+			return "", err
+		}
 	}
 	u.log.Info("updated; restarting into the new build", "from", version.Version, "to", rel.Version, "build", rel.Build)
 	updated.Store(true)
@@ -294,6 +314,18 @@ func tryRun(ctx context.Context, path string) error {
 		return fmt.Errorf("it says %q", strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// writeGUICopy writes a Windows program as the windowless copy.
+func writeGUICopy(src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := dist.SetGUISubsystem(b); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, b, 0o755)
 }
 
 // replace puts next in place of the program, keeping the old one as .old

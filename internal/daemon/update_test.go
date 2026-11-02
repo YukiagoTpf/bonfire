@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -161,5 +163,33 @@ func TestUpdateOnWindowsBringsTheLinuxBuild(t *testing.T) {
 	}
 	if r.program(t) != "new bonfire" {
 		t.Fatalf("program is %q", r.program(t))
+	}
+}
+
+// minimalPE is just enough of a console program for the subsystem patch.
+func minimalPE(tag string) []byte {
+	b := make([]byte, 0x40+4+20+96)
+	copy(b, "MZ")
+	binary.LittleEndian.PutUint32(b[0x3c:], 0x40)
+	copy(b[0x40:], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(b[0x40+4+20+68:], 3) // console
+	return append(b, tag...)
+}
+
+func TestUpdateOnWindowsRefreshesTheWindowlessCopy(t *testing.T) {
+	r := newUpdateRig(t, "windows")
+	prog := minimalPE("new")
+	r.hub.builds[dist.Platform("windows", "amd64")] = prog
+	gui := filepath.Join(filepath.Dir(r.exe), "bonfirew.exe")
+	os.WriteFile(gui, minimalPE("old"), 0o755)
+	if _, err := r.u.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(gui)
+	if !strings.HasSuffix(string(b), "new") || binary.LittleEndian.Uint16(b[0x40+4+20+68:]) != 2 {
+		t.Fatalf("the windowless copy is not the new build: %q", b[len(b)-3:])
+	}
+	if p, _ := os.ReadFile(r.exe); !bytes.Equal(p, prog) {
+		t.Fatal("bonfire.exe is not the new build")
 	}
 }

@@ -6,8 +6,10 @@ package dist
 import (
 	"bufio"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -103,4 +105,34 @@ func FileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// SetGUISubsystem patches a PE image's subsystem field to
+// IMAGE_SUBSYSTEM_WINDOWS_GUI, for a copy the Windows task starts
+// without a console window. The field is at the same offset in PE32 and
+// PE32+ optional headers.
+func SetGUISubsystem(b []byte) error {
+	const (
+		peOffsetAt    = 0x3c
+		coffSize      = 20
+		subsystemAt   = 68
+		subsystemGUI  = 2
+		subsystemCUI  = 3
+		signatureSize = 4
+	)
+	if len(b) < peOffsetAt+4 || string(b[:2]) != "MZ" {
+		return errors.New("not a Windows executable")
+	}
+	pe := int(binary.LittleEndian.Uint32(b[peOffsetAt:]))
+	at := pe + signatureSize + coffSize + subsystemAt
+	if pe < 0 || at+2 > len(b) || string(b[pe:pe+signatureSize]) != "PE\x00\x00" {
+		return errors.New("not a Windows executable")
+	}
+	switch binary.LittleEndian.Uint16(b[at:]) {
+	case subsystemCUI, subsystemGUI:
+	default:
+		return errors.New("unexpected PE subsystem")
+	}
+	binary.LittleEndian.PutUint16(b[at:], subsystemGUI)
+	return nil
 }

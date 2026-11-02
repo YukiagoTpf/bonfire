@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/YukiagoTpf/bonfire/internal/dist"
 )
 
 func TestGUICopy(t *testing.T) {
@@ -38,7 +40,7 @@ func TestGUICopy(t *testing.T) {
 			t.Errorf("%s: subsystem %d, want %d", filepath.Base(path), got, want)
 		}
 	}
-	if err := setGUISubsystem([]byte("#!/bin/sh\n")); err == nil {
+	if err := dist.SetGUISubsystem([]byte("#!/bin/sh\n")); err == nil {
 		t.Error("patched a script")
 	}
 }

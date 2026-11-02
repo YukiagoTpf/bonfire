@@ -73,6 +73,9 @@ type Hub struct {
 
 	// App releases for updates; nil turns them off.
 	releases *Releases
+	// Owner devices may publish bonfire builds over HTTP; otherwise only
+	// `firelink release` on the hub's machine does (docs/architecture.md §14.2).
+	daemonUploads bool
 
 	// Files between phones and machines; nil turns them off.
 	blobs *Blobs

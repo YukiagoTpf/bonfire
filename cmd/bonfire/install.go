@@ -166,16 +166,26 @@ func replaceFile(src, dst string) error {
 }
 
 // serviceEnv passes on settings the daemon needs that a login session may
-// not have.
-func serviceEnv() map[string]string {
-	env := map[string]string{}
+// not have, as name=value pairs in a fixed order.
+func serviceEnv() [][2]string {
+	var env [][2]string
 	// PATH: services start with a minimal one, without where herdr lives.
 	for _, k := range []string{"PATH", "BONFIRE_HOME", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "CLAUDE_CONFIG_DIR"} {
 		if v := os.Getenv(k); v != "" {
-			env[k] = v
+			env = append(env, [2]string{k, v})
 		}
 	}
 	return env
+}
+
+// envNote says which settings the service took from this shell: each
+// install writes them afresh, and an update leaves them as they are.
+func envNote(env [][2]string) {
+	names := make([]string, len(env))
+	for i, kv := range env {
+		names[i] = kv[0]
+	}
+	fmt.Printf("Its environment is this shell's %s; install again from a shell with the right ones when they change.\n", strings.Join(names, ", "))
 }
 
 // --- macOS
@@ -196,9 +206,10 @@ func installLaunchd(home, exe string) error {
 		return err
 	}
 	logFile := filepath.Join(home, "daemon.log")
+	senv := serviceEnv()
 	var env strings.Builder
-	for k, v := range serviceEnv() {
-		fmt.Fprintf(&env, "\t\t<key>%s</key><string>%s</string>\n", html.EscapeString(k), html.EscapeString(v))
+	for _, kv := range senv {
+		fmt.Fprintf(&env, "\t\t<key>%s</key><string>%s</string>\n", html.EscapeString(kv[0]), html.EscapeString(kv[1]))
 	}
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -242,6 +253,7 @@ func installLaunchd(home, exe string) error {
 		return fmt.Errorf("launchctl bootstrap: %v: %s", err, bytes.TrimSpace(out))
 	}
 	fmt.Printf("Installed %s; the daemon runs now and at login. Log: %s\n", plist, logFile)
+	envNote(senv)
 	return nil
 }
 
@@ -264,9 +276,10 @@ func installSystemd(home, exe string) error {
 	if err != nil {
 		return err
 	}
+	senv := serviceEnv()
 	var env strings.Builder
-	for k, v := range serviceEnv() {
-		fmt.Fprintf(&env, "Environment=%q\n", k+"="+v)
+	for _, kv := range senv {
+		fmt.Fprintf(&env, "Environment=%q\n", kv[0]+"="+kv[1])
 	}
 	body := fmt.Sprintf(`[Unit]
 Description=Bonfire daemon
@@ -292,6 +305,7 @@ WantedBy=default.target
 		}
 	}
 	fmt.Printf("Installed %s; the daemon runs now and at login. Log: journalctl --user -u bonfire\n", unit)
+	envNote(senv)
 	if out, _ := exec.Command("loginctl", "show-user", os.Getenv("USER"), "--property=Linger").Output(); !bytes.Contains(out, []byte("Linger=yes")) {
 		fmt.Println("To keep it running after you log out (e.g. on a server): sudo loginctl enable-linger " + os.Getenv("USER"))
 	}

@@ -34,6 +34,12 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 # Default: the host in url; list more names or addresses it is reached at.
 #domains = ["10.0.0.5", "hub.lan"]
 
+[releases]
+# Let owner devices publish bonfire builds over the network
+# (`bonfire release dist`). Machines install these builds without asking,
+# so by default only `firelink release` on this machine publishes them.
+#bonfire_uploads = true
+
 [push]
 # Android pushes: a Firebase service account key (Project settings ›
 # Service accounts › Generate new private key). Readable by firelink only.

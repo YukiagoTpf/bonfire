@@ -733,6 +733,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
   - 关掉终端接管；
   - 关掉新建会话；
   - 只允许某些目录。
+  - 注意：开着自动更新时，hub 能直接换掉程序，这些策略就挡不住了。要靠它们防 hub，同时得写 `auto_update = false`（见下面「自动更新」）。
 - **启动配置只能从本机的列表里选**，hub 不能让 daemon 执行任意命令。
 - **daemon 本地审计**：每次远程写入（哪台设备、哪个会话、什么操作）都记一行。密码提示里输入的内容不记。
 - **hub 自身**：
@@ -749,10 +750,10 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
   - tailcat 地址当机密保管（只在汇聚 hub 的配置里，不打印、不记日志、不发给 App）；
   - 链路由汇聚 hub 持有，随时能断；
   - 只串联自己运维、或已获对方授权串联的 hub。
-- **自动更新**（第 14.2 节）：hub 能给它的电脑换程序，被攻破时不用打字也能直接拿到这些电脑。缓解：
-  - 只有 owner 设备、或者 hub 那台机器上的 `firelink release` 能发布；
+- **自动更新**（第 14.2 节）：hub 能给它的电脑换程序，被攻破时不用打字也能直接拿到这些电脑，本地策略也拦不住。缓解：
+  - 默认只有 hub 那台机器上的 `firelink release` 能发布 bonfire。hub 配置里打开 `releases.bonfire_uploads` 后，owner 设备也能经网络发布（`bonfire release dist`）。手机配对出来默认也是 owner，丢一台手机就等于能给所有电脑换程序，所以这个开关默认关；
   - daemon 只接受比自己新的 build，核对大小和哈希，试运行后才换；
-  - 电脑可以在本机配置里关掉自动更新（`auto_update = false`），hub 改不了；
+  - 电脑可以在本机配置里关掉自动更新（`auto_update = false`），hub 改不了。要让本地策略真正防住 hub，必须同时关掉它；
   - 以后：发布的程序带签名，daemon 只认固定公钥签过的。
 
 ## 14. 部署
@@ -778,6 +779,8 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | Windows | 任务计划程序，登录时启动 |
 
 - **安装**：`bonfire install` 会写好上面这些。服务启动时的 PATH 很短，找不到 `herdr`，所以安装时把当前的 PATH 一起写进服务的环境变量。
+  - 每次运行都按当前 shell 重写服务配置：PATH、`HTTPS_PROXY`、`NO_PROXY` 等都取当时的值，没设的就没了。手动重装前先把环境设好；装完会列出写进去的变量名。
+  - 自动更新只换程序，不动服务配置。
 - **文件位置**：
 
 | 内容 | 路径 |
@@ -792,8 +795,8 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
   - build 号是源码的提交数（`git rev-list --count HEAD`），编译时写进程序，和 App 的 build 号一个算法。`bonfire version` 会显示。
   - hub 像存 App 安装包一样，存 bonfire 各平台的程序（平台名 `bonfire-<系统>-<架构>`，每个平台留最近 3 个）。发布有两种办法：
     - 在 hub 那台机器上：`sudo -u firelink firelink release <dist 目录>`，不用重启 hub；
-    - 从别处用 owner 的命令行客户端：`bonfire release dist <dist 目录>`。
-    - 都先按 `SHA256SUMS` 核对每个文件。`dist` 目录来自 `make dist`。
+    - 从别处用 owner 的命令行客户端：`bonfire release dist <dist 目录>`。hub 配置里要打开 `releases.bonfire_uploads`，默认关（第 13.5 节）。
+    - 都先按 `SHA256SUMS` 核对每个文件，少一个也不行，所以要把整个 dist 目录下全。`dist` 目录来自 `make dist`。
   - daemon 启动 2 分钟后问一次 hub，以后每 30 分钟问一次。hub 上这个平台的 build 比自己新，就：
     1. 下载，核对大小和 SHA-256；
     2. 试运行一次新程序的 `version`，跑不起来就放弃；
@@ -843,10 +846,6 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 2. **检查**：App 启动、回到前台时问 `GET /v1/app/latest?platform=ios`，最多 1 小时一次。有新版本时首页顶上一行「有新版本」，菜单里「检查更新」变成「有新版本」，点开是更新页：当前版本、新版本、更新说明。
 3. **装**：点「更新」，App 先用 token 换一张票（`POST /v1/app/ios/{build}/ticket`），再打开 `itms-services://?action=download-manifest&url=<安装清单>`。系统下载清单和安装包时不带 Bonfire 的 token，所以两个地址都带这张票：只对这一版有效，10 分钟（`protocol.md` 第 3.4 节）。系统问一句后装上，App 被换掉，配对和设置都在。实测（2026-11-01，iOS 27）可用。
 4. **新设备**：连线、打开开发者模式后运行 `release.sh register` 登记，再发一版，新包才带上它。
-
-**以后**：
-
-- daemon 也走这条路自动更新（`bonfire update`）。现在每台电脑还是手动拷二进制。
 
 **签名和安全**：
 

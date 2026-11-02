@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,9 @@ func Read(dir string) (*Manifest, []Build, error) {
 	}
 	for name, want := range sums {
 		got, err := FileSHA256(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, fmt.Errorf("%s is missing; download every file SHA256SUMS lists", name)
+		}
 		if err != nil {
 			return nil, nil, err
 		}

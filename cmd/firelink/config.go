@@ -27,9 +27,19 @@ type Config struct {
 	DataDir string `toml:"data_dir"`
 	// FilesMaxMB is the room for files on their way between phones and
 	// machines; 0 means 2048.
-	FilesMaxMB int        `toml:"files_max_mb"`
-	TLS        TLSConfig  `toml:"tls"`
-	Push       PushConfig `toml:"push"`
+	FilesMaxMB int            `toml:"files_max_mb"`
+	TLS        TLSConfig      `toml:"tls"`
+	Push       PushConfig     `toml:"push"`
+	Releases   ReleasesConfig `toml:"releases"`
+}
+
+// ReleasesConfig is about the builds the hub hands out
+// (docs/architecture.md §14).
+type ReleasesConfig struct {
+	// BonfireUploads lets owner devices publish bonfire builds over the
+	// network (bonfire release dist). Off, only `firelink release` on the
+	// hub's machine does: machines run these builds without asking.
+	BonfireUploads bool `toml:"bonfire_uploads"`
 }
 
 // PushConfig holds push credentials; pushes are off without them

@@ -20,6 +20,7 @@ import (
 
 // appTestServer is a hub with releases and a token per role.
 type appTestServer struct {
+	hub    *testHub
 	url    string
 	dir    string
 	tokens map[pb.DeviceRole]string
@@ -37,7 +38,7 @@ func newAppTestServer(t *testing.T) *appTestServer {
 	th.SetReleases(rel)
 	srv := httptest.NewServer(th.Handler())
 	t.Cleanup(srv.Close)
-	s := &appTestServer{url: srv.URL, dir: dir, tokens: map[pb.DeviceRole]string{}, clock: th.clock}
+	s := &appTestServer{hub: th, url: srv.URL, dir: dir, tokens: map[pb.DeviceRole]string{}, clock: th.clock}
 	for _, role := range []pb.DeviceRole{pb.DeviceRole_DEVICE_ROLE_OWNER, pb.DeviceRole_DEVICE_ROLE_LIMITED, pb.DeviceRole_DEVICE_ROLE_MACHINE} {
 		code, _ := th.store.CreatePairCode(role, role.String(), time.Minute)
 		_, token, err := th.store.RedeemPairCode(code, "test")
@@ -235,6 +236,14 @@ func TestDaemonBuilds(t *testing.T) {
 	owner := s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER]
 	machine := s.tokens[pb.DeviceRole_DEVICE_ROLE_MACHINE]
 	prog := bytes.Repeat([]byte("MZ"), 5_000)
+	// Off by default: only firelink release on the hub's machine publishes.
+	if code, b := s.publish(t, owner, map[string]any{"platform": "bonfire-linux-amd64", "build": 140, "version": "abc1234"}, prog); code != http.StatusForbidden {
+		t.Fatalf("published without the switch: %d %s", code, b)
+	}
+	if code, b := s.publish(t, owner, map[string]any{"platform": "android", "build": 140, "version": "abc1234"}, prog); code != http.StatusCreated {
+		t.Fatalf("app releases need no switch: %d %s", code, b)
+	}
+	s.hub.AllowDaemonUploads(true)
 	for _, p := range []string{"bonfire-windows-amd64", "bonfire-linux-amd64"} {
 		if code, b := s.publish(t, owner, map[string]any{"platform": p, "build": 140, "version": "abc1234"}, prog); code != http.StatusCreated {
 			t.Fatalf("publish %s: %d %s", p, code, b)

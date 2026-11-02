@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -44,5 +45,10 @@ func TestRead(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "bonfire-darwin-arm64"), []byte("tampered"), 0o644)
 	if _, _, err := Read(dir); err == nil {
 		t.Fatal("a changed file passed")
+	}
+	// Only some of the files downloaded.
+	os.Remove(filepath.Join(dir, "bonfire-darwin-arm64"))
+	if _, _, err := Read(dir); err == nil || !strings.Contains(err.Error(), "bonfire-darwin-arm64 is missing") {
+		t.Fatalf("a missing file: %v", err)
 	}
 }

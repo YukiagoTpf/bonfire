@@ -184,6 +184,7 @@ func serveCmd(args []string) error {
 		return err
 	}
 	h.SetReleases(rel)
+	h.AllowDaemonUploads(cfg.Releases.BonfireUploads)
 	blobsMax := int64(hub.DefaultBlobsMax)
 	if cfg.FilesMaxMB > 0 {
 		blobsMax = int64(cfg.FilesMaxMB) << 20

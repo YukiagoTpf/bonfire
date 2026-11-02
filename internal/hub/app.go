@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,11 @@ const maxReleaseMeta = 64 << 10
 
 // SetReleases turns on app updates from dir's releases.
 func (h *Hub) SetReleases(r *Releases) { h.releases = r }
+
+// AllowDaemonUploads lets owner devices publish bonfire builds over HTTP.
+// Machines run those builds without asking, so it is off unless the hub's
+// config turns it on.
+func (h *Hub) AllowDaemonUploads(on bool) { h.daemonUploads = on }
 
 // authenticate checks a request's token and answers it when the token is
 // missing or bad.
@@ -151,6 +157,10 @@ func (s *server) appPublish(w http.ResponseWriter, r *http.Request) {
 	var meta Release
 	if err := json.NewDecoder(io.LimitReader(part, maxReleaseMeta)).Decode(&meta); err != nil {
 		jsonError(w, http.StatusBadRequest, "meta is not valid JSON")
+		return
+	}
+	if slices.Contains(DaemonPlatforms, meta.Platform) && !s.hub.daemonUploads {
+		jsonError(w, http.StatusForbidden, "this hub takes bonfire builds only from firelink release on its own machine (releases.bonfire_uploads is off)")
 		return
 	}
 	part, err = mr.NextPart()

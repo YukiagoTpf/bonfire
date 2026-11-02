@@ -123,7 +123,9 @@ bin/bonfire install
   - macOS：`~/Library/LaunchAgents/bonfire.daemon.plist`，日志在 `~/.bonfire/daemon.log`。
   - Linux：`~/.config/systemd/user/bonfire.service`，日志用 `journalctl --user -u bonfire`。服务器上要开 linger（`sudo loginctl enable-linger $USER`），否则退出登录后会被停掉。
   - Windows：任务计划程序里的 `Bonfire` 任务，登录时启动，日志在 `%USERPROFILE%\.bonfire\daemon.log`。要在登录了桌面的情况下装；从 SSH 装也行，任务由任务计划程序启动，SSH 断开不影响。
-- 当前环境里的 `BONFIRE_HOME`、`HTTPS_PROXY`、`NO_PROXY`、`CLAUDE_CONFIG_DIR` 会写进服务配置（macOS、Linux；Windows 的任务直接用用户的环境变量）。
+- 当前环境里的 `PATH`、`BONFIRE_HOME`、`HTTPS_PROXY`、`NO_PROXY`、`CLAUDE_CONFIG_DIR` 会写进服务配置（macOS、Linux；Windows 的任务直接用用户的环境变量）。
+  - 每次运行都重写：当时没设的变量，服务里也就没了。比如要绕过代理的机器，**每次**手动 `install` 之前都要先设好 `NO_PROXY`。装完会列出写进去的变量名，核对一下。
+  - 自动更新只换程序，不重写服务配置。
 
 Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/` 整个拷过去再运行上面两条命令。凭据在 Windows 上用 DPAPI 加密保存。
 
@@ -141,7 +143,12 @@ bonfire wsl list
 
 `bonfire uninstall` 去掉后台服务，配对和设置保留。
 
-**更新**：装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）。发布新版：在开发机上 `make dist`，再用 owner 的命令行客户端 `bonfire release dist dist/<版本>`，或者把 dist 目录拷到 hub 那台机器上运行 `sudo -u firelink firelink release <目录>`。电脑 30 分钟内自己换上；`bonfire update` 马上换。不想自动更新的电脑，在 `~/.bonfire/config.toml` 里写 `auto_update = false`。
+**更新**：装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）。发布新版：
+
+- 在开发机上 `make dist`，把整个 dist 目录拷到 hub 那台机器上，运行 `sudo -u firelink firelink release <目录>`；
+- 或者用 owner 的命令行客户端 `bonfire release dist dist/<版本>`。这要 hub 的配置里写了 `[releases]` 下的 `bonfire_uploads = true`，默认不许（`architecture.md` 第 13.5 节）。
+
+电脑 30 分钟内自己换上；`bonfire update` 马上换。不想自动更新的电脑，在 `~/.bonfire/config.toml` 里写 `auto_update = false`。本地策略（关掉终端接管等）要防住 hub，也得关掉自动更新。
 
 ### 2.2 命令行客户端
 
@@ -300,6 +307,8 @@ sudo -u firelink firelink release .
 - 30 分钟内，每台电脑会自己下载、换上新版、重启 daemon。想马上更新，就在那台电脑上运行 `bonfire update`。
 - 在 hub 上看每台电脑的版本：`sudo journalctl -u firelink --since "-1h" | grep "machine connected"`。
 - 不想让某台电脑自己更新：在它的 `~/.bonfire/config.toml` 里写 `auto_update = false`，这时只能在那台电脑上手动运行 `bonfire update`。
-- 新版改了后台服务的配置时，发布说明里会写，要在电脑上再运行一次 `bonfire install`。
+- 新版改了后台服务的配置时，发布说明里会写，要在电脑上再运行一次 `bonfire install`。先设好 `NO_PROXY` 这些环境变量（第 2 节）。
+- `firelink release` 会核对 `SHA256SUMS` 里列的每个文件，所以 hub 上要把整个 dist 目录下全，不能只下需要的几个。
+- 这个 hub 默认不让手机和别的设备经网络发布 bonfire（`releases.bonfire_uploads` 关着），只能在 hub 本机 `firelink release`，保持这样就好。
 - 2026-11-02 以前装的 bonfire 还没有自动更新：要按第 6.3 节手动装一次新版，以后就不用了。
 

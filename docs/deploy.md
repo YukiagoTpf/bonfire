@@ -68,6 +68,8 @@ Android 的推送走 FCM，要一个自己的 Firebase 项目。App 也要用同
 
 服务器要能连上 `oauth2.googleapis.com` 和 `fcm.googleapis.com`。
 
+配了 FCM，hub 也给 Android 的常驻通知、小组件、快捷设置磁贴发摘要推送（`protocol.md` 第 13.4 节、`m4.md`），不用另外配：握手时报 `summary_push`，App 要了才发。
+
 iPhone、iPad 的推送走 APNs，要付费的 Apple 开发者账号，App 也要用这个账号签名：
 
 1. 开发者后台「Certificates, Identifiers & Profiles › Keys」新建一个密钥，勾 Apple Push Notifications service (APNs)，环境选 Sandbox & Production。下载 `AuthKey_<密钥 ID>.p8`，只能下载一次。
@@ -90,6 +92,8 @@ iPhone、iPad 的推送走 APNs，要付费的 Apple 开发者账号，App 也�
 
 服务器要能连上 `api.push.apple.com` 和 `api.sandbox.push.apple.com` 的 443 端口。
 
+同一个 `.p8` 密钥也推 iPhone 锁屏和灵动岛上的实时活动（APNs 的 `liveactivity` 推送，topic 是 `<Bundle ID>.push-type.liveactivity`，`protocol.md` 第 13.5 节）。不用另建密钥、不用另外配：hub 配了 APNs 就在握手时报 `live_activity`，App 把实时活动交给它。
+
 ### 1.4 日常
 
 管理命令都以 `firelink` 用户运行（数据库只有它能读写）：
@@ -101,10 +105,23 @@ fl kindle device phone       # 加设备（App 扫码，或者命令行客户端
 fl kindle device ipad -limited
 fl devices
 fl revoke <设备 id>          # 一分钟内断开它的连接
+fl release <dist 目录>       # 发布 bonfire，电脑自己更新（第 2.3 节）
+fl link list                 # hub 串联（第 7 节）
+fl                           # 不带参数：列出全部命令
 ```
 
-- **升级**：替换 `/usr/local/bin/firelink`，`systemctl restart firelink`。
-- **备份**：`/var/lib/firelink/hub.db`（SQLite，WAL 模式；停服务后复制，或者用 `sqlite3 .backup`）。证书和 ACME 账号在 `/var/lib/firelink/acme/`，丢了会重新签。
+- 配对出来的设备默认是 owner。`-limited` 的只能看、回答卡片、发消息；不能新建和结束会话、接管终端、转发端口、「回到电脑」、更新电脑、发版。
+- **升级**：替换 `/usr/local/bin/firelink`，`systemctl restart firelink`。停的时候 hub 先让连接收尾（最多 5 秒），再关数据库。
+- **数据**都在 `/var/lib/firelink/`：
+
+| 文件 | 是什么 | 要不要备份 |
+| --- | --- | --- |
+| `hub.db` | SQLite（WAL 模式）：配对、会话、对话记录、推送登记 | 要。停服务后复制，或者用 `sqlite3 .backup` |
+| `acme/` | Let's Encrypt 证书和 ACME 账号 | 不用，丢了会重新签 |
+| `tls/` | 自签证书（第 6 节） | 要。丢了换新证书，所有电脑和手机重新配对 |
+| `links/` | 串联用的 token（第 7 节） | 丢了到远端 hub 重新签码 |
+| `releases/` | 发布的 App 和 bonfire，每个平台留最近 3 个 | 不用，重新发 |
+| `blobs/` | 手机和电脑之间传的图片、文件。7 天没人取就删；总量上限是配置里的 `files_max_mb`，默认 2048，满了先删最久没用的 | 不用 |
 
 ## 2. bonfire（每台机器）
 
@@ -118,7 +135,7 @@ bin/bonfire install
 
 `bonfire install` 做三件事：
 
-- 把自己复制到 `~/.bonfire/bin/bonfire`。以后升级就是用新版本再运行一次 `bonfire install`。
+- 把自己复制到 `~/.bonfire/bin/bonfire`。以后 daemon 自己从 hub 更新（第 2.3 节）；只有改了服务配置的版本，才要再运行一次 `bonfire install`。
 - 写后台服务并立即启动：
   - macOS：`~/Library/LaunchAgents/bonfire.daemon.plist`，日志在 `~/.bonfire/daemon.log`。
   - Linux：`~/.config/systemd/user/bonfire.service`，日志用 `journalctl --user -u bonfire`。服务器上要开 linger（`sudo loginctl enable-linger $USER`），否则退出登录后会被停掉。
@@ -128,6 +145,8 @@ bin/bonfire install
   - 自动更新只换程序，不重写服务配置。
 
 Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/` 整个拷过去再运行上面两条命令。凭据在 Windows 上用 DPAPI 加密保存。
+
+`bonfire uninstall` 去掉后台服务，配对和设置保留。
 
 ### 2.1 WSL
 
@@ -140,15 +159,7 @@ bonfire wsl list
 
 - 发行版在运行时，30 秒内出现在 App 里；没运行时显示「休眠」，Bonfire 不会去启动它。
 - 发行版里不要再单独运行 `bonfire install`。
-
-`bonfire uninstall` 去掉后台服务，配对和设置保留。
-
-**更新**：装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）。发布新版：
-
-- 在开发机上 `make dist`，把整个 dist 目录拷到 hub 那台机器上，运行 `sudo -u firelink firelink release <目录>`；
-- 或者用 owner 的命令行客户端 `bonfire release dist dist/<版本>`。这要 hub 的配置里写了 `[releases]` 下的 `bonfire_uploads = true`，默认不许（`architecture.md` 第 13.5 节）。
-
-电脑 30 分钟内自己换上；`bonfire update` 马上换。不想自动更新的电脑，在 `~/.bonfire/config.toml` 里写 `auto_update = false`。本地策略（关掉终端接管等）要防住 hub，也得关掉自动更新。
+- 发行版里的环境读它自己的 `~/.bonfire/config.toml`（第 2.4 节），和 Windows 上的分开写。
 
 ### 2.2 命令行客户端
 
@@ -160,6 +171,56 @@ bonfire fleet
 bonfire watch <会话>
 bonfire                 # 不带参数：列出全部命令
 ```
+
+### 2.3 更新
+
+装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）：
+
+- daemon 大约每 30 分钟问一次 hub，有更新的 build 就下载、核对、试运行，换上后重启自己。`bonfire update` 马上换。
+- App 首页上，比 hub 上发布的旧的电脑标「旧版」；owner 设备长按电脑标题，点「更新到 build N」让它现在换。
+
+发布新版：
+
+```sh
+make dist                                       # 开发机上，得到 dist/<版本>/
+scp -r dist/<版本> server:/tmp/
+sudo -u firelink firelink release /tmp/<版本>   # hub 那台机器上
+```
+
+- `firelink release` 核对 `SHA256SUMS` 里列的每个文件，整个目录要全。运行着的 hub 不用重启。
+- 也可以用 owner 的命令行客户端经网络发：`bonfire release dist dist/<版本>`。这要 hub 配置里写了 `[releases]` 下的 `bonfire_uploads = true`，默认关着：电脑直接运行 hub 发的程序，开了以后丢一台 owner 手机就等于能给所有电脑换程序（`architecture.md` 第 13.5 节）。
+- 新版改了后台服务的配置（plist、unit、计划任务）时，要在电脑上再运行一次 `bonfire install`，先设好环境变量（第 2 节）。
+- 不想自己更新的电脑写 `auto_update = false`（第 2.4 节），这时只能在那台电脑上运行 `bonfire update`。
+
+### 2.4 本机配置
+
+`~/.bonfire/config.toml`（设了 `BONFIRE_HOME` 就在那下面）。只在这台电脑上，hub 改不了（`architecture.md` 第 13.5 节）。没有这个文件就全用默认。
+
+```toml
+# 顶层的键写在所有 [表] 前面
+auto_update = false                   # 不自己更新
+
+[policy]
+disable_start_session = true          # 手机不能在这里新建会话
+allowed_dirs = ["/home/me/project"]   # 新会话只能开在这些目录下面
+disable_send = true                   # 手机不能往 agent 里打字：发消息、按键、改模型和模式、重来、排队和后台任务的操作都拒绝
+disable_port_forward = true           # 手机不能经 hub 连这台电脑上只听本机的端口
+
+# 手机新建会话时能选的启动配置
+[[launchers]]
+name = "claude-gw"
+agent = "claude"                      # claude、codex、pi
+command = ["claude"]
+env = { ANTHROPIC_BASE_URL = "https://gw.example.com" }
+description = "Claude 走网关"
+```
+
+- daemon 启动时读一次，改完重启它：macOS `launchctl kickstart -k gui/$(id -u)/bonfire.daemon`，Linux `systemctl --user restart bonfire`，Windows 再运行一次 `bonfire install`（WSL 里的改了也这样，Windows 上的 daemon 重启时会把发行版里的一起重开）。
+- 不写 `[[launchers]]` 时是 `claude`、`codex`、`pi` 三个，直接运行同名命令。写了就只有写的这些，默认的要用也得写上。
+- **端口转发**：App 里点回答中的 `localhost:5173` 这类地址，经 hub 打开电脑上 agent 起的网页（`protocol.md` 第 9.6 节）。默认开，只有 owner 设备能用。hub 被攻破就能连到这台电脑上所有只听本机的端口（数据库、管理后台……），用不着就关掉。
+- 终端接管还没有本机开关（`architecture.md` 第 13.5 节列的「关掉终端接管」没做）。不想让某台设备接管，就把它配成 `-limited`（第 1.4 节）。
+- 要靠这些挡住被攻破的 hub，必须同时写 `auto_update = false`：开着自动更新，hub 能直接换掉程序。
+- `herdr_socket`、`herdr_path`：herdr 的 socket 或程序不在默认位置时写。
 
 ## 3. Android App
 
@@ -174,6 +235,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - **推送**：用自己的 Firebase 项目。在 Firebase 控制台加一个 Android 应用，包名默认是 `app.bonfire`（想换就在 `~/.gradle/gradle.properties` 里写 `bonfire.applicationId=...`），下载 `google-services.json` 放到 `apps/android/app/`（不进仓库）。没有这个文件也能编译和使用，只是收不到推送。hub 这边的配置见第 1.3 节。
 - **配对**：在 hub 上运行 `fl kindle device <名字>`，用 App 扫它打印的二维码。
+- **常驻通知、小组件、快捷设置磁贴**（`m4.md`）：不用另外配。App 没连着 hub 时靠 hub 的摘要推送更新，所以 hub 和 App 都要配好 FCM；没配的 hub，它的会话只在 App 连着时算进去。
 
 ### 3.1 发版：App 自己更新
 
@@ -201,7 +263,8 @@ git commit ...
 make release-android        # 编译最新的提交、压缩、签名，传到 hub
 ```
 
-- 在单独的 git worktree 里编译（macOS 上在 `~/Library/Caches/bonfire-android/src`），没提交的改动不会带进去。`google-services.json` 从仓库里拷过去。
+- 要装 Go：脚本最后用 `go run ./cmd/bonfire release` 把包传到 hub。
+- 在单独的 git worktree 里编译（macOS 上在 `~/Library/Caches/bonfire-android/src`，别的系统在 `~/.cache/bonfire-android/src`，`BONFIRE_ANDROID_CACHE` 可以换），没提交的改动不会带进去。`google-services.json` 从仓库里拷过去，没有就警告一句、照样发（这一版收不到推送）。
 - 版本号是 git 的提交数，所以每次都要有新的提交；版本名（`versionName`）手动改。
 - 更新说明是上一个版本以来的提交标题。
 - hub 每个平台留最近 3 个版本，在 `/var/lib/firelink/releases/`。
@@ -210,15 +273,36 @@ make release-android        # 编译最新的提交、压缩、签名，传到 h
 
 ## 4. iPhone 和 iPad App
 
-在 `apps/apple/` 里，要 Xcode 和 XcodeGen（`m2.md`）。签名设置写在 `Signing.xcconfig`（从 `Signing.example.xcconfig` 复制，不进仓库）：付费开发者账号的 Team ID 和自己的 Bundle ID。
+在 `apps/apple/` 里，要 Xcode 和 XcodeGen（`m2.md`）。`make ios` 编模拟器版，`make ios-test` 跑单元测试，模拟器不用签名。
+
+签名设置写在 `Signing.xcconfig`（从 `Signing.example.xcconfig` 复制，不进仓库）：
+
+```
+DEVELOPMENT_TEAM = TEAM123456
+BONFIRE_BUNDLE_ID = com.example.bonfire
+```
+
+一个 Bundle ID 推出来一组，都在付费开发者账号里：
+
+| 是什么 | 名字 | 要打开的能力 |
+| --- | --- | --- |
+| App | `<Bundle ID>` | Push Notifications、App Groups |
+| 通知扩展 `BonfireNotify` | `<Bundle ID>.notify` | 无 |
+| 小组件和实时活动 `BonfireWidgets` | `<Bundle ID>.widgets` | App Groups |
+| App Group | `group.<Bundle ID>` | App 和 `.widgets` 都选中它。App 把给小组件的快照写在这里（`m4.md`） |
+
+- 工程用自动签名，`release.sh` 带 `-allowProvisioningUpdates`，这些一般由 Xcode 自己建好。没建好就在开发者网站上手动建，再发一次。检查办法见 `m4.md`「签名」。
+- 换了 Bundle ID 就是另一个 App：钥匙串里的配对读不到，要重新配对。
+- 实时活动不用在账号里另开什么，hub 的 APNs 密钥照用（第 1.3 节）。
 
 和 Android 一样经过 hub 发版：Ad Hoc 包，一年有效，App 里点「更新」在哪都能装（`architecture.md` 第 14.3 节）。
 
 第一次：
 
-1. Xcode 里登录开发者账号（设置 → Accounts）。
+1. Xcode 里登录开发者账号（设置 → Accounts）。账号列表空了时发版会报「No Accounts」，重新登录就好。
 2. 每台 iPhone、iPad 用线连一次 Mac，信任这台电脑，打开开发者模式（设置 → 隐私与安全性 → 开发者模式，会重启），然后 `apps/apple/release.sh register`，把它登记到账号里。Ad Hoc 包只能装在登记过的设备上。
 3. 命令行客户端以 owner 配对（第 2.2 节）。
+4. 发版脚本还要 `jq`（找局域网里的设备）和 Go（`go run ./cmd/bonfire release` 传包）。
 
 以后每次：
 
@@ -228,12 +312,15 @@ make release-ios     # 编译最新的提交，导出 Ad Hoc 包，传到 hub；
 apps/apple/release.sh publish   # 只传到 hub，设备自己更新
 ```
 
+- 和 Android 一样在单独的 worktree 里编译（`~/Library/Caches/bonfire-ios/src`，`BONFIRE_IOS_CACHE` 可以换），build 号是提交数。
 - 新登记了设备，要再发一版，新的包才带上它。
 - 推送：Xcode 直接装的开发版走苹果的 sandbox，Ad Hoc 包走正式环境，App 登记时自己说明。hub 要配 APNs 密钥（第 1.3 节）。
 
 ## 5. 手机上的代理
 
 手机连 hub 是直连还是走代理，取决于代理软件的分流规则。跨境直连可能不稳，建议给 hub 的域名加一条明确的规则（`architecture.md` 第 14.1 节）。
+
+Android 的推送（FCM）在国内网络下：Google 推送的长连接（`mtalk.google.com`）直连就通，但 App 申请 token 要连 `*.googleapis.com`，代理规则里要让它走代理（不少规则集把「谷歌 FCM」设成直连）。登记上没有、为什么没有，App 的通知设置里看得到（2026-10-31 真机实测，`m1.md` 第 7 步）。
 
 ## 6. 内网里单独一个 hub
 
@@ -287,12 +374,13 @@ chmod +x bonfire-darwin-arm64
 ### 6.4 手机、平板
 
 - 在 hub 上 `sudo -u firelink firelink kindle device <名字>`，用 App 扫二维码。App 会多出一个 hub，首页每台电脑旁边标出它在哪个 hub。
+- hub 标签前的点：绿是连着，黄是在重连，灰是连不上（显示的是缓存），红是被拒绝。人在外面、内网 hub 连不上时不再挂提示条（`ui-polish.md` 第 4 节 F16）。
 - Android 17 起会先问「附近的设备」权限（连内网地址要它），要允许；iOS 第一次连会问「本地网络」，也要允许。
 - 手机上开着别的 VPN 或代理（比如 Clash）时，要让这个内网地址走那个网络的 VPN，或者直连。
 
 ### 6.5 更新
 
-电脑上的 bonfire 会自己更新（`architecture.md` 第 14.2 节），只需要更新 hub、再把新的 bonfire 发布到 hub 上：
+电脑上的 bonfire 会自己更新（第 2.3 节），只需要更新 hub、再把新的 bonfire 发布到 hub 上：
 
 ```sh
 # 新版的 dist 目录下载到 hub 那台机器上，核对
@@ -356,10 +444,13 @@ systemctl restart firelink
 sudo -u firelink firelink link list -config /etc/firelink/config.toml   # STATE 是 connected
 ```
 
-- `link add` 换到 token，存进 `/var/lib/firelink/links/work.token`（只有 firelink 能读）。不打印，也不写进配置。
+- `link add` 换到 token，存进 `/var/lib/firelink/links/work.token`（只有 firelink 能读；想放别处就在 `[[links]]` 里写 `token_file`）。不打印，也不写进配置。
+- 新加的 `[[links]]` 要重启 firelink 才认；已有的那段重新 `link add`，运行着的 hub 一分钟内换上新 token。
 - App 里，远端的电脑出现在汇聚 hub 下，电脑标题旁标着远端 hub 的名字和一个链接记号。手机同时配对了远端 hub、又在公司网络里时，只显示直连的那份。
 
 ### 7.3 tailcat：远端 hub 在内网里
+
+> 还没在真的两台机器之间试过：2026-11-03 只用一个假的 tailcat 测过 firelink 这边。下面 tailcat 自己的命令按它的说明写，第一次用时留意。
 
 [tailcat](https://github.com/tailscale/tailcat)（BSD-3-Clause）在两台机器之间打一条用户态的 WireGuard 隧道：先经它的 DERP 中继握手，能打洞就直连。不要账号、root、TUN，公司防火墙上也不用开端口，只要远端那台服务器能连外网。两台 hub 机器都装它（Releases 页有 Linux 的静态程序和 deb、rpm），放在 `/usr/local/bin/tailcat`。
 
@@ -427,8 +518,8 @@ systemctl edit firelink
 然后和第 7.2 节一样 `sudo -u firelink -H firelink link add work <一次性码>`（它会临时开一条隧道去换 token；`-H` 让 tailcat 找到 firelink 用户的客户端钥匙）、重启 firelink、`firelink link list` 看状态。
 
 - tailcat 只认命令行参数里的地址，汇聚 hub 那台机器上的其他用户用 `ps` 能看到它。那台机器上不要有不信任的用户。
+- tailcat 不在 `PATH` 里时，`[[links]]` 里写 `tailcat_bin = "/opt/tailcat/tailcat"`。
 - 不想让 firelink 自己运行 tailcat，也可以像远端那样写一个 systemd 服务常驻 `tailcat forward <地址> 18443:8443`，再按第 7.2 节直连 `url = "https://127.0.0.1:18443"`（带 `pin`）。
-- 2026-11-03 只用一个假的 tailcat 测过这条路，真的 tailcat 还没在两台机器之间试过。
 
 ### 7.4 日常
 
@@ -441,5 +532,6 @@ systemctl edit firelink
 | 不再让对方看 | 远端 hub | `firelink revoke <设备 id>` |
 | 看链路的连接日志 | 两边 | `journalctl -u firelink | grep -E "linked|hub link|link lost"` |
 
+- 链路只能用这些命令管，App 里还没有开关（2026-11-03）。
 - 吊销以后，汇聚 hub 不再拿旧 token 重连（STATE 是 revoked）。要恢复，到远端 hub 重新签一个码，在汇聚 hub 上再 `firelink link add`。
 - 远端 hub 上的电脑开着自动更新时，汇聚 hub 的 owner 设备长按电脑标题也能「更新到 build N」，换成远端 hub 上发布的那个 build。

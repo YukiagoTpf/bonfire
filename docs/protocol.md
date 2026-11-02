@@ -1,6 +1,6 @@
 # Bonfire 协议
 
-状态：第一版定稿（2026-10-30）。整体设计见 `architecture.md`，名词也以那里为准。实现时以 `proto/` 里的定义为准，改动要同步回本文档。
+状态：2026-10-30 第一版定稿，之后按第 2.3 节只增不改；内容对到 2026-11-03 的代码。整体设计见 `architecture.md`，名词也以那里为准。实现时以 `proto/` 里的定义为准，改动要同步回本文档。
 
 ## 1. 范围
 
@@ -20,12 +20,24 @@ Telegram bot 跑在 hub 进程里，直接调 hub 的内部接口，不走客户
 
 ### 2.1 一份定义，生成三种语言
 
-- 消息用 Protocol Buffers（proto3）定义，放在 `proto/bonfire/v1/`（`envelope.proto`、`types.proto`、`client.proto`、`daemon.proto`）。时间一律是 Unix 毫秒（`*_ms`）。用 `buf generate` 生成代码：
+- 消息用 Protocol Buffers（proto3）定义，放在 `proto/bonfire/v1/`。时间一律是 Unix 毫秒（`*_ms`），第 13.5 节的实时活动例外。用 `buf generate` 生成代码：
   - Go：`protobuf-go`；
   - Swift：`swift-protobuf`；
   - Kotlin：Square Wire（纯 Kotlin，适合 Android）。
+
+| 文件 | 内容 |
+| --- | --- |
+| `envelope.proto` | 信封 |
+| `types.proto` | 共用的类型：机器、环境、会话摘要、条目、轮次、交互、错误 |
+| `client.proto` | 客户端连接（第 3–8 节）、推送登记（第 13.1 节） |
+| `daemon.proto` | 机器连接（第 11 节） |
+| `terminal.proto` | 终端（第 9.1–9.3 节、第 11.5 节） |
+| `tunnel.proto` | 端口转发（第 9.6 节） |
+| `hublink.proto` | hub 串联（第 11.7 节） |
+| `live_activity.proto` | iPhone 的实时活动（第 13.5 节） |
+
 - WebSocket 上传**二进制帧**，一帧一个 `Envelope`。
-- 调试时用 protojson 把帧打成 JSON：`firelink` 和 `bonfire` 都有 `--trace` 开关。
+- 调试：日志级别用环境变量 `BONFIRE_LOG=debug`、`FIRELINK_LOG=debug`。把帧用 protojson 打成 JSON 的 `--trace` 开关还没做。
 
 为什么不用 JSON + JSON Schema：
 
@@ -63,18 +75,49 @@ message Error {
 ```
 
 - 请求和应答靠 `id` / `reply_to` 配对，两个方向都能发请求。
+- 应答没有内容的请求回 `Ok`。
 - 一条 WebSocket 连接上的帧是有序的。需要保序的操作（终端按键）发成事件，不发成请求：接收方可以并发处理请求，但事件按到达顺序处理。
+
+`body` 的编号按用途分段：
+
+| 编号 | 用途 |
+| --- | --- |
+| 100–199 | 握手和通用应答（`ClientHello` 100、`Welcome` 101、`DaemonHello` 102、`DaemonWelcome` 103、`Ok` 110） |
+| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–277 |
+| 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429 |
+| 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
+| 720–739 | hub 串联 720–722 |
+| 740 | 实时活动登记 `RegisterLiveActivity` |
+| 760、761 | 电脑前有没有人 `InputIdleRequest`、`InputIdle` |
+| 780 | 停掉后台任务 `StopBackgroundTask` |
+
+消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`AgentInfo.actions` 90。
 
 ### 2.3 兼容规则
 
 - 字段和消息只增不删；字段编号永不复用；删掉的字段标 `reserved`。
 - 枚举值只增。老的一端读到不认识的枚举值时，按「未知」处理，不能当成默认值。
-- **能力（capability）**：握手时双方各报一组字符串，比如 `terminal.control`、`interaction.dialog`。
+- **能力（capability）**：握手时双方各报一组字符串，比如 `terminal`、`tunnel`（全部见第 2.4 节）。
   - 能力只增不减。
   - 一端只在对方声明了某项能力之后，才发和这项能力有关的新消息或新枚举值。原因是老的一端会把不认识的 `oneof` 当成空消息。
 - 收到不认识的 `oneof`：
   - 是事件，就忽略；
   - 是请求，就回 `unsupported`。
+
+### 2.4 能力一览
+
+定义在 `internal/protocol/caps.go`。
+
+| 能力 | 谁报 | 意思 |
+| --- | --- | --- |
+| `terminal` | App（`ClientHello`）、hub（`Welcome`）、daemon（`DaemonHello`）、串联的两个 hub | 终端流（第 9 节） |
+| `update` | daemon | 会自己更新，接 `UpdateDaemon`（第 9.5 节） |
+| `tunnel` | daemon、串联的两个 hub | 端口转发（第 9.6 节） |
+| `summary_push` | hub，配了 FCM 时 | 摘要推送（第 13.4 节） |
+| `live_activity` | hub，配了 APNs 时 | iPhone 的实时活动，接 `RegisterLiveActivity`（第 13.5 节） |
+
+- 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
+- 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
 
 ## 3. 客户端连接
 
@@ -89,7 +132,7 @@ message Error {
 | `protocol_version` | 1 |
 | `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`…… |
 | `device_id` | 配对时 hub 分配的 |
-| `capabilities` | 见第 2.3 节 |
+| `capabilities` | App 报 `terminal`，见第 2.3、2.4 节 |
 | `drops` | 上次连上以后，这个 App 的连接都是怎么断的，最多 10 条，见第 3.5 节。可以不填 |
 
 - hub 回 `Welcome`：
@@ -97,8 +140,11 @@ message Error {
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
-| `server_version`、`capabilities` | `capabilities`：`terminal`；`live_activity`：hub 能推 iPhone 的实时活动（第 13.4 节） |
+| `server_version`、`capabilities` | `capabilities`：`terminal`；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
+| `device_id` | 这台设备在 hub 上的 id |
+
+- 已经握过手再发 `ClientHello` 回 `invalid`；没握手就发别的请求回 `unauthenticated`。
 
 ### 3.2 保活和重连
 
@@ -111,7 +157,12 @@ message Error {
   - 收到 1013（hub 过载）时，下一次至少等 5 秒。
 - 断线不到 5 秒时，界面上不提示「连不上」。
 - App 回到前台、下拉刷新时，先 ping 一下现有的连接：3 秒没有 pong 就当它已断，马上重连，不等退避（进后台时连接可能已经死了，App 自己不知道）。Android 的 OkHttp 每 20 秒自己 ping、pong 晚了自己断，不另外检查。
+- iOS 回到前台、或者上一条连接没握手成功时，下一次拨号前先清掉系统缓存的连接（`URLSession.flush`）：后台时系统留着的那条可能已经死了，每次拨号都立刻失败（`ui-polish.md` F14）。
+- iOS 的 WebSocket 一条消息默认最多收 1 MB，超了就断。App 把上限调到 4 MB（hub 一帧最多 2 MB，第 10 节）。
 - 重连期间发的请求先等连接，最多 10 秒。连接没能写出去的请求，重连后再发一次；写出去了、没等到回复的不重发（可能已经执行）。
+- hub 给每个客户端一个发送队列（1024 条）：
+  - 队列满了就断开它（1013），客户端重连后从 `since` 补；
+  - 一条消息 45 秒还没写出去也断开（日志里是 `hub: write failed`，第 3.5 节）。慢的蜂窝网络上一页轮次要写一会儿，所以给得宽；对方还在不在由 ping 管。
 
 ### 3.3 关闭码
 
@@ -119,7 +170,7 @@ message Error {
 | --- | --- | --- |
 | 4400 | 协议版本不兼容 | 提示升级，不再重连 |
 | 4401 | 没有认证、token 无效，或握手超时 | 提示重新配对，不再重连 |
-| 4409 | 同一设备开了新连接，旧的被挤掉 | 不重连 |
+| 4409 | 同一台机器开了新连接，旧的被挤掉（机器连接，第 11.1 节；App 的旧连接收 1001，第 3.2 节） | 不重连 |
 | 4410 | 设备已被撤销 | 删掉本地凭据，不再重连 |
 | 4429 | 连接数超限 | 按退避重连 |
 | 1013 | hub 过载 | 按退避重连，至少等 5 秒 |
@@ -190,15 +241,16 @@ App 在下一次 `ClientHello` 里带上自己看到的（`drops`，`LinkDrop`�
 
 ## 4. 主题和订阅
 
-客户端用 `Subscribe{topic, since}` 订阅，用 `Unsubscribe{topic}` 退订。主题有三种：
+客户端用 `Subscribe{topic, since}` 订阅，用 `Unsubscribe{topic}` 退订，都回 `Ok`；数据随后作为事件推过来。主题有三种：
 
 | 主题 | 内容 | 谁订阅 |
 | --- | --- | --- |
 | `fleet` | 机器、环境、会话摘要、待处理的交互 | 连上就订阅，一直开着 |
-| `session/<会话 id>` | 会话的轮次、条目、实时输出 | 打开会话页时 |
-| `terminal/<会话 id>` | 终端帧和接管状态 | 打开终端时 |
+| `session/<机器>/<环境>/<会话>` | 会话的轮次、条目、实时输出 | 打开会话页时 |
+| `terminal/<机器>/<环境>/<会话>` | 终端帧和接管状态 | 打开终端时 |
 
-App 进后台约 2.5 秒后退订 `session/*` 和 `terminal/*`，只留 `fleet`。
+- 主题格式不对回 `invalid`，不认识的主题回 `unsupported`，会话不存在回 `not_found`。
+- App 进后台时发 `ClientState{false}`（第 13.1 节），连接再留一会儿（iOS 约 20 秒，Android 60 秒）就整个断开，之后靠推送。回到前台重连，重新订阅。
 
 ## 5. `fleet`：变更流
 
@@ -211,22 +263,34 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 流程：
 
 1. 订阅时带上本地记的 `since`（第一次是 0）。
-2. hub 回 `FleetUpdate`：
-   - 如果 `since` 太旧（早于 hub 保留删除记录的期限，默认 7 天），回全量，并标 `full: true`；客户端清空本地再装。
-   - 否则只回 `rev > since` 的对象和删除记录。
+2. hub 推 `FleetUpdate`：
+   - `since` 是 0、比 hub 的 `rev` 还大（hub 的库换过），或者太旧（hub 只留最近 10 万个 `rev` 里的删除记录），推全量，并标 `full: true`；客户端清空本地再装。
+   - 否则只推 `rev > since` 的对象和删除记录。
 3. 之后每有变化，hub 都推一条 `FleetUpdate{rev, 变化的对象, deleted}`（`full` 为 false）。同一连接上按 `rev` 从小到大推，客户端每应用一条就更新本地的 `since`。
 4. 断线重连后从第 1 步重来。
+
+删除记录是 `Deleted{kind, key}`：
+
+| `kind` | `key` |
+| --- | --- |
+| `machine` | 机器 id |
+| `env` | `<机器>/<环境>` |
+| `session` | `<机器>/<环境>/<会话>` |
+| `interaction` | 交互 id |
 
 `fleet` 推的是**算好的结果**，客户端直接画：
 
 - 会话的统一状态（`needs_you` / `working` / …）；
-- 排序用的键。`turn_started_at_ms`：最近一轮开始的时间（`Turn.started_at_ms`），工作中的会话按它排，不随每次更新跳（`architecture.md` 第 6.3 节）；
-- 最后一句回答的前 200 字；
+- 正在跑的这一轮从什么时候开始：`turn_started_at_ms`（`Turn.started_at_ms`；不知道、没在跑是 0）。工作中的会话按它排，不随每次更新跳（`architecture.md` 第 6.3 节）；摘要推送、实时活动拿它显示「已经跑了 4 分钟」（第 13.4、13.5 节）；
+- 最后一句回答的前 200 字（`last_text`）；
 - agent 正在做什么：`activity_kind`（工具种类，没在跑工具时不设）、`activity`（命令、路径、搜索词……）、`activity_since_ms`。来自它正在跑的那一轮（第 6.1 节），这一轮结束就清掉；
-- 正在跑的这一轮从什么时候开始：`turn_started_at_ms`（不知道、没在跑是 0）。给「已经跑了 4 分钟」用（第 13.4 节）；
+- 看过没有、等什么：`pending_interactions`（待处理卡片数）、`seen_at_ms`（最后一次被哪一端看过）、`last_turn_ended_at_ms`、`last_turn_duration_ms`、`waiting`（空着但还会有输出，比如定时唤醒、后台任务）、`continued_by`（接手这个窗格的会话）；
 - 会话的设置和用量（下面第 5.1 节）；
+- 排队的消息（`queued`，第 6.5 节）、后台任务（`background`，第 6.7 节）；
 - 某台设备上没发出去的草稿（`draft`，第 8.4 节）；
 - 待处理交互的卡片内容。
+
+**标为看过**：`MarkSeen{session}`，应答 `Ok`。App 打开着会话页、在首页上点「已看」时发。hub 记下 `seen_at_ms`，「完成未看」就不算了（`architecture.md` 第 6.4 节）。串联来的会话，hub 也转给远端 hub（第 11.7 节）。
 
 ### 5.1 设置、用量和额度
 
@@ -277,8 +341,10 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | --- | --- |
 | `seq` | 在这个会话里从 1 开始连续编号，由 hub 分配 |
 | `kind` | `text`、`thinking`、`tool_use`、`tool_result`、`image`、`notice`；还有客户端不显示的 `marker`：一轮的开始、结束，或者 agent 输入队列的变化（第 6.5 节） |
+| `notice_kind` | `notice` 是什么事，客户端按它显示：`interrupted`、`compacted`（第 5.1 节）、`task_notification`（第 6.7 节）、`api_error`（第 6.8 节）、`local_command`（Claude 的本地命令和输出）、`unchanged`（什么都没改的命令，不显示，第 8.3 节）、`away_summary`（Claude 写的「离开期间」回顾）、`wakeup`（定时唤醒，第 6.5 节）、`branch`（Pi 的分支总结）、`extension`（Pi 扩展的消息）。`marker` 的：`queue_add`、`queue_take`（第 6.5 节）、`branch`（第 6.6 节）、`background_start`、`task_notification`（第 6.7 节） |
+| `turn_start`、`turn_end`、`queued` | agent 适配器标的：这句用户的话开始新一轮；这一轮在这里结束；这句话是干活时排进去的（第 6.5 节） |
 | `role` | `user`、`assistant`、`system` |
-| `text` | 正文。hub 截断过的话，带 `full_size`（全文字节数），全文另取 |
+| `text` | 正文。daemon 上报时截断过的话，带 `full_size`（全文字节数），全文另取 |
 | `tool_use_id`、`tool_name`、`tool_input` | 工具调用和结果靠 `tool_use_id` 配对 |
 | `tool_kind`、`tool_summary`、`file_path`、`lines_added`、`lines_removed` | 工具调用是干什么的，由 agent 适配器认出来：种类（读文件、改文件、跑命令、搜代码、上网、子 agent、待办、其它），一句话说明（命令、路径、搜索词），读或改的文件，改动加减的行数 |
 | `diff` | 改文件的工具调用改了什么，由 agent 适配器算好，App 直接画成红绿行：每行一个记号，`+` 加的、`-` 删的、空格是前后没改的（只留改动前后各 3 行）；`@@` 开头的一行表示中间省掉了没改的行（Codex 的补丁会带原来的位置，如 `@@ -12,7 +12,8 @@`）。Claude 的 Edit、MultiEdit、Write，Codex 的补丁，Pi 的 edit、write 都有。新建的文件整个算加的。最多 24 KB，截断时最后一行是 `@@` |
@@ -305,33 +371,44 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `prompt_attachments` | 用户这句话带的文件和图 |
 | `images` | 这一轮里出现的图（agent 截的屏、读过的图），最多 20 张。App 把它们显示在各自那一步里，不另外列出 |
 | `shared` | 这一轮 agent 用 `bonfire share` 发给手机的文件，最多 20 个。每个带 `seq`：是哪一条工具结果带来的，App 据此把它放在那段过程后面 |
+| `started_at_ms`、`ended_at_ms` | 这一轮开始、结束的时间 |
+| `abandoned` | 对话回到了这一轮之前，它不再算进对话，客户端不显示（第 6.6 节）。`source_from` 是 hub 自己用的：这一轮从对话记录哪里开始 |
 
-截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB。全文用 `ItemFull{session, seq}` 取，hub 没有存全文时去问 daemon，最多 1 MB。
+截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB。全文用请求 `ItemFullRequest{session, seq}` 取，应答是那条 `Item`。hub 没有存全文时，按条目的 `source` 向 daemon 要（`SourceItemFull{session, source}`，应答 `Item`），最多 1 MB。
 
 ### 6.2 订阅和续传
 
-- 订阅时带：
+- 订阅：`Subscribe{topic: "session/<机器>/<环境>/<会话>", since, history, lazy_images}`。
   - `history`：这份对话记录的身份。
-  - `since_seq`：本地从头连续拿到的最后一个 `seq`。
+  - `since`：本地从头连续拿到的最后一个 `seq`（下文叫 since_seq）。
+  - `lazy_images`：App 都带 true。图片本来就只给 `blob_id`、另外取（第 3.4 节），hub 不看这个字段。
+- hub 回 `Ok`，然后按顺序推：
+  1. 快照 `SessionSnapshot{session, history, rewritten, turns, to_seq}`：最近 20 轮，`to_seq` 是 hub 上最后一个 `seq`；
+  2. 补发的条目：几批 `SessionItems`，带 `backlog: true`；
+  3. 手里有实时输出的话，当前那份 `LiveTail`（第 6.4 节）；
+  4. 之后实时推。
 - hub 的处理：
-  - `history` 不一致（对话记录被改写了，比如 rewind）：回 `rewritten: true`，客户端丢掉这个会话的本地缓存。
-  - 否则先补发 `seq > since_seq` 的条目和变过的轮次，每页最多 500 条，最多 8 页。还没补完时最后一页带 `more_after: true`，客户端改用分页接口取，或者直接跳到最新一页。
-  - 变过的轮次：快照里只放 `seq_to > since_seq` 的轮次，加上被放弃的（第 6.6 节）。不带 `since_seq` 或 `history` 的订阅（第一次打开会话页）照旧给最近 20 轮。
-  - App 断线重连后按这个续：`since_seq` 是本地轮次里最大的 `seq_to`，`history` 是上次快照的。原来每次都从零订阅，hub 每次重发 20 轮，慢的蜂窝网络上一次几百 KB 发不完、连接被断、重连再发（`ui-polish.md` F14）。
-  - 补发完以后实时推。
-- 实时推的每一批都是 `SessionItems{history, from_seq, to_seq, items}`：
+  - `history` 不一致（对话记录被改写了，比如 rewind），或者 since_seq 比 hub 上最后一个 `seq` 还大：快照带 `rewritten: true`，客户端丢掉这个会话的本地缓存。
+  - 补发 `seq > since_seq` 的条目，每批最多 500 条、1 MB，最多 8 批。还没补完时最后一批带 `more_after: true`，客户端改用分页接口取，或者直接跳到最新一页。
+  - 快照里的轮次：带了 since_seq 和 `history`、又没被改写时，只放 `seq_to > since_seq` 的轮次，加上被放弃的（第 6.6 节）。
+  - 不带 since_seq 或 `history` 的订阅（第一次打开会话页），和被改写的：快照照旧给最近 20 轮，条目从最新那一轮的第一条补起。
+  - App 断线重连后按这个续：since_seq 是本地轮次里最大的 `seq_to`，`history` 是上次快照的。原来每次都从零订阅，hub 每次重发 20 轮，慢的蜂窝网络上一次几百 KB 发不完、连接被断、重连再发（`ui-polish.md` F14）。
+- 实时推的每一批都是 `SessionItems{session, history, from_seq, to_seq, items}`：
   - `from_seq` 等于本地的最后一个 `seq` 加 1：直接接上。
-  - 大于：说明中间缺了，用 `after_seq` 补拉。
+  - 大于：说明中间缺了，用 `after_seq` 补拉（第 6.3 节）。
   - 小于：是重复的，按 `seq` 去重。
-- 轮次用 `TurnUpserted{turn}` 推，按 `turn_id` 覆盖。
+- 轮次用 `TurnUpdate{session, turns[]}` 推，按 `turn_id` 覆盖。
 
 ### 6.3 分页
 
-| 请求 | 说明 |
-| --- | --- |
-| `TurnsPage{session, before_turn, limit}` | 会话页往上翻。只给轮次，不给条目 |
-| `ItemsPage{session, seq_from, seq_to}` | 展开一轮时取它的条目 |
-| `ItemsAfter{session, after_seq, limit}` | 补缺口 |
+| 请求 | 应答 | 说明 |
+| --- | --- | --- |
+| `TurnsPageRequest{session, before_turn_id, limit}` | `TurnsPage{history, turns, has_more}` | 会话页往上翻。只给轮次，不给条目。`before_turn_id` 为空是最新一页；`limit` 不填或超过 100 按 20 |
+| `ItemsRequest{session, seq_from, seq_to}` | `ItemsPage{history, items, to_seq, more_after}` | 展开一轮时取它的条目 |
+| `ItemsRequest{session, after_seq, limit}` | 同上 | 补缺口 |
+
+- 一页条目最多 500 条、1 MB，没取完 `more_after` 为真。
+- 会话不存在回 `not_found`。
 
 ### 6.4 实时输出
 
@@ -373,7 +450,7 @@ daemon 读到屏上的字没了，先等 3 秒再推空的：agent 的状态往�
 其它：
 
 - daemon 不重复推已经写进记录的那段：每报一条 agent 的文字记一次数；读屏时发现数变了，就把这时屏上那段当成写完的，之后读到一样的不推。刚开始看时屏上那段也先当成写完的，变了再推。
-- 读屏的办法每种 agent 不同，现在只有 Claude：输入框上面、和输入框之间只隔着转圈那一行的最后一段 `⏺` 文字。中间隔着工具调用、这一轮的结束行或别的提示，就是没在写。终端折的行要拼回去：Claude Code 只在空格处折行，一个词比一行还长才硬切。
+- 读屏的办法每种 agent 不同（上表）。以 Claude 为例：输入框上面、和输入框之间只隔着转圈那一行的最后一段 `⏺` 文字。中间隔着工具调用、这一轮的结束行或别的提示，就是没在写。终端折的行要拼回去：Claude Code 只在空格处折行，一个词比一行还长才硬切。
 - 回答比一屏还高时，开头会滚出屏幕。Claude Code 写的时候整个对话只在屏上，回滚区里没有，写完才印回去。这时屏上剩下的接在上一次读到的后面：在上一次的文字里找屏上这部分开头的 24 个字，从那里接上；找不到就当没在写。
 
 ### 6.5 排队的消息
@@ -451,7 +528,7 @@ Pi（1.4 实测）：
 1. 打 `/tree`，出来整棵树；按 Ctrl+U 只列用户的话（计数行带 `[user]`）。当前分支上的标「•」，选中的是「›」。
 2. 一次按一下上键，每次读屏，只认当前分支上的（别的分支是以前回退留下的），比法同上（Pi 把换行变成空格，太长截断）。计数到 1 还没找到，按 Esc 关掉，回 `not_found`。
 3. 回车，Pi 问「Summarize branch?」，选第一项「No summary」（最接近只回退对话），屏上「Navigated to selected point」，那句话回到编辑框。
-4. Pi 这时什么都不写。下一条消息挂在那句话之前，成了新分支；daemon 读到就从头重读当前分支（第 6.1 节），hub 整份重读。
+4. Pi 这时什么都不写。下一条消息挂在那句话之前，成了新分支；daemon 读到就从头重读当前分支，报 `rewritten`，hub 整份重读（第 6.2 节）。
 
 ### 6.7 后台任务
 
@@ -509,6 +586,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `via` | `hook`、`screen` 或 `transcript`（等在对话记录里的提问，第 7.3 节），只给排查问题用，客户端不按它分支 |
 | `state` | `pending`、`resolved`、`expired`、`cancelled`、`handed_back`（交回终端了） |
 | `created_at`、`expires_at` | |
+| `title` | 一行摘要，列表和通知用 |
 | `resolved_by` | 设备 id、设备名、时间。在电脑上答的，设备 id 是 `local` |
 | `resolution` | 最后生效的那个回答 |
 
@@ -528,7 +606,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | 种类 | 内容 |
 | --- | --- |
 | `answers` | 每题选中的 label（多选可以选多个），或者自己填的文字 |
-| `plan` | `approve`；批准时带 `mode`（自动执行 / 自动接受编辑 / 逐个确认）；打回时带 `feedback` |
+| `plan` | `approve`；批准时带 `mode`（自动执行 / 自动接受编辑 / 逐个确认；还有跳过所有权限确认，只在 agent 启动时就跳过了权限确认才管用）；打回时带 `feedback` |
 | `permission` | `allow`；`scope`（`once` / `session` / `always`：`always` 是以后的会话也算，agent 记成规则）；拒绝时可以带 `message`（理由） |
 | `dialog` | `option_key`；选的是输入框时带 `text`；还有当时看到的 `rev` |
 | `hand_back` | 交回电脑上的终端处理 |
@@ -616,13 +694,15 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 - 同一个会话的消息，hub 按到达顺序一条条交给 daemon。
 - 客户端先把消息显示出来，标成「发送中」，等应答。
 
-应答里的 `delivered`：
+应答：成功是 `SendResult{delivery: yes}`；没成功回错误 `refused`，`detail` 里的 `SendRefusal` 带 `delivery`、`refusal`。`delivery` 的值：
 
 | 值 | 含义 |
 | --- | --- |
 | `yes` | 已经打进去并按了回车 |
 | `none` | 什么都没打，原因见 `refusal` |
-| `unknown` | 打字途中出错，可能已经到了。同一个 `client_msg_id` 再发也只回同样的错误，不会打第二遍 |
+| `unknown` | 打字途中出错，可能已经到了（错误带 `in_flight`）。同一个 `client_msg_id` 再发也只回同样的错误，不会打第二遍 |
+
+电脑上的本机配置关掉了发消息（`[policy] disable_send`，`deploy.md` 第 2.4 节）时回 `forbidden`；会话不存在回 `not_found`。
 
 `refusal`（拒绝原因）：
 
@@ -654,7 +734,9 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 - `SendKeys{session, keys[], text}`：键名用统一的写法，比如 `esc`、`enter`、`up`、`ctrl+c`。
 - `Interrupt{session}`：发 agent 对应的中断键。
 
-这两种都不检查草稿，只做窗格身份校验。
+这两种都不检查草稿，只做窗格身份校验（`architecture.md` 第 8.5 节的第 1 项）。都回 `Ok`。
+
+读屏：`ReadScreen{session, lines, recent, ansi}`，应答 `Screen{text, host_status}`。读一次窗格的屏幕：`recent` 连回滚区一起，`ansi` 带颜色。命令行 `bonfire screen` 用；App 看终端走第 9 节的终端流。agent 不在运行回 `refused`（`session_offline`）。
 
 ### 8.3 会话设置和压缩
 
@@ -665,12 +747,13 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `ListChanges{session}` | `ChangeList{note, files[], more}` | 「改动」页（`features.md` 第 3.6 节）：会话目录和上次提交比改了什么，加上 git 还没跟踪的新文件。每个文件：路径（相对仓库根）、状态（`modified`、`added`、`deleted`、`renamed`、`untracked`）、增删行数、`diff`（格式同 `Item.diff`）、是不是二进制。最多 100 个文件，diff 合计 1 MB，新文件 64 KB 以内才整个显示。不是 git 仓库、没装 git 时只有 `note` |
 | `ListCommands{session}` | `CommandList{commands[]}` | 命令面板要列的斜杠命令（`features.md` 第 3.7 节）：名字（不带斜杠）、一句说明、种类（`builtin`、`custom`、`skill`）。daemon 每次现读文件，最多 200 个 |
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的。Claude 的选择器会翻到底读全。Claude 启动时没开网关发现的，后面再列网关上它看不到的模型，带 `relaunch`：要结束会话、带 `--model` 恢复才能换（App 用 `EndSession{close_pane}` 加 `StartSession{resume_agent_session_id, model, permission_mode}`） |
+| `ListLaunchers{machine_id, env_id}` | `LauncherList{launchers[]}` | 那台电脑配好的启动配置（名字、agent、说明），新建会话时选（`deploy.md` 第 2.4 节）。只列这台 daemon 认得那种 agent 的 |
 | `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个带它支持的强度 `efforts`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库 |
 | `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
 | `EndSession{session, close_pane}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, model, effort, permission_mode}`，应答是会话摘要。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, model, effort, permission_mode}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
@@ -768,7 +851,7 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 
 1. 有设备在驾驶这个会话的终端，就放手（同第 9.3 节，那台设备收到 `mirror`）。`released` 为真。
 2. 这个会话里来自 hook、还在等的卡片，都按 `hand_back` 交回终端（同第 7.2 节，`resolved_by` 是发请求的设备）。`handed_back` 是交回了几张。读屏来的卡片本来就在终端里，不动。
-3. `focus` 为真时，hub 向 daemon 发请求 `FocusSession{session}`（应答 `Ok`）。daemon 先校验窗格身份（第 8.1 节的第 1 项），再调 herdr 的 `pane.focus`：herdr 切到窗格所在的工作区和标签页，把那个标签页记成看过。成功后 `focused` 为真；daemon 失败时，整个请求回那个错误，前两步照样做了。
+3. `focus` 为真时，hub 向 daemon 发请求 `FocusSession{session}`（应答 `Ok`）。daemon 先校验窗格身份（`architecture.md` 第 8.5 节的第 1 项），再调 herdr 的 `pane.focus`：herdr 切到窗格所在的工作区和标签页，把那个标签页记成看过。成功后 `focused` 为真；daemon 失败时，整个请求回那个错误，前两步照样做了。
 
 机器离线时回 `env_offline`，什么都不做。
 
@@ -806,21 +889,24 @@ agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里�
 
 | code | 含义 |
 | --- | --- |
-| `unauthenticated`、`forbidden` | 没有认证；角色不允许这个操作 |
-| `unsupported` | 对方不认识这个请求 |
-| `not_found` | 机器、会话或交互不存在 |
+| `unauthenticated` | 还没握手（第 3.1 节） |
+| `forbidden` | 角色不允许这个操作；或者那台电脑的本机配置关掉了它（`[policy]`：`disable_start_session`、`disable_send`、`disable_port_forward`，`deploy.md` 第 2.4 节） |
+| `unsupported` | 对方不认识这个请求，或者没声明对应的能力（第 2.4 节） |
+| `invalid` | 请求本身不对：格式、取值、长度，或者和当前状态对不上（比如撤回的那条和屏上的对不上，第 6.5 节） |
+| `not_found` | 机器、会话、交互、文件不存在，或者要找的东西不在了 |
 | `env_offline` | 那台机器的环境不在线 |
 | `already_resolved`、`prompt_changed`、`expired` | 见第 7.2 节 |
-| `refused` | 发消息被拒，原因见 `detail` 里的 `refusal` |
+| `refused` | 往终端里打字的请求被拒（发消息、改设置、排队操作、回退……），原因见 `detail` 里的 `refusal`（第 8.1 节） |
 | `attach_busy` | 终端接管位被占 |
-| `too_large` | 超过大小上限 |
-| `rate_limited` | 太频繁 |
-| `internal` | 其它 |
+| `too_large` | 帧超过 2 MB：发的一方自己不发，报这个错 |
+| `rate_limited` | 太频繁。定义了，现在没有地方发 |
+| `disconnected` | 等应答时连接断了，带 `in_flight`（可能已经执行）。hub 转给机器的请求遇到机器断线，客户端收到的也是它 |
+| `internal` | 其它，包括 hub 等机器的应答超时（第 11.10 节） |
 
 大小上限：
 
-- 一帧 2 MB。超过的回 `too_large`，不断开连接。
-- WebSocket 的硬上限是 4 MB。
+- 一帧最多 2 MB。发的一方不发超过的帧，自己得到 `too_large`，连接不断。
+- WebSocket 读的硬上限是 4 MB，超了连接断开。
 
 ## 11. 机器连接（daemon ↔ hub）
 
@@ -831,10 +917,12 @@ agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里�
 
 | 字段 | 说明 |
 | --- | --- |
+| `protocol_version` | 1。不对时 hub 回 `unsupported` 并关闭（4400） |
 | `daemon_version` | |
 | `daemon_build` | build 号，本地编译的是 0 |
+| `hostname` | 配对时没起名字的话，hub 用它当机器名 |
 | `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节） |
-| `envs[]` | 每个环境的 `env_id`、操作系统、CPU 架构，以及 `host`（`kind: herdr`、版本）、`agents[]`（种类、版本，和手机能让它做的事 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节） |
+| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind: herdr`、`host_version`）、`agents[]`（种类、版本，和手机能让它做的事 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
 - hub 回 `DaemonWelcome`，里面带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。
@@ -846,9 +934,9 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 | 事件 | 说明 |
 | --- | --- |
-| `EnvStatus` | 环境上线、下线、出错；herdr 没在跑 |
-| `SessionsChanged` | 这个环境里在跑的会话的全量列表：宿主状态、窗格位置、agent 会话 id。列表一变就推，另外每 10 秒兜底推一次 |
-| `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报 |
+| `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）。`offline` 是 hub 在机器断线时自己标的 |
+| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`。列表一变就推，另外每 10 秒兜底推一次 |
+| `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
 | `UsageReport` | 网关报的账号和额度，和打开着的会话各用哪个号（第 5.1 节）。每分钟一次 |
@@ -856,9 +944,10 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | `TerminalFrame` | 同第 9.1 节 |
 | `TerminalState` | 流自己变了：电脑上的程序抢走了接管位（`taken`，`reason: program`，daemon 接着开观察流）；流结束了（`ended`，带原因） |
 
-`SessionsChanged` 的列表里：
+`SessionsReport` 的列表里：
 
 - 带 `renamed_from` 的会话，是同一个会话换了 id（比如 Codex 第一轮开始前用的临时 id）。hub 删掉旧 id 的会话。
+- 带 `continued_by` 的，是这个窗格里换了一个会话接着干，hub 记进会话摘要。
 - 消失的会话，hub 标成 `not_running`。如果 hub 上这个会话一条条目都没有，直接删掉。
 
 会话在跑的时候，daemon 一直把条目推给 hub，不管有没有人订阅。这样 hub 才能算状态、折叠轮次、决定推送，机器离线时也能在手机上看到历史。工具输出和图片照第 6.1 节截断或延迟加载。
@@ -877,7 +966,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
    - 回答生效；
    - 用户在电脑上自己答了；
    - hook 超时退出了。
-   这三种都由 daemon 推 `InteractionClosed{id, reason}`。
+   这三种都由 daemon 推 `InteractionClosed{id, reason}`。`reason`：`resolved`、`answered_locally`、`hook_exited`、`expired`、`handed_back`、`session_gone`。
 5. 重连以后：
    - daemon 把还开着的交互重新推一遍。同一个 id 不会产生新卡片，也不会重复推送。
    - hub 把已经有回答、但还没收到 daemon 应答的交互重新发一遍。
@@ -1010,6 +1099,27 @@ hub 推「做完了」之前问一下那台电脑（`architecture.md` 第 9.1 �
 - Linux：不知道，回 `known: false`（服务器没人坐；桌面要会话自己配合）。
 - 旧的 daemon 回 `unsupported`，hub 当作不知道。
 
+### 11.10 hub 转给 daemon 的请求
+
+客户端对会话、机器的操作（第 6–9 节），hub 查过角色以后原样转给那台机器，应答原样回给客户端。
+
+| 请求 | hub 等多久 |
+| --- | --- |
+| `StartSession` | 30 秒 |
+| `Rewind` | 90 秒（一次一个键地找那句话，第 6.6 节） |
+| 其它（发消息、按键、设置、各种列表、排队操作、停后台任务……） | 15 秒 |
+
+- 机器没连着、环境不在线：马上回 `env_offline`。
+- 超时回 `internal`；等的时候机器断了回 `disconnected`（`in_flight`，第 10 节）。
+- 往终端里打字的请求（发消息、排队操作、回退、停后台任务）同一个会话一次一个（第 6.5 节）。
+
+hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、第 9.5 节（`UpdateDaemon`）、第 11.5 节（终端）、第 11.8 节（文件）、第 11.9 节（`InputIdleRequest`）。读对话记录的两个在这里：
+
+| 请求 | 应答 | 说明 |
+| --- | --- | --- |
+| `SourceItemFull{session, source}` | `Item` | 按 `Item.source` 从对话记录里读一条的全文，最多 1 MB（第 6.1 节） |
+| `SourceItemsRequest{session, history, after_cursor, limit}` | `SourceItemsPage{history, items, cursor, more}` | 直接从对话记录读一页条目（默认 500 条，最多 2000），给 hub 没存的会话用。daemon 接，hub 现在不发 |
+
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 
 ### 12.1 socket 路径
@@ -1051,7 +1161,9 @@ daemon 启动 agent 时：
 
 ### 12.3 命令行
 
-`bonfire warp` 等命令也走这个 socket，`kind` 是对应的命令名。具体命令见 `architecture.md`。
+`bonfire warp`、`bonfire update` 也走这个 socket，`kind` 是对应的命令名。具体命令见 `architecture.md`。
+
+`bonfire update`（`architecture.md` 第 14.2 节）：请求 `{"kind":"update"}`，应答 `{"message":"…","error":"…"}`。daemon 马上向 hub 查一次、有新的就换上，`message` 说结果；没配对 hub 时 `error` 是「not paired with a hub」。
 
 `bonfire warp [会话]`（`architecture.md` 第 8.6 节）：
 
@@ -1082,7 +1194,7 @@ daemon 启动 agent 时：
 | `RegisterPush{platform, token, prefs, app_id, sandbox}` | 请求，应答 `Ok`。一台设备一个 token，重新注册就覆盖。同一个 token 只属于一台设备：App 重新配对后，旧设备的登记被删掉。APNs 要带 `app_id`（Bundle ID，也就是推送的 topic）；`sandbox` 说明 token 来自苹果的测试环境（开发版 App），否则是正式环境（Ad Hoc、TestFlight） |
 | `UnregisterPush{}` | 请求，应答 `Ok` |
 | `ClientState{foreground}` | 事件。App 进后台时发 `false`，回到前台发 `true`。新连接算在前台 |
-| `RegisterLiveActivity{…}` | 请求，应答 `Ok`。iPhone 实时活动的 token，见第 13.4 节 |
+| `RegisterLiveActivity{…}` | 请求，应答 `Ok`。iPhone 实时活动的 token，见第 13.5 节 |
 
 - 有前台连接的设备不推，它从连接上就能看到变化。
 - 偏好 `PushPrefs`：
@@ -1144,9 +1256,10 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 给 Android 的常驻通知、小组件、快捷设置磁贴用（`m4.md`）：App 没连着 hub 时，也知道各会话现在怎么样。
 
 - App 在 `PushPrefs.summary` 里要。hub 配了 FCM 才发，握手时在 `Welcome` 里报能力 `summary_push`。只发 FCM。
-- 内容是整个 hub 的摘要（`FleetSummary`，`internal/hub/summary.go`，以后 iOS 的 Live Activity 也能用）：
+- 内容是整个 hub 的摘要（`FleetSummary`，`internal/hub/summary.go`）：
   - 三个数：需要你、工作中、完成未看；
   - 最急的最多 5 个会话：需要你（等得最久的在前）→ 工作中（跑得最久的在前）→ 完成未看（最新的在前）。和首页的排序不同：这里跟的是正在发生的事。
+  - iPhone 的实时活动用的是另一份（`Glance`，`internal/hub/glance.go`，第 13.5 节）。
 - 什么时候发：
   - fleet 每变一次都重算，和上次发的一样就不发。agent 正在做什么不进摘要（变得太勤）。
   - 有会话新变成「需要你」：马上发，高优先级（叫醒手机）。
@@ -1188,6 +1301,8 @@ FCM data 消息的字段，值都是字符串：
 | `RegisterLiveActivity{app_id, sandbox, start_token, update_token, running}` | 请求，应答 `Ok`，整份替换。<br>- `start_token`：push-to-start 的 token，hub 用它开活动；<br>- `update_token`：正在跑的那个活动的 token；<br>- `running`：手机上有活动在跑。它的 token 还没拿到时，hub 等着，不另开一个；<br>- 两个 token 都空：hub 忘掉这台设备 |
 
 - App 每次连上都登记一次，token 变了、活动开了或结束了也登记。
+- 只有 owner、limited 设备能登记（`forbidden`）；hub 没配 APNs 回 `unsupported`；token 超过 4 KB、有 token 却没有 `app_id` 回 `invalid`。
+- 一个 token 只属于一台设备：App 重新配对后，旧设备的登记被删掉（同 `RegisterPush`）。
 - **多 hub**：一个活动只有一份内容，两个 hub 都推会互相覆盖。所以 App 只把 token 交给一个 hub（「主 hub」），给别的 hub 发空的。
   - 主 hub：第一个连上、带 `live_activity` 的 hub。之后不换，除非它被移除，或者不再带这个能力。
   - App 在后台时，活动里只有主 hub 的会话。
@@ -1221,8 +1336,8 @@ FCM data 消息的字段，值都是字符串：
 | 新的「需要你」：新卡片，或者会话变成需要你 | 马上推 `update`，优先级 10 |
 | 别的变化 | 攒 2.5 秒再推 `update`，优先级 5。内容没变不推 |
 | 有活在干或需要你，手机上没有活动，有 `start_token` | `start`，优先级 10，带一条不响的提醒（标题和正文是最急的那个会话）。点过「回到电脑」、还在静音期的设备不开（`architecture.md` 第 9.1 节） |
-| 没活在干、也没人需要你，满 5 分钟 | `end`，马上收起；hub 丢掉 `update_token` |
-| 活动在跑，15 分钟没推过 | 原样再推一次，续上过期时间 |
+| 没活在干、也没人需要你，满 5 分钟 | `end`，优先级 5，马上收起；hub 丢掉 `update_token` |
+| 活动在跑、还有活在干或需要你，15 分钟没推过 | 原样再推一次，续上过期时间 |
 
 - App 在前台的设备不推，App 自己更新。App 回到后台后，hub 在下一次检查时（15 秒内）推一次自己算的内容。
 - 每台设备的推送一条一条按顺序发，`timestamp` 严格递增：苹果会丢掉比上一条旧的。

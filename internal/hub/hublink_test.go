@@ -1,12 +1,14 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,7 +60,7 @@ func chat(prompt, answer string) []*pb.Item {
 func newRemote(t *testing.T) (*testHub, *fakeDaemon) {
 	t.Helper()
 	r := newTestHub(t)
-	d := r.connect(t)
+	d := r.connectWith(t, func(h *pb.DaemonHello) { h.Capabilities = append(h.Capabilities, protocol.CapTunnel) })
 	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix the bug", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
 	feedSession(t, d, chat("fix it", "done"), "", "c1")
 	return r, d
@@ -274,6 +276,72 @@ func TestHubLinkRequestsAndCards(t *testing.T) {
 	waitFor(t, "frame", func() bool {
 		for _, ev := range c.take(t, 1) {
 			if f := ev.GetTerminalFrame(); f != nil && string(f.Data) == "$ " && f.Session.MachineId == lp.machine {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestHubLinkFilesAndTunnels(t *testing.T) {
+	lp := newLinkPair(t, ownScope)
+	lp.linked(t)
+	blobs, err := OpenBlobs(t.TempDir(), DefaultBlobsMax)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lp.agg.SetBlobs(blobs)
+	srv := httptest.NewServer(lp.agg.Handler())
+	t.Cleanup(srv.Close)
+	code, _ := lp.agg.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "phone", time.Minute)
+	_, token, err := lp.agg.store.RedeemPairCode(code, "ios")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &appTestServer{url: srv.URL}
+
+	// Up to the remote machine, part by part through the remote hub.
+	photo := bytes.Repeat([]byte("0123456789"), 150_000) // 1.5 MB: two parts
+	q := url.Values{"session": {lp.key}, "name": {"shot.png"}}
+	resp, body := s.do(t, "POST", "/v1/uploads?"+q.Encode(), token, bytes.NewReader(photo), http.Header{"Content-Type": {"image/png"}})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload: %d %s", resp.StatusCode, body)
+	}
+	lp.daemon.mu.Lock()
+	got := lp.daemon.put[idOf(photo)+"/shot.png"]
+	lp.daemon.mu.Unlock()
+	if !bytes.Equal(got, photo) {
+		t.Fatalf("the remote machine got %d bytes", len(got))
+	}
+	// Down from it: a file only the remote machine has.
+	kept := bytes.Repeat([]byte("y"), 1_200_000)
+	lp.daemon.mu.Lock()
+	lp.daemon.kept[idOf(kept)] = kept
+	lp.daemon.mu.Unlock()
+	resp, body = s.do(t, "GET", "/v1/blobs/"+idOf(kept)+"?session="+url.QueryEscape(lp.key), token, nil, nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, kept) {
+		t.Fatalf("fetch: %d, %d bytes", resp.StatusCode, len(body))
+	}
+
+	// A port on the remote machine.
+	c := lp.agg.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	open := tunnelOpen(5173, "t1")
+	open.GetTunnelOpen().MachineId = lp.machine
+	if _, err := c.call(t, open); err != nil {
+		t.Fatal(err)
+	}
+	o := <-lp.daemon.tunnelOpens
+	if o.Port != 5173 || o.MachineId != lp.remote.dev.ID {
+		t.Fatalf("the machine was asked %v", o)
+	}
+	c.conn.Notify(t.Context(), &pb.Envelope{Body: &pb.Envelope_TunnelData{TunnelData: &pb.TunnelData{TunnelId: "t1", Data: []byte("GET /")}}})
+	if ev := (<-lp.daemon.tunnelEvs).GetTunnelData(); ev.TunnelId != o.TunnelId || string(ev.Data) != "GET /" {
+		t.Fatalf("the machine got %v", ev)
+	}
+	lp.daemon.send(t, &pb.Envelope{Body: &pb.Envelope_TunnelData{TunnelData: &pb.TunnelData{TunnelId: o.TunnelId, Data: []byte("200 OK")}}})
+	waitFor(t, "bytes back", func() bool {
+		for _, ev := range c.take(t, 1) {
+			if d := ev.GetTunnelData(); d != nil && d.TunnelId == "t1" && string(d.Data) == "200 OK" {
 				return true
 			}
 		}

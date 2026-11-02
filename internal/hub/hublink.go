@@ -364,20 +364,22 @@ func (u *uplink) forgetRemote() {
 	}
 }
 
-// toRemote is a message for the remote hub: with its own machine ids.
-func (u *uplink) toRemote(env *pb.Envelope) *pb.Envelope {
-	u.h.mu.Lock()
-	prefix := u.remoteID + ":"
-	u.h.mu.Unlock()
+// remoteHub is the id of the hub a chained machine belongs to. Its
+// fields never change, so callers may hold the hub's lock or not.
+func (d *daemonConn) remoteHub() string {
+	return strings.TrimSuffix(d.dev.ID, ":"+d.remote)
+}
+
+// toRemote is a message for the machine's hub: with its own machine ids.
+func (d *daemonConn) toRemote(env *pb.Envelope) *pb.Envelope {
+	prefix := d.remoteHub() + ":"
 	return remapped(env, func(id string) string { return strings.TrimPrefix(id, prefix) })
 }
 
-// fromRemote is a message from the remote hub, with this hub's names for
-// its machines.
-func (u *uplink) fromRemote(env *pb.Envelope) *pb.Envelope {
-	u.h.mu.Lock()
-	hubID := u.remoteID
-	u.h.mu.Unlock()
+// fromRemote is a message from the machine's hub, with this hub's names
+// for its machines.
+func (d *daemonConn) fromRemote(env *pb.Envelope) *pb.Envelope {
+	hubID := d.remoteHub()
 	return remapped(env, func(id string) string {
 		if id == "" {
 			return ""

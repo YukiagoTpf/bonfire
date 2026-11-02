@@ -86,8 +86,14 @@ func (h *Hub) ServeLink(ctx context.Context, t protocol.Transport, dev *Device) 
 		streams: map[string]*linkStream{}, kicks: map[string]bool{}, wake: make(chan struct{}, 1),
 	}
 	p.conn = protocol.NewConn(t, p, p.log)
-	go p.start(ctx)
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		p.start(ctx)
+	}()
 	err = p.conn.Run(ctx)
+	// Once it no longer signs the link up for anything.
+	<-started
 	h.mu.Lock()
 	delete(h.peers, p)
 	h.mu.Unlock()

@@ -72,7 +72,7 @@ func (d *daemonConn) notify(ev *pb.Envelope) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	if d.link != nil {
-		ev = d.link.toRemote(ev)
+		ev = d.toRemote(ev)
 	}
 	if err := d.conn.Notify(ctx, ev); err != nil {
 		d.log.Debug("notify failed", "err", err)
@@ -93,11 +93,11 @@ func (d *daemonConn) callCtx(ctx context.Context, req *pb.Envelope) (*pb.Envelop
 	if d.link == nil {
 		return d.conn.Call(ctx, req)
 	}
-	reply, err := d.conn.Call(ctx, d.link.toRemote(req))
+	reply, err := d.conn.Call(ctx, d.toRemote(req))
 	if err != nil {
 		return nil, err
 	}
-	return d.link.fromRemote(reply), nil
+	return d.fromRemote(reply), nil
 }
 
 func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {

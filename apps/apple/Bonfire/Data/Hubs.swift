@@ -14,11 +14,52 @@ final class Hub: Identifiable {
     var name: String { account.hubName.isEmpty ? (URL(string: account.url)?.host ?? account.url) : account.hubName }
 
     @ObservationIgnored fileprivate var tasks: [Task<Void, Never>] = []
+    /// Drafts edited here and waiting to go to the hub, by session key.
+    @ObservationIgnored private var draftSaves: [String: Task<Void, Never>] = [:]
 
     fileprivate init(account: HubAccount, fleet: Fleet) {
         self.account = account
         self.fleet = fleet
         link = HubLink(url: account.url, token: account.token, deviceId: account.deviceId)
+    }
+
+    /// Typed in a session's box: kept here, and sent to the hub a second
+    /// after the last key so other devices go on with it; at once when it
+    /// was sent or emptied (docs/architecture.md §8.6).
+    func editDraft(_ key: String, _ text: String) {
+        guard text != Drafts.text(hub: id, session: key) else { return }
+        Drafts.save(text, at: Int64(Date.now.timeIntervalSince1970 * 1000), hub: id, session: key)
+        draftSaves[key]?.cancel()
+        draftSaves[key] = Task { [weak self] in
+            if !text.isEmpty { try? await Task.sleep(for: .seconds(1)) }
+            guard !Task.isCancelled, let self else { return }
+            draftSaves[key] = nil
+            saveDraft(key)
+        }
+    }
+
+    private func saveDraft(_ key: String) {
+        let text = Drafts.text(hub: id, session: key), at = Drafts.editedAt(hub: id, session: key)
+        link.send(.with { $0.saveDraft = .with { $0.session = SessionRef(key: key); $0.text = text; $0.editedAtMs = at } })
+    }
+
+    /// Takes the drafts edited later on other devices, and sends those
+    /// edited later here (while offline).
+    fileprivate func mergeDrafts(_ sessions: [SessionSummary]) {
+        for s in sessions {
+            let key = s.ref.key
+            let at = Drafts.editedAt(hub: id, session: key), text = Drafts.text(hub: id, session: key)
+            if s.draft.editedAtMs > at {
+                Drafts.save(s.draft.text, at: s.draft.editedAtMs, hub: id, session: key)
+            } else if at > s.draft.editedAtMs && text != s.draft.text && draftSaves[key] == nil {
+                saveDraft(key)
+            }
+        }
+    }
+
+    /// Connected: sends what was edited here while away.
+    fileprivate func sendNewerDrafts() {
+        mergeDrafts(Drafts.sessions(hub: id).compactMap { fleet.sessions[$0] })
     }
 }
 
@@ -56,6 +97,7 @@ final class Hubs {
             if !foreground { l.notify(.with { $0.clientState = .with { $0.foreground = false } }) }
             if let r = registerPush { Task { await r(l) } }
             _ = try await l.call(.with { $0.subscribe = .with { $0.topic = "fleet"; $0.since = hub.fleet.rev } })
+            hub.sendNewerDrafts()
         }
         // Listen before connecting: events are not replayed.
         let events = link.events()
@@ -63,6 +105,8 @@ final class Hubs {
             var save: Task<Void, Never>?
             for await ev in events {
                 guard let hub, case .fleetUpdate(let u) = ev.body else { continue }
+                // First, so a page showing a session sees its new draft.
+                hub.mergeDrafts(u.sessions)
                 hub.fleet = hub.fleet.applying(u)
                 self?.onFleet?(hub)
                 save?.cancel()

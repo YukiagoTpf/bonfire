@@ -174,6 +174,15 @@ func TestParamsAreExplicit(t *testing.T) {
 	if p := f.lastParams("pane.send_input"); p["pane_id"] != "w1:p5" || p["keys"] == nil {
 		t.Fatalf("send_input params %v", p)
 	}
+	f.handle("pane.focus", func(json.RawMessage) (any, error) {
+		return map[string]any{"type": "pane_info", "pane": map[string]any{"pane_id": "w1:p5", "focused": true}}, nil
+	})
+	if err := c.PaneFocus(ctx, "w1:p5"); err != nil {
+		t.Fatal(err)
+	}
+	if p := f.lastParams("pane.focus"); p["pane_id"] != "w1:p5" {
+		t.Fatalf("pane.focus params %v", p)
+	}
 }
 
 func TestSubscribeDeliversEventsAndStopsOnLoss(t *testing.T) {

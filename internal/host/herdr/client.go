@@ -286,3 +286,9 @@ func (c *Client) WorkspaceClose(ctx context.Context, workspaceID string) error {
 func (c *Client) PaneClose(ctx context.Context, paneID string) error {
 	return c.call(ctx, "pane.close", map[string]any{"pane_id": paneID}, nil)
 }
+
+// PaneFocus brings a pane forward, switching to its workspace and tab, for
+// the herdr clients on the computer.
+func (c *Client) PaneFocus(ctx context.Context, paneID string) error {
+	return c.call(ctx, "pane.focus", map[string]any{"pane_id": paneID}, nil)
+}

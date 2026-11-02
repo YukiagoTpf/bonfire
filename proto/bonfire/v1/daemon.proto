@@ -211,3 +211,10 @@ message WatchLive {
   SessionRef session = 1;
   bool on = 2;
 }
+
+// Hub → daemon request: bring the session's pane forward in herdr on the
+// computer, switching its workspace and tab ("back to the computer",
+// docs/protocol.md §9.4). Reply: Ok.
+message FocusSession {
+  SessionRef session = 1;
+}

@@ -27,6 +27,7 @@ const usage = `usage:
   bonfire release [-version v] android|ios <file> publish an app build to the hub (owner)
   bonfire version
   bonfire share <file>...                         send files to the phone (run by agents)
+  bonfire warp [session]                          show a session used on the phone in herdr here
   bonfire hook --agent <agent> --event <event>   (called by agent hooks)
 
 ` + clientUsage + `
@@ -59,6 +60,8 @@ func main() {
 		exit(releaseCmd(os.Args[2:]))
 	case "share":
 		exit(shareCmd(os.Args[2:]))
+	case "warp":
+		exit(warpCmd(os.Args[2:]))
 	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "models", "start":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:

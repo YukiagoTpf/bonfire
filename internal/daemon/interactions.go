@@ -250,6 +250,7 @@ func (m *Interactions) Resolve(ctx context.Context, id string, res *pb.Resolutio
 		if p.err != nil {
 			return protocol.Errorf(protocol.CodeInvalid, "answer does not fit: %v", p.err)
 		}
+		m.env.noteRemote(p.ix.GetSession().GetSessionId())
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

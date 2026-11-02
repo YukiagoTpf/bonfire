@@ -100,6 +100,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 		log.Warn("daemon socket busy; retrying", "err", err)
 		time.Sleep(time.Second)
 	}
+	s.local.warp = s.actions.Warp
 	log.Info("environment ready", "env", id, "herdr", sock)
 	return s, nil
 }
@@ -178,6 +179,8 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 		return nil, s.actions.Compact(ctx, b.Compact)
 	case *pb.Envelope_EndSession:
 		return nil, s.actions.EndSession(ctx, b.EndSession)
+	case *pb.Envelope_FocusSession:
+		return nil, s.actions.FocusSession(ctx, b.FocusSession)
 	case *pb.Envelope_ListModels:
 		r, err := s.actions.ListModels(ctx, b.ListModels)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ModelList{ModelList: r}}, err)

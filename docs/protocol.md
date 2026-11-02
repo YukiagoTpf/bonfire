@@ -224,6 +224,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 最后一句回答的前 200 字；
 - agent 正在做什么：`activity_kind`（工具种类，没在跑工具时不设）、`activity`（命令、路径、搜索词……）、`activity_since_ms`。来自它正在跑的那一轮（第 6.1 节），这一轮结束就清掉；
 - 会话的设置和用量（下面第 5.1 节）；
+- 某台设备上没发出去的草稿（`draft`，第 8.4 节）；
 - 待处理交互的卡片内容。
 
 ### 5.1 设置、用量和额度
@@ -514,6 +515,22 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 - Pi 没有权限模式，回 `unsupported`；压缩、结束会话三家都能用。
 - 读模型列表、没选成就退出，Claude 都会在对话记录里留一条命令和一句「Kept model as …」「Cancelled」。daemon 把这句读成通知 `unchanged`，hub 照样用它结束这一轮，App 不显示这种什么都没改的轮次。
 
+### 8.4 草稿
+
+换一台设备接着写（`architecture.md` 第 8.6 节）。
+
+- 请求 `SaveDraft{session, text, edited_at_ms}`，应答 `Ok`。owner、limited 能发。
+  - `edited_at_ms`：这台设备上最后一次改的时间，用它自己的钟。
+  - `text` 为空：发出去了，或者删光了。最长 64 KB，超了回 `invalid`。
+- hub 把它放进会话摘要的 `draft`（`text`、`edited_at_ms`、`device_id`、`device_name`），随 `fleet` 推给所有端，写进库里，重启不丢。daemon 报的会话列表不动它。
+- **最后改的算数**：`edited_at_ms` 不比 hub 上的新，hub 不理。所以清空以后，空草稿连同时间留着，别的设备上更早的旧字不会再冒出来。hub 上还没有草稿时，空的直接不理。
+- App 的做法：
+  - 打字停 1 秒再发；发出去、删光时马上发；
+  - 收到会话摘要时比时间：hub 上的新，就换成它，会话页正开着也换；自己的新（断线时改的），就再发一次；
+  - 连上 hub 后，把断线时改的补发；
+  - 首页会话行上标「草稿」。
+- 只有文字，附件不跟着走。
+
 ## 9. 终端
 
 只在双方都声明了 `terminal` 能力时才用（第 2.3 节）。daemon 没声明时，hub 回 `unsupported`。
@@ -570,6 +587,16 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 - 连接断了：hub 等 25 秒的宽限期再放手。
 - 没人看了，hub 发 `TerminalClose` 让 daemon 关流。
 - daemon 那边另有租约：hub 每 20 秒发一次 `TerminalKeepalive{sessions}`，列出还要的流；daemon 75 秒没收到就自己关掉（接管的先放手），报 `ended`（`lease_expired`）。
+
+### 9.4 回到电脑
+
+`ReturnToComputer{session, focus}`，应答 `ReturnedToComputer{released, handed_back, focused}`。只有 owner 能发。按顺序做三件事（`architecture.md` 第 8.6 节）：
+
+1. 有设备在驾驶这个会话的终端，就放手（同第 9.3 节，那台设备收到 `mirror`）。`released` 为真。
+2. 这个会话里来自 hook、还在等的卡片，都按 `hand_back` 交回终端（同第 7.2 节，`resolved_by` 是发请求的设备）。`handed_back` 是交回了几张。读屏来的卡片本来就在终端里，不动。
+3. `focus` 为真时，hub 向 daemon 发请求 `FocusSession{session}`（应答 `Ok`）。daemon 先校验窗格身份（第 8.1 节的第 1 项），再调 herdr 的 `pane.focus`：herdr 切到窗格所在的工作区和标签页，把那个标签页记成看过。成功后 `focused` 为真；daemon 失败时，整个请求回那个错误，前两步照样做了。
+
+机器离线时回 `env_offline`，什么都不做。
 
 ## 10. 错误码
 
@@ -750,7 +777,25 @@ daemon 启动 agent 时：
 
 ### 12.3 命令行
 
-`bonfire status`、`bonfire warp` 等命令也走这个 socket，`kind` 是对应的命令名。具体命令见 `architecture.md`。
+`bonfire warp` 等命令也走这个 socket，`kind` 是对应的命令名。具体命令见 `architecture.md`。
+
+`bonfire warp [会话]`（`architecture.md` 第 8.6 节）：
+
+```jsonc
+// 请求：target 可以为空
+{"kind":"warp","target":"login"}
+
+// 应答：列表、切过去的会话、或者错误（这时 sessions 是候选）
+{"sessions":[{"id":"claude:…","title":"…","workspace":"…","pane":"w1:p2","remote_at_ms":0}],
+ "focused":{ /* 同上 */ },"error":"…"}
+```
+
+- 不带 `target`：列出这个环境里最近被别的设备操作过的会话（发消息、按键、回答卡片、接管终端），最近的在前，最多 9 个。daemon 只在内存里记，重启就清空。
+- 带 `target`，按顺序认：
+  - 纯数字：上面列表里的序号；
+  - 会话 id、窗格 id，或者 agent 会话 id 的开头；
+  - 标题、工作区名里的字，不分大小写。
+- 认出一个，就像第 9.4 节的第 3 步那样切过去，回 `focused`；认出好几个，回 `error` 和候选。
 
 ## 13. 推送
 

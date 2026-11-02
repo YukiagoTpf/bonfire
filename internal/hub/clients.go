@@ -215,6 +215,17 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_ListLaunchers:
 		m := b.ListLaunchers
 		return h.forward(m.MachineId, m.EnvId, req, callTimeout)
+	case *pb.Envelope_SaveDraft:
+		if !canAnswer(c.dev.Role) {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not write")
+		}
+		return okReply(h.saveDraft(c.dev, b.SaveDraft))
+	case *pb.Envelope_ReturnToComputer:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not hand sessions back")
+		}
+		r, err := h.returnToComputer(c.dev, b.ReturnToComputer)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_ReturnedToComputer{ReturnedToComputer: r}}, err)
 	case *pb.Envelope_RegisterPush:
 		return okReply(h.registerPush(c.dev, b.RegisterPush))
 	case *pb.Envelope_UnregisterPush:

@@ -102,6 +102,7 @@ type fakeDaemon struct {
 	termEvents chan *pb.Envelope
 	termReply  func(*pb.TerminalOpen) *pb.TerminalState
 	watches    chan *pb.WatchLive
+	focuses    chan *pb.FocusSession
 	// Files: what the hub put here (by blob id), what this machine keeps
 	// for the hub to read, and how many parts it read.
 	put   map[string][]byte
@@ -155,6 +156,10 @@ func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		end := min(len(data), int(r.Offset)+int(r.Limit))
 		return &pb.Envelope{Body: &pb.Envelope_BlobPart{BlobPart: &pb.BlobPart{
 			Data: data[r.Offset:end], Size: uint64(len(data)), Mime: "image/png", Name: "shot.png"}}}, nil
+	}
+	if fs := req.GetFocusSession(); fs != nil {
+		f.focuses <- fs
+		return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
 	}
 	if m := req.GetSendMessage(); m != nil {
 		f.sends <- m
@@ -243,7 +248,8 @@ func (th *testHub) connect(t *testing.T) *fakeDaemon {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), sends: make(chan *pb.SendMessage, 8), gone: make(chan struct{}),
 		termOpens: make(chan *pb.TerminalOpen, 16), termEvents: make(chan *pb.Envelope, 64), watches: make(chan *pb.WatchLive, 64),
-		put: map[string][]byte{}, kept: map[string][]byte{}}
+		focuses: make(chan *pb.FocusSession, 8),
+		put:     map[string][]byte{}, kept: map[string][]byte{}}
 	go func() {
 		th.ServeDaemon(ctx, a, th.dev)
 		close(f.gone)

@@ -24,6 +24,8 @@ import bonfire.v1.ListFiles
 import bonfire.v1.ListModels
 import bonfire.v1.MarkSeen
 import bonfire.v1.ModelOption
+import bonfire.v1.ReturnToComputer
+import bonfire.v1.ReturnedToComputer
 import bonfire.v1.SendMessage
 import bonfire.v1.SendRefusal
 import bonfire.v1.SessionRef
@@ -238,6 +240,17 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     suspend fun endSession(closePane: Boolean): String? =
         act(Envelope(end_session = EndSession(session = ref, close_pane = closePane)))
 
+    /**
+     * Back to the computer (docs/architecture.md §8.6): lets go of its
+     * terminal, hands the cards back to it, and herdr there shows the pane.
+     * What was done, or why not.
+     */
+    suspend fun returnToComputer(): Result<ReturnedToComputer> = try {
+        Result.success(link.call(Envelope(return_to_computer = ReturnToComputer(session = ref, focus = true))).returned_to_computer ?: ReturnedToComputer())
+    } catch (e: HubError) {
+        Result.failure(Exception(reason(e)))
+    }
+
     /** Resumes an ended session: runs the agent again with --resume, same conversation, in a fresh pane. */
     suspend fun resume(cwd: String, launcher: String, workspace: String, model: String = "", permissionMode: String = ""): String? =
         act(Envelope(start_session = StartSession(
@@ -298,6 +311,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         ?: when (e.code) {
             "unsupported" -> "这个 agent 还不能在手机上改"
             "invalid" -> "这个会话没有这个选项"
+            "env_offline" -> "那台电脑离线了"
             else -> e.message ?: e.code
         }
 

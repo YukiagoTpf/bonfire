@@ -145,6 +145,10 @@ func (h *fakeHost) PaneClose(_ context.Context, pane string) error {
 	h.record("close " + pane)
 	return nil
 }
+func (h *fakeHost) PaneFocus(_ context.Context, pane string) error {
+	h.record("focus " + pane)
+	return nil
+}
 
 func join(ss []string) string {
 	out := ""

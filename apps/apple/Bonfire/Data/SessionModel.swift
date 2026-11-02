@@ -345,6 +345,18 @@ final class SessionModel {
         }
     }
 
+    /// Back to the computer (docs/architecture.md §8.6): lets go of its
+    /// terminal, hands the cards back to it, and herdr there shows the
+    /// pane. What was done, or why not.
+    func returnToComputer() async -> (done: Bonfire_V1_ReturnedToComputer?, error: String?) {
+        do {
+            let r = try await link.call(.with { $0.returnToComputer = .with { $0.session = ref; $0.focus = true } })
+            return (r.returnedToComputer, nil)
+        } catch {
+            return (nil, reason(error))
+        }
+    }
+
     private func act(_ req: Envelope) async -> String? {
         do {
             _ = try await link.call(req)
@@ -359,6 +371,7 @@ final class SessionModel {
         if let d = e.detail, case .refusal(let r)? = d.detail { return refusalText(r) }
         if e.code == "unsupported" { return "这个 agent 还不能在手机上改" }
         if e.code == "invalid" { return "这个会话没有这个选项" }
+        if e.code == "env_offline" { return "那台电脑离线了" }
         return e.message.isEmpty ? e.code : e.message
     }
 

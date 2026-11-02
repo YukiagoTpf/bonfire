@@ -18,7 +18,8 @@ struct SessionView: View {
     /// Work lines that are open, by turn and segment.
     @State private var open: Set<String> = []
     /// What is typed, here so that an answer can be quoted into it; kept
-    /// on the phone until sent (Drafts).
+    /// on the phone until sent, and on the hub for the other devices
+    /// (Drafts).
     @State private var draft: String
     /// Whether the page follows what is added at the bottom: set only by
     /// the user's own scrolling, never by the content growing under them.
@@ -31,6 +32,8 @@ struct SessionView: View {
     @State private var changes = false
     @State private var confirmEnd = false
     @State private var actionError: String?
+    /// A word on what "back to the computer" did, for a moment.
+    @State private var notice: (text: String, ok: Bool)?
     /// The photo picker hangs here, on the page, not on the bar that
     /// redraws while the agent works (F12).
     @State private var pickPhotos = false
@@ -131,7 +134,12 @@ struct SessionView: View {
             if new > old && nearBottom && !scrolling && !loadingEarlier { position.scrollTo(edge: .bottom) }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: draft) { _, t in Drafts.save(t, hub: hub.id, session: key) }
+        .onChange(of: draft) { _, t in hub.editDraft(key, t) }
+        // Edited later on another device: go on from there.
+        .onChange(of: summary?.draft.editedAtMs) {
+            let t = Drafts.text(hub: hub.id, session: key)
+            if t != draft { draft = t }
+        }
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
             Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
@@ -139,7 +147,14 @@ struct SessionView: View {
         }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .overlay(alignment: .top) {
-            if let e = model.error {
+            if let n = notice {
+                Label(n.text, systemImage: n.ok ? "desktopcomputer" : "exclamationmark.circle.fill")
+                    .font(.footnote).foregroundStyle(n.ok ? Color.primary : StateTone.needsYou.text)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .glassEffect(n.ok ? .regular : .regular.tint(StateTone.needsYou.tint), in: .capsule)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let e = model.error {
                 Button { model.retry() } label: {
                     Label(e, systemImage: "exclamationmark.circle.fill")
                         .font(.footnote).foregroundStyle(StateTone.needsYou.text)
@@ -169,6 +184,7 @@ struct SessionView: View {
                             }
                         }
                         if running {
+                            Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
                             Button("改动", systemImage: "plus.forwardslash.minus") { changes = true }
                             Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
                                 .disabled(state == .working)
@@ -213,6 +229,19 @@ struct SessionView: View {
 
     private func end(closePane: Bool) {
         Task { if let e = await model.endSession(closePane: closePane) { actionError = e } }
+    }
+
+    /// The terminal and the cards go back to the computer, and herdr there
+    /// shows this session (docs/architecture.md §8.6).
+    private func returnToComputer() {
+        Task {
+            let (done, error) = await model.returnToComputer()
+            var text = error ?? "电脑上已切到这个会话"
+            if let n = done?.handedBack, n > 0 { text += " · \(n) 个问题交回终端" }
+            withAnimation(.smooth) { notice = (text, error == nil) }
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(.smooth) { notice = nil }
+        }
     }
 
     private var subtitle: Text {

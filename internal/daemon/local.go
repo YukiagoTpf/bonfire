@@ -16,6 +16,8 @@ type LocalServer struct {
 	ix  *Interactions
 	log *slog.Logger
 	ln  net.Listener
+	// `bonfire warp`; nil answers nothing.
+	warp func(ctx context.Context, target string) WarpResponse
 
 	mu      sync.Mutex
 	closing bool
@@ -70,6 +72,16 @@ func (s *LocalServer) handle(ctx context.Context, c net.Conn) {
 	var req HookRequest
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeJSON(c, HookResponse{})
+		return
+	}
+	if req.Kind == "warp" {
+		var w WarpRequest
+		json.Unmarshal(line, &w)
+		resp := WarpResponse{Error: "not available"}
+		if s.warp != nil {
+			resp = s.warp(ctx, w.Target)
+		}
+		writeJSON(c, resp)
 		return
 	}
 	// The peer closing its end (the hook process died) cancels the request.

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -61,6 +62,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Text
@@ -104,7 +107,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.bonfire.data.Drafts
 import app.bonfire.data.Files
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
@@ -169,11 +171,14 @@ fun SessionScreen(
     }
     val view by model.view.collectAsStateWithLifecycle()
     // What is typed, here so that an answer can be quoted into it; kept on
-    // the phone until sent.
-    val context = LocalContext.current
-    val drafts = remember { Drafts(context) }
-    var draft by remember(hub.account.hubId, key) { mutableStateOf(drafts.text(hub.account.hubId, key)) }
-    LaunchedEffect(draft) { drafts.save(draft, hub.account.hubId, key) }
+    // the phone until sent, and on the hub for the other devices.
+    var draft by remember(hub.account.hubId, key) { mutableStateOf(hubs.draft(hub.account.hubId, key)) }
+    LaunchedEffect(draft) { hubs.editDraft(hub.account.hubId, key, draft) }
+    // Edited later on another device: go on from there.
+    LaunchedEffect(summary?.draft?.edited_at_ms) {
+        val t = hubs.draft(hub.account.hubId, key)
+        if (t != draft) draft = t
+    }
     val cards = hub.fleet.pending.filter { it.session.key() == key }
     val state = summary?.state ?: SessionState.SESSION_STATE_UNKNOWN
     val ended = summary?.host_status == HostStatus.HOST_STATUS_NOT_RUNNING
@@ -200,6 +205,16 @@ fun SessionScreen(
     var changes by remember { mutableStateOf(false) }
     if (changes) ChangesDialog(model) { changes = false }
     var actionError by remember { mutableStateOf<String?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    // The terminal and the cards go back to the computer, and herdr there
+    // shows this session (docs/architecture.md §8.6).
+    fun returnToComputer() = scope.launch {
+        val text = model.returnToComputer().fold(
+            { r -> "电脑上已切到这个会话" + if (r.handed_back > 0) " · ${r.handed_back} 个问题交回终端" else "" },
+            { e -> e.message.orEmpty() },
+        )
+        snackbar.showSnackbar(text)
+    }
 
     val gallery = remember(model) { { pageImages(model.view.value.turns, model.blobSource.session) } }
     CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery) {
@@ -233,6 +248,10 @@ fun SessionScreen(
                         if (newSession != null) DropdownMenuItem(
                             text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
                             onClick = { menu = false; newSession() },
+                        )
+                        if (!ended) DropdownMenuItem(
+                            text = { Text("回到电脑") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },
+                            onClick = { menu = false; returnToComputer() },
                         )
                         if (!ended) DropdownMenuItem(
                             text = { Text("改动") }, leadingIcon = { Icon(Icons.Rounded.Difference, null) },
@@ -275,6 +294,7 @@ fun SessionScreen(
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             view.error?.let {
                 Text(
                     it, style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(),

@@ -15,6 +15,9 @@ import bonfire.v1.FleetUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.ResolveInteraction
 import bonfire.v1.Resolution
+import bonfire.v1.SaveDraft
+import bonfire.v1.SessionRef
+import bonfire.v1.SessionSummary
 import bonfire.v1.Subscribe
 import bonfire.v1.UnregisterPush
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +64,9 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     /** For the push service, which runs on its own thread. */
     @Volatile private var pairedIds = emptySet<String>()
     @Volatile private var foreground = false
+    private val drafts = Drafts(context)
+    /** Drafts edited here and waiting to go to the hub, by "hub|session". */
+    private val draftSaves = mutableMapOf<String, Job>()
 
     init {
         // Connected when the app comes to the foreground, not when a push
@@ -81,6 +87,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             if (!foreground) l.notify(Envelope(client_state = ClientState(foreground = false)))
             scope.launch { registerPush(l) }
             l.call(Envelope(subscribe = Subscribe(topic = "fleet", since = fleet.value.rev)))
+            // What was edited here while away.
+            scope.launch { mergeDrafts(a.hubId, drafts.sessions(a.hubId).mapNotNull { fleet.value.sessions[it] }) }
         }
         val jobs = mutableListOf<Job>()
         // Collect before connecting: events are not replayed.
@@ -88,6 +96,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             var save: Job? = null
             link.events.collect { ev ->
                 val u = ev.fleet_update ?: return@collect
+                // First, so a page showing a session sees its new draft.
+                mergeDrafts(a.hubId, u.sessions)
                 fleet.value = fleet.value.apply(u)
                 Notifier.sync(context, a.hubId, fleet.value)
                 save?.cancel()
@@ -126,7 +136,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         // This phone no longer answers for the hub's cards.
         stopHub(hubId, farewell = Envelope(unregister_push = UnregisterPush()))
         accounts.save(accounts.load().filter { it.hubId != hubId })
-        Drafts(context).forget(hubId)
+        drafts.forget(hubId)
         File(cacheDir, "$hubId.pb").delete()
         states.remove(hubId)
         publish()
@@ -144,6 +154,48 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     }
 
     fun link(hubId: String): HubLink? = open[hubId]?.link
+
+    fun draft(hubId: String, key: String): String = drafts.text(hubId, key)
+
+    /**
+     * Typed in a session's box: kept here, and sent to the hub a second
+     * after the last key so other devices go on with it; at once when it
+     * was sent or emptied (docs/architecture.md §8.6).
+     */
+    fun editDraft(hubId: String, key: String, text: String) {
+        if (text == drafts.text(hubId, key)) return
+        drafts.save(text, System.currentTimeMillis(), hubId, key)
+        val k = "$hubId|$key"
+        draftSaves.remove(k)?.cancel()
+        draftSaves[k] = scope.launch {
+            if (text.isNotEmpty()) delay(1_000)
+            draftSaves.remove(k)
+            saveDraft(hubId, key)
+        }
+    }
+
+    private fun saveDraft(hubId: String, key: String) {
+        val link = link(hubId) ?: return
+        val p = key.split("/", limit = 3)
+        val ref = SessionRef(machine_id = p[0], env_id = p.getOrElse(1) { "" }, session_id = p.getOrElse(2) { "" })
+        val env = Envelope(save_draft = SaveDraft(session = ref, text = drafts.text(hubId, key), edited_at_ms = drafts.editedAt(hubId, key)))
+        scope.launch { runCatching { link.call(env) } }
+    }
+
+    /** Takes the drafts edited later on other devices, and sends those edited later here (while offline). */
+    private fun mergeDrafts(hubId: String, sessions: Collection<SessionSummary>) {
+        for (s in sessions) {
+            val key = s.ref.key()
+            val at = drafts.editedAt(hubId, key)
+            val remoteAt = s.draft?.edited_at_ms ?: 0
+            val remote = s.draft?.text.orEmpty()
+            if (remoteAt > at) {
+                drafts.save(remote, remoteAt, hubId, key)
+            } else if (at > remoteAt && drafts.text(hubId, key) != remote && "$hubId|$key" !in draftSaves) {
+                saveDraft(hubId, key)
+            }
+        }
+    }
 
     fun accounts(): List<HubAccount> = open.values.map { it.account }
 

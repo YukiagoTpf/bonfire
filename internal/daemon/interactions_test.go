@@ -29,6 +29,7 @@ type hookRig struct {
 	env  *Env
 	host *fakeHost
 	ix   *Interactions
+	srv  *LocalServer
 	sock string
 	ctx  context.Context
 }
@@ -51,7 +52,7 @@ func newHookRig(t *testing.T) *hookRig {
 	go srv.Serve(ctx)
 	// Wait until the env knows the session.
 	waitFor(t, "session tracked", func() bool { return env.statusOfSession("claude:s1") != "" })
-	return &hookRig{env: env, host: host, ix: ix, sock: sock, ctx: ctx}
+	return &hookRig{env: env, host: host, ix: ix, srv: srv, sock: sock, ctx: ctx}
 }
 
 type hookResult struct {

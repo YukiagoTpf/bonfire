@@ -487,6 +487,10 @@ fun SessionRow(
                             style = MaterialTheme.typography.labelMedium, color = StatePalette.needsYou.text(),
                         )
                     }
+                    // Being written on some device (docs/architecture.md §8.6).
+                    if (!s.draft?.text.isNullOrEmpty()) {
+                        Text("草稿", style = MaterialTheme.typography.labelSmall, color = p.ink, fontWeight = FontWeight.SemiBold)
+                    }
                     Text(
                         listOf(agentLabel(s.agent), if (showWorkspace) s.workspace_name else "").filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1,

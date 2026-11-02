@@ -456,6 +456,10 @@ struct SessionRow: View {
                         Text("需要你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
                             .font(.caption.weight(.semibold)).foregroundStyle(StateTone.needsYou.text)
                     }
+                    // Being written on some device (docs/architecture.md §8.6).
+                    if !s.draft.text.isEmpty {
+                        Text("\(Image(systemName: "pencil")) 草稿").font(.caption).foregroundStyle(.tint)
+                    }
                     Text([agentLabel(s.agent), showWorkspace ? s.workspaceName : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

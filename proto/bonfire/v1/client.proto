@@ -406,6 +406,37 @@ message FileList {
 }
 
 // ---------------------------------------------------------------------------
+// Going between devices (docs/architecture.md §8.6)
+
+// Saves what is typed in a session's message box, so another device goes
+// on with it (docs/protocol.md §8.4). An edit older than the hub's copy is
+// ignored. Reply: Ok.
+message SaveDraft {
+  SessionRef session = 1;
+  string text = 2;
+  // When it was last edited, by this device's clock (Unix milliseconds).
+  int64 edited_at_ms = 3;
+}
+
+// "Back to the computer" (docs/protocol.md §9.4): gives the terminal back
+// to the computer, hands the session's open cards back to its terminal,
+// and with focus brings the pane forward in herdr there. Reply:
+// ReturnedToComputer.
+message ReturnToComputer {
+  SessionRef session = 1;
+  bool focus = 2;
+}
+
+message ReturnedToComputer {
+  // A device was driving the terminal and let go.
+  bool released = 1;
+  // Cards handed back to the terminal.
+  uint32 handed_back = 2;
+  // herdr on the computer shows the pane now.
+  bool focused = 3;
+}
+
+// ---------------------------------------------------------------------------
 // Push (docs/protocol.md §13)
 
 enum PushPlatform {

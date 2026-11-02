@@ -82,6 +82,7 @@ type session struct {
 	live       bool
 	updatedAt  int64
 	touchedAt  time.Time // last time we wrote to the pane
+	remoteAt   time.Time // last time a device acted on it from afar (bonfire warp)
 	continued  string
 	renamed    string
 	tr         agent.Transcript
@@ -887,5 +888,16 @@ func (e *Env) touch(sessionID string) {
 	defer e.mu.Unlock()
 	if s := e.sessions[sessionID]; s != nil {
 		s.touchedAt = e.now()
+		s.remoteAt = s.touchedAt
+	}
+}
+
+// noteRemote records that a device acted on a session without writing to
+// its pane.
+func (e *Env) noteRemote(sessionID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.sessions[sessionID]; s != nil {
+		s.remoteAt = e.now()
 	}
 }

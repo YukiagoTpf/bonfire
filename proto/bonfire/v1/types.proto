@@ -194,7 +194,23 @@ message SessionSummary {
   // The thinking efforts the session's model offers, as the agent names
   // them; empty when it does not tell (SessionMeta.efforts).
   repeated string efforts = 34;
+  // What is typed in the session's message box on some device and not
+  // sent yet, so another device goes on with it (docs/architecture.md
+  // §8.6). Unset: none was ever saved.
+  Draft draft = 35;
   uint64 rev = 31;
+}
+
+// A message being written on a device (docs/protocol.md §8.4). Empty text:
+// it was sent or deleted; kept with its time so an older copy elsewhere
+// does not come back.
+message Draft {
+  string text = 1;
+  // When it was last edited, by the clock of the device that edited it
+  // (Unix milliseconds). The latest edit wins.
+  int64 edited_at_ms = 2;
+  string device_id = 3;
+  string device_name = 4;
 }
 
 // What lines of a transcript say about the session's settings and use, as

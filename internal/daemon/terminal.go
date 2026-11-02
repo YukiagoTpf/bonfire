@@ -168,6 +168,7 @@ func (t *Terminals) Open(ctx context.Context, m *pb.TerminalOpen) (*pb.TerminalS
 		return &pb.TerminalState{Session: t.ref(sid), Mode: pb.TerminalMode_TERMINAL_MODE_ENDED, Reason: "session_gone"}, nil
 	}
 	if c := m.GetControl(); c != nil && c.Cols > 0 && c.Rows > 0 {
+		t.env.noteRemote(sid)
 		return t.takeControl(ctx, s, paneID, c, m.GetForce())
 	}
 	return t.observe(ctx, s, paneID)

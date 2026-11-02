@@ -1614,6 +1614,53 @@ func (x *WatchLive) GetOn() bool {
 	return false
 }
 
+// Hub → daemon request: bring the session's pane forward in herdr on the
+// computer, switching its workspace and tab ("back to the computer",
+// docs/protocol.md §9.4). Reply: Ok.
+type FocusSession struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FocusSession) Reset() {
+	*x = FocusSession{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FocusSession) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FocusSession) ProtoMessage() {}
+
+func (x *FocusSession) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FocusSession.ProtoReflect.Descriptor instead.
+func (*FocusSession) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *FocusSession) GetSession() *SessionRef {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
 var File_bonfire_v1_daemon_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_daemon_proto_rawDesc = "" +
@@ -1748,7 +1795,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x04name\x18\x04 \x01(\tR\x04name\"M\n" +
 	"\tWatchLive\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x0e\n" +
-	"\x02on\x18\x02 \x01(\bR\x02on*\xbd\x02\n" +
+	"\x02on\x18\x02 \x01(\bR\x02on\"@\n" +
+	"\fFocusSession\x120\n" +
+	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession*\xbd\x02\n" +
 	"\x16InteractionCloseReason\x12(\n" +
 	"$INTERACTION_CLOSE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!INTERACTION_CLOSE_REASON_RESOLVED\x10\x01\x12-\n" +
@@ -1771,7 +1820,7 @@ func file_bonfire_v1_daemon_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(InteractionCloseReason)(0), // 0: bonfire.v1.InteractionCloseReason
 	(*EnvInfo)(nil),             // 1: bonfire.v1.EnvInfo
@@ -1795,45 +1844,47 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*ReadBlob)(nil),            // 19: bonfire.v1.ReadBlob
 	(*BlobPart)(nil),            // 20: bonfire.v1.BlobPart
 	(*WatchLive)(nil),           // 21: bonfire.v1.WatchLive
-	nil,                         // 22: bonfire.v1.UsageReport.SessionAccountsEntry
-	(EnvStatus)(0),              // 23: bonfire.v1.EnvStatus
-	(*AgentInfo)(nil),           // 24: bonfire.v1.AgentInfo
-	(*Launcher)(nil),            // 25: bonfire.v1.Launcher
-	(HostStatus)(0),             // 26: bonfire.v1.HostStatus
-	(*Item)(nil),                // 27: bonfire.v1.Item
-	(*SessionMeta)(nil),         // 28: bonfire.v1.SessionMeta
-	(*Interaction)(nil),         // 29: bonfire.v1.Interaction
-	(*AgentUsage)(nil),          // 30: bonfire.v1.AgentUsage
-	(*SessionRef)(nil),          // 31: bonfire.v1.SessionRef
-	(*Attachment)(nil),          // 32: bonfire.v1.Attachment
+	(*FocusSession)(nil),        // 22: bonfire.v1.FocusSession
+	nil,                         // 23: bonfire.v1.UsageReport.SessionAccountsEntry
+	(EnvStatus)(0),              // 24: bonfire.v1.EnvStatus
+	(*AgentInfo)(nil),           // 25: bonfire.v1.AgentInfo
+	(*Launcher)(nil),            // 26: bonfire.v1.Launcher
+	(HostStatus)(0),             // 27: bonfire.v1.HostStatus
+	(*Item)(nil),                // 28: bonfire.v1.Item
+	(*SessionMeta)(nil),         // 29: bonfire.v1.SessionMeta
+	(*Interaction)(nil),         // 30: bonfire.v1.Interaction
+	(*AgentUsage)(nil),          // 31: bonfire.v1.AgentUsage
+	(*SessionRef)(nil),          // 32: bonfire.v1.SessionRef
+	(*Attachment)(nil),          // 33: bonfire.v1.Attachment
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
-	23, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
-	24, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
-	25, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
+	24, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
+	25, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
+	26, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
 	1,  // 3: bonfire.v1.DaemonHello.envs:type_name -> bonfire.v1.EnvInfo
 	3,  // 4: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
 	1,  // 5: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
-	26, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
+	27, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
 	6,  // 7: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
-	27, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	28, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
-	29, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	28, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
+	29, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	30, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
 	0,  // 11: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	30, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
-	22, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
-	31, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	27, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	31, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	31, // 17: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
-	32, // 18: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
-	31, // 19: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
-	31, // 20: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	21, // [21:21] is the sub-list for method output_type
-	21, // [21:21] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	31, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
+	23, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
+	32, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	28, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	32, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	32, // 17: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
+	33, // 18: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
+	32, // 19: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
+	32, // 20: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	32, // 21: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
+	22, // [22:22] is the sub-list for method output_type
+	22, // [22:22] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }
@@ -1848,7 +1899,7 @@ func file_bonfire_v1_daemon_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_daemon_proto_rawDesc), len(file_bonfire_v1_daemon_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   22,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

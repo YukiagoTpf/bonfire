@@ -1,0 +1,100 @@
+package hub
+
+import (
+	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// Going on with a session on another device (docs/architecture.md §8.6).
+
+// maxDraft bounds a saved draft; every device gets it with the fleet.
+const maxDraft = 64 << 10
+
+// saveDraft keeps what a device has typed in a session's box, unless the
+// hub already has a later edit (docs/protocol.md §8.4).
+func (h *Hub) saveDraft(dev *Device, m *pb.SaveDraft) error {
+	if len(m.GetText()) > maxDraft {
+		return protocol.Errorf(protocol.CodeInvalid, "draft too long")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionKey(m.GetSession())]
+	if s == nil {
+		return errNotFound("session")
+	}
+	cur := s.sum.GetDraft()
+	if cur == nil && m.GetText() == "" {
+		return nil // nothing to clear
+	}
+	if cur != nil && m.GetEditedAtMs() <= cur.GetEditedAtMs() {
+		return nil // a later edit is in already
+	}
+	s.sum.Draft = &pb.Draft{Text: m.GetText(), EditedAtMs: m.GetEditedAtMs(), DeviceId: dev.ID, DeviceName: dev.Name}
+	h.publishLocked([]proto.Message{s.sum}, nil)
+	return nil
+}
+
+// returnToComputer gives a session back to the computer: whoever drives
+// its terminal lets go, its cards waiting on a hook go back to the
+// terminal, and with focus herdr there shows its pane (docs/protocol.md
+// §9.4).
+func (h *Hub) returnToComputer(dev *Device, m *pb.ReturnToComputer) (*pb.ReturnedToComputer, error) {
+	ref := m.GetSession()
+	skey := sessionKey(ref)
+	h.mu.Lock()
+	if h.sessions[skey] == nil {
+		h.mu.Unlock()
+		return nil, errNotFound("session")
+	}
+	if !h.envOnlineLocked(ref.GetMachineId(), ref.GetEnvId()) {
+		h.mu.Unlock()
+		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
+	}
+	// Cards read off the screen are in the terminal already.
+	var ids []string
+	for id, it := range h.ixs {
+		if it.ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && it.ix.Via == pb.InteractionVia_INTERACTION_VIA_HOOK &&
+			sessionKey(it.ix.GetSession()) == skey {
+			ids = append(ids, id)
+		}
+	}
+	h.mu.Unlock()
+
+	out := &pb.ReturnedToComputer{Released: h.letGoTerminal(skey)}
+	for _, id := range ids {
+		err := h.resolve(dev, &pb.ResolveInteraction{
+			InteractionId: id,
+			Resolution:    &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}},
+		})
+		if err == nil {
+			out.HandedBack++
+		}
+	}
+	if m.GetFocus() {
+		if _, err := h.forwardSession(ref, &pb.Envelope{Body: &pb.Envelope_FocusSession{FocusSession: &pb.FocusSession{Session: ref}}}); err != nil {
+			return nil, err
+		}
+		out.Focused = true
+	}
+	return out, nil
+}
+
+// letGoTerminal ends any device's control of a session's terminal now,
+// reporting whether one had it.
+func (h *Hub) letGoTerminal(skey string) bool {
+	h.tmu.Lock()
+	t := h.terms[skey]
+	if t == nil || t.driverC == nil {
+		h.tmu.Unlock()
+		return false
+	}
+	c := t.driverC
+	if t.release != nil {
+		t.release.Stop()
+	}
+	h.tmu.Unlock()
+	h.doRelease(t, c)
+	return true
+}

@@ -25,8 +25,9 @@ struct HomeView: View {
     /// (docs/features.md §2.2, docs/ui-polish.md U9).
     @AppStorage("home.byWorkspace") private var byWorkspace = false
 
+    /// Cards of hubs in reach: the others' cannot be answered.
     private var cards: [(Hub, Interaction)] {
-        hubs.hubs.flatMap { h in h.fleet.pending.map { (h, $0) } }
+        hubs.hubs.filter { !$0.isStale }.flatMap { h in h.fleet.pending.map { (h, $0) } }
     }
 
     /// What moves when the list changes, for its animations.
@@ -62,7 +63,7 @@ struct HomeView: View {
             ForEach(hubs.hubs) { h in
                 ForEach(machines(h), id: \.machineID) { m in
                     MachineSection(hub: h, machine: m, query: query, filter: filter, byWorkspace: byWorkspace,
-                                   multiHub: hubs.hubs.count > 1, hubs: hubs)
+                                   showHub: hubs.hubs.count > 1 || h.isStale, hubs: hubs)
                 }
             }
         }
@@ -186,14 +187,18 @@ struct HomeView: View {
     }
 
     private func count(_ f: SessionFilter) -> Int {
-        hubs.hubs.reduce(0) { n, h in n + h.fleet.sessions.values.filter(f.matches).count }
+        hubs.hubs.reduce(0) { n, h in n + h.fleet.sessions.values.filter { f.matches($0, stale: h.isStale) }.count }
     }
 
     private var subtitle: String {
         let machines = hubs.hubs.flatMap { $0.fleet.machines.values }
-        if !hubs.hubs.isEmpty && !hubs.hubs.contains(where: { $0.status.isOnline }) { return "正在连接…" }
+        if !hubs.hubs.isEmpty && !hubs.hubs.contains(where: { $0.status.isOnline }) {
+            return hubs.hubs.allSatisfy(\.isStale) ? "连不上 hub" : "正在连接…"
+        }
         if machines.isEmpty { return "还没有电脑" }
-        return "\(machines.filter(\.online).count)/\(machines.count) 台电脑在线"
+        // A hub out of reach: whether its machines are on is not known.
+        let on = hubs.hubs.filter { !$0.isStale }.flatMap { $0.fleet.machines.values }.filter(\.online).count
+        return "\(on)/\(machines.count) 台电脑在线"
     }
 
     @ViewBuilder private var needsYou: some View {
@@ -229,11 +234,10 @@ struct HomeView: View {
         h.fleet.machines.values.sorted { a, b in a.online != b.online ? a.online : a.name < b.name }
     }
 
-    /// Why a hub is not live (docs/protocol.md §3.2).
+    /// What needs doing about a hub. One out of reach says so by the dot
+    /// on its tag (F16).
     private func banner(_ h: Hub) -> String? {
         switch h.status {
-        case .offline:
-            return "\(h.name) 连不上，显示的是缓存的内容"
         case .rejected(let code):
             switch code {
             case CloseCode.auth: return "\(h.name) 不认这台设备了，请重新配对"
@@ -267,7 +271,7 @@ private struct MachineSection: View {
     let query: String
     let filter: SessionFilter
     let byWorkspace: Bool
-    let multiHub: Bool
+    let showHub: Bool
     let hubs: Hubs
 
     @State private var showEnded = false
@@ -296,7 +300,7 @@ private struct MachineSection: View {
                         } label: {
                             // The whole label folds, rather than selecting a row.
                             Button { withAnimation(.snappy) { isOpen.wrappedValue.toggle() } } label: {
-                                WorkspaceLabel(name: ws, sessions: groups[ws] ?? []).contentShape(.rect)
+                                WorkspaceLabel(name: ws, sessions: groups[ws] ?? [], stale: hub.isStale).contentShape(.rect)
                             }
                             .buttonStyle(.plain)
                         }
@@ -314,7 +318,9 @@ private struct MachineSection: View {
                     }
                 }
             } header: {
-                MachineHeader(machine: machine, envs: envs, running: running, hubName: multiHub ? hub.name : "")
+                MachineHeader(machine: machine, envs: envs, running: running, hub: showHub ? hub : nil) {
+                    Task { await hubs.refresh() }
+                }
                     .contextMenu { machineMenu }
                     .alert(updateNote ?? "", isPresented: Binding { updateNote != nil } set: { if !$0 { updateNote = nil } }) {}
             }
@@ -324,7 +330,7 @@ private struct MachineSection: View {
     /// Long press on a machine: its bonfire, and updating it now.
     @ViewBuilder private var machineMenu: some View {
         Text(machine.buildLine)
-        if hub.account.role == "owner", machine.online, machine.updatesItself, machine.latestBuild > machine.daemonBuild {
+        if hub.account.role == "owner", !hub.isStale, machine.online, machine.updatesItself, machine.latestBuild > machine.daemonBuild {
             Button("更新到 build \(machine.latestBuild)", systemImage: "arrow.down.circle") {
                 Task { updateNote = await hub.updateMachine(machine.machineID) }
             }
@@ -348,15 +354,15 @@ private struct MachineSection: View {
     }
 
     private func matches(_ s: SessionSummary) -> Bool {
-        filter.matches(s)
+        filter.matches(s, stale: hub.isStale)
             && (query.isEmpty || [s.displayTitle, s.workspaceName, s.cwd, s.lastText, machine.name].contains { $0.localizedCaseInsensitiveContains(query) })
     }
 
     private func row(_ s: SessionSummary, inWorkspace: Bool = false) -> some View {
-        SessionRow(session: s, showWorkspace: !inWorkspace)
+        SessionRow(session: s, showWorkspace: !inWorkspace, stale: hub.isStale)
             .tag("\(hub.id)|\(s.ref.key)")
             .swipeActions(edge: .leading) {
-                if s.state == .unread {
+                if s.state == .unread && !hub.isStale {
                     Button("已看", systemImage: "checkmark") { hubs.markSeen(hub.id, key: s.ref.key) }
                         .tint(StateTone.unread.dot)
                 }
@@ -376,13 +382,14 @@ private struct MachineSection: View {
 private struct WorkspaceLabel: View {
     let name: String
     let sessions: [SessionSummary]
+    var stale = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "folder").font(.subheadline).foregroundStyle(.secondary)
             Text(name.isEmpty ? "其它" : name).font(.subheadline.weight(.semibold)).lineLimit(1)
             HStack(spacing: 3) {
-                ForEach(sessions.prefix(5), id: \.ref.key) { StateDot(state: $0.state, size: 6) }
+                ForEach(sessions.prefix(5), id: \.ref.key) { StateDot(state: stale ? .unknown : $0.state, size: 6) }
             }
             Spacer(minLength: 4)
             Text("\(sessions.count)").font(.caption).foregroundStyle(.tertiary)
@@ -395,30 +402,38 @@ private struct MachineHeader: View {
     let machine: Bonfire_V1_Machine
     let envs: [Bonfire_V1_Env]
     let running: [SessionSummary]
-    let hubName: String
+    /// The hub, when its tag shows: several hubs, or this one out of reach.
+    let hub: Hub?
+    let onReconnect: () -> Void
 
     var body: some View {
+        // Out of reach, the machine's own state is not known (F16).
+        let stale = hub?.isStale == true
         HStack(spacing: 6) {
             Label(machine.name, systemImage: "desktopcomputer")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(machine.online ? .primary : .secondary)
+                .foregroundStyle(machine.online && !stale ? .primary : .secondary)
                 .lineLimit(1)
-            if !hubName.isEmpty { Tag(hubName) }
-            if !machine.online {
+                // The name goes last when the row is short.
+                .layoutPriority(1)
+            if let hub { HubTag(name: hub.name, status: hub.status, heardAt: hub.heardAt, onReconnect: onReconnect) }
+            if stale {
+            } else if !machine.online {
                 Tag("离线")
             } else {
                 ForEach(envs, id: \.envID) { e in envTag(e) }
             }
-            if machine.isBehind() { Tag("旧版", color: StateTone.working.text) }
+            if machine.isBehind() && !stale { Tag("旧版", color: StateTone.working.text) }
             // The accounts' limits, the fullest of each agent's.
             let glance = usageGlance(machine.usage)
             if !glance.isEmpty {
-                Text(glance).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                // The first to give way.
+                Text(glance).font(.caption).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
             }
             Spacer(minLength: 0)
             // How many need you, work, wait unread: a dot and a number each.
             ForEach([SessionState.needsYou, .working, .unread], id: \.self) { st in
-                let n = running.filter { $0.state == st }.count
+                let n = stale ? 0 : running.filter { $0.state == st }.count
                 if n > 0 {
                     HStack(spacing: 3) {
                         Circle().fill(StateTone.of(st).dot).frame(width: 7, height: 7)
@@ -442,6 +457,57 @@ private struct MachineHeader: View {
     }
 }
 
+/// A hub's name with a dot for its connection: green connected, amber
+/// connecting, grey out of reach, red turned away. A tap says what it means
+/// (docs/ui-polish.md §4, F16).
+private struct HubTag: View {
+    let name: String
+    let status: LinkStatus
+    let heardAt: Date?
+    let onReconnect: () -> Void
+
+    var body: some View {
+        Menu {
+            Text(line)
+            if !status.isOnline {
+                Button("重新连接", systemImage: "arrow.clockwise", action: onReconnect)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(name).lineLimit(1)
+            }
+            .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 6))
+            .fixedSize()
+        }
+        .accessibilityLabel("\(name)，\(line)")
+    }
+
+    private var color: Color {
+        switch status {
+        case .online: StateTone.unread.dot
+        case .connecting: StateTone.working.dot
+        case .offline: StateTone.offline.dot
+        case .rejected: StateTone.needsYou.dot
+        }
+    }
+
+    private var line: String {
+        switch status {
+        case .online: "已连接"
+        case .connecting: "正在连接"
+        case .offline: heardAt.map { "连不上，显示的是 \(cacheTime($0)) 的缓存" } ?? "连不上"
+        case .rejected: "被 hub 拒绝了"
+        }
+    }
+
+    private func cacheTime(_ d: Date) -> String {
+        Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(.dateTime.month().day().hour().minute())
+    }
+}
+
 /// A session row: the dot, the title, where it runs and its last words.
 /// Only "needs you" is spelled out; the dot says the rest, and unread makes
 /// the title bold.
@@ -449,24 +515,27 @@ struct SessionRow: View {
     let session: SessionSummary
     /// Off under the workspace's own heading.
     var showWorkspace = true
+    /// Its hub is out of reach: what it does now is not known (F16).
+    var stale = false
 
     var body: some View {
         let s = session
-        let loud = s.state == .unread || s.state == .needsYou
+        let state = stale ? SessionState.unknown : s.state
+        let loud = state == .unread || state == .needsYou
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            StateDot(state: s.state, size: 9)
+            StateDot(state: state, size: 9)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(s.displayTitle).font(.body.weight(loud ? .bold : .medium))
-                        .foregroundStyle(s.state == .offline ? .secondary : .primary).lineLimit(1)
+                        .foregroundStyle(state == .offline || stale ? .secondary : .primary).lineLimit(1)
                     Spacer(minLength: 4)
                     TimelineView(.everyMinute) { _ in
                         Text(ago(s.updatedAtMs)).font(.caption).foregroundStyle(.tertiary)
                     }
                 }
                 HStack(spacing: 6) {
-                    if s.state == .needsYou {
+                    if state == .needsYou {
                         Text("需要你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
                             .font(.caption.weight(.semibold)).foregroundStyle(StateTone.needsYou.text)
                     }
@@ -478,7 +547,7 @@ struct SessionRow: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 let last = preview(s.lastText)
-                if s.state == .working && s.activitySinceMs > 0 {
+                if state == .working && s.activitySinceMs > 0 {
                     // What it does now, in place of what it said last (docs/ui-polish.md U1).
                     // An icon in the text, at its size: a Label in a list row
                     // gets the row's large icon.

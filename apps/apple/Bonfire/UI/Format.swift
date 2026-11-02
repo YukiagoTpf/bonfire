@@ -27,7 +27,11 @@ enum SessionFilter: CaseIterable, Hashable {
 
     var label: String { state.map(stateLabel) ?? "全部" }
 
-    func matches(_ s: Bonfire_V1_SessionSummary) -> Bool { state.map { s.state == $0 } ?? true }
+    /// A session of a hub out of reach is in no state but "all": its own is
+    /// not known (F16).
+    func matches(_ s: Bonfire_V1_SessionSummary, stale: Bool = false) -> Bool {
+        state.map { !stale && s.state == $0 } ?? true
+    }
 }
 
 extension Bonfire_V1_SessionSummary {

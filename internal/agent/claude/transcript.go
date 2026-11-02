@@ -170,6 +170,17 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 			}
 		}
 	case "user":
+		if r.IsMeta && r.TurnOrigin == "scheduled" && r.Message != nil {
+			// A scheduled wakeup (/loop, ScheduleWakeup): Claude queued its
+			// prompt a moment ago and takes it now. Not the user's words;
+			// a line saying so starts the turn.
+			text := unwrapPasted(promptText(r.Message.Content))
+			add(marker("queue_take", text))
+			it := notice("wakeup", text)
+			it.TurnStart = true
+			add(it)
+			return items, ""
+		}
 		// The summary Claude writes after compacting is for the model; the
 		// compact_boundary before it already says what happened.
 		if r.IsMeta || r.IsSummary || r.Message == nil {

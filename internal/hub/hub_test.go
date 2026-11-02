@@ -655,3 +655,28 @@ func TestSeenWhileWatched(t *testing.T) {
 		})
 	}
 }
+
+// TestQueueClearedWhenIdle: what an agent queued is gone once it stops
+// working, even when its transcript never said it took it (F15).
+func TestQueueClearedWhenIdle(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	key := th.skey("claude:a")
+	working := &pb.DaemonSession{SessionId: "claude:a", Agent: "claude", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}
+	d.send(t, sessionsReport(working))
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: "native", SessionId: "claude:a", History: "h1", Cursor: "1", Items: []*pb.Item{
+			{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "go", TurnStart: true},
+			{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: "queue_add", Text: "and then lint"},
+		},
+	}}})
+	<-d.acks
+	waitFor(t, "queued", func() bool { return len(th.fleet.session(key).GetQueued()) == 1 })
+	// Still working, reported again: the queue stays.
+	d.send(t, sessionsReport(working))
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_DONE}))
+	waitFor(t, "queue cleared", func() bool {
+		s := th.fleet.session(key)
+		return s.HostStatus == pb.HostStatus_HOST_STATUS_DONE && len(s.Queued) == 0
+	})
+}

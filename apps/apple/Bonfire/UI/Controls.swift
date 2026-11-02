@@ -528,6 +528,23 @@ struct CompactionLine: View {
     }
 }
 
+/// A scheduled wakeup (Claude's /loop) started the turn: not the user's
+/// words, so not a bubble.
+struct WakeupLine: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label("定时唤醒", systemImage: "alarm").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            if !text.isEmpty {
+                Text(text).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
+    }
+}
+
 /// Model API errors in a row, in plain words: what went wrong, whether it
 /// passes by itself, and the agent's own words on demand
 /// (docs/protocol.md §6.8).

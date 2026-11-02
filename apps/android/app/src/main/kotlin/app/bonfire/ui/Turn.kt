@@ -125,6 +125,9 @@ private sealed interface Segment {
     /** Model API errors in a row: a card (docs/protocol.md §6.8). */
     data class ApiFailure(val step: Step) : Segment
 
+    /** A scheduled wakeup started the turn: a line with what it asked. */
+    data class Wakeup(val step: Step) : Segment
+
     /** A message the user sent meanwhile, where the agent took it in. */
     data class Interjection(val text: String, val seq: Long) : Segment
 
@@ -175,6 +178,9 @@ private fun segments(t: Turn): List<Segment> {
         } else if (s.kind == StepKind.STEP_KIND_NOTICE && s.label == "api_error" && s.api_error != null) {
             if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
             out += Segment.ApiFailure(s)
+        } else if (s.kind == StepKind.STEP_KIND_NOTICE && s.label == "wakeup") {
+            if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
+            out += Segment.Wakeup(s)
         } else {
             work += s
         }
@@ -275,6 +281,7 @@ fun TurnView(
                     val last = i == segs.lastIndex && !running && e?.gave_up == true && e.temporary
                     ApiErrorCard(seg.step, if (last) onRetry else null)
                 }
+                is Segment.Wakeup -> WakeupLine(seg.step.text)
                 is Segment.Interjection -> bubble(seg.text, "中途补充", emptyList())
             }
         }
@@ -537,6 +544,7 @@ fun noticeLabel(kind: String) = when (kind) {
     "local_command" -> "本地命令"
     "unchanged" -> "未改动"
     "away_summary" -> "离开期间"
+    "wakeup" -> "定时唤醒"
     else -> kind
 }
 

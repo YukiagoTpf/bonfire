@@ -10,6 +10,16 @@ final class Hub: Identifiable {
 
     var id: String { account.hubId }
     var status: LinkStatus { link.status }
+    /// Out of reach: its fleet is the cache, its states may be long gone
+    /// (docs/ui-polish.md §4, F16).
+    var isStale: Bool {
+        switch link.status {
+        case .offline, .rejected: true
+        default: false
+        }
+    }
+    /// When the hub was last in reach: how old its cached fleet is.
+    fileprivate(set) var heardAt: Date?
     /// The hub's own name, or its address.
     var name: String { account.hubName.isEmpty ? (URL(string: account.url)?.host ?? account.url) : account.hubName }
 
@@ -108,6 +118,7 @@ final class Hubs {
     private func add(_ a: HubAccount, connect: Bool) {
         HubTrust.shared.register(url: a.url, pin: a.pin)
         let hub = Hub(account: a, fleet: Self.loadCache(a.hubId))
+        hub.heardAt = Self.cacheDate(a.hubId)
         // The cache may hold drafts no update will bring again.
         hub.mergeDrafts(Array(hub.fleet.sessions.values), send: false)
         let link = hub.link
@@ -119,6 +130,14 @@ final class Hubs {
             _ = try await l.call(.with { $0.subscribe = .with { $0.topic = "fleet"; $0.since = hub.fleet.rev } })
             hub.sendNewerDrafts()
         }
+        let statuses = link.statuses()
+        hub.tasks.append(Task { [weak hub] in
+            var was = false
+            for await st in statuses {
+                guard let hub else { return }
+                if st.isOnline { was = true } else if was { hub.heardAt = .now; was = false }
+            }
+        })
         // Listen before connecting: events are not replayed.
         let events = link.events()
         hub.tasks.append(Task { [weak hub, weak self] in
@@ -234,6 +253,11 @@ final class Hubs {
               let u = try? Bonfire_V1_FleetUpdate(serializedBytes: data)
         else { return Fleet() }
         return Fleet().applying(u)
+    }
+
+    /// When the cache was last written: the hub was in reach then.
+    private static func cacheDate(_ hubId: String) -> Date? {
+        try? cacheDir.appending(path: "\(hubId).pb").resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
     private static func saveCache(_ hubId: String, _ fleet: Fleet) {

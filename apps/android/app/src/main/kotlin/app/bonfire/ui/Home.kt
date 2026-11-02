@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -81,6 +82,7 @@ import app.bonfire.net.CloseCode
 import app.bonfire.net.HubError
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Motion
+import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
@@ -161,9 +163,10 @@ fun HomeScreen(
     }
     val p = palette
     val allSessions = states.flatMap { it.fleet.sortedSessions() }
-    val counts = SessionFilter.entries.associateWith { f -> allSessions.count(f::matches) }
+    val counts = SessionFilter.entries.associateWith { f -> states.sumOf { h -> h.fleet.sessions.values.count { f.matches(it, h.stale(now)) } } }
 
-    val cards = states.flatMap { h -> h.fleet.pending.map { h to it } }
+    // Cards of hubs in reach: the others' cannot be answered.
+    val cards = states.filter { !it.stale(now) }.flatMap { h -> h.fleet.pending.map { h to it } }
     val listState = rememberLazyListState()
     // A new card goes on top; the list would otherwise stay anchored on
     // what was first on screen and hide it.
@@ -179,7 +182,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = Space.xl, end = Space.xl, bottom = Space.xxxl),
         ) {
             item(key = "header") {
-                HomeHeader(states, hubs, updater, onAddHub, onNewSession?.let { { it(NewSessionSeed()) } }, onNotifySettings = { notifySettings = true },
+                HomeHeader(states, now, hubs, updater, onAddHub, onNewSession?.let { { it(NewSessionSeed()) } }, onNotifySettings = { notifySettings = true },
                     onUpdates = { updates = true }, byWorkspace = byWorkspace) {
                     byWorkspace = !byWorkspace
                     prefs.edit().putBoolean("byWorkspace", byWorkspace).apply()
@@ -243,10 +246,11 @@ fun HomeScreen(
                 }
             }
             for (h in states) {
+                val stale = h.stale(now)
                 val byMachine = h.fleet.sortedSessions().groupBy { it.ref?.machine_id.orEmpty() }
                 val machines = h.fleet.machines.values.sortedWith(compareBy({ !it.online }, { it.name }))
                 for (m in machines) {
-                    val sessions = byMachine[m.machine_id].orEmpty().filter { filter.matches(it) && matchesQuery(it, query, m.name) }
+                    val sessions = byMachine[m.machine_id].orEmpty().filter { filter.matches(it, stale) && matchesQuery(it, query, m.name) }
                     // Filtered or searched, only machines with such sessions show, all of them unfolded.
                     val narrowed = filter != SessionFilter.ALL || searching
                     if (narrowed && sessions.isEmpty()) continue
@@ -256,9 +260,10 @@ fun HomeScreen(
                     val unfolded = showEnded[fold] == true || narrowed
                     item(key = "m-$fold") {
                         val envs = h.fleet.envs.values.filter { it.machine_id == m.machine_id }.map { it.env_id to it.status }
-                        val canUpdate = h.account.role == "owner" && m.online && m.updates_itself && m.latest_build > m.daemon_build
+                        val canUpdate = h.account.role == "owner" && !stale && m.online && m.updates_itself && m.latest_build > m.daemon_build
                         MachineHeader(
-                            m, envs, running, hubName = if (states.size > 1) h.account.hubName else "", modifier = Modifier.animateItem(),
+                            m, envs, running, hub = h.takeIf { states.size > 1 || stale }, now = now, modifier = Modifier.animateItem(),
+                            onReconnect = { hubs.reconnect(h.account.hubId) },
                             onUpdate = if (canUpdate) {
                                 { scope.launch { Toast.makeText(context, hubs.updateMachine(h.account.hubId, m.machine_id), Toast.LENGTH_LONG).show() } }
                             } else null,
@@ -299,10 +304,10 @@ fun HomeScreen(
                         when (r) {
                             is CardRow.Session -> SessionRow(
                                 r.s, now, first = first, last = last, selected = selected == "${h.account.hubId}|${r.s.ref.key()}",
-                                showWorkspace = !r.inWorkspace,
+                                showWorkspace = !r.inWorkspace, stale = stale,
                                 modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy()),
                             ) { onOpen(h.account.hubId, r.s.ref.key()) }
-                            is CardRow.Workspace -> WorkspaceRow(r.name, r.sessions, r.open, first, last, Modifier.animateItem()) { fold(r.key) }
+                            is CardRow.Workspace -> WorkspaceRow(r.name, r.sessions, r.open, first, last, stale, Modifier.animateItem()) { fold(r.key) }
                             CardRow.Ended -> EndedRow(ended.size, unfolded, first = first, modifier = Modifier.animateItem()) { showEnded[fold] = !unfolded }
                         }
                     }
@@ -344,13 +349,14 @@ private fun Filters(filter: SessionFilter, counts: Map<SessionFilter, Int>, modi
 /** The title, how many computers answer, and the page's actions. */
 @Composable
 private fun HomeHeader(
-    states: List<HubState>, hubs: Hubs, updater: Updater, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
+    states: List<HubState>, now: Long, hubs: Hubs, updater: Updater, onAddHub: () -> Unit, onNewSession: (() -> Unit)?,
     onNotifySettings: () -> Unit, onUpdates: () -> Unit, byWorkspace: Boolean = false, onByWorkspace: () -> Unit = {},
 ) {
     val p = palette
     var menu by remember { mutableStateOf(false) }
     val machines = states.flatMap { it.fleet.machines.values }
-    val online = machines.count { it.online }
+    // A hub out of reach: whether its machines are on is not known.
+    val online = states.filter { !it.stale(now) }.sumOf { h -> h.fleet.machines.values.count { it.online } }
     val connected = states.any { it.status is LinkStatus.Online }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(top = Space.l, bottom = Space.xs),
@@ -360,7 +366,7 @@ private fun HomeHeader(
             Text("Bonfire", style = MaterialTheme.typography.displaySmall)
             Text(
                 when {
-                    !connected && states.isNotEmpty() -> "正在连接…"
+                    !connected && states.isNotEmpty() -> if (states.all { it.stale(now) }) "连不上 hub" else "正在连接…"
                     machines.isEmpty() -> "还没有电脑"
                     else -> "$online/${machines.size} 台电脑在线"
                 },
@@ -399,11 +405,10 @@ private fun HomeHeader(
     }
 }
 
-/** Why a hub is not live, once that has lasted 5 s (docs/protocol.md §3.2). */
+/** What needs doing about a hub. One out of reach says so by the dot on its tag (F16). */
 private fun hubBanner(h: HubState, now: Long): String? {
     val name = h.account.hubName.ifBlank { h.account.hubId }
     return when (val st = h.status) {
-        is LinkStatus.Offline -> if (now - st.since > 5_000) "$name 连不上，显示的是缓存的内容" else null
         is LinkStatus.Rejected -> when (st.code) {
             CloseCode.AUTH -> "$name 不认这台设备了，请重新配对"
             CloseCode.REPLACED -> "$name：这台设备在别处登录了"
@@ -427,10 +432,13 @@ private fun Banner(text: String, modifier: Modifier = Modifier) {
 /** A machine above its card: name, how it is, and what its sessions are doing. */
 @Composable
 private fun MachineHeader(
-    m: Machine, envs: List<Pair<String, EnvStatus>>, running: List<SessionSummary>, hubName: String, modifier: Modifier = Modifier,
-    onUpdate: (() -> Unit)? = null,
+    m: Machine, envs: List<Pair<String, EnvStatus>>, running: List<SessionSummary>, hub: HubState?, now: Long, modifier: Modifier = Modifier,
+    onReconnect: () -> Unit = {}, onUpdate: (() -> Unit)? = null,
 ) {
     val p = palette
+    // Out of reach, the machine's own state is not known (F16).
+    val stale = hub?.stale(now) == true
+    val on = m.online && !stale
     // Long press: its bonfire, and updating it now.
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -448,10 +456,11 @@ private fun MachineHeader(
                 )
             }
         }
-        Icon(Icons.Rounded.Computer, null, tint = if (m.online) p.text else p.textTertiary, modifier = Modifier.size(18.dp))
-        Text(m.name, style = MaterialTheme.typography.titleSmall, color = if (m.online) p.text else p.textSecondary, maxLines = 1)
-        if (hubName.isNotBlank()) Tag(hubName)
-        if (!m.online) {
+        Icon(Icons.Rounded.Computer, null, tint = if (on) p.text else p.textTertiary, modifier = Modifier.size(18.dp))
+        Text(m.name, style = MaterialTheme.typography.titleSmall, color = if (on) p.text else p.textSecondary, maxLines = 1)
+        if (hub != null) HubTag(hub, now, onReconnect)
+        if (stale) {
+        } else if (!m.online) {
             Tag("离线")
         } else {
             for ((id, st) in envs) {
@@ -464,15 +473,17 @@ private fun MachineHeader(
                 }
             }
         }
-        if (m.isBehind()) Tag("旧版", color = StatePalette.working.text())
+        if (m.isBehind() && !stale) Tag("旧版", color = StatePalette.working.text())
         // The accounts' limits, the fullest of each agent's.
         usageGlance(m.usage).takeIf { it.isNotEmpty() }?.let {
-            Text(it, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The first to give way.
+            Text(it, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
         }
         Spacer(Modifier.weight(1f))
         // How many need you, work, wait unread: a dot and a number each.
         for (st in listOf(SessionState.SESSION_STATE_NEEDS_YOU, SessionState.SESSION_STATE_WORKING, SessionState.SESSION_STATE_UNREAD)) {
-            val n = running.count { it.state == st }
+            val n = if (stale) 0 else running.count { it.state == st }
             if (n > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(StatePalette.of(st).dot))
@@ -484,6 +495,53 @@ private fun MachineHeader(
 }
 
 /**
+ * A hub's name with a dot for its connection: green connected, amber connecting, grey out of reach,
+ * red turned away. A tap says what it means (docs/ui-polish.md §4, F16).
+ */
+@Composable
+private fun HubTag(h: HubState, now: Long, onReconnect: () -> Unit) {
+    val p = palette
+    var menu by remember { mutableStateOf(false) }
+    val name = h.account.hubName.ifBlank { h.account.hubId }
+    val (dot, line) = when (val st = h.status) {
+        is LinkStatus.Online -> StatePalette.unread.dot to "已连接"
+        is LinkStatus.Rejected -> StatePalette.needsYou.dot to "被 hub 拒绝了"
+        is LinkStatus.Offline -> if (h.stale(now)) {
+            StatePalette.offline.dot to (if (h.heardAt > 0) "连不上，显示的是 ${cacheTime(h.heardAt, now)} 的缓存" else "连不上")
+        } else {
+            StatePalette.working.dot to "正在连接"
+        }
+        else -> StatePalette.working.dot to "正在连接"
+    }
+    Box {
+        Row(
+            Modifier.clip(RoundedCornerShape(Radius.badge)).background(p.chip).clickable { menu = true }
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+            Text(name, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
+        }
+        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(line) }, onClick = {}, enabled = false)
+            if (h.status !is LinkStatus.Online) {
+                DropdownMenuItem(
+                    text = { Text("重新连接") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                    onClick = { menu = false; onReconnect() },
+                )
+            }
+        }
+    }
+}
+
+/** When a cache is from: the time today, else the date too. */
+private fun cacheTime(ms: Long, now: Long): String {
+    val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
+    val pattern = if (day.format(java.util.Date(ms)) == day.format(java.util.Date(now))) "HH:mm" else "M月d日 HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(ms))
+}
+
+/**
  * A session in its machine's card: the dot, the title, where it runs and
  * its last words. Only "needs you" is spelled out; the dot says the rest,
  * and unread makes the title bold.
@@ -491,28 +549,30 @@ private fun MachineHeader(
 @Composable
 fun SessionRow(
     s: SessionSummary, now: Long, first: Boolean, last: Boolean, selected: Boolean = false,
-    showWorkspace: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit,
+    showWorkspace: Boolean = true, stale: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
     val p = palette
+    // Its hub is out of reach: what it does now is not known (F16).
+    val state = if (stale) SessionState.SESSION_STATE_UNKNOWN else s.state
     Column(modifier.fillMaxWidth().cardSlice(first, last, if (selected) p.pressed else p.card).clickable(onClick = onClick)) {
         if (!first) Hairline(start = TextStart)
         Row(Modifier.padding(start = RowPadH, end = RowPadH, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
-            Box(Modifier.padding(top = 6.dp).size(DotColumn), contentAlignment = Alignment.Center) { StateDot(s.state, 9.dp) }
+            Box(Modifier.padding(top = 6.dp).size(DotColumn), contentAlignment = Alignment.Center) { StateDot(state, 9.dp) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val loud = s.state == SessionState.SESSION_STATE_UNREAD || s.state == SessionState.SESSION_STATE_NEEDS_YOU
+                    val loud = state == SessionState.SESSION_STATE_UNREAD || state == SessionState.SESSION_STATE_NEEDS_YOU
                     Text(
                         s.displayTitle(), style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (loud) FontWeight.Bold else FontWeight.Medium,
-                        color = if (s.state == SessionState.SESSION_STATE_OFFLINE) p.textSecondary else p.text,
+                        color = if (state == SessionState.SESSION_STATE_OFFLINE || stale) p.textSecondary else p.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(Space.m))
                     Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    if (s.state == SessionState.SESSION_STATE_NEEDS_YOU) {
+                    if (state == SessionState.SESSION_STATE_NEEDS_YOU) {
                         Text(
                             "需要你" + if (s.pending_interactions > 1) " ${s.pending_interactions}" else "",
                             style = MaterialTheme.typography.labelMedium, color = StatePalette.needsYou.text(),
@@ -527,7 +587,7 @@ fun SessionRow(
                         style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1,
                     )
                 }
-                if (s.state == SessionState.SESSION_STATE_WORKING && s.activity_since_ms > 0) {
+                if (state == SessionState.SESSION_STATE_WORKING && s.activity_since_ms > 0) {
                     // What it does now, in place of what it said last (docs/ui-polish.md U1).
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                         Icon(
@@ -606,7 +666,10 @@ private sealed interface CardRow {
 
 /** A workspace's fold in a machine's card: its name, its sessions' dots, how many. */
 @Composable
-private fun WorkspaceRow(name: String, sessions: List<SessionSummary>, open: Boolean, first: Boolean, last: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+private fun WorkspaceRow(
+    name: String, sessions: List<SessionSummary>, open: Boolean, first: Boolean, last: Boolean, stale: Boolean,
+    modifier: Modifier = Modifier, onToggle: () -> Unit,
+) {
     val p = palette
     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
     Column(modifier.fillMaxWidth().cardSlice(first, last, p.card).clickable(onClick = onToggle)) {
@@ -620,7 +683,7 @@ private fun WorkspaceRow(name: String, sessions: List<SessionSummary>, open: Boo
                 Text(name.ifBlank { "其它" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(Space.s))
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { for (s in sessions.take(5)) StateDot(s.state, 6.dp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { for (s in sessions.take(5)) StateDot(if (stale) SessionState.SESSION_STATE_UNKNOWN else s.state, 6.dp) }
             }
             Text("${sessions.size}", style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
         }

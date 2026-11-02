@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.DoNotTouch
 import androidx.compose.material.icons.rounded.EditNote
@@ -540,6 +541,21 @@ fun CompactionLine(c: Compaction?) {
         Icon(Icons.Rounded.Compress, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
         Text(compactionText(c), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
         HorizontalDivider(Modifier.weight(1f), color = p.separator)
+    }
+}
+
+/** A scheduled wakeup (Claude's /loop) started the turn: not the user's words, so not a bubble. */
+@Composable
+fun WakeupLine(text: String) {
+    val p = palette
+    Column(Modifier.fillMaxWidth().padding(vertical = Space.xs), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Icon(Icons.Rounded.Alarm, null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
+            Text("定时唤醒", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+        }
+        if (text.isNotEmpty()) {
+            Text(text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

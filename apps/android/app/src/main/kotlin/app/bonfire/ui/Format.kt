@@ -22,7 +22,8 @@ enum class SessionFilter(val state: SessionState?) {
 
     val label get() = state?.let(::stateLabel) ?: "全部"
 
-    fun matches(s: SessionSummary) = state == null || s.state == state
+    /** A session of a hub out of reach is in no state but "all": its own is not known (F16). */
+    fun matches(s: SessionSummary, stale: Boolean = false) = state == null || (!stale && s.state == state)
 }
 
 fun cardKind(ix: Interaction): String = when {

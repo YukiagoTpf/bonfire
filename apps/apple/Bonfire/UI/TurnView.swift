@@ -20,6 +20,8 @@ private enum Segment: Identifiable {
     case compaction(Step)
     /// Model API errors in a row: a card (docs/protocol.md §6.8).
     case apiError(Step)
+    /// A scheduled wakeup started the turn: a line with what it asked.
+    case wakeup(Step)
     /// A message the user sent meanwhile, where the agent took it in.
     case interjection(String, seq: UInt64)
 
@@ -29,6 +31,7 @@ private enum Segment: Identifiable {
         case .work(let steps): "w\(steps[0].seqFrom)"
         case .compaction(let s): "c\(s.seqFrom)"
         case .apiError(let s): "e\(s.seqFrom)"
+        case .wakeup(let s): "z\(s.seqFrom)"
         case .interjection(_, let seq): "i\(seq)"
         }
     }
@@ -73,6 +76,9 @@ private enum Segment: Identifiable {
             } else if s.kind == .notice && s.label == "api_error" && s.hasApiError {
                 if !work.isEmpty { out.append(.work(work)); work = [] }
                 out.append(.apiError(s))
+            } else if s.kind == .notice && s.label == "wakeup" {
+                if !work.isEmpty { out.append(.work(work)); work = [] }
+                out.append(.wakeup(s))
             } else {
                 work.append(s)
             }
@@ -243,6 +249,8 @@ struct TurnView<B: View>: View {
                 case .apiError(let s):
                     let last = i == segs.count - 1 && !running && s.apiError.gaveUp && s.apiError.temporary
                     ApiErrorCard(step: s, onRetry: last ? onRetry : nil)
+                case .wakeup(let s):
+                    WakeupLine(text: s.text)
                 case .interjection(let text, _):
                     bubble(text, "中途补充", [])
                 }
@@ -537,6 +545,7 @@ func noticeLabel(_ kind: String) -> String {
     case "local_command": "本地命令"
     case "unchanged": "未改动"
     case "away_summary": "离开期间"
+    case "wakeup": "定时唤醒"
     default: kind
     }
 }

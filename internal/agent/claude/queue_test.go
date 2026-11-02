@@ -82,6 +82,52 @@ func TestQueued(t *testing.T) {
 	}
 }
 
+// TestScheduledWakeup: a wakeup's prompt goes through the queue and comes
+// back as a meta user record (Claude Code 2.1.308, recorded 2026-11-02);
+// it leaves the queue and starts a turn of its own.
+func TestScheduledWakeup(t *testing.T) {
+	lines := []string{
+		`{"type":"system","subtype":"turn_duration","isMeta":false,"uuid":"a1","timestamp":"2026-11-02T04:07:24.308Z"}`,
+		`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-02T04:11:00.669Z","content":"check the build, then report"}`,
+		`{"type":"queue-operation","operation":"dequeue","timestamp":"2026-11-02T04:11:00.703Z"}`,
+		`{"type":"system","subtype":"scheduled_task_fire","isMeta":false,"parentUuid":"a1","uuid":"a2","timestamp":"2026-11-02T04:11:00.656Z","content":"Claude resuming /loop wakeup (Nov 2 12:11pm)"}`,
+		`{"type":"user","isMeta":true,"promptSource":"system","turnOrigin":"scheduled","parentUuid":"a2","uuid":"a3","timestamp":"2026-11-02T04:11:00.721Z","message":{"role":"user","content":"check the build, then report"}}`,
+		`{"type":"assistant","parentUuid":"a3","uuid":"a4","timestamp":"2026-11-02T04:11:14.565Z","message":{"role":"assistant","content":[{"type":"text","text":"The build passed."}]}}`,
+	}
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := OpenTranscript(p, "", "").Read(1 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range batch.Items {
+		s := it.Kind.String() + " " + it.NoticeKind + " " + it.Text
+		if it.TurnStart {
+			s += " (turn)"
+		}
+		if it.TurnEnd {
+			s += "(end)"
+		}
+		got = append(got, s)
+	}
+	want := []string{
+		"ITEM_KIND_MARKER  (end)",
+		"ITEM_KIND_MARKER queue_add check the build, then report",
+		"ITEM_KIND_MARKER queue_take check the build, then report",
+		"ITEM_KIND_NOTICE wakeup check the build, then report (turn)",
+		"ITEM_KIND_TEXT  The build passed.",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("items\n%s", strings.Join(got, "\n"))
+	}
+	if q, _ := (&Adapter{}).Queued(p); len(q) != 0 {
+		t.Fatalf("still queued: %q", q)
+	}
+}
+
 func TestQueueScreens(t *testing.T) {
 	a := &Adapter{}
 	read := func(name string) string {

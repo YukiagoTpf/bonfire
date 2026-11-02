@@ -338,8 +338,15 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED {
 			sum.HostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
 		}
-		if sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+		switch sum.HostStatus {
+		case pb.HostStatus_HOST_STATUS_NOT_RUNNING:
 			sum.Queued = nil // the queue went with the agent
+		case pb.HostStatus_HOST_STATUS_IDLE, pb.HostStatus_HOST_STATUS_DONE:
+			// An agent that stopped working has taken all it queued; what
+			// the transcript did not say it took is stale (F15).
+			if prevStatus != sum.HostStatus {
+				sum.Queued = nil
+			}
 		}
 		sum.State = h.stateLocked(sum)
 		if !proto.Equal(before, sum) {

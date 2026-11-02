@@ -380,7 +380,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 | 谁 | 做什么 |
 | --- | --- |
 | daemon | 从对话记录里认出队列的变化，报成 `marker` 条目：`notice_kind` 是 `queue_add`（进队，`text` 是消息）或 `queue_take`（被收下或被撤回）。中途收下的消息另报一条用户文字，带 `queued`、不带 `turn_start` |
-| hub | 按 `marker` 维护会话摘要的 `queued`（还在排队的消息，最多 20 条，每条最多 500 字）；中途收下的记进这一轮的 `interjections`。会话结束、对话记录被改写时清空 |
+| hub | 按 `marker` 维护会话摘要的 `queued`（还在排队的消息，最多 20 条，每条最多 500 字）；中途收下的记进这一轮的 `interjections`。会话结束、对话记录被改写时清空；agent 停下来（`host_status` 变成 `idle` 或 `done`）时也清空：停下来的 agent 已经把排队的都收下了，剩下的是没认出来的（`ui-polish.md` F15） |
 | 客户端 | 会话页底部按 `queued` 显示「排队中」的气泡；`interjections` 显示在那一轮里它被收下的位置（`interjection_seqs`），标「中途补充」 |
 
 - 「收下」认不上（比如对话记录读到一半才开始跟）时，`queue_take` 找不到对应的消息就不管，不会出错；会话结束时队列清空。
@@ -392,6 +392,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
   - `remove`：中途收下（后面跟 `queued_command` 附件），或者被撤掉；
   - `dequeue`：一轮结束后取走第一条（不带内容，后面跟那条用户消息）；
   - `popAll`：电脑上在空输入框里按上键，排队的全部拉回输入框，每条一个记录。daemon 也报成 `queue_take`。
+  - 定时唤醒（`/loop`、`ScheduleWakeup`）：唤醒的提示先 `enqueue`、马上 `dequeue`，再记一条 `system` `scheduled_task_fire` 和一条 `isMeta` 的用户消息（`turnOrigin: scheduled`，内容就是提示）。daemon 把这条用户消息报成 `queue_take` 和一条开始新一轮的 `notice`（`notice_kind: wakeup`，`text` 是提示）。两端把它显示成一行「定时唤醒」加提示，不当成用户的气泡。
 
 **立即发送、撤回**（2026-11-02，只有 Claude）：`QueueAction{session, action, index, text}`，应答 `QueueActionResult{text}`。hub 和这个会话的 `SendMessage` 用同一把锁，一个一个转给 daemon。
 

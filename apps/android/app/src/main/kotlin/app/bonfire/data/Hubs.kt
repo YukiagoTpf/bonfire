@@ -41,8 +41,18 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** What the app shows about one hub. */
-data class HubState(val account: HubAccount, val status: LinkStatus, val fleet: Fleet)
+/** What the app shows about one hub; heardAt is when it was last in reach (ms, 0 if never). */
+data class HubState(val account: HubAccount, val status: LinkStatus, val fleet: Fleet, val heardAt: Long = 0) {
+    /**
+     * Out of reach for over 5 s, or turned away: the fleet is the cache, its states may be long gone
+     * (docs/protocol.md §3.2, docs/ui-polish.md §4, F16).
+     */
+    fun stale(now: Long) = when (val st = status) {
+        is LinkStatus.Offline -> now - st.since > 5_000
+        is LinkStatus.Rejected -> true
+        else -> false
+    }
+}
 
 /**
  * The paired hubs: their connections and fleets. In the foreground all hubs
@@ -92,6 +102,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
 
     private fun start(a: HubAccount, connect: Boolean = true) {
         val fleet = MutableStateFlow(loadCache(a.hubId))
+        // In reach when the cache was last written; then whenever a connection ends.
+        val heard = MutableStateFlow(File(cacheDir, "${a.hubId}.pb").lastModified())
         // The cache may hold drafts no update will bring again.
         mergeDrafts(a.hubId, fleet.value.sessions.values, send = false)
         val link = HubLink(a.url, a.token, a.deviceId, BuildConfig.VERSION_NAME, httpFor(a.pin), scope) { l ->
@@ -120,7 +132,13 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             }
         }
         jobs += scope.launch {
-            combine(link.status, fleet) { st, f -> HubState(a, st, f) }.collect { hs ->
+            var was = false
+            link.status.collect { st ->
+                if (st is LinkStatus.Online) was = true else if (was) { heard.value = System.currentTimeMillis(); was = false }
+            }
+        }
+        jobs += scope.launch {
+            combine(link.status, fleet, heard) { st, f, h -> HubState(a, st, f, h) }.collect { hs ->
                 states[a.hubId] = hs
                 publish()
                 if ((hs.status as? LinkStatus.Rejected)?.code == CloseCode.REVOKED) {
@@ -213,6 +231,11 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
 
     /** A hub's link, connecting it if need be (a notification's answer). */
     fun connect(hubId: String): HubLink? = link(hubId)?.also { it.start() }
+
+    /** Tries a hub out of reach again now. */
+    fun reconnect(hubId: String) {
+        link(hubId)?.apply { start(); kick() }
+    }
 
     /** A card, once the hub's fleet has it. */
     suspend fun interaction(hubId: String, id: String): Interaction =

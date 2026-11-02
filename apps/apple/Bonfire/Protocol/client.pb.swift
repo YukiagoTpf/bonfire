@@ -168,6 +168,45 @@ public nonisolated struct Bonfire_V1_ClientHello: Sendable {
 
   public var capabilities: [String] = []
 
+  /// How the app's connections ended since its last hello, oldest first, at
+  /// most 10 (docs/protocol.md §3.5). Only for the hub's log.
+  public var drops: [Bonfire_V1_LinkDrop] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One connection's end as the app saw it (docs/protocol.md §3.5).
+public nonisolated struct Bonfire_V1_LinkDrop: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The app's count of its connections since it started.
+  public var conn: UInt32 = 0
+
+  /// Unix milliseconds.
+  public var openedAt: Int64 = 0
+
+  public var closedAt: Int64 = 0
+
+  /// What ended it, e.g. "receive failed: <error>", "no pong", "stopped".
+  public var reason: String = String()
+
+  /// The WebSocket close code the hub sent, 0 if none.
+  public var closeCode: Int32 = 0
+
+  /// The network when it opened and when it ended: "wifi", "cellular",
+  /// "wired", "none", with "+vpn" when a VPN is on; "a->b" if it changed.
+  public var network: String = String()
+
+  /// The app was in the foreground when it ended.
+  public var foreground: Bool = false
+
+  /// Whether hello was answered.
+  public var welcomed: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1251,7 +1290,7 @@ nonisolated extension Bonfire_V1_TurnDonePush: SwiftProtobuf._ProtoNameProviding
 
 nonisolated extension Bonfire_V1_ClientHello: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ClientHello"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}app_version\0\u{1}platform\0\u{3}device_id\0\u{1}capabilities\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}app_version\0\u{1}platform\0\u{3}device_id\0\u{1}capabilities\0\u{1}drops\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1264,6 +1303,7 @@ nonisolated extension Bonfire_V1_ClientHello: SwiftProtobuf.Message, SwiftProtob
       case 3: try { try decoder.decodeSingularStringField(value: &self.platform) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.deviceID) }()
       case 5: try { try decoder.decodeRepeatedStringField(value: &self.capabilities) }()
+      case 6: try { try decoder.decodeRepeatedMessageField(value: &self.drops) }()
       default: break
       }
     }
@@ -1285,6 +1325,9 @@ nonisolated extension Bonfire_V1_ClientHello: SwiftProtobuf.Message, SwiftProtob
     if !self.capabilities.isEmpty {
       try visitor.visitRepeatedStringField(value: self.capabilities, fieldNumber: 5)
     }
+    if !self.drops.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.drops, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1294,6 +1337,72 @@ nonisolated extension Bonfire_V1_ClientHello: SwiftProtobuf.Message, SwiftProtob
     if lhs.platform != rhs.platform {return false}
     if lhs.deviceID != rhs.deviceID {return false}
     if lhs.capabilities != rhs.capabilities {return false}
+    if lhs.drops != rhs.drops {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_LinkDrop: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".LinkDrop"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}conn\0\u{3}opened_at\0\u{3}closed_at\0\u{1}reason\0\u{3}close_code\0\u{1}network\0\u{1}foreground\0\u{1}welcomed\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.conn) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.openedAt) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.closedAt) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.closeCode) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.network) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.foreground) }()
+      case 8: try { try decoder.decodeSingularBoolField(value: &self.welcomed) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.conn != 0 {
+      try visitor.visitSingularUInt32Field(value: self.conn, fieldNumber: 1)
+    }
+    if self.openedAt != 0 {
+      try visitor.visitSingularInt64Field(value: self.openedAt, fieldNumber: 2)
+    }
+    if self.closedAt != 0 {
+      try visitor.visitSingularInt64Field(value: self.closedAt, fieldNumber: 3)
+    }
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 4)
+    }
+    if self.closeCode != 0 {
+      try visitor.visitSingularInt32Field(value: self.closeCode, fieldNumber: 5)
+    }
+    if !self.network.isEmpty {
+      try visitor.visitSingularStringField(value: self.network, fieldNumber: 6)
+    }
+    if self.foreground != false {
+      try visitor.visitSingularBoolField(value: self.foreground, fieldNumber: 7)
+    }
+    if self.welcomed != false {
+      try visitor.visitSingularBoolField(value: self.welcomed, fieldNumber: 8)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_LinkDrop, rhs: Bonfire_V1_LinkDrop) -> Bool {
+    if lhs.conn != rhs.conn {return false}
+    if lhs.openedAt != rhs.openedAt {return false}
+    if lhs.closedAt != rhs.closedAt {return false}
+    if lhs.reason != rhs.reason {return false}
+    if lhs.closeCode != rhs.closeCode {return false}
+    if lhs.network != rhs.network {return false}
+    if lhs.foreground != rhs.foreground {return false}
+    if lhs.welcomed != rhs.welcomed {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

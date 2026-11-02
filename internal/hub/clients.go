@@ -39,6 +39,8 @@ type clientConn struct {
 	dropped atomic.Bool
 	// The app is in the foreground (docs/protocol.md §13).
 	foreground atomic.Bool
+	// From the hello, for the log.
+	platform, app string
 }
 
 // inFront reports whether the app is in the foreground.
@@ -62,6 +64,9 @@ func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device
 	}()
 	go c.writeLoop()
 	err := c.conn.Run(ctx)
+	if m, ok := t.(*meter); ok {
+		m.note("platform", c.platform, "app", c.app, "foreground", c.inFront())
+	}
 	h.drop(c)
 	if c.hello.Load() && canAnswer(dev.Role) {
 		h.mu.Lock()
@@ -241,7 +246,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	if err := h.store.TouchDevice(c.dev.ID); err != nil {
 		c.log.Warn("touching device failed", "err", err)
 	}
-	c.log.Info("client connected", "platform", hello.Platform, "app", hello.AppVersion)
+	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
+	c.log.Info("client connected", "platform", c.platform, "app", c.app)
+	logDrops(c.log, hello.GetDrops(), h.now())
 	return &pb.Envelope{Body: &pb.Envelope_Welcome{Welcome: &pb.Welcome{
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
 		Capabilities: []string{protocol.CapTerminal},

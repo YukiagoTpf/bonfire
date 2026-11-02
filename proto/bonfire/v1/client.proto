@@ -21,6 +21,29 @@ message ClientHello {
   string platform = 3;
   string device_id = 4;
   repeated string capabilities = 5;
+  // How the app's connections ended since its last hello, oldest first, at
+  // most 10 (docs/protocol.md §3.5). Only for the hub's log.
+  repeated LinkDrop drops = 6;
+}
+
+// One connection's end as the app saw it (docs/protocol.md §3.5).
+message LinkDrop {
+  // The app's count of its connections since it started.
+  uint32 conn = 1;
+  // Unix milliseconds.
+  int64 opened_at = 2;
+  int64 closed_at = 3;
+  // What ended it, e.g. "receive failed: <error>", "no pong", "stopped".
+  string reason = 4;
+  // The WebSocket close code the hub sent, 0 if none.
+  int32 close_code = 5;
+  // The network when it opened and when it ended: "wifi", "cellular",
+  // "wired", "none", with "+vpn" when a VPN is on; "a->b" if it changed.
+  string network = 6;
+  // The app was in the foreground when it ended.
+  bool foreground = 7;
+  // Whether hello was answered.
+  bool welcomed = 8;
 }
 
 enum DeviceRole {

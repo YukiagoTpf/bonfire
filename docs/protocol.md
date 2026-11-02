@@ -90,6 +90,7 @@ message Error {
 | `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`…… |
 | `device_id` | 配对时 hub 分配的 |
 | `capabilities` | 见第 2.3 节 |
+| `drops` | 上次连上以后，这个 App 的连接都是怎么断的，最多 10 条，见第 3.5 节。可以不填 |
 
 - hub 回 `Welcome`：
 
@@ -152,6 +153,39 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。
 
 WebSocket 认证失败时，hub 先完成升级，再用关闭码告诉对方原因（第 3.3 节），这样客户端和 daemon 知道不要再重连。hub 每 30 秒发一次 ping，60 秒内没有 pong 就断开。
+
+### 3.5 断线记录
+
+为了查 App 为什么老断（`ui-polish.md` F14），两边都记下每条连接是怎么断的。只进日志，不影响行为。
+
+hub 在每条连接（App 和机器都算）结束时记一行 `link closed`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `kind`、`ip`、`lasted` | 哪种连接、对方地址（App 经代理时是代理出口）、连了多久 |
+| `why` | 谁断的、怎么断的：`hub: ping timeout`、`hub: too slow (1013)`、`hub: write failed` 是 hub 断的；`peer closed <码> "<原因>"` 是对方正常关的；其它是读的时候出的错（比如连接被重置） |
+| `quiet` | 多久没收到对方的消息（ping、pong 不算） |
+| `pong_ago`、`rtt`、`max_rtt` | hub 的 ping 最后一次收到 pong 是多久前，最近和最慢的往返时间 |
+| `in`、`out`、`out_bytes`、`max_out` | 收发了几条消息、发了多少字节、发过最大的一条多大 |
+| `platform`、`app`、`foreground` | App 才有：平台、版本，断的时候在不在前台 |
+
+另外：
+
+- 发出去的一条超过 1 MB 时记一行 `big frame`（大小、消息种类）。iOS 的 WebSocket 默认一条最多收 1 MB，超了就断。
+- ping 的往返超过 5 秒时记一行 `slow pong`。
+
+App 在下一次 `ClientHello` 里带上自己看到的（`drops`，`LinkDrop`），hub 每条记一行 `app drop`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `conn` | App 启动以来的第几条连接 |
+| `opened_at`、`closed_at` | 毫秒时间戳。日志里换算成 `ago`（多久前断的）和 `lasted`（连了多久） |
+| `reason` | App 这边看到的原因：`receive failed: <系统给的错误>`、`no pong`（20 秒一次的 ping 连着 60 秒没回）、`foreground check`（回前台时 3 秒没回 pong）、`send failed: <错误>`、`hello failed: <错误>`、`stopped`（App 自己关的，比如进后台） |
+| `close_code` | hub 发来的关闭码，没有是 0 |
+| `network` | 连上和断开时的网络：`wifi`、`cellular`、`wired`、`none`，开着 VPN（比如 Clash）加 `+vpn`；中途变了写成 `wifi->cellular` |
+| `foreground`、`welcomed` | 断的时候在不在前台；这条连接有没有握手成功 |
+
+目前只有 iOS 发 `drops`。文字最长记 200 字节。
 
 ## 4. 主题和订阅
 

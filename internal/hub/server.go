@@ -149,19 +149,21 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, machine bool) {
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	go keepalive(ctx, ws)
-	t := protocol.NewWebSocket(ws)
+	m := newMeter(protocol.NewWebSocket(ws), s.hub.log.With("device", dev.ID), ip)
+	go keepalive(ctx, ws, m)
+	kind := "client"
 	if machine {
-		err = s.hub.ServeDaemon(ctx, t, dev)
+		kind = "machine"
+		err = s.hub.ServeDaemon(ctx, m, dev)
 	} else {
-		err = s.hub.ServeClient(ctx, t, dev)
+		err = s.hub.ServeClient(ctx, m, dev)
 	}
-	s.hub.log.Debug("connection ended", "device", dev.ID, "err", err)
+	m.closed(kind, err)
 	ws.CloseNow()
 }
 
 // keepalive pings the peer and drops it when pongs stop.
-func keepalive(ctx context.Context, ws *websocket.Conn) {
+func keepalive(ctx context.Context, ws *websocket.Conn, m *meter) {
 	t := time.NewTicker(pingEvery)
 	defer t.Stop()
 	for {
@@ -170,14 +172,17 @@ func keepalive(ctx context.Context, ws *websocket.Conn) {
 			return
 		case <-t.C:
 			pctx, cancel := context.WithTimeout(ctx, pingTimeout)
+			sent := time.Now()
 			err := ws.Ping(pctx)
 			cancel()
 			if err != nil {
 				if ctx.Err() == nil {
+					m.ended("ping timeout")
 					ws.Close(websocket.StatusGoingAway, "ping timeout")
 				}
 				return
 			}
+			m.pong(time.Since(sent))
 		}
 	}
 }

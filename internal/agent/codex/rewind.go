@@ -64,19 +64,57 @@ func (a *Adapter) RewindTo(ctx context.Context, d agent.Driver, prompt string, s
 		leaveBrowsing(ctx, d)
 		return agent.ErrNoSuchMessage
 	}
+	// Earlier ones may still show: count them.
+	const failed = "Failed to edit the selected prompt"
+	texts, err := agent.ScreenTexts(ctx, d)
+	if err != nil {
+		return err
+	}
+	failures := countLines(texts, failed)
 	if err := d.Keys(ctx, "enter"); err != nil {
 		return err
 	}
-	texts, ok := agent.Await(ctx, d, func(t []string) bool {
-		return hasLine(t, "Conversation reverted to this point") || hasLine(t, "Failed to edit the selected prompt")
+	// Back at the box, the prompt in it ("• Conversation reverted to this
+	// point"), or refused.
+	refused := false
+	_, ok = agent.Await(ctx, d, func([]string) bool {
+		ansi, err := d.Screen(ctx)
+		if err != nil {
+			return false
+		}
+		t := plainTexts(ansi)
+		if countLines(t, failed) > failures {
+			refused = true
+			return true
+		}
+		return !hasLine(t, "Browsing transcript") && ParseScreen(ansi).Draft != ""
 	})
-	if !ok {
+	switch {
+	case !ok:
 		return agent.ErrNotConfirmed
-	}
-	if hasLine(texts, "Failed to edit the selected prompt") {
+	case refused:
 		return agent.ErrNoSuchMessage
 	}
 	return nil
+}
+
+func plainTexts(ansi string) []string {
+	lines := screen.Parse(ansi)
+	texts := make([]string, len(lines))
+	for i, l := range lines {
+		texts[i] = l.Text()
+	}
+	return texts
+}
+
+func countLines(texts []string, s string) int {
+	n := 0
+	for _, t := range texts {
+		if strings.Contains(t, s) {
+			n++
+		}
+	}
+	return n
 }
 
 // selection is the prompt highlighted while browsing, and where.

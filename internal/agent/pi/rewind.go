@@ -121,7 +121,13 @@ func (a *Adapter) RewindTo(ctx context.Context, d agent.Driver, prompt string, s
 	if err := d.Keys(ctx, "enter"); err != nil {
 		return err
 	}
-	texts, ok = agent.Await(ctx, d, func(t []string) bool { return summaryAsked(t) || navigated(t) })
+	// Back at the editor with the message in it ("Navigated to selected
+	// point" may still show from before: not a sign), or asked first.
+	back := func(t []string) bool {
+		st := ParseScreen(strings.Join(t, "\n"))
+		return !readTree(t).open && !summaryAsked(t) && st.Dialog == nil && st.Draft != ""
+	}
+	texts, ok = agent.Await(ctx, d, func(t []string) bool { return summaryAsked(t) || back(t) })
 	if !ok {
 		closeTree(ctx, d)
 		return agent.ErrNotConfirmed
@@ -139,7 +145,7 @@ func (a *Adapter) RewindTo(ctx context.Context, d agent.Driver, prompt string, s
 		if err := d.Keys(ctx, "enter"); err != nil {
 			return err
 		}
-		if _, ok := agent.Await(ctx, d, navigated); !ok {
+		if _, ok := agent.Await(ctx, d, back); !ok {
 			return agent.ErrNotConfirmed
 		}
 	}
@@ -149,15 +155,6 @@ func (a *Adapter) RewindTo(ctx context.Context, d agent.Driver, prompt string, s
 func summaryAsked(texts []string) bool {
 	for _, t := range texts {
 		if strings.TrimSpace(t) == "Summarize branch?" {
-			return true
-		}
-	}
-	return false
-}
-
-func navigated(texts []string) bool {
-	for _, t := range texts {
-		if strings.Contains(t, "Navigated to selected point") {
 			return true
 		}
 	}

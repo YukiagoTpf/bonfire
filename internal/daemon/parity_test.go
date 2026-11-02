@@ -1,15 +1,20 @@
 package daemon
 
 import (
+	"context"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/agent/pi"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -123,6 +128,68 @@ func TestPiRewind(t *testing.T) {
 	if got := r.host.sentLog(); !slices.Equal(got, want) {
 		t.Fatalf("sent %q", got)
 	}
+}
+
+// After going back, Codex writes on in a new rollout file: the session's
+// transcript moves there, and the hub is told to read it all again.
+func TestCodexTranscriptMoves(t *testing.T) {
+	home := t.TempDir()
+	day := filepath.Join(home, "sessions", time.Now().Format("2006"), time.Now().Format("01"), time.Now().Format("02"))
+	os.MkdirAll(day, 0o755)
+	const thread = "01a19cfe-0000-7000-8000-000000000001"
+	turn := func(prompt string) string {
+		return `{"timestamp":"2026-11-03T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started"}}` + "\n" +
+			`{"timestamp":"2026-11-03T00:00:01.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u","content":[{"type":"text","text":"` + prompt + `"}]}}}` + "\n" +
+			`{"timestamp":"2026-11-03T00:00:02.000Z","type":"event_msg","payload":{"type":"task_complete"}}` + "\n"
+	}
+	meta := func(base string, at int) string {
+		b := ""
+		if base != "" {
+			b = `,"history_base":{"thread_id":"` + base + `","end_byte_offset":` + strconv.Itoa(at) + `}`
+		}
+		return `{"timestamp":"2026-11-03T00:00:00.000Z","type":"session_meta","payload":{"id":"` + thread + `","cwd":"/home/me/proj"` + b + `}}` + "\n"
+	}
+	root := filepath.Join(day, "rollout-2026-11-03T00-00-00-"+thread+".jsonl")
+	head := meta("", 0) + turn("one")
+	os.WriteFile(root, []byte(head+turn("two")), 0o644)
+
+	host := newFakeHost()
+	host.snap = herdr.Snapshot{
+		Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Label: "proj"}},
+		Tabs:       []herdr.Tab{{TabID: "w1:t1"}},
+		Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", Agent: "codex",
+			AgentStatus: herdr.StatusIdle, Cwd: "/home/me/proj"}},
+	}
+	host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{Name: "codex", Argv0: "codex"}}}
+	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go env.Run(ctx)
+	up := &fakeUplink{}
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	sid := "codex:" + thread
+	prompts := func(r *pb.ItemsReport) []string {
+		var out []string
+		for _, it := range r.Items {
+			if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER {
+				out = append(out, it.Text)
+			}
+		}
+		return out
+	}
+	waitFor(t, "items", func() bool { n, _, _ := up.items(sid); return n > 0 })
+
+	fork := filepath.Join(day, "rollout-2026-11-03T00-10-00-"+thread+"_01a19d0a-0000-7000-8000-000000000002.jsonl")
+	os.WriteFile(fork, []byte(meta(thread, len(head))+turn("three")), 0o644)
+	os.Chtimes(fork, time.Now().Add(time.Second), time.Now().Add(time.Second))
+	env.Kick()
+	waitFor(t, "read again", func() bool {
+		_, _, reps := up.items(sid)
+		last := reps[len(reps)-1]
+		return last.Rewritten && slices.Equal(prompts(last), []string{"one", "three"})
+	})
 }
 
 func (h *fakeHost) current(pane string) string {

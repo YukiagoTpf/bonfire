@@ -42,9 +42,12 @@ type sink interface {
 type Hub struct {
 	store *Store
 	log   *slog.Logger
-	now   func() time.Time
-	ID    string
-	Name  string
+	// Connections being served, so a stopping hub lets them finish
+	// writing before its store closes (Drain).
+	serving sync.WaitGroup
+	now     func() time.Time
+	ID      string
+	Name    string
 
 	mu       sync.Mutex
 	rev      uint64
@@ -253,6 +256,21 @@ func (h *Hub) Run(ctx context.Context) {
 				h.blobs.Sweep()
 			}
 		}
+	}
+}
+
+// Drain waits, up to d, for the connections being served to end: after
+// Serve returns their handlers still write what the ends changed.
+func (h *Hub) Drain(d time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		h.serving.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		h.log.Warn("connections still open at shutdown")
 	}
 }
 

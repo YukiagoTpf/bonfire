@@ -52,6 +52,8 @@ func (c *clientConn) inFront() bool { return c.foreground.Load() }
 
 // ServeClient runs a client's connection until it ends.
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
+	h.serving.Add(1)
+	defer h.serving.Done()
 	c := &clientConn{hub: h, dev: dev, t: t, log: h.log.With("device", dev.ID), out: make(chan *pb.Envelope, clientQueue)}
 	c.conn = protocol.NewConn(t, c, c.log)
 	h.mu.Lock()

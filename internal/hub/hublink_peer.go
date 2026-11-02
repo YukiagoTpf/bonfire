@@ -74,6 +74,8 @@ type linkStream struct {
 
 // ServeLink runs a link from a hub that chains this one until it ends.
 func (h *Hub) ServeLink(ctx context.Context, t protocol.Transport, dev *Device) error {
+	h.serving.Add(1)
+	defer h.serving.Done()
 	scope, err := ParseLinkScope(dev.Scope)
 	if err != nil {
 		return err

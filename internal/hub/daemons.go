@@ -44,6 +44,8 @@ type daemonConn struct {
 
 // ServeDaemon runs a machine's connection until it ends.
 func (h *Hub) ServeDaemon(ctx context.Context, t protocol.Transport, dev *Device) error {
+	h.serving.Add(1)
+	defer h.serving.Done()
 	d := &daemonConn{hub: h, dev: dev, t: t, log: h.log.With("machine", dev.ID)}
 	d.conn = protocol.NewConn(t, d, d.log)
 	go func() {

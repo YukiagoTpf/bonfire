@@ -228,7 +228,9 @@ func serveCmd(args []string) error {
 	}
 	h.RunLinks(ctx, links)
 	log.Info("firelink serving", "version", version.Version, "hub", h.ID, "listen", ln.Addr().String(), "tls", cfg.TLS.Mode, "links", len(links))
-	return hub.Serve(ctx, ln, h.Handler(), tlsCfg, log)
+	err = hub.Serve(ctx, ln, h.Handler(), tlsCfg, log)
+	h.Drain(5 * time.Second)
+	return err
 }
 
 func tlsConfig(ctx context.Context, cfg *Config, log *slog.Logger) (*tls.Config, error) {

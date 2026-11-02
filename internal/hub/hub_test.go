@@ -108,6 +108,9 @@ type fakeDaemon struct {
 	put   map[string][]byte
 	kept  map[string][]byte
 	reads int
+	// Tunnels: what the hub opened, and what it passed on.
+	tunnelOpens chan *pb.TunnelOpen
+	tunnelEvs   chan *pb.Envelope
 }
 
 func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
@@ -164,6 +167,13 @@ func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	if req.GetRewind() != nil {
 		return &pb.Envelope{Body: &pb.Envelope_Rewound{Rewound: &pb.Rewound{}}}, nil
 	}
+	if o := req.GetTunnelOpen(); o != nil {
+		f.tunnelOpens <- o
+		if o.Port == 1 {
+			return nil, protocol.Errorf(protocol.CodeNotFound, "nothing answers on port 1")
+		}
+		return &pb.Envelope{Body: &pb.Envelope_TunnelOpened{TunnelOpened: &pb.TunnelOpened{TunnelId: o.TunnelId}}}, nil
+	}
 	if req.GetUpdateDaemon() != nil {
 		return &pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: &pb.UpdateStarted{Build: 141, Message: "updating to build 141"}}}, nil
 	}
@@ -181,6 +191,8 @@ func (f *fakeDaemon) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	switch b := ev.Body.(type) {
 	case *pb.Envelope_TerminalInput, *pb.Envelope_TerminalResize, *pb.Envelope_TerminalScroll, *pb.Envelope_TerminalClose:
 		f.termEvents <- ev
+	case *pb.Envelope_TunnelData, *pb.Envelope_TunnelAck, *pb.Envelope_TunnelClose:
+		f.tunnelEvs <- ev
 	case *pb.Envelope_WatchLive:
 		select {
 		case f.watches <- b.WatchLive:
@@ -260,8 +272,8 @@ func (th *testHub) connectWith(t *testing.T, edit func(*pb.DaemonHello)) *fakeDa
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), sends: make(chan *pb.SendMessage, 8), gone: make(chan struct{}),
 		termOpens: make(chan *pb.TerminalOpen, 16), termEvents: make(chan *pb.Envelope, 64), watches: make(chan *pb.WatchLive, 64),
-		focuses: make(chan *pb.FocusSession, 8),
-		put:     map[string][]byte{}, kept: map[string][]byte{}}
+		focuses: make(chan *pb.FocusSession, 8), tunnelOpens: make(chan *pb.TunnelOpen, 8), tunnelEvs: make(chan *pb.Envelope, 64),
+		put: map[string][]byte{}, kept: map[string][]byte{}}
 	go func() {
 		th.ServeDaemon(ctx, a, th.dev)
 		close(f.gone)

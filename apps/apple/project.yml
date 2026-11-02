@@ -46,6 +46,10 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: 扫描 hub 显示的配对二维码，拍照发给 agent
         NSLocalNetworkUsageDescription: 连接放在公司或家里内网里的 hub
+        # Pages served on a machine open through a loopback port
+        # (docs/protocol.md §9.6).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         CFBundleURLTypes:
           - CFBundleURLName: app.bonfire
             CFBundleURLSchemes: [bonfire]

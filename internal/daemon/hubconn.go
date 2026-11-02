@@ -186,6 +186,9 @@ func (h *HubLink) hello() *pb.DaemonHello {
 	if h.update != nil {
 		hello.Capabilities = append(hello.Capabilities, protocol.CapUpdate)
 	}
+	if h.native.tunnels != nil {
+		hello.Capabilities = append(hello.Capabilities, protocol.CapTunnel)
+	}
 	return hello
 }
 

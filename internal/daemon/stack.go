@@ -30,6 +30,7 @@ type stack struct {
 	dialogs *ScreenDialogs
 	actions *Actions
 	terms   *Terminals
+	tunnels *Tunnels
 	live    *LiveTails
 	usage   *Usage
 	local   *LocalServer
@@ -79,6 +80,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
 	s.live = NewLiveTails(s.env, log)
 	s.usage = NewUsage(s.env, s.live, adapters, log)
+	s.tunnels = NewTunnels(cfg.Policy.DisablePortForward, log)
 	herdrBin := cfg.HerdrPath
 	if herdrBin == "" {
 		if herdrBin, err = herdr.FindBinary(); err != nil {
@@ -144,12 +146,18 @@ func (s *stack) attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor)
 	if s.terms != nil {
 		s.terms.SetUplink(up)
 	}
+	if s.tunnels != nil {
+		s.tunnels.SetUplink(up)
+	}
 	return nil
 }
 
 func (s *stack) detach(ctx context.Context) {
 	if s.terms != nil {
 		s.terms.SetUplink(nil)
+	}
+	if s.tunnels != nil {
+		s.tunnels.SetUplink(nil)
 	}
 	s.live.SetUplink(nil)
 	if s.usage != nil {
@@ -187,6 +195,11 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 		return nil, s.actions.EndSession(ctx, b.EndSession)
 	case *pb.Envelope_FocusSession:
 		return nil, s.actions.FocusSession(ctx, b.FocusSession)
+	case *pb.Envelope_TunnelOpen:
+		if s.tunnels == nil {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "no port forwarding here")
+		}
+		return nil, s.tunnels.Open(ctx, b.TunnelOpen)
 	case *pb.Envelope_ListModels:
 		r, err := s.actions.ListModels(ctx, b.ListModels)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ModelList{ModelList: r}}, err)
@@ -255,6 +268,19 @@ func (s *stack) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	if w := ev.GetWatchLive(); w != nil {
 		s.live.Watch(w)
 		return
+	}
+	if s.tunnels != nil {
+		switch b := ev.Body.(type) {
+		case *pb.Envelope_TunnelData:
+			s.tunnels.Data(b.TunnelData)
+			return
+		case *pb.Envelope_TunnelAck:
+			s.tunnels.Ack(b.TunnelAck)
+			return
+		case *pb.Envelope_TunnelClose:
+			s.tunnels.Close(b.TunnelClose)
+			return
+		}
 	}
 	if s.terms == nil {
 		return

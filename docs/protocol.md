@@ -676,6 +676,25 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 - 只有声明了 `update` 能力的 daemon 接这个请求（开着自动更新、跑的是装好的程序）。没声明的回 `unsupported`：`auto_update = false` 的电脑只能在电脑上 `bonfire update`，hub 叫不动。
 - 机器离线回 `env_offline`。
 
+### 9.6 端口转发
+
+agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里打开它，热更新照常（`ui-research.md` R13）。消息在 `tunnel.proto`。
+
+- 手机在本机回环地址上听一个端口：先试同一个端口号（页面里写死了自己地址的也能用），被占了就随便换一个。网页的每条 TCP 连接各开一条隧道。
+- 开隧道：客户端发请求 `TunnelOpen{machine_id, env_id, port, tunnel_id}`，应答 `TunnelOpened{tunnel_id}`。
+  - `tunnel_id` 由客户端取，在这条连接上不重复。hub 另取一个自己的 id 发给 daemon，两头各用各的。
+  - hub 转给 daemon 同样的请求。daemon 连本机的 `127.0.0.1:<port>`，不通再试 `[::1]:<port>`，连上才回。
+  - 只有 owner 能发（`forbidden`）；daemon 没声明 `tunnel` 能力回 `unsupported`；环境离线回 `env_offline`；没有程序在听回 `not_found`。
+  - daemon 本机配置 `[policy] disable_port_forward = true` 时一律回 `forbidden`，hub 改不了（`architecture.md` 第 13.5 节）。
+- 数据：两个方向都是事件 `TunnelData{tunnel_id, data}`，按顺序，一次最多 32 KB。hub 发给 daemon 时填上 `env_id`。
+- 流量控制：手机每写给网页一段，就回 `TunnelAck{tunnel_id, received}`（到现在一共收了多少字节）。daemon 最多有 256 KB 没被确认，到了就停下等。所以 hub 替慢手机攒的不超过这么多：hub 发给一台客户端的队列满了会断开它（1013，第 3.3 节），没有流量控制的话，一个大文件就能把手机挤掉线。
+- 关闭：任一端发 `TunnelClose{tunnel_id, reason}`。
+  - 网页或电脑上的程序关了连接，那一端发。
+  - 手机断开，hub 替它关掉它所有的隧道；电脑断开，hub 告诉手机（`machine gone`）。
+  - 手机连 hub 断了，自己关掉所有本地连接，网页重新加载时再开。
+- 手机发往电脑的方向没有确认：daemon 替本机程序最多攒 64 段，攒满就关掉这条隧道。网页的上传一般很小。
+- 入口：回答里提到 `localhost:<端口>`、`127.0.0.1:<端口>` 时，下面出一枚「:5173 · 页面标题」（标题是经隧道取的首页 `<title>`，取不到写「没在运行」）。点开是 App 里的浏览器。iOS 上回答里指向这些地址的链接也走这里。
+
 ## 10. 错误码
 
 | code | 含义 |
@@ -707,7 +726,7 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 | --- | --- |
 | `daemon_version` | |
 | `daemon_build` | build 号，本地编译的是 0 |
-| `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节） |
+| `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节） |
 | `envs[]` | 每个环境的 `env_id`、操作系统、CPU 架构，以及 `host`（`kind: herdr`、版本）、`agents[]`（种类、版本） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。

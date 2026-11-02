@@ -10,6 +10,8 @@ const (
 	// Updating itself from the hub (docs/architecture.md §14.2):
 	// UpdateDaemon.
 	CapUpdate = "update"
+	// Port forwarding (§9.6): TunnelOpen and the messages that follow.
+	CapTunnel = "tunnel"
 )
 
 // HasCap reports whether a capability list contains c.

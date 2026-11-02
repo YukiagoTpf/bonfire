@@ -71,6 +71,7 @@ func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device
 		m.note("platform", c.platform, "app", c.app, "foreground", c.inFront())
 	}
 	h.drop(c)
+	h.closeTunnels(c, nil)
 	if c.hello.Load() && canAnswer(dev.Role) {
 		h.mu.Lock()
 		h.answerers--
@@ -137,6 +138,8 @@ func (c *clientConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	case *pb.Envelope_TerminalRelease:
 		r := b.TerminalRelease
 		h.releaseTerminal(c, r.GetSession(), time.Duration(r.GetAfterSeconds())*time.Second)
+	case *pb.Envelope_TunnelData, *pb.Envelope_TunnelAck, *pb.Envelope_TunnelClose:
+		h.tunnelFromClient(c, ev)
 	case *pb.Envelope_ClientState:
 		c.foreground.Store(b.ClientState.GetForeground())
 		if b.ClientState.GetForeground() {
@@ -239,6 +242,12 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		}
 		r, err := h.returnToComputer(c.dev, b.ReturnToComputer)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ReturnedToComputer{ReturnedToComputer: r}}, err)
+	case *pb.Envelope_TunnelOpen:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not forward ports")
+		}
+		r, err := h.openTunnel(c, b.TunnelOpen)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_TunnelOpened{TunnelOpened: r}}, err)
 	case *pb.Envelope_UpdateMachine:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not update machines")

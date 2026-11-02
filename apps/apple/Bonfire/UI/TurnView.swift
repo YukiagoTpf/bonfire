@@ -332,12 +332,20 @@ private struct Words: View {
     let last: Bool
     let onQuote: (String) -> Void
     let onMore: () -> Void
+    @Environment(\.blobSource) private var source
+    @State private var page: PortPage?
 
     var body: some View {
         let full = step.textFullSize > 0 ? items[step.seqFrom].map(\.text).flatMap { $0.count > step.text.count ? $0 : nil } : nil
         let text = full ?? step.text
         VStack(alignment: .leading, spacing: 6) {
             Markdown(text: text).textSelection(.enabled)
+                .environment(\.openURL, OpenURLAction { url in
+                    // A link to the machine's own port opens through the hub.
+                    guard source?.isOwner == true, let p = portPage(url) else { return .systemAction }
+                    page = p
+                    return .handled
+                })
             if step.textFullSize > 0 && full == nil {
                 Button("显示全部", action: onMore).font(.subheadline.weight(.medium)).buttonStyle(.borderless)
             }
@@ -346,6 +354,8 @@ private struct Words: View {
             let images = named.filter { Files.mime(of: $0).hasPrefix("image/") }
             if !images.isEmpty { NamedImages(paths: images) }
             if named.count > images.count { NamedFiles(paths: named.filter { !images.contains($0) }) }
+            let ports = namedPorts(text)
+            if !ports.isEmpty || page != nil { PortChips(ports: ports, open: $page) }
             if last { AnswerActions(text: text, onQuote: onQuote) }
         }
     }

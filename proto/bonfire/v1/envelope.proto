@@ -5,6 +5,7 @@ package bonfire.v1;
 import "bonfire/v1/client.proto";
 import "bonfire/v1/daemon.proto";
 import "bonfire/v1/terminal.proto";
+import "bonfire/v1/tunnel.proto";
 import "bonfire/v1/types.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
@@ -117,5 +118,11 @@ message Envelope {
     TerminalOpen terminal_open = 620;
     TerminalClose terminal_close = 621;
     TerminalKeepalive terminal_keepalive = 622;
+
+    TunnelOpen tunnel_open = 640;
+    TunnelOpened tunnel_opened = 641;
+    TunnelData tunnel_data = 642;
+    TunnelAck tunnel_ack = 643;
+    TunnelClose tunnel_close = 644;
   }
 }

@@ -37,6 +37,8 @@ type Policy struct {
 	DisableSend         bool `toml:"disable_send"`
 	// New sessions only under these directories; empty allows any.
 	AllowedDirs []string `toml:"allowed_dirs"`
+	// No forwarding of local ports to phones (docs/protocol.md §9.6).
+	DisablePortForward bool `toml:"disable_port_forward"`
 }
 
 // Credentials is ~/.bonfire/credentials.json, written by `bonfire kindle`.

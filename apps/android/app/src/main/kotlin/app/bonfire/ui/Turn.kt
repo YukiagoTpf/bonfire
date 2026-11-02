@@ -344,6 +344,8 @@ private fun Words(step: Step, items: Map<Long, Item>, last: Boolean, onQuote: (S
         val images = named.filter { Files.mimeOf(it).startsWith("image/") }
         if (images.isNotEmpty()) NamedImages(images)
         if (named.size > images.size) NamedFiles(named - images.toSet())
+        val ports = remember(text) { app.bonfire.net.namedPorts(text) }
+        if (ports.isNotEmpty()) PortChips(ports)
         if (last) AnswerActions(text, onQuote)
     }
 }

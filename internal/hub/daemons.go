@@ -53,6 +53,7 @@ func (h *Hub) ServeDaemon(ctx context.Context, t protocol.Transport, dev *Device
 	}()
 	err := d.conn.Run(ctx)
 	h.daemonGone(d)
+	h.closeTunnels(nil, d)
 	return err
 }
 
@@ -130,6 +131,8 @@ func (d *daemonConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		h.terminalFrame(d, b.TerminalFrame)
 	case *pb.Envelope_TerminalState:
 		h.terminalStateReport(d, b.TerminalState)
+	case *pb.Envelope_TunnelData, *pb.Envelope_TunnelClose:
+		h.tunnelFromDaemon(d, ev)
 	default:
 		d.log.Debug("ignoring event", "body", ev.Body)
 	}

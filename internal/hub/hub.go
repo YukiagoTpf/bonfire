@@ -66,6 +66,12 @@ type Hub struct {
 	// (handoff.go).
 	quiet map[string]quiet
 
+	// Port forwarding (tunnels.go), apart from the fleet lock: by the
+	// hub's id, and the hub's id by the phone's.
+	unMu      sync.Mutex
+	tunnels   map[string]*tunnel
+	tunnelIDs map[tunnelKey]string
+
 	// Push senders by platform, and how many devices would get a card's
 	// push.
 	senders  map[pb.PushPlatform]PushSender
@@ -132,6 +138,8 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		senders:   map[pb.PushPlatform]PushSender{},
 		pulls:     map[string]*blobPull{},
 		quiet:     map[string]quiet{},
+		tunnels:   map[string]*tunnel{},
+		tunnelIDs: map[tunnelKey]string{},
 	}
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err

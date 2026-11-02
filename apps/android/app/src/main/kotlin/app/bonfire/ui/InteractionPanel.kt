@@ -110,21 +110,31 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                     pm.summary.ifBlank { pm.input }, style = Mono, maxLines = 10, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m + Space.xxs),
                 )
+                if (pm.reason.isNotBlank()) {
+                    Text(pm.reason, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                }
                 if (pm.input.isNotBlank() && pm.input != pm.summary && pm.summary.isNotBlank()) {
                     Text(
                         pm.input, style = Mono, color = p.textSecondary,
                         modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
                     )
                 }
-                var reason by remember(ix.id) { mutableStateOf("") }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    Capsule("允许", { answer(Resolution(permission = PermissionDecision(allow = true, scope = PermissionScope.PERMISSION_SCOPE_ONCE))) }, emphasized = true, enabled = !busy)
-                    if (PermissionScope.PERMISSION_SCOPE_SESSION in pm.scopes) {
-                        Capsule("本会话都允许", { answer(Resolution(permission = PermissionDecision(allow = true, scope = PermissionScope.PERMISSION_SCOPE_SESSION))) }, enabled = !busy)
-                    }
-                    Capsule("拒绝", { answer(Resolution(permission = PermissionDecision(allow = false, message = reason))) }, enabled = !busy)
+                // Each way to allow on its own row, with what it lets through.
+                val grants = permissionGrants(pm)
+                OptionBox(listOf(OptionRow("允许", "")) + grants.map { OptionRow(grantLabel(it.scope), it.note) }, picked = emptySet(), enabled = !busy) { i ->
+                    val scope = if (i == 0) PermissionScope.PERMISSION_SCOPE_ONCE else grants[i - 1].scope
+                    answer(Resolution(permission = PermissionDecision(allow = true, scope = scope)))
                 }
-                WellField(reason, { reason = it }, "拒绝的理由（可选）", enabled = !busy)
+                // One field for the reason; the button says whether it goes along.
+                var reason by remember(ix.id) { mutableStateOf("") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                    WellField(reason, { reason = it }, "拒绝的理由（可选）", Modifier.weight(1f), enabled = !busy)
+                    Capsule(
+                        if (reason.isBlank()) "拒绝" else "拒绝并说明",
+                        { answer(Resolution(permission = PermissionDecision(allow = false, message = reason.trim()))) },
+                        enabled = !busy,
+                    )
+                }
             }
             ix.dialog?.let { d ->
                 if (d.header_.isNotBlank()) Text(d.header_, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
@@ -137,7 +147,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                     )
                 }
                 val typeIn = d.options.firstOrNull { it.kind == "type_something" }
-                OptionBox(d.options.filter { it.kind != "type_something" }.map { OptionRow(it.label, "") }, picked = emptySet(), enabled = !busy) { i ->
+                OptionBox(d.options.filter { it.kind != "type_something" }.map { OptionRow(it.label, it.detail) }, picked = emptySet(), enabled = !busy) { i ->
                     val o = d.options.filter { it.kind != "type_something" }[i]
                     answer(Resolution(dialog = DialogChoice(option_key = o.key, rev = d.rev)))
                 }

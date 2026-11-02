@@ -19,6 +19,8 @@ import XCTest
 ///   type:<text>        type into the focused field
 ///   swipe:up|down|left|right
 ///   drag:<x1>,<y1>,<x2>,<y2>  drag from one point to another (a list in a popover)
+///   sbdrag:<x1>,<y1>,<x2>,<y2>  the same on the home screen (pull down
+///                      Notification Center from the top edge)
 ///   rotate:landscape|portrait
 ///   wait:<seconds>
 ///   shot:<path>        save a screenshot on the Mac
@@ -80,6 +82,11 @@ final class Driver: XCTestCase {
             case "drag":
                 let v = arg.split(separator: ",").compactMap { Double($0) }
                 let origin = app.coordinate(withNormalizedOffset: .zero)
+                origin.withOffset(CGVector(dx: v[0], dy: v[1]))
+                    .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: v[2], dy: v[3])))
+            case "sbdrag":
+                let v = arg.split(separator: ",").compactMap { Double($0) }
+                let origin = springboard.coordinate(withNormalizedOffset: .zero)
                 origin.withOffset(CGVector(dx: v[0], dy: v[1]))
                     .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: v[2], dy: v[3])))
             case "rotate":

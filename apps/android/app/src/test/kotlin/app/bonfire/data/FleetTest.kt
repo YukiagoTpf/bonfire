@@ -10,6 +10,7 @@ import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import app.bonfire.ui.resumeCommand
 import org.junit.Test
 
 class FleetTest {
@@ -43,6 +44,26 @@ class FleetTest {
         f = f.apply(FleetUpdate(rev = 9, full = true))
         assertEquals(0, f.sessions.size)
         assertEquals(9L, f.rev)
+    }
+
+    @Test
+    fun workingSessionsGoByWhenTheirTurnStarted() {
+        // b's turn started last; a was updated last, and stays below it.
+        val f = Fleet().apply(FleetUpdate(rev = 1, full = true, sessions = listOf(
+            session("claude:a", SessionState.SESSION_STATE_WORKING, 900).copy(turn_started_at_ms = 100),
+            session("claude:b", SessionState.SESSION_STATE_WORKING, 300).copy(turn_started_at_ms = 200),
+        )))
+        assertEquals(listOf("claude:b", "claude:a"), f.sortedSessions().map { it.ref?.session_id })
+    }
+
+    @Test
+    fun resumeCommands() {
+        val s = session("claude:3f2a", SessionState.SESSION_STATE_IDLE, 1).copy(agent = "claude", cwd = "/home/me/my proj")
+        assertEquals("cd '/home/me/my proj' && claude --resume 3f2a", s.resumeCommand())
+        assertEquals("cd /home/me/proj && codex resume r1", s.copy(agent = "codex", cwd = "/home/me/proj", ref = s.ref?.copy(session_id = "codex:r1")).resumeCommand())
+        assertEquals("cd /d \"C:\\Users\\me\\proj\" && pi --session-id p1",
+            s.copy(agent = "pi", cwd = "C:\\Users\\me\\proj", ref = s.ref?.copy(session_id = "pi:p1")).resumeCommand())
+        assertNull(s.copy(agent = "codex", ref = s.ref?.copy(session_id = "codex:pane-w1:p1")).resumeCommand())
     }
 
     @Test

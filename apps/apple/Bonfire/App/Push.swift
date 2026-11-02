@@ -227,6 +227,11 @@ final class PushSettings {
     var turnDone = Bonfire_V1_TurnDonePush(rawValue: UserDefaults.standard.integer(forKey: "push.turnDone")).flatMap { $0 == .unspecified ? nil : $0 } ?? .long {
         didSet { UserDefaults.standard.set(turnDone.rawValue, forKey: "push.turnDone") }
     }
+    /// "Done" even while someone uses the session's computer
+    /// (docs/architecture.md §9.1).
+    var atComputer = UserDefaults.standard.bool(forKey: "push.atComputer") {
+        didSet { UserDefaults.standard.set(atComputer, forKey: "push.atComputer") }
+    }
     /// Notifications are turned off in Settings.
     var denied = false
 
@@ -234,6 +239,7 @@ final class PushSettings {
         .with {
             $0.muteNeedsYou = !cards
             $0.turnDone = turnDone
+            $0.pushAtComputer = atComputer
         }
     }
 }

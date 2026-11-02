@@ -39,6 +39,7 @@ fun NotifySettingsDialog(hubs: Hubs, onDismiss: () -> Unit) {
     var turnDone by remember {
         mutableStateOf(push.turnDone.takeIf { it != TurnDonePush.TURN_DONE_PUSH_UNSPECIFIED } ?: TurnDonePush.TURN_DONE_PUSH_LONG)
     }
+    var atComputer by remember { mutableStateOf(push.atComputer) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     AlertDialog(
@@ -90,6 +91,20 @@ fun NotifySettingsDialog(hubs: Hubs, onDismiss: () -> Unit) {
                 }
                 Text("看过的不会再通知；App 开着时也不通知。", style = MaterialTheme.typography.bodySmall, color = muted,
                     modifier = Modifier.padding(top = 8.dp))
+                if (turnDone != TurnDonePush.TURN_DONE_PUSH_NEVER) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(atComputer, role = Role.Switch) {
+                            atComputer = it
+                            push.atComputer = it
+                            hubs.refreshPush()
+                        }.padding(top = 8.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("电脑前有人时也通知", modifier = Modifier.weight(1f))
+                        Switch(checked = atComputer, onCheckedChange = null)
+                    }
+                    Text("关着时，那台电脑的键盘、鼠标 2 分钟内动过，就不通知「做完了」。", style = MaterialTheme.typography.bodySmall, color = muted)
+                }
             }
         },
     )

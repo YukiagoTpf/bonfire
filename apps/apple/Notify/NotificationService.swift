@@ -16,6 +16,7 @@ final class NotificationService: UNNotificationServiceExtension {
         let d = PushContent.data(content.userInfo)
         PushContent.dress(content, d)
         reply.set(content, contentHandler)
+        if d["kind"] == "needs_you" { replaceTurnDone(d) }
         guard let id = PushContent.cardCategory(d)?.identifier else {
             reply.send()
             return
@@ -35,6 +36,18 @@ final class NotificationService: UNNotificationServiceExtension {
 
     override func serviceExtensionTimeWillExpire() {
         reply.send()
+    }
+
+    /// One notification per session (docs/protocol.md §13.2): a card takes
+    /// the place of the session's "done".
+    private func replaceTurnDone(_ d: [String: String]) {
+        UNUserNotificationCenter.current().getDeliveredNotifications { shown in
+            let ids = shown.filter {
+                let o = PushContent.data($0.request.content.userInfo)
+                return o["kind"] == "turn_done" && o["hub"] == d["hub"] && o["session"] == d["session"]
+            }.map(\.request.identifier)
+            if !ids.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids) }
+        }
     }
 
     /// The categories of the last few cards, newest last.

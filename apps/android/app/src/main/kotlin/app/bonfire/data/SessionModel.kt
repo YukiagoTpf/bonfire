@@ -379,5 +379,7 @@ fun refusalText(r: SendRefusal): String = when (r.refusal) {
     bonfire.v1.Refusal.REFUSAL_ENV_OFFLINE -> "那台机器离线了"
     bonfire.v1.Refusal.REFUSAL_BUSY -> "Agent 正在工作，等这一轮做完"
     bonfire.v1.Refusal.REFUSAL_NOT_CONFIRMED -> "没改成，去终端看看"
+    bonfire.v1.Refusal.REFUSAL_PINNED -> "电脑上用环境变量 CLAUDE_CODE_EFFORT_LEVEL 定了强度，在这里改不了"
+    bonfire.v1.Refusal.REFUSAL_OPEN_ELSEWHERE -> "这个会话已经在电脑上的窗格里开着"
     else -> "没发出去"
 }

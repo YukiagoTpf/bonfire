@@ -45,6 +45,36 @@ fun agentLabel(agent: String): String = when (agent) {
 fun SessionSummary.displayTitle(): String =
     title.ifBlank { cwd.trimEnd('/').substringAfterLast('/').ifBlank { ref?.session_id.orEmpty() } }
 
+/**
+ * The agent's own command to resume the session in its directory, to paste
+ * into a terminal on the computer (docs/ui-research.md R20); null while the
+ * agent has not named its session.
+ */
+fun SessionSummary.resumeCommand(): String? {
+    val sid = ref?.session_id.orEmpty()
+    val id = sid.substringAfter(':', "")
+    if (id.isEmpty() || id.startsWith("pane-")) return null
+    val run = when (agent) {
+        "claude" -> "claude --resume $id"
+        "codex" -> "codex resume $id"
+        "pi" -> "pi --session-id $id"
+        else -> return null
+    }
+    return when {
+        cwd.isEmpty() -> run
+        // A Windows directory: cmd's own way, the default over ssh.
+        WindowsDir.containsMatchIn(cwd) -> "cd /d \"$cwd\" && $run"
+        else -> "cd ${shellQuote(cwd)} && $run"
+    }
+}
+
+private val WindowsDir = Regex("^([A-Za-z]:[\\\\/]|\\\\\\\\)")
+
+/** A word for a POSIX shell: as it is when that is safe, else in single quotes. */
+fun shellQuote(s: String): String =
+    if (s.isNotEmpty() && s.all { (it.isLetterOrDigit() && it.code < 128) || it in "-_./=:,@%+~" }) s
+    else "'" + s.replace("'", "'\\''") + "'"
+
 /** "刚刚", "5 分钟前", "3 小时前", "2 天前". */
 fun ago(ms: Long, now: Long = System.currentTimeMillis()): String {
     if (ms <= 0) return ""

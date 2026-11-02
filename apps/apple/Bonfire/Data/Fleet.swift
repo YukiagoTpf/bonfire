@@ -57,13 +57,23 @@ struct Fleet: Equatable {
         interactions.values.filter { $0.state == .pending }.sorted { $0.createdAtMs < $1.createdAtMs }
     }
 
-    /// Sessions in list order (docs/architecture.md §6.3).
+    /// Sessions in list order (docs/architecture.md §6.3). Working ones go
+    /// by when their turn started, which stays put while they work
+    /// (docs/ui-research.md R8).
     var sortedSessions: [SessionSummary] {
         sessions.values.sorted {
             let (a, b) = (stateRank($0.state), stateRank($1.state))
-            return a != b ? a < b : $0.updatedAtMs > $1.updatedAtMs
+            if a != b { return a < b }
+            if $0.state == .working { return workingSince($0) > workingSince($1) }
+            return $0.updatedAtMs > $1.updatedAtMs
         }
     }
+}
+
+/// When a working session's turn started; a hub too old to say gives its
+/// last update.
+private func workingSince(_ s: SessionSummary) -> Int64 {
+    s.turnStartedAtMs > 0 ? s.turnStartedAtMs : s.updatedAtMs
 }
 
 /// Needs you → unread → working → idle → unknown → offline.

@@ -47,6 +47,11 @@ class Push(private val context: Context) {
         get() = prefs.getBoolean("mute_needs_you", false)
         set(v) = prefs.edit().putBoolean("mute_needs_you", v).apply()
 
+    /** "Done" even while someone uses the session's computer (docs/architecture.md §9.1). */
+    var atComputer: Boolean
+        get() = prefs.getBoolean("push_at_computer", false)
+        set(v) = prefs.edit().putBoolean("push_at_computer", v).apply()
+
     /** Whether the app has asked for the notification permission. */
     var asked: Boolean
         get() = prefs.getBoolean("asked", false)
@@ -86,7 +91,7 @@ class Push(private val context: Context) {
         val token = token() ?: return null
         return Envelope(register_push = RegisterPush(
             platform = PushPlatform.PUSH_PLATFORM_FCM, token = token, app_id = context.packageName,
-            prefs = PushPrefs(turn_done = turnDone, mute_needs_you = muteNeedsYou),
+            prefs = PushPrefs(turn_done = turnDone, mute_needs_you = muteNeedsYou, push_at_computer = atComputer),
         ))
     }
 

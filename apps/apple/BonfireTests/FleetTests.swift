@@ -38,6 +38,30 @@ struct FleetTests {
         #expect(f.sessions.isEmpty && f.machines.isEmpty && f.rev == 9)
     }
 
+    @Test func workingSessionsGoByWhenTheirTurnStarted() {
+        // b's turn started last; a was updated last, and stays below it.
+        var a = session("a", .working, at: 900)
+        a.turnStartedAtMs = 100
+        var b = session("b", .working, at: 300)
+        b.turnStartedAtMs = 200
+        let f = Fleet().applying(.with { $0.rev = 1; $0.full = true; $0.sessions = [a, b] })
+        #expect(f.sortedSessions.map(\.ref.sessionID) == ["b", "a"])
+    }
+
+    @Test func resumeCommands() {
+        var s = session("claude:3f2a", .idle, at: 1)
+        s.agent = "claude"
+        s.cwd = "/home/me/my proj"
+        #expect(s.resumeCommand == "cd '/home/me/my proj' && claude --resume 3f2a")
+        s.agent = "pi"
+        s.cwd = #"C:\Users\me\proj"#
+        s.ref.sessionID = "pi:p1"
+        #expect(s.resumeCommand == #"cd /d "C:\Users\me\proj" && pi --session-id p1"#)
+        s.agent = "codex"
+        s.ref.sessionID = "codex:pane-w1:p1"
+        #expect(s.resumeCommand == nil)
+    }
+
     @Test func roundTripsThroughTheCache() throws {
         let f = Fleet().applying(.with {
             $0.rev = 7

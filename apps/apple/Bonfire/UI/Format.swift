@@ -43,6 +43,37 @@ extension Bonfire_V1_SessionSummary {
     }
 }
 
+extension Bonfire_V1_SessionSummary {
+    /// The agent's own command to resume the session in its directory, to
+    /// paste into a terminal on the computer (docs/ui-research.md R20); nil
+    /// while the agent has not named its session.
+    var resumeCommand: String? {
+        let id = ref.sessionID.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
+        guard ref.sessionID.contains(":"), !id.isEmpty, !id.hasPrefix("pane-") else { return nil }
+        let run: String
+        switch agent {
+        case "claude": run = "claude --resume \(id)"
+        case "codex": run = "codex resume \(id)"
+        case "pi": run = "pi --session-id \(id)"
+        default: return nil
+        }
+        if cwd.isEmpty { return run }
+        // A Windows directory: cmd's own way, the default over ssh.
+        if cwd.range(of: #"^([A-Za-z]:[\\/]|\\\\)"#, options: .regularExpression) != nil {
+            return "cd /d \"\(cwd)\" && \(run)"
+        }
+        return "cd \(shellQuote(cwd)) && \(run)"
+    }
+}
+
+/// A word for a POSIX shell: as it is when that is safe, else in single
+/// quotes.
+func shellQuote(_ s: String) -> String {
+    let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_./=:,@%+~"))
+    if !s.isEmpty && s.unicodeScalars.allSatisfy({ $0.isASCII && safe.contains($0) }) { return s }
+    return "'" + s.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+}
+
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
 /// "不到 1 分钟", "5 分钟", "2 小时 10 分".

@@ -49,10 +49,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -267,7 +269,17 @@ fun SessionScreen(
     }
 
     val gallery = remember(model) { { pageImages(model.view.value.turns.filterNot { it.abandoned }, model.blobSource.session) } }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // When the user last looked at the session, from anywhere, as the page opened: what finished after it is
+    // summed up above the box until tapped away (docs/ui-research.md R20).
+    val lastLooked = remember(hub.account.hubId, key) { summary?.seen_at_ms ?: 0L }
+    var awayDismissed by remember(hub.account.hubId, key) { mutableStateOf(false) }
+    val away = if (awayDismissed) null else awayLine(view.turns, lastLooked, state == SessionState.SESSION_STATE_WORKING)
+    val resumeCommand = summary?.resumeCommand()
+    val clipboard = LocalClipboardManager.current
     CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery) {
+    ImageViewerHost {
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
         PageHeader(
             title = summary?.displayTitle() ?: ref.session_id,
@@ -291,7 +303,7 @@ fun SessionScreen(
             actions = {
                 if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "终端", onTerminal)
                 val newSession = onNewSession?.let { open -> summary?.let { s -> { open(s.seed(hub.account.hubId)) } } }
-                if (!ended || newSession != null) Box {
+                if (!ended || newSession != null || resumeCommand != null) Box {
                     RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         // A new tab beside this one; this session stays as it is.
@@ -311,6 +323,15 @@ fun SessionScreen(
                             text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
                             enabled = state != SessionState.SESSION_STATE_WORKING,
                             onClick = { menu = false; confirmEnd = true },
+                        )
+                        // To go on with it in a terminal on the computer (docs/ui-research.md R20).
+                        if (resumeCommand != null) DropdownMenuItem(
+                            text = { Text("拷贝恢复命令") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            onClick = {
+                                menu = false
+                                clipboard.setText(AnnotatedString(resumeCommand))
+                                scope.launch { snackbar.showSnackbar("已拷贝：$resumeCommand") }
+                            },
                         )
                     }
                 }
@@ -340,7 +361,11 @@ fun SessionScreen(
                 confirmButton = { TextButton({ actionError = null }) { Text("好") } },
             )
         }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Box(
+            // A tap on the page, off any control, puts the keyboard away.
+            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = { focus.clearFocus(); keyboard?.hide() }) },
+            contentAlignment = Alignment.TopCenter,
+        ) {
             TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
                 // Claude's queue shows in its transcript and can be worked from here; the app's own pending ones cannot.
@@ -360,9 +385,45 @@ fun SessionScreen(
         }
         // The accounts of the session's agent on its computer.
         val usage = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.usage?.firstOrNull { it.agent == s.agent } }
+        AnimatedVisibility(away != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+            AwayLine(away.orEmpty()) { awayDismissed = true }
+        }
         Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, usage = usage,
             suggestion = view.suggestion)
     }
+    }
+    }
+}
+
+/**
+ * "离开期间做完 2 轮 · 改了 5 个文件": the turns that ended since the user last
+ * looked, from anywhere (docs/ui-research.md R20); null when none did. The
+ * transcript's clock is the computer's: a few seconds of leeway.
+ */
+private fun awayLine(turns: List<Turn>, lastLooked: Long, working: Boolean): String? {
+    if (lastLooked <= 0) return null
+    val done = turns.filter { !it.abandoned && !isUnchanged(it) && it.state != TurnState.TURN_STATE_RUNNING && it.ended_at_ms > lastLooked + 5_000 }
+    if (done.isEmpty()) return null
+    val files = done.flatMap { t -> t.edits.map { it.path } }.toSet()
+    val parts = listOfNotNull("做完 ${done.size} 轮", files.size.takeIf { it > 0 }?.let { "改了 $it 个文件" }, "还在干活".takeIf { working })
+    return "离开期间" + parts.joinToString(" · ")
+}
+
+/** The line above the box on what happened meanwhile; a tap puts it away. */
+@Composable
+private fun AwayLine(text: String, onDismiss: () -> Unit) {
+    val p = palette
+    Box(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xxs), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.widthIn(max = ReadableWidth).clip(CircleShape).background(p.card).clickable(onClick = onDismiss)
+                .padding(horizontal = Space.l, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            Icon(Icons.Rounded.History, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
+            Text(text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
+            Icon(Icons.Rounded.Close, "关掉", tint = p.textTertiary, modifier = Modifier.size(14.dp))
+        }
     }
 }
 
@@ -771,7 +832,8 @@ private fun Composer(
                 ) {
                     if (text.isEmpty()) {
                         Text(
-                            "发给 agent",
+                            // While it works, what is sent waits its turn (docs/ui-research.md R20).
+                            if (working) "补充说明（会排队发送）" else "发给 agent",
                             style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }

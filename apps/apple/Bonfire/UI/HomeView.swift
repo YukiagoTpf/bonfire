@@ -24,15 +24,26 @@ struct HomeView: View {
     /// Sessions under their herdr workspace within each machine
     /// (docs/features.md §2.2, docs/ui-polish.md U9).
     @AppStorage("home.byWorkspace") private var byWorkspace = false
+    /// The fleets as the list showed them when a finger came on it: held
+    /// while it is there, while the list still scrolls and for a moment
+    /// after, then the changes come in one go (docs/ui-research.md R8).
+    @State private var held: [String: Fleet]?
+    @State private var release: Task<Void, Never>?
+    /// Machines whose ended sessions are unfolded, by "hub|machine": on the
+    /// page, not on sections an update rebuilds.
+    @State private var showEnded: Set<String> = []
+
+    /// A hub's fleet as the list shows it.
+    private func fleet(_ h: Hub) -> Fleet { held?[h.id] ?? h.fleet }
 
     /// Cards of hubs in reach: the others' cannot be answered.
     private var cards: [(Hub, Interaction)] {
-        hubs.hubs.filter { !$0.isStale }.flatMap { h in h.fleet.pending.map { (h, $0) } }
+        hubs.hubs.filter { !$0.isStale }.flatMap { h in fleet(h).pending.map { (h, $0) } }
     }
 
     /// What moves when the list changes, for its animations.
     private var shape: [String] {
-        cards.map { $0.1.id } + hubs.hubs.flatMap { h in h.fleet.sortedSessions.map { "\($0.ref.key)\($0.state.rawValue)\($0.hostStatus.rawValue)" } }
+        cards.map { $0.1.id } + hubs.hubs.flatMap { h in fleet(h).sortedSessions.map { "\($0.ref.key)\($0.state.rawValue)\($0.hostStatus.rawValue)" } }
             + hubs.hubs.map { "\($0.status)" }
     }
 
@@ -62,19 +73,20 @@ struct HomeView: View {
             if filter == .all || filter == .needsYou { needsYou }
             ForEach(hubs.hubs) { h in
                 ForEach(machines(h), id: \.machineID) { m in
-                    MachineSection(hub: h, machine: m, query: query, filter: filter, byWorkspace: byWorkspace,
-                                   showHub: hubs.hubs.count > 1 || h.isStale, hubs: hubs)
+                    MachineSection(hub: h, fleet: fleet(h), machine: m, query: query, filter: filter, byWorkspace: byWorkspace,
+                                   showHub: hubs.hubs.count > 1 || h.isStale, hubs: hubs, showEnded: endedBinding(h, m))
                 }
             }
         }
         .modifier(ListLook(sidebar: sidebar))
+        .onScrollPhaseChange { _, phase in hold(phase != .idle) }
         .animation(.smooth, value: shape)
         .animation(.smooth, value: filter)
         .overlay {
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 ContentUnavailableView("还没有电脑", systemImage: "desktopcomputer",
                                        description: Text("在电脑上运行 bonfire kindle 把它加进来。"))
-            } else if !query.isEmpty && searchActions.isEmpty && !hubs.hubs.contains(where: { h in h.fleet.sessions.values.contains { matchesQuery($0, h) } }) {
+            } else if !query.isEmpty && searchActions.isEmpty && !hubs.hubs.contains(where: { h in fleet(h).sessions.values.contains { matchesQuery($0, h) } }) {
                 ContentUnavailableView.search(text: query)
             } else if filter != .all && count(filter) == 0 {
                 ContentUnavailableView("没有\(filter.label)的会话", systemImage: "line.3.horizontal.decrease")
@@ -182,12 +194,34 @@ struct HomeView: View {
 
     /// A session a search finds: by its words, or its machine's name.
     private func matchesQuery(_ s: SessionSummary, _ h: Hub) -> Bool {
-        [s.displayTitle, s.workspaceName, s.cwd, s.lastText, h.fleet.machines[s.ref.machineID]?.name ?? ""]
+        [s.displayTitle, s.workspaceName, s.cwd, s.lastText, fleet(h).machines[s.ref.machineID]?.name ?? ""]
             .contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     private func count(_ f: SessionFilter) -> Int {
-        hubs.hubs.reduce(0) { n, h in n + h.fleet.sessions.values.filter { f.matches($0, stale: h.isStale) }.count }
+        hubs.hubs.reduce(0) { n, h in n + fleet(h).sessions.values.filter { f.matches($0, stale: h.isStale) }.count }
+    }
+
+    /// A finger on the list, or the list still moving: hold what it shows;
+    /// settled for 1.5 seconds, show what came meanwhile.
+    private func hold(_ busy: Bool) {
+        release?.cancel()
+        if busy {
+            if held == nil { held = Dictionary(uniqueKeysWithValues: hubs.hubs.map { ($0.id, $0.fleet) }) }
+            return
+        }
+        release = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth) { held = nil }
+        }
+    }
+
+    private func endedBinding(_ h: Hub, _ m: Bonfire_V1_Machine) -> Binding<Bool> {
+        let key = "\(h.id)|\(m.machineID)"
+        return Binding { showEnded.contains(key) } set: { on in
+            if on { showEnded.insert(key) } else { showEnded.remove(key) }
+        }
     }
 
     private var subtitle: String {
@@ -206,12 +240,12 @@ struct HomeView: View {
         if !cards.isEmpty && query.isEmpty {
             Section {
                 ForEach(cards, id: \.1.id) { h, ix in
-                    let s = h.fleet.sessions[ix.session.key]
+                    let s = fleet(h).sessions[ix.session.key]
                     NeedsYouCard(
                         ix: ix,
                         agent: s?.agent ?? "",
                         sessionTitle: s?.displayTitle ?? ix.session.sessionID,
-                        place: h.fleet.machines[ix.session.machineID]?.name ?? "",
+                        place: fleet(h).machines[ix.session.machineID]?.name ?? "",
                         onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) }
                     )
                     .tag("\(h.id)|\(ix.session.key)#\(ix.id)")
@@ -231,7 +265,7 @@ struct HomeView: View {
     }
 
     private func machines(_ h: Hub) -> [Bonfire_V1_Machine] {
-        h.fleet.machines.values.sorted { a, b in a.online != b.online ? a.online : a.name < b.name }
+        fleet(h).machines.values.sorted { a, b in a.online != b.online ? a.online : a.name < b.name }
     }
 
     /// What needs doing about a hub. One out of reach says so by the dot
@@ -267,20 +301,22 @@ private struct ListLook: ViewModifier {
 /// A machine's sessions: running ones in state order, ended ones folded.
 private struct MachineSection: View {
     let hub: Hub
+    /// The hub's fleet as the list shows it, held while a finger is on it.
+    let fleet: Fleet
     let machine: Bonfire_V1_Machine
     let query: String
     let filter: SessionFilter
     let byWorkspace: Bool
     let showHub: Bool
     let hubs: Hubs
+    @Binding var showEnded: Bool
 
-    @State private var showEnded = false
     @State private var updateNote: String?
     /// Workspaces folded, by "hub|machine|workspace", one per line.
     @AppStorage("home.foldedWorkspaces") private var folded = ""
 
     var body: some View {
-        let sessions = hub.fleet.sortedSessions.filter { $0.ref.machineID == machine.machineID && matches($0) }
+        let sessions = fleet.sortedSessions.filter { $0.ref.machineID == machine.machineID && matches($0) }
         let running = sessions.filter { $0.hostStatus != .notRunning }
         let ended = sessions.filter { $0.hostStatus == .notRunning }
         let narrowed = !query.isEmpty || filter != .all
@@ -350,7 +386,7 @@ private struct MachineSection: View {
     }
 
     private var envs: [Bonfire_V1_Env] {
-        hub.fleet.envs.values.filter { $0.machineID == machine.machineID }.sorted { $0.envID < $1.envID }
+        fleet.envs.values.filter { $0.machineID == machine.machineID }.sorted { $0.envID < $1.envID }
     }
 
     private func matches(_ s: SessionSummary) -> Bool {
@@ -373,6 +409,9 @@ private struct MachineSection: View {
                 }
                 if !s.cwd.isEmpty {
                     Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }
+                }
+                if let cmd = s.resumeCommand {
+                    Button("拷贝恢复命令", systemImage: "terminal") { UIPasteboard.general.string = cmd }
                 }
             }
     }

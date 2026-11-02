@@ -18,6 +18,7 @@ struct ControlBar: View {
     let session: SessionSummary
     let usage: AgentUsage?
     let model: SessionModel
+    var taskStop: TaskStop = .none
     @State private var models = false
     @State private var showUsage = false
     @State private var showBackground = false
@@ -99,7 +100,7 @@ struct ControlBar: View {
                             }
                             .buttonStyle(.plain)
                             .popover(isPresented: $showBackground) {
-                                BackgroundPanel(session: s)
+                                BackgroundPanel(session: s, model: model, taskStop: taskStop)
                                     .presentationCompactAdaptation(.sheet)
                                     .presentationDetents([.medium, .large])
                             }
@@ -330,25 +331,86 @@ struct ModelPanel: View {
 }
 
 /// The context with a way to compact it, and the accounts' limits.
-/// What the agent runs in the background, running ones first.
+/// How the phone may stop an agent's background tasks (docs/protocol.md
+/// §6.7): one at a time (Claude), only all at once (Codex), or not at all.
+enum TaskStop { case none, each, all }
+
+/// What the agent runs in the background, running ones first. Running ones
+/// can be stopped where the agent allows: swipe one (Claude), or stop them
+/// all (Codex).
 struct BackgroundPanel: View {
     let session: SessionSummary
+    var model: SessionModel?
+    var taskStop: TaskStop = .none
+    /// Asked to stop, until the hub says they ended.
+    @State private var stopping: Set<String> = []
+    @State private var confirmAll = false
+    @State private var error: String?
+    @State private var done = 0
 
     var body: some View {
         let tasks = session.background
         let running = tasks.filter { $0.state == "running" }.reversed()
-        let done = tasks.filter { $0.state != "running" }.reversed()
+        let ended = tasks.filter { $0.state != "running" }.reversed()
         NavigationStack {
             List {
                 if !running.isEmpty {
-                    Section("在跑") { ForEach(Array(running), id: \.toolUseID) { row($0) } }
+                    Section {
+                        ForEach(Array(running), id: \.toolUseID) { t in
+                            row(t)
+                                .swipeActions(edge: .trailing) {
+                                    if taskStop == .each, model != nil, !stopping.contains(t.toolUseID) {
+                                        Button("停掉", systemImage: "stop.fill", role: .destructive) { stop([t.toolUseID], all: false) }
+                                    }
+                                }
+                        }
+                    } header: {
+                        Text("在跑")
+                    } footer: {
+                        if let error {
+                            Text(error).foregroundStyle(StateTone.needsYou.text)
+                        } else if taskStop == .each {
+                            Text("左滑可以停掉")
+                        }
+                    }
                 }
-                if !done.isEmpty {
-                    Section("结束了") { ForEach(Array(done), id: \.toolUseID) { row($0) } }
+                if !ended.isEmpty {
+                    Section("结束了") { ForEach(Array(ended), id: \.toolUseID) { row($0) } }
                 }
             }
             .navigationTitle("后台任务")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if taskStop == .all, model != nil, !running.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("全部停掉", role: .destructive) { confirmAll = true }
+                            .disabled(!stopping.isEmpty)
+                    }
+                }
+            }
+            .confirmationDialog("停掉全部后台终端？", isPresented: $confirmAll, titleVisibility: .visible) {
+                Button("全部停掉", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
+            } message: {
+                Text("Codex 只能一起停掉，不能只停一个。")
+            }
+            .sensoryFeedback(.success, trigger: done)
+            .animation(.snappy, value: stopping)
+            .animation(.snappy, value: error)
+        }
+    }
+
+    private func stop(_ ids: [String], all: Bool) {
+        guard let model else { return }
+        stopping.formUnion(ids)
+        error = nil
+        Task {
+            let failed = await model.stopBackground(ids.first ?? "", all: all)
+            if let failed {
+                stopping.subtract(ids)
+                error = failed
+            } else {
+                done += 1
+            }
         }
     }
 
@@ -365,9 +427,10 @@ struct BackgroundPanel: View {
         case "running": StateTone.working.text
         default: .secondary
         }
+        let word = t.state == "running" && stopping.contains(t.toolUseID) ? "停止中…" : stateWord(t.state)
         return VStack(alignment: .leading, spacing: 3) {
             Label(t.description_p.isEmpty ? kind : t.description_p, systemImage: symbol).lineLimit(2)
-            Text([kind, stateWord(t.state), when].filter { !$0.isEmpty }.joined(separator: " · "))
+            Text([kind, word, when].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.footnote).foregroundStyle(tone)
             if !t.summary.isEmpty, t.state != "running" {
                 Text(t.summary).font(.footnote).foregroundStyle(.secondary).lineLimit(2)

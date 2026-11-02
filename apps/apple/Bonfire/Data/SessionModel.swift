@@ -195,6 +195,11 @@ final class SessionModel {
     /// Forgets what is still queued: the agent stopped without taking it.
     func dropPending() { pending = [] }
 
+    /// Forgets one queued message: taken back out of the agent's queue.
+    func forgetPending(_ text: String) {
+        if let i = pending.firstIndex(of: text) { pending.remove(at: i) }
+    }
+
     private func prunePending() {
         guard !pending.isEmpty else { return }
         let seen = Set(turns.suffix(3).flatMap { [$0.prompt] + $0.interjections }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
@@ -384,8 +389,27 @@ final class SessionModel {
             return (r.queueActionResult.text, nil)
         } catch let e as HubError where e.code == "not_found" {
             return (nil, "那条已经不在排队了")
+        } catch let e as HubError where e.code == "invalid" && kind == .withdraw {
+            // Pi: another queued message was typed on the computer; queuing
+            // it again would lose it.
+            return (nil, "排队里还有电脑上打的消息，没法只撤这一条")
         } catch {
             return (nil, reason(error))
+        }
+    }
+
+    /// Stops what the agent runs in the background: one task, or all of
+    /// them where the agent can only do that (docs/protocol.md §6.7).
+    func stopBackground(_ toolUseID: String, all: Bool) async -> String? {
+        do {
+            _ = try await link.call(.with {
+                $0.stopBackgroundTask = .with { $0.session = ref; $0.toolUseID = toolUseID; $0.all = all }
+            })
+            return nil
+        } catch let e as HubError where e.code == "not_found" {
+            return "已经不在跑了"
+        } catch {
+            return reason(error)
         }
     }
 

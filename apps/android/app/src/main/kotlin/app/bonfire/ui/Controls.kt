@@ -105,7 +105,7 @@ import kotlinx.coroutines.launch
 /** The row above the box. Nothing until the transcript has said something. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel, modifier: Modifier = Modifier) {
+fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel, modifier: Modifier = Modifier, taskStop: TaskStop = TaskStop.NONE) {
     val s = session
     if (s.model.isBlank() && s.context_window == 0L && s.permission_mode.isBlank()) return
     val p = palette
@@ -228,7 +228,7 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
     }
     if (backgroundOpen) {
         ModalBottomSheet(onDismissRequest = { backgroundOpen = false }, containerColor = p.card) {
-            BackgroundPanel(s)
+            BackgroundPanel(s, model, taskStop)
         }
     }
     if (models) {
@@ -372,29 +372,86 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
     }
 }
 
-/** The context with a way to compact it, and the accounts' limits. */
-/** What the agent runs in the background, running ones first. */
+/**
+ * How the phone may stop an agent's background tasks (docs/protocol.md §6.7): one at a time (Claude), only all
+ * at once (Codex), or not at all.
+ */
+enum class TaskStop { NONE, EACH, ALL }
+
+/**
+ * What the agent runs in the background, running ones first. Running ones can be stopped where the agent
+ * allows: each on its own (Claude), or all together (Codex).
+ */
 @Composable
-private fun BackgroundPanel(s: SessionSummary) {
+private fun BackgroundPanel(s: SessionSummary, model: SessionModel, taskStop: TaskStop) {
     val p = palette
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
     val running = s.background.filter { it.state == "running" }.reversed()
     val done = s.background.filter { it.state != "running" }.reversed()
+    // Asked to stop, until the hub says they ended.
+    var stopping by remember { mutableStateOf(emptySet<String>()) }
+    var confirmAll by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun stop(ids: List<String>, all: Boolean) {
+        stopping = stopping + ids
+        error = null
+        scope.launch {
+            val failed = model.stopBackground(ids.firstOrNull().orEmpty(), all)
+            if (failed != null) {
+                stopping = stopping - ids.toSet()
+                error = failed
+            } else {
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            }
+        }
+    }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(start = Space.xl, end = Space.xl, bottom = Space.xl),
         verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
         Text("后台任务", style = MaterialTheme.typography.titleMedium, color = p.text)
-        for ((title, list) in listOf("在跑" to running, "结束了" to done)) {
-            if (list.isEmpty()) continue
-            Text(title, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
-            for (t in list) BackgroundRow(t)
+        if (running.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("在跑", style = MaterialTheme.typography.labelMedium, color = p.textSecondary, modifier = Modifier.weight(1f))
+                if (taskStop == TaskStop.ALL) {
+                    TextButton({ confirmAll = true }, enabled = stopping.isEmpty()) {
+                        Text("全部停掉", color = StatePalette.needsYou.text())
+                    }
+                }
+            }
+            for (t in running) {
+                BackgroundRow(t, stopping = t.tool_use_id in stopping) {
+                    if (taskStop == TaskStop.EACH && t.tool_use_id !in stopping) {
+                        TextButton({ stop(listOf(t.tool_use_id), all = false) }) { Text("停掉", color = StatePalette.needsYou.text()) }
+                    }
+                }
+            }
+            error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = StatePalette.needsYou.text()) }
         }
+        if (done.isNotEmpty()) {
+            Text("结束了", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+            for (t in done) BackgroundRow(t)
+        }
+    }
+    if (confirmAll) {
+        AlertDialog(
+            onDismissRequest = { confirmAll = false },
+            title = { Text("停掉全部后台终端？") },
+            text = { Text("Codex 只能一起停掉，不能只停一个。") },
+            confirmButton = {
+                TextButton({ confirmAll = false; stop(running.map { it.tool_use_id }, all = true) }) {
+                    Text("全部停掉", color = StatePalette.needsYou.text())
+                }
+            },
+            dismissButton = { TextButton({ confirmAll = false }) { Text("取消") } },
+        )
     }
 }
 
 @Composable
-private fun BackgroundRow(t: BackgroundTask) {
+private fun BackgroundRow(t: BackgroundTask, stopping: Boolean = false, action: @Composable () -> Unit = {}) {
     val p = palette
     val (icon, kind) = when (t.kind) {
         "shell" -> Icons.Rounded.Terminal to "命令"
@@ -403,7 +460,7 @@ private fun BackgroundRow(t: BackgroundTask) {
         else -> Icons.Rounded.Settings to t.kind
     }
     val state = when (t.state) {
-        "running" -> "在跑"
+        "running" -> if (stopping) "停止中…" else "在跑"
         "completed" -> "完成"
         "failed" -> "失败"
         "stopped" -> "停了"
@@ -416,15 +473,16 @@ private fun BackgroundRow(t: BackgroundTask) {
         "running" -> StatePalette.working.text()
         else -> p.textSecondary
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = p.textSecondary, modifier = Modifier.size(20.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(t.description.ifBlank { kind }, style = MaterialTheme.typography.bodyMedium, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOf(kind, state, whenText).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = tone)
             if (t.summary.isNotBlank() && t.state != "running") {
                 Text(t.summary, style = MaterialTheme.typography.labelMedium, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        action()
     }
 }
 

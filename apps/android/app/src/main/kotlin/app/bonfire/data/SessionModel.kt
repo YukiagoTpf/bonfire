@@ -36,6 +36,7 @@ import bonfire.v1.SessionRef
 import bonfire.v1.SessionSummary
 import bonfire.v1.SetSessionOptions
 import bonfire.v1.StartSession
+import bonfire.v1.StopBackgroundTask
 import bonfire.v1.Subscribe
 import bonfire.v1.Turn
 import bonfire.v1.TurnsPageRequest
@@ -174,6 +175,12 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     /** Forgets what is still queued: the agent stopped without taking it. */
     fun dropPending() = _view.update { it.copy(pending = emptyList()) }
 
+    /** Forgets one queued message: taken back out of the agent's queue. */
+    fun forgetPending(text: String) = _view.update { v ->
+        val i = v.pending.indexOf(text)
+        if (i < 0) v else v.copy(pending = v.pending.filterIndexed { j, _ -> j != i })
+    }
+
     private fun SessionView.prunePending(): SessionView {
         if (pending.isEmpty()) return this
         val seen = turns.takeLast(3).flatMap { listOf(it.prompt) + it.interjections }.map { it.trim() }.toSet()
@@ -274,7 +281,23 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         val r = link.call(Envelope(queue_action = QueueAction(session = ref, action = kind, index = index, text = text)))
         Result.success(r.queue_action_result?.text.orEmpty())
     } catch (e: HubError) {
-        Result.failure(Exception(if (e.code == "not_found") "那条已经不在排队了" else reason(e)))
+        Result.failure(Exception(when {
+            e.code == "not_found" -> "那条已经不在排队了"
+            // Pi: another queued message was typed on the computer; queuing it again would lose it.
+            e.code == "invalid" && kind == QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW -> "排队里还有电脑上打的消息，没法只撤这一条"
+            else -> reason(e)
+        }))
+    }
+
+    /**
+     * Stops what the agent runs in the background: one task, or all of them
+     * where the agent can only do that (docs/protocol.md §6.7). Null when done.
+     */
+    suspend fun stopBackground(toolUseId: String, all: Boolean): String? = try {
+        link.call(Envelope(stop_background_task = StopBackgroundTask(session = ref, tool_use_id = toolUseId, all = all)))
+        null
+    } catch (e: HubError) {
+        if (e.code == "not_found") "已经不在跑了" else reason(e)
     }
 
     /** Goes back to before one of the user's messages (docs/protocol.md §6.6). */

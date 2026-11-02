@@ -100,6 +100,16 @@ type Options interface {
 	Models(ctx context.Context, d Driver) ([]*pb.ModelOption, error)
 }
 
+// PinnedEffort is implemented by agents whose thinking effort can be fixed
+// for a whole process from outside the session (Claude:
+// CLAUDE_CODE_EFFORT_LEVEL). Changing it in the session then says it did
+// and changes nothing, so the daemon says so instead (ui-research.md R18).
+type PinnedEffort interface {
+	// EffortPinnedBy names what fixes a running session's effort, e.g.
+	// "CLAUDE_CODE_EFFORT_LEVEL=high"; "" when nothing does.
+	EffortPinnedBy(ident *Identity) string
+}
+
 // Permissions is implemented by agents whose permission mode can be
 // switched for a session from the keyboard (docs/features.md §3.10).
 type Permissions interface {

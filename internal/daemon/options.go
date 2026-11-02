@@ -50,6 +50,9 @@ func (a *Actions) SetSessionOptions(ctx context.Context, m *pb.SetSessionOptions
 		}
 	}
 	if e := m.GetEffort(); e != "" {
+		if by := a.effortPinnedBy(sid, ad); by != "" {
+			return refused(pb.Refusal_REFUSAL_PINNED, "the effort is fixed on the computer by "+by+"; /effort would change nothing")
+		}
 		seen, err := opts.SetEffort(ctx, d, e)
 		if seen != nil {
 			a.env.noteMeta(sid, seen)
@@ -66,6 +69,17 @@ func (a *Actions) SetSessionOptions(ctx context.Context, m *pb.SetSessionOptions
 		a.env.noteMeta(sid, &pb.SessionMeta{PermissionMode: mode})
 	}
 	return nil
+}
+
+// effortPinnedBy names what fixes a session's effort on the computer, so
+// that /effort would only pretend (ui-research.md R18); "" when nothing.
+func (a *Actions) effortPinnedBy(sid string, ad agent.Adapter) string {
+	p, ok := ad.(agent.PinnedEffort)
+	if !ok {
+		return ""
+	}
+	_, _, ident, _ := a.env.lookup(sid)
+	return p.EffortPinnedBy(ident)
 }
 
 // ListModels reads the models the agent offers the session.

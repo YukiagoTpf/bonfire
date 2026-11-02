@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -167,8 +168,8 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 	}
 	a.env.touch(sid)
 	rest, pasted, err := a.pasteImages(ctx, paneID, ad, files)
+	text := strings.TrimLeft(m.GetText()+note(rest), "\n")
 	if err == nil {
-		text := strings.TrimLeft(m.GetText()+note(rest), "\n")
 		if strings.TrimSpace(text) == "" {
 			err = a.env.host.SendKeys(ctx, paneID, []string{"enter"}) // only pasted images
 		} else {
@@ -183,7 +184,51 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 			Code: protocol.CodeRefused, Message: "typing failed midway", InFlight: true,
 			Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Delivery: pb.Delivery_DELIVERY_UNKNOWN}}}}
 	}
+	if pasted {
+		go a.recheckSubmit(sid, text, submitRecheck)
+	}
 	return &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}, nil
+}
+
+// submitRecheck is how long after a message with pasted images its prompt
+// box is looked at again (a variable for tests).
+var submitRecheck = 2 * time.Second
+
+// recheckSubmit presses Enter once more if, a moment after a message with
+// pasted images went in, it still sits in the prompt box: the agent was
+// still taking the images in when its Enter came (ui-research.md R18).
+func (a *Actions) recheckSubmit(sid, text string, after time.Duration) {
+	time.Sleep(after)
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	defer a.lockTyping(sid)()
+	paneID, ad, err := a.pane(ctx, sid)
+	if err != nil {
+		return
+	}
+	st, err := a.readScreen(ctx, paneID, ad)
+	if err != nil || st.Dialog != nil || !st.InputVisible || !stillTyped(st.Draft, text) {
+		return
+	}
+	a.log.Info("a message with images still sits in the prompt box; pressing Enter again", "session", sid)
+	a.env.touch(sid)
+	if err := a.env.host.SendKeys(ctx, paneID, []string{"enter"}); err != nil {
+		a.log.Warn("pressing Enter again failed", "session", sid, "err", err)
+	}
+}
+
+// imageTag is how agents show a pasted image in the prompt box.
+var imageTag = regexp.MustCompile(`\[Image #\d+\]`)
+
+// stillTyped tells whether a prompt box holds the message just sent: the
+// same text, the images' tags left out, however the box wraps it.
+func stillTyped(draft, text string) bool {
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	d := squeeze(imageTag.ReplaceAllString(draft, " "))
+	if d == "" {
+		return imageTag.MatchString(draft) && squeeze(text) == ""
+	}
+	return d == squeeze(text)
 }
 
 // sentFiles finds the files sent with a message in the session's inbox.
@@ -362,6 +407,11 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	if prefix, rest, ok := strings.Cut(resume, ":"); ok && prefix == l.Agent {
 		resume = rest
 	}
+	if resume != "" {
+		if sum, err := a.openAlready(ctx, l.Agent+":"+resume, m); sum != nil || err != nil {
+			return sum, err
+		}
+	}
 	spec, err := ad.Launch(agent.LaunchRequest{
 		Launcher: l, SessionID: newUUID(), ResumeSessionID: resume,
 		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
@@ -402,6 +452,34 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		Agent: l.Agent, Cwd: cwd, Launcher: l.Name, PaneId: paneID,
 		HostStatus: pb.HostStatus_HOST_STATUS_UNKNOWN, LaunchedByBonfire: true, HooksAttached: true,
 	}, nil
+}
+
+// openAlready looks, before a session is resumed, whether it is open in a
+// pane already (ui-research.md R18): two agents on one transcript would
+// write over each other. Open in one pane, the app goes on with that one;
+// in several, or to be started with other settings, it refuses.
+func (a *Actions) openAlready(ctx context.Context, sid string, m *pb.StartSession) (*pb.SessionSummary, error) {
+	// A fresh look: it may have been opened on the computer a moment ago.
+	a.env.refresh(ctx)
+	if a.env.ambiguousSession(sid) {
+		return nil, refused(pb.Refusal_REFUSAL_OPEN_ELSEWHERE, "the session is open in more than one pane")
+	}
+	paneID, ad, ident, live := a.env.lookup(sid)
+	if !live || ad == nil {
+		return nil, nil
+	}
+	if m.GetModel() != "" || m.GetEffort() != "" || m.GetPermissionMode() != "" {
+		return nil, refused(pb.Refusal_REFUSAL_OPEN_ELSEWHERE, "the session is open in pane "+paneID+"; end it there first")
+	}
+	a.log.Info("resume: the session is open already; going on with it", "session", sid, "pane", paneID)
+	sum := &pb.SessionSummary{
+		Ref: &pb.SessionRef{EnvId: a.env.ID, SessionId: sid}, Agent: ad.Kind(), PaneId: paneID,
+		HostStatus: hostStatus(a.env.statusOfSession(sid)),
+	}
+	if ident != nil {
+		sum.Cwd, sum.HooksAttached = ident.Cwd, ident.HooksAttached
+	}
+	return sum, nil
 }
 
 // openTab finds the workspace (by label, default: the directory name) or

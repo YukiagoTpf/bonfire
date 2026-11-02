@@ -1,7 +1,7 @@
 # Common tasks. Generated protocol code is committed, so `go build` works
 # without buf; run `make proto` after editing proto/.
 
-.PHONY: all build build-linux build-windows test lint proto ios ios-test release-android release-ios
+.PHONY: all build build-linux build-windows dist test lint proto ios ios-test release-android release-ios
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/YukiagoTpf/bonfire/internal/version.Version=$(VERSION)
@@ -21,6 +21,21 @@ build-linux:
 build-windows:
 	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/windows-amd64/ ./cmd/bonfire
 	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/windows-amd64/bonfire-linux ./cmd/bonfire
+
+# Everything a new network needs, in dist/<version>/ with SHA256SUMS: the
+# hub for Linux, bonfire for every system (docs/deploy.md §6).
+DIST := dist/$(VERSION)
+dist:
+	mkdir -p $(DIST)
+	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-amd64 ./cmd/firelink
+	GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-arm64 ./cmd/firelink
+	GOOS=darwin GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-darwin-arm64 ./cmd/bonfire
+	GOOS=darwin GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-darwin-amd64 ./cmd/bonfire
+	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-linux-amd64 ./cmd/bonfire
+	GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-linux-arm64 ./cmd/bonfire
+	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-windows-amd64.exe ./cmd/bonfire
+	cp deploy/firelink/firelink.service deploy/firelink/config.example.toml $(DIST)/
+	cd $(DIST) && shasum -a 256 firelink-* bonfire-* firelink.service config.example.toml > SHA256SUMS
 
 test:
 	go test -race ./...

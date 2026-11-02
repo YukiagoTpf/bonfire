@@ -51,7 +51,7 @@ final class Updates {
         var best: Offer?
         for h in hubs.hubs {
             guard let req = h.link.httpRequest("/v1/app/latest", query: [URLQueryItem(name: "platform", value: "ios")]),
-                  let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let (data, resp) = try? await HubTrust.session.data(for: req),
                   (resp as? HTTPURLResponse)?.statusCode == 200,
                   let r = try? JSONDecoder().decode(Release.self, from: data),
                   r.build > Self.build, r.build > (best?.build ?? 0)
@@ -68,7 +68,7 @@ final class Updates {
         guard let o = offer, let link = hubs.hub(o.hubId)?.link, let bundle = Bundle.main.bundleIdentifier,
               let req = link.httpRequest("/v1/app/ios/\(o.build)/ticket", query: [URLQueryItem(name: "bundle_id", value: bundle)], method: "POST")
         else { throw HubError.disconnected }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await HubTrust.session.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200, let t = try? JSONDecoder().decode(Ticket.self, from: data),
               let manifest = link.httpRequest("/v1/app/ios/\(o.build)/manifest.plist", query: [URLQueryItem(name: "t", value: t.ticket)])?.url,
               let enc = manifest.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics),

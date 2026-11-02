@@ -46,12 +46,14 @@ type PushConfig struct {
 
 // TLSConfig picks where the certificate comes from.
 type TLSConfig struct {
-	// Mode is "acme" (DNS-01 over Cloudflare), "files", or "off" (local
-	// development only).
+	// Mode is "acme" (DNS-01 over Cloudflare), "files", "self" (a
+	// self-signed certificate that clients trust by its pin, for a hub in a
+	// private network) or "off" (local development only).
 	Mode     string `toml:"mode"`
 	CertFile string `toml:"cert_file"`
 	KeyFile  string `toml:"key_file"`
-	// ACME settings. Domains default to the host of URL.
+	// ACME settings. Domains default to the host of URL; for "self", the
+	// names and addresses the certificate covers.
 	Domains             []string `toml:"domains"`
 	Email               string   `toml:"email"`
 	CA                  string   `toml:"ca"`
@@ -74,13 +76,16 @@ func loadConfig(path string) (*Config, error) {
 		cfg.TLS.Mode = "acme"
 	}
 	switch cfg.TLS.Mode {
-	case "acme":
+	case "acme", "self":
 		if len(cfg.TLS.Domains) == 0 {
 			u, err := url.Parse(cfg.URL)
 			if err != nil || u.Hostname() == "" {
-				return nil, errors.New("tls: acme needs domains or url")
+				return nil, fmt.Errorf("tls: %s needs domains or url", cfg.TLS.Mode)
 			}
 			cfg.TLS.Domains = []string{u.Hostname()}
+		}
+		if cfg.TLS.Mode == "self" {
+			break
 		}
 		if cfg.TLS.CloudflareTokenFile == "" {
 			return nil, errors.New("tls: acme needs cloudflare_token_file")

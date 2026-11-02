@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -45,15 +46,16 @@ func NormalizeURL(hub string) (string, error) {
 	return u.String(), nil
 }
 
-// Redeem trades a pairing code for a token.
-func Redeem(ctx context.Context, hubURL, code, platform string) (*Response, error) {
+// Redeem trades a pairing code for a token. pin is the hub's certificate
+// pin when it is self-signed.
+func Redeem(ctx context.Context, hubURL, code, platform, pin string) (*Response, error) {
 	body, _ := json.Marshal(Request{Code: strings.TrimSpace(code), Platform: platform})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hubURL+"/v1/pair", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := certpin.Client(pin).Do(req)
 	if err != nil {
 		return nil, err
 	}

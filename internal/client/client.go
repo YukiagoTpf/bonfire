@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/secret"
@@ -29,6 +30,8 @@ type Credentials struct {
 	DeviceID string `json:"device_id"`
 	Role     string `json:"role"`
 	Token    string `json:"token"`
+	// The hub's certificate pin, for a self-signed hub.
+	Pin string `json:"pin,omitempty"`
 }
 
 // LoadCredentials reads client credentials.
@@ -67,6 +70,7 @@ func Dial(ctx context.Context, c *Credentials) (*Client, error) {
 	defer cancel()
 	ws, _, err := websocket.Dial(dctx, u+"/v1/client", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bonfire " + c.Token}},
+		HTTPClient: certpin.Client(c.Pin),
 	})
 	if err != nil {
 		return nil, err

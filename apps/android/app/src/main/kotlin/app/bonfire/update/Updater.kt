@@ -163,7 +163,7 @@ class Updater(context: Context, private val scope: CoroutineScope, private val h
     private fun latest(a: HubAccount): AppRelease? {
         val req = Request.Builder().url("${a.url}/v1/app/latest?platform=android")
             .header("Authorization", "Bonfire ${a.token}").build()
-        hubs.http.newCall(req).execute().use { resp ->
+        hubs.httpFor(a.pin).newCall(req).execute().use { resp ->
             return when (resp.code) {
                 200 -> AppRelease.parse(a.hubId, JSONObject(resp.body.string()))
                 404 -> null
@@ -221,7 +221,7 @@ class Updater(context: Context, private val scope: CoroutineScope, private val h
                 .header("Authorization", "Bonfire ${account.token}")
                 .apply { if (have > 0) header("Range", "bytes=$have-").header("If-Range", "\"${rel.sha256}\"") }
                 .build()
-            hubs.http.newCall(req).execute().use { resp ->
+            hubs.httpFor(account.pin).newCall(req).execute().use { resp ->
                 val append = when (resp.code) {
                     206 -> true
                     200 -> false

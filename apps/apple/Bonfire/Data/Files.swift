@@ -54,7 +54,7 @@ final class Files {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 600
         c.timeoutIntervalForResource = 3600
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: HubTrust.shared, delegateQueue: nil)
     }()
 
     private init() {

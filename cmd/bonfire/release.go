@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/client"
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
 )
@@ -124,7 +125,7 @@ func releaseCmd(args []string) error {
 	req.Header.Set("Authorization", "Bonfire "+creds.Token)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	var rel appRelease
-	if err := doJSON(req, http.StatusCreated, &rel); err != nil {
+	if err := doJSON(certpin.Client(creds.Pin), req, http.StatusCreated, &rel); err != nil {
 		return err
 	}
 	fmt.Printf("Published: build %d, sha256 %s\n", rel.Build, rel.SHA256)
@@ -137,7 +138,7 @@ func latestRelease(ctx context.Context, creds *client.Credentials, platform stri
 	req, _ := http.NewRequestWithContext(ctx, "GET", creds.HubURL+"/v1/app/latest?platform="+platform, nil)
 	req.Header.Set("Authorization", "Bonfire "+creds.Token)
 	var rel appRelease
-	err := doJSON(req, http.StatusOK, &rel)
+	err := doJSON(certpin.Client(creds.Pin), req, http.StatusOK, &rel)
 	var he *httpError
 	if errors.As(err, &he) && he.status == http.StatusNotFound {
 		return nil, nil
@@ -172,8 +173,8 @@ type httpError struct {
 
 func (e *httpError) Error() string { return fmt.Sprintf("hub: %d %s", e.status, e.msg) }
 
-func doJSON(req *http.Request, want int, out any) error {
-	resp, err := http.DefaultClient.Do(req)
+func doJSON(c *http.Client, req *http.Request, want int, out any) error {
+	resp, err := c.Do(req)
 	if err != nil {
 		return err
 	}

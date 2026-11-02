@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import app.bonfire.net.KindleLink
+import app.bonfire.net.LocalNetwork
 import app.bonfire.net.Pairing
 import app.bonfire.ui.AppRoot
 import app.bonfire.ui.Posture
@@ -29,8 +30,11 @@ class MainActivity : ComponentActivity() {
     /** A session to open ("hubId|machine/env/session"), from a notification. */
     private val warp = mutableStateOf<String?>(null)
     private val posture = mutableStateOf(Posture())
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        (application as BonfireApp).hubs.refreshPush()
+    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
+        val hubs = (application as BonfireApp).hubs
+        if (got[Manifest.permission.POST_NOTIFICATIONS] == true) hubs.refreshPush()
+        // A hub in the local network can be reached now.
+        if (got[LocalNetwork.PERMISSION] == true) hubs.setForeground(true)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,15 +54,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // Ask for notifications once there is a hub to hear from.
+        // Once there is a hub: ask for notifications, and to reach a hub in
+        // the local network.
         lifecycleScope.launch {
             app.hubs.hubs.first { it.isNotEmpty() }
+            val ask = mutableListOf<String>()
             if (Build.VERSION.SDK_INT >= 33 && app.push.available && !app.push.asked &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
                 app.push.asked = true
-                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                ask += Manifest.permission.POST_NOTIFICATIONS
             }
+            if (app.hubs.accounts().any { LocalNetwork.missing(this@MainActivity, it.url, it.pin) }) ask += LocalNetwork.PERMISSION
+            if (ask.isNotEmpty()) askPermissions.launch(ask.toTypedArray())
         }
         setContent {
             BonfireTheme {

@@ -42,6 +42,8 @@ type Credentials struct {
 	HubID     string `json:"hub_id"`
 	MachineID string `json:"machine_id"`
 	Token     string `json:"token"`
+	// The hub's certificate pin, for a self-signed hub.
+	Pin string `json:"pin,omitempty"`
 }
 
 // Home is BONFIRE_HOME or ~/.bonfire.

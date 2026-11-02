@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A hub in a company's or a home network (Android 17). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Updates from the hub (docs/architecture.md §14.3). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

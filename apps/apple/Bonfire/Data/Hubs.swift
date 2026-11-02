@@ -89,6 +89,7 @@ final class Hubs {
     func hub(_ id: String) -> Hub? { hubs.first { $0.id == id } }
 
     private func add(_ a: HubAccount, connect: Bool) {
+        HubTrust.shared.register(url: a.url, pin: a.pin)
         let hub = Hub(account: a, fleet: Self.loadCache(a.hubId))
         // The cache may hold drafts no update will bring again.
         hub.mergeDrafts(Array(hub.fleet.sessions.values), send: false)

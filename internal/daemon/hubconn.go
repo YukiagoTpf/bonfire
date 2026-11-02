@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/version"
@@ -50,7 +51,11 @@ func newHubLink(creds *Credentials, native *stack, log *slog.Logger) *HubLink {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &HubLink{creds: creds, native: native, log: log}
+	h := &HubLink{creds: creds, native: native, log: log}
+	if creds.Pin != "" {
+		h.httpClient = certpin.Client(creds.Pin)
+	}
+	return h
 }
 
 // errFatal ends reconnecting: the hub rejected this machine for good.

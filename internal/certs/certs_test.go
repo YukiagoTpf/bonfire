@@ -78,3 +78,33 @@ func TestFilesReload(t *testing.T) {
 		t.Fatalf("not reloaded: %v", got.Leaf.Subject)
 	}
 }
+
+func TestSelfSigned(t *testing.T) {
+	dir := t.TempDir()
+	s := &Self{Hosts: []string{"10.1.2.3", "hub.lan"}, Dir: dir}
+	if err := s.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.GetCertificate(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(c.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leaf.IPAddresses) != 1 || leaf.IPAddresses[0].String() != "10.1.2.3" || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != "hub.lan" {
+		t.Fatalf("names %v %v", leaf.IPAddresses, leaf.DNSNames)
+	}
+	if st, err := os.Stat(s.keyPath()); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("key file %v %v", st, err)
+	}
+	// Kept: a restart serves the same certificate, so pairings hold.
+	again := &Self{Hosts: []string{"10.9.9.9"}, Dir: dir}
+	if err := again.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if again.Pin() != s.Pin() || s.Pin() == "" {
+		t.Fatalf("pin changed: %s → %s", s.Pin(), again.Pin())
+	}
+}

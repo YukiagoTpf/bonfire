@@ -12,6 +12,9 @@ data_dir = "/var/lib/firelink"
 # "acme": issue and renew a Let's Encrypt certificate over Cloudflare DNS-01
 #         (no web port needed).
 # "files": use cert_file and key_file, reloaded when they change.
+# "self":  a self-signed certificate made on first start, for a hub in a
+#          private network (url may be an address like https://10.0.0.5:8443).
+#          Pairing commands carry its pin; no domain or token needed.
 mode = "acme"
 # A Cloudflare API token with Zone.DNS edit on the domain's zone.
 cloudflare_token_file = "/etc/firelink/cloudflare-token"
@@ -26,6 +29,10 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 #mode = "files"
 #cert_file = "/etc/firelink/cert.pem"
 #key_file = "/etc/firelink/key.pem"
+
+#mode = "self"
+# Default: the host in url; list more names or addresses it is reached at.
+#domains = ["10.0.0.5", "hub.lan"]
 
 [push]
 # Android pushes: a Firebase service account key (Project settings ›

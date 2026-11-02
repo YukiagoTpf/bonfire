@@ -225,3 +225,59 @@ apps/apple/release.sh publish   # 只传到 hub，设备自己更新
 ## 5. 手机上的代理
 
 手机连 hub 是直连还是走代理，取决于代理软件的分流规则。跨境直连可能不稳，建议给 hub 的域名加一条明确的规则（`architecture.md` 第 14.1 节）。
+
+## 6. 内网里单独一个 hub
+
+公司这类网络：hub 放在内网的一台 Linux 服务器上，那个网络里的电脑都连它，数据不出这个网络（`architecture.md` 第 11.1 节）。和第 1 节的区别：
+
+- 不要域名、不要 Cloudflare token，用自签证书（`tls.mode = "self"`），地址可以是内网 IP。
+- 配对命令和二维码里带证书指纹（`-pin sha256:…`），daemon 和 App 只认这张证书（`architecture.md` 第 13.1 节）。
+- 手机在那个网络里、或者开着那个网络的 VPN 时才连得上。第一版不推送。
+
+### 6.1 拿到程序
+
+在开发机上 `make dist`，得到 `dist/<版本>/`：`firelink-linux-amd64`、`bonfire-darwin-arm64`、`bonfire-windows-amd64.exe` 等，还有 `firelink.service`、`config.example.toml` 和 `SHA256SUMS`。传到那个网络里能下载的地方（比如仓库的 Release），下载后用 `shasum -a 256 -c SHA256SUMS` 核对。
+
+### 6.2 hub
+
+```sh
+install -m 755 firelink-linux-amd64 /usr/local/bin/firelink
+useradd --system --home /var/lib/firelink --shell /usr/sbin/nologin firelink
+install -d -m 750 -o root -g firelink /etc/firelink
+install -m 640 -o root -g firelink config.example.toml /etc/firelink/config.toml
+# 编辑 /etc/firelink/config.toml：
+#   name = "work"
+#   url  = "https://10.0.0.5:8443"     # 这台服务器的内网地址
+#   [tls] 只留 mode = "self"（domains 默认就是 url 里的地址）
+install -m 644 firelink.service /etc/systemd/system/firelink.service
+systemctl daemon-reload
+install -d -m 700 -o firelink -g firelink /var/lib/firelink
+sudo -u firelink firelink init -config /etc/firelink/config.toml
+systemctl enable --now firelink
+journalctl -u firelink | grep pin      # 第一次启动生成证书，日志里有指纹
+curl -k https://10.0.0.5:8443/v1/health    # {"ok":true}
+```
+
+- 防火墙在内网里放行这个端口。
+- `/var/lib/firelink/tls/` 里是证书和私钥。备份它；删了就会换一张新证书，所有电脑和手机都要重新配对。
+
+### 6.3 电脑
+
+在 hub 上 `sudo -u firelink firelink kindle machine <名字>`，拿到的命令已经带了指纹：
+
+```sh
+chmod +x bonfire-darwin-arm64
+./bonfire-darwin-arm64 kindle -pin sha256:… https://10.0.0.5:8443 <一次性码>
+./bonfire-darwin-arm64 install
+```
+
+- Linux 一样，用 `bonfire-linux-amd64`；服务器上记得开 linger（第 2 节）。
+- Windows：`bonfire-windows-amd64.exe` 改名成 `bonfire.exe`，把 `bonfire-linux-amd64` 改名成 `bonfire-linux` 放在旁边，再运行同样的 `kindle`、`install`；WSL 用 `bonfire wsl install <发行版>`（第 2.1 节）。
+- 一台电脑只连一个 hub（`architecture.md` 第 11.1 节）。家里的电脑继续连家里的 hub。
+
+### 6.4 手机、平板
+
+- 在 hub 上 `sudo -u firelink firelink kindle device <名字>`，用 App 扫二维码。App 会多出一个 hub，首页每台电脑旁边标出它在哪个 hub。
+- Android 17 起会先问「附近的设备」权限（连内网地址要它），要允许；iOS 第一次连会问「本地网络」，也要允许。
+- 手机上开着别的 VPN 或代理（比如 Clash）时，要让这个内网地址走那个网络的 VPN，或者直连。
+

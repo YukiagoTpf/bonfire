@@ -20,6 +20,8 @@ data class HubAccount(
     val deviceId: String,
     val role: String,
     val token: String,
+    /** The certificate pin of a self-signed hub (docs/architecture.md §13.1). */
+    val pin: String = "",
 )
 
 /**
@@ -38,6 +40,7 @@ class AccountStore(context: Context) {
                 HubAccount(
                     url = o.getString("url"), hubId = o.getString("hub_id"), hubName = o.optString("hub_name"),
                     deviceId = o.getString("device_id"), role = o.optString("role"), token = o.getString("token"),
+                    pin = o.optString("pin"),
                 )
             }
         }.getOrDefault(emptyList())
@@ -48,7 +51,7 @@ class AccountStore(context: Context) {
         for (a in accounts) {
             arr.put(
                 JSONObject().put("url", a.url).put("hub_id", a.hubId).put("hub_name", a.hubName)
-                    .put("device_id", a.deviceId).put("role", a.role).put("token", a.token)
+                    .put("device_id", a.deviceId).put("role", a.role).put("token", a.token).put("pin", a.pin)
             )
         }
         val tmp = File(file.parentFile, file.name + ".tmp")

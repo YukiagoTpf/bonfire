@@ -112,7 +112,7 @@ final class HubLink {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 15
         c.waitsForConnectivity = false
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: HubTrust.shared, delegateQueue: nil)
     }()
 
     init(url: String, token: String, deviceId: String) {

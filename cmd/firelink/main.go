@@ -229,6 +229,13 @@ func tlsConfig(ctx context.Context, cfg *Config, log *slog.Logger) (*tls.Config,
 			return nil, err
 		}
 		return &tls.Config{GetCertificate: f.GetCertificate}, nil
+	case "self":
+		c, err := selfCert(cfg)
+		if err != nil {
+			return nil, err
+		}
+		log.Info("self-signed certificate; pairing codes carry its pin", "pin", c.Pin())
+		return &tls.Config{GetCertificate: c.GetCertificate}, nil
 	}
 	token, err := readSecret(cfg.TLS.CloudflareTokenFile)
 	if err != nil {
@@ -243,6 +250,15 @@ func tlsConfig(ctx context.Context, cfg *Config, log *slog.Logger) (*tls.Config,
 	}
 	go a.Run(ctx)
 	return &tls.Config{GetCertificate: a.GetCertificate}, nil
+}
+
+// selfCert is the hub's self-signed certificate, made the first time.
+func selfCert(cfg *Config) (*certs.Self, error) {
+	c := &certs.Self{Hosts: cfg.TLS.Domains, Dir: filepath.Join(cfg.DataDir, "tls")}
+	if err := c.Ensure(); err != nil {
+		return nil, fmt.Errorf("self-signed certificate: %w", err)
+	}
+	return c, nil
 }
 
 func kindleCmd(args []string) error {
@@ -272,19 +288,28 @@ func kindleCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A self-signed hub: clients trust its certificate by the pin.
+	pinArg, pinParam := "", ""
+	if cfg.TLS.Mode == "self" {
+		c, err := selfCert(cfg)
+		if err != nil {
+			return err
+		}
+		pinArg, pinParam = " -pin "+c.Pin(), "&pin="+c.Pin()
+	}
 	fmt.Printf("Pairing code for %q (%s), valid for %v and once:\n\n", pos[1], pairing.RoleName(role), pairCodeTTL)
 	if role == pb.DeviceRole_DEVICE_ROLE_MACHINE {
-		fmt.Printf("  bonfire kindle %s %s\n", cfg.URL, code)
+		fmt.Printf("  bonfire kindle%s %s %s\n", pinArg, cfg.URL, code)
 		return nil
 	}
-	link := fmt.Sprintf("bonfire://kindle?hub=%s&code=%s", url.QueryEscape(cfg.URL), code)
+	link := fmt.Sprintf("bonfire://kindle?hub=%s&code=%s%s", url.QueryEscape(cfg.URL), code, pinParam)
 	fmt.Println("Scan with the app:")
 	fmt.Println()
 	if qr, err := qrText(link); err == nil {
 		fmt.Print(qr)
 		fmt.Println()
 	}
-	fmt.Printf("  %s\n\nor for the command-line client:\n\n  bonfire kindle -device %s %s\n", link, cfg.URL, code)
+	fmt.Printf("  %s\n\nor for the command-line client:\n\n  bonfire kindle -device%s %s %s\n", link, pinArg, cfg.URL, code)
 	return nil
 }
 

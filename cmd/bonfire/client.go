@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/client"
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
@@ -56,9 +57,13 @@ func clientPath(home string) string { return filepath.Join(home, "client.json") 
 func kindleCmd(args []string) error {
 	fs := flag.NewFlagSet("kindle", flag.ContinueOnError)
 	device := fs.Bool("device", false, "pair the command-line client instead of the machine")
+	pin := fs.String("pin", "", "the certificate pin of a self-signed hub, as firelink kindle prints it")
 	pos, err := parseArgs(fs, args)
 	if err != nil || len(pos) != 2 || strings.TrimSpace(pos[1]) == "" {
-		return errors.New("usage: bonfire kindle [-device] <hub url> <code>")
+		return errors.New("usage: bonfire kindle [-device] [-pin sha256:…] <hub url> <code>")
+	}
+	if *pin != "" && !certpin.Valid(*pin) {
+		return errors.New("-pin is not a pin like sha256:<64 hex digits>")
 	}
 	hubURL, err := pairing.NormalizeURL(pos[0])
 	if err != nil {
@@ -70,7 +75,7 @@ func kindleCmd(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	r, err := pairing.Redeem(ctx, hubURL, pos[1], runtime.GOOS)
+	r, err := pairing.Redeem(ctx, hubURL, pos[1], runtime.GOOS, *pin)
 	if err != nil {
 		return err
 	}
@@ -80,7 +85,7 @@ func kindleCmd(args []string) error {
 		}
 		path := clientPath(home)
 		if err := client.SaveCredentials(path, &client.Credentials{
-			HubURL: hubURL, HubID: r.HubID, HubName: r.HubName, DeviceID: r.DeviceID, Role: r.Role, Token: r.Token,
+			HubURL: hubURL, HubID: r.HubID, HubName: r.HubName, DeviceID: r.DeviceID, Role: r.Role, Token: r.Token, Pin: *pin,
 		}); err != nil {
 			return err
 		}
@@ -91,7 +96,7 @@ func kindleCmd(args []string) error {
 		return errors.New("this is a device code; add -device to pair the command-line client")
 	}
 	path := daemon.CredentialsPath(home)
-	if err := daemon.SaveCredentials(path, &daemon.Credentials{HubURL: hubURL, HubID: r.HubID, MachineID: r.DeviceID, Token: r.Token}); err != nil {
+	if err := daemon.SaveCredentials(path, &daemon.Credentials{HubURL: hubURL, HubID: r.HubID, MachineID: r.DeviceID, Token: r.Token, Pin: *pin}); err != nil {
 		return err
 	}
 	fmt.Printf("Paired this machine with %s (%s) as %s. Restart the daemon to connect.\n", r.HubName, r.HubID, r.DeviceID)
@@ -536,7 +541,7 @@ func uploadFile(ctx context.Context, ref *pb.SessionRef, path string) (*pb.Attac
 		Mime   string `json:"mime"`
 		Size   uint64 `json:"size"`
 	}
-	if err := doJSON(req, http.StatusCreated, &out); err != nil {
+	if err := doJSON(certpin.Client(creds.Pin), req, http.StatusCreated, &out); err != nil {
 		return nil, err
 	}
 	return &pb.Attachment{BlobId: out.BlobID, Name: out.Name, Mime: out.Mime, Size: out.Size}, nil

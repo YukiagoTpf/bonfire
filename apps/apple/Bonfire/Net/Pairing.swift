@@ -1,9 +1,11 @@
 import Foundation
 
-/// A pairing link from a QR code: bonfire://kindle?hub=<url>&code=<code>.
+/// A pairing link from a QR code: bonfire://kindle?hub=<url>&code=<code>,
+/// with &pin=sha256:<hex> for a self-signed hub.
 struct KindleLink: Equatable {
     let hubURL: String
     let code: String
+    var pin: String? = nil
 }
 
 struct PairingError: LocalizedError {
@@ -19,7 +21,16 @@ enum Pairing {
               let code = c.queryItems?.first(where: { $0.name == "code" })?.value?.trimmingCharacters(in: .whitespaces),
               !code.isEmpty
         else { return nil }
-        return KindleLink(hubURL: hub, code: code)
+        let pin = c.queryItems?.first(where: { $0.name == "pin" })?.value
+        if let pin, !isPin(pin) { return nil }
+        return KindleLink(hubURL: hub, code: code, pin: pin)
+    }
+
+    /// sha256:<64 hex digits>, as firelink prints it.
+    static func isPin(_ s: String) -> Bool {
+        guard s.hasPrefix("sha256:") else { return false }
+        let hex = s.dropFirst(7)
+        return hex.count == 64 && hex.allSatisfy(\.isHexDigit)
     }
 
     /// https://host[:port] without a trailing slash, or nil.
@@ -47,10 +58,11 @@ enum Pairing {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(["code": link.code, "platform": HubLink.platform])
+        HubTrust.shared.register(url: link.hubURL, pin: link.pin)
         let data: Data
         let resp: URLResponse
         do {
-            (data, resp) = try await URLSession.shared.data(for: req)
+            (data, resp) = try await HubTrust.session.data(for: req)
         } catch {
             throw PairingError(message: "连不上 hub：\(error.localizedDescription)")
         }
@@ -62,6 +74,6 @@ enum Pairing {
         }
         let r = try JSONDecoder().decode(Reply.self, from: data)
         return HubAccount(url: link.hubURL, hubId: r.hub_id, hubName: r.hub_name ?? "", deviceId: r.device_id,
-                          role: r.role ?? "", token: r.token)
+                          role: r.role ?? "", token: r.token, pin: link.pin)
     }
 }

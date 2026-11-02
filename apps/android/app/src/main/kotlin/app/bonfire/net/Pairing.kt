@@ -10,8 +10,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
-/** A pairing link from a QR code: bonfire://kindle?hub=<url>&code=<code>. */
-data class KindleLink(val hubUrl: String, val code: String)
+/**
+ * A pairing link from a QR code: bonfire://kindle?hub=<url>&code=<code>,
+ * with &pin=sha256:<hex> for a self-signed hub.
+ */
+data class KindleLink(val hubUrl: String, val code: String, val pin: String = "")
 
 object Pairing {
     fun parse(text: String): KindleLink? {
@@ -20,7 +23,9 @@ object Pairing {
         val hub = normalizeUrl(uri.getQueryParameter("hub") ?: return null) ?: return null
         val code = uri.getQueryParameter("code")?.trim().orEmpty()
         if (code.isEmpty()) return null
-        return KindleLink(hub, code)
+        val pin = uri.getQueryParameter("pin").orEmpty()
+        if (pin.isNotEmpty() && !CertPin.valid(pin)) return null
+        return KindleLink(hub, code, pin)
     }
 
     /** https://host[:port] without a trailing slash, or null. */
@@ -46,6 +51,7 @@ object Pairing {
             HubAccount(
                 url = link.hubUrl, hubId = o.getString("hub_id"), hubName = o.optString("hub_name"),
                 deviceId = o.getString("device_id"), role = o.optString("role"), token = o.getString("token"),
+                pin = link.pin,
             )
         }
     }

@@ -2,6 +2,7 @@ package app.bonfire.data
 
 import android.content.Context
 import app.bonfire.BuildConfig
+import app.bonfire.net.CertPin
 import app.bonfire.net.CloseCode
 import app.bonfire.net.HubLink
 import app.bonfire.net.KindleLink
@@ -55,6 +56,12 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         .connectTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private val pinned = mutableMapOf<String, OkHttpClient>()
+
+    /** The client for a hub: for a self-signed one, trusting only its pinned certificate. */
+    @Synchronized
+    fun httpFor(pin: String): OkHttpClient = if (pin.isEmpty()) http else pinned.getOrPut(pin) { CertPin.client(http, pin) }
+
     private class Open(val account: HubAccount, val link: HubLink, val fleet: MutableStateFlow<Fleet>, val jobs: List<Job>)
 
     private val open = linkedMapOf<String, Open>()
@@ -84,7 +91,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         val fleet = MutableStateFlow(loadCache(a.hubId))
         // The cache may hold drafts no update will bring again.
         mergeDrafts(a.hubId, fleet.value.sessions.values, send = false)
-        val link = HubLink(a.url, a.token, a.deviceId, BuildConfig.VERSION_NAME, http, scope) { l ->
+        val link = HubLink(a.url, a.token, a.deviceId, BuildConfig.VERSION_NAME, httpFor(a.pin), scope) { l ->
             // A new connection counts as in the foreground (docs/protocol.md §13.1).
             if (!foreground) l.notify(Envelope(client_state = ClientState(foreground = false)))
             scope.launch { registerPush(l) }
@@ -126,7 +133,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
 
     /** Pairs with a hub; pairing again with the same hub replaces the old login. */
     suspend fun pair(k: KindleLink): HubAccount {
-        val a = Pairing.redeem(http, k)
+        val a = Pairing.redeem(httpFor(k.pin), k)
         stopHub(a.hubId)
         val all = accounts.load().filter { it.hubId != a.hubId } + a
         accounts.save(all)

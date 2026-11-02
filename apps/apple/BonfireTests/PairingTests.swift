@@ -8,6 +8,17 @@ struct PairingTests {
         #expect(k == KindleLink(hubURL: "https://hub.example.com:8443", code: "abc-123"))
     }
 
+    @Test func parsesThePinOfASelfSignedHub() {
+        let pin = "sha256:" + String(repeating: "ab", count: 32)
+        let k = Pairing.parse("bonfire://kindle?hub=https%3A%2F%2F10.1.2.3%3A8443&code=x&pin=\(pin)")
+        #expect(k == KindleLink(hubURL: "https://10.1.2.3:8443", code: "x", pin: pin))
+        #expect(Pairing.parse("bonfire://kindle?hub=https%3A%2F%2F10.1.2.3&code=x&pin=sha256:12") == nil)
+    }
+
+    @Test func pinsByTheCertificateBytes() {
+        #expect(HubTrust.pin(of: Data("abc".utf8)) == "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
     @Test(arguments: [
         "https://hub.example.com",
         "bonfire://warp/x",

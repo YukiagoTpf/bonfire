@@ -9,6 +9,8 @@ struct HubAccount: Codable, Equatable, Identifiable {
     let deviceId: String
     let role: String
     let token: String
+    /// The certificate pin of a self-signed hub (docs/architecture.md §13.1).
+    var pin: String?
 
     var id: String { hubId }
 }

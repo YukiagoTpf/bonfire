@@ -596,6 +596,13 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
   - 手机只在那个网络里能看到它。
   - 这个 hub 的数据不经过别的 hub。
   - 要让别的网络也能看到它，用下面的 hub 串联。
+- **公司 hub（2026-11-02 定，第一版）**：
+  - 公司内网的一台 Linux 服务器上单独跑一个 firelink，用自签证书（第 13.1 节），地址是内网 IP。
+  - 公司的 macOS、Linux、Windows（含 WSL）电脑上的 daemon 都连它。代码和对话记录只留在公司的 hub 上，不经过个人 VPS 上的 hub。
+  - 手机、平板在公司网络里，或者开着公司 VPN 时，直接连公司 hub。App 本来就能同时连好几个 hub，首页每台电脑旁边标出它在哪个 hub。
+  - 第一版不推送：公司服务器上不放推送密钥，在 App 里看。
+  - 不在公司、又没开 VPN 时看不到公司的电脑。以后用 hub 串联补上（第 11.2 节），走 tailcat。
+  - 部署步骤见 `deploy.md` 第 6 节。
 
 ### 11.2 hub 串联（传火）
 
@@ -618,7 +625,12 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 - **随时断掉**：链路由汇聚 hub 发起、持有。`firelink link drop <名字>`（或 App 里 owner 的开关）立刻关掉这条连接，远端 fleet 从客户端消失，远端 hub 退回只服务自己的客户端。
 - **信任和同意**：串联一个 hub，等于汇聚 hub（连同它的客户端）被远端 hub 信任到所授权的范围——远端 hub 不再单独认证终端客户端，而是信任汇聚 hub 这个中继。所以两边的 hub 各自同意：远端 hub 签 token、定范围、能吊销；汇聚 hub 决定连不连、连谁。**只串联你自己运维、或已获对方授权串联的 hub。**
 - **待细化**：串联来的会话的推送走哪条路（汇聚 hub 持有客户端的推送注册，远端 hub 把「该推了」的信号经链路送过来）；额度和 Telegram 的归属；给远端 hub 的授权范围怎么配。
-- **状态**：设计已定，未开发（2026-11-01 用户要求先记文档）。
+- **公司 hub 的预留方案（2026-11-02 用户定）**：
+  - 第一版不做串联，只预留这条路：个人 VPS 上的 hub 当汇聚 hub，公司 hub 当远端 hub，两者之间走 **tailcat**，不走直连 WSS。公司 hub 在内网、没有公网地址，tailcat 打洞不用在公司防火墙上开端口，也不用账号、root 或 TUN。
+  - hublink 跑在隧道转发出来的本地端口上，照样是 TLS：汇聚 hub 按指纹认公司 hub 的自签证书（第 13.1 节），和 daemon 一样。
+  - 公司 hub 签的 `hublink` token 只给它愿意露出去的环境，随时能吊销；汇聚 hub 随时能断。
+  - 推送那时可以由个人 hub 代发，公司服务器上仍不放推送密钥。
+- **状态**：设计已定，未开发（2026-11-01 用户要求先记文档；2026-11-02 定了公司 hub 走 tailcat，第一版先不做）。
 
 ## 12. Windows 和 WSL
 
@@ -666,7 +678,12 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 - **证书**：
   - hub 内置 ACME，用 DNS-01 验证（比如通过 Cloudflare 的 API token）。这样 443 端口被占了也能签证书。
   - 也可以自己提供证书文件。
-- **自签名或内网 CA**：配对的二维码里带证书公钥的指纹，客户端按指纹固定证书。
+- **自签名**（2026-11-02 做了，给内网里的 hub）：
+  - hub 的 `tls.mode = "self"`：第一次启动时生成一张自签证书（ECDSA P-256，20 年），存在数据目录里，以后一直用这张。不要域名，不要 Cloudflare token，地址可以是内网 IP。
+  - 指纹是整张证书（DER）的 SHA-256，写成 `sha256:<64 位十六进制>`。`firelink kindle` 打出来的命令带 `-pin <指纹>`，二维码链接带 `&pin=<指纹>`。
+  - daemon、命令行、两个 App 把指纹和 token 存在一起，连这个 hub 时只认这张证书：不看系统的根证书，也不看证书上的名字和日期。指纹对不上就断开。
+  - 证书换了（删掉数据目录里的 `tls/`）就要全部重新配对。
+  - 系统权限：Android 17 起，连内网地址要「附近的设备」里的本地网络权限（`ACCESS_LOCAL_NETWORK`），App 在配对内网 hub 前、以及启动时发现有内网 hub 时请求；iOS 第一次连内网时系统会问「本地网络」。
 
 ### 13.2 token
 
@@ -688,13 +705,13 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 **加机器：**
 
 1. 在 hub 上运行 `firelink kindle machine "<名字>"`，或者在 App 里点「添加机器」。
-2. 拿到一条命令：`bonfire kindle https://<hub 地址> <一次性码>`。
+2. 拿到一条命令：`bonfire kindle [-pin <证书指纹>] https://<hub 地址> <一次性码>`。自签名的 hub 带 `-pin`（第 13.1 节）。
 3. 在那台机器上运行这条命令。daemon 拿到机器 token，存进 `~/.bonfire/credentials`（权限 0600）。Windows 上用 DPAPI 加密保存。
 
 **加设备：**
 
 1. 在 hub 上运行 `firelink kindle device`，或者在一台已配对的 App 里点「添加设备」，显示一个二维码：`bonfire://kindle?hub=<地址>&code=<一次性码>[&pin=<证书指纹>]`。
-2. 新设备的 App 扫码，调 `POST /v1/pair` 换到自己的 token，存进系统的钥匙串（iOS Keychain、Android Keystore）。
+2. 新设备的 App 扫码，调 `POST /v1/pair` 换到自己的 token，存进系统的钥匙串（iOS Keychain、Android Keystore）。带 `pin` 的，连同指纹一起存（第 13.1 节）。
 
 **一次性码**：
 

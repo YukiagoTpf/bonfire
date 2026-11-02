@@ -1,5 +1,7 @@
 package app.bonfire.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.bonfire.data.Hubs
 import app.bonfire.net.KindleLink
+import app.bonfire.net.LocalNetwork
 import app.bonfire.net.Pairing
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -55,7 +58,7 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
 
     LaunchedEffect(incoming) { if (incoming != null) link = incoming }
 
-    fun pair(k: KindleLink) {
+    fun redeem(k: KindleLink) {
         busy = true
         error = null
         scope.launch {
@@ -63,10 +66,27 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                 hubs.pair(k)
                 onDone()
             } catch (e: Exception) {
-                error = e.message ?: "配对失败"
+                error = if (LocalNetwork.missing(context, k.hubUrl, k.pin)) "要允许 Bonfire 访问本地网络，才能连上内网里的 hub"
+                else e.message ?: "配对失败"
             } finally {
                 busy = false
             }
+        }
+    }
+
+    // A hub in the local network: ask first (Android 17), then pair either way.
+    var asking by remember { mutableStateOf<KindleLink?>(null) }
+    val askLocal = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        asking?.let(::redeem)
+        asking = null
+    }
+
+    fun pair(k: KindleLink) {
+        if (LocalNetwork.missing(context, k.hubUrl, k.pin)) {
+            asking = k
+            askLocal.launch(LocalNetwork.PERMISSION)
+        } else {
+            redeem(k)
         }
     }
 

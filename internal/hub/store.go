@@ -710,6 +710,33 @@ func (s *Store) PushTargets() ([]PushTarget, error) {
 // Ping checks the database.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
+// Machines returns the hub's machines and their environments, as last
+// stored.
+func (s *Store) Machines() ([]*pb.Machine, []*pb.Env, error) {
+	var ms []*pb.Machine
+	var es []*pb.Env
+	for _, kind := range []string{kindMachine, kindEnv} {
+		objs, err := s.Load(kind)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, o := range objs {
+			if kind == kindMachine {
+				m := &pb.Machine{}
+				if proto.Unmarshal(o.Data, m) == nil {
+					ms = append(ms, m)
+				}
+			} else {
+				e := &pb.Env{}
+				if proto.Unmarshal(o.Data, e) == nil {
+					es = append(es, e)
+				}
+			}
+		}
+	}
+	return ms, es, nil
+}
+
 // --- links to remote hubs (hublink.go)
 
 // LinkRow is what the store keeps of a link to a remote hub.

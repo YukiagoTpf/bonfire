@@ -35,6 +35,7 @@ const usage = `usage:
   firelink kindle device <name> [-limited]         pairing code for a phone, tablet or CLI
   firelink devices                                 list paired machines and devices
   firelink release <dist directory>                publish bonfire builds for machines to update to
+  firelink link token|add|list|drop|up ...         chain hubs (firelink link for more)
   firelink revoke <device id>
   firelink version
 
@@ -76,6 +77,8 @@ func main() {
 		err = revokeCmd(args)
 	case "release":
 		err = releaseCmd(args)
+	case "link":
+		err = linkCmd(args)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -219,7 +222,12 @@ func serveCmd(args []string) error {
 		return err
 	}
 	go h.Run(ctx)
-	log.Info("firelink serving", "version", version.Version, "hub", h.ID, "listen", ln.Addr().String(), "tls", cfg.TLS.Mode)
+	links := make([]hub.LinkConfig, 0, len(cfg.Links))
+	for _, l := range cfg.Links {
+		links = append(links, l.hub())
+	}
+	h.RunLinks(ctx, links)
+	log.Info("firelink serving", "version", version.Version, "hub", h.ID, "listen", ln.Addr().String(), "tls", cfg.TLS.Mode, "links", len(links))
 	return hub.Serve(ctx, ln, h.Handler(), tlsCfg, log)
 }
 
@@ -370,7 +378,7 @@ func devicesCmd(args []string) error {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tROLE\tPLATFORM\tLAST SEEN\tSTATUS")
+	fmt.Fprintln(w, "ID\tNAME\tROLE\tPLATFORM\tLAST SEEN\tSTATUS\tREACHES")
 	for _, d := range devs {
 		seen := "never"
 		if d.LastSeen.UnixMilli() > 0 {
@@ -380,9 +388,29 @@ func devicesCmd(args []string) error {
 		if d.Revoked {
 			status = "revoked"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, pairing.RoleName(d.Role), d.Platform, seen, status)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, pairing.RoleName(d.Role), d.Platform, seen, status, reaches(d))
 	}
 	return w.Flush()
+}
+
+// reaches is what a hublink token reaches, in short.
+func reaches(d *hub.Device) string {
+	if d.Role != pb.DeviceRole_DEVICE_ROLE_HUBLINK {
+		return ""
+	}
+	sc, err := hub.ParseLinkScope(d.Scope)
+	if err != nil {
+		return "?"
+	}
+	parts := sc.Envs
+	if sc.All {
+		parts = append([]string{"all"}, parts...)
+	}
+	out := strings.Join(parts, ",")
+	if sc.Limited {
+		out += " (limited)"
+	}
+	return out
 }
 
 func revokeCmd(args []string) error {

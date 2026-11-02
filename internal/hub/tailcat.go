@@ -106,6 +106,16 @@ func startTailcat(ctx context.Context, cfg TailcatConfig, log *slog.Logger) (*ta
 	}
 }
 
+// OpenTailcat runs a tailcat tunnel to a remote hub and returns its local
+// address, for `firelink link add`, and how to close it.
+func OpenTailcat(ctx context.Context, cfg TailcatConfig, log *slog.Logger) (string, func(), error) {
+	fw, err := startTailcat(ctx, cfg, log)
+	if err != nil {
+		return "", nil, err
+	}
+	return fw.addr, fw.stop, nil
+}
+
 // stop ends tailcat: politely, then not.
 func (fw *tailcatForward) stop() {
 	if fw.cmd.Process == nil {

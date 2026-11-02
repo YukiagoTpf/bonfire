@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"time"
+
 	"google.golang.org/protobuf/proto"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
@@ -62,6 +64,10 @@ func (h *Hub) returnToComputer(dev *Device, m *pb.ReturnToComputer) (*pb.Returne
 	}
 	h.mu.Unlock()
 
+	h.mu.Lock()
+	now := h.now()
+	h.quiet[dev.ID] = quiet{since: now, until: now.Add(quietAtComputer)}
+	h.mu.Unlock()
 	out := &pb.ReturnedToComputer{Released: h.letGoTerminal(skey)}
 	for _, id := range ids {
 		err := h.resolve(dev, &pb.ResolveInteraction{
@@ -79,6 +85,30 @@ func (h *Hub) returnToComputer(dev *Device, m *pb.ReturnToComputer) (*pb.Returne
 		out.Focused = true
 	}
 	return out, nil
+}
+
+// How long after "back to the computer" the device that asked gets no
+// "done" pushes: its owner is at the computer (docs/architecture.md §9.1).
+var quietAtComputer = 30 * time.Minute
+
+// atComputer reports whether a device's owner went back to the computer
+// lately.
+func (h *Hub) atComputer(deviceID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	q, ok := h.quiet[deviceID]
+	return ok && h.now().Before(q.until)
+}
+
+// backAtPhone ends the quiet once the app comes to the front again: its
+// owner is back at the phone. The app is in front when it asks, so not
+// in the first minute.
+func (h *Hub) backAtPhone(deviceID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if q, ok := h.quiet[deviceID]; ok && h.now().Sub(q.since) > time.Minute {
+		delete(h.quiet, deviceID)
+	}
 }
 
 // letGoTerminal ends any device's control of a session's terminal now,

@@ -378,7 +378,11 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 	data["text"] = clip(plain(sum.LastText))
 	data["duration_ms"] = strconv.FormatInt(sum.LastTurnDurationMs, 10)
 	dur := time.Duration(sum.LastTurnDurationMs) * time.Millisecond
-	p.send(PushMessage{Data: data, CollapseKey: "t:" + key, TTL: turnTTL}, func(prefs *pb.PushPrefs) bool {
+	p.send(PushMessage{Data: data, CollapseKey: "t:" + key, TTL: turnTTL}, func(t PushTarget) bool {
+		prefs := t.Prefs
+		if p.h.atComputer(t.DeviceID) {
+			return false // its owner went back to the computer (handoff.go)
+		}
 		switch prefs.GetTurnDone() {
 		case pb.TurnDonePush_TURN_DONE_PUSH_NEVER:
 			return false
@@ -464,7 +468,8 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		b, _ := json.Marshal(opts)
 		data["options"] = string(b)
 	}
-	return p.send(PushMessage{Data: data, CollapseKey: "i:" + ix.Id, TTL: cardTTL}, func(prefs *pb.PushPrefs) bool {
+	return p.send(PushMessage{Data: data, CollapseKey: "i:" + ix.Id, TTL: cardTTL}, func(t PushTarget) bool {
+		prefs := t.Prefs
 		return !prefs.GetMuteNeedsYou()
 	})
 }
@@ -482,14 +487,15 @@ func (p *pusher) dismiss(ix *pb.Interaction) {
 			data["by"] = localDeviceID
 		}
 	}
-	p.send(PushMessage{Data: data, CollapseKey: "i:" + ix.Id, TTL: cardTTL}, func(prefs *pb.PushPrefs) bool {
+	p.send(PushMessage{Data: data, CollapseKey: "i:" + ix.Id, TTL: cardTTL}, func(t PushTarget) bool {
+		prefs := t.Prefs
 		return !prefs.GetMuteNeedsYou()
 	})
 }
 
 // send delivers a push to every device that wants it and is not looking at
 // the app, returning to how many.
-func (p *pusher) send(m PushMessage, wants func(*pb.PushPrefs) bool) int {
+func (p *pusher) send(m PushMessage, wants func(t PushTarget) bool) int {
 	h := p.h
 	targets, err := h.store.PushTargets()
 	if err != nil {
@@ -501,7 +507,7 @@ func (p *pusher) send(m PushMessage, wants func(*pb.PushPrefs) bool) int {
 		h.mu.Lock()
 		sender := h.senders[t.Platform]
 		h.mu.Unlock()
-		if sender == nil || !wants(t.Prefs) || h.foreground(t.DeviceID) {
+		if sender == nil || !wants(t) || h.foreground(t.DeviceID) {
 			continue
 		}
 		n++

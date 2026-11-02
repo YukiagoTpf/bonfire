@@ -300,3 +300,32 @@ func TestPushOneNotificationPerSession(t *testing.T) {
 		t.Fatalf("dismiss %v", d)
 	}
 }
+
+func TestNoTurnDoneAtTheComputer(t *testing.T) {
+	r := newPushRig(t, nil)
+	ref := &pb.SessionRef{MachineId: r.dev.ID, EnvId: "native", SessionId: "claude:a"}
+	r.d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_DONE}))
+
+	// Back to the computer from the phone: its turns end unannounced.
+	if _, err := r.returnToComputer(r.phone, &pb.ReturnToComputer{Session: ref}); err != nil {
+		t.Fatal(err)
+	}
+	endTurn(t, r.d, "", "1", 1_000_000)
+	time.Sleep(3 * turnDoneDelay)
+	if k := r.fs.kinds(); len(k) != 0 {
+		t.Fatalf("pushed while at the computer: %v", k)
+	}
+
+	// The app comes to the front a while later: back at the phone.
+	r.backAtPhone(r.phone.ID) // right after asking: still at the computer
+	r.clock.add(2 * time.Minute)
+	r.backAtPhone(r.phone.ID)
+	endTurn(t, r.d, "1", "2", 2_000_000)
+	waitFor(t, "turn push", func() bool { return len(r.fs.kinds()) == 1 })
+
+	// Or half an hour passes.
+	r.returnToComputer(r.phone, &pb.ReturnToComputer{Session: ref})
+	r.clock.add(31 * time.Minute)
+	endTurn(t, r.d, "2", "3", 3_000_000)
+	waitFor(t, "turn push", func() bool { return len(r.fs.kinds()) == 2 })
+}

@@ -139,6 +139,9 @@ func (c *clientConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		h.releaseTerminal(c, r.GetSession(), time.Duration(r.GetAfterSeconds())*time.Second)
 	case *pb.Envelope_ClientState:
 		c.foreground.Store(b.ClientState.GetForeground())
+		if b.ClientState.GetForeground() {
+			h.backAtPhone(c.dev.ID)
+		}
 	}
 }
 

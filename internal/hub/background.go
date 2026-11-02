@@ -53,7 +53,9 @@ func backgroundStart(call, result *pb.Item) *pb.BackgroundTask {
 // notification came, keeping the latest few (running ones first).
 func applyBackground(tasks, started []*pb.BackgroundTask, items []*pb.Item) []*pb.BackgroundTask {
 	out := slices.Clone(tasks)
-	find := func(id string) int { return slices.IndexFunc(out, func(t *pb.BackgroundTask) bool { return t.ToolUseId == id }) }
+	find := func(id string) int {
+		return slices.IndexFunc(out, func(t *pb.BackgroundTask) bool { return t.ToolUseId == id })
+	}
 	for _, t := range started {
 		if i := find(t.ToolUseId); i >= 0 {
 			out[i] = t

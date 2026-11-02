@@ -62,6 +62,10 @@ type Hub struct {
 	sent      map[string]sentEntry   // session + client_msg_id → outcome
 	sendLocks map[string]*sync.Mutex // one SendMessage at a time per session
 
+	// Devices whose owner went back to the computer: no "done" pushes
+	// (handoff.go).
+	quiet map[string]quiet
+
 	// Push senders by platform, and how many devices would get a card's
 	// push.
 	senders  map[pb.PushPlatform]PushSender
@@ -82,6 +86,8 @@ type Hub struct {
 	pmu   sync.Mutex
 	pulls map[string]*blobPull // fetches from machines in flight, by id
 }
+
+type quiet struct{ since, until time.Time }
 
 type session struct {
 	sum    *pb.SessionSummary
@@ -125,6 +131,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		terms:     map[string]*term{},
 		senders:   map[pb.PushPlatform]PushSender{},
 		pulls:     map[string]*blobPull{},
+		quiet:     map[string]quiet{},
 	}
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err

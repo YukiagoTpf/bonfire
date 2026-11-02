@@ -78,3 +78,20 @@ func stateRank(_ s: SessionState) -> Int {
     default: 6
     }
 }
+
+extension Bonfire_V1_Machine {
+    /// Runs an older bonfire than its hub has (docs/architecture.md §14.2).
+    /// One that updates itself gets 40 minutes first: it checks every half
+    /// hour.
+    func isBehind(at now: Date = .now) -> Bool {
+        guard daemonBuild > 0, latestBuild > daemonBuild else { return false }
+        return !updatesItself || now.timeIntervalSince1970 * 1000 - Double(latestAtMs) > 40 * 60 * 1000
+    }
+
+    /// "bonfire build 139 · hub 上有 141" for the machine's menu.
+    var buildLine: String {
+        guard daemonBuild > 0 else { return "bonfire \(daemonVersion)" }
+        let line = "bonfire build \(daemonBuild)"
+        return latestBuild > daemonBuild ? line + " · hub 上有 \(latestBuild)" : line
+    }
+}

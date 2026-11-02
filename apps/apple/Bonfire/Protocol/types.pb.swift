@@ -778,6 +778,20 @@ public nonisolated struct Bonfire_V1_Machine: Sendable {
   /// seen (docs/protocol.md §5.1).
   public var usage: [Bonfire_V1_AgentUsage] = []
 
+  /// The daemon's build number; 0 for a local build (docs/architecture.md
+  /// §14.2).
+  public var daemonBuild: Int64 = 0
+
+  /// The newest bonfire build this hub has for the machine's platform, and
+  /// when it was published; 0 when it has none.
+  public var latestBuild: Int64 = 0
+
+  public var latestAtMs: Int64 = 0
+
+  /// The daemon updates itself from the hub (auto_update is on and it runs
+  /// the installed program), so UpdateMachine can ask it to now.
+  public var updatesItself: Bool = false
+
   /// Fleet revision at which this object last changed.
   public var rev: UInt64 = 0
 
@@ -2252,7 +2266,7 @@ nonisolated extension Bonfire_V1_Refusal: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Machine"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{1}name\0\u{1}online\0\u{3}last_seen_ms\0\u{3}daemon_version\0\u{1}os\0\u{1}arch\0\u{2}\u{2}usage\0\u{2}\u{6}rev\0\u{b}quotas\0\u{c}\u{8}\u{1}")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{1}name\0\u{1}online\0\u{3}last_seen_ms\0\u{3}daemon_version\0\u{1}os\0\u{1}arch\0\u{2}\u{2}usage\0\u{3}daemon_build\0\u{3}latest_build\0\u{3}latest_at_ms\0\u{3}updates_itself\0\u{2}\u{2}rev\0\u{b}quotas\0\u{c}\u{8}\u{1}")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2268,6 +2282,10 @@ nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._
       case 6: try { try decoder.decodeSingularStringField(value: &self.os) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.arch) }()
       case 9: try { try decoder.decodeRepeatedMessageField(value: &self.usage) }()
+      case 10: try { try decoder.decodeSingularInt64Field(value: &self.daemonBuild) }()
+      case 11: try { try decoder.decodeSingularInt64Field(value: &self.latestBuild) }()
+      case 12: try { try decoder.decodeSingularInt64Field(value: &self.latestAtMs) }()
+      case 13: try { try decoder.decodeSingularBoolField(value: &self.updatesItself) }()
       case 15: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
       default: break
       }
@@ -2299,6 +2317,18 @@ nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._
     if !self.usage.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.usage, fieldNumber: 9)
     }
+    if self.daemonBuild != 0 {
+      try visitor.visitSingularInt64Field(value: self.daemonBuild, fieldNumber: 10)
+    }
+    if self.latestBuild != 0 {
+      try visitor.visitSingularInt64Field(value: self.latestBuild, fieldNumber: 11)
+    }
+    if self.latestAtMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.latestAtMs, fieldNumber: 12)
+    }
+    if self.updatesItself != false {
+      try visitor.visitSingularBoolField(value: self.updatesItself, fieldNumber: 13)
+    }
     if self.rev != 0 {
       try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 15)
     }
@@ -2314,6 +2344,10 @@ nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.os != rhs.os {return false}
     if lhs.arch != rhs.arch {return false}
     if lhs.usage != rhs.usage {return false}
+    if lhs.daemonBuild != rhs.daemonBuild {return false}
+    if lhs.latestBuild != rhs.latestBuild {return false}
+    if lhs.latestAtMs != rhs.latestAtMs {return false}
+    if lhs.updatesItself != rhs.updatesItself {return false}
     if lhs.rev != rhs.rev {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

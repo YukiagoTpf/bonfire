@@ -161,6 +161,9 @@ func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		f.focuses <- fs
 		return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
 	}
+	if req.GetUpdateDaemon() != nil {
+		return &pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: &pb.UpdateStarted{Build: 141, Message: "updating to build 141"}}}, nil
+	}
 	if m := req.GetSendMessage(); m != nil {
 		f.sends <- m
 		return &pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}}}, nil
@@ -244,6 +247,12 @@ func newTestHub(t *testing.T) *testHub {
 
 func (th *testHub) connect(t *testing.T) *fakeDaemon {
 	t.Helper()
+	return th.connectWith(t, nil)
+}
+
+// connectWith connects a daemon whose hello edit changes.
+func (th *testHub) connectWith(t *testing.T, edit func(*pb.DaemonHello)) *fakeDaemon {
+	t.Helper()
 	a, b := protocol.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), sends: make(chan *pb.SendMessage, 8), gone: make(chan struct{}),
@@ -260,10 +269,14 @@ func (th *testHub) connect(t *testing.T) *fakeDaemon {
 		cancel()
 		<-f.gone
 	})
-	reply, err := f.conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: &pb.DaemonHello{
+	hello := &pb.DaemonHello{
 		ProtocolVersion: protocol.Version, DaemonVersion: "test", Hostname: "host", Capabilities: []string{protocol.CapTerminal},
 		Envs: []*pb.EnvInfo{{EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "darwin", Arch: "arm64"}},
-	}}})
+	}
+	if edit != nil {
+		edit(hello)
+	}
+	reply, err := f.conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: hello}})
 	if err != nil {
 		t.Fatal(err)
 	}

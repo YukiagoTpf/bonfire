@@ -24,6 +24,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/dist"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
@@ -121,6 +122,33 @@ func (u *Updater) Run(ctx context.Context) {
 	}
 }
 
+// CanUpdate reports whether this process updates itself: a numbered build
+// running as the installed program.
+func (u *Updater) CanUpdate() bool { return u.build > 0 && u.exe != "" }
+
+// Start answers the hub's UpdateDaemon: it looks for a newer build and,
+// if there is one, updates to it in the background, as that takes a while.
+func (u *Updater) Start(ctx context.Context) (*pb.UpdateStarted, error) {
+	if !u.CanUpdate() {
+		return nil, errors.New("this daemon does not update itself")
+	}
+	rel, err := u.latest(ctx, dist.Platform(u.goos, u.goarch))
+	if err != nil {
+		return nil, err
+	}
+	if rel == nil || rel.Build <= u.build {
+		return &pb.UpdateStarted{Message: fmt.Sprintf("up to date (build %d)", u.build)}, nil
+	}
+	go func() {
+		if msg, err := u.Check(context.Background()); err != nil {
+			u.log.Warn("update failed", "err", err)
+		} else {
+			u.log.Info("update asked for by the hub", "result", msg)
+		}
+	}()
+	return &pb.UpdateStarted{Build: rel.Build, Message: fmt.Sprintf("updating to build %d", rel.Build)}, nil
+}
+
 // Check updates to the hub's newest build if it is newer than this one,
 // and says what it did.
 func (u *Updater) Check(ctx context.Context) (string, error) {
@@ -134,7 +162,7 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	if u.build == 0 {
 		return "this is a local build; it does not update itself", nil
 	}
-	if u.exe == "" {
+	if !u.CanUpdate() {
 		return "not running the installed program (bonfire install); not updating", nil
 	}
 	platform := dist.Platform(u.goos, u.goarch)

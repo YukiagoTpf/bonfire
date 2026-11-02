@@ -145,6 +145,20 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 		d.log.Warn("touching device failed", "err", err)
 	}
 
+	build := hello.DaemonBuild
+	var platform string
+	for _, info := range hello.Envs {
+		if info.Os != "" {
+			platform = "bonfire-" + info.Os + "-" + info.Arch
+			break
+		}
+	}
+	if build == 0 && h.releases != nil {
+		// Daemons before build numbers in the hello: find it by version.
+		build = h.releases.BuildOf(platform, hello.DaemonVersion)
+	}
+	latest := h.latestBuilds()
+
 	h.mu.Lock()
 	if old := h.daemons[m]; old != nil && old != d {
 		go old.close(protocol.CloseReplaced, "replaced by a new connection")
@@ -165,6 +179,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 		mach.Name = hello.Hostname
 	}
 	mach.Online, mach.LastSeenMs, mach.DaemonVersion = true, now.UnixMilli(), hello.DaemonVersion
+	mach.DaemonBuild, mach.UpdatesItself = build, protocol.HasCap(hello.Capabilities, protocol.CapUpdate)
 	changed := []proto.Message{mach}
 	seen := map[string]bool{}
 	for _, info := range hello.Envs {
@@ -177,6 +192,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 		}
 		changed = append(changed, h.putEnvLocked(m, info))
 	}
+	setLatest(mach, latest)
 	for _, e := range h.envs {
 		if e.MachineId == m && !seen[e.EnvId] && e.Status != pb.EnvStatus_ENV_STATUS_OFFLINE {
 			e.Status = pb.EnvStatus_ENV_STATUS_OFFLINE

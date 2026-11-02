@@ -7,6 +7,9 @@ import "slices"
 const (
 	// Terminal streams (§9): TerminalOpen and the messages that follow.
 	CapTerminal = "terminal"
+	// Updating itself from the hub (docs/architecture.md §14.2):
+	// UpdateDaemon.
+	CapUpdate = "update"
 )
 
 // HasCap reports whether a capability list contains c.

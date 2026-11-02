@@ -465,6 +465,22 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .returnedToComputer(newValue)}
   }
 
+  public var updateMachine: Bonfire_V1_UpdateMachine {
+    get {
+      if case .updateMachine(let v)? = _storage._body {return v}
+      return Bonfire_V1_UpdateMachine()
+    }
+    set {_uniqueStorage()._body = .updateMachine(newValue)}
+  }
+
+  public var updateStarted: Bonfire_V1_UpdateStarted {
+    get {
+      if case .updateStarted(let v)? = _storage._body {return v}
+      return Bonfire_V1_UpdateStarted()
+    }
+    set {_uniqueStorage()._body = .updateStarted(newValue)}
+  }
+
   public var envUpdate: Bonfire_V1_EnvUpdate {
     get {
       if case .envUpdate(let v)? = _storage._body {return v}
@@ -601,6 +617,14 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .focusSession(newValue)}
   }
 
+  public var updateDaemon: Bonfire_V1_UpdateDaemon {
+    get {
+      if case .updateDaemon(let v)? = _storage._body {return v}
+      return Bonfire_V1_UpdateDaemon()
+    }
+    set {_uniqueStorage()._body = .updateDaemon(newValue)}
+  }
+
   public var terminalFrame: Bonfire_V1_TerminalFrame {
     get {
       if case .terminalFrame(let v)? = _storage._body {return v}
@@ -734,6 +758,8 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case saveDraft(Bonfire_V1_SaveDraft)
     case returnToComputer(Bonfire_V1_ReturnToComputer)
     case returnedToComputer(Bonfire_V1_ReturnedToComputer)
+    case updateMachine(Bonfire_V1_UpdateMachine)
+    case updateStarted(Bonfire_V1_UpdateStarted)
     case envUpdate(Bonfire_V1_EnvUpdate)
     case sessionsReport(Bonfire_V1_SessionsReport)
     case itemsReport(Bonfire_V1_ItemsReport)
@@ -751,6 +777,7 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case readBlob(Bonfire_V1_ReadBlob)
     case blobPart(Bonfire_V1_BlobPart)
     case focusSession(Bonfire_V1_FocusSession)
+    case updateDaemon(Bonfire_V1_UpdateDaemon)
     case terminalFrame(Bonfire_V1_TerminalFrame)
     case terminalState(Bonfire_V1_TerminalState)
     case terminalControl(Bonfire_V1_TerminalControl)
@@ -775,7 +802,7 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{4}A\u{2}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{4}l\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{4}\u{7f}\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{4}k\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0")
 
   fileprivate class _StorageClass {
     var _v: UInt32 = 0
@@ -1470,6 +1497,32 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
             _storage._body = .returnedToComputer(v)
           }
         }()
+        case 272: try {
+          var v: Bonfire_V1_UpdateMachine?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .updateMachine(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .updateMachine(v)
+          }
+        }()
+        case 273: try {
+          var v: Bonfire_V1_UpdateStarted?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .updateStarted(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .updateStarted(v)
+          }
+        }()
         case 400: try {
           var v: Bonfire_V1_EnvUpdate?
           var hadOneofValue = false
@@ -1689,6 +1742,19 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
           if let v = v {
             if hadOneofValue {try decoder.handleConflictingOneOf()}
             _storage._body = .focusSession(v)
+          }
+        }()
+        case 429: try {
+          var v: Bonfire_V1_UpdateDaemon?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .updateDaemon(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .updateDaemon(v)
           }
         }()
         case 600: try {
@@ -2046,6 +2112,14 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
         guard case .returnedToComputer(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 271)
       }()
+      case .updateMachine?: try {
+        guard case .updateMachine(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 272)
+      }()
+      case .updateStarted?: try {
+        guard case .updateStarted(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 273)
+      }()
       case .envUpdate?: try {
         guard case .envUpdate(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 400)
@@ -2113,6 +2187,10 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       case .focusSession?: try {
         guard case .focusSession(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 428)
+      }()
+      case .updateDaemon?: try {
+        guard case .updateDaemon(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 429)
       }()
       case .terminalFrame?: try {
         guard case .terminalFrame(let v)? = _storage._body else { preconditionFailure() }

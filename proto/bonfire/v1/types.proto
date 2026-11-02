@@ -23,6 +23,16 @@ message Machine {
   // The agents' accounts on this machine and their usage limits, as last
   // seen (docs/protocol.md §5.1).
   repeated AgentUsage usage = 9;
+  // The daemon's build number; 0 for a local build (docs/architecture.md
+  // §14.2).
+  int64 daemon_build = 10;
+  // The newest bonfire build this hub has for the machine's platform, and
+  // when it was published; 0 when it has none.
+  int64 latest_build = 11;
+  int64 latest_at_ms = 12;
+  // The daemon updates itself from the hub (auto_update is on and it runs
+  // the installed program), so UpdateMachine can ask it to now.
+  bool updates_itself = 13;
   // Fleet revision at which this object last changed.
   uint64 rev = 15;
 }

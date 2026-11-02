@@ -240,6 +240,9 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `compactions` | 会话摘要 | hub 数 `compacted` 通知条目 |
 | `cost_usd` | 会话摘要 | 这个会话花了多少钱，只有 Pi 报 |
 | `usage` | `Machine` | 每个 agent 的账号和额度（`AgentUsage`），同一台机器上的会话共用。见下面「账号和额度」 |
+| `daemon_build` | `Machine` | daemon 的 build 号，0 是本地编译的。老的 daemon 不报，hub 按 `daemon_version` 在自己存的 bonfire 里查 |
+| `latest_build`、`latest_at_ms` | `Machine` | hub 上这台电脑那个平台最新的 bonfire build 和发布时间，没有是 0。`firelink release` 从别的进程加，hub 每 30 秒重读一次 |
+| `updates_itself` | `Machine` | daemon 会自己更新（开着自动更新、跑的是装好的程序），能接 `UpdateMachine`（第 9.5 节） |
 | `account_id` | 会话摘要 | 这个会话正在用哪个账号（`Account.id`），只有网关会说 |
 
 怎么传：
@@ -598,6 +601,16 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 
 机器离线时回 `env_offline`，什么都不做。
 
+### 9.5 让电脑现在更新
+
+`UpdateMachine{machine_id}`，应答 `UpdateStarted{build, message}`。只有 owner 能发（`architecture.md` 第 14.2 节）。
+
+- hub 向 daemon 发请求 `UpdateDaemon{}`，daemon 问 hub 有没有更新的 build，马上回 `UpdateStarted`：
+  - 有：`build` 是要换的 build，daemon 接着在后台下载、核对、替换、重启，和定时检查一样；
+  - 没有：`build` 为 0，`message` 写「up to date (build N)」。
+- 只有声明了 `update` 能力的 daemon 接这个请求（开着自动更新、跑的是装好的程序）。没声明的回 `unsupported`：`auto_update = false` 的电脑只能在电脑上 `bonfire update`，hub 叫不动。
+- 机器离线回 `env_offline`。
+
 ## 10. 错误码
 
 | code | 含义 |
@@ -628,7 +641,8 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 | 字段 | 说明 |
 | --- | --- |
 | `daemon_version` | |
-| `capabilities` | |
+| `daemon_build` | build 号，本地编译的是 0 |
+| `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节） |
 | `envs[]` | 每个环境的 `env_id`、操作系统、CPU 架构，以及 `host`（`kind: herdr`、版本）、`agents[]`（种类、版本） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。

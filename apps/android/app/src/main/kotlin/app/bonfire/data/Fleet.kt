@@ -9,6 +9,23 @@ import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 
+/**
+ * Runs an older bonfire than its hub has (docs/architecture.md §14.2). One
+ * that updates itself gets 40 minutes first: it checks every half hour.
+ */
+fun Machine.isBehind(now: Long = System.currentTimeMillis()): Boolean {
+    if (daemon_build <= 0 || latest_build <= daemon_build) return false
+    return !updates_itself || now - latest_at_ms > 40 * 60 * 1000L
+}
+
+/** "bonfire build 139 · hub 上有 141" for the machine's menu. */
+val Machine.buildLine: String
+    get() {
+        if (daemon_build <= 0) return "bonfire $daemon_version"
+        val line = "bonfire build $daemon_build"
+        return if (latest_build > daemon_build) "$line · hub 上有 $latest_build" else line
+    }
+
 /** "machine/env/session", the key of a session within one hub. */
 fun SessionRef?.key(): String = "${this?.machine_id}/${this?.env_id}/${this?.session_id}"
 

@@ -34,6 +34,8 @@ message DaemonHello {
   repeated string capabilities = 3;
   string hostname = 4;
   repeated EnvInfo envs = 5;
+  // version.Build: 0 for a local build.
+  int64 daemon_build = 6;
 }
 
 // Where the hub's copy of a session's items ends.
@@ -218,3 +220,9 @@ message WatchLive {
 message FocusSession {
   SessionRef session = 1;
 }
+
+// Hub → daemon request: update bonfire to the hub's newest build now
+// (UpdateMachine). The daemon checks, answers UpdateStarted, and if there
+// is a newer build downloads it and restarts into it. Only daemons with
+// the "update" capability take it.
+message UpdateDaemon {}

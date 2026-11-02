@@ -226,6 +226,12 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		}
 		r, err := h.returnToComputer(c.dev, b.ReturnToComputer)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ReturnedToComputer{ReturnedToComputer: r}}, err)
+	case *pb.Envelope_UpdateMachine:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not update machines")
+		}
+		r, err := h.updateMachine(b.UpdateMachine)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: r}}, err)
 	case *pb.Envelope_RegisterPush:
 		return okReply(h.registerPush(c.dev, b.RegisterPush))
 	case *pb.Envelope_UnregisterPush:

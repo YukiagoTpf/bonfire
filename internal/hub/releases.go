@@ -119,6 +119,23 @@ func (r *Releases) Latest(platform string) (*Release, error) {
 	return all[0], nil
 }
 
+// BuildOf is the build of a platform's release with this version; 0 when
+// the hub no longer has it.
+func (r *Releases) BuildOf(platform, version string) int64 {
+	if !validPlatform(platform) || version == "" {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, _ := r.list(platform)
+	for _, rel := range all {
+		if rel.Version == version {
+			return rel.Build
+		}
+	}
+	return 0
+}
+
 // Package opens a release's package; nil when there is no such release.
 func (r *Releases) Package(platform string, build int64) (*Release, *os.File, error) {
 	if !validPlatform(platform) {

@@ -790,7 +790,9 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 本机 socket | `~/.bonfire/run/daemon.sock` |
 
 - **代理**：遵守 `HTTPS_PROXY` 环境变量。
-- **版本**：daemon 把自己的版本报给 hub。版本和 hub 不匹配时，App 的「设置 › 机器」里会提示（还没做）。
+- **版本**：daemon 把自己的版本和 build 号报给 hub，hub 给每台电脑带上它那个平台最新的 build（`protocol.md` 第 5.1 节）。
+  - 首页电脑标题上标「旧版」：比 hub 上的旧，而且不会自己更新，或者新版发布 40 分钟了还没换上（会自己更新的电脑 30 分钟检查一次）。
+  - 长按电脑标题：看 build 号；owner 设备上，会自己更新的电脑可以「更新到 build N」，不用等下一次检查（`protocol.md` 第 9.5 节）。关了自动更新的电脑 hub 叫不动，只能在电脑上 `bonfire update`。
 - **自动更新**（2026-11-02 做了）：
   - build 号是源码的提交数（`git rev-list --count HEAD`），编译时写进程序，和 App 的 build 号一个算法。`bonfire version` 会显示。
   - hub 像存 App 安装包一样，存 bonfire 各平台的程序（平台名 `bonfire-<系统>-<架构>`，每个平台留最近 3 个）。发布有两种办法：

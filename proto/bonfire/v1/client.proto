@@ -436,6 +436,21 @@ message ReturnedToComputer {
   bool focused = 3;
 }
 
+// Client → hub request, owner devices only: have a machine update bonfire
+// to the hub's newest build now rather than at its next check
+// (docs/architecture.md §14.2). Reply: UpdateStarted.
+message UpdateMachine {
+  string machine_id = 1;
+}
+
+// Reply to UpdateMachine, and the daemon's to UpdateDaemon.
+message UpdateStarted {
+  // The build it is updating to; 0 when it is up to date already.
+  int64 build = 1;
+  // What the daemon says, e.g. "up to date (build 141)".
+  string message = 2;
+}
+
 // ---------------------------------------------------------------------------
 // Push (docs/protocol.md §13)
 

@@ -51,10 +51,14 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
 	upd := NewUpdater(creds, home, cancel, log)
 	st.local.update = upd.Check
+	link := newHubLink(creds, st, log)
+	// With auto_update off, only `bonfire update` on the machine updates it.
 	if cfg.AutoUpdate == nil || *cfg.AutoUpdate {
 		go upd.Run(ctx)
+		if upd.CanUpdate() {
+			link.update = upd.Start
+		}
 	}
-	link := newHubLink(creds, st, log)
 	// WSL distributions this machine follows (docs/architecture.md §12.2).
 	if runtime.GOOS == "windows" {
 		link.remotes = NewWSL(home, log)

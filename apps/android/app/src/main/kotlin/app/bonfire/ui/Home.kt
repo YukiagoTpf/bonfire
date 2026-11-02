@@ -1,9 +1,11 @@
 package app.bonfire.ui
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +57,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -70,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
+import app.bonfire.data.buildLine
+import app.bonfire.data.isBehind
 import app.bonfire.data.key
 import app.bonfire.net.CloseCode
 import app.bonfire.net.HubError
@@ -89,6 +95,7 @@ import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import bonfire.v1.ToolKind
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The answer to a card, or why it did not count. */
 suspend fun answerCard(hubs: Hubs, hubId: String, ixId: String, r: Resolution): String? = try {
@@ -144,6 +151,7 @@ fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     // Sessions under their herdr workspace (docs/features.md §2.2, docs/ui-polish.md U9), and the folded ones.
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("home", Context.MODE_PRIVATE) }
     var byWorkspace by remember { mutableStateOf(prefs.getBoolean("byWorkspace", false)) }
     val folded = remember { mutableStateListOf(*prefs.getStringSet("foldedWorkspaces", emptySet()).orEmpty().toTypedArray()) }
@@ -248,7 +256,13 @@ fun HomeScreen(
                     val unfolded = showEnded[fold] == true || narrowed
                     item(key = "m-$fold") {
                         val envs = h.fleet.envs.values.filter { it.machine_id == m.machine_id }.map { it.env_id to it.status }
-                        MachineHeader(m, envs, running, hubName = if (states.size > 1) h.account.hubName else "", modifier = Modifier.animateItem())
+                        val canUpdate = h.account.role == "owner" && m.online && m.updates_itself && m.latest_build > m.daemon_build
+                        MachineHeader(
+                            m, envs, running, hubName = if (states.size > 1) h.account.hubName else "", modifier = Modifier.animateItem(),
+                            onUpdate = if (canUpdate) {
+                                { scope.launch { Toast.makeText(context, hubs.updateMachine(h.account.hubId, m.machine_id), Toast.LENGTH_LONG).show() } }
+                            } else null,
+                        )
                     }
                     if (sessions.isEmpty()) {
                         item(key = "m-empty-$fold") {
@@ -412,12 +426,28 @@ private fun Banner(text: String, modifier: Modifier = Modifier) {
 
 /** A machine above its card: name, how it is, and what its sessions are doing. */
 @Composable
-private fun MachineHeader(m: Machine, envs: List<Pair<String, EnvStatus>>, running: List<SessionSummary>, hubName: String, modifier: Modifier = Modifier) {
+private fun MachineHeader(
+    m: Machine, envs: List<Pair<String, EnvStatus>>, running: List<SessionSummary>, hubName: String, modifier: Modifier = Modifier,
+    onUpdate: (() -> Unit)? = null,
+) {
     val p = palette
+    // Long press: its bonfire, and updating it now.
+    var menu by remember { mutableStateOf(false) }
     Row(
-        modifier.fillMaxWidth().padding(start = Space.xs, end = Space.xs, top = Space.xxl, bottom = Space.m),
+        modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) }
+            .padding(start = Space.xs, end = Space.xs, top = Space.xxl, bottom = Space.m),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
+        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(m.buildLine) }, onClick = {}, enabled = false)
+            if (onUpdate != null) {
+                DropdownMenuItem(
+                    text = { Text("更新到 build ${m.latest_build}") },
+                    leadingIcon = { Icon(Icons.Rounded.SystemUpdate, null) },
+                    onClick = { menu = false; onUpdate() },
+                )
+            }
+        }
         Icon(Icons.Rounded.Computer, null, tint = if (m.online) p.text else p.textTertiary, modifier = Modifier.size(18.dp))
         Text(m.name, style = MaterialTheme.typography.titleSmall, color = if (m.online) p.text else p.textSecondary, maxLines = 1)
         if (hubName.isNotBlank()) Tag(hubName)
@@ -434,6 +464,7 @@ private fun MachineHeader(m: Machine, envs: List<Pair<String, EnvStatus>>, runni
                 }
             }
         }
+        if (m.isBehind()) Tag("旧版", color = StatePalette.working.text())
         // The accounts' limits, the fullest of each agent's.
         usageGlance(m.usage).takeIf { it.isNotEmpty() }?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -271,6 +271,7 @@ private struct MachineSection: View {
     let hubs: Hubs
 
     @State private var showEnded = false
+    @State private var updateNote: String?
     /// Workspaces folded, by "hub|machine|workspace", one per line.
     @AppStorage("home.foldedWorkspaces") private var folded = ""
 
@@ -314,6 +315,18 @@ private struct MachineSection: View {
                 }
             } header: {
                 MachineHeader(machine: machine, envs: envs, running: running, hubName: multiHub ? hub.name : "")
+                    .contextMenu { machineMenu }
+                    .alert(updateNote ?? "", isPresented: Binding { updateNote != nil } set: { if !$0 { updateNote = nil } }) {}
+            }
+        }
+    }
+
+    /// Long press on a machine: its bonfire, and updating it now.
+    @ViewBuilder private var machineMenu: some View {
+        Text(machine.buildLine)
+        if hub.account.role == "owner", machine.online, machine.updatesItself, machine.latestBuild > machine.daemonBuild {
+            Button("更新到 build \(machine.latestBuild)", systemImage: "arrow.down.circle") {
+                Task { updateNote = await hub.updateMachine(machine.machineID) }
             }
         }
     }
@@ -396,6 +409,7 @@ private struct MachineHeader: View {
             } else {
                 ForEach(envs, id: \.envID) { e in envTag(e) }
             }
+            if machine.isBehind() { Tag("旧版", color: StateTone.working.text) }
             // The accounts' limits, the fullest of each agent's.
             let glance = usageGlance(machine.usage)
             if !glance.isEmpty {

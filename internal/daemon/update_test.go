@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
 )
@@ -191,5 +192,34 @@ func TestUpdateOnWindowsRefreshesTheWindowlessCopy(t *testing.T) {
 	}
 	if p, _ := os.ReadFile(r.exe); !bytes.Equal(p, prog) {
 		t.Fatal("bonfire.exe is not the new build")
+	}
+}
+
+func TestUpdateAskedByTheHub(t *testing.T) {
+	r := newUpdateRig(t, "linux")
+	r.u.build = 11
+	got, err := r.u.Start(context.Background())
+	if err != nil || got.Build != 0 || got.Message != "up to date (build 11)" {
+		t.Fatalf("up to date: %v %v", got, err)
+	}
+
+	// A newer build: the answer comes first, the update after it.
+	r.u.build = 10
+	got, err = r.u.Start(context.Background())
+	if err != nil || got.Build != 11 {
+		t.Fatalf("start %v %v", got, err)
+	}
+	select {
+	case <-r.stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not restart")
+	}
+	if r.program(t) != "new bonfire" {
+		t.Fatalf("program %q", r.program(t))
+	}
+
+	r.u.exe = ""
+	if _, err := r.u.Start(context.Background()); err == nil {
+		t.Fatal("a daemon that does not update itself started an update")
 	}
 }

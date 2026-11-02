@@ -223,6 +223,7 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-t.C:
 			h.sweep()
 			h.closeRevoked()
+			h.refreshBuilds()
 			if h.blobs != nil {
 				h.blobs.Sweep()
 			}

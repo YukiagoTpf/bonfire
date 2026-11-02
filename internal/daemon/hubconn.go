@@ -38,6 +38,9 @@ type HubLink struct {
 	native  *stack
 	remotes *WSL
 	log     *slog.Logger
+	// update answers UpdateDaemon; nil when this daemon does not update
+	// itself, and then it does not say it can.
+	update func(context.Context) (*pb.UpdateStarted, error)
 	// For tests: replaces the dialer's HTTP client.
 	httpClient *http.Client
 }
@@ -173,11 +176,15 @@ func (h *HubLink) hello() *pb.DaemonHello {
 	hello := &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,
 		DaemonVersion:   version.Version,
+		DaemonBuild:     version.BuildNumber(),
 		Hostname:        host,
 		Envs:            append([]*pb.EnvInfo{h.native.info()}, h.remotes.infos()...),
 	}
 	if h.native.terms != nil {
 		hello.Capabilities = append(hello.Capabilities, protocol.CapTerminal)
+	}
+	if h.update != nil {
+		hello.Capabilities = append(hello.Capabilities, protocol.CapUpdate)
 	}
 	return hello
 }
@@ -185,6 +192,17 @@ func (h *HubLink) hello() *pb.DaemonHello {
 // HandleRequest routes the hub's requests by environment
 // (docs/protocol.md §11).
 func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if req.GetUpdateDaemon() != nil {
+		// The machine's, not an environment's.
+		if h.update == nil {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "this daemon does not update itself")
+		}
+		r, err := h.update(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: r}}, nil
+	}
 	if r := h.remoteFor(req); r != nil {
 		return r.call(ctx, req)
 	}

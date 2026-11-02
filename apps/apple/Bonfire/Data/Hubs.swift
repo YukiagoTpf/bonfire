@@ -23,6 +23,23 @@ final class Hub: Identifiable {
         link = HubLink(url: account.url, token: account.token, deviceId: account.deviceId)
     }
 
+    /// Has a machine update bonfire to the hub's newest build now, and says
+    /// how it went (docs/architecture.md §14.2).
+    func updateMachine(_ id: String) async -> String {
+        do {
+            let r = try await link.call(.with { $0.updateMachine = .with { $0.machineID = id } }).updateStarted
+            return r.build > 0 ? "正在更新到 build \(r.build)，一会儿会重新连上" : "已经是最新的了"
+        } catch let e as HubError {
+            switch e.code {
+            case "env_offline": return "那台电脑离线了"
+            case "unsupported": return "这台电脑不会自己更新，要在电脑上运行 bonfire update"
+            default: return e.message.isEmpty ? e.code : e.message
+            }
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// Typed in a session's box: kept here, and sent to the hub a second
     /// after the last key so other devices go on with it; at once when it
     /// was sent or emptied (docs/architecture.md §8.6).

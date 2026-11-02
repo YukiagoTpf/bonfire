@@ -229,7 +229,14 @@ func printFleet(f *client.Fleet) {
 		if m.Online {
 			online = "online"
 		}
-		fmt.Printf("%s  %s  %s  %s/%s  bonfire %s\n", m.Name, m.MachineId, online, m.Os, m.Arch, m.DaemonVersion)
+		build := ""
+		if m.DaemonBuild > 0 {
+			build = fmt.Sprintf(" (build %d)", m.DaemonBuild)
+		}
+		if m.LatestBuild > m.DaemonBuild && m.DaemonBuild > 0 {
+			build += fmt.Sprintf(", build %d on the hub", m.LatestBuild)
+		}
+		fmt.Printf("%s  %s  %s  %s/%s  bonfire %s%s\n", m.Name, m.MachineId, online, m.Os, m.Arch, m.DaemonVersion, build)
 		for _, e := range f.Envs {
 			if e.MachineId == m.MachineId {
 				fmt.Printf("  env %s: %s\n", e.EnvId, enumName(e.Status, "ENV_STATUS_"))

@@ -205,8 +205,10 @@ type DaemonHello struct {
 	Capabilities    []string               `protobuf:"bytes,3,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	Hostname        string                 `protobuf:"bytes,4,opt,name=hostname,proto3" json:"hostname,omitempty"`
 	Envs            []*EnvInfo             `protobuf:"bytes,5,rep,name=envs,proto3" json:"envs,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// version.Build: 0 for a local build.
+	DaemonBuild   int64 `protobuf:"varint,6,opt,name=daemon_build,json=daemonBuild,proto3" json:"daemon_build,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DaemonHello) Reset() {
@@ -272,6 +274,13 @@ func (x *DaemonHello) GetEnvs() []*EnvInfo {
 		return x.Envs
 	}
 	return nil
+}
+
+func (x *DaemonHello) GetDaemonBuild() int64 {
+	if x != nil {
+		return x.DaemonBuild
+	}
+	return 0
 }
 
 // Where the hub's copy of a session's items ends.
@@ -1661,6 +1670,46 @@ func (x *FocusSession) GetSession() *SessionRef {
 	return nil
 }
 
+// Hub → daemon request: update bonfire to the hub's newest build now
+// (UpdateMachine). The daemon checks, answers UpdateStarted, and if there
+// is a newer build downloads it and restarts into it. Only daemons with
+// the "update" capability take it.
+type UpdateDaemon struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateDaemon) Reset() {
+	*x = UpdateDaemon{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateDaemon) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateDaemon) ProtoMessage() {}
+
+func (x *UpdateDaemon) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateDaemon.ProtoReflect.Descriptor instead.
+func (*UpdateDaemon) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{22}
+}
+
 var File_bonfire_v1_daemon_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_daemon_proto_rawDesc = "" +
@@ -1678,13 +1727,14 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\fhost_version\x18\b \x01(\tR\vhostVersion\x12-\n" +
 	"\x06agents\x18\t \x03(\v2\x15.bonfire.v1.AgentInfoR\x06agents\x122\n" +
 	"\tlaunchers\x18\n" +
-	" \x03(\v2\x14.bonfire.v1.LauncherR\tlaunchers\"\xc8\x01\n" +
+	" \x03(\v2\x14.bonfire.v1.LauncherR\tlaunchers\"\xeb\x01\n" +
 	"\vDaemonHello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12%\n" +
 	"\x0edaemon_version\x18\x02 \x01(\tR\rdaemonVersion\x12\"\n" +
 	"\fcapabilities\x18\x03 \x03(\tR\fcapabilities\x12\x1a\n" +
 	"\bhostname\x18\x04 \x01(\tR\bhostname\x12'\n" +
-	"\x04envs\x18\x05 \x03(\v2\x13.bonfire.v1.EnvInfoR\x04envs\"t\n" +
+	"\x04envs\x18\x05 \x03(\v2\x13.bonfire.v1.EnvInfoR\x04envs\x12!\n" +
+	"\fdaemon_build\x18\x06 \x01(\x03R\vdaemonBuild\"t\n" +
 	"\n" +
 	"ItemCursor\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
@@ -1797,7 +1847,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\"@\n" +
 	"\fFocusSession\x120\n" +
-	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession*\xbd\x02\n" +
+	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\"\x0e\n" +
+	"\fUpdateDaemon*\xbd\x02\n" +
 	"\x16InteractionCloseReason\x12(\n" +
 	"$INTERACTION_CLOSE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!INTERACTION_CLOSE_REASON_RESOLVED\x10\x01\x12-\n" +
@@ -1820,7 +1871,7 @@ func file_bonfire_v1_daemon_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(InteractionCloseReason)(0), // 0: bonfire.v1.InteractionCloseReason
 	(*EnvInfo)(nil),             // 1: bonfire.v1.EnvInfo
@@ -1845,41 +1896,42 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*BlobPart)(nil),            // 20: bonfire.v1.BlobPart
 	(*WatchLive)(nil),           // 21: bonfire.v1.WatchLive
 	(*FocusSession)(nil),        // 22: bonfire.v1.FocusSession
-	nil,                         // 23: bonfire.v1.UsageReport.SessionAccountsEntry
-	(EnvStatus)(0),              // 24: bonfire.v1.EnvStatus
-	(*AgentInfo)(nil),           // 25: bonfire.v1.AgentInfo
-	(*Launcher)(nil),            // 26: bonfire.v1.Launcher
-	(HostStatus)(0),             // 27: bonfire.v1.HostStatus
-	(*Item)(nil),                // 28: bonfire.v1.Item
-	(*SessionMeta)(nil),         // 29: bonfire.v1.SessionMeta
-	(*Interaction)(nil),         // 30: bonfire.v1.Interaction
-	(*AgentUsage)(nil),          // 31: bonfire.v1.AgentUsage
-	(*SessionRef)(nil),          // 32: bonfire.v1.SessionRef
-	(*Attachment)(nil),          // 33: bonfire.v1.Attachment
+	(*UpdateDaemon)(nil),        // 23: bonfire.v1.UpdateDaemon
+	nil,                         // 24: bonfire.v1.UsageReport.SessionAccountsEntry
+	(EnvStatus)(0),              // 25: bonfire.v1.EnvStatus
+	(*AgentInfo)(nil),           // 26: bonfire.v1.AgentInfo
+	(*Launcher)(nil),            // 27: bonfire.v1.Launcher
+	(HostStatus)(0),             // 28: bonfire.v1.HostStatus
+	(*Item)(nil),                // 29: bonfire.v1.Item
+	(*SessionMeta)(nil),         // 30: bonfire.v1.SessionMeta
+	(*Interaction)(nil),         // 31: bonfire.v1.Interaction
+	(*AgentUsage)(nil),          // 32: bonfire.v1.AgentUsage
+	(*SessionRef)(nil),          // 33: bonfire.v1.SessionRef
+	(*Attachment)(nil),          // 34: bonfire.v1.Attachment
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
-	24, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
-	25, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
-	26, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
+	25, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
+	26, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
+	27, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
 	1,  // 3: bonfire.v1.DaemonHello.envs:type_name -> bonfire.v1.EnvInfo
 	3,  // 4: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
 	1,  // 5: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
-	27, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
+	28, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
 	6,  // 7: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
-	28, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	29, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
-	30, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	29, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
+	30, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	31, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
 	0,  // 11: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	31, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
-	23, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
-	32, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	28, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	32, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	32, // 17: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
-	33, // 18: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
-	32, // 19: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
-	32, // 20: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	32, // 21: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
+	32, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
+	24, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
+	33, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	29, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	33, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	33, // 17: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
+	34, // 18: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
+	33, // 19: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
+	33, // 20: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	33, // 21: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
 	22, // [22:22] is the sub-list for method output_type
 	22, // [22:22] is the sub-list for method input_type
 	22, // [22:22] is the sub-list for extension type_name
@@ -1899,7 +1951,7 @@ func file_bonfire_v1_daemon_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_daemon_proto_rawDesc), len(file_bonfire_v1_daemon_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

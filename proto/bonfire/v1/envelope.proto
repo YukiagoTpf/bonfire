@@ -80,6 +80,8 @@ message Envelope {
     SaveDraft save_draft = 269;
     ReturnToComputer return_to_computer = 270;
     ReturnedToComputer returned_to_computer = 271;
+    UpdateMachine update_machine = 272;
+    UpdateStarted update_started = 273;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;
@@ -99,6 +101,7 @@ message Envelope {
     ReadBlob read_blob = 426;
     BlobPart blob_part = 427;
     FocusSession focus_session = 428;
+    UpdateDaemon update_daemon = 429;
 
     TerminalFrame terminal_frame = 600;
     TerminalState terminal_state = 601;

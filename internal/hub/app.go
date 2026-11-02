@@ -191,6 +191,9 @@ func (s *server) appPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.log.Info("app release published", "platform", rel.Platform, "build", rel.Build, "version", rel.Version,
 		"commit", rel.Commit, "size", rel.Size, "device", dev.ID)
+	if slices.Contains(DaemonPlatforms, rel.Platform) {
+		s.hub.refreshBuilds()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(rel)

@@ -4,6 +4,7 @@ import android.content.Context
 import app.bonfire.BuildConfig
 import app.bonfire.net.CertPin
 import app.bonfire.net.CloseCode
+import app.bonfire.net.HubError
 import app.bonfire.net.HubLink
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LinkStatus
@@ -21,6 +22,8 @@ import bonfire.v1.SessionRef
 import bonfire.v1.SessionSummary
 import bonfire.v1.Subscribe
 import bonfire.v1.UnregisterPush
+import bonfire.v1.UpdateMachine
+import bonfire.v1.UpdateStarted
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -247,6 +250,21 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     /** Disconnects everything (long in the background; pushes take over). */
     fun suspendLinks() {
         for (o in open.values) o.link.stop()
+    }
+
+    /** Has a machine update bonfire to the hub's newest build now, and says how it went (docs/architecture.md §14.2). */
+    suspend fun updateMachine(hubId: String, machineId: String): String {
+        val link = link(hubId) ?: return "没有连上 hub"
+        return try {
+            val r = link.call(Envelope(update_machine = UpdateMachine(machine_id = machineId))).update_started ?: UpdateStarted()
+            if (r.build > 0) "正在更新到 build ${r.build}，一会儿会重新连上" else "已经是最新的了"
+        } catch (e: HubError) {
+            when (e.code) {
+                "env_offline" -> "那台电脑离线了"
+                "unsupported" -> "这台电脑不会自己更新，要在电脑上运行 bonfire update"
+                else -> e.message ?: e.code
+            }
+        }
     }
 
     suspend fun resolve(hubId: String, interactionId: String, r: Resolution) {

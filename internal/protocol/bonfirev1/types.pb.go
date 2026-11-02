@@ -862,6 +862,16 @@ type Machine struct {
 	// The agents' accounts on this machine and their usage limits, as last
 	// seen (docs/protocol.md §5.1).
 	Usage []*AgentUsage `protobuf:"bytes,9,rep,name=usage,proto3" json:"usage,omitempty"`
+	// The daemon's build number; 0 for a local build (docs/architecture.md
+	// §14.2).
+	DaemonBuild int64 `protobuf:"varint,10,opt,name=daemon_build,json=daemonBuild,proto3" json:"daemon_build,omitempty"`
+	// The newest bonfire build this hub has for the machine's platform, and
+	// when it was published; 0 when it has none.
+	LatestBuild int64 `protobuf:"varint,11,opt,name=latest_build,json=latestBuild,proto3" json:"latest_build,omitempty"`
+	LatestAtMs  int64 `protobuf:"varint,12,opt,name=latest_at_ms,json=latestAtMs,proto3" json:"latest_at_ms,omitempty"`
+	// The daemon updates itself from the hub (auto_update is on and it runs
+	// the installed program), so UpdateMachine can ask it to now.
+	UpdatesItself bool `protobuf:"varint,13,opt,name=updates_itself,json=updatesItself,proto3" json:"updates_itself,omitempty"`
 	// Fleet revision at which this object last changed.
 	Rev           uint64 `protobuf:"varint,15,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -952,6 +962,34 @@ func (x *Machine) GetUsage() []*AgentUsage {
 		return x.Usage
 	}
 	return nil
+}
+
+func (x *Machine) GetDaemonBuild() int64 {
+	if x != nil {
+		return x.DaemonBuild
+	}
+	return 0
+}
+
+func (x *Machine) GetLatestBuild() int64 {
+	if x != nil {
+		return x.LatestBuild
+	}
+	return 0
+}
+
+func (x *Machine) GetLatestAtMs() int64 {
+	if x != nil {
+		return x.LatestAtMs
+	}
+	return 0
+}
+
+func (x *Machine) GetUpdatesItself() bool {
+	if x != nil {
+		return x.UpdatesItself
+	}
+	return false
 }
 
 func (x *Machine) GetRev() uint64 {
@@ -4449,7 +4487,7 @@ var File_bonfire_v1_types_proto protoreflect.FileDescriptor
 const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"\x16bonfire/v1/types.proto\x12\n" +
-	"bonfire.v1\"\x8f\x02\n" +
+	"bonfire.v1\"\x9e\x03\n" +
 	"\aMachine\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x12\n" +
@@ -4460,7 +4498,13 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x0edaemon_version\x18\x05 \x01(\tR\rdaemonVersion\x12\x0e\n" +
 	"\x02os\x18\x06 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\a \x01(\tR\x04arch\x12,\n" +
-	"\x05usage\x18\t \x03(\v2\x16.bonfire.v1.AgentUsageR\x05usage\x12\x10\n" +
+	"\x05usage\x18\t \x03(\v2\x16.bonfire.v1.AgentUsageR\x05usage\x12!\n" +
+	"\fdaemon_build\x18\n" +
+	" \x01(\x03R\vdaemonBuild\x12!\n" +
+	"\flatest_build\x18\v \x01(\x03R\vlatestBuild\x12 \n" +
+	"\flatest_at_ms\x18\f \x01(\x03R\n" +
+	"latestAtMs\x12%\n" +
+	"\x0eupdates_itself\x18\r \x01(\bR\rupdatesItself\x12\x10\n" +
 	"\x03rev\x18\x0f \x01(\x04R\x03revJ\x04\b\b\x10\tR\x06quotas\"\xc1\x01\n" +
 	"\n" +
 	"AgentUsage\x12\x14\n" +

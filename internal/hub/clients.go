@@ -298,7 +298,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.replaceOlder()
 	return &pb.Envelope{Body: &pb.Envelope_Welcome{Welcome: &pb.Welcome{
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
-		Capabilities: []string{protocol.CapTerminal},
+		Capabilities: append([]string{protocol.CapTerminal}, h.summaryCaps()...),
 	}}}, nil
 }
 

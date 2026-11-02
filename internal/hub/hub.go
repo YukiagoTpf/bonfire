@@ -229,6 +229,7 @@ func (h *Hub) Run(ctx context.Context) {
 	go h.runTerminalKeepalives(ctx)
 	go h.runLiveWatches(ctx)
 	go h.runPusher(ctx)
+	go h.runSummaryPusher(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
 	for {

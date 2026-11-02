@@ -14,7 +14,7 @@ import (
 type fcmSender struct{ s *fcm.Sender }
 
 func (f fcmSender) Send(ctx context.Context, t hub.PushTarget, m hub.PushMessage) error {
-	err := f.s.Send(ctx, fcm.Message{Token: t.Token, Data: m.Data, CollapseKey: m.CollapseKey, TTL: m.TTL})
+	err := f.s.Send(ctx, fcm.Message{Token: t.Token, Data: m.Data, CollapseKey: m.CollapseKey, TTL: m.TTL, Normal: m.Normal})
 	if errors.Is(err, fcm.ErrBadToken) {
 		return errors.Join(hub.ErrPushTokenGone, err)
 	}

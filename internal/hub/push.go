@@ -51,6 +51,9 @@ type PushMessage struct {
 	// A newer push with the same key replaces one not delivered yet.
 	CollapseKey string
 	TTL         time.Duration
+	// May wait until the phone is awake (FCM's normal priority): for news
+	// that does not need the phone now.
+	Normal bool
 }
 
 // PushSender delivers pushes on one platform.

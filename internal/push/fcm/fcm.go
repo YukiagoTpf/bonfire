@@ -105,9 +105,12 @@ type Message struct {
 	// A newer message with the same key replaces an undelivered older one.
 	CollapseKey string
 	TTL         time.Duration
+	// Normal priority: delivered when the phone is awake, held while it
+	// dozes. Otherwise high priority, which wakes it.
+	Normal bool
 }
 
-// Send delivers a high-priority data message.
+// Send delivers a data message, high-priority unless m.Normal.
 func (s *Sender) Send(ctx context.Context, m Message) error {
 	err := s.send(ctx, m)
 	var ae *authError
@@ -131,6 +134,9 @@ func (s *Sender) send(ctx context.Context, m Message) error {
 		return err
 	}
 	android := map[string]any{"priority": "high"}
+	if m.Normal {
+		android["priority"] = "normal"
+	}
 	if m.CollapseKey != "" {
 		android["collapse_key"] = m.CollapseKey
 	}

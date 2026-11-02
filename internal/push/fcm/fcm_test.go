@@ -118,6 +118,13 @@ func TestSend(t *testing.T) {
 	if a := msg["android"].(map[string]any); a["priority"] != "high" || a["collapse_key"] != "s1" {
 		t.Fatalf("android %v", a)
 	}
+	// News that can wait does not wake a dozing phone.
+	if err := s.Send(ctx, Message{Token: "dev1", Data: map[string]string{"kind": "summary"}, Normal: true}); err != nil {
+		t.Fatal(err)
+	}
+	if a := f.sent[2]["message"].(map[string]any)["android"].(map[string]any); a["priority"] != "normal" {
+		t.Fatalf("android %v", a)
+	}
 }
 
 func TestSendErrors(t *testing.T) {

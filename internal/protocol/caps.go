@@ -12,6 +12,9 @@ const (
 	CapUpdate = "update"
 	// Port forwarding (§9.6): TunnelOpen and the messages that follow.
 	CapTunnel = "tunnel"
+	// The hub sends summary pushes to Android phones that ask
+	// (PushPrefs.summary, §13.4).
+	CapSummaryPush = "summary_push"
 )
 
 // HasCap reports whether a capability list contains c.

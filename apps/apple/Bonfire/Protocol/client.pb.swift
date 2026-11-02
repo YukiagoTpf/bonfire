@@ -31,6 +31,10 @@ public nonisolated enum Bonfire_V1_DeviceRole: SwiftProtobuf.Enum, Swift.CaseIte
   case owner // = 1
   case limited // = 2
   case machine // = 3
+
+  /// An aggregating hub that chains this one (docs/architecture.md §11.2):
+  /// only /v1/hublink, within the environments its token names.
+  case hublink // = 50
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -43,6 +47,7 @@ public nonisolated enum Bonfire_V1_DeviceRole: SwiftProtobuf.Enum, Swift.CaseIte
     case 1: self = .owner
     case 2: self = .limited
     case 3: self = .machine
+    case 50: self = .hublink
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -53,6 +58,7 @@ public nonisolated enum Bonfire_V1_DeviceRole: SwiftProtobuf.Enum, Swift.CaseIte
     case .owner: return 1
     case .limited: return 2
     case .machine: return 3
+    case .hublink: return 50
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -63,6 +69,7 @@ public nonisolated enum Bonfire_V1_DeviceRole: SwiftProtobuf.Enum, Swift.CaseIte
     .owner,
     .limited,
     .machine,
+    .hublink,
   ]
 
 }
@@ -1519,7 +1526,7 @@ public nonisolated struct Bonfire_V1_ClientState: Sendable {
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_DeviceRole: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0DEVICE_ROLE_UNSPECIFIED\0\u{1}DEVICE_ROLE_OWNER\0\u{1}DEVICE_ROLE_LIMITED\0\u{1}DEVICE_ROLE_MACHINE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0DEVICE_ROLE_UNSPECIFIED\0\u{1}DEVICE_ROLE_OWNER\0\u{1}DEVICE_ROLE_LIMITED\0\u{1}DEVICE_ROLE_MACHINE\0\u{2}/DEVICE_ROLE_HUBLINK\0")
 }
 
 nonisolated extension Bonfire_V1_QueueActionKind: SwiftProtobuf._ProtoNameProviding {

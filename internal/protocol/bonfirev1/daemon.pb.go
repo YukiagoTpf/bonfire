@@ -285,11 +285,14 @@ func (x *DaemonHello) GetDaemonBuild() int64 {
 
 // Where the hub's copy of a session's items ends.
 type ItemCursor struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
-	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	History       string                 `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
-	Cursor        string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	EnvId     string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	History   string                 `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
+	Cursor    string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// On a hub link (docs/protocol.md §11.7): the remote hub's machine. The
+	// other messages on a link name their machine the same way.
+	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -348,6 +351,13 @@ func (x *ItemCursor) GetHistory() string {
 func (x *ItemCursor) GetCursor() string {
 	if x != nil {
 		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ItemCursor) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
 	}
 	return ""
 }
@@ -430,8 +440,10 @@ func (x *DaemonWelcome) GetCursors() []*ItemCursor {
 }
 
 type EnvUpdate struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Env           *EnvInfo               `protobuf:"bytes,1,opt,name=env,proto3" json:"env,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Env   *EnvInfo               `protobuf:"bytes,1,opt,name=env,proto3" json:"env,omitempty"`
+	// Hub links only.
+	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -473,6 +485,13 @@ func (x *EnvUpdate) GetEnv() *EnvInfo {
 	return nil
 }
 
+func (x *EnvUpdate) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
 type DaemonSession struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	SessionId         string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -489,10 +508,17 @@ type DaemonSession struct {
 	HooksAttached     bool                   `protobuf:"varint,12,opt,name=hooks_attached,json=hooksAttached,proto3" json:"hooks_attached,omitempty"`
 	Waiting           bool                   `protobuf:"varint,13,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	// The session was known under this id before (e.g. "pane:w1:p2").
-	RenamedFrom   string `protobuf:"bytes,14,opt,name=renamed_from,json=renamedFrom,proto3" json:"renamed_from,omitempty"`
-	ContinuedBy   string `protobuf:"bytes,15,opt,name=continued_by,json=continuedBy,proto3" json:"continued_by,omitempty"`
-	UpdatedAtMs   int64  `protobuf:"varint,16,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
-	History       string `protobuf:"bytes,17,opt,name=history,proto3" json:"history,omitempty"`
+	RenamedFrom string `protobuf:"bytes,14,opt,name=renamed_from,json=renamedFrom,proto3" json:"renamed_from,omitempty"`
+	ContinuedBy string `protobuf:"bytes,15,opt,name=continued_by,json=continuedBy,proto3" json:"continued_by,omitempty"`
+	UpdatedAtMs int64  `protobuf:"varint,16,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
+	History     string `protobuf:"bytes,17,opt,name=history,proto3" json:"history,omitempty"`
+	// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
+	// the session beyond the host, which a daemon reports otherwise. The
+	// settings as they stand (cost_usd is the total), when it was last seen
+	// there, and the account it is on.
+	Settings      *SessionMeta `protobuf:"bytes,50,opt,name=settings,proto3" json:"settings,omitempty"`
+	SeenAtMs      int64        `protobuf:"varint,51,opt,name=seen_at_ms,json=seenAtMs,proto3" json:"seen_at_ms,omitempty"`
+	AccountId     string       `protobuf:"bytes,52,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -646,11 +672,34 @@ func (x *DaemonSession) GetHistory() string {
 	return ""
 }
 
+func (x *DaemonSession) GetSettings() *SessionMeta {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+func (x *DaemonSession) GetSeenAtMs() int64 {
+	if x != nil {
+		return x.SeenAtMs
+	}
+	return 0
+}
+
+func (x *DaemonSession) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
 // Full list of live sessions in one environment.
 type SessionsReport struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
-	Sessions      []*DaemonSession       `protobuf:"bytes,2,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	EnvId    string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Sessions []*DaemonSession       `protobuf:"bytes,2,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// Hub links only. A remote hub lists ended sessions too, as not running.
+	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -699,6 +748,13 @@ func (x *SessionsReport) GetSessions() []*DaemonSession {
 	return nil
 }
 
+func (x *SessionsReport) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
 type ItemsReport struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	EnvId     string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
@@ -711,7 +767,9 @@ type ItemsReport struct {
 	// The transcript was rewritten; the hub drops its copy and starts over.
 	Rewritten bool `protobuf:"varint,7,opt,name=rewritten,proto3" json:"rewritten,omitempty"`
 	// What these lines say about the session's settings and use.
-	Meta          *SessionMeta `protobuf:"bytes,8,opt,name=meta,proto3" json:"meta,omitempty"`
+	Meta *SessionMeta `protobuf:"bytes,8,opt,name=meta,proto3" json:"meta,omitempty"`
+	// Hub links only.
+	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -802,14 +860,23 @@ func (x *ItemsReport) GetMeta() *SessionMeta {
 	return nil
 }
 
+func (x *ItemsReport) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
 // Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.
 type ItemsAck struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
-	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	History       string                 `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
-	Cursor        string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
-	Resync        bool                   `protobuf:"varint,5,opt,name=resync,proto3" json:"resync,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	EnvId     string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	History   string                 `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
+	Cursor    string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Resync    bool                   `protobuf:"varint,5,opt,name=resync,proto3" json:"resync,omitempty"`
+	// Hub links only.
+	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -879,6 +946,13 @@ func (x *ItemsAck) GetResync() bool {
 	return false
 }
 
+func (x *ItemsAck) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
 type InteractionOpened struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
@@ -936,6 +1010,11 @@ type InteractionClosed struct {
 	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
 	InteractionId string                 `protobuf:"bytes,2,opt,name=interaction_id,json=interactionId,proto3" json:"interaction_id,omitempty"`
 	Reason        InteractionCloseReason `protobuf:"varint,3,opt,name=reason,proto3,enum=bonfire.v1.InteractionCloseReason" json:"reason,omitempty"`
+	// Hub links only: the machine, and who answered on the remote hub and
+	// how.
+	MachineId     string      `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	ResolvedBy    *ResolvedBy `protobuf:"bytes,51,opt,name=resolved_by,json=resolvedBy,proto3" json:"resolved_by,omitempty"`
+	Resolution    *Resolution `protobuf:"bytes,52,opt,name=resolution,proto3" json:"resolution,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -989,6 +1068,27 @@ func (x *InteractionClosed) GetReason() InteractionCloseReason {
 		return x.Reason
 	}
 	return InteractionCloseReason_INTERACTION_CLOSE_REASON_UNSPECIFIED
+}
+
+func (x *InteractionClosed) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+func (x *InteractionClosed) GetResolvedBy() *ResolvedBy {
+	if x != nil {
+		return x.ResolvedBy
+	}
+	return nil
+}
+
+func (x *InteractionClosed) GetResolution() *Resolution {
+	if x != nil {
+		return x.Resolution
+	}
+	return nil
 }
 
 // The pane was viewed in the host on the computer (done → idle without us).
@@ -1734,23 +1834,27 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\fcapabilities\x18\x03 \x03(\tR\fcapabilities\x12\x1a\n" +
 	"\bhostname\x18\x04 \x01(\tR\bhostname\x12'\n" +
 	"\x04envs\x18\x05 \x03(\v2\x13.bonfire.v1.EnvInfoR\x04envs\x12!\n" +
-	"\fdaemon_build\x18\x06 \x01(\x03R\vdaemonBuild\"t\n" +
+	"\fdaemon_build\x18\x06 \x01(\x03R\vdaemonBuild\"\x93\x01\n" +
 	"\n" +
 	"ItemCursor\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x18\n" +
 	"\ahistory\x18\x03 \x01(\tR\ahistory\x12\x16\n" +
-	"\x06cursor\x18\x04 \x01(\tR\x06cursor\"\xc2\x01\n" +
+	"\x06cursor\x18\x04 \x01(\tR\x06cursor\x12\x1d\n" +
+	"\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xc2\x01\n" +
 	"\rDaemonWelcome\x12\x15\n" +
 	"\x06hub_id\x18\x01 \x01(\tR\x05hubId\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x02 \x01(\tR\tmachineId\x12%\n" +
 	"\x0eserver_version\x18\x03 \x01(\tR\rserverVersion\x12\"\n" +
 	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\x120\n" +
-	"\acursors\x18\x05 \x03(\v2\x16.bonfire.v1.ItemCursorR\acursors\"2\n" +
+	"\acursors\x18\x05 \x03(\v2\x16.bonfire.v1.ItemCursorR\acursors\"Q\n" +
 	"\tEnvUpdate\x12%\n" +
-	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\"\xbb\x04\n" +
+	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
+	"\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xad\x05\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -1771,10 +1875,17 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\frenamed_from\x18\x0e \x01(\tR\vrenamedFrom\x12!\n" +
 	"\fcontinued_by\x18\x0f \x01(\tR\vcontinuedBy\x12\"\n" +
 	"\rupdated_at_ms\x18\x10 \x01(\x03R\vupdatedAtMs\x12\x18\n" +
-	"\ahistory\x18\x11 \x01(\tR\ahistory\"^\n" +
+	"\ahistory\x18\x11 \x01(\tR\ahistory\x123\n" +
+	"\bsettings\x182 \x01(\v2\x17.bonfire.v1.SessionMetaR\bsettings\x12\x1c\n" +
+	"\n" +
+	"seen_at_ms\x183 \x01(\x03R\bseenAtMs\x12\x1d\n" +
+	"\n" +
+	"account_id\x184 \x01(\tR\taccountId\"}\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
-	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\"\x89\x02\n" +
+	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x1d\n" +
+	"\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xa8\x02\n" +
 	"\vItemsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
@@ -1785,21 +1896,32 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x06cursor\x18\x05 \x01(\tR\x06cursor\x12&\n" +
 	"\x05items\x18\x06 \x03(\v2\x10.bonfire.v1.ItemR\x05items\x12\x1c\n" +
 	"\trewritten\x18\a \x01(\bR\trewritten\x12+\n" +
-	"\x04meta\x18\b \x01(\v2\x17.bonfire.v1.SessionMetaR\x04meta\"\x8a\x01\n" +
+	"\x04meta\x18\b \x01(\v2\x17.bonfire.v1.SessionMetaR\x04meta\x12\x1d\n" +
+	"\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xa9\x01\n" +
 	"\bItemsAck\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x18\n" +
 	"\ahistory\x18\x03 \x01(\tR\ahistory\x12\x16\n" +
 	"\x06cursor\x18\x04 \x01(\tR\x06cursor\x12\x16\n" +
-	"\x06resync\x18\x05 \x01(\bR\x06resync\"e\n" +
+	"\x06resync\x18\x05 \x01(\bR\x06resync\x12\x1d\n" +
+	"\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"e\n" +
 	"\x11InteractionOpened\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x129\n" +
-	"\vinteraction\x18\x02 \x01(\v2\x17.bonfire.v1.InteractionR\vinteraction\"\x8d\x01\n" +
+	"\vinteraction\x18\x02 \x01(\v2\x17.bonfire.v1.InteractionR\vinteraction\"\x9d\x02\n" +
 	"\x11InteractionClosed\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12%\n" +
 	"\x0einteraction_id\x18\x02 \x01(\tR\rinteractionId\x12:\n" +
-	"\x06reason\x18\x03 \x01(\x0e2\".bonfire.v1.InteractionCloseReasonR\x06reason\"U\n" +
+	"\x06reason\x18\x03 \x01(\x0e2\".bonfire.v1.InteractionCloseReasonR\x06reason\x12\x1d\n" +
+	"\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\x127\n" +
+	"\vresolved_by\x183 \x01(\v2\x16.bonfire.v1.ResolvedByR\n" +
+	"resolvedBy\x126\n" +
+	"\n" +
+	"resolution\x184 \x01(\v2\x16.bonfire.v1.ResolutionR\n" +
+	"resolution\"U\n" +
 	"\bPaneSeen\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
@@ -1902,12 +2024,14 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*AgentInfo)(nil),           // 26: bonfire.v1.AgentInfo
 	(*Launcher)(nil),            // 27: bonfire.v1.Launcher
 	(HostStatus)(0),             // 28: bonfire.v1.HostStatus
-	(*Item)(nil),                // 29: bonfire.v1.Item
-	(*SessionMeta)(nil),         // 30: bonfire.v1.SessionMeta
+	(*SessionMeta)(nil),         // 29: bonfire.v1.SessionMeta
+	(*Item)(nil),                // 30: bonfire.v1.Item
 	(*Interaction)(nil),         // 31: bonfire.v1.Interaction
-	(*AgentUsage)(nil),          // 32: bonfire.v1.AgentUsage
-	(*SessionRef)(nil),          // 33: bonfire.v1.SessionRef
-	(*Attachment)(nil),          // 34: bonfire.v1.Attachment
+	(*ResolvedBy)(nil),          // 32: bonfire.v1.ResolvedBy
+	(*Resolution)(nil),          // 33: bonfire.v1.Resolution
+	(*AgentUsage)(nil),          // 34: bonfire.v1.AgentUsage
+	(*SessionRef)(nil),          // 35: bonfire.v1.SessionRef
+	(*Attachment)(nil),          // 36: bonfire.v1.Attachment
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	25, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
@@ -1917,26 +2041,29 @@ var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	3,  // 4: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
 	1,  // 5: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
 	28, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
-	6,  // 7: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
-	29, // 8: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	30, // 9: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
-	31, // 10: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
-	0,  // 11: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	32, // 12: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
-	24, // 13: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
-	33, // 14: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	29, // 15: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	33, // 16: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	33, // 17: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
-	34, // 18: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
-	33, // 19: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
-	33, // 20: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	33, // 21: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	29, // 7: bonfire.v1.DaemonSession.settings:type_name -> bonfire.v1.SessionMeta
+	6,  // 8: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
+	30, // 9: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
+	29, // 10: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	31, // 11: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	0,  // 12: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
+	32, // 13: bonfire.v1.InteractionClosed.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	33, // 14: bonfire.v1.InteractionClosed.resolution:type_name -> bonfire.v1.Resolution
+	34, // 15: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
+	24, // 16: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
+	35, // 17: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	30, // 18: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	35, // 19: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	35, // 20: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
+	36, // 21: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
+	35, // 22: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
+	35, // 23: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	35, // 24: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }

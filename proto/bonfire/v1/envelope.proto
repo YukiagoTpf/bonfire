@@ -4,6 +4,7 @@ package bonfire.v1;
 
 import "bonfire/v1/client.proto";
 import "bonfire/v1/daemon.proto";
+import "bonfire/v1/hublink.proto";
 import "bonfire/v1/terminal.proto";
 import "bonfire/v1/tunnel.proto";
 import "bonfire/v1/types.proto";
@@ -20,6 +21,7 @@ option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;b
 //   200–399 client connection
 //   400–599 machine connection
 //   600–699 terminal
+//   720–739 hub chaining
 message Envelope {
   // Protocol major version; bumped only for incompatible changes.
   uint32 v = 1;
@@ -124,5 +126,9 @@ message Envelope {
     TunnelData tunnel_data = 642;
     TunnelAck tunnel_ack = 643;
     TunnelClose tunnel_close = 644;
+
+    LinkHello link_hello = 720;
+    LinkMachine link_machine = 721;
+    LinkState link_state = 722;
   }
 }

@@ -32,6 +32,7 @@ const (
 //	200–399 client connection
 //	400–599 machine connection
 //	600–699 terminal
+//	720–739 hub chaining
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Protocol major version; bumped only for incompatible changes.
@@ -130,6 +131,9 @@ type Envelope struct {
 	//	*Envelope_TunnelData
 	//	*Envelope_TunnelAck
 	//	*Envelope_TunnelClose
+	//	*Envelope_LinkHello
+	//	*Envelope_LinkMachine
+	//	*Envelope_LinkState
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1001,6 +1005,33 @@ func (x *Envelope) GetTunnelClose() *TunnelClose {
 	return nil
 }
 
+func (x *Envelope) GetLinkHello() *LinkHello {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LinkHello); ok {
+			return x.LinkHello
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLinkMachine() *LinkMachine {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LinkMachine); ok {
+			return x.LinkMachine
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLinkState() *LinkState {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LinkState); ok {
+			return x.LinkState
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -1361,6 +1392,18 @@ type Envelope_TunnelClose struct {
 	TunnelClose *TunnelClose `protobuf:"bytes,644,opt,name=tunnel_close,json=tunnelClose,proto3,oneof"`
 }
 
+type Envelope_LinkHello struct {
+	LinkHello *LinkHello `protobuf:"bytes,720,opt,name=link_hello,json=linkHello,proto3,oneof"`
+}
+
+type Envelope_LinkMachine struct {
+	LinkMachine *LinkMachine `protobuf:"bytes,721,opt,name=link_machine,json=linkMachine,proto3,oneof"`
+}
+
+type Envelope_LinkState struct {
+	LinkState *LinkState `protobuf:"bytes,722,opt,name=link_state,json=linkState,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -1539,12 +1582,18 @@ func (*Envelope_TunnelAck) isEnvelope_Body() {}
 
 func (*Envelope_TunnelClose) isEnvelope_Body() {}
 
+func (*Envelope_LinkHello) isEnvelope_Body() {}
+
+func (*Envelope_LinkMachine) isEnvelope_Body() {}
+
+func (*Envelope_LinkState) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\xae-\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\xdf.\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -1658,7 +1707,12 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"tunnelData\x127\n" +
 	"\n" +
 	"tunnel_ack\x18\x83\x05 \x01(\v2\x15.bonfire.v1.TunnelAckH\x00R\ttunnelAck\x12=\n" +
-	"\ftunnel_close\x18\x84\x05 \x01(\v2\x17.bonfire.v1.TunnelCloseH\x00R\vtunnelCloseB\x06\n" +
+	"\ftunnel_close\x18\x84\x05 \x01(\v2\x17.bonfire.v1.TunnelCloseH\x00R\vtunnelClose\x127\n" +
+	"\n" +
+	"link_hello\x18\xd0\x05 \x01(\v2\x15.bonfire.v1.LinkHelloH\x00R\tlinkHello\x12=\n" +
+	"\flink_machine\x18\xd1\x05 \x01(\v2\x17.bonfire.v1.LinkMachineH\x00R\vlinkMachine\x127\n" +
+	"\n" +
+	"link_state\x18\xd2\x05 \x01(\v2\x15.bonfire.v1.LinkStateH\x00R\tlinkStateB\x06\n" +
 	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
@@ -1766,6 +1820,9 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*TunnelData)(nil),         // 88: bonfire.v1.TunnelData
 	(*TunnelAck)(nil),          // 89: bonfire.v1.TunnelAck
 	(*TunnelClose)(nil),        // 90: bonfire.v1.TunnelClose
+	(*LinkHello)(nil),          // 91: bonfire.v1.LinkHello
+	(*LinkMachine)(nil),        // 92: bonfire.v1.LinkMachine
+	(*LinkState)(nil),          // 93: bonfire.v1.LinkState
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,  // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -1858,11 +1915,14 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	88, // 87: bonfire.v1.Envelope.tunnel_data:type_name -> bonfire.v1.TunnelData
 	89, // 88: bonfire.v1.Envelope.tunnel_ack:type_name -> bonfire.v1.TunnelAck
 	90, // 89: bonfire.v1.Envelope.tunnel_close:type_name -> bonfire.v1.TunnelClose
-	90, // [90:90] is the sub-list for method output_type
-	90, // [90:90] is the sub-list for method input_type
-	90, // [90:90] is the sub-list for extension type_name
-	90, // [90:90] is the sub-list for extension extendee
-	0,  // [0:90] is the sub-list for field type_name
+	91, // 90: bonfire.v1.Envelope.link_hello:type_name -> bonfire.v1.LinkHello
+	92, // 91: bonfire.v1.Envelope.link_machine:type_name -> bonfire.v1.LinkMachine
+	93, // 92: bonfire.v1.Envelope.link_state:type_name -> bonfire.v1.LinkState
+	93, // [93:93] is the sub-list for method output_type
+	93, // [93:93] is the sub-list for method input_type
+	93, // [93:93] is the sub-list for extension type_name
+	93, // [93:93] is the sub-list for extension extendee
+	0,  // [0:93] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -1872,6 +1932,7 @@ func file_bonfire_v1_envelope_proto_init() {
 	}
 	file_bonfire_v1_client_proto_init()
 	file_bonfire_v1_daemon_proto_init()
+	file_bonfire_v1_hublink_proto_init()
 	file_bonfire_v1_terminal_proto_init()
 	file_bonfire_v1_tunnel_proto_init()
 	file_bonfire_v1_types_proto_init()
@@ -1965,6 +2026,9 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_TunnelData)(nil),
 		(*Envelope_TunnelAck)(nil),
 		(*Envelope_TunnelClose)(nil),
+		(*Envelope_LinkHello)(nil),
+		(*Envelope_LinkMachine)(nil),
+		(*Envelope_LinkState)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

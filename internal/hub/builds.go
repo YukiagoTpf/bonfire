@@ -45,7 +45,8 @@ func (h *Hub) refreshBuilds() {
 	defer h.mu.Unlock()
 	var changed []proto.Message
 	for _, m := range h.machines {
-		if setLatest(m, latest) {
+		// A chained hub's machines update from that hub's builds.
+		if m.HubId == "" && setLatest(m, latest) {
 			changed = append(changed, m)
 		}
 	}
@@ -57,6 +58,12 @@ func (h *Hub) updateMachine(m *pb.UpdateMachine) (*pb.UpdateStarted, error) {
 	h.mu.Lock()
 	d := h.daemons[m.GetMachineId()]
 	can := d != nil && protocol.HasCap(d.caps, protocol.CapUpdate)
+	req := &pb.Envelope{Body: &pb.Envelope_UpdateDaemon{UpdateDaemon: &pb.UpdateDaemon{}}}
+	if d != nil && d.link != nil {
+		// A chained hub's machine: that hub asks it, to that hub's build.
+		can = h.machines[m.GetMachineId()].GetUpdatesItself()
+		req = &pb.Envelope{Body: &pb.Envelope_UpdateMachine{UpdateMachine: &pb.UpdateMachine{MachineId: m.GetMachineId()}}}
+	}
 	h.mu.Unlock()
 	if d == nil {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the machine is offline")
@@ -64,7 +71,7 @@ func (h *Hub) updateMachine(m *pb.UpdateMachine) (*pb.UpdateStarted, error) {
 	if !can {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "this machine does not update itself; update it on the machine")
 	}
-	resp, err := d.call(&pb.Envelope{Body: &pb.Envelope_UpdateDaemon{UpdateDaemon: &pb.UpdateDaemon{}}})
+	resp, err := d.call(req)
 	if err != nil {
 		return nil, err
 	}

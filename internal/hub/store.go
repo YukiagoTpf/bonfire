@@ -83,11 +83,25 @@ CREATE TABLE IF NOT EXISTS push_targets (
   updated_ms INTEGER NOT NULL,
   sandbox INTEGER NOT NULL DEFAULT 0
 );
+-- Links to remote hubs this hub chains (docs/architecture.md §11.2), by
+-- their name in config.toml: dropped or not, and how they went last.
+CREATE TABLE IF NOT EXISTS links (
+  name TEXT PRIMARY KEY,
+  off INTEGER NOT NULL DEFAULT 0,
+  remote_hub_id TEXT NOT NULL DEFAULT '',
+  remote_hub_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  since_ms INTEGER NOT NULL DEFAULT 0
+);
 `
 
 // columns added after a table was first made: table, column, definition.
 var columns = [][3]string{
 	{"push_targets", "sandbox", "INTEGER NOT NULL DEFAULT 0"},
+	// What a hublink token may reach (LinkScope, JSON).
+	{"devices", "scope", "TEXT NOT NULL DEFAULT ''"},
+	{"pair_codes", "scope", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // Object kinds in the fleet feed.
@@ -398,6 +412,22 @@ func (s *Store) AppendItems(skey string, reset bool, items []*pb.Item, turns []*
 	return tx.Commit()
 }
 
+// DeleteStreams drops the items, turns and positions of every session
+// whose key starts with prefix (a machine gone with its hub's link).
+func (s *Store) DeleteStreams(prefix string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"items", "turns", "streams"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE skey LIKE ? ESCAPE '\'`, likePrefix(prefix)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // Items returns items with from <= seq <= to (to 0: open-ended), up to limit.
 func (s *Store) Items(skey string, from, to uint64, limit int) ([]*pb.Item, error) {
 	if to == 0 {
@@ -472,6 +502,8 @@ type Device struct {
 	Created  time.Time
 	LastSeen time.Time
 	Revoked  bool
+	// A hublink token's scope (LinkScope as JSON); empty for the others.
+	Scope string
 }
 
 func hashSecret(s string) []byte {
@@ -488,9 +520,15 @@ func NewSecret() string {
 
 // CreatePairCode stores a one-time code and returns it.
 func (s *Store) CreatePairCode(role pb.DeviceRole, name string, ttl time.Duration) (string, error) {
+	return s.CreateScopedPairCode(role, name, "", ttl)
+}
+
+// CreateScopedPairCode is CreatePairCode for a device with a scope (a
+// hublink token's LinkScope).
+func (s *Store) CreateScopedPairCode(role pb.DeviceRole, name, scope string, ttl time.Duration) (string, error) {
 	code := NewSecret()
-	_, err := s.db.Exec(`INSERT INTO pair_codes (code_hash, role, name, expires_ms) VALUES (?, ?, ?, ?)`,
-		hashSecret(code), int(role), name, time.Now().Add(ttl).UnixMilli())
+	_, err := s.db.Exec(`INSERT INTO pair_codes (code_hash, role, name, expires_ms, scope) VALUES (?, ?, ?, ?, ?)`,
+		hashSecret(code), int(role), name, time.Now().Add(ttl).UnixMilli(), scope)
 	return code, err
 }
 
@@ -508,9 +546,9 @@ func (s *Store) RedeemPairCode(code, platform string) (*Device, string, error) {
 	}
 	defer tx.Rollback()
 	var role int
-	var name string
+	var name, scope string
 	var expires int64
-	err = tx.QueryRow(`SELECT role, name, expires_ms FROM pair_codes WHERE code_hash = ?`, hashSecret(code)).Scan(&role, &name, &expires)
+	err = tx.QueryRow(`SELECT role, name, expires_ms, scope FROM pair_codes WHERE code_hash = ?`, hashSecret(code)).Scan(&role, &name, &expires, &scope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", ErrBadCode
 	}
@@ -526,18 +564,21 @@ func (s *Store) RedeemPairCode(code, platform string) (*Device, string, error) {
 	}
 	token := NewSecret()
 	id := "d" + NewSecret()[:12]
-	if pb.DeviceRole(role) == pb.DeviceRole_DEVICE_ROLE_MACHINE {
+	switch pb.DeviceRole(role) {
+	case pb.DeviceRole_DEVICE_ROLE_MACHINE:
 		id = "m" + NewSecret()[:12]
+	case pb.DeviceRole_DEVICE_ROLE_HUBLINK:
+		id = "l" + NewSecret()[:12]
 	}
 	now := time.Now()
-	if _, err := tx.Exec(`INSERT INTO devices (id, name, role, token_hash, platform, created_ms) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, name, role, hashSecret(token), platform, now.UnixMilli()); err != nil {
+	if _, err := tx.Exec(`INSERT INTO devices (id, name, role, token_hash, platform, created_ms, scope) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, name, role, hashSecret(token), platform, now.UnixMilli(), scope); err != nil {
 		return nil, "", err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, "", err
 	}
-	return &Device{ID: id, Name: name, Role: pb.DeviceRole(role), Platform: platform, Created: now}, token, nil
+	return &Device{ID: id, Name: name, Role: pb.DeviceRole(role), Platform: platform, Created: now, Scope: scope}, token, nil
 }
 
 // DeviceByToken authenticates a token: nil for unknown tokens, ErrRevoked
@@ -546,8 +587,8 @@ func (s *Store) DeviceByToken(token string) (*Device, error) {
 	d := &Device{}
 	var role, revoked int
 	var created, seen int64
-	err := s.db.QueryRow(`SELECT id, name, role, platform, created_ms, last_seen_ms, revoked FROM devices WHERE token_hash = ?`,
-		hashSecret(token)).Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen, &revoked)
+	err := s.db.QueryRow(`SELECT id, name, role, platform, created_ms, last_seen_ms, revoked, scope FROM devices WHERE token_hash = ?`,
+		hashSecret(token)).Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen, &revoked, &d.Scope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -569,7 +610,7 @@ func (s *Store) TouchDevice(id string) error {
 
 // Devices lists paired devices.
 func (s *Store) Devices() ([]*Device, error) {
-	rows, err := s.db.Query(`SELECT id, name, role, platform, created_ms, last_seen_ms, revoked FROM devices ORDER BY created_ms`)
+	rows, err := s.db.Query(`SELECT id, name, role, platform, created_ms, last_seen_ms, revoked, scope FROM devices ORDER BY created_ms`)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +620,7 @@ func (s *Store) Devices() ([]*Device, error) {
 		d := &Device{}
 		var role, revoked int
 		var created, seen int64
-		if err := rows.Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen, &revoked); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen, &revoked, &d.Scope); err != nil {
 			return nil, err
 		}
 		d.Role, d.Created, d.LastSeen, d.Revoked = pb.DeviceRole(role), time.UnixMilli(created), time.UnixMilli(seen), revoked != 0
@@ -668,3 +709,83 @@ func (s *Store) PushTargets() ([]PushTarget, error) {
 
 // Ping checks the database.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+// --- links to remote hubs (hublink.go)
+
+// LinkRow is what the store keeps of a link to a remote hub.
+type LinkRow struct {
+	Name string
+	// Dropped with `firelink link drop`: not connected, its machines gone.
+	Off bool
+	// The hub at the other end, once it said hello.
+	RemoteID   string
+	RemoteName string
+	// How it went last: "connected", "offline", "revoked", ...; with the
+	// error, and since when.
+	Status string
+	Error  string
+	Since  time.Time
+}
+
+// Link returns a link's row; a zero row (with the name) if it has none.
+func (s *Store) Link(name string) (LinkRow, error) {
+	r := LinkRow{Name: name}
+	var off int
+	var since int64
+	err := s.db.QueryRow(`SELECT off, remote_hub_id, remote_hub_name, status, error, since_ms FROM links WHERE name = ?`, name).
+		Scan(&off, &r.RemoteID, &r.RemoteName, &r.Status, &r.Error, &since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, nil
+	}
+	r.Off, r.Since = off != 0, time.UnixMilli(since)
+	return r, err
+}
+
+// Links lists the links the store knows of.
+func (s *Store) Links() ([]LinkRow, error) {
+	rows, err := s.db.Query(`SELECT name, off, remote_hub_id, remote_hub_name, status, error, since_ms FROM links ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LinkRow
+	for rows.Next() {
+		var r LinkRow
+		var off int
+		var since int64
+		if err := rows.Scan(&r.Name, &off, &r.RemoteID, &r.RemoteName, &r.Status, &r.Error, &since); err != nil {
+			return nil, err
+		}
+		r.Off, r.Since = off != 0, time.UnixMilli(since)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SetLinkOff drops a link (off) or brings it back.
+func (s *Store) SetLinkOff(name string, off bool) error {
+	v := 0
+	if off {
+		v = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO links (name, off) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET off = excluded.off`, name, v)
+	return err
+}
+
+// SetLinkStatus records how a link goes. Its time changes with the status
+// only.
+func (s *Store) SetLinkStatus(name, status, errText string) error {
+	_, err := s.db.Exec(`INSERT INTO links (name, status, error, since_ms) VALUES (?, ?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET error = excluded.error,
+		since_ms = CASE WHEN links.status = excluded.status THEN links.since_ms ELSE excluded.since_ms END,
+		status = excluded.status`, name, status, errText, time.Now().UnixMilli())
+	return err
+}
+
+// SetLinkRemote records the hub at the other end of a link.
+func (s *Store) SetLinkRemote(name, hubID, hubName string) error {
+	_, err := s.db.Exec(`INSERT INTO links (name, remote_hub_id, remote_hub_name) VALUES (?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET remote_hub_id = excluded.remote_hub_id, remote_hub_name = excluded.remote_hub_name`,
+		name, hubID, hubName)
+	return err
+}

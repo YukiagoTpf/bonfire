@@ -51,6 +51,9 @@ enum DeviceRole {
   DEVICE_ROLE_OWNER = 1;
   DEVICE_ROLE_LIMITED = 2;
   DEVICE_ROLE_MACHINE = 3;
+  // An aggregating hub that chains this one (docs/architecture.md §11.2):
+  // only /v1/hublink, within the environments its token names.
+  DEVICE_ROLE_HUBLINK = 50;
 }
 
 message Welcome {

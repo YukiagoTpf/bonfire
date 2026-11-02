@@ -792,6 +792,13 @@ public nonisolated struct Bonfire_V1_Machine: Sendable {
   /// the installed program), so UpdateMachine can ask it to now.
   public var updatesItself: Bool = false
 
+  /// Set on an aggregating hub for a machine of a hub chained to it
+  /// (docs/architecture.md §11.2): that hub's id and name. Its machine_id
+  /// is "<hub_id>:<its id there>". Empty for the hub's own machines.
+  public var hubID: String = String()
+
+  public var hubName: String = String()
+
   /// Fleet revision at which this object last changed.
   public var rev: UInt64 = 0
 
@@ -2394,7 +2401,7 @@ nonisolated extension Bonfire_V1_Refusal: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Machine"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{1}name\0\u{1}online\0\u{3}last_seen_ms\0\u{3}daemon_version\0\u{1}os\0\u{1}arch\0\u{2}\u{2}usage\0\u{3}daemon_build\0\u{3}latest_build\0\u{3}latest_at_ms\0\u{3}updates_itself\0\u{2}\u{2}rev\0\u{b}quotas\0\u{c}\u{8}\u{1}")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{1}name\0\u{1}online\0\u{3}last_seen_ms\0\u{3}daemon_version\0\u{1}os\0\u{1}arch\0\u{2}\u{2}usage\0\u{3}daemon_build\0\u{3}latest_build\0\u{3}latest_at_ms\0\u{3}updates_itself\0\u{2}\u{2}rev\0\u{4}#hub_id\0\u{3}hub_name\0\u{b}quotas\0\u{c}\u{8}\u{1}")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2415,6 +2422,8 @@ nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._
       case 12: try { try decoder.decodeSingularInt64Field(value: &self.latestAtMs) }()
       case 13: try { try decoder.decodeSingularBoolField(value: &self.updatesItself) }()
       case 15: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
+      case 50: try { try decoder.decodeSingularStringField(value: &self.hubID) }()
+      case 51: try { try decoder.decodeSingularStringField(value: &self.hubName) }()
       default: break
       }
     }
@@ -2460,6 +2469,12 @@ nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._
     if self.rev != 0 {
       try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 15)
     }
+    if !self.hubID.isEmpty {
+      try visitor.visitSingularStringField(value: self.hubID, fieldNumber: 50)
+    }
+    if !self.hubName.isEmpty {
+      try visitor.visitSingularStringField(value: self.hubName, fieldNumber: 51)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2476,6 +2491,8 @@ nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.latestBuild != rhs.latestBuild {return false}
     if lhs.latestAtMs != rhs.latestAtMs {return false}
     if lhs.updatesItself != rhs.updatesItself {return false}
+    if lhs.hubID != rhs.hubID {return false}
+    if lhs.hubName != rhs.hubName {return false}
     if lhs.rev != rhs.rev {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

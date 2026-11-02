@@ -36,6 +36,10 @@ type daemonConn struct {
 	gen   uint64
 	since time.Time
 	caps  []string
+	// A machine of a chained hub: the link it comes over, and its id
+	// there (hublink.go). Nil for the hub's own machines.
+	link   *uplink
+	remote string
 }
 
 // ServeDaemon runs a machine's connection until it ends.
@@ -67,6 +71,9 @@ func (d *daemonConn) close(code websocketCode, reason string) {
 func (d *daemonConn) notify(ev *pb.Envelope) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
+	if d.link != nil {
+		ev = d.link.toRemote(ev)
+	}
 	if err := d.conn.Notify(ctx, ev); err != nil {
 		d.log.Debug("notify failed", "err", err)
 	}
@@ -77,7 +84,20 @@ func (d *daemonConn) notify(ev *pb.Envelope) {
 func (d *daemonConn) call(req *pb.Envelope) (*pb.Envelope, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	return d.conn.Call(ctx, req)
+	return d.callCtx(ctx, req)
+}
+
+// callCtx sends a request to the machine; over a hub link, with the
+// remote hub's machine ids.
+func (d *daemonConn) callCtx(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if d.link == nil {
+		return d.conn.Call(ctx, req)
+	}
+	reply, err := d.conn.Call(ctx, d.link.toRemote(req))
+	if err != nil {
+		return nil, err
+	}
+	return d.link.fromRemote(reply), nil
 }
 
 func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
@@ -327,6 +347,14 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
 		sum.Waiting = ds.Waiting
+		if m := ds.Settings; m != nil {
+			// A remote hub's word on what a daemon tells otherwise (hub
+			// links, docs/protocol.md §11.7).
+			sum.Model, sum.Effort, sum.PermissionMode, sum.Efforts = m.Model, m.Effort, m.PermissionMode, m.Efforts
+			sum.ContextTokens, sum.ContextWindow, sum.CostUsd = m.ContextTokens, m.ContextWindow, m.CostUsd
+			sum.AccountId = ds.AccountId
+		}
+		sum.SeenAtMs = max(sum.SeenAtMs, ds.SeenAtMs)
 		// A restarted daemon meets every session anew and reports it as
 		// changed now; keep the time of the last real change.
 		if ds.UpdatedAtMs != 0 && (prevAt == 0 || prevStatus != ds.HostStatus) {
@@ -435,6 +463,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		return nil // the next report will not follow, and the daemon resyncs
 	}
 	s.stream, s.fold = st, fold
+	h.kickLinksLocked(skey)
 
 	sum := s.sum
 	before := proto.Clone(sum)

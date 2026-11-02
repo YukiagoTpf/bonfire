@@ -44,8 +44,9 @@ func (h *Hub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("POST /v1/pair", s.pair)
-	mux.HandleFunc("GET /v1/daemon", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, true) })
-	mux.HandleFunc("GET /v1/client", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, false) })
+	mux.HandleFunc("GET /v1/daemon", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, connMachine) })
+	mux.HandleFunc("GET /v1/client", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, connClient) })
+	mux.HandleFunc("GET /v1/hublink", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, connHubLink) })
 	mux.HandleFunc("GET /v1/app/latest", s.appLatest)
 	mux.HandleFunc("GET /v1/app/{platform}/{build}/package", s.appPackage)
 	mux.HandleFunc("POST /v1/app/releases", s.appPublish)
@@ -111,10 +112,30 @@ func jsonError(w http.ResponseWriter, status int, msg string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
-// connect authenticates a WebSocket and serves it as a machine or client.
-// Rejections are close codes, so that apps and daemons know to stop
-// retrying (docs/protocol.md §3.3).
-func (s *server) connect(w http.ResponseWriter, r *http.Request, machine bool) {
+// The kinds of WebSocket connections, each for its own token role.
+type connKind int
+
+const (
+	connClient connKind = iota
+	connMachine
+	connHubLink
+)
+
+// accepts reports whether a token role may open this kind of connection.
+func (k connKind) accepts(r pb.DeviceRole) bool {
+	switch k {
+	case connMachine:
+		return r == pb.DeviceRole_DEVICE_ROLE_MACHINE
+	case connHubLink:
+		return r == pb.DeviceRole_DEVICE_ROLE_HUBLINK
+	}
+	return canAnswer(r)
+}
+
+// connect authenticates a WebSocket and serves it as a machine, a client
+// or a hub chaining this one. Rejections are close codes, so that apps
+// and daemons know to stop retrying (docs/protocol.md §3.3).
+func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) {
 	ip := clientIP(r)
 	if s.fails.blocked(ip) {
 		http.Error(w, "too many attempts", http.StatusTooManyRequests)
@@ -133,7 +154,7 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, machine bool) {
 		s.hub.log.Error("token lookup failed", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
-	case dev == nil || machine != (dev.Role == pb.DeviceRole_DEVICE_ROLE_MACHINE):
+	case dev == nil || !kind.accepts(dev.Role):
 		reject = protocol.CloseAuth
 	}
 	ws, err := websocket.Accept(w, r, nil)
@@ -155,16 +176,21 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, machine bool) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	m := newMeter(protocol.NewWebSocket(ws), s.hub.log.With("device", dev.ID), ip)
-	kind := "client"
-	if machine {
-		kind = "machine"
+	name := "client"
+	switch kind {
+	case connMachine:
+		name = "machine"
 		go keepalive(ctx, ws, m, pingEvery, pingTimeout)
 		err = s.hub.ServeDaemon(ctx, m, dev)
-	} else {
+	case connHubLink:
+		name = "hublink"
+		go keepalive(ctx, ws, m, pingEvery, pingTimeout)
+		err = s.hub.ServeLink(ctx, m, dev)
+	default:
 		go keepalive(ctx, ws, m, appPingEvery, appPingTimeout)
 		err = s.hub.ServeClient(ctx, m, dev)
 	}
-	m.closed(kind, err)
+	m.closed(name, err)
 	ws.CloseNow()
 }
 

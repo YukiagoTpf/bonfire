@@ -581,7 +581,7 @@ func (h *Hub) forward(machineID, envID string, req *pb.Envelope, timeout time.Du
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	out := &pb.Envelope{Body: req.Body}
-	return d.conn.Call(ctx, out)
+	return d.callCtx(ctx, out)
 }
 
 func (h *Hub) forwardSession(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope, error) {

@@ -44,6 +44,9 @@ message ItemCursor {
   string session_id = 2;
   string history = 3;
   string cursor = 4;
+  // On a hub link (docs/protocol.md §11.7): the remote hub's machine. The
+  // other messages on a link name their machine the same way.
+  string machine_id = 50;
 }
 
 message DaemonWelcome {
@@ -60,6 +63,8 @@ message DaemonWelcome {
 
 message EnvUpdate {
   EnvInfo env = 1;
+  // Hub links only.
+  string machine_id = 50;
 }
 
 message DaemonSession {
@@ -81,12 +86,21 @@ message DaemonSession {
   string continued_by = 15;
   int64 updated_at_ms = 16;
   string history = 17;
+  // Hub links only (docs/protocol.md §11.7): what the remote hub knows of
+  // the session beyond the host, which a daemon reports otherwise. The
+  // settings as they stand (cost_usd is the total), when it was last seen
+  // there, and the account it is on.
+  SessionMeta settings = 50;
+  int64 seen_at_ms = 51;
+  string account_id = 52;
 }
 
 // Full list of live sessions in one environment.
 message SessionsReport {
   string env_id = 1;
   repeated DaemonSession sessions = 2;
+  // Hub links only. A remote hub lists ended sessions too, as not running.
+  string machine_id = 50;
 }
 
 message ItemsReport {
@@ -101,6 +115,8 @@ message ItemsReport {
   bool rewritten = 7;
   // What these lines say about the session's settings and use.
   SessionMeta meta = 8;
+  // Hub links only.
+  string machine_id = 50;
 }
 
 // Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.
@@ -110,6 +126,8 @@ message ItemsAck {
   string history = 3;
   string cursor = 4;
   bool resync = 5;
+  // Hub links only.
+  string machine_id = 50;
 }
 
 message InteractionOpened {
@@ -131,6 +149,11 @@ message InteractionClosed {
   string env_id = 1;
   string interaction_id = 2;
   InteractionCloseReason reason = 3;
+  // Hub links only: the machine, and who answered on the remote hub and
+  // how.
+  string machine_id = 50;
+  ResolvedBy resolved_by = 51;
+  Resolution resolution = 52;
 }
 
 // The pane was viewed in the host on the computer (done → idle without us).

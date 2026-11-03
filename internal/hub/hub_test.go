@@ -118,11 +118,13 @@ type fakeDaemon struct {
 	termReply  func(*pb.TerminalOpen) *pb.TerminalState
 	watches    chan *pb.WatchLive
 	focuses    chan *pb.FocusSession
-	// Files: what the hub put here (by blob id), what this machine keeps
-	// for the hub to read, and how many parts it read.
-	put   map[string][]byte
-	kept  map[string][]byte
-	reads int
+	// Files: what the hub put here (by blob id) and for which session,
+	// what this machine keeps for the hub to read, and how many parts it
+	// read.
+	put    map[string][]byte
+	putFor map[string]string
+	kept   map[string][]byte
+	reads  int
 	// Tunnels: what the hub opened, and what it passed on.
 	tunnelOpens chan *pb.TunnelOpen
 	tunnelEvs   chan *pb.Envelope
@@ -165,6 +167,7 @@ func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		id := p.File.BlobId + "/" + p.File.Name
+		f.putFor[p.File.BlobId] = p.Session.GetSessionId()
 		if p.Offset == 0 {
 			f.put[id] = nil
 		}
@@ -310,7 +313,7 @@ func (th *testHub) connectDev(t *testing.T, dev *Device, edit func(*pb.DaemonHel
 	f := &fakeDaemon{resolves: make(chan *pb.ResolveInteraction, 8), acks: make(chan *pb.ItemsAck, 64), sends: make(chan *pb.SendMessage, 8), gone: make(chan struct{}),
 		termOpens: make(chan *pb.TerminalOpen, 16), termEvents: make(chan *pb.Envelope, 64), watches: make(chan *pb.WatchLive, 64),
 		focuses: make(chan *pb.FocusSession, 8), tunnelOpens: make(chan *pb.TunnelOpen, 8), tunnelEvs: make(chan *pb.Envelope, 64),
-		put: map[string][]byte{}, kept: map[string][]byte{}}
+		put: map[string][]byte{}, putFor: map[string]string{}, kept: map[string][]byte{}}
 	go func() {
 		th.ServeDaemon(ctx, a, dev)
 		close(f.gone)

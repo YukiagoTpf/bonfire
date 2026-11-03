@@ -688,6 +688,12 @@ public nonisolated struct Bonfire_V1_StartSession: Sendable {
 
   public var permissionMode: String = String()
 
+  /// Files for the first message, uploaded beforehand with POST
+  /// /v1/uploads?env=… (docs/protocol.md §3.4); sent with the prompt once
+  /// the agent is ready. Only to machines whose LauncherList says
+  /// takes_files.
+  public var attachments: [Bonfire_V1_Attachment] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1065,6 +1071,10 @@ public nonisolated struct Bonfire_V1_LauncherList: Sendable {
   // methods supported on all messages.
 
   public var launchers: [Bonfire_V1_Launcher] = []
+
+  /// The machine takes files with the first message
+  /// (StartSession.attachments); older daemons would drop them.
+  public var takesFiles: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2516,7 +2526,7 @@ nonisolated extension Bonfire_V1_ItemFullRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StartSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2534,6 +2544,7 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       case 8: try { try decoder.decodeSingularStringField(value: &self.model) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self.effort) }()
       case 10: try { try decoder.decodeSingularStringField(value: &self.permissionMode) }()
+      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
       default: break
       }
     }
@@ -2570,6 +2581,9 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     if !self.permissionMode.isEmpty {
       try visitor.visitSingularStringField(value: self.permissionMode, fieldNumber: 10)
     }
+    if !self.attachments.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.attachments, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2584,6 +2598,7 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     if lhs.model != rhs.model {return false}
     if lhs.effort != rhs.effort {return false}
     if lhs.permissionMode != rhs.permissionMode {return false}
+    if lhs.attachments != rhs.attachments {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3236,7 +3251,7 @@ nonisolated extension Bonfire_V1_ListLaunchers: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Bonfire_V1_LauncherList: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".LauncherList"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}launchers\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}launchers\0\u{3}takes_files\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3245,6 +3260,7 @@ nonisolated extension Bonfire_V1_LauncherList: SwiftProtobuf.Message, SwiftProto
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.launchers) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.takesFiles) }()
       default: break
       }
     }
@@ -3254,11 +3270,15 @@ nonisolated extension Bonfire_V1_LauncherList: SwiftProtobuf.Message, SwiftProto
     if !self.launchers.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.launchers, fieldNumber: 1)
     }
+    if self.takesFiles != false {
+      try visitor.visitSingularBoolField(value: self.takesFiles, fieldNumber: 2)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_LauncherList, rhs: Bonfire_V1_LauncherList) -> Bool {
     if lhs.launchers != rhs.launchers {return false}
+    if lhs.takesFiles != rhs.takesFiles {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

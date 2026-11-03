@@ -250,7 +250,7 @@ func TestHookCommand(t *testing.T) {
 func TestFirstPromptCommands(t *testing.T) {
 	r := newActionRig(t)
 	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
-	r.act.firstPrompt(r.ctx, "claude:s1", "w1:p1", []string{"/model --reasoning=high"}, "run the tests")
+	r.act.firstPrompt(r.ctx, "claude:s1", "w1:p1", []string{"/model --reasoning=high"}, "run the tests", nil)
 	log := r.host.sentLog()
 	if len(log) != 2 || log[0] != "prompt w1:p1 /model --reasoning=high" || !strings.HasPrefix(log[1], "prompt w1:p1 run the tests") {
 		t.Fatalf("typed %q", log)

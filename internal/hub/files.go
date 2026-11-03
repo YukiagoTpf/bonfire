@@ -49,9 +49,18 @@ func (h *Hub) hasSession(ref *pb.SessionRef) bool {
 	return h.sessions[sessionKey(ref)] != nil
 }
 
+// envOnline tells whether an environment is there to take a file.
+func (h *Hub) envOnline(machineID, envID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.envOnlineLocked(machineID, envID)
+}
+
 // upload takes a file for a session: the raw body, its type in
 // Content-Type, the session and the name in the query. It answers once the
-// file is on the machine.
+// file is on the machine. With env=<machine>/<env> instead of a session,
+// the file is for the first message of a session not started yet
+// (StartSession.attachments); only owners start sessions.
 func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	dev := s.authenticate(w, r)
 	if dev == nil {
@@ -67,8 +76,23 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	ref := splitKey(q.Get("session"))
-	if !h.hasSession(ref) {
+	var ref *pb.SessionRef
+	if env := q.Get("env"); env != "" && q.Get("session") == "" {
+		if dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			jsonError(w, http.StatusForbidden, "this device may not start sessions")
+			return
+		}
+		machine, envID, _ := strings.Cut(env, "/")
+		if !validID(machine) || !validID(envID) {
+			jsonError(w, http.StatusBadRequest, "bad env")
+			return
+		}
+		if !h.envOnline(machine, envID) {
+			jsonError(w, http.StatusServiceUnavailable, "the environment is offline")
+			return
+		}
+		ref = &pb.SessionRef{MachineId: machine, EnvId: envID}
+	} else if ref = splitKey(q.Get("session")); !h.hasSession(ref) {
 		jsonError(w, http.StatusNotFound, "no such session")
 		return
 	}

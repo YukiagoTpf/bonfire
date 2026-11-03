@@ -148,6 +148,39 @@ func TestSendMessageWithAttachments(t *testing.T) {
 	}
 }
 
+// Files for the first message come before the session has an inbox: they
+// wait in the start folder and move into the session's when it is ready.
+func TestFirstPromptWithAttachments(t *testing.T) {
+	r := newActionRig(t)
+	r.env.files = NewFiles(t.TempDir())
+	if !r.act.ListLaunchers().GetTakesFiles() {
+		t.Fatal("a machine with an inbox takes files with the first message")
+	}
+	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
+	data := []byte("pdf")
+	pdf := &pb.Attachment{BlobId: agent.BlobID(data), Name: "spec.pdf", Mime: "application/pdf", Size: uint64(len(data))}
+	if _, err := r.env.files.Put(&pb.PutFile{Session: &pb.SessionRef{EnvId: "native"}, File: pdf, Data: data, Last: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(r.env.files.home, "inbox", startDir, pdf.BlobId, "spec.pdf")); err != nil {
+		t.Fatalf("waits in the start folder: %v", err)
+	}
+	r.act.firstPrompt(r.ctx, "claude:s1", "w1:p1", nil, "看这个", []*pb.Attachment{pdf})
+	p, err := r.env.files.Inbox("claude:s1", pdf)
+	if err != nil {
+		t.Fatalf("moved into the session's inbox: %v", err)
+	}
+	log := r.host.sentLog()
+	if last := log[len(log)-1]; !strings.HasPrefix(last, "prompt w1:p1 看这个\n\n附件：\n- "+p+"（application/pdf") {
+		t.Fatalf("typed %q", log)
+	}
+
+	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{EnvId: "native", Cwd: "/home/me/proj", Launcher: "claude",
+		Attachments: []*pb.Attachment{{BlobId: "../../etc"}}}); protocol.CodeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("a bad file id: %v", err)
+	}
+}
+
 func TestShareFile(t *testing.T) {
 	home := t.TempDir()
 	src := filepath.Join(t.TempDir(), "report final.pdf")

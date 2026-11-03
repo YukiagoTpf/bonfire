@@ -29,6 +29,7 @@ import (
 // nothing.
 //
 //	<home>/inbox/<agent>-<session>/<blob id>/<name>   sent from a phone
+//	<home>/inbox/new/<blob id>/<name>                  for a session to start
 //	<home>/blobs/<blob id>.<ext>                       images in transcripts
 //	<home>/shared/<blob id>/<name>                     sent to the phone
 type Files struct {
@@ -54,8 +55,16 @@ func (f *Files) inbox() string  { return filepath.Join(f.home, "inbox") }
 func (f *Files) cache() string  { return filepath.Join(f.home, "blobs") }
 func (f *Files) shared() string { return filepath.Join(f.home, "shared") }
 
-// sessionDir names a session's inbox: "claude:4f1c…" → "claude-4f1c2a9b".
+// startDir holds files sent for the first message of a session not
+// started yet, until it starts (Adopt).
+const startDir = "new"
+
+// sessionDir names a session's inbox: "claude:4f1c…" → "claude-4f1c2a9b";
+// no session yet: startDir.
 func sessionDir(sessionID string) string {
+	if sessionID == "" {
+		return startDir
+	}
 	kind, id, _ := strings.Cut(sessionID, ":")
 	if len(id) > 8 {
 		id = id[:8]
@@ -157,6 +166,27 @@ func (f *Files) Inbox(sessionID string, a *pb.Attachment) (string, error) {
 		return "", protocol.Errorf(protocol.CodeNotFound, "%s is not on this machine; send it again", a.GetName())
 	}
 	return p, nil
+}
+
+// Adopt moves files sent before a session started into its inbox; those
+// not there are left for Inbox to report.
+func (f *Files) Adopt(sessionID string, atts []*pb.Attachment) {
+	if f == nil || sessionID == "" {
+		return
+	}
+	for _, a := range atts {
+		if !protocol.ValidBlobID(a.GetBlobId()) {
+			continue
+		}
+		src := filepath.Join(f.inbox(), startDir, a.GetBlobId())
+		dst := filepath.Join(f.inbox(), sessionDir(sessionID), a.GetBlobId())
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		if os.MkdirAll(filepath.Dir(dst), 0o700) == nil {
+			os.Rename(src, dst)
+		}
+	}
 }
 
 // Keep stores the images read from a transcript that are not kept yet.

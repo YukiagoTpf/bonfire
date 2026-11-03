@@ -228,6 +228,11 @@ message StartSession {
   string model = 8;
   string effort = 9;
   string permission_mode = 10;
+  // Files for the first message, uploaded beforehand with POST
+  // /v1/uploads?env=… (docs/protocol.md §3.4); sent with the prompt once
+  // the agent is ready. Only to machines whose LauncherList says
+  // takes_files.
+  repeated Attachment attachments = 11;
 }
 
 // Not used: files go up with POST /v1/uploads and are sent as attachments.
@@ -363,6 +368,9 @@ message ListLaunchers {
 
 message LauncherList {
   repeated Launcher launchers = 1;
+  // The machine takes files with the first message
+  // (StartSession.attachments); older daemons would drop them.
+  bool takes_files = 2;
 }
 
 // ---------------------------------------------------------------------------

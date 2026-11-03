@@ -374,6 +374,7 @@ func (a *Actions) ListLaunchers() *pb.LauncherList {
 			out.Launchers = append(out.Launchers, &pb.Launcher{Name: l.Name, Agent: l.Agent, Description: l.Description})
 		}
 	}
+	out.TakesFiles = a.env.files != nil
 	return out
 }
 
@@ -402,6 +403,11 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	for _, opt := range []string{m.GetModel(), m.GetEffort(), m.GetPermissionMode()} {
 		if !launchOption(opt) {
 			return nil, protocol.Errorf(protocol.CodeInvalid, "bad option %q", opt)
+		}
+	}
+	for _, at := range m.GetAttachments() {
+		if !protocol.ValidBlobID(at.GetBlobId()) {
+			return nil, protocol.Errorf(protocol.CodeInvalid, "bad file id")
 		}
 	}
 	// The session ref is "<agent>:<id>"; resuming wants the agent's own id.
@@ -446,8 +452,8 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		a.env.expectPane(paneID, l.Name)
 	}
 	a.env.Kick()
-	if p := m.GetPrompt(); p != "" || len(spec.AfterStart) > 0 {
-		go a.firstPrompt(context.WithoutCancel(ctx), sid, paneID, spec.AfterStart, p)
+	if p, atts := m.GetPrompt(), m.GetAttachments(); p != "" || len(atts) > 0 || len(spec.AfterStart) > 0 {
+		go a.firstPrompt(context.WithoutCancel(ctx), sid, paneID, spec.AfterStart, p, atts)
 	}
 	return &pb.SessionSummary{
 		Ref:   &pb.SessionRef{EnvId: a.env.ID, SessionId: sid},
@@ -513,10 +519,10 @@ func (a *Actions) openTab(ctx context.Context, cwd, workspace string, env map[st
 
 // firstPrompt waits until the new agent shows an empty prompt box, then
 // types the commands that set what no launch argument could, and sends the
-// first message. Dialogs on the way (folder trust) are answered by the user
-// through their cards. Without a session id up front (Codex), the session
-// is found by its pane.
-func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []string, text string) {
+// first message with its files. Dialogs on the way (folder trust) are
+// answered by the user through their cards. Without a session id up front
+// (Codex), the session is found by its pane.
+func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []string, text string, atts []*pb.Attachment) {
 	ctx, cancel := context.WithTimeout(ctx, firstPromptWait)
 	defer cancel()
 	for {
@@ -534,10 +540,13 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []
 					time.Sleep(time.Second) // let it answer before the next
 					continue
 				}
-				if text == "" {
+				if text == "" && len(atts) == 0 {
 					return
 				}
-				_, err := a.SendMessage(ctx, &pb.SendMessage{Session: &pb.SessionRef{EnvId: a.env.ID, SessionId: sid}, Text: text, ClientMsgId: "first-" + sid})
+				// Sent before the session had an inbox (docs/features.md §4.2).
+				a.env.files.Adopt(sid, atts)
+				_, err := a.SendMessage(ctx, &pb.SendMessage{Session: &pb.SessionRef{EnvId: a.env.ID, SessionId: sid},
+					Text: text, Attachments: atts, ClientMsgId: "first-" + sid})
 				if err != nil {
 					a.log.Warn("first prompt not sent", "session", sid, "err", err)
 				}

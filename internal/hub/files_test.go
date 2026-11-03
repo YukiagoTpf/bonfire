@@ -80,7 +80,7 @@ func TestUploadAndFetch(t *testing.T) {
 	srv := httptest.NewServer(th.Handler())
 	t.Cleanup(srv.Close)
 	s := &appTestServer{url: srv.URL, tokens: map[pb.DeviceRole]string{}}
-	for _, role := range []pb.DeviceRole{pb.DeviceRole_DEVICE_ROLE_OWNER, pb.DeviceRole_DEVICE_ROLE_MACHINE} {
+	for _, role := range []pb.DeviceRole{pb.DeviceRole_DEVICE_ROLE_OWNER, pb.DeviceRole_DEVICE_ROLE_LIMITED, pb.DeviceRole_DEVICE_ROLE_MACHINE} {
 		code, _ := th.store.CreatePairCode(role, role.String(), time.Minute)
 		_, token, err := th.store.RedeemPairCode(code, "test")
 		if err != nil {
@@ -115,6 +115,32 @@ func TestUploadAndFetch(t *testing.T) {
 	d.mu.Unlock()
 	if !bytes.Equal(onMachine, photo) {
 		t.Fatalf("the machine got %d bytes, want %d", len(onMachine), len(photo))
+	}
+
+	// For the first message of a session not started yet: by environment.
+	note := []byte("first message")
+	byEnv := func(token, env string) *http.Response {
+		q := url.Values{"env": {env}, "name": {"notes.txt"}}
+		resp, _ := s.do(t, "POST", "/v1/uploads?"+q.Encode(), token, bytes.NewReader(note), http.Header{"Content-Type": {"text/plain"}})
+		return resp
+	}
+	if resp := byEnv(s.tokens[pb.DeviceRole_DEVICE_ROLE_LIMITED], th.dev.ID+"/native"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a device that may not start sessions: %d", resp.StatusCode)
+	}
+	if resp := byEnv(owner, th.dev.ID+"/wsl:Nope"); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("an environment not there: %d", resp.StatusCode)
+	}
+	if resp := byEnv(owner, th.dev.ID); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("no environment named: %d", resp.StatusCode)
+	}
+	if resp := byEnv(owner, th.dev.ID+"/native"); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload by environment: %d", resp.StatusCode)
+	}
+	d.mu.Lock()
+	onMachine, sid := d.put[idOf(note)+"/notes.txt"], d.putFor[idOf(note)]
+	d.mu.Unlock()
+	if !bytes.Equal(onMachine, note) || sid != "" {
+		t.Fatalf("the machine got %q for session %q", onMachine, sid)
 	}
 
 	resp, body = s.do(t, "GET", "/v1/blobs/"+got.BlobID, owner, nil, http.Header{"Range": {"bytes=0-9"}})

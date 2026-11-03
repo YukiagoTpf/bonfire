@@ -358,7 +358,8 @@ Android：
 | 两端 | iOS：全高的弹层，左上角关闭，下拉关掉也行；菜单项带一行说明。Android：一整页，左上角返回；展开的折叠屏上出现在右栏 |
 | 项目从哪来 | 这台机器上会话用过的目录，最近用过的排前面；也可以「输入目录…」。项目菜单里的「放进工作区」可以选这台机器上正在用的工作区（2026-11-02，第 2.2 节）；浏览目录没做 |
 | 模型、强度、权限 | 每样第一项是「默认」（电脑上的设置）。模型：`ListModels{machine, env, launcher}`，名字照会话页的写法（Opus 5.5），下面一行是说明；也能自己输入名字。强度：模型说了支持哪些就用那些，没说就列 agent 的全部级别。权限：Claude 是 manual、accept edits、plan、auto、bypass，Codex 是 read-only、auto、full access，Pi 没有。都作为启动参数（第 3.9 节「新建会话」那一行，`protocol.md` 第 8.3 节），只作用于这个进程 |
-| 发送 | 要有首条消息才能发。按发送才开始：在这个项目的 herdr 工作区里新开标签页，启动 agent，带上首条消息，跳到新会话。发送之前退出，什么都不留下 |
+| 发送 | 要有首条消息才能发。按发送才开始：在这个项目的 herdr 工作区里新开标签页，启动 agent，带上首条消息，跳到新会话。发送之前退出，什么都不留下（已经传上去的文件留在 hub 和电脑的暂存目录里，7 天后删） |
+| 图片、文件 | 2026-11-04 补上（用户问「第一次新建会话怎么没加图片功能」）：输入框左边的「+」和会话页一样，照片、拍照、文件，一选好就传（第 4.2 节）。这时还没有会话，按电脑传（`protocol.md` 第 3.4 节）；换了电脑，已选的文件重新传到新电脑。只有图片没有字也能发。电脑上的 daemon 太旧（`LauncherList.takes_files` 为 false）时不显示「+」，免得图被悄悄丢掉 |
 | 旧会话 | 不动，继续在原来的窗格里 |
 | 启动时的对话框 | 信任目录之类照常变成卡片，出现在新会话页上 |
 | 命令行 | `bonfire models <机器> <启动配置>` 列模型；`bonfire start -model … -effort … -mode …` 带上同样的启动参数 |
@@ -412,6 +413,7 @@ Android：
 2. **传**：一选好就开始传，不等发送，发送时就不用再等。App 用 HTTP 传给 hub（`POST /v1/uploads`，带会话，`protocol.md` 第 3.4 节），显示进度。hub 存好后马上分块交给那台机器（走机器连接，`protocol.md` 第 11.8 节），机器收齐了才算传完。不走 App 的 WebSocket：视频太大。
    - 原来写的是 daemon 自己用机器 token 从 hub 取。改了：WSL 环境没有自己的 token，请求都由 Windows 上的 daemon 转，走机器连接最省事。
 3. **发**：`SendMessage` 带 `attachments`（`blob_id`、文件名、类型、大小）。旧的 `images[]` 不再用。
+   - 欢迎页的首条消息（2026-11-04）：会话还没有，按电脑传（`env=`），`StartSession` 带 `attachments`。daemon 先放在 `~/.bonfire/inbox/new/`，agent 就绪时挪进新会话的目录，再照常发（`protocol.md` 第 8.3 节）。
 4. **落地**：`~/.bonfire/inbox/<agent>-<会话 id 前 8 位>/<blob id>/<文件名>`。不放进项目目录，免得弄脏 git。
    - Claude 新版读项目外的文件要先问。Bonfire 启动的 Claude 会话带 `--add-dir <inbox>`，不用问；用户自己开的会话第一次会问，对话框照常变成卡片。
 5. **交给 agent**（daemon 按 agent 适配器来）：

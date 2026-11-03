@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let updates = Updates()
     /// The hubs' persona images (docs/protocol.md §5.3).
     lazy var personas = Personas(hubs: hubs)
+    /// The pictures of the sessions' repositories (docs/protocol.md §5.4).
+    lazy var repoFaces = RepoFaces(hubs: hubs)
     /// The widgets' snapshot and the Live Activity (docs/m4.md).
     lazy var glances = Glances(hubs: hubs, settings: pushSettings)
     /// The APNs device token, in hex.

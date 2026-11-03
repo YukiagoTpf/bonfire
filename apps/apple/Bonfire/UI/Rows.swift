@@ -183,7 +183,7 @@ struct ProjectRow: View {
             Text(ago(p.lastActiveMs)).font(.caption).foregroundStyle(.tertiary)
         }
         HStack(spacing: 12) {
-            ProjectAvatar(name: projectTitle(p.name))
+            ProjectFace(project: p)
             VStack(alignment: .leading, spacing: 3) {
                 // Large text: the time and the counts on a line of their own,
                 // the title and where it runs on two lines each (3.5).

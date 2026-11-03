@@ -14,6 +14,8 @@ import app.bonfire.MainActivity
 import app.bonfire.R
 import app.bonfire.push.Notifier
 import app.bonfire.ui.agentLabel
+import app.bonfire.ui.theme.Ember
+import androidx.compose.ui.graphics.toArgb
 
 /**
  * One ongoing notification for the whole phone (docs/m4.md): what needs
@@ -68,7 +70,7 @@ object LiveNotification {
         val head = o.top.first()
         val b = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xFFF2A541.toInt())
+            .setColor(Ember.toArgb())
             .setContentTitle(head.title.ifBlank { "Bonfire" })
             .setContentText(headline(head))
             .setOngoing(true)

@@ -776,7 +776,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 ### 8.2 按键和中断
 
 - `SendKeys{session, keys[], text}`：键名用统一的写法，比如 `esc`、`enter`、`up`、`ctrl+c`。
-- `Interrupt{session}`：发 agent 对应的中断键。
+- `Interrupt{session}`：发 agent 对应的中断键。三家的中断键都是 Esc，对话框、提问在屏幕上时会把它们一起取消：这个会话有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
 
 这两种都不检查草稿，只做窗格身份校验（`architecture.md` 第 8.5 节的第 1 项）。都回 `Ok`。
 

@@ -28,7 +28,9 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
             QuickAnswer(label: "批准，逐个确认", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .default } }),
         ]
     case .question(let q):
-        guard q.questions.count == 1, let only = q.questions.first, !only.multiSelect else { return [] }
+        // Options with previews are picked on the session page, where the previews show.
+        guard q.questions.count == 1, let only = q.questions.first, !only.multiSelect,
+              !only.options.contains(where: { !$0.preview.isEmpty }) else { return [] }
         return only.options.map { o in
             // The words go back as they were; only the display changes.
             QuickAnswer(label: displayLabel(o.label), resolution: .with {
@@ -59,12 +61,20 @@ func grantLabel(_ scope: Bonfire_V1_PermissionScope) -> String {
 /// The text a card shows: the question, plan, command or dialog.
 func cardText(_ ix: Interaction) -> String {
     switch ix.content {
-    case .question(let q): q.questions.map(\.question).joined(separator: "\n")
+    case .question(let q): questionsText(q.questions)
     case .plan(let p): p.planMarkdown
     case .permission(let p): "\(p.toolName): \(p.summary)"
     case .dialog(let d): [d.header, d.question].filter { !$0.isEmpty }.joined(separator: "\n")
     case nil: ix.title
     }
+}
+
+/// Several questions: how many and what about, then the first
+/// ("3 个问题：骨架 · 项目 · hub").
+private func questionsText(_ qs: [Bonfire_V1_Question]) -> String {
+    guard qs.count > 1 else { return qs.first?.question ?? "" }
+    let about = qs.map { $0.header.isEmpty ? $0.question : $0.header }.joined(separator: " · ")
+    return "\(qs.count) 个问题：\(about)\n\(qs[0].question)"
 }
 
 /// The card's headline: who asks, and for what.

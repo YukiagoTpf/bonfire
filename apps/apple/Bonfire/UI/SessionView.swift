@@ -183,6 +183,7 @@ struct SessionView: View {
                     .transition(.blurReplace)
                 }
                 Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
+                         asking: cards.contains { if case .question = $0.content { true } else { false } },
                          session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos)
             }
             .animation(.snappy, value: awayLine)
@@ -489,6 +490,8 @@ private struct Composer: View {
     @Binding var text: String
     let working: Bool
     let ended: Bool
+    /// A question card waits: stopping would cancel the question (F17).
+    let asking: Bool
     let session: SessionSummary?
     let usage: AgentUsage?
     let taskStop: TaskStop
@@ -504,6 +507,7 @@ private struct Composer: View {
     @State private var sent = 0
     @State private var failed = 0
     @State private var stopped = 0
+    @State private var confirmStop = false
     /// Files to go with the message, uploading or uploaded.
     @State private var files: [OutgoingFile] = []
     /// Picked photos still being read from the library (iCloud may have to
@@ -650,6 +654,13 @@ private struct Composer: View {
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
         .sensoryFeedback(.impact(weight: .heavy), trigger: stopped)
+        // Stopping is Esc, which also cancels a question waiting on screen.
+        .confirmationDialog("停下这一轮？", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("仍然停下", role: .destructive) { interrupt() }
+            Button("先不停", role: .cancel) {}
+        } message: {
+            Text("会取消 \(agentLabel(session?.agent ?? "claude")) 的提问。要回答，用上面的卡片")
+        }
         .alert("电脑上有没发出去的字", isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } }), presenting: draft) { d in
             Button("清空并发送", role: .destructive) { send(clear: d.clearable) }
             Button("取消", role: .cancel) {}
@@ -792,12 +803,16 @@ private struct Composer: View {
 
     private func tapKey() {
         if stop {
-            stopped += 1
-            Task {
-                if let e = await model.interrupt() { note = e }
-            }
+            if asking { confirmStop = true } else { interrupt() }
         } else {
             send()
+        }
+    }
+
+    private func interrupt() {
+        stopped += 1
+        Task {
+            if let e = await model.interrupt() { note = e }
         }
     }
 

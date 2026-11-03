@@ -114,7 +114,7 @@ suspend fun answerCard(hubs: Hubs, hubId: String, ixId: String, r: Resolution): 
             }
         }
         "expired" -> "这个提问已经过期了"
-        "disconnected" -> "没连上 hub，没交上去。连上后再答一次"
+        "disconnected" -> "没连上 Firelink，没交上去。连上后再答一次"
         else -> "没交上去：" + (e.message ?: e.code)
     }
 } catch (e: Exception) {
@@ -483,7 +483,7 @@ enum class HubLight { CONNECTED, CONNECTING, AWAY, REJECTED }
  */
 fun hubStatus(h: HubState, now: Long): Pair<HubLight, String> = when (h.status) {
     is LinkStatus.Online -> HubLight.CONNECTED to "已连接"
-    is LinkStatus.Rejected -> HubLight.REJECTED to "被 hub 拒绝了"
+    is LinkStatus.Rejected -> HubLight.REJECTED to "被 Firelink 拒绝了"
     is LinkStatus.Offline -> if (h.stale(now)) {
         HubLight.AWAY to (if (h.heardAt > 0) "连不上，显示的是 ${cacheTime(h.heardAt, now)} 的缓存" else "连不上")
     } else {
@@ -561,7 +561,7 @@ fun searchActions(
     all += SearchAction("通知", Icons.Rounded.Notifications, listOf("通知", "推送", "notify"), onNotifySettings)
     all += SearchAction("头像", Icons.Rounded.Face, listOf("头像", "人设", "emoji", "avatar", "persona"), onAvatars)
     all += SearchAction("检查更新", Icons.Rounded.SystemUpdate, listOf("更新", "版本", "update"), onUpdates)
-    all += SearchAction("添加 hub", Icons.Rounded.Add, listOf("hub", "配对", "添加"), onAddHub)
+    all += SearchAction("添加 Firelink", Icons.Rounded.Add, listOf("firelink", "hub", "配对", "添加"), onAddHub)
     return all.filter { a -> q in a.title.lowercase() || a.words.any { q in it || (q.length > 1 && it in q) } }
 }
 

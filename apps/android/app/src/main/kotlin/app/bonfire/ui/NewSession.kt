@@ -202,7 +202,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
         val pl = place
         val link = pl?.let { hubs.link(it.hub.account.hubId) }
         if (pl == null || link == null) {
-            f.error = "没连上 hub"
+            f.error = "没连上 Firelink"
             return
         }
         f.job = scope.launch {

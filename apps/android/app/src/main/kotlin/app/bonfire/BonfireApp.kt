@@ -82,10 +82,10 @@ class BonfireApp : Application() {
 
     /** Answers a card from a notification button: "" when it counts, else why not. */
     suspend fun answer(a: CardAnswer): String {
-        val link = hubs.connect(a.hub) ?: return "这个 hub 已经移除了"
+        val link = hubs.connect(a.hub) ?: return "这个 Firelink 已经移除了"
         if (!foreground) disconnectLater()
         if (link.status.first { it is LinkStatus.Online || it is LinkStatus.Rejected } is LinkStatus.Rejected) {
-            return "hub 不让连了"
+            return "Firelink 不让连了"
         }
         val card = if (a.kind == "question") {
             withTimeoutOrNull(CARD_WAIT) { hubs.interaction(a.hub, a.ix) } ?: return "这个提问已经不在了"

@@ -67,7 +67,7 @@ struct MachinesView: View {
                 .headerProminence(groups.count > 1 ? .increased : .standard)
             }
             Section("管理") {
-                Button(action: actions.addHub) { Label("添加 hub", systemImage: "plus") }
+                Button(action: actions.addHub) { Label("添加 Firelink", systemImage: "plus") }
                 Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
                 NavigationLink(value: Route.avatars) {
                     LabeledContent {
@@ -97,7 +97,7 @@ struct MachinesView: View {
         .refreshable { await hubs.refresh() }
         .confirmationDialog("移除 \(removing?.name ?? "")？", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } },
                             titleVisibility: .visible) {
-            Button("移除 hub", role: .destructive) {
+            Button("移除 Firelink", role: .destructive) {
                 if let h = removing { hubs.remove(h.id) }
                 removing = nil
             }
@@ -140,7 +140,7 @@ private struct HubHeader: View {
                 }
                 Text(hubLine(hub))
                 if chained == nil {
-                    Button("移除 hub", systemImage: "trash", role: .destructive, action: onRemove)
+                    Button("移除 Firelink", systemImage: "trash", role: .destructive, action: onRemove)
                 }
             } label: {
                 Image(systemName: "ellipsis.circle").imageScale(.large)
@@ -177,7 +177,7 @@ func hubLine(_ h: Hub) -> String {
     case .online: return "已连接"
     case .connecting: return "正在连接"
     case .offline: return h.heardAt.map { "连不上，显示的是 \(cacheTime($0)) 的缓存" } ?? "连不上"
-    case .rejected: return "被 hub 拒绝了"
+    case .rejected: return "被 Firelink 拒绝了"
     }
 }
 
@@ -394,7 +394,7 @@ struct MachinePage: View {
             Section {
                 LabeledContent("bonfire", value: m.daemonBuild > 0 ? "build \(m.daemonBuild)" : m.daemonVersion)
                 if m.latestBuild > m.daemonBuild && m.daemonBuild > 0 {
-                    LabeledContent("hub 上有", value: "build \(m.latestBuild)")
+                    LabeledContent("Firelink 上有", value: "build \(m.latestBuild)")
                 }
                 if canUpdate(hub, m) {
                     Button {

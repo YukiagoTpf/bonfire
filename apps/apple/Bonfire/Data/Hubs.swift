@@ -4,7 +4,8 @@ import Observation
 /// One paired hub: its connection and its fleet.
 @Observable
 final class Hub: Identifiable {
-    let account: HubAccount
+    /// Its name follows the hub's own (rename).
+    fileprivate(set) var account: HubAccount
     let link: HubLink
     fileprivate(set) var fleet: Fleet
     /// The fleet's persona images, apart: the faces watch them, not every
@@ -35,6 +36,18 @@ final class Hub: Identifiable {
         self.fleet = fleet
         personas = fleet.personas
         link = HubLink(url: account.url, token: account.token, deviceId: account.deviceId)
+    }
+
+    /// The hub says its name on every connection (Welcome.hubName): one
+    /// renamed there shows so here without pairing again, and is kept.
+    fileprivate func rename(_ name: String) {
+        guard !name.isEmpty, name != account.hubName else { return }
+        account.hubName = name
+        AccountStore.save(AccountStore.load().map { a in
+            var a = a
+            if a.hubId == id { a.hubName = name }
+            return a
+        })
     }
 
     /// Takes an update of the fleet.
@@ -79,10 +92,10 @@ final class Hub: Identifiable {
             switch e.code {
             case "invalid": return "只能是一个 emoji"
             case "not_found": return "会话不在了"
-            case "env_offline": return "那边的 hub 连不上，换不了"
-            case "unsupported": return "那边的 hub 版本太旧，换不了头像"
+            case "env_offline": return "那边的 Firelink 连不上，换不了"
+            case "unsupported": return "那边的 Firelink 版本太旧，换不了头像"
             case "forbidden": return "这台设备不能改头像"
-            case "disconnected": return "没连上 hub"
+            case "disconnected": return "没连上 Firelink"
             default: return e.message.isEmpty ? e.code : e.message
             }
         }
@@ -217,6 +230,7 @@ final class Hubs {
             var was = false
             for await st in statuses {
                 guard let hub else { return }
+                if case .online(let w) = st { hub.rename(w.hubName) }
                 if st.isOnline { was = true } else if was { hub.heardAt = .now; was = false }
             }
         })

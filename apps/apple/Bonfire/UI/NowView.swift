@@ -103,7 +103,7 @@ struct NowView: View {
     /// "1 个需要你 · 2 个工作中 · 1 个完成未看"; while no hub answers, that.
     private func subtitle(_ now: NowSections) -> String {
         if !hubs.hubs.contains(where: { $0.status.isOnline }) {
-            return hubs.hubs.allSatisfy(\.isStale) ? "连不上 hub" : "正在连接…"
+            return hubs.hubs.allSatisfy(\.isStale) ? "连不上 Firelink" : "正在连接…"
         }
         return now.summary
     }

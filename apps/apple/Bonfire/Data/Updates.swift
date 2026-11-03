@@ -73,7 +73,7 @@ final class Updates {
               let manifest = link.httpRequest("/v1/app/ios/\(o.build)/manifest.plist", query: [URLQueryItem(name: "t", value: t.ticket)])?.url,
               let enc = manifest.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
               let url = URL(string: "itms-services://?action=download-manifest&url=" + enc)
-        else { throw HubError(code: "update", message: "hub 没有给出安装包") }
+        else { throw HubError(code: "update", message: "Firelink 没有给出安装包") }
         await UIApplication.shared.open(url)
     }
 }

@@ -164,7 +164,7 @@ struct ProjectsView: View {
             nav.open(.avatars)
         })
         all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: actions.updates))
-        all.append(SearchAction(id: "hub", title: "添加 hub", symbol: "plus", words: ["hub", "配对", "添加"], run: actions.addHub))
+        all.append(SearchAction(id: "hub", title: "添加 Firelink", symbol: "plus", words: ["firelink", "hub", "配对", "添加"], run: actions.addHub))
         return all.filter { a in a.title.lowercased().contains(q) || a.words.contains { $0.contains(q) || (q.count > 1 && q.contains($0)) } }
     }
 }

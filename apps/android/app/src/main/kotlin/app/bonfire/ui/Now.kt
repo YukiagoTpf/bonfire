@@ -222,7 +222,7 @@ private fun NoMachines(modifier: Modifier = Modifier) {
         Icon(Icons.Rounded.Computer, null, tint = p.textTertiary, modifier = Modifier.size(40.dp))
         Text("没有电脑连上来", style = MaterialTheme.typography.bodyMedium, color = p.text)
         Text(
-            "在电脑上运行 bonfire kindle，把它加到 hub 上", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+            "在电脑上运行 bonfire kindle，把它加到 Firelink 上", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
             textAlign = TextAlign.Center,
         )
     }

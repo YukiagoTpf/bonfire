@@ -243,7 +243,7 @@ object Files {
             when (resp.code) {
                 413 -> "文件太大了"
                 503 -> "那台电脑离线了"
-                507 -> "hub 上没地方放了"
+                507 -> "Firelink 上没地方放了"
                 404 -> if (said == "no such session") "会话不在了" else "文件已经不在了"
                 else -> said?.takeIf { it.isNotBlank() } ?: "传不上去（${resp.code}）"
             },

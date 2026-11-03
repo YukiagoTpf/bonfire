@@ -70,10 +70,10 @@ class Starting(val hubId: String, val request: StartSession, val agent: String, 
      */
     suspend fun run(hubs: Hubs, scope: CoroutineScope): String? {
         error = null
-        val link = hubs.link(hubId) ?: run { error = "没连上 hub，连上后再试"; return null }
+        val link = hubs.link(hubId) ?: run { error = "没连上 Firelink，连上后再试"; return null }
         val ref = try {
             link.call(Envelope(start_session = request), timeoutMs = 90_000).session_summary?.ref
-                ?: run { error = "hub 没有回复新会话，看看电脑上的 herdr 再试"; return null }
+                ?: run { error = "Firelink 没有回复新会话，看看电脑上的 herdr 再试"; return null }
         } catch (e: HubError) {
             error = e.message
             return null

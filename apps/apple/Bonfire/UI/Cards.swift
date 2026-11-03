@@ -134,7 +134,7 @@ func answerCard(_ hubs: Hubs, hub: String, interaction: String, _ r: Resolution)
             default: return refusalText(r)
             }
         case "expired": return "这个问题已经过期了"
-        case "disconnected": return "没连上 hub，连上再答"
+        case "disconnected": return "没连上 Firelink，连上再答"
         default: return plainReason(e).map { "没答上：\($0)" } ?? "没答上，再试一次"
         }
     } catch {

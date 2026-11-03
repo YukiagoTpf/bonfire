@@ -177,12 +177,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// Connects if need be and answers as the card in the app would; nil
     /// once it counts, else why not.
     private func answer(_ d: [String: String], hub hubId: String, ix: String, key: String) async -> String? {
-        guard let link = hubs.connect(hubId) else { return "这个 hub 已经移除了" }
+        guard let link = hubs.connect(hubId) else { return "这个 Firelink 已经移除了" }
         for _ in 0..<100 where !link.status.isOnline {
-            if case .rejected = link.status { return "hub 不让连了" }
+            if case .rejected = link.status { return "Firelink 不让连了" }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        guard link.status.isOnline else { return "没连上 hub" }
+        guard link.status.isOnline else { return "没连上 Firelink" }
         let r: Resolution
         switch d["ix_kind"] {
         case "permission":

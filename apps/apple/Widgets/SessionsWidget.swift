@@ -74,7 +74,7 @@ struct SessionsWidgetView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Mark()
                 Spacer()
-                Text(entry.snapshot == nil ? "打开 Bonfire 看看各台电脑上的会话" : "打开 Bonfire 配对一个 hub")
+                Text(entry.snapshot == nil ? "打开 Bonfire 看看各台电脑上的会话" : "打开 Bonfire 配对一个 Firelink")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -155,7 +155,7 @@ private struct Footer: View {
         HStack(spacing: 4) {
             Text(snapshot.date, style: .time)
             Text("更新")
-            if snapshot.partial { Text("· 有 hub 连不上") }
+            if snapshot.partial { Text("· 有 Firelink 连不上") }
         }
         .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
     }

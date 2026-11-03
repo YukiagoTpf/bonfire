@@ -47,8 +47,8 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSCameraUsageDescription: 扫描 hub 显示的配对二维码，拍照发给 agent
-        NSLocalNetworkUsageDescription: 连接放在公司或家里内网里的 hub
+        NSCameraUsageDescription: 扫描 Firelink 显示的配对二维码，拍照发给 agent
+        NSLocalNetworkUsageDescription: 连接放在公司或家里内网里的 Firelink
         # Pages served on a machine open through a loopback port
         # (docs/protocol.md §9.6).
         NSAppTransportSecurity:

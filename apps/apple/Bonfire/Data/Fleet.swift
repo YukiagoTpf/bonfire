@@ -131,10 +131,10 @@ extension Bonfire_V1_Machine {
         return !updatesItself || now.timeIntervalSince1970 * 1000 - Double(latestAtMs) > 40 * 60 * 1000
     }
 
-    /// "bonfire build 139 · hub 上有 141" for the machine's menu.
+    /// "bonfire build 139 · Firelink 上有 141" for the machine's menu.
     var buildLine: String {
         guard daemonBuild > 0 else { return "bonfire \(daemonVersion)" }
         let line = "bonfire build \(daemonBuild)"
-        return latestBuild > daemonBuild ? line + " · hub 上有 \(latestBuild)" : line
+        return latestBuild > daemonBuild ? line + " · Firelink 上有 \(latestBuild)" : line
     }
 }

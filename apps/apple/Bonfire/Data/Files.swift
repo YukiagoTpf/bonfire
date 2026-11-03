@@ -174,7 +174,7 @@ final class Files {
         switch status {
         case 413: "文件太大了"
         case 503: "那台电脑离线了"
-        case 507: "hub 上没地方放了"
+        case 507: "Firelink 上没地方放了"
         case 404: said == "no such session" ? "会话不在了" : "文件已经不在了"
         default: said ?? "传不上去（\(status)）"
         }

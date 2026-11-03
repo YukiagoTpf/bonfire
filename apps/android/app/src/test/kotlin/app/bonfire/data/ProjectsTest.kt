@@ -109,7 +109,23 @@ class ProjectsTest {
         assertEquals(listOf("w2", "w1"), now.working.map { it.s.ref?.session_id })
         assertEquals(listOf("u2", "u1"), now.unread.map { it.s.ref?.session_id })
         assertEquals(listOf("z1"), now.waiting.map { it.s.ref?.session_id })
+        assertEquals(listOf("idle"), now.recent.map { it.s.ref?.session_id })
         assertTrue(Now.of(emptyList()).isEmpty)
+    }
+
+    @Test
+    fun recentAreTheLatestSeen() {
+        val seen = (0 until 10).map { i ->
+            placed(session("s$i", SessionState.SESSION_STATE_IDLE, 100).copy(last_turn_ended_at_ms = i.toLong()))
+        }.toMutableList()
+        // No turn ended yet: by its last change.
+        seen[0] = placed(session("s0", SessionState.SESSION_STATE_IDLE, 50))
+        val now = Now.of(seen + listOf(
+            placed(session("ended", SessionState.SESSION_STATE_IDLE, 99).copy(host_status = HostStatus.HOST_STATUS_NOT_RUNNING)),
+            placed(session("away", SessionState.SESSION_STATE_IDLE, 99), hub = "work", stale = true),
+        ))
+        assertEquals(listOf("s0", "s9", "s8", "s7", "s6", "s5", "s4", "s3"), now.recent.map { it.s.ref?.session_id })
+        assertTrue(now.isEmpty)
     }
 
     @Test

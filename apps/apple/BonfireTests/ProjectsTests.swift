@@ -111,8 +111,25 @@ struct ProjectsTests {
         #expect(now.working.map(\.session.ref.sessionID) == ["w2", "w1"])
         #expect(now.unread.map(\.session.ref.sessionID) == ["u2", "u1"])
         #expect(now.waiting.map(\.session.ref.sessionID) == ["wait"])
+        #expect(now.recent.map(\.session.ref.sessionID) == ["idle"])
         #expect(now.summary == "1 个需要你 · 2 个在干活 · 2 个做完没看")
         #expect(NowSections([item(session("idle", .idle, at: 1))]).isEmpty)
+    }
+
+    @Test func recentAreTheLatestSeen() {
+        var seen = (0..<10).map { i in
+            var s = session("s\(i)", .idle, at: 100)
+            s.lastTurnEndedAtMs = Int64(i)
+            return s
+        }
+        // No turn ended yet: by its last change.
+        seen[0].lastTurnEndedAtMs = 0
+        seen[0].updatedAtMs = 50
+        var ended = session("ended", .idle, at: 99)
+        ended.hostStatus = .notRunning
+        let now = NowSections(seen.map { item($0) } + [item(ended), item(session("away", .idle, at: 99), hub: "work", stale: true)])
+        #expect(now.recent.map(\.session.ref.sessionID) == ["s0", "s9", "s8", "s7", "s6", "s5", "s4", "s3"])
+        #expect(now.isEmpty)
     }
 
     @Test func pinsStayOnTheDevice() throws {

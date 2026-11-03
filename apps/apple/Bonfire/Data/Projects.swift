@@ -135,6 +135,12 @@ struct NowSections: Equatable {
     var unread: [HubSession] = []
     /// Idle until a wakeup or a background task.
     var waiting: [HubSession] = []
+    /// Seen and idle, the latest finished first: what was looked at lately
+    /// and may go on, without a dig through the projects. The first
+    /// `recentLimit`.
+    var recent: [HubSession] = []
+
+    static let recentLimit = 8
 
     init(_ sessions: [HubSession]) {
         for s in sessions where s.running && !s.stale {
@@ -143,6 +149,7 @@ struct NowSections: Equatable {
             case .working: working.append(s)
             case .unread: unread.append(s)
             case .idle where s.waiting: waiting.append(s)
+            case .idle: recent.append(s)
             default: break
             }
         }
@@ -150,8 +157,11 @@ struct NowSections: Equatable {
         working.sort { (workingSince($0.session), $0.id) > (workingSince($1.session), $1.id) }
         unread.sort { (finishedAt($0.session), $0.id) > (finishedAt($1.session), $1.id) }
         waiting.sort { ($0.session.updatedAtMs, $0.id) > ($1.session.updatedAtMs, $1.id) }
+        recent.sort { (finishedAt($0.session), $0.id) > (finishedAt($1.session), $1.id) }
+        recent = Array(recent.prefix(Self.recentLimit))
     }
 
+    /// Nothing going on; the recent ones do not count.
     var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && unread.isEmpty && waiting.isEmpty }
 
     /// "1 个需要你 · 2 个在干活 · 1 个做完没看".

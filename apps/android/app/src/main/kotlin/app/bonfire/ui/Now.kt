@@ -64,7 +64,8 @@ fun needsYouCount(states: List<HubState>, now: Long): Int = Now.of(placed(states
 /**
  * The 现在 tab (docs/layout.md §3.1): only what is going on, whatever the
  * machine or hub. What needs you on top with its quick answers, then what
- * works, what finished unseen, and what waits to wake up. [toTop] changes
+ * works, what finished unseen, and what waits to wake up; below, the ones
+ * seen lately. [toTop] changes
  * when something outside the app asks for it (the tile, the widget).
  */
 @Composable
@@ -163,7 +164,12 @@ fun NowScreen(
                 item(key = "waiting") { SectionHeader("待唤醒", Modifier.animateItem()) }
                 sessionRows("z", view.waiting, now, selected, onOpen, quiet = true)
             }
-            if (all.isNotEmpty() && !(needs.isEmpty() && view.isEmpty)) {
+            if (view.recent.isNotEmpty()) {
+                item(key = "recent") { SectionHeader("最近", Modifier.animateItem()) }
+                sessionRows("r", view.recent, now, selected, onOpen)
+            }
+            val shown = (view.needsYou + view.working + view.unread + view.waiting + view.recent).map { it.id }.toSet()
+            if (all.any { it.id !in shown } && !(needs.isEmpty() && view.isEmpty)) {
                 item(key = "rest") {
                     LinkLine("其余的会话按项目放在「项目」里", Modifier.animateItem().padding(top = Space.m), onClick = onProjects)
                 }

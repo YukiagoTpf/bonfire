@@ -120,10 +120,18 @@ data class Now(
     val unread: List<Placed>,
     /** Idle with more to come. */
     val waiting: List<Placed>,
+    /**
+     * Seen and idle, the latest finished first: what was looked at lately and
+     * may go on, without a dig through the projects. The first [RECENT].
+     */
+    val recent: List<Placed> = emptyList(),
 ) {
+    /** Nothing going on; the recent ones do not count. */
     val isEmpty get() = needsYou.isEmpty() && working.isEmpty() && unread.isEmpty() && waiting.isEmpty()
 
     companion object {
+        const val RECENT = 8
+
         fun of(sessions: List<Placed>): Now {
             val live = sessions.filter { !it.stale && !it.ended }
             fun of(state: SessionState) = live.filter { it.state == state }
@@ -132,6 +140,9 @@ data class Now(
                 working = of(SessionState.SESSION_STATE_WORKING).sortedWith(compareByDescending<Placed> { orderTime(it) }.thenBy { it.id }),
                 unread = of(SessionState.SESSION_STATE_UNREAD).sortedWith(compareByDescending<Placed> { orderTime(it) }.thenBy { it.id }),
                 waiting = live.filter { it.waiting }.sortedWith(compareByDescending<Placed> { it.s.updated_at_ms }.thenBy { it.id }),
+                recent = of(SessionState.SESSION_STATE_IDLE).filter { !it.waiting }
+                    .sortedWith(compareByDescending<Placed> { it.s.last_turn_ended_at_ms.takeIf { t -> t > 0 } ?: it.s.updated_at_ms }.thenBy { it.id })
+                    .take(RECENT),
             )
         }
     }

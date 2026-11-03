@@ -150,7 +150,7 @@ struct ChangesView: View {
         NavigationStack {
             Group {
                 if let error {
-                    ContentUnavailableView("没取到", systemImage: "exclamationmark.triangle", description: Text(error))
+                    ContentUnavailableView("没取到改动", systemImage: "exclamationmark.triangle.fill", description: Text(error))
                 } else if let list, !list.note.isEmpty {
                     ContentUnavailableView(list.note, systemImage: "plus.forwardslash.minus")
                 } else if let list, list.files.isEmpty {
@@ -247,7 +247,7 @@ private struct FileDiffPage: View {
                 if !file.diff.isEmpty {
                     DiffView(diff: file.diff)
                 } else {
-                    Text(file.binary ? "二进制文件" : file.status == "deleted" ? "删掉了" : "太大，没显示")
+                    Text(file.binary ? "二进制文件" : file.status == "deleted" ? "已删除" : "太大，没显示")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.top, 40)
                 }

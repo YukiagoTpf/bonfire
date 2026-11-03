@@ -11,7 +11,7 @@ struct SessionsWidget: Widget {
             SessionsWidgetView(entry: entry)
         }
         .configurationDisplayName("会话")
-        .description("哪些在等你，哪些在干活，哪些做完了还没看。")
+        .description("哪些需要你，哪些工作中，哪些完成未看。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

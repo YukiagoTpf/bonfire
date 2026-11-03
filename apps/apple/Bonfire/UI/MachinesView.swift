@@ -54,7 +54,7 @@ struct MachinesView: View {
                 .headerProminence(groups.count > 1 ? .increased : .standard)
             }
             Section("管理") {
-                Button(action: actions.addHub) { Label("添加 hub", systemImage: "plus.circle") }
+                Button(action: actions.addHub) { Label("添加 hub", systemImage: "plus") }
                 Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
                 NavigationLink(value: Route.avatars) {
                     LabeledContent {
@@ -127,7 +127,7 @@ private struct HubHeader: View {
                     Button("重新连接", systemImage: "arrow.clockwise", action: onReconnect)
                 }
                 if chained == nil {
-                    Button("移除 hub", systemImage: "minus.circle", role: .destructive, action: onRemove)
+                    Button("移除 hub", systemImage: "trash", role: .destructive, action: onRemove)
                 }
             } label: {
                 Image(systemName: "ellipsis.circle").imageScale(.large)
@@ -212,7 +212,7 @@ private struct MachineItem: View {
                 }
             }
             if let new = actions.newSession, let seed = startSeed(hub, fleet, machine) {
-                Button("在这台电脑上新建会话", systemImage: "plus.bubble") { new(seed) }
+                Button("在这台电脑上新建会话", systemImage: "plus") { new(seed) }
             }
         }
         .alert(updateNote ?? "", isPresented: Binding { updateNote != nil } set: { if !$0 { updateNote = nil } }) {}
@@ -351,7 +351,7 @@ struct MachinePage: View {
             .listRowBackground(Color.clear)
             if let new = actions.newSession, let seed = startSeed(hub, fleet, m) {
                 Section {
-                    Button("在这台电脑上新建会话", systemImage: "plus.bubble") { new(seed) }
+                    Button("在这台电脑上新建会话", systemImage: "plus") { new(seed) }
                 }
             }
             if !projects.isEmpty {

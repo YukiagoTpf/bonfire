@@ -96,8 +96,9 @@ private struct OutgoingChip: View {
             .overlay {
                 if let e = file.error {
                     Button(action: retry) {
-                        Image(systemName: "arrow.clockwise.circle.fill").font(.title2)
-                            .foregroundStyle(.white, Color.danger)
+                        // Retry is arrow.clockwise everywhere (docs/ui-guidelines.md 1.9).
+                        Image(systemName: "arrow.clockwise").font(.body.weight(.semibold)).foregroundStyle(.white)
+                            .frame(width: 32, height: 32).background(Color.danger, in: .circle)
                     }
                     .accessibilityLabel("重试：\(e)")
                 } else if file.sent == nil {
@@ -435,7 +436,7 @@ struct NamedFiles: View {
                             if loading == p {
                                 ProgressView().controlSize(.mini)
                             } else {
-                                Image(systemName: failed[p] == nil ? fileSymbol(Files.mime(of: p)) : "exclamationmark.circle")
+                                Image(systemName: failed[p] == nil ? fileSymbol(Files.mime(of: p)) : "exclamationmark.triangle.fill")
                             }
                             Text(failed[p] ?? "查看 \((p as NSString).lastPathComponent)").lineLimit(1)
                         }

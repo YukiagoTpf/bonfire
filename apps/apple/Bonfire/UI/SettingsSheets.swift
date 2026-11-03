@@ -48,7 +48,7 @@ struct NotifySettingsSheet: View {
                         }
                     }
                 } footer: {
-                    Text("有 agent 在干活或等你时显示几个会话和它们在做什么；都停下几分钟后收起。")
+                    Text("有 agent 工作中或等你时显示几个会话和它们在做什么；都停下几分钟后收起。")
                 }
             }
             .navigationTitle("通知")

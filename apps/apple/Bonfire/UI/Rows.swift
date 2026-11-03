@@ -98,12 +98,12 @@ struct SessionItem: View {
         .swipeActions(edge: .leading) {
             if item.state == .unread {
                 // The system's grey: the state's green is for the state (4.3).
-                Button("已看", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
+                Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
             }
         }
         .contextMenu {
             if item.state == .unread {
-                Button("标为已看", systemImage: "checkmark.circle") { hubs.markSeen(item.hubId, key: s.ref.key) }
+                Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
             }
             if showProject {
                 Button("打开项目 \(projectTitle(item.project))", systemImage: "folder") { nav.open(.project(item.project)) }
@@ -115,7 +115,7 @@ struct SessionItem: View {
                 Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }
             }
             if let cmd = s.resumeCommand {
-                Button("拷贝恢复命令", systemImage: "terminal") { UIPasteboard.general.string = cmd }
+                Button("复制恢复命令", systemImage: "doc.on.doc") { UIPasteboard.general.string = cmd }
             }
         }
     }

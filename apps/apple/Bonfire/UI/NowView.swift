@@ -102,7 +102,7 @@ struct NowView: View {
             + hubs.hubs.map { "\($0.status.isOnline)\($0.isStale)" }
     }
 
-    /// "1 个需要你 · 2 个在干活 · 1 个做完没看"; while no hub answers, that.
+    /// "1 个需要你 · 2 个工作中 · 1 个完成未看"; while no hub answers, that.
     private func subtitle(_ now: NowSections) -> String {
         if !hubs.hubs.contains(where: { $0.status.isOnline }) {
             return hubs.hubs.allSatisfy(\.isStale) ? "连不上 hub" : "正在连接…"
@@ -118,7 +118,7 @@ struct NowView: View {
         if let o = updates.offer, o.build != updates.dismissed {
             Section {
                 Button(action: actions.updates) {
-                    Label("有新版本 \(o.version)（\(o.build)）", systemImage: "arrow.down.circle.fill")
+                    Label("有新版本 \(o.version)（\(o.build)）", systemImage: "arrow.down.circle")
                 }
                 .swipeActions {
                     Button("不再提示", systemImage: "xmark") { updates.dismissed = o.build }

@@ -374,7 +374,7 @@ struct BackgroundPanel: View {
                             row(t)
                                 .swipeActions(edge: .trailing) {
                                     if taskStop == .each, model != nil, !stopping.contains(t.toolUseID) {
-                                        Button("停掉", systemImage: "stop.fill", role: .destructive) { stop([t.toolUseID], all: false) }
+                                        Button("停止", systemImage: "stop.fill", role: .destructive) { stop([t.toolUseID], all: false) }
                                     }
                                 }
                         }
@@ -384,7 +384,7 @@ struct BackgroundPanel: View {
                         if let error {
                             Text(error).foregroundStyle(Color.danger)
                         } else if taskStop == .each {
-                            Text("左滑可以停掉")
+                            Text("左滑可以停止")
                         }
                     }
                 }
@@ -402,10 +402,10 @@ struct BackgroundPanel: View {
                     }
                 }
             }
-            .confirmationDialog("停掉全部后台终端？", isPresented: $confirmAll, titleVisibility: .visible) {
-                Button("全部停掉", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
+            .confirmationDialog("停止全部后台任务？", isPresented: $confirmAll, titleVisibility: .visible) {
+                Button("全部停止", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
             } message: {
-                Text("Codex 只能一起停掉，不能只停一个。")
+                Text("Codex 只能一起停止，不能只停一个。")
             }
             .sensoryFeedback(.success, trigger: done)
             .animation(.snappy, value: stopping)

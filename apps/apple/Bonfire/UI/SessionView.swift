@@ -117,7 +117,7 @@ struct SessionView: View {
                 if let next = continuedKey {
                     Button { onOpen(next) } label: {
                         HStack(spacing: 6) {
-                            Text("窗格里开了新对话")
+                            Text("窗格里开始了新会话")
                             Image(systemName: "arrow.right")
                         }
                         .font(.subheadline)
@@ -198,14 +198,14 @@ struct SessionView: View {
                 .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if running {
-                    Button("终端", systemImage: "apple.terminal") { terminal = true }
+                    Button("打开终端", systemImage: "terminal") { terminal = true }
                 }
                 if running || onNewSession != nil || summary?.resumeCommand != nil || hub.canSetEmoji {
-                    Menu("会话菜单", systemImage: "ellipsis") {
+                    Menu("更多会话操作", systemImage: "ellipsis.circle") {
                         if let onNewSession, let s = summary {
                             // A new tab beside this one, in the same workspace
                             // (docs/layout.md §3.3); this session stays as it is.
-                            Button("新对话", systemImage: "plus.bubble") {
+                            Button("新建会话", systemImage: "plus") {
                                 onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: s.ref.envID,
                                                             cwd: s.cwd, launcher: s.launcher, agent: s.agent,
                                                             workspace: s.workspaceName.trimmingCharacters(in: .whitespaces)))
@@ -216,14 +216,14 @@ struct SessionView: View {
                         }
                         if running {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
-                            Button("改动", systemImage: "plus.forwardslash.minus") { changes = true }
+                            Button("看改动", systemImage: "plus.forwardslash.minus") { changes = true }
                         }
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if let cmd = summary?.resumeCommand {
                             Section {
-                                Button("拷贝恢复命令", systemImage: "terminal") {
+                                Button("复制恢复命令", systemImage: "doc.on.doc") {
                                     UIPasteboard.general.string = cmd
-                                    board.done("已拷贝恢复命令")
+                                    board.done("已复制恢复命令")
                                 }
                             }
                         }
@@ -278,7 +278,7 @@ struct SessionView: View {
         let files = Set(done.flatMap { $0.edits.map(\.path) })
         var parts = ["做完 \(done.count) 轮"]
         if !files.isEmpty { parts.append("改了 \(files.count) 个文件") }
-        if state == .working { parts.append("还在干活") }
+        if state == .working { parts.append("还在工作") }
         return "离开期间" + parts.joined(separator: " · ")
     }
 
@@ -335,7 +335,7 @@ struct SessionView: View {
         } else {
             Button("从这里重来", systemImage: "arrow.uturn.backward") { rewind(t, code: false) }
         }
-        Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = t.prompt }
+        Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = t.prompt }
     }
 
     private func rewind(_ t: Turn, code: Bool) {
@@ -368,7 +368,7 @@ struct SessionView: View {
                 Button("撤回", systemImage: "arrow.uturn.backward") { queue(.withdraw, i, text, local: local) }
             }
         }
-        Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+        Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
     }
 
     /// Send now hands every queued message over mid-turn (Codex and Pi stop
@@ -617,7 +617,7 @@ private struct Composer: View {
                             .buttonBorderShape(.circle)
                             .tint(stop ? Color.danger : .ink)
                             .disabled(!(stop || canSend))
-                            .accessibilityLabel(stop ? "中断" : "发送")
+                            .accessibilityLabel(stop ? "中断这一轮" : "发送消息")
                         }
                     }
                 }
@@ -660,10 +660,10 @@ private struct Composer: View {
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
         .sensoryFeedback(.impact(weight: .heavy), trigger: stopped)
-        // Stopping is Esc, which also cancels a question waiting on screen.
-        .confirmationDialog("停下这一轮？", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("仍然停下", role: .destructive) { interrupt() }
-            Button("先不停", role: .cancel) {}
+        // Interrupting is Esc, which also cancels a question waiting on screen.
+        .confirmationDialog("中断这一轮？", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("仍然中断", role: .destructive) { interrupt() }
+            Button("取消", role: .cancel) {}
         } message: {
             Text("会取消 \(agentLabel(session?.agent ?? "claude")) 的提问。要回答，用上面的卡片")
         }

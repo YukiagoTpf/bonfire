@@ -95,7 +95,7 @@ struct TerminalView: View {
         case .control: "接管中"
         case .busy: "电脑上有程序占着"
         case .taken: model.reason == "program" ? "被电脑上的程序接管了" : "被 \(model.driver) 接管了"
-        case .unsupported: "这台机器不支持终端流"
+        case .unsupported: "这台电脑不支持终端流"
         case .ended: "已结束"
         default: "连接中"
         }
@@ -107,11 +107,11 @@ struct TerminalView: View {
         case .ended:
             switch model.reason {
             case "session_gone": "会话已经不在了。"
-            case "env_offline": "那台机器离线了。"
+            case "env_offline": "那台电脑离线了。"
             case "lease_expired": "连接超时，终端已关闭。"
             default: "终端已结束。"
             }
-        case .unsupported: "这台机器上的 herdr 不支持终端流。"
+        case .unsupported: "这台电脑上的 herdr 不支持终端流。"
         default: note ?? model.error
         }
         if let text {

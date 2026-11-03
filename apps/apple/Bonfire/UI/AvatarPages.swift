@@ -49,7 +49,7 @@ struct EmojiSheet: View {
                         }
                     }
                 } else {
-                    ContentUnavailableView("会话不在了", systemImage: "xmark.circle")
+                    ContentUnavailableView("会话不在了", systemImage: "circle.dashed")
                 }
             }
             .navigationTitle("换头像")

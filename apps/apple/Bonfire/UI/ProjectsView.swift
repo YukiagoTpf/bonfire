@@ -161,7 +161,7 @@ struct ProjectsView: View {
             nav.open(.avatars)
         })
         all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: actions.updates))
-        all.append(SearchAction(id: "hub", title: "添加 hub", symbol: "plus.circle", words: ["hub", "配对", "添加"], run: actions.addHub))
+        all.append(SearchAction(id: "hub", title: "添加 hub", symbol: "plus", words: ["hub", "配对", "添加"], run: actions.addHub))
         return all.filter { a in a.title.lowercased().contains(q) || a.words.contains { $0.contains(q) || (q.count > 1 && q.contains($0)) } }
     }
 }
@@ -178,7 +178,7 @@ struct ProjectMenu: View {
             withAnimation(.smooth) { pins.toggle(project.name) }
         }
         if let new = actions.newSession, let seed = newSessionSeed(project) {
-            Button("在这个项目里开新会话", systemImage: "plus.bubble") { new(seed) }
+            Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
         }
         if let dir = project.directories.first {
             Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = dir }
@@ -218,7 +218,7 @@ struct ProjectPage: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             if let new = actions.newSession, let seed = newSessionSeed(project) {
                 Section {
-                    Button("在这个项目里开新会话", systemImage: "plus.bubble") { new(seed) }
+                    Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
                 }
             }
             if !running.isEmpty {
@@ -251,10 +251,10 @@ struct ProjectPage: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 let pinned = pins.contains(name)
-                Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.fill" : "pin") {
+                Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
                     withAnimation(.smooth) { pins.toggle(name) }
                 }
-                Menu("项目菜单", systemImage: "ellipsis") { ProjectMenu(project: project) }
+                Menu("\(projectTitle(name)) 的更多操作", systemImage: "ellipsis.circle") { ProjectMenu(project: project) }
             }
         }
     }

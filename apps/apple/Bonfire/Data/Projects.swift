@@ -177,9 +177,10 @@ struct NowSections: Equatable {
     /// Nothing going on; the recent ones do not count.
     var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && unread.isEmpty && waiting.isEmpty }
 
-    /// "1 个需要你 · 2 个在干活 · 1 个做完没看".
+    /// "1 个需要你 · 2 个工作中 · 1 个完成未看", in the states' own words
+    /// (docs/ui-guidelines.md 11.8).
     var summary: String {
-        [(needsYou.count, "需要你"), (working.count, "在干活"), (unread.count, "做完没看")]
+        [(needsYou.count, "需要你"), (working.count, "工作中"), (unread.count, "完成未看")]
             .filter { $0.0 > 0 }
             .map { "\($0.0) 个\($0.1)" }
             .joined(separator: " · ")

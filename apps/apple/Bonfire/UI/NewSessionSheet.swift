@@ -112,7 +112,7 @@ struct NewSessionSheet: View {
                 if busy {
                     Text("正在启动，可能要几十秒……").font(.subheadline).foregroundStyle(.secondary)
                 } else if places.isEmpty {
-                    Text("没有在线的机器").font(.subheadline).foregroundStyle(.secondary)
+                    Text("没有在线的电脑").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -148,7 +148,7 @@ struct NewSessionSheet: View {
                 Text("在电脑上新建一个这个名字的工作区")
             }
             .onChange(of: place) { workspace = seedWorkspace }
-            .alert("Model", isPresented: $typingModel) {
+            .alert("模型", isPresented: $typingModel) {
                 TextField("model", text: $modelDraft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -190,12 +190,12 @@ struct NewSessionSheet: View {
 
     private var machineRow: some View {
         Menu {
-            Picker("机器", selection: $place) {
+            Picker("电脑", selection: $place) {
                 ForEach(places, id: \.self) { Text($0.label).tag(Optional($0)) }
             }
             .pickerStyle(.inline)
         } label: {
-            PickRow(symbol: "desktopcomputer", text: place?.label ?? "选择机器", placeholder: place == nil)
+            PickRow(symbol: "desktopcomputer", text: place?.label ?? "选择电脑", placeholder: place == nil)
         }
         .disabled(places.isEmpty)
     }
@@ -308,7 +308,7 @@ struct NewSessionSheet: View {
                 typingModel = true
             }
         } label: {
-            OptionChip(symbol: "cpu", text: modelLabel.isEmpty ? "Model" : modelName(modelLabel), chosen: !modelLabel.isEmpty)
+            OptionChip(symbol: "cpu", text: modelLabel.isEmpty ? "模型" : modelName(modelLabel), chosen: !modelLabel.isEmpty)
         }
     }
 

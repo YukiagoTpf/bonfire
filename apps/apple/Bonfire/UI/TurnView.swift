@@ -131,7 +131,7 @@ func toolSymbol(_ k: ToolKind) -> String {
     switch k {
     case .read: "doc.text"
     case .edit: "pencil"
-    case .run: "apple.terminal"
+    case .run: "terminal"
     case .search: "magnifyingglass"
     case .web: "globe"
     case .agent: "person.2"
@@ -427,7 +427,8 @@ private struct WorkGroup: View {
         let ms = start > 0 && end > start ? end - start : 0
         var parts = tally.tools.map { "\(toolKindName($0.kind)) \($0.n)" }
         if tally.thinking > 0 { parts.append("思考 \(tally.thinking)") }
-        if tally.notices > 0 { parts.append("通知 \(tally.notices)") }
+        // The agent's notices are 提示; 通知 is a push (docs/ui-guidelines.md 11.8).
+        if tally.notices > 0 { parts.append("提示 \(tally.notices)") }
         if parts.isEmpty { parts.append("查看步骤") }
         if !live && ms >= 1000 { parts.append(duration(ms)) }
         return VStack(alignment: .leading, spacing: 8) {

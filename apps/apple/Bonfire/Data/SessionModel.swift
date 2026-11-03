@@ -461,7 +461,7 @@ func refusalText(_ r: Bonfire_V1_SendRefusal) -> String {
     case .inputDraft: "电脑上的输入框里有没发出去的字"
     case .paneChanged: "那个窗格里已经换成别的程序或会话了"
     case .sessionOffline: "agent 没在运行"
-    case .envOffline: "那台机器离线了"
+    case .envOffline: "那台电脑离线了"
     case .busy: "Agent 正在工作，等这一轮做完"
     case .notConfirmed: "没改成，去终端看看"
     case .pinned: "电脑上用环境变量 CLAUDE_CODE_EFFORT_LEVEL 定了强度，在这里改不了"

@@ -112,7 +112,7 @@ struct ProjectsTests {
         #expect(now.unread.map(\.session.ref.sessionID) == ["u2", "u1"])
         #expect(now.waiting.map(\.session.ref.sessionID) == ["wait"])
         #expect(now.recent.flatMap(\.sessions).map(\.session.ref.sessionID) == ["idle"])
-        #expect(now.summary == "1 个需要你 · 2 个在干活 · 2 个做完没看")
+        #expect(now.summary == "1 个需要你 · 2 个工作中 · 2 个完成未看")
         #expect(NowSections([item(session("idle", .idle, at: 1))]).isEmpty)
     }
 

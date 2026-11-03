@@ -296,6 +296,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 排队的消息（`queued`，第 6.5 节）、后台任务（`background`，第 6.7 节）；
 - 某台设备上没发出去的草稿（`draft`，第 8.4 节）；
 - 任务 emoji（`emoji`，第 5.2 节）；
+- 仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）；
 - 待处理交互的卡片内容。
 
 **标为看过**：`MarkSeen{session}`，应答 `Ok`。App 打开着会话页、在首页上点「已看」时发。hub 记下 `seen_at_ms`，「完成未看」就不算了（`architecture.md` 第 6.4 节）。串联来的会话，hub 也转给远端 hub（第 11.7 节）。
@@ -408,6 +409,37 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - hub 上没有这个家族的图时，App 画家族的首字圆标；`other` 也可以导入一张图，给所有认不出的模型用。
 - 家族的显示名（Claude、GPT、DeepSeek……）由 App 给。
 - 只有 App 用这张表，hub 不用。表改了两端一起改。
+
+### 5.4 仓库头像
+
+项目的头像（`layout.md` 第 5 节）：会话所在仓库的图标，或者托管平台上的头像。由电脑上的 daemon 找：它读得到工作区，也连得上托管平台（比如公司内网的 GitLab）。手机不自己连托管平台。
+
+会话摘要里：
+
+| 字段 | 说明 |
+| --- | --- |
+| `repo` | 仓库在哪托管，从远端地址来：`github.com/owner/name`、`gitlab.example.com/group/sub/name`。不带账号、密码、端口。空：不在 git 仓库里，或者没有远端 |
+| `repo_avatar` | 图的 blob id。空：没找到 |
+
+- 取图：`GET /v1/blobs/{repo_avatar}?session=<这个会话>`（第 3.4 节）。hub 没有时去那台电脑取（第 11.8 节），之后存着；内容不变，App 按 id 缓存。
+- 串联来的会话照样带着，经串联取图（第 11.7 节）。
+
+**daemon 怎么找**：
+
+- 会话目录：`git rev-parse --show-toplevel` 找到工作区的根；远端用 `origin`，没有就用名字排第一的那个。
+- 按这个顺序，第一个找到的算：
+  1. 工作区里的图标（不用联网）：
+     - `.idea/icon.png`（JetBrains 的项目图标）；
+     - App 的图标：往下最多 6 层、最多 3000 个目录里找 Xcode 的 `AppIcon.appiconset`（取最大的浅色图，名字带 `dark`、`tinted` 的不要），再找 Android 的 `res/mipmap-xxxhdpi`、`mipmap-xxhdpi` 里的 `ic_launcher`（PNG 或 WebP）。`node_modules`、`vendor`、`Pods`、`build`、`dist`、`target` 这类目录和隐藏目录不进；
+     - 固定位置：`src-tauri/icons/icon.png`、`build/icon.png`、Next.js 的 `app/icon.png`、`public/apple-touch-icon.png`、`public/icon.png`、`public/logo.png`、根目录的 `icon.png`、`logo.png`、`.github/`、`assets/`、`docs/` 里的 `icon.png`、`logo.png` 等（`internal/daemon/repoface.go` 里的表）。
+     - 只认 PNG（Android 的 WebP 原样用），边长至少 32 像素，宽高比在 0.8 到 1.25 之间：带字的横幅 logo 不要。
+  2. 托管平台上项目自己的头像：GitLab（`GET /api/v4/projects/<路径>` 的 `avatar_url`）、Gitea 和 Forgejo（`GET /api/v1/repos/<owner>/<name>` 的 `avatar_url`）。
+  3. 主人的头像：GitHub `https://github.com/<owner>.png`；GitLab 项目所在的群组（`namespace.avatar_url`，私有项目再问 `/api/v4/groups/<群组>`、`/api/v4/users?username=`）；Gitea 的 `owner.avatar_url`（再问 `/api/v1/users/`、`/orgs/`）。
+- 认托管平台：`github.com`；`gitlab.com` 和名字里带 `gitlab` 的；`codeberg.org` 和名字里带 `gitea`、`forgejo` 的。别的地址先按 GitLab 问，再按 Gitea 问。都是不带登录的请求，要登录才看得到的拿不到，就没有头像。
+- 图缩到长边 256 像素存成 PNG（本来就小的 PNG、JPEG 原样），放进 daemon 的图片缓存（第 11.8 节的 `~/.bonfire/blobs/`）。
+- 找到的按目录记在 `~/.bonfire/repo-faces.json`（最多 300 个），重启不重找。一天找一次；托管平台连不上时一小时后再找，这期间还用上次的图。每次找都把图的修改时间更新，7 天的清理不会删掉还在用的。
+- daemon 在 `SessionsReport` 每个会话的 `repo`、`repo_avatar` 里报，hub 原样存进会话摘要。会话结束以后还留着，项目页的「已结束」也有图。
+- 本机配置 `[avatars] repo_avatars = false` 关掉（`deploy.md` 第 2.4 节）：不跑 git，不联网。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -1064,7 +1096,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | 事件 | 说明 |
 | --- | --- |
 | `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）。`offline` 是 hub 在机器断线时自己标的 |
-| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`、任务 emoji（`emoji`，第 5.2 节）。列表一变就推，另外每 10 秒兜底推一次 |
+| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`、任务 emoji（`emoji`，第 5.2 节）、仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）。列表一变就推，另外每 10 秒兜底推一次 |
 | `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
@@ -1212,7 +1244,7 @@ hub 发给 daemon 的请求：
 | 消息 | 应答 | 说明 |
 | --- | --- | --- |
 | `PutFile{session, file, offset, data, last}` | `FileState{have}` | 手机传上来的文件，按顺序一块块给。daemon 放进 inbox：`~/.bonfire/inbox/<agent>-<会话 id 前 8 位>/<blob id>/<文件名>`。第一块到时机器上已经有完整的这个文件，就回 `have`，hub 不再传 |
-| `ReadBlob{session, blob_id, offset, limit}` | `BlobPart{data, size, mime, name}` | hub 要取机器上的文件：对话记录里的图（daemon 读对话记录时存一份到 `~/.bonfire/blobs/`），inbox 里的文件，或者发给手机的文件（`~/.bonfire/shared/`，`bonfire share` 和 `FetchFile` 放的）。只认这三处、只认 blob id，别的路径一概不给 |
+| `ReadBlob{session, blob_id, offset, limit}` | `BlobPart{data, size, mime, name}` | hub 要取机器上的文件：对话记录里的图（daemon 读对话记录时存一份到 `~/.bonfire/blobs/`；仓库头像也放这里，第 5.4 节），inbox 里的文件，或者发给手机的文件（`~/.bonfire/shared/`，`bonfire share` 和 `FetchFile` 放的）。只认这三处、只认 blob id，别的路径一概不给 |
 
 daemon 上的 inbox、图片缓存和 `shared/` 7 天后删。
 

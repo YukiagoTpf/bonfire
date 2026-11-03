@@ -1694,6 +1694,14 @@ type SessionSummary struct {
 	// The agents' latest pick, kept under the user's choice so that giving
 	// it back shows it again; empty: none yet.
 	AgentEmoji string `protobuf:"bytes,39,opt,name=agent_emoji,json=agentEmoji,proto3" json:"agent_emoji,omitempty"`
+	// Where the session's repository is hosted: "github.com/owner/name";
+	// empty: not known (docs/protocol.md §5.4).
+	Repo string `protobuf:"bytes,40,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The repository's picture, a blob the apps fetch with
+	// GET /v1/blobs/{id}?session=…: an icon in its work tree, else its
+	// avatar or its owner's on its forge; empty: none. The apps' project
+	// tile shows it (docs/layout.md §5).
+	RepoAvatar string `protobuf:"bytes,41,opt,name=repo_avatar,json=repoAvatar,proto3" json:"repo_avatar,omitempty"`
 	// When the running turn started (Turn.started_at_ms); 0 when none runs
 	// or its start is not known. The apps sort working sessions by it, as it
 	// does not move with every update (docs/architecture.md §6.3); outside
@@ -1996,6 +2004,20 @@ func (x *SessionSummary) GetEmojiByUser() bool {
 func (x *SessionSummary) GetAgentEmoji() string {
 	if x != nil {
 		return x.AgentEmoji
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetRepo() string {
+	if x != nil {
+		return x.Repo
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetRepoAvatar() string {
+	if x != nil {
+		return x.RepoAvatar
 	}
 	return ""
 }
@@ -4973,7 +4995,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\x98\v\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xcd\v\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -5019,7 +5041,10 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05emoji\x18% \x01(\tR\x05emoji\x12\"\n" +
 	"\remoji_by_user\x18& \x01(\bR\vemojiByUser\x12\x1f\n" +
 	"\vagent_emoji\x18' \x01(\tR\n" +
-	"agentEmoji\x12+\n" +
+	"agentEmoji\x12\x12\n" +
+	"\x04repo\x18( \x01(\tR\x04repo\x12\x1f\n" +
+	"\vrepo_avatar\x18) \x01(\tR\n" +
+	"repoAvatar\x12+\n" +
 	"\x12turn_started_at_ms\x18F \x01(\x03R\x0fturnStartedAtMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"m\n" +
 	"\bApiError\x12\x12\n" +

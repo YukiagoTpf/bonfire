@@ -281,3 +281,31 @@ func TestImageTypeAndFamily(t *testing.T) {
 		}
 	}
 }
+
+// A session's repository and its picture go from the daemon to the apps,
+// and over a hub link.
+func TestRepoAvatar(t *testing.T) {
+	lp := newLinkPair(t, ownScope)
+	lp.linked(t)
+	rkey := lp.remote.skey("claude:a")
+	report := func(repo, face string) {
+		lp.daemon.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix the bug", PaneId: "p1",
+			HostStatus: pb.HostStatus_HOST_STATUS_IDLE, Repo: repo, RepoAvatar: face}))
+	}
+	both := func(what, repo, face string) {
+		t.Helper()
+		waitFor(t, what, func() bool {
+			for _, s := range []*pb.SessionSummary{lp.remote.fleet.session(rkey), lp.agg.fleet.session(lp.key)} {
+				if s.GetRepo() != repo || s.GetRepoAvatar() != face {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	face := idOf([]byte("face"))
+	report("github.com/me/x", face)
+	both("reported", "github.com/me/x", face)
+	report("github.com/me/x", "")
+	both("gone", "github.com/me/x", "")
+}

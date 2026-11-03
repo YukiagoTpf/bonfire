@@ -66,6 +66,8 @@ type Env struct {
 	files *Files
 	// Task emoji for sessions; nil picks none.
 	emojis *Emojis
+	// The faces of the sessions' repositories; nil looks for none.
+	faces *RepoFaces
 }
 
 type session struct {
@@ -459,6 +461,9 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 		// hub, no use for a pick.
 		if s.title != "" && e.uplink != nil {
 			ds.Emoji = e.emojis.For(s.title, s.firstPrompt)
+		}
+		if e.uplink != nil {
+			ds.Repo, ds.RepoAvatar = e.faces.For(ds.Cwd)
 		}
 		r.Sessions = append(r.Sessions, ds)
 	}

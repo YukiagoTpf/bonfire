@@ -904,7 +904,8 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 本机 socket | `~/.bonfire/run/daemon.sock`；Windows 上是同名路径前加 `\\.\pipe\` 的命名管道 |
 | Bonfire 启动的窗格 | `~/.bonfire/launched-panes.json`（第 5.3 节） |
 | 跟随的 WSL 发行版 | `~/.bonfire/wsl.json`（只在 Windows 上，第 12.2 节） |
-| 文件 | `~/.bonfire/inbox/`（手机发来的）、`~/.bonfire/blobs/`（对话记录里的图）、`~/.bonfire/shared/`（`bonfire share` 和发给手机的文件） |
+| 文件 | `~/.bonfire/inbox/`（手机发来的）、`~/.bonfire/blobs/`（对话记录里的图、仓库头像）、`~/.bonfire/shared/`（`bonfire share` 和发给手机的文件） |
+| 任务 emoji、仓库头像找到的 | `~/.bonfire/emoji.json`、`~/.bonfire/repo-faces.json`（`protocol.md` 第 5.2、5.4 节） |
 | 日志 | macOS、Windows：`~/.bonfire/daemon.log`；Linux：`journalctl --user -u bonfire` |
 
 - daemon 自己不用数据库，状态都在内存里，重启后从 herdr 和对话记录重建，条目从 hub 给的游标接着报。

@@ -237,8 +237,6 @@ struct SessionView: View {
                         if running {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
                             Button("改动", systemImage: "plus.forwardslash.minus") { changes = true }
-                            Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
-                                .disabled(state == .working)
                         }
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if let cmd = summary?.resumeCommand {
@@ -253,17 +251,24 @@ struct SessionView: View {
                                 }
                             }
                         }
+                        // Last, and red (docs/ui-guidelines.md 1.5).
+                        if running {
+                            Section {
+                                Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
+                                    .disabled(state == .working)
+                            }
+                        }
                     }
                 }
             }
         }
         .confirmationDialog("结束会话？", isPresented: $confirmEnd, titleVisibility: .visible) {
-            Button("结束会话") { end(closePane: false) }
+            Button("结束会话", role: .destructive) { end(closePane: false) }
             Button("结束并关掉窗格", role: .destructive) { end(closePane: true) }
         } message: {
             Text("agent 会正常退出，对话留在已结束里，可以再恢复")
         }
-        .alert("没开成", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+        .alert("会话没结束", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("好", role: .cancel) {}
         } message: {
             Text(actionError ?? "")
@@ -306,7 +311,8 @@ struct SessionView: View {
     }
 
     private func end(closePane: Bool) {
-        Task { if let e = await model.endSession(closePane: closePane) { actionError = e } }
+        // What failed and what to do (docs/ui-guidelines.md 5.4).
+        Task { if let e = await model.endSession(closePane: closePane) { actionError = "\(e)。再试一次，或者在电脑上退出 agent" } }
     }
 
     private var canRetry: Bool {

@@ -100,6 +100,7 @@ struct StartingView: View {
                     }
                     .buttonStyle(.glassProminent).buttonBorderShape(.circle)
                     .disabled(starting.error != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("启动好后发送")
                 }
             }
             .padding()

@@ -516,6 +516,13 @@ type DaemonSession struct {
 	// (docs/protocol.md §5.2); empty: none yet, and the hub keeps the one it
 	// has. On a hub link: the remote hub's agent_emoji.
 	Emoji string `protobuf:"bytes,18,opt,name=emoji,proto3" json:"emoji,omitempty"`
+	// Where the session's repository is hosted, from its remote:
+	// "github.com/owner/name"; empty: not in a repository, or no remote a
+	// forge could have (docs/protocol.md §5.4).
+	Repo string `protobuf:"bytes,19,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The blob id of the repository's picture, which the hub fetches from
+	// the machine like a transcript's image (§11.8); empty: none found.
+	RepoAvatar string `protobuf:"bytes,20,opt,name=repo_avatar,json=repoAvatar,proto3" json:"repo_avatar,omitempty"`
 	// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
 	// the session beyond the host, which a daemon reports otherwise. The
 	// settings as they stand (cost_usd is the total), when it was last seen
@@ -682,6 +689,20 @@ func (x *DaemonSession) GetHistory() string {
 func (x *DaemonSession) GetEmoji() string {
 	if x != nil {
 		return x.Emoji
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetRepo() string {
+	if x != nil {
+		return x.Repo
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetRepoAvatar() string {
+	if x != nil {
+		return x.RepoAvatar
 	}
 	return ""
 }
@@ -1969,7 +1990,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xe2\x05\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\x97\x06\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -1991,7 +2012,10 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\fcontinued_by\x18\x0f \x01(\tR\vcontinuedBy\x12\"\n" +
 	"\rupdated_at_ms\x18\x10 \x01(\x03R\vupdatedAtMs\x12\x18\n" +
 	"\ahistory\x18\x11 \x01(\tR\ahistory\x12\x14\n" +
-	"\x05emoji\x18\x12 \x01(\tR\x05emoji\x123\n" +
+	"\x05emoji\x18\x12 \x01(\tR\x05emoji\x12\x12\n" +
+	"\x04repo\x18\x13 \x01(\tR\x04repo\x12\x1f\n" +
+	"\vrepo_avatar\x18\x14 \x01(\tR\n" +
+	"repoAvatar\x123\n" +
 	"\bsettings\x182 \x01(\v2\x17.bonfire.v1.SessionMetaR\bsettings\x12\x1c\n" +
 	"\n" +
 	"seen_at_ms\x183 \x01(\x03R\bseenAtMs\x12\x1d\n" +

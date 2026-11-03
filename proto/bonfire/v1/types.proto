@@ -233,6 +233,14 @@ message SessionSummary {
   // The agents' latest pick, kept under the user's choice so that giving
   // it back shows it again; empty: none yet.
   string agent_emoji = 39;
+  // Where the session's repository is hosted: "github.com/owner/name";
+  // empty: not known (docs/protocol.md §5.4).
+  string repo = 40;
+  // The repository's picture, a blob the apps fetch with
+  // GET /v1/blobs/{id}?session=…: an icon in its work tree, else its
+  // avatar or its owner's on its forge; empty: none. The apps' project
+  // tile shows it (docs/layout.md §5).
+  string repo_avatar = 41;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside

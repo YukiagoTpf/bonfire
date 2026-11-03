@@ -265,7 +265,7 @@ struct ProjectPage: View {
     /// Its tile, its name, where it runs and in which directories.
     private func header(_ p: Project) -> some View {
         VStack(spacing: 8) {
-            ProjectAvatar(name: projectTitle(p.name), size: 64)
+            ProjectFace(project: p, size: 64)
             Text(projectTitle(p.name)).font(.title2.weight(.bold)).multilineTextAlignment(.center)
             if !p.machines.isEmpty {
                 Text(p.machines.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)

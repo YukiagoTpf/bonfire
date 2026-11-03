@@ -50,6 +50,7 @@
 | 关闭、收起 | `xmark` | `Close` |
 | 完成、标为看过 | `checkmark` | `Check` |
 | 电脑 | `desktopcomputer` | `Computer` |
+| 项目（标签页；没有仓库头像的项目头像） | `folder`；头像里 `folder.fill` | `Folder` |
 | 终端、跑命令 | `terminal` | `Terminal` |
 | 出错、警告 | `exclamationmark.triangle.fill` | `Warning` |
 | 说明 | `info.circle` | `Info` |

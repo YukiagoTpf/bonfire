@@ -380,7 +380,7 @@ fun ProjectRow(
     ) {
         if (!first) Hairline(start = RowTextStart)
         Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(AvatarColumn)) { ProjectAvatar(project.name, 40.dp) }
+            Box(Modifier.width(AvatarColumn)) { ProjectAvatar(project.name, project.face, 40.dp) }
             Spacer(Modifier.width(Space.l))
             val large = largeText()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {

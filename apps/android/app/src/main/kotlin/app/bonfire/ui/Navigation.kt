@@ -120,7 +120,7 @@ fun SideRail(tab: Tab, pinnedOpen: String?, needsYou: Int, pinned: List<PinnedIt
                         selected = tab == Tab.PROJECTS && pinnedOpen == item.name, onClick = { onPinned(item.name) },
                         icon = {
                             BadgedBox(badge = { if (count != null) Badge(containerColor = count.second, contentColor = Color.White) { Text("${count.first}") } }) {
-                                ProjectAvatar(item.name, 28.dp)
+                                ProjectAvatar(item.name, item.project?.face, 28.dp)
                             }
                         },
                         label = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -155,7 +155,7 @@ fun SideDrawer(tab: Tab, pinnedOpen: String?, needsYou: Int, pinned: List<Pinned
                     NavigationDrawerItem(
                         label = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         selected = tab == Tab.PROJECTS && pinnedOpen == item.name, onClick = { onPinned(item.name) }, colors = colors,
-                        icon = { ProjectAvatar(item.name, 24.dp) },
+                        icon = { ProjectAvatar(item.name, pr?.face, 24.dp) },
                         badge = { if (pr != null) StateCounts(pr.needsYou, pr.working, pr.unread) },
                         modifier = Modifier.fillMaxWidth(),
                     )

@@ -90,6 +90,13 @@ message DaemonSession {
   // (docs/protocol.md §5.2); empty: none yet, and the hub keeps the one it
   // has. On a hub link: the remote hub's agent_emoji.
   string emoji = 18;
+  // Where the session's repository is hosted, from its remote:
+  // "github.com/owner/name"; empty: not in a repository, or no remote a
+  // forge could have (docs/protocol.md §5.4).
+  string repo = 19;
+  // The blob id of the repository's picture, which the hub fetches from
+  // the machine like a transcript's image (§11.8); empty: none found.
+  string repo_avatar = 20;
   // Hub links only (docs/protocol.md §11.7): what the remote hub knows of
   // the session beyond the host, which a daemon reports otherwise. The
   // settings as they stand (cost_usd is the total), when it was last seen

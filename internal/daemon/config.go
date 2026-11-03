@@ -38,10 +38,18 @@ type Avatars struct {
 	// unless set to false. A small call per new title, on the account
 	// Claude Code uses here.
 	PickEmoji *bool `toml:"pick_emoji"`
+	// Look for the picture of each session's repository: an icon in its
+	// work tree, else its avatar or its owner's on GitHub, GitLab or
+	// Gitea; on unless set to false.
+	RepoAvatars *bool `toml:"repo_avatars"`
 }
 
 // PickingEmoji reports whether sessions get their task emoji here.
 func (a Avatars) PickingEmoji() bool { return a.PickEmoji == nil || *a.PickEmoji }
+
+// FindingRepoAvatars reports whether sessions' repositories get their
+// pictures here.
+func (a Avatars) FindingRepoAvatars() bool { return a.RepoAvatars == nil || *a.RepoAvatars }
 
 // Policy limits what remote devices can do on this machine.
 type Policy struct {

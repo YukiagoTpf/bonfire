@@ -49,6 +49,12 @@ struct Project: Identifiable, Equatable {
     /// (docs/layout.md §3.3).
     var latest: HubSession? { sessions.max { $0.session.updatedAtMs < $1.session.updatedAtMs } }
 
+    /// The session whose repository picture the project shows: the latest
+    /// active one that has one (docs/layout.md §5).
+    var face: HubSession? {
+        sessions.filter { !$0.session.repoAvatar.isEmpty }.max { $0.session.updatedAtMs < $1.session.updatedAtMs }
+    }
+
     /// The machines it is on, the latest used first.
     var machines: [String] { distinct(\.machine) }
 

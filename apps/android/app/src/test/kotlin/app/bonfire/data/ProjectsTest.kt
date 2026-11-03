@@ -8,16 +8,17 @@ import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectsTest {
     private fun session(
         id: String, state: SessionState = SessionState.SESSION_STATE_IDLE, updated: Long = 1,
-        workspace: String = "", cwd: String = "", machine: String = "m1",
+        workspace: String = "", cwd: String = "", machine: String = "m1", avatar: String = "",
     ) = SessionSummary(
         ref = SessionRef(machine_id = machine, env_id = "native", session_id = id), state = state, updated_at_ms = updated,
-        workspace_name = workspace, cwd = cwd,
+        workspace_name = workspace, cwd = cwd, repo_avatar = avatar,
     )
 
     private fun placed(s: SessionSummary, hub: String = "h1", machine: String = "my-mac", stale: Boolean = false) = Placed(hub, s, machine, stale)
@@ -168,5 +169,38 @@ class ProjectsTest {
         assertEquals(setOf("home|m1/native/claude:a", "work|m9/native/codex:b"), all.map { it.id }.toSet())
         assertEquals(setOf("my-mac", "my-pc"), all.map { it.machine }.toSet())
         assertEquals(listOf("bonfire"), Projects.group(all).map { it.name })
+    }
+
+    @Test
+    fun faceIsTheLatestSessionWithARepositoryPicture() {
+        val all = listOf(
+            placed(session("claude:a", workspace = "bonfire", updated = 10, avatar = "aaaa"), hub = "home"),
+            // The latest of all, without a picture: not it.
+            placed(session("codex:b", workspace = "bonfire", updated = 40), hub = "work"),
+            placed(session("pi:c", workspace = "bonfire", updated = 30, avatar = "cccc", machine = "m2"), hub = "work"),
+            placed(session("claude:d", workspace = "bonfire", updated = 20, avatar = "dddd")),
+        )
+        val face = Projects.group(all).single().face
+        assertEquals("cccc", face?.s?.repo_avatar)
+        // Fetched through the hub that shows it, for that session.
+        assertEquals("work", face?.hubId)
+        assertEquals("m2/native/pi:c", face?.key)
+    }
+
+    @Test
+    fun noRepositoryPictureNoFace() {
+        val all = listOf(
+            placed(session("claude:a", workspace = "notes", updated = 10)),
+            placed(session("codex:b", workspace = "notes", updated = 20)),
+        )
+        assertNull(Projects.group(all).single().face)
+        assertNull(Project("empty", emptyList()).face)
+    }
+
+    @Test
+    fun faceTiesGoTheSameWayEveryTime() {
+        val a = placed(session("claude:a", workspace = "w", updated = 5, avatar = "aaaa"))
+        val b = placed(session("claude:b", workspace = "w", updated = 5, avatar = "bbbb"))
+        assertEquals(Project("w", listOf(a, b)).face, Project("w", listOf(b, a)).face)
     }
 }

@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// A session's face (docs/layout.md §5). In task mode: the task's emoji,
-/// or the project's monogram until there is one, with who does it in the
+/// or the project's face until there is one, with who does it in the
 /// corner (the persona's picture, else the agent's glyph). In persona mode:
 /// the persona's picture, else its family's initial, with the emoji (else
-/// the project's initial) in the corner. The state is never drawn here: the
+/// the project's face) in the corner. The state is never drawn here: the
 /// row's dot says it.
 struct SessionAvatar: View {
     let project: String
@@ -15,6 +15,8 @@ struct SessionAvatar: View {
     var model = ""
     /// The picture the user imported for the model's family.
     var persona: Image?
+    /// The picture of the session's repository (docs/protocol.md §5.4).
+    var repoFace: Image?
     var mode = AvatarMode.task
     var size: CGFloat = 40
 
@@ -39,7 +41,7 @@ struct SessionAvatar: View {
         switch mode {
         case .task:
             if emoji.isEmpty {
-                ProjectAvatar(name: project, size: size)
+                ProjectAvatar(name: project, face: repoFace, size: size)
             } else {
                 EmojiTile(emoji: emoji, tint: projectColor(project), size: size)
             }
@@ -66,8 +68,7 @@ struct SessionAvatar: View {
         case .persona:
             if emoji.isEmpty {
                 // Many sessions of one family: the project tells them apart.
-                Circle().fill(projectColor(project))
-                    .overlay { Monogram(text: monogram(project), size: size * 0.44) }
+                ProjectAvatar(name: project, face: repoFace, size: size * 0.44, round: true)
             } else {
                 Text(emoji).font(.system(size: size * 0.26))
             }
@@ -86,12 +87,14 @@ struct SessionFace: View {
     var size: CGFloat = 40
 
     @Environment(Personas.self) private var personas: Personas?
+    @Environment(RepoFaces.self) private var faces: RepoFaces?
     @AppStorage(AvatarMode.key) private var mode = AvatarMode.task
 
     var body: some View {
         let s = session
         SessionAvatar(project: projectTitle(project), emoji: s.emoji, agent: s.agent, model: s.model,
                       persona: personas?.image(for: s, hubId: hubId).map { Image(uiImage: $0) },
+                      repoFace: faces?.image(hubId: hubId, session: s).map { Image(uiImage: $0) },
                       mode: mode, size: size)
     }
 }
@@ -129,18 +132,51 @@ struct FamilyCircle: View {
     }
 }
 
-/// A project's face: its first letter on a tile coloured by its name
-/// (docs/layout.md §5).
+/// A project's face (docs/layout.md §5): its repository's picture on
+/// white, so that a transparent icon shows in the dark too; else a folder
+/// on a tile coloured by its name. Not its first letter: the name beside
+/// it says that already.
 struct ProjectAvatar: View {
     let name: String
+    var face: Image?
     var size: CGFloat = 40
+    /// A circle, as a badge; else a rounded square.
+    var round = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(projectColor(name))
-            .overlay { Monogram(text: monogram(name), size: size) }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        let shape = round ? AnyShape(.circle) : AnyShape(.rect(cornerRadius: size * 0.28, style: .continuous))
+        ZStack {
+            if let face {
+                Color.white
+                    .overlay { face.resizable().scaledToFill() }
+                    .clipShape(shape)
+                    .overlay { shape.stroke(Color(uiColor: .separator), lineWidth: 0.5) }
+            } else {
+                shape.fill(projectColor(name))
+                    .overlay {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: size * 0.42, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+            }
+        }
+        .frame(width: size, height: size)
+        .animation(.smooth, value: face != nil)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A project's face as the app shows it: the picture of its latest session
+/// that has one (Project.face).
+struct ProjectFace: View {
+    let project: Project
+    var size: CGFloat = 40
+
+    @Environment(RepoFaces.self) private var faces: RepoFaces?
+
+    var body: some View {
+        ProjectAvatar(name: projectTitle(project.name),
+                      face: faces?.image(project.face).map { Image(uiImage: $0) }, size: size)
     }
 }
 
@@ -212,8 +248,9 @@ nonisolated struct Asterisk: Shape {
 
 // MARK: - Monogram and colour
 
-/// What a project shows as its letter: the first letter or digit of its
-/// name, upper case ("篝火" → "篝"); "#" when it has none. Letters and
+/// The letter a name shows on a circle (a model family without a
+/// picture): its first letter or digit, upper case ("篝火" → "篝"); "#"
+/// when it has none. Letters and
 /// digits as Android counts them (Character.isLetterOrDigit), so both
 /// apps show the same.
 func monogram(_ name: String) -> String {

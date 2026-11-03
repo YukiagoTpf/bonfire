@@ -37,6 +37,7 @@ type stack struct {
 	local   *LocalServer
 	files   *Files
 	emojis  *Emojis
+	faces   *RepoFaces
 }
 
 // buildStack sets up an environment on this computer: id names it to the
@@ -94,6 +95,11 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 			s.env.emojis = s.emojis
 		}
 	}
+	if cfg.Avatars.FindingRepoAvatars() {
+		s.faces = NewRepoFaces(s.files, filepath.Join(home, "repo-faces.json"), log)
+		s.faces.onFace = s.env.Kick
+		s.env.faces = s.faces
+	}
 	herdrBin := cfg.HerdrPath
 	if herdrBin == "" {
 		if herdrBin, err = herdr.FindBinary(); err != nil {
@@ -131,6 +137,9 @@ func (s *stack) run(ctx context.Context) {
 	go s.files.Run(ctx)
 	if s.emojis != nil {
 		go s.emojis.Run(ctx)
+	}
+	if s.faces != nil {
+		go s.faces.Run(ctx)
 	}
 	if s.usage != nil {
 		go s.usage.Run(ctx)

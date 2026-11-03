@@ -43,6 +43,21 @@ struct ProjectsTests {
         #expect(b.lastActiveMs == 2)
     }
 
+    @Test func faceIsTheLatestSessionWithOne() {
+        func with(_ id: String, at: Int64, face: String) -> HubSession {
+            var s = session(id, .idle, at: at, workspace: "bonfire")
+            s.repoAvatar = face
+            return item(s)
+        }
+        let p = Projects.group([
+            with("old", at: 1, face: "aaaa"),
+            with("newer", at: 3, face: "bbbb"),
+            with("newest", at: 5, face: ""),
+        ])[0]
+        #expect(p.face?.session.ref.sessionID == "newer")
+        #expect(Projects.group([with("none", at: 1, face: "")])[0].face == nil)
+    }
+
     @Test func sessionsGoInStateOrder() {
         var working1 = session("w1", .working, at: 90)
         working1.turnStartedAtMs = 10

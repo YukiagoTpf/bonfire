@@ -309,7 +309,9 @@ func (e *Env) formCandidates() []formCandidate {
 	var out []formCandidate
 	for id, s := range e.sessions {
 		qf, ok := s.adapter.(agent.QuestionForms)
-		if !ok || !s.live || s.status != herdr.StatusWorking || s.ident == nil || s.ident.Transcript == "" {
+		// Not by herdr's word: it has said "working", "done" and "idle"
+		// while a form was up (F17).
+		if !ok || !s.live || s.status == herdr.StatusBlocked || s.ident == nil || s.ident.Transcript == "" {
 			continue
 		}
 		out = append(out, formCandidate{id: id, transcript: s.ident.Transcript, forms: qf})

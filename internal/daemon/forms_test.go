@@ -312,3 +312,16 @@ func TestQuestionFormWhileHerdrSaysWorking(t *testing.T) {
 		t.Fatalf("closed %v", closed)
 	}
 }
+
+// herdr has also said "done" with the form up (2026-11-03, a session whose
+// last turn had ended): the call in the transcript still brings the card.
+func TestQuestionFormWhileHerdrSaysDone(t *testing.T) {
+	r := newFormRig(t, 0, "form_three_q1")
+	r.host.setStatus("w1:p1", herdr.StatusDone)
+	r.env.Kick()
+	waitFor(t, "done", func() bool { return r.env.statusOfSession("claude:s1") == herdr.StatusDone })
+	r.dlg.scan(r.ctx)
+	if ix := openedIx(r.up); ix == nil || !strings.HasPrefix(ix.Id, "ix_q") {
+		t.Fatalf("card %v", ix)
+	}
+}

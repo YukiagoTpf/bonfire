@@ -41,6 +41,9 @@ struct SessionView: View {
     /// page opened: what finished after it is summed up above the box
     /// until tapped away (docs/ui-research.md R20).
     @State private var lastLooked: Int64
+    /// The box takes the keyboard as the page opens: the starting page's
+    /// had it.
+    @State private var focusFirst: Bool
     @State private var awayDismissed = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.appActions) private var appActions
@@ -52,9 +55,13 @@ struct SessionView: View {
         self.key = key
         self.onOpen = onOpen
         self.onNewSession = onNewSession
-        _model = State(initialValue: SessionModel(link: hub.link, key: key))
+        let handed = SessionModel.handed(key)
+        _model = State(initialValue: handed?.model ?? SessionModel(link: hub.link, key: key))
+        _following = State(initialValue: handed?.following)
+        _focusFirst = State(initialValue: handed?.focus ?? false)
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
-        _lastLooked = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
+        // Watched from its start on the starting page: nothing went by unseen.
+        _lastLooked = State(initialValue: handed == nil ? hub.fleet.sessions[key]?.seenAtMs ?? 0 : 0)
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
@@ -188,7 +195,8 @@ struct SessionView: View {
                 }
                 Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
                          asking: cards.contains { if case .question = $0.content { true } else { false } },
-                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos)
+                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
+                         focusFirst: focusFirst)
             }
             .animation(.snappy, value: awayLine)
         }
@@ -253,7 +261,10 @@ struct SessionView: View {
         .environment(\.gallery) { [model] in pageImages(model.turns.filter { !$0.abandoned }, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
         .sheet(isPresented: $changes) { ChangesView(model: model) }
-        .onAppear { if following == nil { following = SessionModel.Following(model) } }
+        .onAppear {
+            if following == nil { following = SessionModel.Following(model) }
+            SessionModel.taken(key)
+        }
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
         // Back in front on this page: what finished meanwhile is seen now.
         .onChange(of: phase) { _, p in
@@ -511,7 +522,9 @@ private struct Composer: View {
     let taskStop: TaskStop
     @Binding var pickPhotos: Bool
     @Binding var photos: [PhotosPickerItem]
+    var focusFirst = false
 
+    @State private var focusedFirst = false
     @State private var sending = false
     @State private var resuming = false
     @Environment(NoticeBoard.self) private var board
@@ -596,6 +609,9 @@ private struct Composer: View {
                                 // Not disabled while sending: that took the
                                 // keyboard away and brought it back (F5, F6).
                                 .focused($focused)
+                                .onAppear {
+                                    if focusFirst && !focusedFirst { focusedFirst = true; focused = true }
+                                }
                                 .padding(.horizontal, 16).padding(.vertical, 12)
                                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
                             Button(action: tapKey) {

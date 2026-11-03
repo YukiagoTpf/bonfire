@@ -67,8 +67,10 @@ struct RootView: View {
     @State private var navs = Navigators()
     @State private var pins = PinnedProjects()
     @State private var sheet: Sheet?
-    /// Sessions being started, by Starting.id.
-    @State private var startings: [String: Starting] = [:]
+    /// Sessions being started, by Starting.id. A class: the page pushed in
+    /// the same update finds its own; a dictionary in @State came one update
+    /// late, and the page showed blank, with the tab bar, for a moment.
+    @State private var startings = Startings()
     /// The window's, not a column's.
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -92,8 +94,8 @@ struct RootView: View {
                 }
             case .newSession(let seed):
                 NewSessionSheet(hubs: hubs, seed: seed) { st in
-                    sheet = nil
                     begin(st)
+                    sheet = nil
                 }
             case .notify:
                 NotifySettingsSheet(settings: push) { hubs.refreshPush() }
@@ -192,13 +194,18 @@ struct RootView: View {
         )
     }
 
-    /// Shows the session's page at once and starts it; once it runs, its
-    /// page takes over, unless another was opened meanwhile.
+    /// Shows the session's page at once and starts it; once it has
+    /// something to show, its page takes over, unless another was opened
+    /// meanwhile.
     private func begin(_ st: Starting) {
         startings[st.id] = st
         let nav = navs(tab)
         let route = Route.starting(st.id)
-        nav.open(route)
+        // Put in place under the sheet, which goes down over it: one
+        // movement, not the sheet down and a page across at once.
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { nav.open(route) }
         Task {
             guard let key = await st.run(hubs) else { return }
             nav.replace(route, with: .session(hub: st.hubId, key: key))

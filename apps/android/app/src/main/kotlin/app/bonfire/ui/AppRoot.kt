@@ -50,6 +50,7 @@ import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.palette
 import app.bonfire.update.Updater
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -129,8 +130,8 @@ fun AppRoot(
         return
     }
     val openSession: OpenSession = { hubId, key -> open = "$hubId|$key"; creating = null; terminal = false }
-    // The session's page shows at once; once it runs, its page takes over,
-    // unless another was opened meanwhile.
+    // The session's page shows at once; once it has something to show, its
+    // page takes over, unless another was opened meanwhile.
     val begin: (Starting) -> Unit = { st ->
         starting = st
         open = "starting|${st.id}"
@@ -139,6 +140,8 @@ fun AppRoot(
         scope.launch {
             val key = st.run(hubs, scope) ?: return@launch
             if (open == "starting|${st.id}") open = "${st.hubId}|$key"
+            // Once faded out: until then the going page draws it, else a blank.
+            delay(1_000)
             if (starting === st) starting = null
         }
     }
@@ -308,10 +311,15 @@ fun AppRoot(
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {
-                    val forward = targetState.depth > initialState.depth
-                    val enter = slideInHorizontally(Motion.smooth()) { if (forward) it / 4 else -it / 10 } + fadeIn(Motion.smooth())
-                    val exit = slideOutHorizontally(Motion.smooth()) { if (forward) -it / 10 else it / 4 } + fadeOut(Motion.snappy())
-                    (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
+                    if (initialState.starts(targetState)) {
+                        // The same place, not a step back.
+                        fadeIn(Motion.smooth()) togetherWith fadeOut(Motion.snappy())
+                    } else {
+                        val forward = targetState.depth > initialState.depth
+                        val enter = slideInHorizontally(Motion.smooth()) { if (forward) it / 4 else -it / 10 } + fadeIn(Motion.smooth())
+                        val exit = slideOutHorizontally(Motion.smooth()) { if (forward) -it / 10 else it / 4 } + fadeOut(Motion.snappy())
+                        (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
+                    }
                 },
                 label = "screen",
             ) { s ->
@@ -394,6 +402,12 @@ data class ListNav(val tab: Tab = Tab.NOW, val stacks: Map<Tab, List<String>> = 
  */
 private data class Screen(val open: String?, val terminal: Boolean, val creating: NewSessionSeed? = null) {
     val depth get() = (if (open == null) 0 else if (terminal) 2 else 1) + (if (creating != null) 1 else 0)
+
+    private val isStarting get() = creating == null && open?.startsWith("starting|") == true
+
+    /** From the welcome page to the page of the session it started, or from that page to the session's own. */
+    fun starts(next: Screen) = next.creating == null && !next.terminal && next.open != null &&
+        (creating != null && next.isStarting || isStarting && !next.isStarting)
 }
 
 @Composable

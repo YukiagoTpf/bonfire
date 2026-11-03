@@ -75,6 +75,29 @@ final class SessionModel {
         ref = SessionRef(key: key)
     }
 
+    /// Loaded by a starting page for the session's page to go on with, so
+    /// that it opens on the first message, not a spinner (Starting).
+    private static var handed: [String: Handed] = [:]
+
+    typealias Handed = (model: SessionModel, following: Following, focus: Bool)
+
+    /// Leaves a loaded model for the session's page, and whether its box
+    /// takes the keyboard; let go if no page takes it soon.
+    static func hand(_ model: SessionModel, _ following: Following, focus: Bool) {
+        let key = model.ref.key
+        handed[key] = (model, following, focus)
+        Task {
+            try? await Task.sleep(for: .seconds(10))
+            if handed[key]?.model === model { handed[key] = nil }
+        }
+    }
+
+    /// The model left for a session's page, if any.
+    static func handed(_ key: String) -> Handed? { handed[key] }
+
+    /// The page has it.
+    static func taken(_ key: String) { handed[key] = nil }
+
     /// Follows the session until cancelled, subscribing again whenever the
     /// link comes back.
     private func run() async {

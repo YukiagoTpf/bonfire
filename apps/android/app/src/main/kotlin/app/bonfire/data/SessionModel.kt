@@ -94,6 +94,8 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     @Volatile private var history = ""
 
     fun open() {
+        // Opened already: a starting page's, taken over by the session's page.
+        if (jobs.isNotEmpty()) return
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             link.events.collect { ev -> handle(ev) }
         }
@@ -105,6 +107,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
 
     fun close() {
         jobs.forEach { it.cancel() }
+        jobs.clear()
         link.send(Envelope(unsubscribe = Unsubscribe(topic = topic)))
     }
 
@@ -139,9 +142,32 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         }
     }
 
-    private companion object {
-        const val SUBSCRIBE_TRIES = 20
+    companion object {
+        private const val SUBSCRIBE_TRIES = 20
+
+        /** Opened by a starting page for the session's page to go on with, so that it opens on the first message, not a spinner. */
+        private val handed = mutableMapOf<String, Handed>()
+
+        /** Leaves an open model for the session's page, and whether its box takes the keyboard; closed if no page takes it soon. */
+        fun hand(hubId: String, key: String, model: SessionModel, scope: CoroutineScope, focus: Boolean) {
+            val k = "$hubId|$key"
+            val h = Handed(model, focus)
+            handed[k] = h
+            scope.launch {
+                delay(10_000)
+                if (handed[k] === h) {
+                    handed.remove(k)
+                    model.close()
+                }
+            }
+        }
+
+        /** What was left for a session's page, if anything; the page closes the model. */
+        fun take(hubId: String, key: String): Handed? = handed.remove("$hubId|$key")
     }
+
+    /** A starting page's model, and whether its box had the keyboard. */
+    class Handed(val model: SessionModel, val focus: Boolean)
 
     private fun mine(r: SessionRef?) = r?.machine_id == ref.machine_id && r.env_id == ref.env_id && r.session_id == ref.session_id
 

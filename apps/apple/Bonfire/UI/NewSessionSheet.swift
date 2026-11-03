@@ -56,6 +56,8 @@ struct NewSessionSheet: View {
     @State private var error: String?
     /// The agents of the picked computer could not be read.
     @State private var launchersFailed = false
+    /// The picked computer has no agents to start.
+    @State private var noLaunchers = false
     /// The first message's files, sent to the picked computer as soon as
     /// they are picked (docs/features.md §3.11).
     @State private var outgoing = Outgoing()
@@ -263,10 +265,16 @@ struct NewSessionSheet: View {
         .disabled(launchers.isEmpty)
     }
 
+    /// The agents are being read: the box keeps the chips' and the add
+    /// button's places meanwhile, so that it does not jump when they come.
+    private var readingAgents: Bool {
+        place != nil && launcher == nil && !launchersFailed && !noLaunchers
+    }
+
     private var composer: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                if launcher != nil {
+                if launcher != nil || readingAgents {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             modelChip
@@ -277,14 +285,16 @@ struct NewSessionSheet: View {
                     }
                     .scrollClipDisabled()
                     .font(.footnote)
+                    .disabled(launcher == nil)
                 }
                 if !outgoing.isEmpty {
                     OutgoingFiles(outgoing: outgoing)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 HStack(alignment: .bottom, spacing: 10) {
-                    if takesFiles && launcher != nil {
-                        AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos)
+                    if launcher == nil ? readingAgents : takesFiles {
+                        AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos,
+                                       disabled: launcher == nil)
                     }
                     TextField("输入首条消息", text: $prompt, axis: .vertical)
                         .lineLimit(1...8)
@@ -404,12 +414,14 @@ struct NewSessionSheet: View {
             launcher = want?.name
             error = nil
             launchersFailed = false
+            noLaunchers = l.launchers.isEmpty
             takesFiles = l.takesFiles
             filesGo(to: p, link)
         } catch {
             launchers = []
             launcher = nil
             launchersFailed = true
+            noLaunchers = false
             takesFiles = false
         }
     }
@@ -454,8 +466,9 @@ struct NewSessionSheet: View {
     }
 
     private func start() {
+        // The keyboard stays to go down with the sheet: put away first, the
+        // box dropped on its own and the send button flew off it (F22).
         guard canStart, let p = place, let launcher else { return }
-        focused = false
         let req = Bonfire_V1_StartSession.with {
             $0.machineID = p.machineId
             $0.envID = p.envId

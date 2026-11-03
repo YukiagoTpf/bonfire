@@ -175,6 +175,8 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
     val files = remember { mutableStateListOf<OutgoingFile>() }
     // The computer takes them: an older bonfire would start the session without them.
     var takesFiles by remember { mutableStateOf(false) }
+    // The picked computer has no agents to start.
+    var noLaunchers by remember { mutableStateOf(false) }
     val feedback = remember { Feedback() }
     // Workspaces with sessions running there.
     val workspaces = place?.let { pl ->
@@ -185,6 +187,9 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
 
     val agent = launchers.firstOrNull { it.name == launcher }?.agent.orEmpty()
     val efforts = models.firstOrNull { it.label == model }?.efforts?.ifEmpty { null } ?: effortLevels(agent)
+    // The agents are being read: the box keeps the chips' and the add key's places meanwhile, so that it does
+    // not jump when they come.
+    val readingAgents = place != null && launcher == null && error == null && !noLaunchers
     val canStart = !busy && place != null && launcher != null && cwd.isNotBlank() &&
         (prompt.isNotBlank() || files.isNotEmpty()) && files.all { it.sent != null }
 
@@ -230,6 +235,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             launcher = (list.firstOrNull { it.name == launcher } ?: list.firstOrNull { it.name == seed.launcher }
                 ?: list.firstOrNull { it.agent == (previous?.agent ?: seed.agent) } ?: list.firstOrNull())?.name
             error = null
+            noLaunchers = list.isEmpty()
             takesFiles = reply?.takes_files == true
             if (takesFiles) {
                 files.forEach(::upload)
@@ -241,6 +247,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             launchers = emptyList()
             launcher = null
             error = e.message
+            noLaunchers = false
             takesFiles = false
             // Not known to take them: kept, with a retry each.
             for (f in files) f.error = "没读到这台电脑"
@@ -341,9 +348,10 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                     for (x in launchers) Choice(launcherName(x), on = x.name == launcher) { close(); launcher = x.name }
                 }
             }
-            if (launcher != null) {
+            if (launcher != null || readingAgents) {
+                val chips = !busy && launcher != null
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    OptionChip(Icons.Rounded.Memory, if (model.isEmpty()) "模型" else modelName(model), chosen = model.isNotEmpty(), enabled = !busy) { close ->
+                    OptionChip(Icons.Rounded.Memory, if (model.isEmpty()) "模型" else modelName(model), chosen = model.isNotEmpty(), enabled = chips) { close ->
                         Choice("默认", "电脑上的设置", on = model.isEmpty()) { close(); pickModel("") }
                         HorizontalDivider(color = p.separator)
                         for (m in models) Choice(modelName(m.label), m.description, on = m.label == model) { close(); pickModel(m.label) }
@@ -353,7 +361,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                             onClick = { close(); typingModel = model },
                         )
                     }
-                    OptionChip(Icons.Rounded.Psychology, effort.ifEmpty { "强度" }, chosen = effort.isNotEmpty(), enabled = !busy) { close ->
+                    OptionChip(Icons.Rounded.Psychology, effort.ifEmpty { "强度" }, chosen = effort.isNotEmpty(), enabled = chips) { close ->
                         Choice("默认", "电脑上的设置", on = effort.isEmpty()) { close(); effort = "" }
                         HorizontalDivider(color = p.separator)
                         for (level in efforts) Choice(level, effortHint(level), on = level == effort) { close(); effort = level }
@@ -361,7 +369,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                     val modes = startPermissionModes(agent)
                     if (modes.isNotEmpty()) {
                         val pm = permission(agent, mode)
-                        OptionChip(pm?.icon ?: Icons.Rounded.PanTool, pm?.name ?: "权限", chosen = pm != null, enabled = !busy,
+                        OptionChip(pm?.icon ?: Icons.Rounded.PanTool, pm?.name ?: "权限", chosen = pm != null, enabled = chips,
                             tint = if (pm?.loud == true) p.warning else null) { close ->
                             Choice("默认", "电脑上的设置", on = mode.isEmpty()) { close(); mode = "" }
                             HorizontalDivider(color = p.separator)
@@ -378,9 +386,9 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Bottom) {
                 // Photos, the camera, files: as on the session page, where the computer takes them.
-                if (takesFiles) {
+                if (if (launcher == null) readingAgents else takesFiles) {
                     AddFilesKey(
-                        enabled = !busy && place != null,
+                        enabled = !busy && place != null && launcher != null,
                         onPick = { feedback.clearOutcome(); files += it; upload(it) },
                         onFail = { feedback.failed(it) },
                     )

@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// The sessions being started, by Starting.id.
+@Observable
+final class Startings {
+    private var all: [String: Starting] = [:]
+
+    subscript(id: String) -> Starting? {
+        get { all[id] }
+        set { all[id] = newValue }
+    }
+}
+
 /// A session being started (docs/ui-research.md R10): its page shows at
 /// once, with the first message, and what is typed meanwhile waits to go
 /// after it.
@@ -12,7 +23,15 @@ final class Starting {
     let agent: String
     let title: String
     var extra: [String] = []
+    /// In the box, not sent yet: goes on in the session's box, with the
+    /// keyboard if it had it.
+    var typing = ""
+    var typingFocused = false
     var error: String?
+
+    /// How long this page waits for the session to show something before
+    /// its own page takes over anyway.
+    private static let settleWait: Duration = .seconds(45)
 
     init(hubId: String, request: Bonfire_V1_StartSession, agent: String, title: String) {
         self.hubId = hubId
@@ -21,40 +40,64 @@ final class Starting {
         self.title = title
     }
 
-    /// Starts the session; on success returns its key, and has sent what was
-    /// typed meanwhile.
+    /// Starts the session; returns its key once its own page has something
+    /// to show, loaded already, and has sent what was typed meanwhile.
     func run(_ hubs: Hubs) async -> String? {
-        guard let link = hubs.hub(hubId)?.link else {
+        guard let hub = hubs.hub(hubId) else {
             error = "没有连上 hub"
             return nil
         }
+        let ref: SessionRef
         do {
-            let r = try await link.call(.with { $0.startSession = request }, timeout: .seconds(90))
+            let r = try await hub.link.call(.with { $0.startSession = request }, timeout: .seconds(90))
             guard case .sessionSummary(let s) = r.body else {
                 error = "没启动起来，回到上一页再试一次"
                 return nil
             }
-            let ref = s.ref
-            let extra = extra
-            Task {
-                for text in extra {
-                    _ = try? await link.call(.with {
-                        $0.sendMessage = .with { $0.session = ref; $0.text = text; $0.clientMsgID = UUID().uuidString }
-                    })
-                }
-            }
-            return ref.key
+            ref = s.ref
         } catch {
             self.error = failure("没启动起来", error, next: "回到上一页再试一次")
             return nil
         }
+        // The tab is open, the agent still starting: its page would stay
+        // empty, under a placeholder title, until the first message reaches
+        // the transcript. This page stays meanwhile, the session's loading
+        // behind it.
+        let model = SessionModel(link: hub.link, key: ref.key)
+        let following = SessionModel.Following(model)
+        let deadline = ContinuousClock.now + Self.settleWait
+        while !Self.shows(hub, model) && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        // Only now: before the agent is up it refuses messages. What it
+        // will not take waits in the box.
+        var kept: [String] = []
+        for text in extra {
+            switch await model.send(text, msgID: UUID().uuidString) {
+            case .sent, .failed(_, maybeSent: true): continue
+            default: kept.append(text)
+            }
+        }
+        let left = kept + [typing.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }
+        if !left.isEmpty { hub.editDraft(ref.key, left.joined(separator: "\n")) }
+        SessionModel.hand(model, following, focus: typingFocused)
+        return ref.key
+    }
+
+    /// Whether the session's page has something to show: the first message
+    /// in its transcript, a question first (a folder to trust), or the
+    /// agent gone.
+    private static func shows(_ hub: Hub, _ model: SessionModel) -> Bool {
+        let key = model.ref.key
+        guard let s = hub.fleet.sessions[key] else { return false }
+        return !model.turns.isEmpty || model.error != nil || s.state == .needsYou || s.hostStatus == .notRunning
+            || hub.fleet.pending.contains { $0.session.key == key }
     }
 }
 
 /// The page of a session being started.
 struct StartingView: View {
-    let starting: Starting
-    @State private var text = ""
+    @Bindable var starting: Starting
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -82,20 +125,21 @@ struct StartingView: View {
                     }
                 }
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("先写着，启动好了接着发", text: $text, axis: .vertical)
+                    TextField("先写着，启动好了接着发", text: $starting.typing, axis: .vertical)
                         .lineLimit(1...6).focused($focused)
+                        .onChange(of: focused) { _, f in starting.typingFocused = f }
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .glassEffect(.regular, in: .rect(cornerRadius: 22))
                     Button {
-                        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let t = starting.typing.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !t.isEmpty else { return }
                         withAnimation(.smooth) { starting.extra.append(t) }
-                        text = ""
+                        starting.typing = ""
                     } label: {
                         Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 40, height: 40)
                     }
                     .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-                    .disabled(starting.error != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(starting.error != nil || starting.typing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("启动好后发送")
                 }
             }

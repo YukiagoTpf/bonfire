@@ -160,7 +160,9 @@ fun SessionScreen(
         val p = key.split("/", limit = 3)
         SessionRef(machine_id = p[0], env_id = p.getOrElse(1) { "" }, session_id = p.getOrElse(2) { "" })
     }
-    val model = remember(hub.account.hubId, key) { SessionModel(link, ref, scope) }
+    // Opened by the starting page, loaded already (Starting).
+    val handed = remember(hub.account.hubId, key) { SessionModel.take(hub.account.hubId, key) }
+    val model = remember(hub.account.hubId, key) { handed?.model ?: SessionModel(link, ref, scope) }
     DisposableEffect(model) {
         model.open()
         onDispose { model.close() }
@@ -280,7 +282,8 @@ fun SessionScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     // When the user last looked at the session, from anywhere, as the page opened: what finished after it is
     // summed up above the box until tapped away (docs/ui-research.md R20).
-    val lastLooked = remember(hub.account.hubId, key) { summary?.seen_at_ms ?: 0L }
+    // Watched from its start on the starting page: nothing went by unseen.
+    val lastLooked = remember(hub.account.hubId, key) { if (handed != null) 0L else summary?.seen_at_ms ?: 0L }
     var awayDismissed by remember(hub.account.hubId, key) { mutableStateOf(false) }
     val away = if (awayDismissed) null else awayLine(view.turns, lastLooked, state == SessionState.SESSION_STATE_WORKING)
     val resumeCommand = summary?.resumeCommand()
@@ -408,7 +411,7 @@ fun SessionScreen(
         }
         Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended,
             asking = cards.any { it.question != null }, session = summary, usage = usage,
-            suggestion = view.suggestion, taskStop = taskStop)
+            suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true)
     }
     }
     }
@@ -666,6 +669,8 @@ private fun Composer(
     // A question card waits: stopping would cancel the question (F17).
     asking: Boolean,
     session: SessionSummary?, usage: AgentUsage?, suggestion: String = "", taskStop: TaskStop = TaskStop.NONE,
+    // The starting page's box had the keyboard: this one takes it.
+    focusFirst: Boolean = false,
 ) {
     val p = palette
     val currentText by rememberUpdatedState(text)
@@ -691,6 +696,10 @@ private fun Composer(
     // a draft) leaves the cursor at its end.
     var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     if (field.text != text) field = TextFieldValue(text, TextRange(text.length))
+    LaunchedEffect(Unit) {
+        // Not attached yet when the box is not there (an ended session): nothing to focus.
+        if (focusFirst && runCatching { inputFocus.requestFocus() }.isSuccess) keyboard?.show()
+    }
 
     fun upload(f: OutgoingFile) {
         f.error = null

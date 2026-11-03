@@ -345,11 +345,12 @@ public nonisolated struct Bonfire_V1_Deleted: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "machine", "env", "session", "interaction".
+  /// "machine", "env", "session", "interaction", "persona".
   public var kind: String = String()
 
   /// machine: machine_id; env: "machine_id/env_id";
-  /// session: "machine_id/env_id/session_id"; interaction: interaction id.
+  /// session: "machine_id/env_id/session_id"; interaction: interaction id;
+  /// persona: its family.
   public var key: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -378,6 +379,39 @@ public nonisolated struct Bonfire_V1_FleetUpdate: Sendable {
   public var interactions: [Bonfire_V1_Interaction] = []
 
   public var deleted: [Bonfire_V1_Deleted] = []
+
+  /// The hub's persona images (docs/protocol.md §5.3).
+  public var personas: [Bonfire_V1_Persona] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// A persona image the owner imported for a family of models
+/// (docs/protocol.md §5.3), one per family on a hub. The image itself is at
+/// GET /v1/personas/{family}.
+public nonisolated struct Bonfire_V1_Persona: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The family's key: "claude", "gpt", "deepseek", ...; lowercase letters,
+  /// digits, ".", "_" and "-", at most 32.
+  public var family: String = String()
+
+  /// The first 32 hex digits of the image's SHA-256, like a blob id: a new
+  /// image has a new one, so the apps cache by it.
+  public var imageID: String = String()
+
+  /// "image/png", "image/jpeg" or "image/webp".
+  public var mime: String = String()
+
+  public var size: UInt64 = 0
+
+  public var updatedAtMs: Int64 = 0
+
+  public var rev: UInt64 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1398,6 +1432,32 @@ public nonisolated struct Bonfire_V1_SaveDraft: Sendable {
   fileprivate var _session: Bonfire_V1_SessionRef? = nil
 }
 
+/// Sets a session's task emoji as the user's own (docs/protocol.md §5.2):
+/// the agents' picks no longer change it. Empty: back to the agents' pick.
+/// Owner and limited devices. Reply: Ok.
+public nonisolated struct Bonfire_V1_SetSessionEmoji: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: Bonfire_V1_SessionRef {
+    get {_session ?? Bonfire_V1_SessionRef()}
+    set {_session = newValue}
+  }
+  /// Returns true if `session` has been explicitly set.
+  public var hasSession: Bool {self._session != nil}
+  /// Clears the value of `session`. Subsequent reads from it will return its default value.
+  public mutating func clearSession() {self._session = nil}
+
+  public var emoji: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _session: Bonfire_V1_SessionRef? = nil
+}
+
 /// "Back to the computer" (docs/protocol.md §9.4): gives the terminal back
 /// to the computer, hands the session's open cards back to its terminal,
 /// and with focus brings the pane forward in herdr there. Reply:
@@ -1898,7 +1958,7 @@ nonisolated extension Bonfire_V1_Deleted: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".FleetUpdate"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0\u{1}personas\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1913,6 +1973,7 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
       case 5: try { try decoder.decodeRepeatedMessageField(value: &self.sessions) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.interactions) }()
       case 7: try { try decoder.decodeRepeatedMessageField(value: &self.deleted) }()
+      case 8: try { try decoder.decodeRepeatedMessageField(value: &self.personas) }()
       default: break
       }
     }
@@ -1940,6 +2001,9 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
     if !self.deleted.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.deleted, fieldNumber: 7)
     }
+    if !self.personas.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.personas, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1951,6 +2015,62 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
     if lhs.sessions != rhs.sessions {return false}
     if lhs.interactions != rhs.interactions {return false}
     if lhs.deleted != rhs.deleted {return false}
+    if lhs.personas != rhs.personas {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_Persona: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Persona"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}family\0\u{3}image_id\0\u{1}mime\0\u{1}size\0\u{3}updated_at_ms\0\u{1}rev\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.family) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.imageID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.mime) }()
+      case 4: try { try decoder.decodeSingularUInt64Field(value: &self.size) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self.updatedAtMs) }()
+      case 6: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.family.isEmpty {
+      try visitor.visitSingularStringField(value: self.family, fieldNumber: 1)
+    }
+    if !self.imageID.isEmpty {
+      try visitor.visitSingularStringField(value: self.imageID, fieldNumber: 2)
+    }
+    if !self.mime.isEmpty {
+      try visitor.visitSingularStringField(value: self.mime, fieldNumber: 3)
+    }
+    if self.size != 0 {
+      try visitor.visitSingularUInt64Field(value: self.size, fieldNumber: 4)
+    }
+    if self.updatedAtMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.updatedAtMs, fieldNumber: 5)
+    }
+    if self.rev != 0 {
+      try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_Persona, rhs: Bonfire_V1_Persona) -> Bool {
+    if lhs.family != rhs.family {return false}
+    if lhs.imageID != rhs.imageID {return false}
+    if lhs.mime != rhs.mime {return false}
+    if lhs.size != rhs.size {return false}
+    if lhs.updatedAtMs != rhs.updatedAtMs {return false}
+    if lhs.rev != rhs.rev {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3775,6 +3895,45 @@ nonisolated extension Bonfire_V1_SaveDraft: SwiftProtobuf.Message, SwiftProtobuf
     if lhs._session != rhs._session {return false}
     if lhs.text != rhs.text {return false}
     if lhs.editedAtMs != rhs.editedAtMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_SetSessionEmoji: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetSessionEmoji"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}emoji\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.emoji) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._session {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.emoji.isEmpty {
+      try visitor.visitSingularStringField(value: self.emoji, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_SetSessionEmoji, rhs: Bonfire_V1_SetSessionEmoji) -> Bool {
+    if lhs._session != rhs._session {return false}
+    if lhs.emoji != rhs.emoji {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

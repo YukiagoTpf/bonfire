@@ -17,11 +17,13 @@ type mirror struct {
 	sessions map[string]*pb.SessionSummary
 	ixs      map[string]*pb.Interaction
 	machines map[string]*pb.Machine
+	personas map[string]*pb.Persona
 	events   []*pb.Envelope
 }
 
 func newMirror() *mirror {
-	return &mirror{sessions: map[string]*pb.SessionSummary{}, ixs: map[string]*pb.Interaction{}, machines: map[string]*pb.Machine{}}
+	return &mirror{sessions: map[string]*pb.SessionSummary{}, ixs: map[string]*pb.Interaction{}, machines: map[string]*pb.Machine{},
+		personas: map[string]*pb.Persona{}}
 }
 
 func (m *mirror) push(ev *pb.Envelope) {
@@ -45,6 +47,9 @@ func (m *mirror) push(ev *pb.Envelope) {
 	for _, mc := range u.Machines {
 		m.machines[mc.MachineId] = mc
 	}
+	for _, p := range u.Personas {
+		m.personas[p.Family] = p
+	}
 	for _, d := range u.Deleted {
 		switch d.Kind {
 		case kindSession:
@@ -53,8 +58,16 @@ func (m *mirror) push(ev *pb.Envelope) {
 			delete(m.ixs, d.Key)
 		case kindMachine:
 			delete(m.machines, d.Key)
+		case kindPersona:
+			delete(m.personas, d.Key)
 		}
 	}
+}
+
+func (m *mirror) persona(family string) *pb.Persona {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.personas[family]
 }
 
 func (m *mirror) session(key string) *pb.SessionSummary {

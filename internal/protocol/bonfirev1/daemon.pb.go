@@ -512,13 +512,20 @@ type DaemonSession struct {
 	ContinuedBy string `protobuf:"bytes,15,opt,name=continued_by,json=continuedBy,proto3" json:"continued_by,omitempty"`
 	UpdatedAtMs int64  `protobuf:"varint,16,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
 	History     string `protobuf:"bytes,17,opt,name=history,proto3" json:"history,omitempty"`
+	// The task emoji the daemon picked for the session's title
+	// (docs/protocol.md §5.2); empty: none yet, and the hub keeps the one it
+	// has. On a hub link: the remote hub's agent_emoji.
+	Emoji string `protobuf:"bytes,18,opt,name=emoji,proto3" json:"emoji,omitempty"`
 	// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
 	// the session beyond the host, which a daemon reports otherwise. The
 	// settings as they stand (cost_usd is the total), when it was last seen
 	// there, and the account it is on.
-	Settings      *SessionMeta `protobuf:"bytes,50,opt,name=settings,proto3" json:"settings,omitempty"`
-	SeenAtMs      int64        `protobuf:"varint,51,opt,name=seen_at_ms,json=seenAtMs,proto3" json:"seen_at_ms,omitempty"`
-	AccountId     string       `protobuf:"bytes,52,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Settings  *SessionMeta `protobuf:"bytes,50,opt,name=settings,proto3" json:"settings,omitempty"`
+	SeenAtMs  int64        `protobuf:"varint,51,opt,name=seen_at_ms,json=seenAtMs,proto3" json:"seen_at_ms,omitempty"`
+	AccountId string       `protobuf:"bytes,52,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// Hub links only: the user's emoji on the remote hub (its emoji when
+	// emoji_by_user); empty: none, the agents' shows.
+	UserEmoji     string `protobuf:"bytes,53,opt,name=user_emoji,json=userEmoji,proto3" json:"user_emoji,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -672,6 +679,13 @@ func (x *DaemonSession) GetHistory() string {
 	return ""
 }
 
+func (x *DaemonSession) GetEmoji() string {
+	if x != nil {
+		return x.Emoji
+	}
+	return ""
+}
+
 func (x *DaemonSession) GetSettings() *SessionMeta {
 	if x != nil {
 		return x.Settings
@@ -689,6 +703,13 @@ func (x *DaemonSession) GetSeenAtMs() int64 {
 func (x *DaemonSession) GetAccountId() string {
 	if x != nil {
 		return x.AccountId
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetUserEmoji() string {
+	if x != nil {
+		return x.UserEmoji
 	}
 	return ""
 }
@@ -1948,7 +1969,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xad\x05\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xe2\x05\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -1969,12 +1990,15 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\frenamed_from\x18\x0e \x01(\tR\vrenamedFrom\x12!\n" +
 	"\fcontinued_by\x18\x0f \x01(\tR\vcontinuedBy\x12\"\n" +
 	"\rupdated_at_ms\x18\x10 \x01(\x03R\vupdatedAtMs\x12\x18\n" +
-	"\ahistory\x18\x11 \x01(\tR\ahistory\x123\n" +
+	"\ahistory\x18\x11 \x01(\tR\ahistory\x12\x14\n" +
+	"\x05emoji\x18\x12 \x01(\tR\x05emoji\x123\n" +
 	"\bsettings\x182 \x01(\v2\x17.bonfire.v1.SessionMetaR\bsettings\x12\x1c\n" +
 	"\n" +
 	"seen_at_ms\x183 \x01(\x03R\bseenAtMs\x12\x1d\n" +
 	"\n" +
-	"account_id\x184 \x01(\tR\taccountId\"}\n" +
+	"account_id\x184 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"user_emoji\x185 \x01(\tR\tuserEmoji\"}\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
 	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x1d\n" +

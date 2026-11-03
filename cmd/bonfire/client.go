@@ -270,6 +270,9 @@ func printFleet(f *client.Fleet) {
 func sessionLine(s *pb.SessionSummary) string {
 	line := fmt.Sprintf("%-9s %-9s %s/%s  %q", enumName(s.State, "SESSION_STATE_"), enumName(s.HostStatus, "HOST_STATUS_"),
 		s.Ref.EnvId, short(s.Ref.SessionId, 20), short(s.Title, 40))
+	if s.Emoji != "" {
+		line += "  " + s.Emoji
+	}
 	if s.PendingInteractions > 0 {
 		line += fmt.Sprintf("  [%d card(s)]", s.PendingInteractions)
 	}

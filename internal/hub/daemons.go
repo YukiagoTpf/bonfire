@@ -334,9 +334,11 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if ds.PaneId != "" {
 			byPane[ds.PaneId] = ds.SessionId
 		}
+		var renamed *pb.SessionSummary
 		if old := ds.RenamedFrom; validID(old) && old != ds.SessionId {
 			okey := sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: old})
-			if _, ok := h.sessions[okey]; ok {
+			if o, ok := h.sessions[okey]; ok {
+				renamed = o.sum
 				delete(h.sessions, okey)
 				dels = append(dels, &pb.Deleted{Kind: kindSession, Key: okey})
 			}
@@ -344,6 +346,10 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		s := h.sessionLocked(ref)
 		before := proto.Clone(s.sum)
 		sum := s.sum
+		if renamed != nil && sum.Emoji == "" {
+			// The same session under its new id keeps its emoji.
+			sum.Emoji, sum.EmojiByUser, sum.AgentEmoji = renamed.Emoji, renamed.EmojiByUser, renamed.AgentEmoji
+		}
 		prevAt, prevStatus := sum.UpdatedAtMs, sum.HostStatus
 		sum.Agent, sum.Title, sum.Cwd, sum.Launcher = ds.Agent, ds.Title, ds.Cwd, ds.Launcher
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
@@ -357,6 +363,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			sum.AccountId = ds.AccountId
 		}
 		sum.SeenAtMs = max(sum.SeenAtMs, ds.SeenAtMs)
+		applyReportedEmoji(sum, ds, d.link != nil)
 		// A restarted daemon meets every session anew and reports it as
 		// changed now; keep the time of the last real change.
 		if ds.UpdatedAtMs != 0 && (prevAt == 0 || prevStatus != ds.HostStatus) {

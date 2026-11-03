@@ -389,7 +389,16 @@ func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
 			ContextTokens: s.ContextTokens, ContextWindow: s.ContextWindow, CostUsd: s.CostUsd,
 		},
 		SeenAtMs: s.SeenAtMs, AccountId: s.AccountId,
+		Emoji: s.AgentEmoji, UserEmoji: userEmoji(s),
 	}
+}
+
+// userEmoji is the user's choice of a session's emoji, if any.
+func userEmoji(s *pb.SessionSummary) string {
+	if s.EmojiByUser {
+		return s.Emoji
+	}
+	return ""
 }
 
 // interaction reports a card when its state changed for the other hub.
@@ -711,6 +720,8 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		return nil, h.resolve(p.dev, b.ResolveInteraction)
 	case *pb.Envelope_MarkSeen:
 		return nil, h.markSeen(b.MarkSeen.GetSession())
+	case *pb.Envelope_SetSessionEmoji:
+		return okReply(h.setSessionEmoji(b.SetSessionEmoji))
 	case *pb.Envelope_TerminalOpen:
 		if b.TerminalOpen.GetControl() != nil && !owner {
 			return nil, forbidden("take over terminals")

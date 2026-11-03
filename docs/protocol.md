@@ -1,6 +1,6 @@
 # Bonfire 协议
 
-状态：2026-10-30 第一版定稿，之后按第 2.3 节只增不改；内容对到 2026-11-03 的代码。整体设计见 `architecture.md`，名词也以那里为准。实现时以 `proto/` 里的定义为准，改动要同步回本文档。
+状态：2026-10-30 第一版定稿，之后按第 2.3 节只增不改；内容对到 2026-11-03 的代码（含会话头像，第 5.2、5.3 节）。整体设计见 `architecture.md`，名词也以那里为准。实现时以 `proto/` 里的定义为准，改动要同步回本文档。
 
 ## 1. 范围
 
@@ -83,7 +83,7 @@ message Error {
 | 编号 | 用途 |
 | --- | --- |
 | 100–199 | 握手和通用应答（`ClientHello` 100、`Welcome` 101、`DaemonHello` 102、`DaemonWelcome` 103、`Ok` 110） |
-| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–277 |
+| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–278 |
 | 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429 |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
 | 720–739 | hub 串联 720–722 |
@@ -115,6 +115,7 @@ message Error {
 | `tunnel` | daemon、串联的两个 hub | 端口转发（第 9.6 节） |
 | `summary_push` | hub，配了 FCM 时 | 摘要推送（第 13.4 节） |
 | `live_activity` | hub，配了 APNs 时 | iPhone 的实时活动，接 `RegisterLiveActivity`（第 13.5 节） |
+| `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -140,7 +141,7 @@ message Error {
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
-| `server_version`、`capabilities` | `capabilities`：`terminal`；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
+| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
 | `device_id` | 这台设备在 hub 上的 id |
 
@@ -185,6 +186,9 @@ message Error {
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
 | `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；会话不存在回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节 |
 | `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，可以一直缓存。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
+| `PUT /v1/personas/{family}` | owner 设备的 token | 导入或换掉一个模型家族的人设图（第 5.3 节）。请求体就是图：PNG、JPEG 或 WebP，按文件头认，`Content-Type` 不管；最大 512 KB。成功回 200：`{"family","image_id","mime","size","updated_at_ms"}`。不是 owner 回 403；家族名不对回 400；不是这三种图回 415；太大回 413；已经有 64 个、又是新的家族回 409 |
+| `DELETE /v1/personas/{family}` | owner 设备的 token | 删掉这个家族的图，回 204；没有回 404 |
+| `GET /v1/personas/{family}` | 客户端设备的 token | 这个家族的图。`ETag` 是 `"<image_id>"`，`Cache-Control: private, no-cache`，带 `If-None-Match` 回 304；没有回 404。带 `Content-Security-Policy: sandbox` |
 | `GET /v1/app/latest?platform=android` | token（任何角色） | 这个平台的最新版本：`platform`、`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`（小写十六进制）、`published_at_ms`。没有发过版回 404。`platform` 是 `android`、`ios`，或者 bonfire 自己的 `bonfire-<系统>-<架构>`（`darwin-arm64`、`darwin-amd64`、`linux-amd64`、`linux-arm64`、`windows-amd64`，daemon 自动更新用，`architecture.md` 第 14.2 节），别的回 400 |
 | `GET /v1/app/{platform}/{build}/package` | token（任何角色） | 安装包（APK、IPA，或 bonfire 的程序）。支持 `Range` 续传，`ETag` 是 `"<sha256>"`，可以配 `If-Range`。已经被清掉的版本回 404 |
 | `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`，两部分，`meta` 在前：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。大小、哈希、时间由 hub 算。成功回 201 和这个版本（同 `latest`）。不是 owner 回 403；发的是 `bonfire-*`、而 hub 配置没打开 `releases.bonfire_uploads` 也回 403（默认关，只能在 hub 本机 `firelink release`，`architecture.md` 第 13.5 节）；`build` 不比已有的大回 409；包超过 512 MB 回 413 |
@@ -258,7 +262,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 
 - `Machine`、`Env`；
 - `SessionSummary`；
-- `Interaction`。
+- `Interaction`；
+- `Persona`：人设图（第 5.3 节），在 `FleetUpdate.personas`。
 
 流程：
 
@@ -277,6 +282,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `env` | `<机器>/<环境>` |
 | `session` | `<机器>/<环境>/<会话>` |
 | `interaction` | 交互 id |
+| `persona` | 家族 |
 
 `fleet` 推的是**算好的结果**，客户端直接画：
 
@@ -288,6 +294,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 会话的设置和用量（下面第 5.1 节）；
 - 排队的消息（`queued`，第 6.5 节）、后台任务（`background`，第 6.7 节）；
 - 某台设备上没发出去的草稿（`draft`，第 8.4 节）；
+- 任务 emoji（`emoji`，第 5.2 节）；
 - 待处理交互的卡片内容。
 
 **标为看过**：`MarkSeen{session}`，应答 `Ok`。App 打开着会话页、在首页上点「已看」时发。hub 记下 `seen_at_ms`，「完成未看」就不算了（`architecture.md` 第 6.4 节）。串联来的会话，hub 也转给远端 hub（第 11.7 节）。
@@ -324,6 +331,77 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - **Codex**：自己的账号（id 为空），额度来自对话记录里的 `token_count`，随 `ItemsReport` 上报；hub 按「窗口 + 模型」留最新的一份。
 - **网关**：Claude 的请求走网关时（用户设置里的 `ANTHROPIC_BASE_URL`），一把 key 后面可能有好几个账号。daemon 每分钟用同一把 key 问一次网关的 `GET /me/usage`，把全部账号报成 `UsageReport`（第 11.2 节），hub 整份替换这个 agent 原来的。请求带 `X-Claude-Code-Session-Id` 时网关会标出这个会话用的是哪个号：daemon 只为有人打开着的会话这样问，结果放在 `UsageReport.session_accounts`。网关回 404 就是没有这个接口，什么都不报。key 只发给这个网关。
 - 没有网关的 Claude 订阅用户，额度只在官方给状态栏的数据里（`features.md` 第 3.10 节），还没接。
+
+### 5.2 任务 emoji
+
+会话头像上的 emoji（`layout.md` 第 5 节）：在干什么、紧不紧张，比如紧急排查 🚨、改错别字 ☕。
+
+会话摘要里：
+
+| 字段 | 说明 |
+| --- | --- |
+| `emoji` | 要显示的那个：用户选过就是用户的，否则是 agent 挑的；空：还没有 |
+| `emoji_by_user` | `emoji` 是用户选的，agent 再挑也不换 |
+| `agent_emoji` | agent 最近挑的。用户选过时也留着，还回去马上就有；App 可以把它显示在「让 agent 挑」那一项上 |
+
+「一个 emoji」：一个字形，可以带肤色、用 ZWJ 连起来（👩‍💻）、旗帜、键帽（#️⃣），最长 64 字节。两个 emoji、带字的都不算（`protocol.ValidEmoji`）。
+
+**agent 挑**（daemon）：
+
+- 会话有了 agent 自己的标题（Claude 的 AI 标题、Codex 的第一句话、Pi 的会话名或第一句话）以后，daemon 用那台电脑上的 Claude Code 问一次：`claude -p --no-session-persistence --model haiku --tools "" --settings <只写了 disableAllHooks 的文件>`。问题从标准输入给：标题，加上用户的第一句话（从头读对话记录时才知道，最多 300 字；和标题一样就不加）。2026-11-03 实测一次约 5 秒。
+- 标题变了再问。新标题要过 10 秒还在才问，改来改去的中间标题不问；同一个标题只问一次。
+- 回答要正好是一个 emoji，不是就扔掉，这个标题一小时内不再问。
+- 一个 daemon 进程一次只问一个，一小时最多 20 次。调用失败（没登录、没额度）就停 10 分钟。
+- 挑过的按标题存在 `~/.bonfire/emoji.json`（最多 500 个），daemon 重启不重问。
+- 在 Bonfire 自己的目录 `~/.bonfire/run/emoji` 里运行：Claude 会给每个运行过的目录在 `~/.claude/projects/` 下留一个空的记忆目录，不能留到用户的项目上。用户的 hook 都关掉（`disableAllHooks`），免得每问一次就弹一次通知、或者告诉 herdr 一个不存在的会话。
+- 找不到 `claude` 就不挑：先找 PATH，再找 `~/.local/bin`、`~/.claude/local`，macOS、Linux 还有 `/opt/homebrew/bin`、`/usr/local/bin`、`/usr/bin`，Windows 还有 `%APPDATA%\npm`。本机配置 `[avatars] pick_emoji = false` 也关掉（`deploy.md` 第 2.4 节）。WSL 环境用发行版里的 Claude 和发行版里的配置。
+- daemon 在 `SessionsReport` 每个会话的 `emoji` 里报它的标题挑到的；空：还没有。
+
+**hub**：
+
+- daemon 报的存进 `agent_emoji`，用户没选过就也是 `emoji`；报空的不动原来的，不是一个 emoji 的不收。和会话摘要一起存，重启不丢，随 `fleet` 推。
+- 会话换了 id（`renamed_from`，第 11.2 节）时，emoji 带到新 id 上。
+
+**用户换**：
+
+- 请求 `SetSessionEmoji{session, emoji}`，应答 `Ok`。owner、limited 能发；hub 声明了 `avatars` 才发（第 2.4 节）。
+- `emoji` 是一个 emoji：成了用户的，`emoji_by_user` 为真；空：还给 agent，`emoji` 换回 `agent_emoji`。
+- 不是一个 emoji 回 `invalid`；会话不存在回 `not_found`。
+- 串联来的会话：hub 先转给远端 hub，远端存好了自己才改（远端的为准，之后它的 `SessionsReport` 也带着，第 11.7 节）。链路断着回 `env_offline`；远端 hub 太旧回 `unsupported`。
+
+### 5.3 人设图
+
+每个模型家族一张图（`layout.md` 第 5 节）：owner 在设置里导入，存在 hub 上，几台设备看到的一样。仓库里不带任何图。
+
+- `fleet` 里的 `Persona{family, image_id, mime, size, updated_at_ms, rev}`，每个家族一个；删掉的是 `Deleted{kind: "persona", key: <家族>}`。所有角色的设备都收到。
+- 图本身走 HTTP（第 3.4 节）：
+  - 导入、换掉：`PUT /v1/personas/{family}`，只有 owner。PNG、JPEG、WebP，最大 512 KB。App 先缩到 512×512 左右再传。
+  - 删掉：`DELETE /v1/personas/{family}`，只有 owner。
+  - 取：`GET /v1/personas/{family}`，任何客户端设备。`image_id` 是图内容 SHA-256 的前 32 位十六进制，换了图就变。App 按 `image_id` 缓存，`fleet` 里的变了再取。
+- 家族名：小写字母或数字开头，后面还可以有 `.`、`_`、`-`，最长 32。名字随便起，App 用下面的表把会话对上。一个 hub 最多 64 个。
+- 存在 hub 的数据库里（`persona_images` 表），不进第 3.4 节那个会过期的文件区。
+- 串联不传，每个 hub 各有各的。App 连着几个 hub 时：会话所在的 hub 有这个家族的图就用它的，没有再用别的 hub 的。
+
+**模型家族**：App 按会话的 `model`（agent 自己的叫法，第 5.1 节）认。先变小写，去掉末尾的 `[…]`（`claude-opus-5-5[1m]`），`/` 前面的服务商（Pi 的 `deepseek/deepseek-v4-pro`、OpenRouter 的 `openai/gpt-5`）先拿掉；再从上往下匹配，第一条对上的算：
+
+| 模型名开头 | 家族 |
+| --- | --- |
+| `claude`、`opus`、`sonnet`、`haiku` | `claude` |
+| `gpt`、`chatgpt`、`codex`，`o` 加数字（`o3`、`o4-mini`） | `gpt` |
+| `deepseek` | `deepseek` |
+| `gemini`、`gemma` | `gemini` |
+| `kimi`、`moonshot` | `kimi` |
+| `qwen`、`qwq` | `qwen` |
+| `glm`、`chatglm` | `glm` |
+| `grok` | `grok` |
+| `mistral`、`codestral`、`devstral`、`magistral` | `mistral` |
+| `llama` | `llama` |
+| `minimax` | `minimax` |
+
+- 对不上时，拿 `/` 前面的服务商名按同一张表再认一次（`moonshot/k2` → `kimi`），服务商叫 `anthropic` 的算 `claude`、`openai` 的算 `gpt`、`google` 的算 `gemini`。
+- 还对不上，或者 `model` 是空的，按 agent：`claude` → `claude`，`codex` → `gpt`，`pi` → 不知道（App 画首字圆标）。
+- 家族的显示名（Claude、GPT、DeepSeek……）由 App 给。
+- 只有 App 用这张表，hub 不用。表改了两端一起改。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -935,7 +1013,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | 事件 | 说明 |
 | --- | --- |
 | `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）。`offline` 是 hub 在机器断线时自己标的 |
-| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`。列表一变就推，另外每 10 秒兜底推一次 |
+| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`、任务 emoji（`emoji`，第 5.2 节）。列表一变就推，另外每 10 秒兜底推一次 |
 | `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
@@ -1040,7 +1118,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 | --- | --- | --- |
 | `LinkMachine` | 机器变了（上下线、名字、build、用量），或进出范围 | 汇聚 hub 照抄名字、在线、版本、build、系统、`usage`、`latest_build`、`updates_itself`。`gone` 为真：删掉这台机器连同它的环境、会话、条目、交互 |
 | `EnvUpdate{machine_id, env}` | 环境变了 | 同第 11.2 节 |
-| `SessionsReport{machine_id, env_id, sessions[]}` | 这个环境的会话有变化，只在列表和上次发的不一样时发 | 列出远端 hub 上这个环境的**全部**会话，已结束的也在，`host_status` 是 `not_running`。不在列表里的，汇聚 hub 当成没了（第 11.2 节的规则）。`DaemonSession` 另带 `settings`（`SessionMeta`：模型、强度、权限模式、能选的强度、上下文、窗口，`cost_usd` 是总数）、`seen_at_ms`、`account_id`，汇聚 hub 照抄；已读时间取两边较晚的 |
+| `SessionsReport{machine_id, env_id, sessions[]}` | 这个环境的会话有变化，只在列表和上次发的不一样时发 | 列出远端 hub 上这个环境的**全部**会话，已结束的也在，`host_status` 是 `not_running`。不在列表里的，汇聚 hub 当成没了（第 11.2 节的规则）。`DaemonSession` 另带 `settings`（`SessionMeta`：模型、强度、权限模式、能选的强度、上下文、窗口，`cost_usd` 是总数）、`seen_at_ms`、`account_id`，汇聚 hub 照抄；已读时间取两边较晚的。任务 emoji 也照抄：`emoji` 是远端的 `agent_emoji`，`user_emoji` 是远端用户选的（没选是空，第 5.2 节） |
 | `ItemsReport{machine_id, …}` | 远端 hub 存下新条目以后 | 见下面「条目」。不带 `meta` |
 | `InteractionOpened` | 卡片变成待处理 | 同第 11.3 节。汇聚 hub 不替它交回终端（远端 hub 已经按 `LinkState` 判断过） |
 | `InteractionClosed{machine_id, interaction_id, reason, resolved_by, resolution}` | 卡片不再待处理 | `reason` 按远端的状态：已回答 `resolved`（电脑上答的是 `answered_locally`）、`handed_back`、`expired`，其它 `session_gone`。汇聚 hub 上还待处理的，照抄 `resolved_by`、`resolution` |
@@ -1063,6 +1141,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
   - 发消息、按键、中断、会话设置、压缩、列命令/文件/改动/模型/启动配置、读屏、看电脑上的文件、`SourceItemFull`：交给那台机器。
   - 新建会话、结束会话、`FocusSession`、`TunnelOpen`、`UpdateMachine`、终端接管：只有 owner 范围的链路能发（`-limited` 的回 `forbidden`）。`UpdateMachine` 代替 `UpdateDaemon`（那个不带机器 id）。
   - `MarkSeen`：汇聚 hub 上标为已看时也转过去。
+  - `SetSessionEmoji`：汇聚 hub 先转过去，远端存好了再改自己的（第 5.2 节）。人设图不经过链路，各 hub 各有各的（第 5.3 节）。
   - `TerminalOpen`：远端 hub 把链路当成一个终端订阅者。不带 `control` 是看（链路在驾驶就先放手），带了就接管。回 `TerminalState`：`mirror`、`control`、`busy`、`unsupported`、`ended`。
   - `PutFile`：每一块直接转给那台机器，远端 hub 不存。`ReadBlob`：远端 hub 有这个文件就从自己那里读，没有就转给那台机器。
 - 事件：`ItemsAck`、`LinkState`、`WatchLive`（远端 hub 把链路当成会话页的订阅者，开始或停止实时输出）、`TerminalInput`/`Resize`/`Scroll`（链路在驾驶时转给机器）、`TerminalClose`（链路退订）、`TunnelData`/`TunnelAck`/`TunnelClose`。`TerminalKeepalive` 远端不用：链路断了它自己放掉链路的流。
@@ -1071,7 +1150,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 
 **传输**：`wss://…/v1/hublink` 可以直连，也可以跑在 tailcat 隧道转发出来的本地端口上（`architecture.md` 第 11.2 节）：汇聚 hub 运行 `tailcat forward <地址> 0:<端口>`，从它 stderr 的 `# forwarding 127.0.0.1:<本地端口> -> remote …` 读出端口，连 `wss://127.0.0.1:<本地端口>/v1/hublink`，按 `pin` 认证书。隧道只是载体，这套信封协议本身不变。
 
-只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、三个新消息（信封 720–722）、上面列的字段（50–52 号）。
+只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、三个新消息（信封 720–722）、上面列的字段（50–53 号）。
 
 ### 11.8 文件
 

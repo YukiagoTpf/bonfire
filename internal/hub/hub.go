@@ -56,6 +56,7 @@ type Hub struct {
 	envs     map[string]*pb.Env  // machine/env
 	sessions map[string]*session // machine/env/session
 	ixs      map[string]*interaction
+	personas map[string]*pb.Persona // by family
 	daemons  map[string]*daemonConn
 	clients  map[*clientConn]bool
 	offline  map[string]time.Time // machine → when its daemon left
@@ -138,6 +139,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		envs:      map[string]*pb.Env{},
 		sessions:  map[string]*session{},
 		ixs:       map[string]*interaction{},
+		personas:  map[string]*pb.Persona{},
 		daemons:   map[string]*daemonConn{},
 		clients:   map[*clientConn]bool{},
 		offline:   map[string]time.Time{},
@@ -162,7 +164,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 }
 
 func (h *Hub) load() error {
-	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction} {
+	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction, kindPersona} {
 		objs, err := h.store.Load(kind)
 		if err != nil {
 			return err
@@ -231,6 +233,12 @@ func (h *Hub) loadObject(o Object) error {
 			it.closedAt = h.now()
 		}
 		h.ixs[o.Key] = it
+	case kindPersona:
+		p := &pb.Persona{}
+		if err := proto.Unmarshal(o.Data, p); err != nil {
+			return err
+		}
+		h.personas[o.Key] = p
 	}
 	return nil
 }
@@ -400,6 +408,10 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 			m.Rev = rev
 			changes = append(changes, Change{kindInteraction, m.Id, m})
 			upd.Interactions = append(upd.Interactions, proto.Clone(m).(*pb.Interaction))
+		case *pb.Persona:
+			m.Rev = rev
+			changes = append(changes, Change{kindPersona, m.Family, m})
+			upd.Personas = append(upd.Personas, proto.Clone(m).(*pb.Persona))
 		}
 	}
 	for _, d := range dels {
@@ -459,6 +471,10 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 			m := &pb.Interaction{}
 			err = proto.Unmarshal(o.Data, m)
 			upd.Interactions = append(upd.Interactions, m)
+		case kindPersona:
+			m := &pb.Persona{}
+			err = proto.Unmarshal(o.Data, m)
+			upd.Personas = append(upd.Personas, m)
 		}
 		if err != nil {
 			return err

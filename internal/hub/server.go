@@ -54,6 +54,9 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/app/ios/{build}/manifest.plist", s.appManifest)
 	mux.HandleFunc("POST /v1/uploads", s.upload)
 	mux.HandleFunc("GET /v1/blobs/{id}", s.blob)
+	mux.HandleFunc("PUT /v1/personas/{family}", s.personaPut)
+	mux.HandleFunc("DELETE /v1/personas/{family}", s.personaDelete)
+	mux.HandleFunc("GET /v1/personas/{family}", s.personaGet)
 	return mux
 }
 

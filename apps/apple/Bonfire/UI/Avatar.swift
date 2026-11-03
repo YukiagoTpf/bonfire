@@ -79,7 +79,7 @@ struct ProjectAvatar: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(projectColor(name).gradient)
+            .fill(projectColor(name))
             .overlay { Monogram(text: monogram(name), size: size) }
             .frame(width: size, height: size)
             .accessibilityHidden(true)
@@ -137,24 +137,36 @@ struct AgentGlyph: View {
 // MARK: - Monogram, colour and family
 
 /// What a project shows as its letter: the first letter or digit of its
-/// name, upper case.
+/// name, upper case ("篝火" → "篝"); "#" when it has none. Letters and
+/// digits as Android counts them (Character.isLetterOrDigit), so both
+/// apps show the same.
 func monogram(_ name: String) -> String {
-    guard let c = name.first(where: { $0.isLetter || $0.isNumber }) ?? name.first else { return "?" }
-    return String(c).uppercased()
+    for u in name.unicodeScalars {
+        switch u.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .decimalNumber:
+            return String(u).uppercased()
+        default:
+            continue
+        }
+    }
+    return "#"
 }
 
-/// The project tiles' colours (docs/layout.md §5): blues and purples, none
-/// of the red, amber, green or grey that only the states use
-/// (docs/architecture.md §5.5).
-let projectPalette: [UInt32] = [0x0C8599, 0x1C7ED6, 0x364FC7, 0x7048E8, 0x9C36B5, 0x5C7CFA, 0x862E9C, 0x4A6FA5]
+/// The project tiles' colours (docs/layout.md §5): blues, violets and
+/// magentas, none of the red, amber, green or grey that only the states use
+/// (docs/architecture.md §5.5), all carrying white letters. The same list,
+/// in the same order, as the Android app's: a project has one colour on
+/// every device.
+let projectPalette: [UInt32] = [0x2563EB, 0x0891B2, 0x0369A1, 0x4F46E5, 0x7C3AED, 0x9333EA, 0xC026D3, 0x86198F, 0x1E40AF, 0x5B6CC8]
 
-/// A name's place in the palette: FNV-1a over its UTF-8 bytes, the same
-/// on every launch and every device.
+/// A name's place in the palette: FNV-1a (32 bits) over the UTF-8 bytes of
+/// the name trimmed and lower-cased, the same on every launch, device and
+/// platform.
 func paletteIndex(_ name: String) -> Int {
-    var h: UInt32 = 2_166_136_261
-    for b in name.utf8 {
+    var h: UInt32 = 0x811C_9DC5
+    for b in name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().utf8 {
         h ^= UInt32(b)
-        h = h &* 16_777_619
+        h = h &* 0x0100_0193
     }
     return Int(h % UInt32(projectPalette.count))
 }

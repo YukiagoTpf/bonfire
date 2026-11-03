@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.BlobSource
 import app.bonfire.data.Hubs
 import app.bonfire.data.key
 import app.bonfire.net.HubError
@@ -72,11 +74,15 @@ class Starting(val hubId: String, val request: StartSession, val agent: String, 
     }
 }
 
-/** The page of a session being started. */
+/**
+ * The page of a session being started. Its first message's files come from
+ * [blobs]: the hub has them already, so no session is needed to fetch them.
+ */
 @Composable
-fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onRetry: () -> Unit) {
+fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onRetry: () -> Unit, blobs: BlobSource? = null) {
     val p = palette
     var text by remember { mutableStateOf("") }
+    CompositionLocalProvider(LocalBlobSource provides blobs) {
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
         PageHeader(title = starting.title, onBack = onBack)
         LazyColumn(
@@ -85,7 +91,8 @@ fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onRetry: () -> Uni
             verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
             items(starting.extra.reversed()) { Bubble(it, note = "排队中") }
-            if (starting.request.prompt.isNotBlank()) item { Bubble(starting.request.prompt) }
+            val first = starting.request
+            if (first.prompt.isNotBlank() || first.attachments.isNotEmpty()) item { Bubble(first.prompt, attachments = first.attachments) }
         }
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.xl, vertical = Space.m).animateContentSize(),
@@ -117,5 +124,6 @@ fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onRetry: () -> Uni
                 })
             }
         }
+    }
     }
 }

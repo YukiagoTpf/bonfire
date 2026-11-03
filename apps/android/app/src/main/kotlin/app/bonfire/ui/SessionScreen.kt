@@ -1,11 +1,7 @@
 package app.bonfire.ui
 
 import androidx.compose.material.icons.rounded.Face
-import android.net.Uri
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -51,11 +47,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
@@ -99,7 +92,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -110,7 +102,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -144,12 +135,9 @@ import bonfire.v1.SessionSummary
 import bonfire.v1.StepKind
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
-import java.io.File
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Readable width for the conversation, centred on wide screens. */
 private val ReadableWidth = 760.dp
@@ -698,8 +686,6 @@ private fun Composer(
     var msgId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     // Files to go with the message, uploading or uploaded.
     val files = remember { mutableStateListOf<OutgoingFile>() }
-    val context = LocalContext.current
-    var adding by remember { mutableStateOf(false) }
     val inputFocus = remember { FocusRequester() }
     // The box's text with its cursor: text put in from outside (a suggestion,
     // a draft) leaves the cursor at its end.
@@ -718,30 +704,6 @@ private fun Composer(
                 f.error = e.message ?: "传不上去"
             }
         }
-    }
-
-    fun add(make: () -> OutgoingFile) {
-        scope.launch {
-            val f = runCatching { withContext(Dispatchers.IO) { make() } }
-                .onFailure { feedback.failed("文件没加上：" + (it.message ?: "读不了这个文件，换一个试试")) }.getOrNull() ?: return@launch
-            files += f
-            upload(f)
-        }
-    }
-
-    fun add(uri: Uri) {
-        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-        val name = Files.nameOf(context, uri) ?: (if (mime.startsWith("video/")) "video" else "photo") + "-${Files.stamp()}-${files.size + 1}${Files.ext(mime)}"
-        // Images are sent smaller and without their metadata; the rest as they are.
-        add { if (mime.startsWith("image/")) Files.prepareImage(context, uri, name) else Files.copyToTemp(context, uri, name, mime) }
-    }
-
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris -> uris.forEach(::add) }
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach(::add) }
-    var shot by remember { mutableStateOf<File?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = shot ?: return@rememberLauncherForActivityResult
-        if (ok) add { Files.prepareImage(context, Uri.fromFile(f), f.name) }
     }
 
     fun send(clear: String = "", message: String = text) {
@@ -861,34 +823,7 @@ private fun Composer(
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m),
             ) {
                 // Photos, the camera, files.
-                Box {
-                    RoundKey("添加照片或文件", { adding = true }, p.card, enabled = !sending) {
-                        Icon(Icons.Rounded.Add, null, tint = p.text, modifier = Modifier.size(24.dp))
-                    }
-                    DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
-                        DropdownMenuItem(
-                            text = { Text("照片") }, leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, null) },
-                            onClick = {
-                                adding = false
-                                pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("拍照") }, leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null) },
-                            onClick = {
-                                adding = false
-                                val f = Files.cameraFile(context)
-                                shot = f
-                                runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", f)) }
-                                    .onFailure { feedback.failed("打不开相机，可以从照片里选") }
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("文件") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
-                            onClick = { adding = false; pickFiles.launch(arrayOf("*/*")) },
-                        )
-                    }
-                }
+                AddFilesKey(enabled = !sending, onPick = { files += it; upload(it) }, onFail = { feedback.failed(it) })
                 // 2 dp above and below: level with the keys, which take 48 dp to hit around 44 to see.
                 Box(
                     Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)

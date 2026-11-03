@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bonfire.data.BlobSource
 import app.bonfire.data.Hubs
 import app.bonfire.data.Personas
 import app.bonfire.data.Placed
@@ -281,7 +282,7 @@ fun AppRoot(
                     val st = starting
                     if (st != null && s.open == "starting|${st.id}") {
                         BackHandler { open = null }
-                        StartingScreen(st, onBack = back, onRetry = { begin(st) })
+                        StartingScreen(st, onBack = back, onRetry = { begin(st) }, blobs = hubs.link(st.hubId)?.let { BlobSource(it, "") })
                     } else {
                         Placeholder()
                     }

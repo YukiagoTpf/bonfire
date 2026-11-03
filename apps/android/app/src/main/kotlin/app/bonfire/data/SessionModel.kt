@@ -225,10 +225,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
     val blobSource get() = BlobSource(link, "${ref.machine_id}/${ref.env_id}/${ref.session_id}")
 
     /** Sends a file to the session's machine, ahead of the message it goes with. */
-    suspend fun upload(f: OutgoingFile): Attachment {
-        if (f.size > Files.limit(f.mime)) throw FileError("文件太大了")
-        return Files.upload(link, blobSource.session, f) { f.progress = it }
-    }
+    suspend fun upload(f: OutgoingFile): Attachment = Files.upload(link, blobSource.session, f) { f.progress = it }
 
     suspend fun send(
         text: String, attachments: List<Attachment> = emptyList(), clientMsgId: String = UUID.randomUUID().toString(), clearDraft: String = "",

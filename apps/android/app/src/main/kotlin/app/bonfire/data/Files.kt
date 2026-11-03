@@ -196,7 +196,18 @@ object Files {
 
     /** Sends a file to the hub for a session; the hub puts it on the session's machine before it answers. */
     suspend fun upload(link: HubLink, session: String, f: OutgoingFile, progress: (Float) -> Unit): Attachment =
-        withContext(Dispatchers.IO) {
+        upload(link, "session" to session, f, progress)
+
+    /**
+     * Sends a file for the first message of a session not started yet, to
+     * its machine and environment, "<machine>/<env>" (docs/protocol.md §3.4).
+     */
+    suspend fun uploadForNew(link: HubLink, env: String, f: OutgoingFile, progress: (Float) -> Unit): Attachment =
+        upload(link, "env" to env, f, progress)
+
+    private suspend fun upload(link: HubLink, to: Pair<String, String>, f: OutgoingFile, progress: (Float) -> Unit): Attachment {
+        if (f.size > limit(f.mime)) throw FileError("文件太大了")
+        return withContext(Dispatchers.IO) {
             val body = object : RequestBody() {
                 override fun contentType(): MediaType? = f.mime.toMediaTypeOrNull()
                 override fun contentLength() = f.file.length()
@@ -214,7 +225,7 @@ object Files {
                     }
                 }
             }
-            val req = link.httpRequest("/v1/uploads", mapOf("session" to session, "name" to f.name)).post(body).build()
+            val req = link.httpRequest("/v1/uploads", mapOf(to, "name" to f.name)).post(body).build()
             // The hub answers once the file is on the machine.
             val client = link.http.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(10, TimeUnit.MINUTES).build()
             client.newCall(req).await().use { resp ->
@@ -223,6 +234,7 @@ object Files {
                 Attachment(blob_id = o.getString("blob_id"), name = o.getString("name"), mime = o.getString("mime"), size = o.getLong("size"))
             }
         }
+    }
 
     private fun check(resp: Response) {
         if (resp.isSuccessful) return

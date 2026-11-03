@@ -1,5 +1,10 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -120,6 +125,17 @@ val RowPadH = 16.dp
 private val AvatarColumn = 44.dp
 val RowTextStart = RowPadH + AvatarColumn + 12.dp
 
+/**
+ * Whether rows are laid out for accessibility text sizes (docs/ui-guidelines.md 3.5): from a font scale
+ * of 1.5, the time and the state's dot leave the title's line for the start of the second, and the title
+ * may take two lines.
+ */
+fun stacksRowMeta(fontScale: Float): Boolean = fontScale >= 1.5f
+
+/** [stacksRowMeta] at the current font scale. */
+@Composable
+fun largeText(): Boolean = stacksRowMeta(LocalDensity.current.fontScale)
+
 /** The time now, a little stale: enough for "5 分钟前" and for when a hub went out of reach. */
 @Composable
 fun rememberNow(): Long {
@@ -229,8 +245,8 @@ fun SessionRow(
             .combinedClickable(onLongClick = changeAvatar?.let { { menu = true } }, onClick = onClick),
     ) {
         if (!first) Hairline(start = RowTextStart)
-        Row(Modifier.padding(start = RowPadH, end = RowPadH, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.Top) {
-            Box(Modifier.width(AvatarColumn).padding(top = 1.dp)) {
+        Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.Top) {
+            Box(Modifier.width(AvatarColumn)) {
                 SessionFace(p.hubId, s, p.project, if (quiet) 34.dp else 40.dp)
                 if (changeAvatar != null) {
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
@@ -242,22 +258,28 @@ fun SessionRow(
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val large = largeText()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val loud = state == SessionState.SESSION_STATE_UNREAD || state == SessionState.SESSION_STATE_NEEDS_YOU
+                    // One weight for every title: Chinese shows no step between 600 and 700; the state says unread (3.2).
                     val dim = quiet || state == SessionState.SESSION_STATE_OFFLINE || p.stale
                     Text(
                         s.displayTitle(), style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (loud) FontWeight.Bold else FontWeight.Medium,
                         color = if (dim) pal.textSecondary else pal.text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                        maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(Space.m))
-                    Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = pal.textTertiary, maxLines = 1)
-                    Spacer(Modifier.width(Space.s))
-                    StateDot(state, 8.dp)
+                    if (!large) {
+                        Spacer(Modifier.width(Space.m))
+                        Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
+                        Spacer(Modifier.width(Space.s))
+                        StateDot(state, 8.dp)
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                MetaLine(large, Space.s) {
+                    if (large) {
+                        StateDot(state, 8.dp)
+                        Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
+                    }
                     if (state == SessionState.SESSION_STATE_NEEDS_YOU) {
                         Text(
                             "需要你" + if (s.pending_interactions > 1) " ${s.pending_interactions}" else "",
@@ -270,7 +292,8 @@ fun SessionRow(
                     }
                     Text(
                         rowLine(p, showProject), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        // Wrapping, it takes a line of its own rather than a share of one.
+                        maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = if (large) Modifier else Modifier.weight(1f, fill = false),
                     )
                 }
                 // Done and not seen: how it ended.
@@ -279,6 +302,23 @@ fun SessionRow(
                 }
             }
         }
+    }
+}
+
+/**
+ * A row's second line: side by side; at accessibility sizes the parts wrap whole onto further lines
+ * rather than squeeze one another (docs/ui-guidelines.md 3.5).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MetaLine(large: Boolean, gap: Dp, content: @Composable RowScope.() -> Unit) {
+    if (large) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(Space.xxs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) { content() }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) { content() }
     }
 }
 
@@ -316,27 +356,32 @@ fun ProjectRow(
             .combinedClickable(onLongClick = onPin?.let { { menu = true } }, onClick = onClick),
     ) {
         if (!first) Hairline(start = RowTextStart)
-        Row(Modifier.padding(start = RowPadH, end = RowPadH, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(AvatarColumn)) { ProjectAvatar(project.name, 40.dp) }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(Modifier.width(Space.l))
+            val large = largeText()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(project.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Text(project.name, style = MaterialTheme.typography.titleSmall, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false))
                         if (pinned) {
                             Spacer(Modifier.width(Space.xs))
                             Icon(Icons.Rounded.PushPin, "已置顶", tint = pal.textTertiary, modifier = Modifier.size(13.dp))
                         }
                     }
-                    Spacer(Modifier.width(Space.m))
-                    Text(ago(project.lastActive, now), style = MaterialTheme.typography.labelSmall, color = pal.textTertiary, maxLines = 1)
+                    if (!large) {
+                        Spacer(Modifier.width(Space.m))
+                        Text(ago(project.lastActive, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                MetaLine(large, Space.m) {
+                    if (large) Text(ago(project.lastActive, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
                     StateCounts(project.needsYou, project.working, project.unread)
                     Text(
                         ((if (showMachines) project.machines else emptyList()) + "${project.sessions.size} 个会话").joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = if (large) 2 else 1,
+                        overflow = TextOverflow.Ellipsis, modifier = if (large) Modifier else Modifier.weight(1f, fill = false),
                     )
                 }
             }
@@ -364,7 +409,7 @@ fun ActionRow(
     val p = palette
     Column(modifier.fillMaxWidth().cardSlice(first, last, p.card).clickable(onClick = onClick)) {
         if (!first) Hairline(start = RowPadH + 32.dp)
-        Row(Modifier.padding(horizontal = RowPadH).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = RowPadH).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint ?: p.textSecondary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

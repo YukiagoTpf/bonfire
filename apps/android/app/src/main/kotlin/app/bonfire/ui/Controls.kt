@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SmartToy
@@ -550,6 +551,7 @@ private fun AccountRow(a: Account, current: Boolean) {
         }
     }
     val faded = a.state == "unavailable"
+    val large = largeText()
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             Text(accountName(a), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (faded) p.textTertiary else p.text)
@@ -562,11 +564,25 @@ private fun AccountRow(a: Account, current: Boolean) {
         for (q in a.windows) {
             val over = q.resets_at_ms > 0 && q.resets_at_ms <= now
             val used = if (over) 0.0 else q.used_percent
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Text(windowName(q), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, modifier = Modifier.width(64.dp))
-                Bar((used / 100).toFloat(), meterColor((used / 100).toFloat()), Modifier.weight(1f))
-                Text("${used.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = p.text, modifier = Modifier.width(36.dp))
-                Text(if (over) "" else clock(q.resets_at_ms), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, modifier = Modifier.width(80.dp))
+            val f = (used / 100).toFloat()
+            if (large) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Text(windowName(q), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, modifier = Modifier.weight(1f))
+                        Text("${used.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = p.text)
+                    }
+                    Bar(f, meterColor(f), Modifier.fillMaxWidth())
+                    if (!over) Text(clock(q.resets_at_ms), style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+                }
+            } else {
+                // Columns at least as wide as their usual words, wider when the words are (3.5).
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Text(windowName(q), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, modifier = Modifier.widthIn(min = 64.dp))
+                    Bar(f, meterColor(f), Modifier.weight(1f))
+                    Text("${used.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = p.text, modifier = Modifier.widthIn(min = 36.dp))
+                    Text(if (over) "" else clock(q.resets_at_ms), style = MaterialTheme.typography.labelSmall, color = p.textSecondary,
+                        modifier = Modifier.widthIn(min = 80.dp))
+                }
             }
         }
     }

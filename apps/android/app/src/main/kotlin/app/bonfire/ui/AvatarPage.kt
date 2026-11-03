@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -381,7 +382,7 @@ private fun PersonaRow(
     val tap = if (owner && !busy) Modifier.clickable(onClickLabel = if (persona == null) "导入" else "换一张", onClick = onImport) else Modifier
     Column(Modifier.fillMaxWidth().cardSlice(first, last, p.card)) {
         if (!first) Hairline(start = RowTextStart)
-        Row(tap.padding(start = RowPadH, end = Space.xs).height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(tap.padding(start = RowPadH, end = Space.xs).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(44.dp)) { PersonaCircle(name, picture, 40.dp) }
             Spacer(Modifier.width(12.dp))
             Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

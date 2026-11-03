@@ -30,10 +30,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,7 +85,9 @@ import app.bonfire.data.validFamily
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
+import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
+import app.bonfire.ui.theme.text
 import bonfire.v1.Persona
 import kotlinx.coroutines.launch
 
@@ -369,19 +376,33 @@ private fun PersonaRow(
 ) {
     val p = palette
     val picture = rememberPersonaImage(hubId, persona)
+    var menu by remember { mutableStateOf(false) }
+    val name = familyName(family)
+    // A tap on the row picks the picture; one icon at the end has the rest (docs/ui-guidelines.md).
+    val tap = if (owner && !busy) Modifier.clickable(onClickLabel = if (persona == null) "导入" else "换一张", onClick = onImport) else Modifier
     Column(Modifier.fillMaxWidth().cardSlice(first, last, p.card)) {
         if (!first) Hairline(start = RowTextStart)
-        Row(Modifier.padding(start = RowPadH, end = Space.s).height(60.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(44.dp)) { PersonaCircle(familyName(family), picture, 40.dp) }
+        Row(tap.padding(start = RowPadH, end = Space.xs).height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(44.dp)) { PersonaCircle(name, picture, 40.dp) }
             Spacer(Modifier.width(12.dp))
-            Text(familyName(family), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             when {
                 busy -> CircularProgressIndicator(Modifier.padding(end = Space.l).size(20.dp), strokeWidth = 2.dp, color = p.textTertiary)
                 !owner -> {}
-                persona == null -> TextButton(onClick = onImport) { Text("导入") }
-                else -> {
-                    TextButton(onClick = onImport) { Text("换") }
-                    IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, "删除", tint = p.textSecondary) }
+                persona == null -> IconButton(onClick = onImport) { Icon(Icons.Rounded.AddCircleOutline, "导入 $name 的人设图", tint = p.textSecondary) }
+                else -> Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreHoriz, "$name 的人设图", tint = p.textSecondary) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("换一张") }, leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                            onClick = { menu = false; onImport() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除", color = StatePalette.needsYou.text()) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = StatePalette.needsYou.text()) },
+                            onClick = { menu = false; onDelete() },
+                        )
+                    }
                 }
             }
         }

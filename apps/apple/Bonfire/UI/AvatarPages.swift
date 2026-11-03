@@ -331,25 +331,36 @@ struct AvatarSettings: View {
             if busy.contains(t.id) {
                 ProgressView()
             } else if editable {
-                // Which family each button is for, to VoiceOver.
+                // One icon at the end (docs/ui-guidelines.md): a tap on the
+                // row picks the picture; the menu has the rest.
                 let name = PersonaFamilies.name(f)
                 if p != nil {
-                    Button("换") { pick(t) }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("换 \(name) 的人设图")
-                    Button("删除", systemImage: "trash", role: .destructive) { deleting = t }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("删除 \(name) 的人设图")
+                    Menu {
+                        Button("换一张", systemImage: "photo") { pick(t) }
+                        Button("删除", systemImage: "trash", role: .destructive) { deleting = t }
+                    } label: {
+                        Label("\(name) 的人设图", systemImage: "ellipsis.circle")
+                            .labelStyle(.iconOnly).font(.title3).foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
                 } else {
-                    Button("导入") { pick(t) }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("导入 \(name) 的人设图")
+                    Button { pick(t) } label: {
+                        Label("导入 \(name) 的人设图", systemImage: "plus.circle")
+                            .labelStyle(.iconOnly).font(.title3)
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
         }
-        .controlSize(.small)
-        .buttonBorderShape(.capsule)
+        .contentShape(.rect)
+        .onTapGesture { if editable && !busy.contains(t.id) { pick(t) } }
+        .accessibilityAction(named: p == nil ? "导入" : "换一张") { if editable { pick(t) } }
+        .swipeActions {
+            if editable && p != nil && !busy.contains(t.id) {
+                Button("删除", systemImage: "trash", role: .destructive) { deleting = t }
+            }
+        }
     }
 
     /// "48 KB · 3 分钟前导入".

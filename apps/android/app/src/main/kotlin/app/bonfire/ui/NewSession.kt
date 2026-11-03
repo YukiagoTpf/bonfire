@@ -3,8 +3,10 @@ package app.bonfire.ui
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -52,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,12 +71,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.Files
 import app.bonfire.data.HubState
+import app.bonfire.data.OutgoingFile
 import app.bonfire.data.Hubs
 import app.bonfire.data.key
 import app.bonfire.data.shows
 import app.bonfire.net.HubError
 import app.bonfire.net.LinkStatus
+import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.palette
@@ -165,6 +171,11 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
         mutableStateOf(ws.orEmpty())
     }
     var typingWorkspace by remember { mutableStateOf<String?>(null) }
+    // Files for the first message, put on the picked computer as soon as picked (docs/features.md §3.11).
+    val files = remember { mutableStateListOf<OutgoingFile>() }
+    // The computer takes them: an older bonfire would start the session without them.
+    var takesFiles by remember { mutableStateOf(false) }
+    val feedback = remember { Feedback() }
     // Workspaces with sessions running there.
     val workspaces = place?.let { pl ->
         pl.hub.fleet.sessions.values.filter {
@@ -174,25 +185,65 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
 
     val agent = launchers.firstOrNull { it.name == launcher }?.agent.orEmpty()
     val efforts = models.firstOrNull { it.label == model }?.efforts?.ifEmpty { null } ?: effortLevels(agent)
-    val canStart = !busy && place != null && launcher != null && cwd.isNotBlank() && prompt.isNotBlank()
+    val canStart = !busy && place != null && launcher != null && cwd.isNotBlank() &&
+        (prompt.isNotBlank() || files.isNotEmpty()) && files.all { it.sent != null }
+
+    /** Puts a file on the picked computer, ahead of the first message. */
+    fun upload(f: OutgoingFile) {
+        f.job?.cancel()
+        f.sent = null
+        f.error = null
+        f.progress = 0f
+        val pl = place
+        val link = pl?.let { hubs.link(it.hub.account.hubId) }
+        if (pl == null || link == null) {
+            f.error = "没连上 hub"
+            return
+        }
+        f.job = scope.launch {
+            try {
+                f.sent = Files.uploadForNew(link, "${pl.machineId}/${pl.envId}", f) { f.progress = it }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                f.error = e.message ?: "传不上去"
+            }
+        }
+    }
 
     LaunchedEffect(placeKey) {
+        // What went to another computer goes again to this one, once it is known to take files.
+        for (f in files) {
+            f.job?.cancel()
+            f.sent = null
+        }
         val pl = place ?: return@LaunchedEffect
         val link = hubs.link(pl.hub.account.hubId) ?: return@LaunchedEffect
         // Another machine: its latest project, unless this is the seed's.
         if (!seed.places(pl.hub.account.hubId, pl.machineId, pl.envId) && cwd !in recent) cwd = recent.firstOrNull().orEmpty()
         val previous = launchers.firstOrNull { it.name == launcher }
         try {
-            val list = link.call(Envelope(list_launchers = ListLaunchers(machine_id = pl.machineId, env_id = pl.envId))).launcher_list?.launchers.orEmpty()
+            val reply = link.call(Envelope(list_launchers = ListLaunchers(machine_id = pl.machineId, env_id = pl.envId))).launcher_list
+            val list = reply?.launchers.orEmpty()
             launchers = list
             // Keep what was picked when the new machine has it.
             launcher = (list.firstOrNull { it.name == launcher } ?: list.firstOrNull { it.name == seed.launcher }
                 ?: list.firstOrNull { it.agent == (previous?.agent ?: seed.agent) } ?: list.firstOrNull())?.name
             error = null
+            takesFiles = reply?.takes_files == true
+            if (takesFiles) {
+                files.forEach(::upload)
+            } else if (files.isNotEmpty()) {
+                files.clear()
+                feedback.failed("${pl.label} 上的 bonfire 太旧，带不了文件，已去掉")
+            }
         } catch (e: HubError) {
             launchers = emptyList()
             launcher = null
             error = e.message
+            takesFiles = false
+            // Not known to take them: kept, with a retry each.
+            for (f in files) f.error = "没读到这台电脑"
         }
     }
     // The models the agent offers there; a new agent starts from its own settings.
@@ -224,6 +275,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
         val req = StartSession(
             machine_id = pl.machineId, env_id = pl.envId, cwd = cwd.trim(), launcher = l, prompt = prompt.trim(),
             model = model, effort = effort, permission_mode = mode, workspace = workspace,
+            attachments = files.mapNotNull { it.sent },
         )
         val who = agentLabel(agent).ifBlank { launchers.firstOrNull { it.name == l }?.description?.ifBlank { null } ?: l }
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -252,6 +304,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             AnimatedVisibility(error != null, enter = fadeIn(), exit = fadeOut()) {
                 NoticeLine("没读到这台电脑上的 agent：" + error.orEmpty(), NoticeKind.ERROR)
             }
+            FeedbackLine(feedback)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.panel)).background(p.card)) {
                 PickRow(Icons.Rounded.Computer, place?.label ?: "选择电脑", placeholder = place == null, enabled = !busy && places.isNotEmpty()) { close ->
                     for (pl in places) Choice(pl.label, on = pl.key == placeKey) { close(); placeKey = pl.key }
@@ -320,7 +373,18 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                     }
                 }
             }
+            AnimatedVisibility(files.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                OutgoingFiles(files, onRemove = { it.job?.cancel(); files.remove(it) }, onRetry = ::upload, modifier = Modifier.fillMaxWidth())
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Bottom) {
+                // Photos, the camera, files: as on the session page, where the computer takes them.
+                if (takesFiles) {
+                    AddFilesKey(
+                        enabled = !busy && place != null,
+                        onPick = { feedback.clearOutcome(); files += it; upload(it) },
+                        onFail = { feedback.failed(it) },
+                    )
+                }
                 Box(
                     Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
                         .padding(horizontal = Space.xl, vertical = Space.m),

@@ -1,6 +1,16 @@
 package app.bonfire.ui
 
 import android.content.ActivityNotFoundException
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
@@ -105,6 +115,73 @@ fun fileIcon(mime: String): ImageVector = when {
     mime.startsWith("text/") -> Icons.Rounded.Description
     "zip" in mime || "compressed" in mime || "tar" in mime -> Icons.Rounded.FolderZip
     else -> Icons.AutoMirrored.Rounded.InsertDriveFile
+}
+
+/**
+ * The "+" beside a message box: photos, the camera, files (docs/features.md
+ * §4.2). Each pick is read off the main thread, images smaller and without
+ * their metadata, the rest as they are, and handed to [onPick]; what cannot
+ * be read, or a camera that does not open, is said through [onFail].
+ */
+@Composable
+fun AddFilesKey(enabled: Boolean, onPick: (OutgoingFile) -> Unit, onFail: (String) -> Unit, modifier: Modifier = Modifier) {
+    val p = palette
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var adding by remember { mutableStateOf(false) }
+    // Numbers the picks that come without a name of their own.
+    var picked by remember { mutableIntStateOf(0) }
+
+    fun add(make: () -> OutgoingFile) {
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { make() } }
+                .onSuccess(onPick)
+                .onFailure { onFail("文件没加上：" + (it.message ?: "读不了这个文件，换一个试试")) }
+        }
+    }
+
+    fun add(uri: Uri) {
+        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val name = Files.nameOf(context, uri) ?: (if (mime.startsWith("video/")) "video" else "photo") + "-${Files.stamp()}-${++picked}${Files.ext(mime)}"
+        add { if (mime.startsWith("image/")) Files.prepareImage(context, uri, name) else Files.copyToTemp(context, uri, name, mime) }
+    }
+
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris -> uris.forEach(::add) }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach(::add) }
+    var shot by remember { mutableStateOf<File?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = shot ?: return@rememberLauncherForActivityResult
+        if (ok) add { Files.prepareImage(context, Uri.fromFile(f), f.name) }
+    }
+
+    Box(modifier) {
+        RoundKey("添加照片或文件", { adding = true }, p.card, enabled = enabled) {
+            Icon(Icons.Rounded.Add, null, tint = p.text, modifier = Modifier.size(24.dp))
+        }
+        DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
+            DropdownMenuItem(
+                text = { Text("照片") }, leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, null) },
+                onClick = {
+                    adding = false
+                    pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("拍照") }, leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null) },
+                onClick = {
+                    adding = false
+                    val f = Files.cameraFile(context)
+                    shot = f
+                    runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", f)) }
+                        .onFailure { onFail("打不开相机，可以从照片里选") }
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("文件") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
+                onClick = { adding = false; pickFiles.launch(arrayOf("*/*")) },
+            )
+        }
+    }
 }
 
 /** The files waiting to go with the message, above the box. */

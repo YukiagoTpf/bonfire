@@ -69,6 +69,20 @@ data class Fleet(
         return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions, personas)
     }
 
+    companion object {
+        /**
+         * The fleet a cache file holds. One another build of the app wrote
+         * may lack what this one knows: an older build drops the fields it
+         * does not (personas, before 226), and the changes since its rev
+         * would never bring them back. Its rev is then 0, so the next
+         * subscription takes the whole fleet again (docs/protocol.md §5).
+         */
+        fun cached(u: FleetUpdate, writtenBy: String?, current: Int): Fleet {
+            val f = Fleet().apply(u)
+            return if (writtenBy?.trim() == current.toString()) f else f.copy(rev = 0)
+        }
+    }
+
     /** The whole fleet as one full update, for the cache. */
     fun toUpdate() = FleetUpdate(
         rev = rev, full = true,

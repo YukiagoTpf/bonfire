@@ -261,6 +261,7 @@ final class Hubs {
         AccountStore.save(AccountStore.load().filter { $0.hubId != hubId })
         Drafts.forget(hub: hubId)
         try? FileManager.default.removeItem(at: Self.cacheDir.appending(path: "\(hubId).pb"))
+        try? FileManager.default.removeItem(at: Self.cacheDir.appending(path: "\(hubId).build"))
     }
 
     private func stop(_ hubId: String, farewell: [Envelope] = []) {
@@ -334,7 +335,8 @@ final class Hubs {
         guard let data = try? Data(contentsOf: cacheDir.appending(path: "\(hubId).pb")),
               let u = try? Bonfire_V1_FleetUpdate(serializedBytes: data)
         else { return Fleet() }
-        return Fleet().applying(u)
+        let build = try? String(contentsOf: cacheDir.appending(path: "\(hubId).build"), encoding: .utf8)
+        return Fleet.cached(u, writtenBy: build, current: Updates.build)
     }
 
     /// When the cache was last written: the hub was in reach then.
@@ -345,5 +347,7 @@ final class Hubs {
     private static func saveCache(_ hubId: String, _ fleet: Fleet) {
         guard let data: Data = try? fleet.toUpdate().serializedBytes() else { return }
         try? data.write(to: cacheDir.appending(path: "\(hubId).pb"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // After the fleet: a crash in between only costs a whole fleet once more.
+        try? Data(String(Updates.build).utf8).write(to: cacheDir.appending(path: "\(hubId).build"), options: .atomic)
     }
 }

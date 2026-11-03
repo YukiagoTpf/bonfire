@@ -199,6 +199,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         drafts.forget(hubId)
         Live.forget(context, hubId)
         File(cacheDir, "$hubId.pb").delete()
+        File(cacheDir, "$hubId.build").delete()
         states.remove(hubId)
         publish()
     }
@@ -361,13 +362,19 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     private fun loadCache(hubId: String): Fleet {
         val f = File(cacheDir, "$hubId.pb")
         if (!f.exists()) return Fleet()
-        return runCatching { Fleet().apply(FleetUpdate.ADAPTER.decode(f.readBytes())) }.getOrDefault(Fleet())
+        val build = runCatching { File(cacheDir, "$hubId.build").readText() }.getOrNull()
+        return runCatching { Fleet.cached(FleetUpdate.ADAPTER.decode(f.readBytes()), build, BuildConfig.VERSION_CODE) }
+            .getOrDefault(Fleet())
     }
 
     private fun saveCache(hubId: String, fleet: Fleet) {
         val tmp = File(cacheDir, "$hubId.pb.tmp")
         tmp.writeBytes(FleetUpdate.ADAPTER.encode(fleet.toUpdate()))
         tmp.renameTo(File(cacheDir, "$hubId.pb"))
+        // After the fleet: a crash in between only costs a whole fleet once more.
+        val build = File(cacheDir, "$hubId.build.tmp")
+        build.writeText(BuildConfig.VERSION_CODE.toString())
+        build.renameTo(File(cacheDir, "$hubId.build"))
     }
 
     private companion object {

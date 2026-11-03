@@ -71,4 +71,19 @@ struct FleetTests {
         let data: Data = try f.toUpdate().serializedBytes()
         #expect(Fleet().applying(try .init(serializedBytes: data)) == f)
     }
+
+    @Test func cacheFromAnotherBuildAsksForTheWholeFleet() {
+        let u: Bonfire_V1_FleetUpdate = .with {
+            $0.rev = 42
+            $0.full = true
+            $0.sessions = [session("a", .idle, at: 1)]
+        }
+        #expect(Fleet.cached(u, writtenBy: "227", current: 227).rev == 42)
+        #expect(Fleet.cached(u, writtenBy: "227\n", current: 227).rev == 42)
+        // An older build's cache, or one from before the build was kept.
+        let old = Fleet.cached(u, writtenBy: "226", current: 227)
+        #expect(old.rev == 0)
+        #expect(old.sessions.count == 1)
+        #expect(Fleet.cached(u, writtenBy: nil, current: 227).rev == 0)
+    }
 }

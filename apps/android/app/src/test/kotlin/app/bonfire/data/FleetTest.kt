@@ -122,4 +122,16 @@ class FleetTest {
         // A session not there: nothing.
         assertEquals(f, f.withEmoji("m1/native/nope", "☕"))
     }
+
+    @Test
+    fun cacheFromAnotherBuildAsksForTheWholeFleet() {
+        val u = FleetUpdate(rev = 42, full = true, sessions = listOf(session("claude:a", SessionState.SESSION_STATE_IDLE, 1)))
+        assertEquals(42L, Fleet.cached(u, "227", 227).rev)
+        assertEquals(42L, Fleet.cached(u, "227\n", 227).rev)
+        // An older build's cache, or one from before the build was kept.
+        val old = Fleet.cached(u, "226", 227)
+        assertEquals(0L, old.rev)
+        assertEquals(1, old.sessions.size)
+        assertEquals(0L, Fleet.cached(u, null, 227).rev)
+    }
 }

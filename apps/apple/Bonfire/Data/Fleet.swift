@@ -45,6 +45,17 @@ struct Fleet: Equatable {
         return f
     }
 
+    /// The fleet a cache file holds. One another build of the app wrote may
+    /// lack what this one knows: an older build drops the fields it does not
+    /// (personas, before 226), and the changes since its rev would never
+    /// bring them back. Its rev is then 0, so the next subscription takes the
+    /// whole fleet again (docs/protocol.md §5).
+    static func cached(_ u: Bonfire_V1_FleetUpdate, writtenBy build: String?, current: Int64) -> Fleet {
+        var f = Fleet().applying(u)
+        if build?.trimmingCharacters(in: .whitespacesAndNewlines) != String(current) { f.rev = 0 }
+        return f
+    }
+
     /// The whole fleet as one full update, for the cache.
     func toUpdate() -> Bonfire_V1_FleetUpdate {
         .with {

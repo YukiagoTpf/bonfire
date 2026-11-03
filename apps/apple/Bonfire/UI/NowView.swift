@@ -51,7 +51,7 @@ struct NowView: View {
                     ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0) }
                 } header: {
                     VStack(alignment: .leading, spacing: 10) {
-                        if g.id == now.recent.first?.id { header("最近") }
+                        if g.id == now.recent.first?.id { header("最近").foregroundStyle(Color.primary) }
                         Label(g.machine, systemImage: "desktopcomputer")
                             .font(.footnote).foregroundStyle(.secondary).textCase(nil)
                     }

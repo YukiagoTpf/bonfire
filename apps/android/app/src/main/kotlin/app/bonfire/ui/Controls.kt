@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -48,12 +49,14 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -120,6 +123,25 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
     var error by remember { mutableStateOf<String?>(null) }
     val canChange = canChangeOptions(s.agent)
     val idle = s.state != SessionState.SESSION_STATE_WORKING
+    // Background tasks: asked to stop, until the hub says they ended; and those waiting for a yes. The
+    // sheet closes before the question opens (docs/ui-guidelines.md 6.1, 8.3).
+    var stopping by remember { mutableStateOf(emptySet<String>()) }
+    var stopAsk by remember { mutableStateOf<StopAsk?>(null) }
+    val backgroundSheet = rememberModalBottomSheetState()
+
+    fun stop(ask: StopAsk) {
+        val ids = ask.tasks.map { it.tool_use_id }
+        stopping = stopping + ids
+        error = null
+        scope.launch {
+            val failed = model.stopBackground(ids.firstOrNull().orEmpty(), ask.all)
+            if (failed != null) {
+                stopping = stopping - ids.toSet()
+                error = failed
+            }
+            haptics.performHapticFeedback(if (failed == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+        }
+    }
 
     fun changeMode(mode: String) {
         modesOpen = false
@@ -227,9 +249,27 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
         }
     }
     if (backgroundOpen) {
-        ModalBottomSheet(onDismissRequest = { backgroundOpen = false }, containerColor = p.card) {
-            BackgroundPanel(s, model, taskStop)
+        ModalBottomSheet(onDismissRequest = { backgroundOpen = false }, sheetState = backgroundSheet, containerColor = p.card) {
+            BackgroundPanel(s, taskStop, stopping) { ask ->
+                scope.launch { backgroundSheet.hide() }.invokeOnCompletion {
+                    backgroundOpen = false
+                    stopAsk = ask
+                }
+            }
         }
+    }
+    stopAsk?.let { ask ->
+        AlertDialog(
+            onDismissRequest = { stopAsk = null },
+            title = { Text(if (ask.all) "停止全部后台任务？" else "停止这个后台任务？") },
+            text = {
+                Text(
+                    if (ask.all) "Codex 只能一起停止，不能只停一个。" else ask.tasks.firstOrNull()?.let { taskName(it) }.orEmpty(),
+                )
+            },
+            confirmButton = { DangerButton(if (ask.all) "全部停止" else "停止", { stopAsk = null; stop(ask) }) },
+            dismissButton = { TextButton({ stopAsk = null }) { Text("取消") } },
+        )
     }
     if (models) {
         ModalBottomSheet(onDismissRequest = { models = false }, containerColor = p.card) {
@@ -378,34 +418,21 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
  */
 enum class TaskStop { NONE, EACH, ALL }
 
+/** Background tasks to stop once the user says yes: one, or all of them (Codex). */
+private class StopAsk(val tasks: List<BackgroundTask>, val all: Boolean)
+
+/** A background task's name: its description, else its kind. */
+private fun taskName(t: BackgroundTask) = t.description.ifBlank { taskKind(t).second }
+
 /**
  * What the agent runs in the background, running ones first. Running ones can be stopped where the agent
- * allows: each on its own (Claude), or all together (Codex).
+ * allows: each on its own (Claude), or all together (Codex); [onStop] asks first.
  */
 @Composable
-private fun BackgroundPanel(s: SessionSummary, model: SessionModel, taskStop: TaskStop) {
+private fun BackgroundPanel(s: SessionSummary, taskStop: TaskStop, stopping: Set<String>, onStop: (StopAsk) -> Unit) {
     val p = palette
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
     val running = s.background.filter { it.state == "running" }.reversed()
     val done = s.background.filter { it.state != "running" }.reversed()
-    // Asked to stop, until the hub says they ended.
-    var stopping by remember { mutableStateOf(emptySet<String>()) }
-    var confirmAll by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    fun stop(ids: List<String>, all: Boolean) {
-        stopping = stopping + ids
-        error = null
-        scope.launch {
-            val failed = model.stopBackground(ids.firstOrNull().orEmpty(), all)
-            if (failed != null) {
-                stopping = stopping - ids.toSet()
-                error = failed
-            } else {
-                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            }
-        }
-    }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(start = Space.xl, end = Space.xl, bottom = Space.xl),
@@ -415,50 +442,41 @@ private fun BackgroundPanel(s: SessionSummary, model: SessionModel, taskStop: Ta
         if (running.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("在跑", style = MaterialTheme.typography.labelMedium, color = p.textSecondary, modifier = Modifier.weight(1f))
-                if (taskStop == TaskStop.ALL) {
-                    TextButton({ confirmAll = true }, enabled = stopping.isEmpty()) {
-                        Text("全部停掉", color = StatePalette.needsYou.text())
+                if (taskStop == TaskStop.ALL && running.none { it.tool_use_id in stopping }) {
+                    IconButton({ onStop(StopAsk(running, all = true)) }) {
+                        Icon(Icons.Rounded.Stop, "停止全部后台任务", tint = p.danger)
                     }
                 }
             }
             for (t in running) {
                 BackgroundRow(t, stopping = t.tool_use_id in stopping) {
                     if (taskStop == TaskStop.EACH && t.tool_use_id !in stopping) {
-                        TextButton({ stop(listOf(t.tool_use_id), all = false) }) { Text("停掉", color = StatePalette.needsYou.text()) }
+                        IconButton({ onStop(StopAsk(listOf(t), all = false)) }) {
+                            Icon(Icons.Rounded.Stop, "停止 ${taskName(t)}", tint = p.danger)
+                        }
                     }
                 }
             }
-            error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = StatePalette.needsYou.text()) }
         }
         if (done.isNotEmpty()) {
             Text("结束了", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
             for (t in done) BackgroundRow(t)
         }
     }
-    if (confirmAll) {
-        AlertDialog(
-            onDismissRequest = { confirmAll = false },
-            title = { Text("停掉全部后台终端？") },
-            text = { Text("Codex 只能一起停掉，不能只停一个。") },
-            confirmButton = {
-                TextButton({ confirmAll = false; stop(running.map { it.tool_use_id }, all = true) }) {
-                    Text("全部停掉", color = StatePalette.needsYou.text())
-                }
-            },
-            dismissButton = { TextButton({ confirmAll = false }) { Text("取消") } },
-        )
-    }
+}
+
+/** A background task's icon and kind. */
+private fun taskKind(t: BackgroundTask): Pair<ImageVector, String> = when (t.kind) {
+    "shell" -> Icons.Rounded.Terminal to "命令"
+    "agent" -> Icons.Rounded.Groups to "子 agent"
+    "monitor" -> Icons.Rounded.Visibility to "监视"
+    else -> Icons.Rounded.Settings to t.kind
 }
 
 @Composable
 private fun BackgroundRow(t: BackgroundTask, stopping: Boolean = false, action: @Composable () -> Unit = {}) {
     val p = palette
-    val (icon, kind) = when (t.kind) {
-        "shell" -> Icons.Rounded.Terminal to "命令"
-        "agent" -> Icons.Rounded.Groups to "子 agent"
-        "monitor" -> Icons.Rounded.Visibility to "监视"
-        else -> Icons.Rounded.Settings to t.kind
-    }
+    val (icon, kind) = taskKind(t)
     val state = when (t.state) {
         "running" -> if (stopping) "停止中…" else "在跑"
         "completed" -> "完成"

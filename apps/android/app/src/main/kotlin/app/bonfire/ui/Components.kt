@@ -35,10 +35,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -251,6 +255,25 @@ fun PageHeader(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically, content = actions)
     }
+}
+
+/** A dialog's confirming button for what cannot be undone: red words, a verb (docs/ui-guidelines.md 6.1). */
+@Composable
+fun DangerButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+    TextButton(onClick, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = palette.danger)) { Text(text) }
+}
+
+/** A menu's dangerous item: red, and the last one (docs/ui-guidelines.md 1.5). */
+@Composable
+fun DangerMenuItem(text: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
+    val red = palette.danger
+    DropdownMenuItem(
+        text = { Text(text) }, leadingIcon = { Icon(icon, null) }, enabled = enabled, onClick = onClick,
+        colors = MenuDefaults.itemColors(
+            textColor = red, leadingIconColor = red,
+            disabledTextColor = palette.textTertiary, disabledLeadingIconColor = palette.textTertiary,
+        ),
+    )
 }
 
 /** A small rounded tag. */

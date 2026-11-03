@@ -339,11 +339,6 @@ fun SessionScreen(
                             text = { Text("改动") }, leadingIcon = { Icon(Icons.Rounded.Difference, null) },
                             onClick = { menu = false; changes = true },
                         )
-                        if (!ended) DropdownMenuItem(
-                            text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
-                            enabled = state != SessionState.SESSION_STATE_WORKING,
-                            onClick = { menu = false; confirmEnd = true },
-                        )
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if (resumeCommand != null) DropdownMenuItem(
                             text = { Text("拷贝恢复命令") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
@@ -353,6 +348,11 @@ fun SessionScreen(
                                 scope.launch { snackbar.showSnackbar("已拷贝：$resumeCommand") }
                             },
                         )
+                        // Dangerous, so last and red (docs/ui-guidelines.md 1.5).
+                        if (!ended) DangerMenuItem("结束会话", Icons.Rounded.StopCircle, enabled = state != SessionState.SESSION_STATE_WORKING) {
+                            menu = false
+                            confirmEnd = true
+                        }
                     }
                 }
             },
@@ -368,8 +368,8 @@ fun SessionScreen(
                 text = { Text("agent 会正常退出，对话留在已结束里，可以再恢复") },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        TextButton({ end(false) }) { Text("结束") }
-                        TextButton({ end(true) }) { Text("结束并关窗格") }
+                        DangerButton("结束", { end(false) })
+                        DangerButton("结束并关窗格", { end(true) })
                     }
                 },
                 dismissButton = { TextButton({ confirmEnd = false }) { Text("取消") } },
@@ -377,7 +377,7 @@ fun SessionScreen(
         }
         actionError?.let { e ->
             AlertDialog(
-                onDismissRequest = { actionError = null }, title = { Text("没开成") }, text = { Text(e) },
+                onDismissRequest = { actionError = null }, title = { Text("会话没结束") }, text = { Text("$e。可以再结束一次，或者在电脑上退出 agent。") },
                 confirmButton = { TextButton({ actionError = null }) { Text("好") } },
             )
         }
@@ -940,7 +940,7 @@ private fun Composer(
             onDismissRequest = { confirmStop = false },
             title = { Text("停下这一轮？") },
             text = { Text("会取消 " + agentLabel(session?.agent ?: "claude") + " 的提问。要回答，用上面的卡片") },
-            confirmButton = { TextButton(onClick = { confirmStop = false; interrupt() }) { Text("仍然停下") } },
+            confirmButton = { DangerButton("仍然停下", { confirmStop = false; interrupt() }) },
             dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("先不停") } },
         )
     }

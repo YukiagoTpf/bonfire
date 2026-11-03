@@ -37,6 +37,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
@@ -442,7 +443,7 @@ fun SearchField(query: String, placeholder: String, modifier: Modifier = Modifie
         query = query, onQueryChange = onQuery, onSearch = {}, expanded = false, onExpandedChange = {},
         placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Rounded.Search, null) },
-        trailingIcon = { if (query.isNotEmpty()) Icon(Icons.Rounded.Close, "清除", Modifier.clip(CircleShape).clickable { onQuery("") }) },
+        trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Rounded.Close, "清除搜索") } },
         colors = SearchBarDefaults.inputFieldColors(focusedContainerColor = p.card, unfocusedContainerColor = p.card),
         modifier = modifier.fillMaxWidth().padding(top = Space.s, bottom = Space.s).clip(CircleShape),
     )

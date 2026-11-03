@@ -25,12 +25,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -131,7 +131,7 @@ fun MachinesScreen(
             onDismissRequest = { removing = null },
             title = { Text("移除 $name？") },
             text = { Text("这台设备不再连它，要重新配对才能再连上。") },
-            confirmButton = { TextButton(onClick = { removing = null; hubs.remove(h.account.hubId) }) { Text("移除 hub") } },
+            confirmButton = { DangerButton("移除 hub", { removing = null; hubs.remove(h.account.hubId) }) },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
@@ -255,10 +255,7 @@ private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier
                         onClick = { menu = false; onReconnect() },
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text("移除 hub") }, leadingIcon = { Icon(Icons.Rounded.Remove, null) },
-                    onClick = { menu = false; onRemove() },
-                )
+                DangerMenuItem("移除 hub", Icons.Rounded.DeleteOutline) { menu = false; onRemove() }
             }
         }
     }

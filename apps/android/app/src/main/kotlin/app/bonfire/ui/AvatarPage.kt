@@ -250,11 +250,10 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
             title = { Text("删掉 ${familyName(family)} 的人设图？") },
             text = { Text("hub 上的图会删掉，连着这个 hub 的设备都不再显示。") },
             confirmButton = {
-                TextButton(onClick = {
+                DangerButton("删除图片", {
                     deleting = null
-                    val link = hubs.link(h.account.hubId) ?: return@TextButton
-                    run(h.account.hubId, family) { Personas.delete(link, family) }
-                }) { Text("删除图片") }
+                    hubs.link(h.account.hubId)?.let { link -> run(h.account.hubId, family) { Personas.delete(link, family) } }
+                })
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )
@@ -397,11 +396,7 @@ private fun PersonaRow(
                             text = { Text("换一张") }, leadingIcon = { Icon(Icons.Rounded.Image, null) },
                             onClick = { menu = false; onImport() },
                         )
-                        DropdownMenuItem(
-                            text = { Text("删除", color = StatePalette.needsYou.text()) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = StatePalette.needsYou.text()) },
-                            onClick = { menu = false; onDelete() },
-                        )
+                        DangerMenuItem("删除", Icons.Rounded.DeleteOutline) { menu = false; onDelete() }
                     }
                 }
             }

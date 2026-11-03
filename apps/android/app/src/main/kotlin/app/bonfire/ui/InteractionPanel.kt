@@ -130,7 +130,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 // One field for the reason; the button says whether it goes along.
                 var reason by remember(ix.id) { mutableStateOf("") }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    WellField(reason, { reason = it }, "拒绝的理由（可选）", Modifier.weight(1f), enabled = !busy)
+                    WellField(reason, { reason = it }, "拒绝的理由（可选）", Modifier.weight(1f))
                     Capsule(
                         if (reason.isBlank()) "拒绝" else "拒绝并说明",
                         { answer(Resolution(permission = PermissionDecision(allow = false, message = reason.trim()))) },
@@ -156,7 +156,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 if (typeIn != null) {
                     var typed by remember(ix.id) { mutableStateOf("") }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                        WellField(typed, { typed = it }, typeIn.label, Modifier.weight(1f), secret = d.secret, enabled = !busy)
+                        WellField(typed, { typed = it }, typeIn.label, Modifier.weight(1f), secret = d.secret)
                         Capsule("发送", { answer(Resolution(dialog = DialogChoice(option_key = typeIn.key, text = typed, rev = d.rev))) },
                             emphasized = true, enabled = !busy && typed.isNotBlank())
                     }
@@ -283,7 +283,7 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
     if (paged) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             if (page > 0) {
-                IconButton({ page-- }, enabled = !busy, modifier = Modifier.size(28.dp)) {
+                IconButton({ page-- }, enabled = !busy) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "上一题", modifier = Modifier.size(18.dp))
                 }
             }
@@ -338,7 +338,7 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
                     // "Something else": a row that turns into a field. With
                     // previews the words are a note on the chosen option.
                     if (writing[i].value) {
-                        WellField(texts[i].value, { texts[i].value = it }, if (notesOnly(q)) "备注，跟着选的那项一起发" else "自己写答案", Modifier.padding(Space.s), enabled = !busy)
+                        WellField(texts[i].value, { texts[i].value = it }, if (notesOnly(q)) "备注，跟着选的那项一起发" else "自己写答案", Modifier.padding(Space.s))
                     } else {
                         Text(
                             if (notesOnly(q)) "加一句备注…" else "其他回答…", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
@@ -419,7 +419,7 @@ private fun PlanForm(plan: String, busy: Boolean, onSubmit: (Resolution) -> Unit
         Capsule("批准，逐个确认", { onSubmit(Resolution(plan = PlanDecision(approve = true, mode = PlanMode.PLAN_MODE_DEFAULT))) }, enabled = !busy)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-        WellField(feedback, { feedback = it }, "打回的意见", Modifier.weight(1f), enabled = !busy)
+        WellField(feedback, { feedback = it }, "打回的意见", Modifier.weight(1f))
         Capsule("打回", { onSubmit(Resolution(plan = PlanDecision(approve = false, feedback = feedback))) }, enabled = !busy && feedback.isNotBlank())
     }
 }

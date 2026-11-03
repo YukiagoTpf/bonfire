@@ -427,3 +427,29 @@ func TestRepoFacesForAndRun(t *testing.T) {
 		t.Error("looked again within the day")
 	}
 }
+
+func TestRepoFacesStopped(t *testing.T) {
+	rig := newRepoRig(t)
+	gh := newForge(t)
+	gh.file("/me.png?size=256", pngOf(t, 64, 64, color.White))
+	rig.github = gh.srv.URL
+	dir := t.TempDir()
+	rig.remotes[dir] = "https://github.com/me/x"
+	first := rig.face(dir)
+	// The daemon stops halfway through a look: git fails for that.
+	ctx, cancel := context.WithCancel(context.Background())
+	git := rig.git
+	rig.git = func(c context.Context, d string, args ...string) (string, error) {
+		cancel()
+		return "", c.Err()
+	}
+	rig.clock.add(faceRefresh)
+	rig.look(ctx, dir)
+	rig.git = git
+	rig.mu.Lock()
+	got := rig.found[dir]
+	rig.mu.Unlock()
+	if got != first {
+		t.Errorf("a stopped look changed the face: %+v, was %+v", got, first)
+	}
+}

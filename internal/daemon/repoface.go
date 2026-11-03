@@ -186,9 +186,12 @@ func (r *RepoFaces) next() (string, bool) {
 }
 
 func (r *RepoFaces) look(ctx context.Context, dir string) {
-	ctx, cancel := context.WithTimeout(ctx, faceLookTimeout)
+	lookCtx, cancel := context.WithTimeout(ctx, faceLookTimeout)
 	defer cancel()
-	f := r.find(ctx, dir)
+	f := r.find(lookCtx, dir)
+	if ctx.Err() != nil {
+		return // stopped halfway: what git said then says nothing
+	}
 	f.AtMs = r.now().UnixMilli()
 	r.mu.Lock()
 	old := r.found[dir]

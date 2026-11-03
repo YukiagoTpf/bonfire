@@ -295,7 +295,9 @@ var gatewayWindows struct {
 const gatewayWindowsTTL = time.Hour
 
 // gatewayWindow is the context window the gateway gives model, or 0 when
-// it is not known yet; a stale table is refreshed in the background.
+// it is not known yet; a stale table is refreshed in the background. The
+// model may be named as Claude Code shows it: /model says "Set model to
+// Opus 5.5", even for the gateway's "claude-opus-5-5" (ui-polish.md F24).
 func gatewayWindow(configDir, model string) uint64 {
 	base, token := gateway(configDir)
 	if base == "" || token == "" {
@@ -328,7 +330,18 @@ func gatewayWindow(configDir, model string) uint64 {
 			}
 		}()
 	}
-	return g.windows[model]
+	if w, ok := g.windows[model]; ok {
+		return w
+	}
+	// By the shown name: the smallest of the ids that show so, not to
+	// promise room there may not be.
+	var w uint64
+	for id, n := range g.windows {
+		if shownName(id) == model && (w == 0 || n < w) {
+			w = n
+		}
+	}
+	return w
 }
 
 // fitWindow sets the context window the gateway gives the session's model,

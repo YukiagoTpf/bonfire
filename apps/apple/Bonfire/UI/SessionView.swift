@@ -37,14 +37,9 @@ struct SessionView: View {
     /// redraws while the agent works (F12).
     @State private var pickPhotos = false
     @State private var photos: [PhotosPickerItem] = []
-    /// When the user last looked at the session, from anywhere, as the
-    /// page opened: what finished after it is summed up above the box
-    /// until tapped away (docs/ui-research.md R20).
-    @State private var lastLooked: Int64
     /// The box takes the keyboard as the page opens: the starting page's
     /// had it.
     @State private var focusFirst: Bool
-    @State private var awayDismissed = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.appActions) private var appActions
 
@@ -60,8 +55,6 @@ struct SessionView: View {
         _following = State(initialValue: handed?.following)
         _focusFirst = State(initialValue: handed?.focus ?? false)
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
-        // Watched from its start on the starting page: nothing went by unseen.
-        _lastLooked = State(initialValue: handed == nil ? hub.fleet.sessions[key]?.seenAtMs ?? 0 : 0)
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
@@ -143,9 +136,6 @@ struct SessionView: View {
             .animation(.smooth, value: live)
         }
         .scrollPosition($position)
-        // The answer stops at the bar: a soft edge let lines show between
-        // and through its chips, and a long answer made it a jumble.
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .defaultScrollAnchor(.bottom)
         // Follows new content at the bottom; holds still while reading above,
         // and while earlier turns come in on top.
@@ -176,29 +166,11 @@ struct SessionView: View {
         }
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
-            VStack(spacing: 6) {
-                if let line = awayLine {
-                    Button { withAnimation(.snappy) { awayDismissed = true } } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "clock.arrow.circlepath")
-                            Text(line).lineLimit(1)
-                            Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
-                        }
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .accessibilityHint("关掉")
-                    .transition(.blurReplace)
-                }
-                Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                         asking: cards.contains { if case .question = $0.content { true } else { false } },
-                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
-                         focusFirst: focusFirst)
-            }
-            .animation(.snappy, value: awayLine)
+            Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
+                     asking: cards.contains { if case .question = $0.content { true } else { false } },
+                     session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
+                     focusFirst: focusFirst)
+                .background { BarFade() }
         }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         // The title for the back button's history; the bar shows the face.
@@ -281,20 +253,6 @@ struct SessionView: View {
                 }
             }
         }
-    }
-
-    /// "离开期间做完 2 轮 · 改了 5 个文件": the turns that ended since the
-    /// user last looked, from anywhere (docs/ui-research.md R20). The
-    /// transcript's clock is the computer's; a few seconds of leeway.
-    private var awayLine: String? {
-        guard !awayDismissed, lastLooked > 0 else { return nil }
-        let done = model.turns.filter { !$0.abandoned && !isUnchanged($0) && $0.state != .running && $0.endedAtMs > lastLooked + 5000 }
-        guard !done.isEmpty else { return nil }
-        let files = Set(done.flatMap { $0.edits.map(\.path) })
-        var parts = ["做完 \(done.count) 轮"]
-        if !files.isEmpty { parts.append("改了 \(files.count) 个文件") }
-        if state == .working { parts.append("还在工作") }
-        return "离开期间" + parts.joined(separator: " · ")
     }
 
     private func end(closePane: Bool) {
@@ -461,6 +419,31 @@ struct SessionView: View {
     }
 }
 
+/// Under the bar at the bottom: the answer fades out over a short stretch
+/// above it, so nothing shows sharp between and through the chips (F20),
+/// and no line cuts it off either (docs/ui-guidelines.md 8.8, F25).
+private struct BarFade: View {
+    private static let fade: CGFloat = 56
+
+    var body: some View {
+        let page = Color(uiColor: .systemBackground)
+        VStack(spacing: 0) {
+            LinearGradient(stops: [
+                .init(color: page.opacity(0), location: 0),
+                .init(color: page.opacity(0.3), location: 0.3),
+                .init(color: page.opacity(0.7), location: 0.6),
+                .init(color: page.opacity(0.92), location: 0.85),
+                .init(color: page, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            .frame(height: Self.fade)
+            page
+        }
+        .padding(.top, -Self.fade)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
+    }
+}
+
 /// Puts the keyboard away, whichever field has it.
 @MainActor func hideKeyboard() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -556,6 +539,24 @@ private struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            // What the agent suggests sending next, over the bar; a tap puts
+            // it in the box to edit and send (docs/ui-polish.md U7, F18, F25).
+            if !ended && !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
+                Button {
+                    text = model.suggestion
+                    focused = true
+                } label: {
+                    Label(model.suggestion, systemImage: "sparkles")
+                        .font(.subheadline).lineLimit(2).multilineTextAlignment(.center)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+                .accessibilityHint("填进输入框")
+                .frame(maxWidth: .infinity)
+                .transition(.blurReplace)
+            }
             notice
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -580,22 +581,6 @@ private struct Composer: View {
                                 }
                             }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        // What the agent suggests sending next; a tap puts it in the box to edit
-                        // and send (docs/ui-polish.md U7, F18).
-                        if !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
-                            Button {
-                                text = model.suggestion
-                                focused = true
-                            } label: {
-                                Label(model.suggestion, systemImage: "sparkles")
-                                    .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
-                                    .padding(.horizontal, 14).padding(.vertical, 9)
-                            }
-                            .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
-                            .accessibilityHint("填进输入框")
-                            .transition(.blurReplace)
                         }
                         if !outgoing.isEmpty {
                             OutgoingFiles(outgoing: outgoing)

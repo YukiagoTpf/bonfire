@@ -104,6 +104,15 @@ func TestFitWindow(t *testing.T) {
 	if m.ContextWindow != 1_000_000 {
 		t.Fatalf("opus 4.7: %d", m.ContextWindow)
 	}
+	// As /model names it (F24).
+	m = &pb.SessionMeta{Model: "Opus 4.7", ContextWindow: contextWindow}
+	if a.fitWindow(m); m.ContextWindow != 1_000_000 {
+		t.Fatalf("Opus 4.7 by its shown name: %d", m.ContextWindow)
+	}
+	m = &pb.SessionMeta{Model: "Haiku 4.5", ContextWindow: contextWindowLong}
+	if a.fitWindow(m); m.ContextWindow != 200_000 {
+		t.Fatalf("Haiku 4.5 by its shown name: %d", m.ContextWindow)
+	}
 	m = &pb.SessionMeta{Model: "claude-opus-5-5[1m]", ContextWindow: contextWindowLong}
 	if a.fitWindow(m); m.ContextWindow != contextWindowLong {
 		t.Fatalf("[1m] stays: %d", m.ContextWindow)

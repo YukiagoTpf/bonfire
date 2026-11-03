@@ -43,11 +43,9 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
@@ -99,6 +97,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -280,12 +279,6 @@ fun SessionScreen(
     val gallery = remember(model) { { pageImages(model.view.value.turns.filterNot { it.abandoned }, model.blobSource.session) } }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    // When the user last looked at the session, from anywhere, as the page opened: what finished after it is
-    // summed up above the box until tapped away (docs/ui-research.md R20).
-    // Watched from its start on the starting page: nothing went by unseen.
-    val lastLooked = remember(hub.account.hubId, key) { if (handed != null) 0L else summary?.seen_at_ms ?: 0L }
-    var awayDismissed by remember(hub.account.hubId, key) { mutableStateOf(false) }
-    val away = if (awayDismissed) null else awayLine(view.turns, lastLooked, state == SessionState.SESSION_STATE_WORKING)
     val resumeCommand = summary?.resumeCommand()
     val clipboard = LocalClipboardManager.current
     CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery, LocalFeedback provides feedback) {
@@ -399,9 +392,6 @@ fun SessionScreen(
         }
         // The accounts of the session's agent on its computer.
         val usage = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.usage?.firstOrNull { it.agent == s.agent } }
-        AnimatedVisibility(away != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-            AwayLine(away.orEmpty()) { awayDismissed = true }
-        }
         // How its background tasks can be stopped from here (docs/protocol.md §6.7).
         val taskStop = when {
             !canWrite -> TaskStop.NONE
@@ -414,38 +404,6 @@ fun SessionScreen(
             suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true)
     }
     }
-    }
-}
-
-/**
- * "离开期间做完 2 轮 · 改了 5 个文件": the turns that ended since the user last
- * looked, from anywhere (docs/ui-research.md R20); null when none did. The
- * transcript's clock is the computer's: a few seconds of leeway.
- */
-private fun awayLine(turns: List<Turn>, lastLooked: Long, working: Boolean): String? {
-    if (lastLooked <= 0) return null
-    val done = turns.filter { !it.abandoned && !isUnchanged(it) && it.state != TurnState.TURN_STATE_RUNNING && it.ended_at_ms > lastLooked + 5_000 }
-    if (done.isEmpty()) return null
-    val files = done.flatMap { t -> t.edits.map { it.path } }.toSet()
-    val parts = listOfNotNull("做完 ${done.size} 轮", files.size.takeIf { it > 0 }?.let { "改了 $it 个文件" }, "还在工作中".takeIf { working })
-    return "离开期间" + parts.joinToString(" · ")
-}
-
-/** The line above the box on what happened meanwhile; a tap puts it away. */
-@Composable
-private fun AwayLine(text: String, onDismiss: () -> Unit) {
-    val p = palette
-    Box(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xxs), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.widthIn(max = ReadableWidth).minimumInteractiveComponentSize().clip(CircleShape).background(p.card)
-                .clickable(onClickLabel = "收起摘要", onClick = onDismiss).padding(horizontal = Space.l, vertical = Space.s),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
-        ) {
-            Icon(Icons.Rounded.History, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
-            Text(text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
-            Icon(Icons.Rounded.Close, null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
-        }
     }
 }
 
@@ -764,6 +722,24 @@ private fun Composer(
     val keyAlpha by animateFloatAsState(if (stop || canSend || sending) 1f else 0.18f, Motion.snappy(), label = "keyAlpha")
 
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = Space.l, end = Space.l, top = Space.xs, bottom = Space.m)) {
+        // What the agent suggests sending next, over the bar; a tap puts it in the box to edit and send
+        // (docs/ui-polish.md U7, F18, F25).
+        val offer = suggestion.takeIf { !ended && !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
+        AnimatedVisibility(offer.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                SuggestionChip(
+                    onClick = {
+                        onText(offer)
+                        inputFocus.requestFocus()
+                        keyboard?.show()
+                    },
+                    label = { Text(offer, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+                    icon = { Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(SuggestionChipDefaults.IconSize)) },
+                    shape = CircleShape,
+                    modifier = Modifier.widthIn(max = ReadableWidth).padding(bottom = Space.xs),
+                )
+            }
+        }
         FeedbackLine(feedback, Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs))
         if (ended) {
             // The session has ended: run the agent again with the same
@@ -805,21 +781,6 @@ private fun Composer(
                 FilePalette(model, at?.value?.drop(1).orEmpty(), Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s)) { path ->
                     AtWord.find(text)?.let { m -> onText(text.replaceRange(m.range, "@$path ")) }
                 }
-            }
-            // What the agent suggests sending next; a tap puts it in the box to edit and
-            // send (docs/ui-polish.md U7, F18).
-            val offer = suggestion.takeIf { !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
-            AnimatedVisibility(offer.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                SuggestionChip(
-                    onClick = {
-                        onText(offer)
-                        inputFocus.requestFocus()
-                        keyboard?.show()
-                    },
-                    label = { Text(offer, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    icon = { Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(SuggestionChipDefaults.IconSize)) },
-                    modifier = Modifier.widthIn(max = ReadableWidth).padding(bottom = Space.xs),
-                )
             }
             AnimatedVisibility(files.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
                 OutgoingFiles(

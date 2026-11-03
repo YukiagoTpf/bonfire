@@ -538,7 +538,8 @@ struct AccountRow: View {
                 }
                 WindowRows(windows: a.windows, now: now)
             }
-            .opacity(a.state == "unavailable" ? 0.6 : 1)
+            // Unusable: its words a level fainter, not faded (4.5).
+            .foregroundStyle(a.state == "unavailable" ? .secondary : .primary)
         }
     }
 }

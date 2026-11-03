@@ -36,7 +36,7 @@ struct NowView: View {
                     ForEach(Array(cards.enumerated()), id: \.element.ix.id) { i, c in card(c.hub, c.ix, listed, lead: i == 0) }
                     ForEach(uncarded) { SessionItem(hubs: hubs, item: $0) }
                 } header: {
-                    header("需要你", count: now.needsYou.count, tone: .needsYou)
+                    header("需要你", count: now.needsYou.count, badge: true)
                 }
             }
             if !now.working.isEmpty {
@@ -193,21 +193,23 @@ struct NowView: View {
         .openHighlight(nav.wide && nav.detail == route)
     }
 
-    private func header(_ title: String, count: Int? = nil, tone: StateTone? = nil) -> some View {
+    /// A section's title and count; the needs-you count as white on red,
+    /// a red dark enough for white (docs/ui-guidelines.md 4.4).
+    private func header(_ title: String, count: Int? = nil, badge: Bool = false) -> some View {
         HStack(spacing: 6) {
             Text(title)
-            if let count, let tone {
+            if let count, badge {
                 Text("\(count)")
                     .font(.caption.weight(.bold)).foregroundStyle(.white)
                     .contentTransition(.numericText(value: Double(count)))
                     .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
-                    .background(tone.dot, in: .capsule)
+                    .background(StateTone.needsYouBadge, in: .capsule)
             } else if let count {
                 Text("\(count)").foregroundStyle(.secondary)
                     .contentTransition(.numericText(value: Double(count)))
             }
         }
-        .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).textCase(nil)
+        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).textCase(nil)
     }
 
     /// Nothing going on: start something, or look through the projects.

@@ -179,8 +179,10 @@ struct AgentGlyph: View {
             let s = g.size.width
             Group {
                 switch agent {
-                // The text form, not the emoji's green square.
-                case "claude": Text("\u{2733}\u{FE0E}").font(.system(size: s * 0.66, weight: .bold))
+                // Drawn: as a character it may come from the emoji font, a
+                // green square (docs/ui-guidelines.md 1.10), as on Android.
+                case "claude": Asterisk().stroke(.primary, style: StrokeStyle(lineWidth: s * 0.09, lineCap: .round))
+                    .frame(width: s * 0.5, height: s * 0.5)
                 case "codex": Text(">_").font(.system(size: s * 0.46, weight: .heavy, design: .monospaced)).kerning(-0.5)
                 case "pi": Text("π").font(.system(size: s * 0.66, weight: .semibold, design: .serif))
                 default: Text(agentLabel(agent).prefix(1).uppercased()).font(.system(size: s * 0.56, weight: .bold, design: .rounded))
@@ -189,6 +191,22 @@ struct AgentGlyph: View {
             .foregroundStyle(.primary)
             .frame(width: s, height: s)
         }
+    }
+}
+
+/// Claude's eight-spoked asterisk: four strokes through the middle.
+nonisolated struct Asterisk: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) / 2
+        for i in 0..<4 {
+            let a = Double.pi * Double(i) / 4
+            let d = CGPoint(x: cos(a) * r, y: sin(a) * r)
+            p.move(to: CGPoint(x: c.x - d.x, y: c.y - d.y))
+            p.addLine(to: CGPoint(x: c.x + d.x, y: c.y + d.y))
+        }
+        return p
     }
 }
 

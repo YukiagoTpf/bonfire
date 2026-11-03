@@ -185,7 +185,7 @@ struct BlobImage: View {
         .contentShape(.rect(cornerRadius: 16))
         .onTapGesture { open() }
         .task(id: a.blobID) { await load() }
-        .accessibilityLabel("图片")
+        .accessibilityLabel("打开图片")
         .accessibilityAddTraits(.isButton)
     }
 

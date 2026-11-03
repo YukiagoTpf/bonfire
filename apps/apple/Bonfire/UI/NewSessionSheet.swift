@@ -480,7 +480,7 @@ private struct OptionChip: View {
         HStack(spacing: 5) {
             Image(systemName: symbol)
             Text(text).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).opacity(0.6)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
         }
         .foregroundStyle(tint ?? (chosen ? .primary : .secondary))
         .padding(.horizontal, 12).padding(.vertical, 6)

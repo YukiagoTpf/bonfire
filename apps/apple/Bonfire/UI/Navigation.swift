@@ -1,0 +1,236 @@
+import SwiftUI
+
+/// The app's tabs (docs/layout.md §3): on a phone the tab bar; on an iPad
+/// the sidebar, with the pinned projects under them (§4).
+enum AppTab: Hashable {
+    case now, projects, machines
+    case project(String)
+}
+
+/// A page a tab can show.
+enum Route: Hashable {
+    case project(String)
+    case machine(hub: String, machine: String)
+    /// "machine/env/session" of a hub.
+    case session(hub: String, key: String)
+    /// A session being started (Starting.id).
+    case starting(String)
+
+    var isSession: Bool {
+        switch self {
+        case .session, .starting: true
+        default: false
+        }
+    }
+}
+
+/// Where a tab is: the pages pushed on its list, and in a wide window the
+/// session beside it.
+@Observable
+final class Navigator {
+    var path: [Route] = []
+    /// The session in the detail column of a wide window.
+    var detail: Route?
+    /// The list beside the session (an iPad), not a stack of pages.
+    var wide = false {
+        didSet { if wide != oldValue { adapt() } }
+    }
+
+    /// Opens a page; another session in place of the one shown.
+    func open(_ r: Route) {
+        if r.isSession && wide {
+            detail = r
+        } else if r.isSession, path.last?.isSession == true {
+            path[path.count - 1] = r
+        } else {
+            path.append(r)
+        }
+    }
+
+    /// Shows a session on its own, from outside (a notification, warp).
+    func show(_ r: Route) {
+        if wide { detail = r } else { path = [r] }
+    }
+
+    /// The session open now, for the rows' highlight.
+    var shown: Route? { wide ? detail : path.last(where: \.isSession) }
+
+    /// A session that started takes its starting page's place, unless
+    /// another is shown meanwhile.
+    func replace(_ old: Route, with new: Route) {
+        if detail == old { detail = new }
+        if let i = path.lastIndex(of: old) { path[i] = new }
+    }
+
+    func close(_ r: Route) {
+        if detail == r { detail = nil }
+        path.removeAll { $0 == r }
+    }
+
+    /// Wide to narrow, the session goes on the stack; back, beside it.
+    private func adapt() {
+        if wide {
+            if let last = path.last, last.isSession { detail = last }
+            path.removeAll(where: \.isSession)
+        } else if let d = detail {
+            path.append(d)
+            detail = nil
+        }
+    }
+}
+
+/// What any page may ask of the app's window. The window's closures do the
+/// same however often they are made: only whether a session can start
+/// tells two apart, so pages are not redrawn for new ones.
+struct AppActions: Equatable {
+    /// Opens the welcome page; nil without an owner's hub.
+    var newSession: ((NewSessionSeed) -> Void)?
+    var addHub: () -> Void = {}
+    var notifySettings: () -> Void = {}
+    var updates: () -> Void = {}
+    var select: (AppTab) -> Void = { _ in }
+
+    static func == (a: AppActions, b: AppActions) -> Bool { (a.newSession == nil) == (b.newSession == nil) }
+}
+
+extension EnvironmentValues {
+    @Entry var appActions = AppActions()
+}
+
+/// One tab's pages: a stack on a phone; in a wide window the list with the
+/// session beside it (docs/layout.md §4).
+struct TabPage<Root: View>: View {
+    let hubs: Hubs
+    @Bindable var nav: Navigator
+    let wide: Bool
+    let starting: (String) -> Starting?
+    @ViewBuilder let root: () -> Root
+    @State private var columns = NavigationSplitViewVisibility.all
+
+    var body: some View {
+        Group {
+            if wide {
+                // Both columns always: the list has no button to come back.
+                NavigationSplitView(columnVisibility: $columns) {
+                    stack
+                        .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
+                } detail: {
+                    if let d = nav.detail {
+                        NavigationStack { page(d) }.id(d)
+                    } else {
+                        ContentUnavailableView("选一个会话", systemImage: "bubble.left.and.text.bubble.right",
+                                               description: Text("在左边点一个会话，在这里看它在做什么、回复它。"))
+                    }
+                }
+                .navigationSplitViewStyle(.balanced)
+                .onChange(of: columns) { columns = .all }
+            } else {
+                stack
+            }
+        }
+        .environment(nav)
+        .onChange(of: wide, initial: true) { _, w in nav.wide = w }
+    }
+
+    private var stack: some View {
+        // The tabs' sidebar has its own button; the split view's goes, on
+        // every page of the list.
+        NavigationStack(path: $nav.path) {
+            root()
+                .toolbar(removing: .sidebarToggle)
+                .navigationDestination(for: Route.self) { page($0).toolbar(removing: .sidebarToggle) }
+        }
+    }
+
+    @ViewBuilder private func page(_ r: Route) -> some View {
+        switch r {
+        case .project(let name):
+            ProjectPage(hubs: hubs, name: name)
+        case .machine(let hub, let machine):
+            MachinePage(hubs: hubs, hubId: hub, machineId: machine)
+        case .session(let hubId, let key):
+            if let hub = hubs.hub(hubId) {
+                SessionPage(hubs: hubs, hub: hub, key: key, wide: wide)
+            } else {
+                ContentUnavailableView("这个 hub 已经移除了", systemImage: "xmark.circle")
+            }
+        case .starting(let id):
+            if let st = starting(id) {
+                StartingView(starting: st) { nav.close(r) }
+                    .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
+            }
+        }
+    }
+}
+
+/// A session's page in a tab: on a phone it covers the tab bar, the box
+/// at the bottom of the screen.
+private struct SessionPage: View {
+    let hubs: Hubs
+    let hub: Hub
+    let key: String
+    let wide: Bool
+    @Environment(Navigator.self) private var nav
+    @Environment(\.appActions) private var actions
+
+    var body: some View {
+        SessionView(hubs: hubs, hub: hub, key: key,
+                    onOpen: { nav.open(.session(hub: hub.id, key: $0)) },
+                    onNewSession: hub.account.role == "owner" ? actions.newSession : nil)
+            .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
+    }
+}
+
+/// Holds what a list shows while a finger is on it, while it still scrolls
+/// and for 1.5 seconds after; then the changes come in one go
+/// (docs/ui-research.md R8).
+@Observable
+final class FleetHold {
+    private var held: [String: Fleet]?
+    @ObservationIgnored private var release: Task<Void, Never>?
+
+    /// A hub's fleet as the list shows it.
+    func fleet(_ h: Hub) -> Fleet { held?[h.id] ?? h.fleet }
+
+    func busy(_ on: Bool, _ hubs: Hubs) {
+        release?.cancel()
+        if on {
+            if held == nil { held = Dictionary(uniqueKeysWithValues: hubs.hubs.map { ($0.id, $0.fleet) }) }
+            return
+        }
+        release = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth) { held = nil }
+        }
+    }
+}
+
+extension View {
+    /// The list holds still under a finger (FleetHold).
+    func holdsFleets(_ hold: FleetHold, _ hubs: Hubs) -> some View {
+        onScrollPhaseChange { _, phase in hold.busy(phase != .idle, hubs) }
+    }
+}
+
+extension Hubs {
+    /// Every session the lists show, with its hub and machine; a machine
+    /// seen through two hubs only once (docs/architecture.md §11.2).
+    func listed(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> [HubSession] {
+        hubs.flatMap { h in
+            let f = fleet(h)
+            return f.sessions.values.filter { shows(h, machineID: $0.ref.machineID) }.map {
+                HubSession(hubId: h.id, session: $0, machine: f.machines[$0.ref.machineID]?.name ?? $0.ref.machineID, stale: h.isStale)
+            }
+        }
+    }
+
+    /// The machines the lists show, by hub.
+    func machines(_ h: Hub, _ fleet: Fleet) -> [Bonfire_V1_Machine] {
+        fleet.machines.values.filter { shows(h, machineID: $0.machineID) }
+            .sorted { a, b in a.online != b.online ? a.online : a.name.localizedStandardCompare(b.name) == .orderedAscending }
+    }
+
+    /// Whether this device may start sessions somewhere.
+    var canStart: Bool { hubs.contains { $0.account.role == "owner" } }
+}

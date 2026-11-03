@@ -80,12 +80,6 @@ struct Fleet: Equatable {
     }
 }
 
-/// When a working session's turn started; a hub too old to say gives its
-/// last update.
-private func workingSince(_ s: SessionSummary) -> Int64 {
-    s.turnStartedAtMs > 0 ? s.turnStartedAtMs : s.updatedAtMs
-}
-
 /// Needs you → unread → working → idle → unknown → offline.
 func stateRank(_ s: SessionState) -> Int {
     switch s {

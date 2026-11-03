@@ -3,7 +3,7 @@ import SwiftUI
 /// What the welcome page starts with picked: from a session's menu, the
 /// same machine, project and agent.
 struct NewSessionSeed: Identifiable, Hashable {
-    var id: String { [hubId, machineId, envId, cwd, launcher, agent].joined(separator: "|") }
+    var id: String { [hubId, machineId, envId, cwd, launcher, agent, workspace].joined(separator: "|") }
     var hubId = ""
     var machineId = ""
     var envId = ""
@@ -11,6 +11,9 @@ struct NewSessionSeed: Identifiable, Hashable {
     var launcher = ""
     /// For sessions not started from a launcher: the first launcher of it.
     var agent = ""
+    /// The herdr workspace, from a project's page (docs/layout.md §3.3);
+    /// "": the one named like the directory.
+    var workspace = ""
 }
 
 /// The welcome page (docs/features.md §3.11): a quiet page with, at the
@@ -144,7 +147,7 @@ struct NewSessionSheet: View {
             } message: {
                 Text("在电脑上新建一个这个名字的工作区")
             }
-            .onChange(of: place) { workspace = "" }
+            .onChange(of: place) { workspace = seedWorkspace }
             .alert("Model", isPresented: $typingModel) {
                 TextField("model", text: $modelDraft)
                     .textInputAutocapitalization(.never)
@@ -351,6 +354,15 @@ struct NewSessionSheet: View {
         guard place == nil else { return }
         place = places.first { $0.hubId == seed.hubId && $0.machineId == seed.machineId && $0.envId == seed.envId } ?? places.first
         cwd = seed.cwd.isEmpty ? recent.first ?? "" : seed.cwd
+        workspace = seedWorkspace
+    }
+
+    /// The seed's workspace while its machine is picked; one named like the
+    /// directory is the default anyway.
+    private var seedWorkspace: String {
+        guard let p = place, p.hubId == seed.hubId && p.machineId == seed.machineId && p.envId == seed.envId,
+              seed.workspace != lastComponent(seed.cwd) else { return "" }
+        return seed.workspace
     }
 
     private func loadLaunchers() async {

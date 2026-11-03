@@ -1,0 +1,187 @@
+import SwiftUI
+
+/// Which of a session's two faces is the large one (docs/layout.md §5). A
+/// setting once personas come (step 3); the task's until then.
+enum AvatarMode {
+    case task, persona
+}
+
+/// A session's face (docs/layout.md §5). In task mode: the task's emoji,
+/// or the project's monogram until there is one, with who does it in the
+/// corner (the persona's picture, else the agent's glyph). In persona mode:
+/// the persona's picture, else its family's initial, with the emoji in the
+/// corner. The state is never drawn here: the row's dot says it.
+struct SessionAvatar: View {
+    let project: String
+    /// What the task is about, picked by an agent or the user (step 2).
+    var emoji = ""
+    let agent: String
+    /// The session's model ("claude-opus-5-5[1m]"): whose persona it is.
+    var model = ""
+    /// The picture the user imported for the model's family (step 3).
+    var persona: Image?
+    var mode = AvatarMode.task
+    var size: CGFloat = 40
+
+    var body: some View {
+        let corner = size * 0.44
+        large
+            .frame(width: size, height: size)
+            .overlay(alignment: .bottomTrailing) {
+                if let small {
+                    small
+                        .frame(width: corner, height: corner)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .circle)
+                        .overlay { Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+                        .offset(x: corner * 0.22, y: corner * 0.22)
+                }
+            }
+            .padding(.trailing, corner * 0.22)
+            .padding(.bottom, corner * 0.22)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var large: some View {
+        switch mode {
+        case .task:
+            if emoji.isEmpty {
+                ProjectAvatar(name: project, size: size)
+            } else {
+                EmojiTile(emoji: emoji, tint: projectColor(project), size: size)
+            }
+        case .persona:
+            if let persona {
+                persona.resizable().scaledToFill().clipShape(.circle)
+            } else {
+                let family = personaFamily(model: model, agent: agent)
+                Circle().fill(projectColor(family).gradient)
+                    .overlay { Monogram(text: monogram(family), size: size) }
+            }
+        }
+    }
+
+    private var small: AnyView? {
+        switch mode {
+        case .task:
+            if let persona { return AnyView(persona.resizable().scaledToFill().clipShape(.circle)) }
+            return AnyView(AgentGlyph(agent: agent))
+        case .persona:
+            return emoji.isEmpty ? nil : AnyView(Text(emoji).font(.system(size: size * 0.26)))
+        }
+    }
+}
+
+/// A project's face: its first letter on a tile coloured by its name
+/// (docs/layout.md §5).
+struct ProjectAvatar: View {
+    let name: String
+    var size: CGFloat = 40
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            .fill(projectColor(name).gradient)
+            .overlay { Monogram(text: monogram(name), size: size) }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct Monogram: View {
+    let text: String
+    let size: CGFloat
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size * 0.46, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .minimumScaleFactor(0.5)
+            .lineLimit(1)
+    }
+}
+
+/// An emoji on a light tile of the project's colour.
+private struct EmojiTile: View {
+    let emoji: String
+    let tint: Color
+    let size: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            .fill(tint.opacity(0.16))
+            .overlay { Text(emoji).font(.system(size: size * 0.56)) }
+    }
+}
+
+/// The agent's sign: Claude ✳, Codex >_, Pi π.
+struct AgentGlyph: View {
+    let agent: String
+
+    var body: some View {
+        GeometryReader { g in
+            let s = g.size.width
+            Group {
+                switch agent {
+                // The text form, not the emoji's green square.
+                case "claude": Text("\u{2733}\u{FE0E}").font(.system(size: s * 0.66, weight: .bold))
+                case "codex": Text(">_").font(.system(size: s * 0.46, weight: .heavy, design: .monospaced)).kerning(-0.5)
+                case "pi": Text("π").font(.system(size: s * 0.66, weight: .semibold, design: .serif))
+                default: Text(agentLabel(agent).prefix(1).uppercased()).font(.system(size: s * 0.56, weight: .bold, design: .rounded))
+                }
+            }
+            .foregroundStyle(.primary)
+            .frame(width: s, height: s)
+        }
+    }
+}
+
+// MARK: - Monogram, colour and family
+
+/// What a project shows as its letter: the first letter or digit of its
+/// name, upper case.
+func monogram(_ name: String) -> String {
+    guard let c = name.first(where: { $0.isLetter || $0.isNumber }) ?? name.first else { return "?" }
+    return String(c).uppercased()
+}
+
+/// The project tiles' colours (docs/layout.md §5): blues and purples, none
+/// of the red, amber, green or grey that only the states use
+/// (docs/architecture.md §5.5).
+let projectPalette: [UInt32] = [0x0C8599, 0x1C7ED6, 0x364FC7, 0x7048E8, 0x9C36B5, 0x5C7CFA, 0x862E9C, 0x4A6FA5]
+
+/// A name's place in the palette: FNV-1a over its UTF-8 bytes, the same
+/// on every launch and every device.
+func paletteIndex(_ name: String) -> Int {
+    var h: UInt32 = 2_166_136_261
+    for b in name.utf8 {
+        h ^= UInt32(b)
+        h = h &* 16_777_619
+    }
+    return Int(h % UInt32(projectPalette.count))
+}
+
+func projectColor(_ name: String) -> Color { Color(hex: projectPalette[paletteIndex(name)]) }
+
+/// Whose model it is: the persona's family (docs/layout.md §5). By the
+/// model's name, else by the agent.
+func personaFamily(model: String, agent: String) -> String {
+    let m = model.lowercased()
+    let families: [(String, [String])] = [
+        ("Claude", ["claude", "opus", "sonnet", "haiku"]),
+        ("GPT", ["gpt", "codex", "o1", "o3", "o4"]),
+        ("DeepSeek", ["deepseek"]),
+        ("Gemini", ["gemini"]),
+        ("Kimi", ["kimi", "moonshot"]),
+        ("Qwen", ["qwen"]),
+        ("GLM", ["glm", "zhipu"]),
+        ("Grok", ["grok"]),
+    ]
+    // A provider's prefix ("openrouter/deepseek-…") does not count.
+    let base = m.split(separator: "/").last.map(String.init) ?? m
+    if let f = families.first(where: { $0.1.contains { base.hasPrefix($0) } }) { return f.0 }
+    if let f = families.first(where: { $0.1.contains { m.contains($0) && $0.count > 2 } }) { return f.0 }
+    switch agent {
+    case "claude": return "Claude"
+    case "codex": return "GPT"
+    default: return agentLabel(agent)
+    }
+}

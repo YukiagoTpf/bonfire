@@ -9,6 +9,7 @@ import XCTest
 ///                      that, whose label contains it)
 ///   tapif:<label>      tap it if it shows within 2 seconds
 ///   tapxy:<x>,<y>      tap at a point (in points from the top left)
+///   press:<label>      long-press it (a row's menu)
 ///   sbtap:<label>      tap a system alert button (e.g. "打开"), if one is up
 ///   home               go to the home screen (the app to the background)
 ///   activate           bring the app back to the front
@@ -53,6 +54,8 @@ final class Driver: XCTestCase {
             case "tapif":
                 let e = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", arg)).firstMatch
                 if e.waitForExistence(timeout: 2), e.isHittable { e.tap() }
+            case "press":
+                try element(app, arg).press(forDuration: 1.0)
             case "tapxy":
                 let xy = arg.split(separator: ",").compactMap { Double($0) }
                 app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: xy[0], dy: xy[1])).tap()

@@ -55,6 +55,7 @@ struct MachinesView: View {
             Section("管理") {
                 Button(action: actions.addHub) { Label("添加 hub", systemImage: "plus.circle") }
                 Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
+                NavigationLink(value: Route.avatars) { Label("头像", systemImage: "person.crop.circle") }
                 Button(action: actions.updates) {
                     HStack {
                         Label("App 更新", systemImage: "arrow.down.circle")

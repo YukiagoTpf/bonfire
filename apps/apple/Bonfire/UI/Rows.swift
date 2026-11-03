@@ -86,6 +86,7 @@ struct SessionItem: View {
     var showProject = true
     var quiet = false
     @Environment(Navigator.self) private var nav
+    @Environment(\.appActions) private var actions
 
     var body: some View {
         let route = Route.session(hub: item.hubId, key: item.session.ref.key)
@@ -106,6 +107,9 @@ struct SessionItem: View {
             }
             if showProject {
                 Button("打开项目 \(projectTitle(item.project))", systemImage: "folder") { nav.open(.project(item.project)) }
+            }
+            if !item.stale, hubs.hub(item.hubId)?.canSetEmoji == true {
+                Button("换头像", systemImage: "face.smiling") { actions.changeAvatar(item.hubId, s.ref.key) }
             }
             if !s.cwd.isEmpty {
                 Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }

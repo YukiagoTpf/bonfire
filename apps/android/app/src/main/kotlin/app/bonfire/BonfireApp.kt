@@ -8,6 +8,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.bonfire.data.Files
 import app.bonfire.data.Hubs
+import app.bonfire.data.Personas
 import app.bonfire.net.LinkStatus
 import app.bonfire.push.CardAnswer
 import app.bonfire.push.Notifier
@@ -35,6 +36,7 @@ class BonfireApp : Application() {
         super.onCreate()
         Notifier.channels(this)
         Files.init(this)
+        Personas.init(this)
         push = Push(this)
         hubs = Hubs(this, scope, push)
         updater = Updater(this, scope, hubs)

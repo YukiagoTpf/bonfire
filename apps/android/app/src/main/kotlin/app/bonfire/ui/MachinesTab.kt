@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
@@ -198,6 +199,10 @@ fun MachinesScreen(
                 Column(Modifier.fillMaxWidth()) {
                     ActionRow(Icons.Rounded.Add, "添加 hub", first = true, last = false, onClick = actions.onAddHub)
                     ActionRow(Icons.Rounded.Notifications, "通知", first = false, last = false, onClick = actions.onNotifySettings)
+                    ActionRow(
+                        Icons.Rounded.Face, "头像", first = false, last = false,
+                        detail = if (LocalAvatarLook.current.mode == AvatarMode.PERSONA) "人设" else "任务", onClick = actions.onAvatars,
+                    )
                     ActionRow(
                         Icons.Rounded.SystemUpdate, if (u is UpdateState.Current) "检查更新" else "有新版本", first = false, last = true,
                         tint = if (u is UpdateState.Current) null else p.ink, onClick = actions.onUpdates,

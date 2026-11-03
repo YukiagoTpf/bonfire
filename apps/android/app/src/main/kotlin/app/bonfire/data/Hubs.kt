@@ -21,6 +21,7 @@ import bonfire.v1.Resolution
 import bonfire.v1.SaveDraft
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionSummary
+import bonfire.v1.SetSessionEmoji
 import bonfire.v1.Subscribe
 import bonfire.v1.UnregisterPush
 import bonfire.v1.UpdateMachine
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -319,6 +321,32 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 "env_offline" -> "那台电脑离线了"
                 "unsupported" -> "这台电脑不会自己更新，要在电脑上运行 bonfire update"
                 else -> e.message ?: e.code
+            }
+        }
+    }
+
+    /**
+     * Makes [emoji] a session's task emoji, the user's own; "" gives it back
+     * to the agents (docs/protocol.md §5.2). Shows at once, and goes back if
+     * the hub says no. null when it took, else why not.
+     */
+    suspend fun setEmoji(hubId: String, key: String, emoji: String): String? {
+        val o = open[hubId] ?: return "这个 hub 已经移除了"
+        val before = o.fleet.value.session(key) ?: return "会话不在了"
+        o.fleet.update { it.withEmoji(key, emoji) }
+        val tried = o.fleet.value.session(key) ?: before
+        return try {
+            o.link.call(Envelope(set_session_emoji = SetSessionEmoji(session = before.ref, emoji = emoji)))
+            null
+        } catch (e: Exception) {
+            o.fleet.update { it.undoEmoji(key, before, tried) }
+            when ((e as? HubError)?.code) {
+                "invalid" -> "不是一个 emoji，换一个试试"
+                "not_found" -> "会话不在了"
+                "env_offline" -> "会话所在的 hub 没连上，等它连上再换"
+                "unsupported" -> "会话所在的 hub 太旧，升级以后才能换"
+                "forbidden" -> "这台设备不能换头像"
+                else -> e.message ?: "出错了"
             }
         }
     }

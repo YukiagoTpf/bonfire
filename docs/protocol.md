@@ -399,6 +399,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `minimax` | `minimax` |
 
 - 对不上时，拿 `/` 前面的服务商名按同一张表再认一次（`moonshot/k2` → `kimi`），服务商叫 `anthropic` 的算 `claude`、`openai` 的算 `gpt`、`google` 的算 `gemini`。
+- 有几段 `/` 时（`openrouter/anthropic/…`），模型名取最后一段，服务商从离模型名近的一段往前认。
 - 还对不上，或者 `model` 是空的，按 agent：`claude` → `claude`，`codex` → `gpt`，`pi` → 不知道（App 画首字圆标）。
 - 家族的显示名（Claude、GPT、DeepSeek……）由 App 给。
 - 只有 App 用这张表，hub 不用。表改了两端一起改。

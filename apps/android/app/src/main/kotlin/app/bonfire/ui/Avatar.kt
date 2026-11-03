@@ -40,6 +40,7 @@ import app.bonfire.data.Personas
 import app.bonfire.data.familyName
 import app.bonfire.data.modelFamily
 import app.bonfire.data.pickPersona
+import app.bonfire.data.familyColor
 import app.bonfire.net.HubLink
 import app.bonfire.ui.theme.palette
 import bonfire.v1.Persona
@@ -187,7 +188,13 @@ fun SessionAvatar(
         ) {
             when (mode) {
                 AvatarMode.TASK -> if (persona != null) {
-                    Image(persona, null, contentScale = ContentScale.Crop, modifier = Modifier.size(badge).clip(CircleShape))
+                    // Small, the picture alone may not say whose it is: its family's colour around it does.
+                    val ring = familyColor(family)?.let { Color(it) }
+                    Image(
+                        persona, null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(badge).clip(CircleShape)
+                            .then(if (ring != null) Modifier.border(1.5.dp, ring, CircleShape) else Modifier),
+                    )
                 } else {
                     AgentGlyph(agent, badge * 0.72f, p.text)
                 }

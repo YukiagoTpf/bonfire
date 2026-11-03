@@ -56,7 +56,10 @@ struct SessionAvatar: View {
         switch mode {
         case .task:
             if let persona {
-                PersonaCircle(image: persona)
+                // Small, the picture alone may not say whose it is: its
+                // family's colour around it does.
+                PersonaCircle(image: persona,
+                              ring: PersonaFamilies.color(PersonaFamilies.family(model: model, agent: agent)))
             } else {
                 AgentGlyph(agent: agent)
             }
@@ -96,12 +99,20 @@ struct SessionFace: View {
 /// A persona's picture, round.
 struct PersonaCircle: View {
     let image: Image
+    /// A ring in this colour (a small badge's family); none: a hairline.
+    var ring: Color?
 
     var body: some View {
         Color.clear
             .overlay { image.resizable().scaledToFill() }
             .clipShape(.circle)
-            .overlay { Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+            .overlay {
+                if let ring {
+                    Circle().strokeBorder(ring, lineWidth: 1.5)
+                } else {
+                    Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
+                }
+            }
     }
 }
 

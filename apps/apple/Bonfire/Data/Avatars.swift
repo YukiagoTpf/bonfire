@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// Which of a session's two faces is the large one (docs/layout.md §5):
 /// the task's emoji, or who does it. Chosen on each device.
@@ -108,6 +109,23 @@ enum PersonaFamilies {
     /// How the app names a family: "GPT", "DeepSeek", "豆包"; one it does
     /// not know, as the hub has it.
     static func name(_ family: String) -> String { names[family] ?? family }
+
+    /// Each family's colour, as its persona pictures' backgrounds: the ring
+    /// around a small persona badge, so a 20 pt one still tells its family
+    /// (docs/layout.md §5). The same on Android.
+    private static let colors: [String: UInt32] = [
+        "claude": 0xD97757, "gpt": 0x10A37F, "deepseek": 0x4D6BFE, "gemini": 0xA8B8FF,
+        "kimi": 0x1B2A55, "qwen": 0x615CED, "glm": 0xDDE3EA, "grok": 0x26262A,
+        "minimax": 0xF0447A, "mistral": 0xFFB000, "llama": 0x9FD4F5, "doubao": 0x00C2CC,
+        "other": 0x8C8279,
+    ]
+
+    /// A family's colour; nil for one the app does not know.
+    static func color(_ family: String) -> Color? {
+        colors[family].map { v in
+            Color(red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+        }
+    }
 
     /// What a session's persona is called on its initial's circle: its
     /// family's name; for "other", the model's own name when it has one.

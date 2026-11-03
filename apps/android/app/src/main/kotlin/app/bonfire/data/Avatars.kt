@@ -100,6 +100,21 @@ private val familyNames = mapOf(
     "doubao" to "豆包", OTHER_FAMILY to "其它模型",
 )
 
+/**
+ * Each family's colour, as its persona pictures' backgrounds (ARGB): the
+ * ring around a small persona badge, so a 20 dp one still tells its family
+ * (docs/layout.md §5). The same on iOS.
+ */
+private val familyColors = mapOf(
+    "claude" to 0xFFD97757, "gpt" to 0xFF10A37F, "deepseek" to 0xFF4D6BFE, "gemini" to 0xFFA8B8FF,
+    "kimi" to 0xFF1B2A55, "qwen" to 0xFF615CED, "glm" to 0xFFDDE3EA, "grok" to 0xFF26262A,
+    "minimax" to 0xFFF0447A, "mistral" to 0xFFFFB000, "llama" to 0xFF9FD4F5, "doubao" to 0xFF00C2CC,
+    OTHER_FAMILY to 0xFF8C8279,
+)
+
+/** A family's colour as ARGB; null for one the app does not know. */
+fun familyColor(family: String?): Long? = family?.let { familyColors[it] }
+
 /** How a family is shown: "Claude", "GPT", "DeepSeek"; one the app does not know, as the hub names it. */
 fun familyName(family: String): String = familyNames[family] ?: family
 

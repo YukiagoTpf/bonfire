@@ -10,9 +10,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,10 +24,12 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +37,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.Hubs
+import app.bonfire.data.Projects
+import app.bonfire.data.placed
 import app.bonfire.net.KindleLink
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.palette
@@ -40,11 +48,14 @@ import kotlinx.coroutines.launch
 /** How the window is used (docs/architecture.md §5.6): one pane, or the list beside the session. */
 private enum class Panes { ONE, TWO, WIDE }
 
+/** Asked for from outside the app (the widget, the tile): the 现在 tab, from the top. */
+enum class HomeLink { NOW, NEEDS_YOU }
+
 @Composable
 fun AppRoot(
     hubs: Hubs, updater: Updater, kindle: KindleLink?, posture: Posture, warp: String?,
     onKindleHandled: () -> Unit, onWarpHandled: () -> Unit,
-    home: SessionFilter? = null, onHomeHandled: () -> Unit = {},
+    home: HomeLink? = null, onHomeHandled: () -> Unit = {},
 ) {
     val states by hubs.hubs.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -56,6 +67,15 @@ fun AppRoot(
     var terminal by rememberSaveable { mutableStateOf(false) }
     // A session being started, open as "starting|<id>".
     var starting by remember { mutableStateOf<Starting?>(null) }
+    // The tab and the pages opened from it (docs/layout.md §3).
+    var nav by rememberSaveable(stateSaver = ListNav.Saver) { mutableStateOf(ListNav()) }
+    // Bumped to bring the 现在 tab back to its top.
+    var nowToTop by remember { mutableIntStateOf(0) }
+    var notifySettings by remember { mutableStateOf(false) }
+    if (notifySettings) NotifySettingsDialog(hubs) { notifySettings = false }
+    var updates by remember { mutableStateOf(false) }
+    if (updates) UpdateDialog(updater) { updates = false }
+    val pins = rememberPins()
     val scope = rememberCoroutineScope()
     LaunchedEffect(warp) {
         if (warp == null) return@LaunchedEffect
@@ -64,13 +84,15 @@ fun AppRoot(
         creating = null
         onWarpHandled()
     }
-    // From the widget or the tile: the home page, maybe filtered. The list
-    // takes the filter, then says it is handled.
+    // From the widget or the tile: the 现在 tab, where what needs you is on top.
     LaunchedEffect(home) {
         if (home == null) return@LaunchedEffect
         open = null
         terminal = false
         creating = null
+        nav = nav.root(Tab.NOW)
+        nowToTop++
+        onHomeHandled()
     }
 
     if (states.isEmpty() || adding || kindle != null) {
@@ -96,6 +118,12 @@ fun AppRoot(
         }
     }
     val canStart = states.any { it.account.role == "owner" }
+    val startNew: ((NewSessionSeed) -> Unit)? = if (canStart) ({ creating = it }) else null
+    val actions = ListActions(startNew, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true }, onAddHub = { adding = true })
+
+    // Back: out of a page to its tab, then from another tab to 现在. A session open over them goes first (below).
+    BackHandler(enabled = nav.top == null && nav.tab != Tab.NOW) { nav = nav.go(Tab.NOW) }
+    BackHandler(enabled = nav.top != null) { nav = nav.pop() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Through LocalDensity, so a display size change (the activity
@@ -106,7 +134,6 @@ fun AppRoot(
             width < 1000.dp -> Panes.TWO
             else -> Panes.WIDE
         }
-        val listWidth = maxOf(320.dp, width * 0.42f)
         // Folded shut: the outer screen starts again from the queue; opened
         // up, the inner screen keeps what the outer one showed.
         var last by rememberSaveable { mutableStateOf(panes) }
@@ -114,18 +141,76 @@ fun AppRoot(
             if (last != Panes.ONE && panes == Panes.ONE) {
                 open = null
                 terminal = false
+                nav = nav.root(Tab.NOW)
             }
             last = panes
         }
+        val selected = if (panes == Panes.ONE) null else open
 
-        val home: @Composable (Modifier) -> Unit = { m ->
-            Box(m) {
-                HomeScreen(hubs, updater, states, onOpen = openSession, onAddHub = { adding = true },
-                    onNewSession = if (canStart) ({ creating = it }) else null,
-                    selected = if (panes == Panes.ONE) null else open,
-                    showFilter = home, onFilterShown = onHomeHandled)
+        // The list side: a tab, or a page opened from it. Each keeps its
+        // scroll and search while another shows.
+        val saved = rememberSaveableStateHolder()
+        val list: @Composable (Modifier) -> Unit = { m ->
+            AnimatedContent(
+                targetState = nav.screen,
+                transitionSpec = {
+                    if (targetState.tab != initialState.tab) {
+                        fadeIn(Motion.snappy()) togetherWith fadeOut(Motion.snappy())
+                    } else {
+                        val forward = targetState.depth > initialState.depth
+                        val enter = slideInHorizontally(Motion.smooth()) { if (forward) it / 4 else -it / 10 } + fadeIn(Motion.smooth())
+                        val exit = slideOutHorizontally(Motion.smooth()) { if (forward) -it / 10 else it / 4 } + fadeOut(Motion.snappy())
+                        (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
+                    }
+                },
+                modifier = m,
+                label = "list",
+            ) { s ->
+                saved.SaveableStateProvider("${s.tab}/${s.page}") {
+                    val page = s.page
+                    when {
+                        page != null && page.startsWith(PROJECT) -> ProjectPage(
+                            states, page.removePrefix(PROJECT), pins, onBack = { nav = nav.pop() }, onOpen = openSession,
+                            onNewSession = startNew, selected = selected,
+                        )
+                        page != null && page.startsWith(MACHINE) -> {
+                            val (hubId, machineId) = page.removePrefix(MACHINE).split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                            MachinePage(
+                                hubs, states, hubId, machineId, pins, onBack = { nav = nav.pop() },
+                                onProject = { nav = nav.push(PROJECT + it) }, onNewSession = startNew,
+                            )
+                        }
+                        s.tab == Tab.PROJECTS -> ProjectsScreen(
+                            states, pins, onOpen = openSession, onProject = { nav = nav.push(PROJECT + it) }, actions = actions, selected = selected,
+                        )
+                        s.tab == Tab.MACHINES -> MachinesScreen(
+                            hubs, updater, states, onMachine = { h, mId -> nav = nav.push("$MACHINE$h|$mId") }, actions = actions,
+                        )
+                        else -> NowScreen(
+                            hubs, updater, states, onOpen = openSession, selected = selected,
+                            onNewSession = startNew?.let { { it(NewSessionSeed()) } },
+                            onProjects = { nav = nav.go(Tab.PROJECTS) }, onMachines = { nav = nav.go(Tab.MACHINES) },
+                            onUpdates = { updates = true }, toTop = nowToTop,
+                        )
+                    }
+                }
             }
         }
+
+        val now = rememberNow()
+        val needsYou = needsYouCount(states, now)
+        // A pinned project in the side bar: its page on the 项目 tab.
+        val pinned = if (panes == Panes.ONE) emptyList() else {
+            val byName = Projects.group(placed(states, now)).associateBy { it.name }
+            pins.names.map { name -> PinnedItem(name, byName[name]) }
+        }
+        val onTab: (Tab) -> Unit = { t ->
+            // The tab again: back to its top.
+            if (t == nav.tab && nav.top == null && t == Tab.NOW) nowToTop++
+            nav = nav.go(t)
+        }
+        val onPinned: (String) -> Unit = { name -> nav = nav.root(Tab.PROJECTS).push(PROJECT + name) }
+        val pinnedOpen = (nav.top?.takeIf { nav.tab == Tab.PROJECTS && it.startsWith(PROJECT) })?.removePrefix(PROJECT)
 
         // A pane shows nothing, a session, or its terminal once asked for.
         // Each frame of a transition draws its own screen, so the page going
@@ -177,13 +262,27 @@ fun AppRoot(
                 },
                 label = "screen",
             ) { s ->
-                if (s.open == null && s.creating == null) home(Modifier.fillMaxSize()) else detail(s) { open = null }
+                if (s.open == null && s.creating == null) {
+                    // Phones and the outer screen: the tabs at the bottom (docs/layout.md §4).
+                    Column(Modifier.fillMaxSize().background(palette.page)) {
+                        list(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars))
+                        TabBar(nav.tab, needsYou, onTab)
+                    }
+                } else {
+                    detail(s) { open = null }
+                }
             }
         } else {
-            // Unfolded: the sessions on the left, the open one on the right
-            // (docs/architecture.md §5.6).
-            Row(Modifier.fillMaxSize()) {
-                home(Modifier.width(if (panes == Panes.WIDE) 400.dp else listWidth).fillMaxHeight())
+            // Unfolded: the tabs and pinned projects on the side, the list,
+            // and the open session on the right (docs/architecture.md §5.6, docs/layout.md §4).
+            Row(Modifier.fillMaxSize().background(palette.page)) {
+                if (panes == Panes.WIDE) {
+                    SideDrawer(nav.tab, pinnedOpen, needsYou, pinned, onTab, onPinned)
+                } else {
+                    SideRail(nav.tab, pinnedOpen, needsYou, pinned, onTab, onPinned)
+                }
+                val listWidth = if (panes == Panes.WIDE) 400.dp else maxOf(320.dp, (width - RailWidth) * 0.42f)
+                list(Modifier.width(listWidth).fillMaxHeight())
                 VerticalDivider(color = palette.separator)
                 AnimatedContent(
                     targetState = screen,
@@ -193,6 +292,44 @@ fun AppRoot(
                 ) { s -> detail(s, null) }
             }
         }
+    }
+}
+
+/** A page on the list side: a project ("p:<name>") or a machine ("m:<hubId>|<machineId>"). */
+private const val PROJECT = "p:"
+private const val MACHINE = "m:"
+
+/** What the list side shows; deeper pages have a larger [depth]. */
+data class ListScreen(val tab: Tab, val depth: Int, val page: String?)
+
+/**
+ * Where the list side is: a tab, and the pages opened from each tab, which
+ * stay while another tab shows.
+ */
+data class ListNav(val tab: Tab = Tab.NOW, val stacks: Map<Tab, List<String>> = emptyMap()) {
+    val stack: List<String> get() = stacks[tab].orEmpty()
+    val top: String? get() = stack.lastOrNull()
+    val screen get() = ListScreen(tab, stack.size, top)
+
+    fun push(page: String) = if (top == page) this else copy(stacks = stacks + (tab to stack + page))
+    fun pop() = copy(stacks = stacks + (tab to stack.dropLast(1)))
+    /** To a tab as it was left; the tab already showing goes back to its top. */
+    fun go(t: Tab) = if (t == tab) copy(stacks = stacks - t) else copy(tab = t)
+    /** To a tab's top. */
+    fun root(t: Tab) = copy(tab = t, stacks = stacks - t)
+
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.listSaver<ListNav, String>(
+            save = { n -> listOf(n.tab.name) + n.stacks.flatMap { (t, s) -> s.map { "${t.name}\n$it" } } },
+            restore = { l ->
+                val tab = Tab.entries.firstOrNull { it.name == l.firstOrNull() } ?: Tab.NOW
+                val stacks = l.drop(1).mapNotNull { e ->
+                    val (t, page) = e.split("\n", limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+                    Tab.entries.firstOrNull { it.name == t }?.let { it to page }
+                }.groupBy({ it.first }, { it.second })
+                ListNav(tab, stacks)
+            },
+        )
     }
 }
 

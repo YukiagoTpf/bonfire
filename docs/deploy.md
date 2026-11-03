@@ -177,7 +177,7 @@ bonfire                 # 不带参数：列出全部命令
 装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）：
 
 - daemon 大约每 30 分钟问一次 hub，有更新的 build 就下载、核对、试运行，换上后重启自己。`bonfire update` 马上换。
-- App 首页上，比 hub 上发布的旧的电脑标「旧版」；owner 设备长按电脑标题，点「更新到 build N」让它现在换。
+- App 的「电脑」页上，比 hub 上发布的旧的电脑标「旧版」；owner 设备长按电脑行或进电脑页，点「更新到 build N」让它现在换。
 
 发布新版：
 
@@ -377,7 +377,7 @@ chmod +x bonfire-darwin-arm64
 
 ### 6.4 手机、平板
 
-- 在 hub 上 `sudo -u firelink firelink kindle device <名字>`，用 App 扫二维码。App 会多出一个 hub，首页每台电脑旁边标出它在哪个 hub。
+- 在 hub 上 `sudo -u firelink firelink kindle device <名字>`，用 App 扫二维码。App 会多出一个 hub，「电脑」页里按 hub 分组列出电脑。
 - hub 标签前的点：绿是连着，黄是在重连，灰是连不上（显示的是缓存），红是被拒绝。人在外面、内网 hub 连不上时不再挂提示条（`ui-polish.md` 第 4 节 F16）。
 - Android 17 起会先问「附近的设备」权限（连内网地址要它），要允许；iOS 第一次连会问「本地网络」，也要允许。
 - 手机上开着别的 VPN 或代理（比如 Clash）时，要让这个内网地址走那个网络的 VPN，或者直连。
@@ -538,4 +538,4 @@ systemctl edit firelink
 
 - 链路只能用这些命令管，App 里还没有开关（2026-11-03）。
 - 吊销以后，汇聚 hub 不再拿旧 token 重连（STATE 是 revoked）。要恢复，到远端 hub 重新签一个码，在汇聚 hub 上再 `firelink link add`。
-- 远端 hub 上的电脑开着自动更新时，汇聚 hub 的 owner 设备长按电脑标题也能「更新到 build N」，换成远端 hub 上发布的那个 build。
+- 远端 hub 上的电脑开着自动更新时，汇聚 hub 的 owner 设备在「电脑」页也能「更新到 build N」，换成远端 hub 上发布的那个 build。

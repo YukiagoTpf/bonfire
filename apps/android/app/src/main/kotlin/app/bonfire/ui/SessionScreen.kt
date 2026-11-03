@@ -129,6 +129,7 @@ import app.bonfire.data.SessionModel
 import app.bonfire.data.isImage
 import app.bonfire.data.key
 import app.bonfire.data.namedFiles
+import app.bonfire.data.projectName
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.Radius
@@ -293,6 +294,7 @@ fun SessionScreen(
         PageHeader(
             title = summary?.displayTitle() ?: ref.session_id,
             onBack = onBack,
+            leading = summary?.let { s -> { SessionAvatar(projectName(s), s.agent, s.model, size = 34.dp) } },
             subtitle = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     StateDot(state, 7.dp)

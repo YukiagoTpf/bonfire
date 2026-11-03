@@ -19,12 +19,12 @@ fun Machine.isBehind(now: Long = System.currentTimeMillis()): Boolean {
     return !updates_itself || now - latest_at_ms > 40 * 60 * 1000L
 }
 
-/** "bonfire build 139 · hub 上有 141" for the machine's menu. */
+/** "bonfire build 139 · Firelink 上有 141" for the machine's menu. */
 val Machine.buildLine: String
     get() {
         if (daemon_build <= 0) return "bonfire $daemon_version"
         val line = "bonfire build $daemon_build"
-        return if (latest_build > daemon_build) "$line · hub 上有 $latest_build" else line
+        return if (latest_build > daemon_build) "$line · Firelink 上有 $latest_build" else line
     }
 
 /** "machine/env/session", the key of a session within one hub. */

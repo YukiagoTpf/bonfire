@@ -92,7 +92,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     @Synchronized
     fun httpFor(pin: String): OkHttpClient = if (pin.isEmpty()) http else pinned.getOrPut(pin) { CertPin.client(http, pin) }
 
-    private class Open(val account: HubAccount, val link: HubLink, val fleet: MutableStateFlow<Fleet>, val jobs: List<Job>)
+    private class Open(val account: StateFlow<HubAccount>, val link: HubLink, val fleet: MutableStateFlow<Fleet>, val jobs: List<Job>)
 
     private val open = linkedMapOf<String, Open>()
     private val _hubs = MutableStateFlow<List<HubState>>(emptyList())
@@ -123,6 +123,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     }
 
     private fun start(a: HubAccount, connect: Boolean = true) {
+        // The name follows the hub's own (rename).
+        val account = MutableStateFlow(a)
         val fleet = MutableStateFlow(loadCache(a.hubId))
         // In reach when the cache was last written; then whenever a connection ends.
         val heard = MutableStateFlow(File(cacheDir, "${a.hubId}.pb").lastModified())
@@ -159,6 +161,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             link.status.collect { st ->
                 if (st is LinkStatus.Online) {
                     was = true
+                    rename(account, st.welcome.hub_name)
                 } else if (was) {
                     heard.value = System.currentTimeMillis()
                     was = false
@@ -168,7 +171,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             }
         }
         jobs += scope.launch {
-            combine(link.status, fleet, heard) { st, f, h -> HubState(a, st, f, h) }.collect { hs ->
+            combine(link.status, fleet, heard, account) { st, f, h, acc -> HubState(acc, st, f, h) }.collect { hs ->
                 states[a.hubId] = hs
                 publish()
                 if ((hs.status as? LinkStatus.Rejected)?.code == CloseCode.REVOKED) {
@@ -177,9 +180,19 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 }
             }
         }
-        open[a.hubId] = Open(a, link, fleet, jobs)
+        open[a.hubId] = Open(account, link, fleet, jobs)
         pairedIds = open.keys.toSet()
         if (connect) link.start()
+    }
+
+    /**
+     * The hub says its name on every connection (Welcome.hub_name): one
+     * renamed there shows so here without pairing again, and is kept.
+     */
+    private fun rename(account: MutableStateFlow<HubAccount>, name: String) {
+        if (name.isBlank() || name == account.value.hubName) return
+        account.value = account.value.copy(hubName = name)
+        accounts.save(accounts.load().map { if (it.hubId == account.value.hubId) it.copy(hubName = name) else it })
     }
 
     /** Pairs with a hub; pairing again with the same hub replaces the old login. */
@@ -259,7 +272,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         }
     }
 
-    fun accounts(): List<HubAccount> = open.values.map { it.account }
+    fun accounts(): List<HubAccount> = open.values.map { it.account.value }
 
     /** A hub's link, connecting it if need be (a notification's answer). */
     fun connect(hubId: String): HubLink? = link(hubId)?.also { it.start() }
@@ -290,7 +303,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     /** Tells every connected hub about this phone's pushes again. */
     fun refreshPush() {
         for (o in open.values) {
-            if (o.link.status.value is LinkStatus.Online) scope.launch { registerPush(o.link, o.account.hubId) }
+            if (o.link.status.value is LinkStatus.Online) scope.launch { registerPush(o.link, o.account.value.hubId) }
         }
     }
 
@@ -302,7 +315,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         // The fleet may have come first.
         open[hubId]?.let { Live.fromFleet(context, hubId, it.fleet.value, hubId in summaryHubs) }
         if (env.register_push != null) {
-            push.report(r.fold({ "已登记，hub 会推送到这台手机" }, { "登记失败：${it.message}" }))
+            push.report(r.fold({ "已登记，Firelink 会推送到这台手机" }, { "登记失败：${it.message}" }))
         }
     }
 
@@ -314,7 +327,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     /** Has a machine update bonfire to the hub's newest build now, and says how it went (docs/architecture.md §14.2). */
     /** Asks a machine to update itself; null once it started (its row shows the new build when back), else why not. */
     suspend fun updateMachine(hubId: String, machineId: String): String? {
-        val link = link(hubId) ?: return "没更新：没连上 hub，连上后再试"
+        val link = link(hubId) ?: return "没更新：没连上 Firelink，连上后再试"
         return try {
             val r = link.call(Envelope(update_machine = UpdateMachine(machine_id = machineId))).update_started ?: UpdateStarted()
             if (r.build > 0) null else "已经是最新的了"
@@ -333,7 +346,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
      * the hub says no. null when it took, else why not.
      */
     suspend fun setEmoji(hubId: String, key: String, emoji: String): String? {
-        val o = open[hubId] ?: return "这个 hub 已经移除了"
+        val o = open[hubId] ?: return "这个 Firelink 已经移除了"
         val before = o.fleet.value.session(key) ?: return "会话不在了"
         o.fleet.update { it.withEmoji(key, emoji) }
         val tried = o.fleet.value.session(key) ?: before
@@ -345,8 +358,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             when ((e as? HubError)?.code) {
                 "invalid" -> "不是一个 emoji，换一个试试"
                 "not_found" -> "会话不在了"
-                "env_offline" -> "会话所在的 hub 没连上，等它连上再换"
-                "unsupported" -> "会话所在的 hub 太旧，升级以后才能换"
+                "env_offline" -> "会话所在的 Firelink 没连上，等它连上再换"
+                "unsupported" -> "会话所在的 Firelink 太旧，升级以后才能换"
                 "forbidden" -> "这台设备不能换头像"
                 else -> "头像没换成，再试一次" + (e.message?.let { "（$it）" } ?: "")
             }

@@ -228,7 +228,7 @@ struct AvatarSettings: View {
                             titleVisibility: .visible, presenting: deleting) { t in
             Button("删除", role: .destructive) { delete(t) }
         } message: { _ in
-            Text("连这个 hub 的设备都不再显示它")
+            Text("连这个 Firelink 的设备都不再显示它")
         }
         .alert("添加家族", isPresented: $adding) {
             TextField("比如 mistral", text: $newFamily)
@@ -274,7 +274,7 @@ struct AvatarSettings: View {
                     .accessibilityAction(named: "关掉提示") { error = nil }
             }
             if h.status.isOnline && !h.hasAvatars {
-                Text("这个 hub 的版本太旧，还不能存人设图，升级 firelink 以后再来。")
+                Text("这个 Firelink 的版本太旧，还不能存人设图，升级以后再来。")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 ForEach(families(h), id: \.self) { f in row(h, f, editable: editable) }
@@ -293,9 +293,9 @@ struct AvatarSettings: View {
     }
 
     private func footer(_ h: Hub, editable: Bool) -> String {
-        let kept = "图存在你自己的 hub（\(h.name)）上，连它的设备看到的一样，不经过别的服务器。"
+        let kept = "图存在你自己的 Firelink 上，连它的设备看到的一样，不经过别的服务器。"
         if editable { return "每个模型家族一张图，会话按它用的模型认家族。" + kept }
-        if h.canEditPersonas && !h.status.isOnline { return "hub 连不上，连上了才能改。" + kept }
+        if h.canEditPersonas && !h.status.isOnline { return "Firelink 连不上，连上了才能改。" + kept }
         return "只有 owner 设备能导入、换和删除。" + kept
     }
 

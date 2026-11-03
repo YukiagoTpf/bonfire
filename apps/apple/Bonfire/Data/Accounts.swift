@@ -5,7 +5,7 @@ import Security
 struct HubAccount: Codable, Equatable, Identifiable {
     let url: String
     let hubId: String
-    let hubName: String
+    var hubName: String
     let deviceId: String
     let role: String
     let token: String

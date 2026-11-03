@@ -132,7 +132,7 @@ fun MachinesScreen(
             onDismissRequest = { removing = null },
             title = { Text("移除 $name？") },
             text = { Text("这台设备不再连它，要重新配对才能再连上。") },
-            confirmButton = { DangerButton("移除 hub", { removing = null; hubs.remove(h.account.hubId) }) },
+            confirmButton = { DangerButton("移除 Firelink", { removing = null; hubs.remove(h.account.hubId) }) },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
@@ -208,7 +208,7 @@ fun MachinesScreen(
             item(key = "manage-rows") {
                 val u by updater.state.collectAsStateWithLifecycle()
                 Column(Modifier.fillMaxWidth()) {
-                    ActionRow(Icons.Rounded.Add, "添加 hub", first = true, last = false, onClick = actions.onAddHub)
+                    ActionRow(Icons.Rounded.Add, "添加 Firelink", first = true, last = false, onClick = actions.onAddHub)
                     ActionRow(Icons.Rounded.Notifications, "通知", first = false, last = false, onClick = actions.onNotifySettings)
                     ActionRow(
                         Icons.Rounded.Face, "头像", first = false, last = false,
@@ -262,7 +262,7 @@ private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier
                         onClick = { menu = false; onReconnect() },
                     )
                 }
-                DangerMenuItem("移除 hub", Icons.Rounded.DeleteOutline) { menu = false; onRemove() }
+                DangerMenuItem("移除 Firelink", Icons.Rounded.DeleteOutline) { menu = false; onRemove() }
             }
         }
     }
@@ -374,7 +374,7 @@ fun MachinePage(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     // Being on is said in words; the dot is plain, not a session state's colour (docs/ui-guidelines.md 4.3).
                     val (dot, word) = when {
-                        stale -> p.textTertiary to "连不上 hub"
+                        stale -> p.textTertiary to "连不上 Firelink"
                         on -> p.text to "在线"
                         else -> p.textTertiary to "离线"
                     }
@@ -400,7 +400,7 @@ fun MachinePage(
                 item(key = "info") {
                     val rows = buildList {
                         add("bonfire" to m.buildLine.removePrefix("bonfire "))
-                        add("hub" to (if (m.hub_id.isNotEmpty()) "${m.hub_name.ifBlank { m.hub_id }} · 经 ${h.account.hubName.ifBlank { hubId }} 传火"
+                        add("Firelink" to (if (m.hub_id.isNotEmpty()) "${m.hub_name.ifBlank { m.hub_id }} · 经 ${h.account.hubName.ifBlank { hubId }} 传火"
                             else h.account.hubName.ifBlank { hubId }))
                         if (on) envs.mapNotNull(::envLine).takeIf { it.isNotEmpty() }?.let { add("环境" to it.joinToString("\n")) }
                         // Each agent's limits on a line of its own.

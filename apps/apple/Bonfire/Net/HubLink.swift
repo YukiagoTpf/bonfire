@@ -19,7 +19,7 @@ struct HubError: LocalizedError {
 
     var errorDescription: String? { message }
 
-    static let disconnected = HubError(code: "disconnected", message: "没有连上 hub")
+    static let disconnected = HubError(code: "disconnected", message: "没有连上 Firelink")
 }
 
 /// Close codes (docs/protocol.md §3.3).
@@ -460,7 +460,7 @@ final class HubLink {
         let data: Data = try env.serializedBytes()
         let timer = Task {
             try await Task.sleep(for: timeout)
-            pending.removeValue(forKey: id)?.reply.resume(throwing: HubError(code: "timeout", message: "hub 没有回应"))
+            pending.removeValue(forKey: id)?.reply.resume(throwing: HubError(code: "timeout", message: "Firelink 没有回应"))
         }
         defer { timer.cancel() }
         let reply = try await withCheckedThrowingContinuation { c in

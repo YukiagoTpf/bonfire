@@ -208,7 +208,7 @@ fun SessionScreen(
     var openNotice by remember(hub.account.hubId, key) { mutableStateOf<Notice?>(null) }
     LaunchedEffect(view.error) {
         val e = view.error
-        if (e != null) openNotice = feedback.failed("会话没打开：$e。连上 hub 后会自己再试")
+        if (e != null) openNotice = feedback.failed("会话没打开：$e。连上 Firelink 后会自己再试")
         else openNotice?.let { feedback.clear(it) }
     }
     // The terminal and the cards go back to the computer, and herdr there

@@ -254,7 +254,7 @@ struct NoMachinesRow: View {
         if hubs.hubs.contains(where: { $0.status.isOnline }) {
             AddMachineHint()
         } else if hubs.hubs.contains(where: { if case .connecting = $0.status { true } else { false } }) {
-            NoticeLine(kind: .progress, text: "正在连接 hub…").font(.subheadline)
+            NoticeLine(kind: .progress, text: "正在连接 Firelink…").font(.subheadline)
         }
     }
 }
@@ -265,8 +265,8 @@ struct AddMachineHint: View {
     @State private var copied = 0
 
     var body: some View {
-        NoticeLine(kind: .info, text: "在 hub 上运行 firelink kindle machine <名字>，再到电脑上运行它打出的命令，电脑就加进来了",
-                   action: NoticeAction(label: "复制 hub 上的命令", symbol: copied > 0 ? "checkmark" : "doc.on.doc") {
+        NoticeLine(kind: .info, text: "在 Firelink 上运行 firelink kindle machine <名字>，再到电脑上运行它打出的命令，电脑就加进来了",
+                   action: NoticeAction(label: "复制 Firelink 上的命令", symbol: copied > 0 ? "checkmark" : "doc.on.doc") {
                        UIPasteboard.general.string = "firelink kindle machine "
                        copied += 1
                    })

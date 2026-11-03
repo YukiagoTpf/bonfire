@@ -180,7 +180,7 @@ class Updater(context: Context, private val scope: CoroutineScope, private val h
         job?.cancel()
         job = scope.launch {
             try {
-                if (account == null) throw IOException("这个 hub 已经移除了")
+                if (account == null) throw IOException("这个 Firelink 已经移除了")
                 val apk = download(rel, account)
                 if (!context.packageManager.canRequestPackageInstalls()) {
                     _state.value = UpdateState.NeedsPermission(rel)
@@ -225,8 +225,8 @@ class Updater(context: Context, private val scope: CoroutineScope, private val h
                 val append = when (resp.code) {
                     206 -> true
                     200 -> false
-                    404 -> throw IOException("hub 上已经没有这个版本了，请重新检查更新")
-                    else -> throw IOException("hub 返回 ${resp.code}")
+                    404 -> throw IOException("Firelink 上已经没有这个版本了，请重新检查更新")
+                    else -> throw IOException("Firelink 返回 ${resp.code}")
                 }
                 if (!append) have = 0
                 FileOutputStream(part, append).use { out ->

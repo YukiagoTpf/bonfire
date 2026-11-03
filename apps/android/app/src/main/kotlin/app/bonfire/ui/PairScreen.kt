@@ -66,7 +66,7 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                 hubs.pair(k)
                 onDone()
             } catch (e: Exception) {
-                error = if (LocalNetwork.missing(context, k.hubUrl, k.pin)) "要允许 Bonfire 访问本地网络，才能连上内网里的 hub"
+                error = if (LocalNetwork.missing(context, k.hubUrl, k.pin)) "要允许 Bonfire 访问本地网络，才能连上内网里的 Firelink"
                 else "没配对上：" + (e.message ?: "检查链接，再试一次")
             } finally {
                 busy = false
@@ -98,13 +98,13 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
         Column(Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("点燃篝火", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "在 hub 上运行 firelink kindle device <名字>，扫描它显示的二维码，或者粘贴它给出的 bonfire://kindle 链接。",
+                "在 Firelink 上运行 firelink kindle device <名字>，扫描它显示的二维码，或者粘贴它给出的 bonfire://kindle 链接。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val k = link
             if (k != null) {
-                Text("要配对的 hub：", style = MaterialTheme.typography.labelLarge)
+                Text("要配对的 Firelink：", style = MaterialTheme.typography.labelLarge)
                 Text(k.hubUrl, style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Capsule("配对", { pair(k) }, emphasized = true, enabled = !busy, busy = busy)

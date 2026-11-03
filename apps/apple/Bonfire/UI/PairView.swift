@@ -27,7 +27,7 @@ struct PairView: View {
                         .symbolEffect(.bounce, value: link)
                         .accessibilityHidden(true)
                     Text("点燃篝火").font(.title.bold())
-                    Text("在 hub 上运行 firelink kindle device <名字>，扫描它显示的二维码，或者粘贴它给出的链接。")
+                    Text("在 Firelink 上运行 firelink kindle device <名字>，扫描它显示的二维码，或者粘贴它给出的链接。")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
@@ -35,7 +35,7 @@ struct PairView: View {
                 .listRowBackground(Color.clear)
             }
             if let k = link {
-                Section("要配对的 hub") {
+                Section("要配对的 Firelink") {
                     Text(k.hubURL).font(.mono).textSelection(.enabled)
                 }
                 Section {

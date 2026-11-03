@@ -94,7 +94,7 @@ private struct LockScreenGlance: View {
             }
             ForEach(glance.sessions.prefix(3)) { GlanceLink(session: $0) }
             if stale {
-                Text("有一阵没收到 hub 的消息，可能已经过时").font(.caption2).foregroundStyle(.secondary)
+                Text("有一阵没收到 Firelink 的消息，可能已经过时").font(.caption2).foregroundStyle(.secondary)
             }
         }
         .padding(14)

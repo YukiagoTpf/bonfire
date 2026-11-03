@@ -44,7 +44,7 @@ final class Starting {
     /// to show, loaded already, and has sent what was typed meanwhile.
     func run(_ hubs: Hubs) async -> String? {
         guard let hub = hubs.hub(hubId) else {
-            error = "没有连上 hub"
+            error = "没有连上 Firelink"
             return nil
         }
         let ref: SessionRef

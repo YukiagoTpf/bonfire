@@ -249,7 +249,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("删除 ${familyName(family)} 的人设图？") },
-            text = { Text("会删除 hub 上的图，连着这个 hub 的设备都不再显示。") },
+            text = { Text("会删除 Firelink 上的图，连着它的设备都不再显示。") },
             confirmButton = {
                 DangerButton("删除图片", {
                     deleting = null
@@ -313,7 +313,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
                     if (old) {
                         item(key = "old-$hubId") {
                             Text(
-                                "这个 hub 的 firelink 太旧，升级以后才能用人设图", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                                "这个 Firelink 的版本太旧，升级以后才能用人设图", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
                                 modifier = Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.l),
                             )
                         }
@@ -335,7 +335,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
                 }
                 item(key = "note") {
                     Text(
-                        "图只存在你自己的 hub 上，连着这个 hub 的设备看到的一样。按会话用的模型认家族：Pi 跑 DeepSeek 时用 DeepSeek 的图。",
+                        "图只存在你自己的 Firelink 上，连着它的设备看到的一样。按会话用的模型认家族：Pi 跑 DeepSeek 时用 DeepSeek 的图。",
                         style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
                         modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.l),
                     )

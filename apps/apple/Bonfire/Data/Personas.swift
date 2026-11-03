@@ -138,13 +138,13 @@ final class Personas {
         let said = (try? JSONDecoder().decode(Reply.self, from: body))?.error
         let message = switch h.statusCode {
         case 400: "家族名不对：小写字母或数字开头，最长 32 个字符"
-        case 401: "hub 不认这台设备了，请重新配对"
+        case 401: "Firelink 不认这台设备了，请重新配对"
         case 403: "只有 owner 设备能改人设图"
-        case 404: "hub 上没有这张图"
-        case 409: "这个 hub 上已经有 64 个人设图了，先删除几个"
+        case 404: "Firelink 上没有这张图"
+        case 409: "这个 Firelink 上已经有 64 个人设图了，先删除几个"
         case 413: "图太大了，最大 512 KB"
         case 415: "只能用 PNG、JPEG 或 WebP 图片"
-        default: said.map { "hub 回了 \(h.statusCode)：\($0)" } ?? "hub 回了 \(h.statusCode)"
+        default: said.map { "Firelink 回了 \(h.statusCode)：\($0)" } ?? "Firelink 回了 \(h.statusCode)"
         }
         throw HubError(code: "http_\(h.statusCode)", message: message)
     }

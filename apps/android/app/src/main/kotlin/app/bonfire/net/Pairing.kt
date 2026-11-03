@@ -45,7 +45,7 @@ object Pairing {
                 200 -> {}
                 401 -> throw PairingError("配对码不对、过期了或者已经用过，请重新生成一个")
                 429 -> throw PairingError("失败次数太多，请 10 分钟后再试")
-                else -> throw PairingError("hub 返回 ${resp.code}")
+                else -> throw PairingError("Firelink 返回 ${resp.code}")
             }
             val o = JSONObject(resp.body.string())
             HubAccount(

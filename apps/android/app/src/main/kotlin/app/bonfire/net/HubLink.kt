@@ -260,6 +260,6 @@ class HubLink(
         const val STABLE_AFTER = 10_000L
         /** How long a request waits for the hub to come back before it fails. */
         const val WAIT_FOR_HUB = 10_000L
-        const val DISCONNECTED = "没连上 hub"
+        const val DISCONNECTED = "没连上 Firelink"
     }
 }

@@ -53,7 +53,7 @@ enum Pairing {
 
     /// Trades a one-time code for this device's token (docs/protocol.md §3.4).
     static func redeem(_ link: KindleLink) async throws -> HubAccount {
-        guard let url = URL(string: link.hubURL + "/v1/pair") else { throw PairingError(message: "hub 地址不对") }
+        guard let url = URL(string: link.hubURL + "/v1/pair") else { throw PairingError(message: "Firelink 地址不对") }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -64,13 +64,13 @@ enum Pairing {
         do {
             (data, resp) = try await HubTrust.session.data(for: req)
         } catch {
-            throw PairingError(message: "连不上 hub：" + (plainReason(error) ?? "检查地址和网络，再试一次"))
+            throw PairingError(message: "连不上 Firelink：" + (plainReason(error) ?? "检查地址和网络，再试一次"))
         }
         switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200: break
         case 401: throw PairingError(message: "配对码不对、过期了或者已经用过，请重新生成一个")
         case 429: throw PairingError(message: "失败次数太多，请 10 分钟后再试")
-        case let code: throw PairingError(message: "hub 返回 \(code)")
+        case let code: throw PairingError(message: "Firelink 返回 \(code)")
         }
         let r = try JSONDecoder().decode(Reply.self, from: data)
         return HubAccount(url: link.hubURL, hubId: r.hub_id, hubName: r.hub_name ?? "", deviceId: r.device_id,

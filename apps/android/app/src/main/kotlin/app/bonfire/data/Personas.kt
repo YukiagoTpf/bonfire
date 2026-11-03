@@ -110,7 +110,7 @@ object Personas {
         val resp = try {
             link.http.newCall(req).await()
         } catch (e: IOException) {
-            throw PersonaError("没连上 hub")
+            throw PersonaError("没连上 Firelink")
         }
         resp.use {
             check(it)
@@ -131,7 +131,7 @@ object Personas {
         val resp = try {
             link.http.newCall(req).await()
         } catch (e: IOException) {
-            throw PersonaError("没连上 hub")
+            throw PersonaError("没连上 Firelink")
         }
         resp.use { if (it.code != 404) check(it) }
     }
@@ -173,12 +173,12 @@ object Personas {
         val said = runCatching { JSONObject(resp.body.string()).optString("error") }.getOrNull()
         throw PersonaError(
             when (resp.code) {
-                401 -> "hub 不认这台设备了，请重新配对"
+                401 -> "Firelink 不认这台设备了，请重新配对"
                 403 -> "只有 owner 设备能换人设图"
                 400 -> "家族名不对：小写字母或数字开头，最长 32 个字符"
                 415 -> "只能用 PNG、JPEG、WebP 图片"
                 413 -> "图太大了，最大 512 KB"
-                409 -> "这个 hub 上的人设图满了，最多 64 个家族，先删除几个"
+                409 -> "这个 Firelink 上的人设图满了，最多 64 个家族，先删除几个"
                 else -> said?.takeIf { it.isNotBlank() } ?: "没传成（${resp.code}）"
             },
         )

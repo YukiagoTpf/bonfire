@@ -132,6 +132,15 @@ struct SessionItem: View {
             SessionRow(item: item, showProject: showProject, showMachine: showMachine, quiet: quiet).contentShape(.rect)
         }
         .openHighlight(nav.wide && nav.detail == route)
+        // The long press's actions, named for VoiceOver too (10.2).
+        .accessibilityActions {
+            if item.state == .unread {
+                Button("标为看过") { hubs.markSeen(item.hubId, key: s.ref.key) }
+            }
+            if !item.stale, hubs.hub(item.hubId)?.canSetEmoji == true {
+                Button("换头像") { actions.changeAvatar(item.hubId, s.ref.key) }
+            }
+        }
         .swipeActions(edge: .leading) {
             if item.state == .unread {
                 // The system's grey: the state's green is for the state (4.3).

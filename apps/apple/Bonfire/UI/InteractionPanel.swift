@@ -149,7 +149,8 @@ private struct PreviewBox: View {
         }
         .scrollIndicators(.automatic)
         .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 10))
-        .accessibilityLabel("预览")
+        // The preview's own text is what VoiceOver reads; that it is one, after.
+        .accessibilityHint("预览")
     }
 }
 

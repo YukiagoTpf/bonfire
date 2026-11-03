@@ -159,6 +159,9 @@ struct NeedsYouCard: View {
     /// The top card of Now: its first answer is the one filled button
     /// there (docs/ui-guidelines.md 1.6).
     var lead = false
+    /// Opens the card's session: a tap beside the answers, or VoiceOver
+    /// on its headline (10.2).
+    var onOpen: (() -> Void)?
 
     @State private var busy: String?
     @State private var error: String?
@@ -168,13 +171,18 @@ struct NeedsYouCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                CardIconTile(ix: ix)
+                CardIconTile(ix: ix).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(cardTitle(ix, agent: agent)).font(.headline).lineLimit(1)
                     Text([sessionTitle, place].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(onOpen == nil ? [] : .isButton)
+            .accessibilityHint(onOpen == nil ? "" : "打开会话")
+            .accessibilityAction { onOpen?() }
+            .accessibilityAction(named: "打开会话") { onOpen?() }
             if case .permission(let p) = ix.content {
                 Text(cardText(ix)).font(.mono).lineLimit(6)
                     .frame(maxWidth: .infinity, alignment: .leading)

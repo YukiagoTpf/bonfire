@@ -571,28 +571,32 @@ func noticeLabel(_ kind: String) -> String {
     }
 }
 
-/// While the turn runs: what the agent does now and for how long, a light
-/// sweeping across the words (docs/ui-polish.md U1).
+/// While the turn runs: what the agent does now and for how long, after a
+/// spinner (docs/ui-polish.md U1). No sweeping light or pulse: motion only
+/// says something changed (docs/ui-guidelines.md 9.1); with Reduce Motion
+/// the spinner gives way to the kind's icon (9.2). The clock ticks by the
+/// second.
 private struct Activity: View {
     let turn: Turn
     let writing: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         // Words on screen and no tool running: it writes rather than thinks.
         let words = writing && turn.activityKind == .unspecified
-        TimelineView(.animation) { ctx in
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
             let since = turn.activitySinceMs > 0 ? turn.activitySinceMs : turn.startedAtMs
             let total = turn.startedAtMs > 0 ? now - turn.startedAtMs : 0
-            let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
             HStack(spacing: 6) {
-                Image(systemName: words ? "pencil.line" : toolSymbol(turn.activityKind))
-                    .foregroundStyle(StateTone.working.dot)
-                    .symbolEffect(.pulse)
-                    .contentTransition(.symbolEffect(.replace))
+                if still {
+                    Image(systemName: words ? "pencil.line" : toolSymbol(turn.activityKind))
+                        .foregroundStyle(StateTone.working.dot)
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
                 Text((words ? "正在写" : activityLabel(turn.activityKind, turn.activity)) + (since > 0 && now - since >= 1000 ? " · \(duration(now - since))" : ""))
                     .lineLimit(1)
-                    .textRenderer(Shimmer(phase: phase))
                 if total >= 60_000 {
                     Text("共 \(duration(total))").foregroundStyle(.tertiary)
                 }
@@ -612,27 +616,6 @@ private struct LiveWords: View {
         Markdown(text: text)
             .foregroundStyle(.secondary)
             .animation(.smooth, value: text)
-    }
-}
-
-/// Draws text glyph by glyph, brighter where the sweep is.
-private struct Shimmer: TextRenderer {
-    var phase: Double
-
-    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        let width = layout.reduce(0) { max($0, $1.typographicBounds.rect.maxX) }
-        let band = max(40, width * 0.3)
-        let x = phase * (width + 2 * band) - band
-        for line in layout {
-            for run in line {
-                for glyph in run {
-                    let d = abs(glyph.typographicBounds.rect.midX - x)
-                    var c = ctx
-                    c.opacity = 0.55 + 0.45 * max(0, 1 - d / band)
-                    c.draw(glyph)
-                }
-            }
-        }
     }
 }
 
@@ -666,7 +649,8 @@ private struct Summary: View {
                         Chip(symbol: toolSymbol(c.kind), label: toolKindChip(c.kind, c.n), on: false) { onKind(c.kind) }
                     }
                     if t.stats.durationMs >= 1000 {
-                        Text(duration(t.stats.durationMs)).font(.caption).foregroundStyle(.tertiary).padding(.vertical, 4)
+                        // As tall as the chips' taps, so it lines up with them.
+                        Text(duration(t.stats.durationMs)).font(.caption).foregroundStyle(.tertiary).frame(minHeight: 44)
                     }
                 }
                 if files {

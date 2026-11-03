@@ -82,8 +82,11 @@ struct ProjectsView: View {
 
     /// A project's row, opening its page; a long press pins it.
     private func link(_ p: Project) -> some View {
-        NavigationLink(value: Route.project(p.name)) { ProjectRow(project: p) }
+        let pinned = pins.contains(p.name)
+        return NavigationLink(value: Route.project(p.name)) { ProjectRow(project: p) }
             .contextMenu { ProjectMenu(project: p) }
+            // The long press's main action, named for VoiceOver too (10.2).
+            .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { withAnimation(.smooth) { pins.toggle(p.name) } }
     }
 
     // MARK: - Searching

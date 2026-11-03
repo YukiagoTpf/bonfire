@@ -255,10 +255,12 @@ private struct KeyBar: View {
     @State private var taps = 0
     @FocusState private var typing: Bool
 
-    private static let keys: [(String, String, Bool)] = [
-        ("Esc", "\u{1B}", false), ("Tab", "\t", false), ("⇧Tab", "\u{1B}[Z", false),
-        ("↑", "\u{1B}[A", true), ("↓", "\u{1B}[B", true), ("←", "\u{1B}[D", true), ("→", "\u{1B}[C", true),
-        ("^C", "\u{03}", false), ("⌫", "\u{7F}", true), ("↵", "\r", false),
+    /// Each key: what it shows, what it sends, whether holding repeats it,
+    /// and what VoiceOver calls it (docs/ui-guidelines.md 10.1).
+    private static let keys: [(String, String, Bool, String)] = [
+        ("Esc", "\u{1B}", false, "Esc"), ("Tab", "\t", false, "Tab"), ("⇧Tab", "\u{1B}[Z", false, "Shift Tab"),
+        ("↑", "\u{1B}[A", true, "上箭头"), ("↓", "\u{1B}[B", true, "下箭头"), ("←", "\u{1B}[D", true, "左箭头"), ("→", "\u{1B}[C", true, "右箭头"),
+        ("^C", "\u{03}", false, "Control C"), ("⌫", "\u{7F}", true, "退格"), ("↵", "\r", false, "回车"),
     ]
 
     var body: some View {
@@ -267,18 +269,21 @@ private struct KeyBar: View {
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
                         Button { ctrl = (ctrl + 1) % 3 } label: {
-                            Label(ctrl == 2 ? "Ctrl" : "Ctrl", systemImage: ctrl == 2 ? "lock.fill" : "control")
+                            Label("Ctrl", systemImage: ctrl == 2 ? "lock.fill" : "control")
                                 .labelStyle(.titleAndIcon)
                         }
                         .buttonStyle(.glassProminent)
                         .tint(ctrl > 0 ? Color.ink : Color.clear)
-                        ForEach(Self.keys, id: \.0) { label, seq, repeats in
+                        .accessibilityLabel("Control")
+                        .accessibilityValue(["关", "下一个键", "锁定"][ctrl])
+                        ForEach(Self.keys, id: \.0) { label, seq, repeats, name in
                             Button(label) {
                                 taps += 1
                                 model.input(seq)
                             }
                             .buttonStyle(.glass)
                             .buttonRepeatBehavior(repeats ? .enabled : .disabled)
+                            .accessibilityLabel(name)
                         }
                     }
                     .font(.callout.monospaced())

@@ -6,7 +6,6 @@ struct NotifySettingsSheet: View {
     /// Tells the hubs.
     var onChange: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -53,11 +52,6 @@ struct NotifySettingsSheet: View {
             }
             .navigationTitle("通知")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", systemImage: "checkmark") { dismiss() }
-                }
-            }
             .onChange(of: settings.cards) { onChange() }
             .onChange(of: settings.turnDone) { onChange() }
             .onChange(of: settings.atComputer) { onChange() }
@@ -73,7 +67,6 @@ struct UpdateSheet: View {
 
     @State private var installing = false
     @State private var error: String?
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -124,11 +117,6 @@ struct UpdateSheet: View {
             }
             .navigationTitle("App 更新")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", systemImage: "checkmark") { dismiss() }
-                }
-            }
             .task { await updates.check(hubs, force: true) }
         }
         .presentationDetents([.medium, .large])

@@ -135,10 +135,10 @@ private struct HubHeader: View {
             }
             Spacer(minLength: 4)
             Menu {
-                Text(hubLine(hub))
                 if !hub.status.isOnline {
                     Button("重新连接", systemImage: "arrow.clockwise", action: onReconnect)
                 }
+                Text(hubLine(hub))
                 if chained == nil {
                     Button("移除 hub", systemImage: "trash", role: .destructive, action: onRemove)
                 }

@@ -144,7 +144,6 @@ struct ChangesView: View {
     @State private var list: Bonfire_V1_ChangeList?
     @State private var error: String?
     @State private var loading = false
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -175,11 +174,8 @@ struct ChangesView: View {
             .navigationTitle("改动")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", systemImage: "checkmark") { dismiss() }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("刷新", systemImage: "arrow.clockwise") { Task { await load() } }.disabled(loading)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("刷新改动", systemImage: "arrow.clockwise") { Task { await load() } }.disabled(loading)
                 }
             }
             .task { await load() }

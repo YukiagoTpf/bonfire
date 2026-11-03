@@ -185,7 +185,8 @@ struct NowView: View {
             sessionTitle: s?.session.displayTitle ?? ix.session.sessionID,
             place: s.map { [projectTitle($0.project), $0.machine].joined(separator: " · ") } ?? "",
             onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) },
-            lead: lead
+            lead: lead,
+            onOpen: { nav.open(route) }
         )
         .contentShape(.rect)
         .onTapGesture { nav.open(route) }

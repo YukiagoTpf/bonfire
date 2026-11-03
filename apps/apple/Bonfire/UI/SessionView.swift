@@ -421,11 +421,14 @@ struct SessionView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The state's dot in the title bar: small, growing with the text (3.1).
+    @ScaledMetric(relativeTo: .caption) private var dotSize: CGFloat = 7
+
     private var subtitle: Text {
         let tone = StateTone.of(state)
         let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.caption2)
+        return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: dotSize))
             + Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
             + Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary)
     }
@@ -471,6 +474,7 @@ struct Bubble: View {
             if !attachments.isEmpty { AttachmentList(attachments: attachments) }
             if !text.isEmpty {
                 Text(text).lineLimit(30)
+                    .foregroundStyle(note == "排队中" ? .secondary : .primary)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
                     .overlay {
@@ -479,12 +483,10 @@ struct Bubble: View {
                                 .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
                     }
-                    .opacity(note == "排队中" ? 0.75 : 1)
                     .textSelection(.enabled)
             }
             if let note {
                 Label(note, systemImage: systemImage).font(.caption2).foregroundStyle(.secondary)
-                    .symbolEffect(.pulse, isActive: note == "排队中")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -524,6 +526,13 @@ private struct Composer: View {
     @State private var loading = 0
     @State private var pickFiles = false
     @State private var adding = false
+    /// The add choices wait for the keyboard to finish going down.
+    @State private var addAfterKeyboard = false
+    /// Raises the photo picker on the update after it was lowered.
+    @State private var askPhotos = 0
+    /// The software keyboard is on screen: with a hardware keyboard a field
+    /// is focused with none, and nothing has to wait for it.
+    @State private var keyboardUp = false
     @State private var camera = false
     @FocusState private var focused: Bool
 
@@ -729,15 +738,13 @@ private struct Composer: View {
 
     /// Photos, the camera, files. Not a menu: one opened over the keyboard
     /// jumped a row as it settled, and the tap on 照片 went nowhere (F12).
-    /// The keyboard goes down first.
+    /// The keyboard goes down first, and the choice opens once it is down
+    /// (docs/ui-guidelines.md 8.3), not after a guess of how long that takes.
     private var addMenu: some View {
         Button {
-            guard focused else { adding = true; return }
+            guard focused, keyboardUp else { adding = true; return }
+            addAfterKeyboard = true
             focused = false
-            Task {
-                try? await Task.sleep(for: .milliseconds(400))
-                adding = true
-            }
         } label: {
             Image(systemName: "plus")
                 .font(.body.weight(.semibold))
@@ -749,18 +756,27 @@ private struct Composer: View {
         .confirmationDialog("添加", isPresented: $adding) {
             Button("照片") {
                 // A picker that never came up left the flag set, and every
-                // later tap changed nothing: lower it, then raise it.
+                // later tap changed nothing: lower it, and raise it on the
+                // next update.
                 guard pickPhotos else { pickPhotos = true; return }
                 pickPhotos = false
-                Task {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    pickPhotos = true
-                }
+                askPhotos += 1
             }
             if CameraPicker.available { Button("拍照") { camera = true } }
             Button("文件") { pickFiles = true }
         }
         .accessibilityLabel("添加照片或文件")
+        .onChange(of: askPhotos) { pickPhotos = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardUp = false
+            if addAfterKeyboard {
+                addAfterKeyboard = false
+                adding = true
+            }
+        }
     }
 
     private static func stamp() -> String {

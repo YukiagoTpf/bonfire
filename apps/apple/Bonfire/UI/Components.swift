@@ -1,16 +1,18 @@
 import SwiftUI
 
 /// A session's state as a dot (docs/architecture.md §6.3). "Needs you"
-/// breathes, "working" wears a halo, the rest are plain.
+/// breathes, unless Reduce Motion is on (docs/ui-guidelines.md 9.2);
+/// "working" wears a halo; the rest are plain.
 struct StateDot: View {
     let state: SessionState
     var size: CGFloat = 10
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         Image(systemName: state == .working ? "smallcircle.filled.circle" : "circle.fill")
             .font(.system(size: state == .working ? size * 1.5 : size))
             .foregroundStyle(StateTone.of(state).dot)
-            .symbolEffect(.breathe.pulse.byLayer, options: .repeat(.continuous), isActive: state == .needsYou)
+            .symbolEffect(.breathe.pulse.byLayer, options: .repeat(.continuous), isActive: state == .needsYou && !still)
             .frame(width: size * 1.6, height: size * 1.6)
             .accessibilityLabel(stateLabel(state))
     }

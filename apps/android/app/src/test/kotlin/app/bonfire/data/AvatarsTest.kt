@@ -53,12 +53,32 @@ class AvatarsTest {
         assertEquals("claude", modelFamily("openrouter/anthropic/next", "pi"))
         // Neither: the agent.
         assertEquals("claude", modelFamily("", "claude"))
-        assertEquals("claude", modelFamily("some-gateway-model", "claude"))
+        assertEquals("claude", modelFamily("default", "claude"))
         assertEquals("gpt", modelFamily("", "codex"))
-        assertNull(modelFamily("", "pi"))
-        assertNull(modelFamily("local/my-model", "pi"))
+        assertEquals(OTHER_FAMILY, modelFamily("", "pi"))
+        // A model no rule knows is not taken for Claude, even in Claude Code:
+        // it is a harness that runs any model through a gateway.
+        assertEquals(OTHER_FAMILY, modelFamily("some-gateway-model", "claude"))
+        assertEquals(OTHER_FAMILY, modelFamily("local/my-model", "pi"))
         // "o" alone is not OpenAI's.
-        assertNull(modelFamily("olmo-2", "pi"))
+        assertEquals(OTHER_FAMILY, modelFamily("olmo-2", "pi"))
+    }
+
+    @Test
+    fun familiesSeenThroughGateways() {
+        val cases = mapOf(
+            "deepseek/deepseek-v4-pro" to "deepseek",
+            "us.anthropic.claude-sonnet-4-5-20250929-v1:0" to "claude",
+            "ep-20250101123456-abcde" to "doubao",
+            "doubao-seed-1-6" to "doubao",
+            "codegeex-4" to "glm",
+            "abab6.5s-chat" to "minimax",
+            "codellama-70b" to "llama",
+            "MiniMax-M2" to "minimax",
+            "ministral-8b" to "mistral",
+            "opusplan" to "claude",
+        )
+        for ((model, family) in cases) assertEquals(model, family, modelFamily(model, "claude"))
     }
 
     @Test

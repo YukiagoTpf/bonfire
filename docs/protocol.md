@@ -392,15 +392,19 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `gemini`、`gemma` | `gemini` |
 | `kimi`、`moonshot` | `kimi` |
 | `qwen`、`qwq` | `qwen` |
-| `glm`、`chatglm` | `glm` |
+| `glm`、`chatglm`、`codegeex` | `glm` |
 | `grok` | `grok` |
-| `mistral`、`codestral`、`devstral`、`magistral` | `mistral` |
-| `llama` | `llama` |
-| `minimax` | `minimax` |
+| `mistral`、`codestral`、`devstral`、`magistral`、`ministral`、`pixtral` | `mistral` |
+| `llama`、`codellama` | `llama` |
+| `minimax`、`abab` | `minimax` |
+| `doubao`、`seed`，火山引擎的接入点 `ep-` 加数字 | `doubao` |
 
 - 对不上时，拿 `/` 前面的服务商名按同一张表再认一次（`moonshot/k2` → `kimi`），服务商叫 `anthropic` 的算 `claude`、`openai` 的算 `gpt`、`google` 的算 `gemini`。
 - 有几段 `/` 时（`openrouter/anthropic/…`），模型名取最后一段，服务商从离模型名近的一段往前认。
-- 还对不上，或者 `model` 是空的，按 agent：`claude` → `claude`，`codex` → `gpt`，`pi` → 不知道（App 画首字圆标）。
+- 还对不上，在整个名字里找厂商的词（Bedrock 的 `us.anthropic.claude-…` 这种用点隔开的就靠这一步）：`claude`、`anthropic` → `claude`；`gpt`、`openai` → `gpt`；`deepseek`；`gemini`；`kimi`、`moonshot` → `kimi`；`qwen`；`glm`、`zhipu` → `glm`；`grok`；`minimax`；`mistral`；`llama`；`doubao` → 各自的家族。
+- 还对不上：家族是 `other`（2026-11-03 改）。Claude Code 只是个外壳，经网关什么模型都可能跑，认不出的模型不当成 Claude。
+- `model` 是空的（会话刚开、还没报），或者是 agent 自己的别名 `default`：按 agent，`claude` → `claude`，`codex` → `gpt`，`pi` → `other`。
+- hub 上没有这个家族的图时，App 画家族的首字圆标；`other` 也可以导入一张图，给所有认不出的模型用。
 - 家族的显示名（Claude、GPT、DeepSeek……）由 App 给。
 - 只有 App 用这张表，hub 不用。表改了两端一起改。
 

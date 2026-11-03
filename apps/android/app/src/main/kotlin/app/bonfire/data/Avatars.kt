@@ -22,12 +22,30 @@ private val familyPrefixes = listOf(
     "gemini" to listOf("gemini", "gemma"),
     "kimi" to listOf("kimi", "moonshot"),
     "qwen" to listOf("qwen", "qwq"),
-    "glm" to listOf("glm", "chatglm"),
+    "glm" to listOf("glm", "chatglm", "codegeex"),
     "grok" to listOf("grok"),
-    "mistral" to listOf("mistral", "codestral", "devstral", "magistral"),
-    "llama" to listOf("llama"),
-    "minimax" to listOf("minimax"),
+    "mistral" to listOf("mistral", "codestral", "devstral", "magistral", "ministral", "pixtral"),
+    "llama" to listOf("llama", "codellama"),
+    "minimax" to listOf("minimax", "abab"),
+    "doubao" to listOf("doubao", "seed"),
 )
+
+/** A Volcengine endpoint id ("ep-20250101…"): Doubao, as these are used. */
+private val volcEndpoint = Regex("^ep-\\d")
+
+/**
+ * Vendor words looked for anywhere in a name no beginning matched
+ * ("us.anthropic.claude-…" on Bedrock), in this order.
+ */
+private val familyWords = listOf(
+    "claude" to "claude", "anthropic" to "claude", "gpt" to "gpt", "openai" to "gpt",
+    "deepseek" to "deepseek", "gemini" to "gemini", "kimi" to "kimi", "moonshot" to "kimi",
+    "qwen" to "qwen", "glm" to "glm", "zhipu" to "glm", "grok" to "grok", "minimax" to "minimax",
+    "mistral" to "mistral", "llama" to "llama", "doubao" to "doubao",
+)
+
+/** The family for models no rule knows; it can have a picture of its own. */
+const val OTHER_FAMILY = "other"
 
 /** OpenAI's reasoning models: "o3", "o4-mini". */
 private val oSeries = Regex("^o\\d")
@@ -39,6 +57,7 @@ private fun familyByName(name: String): String? {
     for ((family, prefixes) in familyPrefixes) {
         if (prefixes.any { name.startsWith(it) }) return family
         if (family == "gpt" && oSeries.containsMatchIn(name)) return family
+        if (family == "doubao" && volcEndpoint.containsMatchIn(name)) return family
     }
     return null
 }
@@ -47,10 +66,19 @@ private fun familyByName(name: String): String? {
  * The family a session's persona comes from (docs/protocol.md §5.3): by
  * its model as the agent names it ("claude-opus-5-5[1m]",
  * "deepseek/deepseek-v4-pro"), else by the provider before the "/", else
- * by its agent. null: not known (Pi on a model the table does not know).
+ * by a vendor's word in it, else [OTHER_FAMILY]: Claude Code runs any
+ * model through a gateway, so an unknown one is not taken for Claude. With
+ * no model yet (or Claude's "default"), by its agent.
  */
-fun modelFamily(model: String, agent: String): String? {
+fun modelFamily(model: String, agent: String): String {
     val m = model.trim().lowercase().replace(trailingBracket, "").trim()
+    if (m.isEmpty() || m == "default") {
+        return when (agent) {
+            "claude" -> "claude"
+            "codex" -> "gpt"
+            else -> OTHER_FAMILY
+        }
+    }
     val parts = m.split('/')
     familyByName(parts.last())?.let { return it }
     // "moonshot/k2", "openrouter/anthropic/…": the nearest provider first.
@@ -62,16 +90,14 @@ fun modelFamily(model: String, agent: String): String? {
         }
         familyByName(provider)?.let { return it }
     }
-    return when (agent) {
-        "claude" -> "claude"
-        "codex" -> "gpt"
-        else -> null
-    }
+    familyWords.firstOrNull { m.contains(it.first) }?.let { return it.second }
+    return OTHER_FAMILY
 }
 
 private val familyNames = mapOf(
     "claude" to "Claude", "gpt" to "GPT", "deepseek" to "DeepSeek", "gemini" to "Gemini", "kimi" to "Kimi",
     "qwen" to "Qwen", "glm" to "GLM", "grok" to "Grok", "mistral" to "Mistral", "llama" to "Llama", "minimax" to "MiniMax",
+    "doubao" to "豆包", OTHER_FAMILY to "其它模型",
 )
 
 /** How a family is shown: "Claude", "GPT", "DeepSeek"; one the app does not know, as the hub names it. */

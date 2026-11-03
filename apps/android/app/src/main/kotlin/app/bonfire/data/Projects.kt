@@ -121,16 +121,17 @@ data class Now(
     /** Idle with more to come. */
     val waiting: List<Placed>,
     /**
-     * Seen and idle, the latest finished first: what was looked at lately and
-     * may go on, without a dig through the projects. The first [RECENT].
+     * Seen and idle, by machine so where each runs is plain: what was looked
+     * at lately and may go on, without a dig through the projects. The
+     * machine with the latest finished first; in each, the latest [RECENT].
      */
-    val recent: List<Placed> = emptyList(),
+    val recent: List<MachineSessions> = emptyList(),
 ) {
     /** Nothing going on; the recent ones do not count. */
     val isEmpty get() = needsYou.isEmpty() && working.isEmpty() && unread.isEmpty() && waiting.isEmpty()
 
     companion object {
-        const val RECENT = 8
+        const val RECENT = 5
 
         fun of(sessions: List<Placed>): Now {
             val live = sessions.filter { !it.stale && !it.ended }
@@ -142,11 +143,17 @@ data class Now(
                 waiting = live.filter { it.waiting }.sortedWith(compareByDescending<Placed> { it.s.updated_at_ms }.thenBy { it.id }),
                 recent = of(SessionState.SESSION_STATE_IDLE).filter { !it.waiting }
                     .sortedWith(compareByDescending<Placed> { it.s.last_turn_ended_at_ms.takeIf { t -> t > 0 } ?: it.s.updated_at_ms }.thenBy { it.id })
-                    .take(RECENT),
+                    .groupBy { "${it.hubId}|${it.s.ref?.machine_id}" }
+                    .map { (key, list) ->
+                        MachineSessions(key, list.first().machine.ifEmpty { list.first().s.ref?.machine_id.orEmpty() }, list.take(RECENT))
+                    },
             )
         }
     }
 }
+
+/** Sessions of one machine, for the recent ones in 现在. [key] is "hub|machine". */
+data class MachineSessions(val key: String, val machine: String, val sessions: List<Placed>)
 
 /**
  * Every session the app shows, placed: from each hub, those of the machines

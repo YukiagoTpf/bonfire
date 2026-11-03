@@ -111,7 +111,7 @@ struct ProjectsTests {
         #expect(now.working.map(\.session.ref.sessionID) == ["w2", "w1"])
         #expect(now.unread.map(\.session.ref.sessionID) == ["u2", "u1"])
         #expect(now.waiting.map(\.session.ref.sessionID) == ["wait"])
-        #expect(now.recent.map(\.session.ref.sessionID) == ["idle"])
+        #expect(now.recent.flatMap(\.sessions).map(\.session.ref.sessionID) == ["idle"])
         #expect(now.summary == "1 个需要你 · 2 个在干活 · 2 个做完没看")
         #expect(NowSections([item(session("idle", .idle, at: 1))]).isEmpty)
     }
@@ -128,8 +128,24 @@ struct ProjectsTests {
         var ended = session("ended", .idle, at: 99)
         ended.hostStatus = .notRunning
         let now = NowSections(seen.map { item($0) } + [item(ended), item(session("away", .idle, at: 99), hub: "work", stale: true)])
-        #expect(now.recent.map(\.session.ref.sessionID) == ["s0", "s9", "s8", "s7", "s6", "s5", "s4", "s3"])
+        #expect(now.recent.map(\.machine) == ["my-mac"])
+        #expect(now.recent[0].sessions.map(\.session.ref.sessionID) == ["s0", "s9", "s8", "s7", "s6"])
         #expect(now.isEmpty)
+    }
+
+    @Test func recentGoBySourceMachine() {
+        var a = session("a", .idle, at: 1, machine: "my-mac")
+        a.lastTurnEndedAtMs = 10
+        var b = session("b", .idle, at: 1, machine: "my-box")
+        b.lastTurnEndedAtMs = 30
+        var c = session("c", .idle, at: 1, machine: "my-mac")
+        c.lastTurnEndedAtMs = 20
+        // Same machine id on another hub: another machine.
+        var d = session("d", .idle, at: 1, machine: "my-mac")
+        d.lastTurnEndedAtMs = 5
+        let now = NowSections([item(a), item(b), item(c), item(d, hub: "work")])
+        #expect(now.recent.map(\.id) == ["home|my-box", "home|my-mac", "work|my-mac"])
+        #expect(now.recent[1].sessions.map(\.session.ref.sessionID) == ["c", "a"])
     }
 
     @Test func pinsStayOnTheDevice() throws {

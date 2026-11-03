@@ -3,7 +3,7 @@ import SwiftUI
 /// The Now tab (docs/layout.md §3.1), where the app opens: only what is
 /// going on, from every machine and hub in reach, in no grouping by either.
 /// What needs you with its quick answers, what works, what finished unseen,
-/// what waits for a wakeup; below, the ones seen lately.
+/// what waits for a wakeup; below, the ones seen lately, by machine.
 struct NowView: View {
     let hubs: Hubs
     let updates: Updates
@@ -46,10 +46,19 @@ struct NowView: View {
                 Section { ForEach(now.waiting) { SessionItem(hubs: hubs, item: $0, quiet: true) } } header: { header("待唤醒", count: now.waiting.count) }
             }
             if now.isEmpty && cards.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) { quiet }
-            if !now.recent.isEmpty {
-                Section { ForEach(now.recent) { SessionItem(hubs: hubs, item: $0) } } header: { header("最近") }
+            ForEach(now.recent) { g in
+                Section {
+                    ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0) }
+                } header: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if g.id == now.recent.first?.id { header("最近") }
+                        Label(g.machine, systemImage: "desktopcomputer")
+                            .font(.footnote).foregroundStyle(.secondary).textCase(nil)
+                    }
+                }
             }
-            if !(now.isEmpty && cards.isEmpty), listed.contains(where: { s in !inNow(s) && !now.recent.contains { $0.id == s.id } }) {
+            let recent = Set(now.recent.flatMap { $0.sessions.map(\.id) })
+            if !(now.isEmpty && cards.isEmpty), listed.contains(where: { !inNow($0) && !recent.contains($0.id) }) {
                 Section {
                     Button { actions.select(.projects) } label: {
                         HStack {
@@ -89,7 +98,7 @@ struct NowView: View {
 
     /// What moves when the list changes, for its animations.
     private func shape(_ now: NowSections, _ cards: [(hub: Hub, ix: Interaction)]) -> [String] {
-        cards.map(\.ix.id) + [now.needsYou, now.working, now.unread, now.waiting, now.recent].flatMap { $0.map(\.id) + ["|"] }
+        cards.map(\.ix.id) + ([now.needsYou, now.working, now.unread, now.waiting] + now.recent.map(\.sessions)).flatMap { $0.map(\.id) + ["|"] }
             + hubs.hubs.map { "\($0.status.isOnline)\($0.isStale)" }
     }
 

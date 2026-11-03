@@ -109,7 +109,7 @@ class ProjectsTest {
         assertEquals(listOf("w2", "w1"), now.working.map { it.s.ref?.session_id })
         assertEquals(listOf("u2", "u1"), now.unread.map { it.s.ref?.session_id })
         assertEquals(listOf("z1"), now.waiting.map { it.s.ref?.session_id })
-        assertEquals(listOf("idle"), now.recent.map { it.s.ref?.session_id })
+        assertEquals(listOf("idle"), now.recent.flatMap { it.sessions }.map { it.s.ref?.session_id })
         assertTrue(Now.of(emptyList()).isEmpty)
     }
 
@@ -124,8 +124,23 @@ class ProjectsTest {
             placed(session("ended", SessionState.SESSION_STATE_IDLE, 99).copy(host_status = HostStatus.HOST_STATUS_NOT_RUNNING)),
             placed(session("away", SessionState.SESSION_STATE_IDLE, 99), hub = "work", stale = true),
         ))
-        assertEquals(listOf("s0", "s9", "s8", "s7", "s6", "s5", "s4", "s3"), now.recent.map { it.s.ref?.session_id })
+        assertEquals(1, now.recent.size)
+        assertEquals(listOf("s0", "s9", "s8", "s7", "s6"), now.recent[0].sessions.map { it.s.ref?.session_id })
         assertTrue(now.isEmpty)
+    }
+
+    @Test
+    fun recentGoBySourceMachine() {
+        fun idle(id: String, machine: String, ended: Long, hub: String = "home") = Placed(
+            hub, session(id, SessionState.SESSION_STATE_IDLE, 1).copy(
+                ref = SessionRef(machine_id = machine, env_id = "native", session_id = id), last_turn_ended_at_ms = ended,
+            ), machine,
+        )
+        // Same machine id on another hub: another machine.
+        val now = Now.of(listOf(idle("a", "my-mac", 10), idle("b", "my-box", 30), idle("c", "my-mac", 20), idle("d", "my-mac", 5, hub = "work")))
+        assertEquals(listOf("home|my-box", "home|my-mac", "work|my-mac"), now.recent.map { it.key })
+        assertEquals(listOf("my-box", "my-mac", "my-mac"), now.recent.map { it.machine })
+        assertEquals(listOf("c", "a"), now.recent[1].sessions.map { it.s.ref?.session_id })
     }
 
     @Test

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +66,7 @@ fun needsYouCount(states: List<HubState>, now: Long): Int = Now.of(placed(states
  * The 现在 tab (docs/layout.md §3.1): only what is going on, whatever the
  * machine or hub. What needs you on top with its quick answers, then what
  * works, what finished unseen, and what waits to wake up; below, the ones
- * seen lately. [toTop] changes
+ * seen lately, by machine. [toTop] changes
  * when something outside the app asks for it (the tile, the widget).
  */
 @Composable
@@ -166,9 +167,12 @@ fun NowScreen(
             }
             if (view.recent.isNotEmpty()) {
                 item(key = "recent") { SectionHeader("最近", Modifier.animateItem()) }
-                sessionRows("r", view.recent, now, selected, onOpen)
+                for (g in view.recent) {
+                    item(key = "recent-${g.key}") { MachineLabel(g.machine, Modifier.animateItem()) }
+                    sessionRows("r-${g.key}", g.sessions, now, selected, onOpen)
+                }
             }
-            val shown = (view.needsYou + view.working + view.unread + view.waiting + view.recent).map { it.id }.toSet()
+            val shown = (view.needsYou + view.working + view.unread + view.waiting + view.recent.flatMap { it.sessions }).map { it.id }.toSet()
             if (all.any { it.id !in shown } && !(needs.isEmpty() && view.isEmpty)) {
                 item(key = "rest") {
                     LinkLine("其余的会话按项目放在「项目」里", Modifier.animateItem().padding(top = Space.m), onClick = onProjects)
@@ -197,6 +201,19 @@ fun LazyListScope.sessionRows(
             s, now, first = i == 0, last = i == list.lastIndex, selected = selected == s.id, showProject = showProject, quiet = quiet,
             modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy()),
         ) { onOpen(s.hubId, s.key) }
+    }
+}
+
+/** Which machine the recent rows under it run on. */
+@Composable
+private fun MachineLabel(name: String, modifier: Modifier = Modifier) {
+    val p = palette
+    Row(
+        modifier.fillMaxWidth().padding(start = Space.xs, top = Space.s, bottom = Space.s),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs + Space.xxs),
+    ) {
+        Icon(Icons.Rounded.Computer, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
+        Text(name, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
     }
 }
 

@@ -135,21 +135,23 @@ struct NowSections: Equatable {
     var unread: [HubSession] = []
     /// Idle until a wakeup or a background task.
     var waiting: [HubSession] = []
-    /// Seen and idle, the latest finished first: what was looked at lately
-    /// and may go on, without a dig through the projects. The first
+    /// Seen and idle, by machine so where each runs is plain: what was
+    /// looked at lately and may go on, without a dig through the projects.
+    /// The machine with the latest finished first; in each, the latest
     /// `recentLimit`.
-    var recent: [HubSession] = []
+    var recent: [MachineSessions] = []
 
-    static let recentLimit = 8
+    static let recentLimit = 5
 
     init(_ sessions: [HubSession]) {
+        var seen: [HubSession] = []
         for s in sessions where s.running && !s.stale {
             switch s.state {
             case .needsYou: needsYou.append(s)
             case .working: working.append(s)
             case .unread: unread.append(s)
             case .idle where s.waiting: waiting.append(s)
-            case .idle: recent.append(s)
+            case .idle: seen.append(s)
             default: break
             }
         }
@@ -157,8 +159,19 @@ struct NowSections: Equatable {
         working.sort { (workingSince($0.session), $0.id) > (workingSince($1.session), $1.id) }
         unread.sort { (finishedAt($0.session), $0.id) > (finishedAt($1.session), $1.id) }
         waiting.sort { ($0.session.updatedAtMs, $0.id) > ($1.session.updatedAtMs, $1.id) }
-        recent.sort { (finishedAt($0.session), $0.id) > (finishedAt($1.session), $1.id) }
-        recent = Array(recent.prefix(Self.recentLimit))
+        seen.sort { (finishedAt($0.session), $0.id) > (finishedAt($1.session), $1.id) }
+        var order: [String] = []
+        var byMachine: [String: [HubSession]] = [:]
+        for s in seen {
+            let key = s.hubId + "|" + s.session.ref.machineID
+            if byMachine[key] == nil { order.append(key) }
+            byMachine[key, default: []].append(s)
+        }
+        recent = order.map { key in
+            let list = byMachine[key] ?? []
+            let name = list.first.map { $0.machine.isEmpty ? $0.session.ref.machineID : $0.machine } ?? ""
+            return MachineSessions(id: key, machine: name, sessions: Array(list.prefix(Self.recentLimit)))
+        }
     }
 
     /// Nothing going on; the recent ones do not count.
@@ -171,6 +184,14 @@ struct NowSections: Equatable {
             .map { "\($0.0) 个\($0.1)" }
             .joined(separator: " · ")
     }
+}
+
+/// Sessions of one machine, for the recent ones in Now.
+struct MachineSessions: Identifiable, Equatable {
+    /// "hub|machine".
+    let id: String
+    let machine: String
+    let sessions: [HubSession]
 }
 
 private func finishedAt(_ s: SessionSummary) -> Int64 {

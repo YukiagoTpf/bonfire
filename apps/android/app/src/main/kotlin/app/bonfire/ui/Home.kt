@@ -83,6 +83,7 @@ import app.bonfire.data.Hubs
 import app.bonfire.data.buildLine
 import app.bonfire.data.isBehind
 import app.bonfire.data.key
+import app.bonfire.data.refusalText
 import app.bonfire.data.shows
 import app.bonfire.net.CloseCode
 import app.bonfire.net.HubError
@@ -98,6 +99,7 @@ import app.bonfire.update.Updater
 import bonfire.v1.EnvStatus
 import bonfire.v1.HostStatus
 import bonfire.v1.Machine
+import bonfire.v1.Refusal
 import bonfire.v1.Resolution
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
@@ -116,6 +118,15 @@ suspend fun answerCard(hubs: Hubs, hubId: String, ixId: String, r: Resolution): 
             if (by?.device_id == "local") "已在电脑上处理" else "已在 ${by?.device_name ?: "别的设备"} 上回答"
         }
         "prompt_changed" -> "屏幕上的内容变了，请看新的卡片"
+        // Answered by keys on the computer's screen (docs/protocol.md §7.4).
+        "refused" -> when (val r = e.detail?.refusal) {
+            null -> e.message ?: e.code
+            else -> when (r.refusal) {
+                Refusal.REFUSAL_NOT_CONFIRMED -> "电脑上的表单和卡片对不上，没交上去。可以再答一次，或者去电脑上答"
+                Refusal.REFUSAL_INPUT_DRAFT -> "电脑上有人正在表单里打字"
+                else -> refusalText(r)
+            }
+        }
         "expired" -> "已经过期了"
         "disconnected" -> "没连上 hub"
         else -> e.message ?: e.code

@@ -12,15 +12,26 @@ struct EmojiSheet: View {
     @State private var typed = ""
     /// The emoji on its way to the hub; "" for the agents' pick.
     @State private var sending: String?
+    /// Why the hub did not take it.
     @State private var error: String?
+    /// What was typed is not one emoji: said under the field.
+    @State private var notOne: String?
     @State private var done = 0
 
     var body: some View {
         NavigationStack {
             Form {
                 if let s = hub.fleet.sessions[key] {
-                    Section { header(s) }
-                        .listRowBackground(Color.clear)
+                    Section {
+                        header(s)
+                        // At the top: the half-high sheet shows it.
+                        if let error {
+                            Label(error, systemImage: "exclamationmark.circle")
+                                .font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                                .transition(.opacity)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
                     Section { agents(s) }
                     Section("常用") { grid(s) }
                     Section {
@@ -32,8 +43,8 @@ struct EmojiSheet: View {
                                 .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending != nil)
                         }
                     } footer: {
-                        if let error {
-                            Text(error).foregroundStyle(StateTone.needsYou.text)
+                        if let notOne {
+                            Text(notOne).foregroundStyle(StateTone.needsYou.text)
                         } else {
                             Text("自己选的，agent 不再改；选「让 agent 挑」还给它。几台设备看到的一样。")
                         }
@@ -50,6 +61,8 @@ struct EmojiSheet: View {
                 }
             }
             .animation(.snappy, value: error)
+            .animation(.snappy, value: notOne)
+            .onChange(of: typed) { notOne = nil }
             .sensoryFeedback(.selection, trigger: done)
         }
         .presentationDetents([.medium, .large])
@@ -124,9 +137,10 @@ struct EmojiSheet: View {
         let e = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !e.isEmpty else { return }
         guard isOneEmoji(e) else {
-            error = "只能填一个 emoji"
+            notOne = "只能填一个 emoji"
             return
         }
+        notOne = nil
         choose(e)
     }
 
@@ -314,15 +328,20 @@ struct AvatarSettings: View {
             if busy.contains(t.id) {
                 ProgressView()
             } else if editable {
+                // Which family each button is for, to VoiceOver.
+                let name = PersonaFamilies.name(f)
                 if p != nil {
                     Button("换") { pick(t) }
                         .buttonStyle(.bordered)
+                        .accessibilityLabel("换 \(name) 的人设图")
                     Button("删除", systemImage: "trash", role: .destructive) { deleting = t }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.bordered)
+                        .accessibilityLabel("删除 \(name) 的人设图")
                 } else {
                     Button("导入") { pick(t) }
                         .buttonStyle(.bordered)
+                        .accessibilityLabel("导入 \(name) 的人设图")
                 }
             }
         }

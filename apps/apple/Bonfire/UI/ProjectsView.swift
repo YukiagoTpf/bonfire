@@ -8,6 +8,7 @@ struct ProjectsView: View {
 
     @Environment(PinnedProjects.self) private var pins
     @Environment(\.appActions) private var actions
+    @Environment(Navigator.self) private var nav
     @State private var hold = FleetHold()
     @State private var query = ""
     @AppStorage("projects.showAll") private var showAll = false
@@ -156,6 +157,9 @@ struct ProjectsView: View {
             }
         }
         all.append(SearchAction(id: "notify", title: "通知", symbol: "bell", words: ["通知", "推送", "notify"], run: actions.notifySettings))
+        all.append(SearchAction(id: "avatars", title: "头像", symbol: "person.crop.circle", words: ["头像", "人设", "emoji", "avatar"]) {
+            nav.open(.avatars)
+        })
         all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: actions.updates))
         all.append(SearchAction(id: "hub", title: "添加 hub", symbol: "plus.circle", words: ["hub", "配对", "添加"], run: actions.addHub))
         return all.filter { a in a.title.lowercased().contains(q) || a.words.contains { $0.contains(q) || (q.count > 1 && q.contains($0)) } }

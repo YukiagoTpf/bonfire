@@ -8,6 +8,7 @@ struct MachinesView: View {
     let updates: Updates
 
     @Environment(\.appActions) private var actions
+    @AppStorage(AvatarMode.key) private var avatarMode = AvatarMode.task
     @State private var hold = FleetHold()
     @State private var removing: Hub?
 
@@ -55,7 +56,13 @@ struct MachinesView: View {
             Section("管理") {
                 Button(action: actions.addHub) { Label("添加 hub", systemImage: "plus.circle") }
                 Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
-                NavigationLink(value: Route.avatars) { Label("头像", systemImage: "person.crop.circle") }
+                NavigationLink(value: Route.avatars) {
+                    LabeledContent {
+                        Text(avatarMode == .task ? "任务" : "人设")
+                    } label: {
+                        Label("头像", systemImage: "person.crop.circle")
+                    }
+                }
                 Button(action: actions.updates) {
                     HStack {
                         Label("App 更新", systemImage: "arrow.down.circle")

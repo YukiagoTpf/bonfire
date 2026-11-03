@@ -654,7 +654,7 @@ private struct Summary: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: 6, lineSpacing: 0) {
                     if !t.edits.isEmpty {
                         let added = t.edits.reduce(0) { $0 + Int($1.linesAdded) }
                         let removed = t.edits.reduce(0) { $0 + Int($1.linesRemoved) }
@@ -698,11 +698,14 @@ private struct Chip: View {
     let action: () -> Void
 
     var body: some View {
+        // Looks small, takes a 44-point tap (docs/ui-guidelines.md 2.2).
         Button(action: action) {
             Label(label, systemImage: symbol)
                 .font(.caption)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(on ? Color(uiColor: .systemFill) : Color(uiColor: .tertiarySystemFill), in: .capsule)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)

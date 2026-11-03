@@ -176,6 +176,7 @@ struct SessionView: View {
                         }
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, 14).padding(.vertical, 8)
+                        .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .capsule)

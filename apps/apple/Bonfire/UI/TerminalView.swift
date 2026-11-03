@@ -51,11 +51,12 @@ struct TerminalView: View {
         .navigationSubtitle(modeLabel)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Icons, named for what they do (docs/ui-guidelines.md 1.1, 1.2).
             ToolbarItem(placement: .topBarTrailing) {
                 if model.driving {
-                    Button("放手") { model.release() }
+                    Button("交还终端", systemImage: "keyboard.chevron.compact.down") { model.release() }
                 } else if canDrive {
-                    Button("接管") { takeOver() }.buttonStyle(.glassProminent)
+                    Button("接管终端", systemImage: "keyboard") { takeOver() }.buttonStyle(.glassProminent)
                 }
             }
         }

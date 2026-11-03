@@ -34,11 +34,15 @@ struct EmojiSheet: View {
                     Section { agents(s) }
                     Section("常用") { grid(s) }
                     Section {
+                        // Return uses it; beside the field an icon, not words (docs/ui-guidelines.md 1.1).
                         HStack {
                             TextField("其它 emoji", text: $typed)
                                 .submitLabel(.done)
                                 .onSubmit(useTyped)
-                            Button("用这个", action: useTyped)
+                            Button("用这个 emoji", systemImage: "checkmark", action: useTyped)
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44).contentShape(.rect)
+                                .buttonStyle(.borderless)
                                 .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending != nil)
                         }
                     } footer: {

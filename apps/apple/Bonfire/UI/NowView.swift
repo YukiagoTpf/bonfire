@@ -30,7 +30,7 @@ struct NowView: View {
             notices
             if !cards.isEmpty || !uncarded.isEmpty {
                 Section {
-                    ForEach(cards, id: \.ix.id) { h, ix in card(h, ix, listed) }
+                    ForEach(Array(cards.enumerated()), id: \.element.ix.id) { i, c in card(c.hub, c.ix, listed, lead: i == 0) }
                     ForEach(uncarded) { SessionItem(hubs: hubs, item: $0) }
                 } header: {
                     header("需要你", count: now.needsYou.count, tone: .needsYou)
@@ -178,7 +178,7 @@ struct NowView: View {
     // MARK: - Parts
 
     /// A card with its quick answers; a tap beside them opens the session.
-    private func card(_ h: Hub, _ ix: Interaction, _ listed: [HubSession]) -> some View {
+    private func card(_ h: Hub, _ ix: Interaction, _ listed: [HubSession], lead: Bool) -> some View {
         let s = listed.first { $0.hubId == h.id && $0.session.ref.key == ix.session.key }
         let route = Route.session(hub: h.id, key: ix.session.key)
         return NeedsYouCard(
@@ -186,7 +186,8 @@ struct NowView: View {
             agent: s?.session.agent ?? "",
             sessionTitle: s?.session.displayTitle ?? ix.session.sessionID,
             place: s.map { [projectTitle($0.project), $0.machine].joined(separator: " · ") } ?? "",
-            onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) }
+            onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) },
+            lead: lead
         )
         .contentShape(.rect)
         .onTapGesture { nav.open(route) }

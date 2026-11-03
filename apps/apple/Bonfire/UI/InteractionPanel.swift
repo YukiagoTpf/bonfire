@@ -110,11 +110,12 @@ private struct OptionBox<Footer: View>: View {
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, tall ? 14 : 10)
-                    .frame(minHeight: tall ? 52 : 0)
+                    .frame(minHeight: tall ? 52 : 44)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
+                .accessibilityAddTraits(picked.contains(i) ? .isSelected : [])
                 if previewing == i && !o.preview.isEmpty {
                     PreviewBox(text: o.preview)
                         .padding(.leading, 48).padding(.trailing, 12).padding(.bottom, 12)
@@ -256,14 +257,14 @@ private struct QuestionsForm: View {
         if !paged {
             if !oneTap || !texts[0].isEmpty {
                 Button("提交回答") { submit(resolution()) }
-                    .answerStyle(primary: true).disabled(!answered(0) || busy)
+                    .answerStyle(primary: false).disabled(!answered(0) || busy)
             }
         } else if page < questions.count {
             Button(page == questions.count - 1 ? "看一下再提交" : "继续") { go(page + 1) }
-                .answerStyle(primary: true).disabled(!answered(page) || busy)
+                .answerStyle(primary: false).disabled(!answered(page) || busy)
         } else {
             Button("提交回答") { submit(resolution()) }
-                .answerStyle(primary: true).disabled(!questions.indices.allSatisfy(answered) || busy)
+                .answerStyle(primary: false).disabled(!questions.indices.allSatisfy(answered) || busy)
         }
     }
 
@@ -377,8 +378,10 @@ private struct PlanForm: View {
         .frame(maxHeight: 360)
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
         FlowLayout(spacing: 8) {
-            Button("批准，自动接受编辑") { submit(.with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }) }
-                .answerStyle(primary: true)
+            // The mode in the agent's own words (docs/ui-guidelines.md 11.2). On the
+            // session page only the send key is filled (1.6).
+            Button("批准，accept edits") { submit(.with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }) }
+                .answerStyle(primary: false)
             Button("批准，逐个确认") { submit(.with { $0.plan = .with { $0.approve = true; $0.mode = .default } }) }
                 .answerStyle(primary: false)
         }
@@ -387,7 +390,7 @@ private struct PlanForm: View {
             TextField("打回的意见", text: $feedback, axis: .vertical)
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
-            Button("打回") { submit(.with { $0.plan = .with { $0.approve = false; $0.feedback = feedback } }) }
+            Button("打回计划") { submit(.with { $0.plan = .with { $0.approve = false; $0.feedback = feedback } }) }
                 .answerStyle(primary: false)
                 .disabled(busy || feedback.trimmingCharacters(in: .whitespaces).isEmpty)
         }
@@ -429,7 +432,7 @@ private struct PermissionForm: View {
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
             let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-            Button(why.isEmpty ? "拒绝" : "拒绝并说明") { submit(.with { $0.permission = .with { $0.allow = false; $0.message = why } }) }
+            Button(why.isEmpty ? "拒绝这个操作" : "拒绝并说明") { submit(.with { $0.permission = .with { $0.allow = false; $0.message = why } }) }
                 .answerStyle(primary: false)
                 .contentTransition(.interpolate)
         }
@@ -466,9 +469,17 @@ private struct DialogForm: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
-                Button("发送") { submit(.with { $0.dialog = .with { $0.optionKey = typeIn.key; $0.text = typed; $0.rev = d.rev } }) }
-                    .answerStyle(primary: true)
-                    .disabled(busy || typed.isEmpty)
+                // A round arrow as the box's own, not filled: on this page only the
+                // box's key is (docs/ui-guidelines.md 1.1, 1.6).
+                Button("发送回答", systemImage: "arrow.up") {
+                    submit(.with { $0.dialog = .with { $0.optionKey = typeIn.key; $0.text = typed; $0.rev = d.rev } })
+                }
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.bold))
+                .frame(width: 32, height: 32)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .disabled(busy || typed.isEmpty)
             }
         }
     }

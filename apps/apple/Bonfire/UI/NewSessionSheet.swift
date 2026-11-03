@@ -286,7 +286,7 @@ struct NewSessionSheet: View {
                     .buttonBorderShape(.circle)
                     .tint(.ink)
                     .disabled(!canStart)
-                    .accessibilityLabel("发送")
+                    .accessibilityLabel("发送首条消息")
                 }
             }
         }

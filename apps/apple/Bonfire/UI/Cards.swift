@@ -24,7 +24,7 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
         return out
     case .plan:
         return [
-            QuickAnswer(label: "批准，自动接受编辑", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }, primary: true),
+            QuickAnswer(label: "批准，accept edits", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }, primary: true),
             QuickAnswer(label: "批准，逐个确认", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .default } }),
         ]
     case .question(let q):
@@ -155,6 +155,9 @@ struct NeedsYouCard: View {
     let sessionTitle: String
     let place: String
     let onAnswer: (Resolution) async -> String?
+    /// The top card of Now: its first answer is the one filled button
+    /// there (docs/ui-guidelines.md 1.6).
+    var lead = false
 
     @State private var busy: String?
     @State private var error: String?
@@ -186,13 +189,14 @@ struct NeedsYouCard: View {
             let quick = quickAnswers(ix)
             if !quick.isEmpty {
                 FlowLayout(spacing: 8) {
-                    ForEach(quick) { q in
+                    ForEach(Array(quick.enumerated()), id: \.element.id) { i, q in
                         Button { answer(q) } label: {
                             Text(q.label).lineLimit(1).opacity(busy == q.label ? 0 : 1)
                                 .overlay { if busy == q.label { ProgressView().controlSize(.small) } }
                         }
-                        .answerStyle(primary: q.primary)
+                        .answerStyle(primary: lead && i == 0 && q.primary)
                         .disabled(busy != nil)
+                        .accessibilityLabel(q.label)
                     }
                 }
             }

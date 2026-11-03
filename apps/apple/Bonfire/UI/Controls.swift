@@ -119,14 +119,8 @@ struct ControlBar: View {
                                 .presentationDetents([.medium, .large])
                         }
                     }
-                    // Nearly full: compacting is one tap away.
-                    if contextFraction(s.contextTokens, s.contextWindow) >= 0.9 && s.state != .working {
-                        Button { compact() } label: {
-                            Chip(symbol: "arrow.down.right.and.arrow.up.left", text: "压缩", tint: .danger)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(changing != nil)
-                    }
+                    // Compacting is in the usage panel only, as 压缩上下文: a red
+                    // two-character chip here said too little (docs/ui-polish.md §5, G4).
                 }
             }
             .scrollClipDisabled()
@@ -359,6 +353,8 @@ struct BackgroundPanel: View {
     /// Asked to stop, until the hub says they ended.
     @State private var stopping: Set<String> = []
     @State private var confirmAll = false
+    /// The task a swipe asked to stop, until confirmed.
+    @State private var confirmOne: Bonfire_V1_BackgroundTask?
     @State private var error: String?
     @State private var done = 0
 
@@ -374,7 +370,7 @@ struct BackgroundPanel: View {
                             row(t)
                                 .swipeActions(edge: .trailing) {
                                     if taskStop == .each, model != nil, !stopping.contains(t.toolUseID) {
-                                        Button("停止", systemImage: "stop.fill", role: .destructive) { stop([t.toolUseID], all: false) }
+                                        Button("停止", systemImage: "stop.fill", role: .destructive) { confirmOne = t }
                                     }
                                 }
                         }
@@ -397,7 +393,7 @@ struct BackgroundPanel: View {
             .toolbar {
                 if taskStop == .all, model != nil, !running.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("全部停掉", role: .destructive) { confirmAll = true }
+                        Button("停止全部后台任务", systemImage: "stop.fill", role: .destructive) { confirmAll = true }
                             .disabled(!stopping.isEmpty)
                     }
                 }
@@ -406,6 +402,12 @@ struct BackgroundPanel: View {
                 Button("全部停止", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
             } message: {
                 Text("Codex 只能一起停止，不能只停一个。")
+            }
+            .confirmationDialog("停止这个后台任务？", isPresented: Binding { confirmOne != nil } set: { if !$0 { confirmOne = nil } },
+                                titleVisibility: .visible, presenting: confirmOne) { t in
+                Button("停止", role: .destructive) { stop([t.toolUseID], all: false) }
+            } message: { t in
+                Text(t.description_p.isEmpty ? "停了就不能接着跑" : "「\(t.description_p)」停了就不能接着跑")
             }
             .sensoryFeedback(.success, trigger: done)
             .animation(.snappy, value: stopping)
@@ -614,17 +616,17 @@ struct ApiErrorCard: View {
                 Tag(e.temporary ? "临时故障" : "要处理")
             }
             Text(e.gaveUp ? apiErrorHint(e) : "Agent 在自己重试").font(.footnote).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                if let onRetry {
-                    Button("重试", systemImage: "arrow.clockwise", action: onRetry)
-                        .buttonStyle(.bordered).controlSize(.small)
-                }
-                Button(raw ? "收起原文" : "看原文") { withAnimation(.snappy) { raw.toggle() } }
-                    .font(.footnote).buttonStyle(.plain).foregroundStyle(.secondary)
+            if let onRetry {
+                Button("重试这一轮", systemImage: "arrow.clockwise", action: onRetry)
+                    .buttonStyle(.bordered)
             }
-            if raw {
+            DisclosureGroup("原文", isExpanded: $raw.animation(.snappy)) {
                 Text(step.text).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
             }
+            .font(.footnote).foregroundStyle(.secondary)
+            .frame(minHeight: 44)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

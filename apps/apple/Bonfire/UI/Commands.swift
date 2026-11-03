@@ -9,7 +9,7 @@ struct CommandPalette: View {
     let query: String
     let onPick: (String) -> Void
 
-    private static let rowHeight: CGFloat = 40
+    private static let rowHeight: CGFloat = 44
 
     var body: some View {
         let q = query.lowercased()
@@ -54,7 +54,7 @@ struct FilePalette: View {
     let onPick: (String) -> Void
     @State private var paths: [String]?
 
-    private static let rowHeight: CGFloat = 40
+    private static let rowHeight: CGFloat = 44
 
     var body: some View {
         Group {

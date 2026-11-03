@@ -131,8 +131,9 @@ private struct HubHeader: View {
                 }
             } label: {
                 Image(systemName: "ellipsis.circle").imageScale(.large)
+                    .frame(width: 44, height: 44).contentShape(.rect)
             }
-            .accessibilityLabel("\(chained ?? hub.name) 的菜单")
+            .accessibilityLabel("\(chained ?? hub.name) 的更多操作")
         }
         .textCase(nil)
         .accessibilityElement(children: .contain)

@@ -4,6 +4,7 @@ typealias SessionState = Bonfire_V1_SessionState
 typealias SessionSummary = Bonfire_V1_SessionSummary
 typealias Interaction = Bonfire_V1_Interaction
 typealias SessionRef = Bonfire_V1_SessionRef
+typealias Persona = Bonfire_V1_Persona
 
 extension Bonfire_V1_SessionRef {
     /// "machine/env/session", the key of a session within one hub.
@@ -20,6 +21,8 @@ struct Fleet: Equatable {
     /// By "machine/env/session".
     var sessions: [String: SessionSummary] = [:]
     var interactions: [String: Interaction] = [:]
+    /// The hub's persona images, by family (docs/protocol.md §5.3).
+    var personas: [String: Persona] = [:]
 
     func applying(_ u: Bonfire_V1_FleetUpdate) -> Fleet {
         var f = u.full ? Fleet() : self
@@ -27,12 +30,14 @@ struct Fleet: Equatable {
         for e in u.envs { f.envs[e.machineID + "/" + e.envID] = e }
         for s in u.sessions { f.sessions[s.ref.key] = s }
         for i in u.interactions { f.interactions[i.id] = i }
+        for p in u.personas { f.personas[p.family] = p }
         for d in u.deleted {
             switch d.kind {
             case "machine": f.machines[d.key] = nil
             case "env": f.envs[d.key] = nil
             case "session": f.sessions[d.key] = nil
             case "interaction": f.interactions[d.key] = nil
+            case "persona": f.personas[d.key] = nil
             default: break
             }
         }
@@ -49,7 +54,20 @@ struct Fleet: Equatable {
             $0.envs = Array(envs.values)
             $0.sessions = Array(sessions.values)
             $0.interactions = Array(interactions.values)
+            $0.personas = Array(personas.values)
         }
+    }
+
+    /// The fleet with a session's emoji as the user just picked it, before
+    /// the hub says so (docs/protocol.md §5.2): theirs, or with "" the
+    /// agents' pick back.
+    func pickingEmoji(_ emoji: String, for key: String) -> Fleet {
+        guard var s = sessions[key] else { return self }
+        var f = self
+        s.emoji = emoji.isEmpty ? s.agentEmoji : emoji
+        s.emojiByUser = !emoji.isEmpty
+        f.sessions[key] = s
+        return f
     }
 
     /// What the phone may ask of a session's agent beyond messages and keys,

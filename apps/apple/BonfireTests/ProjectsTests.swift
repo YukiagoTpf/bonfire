@@ -142,11 +142,5 @@ struct ProjectsTests {
         #expect(paletteIndex("~") == 7)
         #expect(paletteIndex("") == Int(2_166_136_261 % UInt32(projectPalette.count)))
         #expect(Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(paletteIndex)).count > 3)
-        #expect(personaFamily(model: "claude-opus-5-5[1m]", agent: "claude") == "Claude")
-        #expect(personaFamily(model: "gpt-5.5-codex", agent: "codex") == "GPT")
-        #expect(personaFamily(model: "deepseek-v4-pro", agent: "pi") == "DeepSeek")
-        #expect(personaFamily(model: "openrouter/qwen3-coder", agent: "pi") == "Qwen")
-        #expect(personaFamily(model: "", agent: "codex") == "GPT")
-        #expect(personaFamily(model: "mystery-1", agent: "pi") == "Pi")
     }
 }

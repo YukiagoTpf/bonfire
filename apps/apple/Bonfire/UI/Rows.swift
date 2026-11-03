@@ -28,7 +28,7 @@ struct SessionRow: View {
         let state = item.state
         let loud = state == .unread || state == .needsYou
         HStack(alignment: .top, spacing: 12) {
-            SessionAvatar(project: projectTitle(item.project), agent: s.agent, model: s.model)
+            SessionFace(hubId: item.hubId, session: s, project: item.project)
                 .opacity(state == .offline || quiet ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

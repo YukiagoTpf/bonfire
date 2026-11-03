@@ -7,6 +7,9 @@ final class Hub: Identifiable {
     let account: HubAccount
     let link: HubLink
     fileprivate(set) var fleet: Fleet
+    /// The fleet's persona images, apart: the faces watch them, not every
+    /// change of the fleet.
+    fileprivate(set) var personas: [String: Persona]
 
     var id: String { account.hubId }
     var status: LinkStatus { link.status }
@@ -30,7 +33,71 @@ final class Hub: Identifiable {
     fileprivate init(account: HubAccount, fleet: Fleet) {
         self.account = account
         self.fleet = fleet
+        personas = fleet.personas
         link = HubLink(url: account.url, token: account.token, deviceId: account.deviceId)
+    }
+
+    /// Takes an update of the fleet.
+    fileprivate func apply(_ u: Bonfire_V1_FleetUpdate) {
+        fleet = fleet.applying(u)
+        if fleet.personas != personas { personas = fleet.personas }
+    }
+
+    // MARK: - Avatars (docs/protocol.md §5.2, §5.3)
+
+    /// The hub keeps session avatars: it said so in its last hello.
+    var hasAvatars: Bool {
+        if case .online(let w) = link.status { return w.capabilities.contains("avatars") }
+        return false
+    }
+
+    /// Whether this device may change a session's emoji here now.
+    var canSetEmoji: Bool { (account.role == "owner" || account.role == "limited") && hasAvatars }
+
+    /// Whether this device may import and delete persona images here.
+    var canEditPersonas: Bool { account.role == "owner" }
+
+    /// Makes an emoji the session's own; "" gives it back to the agents.
+    /// Shown at once, taken back if the hub says no; nil, or why not.
+    func setEmoji(_ key: String, _ emoji: String) async -> String? {
+        guard let was = fleet.sessions[key] else { return "会话不在了" }
+        fleet = fleet.pickingEmoji(emoji, for: key)
+        let mine = fleet.sessions[key] ?? was
+        do {
+            _ = try await link.call(.with {
+                $0.setSessionEmoji = .with { $0.session = SessionRef(key: key); $0.emoji = emoji }
+            })
+            return nil
+        } catch {
+            // Back, unless the hub has said something since.
+            if var now = fleet.sessions[key], now.emoji == mine.emoji, now.emojiByUser == mine.emojiByUser {
+                now.emoji = was.emoji
+                now.emojiByUser = was.emojiByUser
+                fleet.sessions[key] = now
+            }
+            guard let e = error as? HubError else { return error.localizedDescription }
+            switch e.code {
+            case "invalid": return "只能是一个 emoji"
+            case "not_found": return "会话不在了"
+            case "env_offline": return "那边的 hub 连不上，换不了"
+            case "unsupported": return "那边的 hub 版本太旧，换不了头像"
+            case "forbidden": return "这台设备不能改头像"
+            case "disconnected": return "没连上 hub"
+            default: return e.message.isEmpty ? e.code : e.message
+            }
+        }
+    }
+
+    /// A persona image just imported here, before the fleet tells.
+    func notePersona(_ p: Persona) {
+        fleet.personas[p.family] = p
+        personas = fleet.personas
+    }
+
+    /// A persona image just deleted here.
+    func dropPersona(_ family: String) {
+        fleet.personas[family] = nil
+        personas = fleet.personas
     }
 
     /// Has a machine update bonfire to the hub's newest build now, and says
@@ -160,7 +227,7 @@ final class Hubs {
                 guard let hub, case .fleetUpdate(let u) = ev.body else { continue }
                 // First, so a page showing a session sees its new draft.
                 hub.mergeDrafts(u.sessions)
-                hub.fleet = hub.fleet.applying(u)
+                hub.apply(u)
                 self?.onFleet?(hub)
                 save?.cancel()
                 save = Task {

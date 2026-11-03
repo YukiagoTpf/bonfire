@@ -106,7 +106,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
     val p = palette
     Panel(Modifier.fillMaxWidth(), border = StatePalette.needsYou.dot.copy(alpha = 0.28f)) {
         Column(Modifier.padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l - Space.xxs)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 CardIconTile(ix, 28.dp)
                 Text(cardTitle(ix, agent), style = MaterialTheme.typography.titleSmall)
             }
@@ -116,7 +116,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 Text(pm.tool_name, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
                 Text(
                     pm.summary.ifBlank { pm.input }, style = Mono, maxLines = 10, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m + Space.xxs),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
                 )
                 if (pm.reason.isNotBlank()) {
                     Text(pm.reason, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
@@ -151,7 +151,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                     Text(
                         d.detail, style = Mono, color = p.textSecondary,
                         modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).clip(RoundedCornerShape(Radius.control)).background(p.well)
-                            .verticalScroll(rememberScrollState()).padding(Space.m + Space.xxs),
+                            .verticalScroll(rememberScrollState()).padding(Space.m),
                     )
                 }
                 val typeIn = d.options.firstOrNull { it.kind == "type_something" }
@@ -182,6 +182,9 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
     }
 }
 
+/** Where an option's words start: its padding, the numbered circle and the gap after it. */
+private val OptionText = Space.l + 24.dp + Space.l
+
 /** What tapping an option does: answers at once, or picks one or several before an answer goes. */
 private enum class Pick { ACTION, ONE, SEVERAL }
 
@@ -206,7 +209,7 @@ private fun OptionBox(
     val p = palette
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well)) {
         options.forEachIndexed { i, o ->
-            if (i > 0) Hairline(start = 46.dp)
+            if (i > 0) Hairline(start = OptionText)
             val on = i in picked
             val circle by animateColorAsState(if (on) p.ink else p.chip, Motion.snappy(), label = "pick")
             Row(
@@ -219,7 +222,7 @@ private fun OptionBox(
                             Pick.SEVERAL -> Modifier.toggleable(on, enabled = enabled, role = Role.Checkbox) { onPick(i) }
                         },
                     )
-                    .padding(horizontal = Space.l, vertical = if (tall) Space.l else Space.m + Space.xxs),
+                    .padding(horizontal = Space.l, vertical = if (tall) Space.l else Space.m),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(24.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) {
@@ -229,7 +232,7 @@ private fun OptionBox(
                         Text("${i + 1}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
                     }
                 }
-                Spacer(Modifier.width(Space.l - Space.xxs))
+                Spacer(Modifier.width(Space.l))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         val rec = isRecommended(o.label)
@@ -243,11 +246,11 @@ private fun OptionBox(
                 }
             }
             AnimatedVisibility(previewing == i && o.preview.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                PreviewBox(o.preview, Modifier.padding(start = 46.dp, end = Space.l, bottom = Space.l))
+                PreviewBox(o.preview, Modifier.padding(start = OptionText, end = Space.l, bottom = Space.l))
             }
         }
         footer?.let {
-            if (options.isNotEmpty()) Hairline(start = 46.dp)
+            if (options.isNotEmpty()) Hairline(start = OptionText)
             it()
         }
     }
@@ -261,7 +264,7 @@ private fun OptionBox(
 private fun PreviewBox(text: String, modifier: Modifier = Modifier) {
     val p = palette
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.card).horizontalScroll(rememberScrollState())) {
-        Text(text, style = Mono, softWrap = false, color = p.text, modifier = Modifier.padding(Space.m + Space.xxs))
+        Text(text, style = Mono, softWrap = false, color = p.text, modifier = Modifier.padding(Space.m))
     }
 }
 
@@ -361,7 +364,7 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
                         Text(
                             if (notesOnly(q)) "加一句备注…" else "其他回答…", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
                             modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { writing[i].value = true }
-                                .padding(start = 46.dp, top = Space.m + Space.xxs, bottom = Space.m + Space.xxs),
+                                .padding(start = OptionText, top = Space.l, bottom = Space.l),
                         )
                     }
                 },
@@ -408,7 +411,7 @@ private fun Summary(questions: List<Question>, answer: (Int) -> List<String>, en
         questions.forEachIndexed { i, q ->
             if (i > 0) Hairline(start = Space.l)
             Row(
-                Modifier.fillMaxWidth().clickable(enabled = enabled) { onEdit(i) }.padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
+                Modifier.fillMaxWidth().clickable(enabled = enabled) { onEdit(i) }.padding(horizontal = Space.l, vertical = Space.l),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {

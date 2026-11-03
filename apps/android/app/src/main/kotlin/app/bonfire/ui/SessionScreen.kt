@@ -576,7 +576,7 @@ internal fun Bubble(
                 Text(
                     text, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
                     color = if (waiting) p.textSecondary else p.text,
-                    modifier = m.then(look).padding(horizontal = Space.l + Space.xxs, vertical = Space.m + Space.xxs),
+                    modifier = m.then(look).padding(horizontal = Space.l, vertical = Space.m),
                 )
             }
             if (menu == null) {
@@ -892,7 +892,7 @@ private fun Composer(
                 // 2 dp above and below: level with the keys, which take 48 dp to hit around 44 to see.
                 Box(
                     Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
-                        .padding(horizontal = Space.xl, vertical = Space.m + Space.xxs),
+                        .padding(horizontal = Space.xl, vertical = Space.m),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (text.isEmpty()) {
@@ -954,7 +954,7 @@ private fun Composer(
                     Text("清空它再发你的消息？")
                 }
             },
-            confirmButton = { TextButton(onClick = { draft = null; send(clearable) }) { Text("清空并发送") } },
+            confirmButton = { DangerButton("清空并发送", { draft = null; send(clearable) }) },
             dismissButton = { TextButton(onClick = { draft = null }) { Text("取消") } },
         )
     }

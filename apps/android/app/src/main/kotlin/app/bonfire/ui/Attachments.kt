@@ -324,7 +324,7 @@ private fun NamedImage(path: String, height: Dp) {
         r.isSuccess -> BlobImage(r.getOrThrow(), height)
         else -> Row(
             Modifier.minimumInteractiveComponentSize().clip(CircleShape).background(p.card).clickable(onClickLabel = "再试一次") { tries++ }
-                .padding(horizontal = Space.m + Space.xxs, vertical = Space.s),
+                .padding(horizontal = Space.l, vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(Icons.Rounded.BrokenImage, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
@@ -357,8 +357,8 @@ fun FileCard(a: Attachment) {
     Row(
         Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
             .clickable(enabled = !loading && src != null) { if (a.mime.startsWith("video/")) playing = true else open() }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = Space.l, vertical = Space.m),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
             if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.textSecondary)
@@ -418,7 +418,7 @@ fun NamedFiles(paths: List<String>) {
                             loading = null
                         }
                     }
-                    .padding(horizontal = Space.m + Space.xxs, vertical = Space.s),
+                    .padding(horizontal = Space.l, vertical = Space.s),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
                 if (loading == path) {

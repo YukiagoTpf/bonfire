@@ -294,7 +294,7 @@ private fun MachineRow(
         if (!first) Hairline(start = RowPadH + 32.dp)
         Row(Modifier.padding(start = RowPadH, end = RowPadH - 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Computer, null, tint = if (on) p.text else p.textTertiary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     Text(m.name, style = MaterialTheme.typography.titleSmall, color = if (on) p.text else p.textSecondary, maxLines = 1,

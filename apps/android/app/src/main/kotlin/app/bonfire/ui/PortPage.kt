@@ -88,7 +88,7 @@ fun PortChips(ports: List<Pair<Int, String>>) {
             val tint = if (down) p.textTertiary else p.textSecondary
             Row(
                 Modifier.minimumInteractiveComponentSize().clip(CircleShape).background(p.card).clickable { open = PortPage(port, path) }
-                    .padding(horizontal = Space.m + Space.xxs, vertical = Space.s),
+                    .padding(horizontal = Space.l, vertical = Space.s),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
                 Icon(if (down) Icons.Rounded.PublicOff else Icons.Rounded.Public, null, tint = tint, modifier = Modifier.size(16.dp))

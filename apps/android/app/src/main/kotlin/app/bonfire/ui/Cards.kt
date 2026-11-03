@@ -201,10 +201,10 @@ fun NeedsYouCard(
     val p = palette
     Panel(modifier.fillMaxWidth(), border = StatePalette.needsYou.dot.copy(alpha = 0.28f)) {
         Column(
-            Modifier.clickable(onClickLabel = "打开会话", onClick = onOpen).padding(Space.l + Space.xxs),
-            verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs),
+            Modifier.clickable(onClickLabel = "打开会话", onClick = onOpen).padding(Space.l),
+            verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l - Space.xxs)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 CardIconTile(ix)
                 Column(Modifier.weight(1f)) {
                     Text(cardTitle(ix, agent), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -218,7 +218,7 @@ fun NeedsYouCard(
             if (ix.permission != null) {
                 Text(
                     cardText(ix), style = Mono, maxLines = 6, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m + Space.xxs),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
                 )
                 // What "always" lets through, before anyone taps it.
                 for (g in ix.permission!!.grants) {

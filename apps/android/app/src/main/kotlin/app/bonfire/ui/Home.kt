@@ -273,7 +273,7 @@ fun SessionRow(
                     }
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             val large = largeText()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -434,7 +434,7 @@ fun ActionRow(
         if (!first) Hairline(start = RowPadH + 32.dp)
         Row(Modifier.padding(horizontal = RowPadH).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint ?: p.textSecondary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
         }

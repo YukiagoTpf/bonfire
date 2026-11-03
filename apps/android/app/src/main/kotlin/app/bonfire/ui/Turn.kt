@@ -265,7 +265,7 @@ fun TurnView(
         open[t.turn_id + w.key] = now
         if (now) scope.launch { loadItems(w.from, w.to) }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
         if (t.prompt.isNotBlank() || t.prompt_attachments.isNotEmpty()) bubble(t.prompt, null, t.prompt_attachments)
         segs.forEachIndexed { i, seg ->
             // Folded by an older hub, which did not say where they came:

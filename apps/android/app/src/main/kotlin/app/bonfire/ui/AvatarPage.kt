@@ -356,9 +356,9 @@ private fun ModeRow(
     val p = palette
     Column(Modifier.fillMaxWidth().cardSlice(first, last, p.card).selectable(mode == current, role = Role.RadioButton) { onSelect(mode) }) {
         if (!first) Hairline(start = RowTextStart)
-        Row(Modifier.padding(horizontal = RowPadH, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(44.dp)) { SessionAvatar("bonfire", "claude", "claude", "🧩", picture, mode, 40.dp) }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
                 Text(detail, style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
@@ -384,7 +384,7 @@ private fun PersonaRow(
         if (!first) Hairline(start = RowTextStart)
         Row(tap.padding(start = RowPadH, end = Space.xs).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(44.dp)) { PersonaCircle(name, picture, 40.dp) }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             when {
                 busy -> CircularProgressIndicator(Modifier.padding(end = Space.l).size(20.dp), strokeWidth = 2.dp, color = p.textTertiary)

@@ -323,7 +323,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Bottom) {
                 Box(
                     Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
-                        .padding(horizontal = Space.xl, vertical = Space.m + Space.xxs),
+                        .padding(horizontal = Space.xl, vertical = Space.m),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (prompt.isEmpty()) Text("输入首条消息", style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1)

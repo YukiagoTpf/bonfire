@@ -237,7 +237,7 @@ fun Capsule(
             .background(bg)
             .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick)
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
-            .padding(horizontal = Space.l + Space.xxs),
+            .padding(horizontal = Space.l),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -488,7 +488,7 @@ fun PageHeader(
         }
         if (leading != null) {
             leading()
-            Spacer(Modifier.width(Space.m + Space.xxs))
+            Spacer(Modifier.width(Space.m))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -522,7 +522,7 @@ fun DangerMenuItem(text: String, icon: ImageVector, enabled: Boolean = true, onC
 fun Tag(text: String, color: Color = palette.textSecondary, fill: Color = palette.chip) {
     Text(
         text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1,
-        modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).background(fill).padding(horizontal = 6.dp, vertical = 1.dp),
+        modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).background(fill).padding(horizontal = Space.s, vertical = Space.xxs),
     )
 }
 
@@ -541,7 +541,7 @@ fun WellField(
     val p = palette
     Box(
         modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.control)).background(p.well)
-            .padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
+            .padding(horizontal = Space.l, vertical = Space.m),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = p.textTertiary)

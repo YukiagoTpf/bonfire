@@ -148,7 +148,7 @@ fun NowScreen(
                             onOpen = { onOpen(h.account.hubId, ix.session.key()) },
                             emphasized = i == 0,
                             modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy())
-                                .padding(bottom = Space.m + Space.xxs),
+                                .padding(bottom = Space.m),
                         )
                     }
                 }

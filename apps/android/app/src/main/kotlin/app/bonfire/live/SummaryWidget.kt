@@ -102,8 +102,8 @@ class SummaryWidget : GlanceAppWidget() {
 
     /**
      * One session: the dot, the title, and on the right the machine. As in
-     * the app's list, only "needs you" is written out, and finished unseen
-     * is bold.
+     * the app's list, only "needs you" is written out; finished unseen is
+     * told by its dot, not by bold (docs/ui-guidelines.md 3.2).
      */
     @Composable
     private fun Session(ctx: Context, e: SummaryEntry) {
@@ -116,7 +116,6 @@ class SummaryWidget : GlanceAppWidget() {
             Spacer(GlanceModifier.width(10.dp))
             Text(e.title, maxLines = 1, modifier = GlanceModifier.defaultWeight(), style = TextStyle(
                 fontSize = 14.sp, color = GlanceTheme.colors.onSurface,
-                fontWeight = if (e.state == "unread") FontWeight.Bold else FontWeight.Normal,
             ))
             Spacer(GlanceModifier.width(8.dp))
             if (e.state == "needs_you") {

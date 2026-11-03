@@ -165,10 +165,9 @@ struct NewSessionSheet: View {
     private var bottom: some View {
         VStack(spacing: 10) {
             if let error {
-                Label(error, systemImage: "exclamationmark.circle.fill")
-                    .font(.footnote).foregroundStyle(StateTone.needsYou.text)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .glassEffect(.regular, in: .capsule)
+                NoticeLine(kind: .error, text: error)
+                    .font(.footnote)
+                    .noticeSurface()
                     .transition(.blurReplace)
             }
             VStack(spacing: 0) {
@@ -342,7 +341,7 @@ struct NewSessionSheet: View {
                 }
             } label: {
                 OptionChip(symbol: p?.symbol ?? "hand.raised", text: p?.name ?? "Permissions", chosen: p != nil,
-                           tint: p?.loud == true ? .ember : nil)
+                           tint: p?.loud == true ? .warning : nil)
             }
         }
     }

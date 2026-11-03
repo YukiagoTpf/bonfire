@@ -26,8 +26,7 @@ struct EmojiSheet: View {
                         header(s)
                         // At the top: the half-high sheet shows it.
                         if let error {
-                            Label(error, systemImage: "exclamationmark.circle")
-                                .font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                            NoticeLine(kind: .error, text: error).font(.footnote)
                                 .transition(.opacity)
                         }
                     }
@@ -44,7 +43,7 @@ struct EmojiSheet: View {
                         }
                     } footer: {
                         if let notOne {
-                            Text(notOne).foregroundStyle(StateTone.needsYou.text)
+                            Text(notOne).foregroundStyle(Color.danger)
                         } else {
                             Text("自己选的，agent 不再改；选「让 agent 挑」还给它。几台设备看到的一样。")
                         }

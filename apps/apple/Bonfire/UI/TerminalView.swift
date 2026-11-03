@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-private let termBG = Color(hex: 0x1E1E1E)
-private let termFG = Color(hex: 0xD4D4D4)
+private let termBG = Color.terminalBackground
+private let termFG = Color.terminalText
 /// Font size when driving; the grid follows the screen at this size.
 private let driveFont: CGFloat = 13
 private let minFont: CGFloat = 6
@@ -115,18 +115,20 @@ struct TerminalView: View {
         default: note ?? model.error
         }
         if let text {
-            HStack(spacing: 10) {
-                Text(text).font(.footnote).foregroundStyle(StateTone.working.text)
-                if model.mode == .busy {
-                    Button("强制接管") { takeOver(force: true) }.buttonStyle(.glass).controlSize(.small)
-                } else if model.mode == .ended && model.reason != "session_gone" {
-                    Button("重新连接") { Task { await model.reopen() } }.buttonStyle(.glass).controlSize(.small)
-                }
+            // One notice line (docs/ui-guidelines.md 5.10), its one action at the end.
+            let action: NoticeAction? = if model.mode == .busy {
+                NoticeAction(label: "强制接管终端", symbol: "keyboard") { takeOver(force: true) }
+            } else if model.mode == .ended && model.reason != "session_gone" {
+                NoticeAction(label: "重新连接终端") { Task { await model.reopen() } }
+            } else {
+                nil
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.top, 4)
-            .transition(.blurReplace)
+            NoticeLine(kind: model.mode == .ended || model.mode == .unsupported || model.mode == .busy ? .info : .warning,
+                       text: text, action: action)
+                .font(.footnote)
+                .noticeSurface()
+                .padding(.horizontal, 12).padding(.top, 4)
+                .transition(.blurReplace)
         }
     }
 }

@@ -29,8 +29,7 @@ struct InteractionPanel: View {
             Button("交给电脑处理") { answer(.with { $0.handBack = .init() }) }
                 .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).disabled(busy)
             if let error {
-                Label(error, systemImage: "exclamationmark.circle.fill")
-                    .font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                NoticeLine(kind: .error, text: error).font(.footnote)
                     .transition(.blurReplace)
             }
         }
@@ -234,6 +233,8 @@ private struct QuestionsForm: View {
             if page > 0 {
                 Button("上一题", systemImage: "chevron.left") { go(page - 1) }
                     .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).disabled(busy)
+                    .frame(width: 44, height: 44).contentShape(.rect)
+                    .padding(.vertical, -12).padding(.leading, -14)
             }
             // "1/3 · 骨架": where in the questions, and what this one is about.
             Text(page < questions.count ? progressLabel(page) : "看一下再提交")

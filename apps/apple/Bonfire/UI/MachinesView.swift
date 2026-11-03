@@ -68,7 +68,7 @@ struct MachinesView: View {
                         Label("App 更新", systemImage: "arrow.down.circle")
                         Spacer()
                         if let o = updates.offer {
-                            Text("有新版本 \(o.build)").font(.subheadline).foregroundStyle(StateTone.unread.text)
+                            Text("有新版本 \(o.build)").font(.subheadline).foregroundStyle(.tint)
                         } else {
                             Text("build \(Updates.build)").font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -259,7 +259,7 @@ private struct MachineRow: View {
                         .layoutPriority(1)
                     if !stale {
                         if !m.online { Tag("离线") }
-                        if m.isBehind() { Tag("旧版", color: StateTone.working.text) }
+                        if m.isBehind() { Tag("旧版", color: .warning) }
                     }
                     Spacer(minLength: 4)
                     if !stale {
@@ -297,7 +297,7 @@ func envTag(_ e: Bonfire_V1_Env) -> (String, Color)? {
     switch e.status {
     case .hostDown: return ("\(label) 没在运行", .secondary)
     case .sleeping: return ("\(label) 休眠", .secondary)
-    case .error: return ("\(label) 出错", StateTone.needsYou.text)
+    case .error: return ("\(label) 出错", .danger)
     default: return e.envID == "native" ? nil : (label, .secondary)
     }
 }

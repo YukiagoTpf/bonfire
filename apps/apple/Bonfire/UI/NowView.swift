@@ -125,12 +125,16 @@ struct NowView: View {
                 }
             }
         }
+        // A notice line, not an amber row (docs/ui-guidelines.md 4.6, 5.10):
+        // a tap goes to what fixes it.
         ForEach(hubs.hubs) { h in
-            if let msg = rejection(h) {
+            if let r = rejection(h) {
                 Section {
-                    Label(msg, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline).foregroundStyle(StateTone.working.text)
-                        .listRowBackground(StateTone.working.tint)
+                    Button(action: r.fix) {
+                        NoticeLine(kind: .warning, text: r.text, goes: true).font(.subheadline)
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityHint(r.hint)
                 }
             }
         }
@@ -158,14 +162,16 @@ struct NowView: View {
         return n > 0 ? "\(h.name) 连不上，那边 \(n) 台电脑的会话没算进来" : "\(h.name) 连不上"
     }
 
-    /// What needs doing about a hub that turned this device away.
-    private func rejection(_ h: Hub) -> String? {
+    /// What needs doing about a hub that turned this device away, and the
+    /// way to do it: pair again, or update the app (docs/ui-guidelines.md 5.4).
+    private func rejection(_ h: Hub) -> (text: String, hint: String, fix: () -> Void)? {
         guard case .rejected(let code) = h.status else { return nil }
+        let pair = "打开配对", update = "打开 App 更新"
         switch code {
-        case CloseCode.auth: return "\(h.name) 不认这台设备了，请重新配对"
-        case CloseCode.replaced: return "\(h.name)：这台设备在别处登录了"
-        case CloseCode.version: return "\(h.name) 的版本和 App 不兼容，请升级"
-        default: return "\(h.name) 拒绝了连接（\(code)）"
+        case CloseCode.version: return ("\(h.name) 的版本和 App 对不上，更新 App 试试", update, actions.updates)
+        case CloseCode.replaced: return ("\(h.name)：这台设备在别处登录了，重新配对再用", pair, actions.addHub)
+        case CloseCode.auth, CloseCode.revoked: return ("\(h.name) 不认这台设备了，重新配对再用", pair, actions.addHub)
+        default: return ("\(h.name) 拒绝了连接，重新配对试试", pair, actions.addHub)
         }
     }
 

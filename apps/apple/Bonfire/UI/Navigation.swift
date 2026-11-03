@@ -160,7 +160,7 @@ struct TabPage<Root: View>: View {
             }
         case .starting(let id):
             if let st = starting(id) {
-                StartingView(starting: st) { nav.close(r) }
+                StartingView(starting: st)
                     .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
             }
         case .avatars:

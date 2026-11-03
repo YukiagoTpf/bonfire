@@ -103,7 +103,7 @@ struct UpdateSheet: View {
                         .disabled(installing)
                     } footer: {
                         if let error {
-                            Text(error).foregroundStyle(StateTone.needsYou.text)
+                            Text(error).foregroundStyle(Color.danger)
                         } else {
                             Text("系统会先问一句，装好后 Bonfire 自己重开，配对和设置都在。")
                         }

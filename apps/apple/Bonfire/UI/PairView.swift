@@ -72,7 +72,7 @@ struct PairView: View {
             }
             if let error {
                 Section {
-                    Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(StateTone.needsYou.text)
+                    NoticeLine(kind: .error, text: error)
                 }
             }
         }

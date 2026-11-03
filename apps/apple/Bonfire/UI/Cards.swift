@@ -197,7 +197,7 @@ struct NeedsYouCard: View {
                 }
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                NoticeLine(kind: .error, text: error).font(.footnote)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }

@@ -54,7 +54,6 @@ final class Starting {
 /// The page of a session being started.
 struct StartingView: View {
     let starting: Starting
-    let onClose: () -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -72,13 +71,9 @@ struct StartingView: View {
             }
             .defaultScrollAnchor(.bottom)
             VStack(alignment: .leading, spacing: 10) {
+                // No close button: the page has Back (docs/ui-guidelines.md 1.1).
                 if let e = starting.error {
-                    HStack {
-                        Label(e, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline).foregroundStyle(StateTone.needsYou.text)
-                        Spacer()
-                        Button("关闭", action: onClose)
-                    }
+                    NoticeLine(kind: .error, text: e).font(.subheadline)
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)

@@ -262,7 +262,7 @@ struct TurnView<B: View>: View {
             if running && !live.isEmpty { LiveWords(text: live) }
             if running { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
-                Tag("被中断", color: StateTone.needsYou.text, fill: StateTone.needsYou.tint)
+                Tag("被中断")
             }
             if !running {
                 Summary(turn: t, cwd: cwd) { kind in
@@ -370,14 +370,16 @@ private struct Words: View {
 }
 
 /// Under an answer: copy, share, quote it in a reply (docs/ui-polish.md U3).
+/// Small icons, each a 44-point tap (docs/ui-guidelines.md 2.2), named for
+/// what they do to the answer (1.2).
 private struct AnswerActions: View {
     let text: String
     let onQuote: (String) -> Void
     @State private var copied = 0
 
     var body: some View {
-        HStack(spacing: 18) {
-            Button("复制", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
+        HStack(spacing: 0) {
+            Button("复制这段回答", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
                 UIPasteboard.general.string = text
                 copied += 1
                 Task {
@@ -386,12 +388,19 @@ private struct AnswerActions: View {
                 }
             }
             .contentTransition(.symbolEffect(.replace))
-            ShareLink(item: text) { Label("分享", systemImage: "square.and.arrow.up") }
-            Button("引用回复", systemImage: "quote.bubble") { onQuote(text) }
+            .frame(width: 44, height: 44).contentShape(.rect)
+            ShareLink(item: text) {
+                Label("分享这段回答", systemImage: "square.and.arrow.up")
+                    .frame(width: 44, height: 44).contentShape(.rect)
+            }
+            Button("引用这段回答", systemImage: "quote.bubble") { onQuote(text) }
+                .frame(width: 44, height: 44).contentShape(.rect)
         }
+        // The icons line up with the answer's text, not their tap areas.
+        .padding(.leading, -13)
         .labelStyle(.iconOnly)
         .font(.footnote)
-        .foregroundStyle(.tertiary)
+        .foregroundStyle(.secondary)
         .buttonStyle(.borderless)
         .sensoryFeedback(.success, trigger: copied) { _, new in new > 0 }
         .animation(.snappy, value: copied)
@@ -508,7 +517,7 @@ private struct ToolCall: View {
                 Text(use.toolInput).font(.mono).foregroundStyle(.secondary).lineLimit(12)
             }
             if showResult, let r = result, !r.text.isEmpty {
-                Text(r.text).font(.mono).foregroundStyle(failed ? StateTone.needsYou.text : .secondary).lineLimit(open ? 40 : 6)
+                Text(r.text).font(.mono).foregroundStyle(failed ? Color.danger : .secondary).lineLimit(open ? 40 : 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
@@ -531,7 +540,7 @@ private struct StepItem: View {
                 .font(.footnote).foregroundStyle(.secondary)
         case .toolResult:
             if !it.text.isEmpty {
-                Text(it.text).font(.mono).foregroundStyle(it.isError ? StateTone.needsYou.text : .secondary).lineLimit(6)
+                Text(it.text).font(.mono).foregroundStyle(it.isError ? Color.danger : .secondary).lineLimit(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))

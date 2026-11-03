@@ -20,7 +20,8 @@ struct CodeBlock: View {
             HStack {
                 Text(language).font(.caption.monospaced())
                 Spacer()
-                Button("复制", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
+                // A small icon, a 44-point tap (docs/ui-guidelines.md 2.2).
+                Button("复制代码", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
                     UIPasteboard.general.string = code
                     copied += 1
                     Task {
@@ -32,10 +33,11 @@ struct CodeBlock: View {
                 .contentTransition(.symbolEffect(.replace))
                 .buttonStyle(.borderless)
                 .font(.caption)
+                .frame(width: 44, height: 44).contentShape(.rect)
                 .sensoryFeedback(.success, trigger: copied) { _, new in new > 0 }
             }
             .foregroundStyle(.secondary)
-            .padding(.leading, 12).padding(.trailing, 8).padding(.top, 6)
+            .padding(.leading, 12).padding(.vertical, -8)
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
@@ -100,13 +102,13 @@ struct DiffView: View {
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(sign == "+" ? "+" : sign == "-" ? "−" : " ")
-                    .foregroundStyle(sign == "+" ? Color.green : sign == "-" ? Color.red : Color.secondary)
+                    .foregroundStyle(sign == "+" ? Color.diffAdded : sign == "-" ? Color.diffRemoved : Color.secondary)
                 Text(l.count > 1 ? String(l.dropFirst()) : " ").fixedSize()
                     .foregroundStyle(sign == " " ? Color.secondary : Color.primary)
             }
             .padding(.leading, 10).padding(.trailing, 12)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .background(sign == "+" ? Color.green.opacity(0.14) : sign == "-" ? Color.red.opacity(0.14) : .clear)
+            .background(sign == "+" ? Color.diffAdded.opacity(0.14) : sign == "-" ? Color.diffRemoved.opacity(0.14) : .clear)
         }
     }
 }
@@ -209,8 +211,8 @@ private struct ChangeRow: View {
             Spacer(minLength: 6)
             if file.linesAdded + file.linesRemoved > 0 {
                 HStack(spacing: 4) {
-                    Text("+\(file.linesAdded)").foregroundStyle(.green)
-                    Text("−\(file.linesRemoved)").foregroundStyle(.red)
+                    Text("+\(file.linesAdded)").foregroundStyle(Color.diffAdded)
+                    Text("−\(file.linesRemoved)").foregroundStyle(Color.diffRemoved)
                 }
                 .font(.caption.monospacedDigit())
             }
@@ -228,8 +230,8 @@ private struct ChangeRow: View {
 
     private var tint: Color {
         switch file.status {
-        case "added", "untracked": .green
-        case "deleted": .red
+        case "added", "untracked": .diffAdded
+        case "deleted": .diffRemoved
         default: .secondary
         }
     }

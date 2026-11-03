@@ -97,8 +97,8 @@ struct SessionItem: View {
         .openHighlight(nav.wide && nav.detail == route)
         .swipeActions(edge: .leading) {
             if item.state == .unread {
+                // The system's grey: the state's green is for the state (4.3).
                 Button("已看", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
-                    .tint(StateTone.unread.dot)
             }
         }
         .contextMenu {

@@ -80,6 +80,184 @@ struct FlowLayout: Layout {
     }
 }
 
+// MARK: - Notice line
+
+/// What a notice line says (docs/ui-guidelines.md 5.10).
+enum NoticeKind: Equatable {
+    case error, warning, info
+    /// Done: says so for a moment.
+    case success
+    /// Under way: a spinner.
+    case progress
+}
+
+/// A notice's one control at the end: retry, or another way on.
+struct NoticeAction {
+    /// What VoiceOver calls it: "重试连接", "强制接管终端".
+    let label: String
+    var symbol = "arrow.clockwise"
+    let run: () -> Void
+}
+
+/// One line of feedback (docs/ui-guidelines.md 5.10): a small icon (a red
+/// triangle for an error, an amber one for a warning, a grey "i" for a
+/// note), one sentence of up to three lines, and at most one control at
+/// the end: an icon to retry, or "›" when the whole line goes somewhere.
+/// The surface is the caller's: a list row, or `noticeSurface()` above the
+/// content.
+struct NoticeLine: View {
+    let kind: NoticeKind
+    let text: String
+    var action: NoticeAction?
+    /// The whole line opens something: shows "›".
+    var goes = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            icon.frame(minWidth: 18)
+            Text(text)
+                .foregroundStyle(kind == .error || kind == .warning ? .primary : .secondary)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let action {
+                Button(action.label, systemImage: action.symbol, action: action.run)
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+                    .buttonStyle(.plain)
+            } else if goes {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 32)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(spoken)
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch kind {
+        case .error: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.danger)
+        case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warning)
+        case .info: Image(systemName: "info.circle").foregroundStyle(.secondary)
+        case .success: Image(systemName: "checkmark").foregroundStyle(.secondary)
+        case .progress: ProgressView().controlSize(.small)
+        }
+    }
+
+    /// The kind said first for the ones that matter: the icon alone says it
+    /// on screen.
+    private var spoken: String {
+        switch kind {
+        case .error: "出错：" + text
+        case .warning: "提醒：" + text
+        default: text
+        }
+    }
+}
+
+extension View {
+    /// A notice line floating over a page: plain glass, as the bars around
+    /// it (docs/ui-guidelines.md 4.6: no red or amber fill).
+    func noticeSurface() -> some View {
+        padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
+            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    }
+}
+
+/// A page's one line of feedback (docs/ui-polish.md §5, the user's
+/// decisions): what was done shows for about two seconds; what is under
+/// way shows with a spinner until it ends; an error stays until it is
+/// tapped away or the next thing is done. Each new notice takes the place
+/// of the one before.
+@Observable
+final class NoticeBoard {
+    struct Notice: Identifiable {
+        let id = UUID()
+        let kind: NoticeKind
+        let text: String
+        var action: NoticeAction?
+    }
+
+    private(set) var current: Notice?
+
+    /// For animations: changes whenever the notice does.
+    var shape: String { current.map { "\($0.id)" } ?? "" }
+
+    /// Something done: gone after a moment.
+    func done(_ text: String) {
+        let n = Notice(kind: .success, text: text)
+        current = n
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if current?.id == n.id { current = nil }
+        }
+    }
+
+    /// Something that did not work: stays.
+    func fail(_ text: String, action: NoticeAction? = nil) {
+        current = Notice(kind: .error, text: text, action: action)
+    }
+
+    func warn(_ text: String, action: NoticeAction? = nil) {
+        current = Notice(kind: .warning, text: text, action: action)
+    }
+
+    /// Runs `work` with "text" and a spinner showing; its answer, nil for
+    /// done, else why not, then says how it went: `done`, or the failure
+    /// put after `failed` ("没压缩成：…").
+    func run(_ text: String, done: String?, failed: String, _ work: () async -> String?) async {
+        let n = Notice(kind: .progress, text: text)
+        current = n
+        let why = await work()
+        // A failure shows even over what came meanwhile; success only in
+        // its own place.
+        if let why {
+            fail(failed + "：" + why)
+            return
+        }
+        guard current?.id == n.id else { return }
+        if let done { self.done(done) } else { current = nil }
+    }
+
+    /// The user went on to something else, or tapped it away.
+    func clear() { current = nil }
+}
+
+// MARK: - Errors in words
+
+/// Why something failed, in a few plain words; nil when the system's own
+/// words are all there is (docs/ui-guidelines.md 5.4: no made-up causes,
+/// no raw technical text).
+func plainReason(_ error: Error) -> String? {
+    switch error {
+    case let e as HubError:
+        // The hub's and the app's own messages are written for people;
+        // internal ones are not.
+        return e.code == "internal" || e.message.isEmpty ? nil : e.message
+    case let e as PairingError:
+        return e.message
+    case let e as URLError:
+        switch e.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff: return "网络不通"
+        case .timedOut: return "等了太久没有回应"
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return "连不上"
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+             .serverCertificateHasUnknownRoot, .secureConnectionFailed: return "证书不对"
+        default: return nil
+        }
+    default:
+        return nil
+    }
+}
+
+/// "没传上 GLM 的人设图：网络不通" when the cause is known; else what failed
+/// and what to do, "没传上 GLM 的人设图，再试一次".
+func failure(_ what: String, _ error: Error, next: String = "再试一次") -> String {
+    plainReason(error).map { "\(what)：\($0)" } ?? "\(what)，\(next)"
+}
+
 extension View {
     /// Tints a prominent button: ink for the usual choice, a state's red to stop.
     func answerStyle(primary: Bool) -> some View {

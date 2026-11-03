@@ -38,7 +38,7 @@ final class Personas {
     /// The image of a session's persona, if its family has one and it is
     /// on this phone; fetched if not.
     func image(for s: SessionSummary, hubId: String) -> UIImage? {
-        guard let f = PersonaFamilies.family(model: s.model, agent: s.agent), let found = persona(f, hubId: hubId) else { return nil }
+        guard let found = persona(PersonaFamilies.family(model: s.model, agent: s.agent), hubId: hubId) else { return nil }
         return image(found.persona, of: found.hub)
     }
 

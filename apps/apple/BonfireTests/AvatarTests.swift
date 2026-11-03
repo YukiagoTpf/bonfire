@@ -5,69 +5,105 @@ import UIKit
 @testable import Bonfire
 
 struct AvatarTests {
-    // docs/protocol.md §5.3.
+    // docs/protocol.md §5.3; the same cases as the Android app's
+    // (AvatarsTest.kt), then a few more.
     @Test(arguments: [
-        ("claude-opus-5-5[1m]", "claude", "claude"),
-        ("Claude-Sonnet-4-5", "", "claude"),
-        ("opus", "", "claude"),
-        ("haiku-4-5", "", "claude"),
-        ("gpt-5.5-codex", "codex", "gpt"),
-        ("chatgpt-4o-latest", "", "gpt"),
-        ("codex-mini-latest", "", "gpt"),
-        ("o3", "", "gpt"),
-        ("o4-mini", "", "gpt"),
-        ("deepseek-v4-pro", "pi", "deepseek"),
-        ("deepseek/deepseek-v4-pro", "pi", "deepseek"),
-        ("openai/gpt-5", "pi", "gpt"),
-        ("openrouter/qwen3-coder", "pi", "qwen"),
-        ("qwq-32b", "pi", "qwen"),
-        ("gemma-3-27b", "pi", "gemini"),
-        ("gemini-3-pro", "pi", "gemini"),
-        ("kimi-k2", "pi", "kimi"),
-        ("chatglm-6b", "pi", "glm"),
-        ("glm-4.6", "pi", "glm"),
-        ("grok-4", "pi", "grok"),
-        ("devstral-small", "pi", "mistral"),
-        ("llama-4-maverick", "pi", "llama"),
-        ("minimax-m2", "pi", "minimax"),
-        // The provider counts when the name does not tell.
-        ("moonshot/k2", "pi", "kimi"),
-        ("moonshotai/k2", "pi", "kimi"),
-        ("anthropic/some-model", "pi", "claude"),
-        ("openai/some-model", "pi", "gpt"),
-        ("google/some-model", "pi", "gemini"),
-        // Several providers: the name is the last part; the providers
-        // count nearest first.
-        ("openrouter/anthropic/claude-sonnet-4-5", "pi", "claude"),
-        ("openrouter/anthropic/some-model", "pi", "claude"),
-        ("openrouter/moonshotai/k2", "pi", "kimi"),
-        ("openai/anthropic/some-model", "pi", "claude"),
-        // Then the agent.
-        ("", "claude", "claude"),
-        ("", "codex", "gpt"),
-        ("mystery-1", "claude", "claude"),
+        ("claude-opus-5-5[1m]", "claude"),
+        ("Claude-Sonnet-4", "claude"),
+        ("opus", "claude"),
+        ("haiku", "claude"),
+        ("gpt-5.5-codex", "gpt"),
+        ("chatgpt-4o-latest", "gpt"),
+        ("codex-mini", "gpt"),
+        ("o3", "gpt"),
+        ("o4-mini", "gpt"),
+        ("deepseek/deepseek-v4-pro", "deepseek"),
+        ("deepseek-chat", "deepseek"),
+        ("gemini-3-pro", "gemini"),
+        ("google/gemma-3", "gemini"),
+        ("kimi-k2", "kimi"),
+        ("moonshot-v1-8k", "kimi"),
+        ("qwen3-coder", "qwen"),
+        ("qwq-32b", "qwen"),
+        ("glm-4.6", "glm"),
+        ("chatglm3", "glm"),
+        ("grok-4", "grok"),
+        ("mistral-large", "mistral"),
+        ("devstral-small", "mistral"),
+        ("llama-4-maverick", "llama"),
+        ("MiniMax-M2", "minimax"),
+        // OpenRouter's names: the provider goes first.
+        ("openai/gpt-5", "gpt"),
+        ("openrouter/qwen/qwen3-max", "qwen"),
+        // More.
+        ("  Claude-Opus-5-5 [1m] ", "claude"),
+        ("pixtral-large", "mistral"),
+        ("seed-oss-36b", "doubao"),
+        ("openrouter/anthropic/claude-sonnet-4-5", "claude"),
     ])
-    func familyByModel(model: String, agent: String, family: String) {
-        #expect(PersonaFamilies.family(model: model, agent: agent) == family)
+    func familyByModel(model: String, family: String) {
+        #expect(PersonaFamilies.family(model: model, agent: "pi") == family)
     }
 
-    @Test func noFamily() {
-        #expect(PersonaFamilies.family(model: "", agent: "pi") == nil)
-        #expect(PersonaFamilies.family(model: "mystery-1", agent: "pi") == nil)
-        // "o" and a letter is no GPT.
-        #expect(PersonaFamilies.family(model: "olmo-2", agent: "pi") == nil)
-        #expect(PersonaFamilies.family(model: "acme/mystery", agent: "pi") == nil)
+    @Test func familyByProviderThenAgent() {
+        // The model's name says nothing; the provider does, nearest first.
+        #expect(PersonaFamilies.family(model: "moonshot/k2", agent: "pi") == "kimi")
+        #expect(PersonaFamilies.family(model: "moonshotai/k2", agent: "pi") == "kimi")
+        #expect(PersonaFamilies.family(model: "anthropic/next", agent: "pi") == "claude")
+        #expect(PersonaFamilies.family(model: "openai/next", agent: "pi") == "gpt")
+        #expect(PersonaFamilies.family(model: "google/next", agent: "pi") == "gemini")
+        #expect(PersonaFamilies.family(model: "openrouter/anthropic/next", agent: "pi") == "claude")
+        #expect(PersonaFamilies.family(model: "openai/anthropic/next", agent: "pi") == "claude")
+        #expect(PersonaFamilies.family(model: "openrouter/moonshotai/k2", agent: "pi") == "kimi")
+        // No model yet: the agent.
+        #expect(PersonaFamilies.family(model: "", agent: "claude") == "claude")
+        #expect(PersonaFamilies.family(model: "default", agent: "claude") == "claude")
+        #expect(PersonaFamilies.family(model: "", agent: "codex") == "gpt")
+        #expect(PersonaFamilies.family(model: "", agent: "pi") == "other")
+        // A model no rule knows is not taken for Claude, even in Claude
+        // Code: it is a harness that runs any model through a gateway.
+        #expect(PersonaFamilies.family(model: "some-gateway-model", agent: "claude") == "other")
+        #expect(PersonaFamilies.family(model: "local/my-model", agent: "pi") == "other")
+        // "o" alone is not OpenAI's.
+        #expect(PersonaFamilies.family(model: "olmo-2", agent: "pi") == "other")
+        #expect(PersonaFamilies.family(model: "ep-x", agent: "pi") == "other")
+    }
+
+    @Test(arguments: [
+        ("deepseek/deepseek-v4-pro", "deepseek"),
+        ("us.anthropic.claude-sonnet-4-5-20250929-v1:0", "claude"),
+        ("ep-20250101123456-abcde", "doubao"),
+        ("doubao-seed-1-6", "doubao"),
+        ("codegeex-4", "glm"),
+        ("abab6.5s-chat", "minimax"),
+        ("codellama-70b", "llama"),
+        ("MiniMax-M2", "minimax"),
+        ("ministral-8b", "mistral"),
+        ("opusplan", "claude"),
+        // A vendor's word anywhere, in the table's order.
+        ("my-zhipu-model", "glm"),
+        ("x.openai.y", "gpt"),
+    ])
+    func familiesSeenThroughGateways(model: String, family: String) {
+        #expect(PersonaFamilies.family(model: model, agent: "claude") == family)
     }
 
     @Test func familyNames() {
+        #expect(PersonaFamilies.name("claude") == "Claude")
         #expect(PersonaFamilies.name("gpt") == "GPT")
         #expect(PersonaFamilies.name("deepseek") == "DeepSeek")
-        #expect(PersonaFamilies.name("test") == "test")
+        #expect(PersonaFamilies.name("minimax") == "MiniMax")
+        #expect(PersonaFamilies.name("doubao") == "豆包")
+        #expect(PersonaFamilies.name("other") == "其它模型")
+        #expect(PersonaFamilies.name("my-model") == "my-model")
+        // On a family's circle: its name; "other" by the model's own.
         #expect(PersonaFamilies.label(model: "claude-opus-5-5", agent: "claude") == "Claude")
-        #expect(PersonaFamilies.label(model: "acme/mystery-1", agent: "pi") == "mystery-1")
-        #expect(PersonaFamilies.label(model: "", agent: "pi") == "Pi")
-        // Every family offered at first is one of the table's.
+        #expect(PersonaFamilies.label(model: "acme/mystery-1[1m]", agent: "pi") == "mystery-1")
+        #expect(PersonaFamilies.label(model: "", agent: "pi") == "其它模型")
+        // Every family offered at first is one of the table's, and a key the hub takes.
         #expect(PersonaFamilies.common.allSatisfy { f in PersonaFamilies.table.contains { $0.family == f } })
+        #expect(PersonaFamilies.common.allSatisfy(PersonaFamilies.isValidKey))
+        #expect(PersonaFamilies.isValidKey(PersonaFamilies.other))
     }
 
     @Test func familyKeys() {

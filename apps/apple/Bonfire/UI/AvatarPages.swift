@@ -237,7 +237,7 @@ struct AvatarSettings: View {
             Button("添加", action: addFamily)
             Button("取消", role: .cancel) { newFamily = "" }
         } message: {
-            Text("家族名：小写字母或数字开头，可以有 . _ -，最长 32 个字符。会话的模型名对上这个家族时用它的图。")
+            Text("家族名：小写字母或数字开头，可以有 . _ -，最长 32 个字符，比如 mistral、llama、minimax、doubao。填 other 是给认不出的模型用的图。")
         }
         .alert("没成功", isPresented: Binding { error != nil } set: { if !$0 { error = nil } }) {
             Button("好", role: .cancel) {}
@@ -256,7 +256,7 @@ struct AvatarSettings: View {
         return HStack(spacing: 24) {
             ForEach(examples.indices, id: \.self) { i in
                 let e = examples[i]
-                let family = PersonaFamilies.family(model: e.model, agent: e.agent) ?? ""
+                let family = PersonaFamilies.family(model: e.model, agent: e.agent)
                 let image = personas?.persona(family, hubId: hubs.hubs.first?.id ?? "")
                     .flatMap { personas?.image($0.persona, of: $0.hub) }
                 SessionAvatar(project: e.project, emoji: e.emoji, agent: e.agent, model: e.model,
@@ -298,10 +298,13 @@ struct AvatarSettings: View {
         return "只有 owner 设备能导入、换和删除。" + kept
     }
 
-    /// The common families, then the hub's others, then those added here.
+    /// The common families, then the hub's others ("other" last), then
+    /// those added here.
     private func families(_ h: Hub) -> [String] {
+        let other = PersonaFamilies.other
+        let theirs = h.personas.keys.sorted { a, b in (a == other) != (b == other) ? b == other : a < b }
         var out = PersonaFamilies.common
-        for f in h.personas.keys.sorted() + (added[h.id] ?? []) where !out.contains(f) { out.append(f) }
+        for f in theirs + (added[h.id] ?? []) where !out.contains(f) { out.append(f) }
         return out
     }
 

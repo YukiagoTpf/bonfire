@@ -15,7 +15,8 @@ enum AvatarMode: String, CaseIterable {
 /// app's.
 enum PersonaFamilies {
     /// Beginnings of model names, top to bottom: the first that fits wins.
-    /// "o" and a digit (o3, o4-mini) is GPT's too, checked apart.
+    /// "o" and a digit (o3, o4-mini) is GPT's too, and a Volcengine
+    /// endpoint ("ep-" and a digit) Doubao's, checked apart.
     static let table: [(family: String, prefixes: [String])] = [
         ("claude", ["claude", "opus", "sonnet", "haiku"]),
         ("gpt", ["gpt", "chatgpt", "codex"]),
@@ -23,15 +24,28 @@ enum PersonaFamilies {
         ("gemini", ["gemini", "gemma"]),
         ("kimi", ["kimi", "moonshot"]),
         ("qwen", ["qwen", "qwq"]),
-        ("glm", ["glm", "chatglm"]),
+        ("glm", ["glm", "chatglm", "codegeex"]),
         ("grok", ["grok"]),
-        ("mistral", ["mistral", "codestral", "devstral", "magistral"]),
-        ("llama", ["llama"]),
-        ("minimax", ["minimax"]),
+        ("mistral", ["mistral", "codestral", "devstral", "magistral", "ministral", "pixtral"]),
+        ("llama", ["llama", "codellama"]),
+        ("minimax", ["minimax", "abab"]),
+        ("doubao", ["doubao", "seed"]),
     ]
 
     /// Providers named after their company, not their models.
     private static let providers = ["anthropic": "claude", "openai": "gpt", "google": "gemini"]
+
+    /// Vendors' words looked for anywhere in a name nothing else knew
+    /// (Bedrock's "us.anthropic.claude-…"), in this order.
+    private static let words: [(word: String, family: String)] = [
+        ("claude", "claude"), ("anthropic", "claude"), ("gpt", "gpt"), ("openai", "gpt"),
+        ("deepseek", "deepseek"), ("gemini", "gemini"), ("kimi", "kimi"), ("moonshot", "kimi"),
+        ("qwen", "qwen"), ("glm", "glm"), ("zhipu", "glm"), ("grok", "grok"), ("minimax", "minimax"),
+        ("mistral", "mistral"), ("llama", "llama"), ("doubao", "doubao"),
+    ]
+
+    /// The family of models no rule knows; it may have a picture too.
+    static let other = "other"
 
     /// What the settings offer before anything is imported.
     static let common = ["claude", "gpt", "deepseek", "gemini", "kimi", "qwen", "glm", "grok"]
@@ -39,52 +53,69 @@ enum PersonaFamilies {
     private static let names = [
         "claude": "Claude", "gpt": "GPT", "deepseek": "DeepSeek", "gemini": "Gemini", "kimi": "Kimi",
         "qwen": "Qwen", "glm": "GLM", "grok": "Grok", "mistral": "Mistral", "llama": "Llama", "minimax": "MiniMax",
+        "doubao": "豆包", other: "其它模型",
     ]
 
-    /// A session's family by its model ("claude-opus-5-5[1m]",
-    /// "deepseek/deepseek-v4-pro"), else by its agent; nil when neither
-    /// tells.
-    static func family(model: String, agent: String) -> String? {
-        var m = model.trimmingCharacters(in: .whitespaces).lowercased()
-        // "claude-opus-5-5[1m]": the window is not part of the name.
-        if m.hasSuffix("]"), let i = m.lastIndex(of: "[") { m = String(m[..<i]) }
-        // "openai/gpt-5": the provider comes off first, and counts only
-        // when the name does not tell.
-        var providers: [String] = []
-        if let slash = m.lastIndex(of: "/") {
-            providers = m[..<slash].split(separator: "/").reversed().map(String.init)
-            m = String(m[m.index(after: slash)...])
+    /// A session's family by its model as its agent names it
+    /// ("claude-opus-5-5[1m]", "deepseek/deepseek-v4-pro"): by the name,
+    /// else the providers before it, nearest first, else a vendor's word
+    /// anywhere in it; else "other". Claude Code runs any model through a
+    /// gateway: one no rule knows is not taken for Claude. Only with no
+    /// model yet (or Claude's "default") by the agent.
+    static func family(model: String, agent: String) -> String {
+        let m = bare(model)
+        if m.isEmpty || m == "default" {
+            switch agent {
+            case "claude": return "claude"
+            case "codex": return "gpt"
+            default: return other
+            }
         }
-        if let f = byPrefix(m) { return f }
-        for p in providers {
-            if let f = self.providers[p] ?? byPrefix(p) { return f }
+        let parts = m.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if let f = byPrefix(parts[parts.count - 1]) { return f }
+        // "moonshot/k2", "openrouter/anthropic/…".
+        for p in parts.dropLast().reversed() {
+            if let f = providers[p] ?? byPrefix(p) { return f }
         }
-        switch agent {
-        case "claude": return "claude"
-        case "codex": return "gpt"
-        default: return nil
+        if let w = words.first(where: { m.contains($0.word) }) { return w.family }
+        return other
+    }
+
+    /// The model's name lower-cased, without the window after it
+    /// ("claude-opus-5-5[1m]").
+    private static func bare(_ model: String) -> String {
+        var m = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if m.hasSuffix("]"), let i = m.lastIndex(of: "["), !m[i...].dropLast().contains("]") {
+            m = m[..<i].trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        return m
     }
 
     private static func byPrefix(_ name: String) -> String? {
-        guard !name.isEmpty else { return nil }
         for row in table {
             if row.prefixes.contains(where: { name.hasPrefix($0) }) { return row.family }
-            if row.family == "gpt", name.first == "o", let d = name.dropFirst().first, d.isASCII, d.isNumber { return "gpt" }
+            if row.family == "gpt", name.hasPrefix("o"), startsWithDigit(name.dropFirst()) { return "gpt" }
+            if row.family == "doubao", name.hasPrefix("ep-"), startsWithDigit(name.dropFirst(3)) { return "doubao" }
         }
         return nil
     }
 
-    /// How the app names a family: "GPT", "DeepSeek"; one it does not
-    /// know, as the hub has it.
+    private static func startsWithDigit(_ s: Substring) -> Bool {
+        guard let c = s.first else { return false }
+        return c.isASCII && c.isNumber
+    }
+
+    /// How the app names a family: "GPT", "DeepSeek", "豆包"; one it does
+    /// not know, as the hub has it.
     static func name(_ family: String) -> String { names[family] ?? family }
 
-    /// What a session's persona is called when it has no family: its
-    /// model's name, else its agent's.
+    /// What a session's persona is called on its initial's circle: its
+    /// family's name; for "other", the model's own name when it has one.
     static func label(model: String, agent: String) -> String {
-        if let f = family(model: model, agent: agent) { return name(f) }
-        let base = model.split(separator: "/").last.map(String.init) ?? ""
-        return base.isEmpty ? agentLabel(agent) : base
+        let f = family(model: model, agent: agent)
+        guard f == other else { return name(f) }
+        let base = bare(model).split(separator: "/").last.map(String.init) ?? ""
+        return base.isEmpty || base == "default" ? name(other) : base
     }
 
     /// A family's key as the hub takes it: a lowercase letter or digit,

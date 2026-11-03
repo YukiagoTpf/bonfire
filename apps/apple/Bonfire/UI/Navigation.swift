@@ -162,6 +162,8 @@ struct TabPage<Root: View>: View {
             if let st = starting(id) {
                 StartingView(starting: st)
                     .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
+                    // The first message's files are on the hub already.
+                    .environment(\.blobSource, hubs.hub(st.hubId).map { BlobSource(link: $0.link, session: "") })
             }
         case .avatars:
             AvatarSettings(hubs: hubs)

@@ -59,10 +59,11 @@ struct StartingView: View {
 
     var body: some View {
         let prompt = starting.request.prompt
+        let files = starting.request.attachments
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 14) {
-                    if !prompt.isEmpty { Bubble(text: prompt) }
+                    if !prompt.isEmpty || !files.isEmpty { Bubble(text: prompt, attachments: files) }
                     ForEach(Array(starting.extra.enumerated()), id: \.offset) { _, t in
                         Bubble(text: t, note: "排队中", systemImage: "clock")
                     }

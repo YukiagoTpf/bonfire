@@ -144,11 +144,13 @@ final class Files {
         return img
     }
 
-    /// Sends a file to the hub for a session; the hub puts it on the
-    /// session's machine before it answers.
-    func upload(_ link: HubLink, session: String, file: URL, name: String, mime: String,
+    /// Sends a file to the hub for a session, or for one about to start on
+    /// a computer ("machine/env"); the hub puts it on the machine before it
+    /// answers.
+    func upload(_ link: HubLink, session: String? = nil, env: String? = nil, file: URL, name: String, mime: String,
                 progress: @escaping @MainActor (Double) -> Void) async throws -> Attachment {
-        guard var req = link.httpRequest("/v1/uploads", query: [URLQueryItem(name: "session", value: session), URLQueryItem(name: "name", value: name)], method: "POST") else {
+        let to = session.map { URLQueryItem(name: "session", value: $0) } ?? URLQueryItem(name: "env", value: env)
+        guard var req = link.httpRequest("/v1/uploads", query: [to, URLQueryItem(name: "name", value: name)], method: "POST") else {
             throw HubError(code: "invalid", message: "地址不对")
         }
         req.setValue(mime, forHTTPHeaderField: "Content-Type")

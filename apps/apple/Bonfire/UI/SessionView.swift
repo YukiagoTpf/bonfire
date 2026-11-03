@@ -136,6 +136,9 @@ struct SessionView: View {
             .animation(.smooth, value: live)
         }
         .scrollPosition($position)
+        // The answer stops at the bar: a soft edge let lines show between
+        // and through its chips, and a long answer made it a jumble.
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .defaultScrollAnchor(.bottom)
         // Follows new content at the bottom; holds still while reading above,
         // and while earlier turns come in on top.
@@ -520,20 +523,7 @@ private struct Composer: View {
     @State private var stopped = 0
     @State private var confirmStop = false
     /// Files to go with the message, uploading or uploaded.
-    @State private var files: [OutgoingFile] = []
-    /// Picked photos still being read from the library (iCloud may have to
-    /// download them first): shown as placeholders at once (F12).
-    @State private var loading = 0
-    @State private var pickFiles = false
-    @State private var adding = false
-    /// The add choices wait for the keyboard to finish going down.
-    @State private var addAfterKeyboard = false
-    /// Raises the photo picker on the update after it was lowered.
-    @State private var askPhotos = 0
-    /// The software keyboard is on screen: with a hardware keyboard a field
-    /// is focused with none, and nothing has to wait for it.
-    @State private var keyboardUp = false
-    @State private var camera = false
+    @State private var outgoing = Outgoing()
     @FocusState private var focused: Bool
 
     private var typed: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -548,8 +538,8 @@ private struct Composer: View {
     private var slashQuery: String? {
         text.hasPrefix("/") && !text.contains(where: \.isWhitespace) ? String(text.dropFirst()) : nil
     }
-    private var stop: Bool { working && !typed && files.isEmpty && loading == 0 }
-    private var canSend: Bool { !sending && loading == 0 && (typed || !files.isEmpty) && files.allSatisfy { $0.sent != nil } }
+    private var stop: Bool { working && !typed && outgoing.isEmpty }
+    private var canSend: Bool { !sending && outgoing.ready && (typed || !outgoing.files.isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -561,7 +551,7 @@ private struct Composer: View {
                     } else {
                         if let session { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop) }
                         // Typing a slash command: the agent's commands to pick from.
-                        if let q = slashQuery, files.isEmpty, !sending {
+                        if let q = slashQuery, outgoing.files.isEmpty, !sending {
                             CommandPalette(commands: model.commands, query: q) { name in
                                 text = "/" + name
                                 send()
@@ -580,7 +570,7 @@ private struct Composer: View {
                         }
                         // What the agent suggests sending next; a tap puts it in the box to edit
                         // and send (docs/ui-polish.md U7, F18).
-                        if !working && !typed && files.isEmpty && !sending && !model.suggestion.isEmpty {
+                        if !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
                             Button {
                                 text = model.suggestion
                                 focused = true
@@ -594,12 +584,12 @@ private struct Composer: View {
                             .accessibilityHint("填进输入框")
                             .transition(.blurReplace)
                         }
-                        if !files.isEmpty || loading > 0 {
-                            OutgoingFiles(files: $files, loading: loading, retry: upload)
+                        if !outgoing.isEmpty {
+                            OutgoingFiles(outgoing: outgoing)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         HStack(alignment: .bottom, spacing: 10) {
-                            addMenu
+                            AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos, disabled: sending)
                             // While it works, what is sent waits its turn (docs/ui-research.md R20).
                             TextField(working ? "补充说明（会排队发送）" : "发给 agent", text: $text, axis: .vertical)
                                 .lineLimit(1...8)
@@ -641,29 +631,11 @@ private struct Composer: View {
         .animation(.snappy, value: model.suggestion)
         .animation(.snappy, value: slashQuery == nil)
         .animation(.snappy, value: atQuery == nil)
-        .animation(.snappy, value: files.map(\.id))
-        .animation(.snappy, value: loading)
-        .onChange(of: photos) { _, picked in
-            guard !picked.isEmpty else { return }
-            photos = []
-            loading += picked.count
-            for item in picked {
-                Task {
-                    await add(item)
-                    loading -= 1
-                }
-            }
-        }
-        .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            for u in urls { add(file: u) }
-        }
-        .fullScreenCover(isPresented: $camera) {
-            CameraPicker { img in
-                guard let data = img.jpegData(compressionQuality: 0.9) else { return }
-                addImage(data, name: "photo-\(Self.stamp()).jpg")
-            }
-            .ignoresSafeArea()
+        .animation(.snappy, value: outgoing.files.map(\.id))
+        .animation(.snappy, value: outgoing.loading)
+        .onAppear {
+            outgoing.upload = { [model] in try await model.upload($0) }
+            outgoing.fail = { [board] in board.fail($0) }
         }
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
@@ -736,116 +708,6 @@ private struct Composer: View {
         .accessibilityLabel("恢复会话")
     }
 
-    /// Photos, the camera, files. Not a menu: one opened over the keyboard
-    /// jumped a row as it settled, and the tap on 照片 went nowhere (F12).
-    /// The keyboard goes down first, and the choice opens once it is down
-    /// (docs/ui-guidelines.md 8.3), not after a guess of how long that takes.
-    private var addMenu: some View {
-        Button {
-            guard focused, keyboardUp else { adding = true; return }
-            addAfterKeyboard = true
-            focused = false
-        } label: {
-            Image(systemName: "plus")
-                .font(.body.weight(.semibold))
-                .frame(width: 32, height: 32)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .disabled(sending)
-        .confirmationDialog("添加", isPresented: $adding) {
-            Button("照片") {
-                // A picker that never came up left the flag set, and every
-                // later tap changed nothing: lower it, and raise it on the
-                // next update.
-                guard pickPhotos else { pickPhotos = true; return }
-                pickPhotos = false
-                askPhotos += 1
-            }
-            if CameraPicker.available { Button("拍照") { camera = true } }
-            Button("文件") { pickFiles = true }
-        }
-        .accessibilityLabel("添加照片或文件")
-        .onChange(of: askPhotos) { pickPhotos = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardUp = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-            keyboardUp = false
-            if addAfterKeyboard {
-                addAfterKeyboard = false
-                adding = true
-            }
-        }
-    }
-
-    private static func stamp() -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyyMMdd-HHmmss"
-        return f.string(from: .now)
-    }
-
-    private func add(_ item: PhotosPickerItem) async {
-        let n = files.count + 1
-        if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-            guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
-                board.fail("读不了这段视频，换一段试试")
-                return
-            }
-            let ext = movie.url.pathExtension.isEmpty ? "mov" : movie.url.pathExtension
-            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "video/quicktime"
-            start(OutgoingFile(url: movie.url, name: "video-\(Self.stamp())-\(n).\(ext)", mime: mime, thumb: nil))
-        } else if let data = try? await item.loadTransferable(type: Data.self) {
-            addImage(data, name: "photo-\(Self.stamp())-\(n).jpg")
-        } else {
-            board.fail("读不了这张图，换一张试试")
-        }
-    }
-
-    private func addImage(_ data: Data, name: String) {
-        do {
-            let (url, final, mime) = try Files.prepareImage(data, name: name)
-            let thumb = try? Files.downsample(url, maxPixels: 200)
-            start(OutgoingFile(url: url, name: final, mime: mime, thumb: thumb))
-        } catch {
-            board.fail(failure("读不了这张图", error, next: "换一张试试"))
-        }
-    }
-
-    private func add(file u: URL) {
-        let scoped = u.startAccessingSecurityScopedResource()
-        defer { if scoped { u.stopAccessingSecurityScopedResource() } }
-        let type = (try? u.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: u.pathExtension)
-        // Images from Files are sent like photos: smaller, without metadata.
-        if let type, type.conforms(to: .image), let data = try? Data(contentsOf: u) {
-            addImage(data, name: u.lastPathComponent)
-            return
-        }
-        do {
-            let copy = try Files.copyToTemp(u)
-            start(OutgoingFile(url: copy, name: u.lastPathComponent, mime: type?.preferredMIMEType ?? "application/octet-stream", thumb: nil))
-        } catch {
-            board.fail("读不了 \(u.lastPathComponent)，换一个文件试试")
-        }
-    }
-
-    private func start(_ f: OutgoingFile) {
-        files.append(f)
-        upload(f)
-    }
-
-    private func upload(_ f: OutgoingFile) {
-        f.error = nil
-        f.progress = 0
-        f.task = Task {
-            do {
-                f.sent = try await model.upload(f)
-            } catch {
-                if !Task.isCancelled { f.error = plainReason(error) ?? "没传上" }
-            }
-        }
-    }
-
     private func tapKey() {
         if stop {
             if asking { confirmStop = true } else { interrupt() }
@@ -867,13 +729,13 @@ private struct Composer: View {
         board.clear()
         let message = text
         Task {
-            switch await model.send(message, attachments: files.compactMap(\.sent), msgID: msgID, clearDraft: clear) {
+            switch await model.send(message, attachments: outgoing.sent, msgID: msgID, clearDraft: clear) {
             case .sent:
                 // Claude's transcript shows its queue; the others' do not.
                 if working && session?.agent != "claude" { model.notePending(message) }
                 // What was typed meanwhile stays.
                 text = text.hasPrefix(message) ? String(text.dropFirst(message.count)) : text
-                files = []
+                outgoing.files = []
                 msgID = UUID().uuidString
                 sent += 1
                 // Sent: the keyboard goes; refused or failed it stays, to fix and send again.

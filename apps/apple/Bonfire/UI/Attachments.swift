@@ -1,6 +1,8 @@
+import PhotosUI
 import QuickLook
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// A file picked to send: uploads as soon as it is picked, so that sending
 /// takes no longer than a message (docs/features.md §4.2).
@@ -26,6 +28,196 @@ final class OutgoingFile: Identifiable {
     }
 }
 
+/// The files picked for a message, read and sent to the hub as soon as
+/// they are picked (docs/features.md §4.2): the session page's box, and the
+/// welcome page's before the session exists.
+@MainActor @Observable
+final class Outgoing {
+    var files: [OutgoingFile] = []
+    /// Picked photos still being read from the library (iCloud may have to
+    /// download them first): shown as placeholders at once (F12).
+    var loading = 0
+    /// Sends a file to where the message goes.
+    @ObservationIgnored var upload: @MainActor (OutgoingFile) async throws -> Attachment = { _ in
+        throw HubError(code: "invalid", message: "还不知道发到哪台电脑")
+    }
+    /// Says what could not be added.
+    @ObservationIgnored var fail: @MainActor (String) -> Void = { _ in }
+
+    var isEmpty: Bool { files.isEmpty && loading == 0 }
+    /// Every file picked is on the machine.
+    var ready: Bool { loading == 0 && files.allSatisfy { $0.sent != nil } }
+    var sent: [Attachment] { files.compactMap(\.sent) }
+
+    func take(_ picked: [PhotosPickerItem]) {
+        loading += picked.count
+        for item in picked {
+            Task {
+                await add(item)
+                loading -= 1
+            }
+        }
+    }
+
+    func add(image data: Data, name: String) {
+        do {
+            let (url, final, mime) = try Files.prepareImage(data, name: name)
+            let thumb = try? Files.downsample(url, maxPixels: 200)
+            start(OutgoingFile(url: url, name: final, mime: mime, thumb: thumb))
+        } catch {
+            fail(failure("读不了这张图", error, next: "换一张试试"))
+        }
+    }
+
+    func add(file u: URL) {
+        let scoped = u.startAccessingSecurityScopedResource()
+        defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+        let type = (try? u.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: u.pathExtension)
+        // Images from Files are sent like photos: smaller, without metadata.
+        if let type, type.conforms(to: .image), let data = try? Data(contentsOf: u) {
+            add(image: data, name: u.lastPathComponent)
+            return
+        }
+        do {
+            let copy = try Files.copyToTemp(u)
+            start(OutgoingFile(url: copy, name: u.lastPathComponent, mime: type?.preferredMIMEType ?? "application/octet-stream", thumb: nil))
+        } catch {
+            fail("读不了 \(u.lastPathComponent)，换一个文件试试")
+        }
+    }
+
+    /// Sends one, again after a failure or to another computer.
+    func send(_ f: OutgoingFile) {
+        f.task?.cancel()
+        f.error = nil
+        f.sent = nil
+        f.progress = 0
+        let upload = upload
+        f.task = Task {
+            do {
+                f.sent = try await upload(f)
+            } catch {
+                if !Task.isCancelled { f.error = plainReason(error) ?? "没传上" }
+            }
+        }
+    }
+
+    /// Sends them all again: the message goes to another computer.
+    func resend() { files.forEach(send) }
+
+    func clear() {
+        files.forEach { $0.task?.cancel() }
+        files = []
+    }
+
+    private func add(_ item: PhotosPickerItem) async {
+        let n = files.count + 1
+        if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+            guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
+                fail("读不了这段视频，换一段试试")
+                return
+            }
+            let ext = movie.url.pathExtension.isEmpty ? "mov" : movie.url.pathExtension
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "video/quicktime"
+            start(OutgoingFile(url: movie.url, name: "video-\(Self.stamp())-\(n).\(ext)", mime: mime, thumb: nil))
+        } else if let data = try? await item.loadTransferable(type: Data.self) {
+            add(image: data, name: "photo-\(Self.stamp())-\(n).jpg")
+        } else {
+            fail("读不了这张图，换一张试试")
+        }
+    }
+
+    private func start(_ f: OutgoingFile) {
+        files.append(f)
+        send(f)
+    }
+
+    static func stamp() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f.string(from: .now)
+    }
+}
+
+/// The "+" beside a box: photos, the camera, files. Not a menu: one opened
+/// over the keyboard jumped a row as it settled, and the tap on 照片 went
+/// nowhere (F12). The keyboard goes down first, and the choice opens once
+/// it is down (docs/ui-guidelines.md 8.3), not after a guess of how long
+/// that takes. The page holds the photo picker (pickPhotos, photos).
+struct AddFilesButton: View {
+    let outgoing: Outgoing
+    var focused: FocusState<Bool>.Binding
+    @Binding var pickPhotos: Bool
+    @Binding var photos: [PhotosPickerItem]
+    var disabled = false
+
+    @State private var adding = false
+    /// The choices wait for the keyboard to finish going down.
+    @State private var addAfterKeyboard = false
+    /// Raises the photo picker on the update after it was lowered.
+    @State private var askPhotos = 0
+    /// The software keyboard is on screen: with a hardware keyboard a field
+    /// is focused with none, and nothing has to wait for it.
+    @State private var keyboardUp = false
+    @State private var camera = false
+    @State private var pickFiles = false
+
+    var body: some View {
+        Button {
+            guard focused.wrappedValue, keyboardUp else { adding = true; return }
+            addAfterKeyboard = true
+            focused.wrappedValue = false
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .disabled(disabled)
+        .confirmationDialog("添加", isPresented: $adding) {
+            Button("照片") {
+                // A picker that never came up left the flag set, and every
+                // later tap changed nothing: lower it, and raise it on the
+                // next update.
+                guard pickPhotos else { pickPhotos = true; return }
+                pickPhotos = false
+                askPhotos += 1
+            }
+            if CameraPicker.available { Button("拍照") { camera = true } }
+            Button("文件") { pickFiles = true }
+        }
+        .accessibilityLabel("添加照片或文件")
+        .onChange(of: askPhotos) { pickPhotos = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardUp = false
+            if addAfterKeyboard {
+                addAfterKeyboard = false
+                adding = true
+            }
+        }
+        .onChange(of: photos) { _, picked in
+            guard !picked.isEmpty else { return }
+            photos = []
+            outgoing.take(picked)
+        }
+        .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for u in urls { outgoing.add(file: u) }
+        }
+        .fullScreenCover(isPresented: $camera) {
+            CameraPicker { img in
+                guard let data = img.jpegData(compressionQuality: 0.9) else { return }
+                outgoing.add(image: data, name: "photo-\(Outgoing.stamp()).jpg")
+            }
+            .ignoresSafeArea()
+        }
+    }
+}
+
 func fileSymbol(_ mime: String) -> String {
     switch true {
     case mime.hasPrefix("image/"): "photo"
@@ -43,21 +235,19 @@ func byteSize(_ n: some BinaryInteger) -> String {
 
 /// The files waiting to go with the message, above the box.
 struct OutgoingFiles: View {
-    @Binding var files: [OutgoingFile]
-    /// Picked photos not read yet.
-    var loading = 0
-    let retry: (OutgoingFile) -> Void
+    let outgoing: Outgoing
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
-                ForEach(files) { f in
+                ForEach(outgoing.files) { f in
                     OutgoingChip(file: f) {
                         f.task?.cancel()
-                        withAnimation(.snappy) { files.removeAll { $0.id == f.id } }
-                    } retry: { retry(f) }
+                        withAnimation(.snappy) { outgoing.files.removeAll { $0.id == f.id } }
+                    } retry: { outgoing.send(f) }
                 }
-                ForEach(0..<loading, id: \.self) { _ in
+                // Picked photos not read yet.
+                ForEach(0..<outgoing.loading, id: \.self) { _ in
                     ProgressView()
                         .frame(width: 64, height: 64)
                         .background(Color(uiColor: .secondarySystemBackground))

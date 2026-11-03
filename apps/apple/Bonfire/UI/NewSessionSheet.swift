@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// What the welcome page starts with picked: from a session's menu, the
@@ -55,6 +56,16 @@ struct NewSessionSheet: View {
     @State private var error: String?
     /// The agents of the picked computer could not be read.
     @State private var launchersFailed = false
+    /// The first message's files, sent to the picked computer as soon as
+    /// they are picked (docs/features.md §3.11).
+    @State private var outgoing = Outgoing()
+    /// The picked computer takes files with the first message: an older
+    /// bonfire would drop them (LauncherList.takes_files).
+    @State private var takesFiles = false
+    /// The computer the files went to: "hub|machine/env".
+    @State private var filesPlace = ""
+    @State private var pickPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
 
     private var places: [Place] {
@@ -96,9 +107,10 @@ struct NewSessionSheet: View {
         return m.map(\.efforts).flatMap { $0.isEmpty ? nil : $0 } ?? effortLevels(agent)
     }
 
+    /// Words, files, or both; the files on the computer already.
     private var canStart: Bool {
         place != nil && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
-            && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !outgoing.files.isEmpty) && outgoing.ready
     }
 
     var body: some View {
@@ -118,6 +130,8 @@ struct NewSessionSheet: View {
             .contentShape(.rect)
             .onTapGesture { focused = false }
             .safeAreaBar(edge: .bottom) { bottom }
+            .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+            .onAppear { outgoing.fail = { error = $0 } }
             .task(id: place) { await loadLaunchers() }
             .task(id: [place?.machineId ?? "", place?.envId ?? "", launcher ?? ""]) { await loadModels() }
             .onAppear(perform: pickSeed)
@@ -184,6 +198,8 @@ struct NewSessionSheet: View {
         .frame(maxWidth: .infinity)
         .animation(.snappy, value: error)
         .animation(.snappy, value: launchersFailed)
+        .animation(.snappy, value: outgoing.files.map(\.id))
+        .animation(.snappy, value: outgoing.loading)
     }
 
     private var machineRow: some View {
@@ -262,7 +278,14 @@ struct NewSessionSheet: View {
                     .scrollClipDisabled()
                     .font(.footnote)
                 }
+                if !outgoing.isEmpty {
+                    OutgoingFiles(outgoing: outgoing)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 HStack(alignment: .bottom, spacing: 10) {
+                    if takesFiles && launcher != nil {
+                        AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos)
+                    }
                     TextField("输入首条消息", text: $prompt, axis: .vertical)
                         .lineLimit(1...8)
                         .focused($focused)
@@ -381,10 +404,33 @@ struct NewSessionSheet: View {
             launcher = want?.name
             error = nil
             launchersFailed = false
+            takesFiles = l.takesFiles
+            filesGo(to: p, link)
         } catch {
             launchers = []
             launcher = nil
             launchersFailed = true
+            takesFiles = false
+        }
+    }
+
+    /// Sends the files to the picked computer: those picked for another one
+    /// go again; one that cannot take them drops them, saying so.
+    private func filesGo(to p: Place, _ link: HubLink) {
+        let env = p.machineId + "/" + p.envId
+        outgoing.upload = { f in
+            if f.size > Files.limit(for: f.mime) { throw HubError(code: "too_large", message: "文件太大了") }
+            return try await Files.shared.upload(link, env: env, file: f.url, name: f.name, mime: f.mime) { f.progress = $0 }
+        }
+        let key = p.hubId + "|" + env
+        guard key != filesPlace else { return }
+        filesPlace = key
+        guard !outgoing.files.isEmpty else { return }
+        if takesFiles {
+            outgoing.resend()
+        } else {
+            outgoing.clear()
+            error = "\(p.label) 上的 bonfire 太旧，收不了文件，更新后再加"
         }
     }
 
@@ -420,6 +466,7 @@ struct NewSessionSheet: View {
             $0.effort = effort
             $0.permissionMode = permissionMode
             $0.workspace = workspace
+            $0.attachments = outgoing.sent
         }
         let l = launchers.first { $0.name == launcher }
         let agent = l.map { agentLabel($0.agent) }.flatMap { $0.isEmpty ? nil : $0 } ?? l.map(launcherName) ?? launcher

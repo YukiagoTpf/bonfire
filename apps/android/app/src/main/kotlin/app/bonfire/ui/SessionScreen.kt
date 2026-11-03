@@ -570,12 +570,13 @@ internal fun Bubble(
     Column(modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         if (attachments.isNotEmpty()) AttachmentList(attachments)
         if (text.isNotBlank()) {
-            val look = Modifier.alpha(if (waiting) 0.7f else 1f).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
+            val look = Modifier.clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
                 .then(if (waiting) Modifier.dashedBorder(p.textTertiary, Radius.bubble) else Modifier)
             val body = @Composable { m: Modifier ->
                 Text(
                     text, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
-                    modifier = m.then(look).padding(horizontal = 14.dp, vertical = 10.dp),
+                    color = if (waiting) p.textSecondary else p.text,
+                    modifier = m.then(look).padding(horizontal = Space.l + Space.xxs, vertical = Space.m + Space.xxs),
                 )
             }
             if (menu == null) {

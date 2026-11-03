@@ -1,5 +1,8 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -126,7 +129,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 }
                 // Each way to allow on its own row, with what it lets through.
                 val grants = permissionGrants(pm)
-                OptionBox(listOf(OptionRow("允许", "")) + grants.map { OptionRow(grantLabel(it.scope), it.note) }, picked = emptySet(), enabled = !busy) { i ->
+                OptionBox(listOf(OptionRow("允许", "")) + grants.map { OptionRow(grantLabel(it.scope), it.note) }, picked = emptySet(), enabled = !busy, pick = Pick.ACTION) { i ->
                     val scope = if (i == 0) PermissionScope.PERMISSION_SCOPE_ONCE else grants[i - 1].scope
                     answer(Resolution(permission = PermissionDecision(allow = true, scope = scope)))
                 }
@@ -152,7 +155,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                     )
                 }
                 val typeIn = d.options.firstOrNull { it.kind == "type_something" }
-                OptionBox(d.options.filter { it.kind != "type_something" }.map { OptionRow(it.label, it.detail) }, picked = emptySet(), enabled = !busy) { i ->
+                OptionBox(d.options.filter { it.kind != "type_something" }.map { OptionRow(it.label, it.detail) }, picked = emptySet(), enabled = !busy, pick = Pick.ACTION) { i ->
                     val o = d.options.filter { it.kind != "type_something" }[i]
                     answer(Resolution(dialog = DialogChoice(option_key = o.key, rev = d.rev)))
                 }
@@ -179,6 +182,9 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
     }
 }
 
+/** What tapping an option does: answers at once, or picks one or several before an answer goes. */
+private enum class Pick { ACTION, ONE, SEVERAL }
+
 /** One choice: what it says, an optional line under it, and what choosing it looks like. */
 private data class OptionRow(val label: String, val detail: String, val preview: String = "")
 
@@ -190,7 +196,7 @@ private data class OptionRow(val label: String, val detail: String, val preview:
  */
 @Composable
 private fun OptionBox(
-    options: List<OptionRow>, picked: Set<Int>, enabled: Boolean,
+    options: List<OptionRow>, picked: Set<Int>, enabled: Boolean, pick: Pick,
     // Rows a thumb hits easily: for questions taken one at a time.
     tall: Boolean = false,
     // The option whose preview shows.
@@ -204,7 +210,15 @@ private fun OptionBox(
             val on = i in picked
             val circle by animateColorAsState(if (on) p.ink else p.chip, Motion.snappy(), label = "pick")
             Row(
-                Modifier.fillMaxWidth().heightIn(min = if (tall) 56.dp else 0.dp).clickable(enabled = enabled) { onPick(i) }
+                // A screen reader hears a picked one as picked: a radio button or a check box (10.2).
+                Modifier.fillMaxWidth().heightIn(min = if (tall) 56.dp else 48.dp)
+                    .then(
+                        when (pick) {
+                            Pick.ACTION -> Modifier.clickable(enabled = enabled, role = Role.Button) { onPick(i) }
+                            Pick.ONE -> Modifier.selectable(on, enabled = enabled, role = Role.RadioButton) { onPick(i) }
+                            Pick.SEVERAL -> Modifier.toggleable(on, enabled = enabled, role = Role.Checkbox) { onPick(i) }
+                        },
+                    )
                     .padding(horizontal = Space.l, vertical = if (tall) Space.l else Space.m + Space.xxs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -335,7 +349,8 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
             val chosen = order.indices.filter { q.options[order[it]].label in picked[i] }.toSet()
             val previews = hasPreviews(q)
             OptionBox(
-                order.map { OptionRow(q.options[it].label, q.options[it].description, q.options[it].preview) }, chosen, enabled = !busy, tall = paged,
+                order.map { OptionRow(q.options[it].label, q.options[it].description, q.options[it].preview) }, chosen, enabled = !busy,
+                pick = if (q.multi_select) Pick.SEVERAL else Pick.ONE, tall = paged,
                 previewing = peek[i].value?.let { order.indexOf(it) }?.takeIf { it >= 0 },
                 footer = {
                     // "Something else": a row that turns into a field. With

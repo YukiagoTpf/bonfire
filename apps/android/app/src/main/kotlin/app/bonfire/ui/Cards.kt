@@ -201,7 +201,7 @@ fun NeedsYouCard(
     val p = palette
     Panel(modifier.fillMaxWidth(), border = StatePalette.needsYou.dot.copy(alpha = 0.28f)) {
         Column(
-            Modifier.clickable(onClick = onOpen).padding(Space.l + Space.xxs),
+            Modifier.clickable(onClickLabel = "打开会话", onClick = onOpen).padding(Space.l + Space.xxs),
             verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l - Space.xxs)) {
@@ -213,7 +213,7 @@ fun NeedsYouCard(
                         style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "打开会话", tint = p.textTertiary)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary)
             }
             if (ix.permission != null) {
                 Text(

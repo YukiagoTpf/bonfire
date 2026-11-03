@@ -1,5 +1,9 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -249,7 +253,12 @@ fun SessionRow(
     var menu by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().cardSlice(first, last, if (selected) pal.pressed else pal.card)
-            .combinedClickable(onLongClick = changeAvatar?.let { { menu = true } }, onClick = onClick),
+            .combinedClickable(
+                onClickLabel = "打开会话", onLongClickLabel = changeAvatar?.let { "换头像" },
+                onLongClick = changeAvatar?.let { { menu = true } }, onClick = onClick,
+            )
+            // The dot's colour, in words (docs/ui-guidelines.md 4.3, 10.2).
+            .semantics { stateDescription = stateLabel(state) },
     ) {
         if (!first) Hairline(start = RowTextStart)
         Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.Top) {
@@ -334,10 +343,14 @@ private fun MetaLine(large: Boolean, gap: Dp, content: @Composable RowScope.() -
 fun StateCounts(needsYou: Int, working: Int, unread: Int) {
     // Nothing at all, so that what stands beside it keeps no gap for it.
     if (needsYou <= 0 && working <= 0 && unread <= 0) return
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    // Coloured numbers, read out in words (docs/ui-guidelines.md 4.3).
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = stateCounts(needsYou, working, unread) },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
         for ((n, tone) in listOf(needsYou to StatePalette.needsYou, working to StatePalette.working, unread to StatePalette.unread)) {
             if (n <= 0) continue
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(tone.dot))
                 Text("$n", style = MaterialTheme.typography.labelSmall, color = tone.text(), fontWeight = FontWeight.SemiBold)
             }
@@ -360,7 +373,10 @@ fun ProjectRow(
     var menu by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().cardSlice(first, last, if (selected) pal.pressed else pal.card)
-            .combinedClickable(onLongClick = onPin?.let { { menu = true } }, onClick = onClick),
+            .combinedClickable(
+                onClickLabel = "打开项目", onLongClickLabel = onPin?.let { if (pinned) "取消置顶" else "置顶" },
+                onLongClick = onPin?.let { { menu = true } }, onClick = onClick,
+            ),
     ) {
         if (!first) Hairline(start = RowTextStart)
         Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.CenterVertically) {

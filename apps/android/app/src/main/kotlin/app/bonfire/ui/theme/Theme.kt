@@ -1,5 +1,17 @@
 package app.bonfire.ui.theme
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.DurationBasedAnimationSpec
+import android.provider.Settings
+import android.os.Looper
+import android.os.Handler
+import android.database.ContentObserver
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
@@ -133,7 +145,8 @@ object Radius {
 
 /**
  * Motion: state changes snap, layout changes glide. Only the "needs you"
- * dot moves on its own.
+ * dot moves on its own, and not when the system asks for less motion
+ * ([LocalReducedMotion]; docs/ui-guidelines.md 9.1, 9.2).
  */
 object Motion {
     private val emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -141,6 +154,33 @@ object Motion {
     fun <T> snappy(): FiniteAnimationSpec<T> = tween(250, easing = emphasized)
     fun <T> smooth(): FiniteAnimationSpec<T> = tween(300, easing = decelerate)
     const val SMOOTH_MS = 300
+
+    /** One breath of the "needs you" dot's ring. */
+    fun <T> breath(): DurationBasedAnimationSpec<T> = tween(1_000, easing = LinearEasing)
+}
+
+/**
+ * Whether the system asks for less motion: 「移除动画」 sets the animator
+ * duration scale to 0. Nothing repeats on its own then.
+ */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/** The animator duration scale's 0, followed while the app shows. */
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    fun read() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    var reduced by remember { mutableStateOf(read()) }
+    DisposableEffect(resolver) {
+        val watch = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduced = read()
+            }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, watch)
+        onDispose { resolver.unregisterContentObserver(watch) }
+    }
+    return reduced
 }
 
 private val Type = Typography(
@@ -184,7 +224,7 @@ fun BonfireTheme(content: @Composable () -> Unit) {
         medium = RoundedCornerShape(Radius.card), large = RoundedCornerShape(Radius.panel),
         extraLarge = RoundedCornerShape(Radius.panel),
     )
-    CompositionLocalProvider(LocalPalette provides p) {
+    CompositionLocalProvider(LocalPalette provides p, LocalReducedMotion provides rememberReducedMotion()) {
         MaterialTheme(colorScheme = scheme, typography = Type, shapes = shapes) {
             Surface(color = p.page, contentColor = p.text, content = content)
         }

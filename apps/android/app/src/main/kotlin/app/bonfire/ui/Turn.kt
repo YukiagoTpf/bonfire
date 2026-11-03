@@ -1,5 +1,10 @@
 package app.bonfire.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.minimumInteractiveComponentSize
+import app.bonfire.ui.theme.LocalReducedMotion
 import android.content.ClipData
 import android.content.Intent
 import android.os.Build
@@ -400,7 +405,10 @@ private fun WorkGroup(
     val ms = if (start > 0 && end > start) end - start else 0
     Column {
         Row(
-            Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onToggle).padding(vertical = Space.xs, horizontal = Space.xxs),
+            Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(Radius.badge))
+                .clickable(onClickLabel = if (expanded) "收起步骤" else "展开步骤", onClick = onToggle)
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .padding(vertical = Space.xs, horizontal = Space.xxs),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             val first = tally.tools.keys.firstOrNull()
@@ -464,10 +472,13 @@ private fun ToolCall(use: Item, result: Item?, cwd: String, open: Boolean, onTog
     val showResult = failed || (use.tool_kind == ToolKind.TOOL_KIND_RUN && result != null) || (open && use.diff.isEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(
-            Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onToggle).padding(vertical = 2.dp),
-            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.s),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.badge))
+                .clickable(onClickLabel = if (open) "收起这次调用" else "展开这次调用", onClick = onToggle)
+                .semantics { stateDescription = if (open) "已展开" else "已收起" }
+                .padding(vertical = Space.xxs),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            Icon(toolIcon(use.tool_kind), null, tint = p.textSecondary, modifier = Modifier.padding(top = 2.dp).size(14.dp))
+            Icon(toolIcon(use.tool_kind), null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
             Text(
                 relPath(use.tool_summary, cwd).ifBlank { use.tool_name }, style = Mono, color = p.text,
                 maxLines = if (open) 12 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -483,7 +494,7 @@ private fun ToolCall(use: Item, result: Item?, cwd: String, open: Boolean, onTog
         } else if (open && use.tool_input.isNotBlank() && use.tool_input != use.tool_summary) {
             Text(use.tool_input, style = Mono, color = p.textSecondary, maxLines = 12, overflow = TextOverflow.Ellipsis)
         }
-        if (showResult && result != null && result.text.isNotBlank()) {
+        if (showResult && result != null && result.text.isNotBlank()) SelectionContainer {
             Text(
                 result.text, style = Mono, color = if (failed) p.danger else p.textSecondary,
                 maxLines = if (open) 40 else 6, overflow = TextOverflow.Ellipsis,
@@ -538,8 +549,9 @@ fun noticeLabel(kind: String) = when (kind) {
 }
 
 /**
- * While the turn runs: what the agent does now and for how long, the words
- * shimmering (docs/ui-polish.md U1).
+ * While the turn runs: what the agent does now and for how long, with a
+ * small spinner; still when the system asks for less motion
+ * (docs/ui-polish.md U1, docs/ui-guidelines.md 9.1, 9.2).
  */
 @Composable
 private fun Activity(t: Turn, writing: Boolean) {
@@ -564,11 +576,13 @@ private fun Activity(t: Turn, writing: Boolean) {
             },
             null, tint = StatePalette.working.dot, modifier = Modifier.size(14.dp),
         )
-        Shimmer(
+        Text(
             (if (words) "正在写" else activityLabel(t.activity_kind, t.activity)) +
                 if (since > 0 && now - since >= 1_000) " · ${duration(now - since)}" else "",
-            MaterialTheme.typography.labelMedium, base = p.textSecondary, light = p.text, modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.labelMedium, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
+        if (!LocalReducedMotion.current) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = p.textTertiary)
         if (total >= 60_000) Text("共 ${duration(total)}", style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
     }
 }
@@ -580,22 +594,6 @@ private fun Activity(t: Turn, writing: Boolean) {
 @Composable
 private fun LiveWords(text: String) {
     MarkdownText(text, Modifier.fillMaxWidth().animateContentSize(Motion.smooth()), color = palette.textSecondary)
-}
-
-/** Text with a light sweeping across it, for work under way. */
-@Composable
-fun Shimmer(text: String, style: TextStyle, base: Color, light: Color, modifier: Modifier = Modifier) {
-    val sweep by rememberInfiniteTransition(label = "shimmer").animateFloat(
-        -0.5f, 1.5f, infiniteRepeatable(tween(1_800, easing = LinearEasing)), label = "sweep",
-    )
-    var width by remember { mutableIntStateOf(1) }
-    val x = sweep * width
-    val band = width * 0.35f
-    val brush = Brush.linearGradient(listOf(base, light, base), start = Offset(x - band, 0f), end = Offset(x + band, 0f))
-    Text(
-        text, style = style.copy(brush = brush), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = modifier.onSizeChanged { width = it.width.coerceAtLeast(1) },
-    )
 }
 
 /**
@@ -620,7 +618,7 @@ private fun Summary(t: Turn, cwd: String, onKind: (ToolKind) -> Unit) {
             if (t.edits.isNotEmpty()) {
                 val added = t.edits.sumOf { it.lines_added }
                 val removed = t.edits.sumOf { it.lines_removed }
-                Chip(Icons.Rounded.Edit, "改了 ${t.edits.size} 个文件 +$added −$removed", files) { files = !files }
+                Chip(Icons.Rounded.Edit, "改了 ${t.edits.size} 个文件 +$added −$removed", files, opens = true) { files = !files }
             }
             for ((kind, n) in tally.tools) {
                 if (kind == ToolKind.TOOL_KIND_EDIT && t.edits.isNotEmpty()) continue
@@ -649,11 +647,14 @@ private fun Summary(t: Turn, cwd: String, onKind: (ToolKind) -> Unit) {
     }
 }
 
+/** A summary chip: 48 dp to hit; the files chip says whether its list is open (docs/ui-guidelines.md 2.1, 10.2). */
 @Composable
-private fun Chip(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+private fun Chip(icon: ImageVector, label: String, on: Boolean, opens: Boolean = false, onClick: () -> Unit) {
     val p = palette
     Row(
-        Modifier.clip(RoundedCornerShape(Radius.badge)).background(if (on) p.pressed else p.chip).clickable(onClick = onClick)
+        Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(Radius.badge)).background(if (on) p.pressed else p.chip)
+            .clickable(onClickLabel = if (opens) (if (on) "收起文件列表" else "展开文件列表") else "展开这类步骤", onClick = onClick)
+            .then(if (opens) Modifier.semantics { stateDescription = if (on) "已展开" else "已收起" } else Modifier)
             .padding(horizontal = Space.m, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {

@@ -1,5 +1,7 @@
 package app.bonfire.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -140,7 +142,17 @@ fun MachinesScreen(
     val connected = states.any { it.status is LinkStatus.Online }
     val counts = placed(states, now).filter { !it.ended }.groupBy { "${it.hubId}|${it.s.ref?.machine_id}" }
 
-    Box(Modifier.fillMaxSize().background(p.page), contentAlignment = Alignment.TopCenter) {
+    // The indicator shows while the pull is under way; the hubs' titles then say how connecting goes.
+    var pulling by remember { mutableStateOf(false) }
+    LaunchedEffect(pulling) { pulling = false }
+    PullToRefreshBox(
+        isRefreshing = pulling,
+        onRefresh = {
+            pulling = true
+            for (h in states) if (h.status !is LinkStatus.Online) hubs.reconnect(h.account.hubId)
+        },
+        modifier = Modifier.fillMaxSize().background(p.page), contentAlignment = Alignment.TopCenter,
+    ) {
         LazyColumn(
             Modifier.widthIn(max = 720.dp).fillMaxSize().then(steady.watch),
             state = listState,
@@ -215,7 +227,8 @@ fun MachinesScreen(
 
 /**
  * A hub above its machines: its name, a dot and words for its connection,
- * its address; a menu to reconnect it or remove it. With one hub, smaller.
+ * its address; one menu at the end, to reconnect it (first, while it is
+ * not connected) or remove it (docs/ui-guidelines.md 1.4). With one hub, smaller.
  */
 @Composable
 private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier = Modifier, onReconnect: () -> Unit, onRemove: () -> Unit) {
@@ -240,14 +253,9 @@ private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier
             Text(hubAddress(h.account.url), style = Mono.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = p.textTertiary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (h.status !is LinkStatus.Online) {
-            RoundIcon(Icons.Rounded.Refresh, "重新连接", onReconnect)
-            Spacer(Modifier.width(Space.s))
-        }
         Box {
             RoundIcon(Icons.Rounded.MoreHoriz, "${h.account.hubName.ifBlank { h.account.hubId }} 的更多操作", { menu = true })
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text(line) }, onClick = {}, enabled = false)
                 if (h.status !is LinkStatus.Online) {
                     DropdownMenuItem(
                         text = { Text("重新连接") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
@@ -281,7 +289,7 @@ private fun MachineRow(
     var menu by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().cardSlice(first, last, if (selected) p.pressed else p.card)
-            .combinedClickable(onLongClick = { menu = true }, onClick = onClick),
+            .combinedClickable(onClickLabel = "打开电脑", onLongClickLabel = "看 build 和更新", onLongClick = { menu = true }, onClick = onClick),
     ) {
         if (!first) Hairline(start = RowPadH + 32.dp)
         Row(Modifier.padding(start = RowPadH, end = RowPadH - 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {

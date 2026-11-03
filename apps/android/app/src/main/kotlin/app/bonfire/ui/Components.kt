@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import app.bonfire.ui.theme.LocalReducedMotion
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
@@ -98,17 +99,18 @@ import kotlinx.coroutines.delay
 
 /**
  * A session's state as a dot. "Needs you" sends out a fading ring once a
- * second; "working" wears a still halo; the rest are plain
- * (docs/architecture.md §6.3). The ring is drawn, never laid out, so it
- * does not disturb the row around it.
+ * second, unless the system asks for less motion: then it wears a still
+ * ring (docs/ui-guidelines.md 9.2); "working" wears a still halo; the rest
+ * are plain (docs/architecture.md §6.3). The ring is drawn, never laid
+ * out, so it does not disturb the row around it.
  */
 @Composable
 fun StateDot(state: SessionState, size: Dp = 10.dp) {
     val color = StatePalette.of(state).dot
-    val breathing = state == SessionState.SESSION_STATE_NEEDS_YOU
+    val breathing = state == SessionState.SESSION_STATE_NEEDS_YOU && !LocalReducedMotion.current
     val phase = if (breathing) {
         rememberInfiniteTransition(label = "breath")
-            .animateFloat(0f, 1f, infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart), label = "ring")
+            .animateFloat(0f, 1f, infiniteRepeatable(Motion.breath(), RepeatMode.Restart), label = "ring")
     } else {
         null
     }
@@ -121,7 +123,7 @@ fun StateDot(state: SessionState, size: Dp = 10.dp) {
                     val ease = 1 - (1 - t) * (1 - t) // ease out
                     drawCircle(color.copy(alpha = 0.6f * (1 - ease)), radius = r * (1 + 1.2f * ease), style = Stroke(1.5.dp.toPx()))
                 }
-                state == SessionState.SESSION_STATE_WORKING ->
+                state == SessionState.SESSION_STATE_WORKING || state == SessionState.SESSION_STATE_NEEDS_YOU ->
                     drawCircle(color.copy(alpha = 0.45f), radius = r * 1.7f, style = Stroke(1.5.dp.toPx()))
             }
             drawCircle(color, radius = r, center = Offset(this.size.width / 2, this.size.height / 2))

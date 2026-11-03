@@ -550,7 +550,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 
 - 「收下」认不上（比如对话记录读到一半才开始跟）时，`queue_take` 找不到对应的消息就不管，不会出错；会话结束时队列清空。
 - Claude Code 把排队写进对话记录（`queue-operation` 记录和 `queued_command` 附件）。后台任务的通知也走这个队列，不算。
-  - 带图的消息：排队时正文里是 `[Image #1]`，daemon 换成「[图片]」（`queue_add`、`queue_take` 一样换，才对得上）；中途收下时 `queued_command` 的 `prompt` 里有图片块，daemon 去掉 `[Image #N]`，图挂在插话条目上（2026-11-04，`ui-polish.md` F22）。
+  - 带图的消息：排队时正文里是 `[Image #1]`，daemon 换成「[图片]」（`queue_add`、`queue_take` 一样换，才对得上）；中途收下时 `queued_command` 的 `prompt` 里有图片块，daemon 去掉 `[Image #N]`，图挂在插话条目上（2026-11-04，`ui-polish.md` F23）。
 - Codex 不记排队。干活时按回车的话（「引导」）在被收下时记成同一轮里的又一条用户消息，没有标记。daemon 跟着 `task_started`、`task_complete` 数：一轮里第二条起的用户消息带 `queued`，hub 就记进 `interjections`。Codex 提问后用户的回答（`<send_user_message_question_reply>` 加 JSON，第 7.3 节）也这样报，正文改成「「问题」+ 换行 + 回答」。
 - Codex、Pi 的排队看不到：App 在 agent 干活时发出一条消息后，自己在底部先显示一个「排队中」气泡，等它出现在某一轮里（成了中途补充，或者下一轮的提问）就去掉；agent 停下 15 秒后还没出现也去掉。
 - Claude 的排队记录（2.1.308 实测）：

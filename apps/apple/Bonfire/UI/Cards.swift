@@ -24,7 +24,7 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
         return out
     case .plan:
         return [
-            QuickAnswer(label: "批准，自动接受编辑", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }, primary: true),
+            QuickAnswer(label: "批准，accept edits", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }, primary: true),
             QuickAnswer(label: "批准，逐个确认", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .default } }),
         ]
     case .question(let q):
@@ -123,21 +123,22 @@ func answerCard(_ hubs: Hubs, hub: String, interaction: String, _ r: Resolution)
         case "already_resolved":
             let by = e.detail?.alreadyResolved.resolvedBy
             return by?.deviceID == "local" ? "已在电脑上处理" : "已在 \(by?.deviceName.nonEmpty ?? "别的设备") 上回答"
-        case "prompt_changed": return "屏幕上的内容变了，请看新的卡片"
+        // In the user's words, not the app's: no "card", no "form" (docs/ui-guidelines.md 11.9).
+        case "prompt_changed": return "电脑上的问题变了，按新的回答"
         case "refused":
             guard let d = e.detail, case .refusal(let r)? = d.detail else { return e.message }
             // Answered by keys on the computer's screen (docs/protocol.md §7.4).
             switch r.refusal {
-            case .notConfirmed: return "电脑上的表单和卡片对不上，没交上去。可以再答一次，或者去电脑上答"
-            case .inputDraft: return "电脑上有人正在表单里打字"
+            case .notConfirmed: return "电脑上的问题和这里对不上，没交上去。再答一次，或者去电脑上答"
+            case .inputDraft: return "电脑上有人正在答这个问题，等一下再答"
             default: return refusalText(r)
             }
-        case "expired": return "已经过期了"
-        case "disconnected": return "没连上 hub"
-        default: return e.message.isEmpty ? e.code : e.message
+        case "expired": return "这个问题已经过期了"
+        case "disconnected": return "没连上 hub，连上再答"
+        default: return plainReason(e).map { "没答上：\($0)" } ?? "没答上，再试一次"
         }
     } catch {
-        return error.localizedDescription
+        return failure("没答上", error)
     }
 }
 
@@ -155,6 +156,12 @@ struct NeedsYouCard: View {
     let sessionTitle: String
     let place: String
     let onAnswer: (Resolution) async -> String?
+    /// The top card of Now: its first answer is the one filled button
+    /// there (docs/ui-guidelines.md 1.6).
+    var lead = false
+    /// Opens the card's session: a tap beside the answers, or VoiceOver
+    /// on its headline (10.2).
+    var onOpen: (() -> Void)?
 
     @State private var busy: String?
     @State private var error: String?
@@ -164,13 +171,18 @@ struct NeedsYouCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                CardIconTile(ix: ix)
+                CardIconTile(ix: ix).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(cardTitle(ix, agent: agent)).font(.headline).lineLimit(1)
                     Text([sessionTitle, place].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(onOpen == nil ? [] : .isButton)
+            .accessibilityHint(onOpen == nil ? "" : "打开会话")
+            .accessibilityAction { onOpen?() }
+            .accessibilityAction(named: "打开会话") { onOpen?() }
             if case .permission(let p) = ix.content {
                 Text(cardText(ix)).font(.mono).lineLimit(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,18 +198,19 @@ struct NeedsYouCard: View {
             let quick = quickAnswers(ix)
             if !quick.isEmpty {
                 FlowLayout(spacing: 8) {
-                    ForEach(quick) { q in
+                    ForEach(Array(quick.enumerated()), id: \.element.id) { i, q in
                         Button { answer(q) } label: {
                             Text(q.label).lineLimit(1).opacity(busy == q.label ? 0 : 1)
                                 .overlay { if busy == q.label { ProgressView().controlSize(.small) } }
                         }
-                        .answerStyle(primary: q.primary)
+                        .answerStyle(primary: lead && i == 0 && q.primary)
                         .disabled(busy != nil)
+                        .accessibilityLabel(q.label)
                     }
                 }
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                NoticeLine(kind: .error, text: error).font(.footnote)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }

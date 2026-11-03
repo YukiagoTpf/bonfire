@@ -11,7 +11,7 @@ struct SessionsWidget: Widget {
             SessionsWidgetView(entry: entry)
         }
         .configurationDisplayName("会话")
-        .description("哪些在等你，哪些在干活，哪些做完了还没看。")
+        .description("哪些需要你，哪些工作中，哪些完成未看。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -88,14 +88,15 @@ struct SessionsWidgetView: View {
             Spacer(minLength: 0)
             ForEach(GlanceKind.allCases, id: \.self) { k in
                 let n = s.glance.count(k)
+                // None: faint by the text's levels, not by fading (docs/ui-guidelines.md 4.5).
                 HStack(spacing: 6) {
-                    Circle().fill(k.dot).frame(width: 8, height: 8)
-                    Text(k.label).font(.caption).foregroundStyle(.secondary)
+                    Circle().fill(n == 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(k.dot)).frame(width: 8, height: 8)
+                    Text(k.label).font(.caption).foregroundStyle(n == 0 ? .tertiary : .secondary)
                     Spacer(minLength: 4)
                     Text("\(n)").font(.title3.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(n == 0 ? .tertiary : .primary)
                         .contentTransition(.numericText(value: Double(n)))
                 }
-                .opacity(n == 0 ? 0.4 : 1)
             }
             Footer(snapshot: s)
         }

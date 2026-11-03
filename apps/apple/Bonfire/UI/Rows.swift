@@ -12,42 +12,78 @@ extension View {
     }
 }
 
+/// Where a list row puts its time and state (docs/ui-guidelines.md 3.5):
+/// on the title's line, or, at the accessibility text sizes, at the start
+/// of the second line, the title taking up to two lines.
+enum RowShape: Equatable {
+    case inline, stacked
+
+    init(_ size: DynamicTypeSize) { self = size.isAccessibilitySize ? .stacked : .inline }
+
+    /// How many lines the title may take.
+    var titleLines: Int { self == .stacked ? 2 : 1 }
+}
+
 /// A session row (docs/layout.md §3.1): its face, its title, the time and
 /// the state's dot on the right; under it the project, the agent, the
-/// machine and what it does. Only "needs you" is spelled out; unread makes
-/// the title bold.
+/// machine and what it does. Only "needs you" is spelled out; unread and
+/// needs-you titles are heavier and the others lighter, by more than a
+/// step a Chinese font can show (docs/ui-guidelines.md 3.2).
 struct SessionRow: View {
     let item: HubSession
     /// Off on the project's own page.
     var showProject = true
+    /// Off where the group's title names the machine (0.4).
+    var showMachine = true
     /// Waiting for a wakeup: shown quieter.
     var quiet = false
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let s = item.session
         let state = item.state
         let loud = state == .unread || state == .needsYou
+        let shape = RowShape(size)
         HStack(alignment: .top, spacing: 12) {
             SessionFace(hubId: item.hubId, session: s, project: item.project)
                 .opacity(state == .offline || quiet ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(s.displayTitle).font(.body.weight(loud ? .bold : .medium))
+                    Text(s.displayTitle).font(.body.weight(loud ? .semibold : .regular))
                         .foregroundStyle(state == .offline || item.stale || quiet ? .secondary : .primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    TimelineView(.everyMinute) { _ in
-                        // A working one: since its turn started.
-                        Text(ago(state == .working ? workingSince(s) : s.updatedAtMs)).font(.caption).foregroundStyle(.tertiary)
+                        .lineLimit(shape.titleLines)
+                    if shape == .inline {
+                        Spacer(minLength: 4)
+                        when
                     }
-                    StateDot(state: state, size: 8)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                 }
+                if shape == .stacked { when }
                 line.font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+    }
+
+    /// The time and the state's dot: after the title, or a line of their own.
+    private var when: some View {
+        let s = item.session
+        let state = item.state
+        let dot = StateDot(state: state, size: 8)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+        let time = TimelineView(.everyMinute) { _ in
+            // A working one: since its turn started.
+            Text(ago(state == .working ? workingSince(s) : s.updatedAtMs)).font(.caption).foregroundStyle(.tertiary)
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if RowShape(size) == .stacked {
+                dot
+                time
+            } else {
+                time
+                dot
+            }
+        }
     }
 
     /// "需要你 · bonfire · Claude · my-mac · 运行 npm test".
@@ -63,7 +99,7 @@ struct SessionRow: View {
         if !s.draft.text.isEmpty {
             parts.append(Text("\(Image(systemName: "pencil")) 草稿").foregroundStyle(.tint))
         }
-        let meta = [showProject ? projectTitle(item.project) : "", agentLabel(s.agent), item.machine].filter { !$0.isEmpty }
+        let meta = [showProject ? projectTitle(item.project) : "", agentLabel(s.agent), showMachine ? item.machine : ""].filter { !$0.isEmpty }
         if !meta.isEmpty { parts.append(Text(meta.joined(separator: " · "))) }
         if state == .working && s.activitySinceMs > 0 {
             // What it does now (docs/ui-polish.md U1). An icon in the text,
@@ -84,6 +120,7 @@ struct SessionItem: View {
     let hubs: Hubs
     let item: HubSession
     var showProject = true
+    var showMachine = true
     var quiet = false
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
@@ -92,18 +129,27 @@ struct SessionItem: View {
         let route = Route.session(hub: item.hubId, key: item.session.ref.key)
         let s = item.session
         Button { nav.open(route) } label: {
-            SessionRow(item: item, showProject: showProject, quiet: quiet).contentShape(.rect)
+            SessionRow(item: item, showProject: showProject, showMachine: showMachine, quiet: quiet).contentShape(.rect)
         }
         .openHighlight(nav.wide && nav.detail == route)
+        // The long press's actions, named for VoiceOver too (10.2).
+        .accessibilityActions {
+            if item.state == .unread {
+                Button("标为看过") { hubs.markSeen(item.hubId, key: s.ref.key) }
+            }
+            if !item.stale, hubs.hub(item.hubId)?.canSetEmoji == true {
+                Button("换头像") { actions.changeAvatar(item.hubId, s.ref.key) }
+            }
+        }
         .swipeActions(edge: .leading) {
             if item.state == .unread {
-                Button("已看", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
-                    .tint(StateTone.unread.dot)
+                // The system's grey: the state's green is for the state (4.3).
+                Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
             }
         }
         .contextMenu {
             if item.state == .unread {
-                Button("标为已看", systemImage: "checkmark.circle") { hubs.markSeen(item.hubId, key: s.ref.key) }
+                Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
             }
             if showProject {
                 Button("打开项目 \(projectTitle(item.project))", systemImage: "folder") { nav.open(.project(item.project)) }
@@ -115,7 +161,7 @@ struct SessionItem: View {
                 Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }
             }
             if let cmd = s.resumeCommand {
-                Button("拷贝恢复命令", systemImage: "terminal") { UIPasteboard.general.string = cmd }
+                Button("复制恢复命令", systemImage: "doc.on.doc") { UIPasteboard.general.string = cmd }
             }
         }
     }
@@ -128,23 +174,37 @@ struct ProjectRow: View {
     let project: Project
     /// In place of where it runs (on a machine's page).
     var subtitle: String?
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let p = project
+        let counts = StateCounts(needsYou: p.count(.needsYou), working: p.count(.working), unread: p.count(.unread))
+        let time = TimelineView(.everyMinute) { _ in
+            Text(ago(p.lastActiveMs)).font(.caption).foregroundStyle(.tertiary)
+        }
         HStack(spacing: 12) {
             ProjectAvatar(name: projectTitle(p.name))
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(projectTitle(p.name)).font(.body.weight(.medium)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    TimelineView(.everyMinute) { _ in
-                        Text(ago(p.lastActiveMs)).font(.caption).foregroundStyle(.tertiary)
+                // Large text: the time and the counts on a line of their own,
+                // the title and where it runs on two lines each (3.5).
+                if RowShape(size) == .stacked {
+                    Text(projectTitle(p.name)).font(.body).lineLimit(2)
+                    HStack(spacing: 8) {
+                        time
+                        counts
                     }
-                }
-                HStack(spacing: 6) {
-                    Text(subtitle ?? whereLine(p)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer(minLength: 4)
-                    StateCounts(needsYou: p.count(.needsYou), working: p.count(.working), unread: p.count(.unread))
+                    Text(subtitle ?? whereLine(p)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(projectTitle(p.name)).font(.body).lineLimit(1)
+                        Spacer(minLength: 4)
+                        time
+                    }
+                    HStack(spacing: 6) {
+                        Text(subtitle ?? whereLine(p)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: 4)
+                        counts.fixedSize()
+                    }
                 }
             }
         }
@@ -180,6 +240,38 @@ struct StateCounts: View {
                 }
             }
         }
+    }
+}
+
+/// What a list says while it has no computer to show (docs/ui-guidelines.md
+/// 5.1, 5.2): connecting, with a spinner, while no hub has answered and
+/// nothing is cached; how to add one once a hub answered with none. A hub
+/// out of reach or turned away says so in its own line.
+struct NoMachinesRow: View {
+    let hubs: Hubs
+
+    var body: some View {
+        if hubs.hubs.contains(where: { $0.status.isOnline }) {
+            AddMachineHint()
+        } else if hubs.hubs.contains(where: { if case .connecting = $0.status { true } else { false } }) {
+            NoticeLine(kind: .progress, text: "正在连接 hub…").font(.subheadline)
+        }
+    }
+}
+
+/// How a computer joins a hub, with the hub's command to copy: the app
+/// cannot add one itself yet (docs/architecture.md §11).
+struct AddMachineHint: View {
+    @State private var copied = 0
+
+    var body: some View {
+        NoticeLine(kind: .info, text: "在 hub 上运行 firelink kindle machine <名字>，再到电脑上运行它打出的命令，电脑就加进来了",
+                   action: NoticeAction(label: "复制 hub 上的命令", symbol: copied > 0 ? "checkmark" : "doc.on.doc") {
+                       UIPasteboard.general.string = "firelink kindle machine "
+                       copied += 1
+                   })
+            .font(.subheadline)
+            .sensoryFeedback(.success, trigger: copied)
     }
 }
 

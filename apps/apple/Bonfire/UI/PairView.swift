@@ -25,7 +25,7 @@ struct PairView: View {
                         .font(.system(size: 52))
                         .foregroundStyle(Color.ember.gradient)
                         .symbolEffect(.bounce, value: link)
-                        .symbolEffect(.breathe, isActive: busy)
+                        .accessibilityHidden(true)
                     Text("点燃篝火").font(.title.bold())
                     Text("在 hub 上运行 firelink kindle device <名字>，扫描它显示的二维码，或者粘贴它给出的链接。")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -47,7 +47,7 @@ struct PairView: View {
                         }
                     }
                     .disabled(busy)
-                    Button("换一个", role: .cancel) { link = nil }.disabled(busy)
+                    Button("换一个链接", role: .cancel) { link = nil }.disabled(busy)
                 }
             } else {
                 Section {
@@ -66,13 +66,13 @@ struct PairView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit { take(text) }
-                    Button("下一步") { take(text) }
+                    Button("用这个链接") { take(text) }
                         .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             if let error {
                 Section {
-                    Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(StateTone.needsYou.text)
+                    NoticeLine(kind: .error, text: error)
                 }
             }
         }
@@ -118,7 +118,7 @@ struct PairView: View {
                 paired += 1
                 onDone()
             } catch {
-                self.error = error.localizedDescription
+                self.error = failure("没配对成", error)
             }
             busy = false
         }

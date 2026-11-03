@@ -74,7 +74,7 @@ final class TerminalModel {
             })
             force = false
         } catch {
-            self.error = error.localizedDescription
+            self.error = failure("没连上终端", error, next: "退回去再进来试试")
         }
     }
 
@@ -114,9 +114,9 @@ final class TerminalModel {
             return nil
         } catch let e as HubError {
             if e.code == "attach_busy" { mode = .busy }
-            return e.message
+            return plainReason(e) ?? "没接管成，再试一次"
         } catch {
-            return error.localizedDescription
+            return failure("没接管成", error)
         }
     }
 

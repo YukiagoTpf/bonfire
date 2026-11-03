@@ -28,12 +28,15 @@ struct NowView: View {
         let uncarded = now.needsYou.filter { s in !cards.contains { $0.hub.id == s.hubId && $0.ix.session.key == s.session.ref.key } }
         List {
             notices
+            if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
+                Section { NoMachinesRow(hubs: hubs) }
+            }
             if !cards.isEmpty || !uncarded.isEmpty {
                 Section {
-                    ForEach(cards, id: \.ix.id) { h, ix in card(h, ix, listed) }
+                    ForEach(Array(cards.enumerated()), id: \.element.ix.id) { i, c in card(c.hub, c.ix, listed, lead: i == 0) }
                     ForEach(uncarded) { SessionItem(hubs: hubs, item: $0) }
                 } header: {
-                    header("需要你", count: now.needsYou.count, tone: .needsYou)
+                    header("需要你", count: now.needsYou.count, badge: true)
                 }
             }
             if !now.working.isEmpty {
@@ -48,7 +51,8 @@ struct NowView: View {
             if now.isEmpty && cards.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) { quiet }
             ForEach(now.recent) { g in
                 Section {
-                    ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0) }
+                    // The group's title names the machine (docs/ui-guidelines.md 0.4).
+                    ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showMachine: false) }
                 } header: {
                     VStack(alignment: .leading, spacing: 10) {
                         if g.id == now.recent.first?.id { header("最近").foregroundStyle(Color.primary) }
@@ -74,12 +78,6 @@ struct NowView: View {
         .listStyle(.insetGrouped)
         .holdsFleets(hold, hubs)
         .animation(.smooth, value: shape(now, cards))
-        .overlay {
-            if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
-                ContentUnavailableView("还没有电脑", systemImage: "desktopcomputer",
-                                       description: Text("在电脑上运行 bonfire kindle 把它加进来。"))
-            }
-        }
         .navigationTitle("现在")
         .navigationSubtitle(subtitle(now))
         .refreshable { await hubs.refresh() }
@@ -102,7 +100,7 @@ struct NowView: View {
             + hubs.hubs.map { "\($0.status.isOnline)\($0.isStale)" }
     }
 
-    /// "1 个需要你 · 2 个在干活 · 1 个做完没看"; while no hub answers, that.
+    /// "1 个需要你 · 2 个工作中 · 1 个完成未看"; while no hub answers, that.
     private func subtitle(_ now: NowSections) -> String {
         if !hubs.hubs.contains(where: { $0.status.isOnline }) {
             return hubs.hubs.allSatisfy(\.isStale) ? "连不上 hub" : "正在连接…"
@@ -118,19 +116,23 @@ struct NowView: View {
         if let o = updates.offer, o.build != updates.dismissed {
             Section {
                 Button(action: actions.updates) {
-                    Label("有新版本 \(o.version)（\(o.build)）", systemImage: "arrow.down.circle.fill")
+                    Label("有新版本 \(o.version)（\(o.build)）", systemImage: "arrow.down.circle")
                 }
                 .swipeActions {
                     Button("不再提示", systemImage: "xmark") { updates.dismissed = o.build }
                 }
             }
         }
+        // A notice line, not an amber row (docs/ui-guidelines.md 4.6, 5.10):
+        // a tap goes to what fixes it.
         ForEach(hubs.hubs) { h in
-            if let msg = rejection(h) {
+            if let r = rejection(h) {
                 Section {
-                    Label(msg, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline).foregroundStyle(StateTone.working.text)
-                        .listRowBackground(StateTone.working.tint)
+                    Button(action: r.fix) {
+                        NoticeLine(kind: .warning, text: r.text, goes: true).font(.subheadline)
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityHint(r.hint)
                 }
             }
         }
@@ -158,21 +160,23 @@ struct NowView: View {
         return n > 0 ? "\(h.name) 连不上，那边 \(n) 台电脑的会话没算进来" : "\(h.name) 连不上"
     }
 
-    /// What needs doing about a hub that turned this device away.
-    private func rejection(_ h: Hub) -> String? {
+    /// What needs doing about a hub that turned this device away, and the
+    /// way to do it: pair again, or update the app (docs/ui-guidelines.md 5.4).
+    private func rejection(_ h: Hub) -> (text: String, hint: String, fix: () -> Void)? {
         guard case .rejected(let code) = h.status else { return nil }
+        let pair = "打开配对", update = "打开 App 更新"
         switch code {
-        case CloseCode.auth: return "\(h.name) 不认这台设备了，请重新配对"
-        case CloseCode.replaced: return "\(h.name)：这台设备在别处登录了"
-        case CloseCode.version: return "\(h.name) 的版本和 App 不兼容，请升级"
-        default: return "\(h.name) 拒绝了连接（\(code)）"
+        case CloseCode.version: return ("\(h.name) 的版本和 App 对不上，更新 App 试试", update, actions.updates)
+        case CloseCode.replaced: return ("\(h.name)：这台设备在别处登录了，重新配对再用", pair, actions.addHub)
+        case CloseCode.auth, CloseCode.revoked: return ("\(h.name) 不认这台设备了，重新配对再用", pair, actions.addHub)
+        default: return ("\(h.name) 拒绝了连接，重新配对试试", pair, actions.addHub)
         }
     }
 
     // MARK: - Parts
 
     /// A card with its quick answers; a tap beside them opens the session.
-    private func card(_ h: Hub, _ ix: Interaction, _ listed: [HubSession]) -> some View {
+    private func card(_ h: Hub, _ ix: Interaction, _ listed: [HubSession], lead: Bool) -> some View {
         let s = listed.first { $0.hubId == h.id && $0.session.ref.key == ix.session.key }
         let route = Route.session(hub: h.id, key: ix.session.key)
         return NeedsYouCard(
@@ -180,28 +184,32 @@ struct NowView: View {
             agent: s?.session.agent ?? "",
             sessionTitle: s?.session.displayTitle ?? ix.session.sessionID,
             place: s.map { [projectTitle($0.project), $0.machine].joined(separator: " · ") } ?? "",
-            onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) }
+            onAnswer: { await answerCard(hubs, hub: h.id, interaction: ix.id, $0) },
+            lead: lead,
+            onOpen: { nav.open(route) }
         )
         .contentShape(.rect)
         .onTapGesture { nav.open(route) }
         .openHighlight(nav.wide && nav.detail == route)
     }
 
-    private func header(_ title: String, count: Int? = nil, tone: StateTone? = nil) -> some View {
+    /// A section's title and count; the needs-you count as white on red,
+    /// a red dark enough for white (docs/ui-guidelines.md 4.4).
+    private func header(_ title: String, count: Int? = nil, badge: Bool = false) -> some View {
         HStack(spacing: 6) {
             Text(title)
-            if let count, let tone {
+            if let count, badge {
                 Text("\(count)")
                     .font(.caption.weight(.bold)).foregroundStyle(.white)
                     .contentTransition(.numericText(value: Double(count)))
                     .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
-                    .background(tone.dot, in: .capsule)
+                    .background(StateTone.needsYouBadge, in: .capsule)
             } else if let count {
                 Text("\(count)").foregroundStyle(.secondary)
                     .contentTransition(.numericText(value: Double(count)))
             }
         }
-        .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).textCase(nil)
+        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).textCase(nil)
     }
 
     /// Nothing going on: start something, or look through the projects.

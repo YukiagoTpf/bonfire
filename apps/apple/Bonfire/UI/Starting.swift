@@ -31,7 +31,7 @@ final class Starting {
         do {
             let r = try await link.call(.with { $0.startSession = request }, timeout: .seconds(90))
             guard case .sessionSummary(let s) = r.body else {
-                error = "没启动起来"
+                error = "没启动起来，回到上一页再试一次"
                 return nil
             }
             let ref = s.ref
@@ -45,7 +45,7 @@ final class Starting {
             }
             return ref.key
         } catch {
-            self.error = error.localizedDescription
+            self.error = failure("没启动起来", error, next: "回到上一页再试一次")
             return nil
         }
     }
@@ -54,7 +54,6 @@ final class Starting {
 /// The page of a session being started.
 struct StartingView: View {
     let starting: Starting
-    let onClose: () -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -72,13 +71,9 @@ struct StartingView: View {
             }
             .defaultScrollAnchor(.bottom)
             VStack(alignment: .leading, spacing: 10) {
+                // No close button: the page has Back (docs/ui-guidelines.md 1.1).
                 if let e = starting.error {
-                    HStack {
-                        Label(e, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline).foregroundStyle(StateTone.needsYou.text)
-                        Spacer()
-                        Button("关闭", action: onClose)
-                    }
+                    NoticeLine(kind: .error, text: e).font(.subheadline)
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -100,6 +95,7 @@ struct StartingView: View {
                     }
                     .buttonStyle(.glassProminent).buttonBorderShape(.circle)
                     .disabled(starting.error != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("启动好后发送")
                 }
             }
             .padding()

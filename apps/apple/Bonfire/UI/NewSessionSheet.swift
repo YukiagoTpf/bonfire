@@ -34,7 +34,6 @@ struct NewSessionSheet: View {
         let label: String
     }
 
-    @Environment(\.dismiss) private var dismiss
     @State private var place: Place?
     @State private var launchers: [Bonfire_V1_Launcher] = []
     @State private var launcher: String?
@@ -53,8 +52,9 @@ struct NewSessionSheet: View {
     @State private var workspaceDraft = ""
     @State private var typingModel = false
     @State private var modelDraft = ""
-    @State private var busy = false
     @State private var error: String?
+    /// The agents of the picked computer could not be read.
+    @State private var launchersFailed = false
     @FocusState private var focused: Bool
 
     private var places: [Place] {
@@ -97,7 +97,7 @@ struct NewSessionSheet: View {
     }
 
     private var canStart: Bool {
-        !busy && place != nil && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
+        place != nil && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
             && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -106,13 +106,11 @@ struct NewSessionSheet: View {
             VStack(spacing: 10) {
                 Spacer()
                 Image(systemName: "flame")
-                    .font(.system(size: 44, weight: .light))
+                    .font(.largeTitle.weight(.light)).imageScale(.large)
                     .foregroundStyle(.tertiary)
-                    .symbolEffect(.breathe, isActive: busy)
-                if busy {
-                    Text("正在启动，可能要几十秒……").font(.subheadline).foregroundStyle(.secondary)
-                } else if places.isEmpty {
-                    Text("没有在线的机器").font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                if places.isEmpty {
+                    Text("没有在线的电脑").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -120,15 +118,9 @@ struct NewSessionSheet: View {
             .contentShape(.rect)
             .onTapGesture { focused = false }
             .safeAreaBar(edge: .bottom) { bottom }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }.disabled(busy)
-                }
-            }
             .task(id: place) { await loadLaunchers() }
             .task(id: [place?.machineId ?? "", place?.envId ?? "", launcher ?? ""]) { await loadModels() }
             .onAppear(perform: pickSeed)
-            .interactiveDismissDisabled(busy)
             .alert("项目目录", isPresented: $typingDir) {
                 TextField("/home/me/project", text: $dirDraft)
                     .textInputAutocapitalization(.never)
@@ -148,7 +140,7 @@ struct NewSessionSheet: View {
                 Text("在电脑上新建一个这个名字的工作区")
             }
             .onChange(of: place) { workspace = seedWorkspace }
-            .alert("Model", isPresented: $typingModel) {
+            .alert("模型", isPresented: $typingModel) {
                 TextField("model", text: $modelDraft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -164,11 +156,16 @@ struct NewSessionSheet: View {
 
     private var bottom: some View {
         VStack(spacing: 10) {
-            if let error {
-                Label(error, systemImage: "exclamationmark.circle.fill")
-                    .font(.footnote).foregroundStyle(StateTone.needsYou.text)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .glassEffect(.regular, in: .capsule)
+            if launchersFailed, let p = place {
+                NoticeLine(kind: .error, text: "读不到 \(p.label) 上的 agent",
+                           action: NoticeAction(label: "再读一次 agent") { Task { await loadLaunchers() } })
+                    .font(.footnote)
+                    .noticeSurface()
+                    .transition(.blurReplace)
+            } else if let error {
+                NoticeLine(kind: .error, text: error)
+                    .font(.footnote)
+                    .noticeSurface()
                     .transition(.blurReplace)
             }
             VStack(spacing: 0) {
@@ -185,18 +182,18 @@ struct NewSessionSheet: View {
         .padding(.bottom, 6)
         .frame(maxWidth: readableWidth)
         .frame(maxWidth: .infinity)
-        .disabled(busy)
         .animation(.snappy, value: error)
+        .animation(.snappy, value: launchersFailed)
     }
 
     private var machineRow: some View {
         Menu {
-            Picker("机器", selection: $place) {
+            Picker("电脑", selection: $place) {
                 ForEach(places, id: \.self) { Text($0.label).tag(Optional($0)) }
             }
             .pickerStyle(.inline)
         } label: {
-            PickRow(symbol: "desktopcomputer", text: place?.label ?? "选择机器", placeholder: place == nil)
+            PickRow(symbol: "desktopcomputer", text: place?.label ?? "选择电脑", placeholder: place == nil)
         }
         .disabled(places.isEmpty)
     }
@@ -244,7 +241,7 @@ struct NewSessionSheet: View {
             .pickerStyle(.inline)
         } label: {
             let l = launchers.first { $0.name == launcher }
-            PickRow(symbol: "sparkle", text: l.map(launcherName) ?? (place == nil ? "选择 agent" : "正在读取…"),
+            PickRow(symbol: "sparkle", text: l.map(launcherName) ?? (place == nil ? "选择 agent" : launchersFailed ? "读不到 agent" : "正在读取 agent…"),
                     placeholder: l == nil)
         }
         .disabled(launchers.isEmpty)
@@ -272,13 +269,7 @@ struct NewSessionSheet: View {
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
                     Button(action: start) {
-                        ZStack {
-                            if busy {
-                                ProgressView().tint(Color(uiColor: .systemBackground))
-                            } else {
-                                Image(systemName: "arrow.up")
-                            }
-                        }
+                            Image(systemName: "arrow.up")
                         .font(.body.weight(.bold))
                         .foregroundStyle(Color(uiColor: .systemBackground))
                         .frame(width: 32, height: 32)
@@ -287,7 +278,7 @@ struct NewSessionSheet: View {
                     .buttonBorderShape(.circle)
                     .tint(.ink)
                     .disabled(!canStart)
-                    .accessibilityLabel("发送")
+                    .accessibilityLabel("发送首条消息")
                 }
             }
         }
@@ -309,8 +300,10 @@ struct NewSessionSheet: View {
                 typingModel = true
             }
         } label: {
-            OptionChip(symbol: "cpu", text: modelLabel.isEmpty ? "Model" : modelName(modelLabel), chosen: !modelLabel.isEmpty)
+            OptionChip(symbol: "cpu", text: modelLabel.isEmpty ? "模型" : modelName(modelLabel), chosen: !modelLabel.isEmpty)
         }
+        .accessibilityLabel("选模型")
+        .accessibilityValue(modelLabel.isEmpty ? "默认" : modelName(modelLabel))
     }
 
     private var effortChip: some View {
@@ -323,8 +316,10 @@ struct NewSessionSheet: View {
             }
         } label: {
             OptionChip(symbol: effort.isEmpty ? "gauge.with.dots.needle.50percent" : effortSymbol(effort),
-                       text: effort.isEmpty ? "Effort" : effort, chosen: !effort.isEmpty)
+                       text: effort.isEmpty ? "思考强度" : effort, chosen: !effort.isEmpty)
         }
+        .accessibilityLabel("选思考强度")
+        .accessibilityValue(effort.isEmpty ? "默认" : effort)
     }
 
     @ViewBuilder private var permissionChip: some View {
@@ -341,9 +336,11 @@ struct NewSessionSheet: View {
                     }
                 }
             } label: {
-                OptionChip(symbol: p?.symbol ?? "hand.raised", text: p?.name ?? "Permissions", chosen: p != nil,
-                           tint: p?.loud == true ? .ember : nil)
+                OptionChip(symbol: p?.symbol ?? "hand.raised", text: p?.name ?? "权限模式", chosen: p != nil,
+                           tint: p?.loud == true ? .warning : nil)
             }
+            .accessibilityLabel("选权限模式")
+            .accessibilityValue(p?.name ?? "默认")
         }
     }
 
@@ -383,10 +380,11 @@ struct NewSessionSheet: View {
                 ?? l.launchers.first
             launcher = want?.name
             error = nil
+            launchersFailed = false
         } catch {
             launchers = []
             launcher = nil
-            self.error = error.localizedDescription
+            launchersFailed = true
         }
     }
 
@@ -477,7 +475,9 @@ private struct PickRow: View {
     }
 }
 
-/// A launch option above the box; quiet until something is picked.
+/// A launch option above the box; quiet until something is picked. Looks
+/// small, takes a 44-point tap (docs/ui-guidelines.md 2.2); the field's
+/// name in our words, the picks in the agent's (11.2, 11.8).
 private struct OptionChip: View {
     let symbol: String
     let text: String
@@ -488,11 +488,12 @@ private struct OptionChip: View {
         HStack(spacing: 5) {
             Image(systemName: symbol)
             Text(text).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).opacity(0.6)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
         }
         .foregroundStyle(tint ?? (chosen ? .primary : .secondary))
         .padding(.horizontal, 12).padding(.vertical, 6)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .contentShape(.capsule)
+        .frame(minHeight: 44)
+        .contentShape(.rect)
     }
 }

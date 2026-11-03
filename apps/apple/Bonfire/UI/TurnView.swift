@@ -131,7 +131,7 @@ func toolSymbol(_ k: ToolKind) -> String {
     switch k {
     case .read: "doc.text"
     case .edit: "pencil"
-    case .run: "apple.terminal"
+    case .run: "terminal"
     case .search: "magnifyingglass"
     case .web: "globe"
     case .agent: "person.2"
@@ -262,7 +262,7 @@ struct TurnView<B: View>: View {
             if running && !live.isEmpty { LiveWords(text: live) }
             if running { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
-                Tag("被中断", color: StateTone.needsYou.text, fill: StateTone.needsYou.tint)
+                Tag("被中断")
             }
             if !running {
                 Summary(turn: t, cwd: cwd) { kind in
@@ -370,14 +370,16 @@ private struct Words: View {
 }
 
 /// Under an answer: copy, share, quote it in a reply (docs/ui-polish.md U3).
+/// Small icons, each a 44-point tap (docs/ui-guidelines.md 2.2), named for
+/// what they do to the answer (1.2).
 private struct AnswerActions: View {
     let text: String
     let onQuote: (String) -> Void
     @State private var copied = 0
 
     var body: some View {
-        HStack(spacing: 18) {
-            Button("复制", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
+        HStack(spacing: 0) {
+            Button("复制这段回答", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
                 UIPasteboard.general.string = text
                 copied += 1
                 Task {
@@ -386,12 +388,19 @@ private struct AnswerActions: View {
                 }
             }
             .contentTransition(.symbolEffect(.replace))
-            ShareLink(item: text) { Label("分享", systemImage: "square.and.arrow.up") }
-            Button("引用回复", systemImage: "quote.bubble") { onQuote(text) }
+            .frame(width: 44, height: 44).contentShape(.rect)
+            ShareLink(item: text) {
+                Label("分享这段回答", systemImage: "square.and.arrow.up")
+                    .frame(width: 44, height: 44).contentShape(.rect)
+            }
+            Button("引用这段回答", systemImage: "quote.bubble") { onQuote(text) }
+                .frame(width: 44, height: 44).contentShape(.rect)
         }
+        // The icons line up with the answer's text, not their tap areas.
+        .padding(.leading, -13)
         .labelStyle(.iconOnly)
         .font(.footnote)
-        .foregroundStyle(.tertiary)
+        .foregroundStyle(.secondary)
         .buttonStyle(.borderless)
         .sensoryFeedback(.success, trigger: copied) { _, new in new > 0 }
         .animation(.snappy, value: copied)
@@ -418,7 +427,8 @@ private struct WorkGroup: View {
         let ms = start > 0 && end > start ? end - start : 0
         var parts = tally.tools.map { "\(toolKindName($0.kind)) \($0.n)" }
         if tally.thinking > 0 { parts.append("思考 \(tally.thinking)") }
-        if tally.notices > 0 { parts.append("通知 \(tally.notices)") }
+        // The agent's notices are 提示; 通知 is a push (docs/ui-guidelines.md 11.8).
+        if tally.notices > 0 { parts.append("提示 \(tally.notices)") }
         if parts.isEmpty { parts.append("查看步骤") }
         if !live && ms >= 1000 { parts.append(duration(ms)) }
         return VStack(alignment: .leading, spacing: 8) {
@@ -508,7 +518,7 @@ private struct ToolCall: View {
                 Text(use.toolInput).font(.mono).foregroundStyle(.secondary).lineLimit(12)
             }
             if showResult, let r = result, !r.text.isEmpty {
-                Text(r.text).font(.mono).foregroundStyle(failed ? StateTone.needsYou.text : .secondary).lineLimit(open ? 40 : 6)
+                Text(r.text).font(.mono).foregroundStyle(failed ? Color.danger : .secondary).lineLimit(open ? 40 : 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
@@ -531,7 +541,7 @@ private struct StepItem: View {
                 .font(.footnote).foregroundStyle(.secondary)
         case .toolResult:
             if !it.text.isEmpty {
-                Text(it.text).font(.mono).foregroundStyle(it.isError ? StateTone.needsYou.text : .secondary).lineLimit(6)
+                Text(it.text).font(.mono).foregroundStyle(it.isError ? Color.danger : .secondary).lineLimit(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
@@ -561,28 +571,32 @@ func noticeLabel(_ kind: String) -> String {
     }
 }
 
-/// While the turn runs: what the agent does now and for how long, a light
-/// sweeping across the words (docs/ui-polish.md U1).
+/// While the turn runs: what the agent does now and for how long, after a
+/// spinner (docs/ui-polish.md U1). No sweeping light or pulse: motion only
+/// says something changed (docs/ui-guidelines.md 9.1); with Reduce Motion
+/// the spinner gives way to the kind's icon (9.2). The clock ticks by the
+/// second.
 private struct Activity: View {
     let turn: Turn
     let writing: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         // Words on screen and no tool running: it writes rather than thinks.
         let words = writing && turn.activityKind == .unspecified
-        TimelineView(.animation) { ctx in
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
             let since = turn.activitySinceMs > 0 ? turn.activitySinceMs : turn.startedAtMs
             let total = turn.startedAtMs > 0 ? now - turn.startedAtMs : 0
-            let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
             HStack(spacing: 6) {
-                Image(systemName: words ? "pencil.line" : toolSymbol(turn.activityKind))
-                    .foregroundStyle(StateTone.working.dot)
-                    .symbolEffect(.pulse)
-                    .contentTransition(.symbolEffect(.replace))
+                if still {
+                    Image(systemName: words ? "pencil.line" : toolSymbol(turn.activityKind))
+                        .foregroundStyle(StateTone.working.dot)
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
                 Text((words ? "正在写" : activityLabel(turn.activityKind, turn.activity)) + (since > 0 && now - since >= 1000 ? " · \(duration(now - since))" : ""))
                     .lineLimit(1)
-                    .textRenderer(Shimmer(phase: phase))
                 if total >= 60_000 {
                     Text("共 \(duration(total))").foregroundStyle(.tertiary)
                 }
@@ -605,27 +619,6 @@ private struct LiveWords: View {
     }
 }
 
-/// Draws text glyph by glyph, brighter where the sweep is.
-private struct Shimmer: TextRenderer {
-    var phase: Double
-
-    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        let width = layout.reduce(0) { max($0, $1.typographicBounds.rect.maxX) }
-        let band = max(40, width * 0.3)
-        let x = phase * (width + 2 * band) - band
-        for line in layout {
-            for run in line {
-                for glyph in run {
-                    let d = abs(glyph.typographicBounds.rect.midX - x)
-                    var c = ctx
-                    c.opacity = 0.55 + 0.45 * max(0, 1 - d / band)
-                    c.draw(glyph)
-                }
-            }
-        }
-    }
-}
-
 /// A finished turn summed up in chips: "改了 3 个文件 +42 −7", "跑了 2 条命令",
 /// and how long it took (docs/ui-polish.md U5). The edits chip lists the
 /// files; the others open the work with that kind of call.
@@ -644,7 +637,7 @@ private struct Summary: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: 6, lineSpacing: 0) {
                     if !t.edits.isEmpty {
                         let added = t.edits.reduce(0) { $0 + Int($1.linesAdded) }
                         let removed = t.edits.reduce(0) { $0 + Int($1.linesRemoved) }
@@ -656,7 +649,8 @@ private struct Summary: View {
                         Chip(symbol: toolSymbol(c.kind), label: toolKindChip(c.kind, c.n), on: false) { onKind(c.kind) }
                     }
                     if t.stats.durationMs >= 1000 {
-                        Text(duration(t.stats.durationMs)).font(.caption).foregroundStyle(.tertiary).padding(.vertical, 4)
+                        // As tall as the chips' taps, so it lines up with them.
+                        Text(duration(t.stats.durationMs)).font(.caption).foregroundStyle(.tertiary).frame(minHeight: 44)
                     }
                 }
                 if files {
@@ -688,11 +682,14 @@ private struct Chip: View {
     let action: () -> Void
 
     var body: some View {
+        // Looks small, takes a 44-point tap (docs/ui-guidelines.md 2.2).
         Button(action: action) {
             Label(label, systemImage: symbol)
                 .font(.caption)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(on ? Color(uiColor: .systemFill) : Color(uiColor: .tertiarySystemFill), in: .capsule)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)

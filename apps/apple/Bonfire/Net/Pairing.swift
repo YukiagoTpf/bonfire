@@ -64,7 +64,7 @@ enum Pairing {
         do {
             (data, resp) = try await HubTrust.session.data(for: req)
         } catch {
-            throw PairingError(message: "连不上 hub：\(error.localizedDescription)")
+            throw PairingError(message: "连不上 hub：" + (plainReason(error) ?? "检查地址和网络，再试一次"))
         }
         switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200: break

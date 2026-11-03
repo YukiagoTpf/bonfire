@@ -12,40 +12,23 @@ struct BonfireWidgets: WidgetBundle {
     }
 }
 
-// The look, as in the app (docs/architecture.md §5.5): the state colours
-// never follow the theme; the ember is the app's mark only. The same
-// values as StateTone in the app's Theme.swift.
-
-extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
-    }
-
-    init(light: UInt32, dark: UInt32) {
-        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(Color(hex: dark)) : UIColor(Color(hex: light)) })
-    }
-
-    static let ember = Color(light: 0xE8833A, dark: 0xF0954F)
-}
+// The look, as in the app (docs/architecture.md §5.5): the colours come
+// from Shared/Palette.swift, the same values as the app's.
 
 extension GlanceKind {
-    /// The state's dot.
-    var dot: Color {
+    private var tone: StateTone {
         switch self {
-        case .needsYou: Color(hex: 0xE5484D)
-        case .working: Color(hex: 0xF5A524)
-        case .unseen: Color(hex: 0x30A46C)
+        case .needsYou: .needsYou
+        case .working: .working
+        case .unseen: .unread
         }
     }
 
+    /// The state's dot.
+    var dot: Color { tone.dot }
+
     /// Small text in the state's colour that reads on the page.
-    var text: Color {
-        switch self {
-        case .needsYou: Color(light: 0xC4282E, dark: 0xFF8F92)
-        case .working: Color(light: 0x9A5B00, dark: 0xF7C46A)
-        case .unseen: Color(light: 0x1C7547, dark: 0x71D69F)
-        }
-    }
+    var text: Color { tone.text }
 }
 
 /// A state's dot and how many are in it.
@@ -53,10 +36,12 @@ struct KindCount: View {
     let kind: GlanceKind
     let count: Int
     var dot: CGFloat = 7
+    /// None in it: the dot grey.
+    var faint = false
 
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(kind.dot).frame(width: dot, height: dot)
+            Circle().fill(faint ? AnyShapeStyle(.tertiary) : AnyShapeStyle(kind.dot)).frame(width: dot, height: dot)
             Text("\(count)").monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
@@ -64,14 +49,17 @@ struct KindCount: View {
     }
 }
 
-/// The three counts in a row; a state with none is faint.
+/// The three counts in a row; a state with none is faint, by the text's
+/// own levels rather than by fading (docs/ui-guidelines.md 4.5).
 struct GlanceCounts: View {
     let glance: Glance
 
     var body: some View {
         HStack(spacing: 10) {
             ForEach(GlanceKind.allCases, id: \.self) { k in
-                KindCount(kind: k, count: glance.count(k)).opacity(glance.count(k) == 0 ? 0.35 : 1)
+                let none = glance.count(k) == 0
+                KindCount(kind: k, count: glance.count(k), faint: none)
+                    .foregroundStyle(none ? .tertiary : .primary)
             }
         }
         .font(.caption.weight(.semibold))

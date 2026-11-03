@@ -49,7 +49,7 @@ struct PortChips: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(down ? .tertiary : .secondary)
+        .foregroundStyle(.secondary)
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
     }
@@ -79,6 +79,7 @@ struct PortPageView: View {
     @State private var loading = false
     @State private var canGoBack = false
     @State private var holder = WebHolder()
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var web: WKWebView { holder.web }
 
@@ -107,8 +108,11 @@ struct PortPageView: View {
             .navigationTitle(title.isEmpty ? ":\(String(page.port))" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // Kept, unlike other sheets (docs/ui-guidelines.md 8.2): the
+                // page takes the vertical drags, so it seldom swipes away;
+                // Safari's own page view has its Done button too.
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark") { dismiss() }
+                    Button("关闭网页", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     if canGoBack {
@@ -117,7 +121,7 @@ struct PortPageView: View {
                     Button("刷新", systemImage: "arrow.clockwise") {
                         if failed != nil { Task { await load() } } else { web.reload() }
                     }
-                    .symbolEffect(.rotate, isActive: loading)
+                    .symbolEffect(.rotate, isActive: loading && !still)
                 }
             }
         }
@@ -134,7 +138,7 @@ struct PortPageView: View {
             url = u
             web.load(URLRequest(url: u))
         } catch {
-            failed = error.localizedDescription
+            failed = plainReason(error) ?? "没打开，点重试"
         }
     }
 }
@@ -197,7 +201,7 @@ private struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code == NSURLErrorCancelled { return }
-            parent.onFail(error.localizedDescription)
+            parent.onFail(plainReason(error).map { "页面没打开：\($0)" } ?? "页面没打开，点刷新再试")
         }
     }
 }

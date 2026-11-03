@@ -20,7 +20,7 @@ struct Markdown: View {
     @ViewBuilder private func block(_ b: MarkdownBlock) -> some View {
         switch b {
         case .heading(let level, let s):
-            Text(inline(s)).font(level <= 1 ? .title3.bold() : level == 2 ? .headline : .subheadline.bold())
+            Text(inline(s)).font(level <= 1 ? .title2.bold() : level == 2 ? .title3.weight(.semibold) : .headline)
                 .padding(.top, 4)
         case .paragraph(let s):
             Text(inline(s)).font(font)

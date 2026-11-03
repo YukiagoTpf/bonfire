@@ -75,7 +75,7 @@ final class Hub: Identifiable {
                 now.emojiByUser = was.emojiByUser
                 fleet.sessions[key] = now
             }
-            guard let e = error as? HubError else { return error.localizedDescription }
+            guard let e = error as? HubError else { return plainReason(error) ?? "没换成，再试一次" }
             switch e.code {
             case "invalid": return "只能是一个 emoji"
             case "not_found": return "会话不在了"
@@ -101,19 +101,20 @@ final class Hub: Identifiable {
     }
 
     /// Has a machine update bonfire to the hub's newest build now, and says
-    /// how it went (docs/architecture.md §14.2).
-    func updateMachine(_ id: String) async -> String {
+    /// how it went (docs/architecture.md §14.2): whether it started, and in
+    /// words.
+    func updateMachine(_ id: String) async -> (ok: Bool, note: String) {
         do {
             let r = try await link.call(.with { $0.updateMachine = .with { $0.machineID = id } }).updateStarted
-            return r.build > 0 ? "正在更新到 build \(r.build)，一会儿会重新连上" : "已经是最新的了"
+            return (true, r.build > 0 ? "正在更新到 build \(r.build)，一会儿会重新连上" : "已经是最新的了")
         } catch let e as HubError {
             switch e.code {
-            case "env_offline": return "那台电脑离线了"
-            case "unsupported": return "这台电脑不会自己更新，要在电脑上运行 bonfire update"
-            default: return e.message.isEmpty ? e.code : e.message
+            case "env_offline": return (false, "没开始更新：那台电脑离线了")
+            case "unsupported": return (false, "这台电脑不会自己更新，要在电脑上运行 bonfire update")
+            default: return (false, plainReason(e).map { "没开始更新：\($0)" } ?? "没开始更新，再试一次")
             }
         } catch {
-            return error.localizedDescription
+            return (false, failure("没开始更新", error))
         }
     }
 

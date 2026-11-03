@@ -13,149 +13,149 @@ typealias AgentUsage = Bonfire_V1_AgentUsage
 
 /// The row above the box, chips the way the agent's own footer reads: the
 /// model, the effort, the permission mode, the context. Nothing until the
-/// transcript has said something.
+/// transcript has said something. Each chip looks small and takes a
+/// 44-point tap, and reads as what it changes and what it is now
+/// (docs/ui-polish.md §5); what fails says so in the page's notice line.
 struct ControlBar: View {
     let session: SessionSummary
     let usage: AgentUsage?
     let model: SessionModel
     var taskStop: TaskStop = .none
+    @Environment(NoticeBoard.self) private var board
     @State private var models = false
     @State private var showUsage = false
     @State private var showBackground = false
-    @State private var changing = false
-    @State private var error: String?
+    /// The chip whose change is under way: it spins in its place (1.8).
+    @State private var changing: Chip.Kind?
     @State private var done = 0
 
     var body: some View {
         let s = session
         let changeable = canChangeOptions(s.agent) && s.state != .working
         if !s.model.isEmpty || s.contextWindow > 0 || !s.permissionMode.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(StateTone.needsYou.text)
-                        .transition(.blurReplace)
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if !s.model.isEmpty {
-                            Button { models = true } label: {
-                                Chip(symbol: "cpu", text: modelName(s.model), menu: canChangeOptions(s.agent))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!canChangeOptions(s.agent))
-                            .popover(isPresented: $models) {
-                                ModelPanel(session: s, model: model)
-                                    .presentationCompactAdaptation(.sheet)
-                                    .presentationDetents([.medium, .large])
-                            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if !s.model.isEmpty {
+                        Button { models = true } label: {
+                            Chip(symbol: "cpu", text: modelName(s.model), menu: canChangeOptions(s.agent))
                         }
-                        if !s.effort.isEmpty {
+                        .buttonStyle(.plain)
+                        .disabled(!canChangeOptions(s.agent))
+                        .accessibilityLabel("换模型")
+                        .accessibilityValue(modelName(s.model))
+                        .popover(isPresented: $models) {
+                            ModelPanel(session: s, model: model)
+                                .presentationCompactAdaptation(.sheet)
+                                .presentationDetents([.medium, .large])
+                        }
+                    }
+                    if !s.effort.isEmpty {
+                        Menu {
+                            ForEach(effortLevels(s), id: \.self) { level in
+                                Choice(title: level, subtitle: effortHint(level) ?? "", on: level == s.effort) { change(effort: level) }
+                            }
+                        } label: {
+                            Chip(symbol: effortSymbol(s.effort), text: s.effort, menu: changeable, busy: changing == .effort)
+                        }
+                        .disabled(!changeable || changing != nil)
+                        .accessibilityLabel("换思考强度")
+                        .accessibilityValue(s.effort)
+                    }
+                    if let p = permission(s.agent, s.permissionMode) {
+                        let modes = permissionModes(s.agent)
+                        if modes.isEmpty {
+                            Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .warning : nil)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("权限模式")
+                                .accessibilityValue(p.name)
+                        } else {
                             Menu {
-                                ForEach(effortLevels(s), id: \.self) { level in
-                                    Choice(title: level, subtitle: effortHint(level) ?? "", on: level == s.effort) { change(effort: level) }
-                                }
-                            } label: {
-                                Chip(symbol: effortSymbol(s.effort), text: s.effort, menu: changeable)
-                            }
-                            .disabled(!changeable)
-                        }
-                        if let p = permission(s.agent, s.permissionMode) {
-                            let modes = permissionModes(s.agent)
-                            if modes.isEmpty {
-                                Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .ember : nil)
-                            } else {
-                                Menu {
-                                    Picker("Permissions", selection: Binding(get: { s.permissionMode }, set: { change(mode: $0) })) {
-                                        ForEach(modes, id: \.self) { mode in
-                                            if let m = permission(s.agent, mode) {
-                                                Label(m.name, systemImage: m.symbol).tag(mode)
-                                            }
+                                Picker("权限模式", selection: Binding(get: { s.permissionMode }, set: { change(mode: $0) })) {
+                                    ForEach(modes, id: \.self) { mode in
+                                        if let m = permission(s.agent, mode) {
+                                            Label(m.name, systemImage: m.symbol).tag(mode)
                                         }
                                     }
-                                    .pickerStyle(.inline)
-                                } label: {
-                                    Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .ember : nil, menu: s.state != .working)
                                 }
-                                .disabled(s.state == .working)
+                                .pickerStyle(.inline)
+                            } label: {
+                                Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .warning : nil, menu: s.state != .working,
+                                     busy: changing == .mode)
                             }
+                            .disabled(s.state == .working || changing != nil)
+                            .accessibilityLabel("换权限模式")
+                            .accessibilityValue(p.name)
                         }
-                        if s.contextWindow > 0 {
-                            Button { showUsage = true } label: {
-                                ContextBar(used: s.contextTokens, window: s.contextWindow)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .glassEffect(.regular.interactive(), in: .capsule)
-                            }
-                            .buttonStyle(.plain)
-                            .popover(isPresented: $showUsage) {
-                                UsagePanel(session: s, usage: usage, model: model)
-                                    .presentationCompactAdaptation(.sheet)
-                                    .presentationDetents([.medium, .large])
-                            }
-                        }
-                        // What it left running (docs/protocol.md §6.7).
-                        let running = s.hostStatus == .notRunning ? 0 : s.background.filter { $0.state == "running" }.count
-                        if running > 0 {
-                            Button { showBackground = true } label: {
-                                Chip(symbol: "gearshape.2", text: "后台 \(running)")
-                            }
-                            .buttonStyle(.plain)
-                            .popover(isPresented: $showBackground) {
-                                BackgroundPanel(session: s, model: model, taskStop: taskStop)
-                                    .presentationCompactAdaptation(.sheet)
-                                    .presentationDetents([.medium, .large])
-                            }
-                        }
-                        // Nearly full: compacting is one tap away.
-                        if contextFraction(s.contextTokens, s.contextWindow) >= 0.9 && s.state != .working {
-                            Button { compact() } label: {
-                                Chip(symbol: "arrow.down.right.and.arrow.up.left", text: "压缩", tint: StateTone.needsYou.text)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(changing)
-                        }
-                        if changing { ProgressView().controlSize(.small) }
                     }
-                    .padding(.vertical, 1)
+                    if s.contextWindow > 0 {
+                        Button { showUsage = true } label: {
+                            ContextBar(used: s.contextTokens, window: s.contextWindow)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .glassEffect(.regular.interactive(), in: .capsule)
+                                .frame(minHeight: 44)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("看用量")
+                        .accessibilityValue("上下文 \(Int((contextFraction(s.contextTokens, s.contextWindow) * 100).rounded()))%")
+                        .popover(isPresented: $showUsage) {
+                            UsagePanel(session: s, usage: usage, onCompact: compact)
+                                .presentationCompactAdaptation(.sheet)
+                                .presentationDetents([.medium, .large])
+                        }
+                    }
+                    // What it left running (docs/protocol.md §6.7).
+                    let running = s.hostStatus == .notRunning ? 0 : s.background.filter { $0.state == "running" }.count
+                    if running > 0 {
+                        Button { showBackground = true } label: {
+                            Chip(symbol: "gearshape.2", text: "后台 \(running)")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("看后台任务")
+                        .accessibilityValue("\(running) 个在跑")
+                        .popover(isPresented: $showBackground) {
+                            BackgroundPanel(session: s, model: model, taskStop: taskStop)
+                                .presentationCompactAdaptation(.sheet)
+                                .presentationDetents([.medium, .large])
+                        }
+                    }
+                    // Compacting is in the usage panel only, as 压缩上下文: a red
+                    // two-character chip here said too little (docs/ui-polish.md §5, G4).
                 }
-                .scrollClipDisabled()
             }
+            .scrollClipDisabled()
             .font(.footnote)
             .foregroundStyle(.secondary)
             .sensoryFeedback(.success, trigger: done)
             .animation(.snappy, value: changing)
-            .animation(.snappy, value: error)
         }
     }
 
     private func change(mode: String) {
-        guard mode != session.permissionMode, !changing else { return }
-        changing = true
-        error = nil
-        Task {
-            let err = await model.setOptions(permissionMode: mode)
-            changing = false
-            if let err { error = err } else { done += 1 }
-        }
-    }
-
-    private func compact() {
-        changing = true
-        error = nil
-        Task {
-            let err = await model.compact()
-            changing = false
-            if let err { error = err } else { done += 1 }
-        }
+        guard mode != session.permissionMode, changing == nil else { return }
+        run(.mode, "没换成权限模式") { await model.setOptions(permissionMode: mode) }
     }
 
     private func change(effort: String) {
-        guard effort != session.effort, !changing else { return }
-        changing = true
-        error = nil
+        guard effort != session.effort, changing == nil else { return }
+        run(.effort, "没换成思考强度") { await model.setOptions(effort: effort) }
+    }
+
+    /// A change in its chip: a spinner there; a failure in the notice line.
+    private func run(_ chip: Chip.Kind, _ failed: String, _ work: @escaping () async -> String?) {
+        changing = chip
+        board.clear()
         Task {
-            let err = await model.setOptions(effort: effort)
-            changing = false
-            if let err { error = err } else { done += 1 }
+            let err = await work()
+            changing = nil
+            if let err { board.fail(failed + "：" + err) } else { done += 1 }
+        }
+    }
+
+    /// Long, and the panel it starts from goes: it shows in the notice line.
+    private func compact() {
+        Task {
+            await board.run("正在压缩上下文…", done: "已压缩上下文", failed: "没压缩成") { await model.compact() }
         }
     }
 }
@@ -176,29 +176,38 @@ struct Choice: View {
     }
 }
 
-/// One chip in the row: a symbol, a word, and a hint of a menu when it
-/// opens one.
+/// One chip in the row: a symbol (a spinner while its change is under
+/// way), a word, and a hint of a menu when it opens one. It looks small;
+/// it takes a 44-point tap (docs/ui-guidelines.md 2.2).
 private struct Chip: View {
+    enum Kind { case effort, mode }
+
     let symbol: String
     let text: String
     var tint: Color?
     var menu = false
+    var busy = false
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol)
+            if busy {
+                ProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: symbol)
+            }
             Text(text).lineLimit(1)
-            if menu { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).opacity(0.6) }
+            if menu { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
         }
         .foregroundStyle(tint ?? .primary)
         .padding(.horizontal, 12).padding(.vertical, 6)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .contentShape(.capsule)
+        .frame(minHeight: 44)
+        .contentShape(.rect)
     }
 }
 
-/// How full the context is: a short bar and the share; yellow from 70%,
-/// red from 90%.
+/// How full the context is: a short bar and the share, coloured as a
+/// meter (docs/ui-guidelines.md 4.1).
 struct ContextBar: View {
     let used: UInt64
     let window: UInt64
@@ -206,17 +215,17 @@ struct ContextBar: View {
     var body: some View {
         let f = contextFraction(used, window)
         HStack(spacing: 6) {
-            Capsule().fill(Color.secondary.opacity(0.25))
+            Capsule().fill(.quaternary)
                 .frame(width: 36, height: 4)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(contextTone(f)).frame(width: max(2, 36 * f), height: 4)
+                    Capsule().fill(MeterLevel(fraction: f).color).frame(width: max(2, 36 * f), height: 4)
                 }
             Text("\(Int((f * 100).rounded()))%").monospacedDigit()
                 .contentTransition(.numericText(value: f))
         }
         .animation(.smooth, value: f)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Context \(Int((f * 100).rounded()))%")
+        .accessibilityLabel("上下文 \(Int((f * 100).rounded()))%")
     }
 }
 
@@ -237,7 +246,7 @@ struct ModelPanel: View {
         NavigationStack {
             List {
                 if let error {
-                    Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(StateTone.needsYou.text)
+                    NoticeLine(kind: .error, text: error)
                 }
                 if busy {
                     Text("Agent 工作中，做完再换").foregroundStyle(.secondary)
@@ -259,7 +268,7 @@ struct ModelPanel: View {
                     HStack { Spacer(); ProgressView(); Spacer() }
                 }
             }
-            .navigationTitle("Model")
+            .navigationTitle("模型")
             .navigationBarTitleDisplayMode(.inline)
         }
         .frame(minWidth: 360, idealWidth: 400, minHeight: 420)
@@ -330,7 +339,6 @@ struct ModelPanel: View {
     }
 }
 
-/// The context with a way to compact it, and the accounts' limits.
 /// How the phone may stop an agent's background tasks (docs/protocol.md
 /// §6.7): one at a time (Claude), only all at once (Codex), or not at all.
 enum TaskStop { case none, each, all }
@@ -345,6 +353,8 @@ struct BackgroundPanel: View {
     /// Asked to stop, until the hub says they ended.
     @State private var stopping: Set<String> = []
     @State private var confirmAll = false
+    /// The task a swipe asked to stop, until confirmed.
+    @State private var confirmOne: Bonfire_V1_BackgroundTask?
     @State private var error: String?
     @State private var done = 0
 
@@ -360,7 +370,7 @@ struct BackgroundPanel: View {
                             row(t)
                                 .swipeActions(edge: .trailing) {
                                     if taskStop == .each, model != nil, !stopping.contains(t.toolUseID) {
-                                        Button("停掉", systemImage: "stop.fill", role: .destructive) { stop([t.toolUseID], all: false) }
+                                        Button("停止", systemImage: "stop.fill", role: .destructive) { confirmOne = t }
                                     }
                                 }
                         }
@@ -368,9 +378,9 @@ struct BackgroundPanel: View {
                         Text("在跑")
                     } footer: {
                         if let error {
-                            Text(error).foregroundStyle(StateTone.needsYou.text)
+                            Text(error).foregroundStyle(Color.danger)
                         } else if taskStop == .each {
-                            Text("左滑可以停掉")
+                            Text("左滑可以停止")
                         }
                     }
                 }
@@ -383,15 +393,21 @@ struct BackgroundPanel: View {
             .toolbar {
                 if taskStop == .all, model != nil, !running.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("全部停掉", role: .destructive) { confirmAll = true }
+                        Button("停止全部后台任务", systemImage: "stop.fill", role: .destructive) { confirmAll = true }
                             .disabled(!stopping.isEmpty)
                     }
                 }
             }
-            .confirmationDialog("停掉全部后台终端？", isPresented: $confirmAll, titleVisibility: .visible) {
-                Button("全部停掉", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
+            .confirmationDialog("停止全部后台任务？", isPresented: $confirmAll, titleVisibility: .visible) {
+                Button("全部停止", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
             } message: {
-                Text("Codex 只能一起停掉，不能只停一个。")
+                Text("Codex 只能一起停止，不能只停一个。")
+            }
+            .confirmationDialog("停止这个后台任务？", isPresented: Binding { confirmOne != nil } set: { if !$0 { confirmOne = nil } },
+                                titleVisibility: .visible, presenting: confirmOne) { t in
+                Button("停止", role: .destructive) { stop([t.toolUseID], all: false) }
+            } message: { t in
+                Text(t.description_p.isEmpty ? "停了就不能接着跑" : "「\(t.description_p)」停了就不能接着跑")
             }
             .sensoryFeedback(.success, trigger: done)
             .animation(.snappy, value: stopping)
@@ -422,11 +438,7 @@ struct BackgroundPanel: View {
         default: ("gearshape", t.kind)
         }
         let when = t.state == "running" ? "已跑 " + elapsed(since: t.startedAtMs) : ago(t.endedAtMs)
-        let tone: Color = switch t.state {
-        case "failed": StateTone.needsYou.text
-        case "running": StateTone.working.text
-        default: .secondary
-        }
+        let tone: Color = t.state == "failed" ? .danger : .secondary
         let word = t.state == "running" && stopping.contains(t.toolUseID) ? "停止中…" : stateWord(t.state)
         return VStack(alignment: .leading, spacing: 3) {
             Label(t.description_p.isEmpty ? kind : t.description_p, systemImage: symbol).lineLimit(2)
@@ -449,14 +461,13 @@ struct BackgroundPanel: View {
     }
 }
 
+/// The context with a way to compact it, and the accounts' limits.
 struct UsagePanel: View {
     let session: SessionSummary
     let usage: AgentUsage?
-    let model: SessionModel
+    /// Starts compacting; it shows in the page's notice line, the panel goes.
+    let onCompact: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var compacting = false
-    @State private var error: String?
-    @State private var done = 0
 
     var body: some View {
         let s = session
@@ -471,21 +482,15 @@ struct UsagePanel: View {
                             Text("\(tokens(s.contextTokens)) / \(tokens(s.contextWindow))")
                                 .monospacedDigit().foregroundStyle(.secondary)
                         }
-                        ProgressView(value: f).tint(contextTone(f))
+                        ProgressView(value: f).tint(MeterLevel(fraction: f).color)
                     }
-                    Button(action: compact) {
-                        HStack {
-                            Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
-                            Spacer()
-                            if compacting { ProgressView() }
-                        }
+                    Button("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left") {
+                        dismiss()
+                        onCompact()
                     }
-                    .disabled(compacting || s.state == .working)
-                    if let error {
-                        Text(error).font(.footnote).foregroundStyle(StateTone.needsYou.text)
-                    }
+                    .disabled(s.state == .working)
                 } header: {
-                    Text("Context")
+                    Text("上下文")
                 } footer: {
                     if s.state == .working { Text("Agent 工作中，做完再压缩") }
                 }
@@ -510,22 +515,6 @@ struct UsagePanel: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .frame(minWidth: 360, idealWidth: 420, minHeight: 520)
-        .sensoryFeedback(.success, trigger: done)
-    }
-
-    private func compact() {
-        compacting = true
-        error = nil
-        Task {
-            let err = await model.compact()
-            compacting = false
-            if let err {
-                error = err
-            } else {
-                done += 1
-                dismiss()
-            }
-        }
     }
 }
 
@@ -541,38 +530,62 @@ struct AccountRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(accountName(a)).font(.body.weight(.medium))
-                    if current { Tag("当前", color: StateTone.unread.text, fill: StateTone.unread.tint) }
+                    if current { Tag("当前") }
                     Spacer()
                     if let st = accountState(a) {
-                        Text(st).font(.caption).foregroundStyle(a.state == "unavailable" ? StateTone.needsYou.text : StateTone.working.text)
+                        Text(st).font(.caption).foregroundStyle(a.state == "unavailable" ? Color.danger : Color.warning)
                     }
                 }
-                ForEach(Array(a.windows.enumerated()), id: \.offset) { _, q in
-                    WindowRow(quota: q, now: now)
-                }
+                WindowRows(windows: a.windows, now: now)
             }
-            .opacity(a.state == "unavailable" ? 0.6 : 1)
+            // Unusable: its words a level fainter, not faded (4.5).
+            .foregroundStyle(a.state == "unavailable" ? .secondary : .primary)
         }
     }
 }
 
-/// "5h ▬▬▬ 62% · 11/01 05:40".
-private struct WindowRow: View {
-    let quota: Quota
+/// An account's windows, "5h ▬▬▬ 62% 11/01 05:40" a line, the columns as
+/// wide as their widest cell. At the accessibility text sizes each window
+/// takes two lines: the words, then the bar (docs/ui-guidelines.md 3.5).
+private struct WindowRows: View {
+    let windows: [Quota]
     let now: Int64
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let q = quota
-        let over = q.resetsAtMs > 0 && q.resetsAtMs <= now
-        let used = over ? 0 : q.usedPercent
-        HStack(spacing: 8) {
-            Text(windowName(q)).frame(width: 64, alignment: .leading).foregroundStyle(.secondary)
-            ProgressView(value: min(100, used), total: 100).tint(quotaTone(used))
-            Text("\(Int(used.rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
-            Text(over ? "" : clock(q.resetsAtMs)).monospacedDigit().foregroundStyle(.secondary)
-                .frame(width: 84, alignment: .trailing)
+        if size.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(windows.enumerated()), id: \.offset) { _, q in
+                    let (used, reset) = figures(q)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text([windowName(q), "\(Int(used.rounded()))%", reset].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .monospacedDigit()
+                        ProgressView(value: min(100, used), total: 100).tint(MeterLevel(percent: used).color)
+                    }
+                }
+            }
+            .font(.caption)
+        } else {
+            // SwiftUI's: Grid alone is the terminal's.
+            SwiftUI.Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                ForEach(Array(windows.enumerated()), id: \.offset) { _, q in
+                    let (used, reset) = figures(q)
+                    GridRow {
+                        Text(windowName(q)).foregroundStyle(.secondary)
+                        ProgressView(value: min(100, used), total: 100).tint(MeterLevel(percent: used).color)
+                        Text("\(Int(used.rounded()))%").monospacedDigit().gridColumnAlignment(.trailing)
+                        Text(reset).monospacedDigit().foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .font(.caption)
         }
-        .font(.caption)
+    }
+
+    /// How much is used, and when it resets; a window past its reset is empty.
+    private func figures(_ q: Quota) -> (Double, String) {
+        let over = q.resetsAtMs > 0 && q.resetsAtMs <= now
+        return (over ? 0 : q.usedPercent, over ? "" : clock(q.resetsAtMs))
     }
 }
 
@@ -618,31 +631,30 @@ struct ApiErrorCard: View {
 
     var body: some View {
         let e = step.apiError
-        let tone = e.temporary ? StateTone.working : StateTone.needsYou
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(tone.text)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(e.temporary ? Color.warning : Color.danger)
                 Text(apiErrorReason(e)).font(.subheadline.weight(.medium))
                 if step.count > 1 { Text("× \(step.count)").font(.caption).foregroundStyle(.secondary) }
                 Spacer(minLength: 0)
-                Tag(e.temporary ? "临时故障" : "要处理", color: tone.text, fill: tone.tint)
+                Tag(e.temporary ? "临时故障" : "要处理")
             }
             Text(e.gaveUp ? apiErrorHint(e) : "Agent 在自己重试").font(.footnote).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                if let onRetry {
-                    Button("重试", systemImage: "arrow.clockwise", action: onRetry)
-                        .buttonStyle(.bordered).controlSize(.small)
-                }
-                Button(raw ? "收起原文" : "看原文") { withAnimation(.snappy) { raw.toggle() } }
-                    .font(.footnote).buttonStyle(.plain).foregroundStyle(.secondary)
+            if let onRetry {
+                Button("重试这一轮", systemImage: "arrow.clockwise", action: onRetry)
+                    .buttonStyle(.bordered)
             }
-            if raw {
+            DisclosureGroup("原文", isExpanded: $raw.animation(.snappy)) {
                 Text(step.text).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
             }
+            .font(.footnote).foregroundStyle(.secondary)
+            .frame(minHeight: 44)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tone.tint.opacity(0.5), in: .rect(cornerRadius: 14))
+        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14))
     }
 }
 
@@ -812,14 +824,6 @@ func clock(_ ms: Int64) -> String {
 
 func contextFraction(_ used: UInt64, _ window: UInt64) -> Double {
     window > 0 ? min(1, Double(used) / Double(window)) : 0
-}
-
-func contextTone(_ f: Double) -> Color {
-    f >= 0.9 ? StateTone.needsYou.dot : f >= 0.7 ? StateTone.working.dot : .secondary
-}
-
-func quotaTone(_ percent: Double) -> Color {
-    percent >= 95 ? StateTone.needsYou.dot : percent >= 80 ? StateTone.working.dot : .secondary
 }
 
 /// "5h", "7d", "7d Fable".

@@ -170,7 +170,7 @@ nonisolated func toolSymbolName(_ tool: String) -> String {
     case "": "lightbulb"
     case "read": "doc.text"
     case "edit": "pencil"
-    case "run": "apple.terminal"
+    case "run": "terminal"
     case "search": "magnifyingglass"
     case "web": "globe"
     case "agent": "person.2"

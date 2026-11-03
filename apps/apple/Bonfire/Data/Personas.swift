@@ -141,7 +141,7 @@ final class Personas {
         case 401: "hub 不认这台设备了，请重新配对"
         case 403: "只有 owner 设备能改人设图"
         case 404: "hub 上没有这张图"
-        case 409: "这个 hub 上已经有 64 个人设图了，先删掉几个"
+        case 409: "这个 hub 上已经有 64 个人设图了，先删除几个"
         case 413: "图太大了，最大 512 KB"
         case 415: "只能用 PNG、JPEG 或 WebP 图片"
         default: said.map { "hub 回了 \(h.statusCode)：\($0)" } ?? "hub 回了 \(h.statusCode)"

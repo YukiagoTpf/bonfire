@@ -156,11 +156,11 @@ struct TabPage<Root: View>: View {
             if let hub = hubs.hub(hubId) {
                 SessionPage(hubs: hubs, hub: hub, key: key, wide: wide)
             } else {
-                ContentUnavailableView("这个 hub 已经移除了", systemImage: "xmark.circle")
+                ContentUnavailableView("这个 hub 已经移除了", systemImage: "circle.dashed")
             }
         case .starting(let id):
             if let st = starting(id) {
-                StartingView(starting: st) { nav.close(r) }
+                StartingView(starting: st)
                     .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
             }
         case .avatars:

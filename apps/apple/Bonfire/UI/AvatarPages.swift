@@ -26,8 +26,7 @@ struct EmojiSheet: View {
                         header(s)
                         // At the top: the half-high sheet shows it.
                         if let error {
-                            Label(error, systemImage: "exclamationmark.circle")
-                                .font(.footnote).foregroundStyle(StateTone.needsYou.text)
+                            NoticeLine(kind: .error, text: error).font(.footnote)
                                 .transition(.opacity)
                         }
                     }
@@ -35,31 +34,30 @@ struct EmojiSheet: View {
                     Section { agents(s) }
                     Section("常用") { grid(s) }
                     Section {
+                        // Return uses it; beside the field an icon, not words (docs/ui-guidelines.md 1.1).
                         HStack {
                             TextField("其它 emoji", text: $typed)
                                 .submitLabel(.done)
                                 .onSubmit(useTyped)
-                            Button("用这个", action: useTyped)
+                            Button("用这个 emoji", systemImage: "checkmark", action: useTyped)
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44).contentShape(.rect)
+                                .buttonStyle(.borderless)
                                 .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending != nil)
                         }
                     } footer: {
                         if let notOne {
-                            Text(notOne).foregroundStyle(StateTone.needsYou.text)
+                            Text(notOne).foregroundStyle(Color.danger)
                         } else {
                             Text("自己选的，agent 不再改；选「让 agent 挑」还给它。几台设备看到的一样。")
                         }
                     }
                 } else {
-                    ContentUnavailableView("会话不在了", systemImage: "xmark.circle")
+                    ContentUnavailableView("会话不在了", systemImage: "circle.dashed")
                 }
             }
             .navigationTitle("换头像")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark") { dismiss() }
-                }
-            }
             .animation(.snappy, value: error)
             .animation(.snappy, value: notOne)
             .onChange(of: typed) { notOne = nil }
@@ -193,7 +191,9 @@ struct AvatarSettings: View {
     /// The hub a family is being added to.
     @State private var addingTo = ""
     @State private var newFamily = ""
-    @State private var error: String?
+    /// What did not work, in the hub's section until tapped away or the
+    /// next try (docs/ui-guidelines.md 5.10: no alert).
+    @State private var error: (hubId: String, text: String)?
 
     var body: some View {
         List {
@@ -239,11 +239,6 @@ struct AvatarSettings: View {
         } message: {
             Text("家族名：小写字母或数字开头，可以有 . _ -，最长 32 个字符，比如 mistral、llama、minimax、doubao。填 other 是给认不出的模型用的图。")
         }
-        .alert("没成功", isPresented: Binding { error != nil } set: { if !$0 { error = nil } }) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(error ?? "")
-        }
     }
 
     /// Three sessions as the lists show them in the chosen mode.
@@ -272,6 +267,12 @@ struct AvatarSettings: View {
     @ViewBuilder private func hubSection(_ h: Hub) -> some View {
         let editable = h.canEditPersonas && h.hasAvatars
         Section {
+            if let e = error, e.hubId == h.id {
+                NoticeLine(kind: .error, text: e.text)
+                    .contentShape(.rect)
+                    .onTapGesture { error = nil }
+                    .accessibilityAction(named: "关掉提示") { error = nil }
+            }
             if h.status.isOnline && !h.hasAvatars {
                 Text("这个 hub 的版本太旧，还不能存人设图，升级 firelink 以后再来。")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -377,15 +378,16 @@ struct AvatarSettings: View {
     private func upload(_ item: PhotosPickerItem, _ t: Target) {
         guard let personas, let h = hubs.hub(t.hubId) else { return }
         busy.insert(t.id)
+        error = nil
         Task {
             defer { busy.remove(t.id) }
             do {
                 guard let data = try await item.loadTransferable(type: Data.self) else {
-                    throw HubError(code: "invalid", message: "读不了这张图")
+                    throw HubError(code: "invalid", message: "读不了这张图，换一张试试")
                 }
                 try await personas.upload(data, family: t.family, to: h)
             } catch {
-                self.error = error.localizedDescription
+                self.error = (t.hubId, failure("没传上 \(PersonaFamilies.name(t.family)) 的人设图", error))
             }
         }
     }
@@ -393,13 +395,14 @@ struct AvatarSettings: View {
     private func delete(_ t: Target) {
         guard let personas, let h = hubs.hub(t.hubId) else { return }
         busy.insert(t.id)
+        error = nil
         Task {
             defer { busy.remove(t.id) }
             do {
                 try await personas.delete(t.family, on: h)
                 added[t.hubId]?.removeAll { $0 == t.family }
             } catch {
-                self.error = error.localizedDescription
+                self.error = (t.hubId, failure("没删除 \(PersonaFamilies.name(t.family)) 的人设图", error))
             }
         }
     }
@@ -408,7 +411,7 @@ struct AvatarSettings: View {
         let f = newFamily.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         newFamily = ""
         guard PersonaFamilies.isValidKey(f) else {
-            error = "家族名不对：小写字母或数字开头，可以有 . _ -，最长 32 个字符"
+            error = (addingTo, "没添加「\(f)」：家族名要小写字母或数字开头，可以有 . _ -，最长 32 个字符")
             return
         }
         added[addingTo, default: []].append(f)

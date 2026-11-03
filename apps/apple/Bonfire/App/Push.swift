@@ -197,7 +197,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 card = hubs.hub(hubId)?.fleet.interactions[ix]
             }
             guard case .question(let q) = card?.content, q.questions.count == 1, let only = q.questions.first else {
-                return "这张卡片已经不在了"
+                return "这个问题已经不在了"
             }
             r = .with { $0.answers = .with { $0.answers = [.with { $0.question = only.question; $0.selected = [key] }] } }
         default:

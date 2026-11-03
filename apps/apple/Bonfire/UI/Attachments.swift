@@ -96,8 +96,9 @@ private struct OutgoingChip: View {
             .overlay {
                 if let e = file.error {
                     Button(action: retry) {
-                        Image(systemName: "arrow.clockwise.circle.fill").font(.title2)
-                            .foregroundStyle(.white, StateTone.needsYou.dot)
+                        // Retry is arrow.clockwise everywhere (docs/ui-guidelines.md 1.9).
+                        Image(systemName: "arrow.clockwise").font(.body.weight(.semibold)).foregroundStyle(.white)
+                            .frame(width: 32, height: 32).background(Color.danger, in: .circle)
                     }
                     .accessibilityLabel("重试：\(e)")
                 } else if file.sent == nil {
@@ -108,11 +109,13 @@ private struct OutgoingChip: View {
                     .clipShape(.rect(cornerRadius: 14))
                 }
             }
+            // The mark is small; the tap is 44 points around it (docs/ui-guidelines.md 2.2).
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill").font(.body).foregroundStyle(.white, .black.opacity(0.6))
+                    .frame(width: 44, height: 44).contentShape(.rect)
             }
-            .offset(x: 6, y: -6)
-            .accessibilityLabel("去掉")
+            .offset(x: 18, y: -18)
+            .accessibilityLabel("去掉 \(file.name)")
         }
         .animation(.snappy, value: file.sent != nil)
     }
@@ -182,7 +185,7 @@ struct BlobImage: View {
         .contentShape(.rect(cornerRadius: 16))
         .onTapGesture { open() }
         .task(id: a.blobID) { await load() }
-        .accessibilityLabel("图片")
+        .accessibilityLabel("打开图片")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -333,7 +336,7 @@ private struct NamedImage: View {
             let a = try await Files.shared.attachment(source, path: path)
             if a.isImage { image = a } else { failed = "不是图片" }
         } catch {
-            failed = error.localizedDescription
+            failed = plainReason(error) ?? "没取到，点一下重试"
         }
     }
 }
@@ -356,7 +359,7 @@ struct FileCard: View {
                 .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.name).font(.subheadline).lineLimit(1).truncationMode(.middle)
-                    Text(failed ?? byteSize(file.size)).font(.caption).foregroundStyle(failed == nil ? .secondary : StateTone.needsYou.text)
+                    Text(failed ?? byteSize(file.size)).font(.caption).foregroundStyle(failed == nil ? .secondary : Color.danger)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -376,7 +379,7 @@ struct FileCard: View {
             do {
                 preview = try await Files.shared.file(source, file)
             } catch {
-                failed = error.localizedDescription
+                failed = plainReason(error) ?? "没打开，点一下重试"
             }
             loading = false
         }
@@ -433,12 +436,12 @@ struct NamedFiles: View {
                             if loading == p {
                                 ProgressView().controlSize(.mini)
                             } else {
-                                Image(systemName: failed[p] == nil ? fileSymbol(Files.mime(of: p)) : "exclamationmark.circle")
+                                Image(systemName: failed[p] == nil ? fileSymbol(Files.mime(of: p)) : "exclamationmark.triangle.fill")
                             }
                             Text(failed[p] ?? "查看 \((p as NSString).lastPathComponent)").lineLimit(1)
                         }
                         .font(.caption)
-                        .foregroundStyle(failed[p] == nil ? .secondary : StateTone.needsYou.text)
+                        .foregroundStyle(failed[p] == nil ? .secondary : Color.danger)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
                     }
@@ -459,7 +462,7 @@ struct NamedFiles: View {
             do {
                 preview = try await Files.shared.fetch(source, path: p)
             } catch {
-                failed[p] = error.localizedDescription
+                failed[p] = plainReason(error) ?? "没打开，点一下重试"
             }
             loading = nil
         }

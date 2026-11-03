@@ -31,9 +31,8 @@ struct SessionView: View {
     @State private var terminal = false
     @State private var changes = false
     @State private var confirmEnd = false
-    @State private var actionError: String?
-    /// A word on what "back to the computer" did, for a moment.
-    @State private var notice: (text: String, ok: Bool)?
+    /// The page's one line of feedback, above the box (docs/ui-guidelines.md 5.10).
+    @State private var board = NoticeBoard()
     /// The photo picker hangs here, on the page, not on the bar that
     /// redraws while the agent works (F12).
     @State private var pickPhotos = false
@@ -118,7 +117,7 @@ struct SessionView: View {
                 if let next = continuedKey {
                     Button { onOpen(next) } label: {
                         HStack(spacing: 6) {
-                            Text("窗格里开了新对话")
+                            Text("窗格里开始了新会话")
                             Image(systemName: "arrow.right")
                         }
                         .font(.subheadline)
@@ -177,6 +176,7 @@ struct SessionView: View {
                         }
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, 14).padding(.vertical, 8)
+                        .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .capsule)
@@ -190,25 +190,6 @@ struct SessionView: View {
             .animation(.snappy, value: awayLine)
         }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
-        .overlay(alignment: .top) {
-            if let n = notice {
-                Label(n.text, systemImage: n.ok ? "desktopcomputer" : "exclamationmark.circle.fill")
-                    .font(.footnote).foregroundStyle(n.ok ? Color.primary : StateTone.needsYou.text)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .glassEffect(n.ok ? .regular : .regular.tint(StateTone.needsYou.tint), in: .capsule)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            } else if let e = model.error {
-                Button { model.retry() } label: {
-                    Label(e, systemImage: "exclamationmark.circle.fill")
-                        .font(.footnote).foregroundStyle(StateTone.needsYou.text)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(StateTone.needsYou.tint).interactive(), in: .capsule)
-                .padding(.top, 8)
-            }
-        }
         // The title for the back button's history; the bar shows the face.
         .navigationTitle(summary?.displayTitle ?? model.ref.sessionID)
         .navigationBarTitleDisplayMode(.inline)
@@ -218,14 +199,14 @@ struct SessionView: View {
                 .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if running {
-                    Button("终端", systemImage: "apple.terminal") { terminal = true }
+                    Button("打开终端", systemImage: "terminal") { terminal = true }
                 }
                 if running || onNewSession != nil || summary?.resumeCommand != nil || hub.canSetEmoji {
-                    Menu("会话菜单", systemImage: "ellipsis") {
+                    Menu("更多会话操作", systemImage: "ellipsis.circle") {
                         if let onNewSession, let s = summary {
                             // A new tab beside this one, in the same workspace
                             // (docs/layout.md §3.3); this session stays as it is.
-                            Button("新对话", systemImage: "plus.bubble") {
+                            Button("新建会话", systemImage: "plus") {
                                 onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: s.ref.envID,
                                                             cwd: s.cwd, launcher: s.launcher, agent: s.agent,
                                                             workspace: s.workspaceName.trimmingCharacters(in: .whitespaces)))
@@ -236,21 +217,22 @@ struct SessionView: View {
                         }
                         if running {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
-                            Button("改动", systemImage: "plus.forwardslash.minus") { changes = true }
-                            Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
-                                .disabled(state == .working)
+                            Button("看改动", systemImage: "plus.forwardslash.minus") { changes = true }
                         }
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if let cmd = summary?.resumeCommand {
                             Section {
-                                Button("拷贝恢复命令", systemImage: "terminal") {
+                                Button("复制恢复命令", systemImage: "doc.on.doc") {
                                     UIPasteboard.general.string = cmd
-                                    withAnimation(.smooth) { notice = ("已拷贝：\(cmd)", true) }
-                                    Task {
-                                        try? await Task.sleep(for: .seconds(3))
-                                        withAnimation(.smooth) { notice = nil }
-                                    }
+                                    board.done("已复制恢复命令")
                                 }
+                            }
+                        }
+                        // Last, and red (docs/ui-guidelines.md 1.5).
+                        if running {
+                            Section {
+                                Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
+                                    .disabled(state == .working)
                             }
                         }
                     }
@@ -258,16 +240,12 @@ struct SessionView: View {
             }
         }
         .confirmationDialog("结束会话？", isPresented: $confirmEnd, titleVisibility: .visible) {
-            Button("结束会话") { end(closePane: false) }
+            Button("结束会话", role: .destructive) { end(closePane: false) }
             Button("结束并关掉窗格", role: .destructive) { end(closePane: true) }
         } message: {
             Text("agent 会正常退出，对话留在已结束里，可以再恢复")
         }
-        .alert("没开成", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(actionError ?? "")
-        }
+        .environment(board)
         .environment(\.blobSource, model.blobSource)
         .environment(\.gallery) { [model] in pageImages(model.turns.filter { !$0.abandoned }, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
@@ -301,12 +279,17 @@ struct SessionView: View {
         let files = Set(done.flatMap { $0.edits.map(\.path) })
         var parts = ["做完 \(done.count) 轮"]
         if !files.isEmpty { parts.append("改了 \(files.count) 个文件") }
-        if state == .working { parts.append("还在干活") }
+        if state == .working { parts.append("还在工作") }
         return "离开期间" + parts.joined(separator: " · ")
     }
 
     private func end(closePane: Bool) {
-        Task { if let e = await model.endSession(closePane: closePane) { actionError = e } }
+        // What failed and what to do (docs/ui-guidelines.md 5.4).
+        Task {
+            await board.run("正在结束会话…", done: nil, failed: "会话没结束") {
+                await model.endSession(closePane: closePane).map { "\($0)。再试一次，或者在电脑上退出 agent" }
+            }
+        }
     }
 
     private var canRetry: Bool {
@@ -317,9 +300,9 @@ struct SessionView: View {
     private func retry() {
         Task {
             switch await model.send("继续", msgID: UUID().uuidString) {
-            case .sent: break
-            case .refused(let r, _): withAnimation(.smooth) { notice = (refusalText(r), false) }
-            case .failed(let why, _): withAnimation(.smooth) { notice = (why, false) }
+            case .sent: board.clear()
+            case .refused(let r, _): board.fail("没重试成：" + refusalText(r))
+            case .failed(let why, _): board.fail("没重试成：" + why)
             }
         }
     }
@@ -353,7 +336,7 @@ struct SessionView: View {
         } else {
             Button("从这里重来", systemImage: "arrow.uturn.backward") { rewind(t, code: false) }
         }
-        Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = t.prompt }
+        Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = t.prompt }
     }
 
     private func rewind(_ t: Turn, code: Bool) {
@@ -365,11 +348,13 @@ struct SessionView: View {
             if error == nil {
                 draft = draft.isEmpty ? t.prompt : draft + "\n" + t.prompt
             }
-            var text = error ?? "已回到这句话之前，这句话放回输入框了"
-            if code, error == nil, done?.codeRestored == false { text += "（这一段没有可回退的代码）" }
-            withAnimation(.smooth) { notice = (text, error == nil) }
-            try? await Task.sleep(for: .seconds(3))
-            withAnimation(.smooth) { notice = nil }
+            if let error {
+                board.fail("没回退成：" + error)
+                return
+            }
+            var text = "已回到这句话之前，这句话放回输入框了"
+            if code, done?.codeRestored == false { text += "（这一段没有可回退的代码）" }
+            board.done(text)
         }
     }
 
@@ -384,7 +369,7 @@ struct SessionView: View {
                 Button("撤回", systemImage: "arrow.uturn.backward") { queue(.withdraw, i, text, local: local) }
             }
         }
-        Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+        Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
     }
 
     /// Send now hands every queued message over mid-turn (Codex and Pi stop
@@ -397,11 +382,12 @@ struct SessionView: View {
                 draft = draft.isEmpty ? taken : draft + "\n" + taken
                 if local { withAnimation(.smooth) { model.forgetPending(text) } }
             }
+            if let error {
+                board.fail((kind == .withdraw ? "没撤回：" : "没发出去：") + error)
+                return
+            }
             let sent = summary?.agent == "claude" ? "已交给 agent" : "已打断，交给 agent 了"
-            let text = error ?? (kind == .withdraw ? "已撤回，放回输入框了" : sent)
-            withAnimation(.smooth) { notice = (text, error == nil) }
-            try? await Task.sleep(for: .seconds(3))
-            withAnimation(.smooth) { notice = nil }
+            board.done(kind == .withdraw ? "已撤回，放回输入框了" : sent)
         }
     }
 
@@ -410,11 +396,13 @@ struct SessionView: View {
     private func returnToComputer() {
         Task {
             let (done, error) = await model.returnToComputer()
-            var text = error ?? "电脑上已切到这个会话"
+            if let error {
+                board.fail("没切过去：" + error)
+                return
+            }
+            var text = "电脑上已切到这个会话"
             if let n = done?.handedBack, n > 0 { text += " · \(n) 个问题交回终端" }
-            withAnimation(.smooth) { notice = (text, error == nil) }
-            try? await Task.sleep(for: .seconds(3))
-            withAnimation(.smooth) { notice = nil }
+            board.done(text)
         }
     }
 
@@ -433,11 +421,14 @@ struct SessionView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The state's dot in the title bar: small, growing with the text (3.1).
+    @ScaledMetric(relativeTo: .caption) private var dotSize: CGFloat = 7
+
     private var subtitle: Text {
         let tone = StateTone.of(state)
         let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: 7))
+        return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: dotSize))
             + Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
             + Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary)
     }
@@ -452,8 +443,6 @@ struct SessionView: View {
                     await model.loadEarlier()
                     loadingEarlier = false
                 }
-        } else if model.turns.isEmpty {
-            Text("还没有对话").font(.subheadline).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(24)
         }
     }
 }
@@ -485,6 +474,7 @@ struct Bubble: View {
             if !attachments.isEmpty { AttachmentList(attachments: attachments) }
             if !text.isEmpty {
                 Text(text).lineLimit(30)
+                    .foregroundStyle(note == "排队中" ? .secondary : .primary)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
                     .overlay {
@@ -493,12 +483,10 @@ struct Bubble: View {
                                 .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
                     }
-                    .opacity(note == "排队中" ? 0.75 : 1)
                     .textSelection(.enabled)
             }
             if let note {
                 Label(note, systemImage: systemImage).font(.caption2).foregroundStyle(.secondary)
-                    .symbolEffect(.pulse, isActive: note == "排队中")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -523,7 +511,7 @@ private struct Composer: View {
 
     @State private var sending = false
     @State private var resuming = false
-    @State private var note: String?
+    @Environment(NoticeBoard.self) private var board
     /// A draft on the computer that blocks sending, and the key that clears it.
     @State private var draft: (text: String, clearable: String)?
     @State private var msgID = UUID().uuidString
@@ -538,6 +526,13 @@ private struct Composer: View {
     @State private var loading = 0
     @State private var pickFiles = false
     @State private var adding = false
+    /// The add choices wait for the keyboard to finish going down.
+    @State private var addAfterKeyboard = false
+    /// Raises the photo picker on the update after it was lowered.
+    @State private var askPhotos = 0
+    /// The software keyboard is on screen: with a hardware keyboard a field
+    /// is focused with none, and nothing has to wait for it.
+    @State private var keyboardUp = false
     @State private var camera = false
     @FocusState private var focused: Bool
 
@@ -558,13 +553,7 @@ private struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let note {
-                Label(note, systemImage: "exclamationmark.circle.fill")
-                    .font(.footnote).foregroundStyle(StateTone.needsYou.text)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .glassEffect(.regular, in: .capsule)
-                    .transition(.blurReplace)
-            }
+            notice
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
                     if ended {
@@ -634,9 +623,9 @@ private struct Composer: View {
                             }
                             .buttonStyle(.glassProminent)
                             .buttonBorderShape(.circle)
-                            .tint(stop ? StateTone.needsYou.dot : .ink)
+                            .tint(stop ? Color.danger : .ink)
                             .disabled(!(stop || canSend))
-                            .accessibilityLabel(stop ? "中断" : "发送")
+                            .accessibilityLabel(stop ? "中断这一轮" : "发送消息")
                         }
                     }
                 }
@@ -647,7 +636,8 @@ private struct Composer: View {
         .frame(maxWidth: readableWidth)
         .frame(maxWidth: .infinity)
         .animation(.snappy, value: stop)
-        .animation(.snappy, value: note)
+        .animation(.snappy, value: board.shape)
+        .animation(.snappy, value: model.error)
         .animation(.snappy, value: model.suggestion)
         .animation(.snappy, value: slashQuery == nil)
         .animation(.snappy, value: atQuery == nil)
@@ -678,12 +668,12 @@ private struct Composer: View {
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
         .sensoryFeedback(.impact(weight: .heavy), trigger: stopped)
-        // Stopping is Esc, which also cancels a question waiting on screen.
-        .confirmationDialog("停下这一轮？", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("仍然停下", role: .destructive) { interrupt() }
-            Button("先不停", role: .cancel) {}
+        // Interrupting is Esc, which also cancels a question waiting on screen.
+        .confirmationDialog("中断这一轮？", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("仍然中断", role: .destructive) { interrupt() }
+            Button("取消", role: .cancel) {}
         } message: {
-            Text("会取消 \(agentLabel(session?.agent ?? "claude")) 的提问。要回答，用上面的卡片")
+            Text("会取消 \(agentLabel(session?.agent ?? "claude")) 的提问。要回答，在上面选")
         }
         .alert("电脑上有没发出去的字", isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } }), presenting: draft) { d in
             Button("清空并发送", role: .destructive) { send(clear: d.clearable) }
@@ -693,14 +683,38 @@ private struct Composer: View {
         }
     }
 
+    /// The page's notice, else why the page could not load (with a retry):
+    /// the one line of feedback, above the box (docs/ui-guidelines.md 5.10).
+    /// A tap puts it away; one under way stays until it ends.
+    @ViewBuilder private var notice: some View {
+        if let n = board.current {
+            NoticeLine(kind: n.kind, text: n.text, action: n.action)
+                .font(.footnote)
+                .noticeSurface()
+                .contentShape(.rect)
+                .onTapGesture { if n.kind != .progress { board.clear() } }
+                .accessibilityAction(named: "关掉提示") { board.clear() }
+                .transition(.blurReplace)
+                .id(n.id)
+        } else if let e = model.error {
+            NoticeLine(kind: .error, text: e, action: NoticeAction(label: "重新加载会话", run: model.retry))
+                .font(.footnote)
+                .noticeSurface()
+                .transition(.blurReplace)
+        }
+    }
+
     /// Shown in place of the box when the session has ended: runs the agent
     /// again with the same conversation (docs/features.md §2.2).
     @ViewBuilder private var resumeButton: some View {
         Button {
             guard let s = session else { return }
             resuming = true
+            board.clear()
             Task {
-                note = await model.resume(cwd: s.cwd, launcher: s.launcher, workspace: s.workspaceName)
+                if let e = await model.resume(cwd: s.cwd, launcher: s.launcher, workspace: s.workspaceName) {
+                    board.fail("会话没恢复：" + e)
+                }
                 resuming = false
             }
         } label: {
@@ -724,15 +738,13 @@ private struct Composer: View {
 
     /// Photos, the camera, files. Not a menu: one opened over the keyboard
     /// jumped a row as it settled, and the tap on 照片 went nowhere (F12).
-    /// The keyboard goes down first.
+    /// The keyboard goes down first, and the choice opens once it is down
+    /// (docs/ui-guidelines.md 8.3), not after a guess of how long that takes.
     private var addMenu: some View {
         Button {
-            guard focused else { adding = true; return }
+            guard focused, keyboardUp else { adding = true; return }
+            addAfterKeyboard = true
             focused = false
-            Task {
-                try? await Task.sleep(for: .milliseconds(400))
-                adding = true
-            }
         } label: {
             Image(systemName: "plus")
                 .font(.body.weight(.semibold))
@@ -744,18 +756,27 @@ private struct Composer: View {
         .confirmationDialog("添加", isPresented: $adding) {
             Button("照片") {
                 // A picker that never came up left the flag set, and every
-                // later tap changed nothing: lower it, then raise it.
+                // later tap changed nothing: lower it, and raise it on the
+                // next update.
                 guard pickPhotos else { pickPhotos = true; return }
                 pickPhotos = false
-                Task {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    pickPhotos = true
-                }
+                askPhotos += 1
             }
             if CameraPicker.available { Button("拍照") { camera = true } }
             Button("文件") { pickFiles = true }
         }
         .accessibilityLabel("添加照片或文件")
+        .onChange(of: askPhotos) { pickPhotos = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardUp = false
+            if addAfterKeyboard {
+                addAfterKeyboard = false
+                adding = true
+            }
+        }
     }
 
     private static func stamp() -> String {
@@ -768,7 +789,7 @@ private struct Composer: View {
         let n = files.count + 1
         if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
             guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
-                note = "读不了这段视频"
+                board.fail("读不了这段视频，换一段试试")
                 return
             }
             let ext = movie.url.pathExtension.isEmpty ? "mov" : movie.url.pathExtension
@@ -777,7 +798,7 @@ private struct Composer: View {
         } else if let data = try? await item.loadTransferable(type: Data.self) {
             addImage(data, name: "photo-\(Self.stamp())-\(n).jpg")
         } else {
-            note = "读不了这张图"
+            board.fail("读不了这张图，换一张试试")
         }
     }
 
@@ -787,7 +808,7 @@ private struct Composer: View {
             let thumb = try? Files.downsample(url, maxPixels: 200)
             start(OutgoingFile(url: url, name: final, mime: mime, thumb: thumb))
         } catch {
-            note = error.localizedDescription
+            board.fail(failure("读不了这张图", error, next: "换一张试试"))
         }
     }
 
@@ -804,7 +825,7 @@ private struct Composer: View {
             let copy = try Files.copyToTemp(u)
             start(OutgoingFile(url: copy, name: u.lastPathComponent, mime: type?.preferredMIMEType ?? "application/octet-stream", thumb: nil))
         } catch {
-            note = "读不了 \(u.lastPathComponent)"
+            board.fail("读不了 \(u.lastPathComponent)，换一个文件试试")
         }
     }
 
@@ -820,7 +841,7 @@ private struct Composer: View {
             do {
                 f.sent = try await model.upload(f)
             } catch {
-                if !Task.isCancelled { f.error = error.localizedDescription }
+                if !Task.isCancelled { f.error = plainReason(error) ?? "没传上" }
             }
         }
     }
@@ -835,14 +856,15 @@ private struct Composer: View {
 
     private func interrupt() {
         stopped += 1
+        board.clear()
         Task {
-            if let e = await model.interrupt() { note = e }
+            if let e = await model.interrupt() { board.fail("没中断成：" + e) }
         }
     }
 
     private func send(clear: String = "") {
         sending = true
-        note = nil
+        board.clear()
         let message = text
         Task {
             switch await model.send(message, attachments: files.compactMap(\.sent), msgID: msgID, clearDraft: clear) {
@@ -858,10 +880,10 @@ private struct Composer: View {
                 focused = false
             case .refused(let r, let msg):
                 if !r.clearable.isEmpty { draft = (r.draft, r.clearable) }
-                note = msg + (!r.draft.isEmpty && r.clearable.isEmpty ? "：「\(r.draft)」" : "")
+                board.fail(msg + (!r.draft.isEmpty && r.clearable.isEmpty ? "：「\(r.draft)」" : ""))
                 failed += 1
             case .failed(let msg, let maybeSent):
-                note = msg
+                board.fail(msg)
                 if maybeSent { msgID = UUID().uuidString }
                 failed += 1
             }

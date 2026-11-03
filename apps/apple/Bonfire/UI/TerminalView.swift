@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-private let termBG = Color(hex: 0x1E1E1E)
-private let termFG = Color(hex: 0xD4D4D4)
+private let termBG = Color.terminalBackground
+private let termFG = Color.terminalText
 /// Font size when driving; the grid follows the screen at this size.
 private let driveFont: CGFloat = 13
 private let minFont: CGFloat = 6
@@ -51,11 +51,12 @@ struct TerminalView: View {
         .navigationSubtitle(modeLabel)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Icons, named for what they do (docs/ui-guidelines.md 1.1, 1.2).
             ToolbarItem(placement: .topBarTrailing) {
                 if model.driving {
-                    Button("放手") { model.release() }
+                    Button("交还终端", systemImage: "keyboard.chevron.compact.down") { model.release() }
                 } else if canDrive {
-                    Button("接管") { takeOver() }.buttonStyle(.glassProminent)
+                    Button("接管终端", systemImage: "keyboard") { takeOver() }.buttonStyle(.glassProminent)
                 }
             }
         }
@@ -95,7 +96,7 @@ struct TerminalView: View {
         case .control: "接管中"
         case .busy: "电脑上有程序占着"
         case .taken: model.reason == "program" ? "被电脑上的程序接管了" : "被 \(model.driver) 接管了"
-        case .unsupported: "这台机器不支持终端流"
+        case .unsupported: "这台电脑不支持终端流"
         case .ended: "已结束"
         default: "连接中"
         }
@@ -107,26 +108,28 @@ struct TerminalView: View {
         case .ended:
             switch model.reason {
             case "session_gone": "会话已经不在了。"
-            case "env_offline": "那台机器离线了。"
+            case "env_offline": "那台电脑离线了。"
             case "lease_expired": "连接超时，终端已关闭。"
             default: "终端已结束。"
             }
-        case .unsupported: "这台机器上的 herdr 不支持终端流。"
+        case .unsupported: "这台电脑上的 herdr 不支持终端流。"
         default: note ?? model.error
         }
         if let text {
-            HStack(spacing: 10) {
-                Text(text).font(.footnote).foregroundStyle(StateTone.working.text)
-                if model.mode == .busy {
-                    Button("强制接管") { takeOver(force: true) }.buttonStyle(.glass).controlSize(.small)
-                } else if model.mode == .ended && model.reason != "session_gone" {
-                    Button("重新连接") { Task { await model.reopen() } }.buttonStyle(.glass).controlSize(.small)
-                }
+            // One notice line (docs/ui-guidelines.md 5.10), its one action at the end.
+            let action: NoticeAction? = if model.mode == .busy {
+                NoticeAction(label: "强制接管终端", symbol: "keyboard") { takeOver(force: true) }
+            } else if model.mode == .ended && model.reason != "session_gone" {
+                NoticeAction(label: "重新连接终端") { Task { await model.reopen() } }
+            } else {
+                nil
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.top, 4)
-            .transition(.blurReplace)
+            NoticeLine(kind: model.mode == .ended || model.mode == .unsupported || model.mode == .busy ? .info : .warning,
+                       text: text, action: action)
+                .font(.footnote)
+                .noticeSurface()
+                .padding(.horizontal, 12).padding(.top, 4)
+                .transition(.blurReplace)
         }
     }
 }
@@ -252,10 +255,12 @@ private struct KeyBar: View {
     @State private var taps = 0
     @FocusState private var typing: Bool
 
-    private static let keys: [(String, String, Bool)] = [
-        ("Esc", "\u{1B}", false), ("Tab", "\t", false), ("⇧Tab", "\u{1B}[Z", false),
-        ("↑", "\u{1B}[A", true), ("↓", "\u{1B}[B", true), ("←", "\u{1B}[D", true), ("→", "\u{1B}[C", true),
-        ("^C", "\u{03}", false), ("⌫", "\u{7F}", true), ("↵", "\r", false),
+    /// Each key: what it shows, what it sends, whether holding repeats it,
+    /// and what VoiceOver calls it (docs/ui-guidelines.md 10.1).
+    private static let keys: [(String, String, Bool, String)] = [
+        ("Esc", "\u{1B}", false, "Esc"), ("Tab", "\t", false, "Tab"), ("⇧Tab", "\u{1B}[Z", false, "Shift Tab"),
+        ("↑", "\u{1B}[A", true, "上箭头"), ("↓", "\u{1B}[B", true, "下箭头"), ("←", "\u{1B}[D", true, "左箭头"), ("→", "\u{1B}[C", true, "右箭头"),
+        ("^C", "\u{03}", false, "Control C"), ("⌫", "\u{7F}", true, "退格"), ("↵", "\r", false, "回车"),
     ]
 
     var body: some View {
@@ -264,18 +269,21 @@ private struct KeyBar: View {
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
                         Button { ctrl = (ctrl + 1) % 3 } label: {
-                            Label(ctrl == 2 ? "Ctrl" : "Ctrl", systemImage: ctrl == 2 ? "lock.fill" : "control")
+                            Label("Ctrl", systemImage: ctrl == 2 ? "lock.fill" : "control")
                                 .labelStyle(.titleAndIcon)
                         }
                         .buttonStyle(.glassProminent)
                         .tint(ctrl > 0 ? Color.ink : Color.clear)
-                        ForEach(Self.keys, id: \.0) { label, seq, repeats in
+                        .accessibilityLabel("Control")
+                        .accessibilityValue(["关", "下一个键", "锁定"][ctrl])
+                        ForEach(Self.keys, id: \.0) { label, seq, repeats, name in
                             Button(label) {
                                 taps += 1
                                 model.input(seq)
                             }
                             .buttonStyle(.glass)
                             .buttonRepeatBehavior(repeats ? .enabled : .disabled)
+                            .accessibilityLabel(name)
                         }
                     }
                     .font(.callout.monospaced())

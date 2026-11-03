@@ -6,7 +6,6 @@ struct NotifySettingsSheet: View {
     /// Tells the hubs.
     var onChange: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -48,16 +47,11 @@ struct NotifySettingsSheet: View {
                         }
                     }
                 } footer: {
-                    Text("有 agent 在干活或等你时显示几个会话和它们在做什么；都停下几分钟后收起。")
+                    Text("有 agent 工作中或等你时显示几个会话和它们在做什么；都停下几分钟后收起。")
                 }
             }
             .navigationTitle("通知")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", systemImage: "checkmark") { dismiss() }
-                }
-            }
             .onChange(of: settings.cards) { onChange() }
             .onChange(of: settings.turnDone) { onChange() }
             .onChange(of: settings.atComputer) { onChange() }
@@ -73,7 +67,6 @@ struct UpdateSheet: View {
 
     @State private var installing = false
     @State private var error: String?
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -95,7 +88,7 @@ struct UpdateSheet: View {
                             Task { await install() }
                         } label: {
                             HStack {
-                                Text("更新")
+                                Text("更新到 \(o.version)")
                                 Spacer()
                                 if installing { ProgressView() }
                             }
@@ -103,7 +96,7 @@ struct UpdateSheet: View {
                         .disabled(installing)
                     } footer: {
                         if let error {
-                            Text(error).foregroundStyle(StateTone.needsYou.text)
+                            Text(error).foregroundStyle(Color.danger)
                         } else {
                             Text("系统会先问一句，装好后 Bonfire 自己重开，配对和设置都在。")
                         }
@@ -124,11 +117,6 @@ struct UpdateSheet: View {
             }
             .navigationTitle("App 更新")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", systemImage: "checkmark") { dismiss() }
-                }
-            }
             .task { await updates.check(hubs, force: true) }
         }
         .presentationDetents([.medium, .large])
@@ -140,7 +128,7 @@ struct UpdateSheet: View {
         do {
             try await updates.install(hubs)
         } catch {
-            self.error = error.localizedDescription
+            self.error = failure("没更新成", error)
         }
         installing = false
     }

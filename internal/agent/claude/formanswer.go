@@ -336,8 +336,11 @@ func submitForm(ctx context.Context, d agent.TypingDriver, tabs int, plan []tabA
 		if i < 0 {
 			return notConfirmed("the review leaves out %q", p.q.GetQuestion())
 		}
-		if !sameAnswer(r.answers[i].answer, p.review()) {
-			return notConfirmed("the review shows %q for %q", r.answers[i].answer, p.q.GetQuestion())
+		// A pane too narrow for previews offers "Type something." instead,
+		// where a pick's note went as "label, words".
+		shown := r.answers[i].answer
+		if !sameAnswer(shown, p.review()) && !(p.text != "" && !p.q.GetMultiSelect() && sameAnswer(shown, p.typed())) {
+			return notConfirmed("the review shows %q for %q", shown, p.q.GetQuestion())
 		}
 	}
 	switch r.cursor {

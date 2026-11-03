@@ -143,7 +143,7 @@ fun EmojiSheet(p: Placed, onPick: (String) -> Unit, onDismiss: () -> Unit) {
                     .selectable(auto, role = Role.RadioButton) { pick("") }.padding(horizontal = Space.l, vertical = Space.m),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l),
             ) {
-                if (s.agent_emoji.isNotEmpty()) EmojiTile(s.agent_emoji, p.project, 36.dp) else ProjectAvatar(p.project, 36.dp)
+                if (s.agent_emoji.isNotEmpty()) EmojiTile(s.agent_emoji, p.project, 36.dp) else ProjectAvatar(p.project, p, 36.dp)
                 Text("让 agent 挑", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 if (auto) Icon(Icons.Rounded.Check, null, tint = pal.text, modifier = Modifier.size(20.dp))
             }
@@ -357,7 +357,7 @@ private fun ModeRow(
     Column(Modifier.fillMaxWidth().cardSlice(first, last, p.card).selectable(mode == current, role = Role.RadioButton) { onSelect(mode) }) {
         if (!first) Hairline(start = RowTextStart)
         Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(44.dp)) { SessionAvatar("bonfire", "claude", "claude", "🧩", picture, mode, 40.dp) }
+            Box(Modifier.width(44.dp)) { SessionAvatar("bonfire", "claude", "claude", "🧩", picture, mode = mode, size = 40.dp) }
             Spacer(Modifier.width(Space.l))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)

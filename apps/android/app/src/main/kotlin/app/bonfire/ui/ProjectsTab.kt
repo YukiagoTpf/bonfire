@@ -224,7 +224,7 @@ fun ProjectPage(
     Column(Modifier.fillMaxSize().background(p.page)) {
         PageHeader(
             title = name, onBack = onBack,
-            leading = { ProjectAvatar(name, 36.dp) },
+            leading = { ProjectAvatar(name, project?.face, 36.dp) },
             subtitle = {
                 val machines = project?.machines.orEmpty()
                 if (machines.isNotEmpty()) {

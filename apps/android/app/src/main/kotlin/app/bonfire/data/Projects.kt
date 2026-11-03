@@ -77,6 +77,12 @@ data class Project(val name: String, val sessions: List<Placed>) {
     val lastActive: Long = sessions.maxOfOrNull { it.s.updated_at_ms } ?: 0
     /** The most recently active session: where a new one starts by default. */
     val latest: Placed? = sessions.maxByOrNull { it.s.updated_at_ms }
+    /**
+     * Whose repository picture it wears: the most recently active session
+     * that has one; none, the folder tile (docs/layout.md §5).
+     */
+    val face: Placed? = sessions.filter { it.s.repo_avatar.isNotEmpty() }
+        .maxWithOrNull(compareBy<Placed> { it.s.updated_at_ms }.thenBy { it.id })
     /** The machines it is on, the most recently used first. */
     val machines: List<String> = sessions.sortedByDescending { it.s.updated_at_ms }.map { it.machine }.filter { it.isNotBlank() }.distinct()
     /** Its directories, the most recently used first. */

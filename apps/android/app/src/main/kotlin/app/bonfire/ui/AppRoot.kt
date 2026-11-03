@@ -44,6 +44,7 @@ import app.bonfire.data.Hubs
 import app.bonfire.data.Personas
 import app.bonfire.data.Placed
 import app.bonfire.data.Projects
+import app.bonfire.data.RepoFaces
 import app.bonfire.data.placed
 import app.bonfire.net.KindleLink
 import app.bonfire.ui.theme.Motion
@@ -102,6 +103,11 @@ fun AppRoot(
     val fleetsKnown = states.isNotEmpty() && states.all { it.fleet.rev > 0 }
     LaunchedEffect(personaIds, fleetsKnown) {
         if (fleetsKnown) withContext(Dispatchers.IO) { Personas.prune(personaIds) }
+    }
+    // So do repository pictures no session names (docs/protocol.md §5.4).
+    val repoFaceIds = states.flatMap { h -> h.fleet.sessions.values.map { it.repo_avatar } }.filter { it.isNotEmpty() }.toSet()
+    LaunchedEffect(repoFaceIds, fleetsKnown) {
+        if (fleetsKnown) withContext(Dispatchers.IO) { RepoFaces.prune(repoFaceIds) }
     }
     LaunchedEffect(warp) {
         if (warp == null) return@LaunchedEffect

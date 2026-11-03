@@ -113,7 +113,8 @@ func TestFoldMarkerStartedTurn(t *testing.T) {
 		{Seq: 1, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnStart: true, TsMs: 1000},
 		{Seq: 2, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "run the tests", TsMs: 1001},
 		{Seq: 3, Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolName: "exec", TsMs: 1500},
-		{Seq: 4, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "also lint", Queued: true, TsMs: 1600}, // steering
+		{Seq: 4, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "also lint", Queued: true, TsMs: 1600, // steering
+			Attachments: []*pb.Attachment{{BlobId: "0123456789abcdef0123456789abcdef", Mime: "image/png"}}},
 		{Seq: 5, Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolName: "exec", TsMs: 1700},
 		{Seq: 6, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: "All green.", TsMs: 2000},
 		{Seq: 7, Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true, TsMs: 2100},
@@ -133,6 +134,10 @@ func TestFoldMarkerStartedTurn(t *testing.T) {
 	// Where it was taken in: the calls before and after it are two steps.
 	if len(tr.InterjectionSeqs) != 1 || tr.InterjectionSeqs[0] != 4 {
 		t.Fatalf("interjection seqs %v", tr.InterjectionSeqs)
+	}
+	// Its image goes with it, not into the steps.
+	if a := tr.InterjectionAttachments; len(a) != 1 || a[0].Seq != 4 || a[0].Mime != "image/png" || len(tr.Images) != 0 {
+		t.Fatalf("interjection attachments %v, images %v", a, tr.Images)
 	}
 	if len(tr.Steps) != 3 || tr.Steps[0].SeqTo != 3 || tr.Steps[1].SeqFrom != 5 {
 		t.Fatalf("steps around the interjection %v", tr.Steps)

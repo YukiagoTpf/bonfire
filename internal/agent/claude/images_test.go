@@ -62,3 +62,39 @@ func TestUnwrapPasted(t *testing.T) {
 		t.Fatalf("plain: %q", got)
 	}
 }
+
+// A message sent while Claude worked waits in its queue, then is taken in
+// mid-turn as a queued_command attachment, its image in the prompt's
+// blocks (as Claude Code 2.1.308 writes it).
+func TestQueuedMessageImages(t *testing.T) {
+	var buf bytes.Buffer
+	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 3)))
+	data := buf.Bytes()
+	lines := fmt.Sprintf(`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-03T16:32:30Z","content":"[Image #1]如图所示"}
+{"type":"queue-operation","operation":"remove","timestamp":"2026-11-03T16:32:40Z","content":"[Image #1]如图所示"}
+{"type":"attachment","timestamp":"2026-11-03T16:32:40Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"[Image #1]如图所示"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}}],"imagePasteIds":[1],"commandMode":"prompt","origin":{"kind":"human"}}}
+`, base64.StdEncoding.EncodeToString(data))
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	os.WriteFile(path, []byte(lines), 0o600)
+	b, err := OpenTranscript(path, "", "").Read(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Items) != 3 {
+		t.Fatalf("items: %s", render(b.Items))
+	}
+	add, take, msg := b.Items[0], b.Items[1], b.Items[2]
+	if add.NoticeKind != "queue_add" || add.Text != "[图片]如图所示" || take.NoticeKind != "queue_take" || take.Text != add.Text {
+		t.Fatalf("the queue shows the image as [图片], the same both ways: %v / %v", add, take)
+	}
+	id := agent.BlobID(data)
+	if !msg.Queued || msg.Text != "如图所示" || len(msg.Attachments) != 1 {
+		t.Fatalf("taken in with its image, without the placeholder: %v", msg)
+	}
+	if a := msg.Attachments[0]; a.BlobId != id || a.Mime != "image/png" || a.Width != 4 || a.Height != 3 {
+		t.Fatalf("attachment %v", a)
+	}
+	if got := b.Blobs[id]; !bytes.Equal(got.Data, data) {
+		t.Fatal("the image's bytes are kept for the hub to fetch")
+	}
+}

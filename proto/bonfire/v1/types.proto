@@ -538,6 +538,9 @@ message Turn {
   // a prompt interrupted before any answer): it is no longer part of it,
   // and the apps leave it out (docs/protocol.md §6.6).
   bool abandoned = 22;
+  // Images and files sent with interjections, each with its
+  // interjection's seq (interjection_seqs).
+  repeated Attachment interjection_attachments = 23;
 }
 
 // ---------------------------------------------------------------------------

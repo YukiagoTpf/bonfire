@@ -288,7 +288,7 @@ fun TurnView(
                     ApiErrorCard(seg.step, if (last) onRetry else null)
                 }
                 is Segment.Wakeup -> WakeupLine(seg.step.text)
-                is Segment.Interjection -> bubble(seg.text, "中途补充", emptyList())
+                is Segment.Interjection -> bubble(seg.text, "中途补充", t.interjection_attachments.filter { it.seq == seg.seq })
             }
         }
         if ((running || lastWords < 0) && !placed) for (text in t.interjections) bubble(text, "中途补充", emptyList())

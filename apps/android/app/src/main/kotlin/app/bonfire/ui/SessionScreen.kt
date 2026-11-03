@@ -926,7 +926,7 @@ fun pageImages(turns: List<Turn>, session: String): List<Attachment> {
     val out = mutableListOf<Attachment>()
     for (t in turns) {
         out += t.prompt_attachments.filter { it.isImage }
-        val placed = t.shared.filter { it.isImage }.map { it.seq to it }.toMutableList()
+        val placed = (t.shared + t.interjection_attachments).filter { it.isImage }.map { it.seq to it }.toMutableList()
         for (s in t.steps) {
             if (s.kind != StepKind.STEP_KIND_TEXT) continue
             for (path in namedFiles(s.text)) Files.named(session, path)?.takeIf { it.isImage }?.let { placed += s.seq_from to it }

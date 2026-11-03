@@ -3234,9 +3234,12 @@ type Turn struct {
 	// The conversation went back to before this turn (Claude's /rewind, or
 	// a prompt interrupted before any answer): it is no longer part of it,
 	// and the apps leave it out (docs/protocol.md §6.6).
-	Abandoned     bool `protobuf:"varint,22,opt,name=abandoned,proto3" json:"abandoned,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Abandoned bool `protobuf:"varint,22,opt,name=abandoned,proto3" json:"abandoned,omitempty"`
+	// Images and files sent with interjections, each with its
+	// interjection's seq (interjection_seqs).
+	InterjectionAttachments []*Attachment `protobuf:"bytes,23,rep,name=interjection_attachments,json=interjectionAttachments,proto3" json:"interjection_attachments,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *Turn) Reset() {
@@ -3421,6 +3424,13 @@ func (x *Turn) GetAbandoned() bool {
 		return x.Abandoned
 	}
 	return false
+}
+
+func (x *Turn) GetInterjectionAttachments() []*Attachment {
+	if x != nil {
+		return x.InterjectionAttachments
+	}
+	return nil
 }
 
 type QuestionOption struct {
@@ -5134,7 +5144,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05tools\x18\x01 \x01(\rR\x05tools\x12\x1a\n" +
 	"\bthinking\x18\x02 \x01(\rR\bthinking\x12\x1f\n" +
 	"\vduration_ms\x18\x03 \x01(\x03R\n" +
-	"durationMs\"\xc1\x06\n" +
+	"durationMs\"\x94\a\n" +
 	"\x04Turn\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\x04R\x03rev\x12\x19\n" +
@@ -5159,7 +5169,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x11interjection_seqs\x18\x14 \x03(\x04R\x10interjectionSeqs\x12\x1f\n" +
 	"\vsource_from\x18\x15 \x01(\tR\n" +
 	"sourceFrom\x12\x1c\n" +
-	"\tabandoned\x18\x16 \x01(\bR\tabandoned\"b\n" +
+	"\tabandoned\x18\x16 \x01(\bR\tabandoned\x12Q\n" +
+	"\x18interjection_attachments\x18\x17 \x03(\v2\x16.bonfire.v1.AttachmentR\x17interjectionAttachments\"b\n" +
 	"\x0eQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +
@@ -5482,40 +5493,41 @@ var file_bonfire_v1_types_proto_depIdxs = []int32{
 	30, // 29: bonfire.v1.Turn.prompt_attachments:type_name -> bonfire.v1.Attachment
 	30, // 30: bonfire.v1.Turn.images:type_name -> bonfire.v1.Attachment
 	30, // 31: bonfire.v1.Turn.shared:type_name -> bonfire.v1.Attachment
-	36, // 32: bonfire.v1.Question.options:type_name -> bonfire.v1.QuestionOption
-	37, // 33: bonfire.v1.Questions.questions:type_name -> bonfire.v1.Question
-	10, // 34: bonfire.v1.PermissionGrant.scope:type_name -> bonfire.v1.PermissionScope
-	10, // 35: bonfire.v1.PermissionRequest.scopes:type_name -> bonfire.v1.PermissionScope
-	40, // 36: bonfire.v1.PermissionRequest.grants:type_name -> bonfire.v1.PermissionGrant
-	42, // 37: bonfire.v1.Dialog.options:type_name -> bonfire.v1.DialogOption
-	21, // 38: bonfire.v1.Interaction.session:type_name -> bonfire.v1.SessionRef
-	9,  // 39: bonfire.v1.Interaction.via:type_name -> bonfire.v1.InteractionVia
-	8,  // 40: bonfire.v1.Interaction.state:type_name -> bonfire.v1.InteractionState
-	38, // 41: bonfire.v1.Interaction.question:type_name -> bonfire.v1.Questions
-	39, // 42: bonfire.v1.Interaction.plan:type_name -> bonfire.v1.PlanReview
-	41, // 43: bonfire.v1.Interaction.permission:type_name -> bonfire.v1.PermissionRequest
-	43, // 44: bonfire.v1.Interaction.dialog:type_name -> bonfire.v1.Dialog
-	44, // 45: bonfire.v1.Interaction.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	52, // 46: bonfire.v1.Interaction.resolution:type_name -> bonfire.v1.Resolution
-	46, // 47: bonfire.v1.Answers.answers:type_name -> bonfire.v1.Answer
-	11, // 48: bonfire.v1.PlanDecision.mode:type_name -> bonfire.v1.PlanMode
-	10, // 49: bonfire.v1.PermissionDecision.scope:type_name -> bonfire.v1.PermissionScope
-	47, // 50: bonfire.v1.Resolution.answers:type_name -> bonfire.v1.Answers
-	48, // 51: bonfire.v1.Resolution.plan:type_name -> bonfire.v1.PlanDecision
-	49, // 52: bonfire.v1.Resolution.permission:type_name -> bonfire.v1.PermissionDecision
-	50, // 53: bonfire.v1.Resolution.dialog:type_name -> bonfire.v1.DialogChoice
-	51, // 54: bonfire.v1.Resolution.hand_back:type_name -> bonfire.v1.HandBack
-	13, // 55: bonfire.v1.SendRefusal.refusal:type_name -> bonfire.v1.Refusal
-	12, // 56: bonfire.v1.SendRefusal.delivery:type_name -> bonfire.v1.Delivery
-	44, // 57: bonfire.v1.AlreadyResolved.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	52, // 58: bonfire.v1.AlreadyResolved.resolution:type_name -> bonfire.v1.Resolution
-	53, // 59: bonfire.v1.Error.refusal:type_name -> bonfire.v1.SendRefusal
-	54, // 60: bonfire.v1.Error.already_resolved:type_name -> bonfire.v1.AlreadyResolved
-	61, // [61:61] is the sub-list for method output_type
-	61, // [61:61] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	30, // 32: bonfire.v1.Turn.interjection_attachments:type_name -> bonfire.v1.Attachment
+	36, // 33: bonfire.v1.Question.options:type_name -> bonfire.v1.QuestionOption
+	37, // 34: bonfire.v1.Questions.questions:type_name -> bonfire.v1.Question
+	10, // 35: bonfire.v1.PermissionGrant.scope:type_name -> bonfire.v1.PermissionScope
+	10, // 36: bonfire.v1.PermissionRequest.scopes:type_name -> bonfire.v1.PermissionScope
+	40, // 37: bonfire.v1.PermissionRequest.grants:type_name -> bonfire.v1.PermissionGrant
+	42, // 38: bonfire.v1.Dialog.options:type_name -> bonfire.v1.DialogOption
+	21, // 39: bonfire.v1.Interaction.session:type_name -> bonfire.v1.SessionRef
+	9,  // 40: bonfire.v1.Interaction.via:type_name -> bonfire.v1.InteractionVia
+	8,  // 41: bonfire.v1.Interaction.state:type_name -> bonfire.v1.InteractionState
+	38, // 42: bonfire.v1.Interaction.question:type_name -> bonfire.v1.Questions
+	39, // 43: bonfire.v1.Interaction.plan:type_name -> bonfire.v1.PlanReview
+	41, // 44: bonfire.v1.Interaction.permission:type_name -> bonfire.v1.PermissionRequest
+	43, // 45: bonfire.v1.Interaction.dialog:type_name -> bonfire.v1.Dialog
+	44, // 46: bonfire.v1.Interaction.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	52, // 47: bonfire.v1.Interaction.resolution:type_name -> bonfire.v1.Resolution
+	46, // 48: bonfire.v1.Answers.answers:type_name -> bonfire.v1.Answer
+	11, // 49: bonfire.v1.PlanDecision.mode:type_name -> bonfire.v1.PlanMode
+	10, // 50: bonfire.v1.PermissionDecision.scope:type_name -> bonfire.v1.PermissionScope
+	47, // 51: bonfire.v1.Resolution.answers:type_name -> bonfire.v1.Answers
+	48, // 52: bonfire.v1.Resolution.plan:type_name -> bonfire.v1.PlanDecision
+	49, // 53: bonfire.v1.Resolution.permission:type_name -> bonfire.v1.PermissionDecision
+	50, // 54: bonfire.v1.Resolution.dialog:type_name -> bonfire.v1.DialogChoice
+	51, // 55: bonfire.v1.Resolution.hand_back:type_name -> bonfire.v1.HandBack
+	13, // 56: bonfire.v1.SendRefusal.refusal:type_name -> bonfire.v1.Refusal
+	12, // 57: bonfire.v1.SendRefusal.delivery:type_name -> bonfire.v1.Delivery
+	44, // 58: bonfire.v1.AlreadyResolved.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	52, // 59: bonfire.v1.AlreadyResolved.resolution:type_name -> bonfire.v1.Resolution
+	53, // 60: bonfire.v1.Error.refusal:type_name -> bonfire.v1.SendRefusal
+	54, // 61: bonfire.v1.Error.already_resolved:type_name -> bonfire.v1.AlreadyResolved
+	62, // [62:62] is the sub-list for method output_type
+	62, // [62:62] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_types_proto_init() }

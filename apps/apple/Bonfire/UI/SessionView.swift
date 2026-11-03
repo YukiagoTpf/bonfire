@@ -777,7 +777,7 @@ func pageImages(_ turns: [Turn], session: String) -> [Attachment] {
     var out: [Attachment] = []
     for t in turns {
         out += t.promptAttachments.filter(\.isImage)
-        var placed: [(UInt64, Attachment)] = t.shared.filter(\.isImage).map { ($0.seq, $0) }
+        var placed: [(UInt64, Attachment)] = (t.shared + t.interjectionAttachments).filter(\.isImage).map { ($0.seq, $0) }
         for s in t.steps where s.kind == .text {
             for p in namedFiles(s.text) {
                 if let a = Files.shared.named(session, path: p), a.isImage { placed.append((s.seqFrom, a)) }

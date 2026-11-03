@@ -251,8 +251,8 @@ struct TurnView<B: View>: View {
                     ApiErrorCard(step: s, onRetry: last ? onRetry : nil)
                 case .wakeup(let s):
                     WakeupLine(text: s.text)
-                case .interjection(let text, _):
-                    bubble(text, "中途补充", [])
+                case .interjection(let text, let seq):
+                    bubble(text, "中途补充", t.interjectionAttachments.filter { $0.seq == seq })
                 }
             }
             if (running || lastWords == nil) && !placed { interjections }

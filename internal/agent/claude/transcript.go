@@ -142,7 +142,7 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 		// Messages typed while Claude works wait in its queue
 		// (docs/protocol.md §6.5). Background task notifications queue up
 		// the same way; they start with a tag.
-		text := unwrapPasted(rawString(r.Content))
+		text := queueText(rawString(r.Content))
 		if text == "" || strings.HasPrefix(text, "<") {
 			return nil, ""
 		}
@@ -157,8 +157,14 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 		// "dequeue" names no message; the queued prompt that follows does.
 	case "attachment":
 		if a := r.Attachment; a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && a.Origin.Kind == "human" {
-			if text := unwrapPasted(promptText(a.Prompt)); text != "" {
-				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, Queued: true})
+			// Its images ride on it, not as steps: the apps show them in
+			// its bubble.
+			text, images := unwrapPasted(promptText(a.Prompt)), promptImages(a.Prompt)
+			if len(images) > 0 {
+				text = strings.TrimSpace(imageRef.ReplaceAllString(text, ""))
+			}
+			if text != "" || len(images) > 0 {
+				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, Attachments: images, Queued: true})
 			}
 		} else if a != nil && a.Type == "queued_command" {
 			// A background task ended while Claude worked: taken in
@@ -335,7 +341,7 @@ func parseUser(r *record, add func(*pb.Item)) {
 			add(commandOutput(s))
 		default:
 			if queued {
-				add(marker("queue_take", s))
+				add(marker("queue_take", queueText(s)))
 			}
 			// Old transcripts have no turnOrigin: a plain string is a prompt.
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: s,
@@ -364,7 +370,7 @@ func parseUser(r *record, add func(*pb.Item)) {
 				continue
 			}
 			if queued && prompt {
-				add(marker("queue_take", b.Text))
+				add(marker("queue_take", queueText(b.Text)))
 			}
 			text := unwrapPasted(b.Text)
 			if hasImageBlock(blocks) {
@@ -385,6 +391,12 @@ func parseUser(r *record, add func(*pb.Item)) {
 }
 
 var imageRef = regexp.MustCompile(`\[Image #\d+\]`)
+
+// queueText is a waiting message as the queue shows it: what was pasted,
+// and its images as [图片] (they come with it once it is taken in).
+func queueText(s string) string {
+	return imageRef.ReplaceAllString(unwrapPasted(s), "[图片]")
+}
 
 // pastedTag marks text pasted into the prompt box, as Claude Code 2.1.3xx
 // writes it: <pasted_content id="d87e">\n…\n</pasted_content id="d87e">.
@@ -420,6 +432,20 @@ func commandOutput(s string) *pb.Item {
 
 func marker(kind, text string) *pb.Item {
 	return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, NoticeKind: kind, Text: text}
+}
+
+// promptImages are a queued prompt's images, as attachments.
+func promptImages(raw json.RawMessage) []*pb.Attachment {
+	var out []*pb.Attachment
+	for _, b := range contentBlocks(raw) {
+		if b.Type != "image" {
+			continue
+		}
+		if img := imageItem(b, pb.Role_ROLE_USER).GetImage(); img.GetBlobId() != "" {
+			out = append(out, &pb.Attachment{BlobId: img.BlobId, Mime: img.Mime, Size: img.Size, Width: img.Width, Height: img.Height})
+		}
+	}
+	return out
 }
 
 // promptText is a queued prompt's text: a string, or the text of its blocks.
@@ -496,7 +522,7 @@ func imageData(b block) []byte {
 // those in tool results.
 func lineImages(line []byte) map[string]agent.Blob {
 	var r record
-	if json.Unmarshal(line, &r) != nil || r.Message == nil {
+	if json.Unmarshal(line, &r) != nil {
 		return nil
 	}
 	out := map[string]agent.Blob{}
@@ -505,7 +531,17 @@ func lineImages(line []byte) map[string]agent.Blob {
 			out[agent.BlobID(data)] = agent.Blob{Mime: b.Source.MediaType, Data: data}
 		}
 	}
-	for _, b := range contentBlocks(r.Message.Content) {
+	var content json.RawMessage
+	switch {
+	case r.Message != nil:
+		content = r.Message.Content
+	case r.Attachment != nil && r.Attachment.Type == "queued_command":
+		// A message taken in mid-turn.
+		content = r.Attachment.Prompt
+	default:
+		return nil
+	}
+	for _, b := range contentBlocks(content) {
 		switch b.Type {
 		case "image":
 			keep(b)

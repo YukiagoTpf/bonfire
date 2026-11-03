@@ -126,6 +126,13 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			// Typed while the agent worked and taken in mid-turn.
 			t.Interjections = append(t.Interjections, it.Text)
 			t.InterjectionSeqs = append(t.InterjectionSeqs, it.Seq)
+			for _, a := range it.Attachments {
+				if len(t.InterjectionAttachments) < maxImages {
+					a = proto.Clone(a).(*pb.Attachment)
+					a.Seq = it.Seq
+					t.InterjectionAttachments = append(t.InterjectionAttachments, a)
+				}
+			}
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && t.Prompt == "" && len(t.Steps) == 0:
 			// A turn opened by a marker (Codex) takes the first user text
 			// as its prompt.

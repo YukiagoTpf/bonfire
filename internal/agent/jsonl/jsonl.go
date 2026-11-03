@@ -246,7 +246,8 @@ func (r *Reader) backfill(f File, meta *pb.SessionMeta) {
 
 func hasImage(items []*pb.Item) bool {
 	for _, it := range items {
-		if it.Kind == pb.ItemKind_ITEM_KIND_IMAGE {
+		// Images a message taken in mid-turn came with ride on its text.
+		if it.Kind == pb.ItemKind_ITEM_KIND_IMAGE || len(it.Attachments) > 0 {
 			return true
 		}
 	}

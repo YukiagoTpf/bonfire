@@ -160,7 +160,7 @@ struct ProjectsView: View {
             }
         }
         all.append(SearchAction(id: "notify", title: "通知", symbol: "bell", words: ["通知", "推送", "notify"], run: actions.notifySettings))
-        all.append(SearchAction(id: "avatars", title: "头像", symbol: "person.crop.circle", words: ["头像", "人设", "emoji", "avatar"]) {
+        all.append(SearchAction(id: "avatars", title: "头像", symbol: "face.smiling", words: ["头像", "人设", "emoji", "avatar"]) {
             nav.open(.avatars)
         })
         all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: actions.updates))

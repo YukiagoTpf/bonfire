@@ -108,7 +108,7 @@ struct ControlBar: View {
                     let running = s.hostStatus == .notRunning ? 0 : s.background.filter { $0.state == "running" }.count
                     if running > 0 {
                         Button { showBackground = true } label: {
-                            Chip(symbol: "gearshape.2", text: "后台 \(running)")
+                            Chip(symbol: "timer", text: "后台 \(running)")
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("看后台任务")
@@ -434,7 +434,7 @@ struct BackgroundPanel: View {
         let (symbol, kind): (String, String) = switch t.kind {
         case "shell": ("terminal", "命令")
         case "agent": ("person.2", "子 agent")
-        case "monitor": ("eye", "监视")
+        case "monitor": ("dot.radiowaves.left.and.right", "监视")
         default: ("gearshape", t.kind)
         }
         let when = t.state == "running" ? "已跑 " + elapsed(since: t.startedAtMs) : ago(t.endedAtMs)

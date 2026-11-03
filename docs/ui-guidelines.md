@@ -55,7 +55,16 @@
 | 说明 | `info.circle` | `Info` |
 | 建议回复、技能 | `sparkles` | `AutoAwesome` |
 | auto、approve for me 模式 | `wand.and.stars` | `AutoFixHigh` |
-| 头像 | `person.crop.circle` | `Face` |
+| 头像、换头像 | `face.smiling` | `Face` |
+| 结束会话 | `stop.circle` | `StopCircle` |
+| 接管终端、交还终端 | `keyboard`、`keyboard.chevron.compact.down` | `Keyboard`、`KeyboardHide` |
+| Ctrl 锁定 | `lock.fill` | `Lock` |
+| 后台任务 | `timer` | `Timelapse` |
+| 子 agent | `person.2` | `SmartToy` |
+| 监视任务 | `dot.radiowaves.left.and.right` | `Sensors` |
+| 只读模式 | `eye` | `Visibility` |
+| 置顶、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） |
+| 看改动 | `plus.forwardslash.minus` | `Difference` |
 | App 更新 | `arrow.down.circle` | `SystemUpdate` |
 
   新加一个意思时补进这张表；已有的意思不换近义图标。
@@ -91,7 +100,7 @@
 | `diffAdded` | diff 加的行 | `#1A7F37` | `#3FB950` |
 | `diffRemoved` | diff 删的行 | `#CF222E` | `#F85149` |
 
-  用量条：80% 以下用次要文字色，80% 起 `warning`，95% 起 `danger`。`ember` 只给 App 自己的标志（篝火），不拿来提醒。
+  用量条：80% 以下用次要文字色，80% 起 `warning`，95% 起 `danger`。`ember` 只给 App 自己的标志（篝火），不拿来提醒。红底白字的数字角标用深一点的红 `#C4282E`，对比度才够 4.5:1。
 - 4.2 每处改动，浅色、深色都看一遍。
 - 4.3 状态不只靠颜色：点的颜色加文字（「工作中」「需要你」）。状态色（需要你红、工作中琥珀、完成未看绿）只给状态用，别的东西不借。
 - 4.4 正文、次要文字对比度至少 4.5:1；最淡的那一档（`textTertiary`、`.tertiary`）只给提示和禁用，不给正文、按钮和状态。
@@ -111,6 +120,8 @@
 - 5.8 进度只用真实的事件推进，不做假的百分比。
 - 5.9 同一件事只提醒一次：状态的小变化不重复推送、不重复弹提示。
 - 5.10 出错、提醒、说明都用同一种提示行：普通底色（和卡片一样），左边一个小图标（出错 `danger` 色三角，提醒 `warning` 色三角，说明灰色 `info`），一句话，最多三行。要重试时右边一个重试图标（读屏叫「重试……」），要去别处时整行可点、带「›」。弹窗只留给要确认的事。
+  - 做成了：对勾，2 秒左右自己消失；正在做：转圈；出错：一直留着，右边一个关掉或重试的图标，做了下一个操作也会消失。
+  - 读屏会念出新出现的提示行。
 
 ## 6. 危险操作
 
@@ -172,6 +183,7 @@
   - 状态：需要你、工作中、完成未看、待唤醒。数目也这么写：「2 个工作中 · 1 个完成未看」。
   - 中断：停下 agent 正在做的这一轮；停止：停掉一个后台任务；结束：结束整个会话。
   - 通知：只指推送；agent 在对话里发的提醒叫「提示」。
+  - 欢迎页还没选时的空胶囊写「模型」「思考强度」「权限模式」。
 - 11.9 不用界面实现的词（「卡片」「弹窗」「chip」「tooltip」）跟用户说话。
 
 ## 12. 两端

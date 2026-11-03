@@ -73,7 +73,7 @@ struct MachinesView: View {
                     LabeledContent {
                         Text(avatarMode == .task ? "任务" : "人设")
                     } label: {
-                        Label("头像", systemImage: "person.crop.circle")
+                        Label("头像", systemImage: "face.smiling")
                     }
                 }
                 Button(action: actions.updates) {

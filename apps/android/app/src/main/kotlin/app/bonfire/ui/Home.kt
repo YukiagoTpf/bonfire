@@ -99,22 +99,22 @@ suspend fun answerCard(hubs: Hubs, hubId: String, ixId: String, r: Resolution): 
             val by = e.detail?.already_resolved?.resolved_by
             if (by?.device_id == "local") "已在电脑上处理" else "已在 ${by?.device_name ?: "别的设备"} 上回答"
         }
-        "prompt_changed" -> "屏幕上的内容变了，请看新的卡片"
+        "prompt_changed" -> "电脑上的提问变了，看新的那个再答"
         // Answered by keys on the computer's screen (docs/protocol.md §7.4).
         "refused" -> when (val r = e.detail?.refusal) {
             null -> e.message ?: e.code
             else -> when (r.refusal) {
-                Refusal.REFUSAL_NOT_CONFIRMED -> "电脑上的表单和卡片对不上，没交上去。可以再答一次，或者去电脑上答"
-                Refusal.REFUSAL_INPUT_DRAFT -> "电脑上有人正在表单里打字"
+                Refusal.REFUSAL_NOT_CONFIRMED -> "电脑上的提问和这里对不上，没交上去。可以再答一次，或者去电脑上答"
+                Refusal.REFUSAL_INPUT_DRAFT -> "电脑上有人正在答这个提问，没交上去"
                 else -> refusalText(r)
             }
         }
-        "expired" -> "已经过期了"
-        "disconnected" -> "没连上 hub"
-        else -> e.message ?: e.code
+        "expired" -> "这个提问已经过期了"
+        "disconnected" -> "没连上 hub，没交上去。连上后再答一次"
+        else -> "没交上去：" + (e.message ?: e.code)
     }
 } catch (e: Exception) {
-    e.message ?: "出错了"
+    "没交上去，再答一次" + (e.message?.let { "（$it）" } ?: "")
 }
 
 /** Opens a session: hub id, "machine/env/session". */
@@ -217,9 +217,13 @@ fun doing(p: Placed): String = when {
     else -> ""
 }
 
-/** A row's second line (docs/layout.md §3.1): "项目 · agent · 电脑 · 正在做什么"; on a project's page, without the project. */
-fun rowLine(p: Placed, showProject: Boolean = true): String =
-    listOf(if (showProject) p.project else "", agentLabel(p.s.agent), p.machine, doing(p)).filter { it.isNotBlank() }.joinToString(" · ")
+/**
+ * A row's second line (docs/layout.md §3.1): "项目 · agent · 电脑 · 正在做什么"; without the project or the
+ * machine where the page or the group's title says it already (docs/ui-guidelines.md 0.4).
+ */
+fun rowLine(p: Placed, showProject: Boolean = true, showMachine: Boolean = true): String =
+    listOf(if (showProject) p.project else "", agentLabel(p.s.agent), if (showMachine) p.machine else "", doing(p))
+        .filter { it.isNotBlank() }.joinToString(" · ")
 
 /**
  * A session in a list: its avatar, its title with the time and the state's
@@ -232,7 +236,10 @@ fun rowLine(p: Placed, showProject: Boolean = true): String =
 @Composable
 fun SessionRow(
     p: Placed, now: Long, first: Boolean, last: Boolean, selected: Boolean = false, showProject: Boolean = true,
-    quiet: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit,
+    quiet: Boolean = false, modifier: Modifier = Modifier,
+    // Under a group title that says it already: the machine, 需要你 (docs/ui-guidelines.md 0.4).
+    showMachine: Boolean = true, showNeedsYou: Boolean = true,
+    onClick: () -> Unit,
 ) {
     val pal = palette
     val s = p.s
@@ -280,7 +287,7 @@ fun SessionRow(
                         StateDot(state, 8.dp)
                         Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
                     }
-                    if (state == SessionState.SESSION_STATE_NEEDS_YOU) {
+                    if (state == SessionState.SESSION_STATE_NEEDS_YOU && showNeedsYou) {
                         Text(
                             "需要你" + if (s.pending_interactions > 1) " ${s.pending_interactions}" else "",
                             style = MaterialTheme.typography.labelMedium, color = StatePalette.needsYou.text(), maxLines = 1,
@@ -291,7 +298,7 @@ fun SessionRow(
                         Text("草稿", style = MaterialTheme.typography.labelSmall, color = pal.ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Text(
-                        rowLine(p, showProject), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary,
+                        rowLine(p, showProject, showMachine), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary,
                         // Wrapping, it takes a line of its own rather than a share of one.
                         maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = if (large) Modifier else Modifier.weight(1f, fill = false),
                     )
@@ -484,7 +491,7 @@ fun HubLight.color(): Color = when (this) {
 /** When a cache is from: the time today, else the date too. */
 fun cacheTime(ms: Long, now: Long): String {
     val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
-    val pattern = if (day.format(java.util.Date(ms)) == day.format(java.util.Date(now))) "HH:mm" else "M月d日 HH:mm"
+    val pattern = if (day.format(java.util.Date(ms)) == day.format(java.util.Date(now))) "HH:mm" else "MM/dd HH:mm"
     return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(ms))
 }
 

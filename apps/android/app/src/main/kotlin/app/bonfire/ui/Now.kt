@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -122,8 +123,11 @@ fun NowScreen(
                     LinkLine(line, Modifier.animateItem(), onClick = onMachines)
                 }
             }
-            if (needs.isEmpty() && view.isEmpty) {
-                item(key = "quiet") { Quiet(onNewSession, onProjects, Modifier.animateItem()) }
+            val noMachines = states.all { it.fleet.machines.isEmpty() }
+            val connecting = !connected && states.none { it.stale(now) }
+            when {
+                noMachines && !connecting -> item(key = "empty") { NoMachines(Modifier.animateItem()) }
+                !noMachines && needs.isEmpty() && view.isEmpty -> item(key = "quiet") { Quiet(onNewSession, onProjects, Modifier.animateItem()) }
             }
             if (needs.isNotEmpty()) {
                 item(key = "needs-you") {
@@ -148,7 +152,7 @@ fun NowScreen(
                         )
                     }
                 }
-                sessionRows("n", rows.map { it.p }, now, selected, onOpen)
+                sessionRows("n", rows.map { it.p }, now, selected, onOpen, showNeedsYou = false)
             }
             if (view.working.isNotEmpty()) {
                 item(key = "working") { SectionHeader("工作中", Modifier.animateItem()) }
@@ -166,21 +170,13 @@ fun NowScreen(
                 item(key = "recent") { SectionHeader("最近", Modifier.animateItem()) }
                 for (g in view.recent) {
                     item(key = "recent-${g.key}") { MachineLabel(g.machine, Modifier.animateItem()) }
-                    sessionRows("r-${g.key}", g.sessions, now, selected, onOpen)
+                    sessionRows("r-${g.key}", g.sessions, now, selected, onOpen, showMachine = false)
                 }
             }
             val shown = (view.needsYou + view.working + view.unread + view.waiting + view.recent.flatMap { it.sessions }).map { it.id }.toSet()
             if (all.any { it.id !in shown } && !(needs.isEmpty() && view.isEmpty)) {
                 item(key = "rest") {
                     LinkLine("其余的会话按项目放在「项目」里", Modifier.animateItem().padding(top = Space.m), onClick = onProjects)
-                }
-            }
-            if (states.all { it.fleet.machines.isEmpty() }) {
-                item(key = "empty") {
-                    Text(
-                        "还没有电脑。在电脑上运行 bonfire kindle 把它加进来。", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
-                        modifier = Modifier.padding(vertical = Space.xxl),
-                    )
                 }
             }
             item(key = "end") { Spacer(Modifier.navigationBarsPadding()) }
@@ -191,11 +187,12 @@ fun NowScreen(
 /** Sessions as one card, row by row; each row its own item so it can move on its own. */
 fun LazyListScope.sessionRows(
     section: String, list: List<Placed>, now: Long, selected: String?, onOpen: OpenSession,
-    showProject: Boolean = true, quiet: Boolean = false,
+    showProject: Boolean = true, quiet: Boolean = false, showMachine: Boolean = true, showNeedsYou: Boolean = true,
 ) {
     itemsIndexed(list, key = { _, s -> "$section-${s.id}" }) { i, s ->
         SessionRow(
             s, now, first = i == 0, last = i == list.lastIndex, selected = selected == s.id, showProject = showProject, quiet = quiet,
+            showMachine = showMachine, showNeedsYou = showNeedsYou,
             modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy()),
         ) { onOpen(s.hubId, s.key) }
     }
@@ -214,12 +211,29 @@ private fun MachineLabel(name: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** No computer on any hub yet: what to do, which happens on the computer (docs/ui-guidelines.md 5.1). */
+@Composable
+private fun NoMachines(modifier: Modifier = Modifier) {
+    val p = palette
+    Column(
+        modifier.fillMaxWidth().padding(vertical = Space.xxxl + Space.xxl),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.l),
+    ) {
+        Icon(Icons.Rounded.Computer, null, tint = p.textTertiary, modifier = Modifier.size(40.dp))
+        Text("没有电脑连上来", style = MaterialTheme.typography.bodyMedium, color = p.text)
+        Text(
+            "在电脑上运行 bonfire kindle，把它加到 hub 上", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 /** Nothing going on: say so, and where to go from here. */
 @Composable
 private fun Quiet(onNewSession: (() -> Unit)?, onProjects: () -> Unit, modifier: Modifier = Modifier) {
     val p = palette
     Column(
-        modifier.fillMaxWidth().padding(vertical = 56.dp),
+        modifier.fillMaxWidth().padding(vertical = Space.xxxl + Space.xxl),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
         Icon(Icons.Rounded.LocalFireDepartment, null, tint = p.textTertiary, modifier = Modifier.size(40.dp))

@@ -173,7 +173,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
             ) { Text("交给电脑处理", style = MaterialTheme.typography.bodySmall) }
             // On the card it was for, which stays as it was to answer again (docs/ui-guidelines.md 5.7).
             AnimatedVisibility(error != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                NoticeLine("没交上去：" + error.orEmpty(), NoticeKind.ERROR, filled = false)
+                NoticeLine(error.orEmpty(), NoticeKind.ERROR, filled = false)
             }
         }
     }

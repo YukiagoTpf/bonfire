@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Keyboard
@@ -153,7 +154,7 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?
                         Spacer(Modifier.width(Space.l))
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                     }
                     if (driving) RoundIcon(Icons.Rounded.KeyboardHide, "交还终端", { model.release() })

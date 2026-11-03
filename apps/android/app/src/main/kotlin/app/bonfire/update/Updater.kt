@@ -191,7 +191,7 @@ class Updater(context: Context, private val scope: CoroutineScope, private val h
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = UpdateState.Failed(rel, e.message ?: "出错了")
+                _state.value = UpdateState.Failed(rel, e.message ?: "可以再试一次")
             }
         }
     }

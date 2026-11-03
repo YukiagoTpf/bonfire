@@ -67,7 +67,7 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                 onDone()
             } catch (e: Exception) {
                 error = if (LocalNetwork.missing(context, k.hubUrl, k.pin)) "要允许 Bonfire 访问本地网络，才能连上内网里的 hub"
-                else e.message ?: "配对失败"
+                else "没配对上：" + (e.message ?: "检查链接，再试一次")
             } finally {
                 busy = false
             }
@@ -133,7 +133,6 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                     if (parsed == null) error = "链接格式不对，应该是 bonfire://kindle?hub=…&code=…" else link = parsed
                 }, enabled = text.isNotBlank())
             }
-            if (busy) CircularProgressIndicator()
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (onCancel != null) {
                 Spacer(Modifier.height(8.dp))

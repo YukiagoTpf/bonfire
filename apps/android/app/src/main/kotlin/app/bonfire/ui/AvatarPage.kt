@@ -145,7 +145,7 @@ fun EmojiSheet(p: Placed, onPick: (String) -> Unit, onDismiss: () -> Unit) {
             ) {
                 if (s.agent_emoji.isNotEmpty()) EmojiTile(s.agent_emoji, p.project, 36.dp) else ProjectAvatar(p.project, 36.dp)
                 Text("让 agent 挑", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                if (auto) Icon(Icons.Rounded.Check, "已选", tint = pal.text, modifier = Modifier.size(20.dp))
+                if (auto) Icon(Icons.Rounded.Check, null, tint = pal.text, modifier = Modifier.size(20.dp))
             }
             // Any other, from the keyboard's emoji; up here, where the keyboard leaves it in sight.
             var typed by remember { mutableStateOf("") }
@@ -229,7 +229,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
         scope.launch {
             val r = runCatching { what() }
             busy.remove(k)
-            r.exceptionOrNull()?.let { snackbar.showSnackbar(it.message ?: "出错了") }
+            r.exceptionOrNull()?.let { snackbar.showSnackbar(it.message ?: "人设图没改成，再试一次") }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -264,7 +264,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
         val family = name.trim().lowercase()
         AlertDialog(
             onDismissRequest = { naming = null },
-            title = { Text("其它家族") },
+            title = { Text("添加其它家族") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     WellField(name, { name = it }, "比如 mistral")
@@ -314,7 +314,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
                         item(key = "old-$hubId") {
                             Text(
                                 "这个 hub 的 firelink 太旧，升级以后才能用人设图", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
-                                modifier = Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(RowPadH, 14.dp),
+                                modifier = Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.l),
                             )
                         }
                         continue
@@ -329,7 +329,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
                     }
                     if (owner) {
                         item(key = "other-$hubId") {
-                            ActionRow(Icons.Rounded.Add, "其它家族", first = false, last = true) { naming = h }
+                            ActionRow(Icons.Rounded.Add, "添加其它家族", first = false, last = true) { naming = h }
                         }
                     }
                 }

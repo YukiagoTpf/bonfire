@@ -187,7 +187,7 @@ fun ChangesDialog(model: SessionModel, onClose: () -> Unit) {
         scope.launch {
             val (l, e) = model.listChanges()
             list = l
-            error = if (l == null) e ?: "没取到" else null
+            error = if (l == null) "没取到改动" + (e?.let { "：$it" } ?: "") + "。点右上角刷新再试" else null
             loading = false
         }
     }

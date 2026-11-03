@@ -235,7 +235,7 @@ fun NeedsYouCard(
                     }
                 }
             }
-            error?.let { NoticeLine("没交上去：$it", NoticeKind.ERROR, filled = false) }
+            error?.let { NoticeLine(it, NoticeKind.ERROR, filled = false) }
         }
     }
 }

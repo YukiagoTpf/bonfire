@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -236,7 +237,10 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                 Icon(Icons.Rounded.LocalFireDepartment, null, tint = p.textTertiary, modifier = Modifier.size(48.dp))
                 when {
                     busy -> Text("正在启动，可能要几十秒……", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
-                    places.isEmpty() -> Text("没有在线的机器", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
+                    places.isEmpty() -> Text(
+                        "没有在线的电脑。在电脑上运行 bonfire，或者去「电脑」看看哪台连不上", style = MaterialTheme.typography.bodyMedium,
+                        color = p.textSecondary, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = Space.xxl),
+                    )
                 }
             }
         }
@@ -278,7 +282,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                 HorizontalDivider(color = p.separator, modifier = Modifier.padding(start = 54.dp))
                 val l = launchers.firstOrNull { it.name == launcher }
                 PickRow(
-                    Icons.Rounded.SmartToy, l?.let(::launcherName) ?: if (place == null) "选择 agent" else "正在读取…",
+                    Icons.Rounded.SmartToy, l?.let(::launcherName) ?: if (place == null) "选择 agent" else "正在读这台电脑上的 agent…",
                     placeholder = l == null, enabled = !busy && launchers.isNotEmpty(),
                 ) { close ->
                     for (x in launchers) Choice(launcherName(x), on = x.name == launcher) { close(); launcher = x.name }

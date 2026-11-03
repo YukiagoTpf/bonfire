@@ -141,8 +141,13 @@ fun ProjectsScreen(
                     if (showAll) projectRows("all", projects, now, pins, onProject, selectedProject)
                 } else if (states.any { it.fleet.machines.isNotEmpty() }) {
                     item(key = "none") {
-                        Text("还没有会话", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
-                            modifier = Modifier.animateItem().padding(vertical = Space.xxl).fillMaxWidth(), textAlign = TextAlign.Center)
+                        Column(
+                            Modifier.animateItem().padding(vertical = Space.xxl).fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.l),
+                        ) {
+                            Text("没有会话，项目会在会话开过以后出现", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary, textAlign = TextAlign.Center)
+                            actions.onNewSession?.let { start -> Capsule("新建会话", { start(NewSessionSeed()) }, emphasized = true) }
+                        }
                     }
                 }
             }

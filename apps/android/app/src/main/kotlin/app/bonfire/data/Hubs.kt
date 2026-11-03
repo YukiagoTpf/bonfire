@@ -312,16 +312,17 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     }
 
     /** Has a machine update bonfire to the hub's newest build now, and says how it went (docs/architecture.md §14.2). */
-    suspend fun updateMachine(hubId: String, machineId: String): String {
-        val link = link(hubId) ?: return "没有连上 hub"
+    /** Asks a machine to update itself; null once it started (its row shows the new build when back), else why not. */
+    suspend fun updateMachine(hubId: String, machineId: String): String? {
+        val link = link(hubId) ?: return "没更新：没连上 hub，连上后再试"
         return try {
             val r = link.call(Envelope(update_machine = UpdateMachine(machine_id = machineId))).update_started ?: UpdateStarted()
-            if (r.build > 0) "正在更新到 build ${r.build}，一会儿会重新连上" else "已经是最新的了"
+            if (r.build > 0) null else "已经是最新的了"
         } catch (e: HubError) {
             when (e.code) {
-                "env_offline" -> "那台电脑离线了"
+                "env_offline" -> "没更新：那台电脑离线了，等它上线再试"
                 "unsupported" -> "这台电脑不会自己更新，要在电脑上运行 bonfire update"
-                else -> e.message ?: e.code
+                else -> "没更新：" + (e.message ?: e.code)
             }
         }
     }
@@ -347,7 +348,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 "env_offline" -> "会话所在的 hub 没连上，等它连上再换"
                 "unsupported" -> "会话所在的 hub 太旧，升级以后才能换"
                 "forbidden" -> "这台设备不能换头像"
-                else -> e.message ?: "出错了"
+                else -> "头像没换成，再试一次" + (e.message?.let { "（$it）" } ?: "")
             }
         }
     }

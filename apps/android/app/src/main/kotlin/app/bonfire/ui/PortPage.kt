@@ -169,14 +169,14 @@ fun PortPageDialog(src: BlobSource, page: PortPage, onClose: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().background(p.page)) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "关闭", tint = p.text) }
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "关闭页面", tint = p.text) }
                 Text(
                     title.ifEmpty { ":${page.port}" }, style = MaterialTheme.typography.titleMedium, color = p.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                if (canGoBack) IconButton(onClick = { web.goBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "后退", tint = p.text) }
+                if (canGoBack) IconButton(onClick = { web.goBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "后退一页", tint = p.text) }
                 IconButton(onClick = { if (failed != null || url == null) attempt++ else web.reload() }) {
-                    Icon(Icons.Rounded.Refresh, "刷新", tint = p.text)
+                    Icon(Icons.Rounded.Refresh, "刷新页面", tint = p.text)
                 }
             }
             if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())

@@ -54,10 +54,10 @@ class Starting(val hubId: String, val request: StartSession, val agent: String, 
     /** Starts the session; on success returns its key, and sends what was typed meanwhile. */
     suspend fun run(hubs: Hubs, scope: CoroutineScope): String? {
         error = null
-        val link = hubs.link(hubId) ?: run { error = "没有连上 hub"; return null }
+        val link = hubs.link(hubId) ?: run { error = "没连上 hub，连上后再试"; return null }
         return try {
             val ref = link.call(Envelope(start_session = request), timeoutMs = 90_000).session_summary?.ref
-                ?: run { error = "没启动起来"; return null }
+                ?: run { error = "hub 没有回复新会话，看看电脑上的 herdr 再试"; return null }
             val queued = extra.toList()
             scope.launch {
                 for (t in queued) {

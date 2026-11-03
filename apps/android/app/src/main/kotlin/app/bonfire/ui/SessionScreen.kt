@@ -549,7 +549,6 @@ private fun TurnList(
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.textTertiary)
                     }
                 }
-                turns.isEmpty() -> Text("还没有对话", style = MaterialTheme.typography.bodyMedium, color = palette.textTertiary)
             }
         }
     }

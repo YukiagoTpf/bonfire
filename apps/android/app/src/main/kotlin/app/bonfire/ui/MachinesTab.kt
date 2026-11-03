@@ -97,13 +97,13 @@ private fun envLine(e: Env): String? {
 private fun canUpdate(h: HubState, m: Machine, now: Long) =
     h.account.role == "owner" && !h.stale(now) && m.online && m.updates_itself && m.latest_build > m.daemon_build
 
-/** Updates a machine and says how it went. */
+/** Updates a machine; says something only when it did not start: the row shows the new build (docs/ui-guidelines.md 5.6). */
 @Composable
 private fun rememberUpdate(hubs: Hubs): (String, String) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     return remember(hubs) {
-        { hubId, machineId -> scope.launch { Toast.makeText(context, hubs.updateMachine(hubId, machineId), Toast.LENGTH_LONG).show() } }
+        { hubId, machineId -> scope.launch { hubs.updateMachine(hubId, machineId)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } } }
     }
 }
 
@@ -165,8 +165,8 @@ fun MachinesScreen(
                 if (machines.isEmpty()) {
                     item(key = "hub-empty-${h.account.hubId}") {
                         Text(
-                            "没有电脑", style = MaterialTheme.typography.bodySmall, color = p.textTertiary,
-                            modifier = Modifier.animateItem().fillMaxWidth().cardSlice(true, true, p.card).padding(RowPadH, 14.dp),
+                            "没有电脑", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                            modifier = Modifier.animateItem().fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.l),
                         )
                     }
                 }
@@ -422,15 +422,9 @@ fun MachinePage(
                         }
                     }
                 }
-                item(key = "projects") {
-                    SectionHeader("项目") { if (!stale) StateCounts(n(SessionState.SESSION_STATE_NEEDS_YOU), n(SessionState.SESSION_STATE_WORKING), n(SessionState.SESSION_STATE_UNREAD)) }
-                }
-                if (projects.isEmpty()) {
-                    item(key = "no-projects") {
-                        Text(
-                            "没有会话", style = MaterialTheme.typography.bodySmall, color = p.textTertiary,
-                            modifier = Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(RowPadH, 14.dp),
-                        )
+                if (projects.isNotEmpty()) {
+                    item(key = "projects") {
+                        SectionHeader("项目") { if (!stale) StateCounts(n(SessionState.SESSION_STATE_NEEDS_YOU), n(SessionState.SESSION_STATE_WORKING), n(SessionState.SESSION_STATE_UNREAD)) }
                     }
                 }
                 projectRows("mp", projects, now, pins, onProject, null, showMachines = false)

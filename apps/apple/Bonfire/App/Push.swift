@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let inbox = Inbox()
     let pushSettings = PushSettings()
     let updates = Updates()
+    /// The hubs' persona images (docs/protocol.md §5.3).
+    lazy var personas = Personas(hubs: hubs)
     /// The widgets' snapshot and the Live Activity (docs/m4.md).
     lazy var glances = Glances(hubs: hubs, settings: pushSettings)
     /// The APNs device token, in hex.

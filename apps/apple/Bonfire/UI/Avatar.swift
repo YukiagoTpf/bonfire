@@ -1,24 +1,19 @@
 import SwiftUI
 
-/// Which of a session's two faces is the large one (docs/layout.md §5). A
-/// setting once personas come (step 3); the task's until then.
-enum AvatarMode {
-    case task, persona
-}
-
 /// A session's face (docs/layout.md §5). In task mode: the task's emoji,
 /// or the project's monogram until there is one, with who does it in the
 /// corner (the persona's picture, else the agent's glyph). In persona mode:
-/// the persona's picture, else its family's initial, with the emoji in the
-/// corner. The state is never drawn here: the row's dot says it.
+/// the persona's picture, else its family's initial, with the emoji (else
+/// the project's initial) in the corner. The state is never drawn here: the
+/// row's dot says it.
 struct SessionAvatar: View {
     let project: String
-    /// What the task is about, picked by an agent or the user (step 2).
+    /// What the task is about, picked by an agent or the user.
     var emoji = ""
     let agent: String
     /// The session's model ("claude-opus-5-5[1m]"): whose persona it is.
     var model = ""
-    /// The picture the user imported for the model's family (step 3).
+    /// The picture the user imported for the model's family.
     var persona: Image?
     var mode = AvatarMode.task
     var size: CGFloat = 40
@@ -28,16 +23,15 @@ struct SessionAvatar: View {
         large
             .frame(width: size, height: size)
             .overlay(alignment: .bottomTrailing) {
-                if let small {
-                    small
-                        .frame(width: corner, height: corner)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .circle)
-                        .overlay { Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
-                        .offset(x: corner * 0.22, y: corner * 0.22)
-                }
+                small
+                    .frame(width: corner, height: corner)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .circle)
+                    .overlay { Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+                    .offset(x: corner * 0.22, y: corner * 0.22)
             }
             .padding(.trailing, corner * 0.22)
             .padding(.bottom, corner * 0.22)
+            .animation(.snappy, value: emoji)
             .accessibilityHidden(true)
     }
 
@@ -51,23 +45,76 @@ struct SessionAvatar: View {
             }
         case .persona:
             if let persona {
-                persona.resizable().scaledToFill().clipShape(.circle)
+                PersonaCircle(image: persona)
             } else {
-                let family = personaFamily(model: model, agent: agent)
-                Circle().fill(projectColor(family).gradient)
-                    .overlay { Monogram(text: monogram(family), size: size) }
+                FamilyCircle(label: PersonaFamilies.label(model: model, agent: agent), size: size)
             }
         }
     }
 
-    private var small: AnyView? {
+    @ViewBuilder private var small: some View {
         switch mode {
         case .task:
-            if let persona { return AnyView(persona.resizable().scaledToFill().clipShape(.circle)) }
-            return AnyView(AgentGlyph(agent: agent))
+            if let persona {
+                PersonaCircle(image: persona)
+            } else {
+                AgentGlyph(agent: agent)
+            }
         case .persona:
-            return emoji.isEmpty ? nil : AnyView(Text(emoji).font(.system(size: size * 0.26)))
+            if emoji.isEmpty {
+                // Many sessions of one family: the project tells them apart.
+                Circle().fill(projectColor(project))
+                    .overlay { Monogram(text: monogram(project), size: size * 0.44) }
+            } else {
+                Text(emoji).font(.system(size: size * 0.26))
+            }
         }
+    }
+}
+
+/// A session's face as the app shows it: with its hub's persona pictures
+/// (else another hub's), in the mode chosen on this device
+/// (docs/layout.md §5).
+struct SessionFace: View {
+    let hubId: String
+    let session: SessionSummary
+    /// Its project's name; "" for none.
+    let project: String
+    var size: CGFloat = 40
+
+    @Environment(Personas.self) private var personas: Personas?
+    @AppStorage(AvatarMode.key) private var mode = AvatarMode.task
+
+    var body: some View {
+        let s = session
+        SessionAvatar(project: projectTitle(project), emoji: s.emoji, agent: s.agent, model: s.model,
+                      persona: personas?.image(for: s, hubId: hubId).map { Image(uiImage: $0) },
+                      mode: mode, size: size)
+    }
+}
+
+/// A persona's picture, round.
+struct PersonaCircle: View {
+    let image: Image
+
+    var body: some View {
+        Color.clear
+            .overlay { image.resizable().scaledToFill() }
+            .clipShape(.circle)
+            .overlay { Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+    }
+}
+
+/// A family with no picture: its initial on a circle.
+struct FamilyCircle: View {
+    /// "Claude", "GPT", or a model's own name.
+    let label: String
+    var size: CGFloat = 40
+
+    var body: some View {
+        Circle().fill(projectColor(label))
+            .overlay { Monogram(text: monogram(label), size: size) }
+            .frame(width: size, height: size)
     }
 }
 
@@ -79,7 +126,7 @@ struct ProjectAvatar: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(projectColor(name).gradient)
+            .fill(projectColor(name))
             .overlay { Monogram(text: monogram(name), size: size) }
             .frame(width: size, height: size)
             .accessibilityHidden(true)
@@ -134,54 +181,41 @@ struct AgentGlyph: View {
     }
 }
 
-// MARK: - Monogram, colour and family
+// MARK: - Monogram and colour
 
 /// What a project shows as its letter: the first letter or digit of its
-/// name, upper case.
+/// name, upper case ("篝火" → "篝"); "#" when it has none. Letters and
+/// digits as Android counts them (Character.isLetterOrDigit), so both
+/// apps show the same.
 func monogram(_ name: String) -> String {
-    guard let c = name.first(where: { $0.isLetter || $0.isNumber }) ?? name.first else { return "?" }
-    return String(c).uppercased()
+    for u in name.unicodeScalars {
+        switch u.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .decimalNumber:
+            return String(u).uppercased()
+        default:
+            continue
+        }
+    }
+    return "#"
 }
 
-/// The project tiles' colours (docs/layout.md §5): blues and purples, none
-/// of the red, amber, green or grey that only the states use
-/// (docs/architecture.md §5.5).
-let projectPalette: [UInt32] = [0x0C8599, 0x1C7ED6, 0x364FC7, 0x7048E8, 0x9C36B5, 0x5C7CFA, 0x862E9C, 0x4A6FA5]
+/// The project tiles' colours (docs/layout.md §5): blues, violets and
+/// magentas, none of the red, amber, green or grey that only the states use
+/// (docs/architecture.md §5.5), all carrying white letters. The same list,
+/// in the same order, as the Android app's: a project has one colour on
+/// every device.
+let projectPalette: [UInt32] = [0x2563EB, 0x0891B2, 0x0369A1, 0x4F46E5, 0x7C3AED, 0x9333EA, 0xC026D3, 0x86198F, 0x1E40AF, 0x5B6CC8]
 
-/// A name's place in the palette: FNV-1a over its UTF-8 bytes, the same
-/// on every launch and every device.
+/// A name's place in the palette: FNV-1a (32 bits) over the UTF-8 bytes of
+/// the name trimmed and lower-cased, the same on every launch, device and
+/// platform.
 func paletteIndex(_ name: String) -> Int {
-    var h: UInt32 = 2_166_136_261
-    for b in name.utf8 {
+    var h: UInt32 = 0x811C_9DC5
+    for b in name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().utf8 {
         h ^= UInt32(b)
-        h = h &* 16_777_619
+        h = h &* 0x0100_0193
     }
     return Int(h % UInt32(projectPalette.count))
 }
 
 func projectColor(_ name: String) -> Color { Color(hex: projectPalette[paletteIndex(name)]) }
-
-/// Whose model it is: the persona's family (docs/layout.md §5). By the
-/// model's name, else by the agent.
-func personaFamily(model: String, agent: String) -> String {
-    let m = model.lowercased()
-    let families: [(String, [String])] = [
-        ("Claude", ["claude", "opus", "sonnet", "haiku"]),
-        ("GPT", ["gpt", "codex", "o1", "o3", "o4"]),
-        ("DeepSeek", ["deepseek"]),
-        ("Gemini", ["gemini"]),
-        ("Kimi", ["kimi", "moonshot"]),
-        ("Qwen", ["qwen"]),
-        ("GLM", ["glm", "zhipu"]),
-        ("Grok", ["grok"]),
-    ]
-    // A provider's prefix ("openrouter/deepseek-…") does not count.
-    let base = m.split(separator: "/").last.map(String.init) ?? m
-    if let f = families.first(where: { $0.1.contains { base.hasPrefix($0) } }) { return f.0 }
-    if let f = families.first(where: { $0.1.contains { m.contains($0) && $0.count > 2 } }) { return f.0 }
-    switch agent {
-    case "claude": return "Claude"
-    case "codex": return "GPT"
-    default: return agentLabel(agent)
-    }
-}

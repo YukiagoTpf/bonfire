@@ -130,16 +130,17 @@ struct ProjectsTests {
         #expect(monogram("bonfire") == "B")
         #expect(monogram("_tmp") == "T")
         #expect(monogram("篝火") == "篝")
-        #expect(monogram("") == "?")
-        // The same colour on every launch and device: FNV-1a, not hashValue.
-        #expect(paletteIndex("bonfire") == paletteIndex("bonfire"))
+        #expect(monogram(".dotfiles") == "D")
+        #expect(monogram("~") == "#")
+        #expect(monogram("") == "#")
+        // The same colour on every launch, device and platform: FNV-1a,
+        // not hashValue; the indices the Android app gets.
+        #expect(projectPalette.count == 10)
+        #expect(paletteIndex("bonfire") == 2)
+        #expect(paletteIndex(" Bonfire ") == 2)
+        #expect(paletteIndex("tidepool") == 9)
+        #expect(paletteIndex("~") == 7)
         #expect(paletteIndex("") == Int(2_166_136_261 % UInt32(projectPalette.count)))
         #expect(Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(paletteIndex)).count > 3)
-        #expect(personaFamily(model: "claude-opus-5-5[1m]", agent: "claude") == "Claude")
-        #expect(personaFamily(model: "gpt-5.5-codex", agent: "codex") == "GPT")
-        #expect(personaFamily(model: "deepseek-v4-pro", agent: "pi") == "DeepSeek")
-        #expect(personaFamily(model: "openrouter/qwen3-coder", agent: "pi") == "Qwen")
-        #expect(personaFamily(model: "", agent: "codex") == "GPT")
-        #expect(personaFamily(model: "mystery-1", agent: "pi") == "Pi")
     }
 }

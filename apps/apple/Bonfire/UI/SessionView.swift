@@ -44,6 +44,7 @@ struct SessionView: View {
     @State private var lastLooked: Int64
     @State private var awayDismissed = false
     @Environment(\.scenePhase) private var phase
+    @Environment(\.appActions) private var appActions
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
          onNewSession: ((NewSessionSeed) -> Void)? = nil) {
@@ -208,23 +209,30 @@ struct SessionView: View {
                 .padding(.top, 8)
             }
         }
+        // The title for the back button's history; the bar shows the face.
         .navigationTitle(summary?.displayTitle ?? model.ref.sessionID)
-        .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             let running = summary?.hostStatus != .notRunning
+            ToolbarItem(placement: .principal) { titleView }
+                .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if running {
                     Button("终端", systemImage: "apple.terminal") { terminal = true }
                 }
-                if running || onNewSession != nil || summary?.resumeCommand != nil {
+                if running || onNewSession != nil || summary?.resumeCommand != nil || hub.canSetEmoji {
                     Menu("会话菜单", systemImage: "ellipsis") {
                         if let onNewSession, let s = summary {
-                            // A new tab beside this one; this session stays as it is.
+                            // A new tab beside this one, in the same workspace
+                            // (docs/layout.md §3.3); this session stays as it is.
                             Button("新对话", systemImage: "plus.bubble") {
                                 onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: s.ref.envID,
-                                                            cwd: s.cwd, launcher: s.launcher, agent: s.agent))
+                                                            cwd: s.cwd, launcher: s.launcher, agent: s.agent,
+                                                            workspace: s.workspaceName.trimmingCharacters(in: .whitespaces)))
                             }
+                        }
+                        if hub.canSetEmoji && summary != nil {
+                            Button("换头像", systemImage: "face.smiling") { appActions.changeAvatar(hub.id, key) }
                         }
                         if running {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
@@ -408,6 +416,21 @@ struct SessionView: View {
             try? await Task.sleep(for: .seconds(3))
             withAnimation(.smooth) { notice = nil }
         }
+    }
+
+    /// The bar's title: the session's face beside its title, and under it
+    /// the state and where it runs.
+    private var titleView: some View {
+        HStack(spacing: 8) {
+            if let s = summary {
+                SessionFace(hubId: hub.id, session: s, project: projectName(s), size: 28)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(summary?.displayTitle ?? model.ref.sessionID).font(.headline).lineLimit(1)
+                subtitle.font(.caption).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var subtitle: Text {

@@ -40,12 +40,14 @@ struct RootView: View {
         case newSession(NewSessionSeed)
         case notify
         case update
+        case emoji(hubId: String, key: String)
         var id: String {
             switch self {
             case .pair: "pair"
             case .newSession(let seed): "new|" + seed.id
             case .notify: "notify"
             case .update: "update"
+            case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
             }
         }
     }
@@ -97,6 +99,8 @@ struct RootView: View {
                 NotifySettingsSheet(settings: push) { hubs.refreshPush() }
             case .update:
                 UpdateSheet(hubs: hubs, updates: updates)
+            case .emoji(let hubId, let key):
+                if let hub = hubs.hub(hubId) { EmojiSheet(hub: hub, key: key) }
             }
         }
         .onChange(of: inbox.kindle) { _, k in
@@ -183,7 +187,8 @@ struct RootView: View {
             addHub: { sheet = .pair },
             notifySettings: { sheet = .notify },
             updates: { sheet = .update },
-            select: { tab = $0 }
+            select: { tab = $0 },
+            changeAvatar: { sheet = .emoji(hubId: $0, key: $1) }
         )
     }
 

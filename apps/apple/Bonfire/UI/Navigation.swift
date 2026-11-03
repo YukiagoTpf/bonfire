@@ -15,6 +15,8 @@ enum Route: Hashable {
     case session(hub: String, key: String)
     /// A session being started (Starting.id).
     case starting(String)
+    /// The faces: task or persona, and the hubs' persona pictures.
+    case avatars
 
     var isSession: Bool {
         switch self {
@@ -89,6 +91,8 @@ struct AppActions: Equatable {
     var notifySettings: () -> Void = {}
     var updates: () -> Void = {}
     var select: (AppTab) -> Void = { _ in }
+    /// Picks a session's emoji: a hub's id and "machine/env/session".
+    var changeAvatar: (_ hubId: String, _ key: String) -> Void = { _, _ in }
 
     static func == (a: AppActions, b: AppActions) -> Bool { (a.newSession == nil) == (b.newSession == nil) }
 }
@@ -159,6 +163,8 @@ struct TabPage<Root: View>: View {
                 StartingView(starting: st) { nav.close(r) }
                     .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
             }
+        case .avatars:
+            AvatarSettings(hubs: hubs)
         }
     }
 }

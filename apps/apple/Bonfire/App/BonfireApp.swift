@@ -10,6 +10,7 @@ struct BonfireApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(hubs: hubs, inbox: inbox, push: app.pushSettings, updates: app.updates)
+                .environment(app.personas)
                 .onOpenURL { inbox.take($0) }
                 .animation(.smooth, value: hubs.hubs.isEmpty)
                 // Once paired, ask to show notifications.

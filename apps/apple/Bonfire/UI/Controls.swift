@@ -530,7 +530,7 @@ struct UsagePanel: View {
 }
 
 /// One account: its plan, whether it can be used, and its windows.
-private struct AccountRow: View {
+struct AccountRow: View {
     let account: Bonfire_V1_Account
     let current: Bool
 

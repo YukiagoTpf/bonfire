@@ -26,9 +26,9 @@ final class Inbox {
     }
 }
 
-/// The app's window: the sessions list beside the open session. On an iPhone
-/// (and narrow iPad windows) the split view folds into a navigation stack
-/// (docs/architecture.md §5.5).
+/// The app's window (docs/layout.md): three tabs, Now, Projects and
+/// Machines. On an iPhone a tab bar; on an iPad a sidebar with the pinned
+/// projects under the tabs, each tab's list beside the open session (§4).
 struct RootView: View {
     let hubs: Hubs
     @Bindable var inbox: Inbox
@@ -50,12 +50,23 @@ struct RootView: View {
         }
     }
 
-    /// The list's selection: "hubId|machine/env/session", with "#card" when
-    /// a card was tapped.
-    @State private var selection: String?
+    /// Each tab's pages, made when first shown.
+    private final class Navigators {
+        private var all: [AppTab: Navigator] = [:]
+        func callAsFunction(_ t: AppTab) -> Navigator {
+            if let n = all[t] { return n }
+            let n = Navigator()
+            all[t] = n
+            return n
+        }
+    }
+
+    @State private var tab = AppTab.now
+    @State private var navs = Navigators()
+    @State private var pins = PinnedProjects()
     @State private var sheet: Sheet?
-    /// A session being started, shown as "starting|<id>".
-    @State private var starting: Starting?
+    /// Sessions being started, by Starting.id.
+    @State private var startings: [String: Starting] = [:]
     /// The window's, not a column's.
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -66,20 +77,7 @@ struct RootView: View {
                     PairView(hubs: hubs, incoming: inbox.kindle, onDone: { inbox.kindle = nil })
                 }
             } else {
-                NavigationSplitView {
-                    HomeView(
-                        hubs: hubs, selection: $selection,
-                        onAddHub: { sheet = .pair },
-                        onNewSession: hubs.hubs.contains { $0.account.role == "owner" } ? { sheet = .newSession($0) } : nil,
-                        onNotifySettings: { sheet = .notify },
-                        updates: updates,
-                        onUpdates: { sheet = .update },
-                        sidebar: sizeClass == .regular
-                    )
-                    .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
-                } detail: {
-                    detail
-                }
+                tabs
             }
         }
         .sheet(item: $sheet) { s in
@@ -104,47 +102,102 @@ struct RootView: View {
         .onChange(of: inbox.kindle) { _, k in
             if k != nil && !hubs.hubs.isEmpty { sheet = .pair }
         }
+        // A notification or warp: the session on its own, in Now.
         .onChange(of: inbox.warp, initial: true) { _, w in
             guard let w else { return }
             sheet = nil
-            selection = w
+            let parts = w.split(separator: "|", maxSplits: 1).map(String.init)
+            if parts.count == 2 {
+                tab = .now
+                navs(.now).show(.session(hub: parts[0], key: parts[1]))
+            }
             inbox.warp = nil
         }
+        // A project unpinned while its tab was open.
+        .onChange(of: pins.names) { _, names in
+            if case .project(let n) = tab, !names.contains(n) { tab = .projects }
+        }
+        // A narrow window has no sidebar: the pinned project goes on in
+        // Projects.
+        .onChange(of: sizeClass) { _, size in
+            if size != .regular, case .project(let n) = tab {
+                tab = .projects
+                navs(.projects).path = [.project(n)]
+            }
+        }
+    }
+
+    private var tabs: some View {
+        let listed = hubs.listed()
+        let projects = pins.names.isEmpty ? [] : Projects.group(listed)
+        return TabView(selection: $tab) {
+            Tab("现在", systemImage: "flame", value: AppTab.now) {
+                page(.now) { NowView(hubs: hubs, updates: updates) }
+            }
+            .badge(listed.filter { $0.running && $0.state == .needsYou }.count)
+            Tab("项目", systemImage: "folder", value: AppTab.projects) {
+                page(.projects) { ProjectsView(hubs: hubs) }
+            }
+            Tab("电脑", systemImage: "desktopcomputer", value: AppTab.machines) {
+                page(.machines) { MachinesView(hubs: hubs, updates: updates) }
+            }
+            // Only in an iPad's sidebar (docs/layout.md §4). A phone's tab
+            // bar would show them despite their visibility.
+            if sizeClass == .regular && !pins.names.isEmpty {
+                TabSection("置顶") {
+                    ForEach(pins.names, id: \.self) { name in
+                        Tab(projectTitle(name), systemImage: "folder", value: AppTab.project(name)) {
+                            page(.project(name)) { ProjectPage(hubs: hubs, name: name) }
+                        }
+                        .badge(counts(projects.first { $0.name == name }))
+                    }
+                }
+                .defaultVisibility(.hidden, for: .tabBar)
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        // The sidebar shows to start with, not the tab bar on top.
+        .defaultAdaptableTabBarPlacement(.sidebar)
+        .environment(pins)
+        .environment(\.appActions, actions)
+    }
+
+    private func page<Root: View>(_ t: AppTab, @ViewBuilder root: @escaping () -> Root) -> some View {
+        TabPage(hubs: hubs, nav: navs(t), wide: sizeClass == .regular, starting: { startings[$0] }, root: root)
+    }
+
+    /// A pinned project's sessions that need you, work and wait unread, in
+    /// the sidebar: "🔴 1  🟠 2". The sidebar draws a badge as plain text,
+    /// without images or colours, so the dots are characters.
+    private func counts(_ p: Project?) -> Text? {
+        guard let p else { return nil }
+        let parts = [("🔴", p.count(.needsYou)), ("🟠", p.count(.working)), ("🟢", p.count(.unread))]
+            .filter { $0.1 > 0 }
+            .map { "\($0.0) \($0.1)" }
+        return parts.isEmpty ? nil : Text(parts.joined(separator: "  "))
+    }
+
+    private var actions: AppActions {
+        AppActions(
+            newSession: hubs.canStart ? { sheet = .newSession($0) } : nil,
+            addHub: { sheet = .pair },
+            notifySettings: { sheet = .notify },
+            updates: { sheet = .update },
+            select: { tab = $0 }
+        )
     }
 
     /// Shows the session's page at once and starts it; once it runs, its
     /// page takes over, unless another was opened meanwhile.
     private func begin(_ st: Starting) {
-        starting = st
-        selection = "starting|" + st.id
+        startings[st.id] = st
+        let nav = navs(tab)
+        let route = Route.starting(st.id)
+        nav.open(route)
         Task {
             guard let key = await st.run(hubs) else { return }
-            if selection == "starting|" + st.id { selection = st.hubId + "|" + key }
-            if starting === st { starting = nil }
-        }
-    }
-
-    @ViewBuilder private var detail: some View {
-        let open = selection?.split(separator: "#").first.map(String.init)
-        let parts = open?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
-        if let st = starting, open == "starting|" + st.id {
-            NavigationStack {
-                StartingView(starting: st) {
-                    selection = nil
-                    starting = nil
-                }
-            }
-            .id(open)
-        } else if parts.count == 2, let hub = hubs.hub(parts[0]) {
-            NavigationStack {
-                SessionView(hubs: hubs, hub: hub, key: parts[1],
-                            onOpen: { selection = parts[0] + "|" + $0 },
-                            onNewSession: hub.account.role == "owner" ? { sheet = .newSession($0) } : nil)
-            }
-            .id(open)
-        } else {
-            ContentUnavailableView("选一个会话", systemImage: "bubble.left.and.text.bubble.right",
-                                   description: Text("在左边点一个会话，在这里看它在做什么、回复它。"))
+            nav.replace(route, with: .session(hub: st.hubId, key: key))
+            startings[st.id] = nil
         }
     }
 }

@@ -3393,9 +3393,13 @@ func (x *Turn) GetAbandoned() bool {
 }
 
 type QuestionOption struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Label       string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// What choosing it looks like, as the agent drew it (Claude's preview:
+	// ASCII mockups, code): monospace text, lines not to be wrapped. Empty
+	// if none.
+	Preview       string `protobuf:"bytes,3,opt,name=preview,proto3" json:"preview,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3440,6 +3444,13 @@ func (x *QuestionOption) GetLabel() string {
 func (x *QuestionOption) GetDescription() string {
 	if x != nil {
 		return x.Description
+	}
+	return ""
+}
+
+func (x *QuestionOption) GetPreview() string {
+	if x != nil {
+		return x.Preview
 	}
 	return ""
 }
@@ -5114,10 +5125,11 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x11interjection_seqs\x18\x14 \x03(\x04R\x10interjectionSeqs\x12\x1f\n" +
 	"\vsource_from\x18\x15 \x01(\tR\n" +
 	"sourceFrom\x12\x1c\n" +
-	"\tabandoned\x18\x16 \x01(\bR\tabandoned\"H\n" +
+	"\tabandoned\x18\x16 \x01(\bR\tabandoned\"b\n" +
 	"\x0eQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
-	"\vdescription\x18\x02 \x01(\tR\vdescription\"\x97\x01\n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +
+	"\apreview\x18\x03 \x01(\tR\apreview\"\x97\x01\n" +
 	"\bQuestion\x12\x16\n" +
 	"\x06header\x18\x01 \x01(\tR\x06header\x12\x1a\n" +
 	"\bquestion\x18\x02 \x01(\tR\bquestion\x12!\n" +

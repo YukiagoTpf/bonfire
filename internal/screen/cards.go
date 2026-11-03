@@ -107,11 +107,16 @@ type Ask struct {
 // afar would mix with their words.
 var ErrTyping = errors.New("someone is typing an answer on the computer")
 
-// Questions converts a dialog with an Ask for a question card.
+// Questions converts a dialog with an Ask, or a step of a Form, for a
+// question card. The option for typed words is left out: the card takes
+// words of its own.
 func (d *Dialog) Questions() *pb.Questions {
 	q := &pb.Question{Header: d.Header, Question: d.Question}
+	if d.Form != nil {
+		q.MultiSelect = d.Form.Multi
+	}
 	for _, o := range d.Options {
-		if d.Ask != nil && o.Key == d.Ask.Other {
+		if d.Ask != nil && o.Key == d.Ask.Other || d.Form != nil && o.Kind == "type_something" {
 			continue
 		}
 		q.Options = append(q.Options, &pb.QuestionOption{Label: o.Label, Description: o.Detail})

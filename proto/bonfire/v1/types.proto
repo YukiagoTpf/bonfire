@@ -554,6 +554,10 @@ enum InteractionVia {
 message QuestionOption {
   string label = 1;
   string description = 2;
+  // What choosing it looks like, as the agent drew it (Claude's preview:
+  // ASCII mockups, code): monospace text, lines not to be wrapped. Empty
+  // if none.
+  string preview = 3;
 }
 
 message Question {

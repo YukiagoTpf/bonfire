@@ -460,7 +460,8 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		data["ix_kind"] = "question"
 		if qs := d.Question.GetQuestions(); len(qs) > 0 {
 			data["text"] = clip(qs[0].GetQuestion())
-			if len(qs) == 1 && !qs[0].GetMultiSelect() {
+			// Options with previews are picked in the app, where the previews show.
+			if len(qs) == 1 && !qs[0].GetMultiSelect() && !hasPreviews(qs[0]) {
 				for _, o := range qs[0].GetOptions() {
 					opts = append(opts, pushOption{Key: o.GetLabel(), Label: o.GetLabel()})
 				}
@@ -585,6 +586,15 @@ func plain(md string) string {
 		out = append(out, mdMarks.Replace(mdLink.ReplaceAllString(l, "$1")))
 	}
 	return strings.Join(out, " ")
+}
+
+func hasPreviews(q *pb.Question) bool {
+	for _, o := range q.GetOptions() {
+		if o.GetPreview() != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func clip(s string) string {

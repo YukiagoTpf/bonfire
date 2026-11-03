@@ -1888,6 +1888,11 @@ public nonisolated struct Bonfire_V1_QuestionOption: Sendable {
 
   public var description_p: String = String()
 
+  /// What choosing it looks like, as the agent drew it (Claude's preview:
+  /// ASCII mockups, code): monospace text, lines not to be wrapped. Empty
+  /// if none.
+  public var preview: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -4352,7 +4357,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".QuestionOption"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0\u{1}preview\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4362,6 +4367,7 @@ nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftPro
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.label) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.description_p) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.preview) }()
       default: break
       }
     }
@@ -4374,12 +4380,16 @@ nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftPro
     if !self.description_p.isEmpty {
       try visitor.visitSingularStringField(value: self.description_p, fieldNumber: 2)
     }
+    if !self.preview.isEmpty {
+      try visitor.visitSingularStringField(value: self.preview, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_QuestionOption, rhs: Bonfire_V1_QuestionOption) -> Bool {
     if lhs.label != rhs.label {return false}
     if lhs.description_p != rhs.description_p {return false}
+    if lhs.preview != rhs.preview {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

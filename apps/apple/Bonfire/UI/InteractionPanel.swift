@@ -55,12 +55,15 @@ struct InteractionPanel: View {
 
 /// Choices in one rounded box, each behind a numbered circle as in the
 /// terminal; a picked one shows a check. "(Recommended)" becomes a small tag,
-/// while the answer keeps the original words.
+/// while the answer keeps the original words. An option with a preview
+/// shows it under its row when it is the one previewing.
 private struct OptionBox<Footer: View>: View {
-    struct Option { let label: String; var detail = "" }
+    struct Option { let label: String; var detail = ""; var preview = "" }
 
     let options: [Option]
     var picked: Set<Int> = []
+    /// The option whose preview shows.
+    var previewing: Int?
     let enabled: Bool
     /// Rows a thumb hits easily: for questions taken one at a time.
     var tall = false
@@ -88,15 +91,24 @@ private struct OptionBox<Footer: View>: View {
                             HStack(spacing: 6) {
                                 Text(isRecommended(o.label) ? String(displayLabel(o.label).dropLast(4)) : o.label)
                                     .font(.subheadline).foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if isRecommended(o.label) {
                                     Tag("推荐", color: Color(uiColor: .systemBackground), fill: .ink)
                                 }
                             }
                             if !o.detail.isEmpty {
+                                // Long descriptions wrap in full rather than cut short.
                                 Text(o.detail).font(.footnote).foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Spacer(minLength: 0)
+                        if !o.preview.isEmpty && previewing != i {
+                            Image(systemName: "eye").font(.caption).foregroundStyle(.tertiary)
+                                .accessibilityLabel("有预览")
+                        }
                     }
                     .padding(.horizontal, 12).padding(.vertical, tall ? 14 : 10)
                     .frame(minHeight: tall ? 52 : 0)
@@ -104,11 +116,17 @@ private struct OptionBox<Footer: View>: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
+                if previewing == i && !o.preview.isEmpty {
+                    PreviewBox(text: o.preview)
+                        .padding(.leading, 48).padding(.trailing, 12).padding(.bottom, 12)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
             footer
         }
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
         .animation(.snappy, value: picked)
+        .animation(.snappy, value: previewing)
     }
 }
 
@@ -118,9 +136,38 @@ extension OptionBox where Footer == EmptyView {
     }
 }
 
+/// What choosing an option looks like, as the agent drew it: monospace,
+/// each line kept whole, scrolled sideways when wider than the card.
+private struct PreviewBox: View {
+    let text: String
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            Text(text).font(.mono).foregroundStyle(.primary)
+                .fixedSize(horizontal: true, vertical: true)
+                .padding(10)
+        }
+        .scrollIndicators(.automatic)
+        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 10))
+        .accessibilityLabel("预览")
+    }
+}
+
+/// A question whose options come with previews takes no answer of its own
+/// words: words go with the chosen option as a note (docs/protocol.md §7.4).
+private func notesOnly(_ q: Bonfire_V1_Question) -> Bool {
+    !q.multiSelect && hasPreviews(q)
+}
+
+private func hasPreviews(_ q: Bonfire_V1_Question) -> Bool {
+    q.options.contains { !$0.preview.isEmpty }
+}
+
 /// Questions one at a time (docs/ui-polish.md U4): a pick on a single
 /// choice moves on, "继续" or a swipe otherwise; after the last, a summary
 /// to check and submit. One single-choice question is answered by a tap.
+/// Options with previews show the picked one's under it, and a pick waits
+/// for "继续": the previews are there to compare (F17).
 private struct QuestionsForm: View {
     let questions: [Bonfire_V1_Question]
     let busy: Bool
@@ -129,16 +176,19 @@ private struct QuestionsForm: View {
     @State private var picked: [[String]] = []
     @State private var texts: [String] = []
     @State private var writing: [Bool] = []
+    /// Per question, the option (index into its options) whose preview shows.
+    @State private var peek: [Int?] = []
     /// The question showing; questions.count is the summary.
     @State private var page = 0
     @State private var forward = true
 
     /// One single-choice question: a tap answers it.
-    private var oneTap: Bool { questions.count == 1 && !questions[0].multiSelect }
+    private var oneTap: Bool { questions.count == 1 && !questions[0].multiSelect && !hasPreviews(questions[0]) }
     private var paged: Bool { questions.count > 1 }
 
     private func answered(_ i: Int) -> Bool {
-        !picked[i].isEmpty || !texts[i].trimmingCharacters(in: .whitespaces).isEmpty
+        if notesOnly(questions[i]) { return !picked[i].isEmpty }
+        return !picked[i].isEmpty || !texts[i].trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     var body: some View {
@@ -169,6 +219,8 @@ private struct QuestionsForm: View {
             picked = questions.map { _ in [] }
             texts = questions.map { _ in "" }
             writing = questions.map { _ in false }
+            // As in the terminal, the first option's preview shows at once.
+            peek = questions.map { q in q.options.firstIndex { !$0.preview.isEmpty } }
         }
     }
 
@@ -183,8 +235,10 @@ private struct QuestionsForm: View {
                 Button("上一题", systemImage: "chevron.left") { go(page - 1) }
                     .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).disabled(busy)
             }
-            Text(page < questions.count ? "第 \(page + 1) / \(questions.count) 题" : "看一下再提交")
+            // "1/3 · 骨架": where in the questions, and what this one is about.
+            Text(page < questions.count ? progressLabel(page) : "看一下再提交")
                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .lineLimit(1)
                 .contentTransition(.numericText())
             Spacer()
             HStack(spacing: 4) {
@@ -241,24 +295,35 @@ private struct QuestionsForm: View {
             .joined(separator: "、")
     }
 
+    private func progressLabel(_ i: Int) -> String {
+        let h = questions[i].header
+        return "\(i + 1)/\(questions.count)" + (h.isEmpty ? "" : " · \(h)")
+    }
+
     @ViewBuilder private func question(_ i: Int, _ q: Bonfire_V1_Question) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !q.header.isEmpty { Text(q.header).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
-            Text(q.question).font(.body)
+            // Several questions carry the header in the progress line.
+            if !q.header.isEmpty && !paged { Text(q.header).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
+            Text(q.question).font(.body).fixedSize(horizontal: false, vertical: true)
             // The recommended one first; the answer keeps the words, not the place.
             let order = q.options.indices.filter { isRecommended(q.options[$0].label) }
                 + q.options.indices.filter { !isRecommended(q.options[$0].label) }
             let chosen = Set(order.indices.filter { picked[i].contains(q.options[order[$0]].label) })
-            OptionBox(options: order.map { .init(label: q.options[$0].label, detail: q.options[$0].description_p) },
-                      picked: chosen, enabled: !busy, tall: true) { k in
+            let previews = hasPreviews(q)
+            OptionBox(options: order.map { .init(label: q.options[$0].label, detail: q.options[$0].description_p, preview: q.options[$0].preview) },
+                      picked: chosen, previewing: peek[i].flatMap { order.firstIndex(of: $0) },
+                      enabled: !busy, tall: true) { k in
                 let label = q.options[order[k]].label
+                if !q.options[order[k]].preview.isEmpty { peek[i] = order[k] }
                 if q.multiSelect {
                     if let at = picked[i].firstIndex(of: label) { picked[i].remove(at: at) } else { picked[i].append(label) }
                 } else {
                     picked[i] = [label]
-                    if oneTap && texts[i].isEmpty {
+                    // With previews a pick shows its preview and waits; so does one with words.
+                    guard !previews, texts[i].isEmpty else { return }
+                    if oneTap {
                         submit(resolution())
-                    } else if paged && texts[i].isEmpty {
+                    } else if paged {
                         // Let the check show, then move on.
                         Task {
                             try? await Task.sleep(for: .milliseconds(250))
@@ -268,13 +333,14 @@ private struct QuestionsForm: View {
                 }
             } footer: {
                 Divider().padding(.leading, 48)
-                // "Something else": a row that turns into a field.
+                // "Something else": a row that turns into a field. With
+                // previews the words are a note on the chosen option.
                 if writing[i] {
-                    TextField("自己写答案", text: $texts[i], axis: .vertical)
+                    TextField(notesOnly(q) ? "备注，跟着选的那项一起发" : "自己写答案", text: $texts[i], axis: .vertical)
                         .font(.subheadline).padding(.horizontal, 12).padding(.vertical, 12)
                 } else {
                     Button { withAnimation(.snappy) { writing[i] = true } } label: {
-                        Text("其他回答…").font(.subheadline).foregroundStyle(.secondary)
+                        Text(notesOnly(q) ? "加一句备注…" : "其他回答…").font(.subheadline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 48).padding(.vertical, 12)
                             .contentShape(.rect)

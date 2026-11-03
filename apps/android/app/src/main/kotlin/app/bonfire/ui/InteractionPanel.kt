@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -174,19 +176,22 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
     }
 }
 
-/** One choice: what it says, and an optional line under it. */
-private data class OptionRow(val label: String, val detail: String)
+/** One choice: what it says, an optional line under it, and what choosing it looks like. */
+private data class OptionRow(val label: String, val detail: String, val preview: String = "")
 
 /**
  * Choices in one rounded box, each behind a numbered circle as in the
  * terminal; a picked one shows a check. "(Recommended)" becomes a small tag,
- * while the answer keeps the original words.
+ * while the answer keeps the original words. An option with a preview shows
+ * it under its row when it is the one previewing.
  */
 @Composable
 private fun OptionBox(
     options: List<OptionRow>, picked: Set<Int>, enabled: Boolean,
     // Rows a thumb hits easily: for questions taken one at a time.
     tall: Boolean = false,
+    // The option whose preview shows.
+    previewing: Int? = null,
     footer: @Composable (() -> Unit)? = null, onPick: (Int) -> Unit,
 ) {
     val p = palette
@@ -216,6 +221,12 @@ private fun OptionBox(
                     }
                     if (o.detail.isNotBlank()) Text(o.detail, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
+                if (o.preview.isNotEmpty() && previewing != i) {
+                    Icon(Icons.Rounded.Visibility, "有预览", tint = p.textTertiary, modifier = Modifier.padding(start = Space.s).size(16.dp))
+                }
+            }
+            AnimatedVisibility(previewing == i && o.preview.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                PreviewBox(o.preview, Modifier.padding(start = 46.dp, end = Space.l, bottom = Space.l))
             }
         }
         footer?.let {
@@ -226,9 +237,28 @@ private fun OptionBox(
 }
 
 /**
+ * What choosing an option looks like, as the agent drew it: monospace, each
+ * line kept whole, scrolled sideways when wider than the card.
+ */
+@Composable
+private fun PreviewBox(text: String, modifier: Modifier = Modifier) {
+    val p = palette
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.card).horizontalScroll(rememberScrollState())) {
+        Text(text, style = Mono, softWrap = false, color = p.text, modifier = Modifier.padding(Space.m + Space.xxs))
+    }
+}
+
+/** Options with previews take no answer of one's own words: words go with the chosen option as a note (docs/protocol.md §7.4). */
+private fun notesOnly(q: Question) = !q.multi_select && hasPreviews(q)
+
+private fun hasPreviews(q: Question) = q.options.any { it.preview.isNotEmpty() }
+
+/**
  * Questions one at a time (docs/ui-polish.md U4): a pick on a single choice
  * moves on, "继续" or a swipe otherwise; after the last, a summary to check
- * and submit. One single-choice question is answered by a tap.
+ * and submit. One single-choice question is answered by a tap. Options with
+ * previews show the picked one's under it, and a pick waits for "继续": the
+ * previews are there to compare (F17).
  */
 @Composable
 private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (Resolution) -> Unit) {
@@ -237,14 +267,17 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
     val picked = remember(questions) { questions.map { mutableStateListOf<String>() } }
     val texts = remember(questions) { questions.map { mutableStateOf("") } }
     val writing = remember(questions) { questions.map { mutableStateOf(false) } }
+    // Per question, the option (index into its options) whose preview shows; as
+    // in the terminal, the first one's at once.
+    val peek = remember(questions) { questions.map { q -> mutableStateOf(q.options.indexOfFirst { it.preview.isNotEmpty() }.takeIf { it >= 0 }) } }
     // The question showing; questions.size is the summary.
     var page by remember(questions) { mutableIntStateOf(0) }
     fun resolution() = Resolution(answers = Answers(answers = questions.mapIndexed { i, q ->
         Answer(question = q.question, selected = picked[i].toList(), text = texts[i].value)
     }))
-    fun answered(i: Int) = picked[i].isNotEmpty() || texts[i].value.isNotBlank()
+    fun answered(i: Int) = picked[i].isNotEmpty() || (texts[i].value.isNotBlank() && !notesOnly(questions[i]))
     // One single-choice question: a tap answers it.
-    val oneTap = questions.size == 1 && !questions[0].multi_select
+    val oneTap = questions.size == 1 && !questions[0].multi_select && !hasPreviews(questions[0])
     val paged = questions.size > 1
 
     if (paged) {
@@ -254,9 +287,15 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "上一题", modifier = Modifier.size(18.dp))
                 }
             }
+            // "1/3 · 骨架": where in the questions, and what this one is about.
             Text(
-                if (page < questions.size) "第 ${page + 1} / ${questions.size} 题" else "看一下再提交",
-                style = MaterialTheme.typography.labelLarge, color = p.textSecondary, modifier = Modifier.weight(1f),
+                if (page < questions.size) {
+                    "${page + 1}/${questions.size}" + questions[page].header_.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                } else {
+                    "看一下再提交"
+                },
+                style = MaterialTheme.typography.labelLarge, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
         val progress by animateFloatAsState((page + 1f) / (questions.size + 1), Motion.smooth(), label = "progress")
@@ -285,20 +324,24 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
         }
         val q = questions[i]
         Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-            if (q.header_.isNotBlank()) Text(q.header_, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+            // Several questions carry the header in the progress line.
+            if (q.header_.isNotBlank() && !paged) Text(q.header_, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
             Text(q.question, style = MaterialTheme.typography.bodyLarge)
             // The recommended one first; the answer keeps the words, not the place.
             val order = q.options.indices.sortedBy { if (isRecommended(q.options[it].label)) 0 else 1 }
             val chosen = order.indices.filter { q.options[order[it]].label in picked[i] }.toSet()
+            val previews = hasPreviews(q)
             OptionBox(
-                order.map { OptionRow(q.options[it].label, q.options[it].description) }, chosen, enabled = !busy, tall = paged,
+                order.map { OptionRow(q.options[it].label, q.options[it].description, q.options[it].preview) }, chosen, enabled = !busy, tall = paged,
+                previewing = peek[i].value?.let { order.indexOf(it) }?.takeIf { it >= 0 },
                 footer = {
-                    // "Something else": a row that turns into a field.
+                    // "Something else": a row that turns into a field. With
+                    // previews the words are a note on the chosen option.
                     if (writing[i].value) {
-                        WellField(texts[i].value, { texts[i].value = it }, "自己写答案", Modifier.padding(Space.s), enabled = !busy)
+                        WellField(texts[i].value, { texts[i].value = it }, if (notesOnly(q)) "备注，跟着选的那项一起发" else "自己写答案", Modifier.padding(Space.s), enabled = !busy)
                     } else {
                         Text(
-                            "其他回答…", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
+                            if (notesOnly(q)) "加一句备注…" else "其他回答…", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
                             modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { writing[i].value = true }
                                 .padding(start = 46.dp, top = Space.m + Space.xxs, bottom = Space.m + Space.xxs),
                         )
@@ -306,18 +349,22 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
                 },
             ) { k ->
                 val label = q.options[order[k]].label
+                if (q.options[order[k]].preview.isNotEmpty()) peek[i].value = order[k]
                 if (q.multi_select) {
                     if (label in picked[i]) picked[i].remove(label) else picked[i].add(label)
                 } else {
                     picked[i].clear()
                     picked[i].add(label)
-                    if (oneTap && texts[i].value.isBlank()) {
-                        onSubmit(resolution())
-                    } else if (paged && texts[i].value.isBlank()) {
-                        // Let the check show, then move on.
-                        scope.launch {
-                            delay(250)
-                            if (page == i) page = i + 1
+                    // With previews a pick shows its preview and waits; so does one with words.
+                    if (!previews && texts[i].value.isBlank()) {
+                        if (oneTap) {
+                            onSubmit(resolution())
+                        } else if (paged) {
+                            // Let the check show, then move on.
+                            scope.launch {
+                                delay(250)
+                                if (page == i) page = i + 1
+                            }
                         }
                     }
                 }

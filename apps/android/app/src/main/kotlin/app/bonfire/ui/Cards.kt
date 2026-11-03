@@ -53,6 +53,7 @@ import bonfire.v1.PermissionRequest
 import bonfire.v1.PermissionScope
 import bonfire.v1.PlanDecision
 import bonfire.v1.PlanMode
+import bonfire.v1.Question
 import bonfire.v1.Resolution
 import kotlinx.coroutines.launch
 
@@ -82,7 +83,8 @@ fun quickAnswers(ix: Interaction): List<QuickAnswer> {
     }
     ix.question?.let { q ->
         val only = q.questions.singleOrNull() ?: return emptyList()
-        if (only.multi_select) return emptyList()
+        // Options with previews are picked on the session page, where the previews show.
+        if (only.multi_select || only.options.any { it.preview.isNotEmpty() }) return emptyList()
         return only.options.map { o ->
             // The words go back as they were; only the display changes.
             QuickAnswer(
@@ -119,11 +121,18 @@ fun displayLabel(label: String) = if (isRecommended(label)) label.replace(RECOMM
 
 /** The text a card shows: the question, plan, command or dialog. */
 fun cardText(ix: Interaction): String = when {
-    ix.question != null -> ix.question!!.questions.joinToString("\n") { it.question }
+    ix.question != null -> questionsText(ix.question!!.questions)
     ix.plan != null -> ix.plan!!.plan_markdown
     ix.permission != null -> ix.permission!!.let { "${it.tool_name}: ${it.summary}" }
     ix.dialog != null -> ix.dialog!!.let { listOf(it.header_, it.question).filter(String::isNotBlank).joinToString("\n") }
     else -> ix.title
+}
+
+/** Several questions: how many and what about, then the first ("3 个问题：骨架 · 项目 · hub"). */
+private fun questionsText(qs: List<Question>): String {
+    if (qs.size < 2) return qs.firstOrNull()?.question.orEmpty()
+    val about = qs.joinToString(" · ") { it.header_.ifBlank { it.question } }
+    return "${qs.size} 个问题：$about\n${qs[0].question}"
 }
 
 /** The card's headline: who asks, and for what. */

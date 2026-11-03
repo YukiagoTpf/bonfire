@@ -27,7 +27,9 @@ type fakeHost struct {
 	onKeys func(pane string, keys []string)
 	// Called (without the lock) after a prompt is sent, e.g. to end the agent.
 	onPrompt func(pane, text string)
-	lastEnv  map[string]string
+	// Called (without the lock) after text is typed.
+	onInput func(pane, text string)
+	lastEnv map[string]string
 }
 
 func newFakeHost() *fakeHost {
@@ -115,6 +117,9 @@ func (h *fakeHost) sentLog() []string {
 }
 func (h *fakeHost) SendInput(_ context.Context, pane, text string, keys []string) error {
 	h.record("input " + pane + " " + text + " " + join(keys))
+	if h.onInput != nil {
+		h.onInput(pane, text)
+	}
 	return nil
 }
 func (h *fakeHost) AgentPrompt(_ context.Context, target, text string) (*herdr.Agent, error) {

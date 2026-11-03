@@ -276,6 +276,11 @@ func (d paneDriver) Keys(ctx context.Context, keys ...string) error {
 	return d.host.SendKeys(ctx, d.paneID, keys)
 }
 
+// Type pastes words without pressing Enter.
+func (d paneDriver) Type(ctx context.Context, text string) error {
+	return d.host.SendInput(ctx, d.paneID, text, nil)
+}
+
 func (d paneDriver) Screen(ctx context.Context) (string, error) {
 	r, err := d.host.Read(ctx, herdr.ReadRequest{PaneID: d.paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
 	if err != nil {

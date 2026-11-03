@@ -407,7 +407,8 @@ fun SessionScreen(
             "background.stop_all" in actions -> TaskStop.ALL
             else -> TaskStop.NONE
         }
-        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended, session = summary, usage = usage,
+        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended,
+            asking = cards.any { it.question != null }, session = summary, usage = usage,
             suggestion = view.suggestion, taskStop = taskStop)
     }
     }
@@ -663,6 +664,8 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawWith
 @Composable
 private fun Composer(
     model: SessionModel, text: String, onText: (String) -> Unit, working: Boolean, ended: Boolean,
+    // A question card waits: stopping would cancel the question (F17).
+    asking: Boolean,
     session: SessionSummary?, usage: AgentUsage?, suggestion: String = "", taskStop: TaskStop = TaskStop.NONE,
 ) {
     val p = palette
@@ -675,6 +678,11 @@ private fun Composer(
     var resuming by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<Pair<String, String>?>(null) } // draft, clearable
+    var confirmStop by remember { mutableStateOf(false) }
+    fun interrupt() {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch { model.interrupt() }
+    }
     var msgId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     // Files to go with the message, uploading or uploaded.
     val files = remember { mutableStateListOf<OutgoingFile>() }
@@ -897,8 +905,7 @@ private fun Composer(
                     Modifier.size(44.dp).alpha(keyAlpha).clip(CircleShape).background(keyColor)
                         .clickable(enabled = stop || canSend) {
                             if (stop) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                scope.launch { model.interrupt() }
+                                if (asking) confirmStop = true else interrupt()
                             } else {
                                 send()
                             }
@@ -914,6 +921,17 @@ private fun Composer(
             }
         }
         Spacer(Modifier.height(Space.xxs))
+    }
+
+    // Stopping is Esc, which also cancels a question waiting on screen.
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("停下这一轮？") },
+            text = { Text("会取消 " + agentLabel(session?.agent ?: "claude") + " 的提问。要回答，用上面的卡片") },
+            confirmButton = { TextButton(onClick = { confirmStop = false; interrupt() }) { Text("仍然停下") } },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("先不停") } },
+        )
     }
 
     draft?.let { (d, clearable) ->

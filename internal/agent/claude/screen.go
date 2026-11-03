@@ -26,6 +26,10 @@ func ParseScreen(ansi string) *screen.State {
 	}
 	st := &screen.State{PermissionMode: readMode(texts)}
 	inputAt := findInputBox(texts)
+	if f := readForm(lines, texts, inputAt); f != nil {
+		st.Dialog = f.dialog()
+		return st
+	}
 	if d := findDialog(texts, inputAt); d != nil {
 		st.Dialog = d
 		return st

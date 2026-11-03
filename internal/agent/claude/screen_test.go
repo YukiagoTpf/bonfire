@@ -60,10 +60,12 @@ func TestScreenDialogs(t *testing.T) {
 		{"dialog_permission", "Bash command", "Do you want to proceed?",
 			[]string{"Yes", "Yes, and always allow access to /home/me/proj from this project", "Yes, and switch to auto mode", "No"}, 0, nil},
 		{"dialog_permission_cursor2", "Bash command", "Do you want to proceed?", nil, 1, nil},
-		{"dialog_question", "←  ☐ Color  ☐ Toppings  ✔ Submit  →", "Pick a color",
-			[]string{"Red", "Blue", "Type something.", "Chat about this"}, 0, map[int]string{2: "type_something", 3: "chat"}},
-		{"dialog_question_multi", "", "Which toppings?",
-			[]string{"Cheese", "Olives", "Basil", "Type something", "Chat about this"}, 0, nil},
+		// Claude's question form: the header is the question's, "Chat about
+		// this" (it drops the question) is not an option (form_test.go).
+		{"dialog_question", "Color", "Pick a color",
+			[]string{"Red", "Blue", "Type something."}, 0, map[int]string{2: "type_something"}},
+		{"dialog_question_multi", "Toppings", "Which toppings?",
+			[]string{"Cheese", "Olives", "Basil", "Type something."}, 0, map[int]string{3: "type_something"}},
 		{"dialog_question_submit", "", "Ready to submit your answers?", []string{"Submit answers", "Cancel"}, 0, nil},
 		{"dialog_plan", "Ready to code?", "Claude has written up a plan and is ready to execute. Would you like to proceed?",
 			[]string{"Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"}, 0, nil},

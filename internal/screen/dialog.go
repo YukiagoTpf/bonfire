@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
+	"unicode"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -45,6 +47,40 @@ type Dialog struct {
 	// instead of the generic one (cards.go).
 	Approval *Approval
 	Ask      *Ask
+	// Set when the dialog is one step of an agent's form of several
+	// questions (Claude's AskUserQuestion without a hook). The dialog's
+	// header, question and options are the step's.
+	Form *Form
+}
+
+// Form tells where in a form of several questions the screen is.
+type Form struct {
+	// The questions' headers, in order, as the form shows them.
+	Headers []string
+	// The step showing: an index into Headers, or len(Headers) for the
+	// review before submitting.
+	Step  int
+	Multi bool
+	// The step's options come with previews: no typed answer, a note
+	// instead.
+	Preview bool
+}
+
+// Review reports whether the form shows its review.
+func (f *Form) Review() bool { return f.Step >= len(f.Headers) }
+
+// SameWords compares text as a screen shows it with the text it came from:
+// wrapped anywhere, Markdown's emphasis marks gone.
+func SameWords(a, b string) bool { return squash(a) == squash(b) }
+
+// squash drops what SameWords ignores.
+func squash(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || r == '*' || r == '`' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 type DialogOption struct {

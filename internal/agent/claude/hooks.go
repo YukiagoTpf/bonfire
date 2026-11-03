@@ -98,26 +98,7 @@ func (in *HookInput) Interaction(ref *pb.SessionRef, attempt string) *pb.Interac
 	}
 	switch {
 	case in.Event == EventPreToolUse && in.ToolName == toolAskUserQuestion:
-		var q struct {
-			Questions []struct {
-				Question    string `json:"question"`
-				Header      string `json:"header"`
-				MultiSelect bool   `json:"multiSelect"`
-				Options     []struct {
-					Label       string `json:"label"`
-					Description string `json:"description"`
-				} `json:"options"`
-			} `json:"questions"`
-		}
-		json.Unmarshal(in.ToolInput, &q)
-		qs := &pb.Questions{}
-		for _, x := range q.Questions {
-			pq := &pb.Question{Header: x.Header, Question: x.Question, MultiSelect: x.MultiSelect}
-			for _, o := range x.Options {
-				pq.Options = append(pq.Options, &pb.QuestionOption{Label: o.Label, Description: o.Description})
-			}
-			qs.Questions = append(qs.Questions, pq)
-		}
+		qs := askQuestions(in.ToolInput)
 		if len(qs.Questions) > 0 {
 			it.Title = qs.Questions[0].Question
 		}

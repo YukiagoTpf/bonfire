@@ -119,7 +119,7 @@
 | 对话框 | Claude Code | Codex | Pi | Bonfire 现在 |
 | --- | --- | --- | --- | --- |
 | 执行命令、改文件的权限 | hook 和读屏都有 | 读屏（命令、改文件、网络、授权、MCP） | 没有（扩展才有） | 有。Codex 的 2026-11-03 起是权限卡片：「总是允许」写明放行什么（命令前缀、主机、文件），拒绝可以带理由 |
-| 选择题 | AskUserQuestion（hook） | Plan 模式的「Question i/n」（读屏）；异步提问，问了接着干（对话记录） | 没有 | 有。Codex 的 2026-11-03 起是提问卡片：Plan 模式的按键答，异步提问用 Codex 自己的回复格式发一条消息 |
+| 选择题 | AskUserQuestion（hook）；没挂 hook 时是终端里的表单，一题一个标签页（读屏） | Plan 模式的「Question i/n」（读屏）；异步提问，问了接着干（对话记录） | 没有 | 有。Codex 的 2026-11-03 起是提问卡片：Plan 模式的按键答，异步提问用 Codex 自己的回复格式发一条消息。Claude 没挂 hook 的 2026-11-03 起一次提问一张卡，几道题一起答，按键一题一题填（`protocol.md` 第 7.4 节，`ui-polish.md` F17） |
 | 计划审批 | 有（hook） | 「Implement this plan?」（读屏） | 没有 | Claude 有；Codex 是通用对话框卡片，选项带说明 |
 | 信任目录 | 有 | 有 | 项目带配置时才有 | Claude、Codex 有；Pi 待验证 |
 | 用量到顶 | 「等着自动继续 / 不自动继续」 | `/usage` 里 | 无 | 待验证 |

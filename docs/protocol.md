@@ -594,7 +594,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 
 | `kind` | 内容 |
 | --- | --- |
-| `question` | `questions[]`，每题有 `header`、`question`、`multi_select`、`options[]`（`label`、`description`） |
+| `question` | `questions[]`，每题有 `header`、`question`、`multi_select`、`options[]`（`label`、`description`、`preview`）。`preview` 是选了它是什么样子，agent 自己画的等宽文字（比如 ASCII 线框图），按原样显示、不折行；没有是空的（2026-11-03） |
 | `plan` | `plan_markdown` |
 | `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`；`note` 写明放行什么，卡片原样显示；`agent_label` 是 agent 自己的说法。agent 不说时为空，比如 Claude 的「本会话」） |
 | `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示） |
@@ -677,6 +677,50 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
   - 这一轮结束以后，用户又说了别的话（换话题了）。Codex 自己的界面在一轮结束时就收起提问，Bonfire 留着：模型什么时候收到这种回复都当回答。
 - 一次问的几题一张卡。电脑上答了其中几题，剩下的换一张新卡。手机上答了以后、对话记录里还没出现之前不再显示，2 分钟还没出现就当没发成，卡片回来。交回电脑的不再显示。
 - daemon 每秒读一次对话记录新写的部分；刚开始跟一个会话时只看最后 4 MB。
+
+### 7.4 Claude 的提问表单
+
+2026-11-03 起（Claude Code 2.1.308 实测，`ui-polish.md` F17）。用户在电脑上开的 Claude 没挂 Bonfire 的 hook，`AskUserQuestion` 在终端里弹一个表单：每题一个标签页，一次只显示一题。
+
+**卡片**：一次提问一张，几道题一起答。
+
+- 题目从对话记录来：表单出来时，对话记录里刚好写进这次调用的 `tool_use`（带全部题目、选项、说明、预览）。没有 `tool_result` 的最新一次就是它。
+- 屏幕上的表单要对得上：题数、每题的 `header`、正在显示的那题的问题。
+- 卡片 id 由会话和 `tool_use` 的 id 算出来。在电脑上切标签页、答了其中几题，都还是这张卡。`via` 是 `screen`。
+- 表单在屏幕上，卡片就一直在，不管 herdr 这时报 `blocked` 还是 `working`。herdr 报 `working` 时，对话记录里有等着的调用就去读屏（表单刚出来那一下 herdr 还报 `working`）。
+- 表单离开屏幕（电脑上交了，或者按 Esc 取消了），卡片收起，`answered_locally`。
+- 对话记录里没有对得上的调用：等 3 秒，还没有就用屏幕上正显示的那题做卡片，一题一张；确认页是通用的对话框卡片。
+
+**认表单**：
+
+| 屏幕上 | 意思 |
+| --- | --- |
+| 实线下面一行 `←  ☒ 骨架  ☐ 项目  ✔ Submit  →` | 标签栏：每题一个，有底色的是正显示的，☒ 是答过的 |
+| 实线下面一行 ` ☐ 入口` | 只有一道单选题：没有确认页，回车就交了 |
+| `❯ 1. 按 git 仓库`，下面缩进的行 | 选项和它的说明；`❯` 是光标；选项后面的 `✔` 是之前选的 |
+| 最后一个编号选项 `Type something.` | 打字的答案。多选题里没有句号 |
+| 选项行右边的框 | 光标所在选项的预览（单选题才画）。这时没有说明，也没有 `Type something.` |
+| `Notes: press n to add notes` | 带预览的题：按 n 给选的选项写备注 |
+| `[ ]`、`[✔]`，选项下面不编号的 `Submit` | 多选题：回车勾上或取消，`Submit` 交这一题 |
+| 实线下面的 `Chat about this` | 不答了，改成聊天：整个提问作废。不上卡片 |
+| `Review your answers`，每题 `●` 问题、`→` 答案，`❯ 1. Submit answers  2. Cancel` | 确认页。没答完的会多一行 `⚠ You have not answered all questions` |
+
+**回答**：`answers` 每题一个，像真人在键盘上答一样一步步按。
+
+1. 先核对：每题都要有回答；选的要是这题的选项；单选只能选一个；带预览的单选题不收只有文字的回答（它没有 `Type something.`）。不对回 `invalid`，什么都不按。
+2. 一题一题来：左右方向键到这题的标签页；核对问题和选项；上下键移到选项，回车，表单自己翻到下一题。
+3. 多选题：和回答不一样的选项各回车一次，再移到 `Submit` 回车。
+4. 文字：
+   - 有 `Type something.` 的题：移过去，粘贴，回车。同时选了选项的，打成「选项, 文字」，和 hook 交回去的一样；
+   - 带预览的题：文字是选的那个选项的备注。先从相邻的选项移过来（光标没动过就按 n 写备注，Claude 记成「没选选项」），按 n，粘贴，回车。
+5. 最后到确认页，核对列出的每题答案和手机上的一样，再选 `Submit answers`。
+6. 每按一个键都重读屏幕，等它变成该有的样子（最多 3 秒）。对不上就停下，回 `refused`（`not_confirmed`），卡片留着，可以再答。
+7. 电脑上有人正在表单里打字（备注栏开着；光标在 `Type something.` 那行，里面有字）：什么都不按，回 `refused`（`input_draft`）。
+8. 不按 Esc，不选 `Cancel`、`Chat about this`：它们都会作废整个提问。
+
+- 电脑上已经答了几题：以手机上的回答为准，每题重新选一遍；确认页核对的也是手机上的回答。电脑上已经在 `Type something.` 里写了别的字的题，回 `not_confirmed`：清掉别人写的字不安全。
+- 交回电脑：卡片收起，表单留在终端里，不再出卡片。
+- 读屏得来的单题卡片答的是那一题，不碰别的题，也不交表单。
 
 ## 8. 发消息和按键
 
@@ -957,9 +1001,9 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 不用一个一直挂着的请求来等回答，原因是：挂着的请求在连接断开以后很难接回来。
 
 1. daemon 发现需要人处理的事，推 `InteractionOpened{interaction}`。
-   - 来源可能是 hook，也可能是读屏发现了对话框，或者对话记录里等着回答的提问（Codex 的异步提问，第 7.3 节）。
+   - 来源可能是 hook，也可能是读屏发现了对话框，或者对话记录里等着回答的提问（Codex 的异步提问，第 7.3 节）。Claude 的提问表单两样都用：题目从对话记录来，表单在不在看屏幕（第 7.4 节）。
    - 来自 hook 的，如果这时没有任何一端能回答（`architecture.md` 第 8.2 节），hub 立刻回 `hand_back`，不建卡片。
-   - `id` 是确定性的：会话、事件、工具名和 tool_use_id 一起算哈希；hook 拿不到 tool_use_id 时，改用 hook 进程自己的编号。
+   - `id` 是确定性的：会话、事件、工具名和 tool_use_id 一起算哈希；hook 拿不到 tool_use_id 时，改用 hook 进程自己的编号。读屏的卡片用会话和屏幕上对话框的 `rev`；Claude 的提问表单用会话和 tool_use_id。
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
 3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，或者把回答作为一条消息发给 agent，然后应答 hub。
 4. 结束有三种情况：

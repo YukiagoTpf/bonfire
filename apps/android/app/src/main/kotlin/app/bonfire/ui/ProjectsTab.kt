@@ -60,6 +60,8 @@ class ListActions(
     val onNotifySettings: () -> Unit,
     val onUpdates: () -> Unit,
     val onAddHub: () -> Unit,
+    /** The avatar settings: the mode, the persona pictures (docs/layout.md §5). */
+    val onAvatars: () -> Unit,
 )
 
 /**
@@ -100,7 +102,7 @@ fun ProjectsScreen(
             item(key = "search") { SearchField(query, "搜索项目、会话、电脑", Modifier.animateItem()) { query = it } }
             if (searching) {
                 // What a search can do besides finding things (docs/ui-polish.md U10).
-                val found = searchActions(query, states, actions.onNewSession, actions.onNotifySettings, actions.onUpdates, actions.onAddHub)
+                val found = searchActions(query, states, actions.onNewSession, actions.onNotifySettings, actions.onUpdates, actions.onAddHub, actions.onAvatars)
                 val foundProjects = projects.filter { it.name.contains(query.trim(), ignoreCase = true) }
                 val foundSessions = all.filter { matchesQuery(it, query) }
                     .sortedWith(compareBy<Placed> { app.bonfire.data.pageRank(it) }.thenByDescending { it.s.updated_at_ms })

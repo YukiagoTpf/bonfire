@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -294,7 +295,7 @@ fun SessionScreen(
         PageHeader(
             title = summary?.displayTitle() ?: ref.session_id,
             onBack = onBack,
-            leading = summary?.let { s -> { SessionAvatar(projectName(s), s.agent, s.model, size = 34.dp) } },
+            leading = summary?.let { s -> { SessionFace(hub.account.hubId, s, projectName(s), 34.dp) } },
             subtitle = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     StateDot(state, 7.dp)
@@ -314,13 +315,21 @@ fun SessionScreen(
             actions = {
                 if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "终端", onTerminal)
                 val newSession = onNewSession?.let { open -> summary?.let { s -> { open(s.seed(hub.account.hubId)) } } }
-                if (!ended || newSession != null || resumeCommand != null) Box {
+                // Its task emoji, where the hub lets this device (docs/layout.md §5).
+                val avatars = LocalAvatarActions.current
+                val changeAvatar = avatars?.takeIf { summary != null && hub.account.hubId in LocalAvatarLook.current.editable }
+                    ?.let { a -> { a.changeEmoji(hub.account.hubId, key) } }
+                if (!ended || newSession != null || resumeCommand != null || changeAvatar != null) Box {
                     RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         // A new tab beside this one; this session stays as it is.
                         if (newSession != null) DropdownMenuItem(
                             text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
                             onClick = { menu = false; newSession() },
+                        )
+                        if (changeAvatar != null) DropdownMenuItem(
+                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, null) },
+                            onClick = { menu = false; changeAvatar() },
                         )
                         if (!ended) DropdownMenuItem(
                             text = { Text("回到电脑") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },

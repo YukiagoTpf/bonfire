@@ -29,16 +29,6 @@ class AvatarTest {
         assertTrue(used.all { it in 0 until 10 })
     }
 
-    @Test
-    fun personaByModelElseAgent() {
-        assertEquals("Claude", personaFamily("claude-opus-5-5[1m]", "claude"))
-        assertEquals("GPT", personaFamily("gpt-5.5-codex", "codex"))
-        assertEquals("GPT", personaFamily("o4-mini", "codex"))
-        assertEquals("DeepSeek", personaFamily("deepseek/deepseek-v4-pro", "pi"))
-        assertEquals("Claude", personaFamily("", "claude"))
-        assertEquals("GPT", personaFamily("", "codex"))
-        assertEquals("Pi", personaFamily("some-local-model", "pi"))
-    }
 
     @Test
     fun rowLines() {

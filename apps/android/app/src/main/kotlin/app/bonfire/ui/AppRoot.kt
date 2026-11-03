@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,17 +35,22 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.Hubs
+import app.bonfire.data.Personas
+import app.bonfire.data.Placed
 import app.bonfire.data.Projects
 import app.bonfire.data.placed
 import app.bonfire.net.KindleLink
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.palette
 import app.bonfire.update.Updater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** How the window is used (docs/architecture.md §5.6): one pane, or the list beside the session. */
 private enum class Panes { ONE, TWO, WIDE }
@@ -77,6 +84,23 @@ fun AppRoot(
     if (updates) UpdateDialog(updater) { updates = false }
     val pins = rememberPins()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // Avatars (docs/layout.md §5): the mode set here, the hubs' persona
+    // pictures, and the session whose emoji sheet is open ("hubId|key").
+    val avatarPrefs = rememberAvatarPrefs()
+    var avatarFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val look = AvatarLook(
+        mode = avatarPrefs.mode,
+        personas = states.associate { it.account.hubId to it.fleet.personas },
+        editable = states.filter(::canSetEmoji).map { it.account.hubId }.toSet(),
+    )
+    val avatarActions = remember(hubs) { AvatarActions(link = hubs::link, changeEmoji = { h, k -> avatarFor = "$h|$k" }) }
+    // Pictures no hub names any more go, once every hub's fleet is known.
+    val personaIds = states.flatMap { h -> h.fleet.personas.values.map { it.image_id } }.toSet()
+    val fleetsKnown = states.isNotEmpty() && states.all { it.fleet.rev > 0 }
+    LaunchedEffect(personaIds, fleetsKnown) {
+        if (fleetsKnown) withContext(Dispatchers.IO) { Personas.prune(personaIds) }
+    }
     LaunchedEffect(warp) {
         if (warp == null) return@LaunchedEffect
         open = warp
@@ -119,12 +143,39 @@ fun AppRoot(
     }
     val canStart = states.any { it.account.role == "owner" }
     val startNew: ((NewSessionSeed) -> Unit)? = if (canStart) ({ creating = it }) else null
-    val actions = ListActions(startNew, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true }, onAddHub = { adding = true })
+    val actions = ListActions(
+        startNew, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true }, onAddHub = { adding = true },
+        onAvatars = { nav = nav.push(AVATARS) },
+    )
+
+    // A session's emoji sheet: the pick shows at once and goes back if the hub says no.
+    avatarFor?.let { id ->
+        val (hubId, key) = id.split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        val h = states.firstOrNull { it.account.hubId == hubId }
+        val s = h?.fleet?.session(key)
+        if (h == null || s == null) {
+            avatarFor = null
+        } else {
+            CompositionLocalProvider(LocalAvatarLook provides look, LocalAvatarActions provides avatarActions) {
+                EmojiSheet(
+                    Placed(hubId, s, h.fleet.machines[s.ref?.machine_id]?.name.orEmpty()),
+                    onPick = { e ->
+                        avatarFor = null
+                        scope.launch {
+                            hubs.setEmoji(hubId, key, e)?.let { Toast.makeText(context, "没换成：$it", Toast.LENGTH_LONG).show() }
+                        }
+                    },
+                    onDismiss = { avatarFor = null },
+                )
+            }
+        }
+    }
 
     // Back: out of a page to its tab, then from another tab to 现在. A session open over them goes first (below).
     BackHandler(enabled = nav.top == null && nav.tab != Tab.NOW) { nav = nav.go(Tab.NOW) }
     BackHandler(enabled = nav.top != null) { nav = nav.pop() }
 
+    CompositionLocalProvider(LocalAvatarLook provides look, LocalAvatarActions provides avatarActions) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Through LocalDensity, so a display size change (the activity
         // handles it without restarting) lays the panes out again.
@@ -169,6 +220,7 @@ fun AppRoot(
                 saved.SaveableStateProvider("${s.tab}/${s.page}") {
                     val page = s.page
                     when {
+                        page == AVATARS -> AvatarsPage(hubs, states, avatarPrefs, onBack = { nav = nav.pop() })
                         page != null && page.startsWith(PROJECT) -> ProjectPage(
                             states, page.removePrefix(PROJECT), pins, onBack = { nav = nav.pop() }, onOpen = openSession,
                             onNewSession = startNew, selected = selected,
@@ -293,11 +345,13 @@ fun AppRoot(
             }
         }
     }
+    }
 }
 
-/** A page on the list side: a project ("p:<name>") or a machine ("m:<hubId>|<machineId>"). */
+/** A page on the list side: a project ("p:<name>"), a machine ("m:<hubId>|<machineId>"), the avatar settings. */
 private const val PROJECT = "p:"
 private const val MACHINE = "m:"
+private const val AVATARS = "avatars"
 
 /** What the list side shows; deeper pages have a larger [depth]. */
 data class ListScreen(val tab: Tab, val depth: Int, val page: String?)

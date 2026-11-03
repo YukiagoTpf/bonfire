@@ -302,6 +302,8 @@ struct NewSessionSheet: View {
         } label: {
             OptionChip(symbol: "cpu", text: modelLabel.isEmpty ? "模型" : modelName(modelLabel), chosen: !modelLabel.isEmpty)
         }
+        .accessibilityLabel("选模型")
+        .accessibilityValue(modelLabel.isEmpty ? "默认" : modelName(modelLabel))
     }
 
     private var effortChip: some View {
@@ -314,8 +316,10 @@ struct NewSessionSheet: View {
             }
         } label: {
             OptionChip(symbol: effort.isEmpty ? "gauge.with.dots.needle.50percent" : effortSymbol(effort),
-                       text: effort.isEmpty ? "Effort" : effort, chosen: !effort.isEmpty)
+                       text: effort.isEmpty ? "思考强度" : effort, chosen: !effort.isEmpty)
         }
+        .accessibilityLabel("选思考强度")
+        .accessibilityValue(effort.isEmpty ? "默认" : effort)
     }
 
     @ViewBuilder private var permissionChip: some View {
@@ -332,9 +336,11 @@ struct NewSessionSheet: View {
                     }
                 }
             } label: {
-                OptionChip(symbol: p?.symbol ?? "hand.raised", text: p?.name ?? "Permissions", chosen: p != nil,
+                OptionChip(symbol: p?.symbol ?? "hand.raised", text: p?.name ?? "权限模式", chosen: p != nil,
                            tint: p?.loud == true ? .warning : nil)
             }
+            .accessibilityLabel("选权限模式")
+            .accessibilityValue(p?.name ?? "默认")
         }
     }
 
@@ -469,7 +475,9 @@ private struct PickRow: View {
     }
 }
 
-/// A launch option above the box; quiet until something is picked.
+/// A launch option above the box; quiet until something is picked. Looks
+/// small, takes a 44-point tap (docs/ui-guidelines.md 2.2); the field's
+/// name in our words, the picks in the agent's (11.2, 11.8).
 private struct OptionChip: View {
     let symbol: String
     let text: String
@@ -485,6 +493,7 @@ private struct OptionChip: View {
         .foregroundStyle(tint ?? (chosen ? .primary : .secondary))
         .padding(.horizontal, 12).padding(.vertical, 6)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .contentShape(.capsule)
+        .frame(minHeight: 44)
+        .contentShape(.rect)
     }
 }

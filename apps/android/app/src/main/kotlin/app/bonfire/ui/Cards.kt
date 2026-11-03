@@ -85,7 +85,8 @@ fun quickAnswers(ix: Interaction): List<QuickAnswer> {
         val only = q.questions.singleOrNull() ?: return emptyList()
         // Options with previews are picked on the session page, where the previews show.
         if (only.multi_select || only.options.any { it.preview.isNotEmpty() }) return emptyList()
-        return only.options.map { o ->
+        // The recommended one first, as on the session page.
+        return only.options.sortedBy { if (isRecommended(it.label)) 0 else 1 }.map { o ->
             // The words go back as they were; only the display changes.
             QuickAnswer(
                 displayLabel(o.label), Resolution(answers = Answers(answers = listOf(Answer(question = only.question, selected = listOf(o.label))))),
@@ -181,6 +182,8 @@ fun NeedsYouCard(
     onAnswer: suspend (Resolution) -> String?,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    // The top card on 现在: its first answer is the screen's one filled button (docs/ui-guidelines.md 1.6).
+    emphasized: Boolean = false,
 ) {
     var busy by remember(ix.id) { mutableStateOf<String?>(null) }
     var error by remember(ix.id) { mutableStateOf<String?>(null) }
@@ -198,10 +201,10 @@ fun NeedsYouCard(
     val p = palette
     Panel(modifier.fillMaxWidth(), border = StatePalette.needsYou.dot.copy(alpha = 0.28f)) {
         Column(
-            Modifier.clickable(onClick = onOpen).padding(Space.l + Space.xxs),
-            verticalArrangement = Arrangement.spacedBy(Space.m + Space.xxs),
+            Modifier.clickable(onClickLabel = "打开会话", onClick = onOpen).padding(Space.l),
+            verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l - Space.xxs)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 CardIconTile(ix)
                 Column(Modifier.weight(1f)) {
                     Text(cardTitle(ix, agent), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -210,12 +213,12 @@ fun NeedsYouCard(
                         style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "打开会话", tint = p.textTertiary)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary)
             }
             if (ix.permission != null) {
                 Text(
                     cardText(ix), style = Mono, maxLines = 6, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m + Space.xxs),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
                 )
                 // What "always" lets through, before anyone taps it.
                 for (g in ix.permission!!.grants) {
@@ -227,12 +230,12 @@ fun NeedsYouCard(
             val quick = quickAnswers(ix)
             if (quick.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    for (q in quick) {
-                        Capsule(q.label, { answer(q.label, q.resolution) }, emphasized = q.primary, enabled = busy == null, busy = busy == q.label)
+                    quick.forEachIndexed { i, q ->
+                        Capsule(q.label, { answer(q.label, q.resolution) }, emphasized = emphasized && i == 0, enabled = busy == null, busy = busy == q.label)
                     }
                 }
             }
-            error?.let { Text(it, color = StatePalette.needsYou.text(), style = MaterialTheme.typography.bodySmall) }
+            error?.let { NoticeLine(it, NoticeKind.ERROR, filled = false) }
         }
     }
 }

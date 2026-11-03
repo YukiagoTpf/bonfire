@@ -1,6 +1,8 @@
 package app.bonfire.ui
 
+import androidx.compose.material.icons.rounded.Face
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,11 +19,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,17 +43,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -69,18 +66,16 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,7 +89,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -111,7 +105,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -144,7 +137,6 @@ import bonfire.v1.Attachment
 import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.Item
-import bonfire.v1.ItemKind
 import bonfire.v1.QueueActionKind
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
@@ -220,8 +212,15 @@ fun SessionScreen(
     var confirmEnd by remember { mutableStateOf(false) }
     var changes by remember { mutableStateOf(false) }
     if (changes) ChangesDialog(model) { changes = false }
-    var actionError by remember { mutableStateOf<String?>(null) }
-    val snackbar = remember { SnackbarHostState() }
+    // The page's one line of feedback, above the box: what runs, went through, or failed (docs/ui-polish.md §5).
+    val feedback = remember(hub.account.hubId, key) { Feedback() }
+    // The page could not follow the session: said on the line while it lasts.
+    var openNotice by remember(hub.account.hubId, key) { mutableStateOf<Notice?>(null) }
+    LaunchedEffect(view.error) {
+        val e = view.error
+        if (e != null) openNotice = feedback.failed("会话没打开：$e。连上 hub 后会自己再试")
+        else openNotice?.let { feedback.clear(it) }
+    }
     // The terminal and the cards go back to the computer, and herdr there
     // shows this session (docs/architecture.md §8.6).
     // What the session's agent lets the phone do (docs/protocol.md §6.5–6.7).
@@ -231,26 +230,30 @@ fun SessionScreen(
     // may write, while it does nothing (docs/protocol.md §6.6). The message comes back into the box. Only
     // Claude puts the code back too.
     val canRewind = "rewind" in actions && !ended && state != SessionState.SESSION_STATE_WORKING && canWrite
-    fun rewind(t: Turn, code: Boolean) = scope.launch {
-        val first = { s: String -> s.trim().substringBefore('\n') }
-        // Later turns with the same words, to tell them apart.
-        val skip = model.view.value.turns.count { it.seq_from > t.seq_from && !it.abandoned && first(it.prompt) == first(t.prompt) }
-        val msg = model.rewind(t, skip, code).fold(
-            { r ->
-                draft = if (draft.isEmpty()) t.prompt else draft + "\n" + t.prompt
-                "已回到这句话之前，这句话放回输入框了" + if (code && !r.code_restored) "（这一段没有可回退的代码）" else ""
-            },
-            { e -> e.message.orEmpty() },
-        )
-        snackbar.showSnackbar(msg)
+    fun rewind(t: Turn, code: Boolean) {
+        val n = feedback.working("正在回到这句话之前…")
+        scope.launch {
+            val first = { s: String -> s.trim().substringBefore('\n') }
+            // Later turns with the same words, to tell them apart.
+            val skip = model.view.value.turns.count { it.seq_from > t.seq_from && !it.abandoned && first(it.prompt) == first(t.prompt) }
+            model.rewind(t, skip, code).fold(
+                { r ->
+                    draft = if (draft.isEmpty()) t.prompt else draft + "\n" + t.prompt
+                    feedback.done("已回到这句话之前，这句话放回输入框了" + if (code && !r.code_restored) "（这一段没有可回退的代码）" else "")
+                },
+                { e -> feedback.failed("没回到这句话之前：${e.message.orEmpty()}") },
+            )
+            if (feedback.notice === n) feedback.clear(n)
+        }
     }
 
     // After the agent gave up on a passing error: go on (docs/protocol.md §6.8).
     val canRetry = !ended && state != SessionState.SESSION_STATE_WORKING && (hub.account.role == "owner" || hub.account.role == "limited")
     fun retry() = scope.launch {
+        feedback.clearOutcome()
         when (val o = model.send("继续")) {
-            is SendOutcome.Refused -> snackbar.showSnackbar(o.message)
-            is SendOutcome.Failed -> snackbar.showSnackbar(o.message)
+            is SendOutcome.Refused -> feedback.failed("没发出去：${o.message}")
+            is SendOutcome.Failed -> feedback.failed(if (o.maybeSent) o.message else "没发出去：${o.message}")
             else -> {}
         }
     }
@@ -258,25 +261,30 @@ fun SessionScreen(
     // Long press on a queued message: send now, or take it back into the box. local: one the app shows
     // itself (Codex, Pi); Codex and Pi stop what runs to send now.
     fun queue(kind: QueueActionKind, index: Int, text: String, local: Boolean) = scope.launch {
-        val msg = model.queueAction(kind, index, text).fold(
+        val withdraw = kind == QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW
+        feedback.clearOutcome()
+        model.queueAction(kind, index, text).fold(
             { taken ->
-                if (kind == QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW && taken.isNotEmpty()) {
-                    draft = if (draft.isEmpty()) taken else draft + "\n" + taken
-                    if (local) model.forgetPending(text)
-                    "已撤回，放回输入框了"
-                } else if (summary?.agent == "claude") "已交给 agent" else "已打断，交给 agent 了"
+                feedback.done(
+                    if (withdraw && taken.isNotEmpty()) {
+                        draft = if (draft.isEmpty()) taken else draft + "\n" + taken
+                        if (local) model.forgetPending(text)
+                        "已撤回，放回输入框了"
+                    } else if (summary?.agent == "claude") "已交给 agent" else "已中断这一轮，交给 agent 了",
+                )
             },
-            { e -> e.message.orEmpty() },
+            { e -> feedback.failed((if (withdraw) "没撤回：" else "没交给 agent：") + e.message.orEmpty()) },
         )
-        snackbar.showSnackbar(msg)
     }
 
-    fun returnToComputer() = scope.launch {
-        val text = model.returnToComputer().fold(
-            { r -> "电脑上已切到这个会话" + if (r.handed_back > 0) " · ${r.handed_back} 个问题交回终端" else "" },
-            { e -> e.message.orEmpty() },
-        )
-        snackbar.showSnackbar(text)
+    fun returnToComputer() {
+        feedback.clearOutcome()
+        scope.launch {
+            model.returnToComputer().fold(
+                { r -> feedback.done("电脑上已切到这个会话" + if (r.handed_back > 0) " · ${r.handed_back} 个问题交回终端" else "") },
+                { e -> feedback.failed("没切到电脑上：${e.message.orEmpty()}", retry = ::returnToComputer); Unit },
+            )
+        }
     }
 
     val gallery = remember(model) { { pageImages(model.view.value.turns.filterNot { it.abandoned }, model.blobSource.session) } }
@@ -289,7 +297,7 @@ fun SessionScreen(
     val away = if (awayDismissed) null else awayLine(view.turns, lastLooked, state == SessionState.SESSION_STATE_WORKING)
     val resumeCommand = summary?.resumeCommand()
     val clipboard = LocalClipboardManager.current
-    CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery) {
+    CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery, LocalFeedback provides feedback) {
     ImageViewerHost {
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
         PageHeader(
@@ -313,22 +321,22 @@ fun SessionScreen(
                 }
             },
             actions = {
-                if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "终端", onTerminal)
+                if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "打开终端", onTerminal)
                 val newSession = onNewSession?.let { open -> summary?.let { s -> { open(s.seed(hub.account.hubId)) } } }
                 // Its task emoji, where the hub lets this device (docs/layout.md §5).
                 val avatars = LocalAvatarActions.current
                 val changeAvatar = avatars?.takeIf { summary != null && hub.account.hubId in LocalAvatarLook.current.editable }
                     ?.let { a -> { a.changeEmoji(hub.account.hubId, key) } }
                 if (!ended || newSession != null || resumeCommand != null || changeAvatar != null) Box {
-                    RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
+                    RoundIcon(Icons.Rounded.MoreHoriz, "更多会话操作", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         // A new tab beside this one; this session stays as it is.
                         if (newSession != null) DropdownMenuItem(
-                            text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
+                            text = { Text("新建会话") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },
                             onClick = { menu = false; newSession() },
                         )
                         if (changeAvatar != null) DropdownMenuItem(
-                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, null) },
+                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
                             onClick = { menu = false; changeAvatar() },
                         )
                         if (!ended) DropdownMenuItem(
@@ -339,20 +347,21 @@ fun SessionScreen(
                             text = { Text("改动") }, leadingIcon = { Icon(Icons.Rounded.Difference, null) },
                             onClick = { menu = false; changes = true },
                         )
-                        if (!ended) DropdownMenuItem(
-                            text = { Text("结束会话") }, leadingIcon = { Icon(Icons.Rounded.StopCircle, null) },
-                            enabled = state != SessionState.SESSION_STATE_WORKING,
-                            onClick = { menu = false; confirmEnd = true },
-                        )
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if (resumeCommand != null) DropdownMenuItem(
-                            text = { Text("拷贝恢复命令") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            text = { Text("复制恢复命令") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                             onClick = {
                                 menu = false
                                 clipboard.setText(AnnotatedString(resumeCommand))
-                                scope.launch { snackbar.showSnackbar("已拷贝：$resumeCommand") }
+                                // Android 13 and later say so themselves (docs/ui-guidelines.md 5.9).
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) feedback.done("已复制恢复命令")
                             },
                         )
+                        // Dangerous, so last and red (docs/ui-guidelines.md 1.5).
+                        if (!ended) DangerMenuItem("结束会话", Icons.Rounded.StopCircle, enabled = state != SessionState.SESSION_STATE_WORKING) {
+                            menu = false
+                            confirmEnd = true
+                        }
                     }
                 }
             },
@@ -360,7 +369,12 @@ fun SessionScreen(
         if (confirmEnd) {
             fun end(closePane: Boolean) {
                 confirmEnd = false
-                scope.launch { model.endSession(closePane)?.let { actionError = it } }
+                val n = feedback.working("正在结束会话…")
+                scope.launch {
+                    val err = model.endSession(closePane)
+                    if (err == null) feedback.clear(n)
+                    else feedback.failed("会话没结束：$err。可以再试，或者在电脑上退出 agent", retry = { confirmEnd = true }, retryLabel = "再结束一次")
+                }
             }
             AlertDialog(
                 onDismissRequest = { confirmEnd = false },
@@ -368,17 +382,11 @@ fun SessionScreen(
                 text = { Text("agent 会正常退出，对话留在已结束里，可以再恢复") },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        TextButton({ end(false) }) { Text("结束") }
-                        TextButton({ end(true) }) { Text("结束并关窗格") }
+                        DangerButton("结束", { end(false) })
+                        DangerButton("结束并关窗格", { end(true) })
                     }
                 },
                 dismissButton = { TextButton({ confirmEnd = false }) { Text("取消") } },
-            )
-        }
-        actionError?.let { e ->
-            AlertDialog(
-                onDismissRequest = { actionError = null }, title = { Text("没开成") }, text = { Text(e) },
-                confirmButton = { TextButton({ actionError = null }) { Text("好") } },
             )
         }
         Box(
@@ -397,14 +405,6 @@ fun SessionScreen(
                 rewindsCode = "rewind.code" in actions,
                 onRetry = if (canRetry) ({ retry() }) else null,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
-            view.error?.let {
-                Text(
-                    it, style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(),
-                    modifier = Modifier.padding(Space.l).clip(RoundedCornerShape(Radius.control))
-                        .background(StatePalette.needsYou.tint()).padding(horizontal = Space.l, vertical = Space.m),
-                )
-            }
         }
         // The accounts of the session's agent on its computer.
         val usage = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.usage?.firstOrNull { it.agent == s.agent } }
@@ -436,7 +436,7 @@ private fun awayLine(turns: List<Turn>, lastLooked: Long, working: Boolean): Str
     val done = turns.filter { !it.abandoned && !isUnchanged(it) && it.state != TurnState.TURN_STATE_RUNNING && it.ended_at_ms > lastLooked + 5_000 }
     if (done.isEmpty()) return null
     val files = done.flatMap { t -> t.edits.map { it.path } }.toSet()
-    val parts = listOfNotNull("做完 ${done.size} 轮", files.size.takeIf { it > 0 }?.let { "改了 $it 个文件" }, "还在干活".takeIf { working })
+    val parts = listOfNotNull("做完 ${done.size} 轮", files.size.takeIf { it > 0 }?.let { "改了 $it 个文件" }, "还在工作中".takeIf { working })
     return "离开期间" + parts.joinToString(" · ")
 }
 
@@ -446,14 +446,14 @@ private fun AwayLine(text: String, onDismiss: () -> Unit) {
     val p = palette
     Box(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xxs), contentAlignment = Alignment.Center) {
         Row(
-            Modifier.widthIn(max = ReadableWidth).clip(CircleShape).background(p.card).clickable(onClick = onDismiss)
-                .padding(horizontal = Space.l, vertical = Space.s),
+            Modifier.widthIn(max = ReadableWidth).minimumInteractiveComponentSize().clip(CircleShape).background(p.card)
+                .clickable(onClickLabel = "收起摘要", onClick = onDismiss).padding(horizontal = Space.l, vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Icon(Icons.Rounded.History, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
             Text(text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false))
-            Icon(Icons.Rounded.Close, "关掉", tint = p.textTertiary, modifier = Modifier.size(14.dp))
+            Icon(Icons.Rounded.Close, null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -509,7 +509,7 @@ private fun TurnList(
         if (onContinued != null) item(key = "continued") {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 TextButton(onContinued) {
-                    Text("窗格里开了新对话")
+                    Text("窗格里新建了会话")
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp))
                 }
             }
@@ -549,7 +549,6 @@ private fun TurnList(
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.textTertiary)
                     }
                 }
-                turns.isEmpty() -> Text("还没有对话", style = MaterialTheme.typography.bodyMedium, color = palette.textTertiary)
             }
         }
     }
@@ -571,12 +570,13 @@ internal fun Bubble(
     Column(modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         if (attachments.isNotEmpty()) AttachmentList(attachments)
         if (text.isNotBlank()) {
-            val look = Modifier.alpha(if (waiting) 0.7f else 1f).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
+            val look = Modifier.clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
                 .then(if (waiting) Modifier.dashedBorder(p.textTertiary, Radius.bubble) else Modifier)
             val body = @Composable { m: Modifier ->
                 Text(
                     text, style = MaterialTheme.typography.bodyLarge, maxLines = 30, overflow = TextOverflow.Ellipsis,
-                    modifier = m.then(look).padding(horizontal = 14.dp, vertical = 10.dp),
+                    color = if (waiting) p.textSecondary else p.text,
+                    modifier = m.then(look).padding(horizontal = Space.l, vertical = Space.m),
                 )
             }
             if (menu == null) {
@@ -624,7 +624,7 @@ private fun PromptBubble(text: String, attachments: List<Attachment>, withCode: 
                 )
             }
             DropdownMenuItem(
-                text = { Text("拷贝") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                text = { Text("复制") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                 onClick = { close(); clipboard.setText(AnnotatedString(text)) },
             )
         }
@@ -643,7 +643,7 @@ private fun QueuedBubble(text: String, actions: Set<String>, onAction: (QueueAct
         LaunchedEffect(open) { if (open) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
         DropdownMenu(open, onDismissRequest = close) {
             if ("queue.send_now" in actions) DropdownMenuItem(
-                text = { Text("立即发送") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, null) },
+                text = { Text("立即发送") }, leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) },
                 onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_SEND_NOW) },
             )
             if ("queue.withdraw" in actions) DropdownMenuItem(
@@ -651,7 +651,7 @@ private fun QueuedBubble(text: String, actions: Set<String>, onAction: (QueueAct
                 onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW) },
             )
             DropdownMenuItem(
-                text = { Text("拷贝") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                text = { Text("复制") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                 onClick = { close(); clipboard.setText(AnnotatedString(text)) },
             )
         }
@@ -687,12 +687,13 @@ private fun Composer(
     val focus = LocalFocusManager.current
     var sending by remember { mutableStateOf(false) }
     var resuming by remember { mutableStateOf(false) }
-    var note by remember { mutableStateOf<String?>(null) }
+    val feedback = LocalFeedback.current ?: remember { Feedback() }
     var draft by remember { mutableStateOf<Pair<String, String>?>(null) } // draft, clearable
     var confirmStop by remember { mutableStateOf(false) }
     fun interrupt() {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        scope.launch { model.interrupt() }
+        feedback.clearOutcome()
+        scope.launch { model.interrupt()?.let { feedback.failed("没中断：$it") } }
     }
     var msgId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     // Files to go with the message, uploading or uploaded.
@@ -722,7 +723,7 @@ private fun Composer(
     fun add(make: () -> OutgoingFile) {
         scope.launch {
             val f = runCatching { withContext(Dispatchers.IO) { make() } }
-                .onFailure { note = it.message ?: "读不了这个文件" }.getOrNull() ?: return@launch
+                .onFailure { feedback.failed("文件没加上：" + (it.message ?: "读不了这个文件，换一个试试")) }.getOrNull() ?: return@launch
             files += f
             upload(f)
         }
@@ -746,7 +747,7 @@ private fun Composer(
     fun send(clear: String = "", message: String = text) {
         val typed = text
         sending = true
-        note = null
+        feedback.clearOutcome()
         scope.launch {
             when (val r = model.send(message, files.mapNotNull { it.sent }, msgId, clear)) {
                 SendOutcome.Sent -> {
@@ -763,11 +764,11 @@ private fun Composer(
                 }
                 is SendOutcome.Refused -> {
                     if (r.refusal.clearable.isNotEmpty()) draft = r.refusal.draft to r.refusal.clearable
-                    note = r.message + if (r.refusal.draft.isNotEmpty() && r.refusal.clearable.isEmpty()) "：「${r.refusal.draft}」" else ""
+                    feedback.failed("没发出去：" + r.message + if (r.refusal.draft.isNotEmpty() && r.refusal.clearable.isEmpty()) "：「${r.refusal.draft}」" else "")
                     haptics.performHapticFeedback(HapticFeedbackType.Reject)
                 }
                 is SendOutcome.Failed -> {
-                    note = r.message
+                    feedback.failed(if (r.maybeSent) r.message else "没发出去：${r.message}")
                     if (r.maybeSent) msgId = UUID.randomUUID().toString()
                     haptics.performHapticFeedback(HapticFeedbackType.Reject)
                 }
@@ -776,33 +777,30 @@ private fun Composer(
         }
     }
 
+    fun resume() {
+        val s = session ?: return
+        resuming = true
+        feedback.clearOutcome()
+        scope.launch {
+            model.resume(s.cwd, s.launcher, s.workspace_name)?.let { feedback.failed("会话没恢复：$it", retry = ::resume) }
+            resuming = false
+        }
+    }
+
     val stop = working && text.isBlank() && files.isEmpty()
     val canSend = !sending && (text.isNotBlank() || files.isNotEmpty()) && files.all { it.sent != null }
-    val keyColor by animateColorAsState(if (stop) StatePalette.needsYou.dot else p.ink, Motion.snappy(), label = "key")
+    val keyColor by animateColorAsState(if (stop) p.danger else p.ink, Motion.snappy(), label = "key")
     val keyAlpha by animateFloatAsState(if (stop || canSend || sending) 1f else 0.18f, Motion.snappy(), label = "keyAlpha")
 
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = Space.l, end = Space.l, top = Space.xs, bottom = Space.m)) {
-        AnimatedVisibility(note != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-            Text(
-                note.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(),
-                modifier = Modifier.padding(start = Space.l, bottom = Space.s),
-            )
-        }
+        FeedbackLine(feedback, Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs))
         if (ended) {
             // The session has ended: run the agent again with the same
             // conversation (docs/features.md §2.2).
             Box(
                 Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally)
                     .heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.ink)
-                    .clickable(enabled = !resuming && session != null) {
-                        val s = session ?: return@clickable
-                        resuming = true
-                        note = null
-                        scope.launch {
-                            note = model.resume(s.cwd, s.launcher, s.workspace_name)
-                            resuming = false
-                        }
-                    },
+                    .clickable(enabled = !resuming && session != null) { resume() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (resuming) {
@@ -864,10 +862,9 @@ private fun Composer(
             ) {
                 // Photos, the camera, files.
                 Box {
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).background(p.card).clickable(enabled = !sending) { adding = true },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Add, "添加照片或文件", tint = p.text, modifier = Modifier.size(24.dp)) }
+                    RoundKey("添加照片或文件", { adding = true }, p.card, enabled = !sending) {
+                        Icon(Icons.Rounded.Add, null, tint = p.text, modifier = Modifier.size(24.dp))
+                    }
                     DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
                         DropdownMenuItem(
                             text = { Text("照片") }, leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, null) },
@@ -883,7 +880,7 @@ private fun Composer(
                                 val f = Files.cameraFile(context)
                                 shot = f
                                 runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", f)) }
-                                    .onFailure { note = "没有相机" }
+                                    .onFailure { feedback.failed("打不开相机，可以从照片里选") }
                             },
                         )
                         DropdownMenuItem(
@@ -892,9 +889,10 @@ private fun Composer(
                         )
                     }
                 }
+                // 2 dp above and below: level with the keys, which take 48 dp to hit around 44 to see.
                 Box(
-                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
-                        .padding(horizontal = Space.xl, vertical = 10.dp),
+                    Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
+                        .padding(horizontal = Space.xl, vertical = Space.m),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (text.isEmpty()) {
@@ -912,21 +910,21 @@ private fun Composer(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).focusRequester(inputFocus),
                     )
                 }
-                Box(
-                    Modifier.size(44.dp).alpha(keyAlpha).clip(CircleShape).background(keyColor)
-                        .clickable(enabled = stop || canSend) {
-                            if (stop) {
-                                if (asking) confirmStop = true else interrupt()
-                            } else {
-                                send()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
+                RoundKey(
+                    if (stop) "中断这一轮" else "发送消息",
+                    {
+                        if (stop) {
+                            if (asking) confirmStop = true else interrupt()
+                        } else {
+                            send()
+                        }
+                    },
+                    keyColor, Modifier.alpha(keyAlpha), enabled = stop || canSend,
                 ) {
                     when {
                         sending -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
-                        stop -> Icon(Icons.Rounded.Stop, "中断", tint = Color.White, modifier = Modifier.size(22.dp))
-                        else -> Icon(Icons.Rounded.ArrowUpward, "发送", tint = p.onInk, modifier = Modifier.size(22.dp))
+                        stop -> Icon(Icons.Rounded.Stop, null, tint = p.onInk, modifier = Modifier.size(22.dp))
+                        else -> Icon(Icons.Rounded.ArrowUpward, null, tint = p.onInk, modifier = Modifier.size(22.dp))
                     }
                 }
             }
@@ -938,10 +936,10 @@ private fun Composer(
     if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
-            title = { Text("停下这一轮？") },
-            text = { Text("会取消 " + agentLabel(session?.agent ?: "claude") + " 的提问。要回答，用上面的卡片") },
-            confirmButton = { TextButton(onClick = { confirmStop = false; interrupt() }) { Text("仍然停下") } },
-            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("先不停") } },
+            title = { Text("中断这一轮？") },
+            text = { Text("会取消 " + agentLabel(session?.agent ?: "claude") + " 的提问。要回答，先在上面答完") },
+            confirmButton = { DangerButton("中断", { confirmStop = false; interrupt() }) },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("取消") } },
         )
     }
 
@@ -956,7 +954,7 @@ private fun Composer(
                     Text("清空它再发你的消息？")
                 }
             },
-            confirmButton = { TextButton(onClick = { draft = null; send(clearable) }) { Text("清空并发送") } },
+            confirmButton = { DangerButton("清空并发送", { draft = null; send(clearable) }) },
             dismissButton = { TextButton(onClick = { draft = null }) { Text("取消") } },
         )
     }

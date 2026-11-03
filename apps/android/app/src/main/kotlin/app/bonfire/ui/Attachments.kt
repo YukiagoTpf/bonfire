@@ -20,7 +20,9 @@ import app.bonfire.data.FileError
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,7 +84,6 @@ import android.webkit.MimeTypeMap
 import app.bonfire.data.isImage
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import bonfire.v1.Attachment
@@ -107,7 +110,8 @@ fun fileIcon(mime: String): ImageVector = when {
 /** The files waiting to go with the message, above the box. */
 @Composable
 fun OutgoingFiles(files: List<OutgoingFile>, onRemove: (OutgoingFile) -> Unit, onRetry: (OutgoingFile) -> Unit, modifier: Modifier = Modifier) {
-    LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    // Room above and to the right for the remove keys, which reach past their thumbnails.
+    LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(Space.m), contentPadding = PaddingValues(top = Space.s, end = Space.s)) {
         items(files, key = { it.id }) { f -> OutgoingChip(f, { onRemove(f) }, { onRetry(f) }, Modifier.animateItem()) }
     }
 }
@@ -115,7 +119,7 @@ fun OutgoingFiles(files: List<OutgoingFile>, onRemove: (OutgoingFile) -> Unit, o
 @Composable
 private fun OutgoingChip(f: OutgoingFile, onRemove: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     val p = palette
-    Box(modifier.padding(top = 6.dp, end = 6.dp)) {
+    Box(modifier.padding(top = Space.l, end = Space.l)) {
         Box(
             Modifier.size(64.dp).clip(RoundedCornerShape(Radius.control)).background(p.card)
                 .clickable(enabled = f.error != null, onClick = onRetry),
@@ -139,12 +143,12 @@ private fun OutgoingChip(f: OutgoingFile, onRemove: () -> Unit, onRetry: () -> U
                 }
             }
         }
-        Box(
-            Modifier.align(Alignment.TopEnd).padding(top = 0.dp).size(22.dp).clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.6f)).clickable(onClick = onRemove)
-                .graphicsLayer { translationX = 6.dp.toPx(); translationY = -6.dp.toPx() },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Close, "去掉", tint = Color.White, modifier = Modifier.size(14.dp)) }
+        // A small badge on the corner, inside a key that takes 48 dp to hit (docs/ui-guidelines.md 2.2).
+        IconButton(onRemove, Modifier.align(Alignment.TopEnd).offset(x = 19.dp, y = (-19).dp)) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, "去掉 ${f.name}", tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+        }
     }
 }
 
@@ -319,12 +323,13 @@ private fun NamedImage(path: String, height: Dp) {
         ) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = p.textTertiary) }
         r.isSuccess -> BlobImage(r.getOrThrow(), height)
         else -> Row(
-            Modifier.clip(CircleShape).background(p.card).clickable { tries++ }.padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.minimumInteractiveComponentSize().clip(CircleShape).background(p.card).clickable(onClickLabel = "再试一次") { tries++ }
+                .padding(horizontal = Space.l, vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(Icons.Rounded.BrokenImage, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
             Text(
-                "${path.substringAfterLast('/').substringAfterLast('\\')}：${r.exceptionOrNull()?.message ?: "打不开"}",
+                "${path.substringAfterLast('/').substringAfterLast('\\')}：${r.exceptionOrNull()?.message ?: "打不开"}，点一下再试",
                 style = MaterialTheme.typography.labelMedium, color = p.textSecondary, maxLines = 1,
             )
         }
@@ -352,8 +357,8 @@ fun FileCard(a: Attachment) {
     Row(
         Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(Radius.bubble)).background(p.bubble)
             .clickable(enabled = !loading && src != null) { if (a.mime.startsWith("video/")) playing = true else open() }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = Space.l, vertical = Space.m),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
             if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.textSecondary)
@@ -363,7 +368,7 @@ fun FileCard(a: Attachment) {
             Text(a.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             Text(
                 failed ?: Formatter.formatShortFileSize(context, a.size), style = MaterialTheme.typography.labelSmall,
-                color = if (failed == null) p.textSecondary else StatePalette.needsYou.text(),
+                color = if (failed == null) p.textSecondary else p.danger,
             )
         }
     }
@@ -397,7 +402,7 @@ fun NamedFiles(paths: List<String>) {
         items(paths, key = { it }) { path ->
             val error = failed[path]
             Row(
-                Modifier.clip(CircleShape).background(p.card)
+                Modifier.minimumInteractiveComponentSize().clip(CircleShape).background(p.card)
                     .clickable(enabled = loading == null) {
                         loading = path
                         failed = failed - path
@@ -413,19 +418,19 @@ fun NamedFiles(paths: List<String>) {
                             loading = null
                         }
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = Space.l, vertical = Space.s),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
                 if (loading == path) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = p.textSecondary)
                 } else {
                     val ext = path.substringAfterLast('.', "").lowercase()
                     val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: ""
-                    Icon(fileIcon(mime), null, tint = if (error == null) p.textSecondary else StatePalette.needsYou.text(), modifier = Modifier.size(16.dp))
+                    Icon(fileIcon(mime), null, tint = if (error == null) p.textSecondary else p.danger, modifier = Modifier.size(16.dp))
                 }
                 Text(
                     error ?: "查看 ${path.substringAfterLast('/').substringAfterLast('\\')}", style = MaterialTheme.typography.labelMedium,
-                    color = if (error == null) p.textSecondary else StatePalette.needsYou.text(), maxLines = 1,
+                    color = if (error == null) p.textSecondary else p.danger, maxLines = 1,
                 )
             }
         }

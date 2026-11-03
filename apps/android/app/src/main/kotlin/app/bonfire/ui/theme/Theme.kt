@@ -1,5 +1,17 @@
 package app.bonfire.ui.theme
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.DurationBasedAnimationSpec
+import android.provider.Settings
+import android.os.Looper
+import android.os.Handler
+import android.database.ContentObserver
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
@@ -55,14 +67,25 @@ data class Palette(
     val bubble: Color,
     /** The app's mark only. */
     val ember: Color,
+    /** Errors' icons and words, and dangerous buttons; not a state (docs/ui-guidelines.md 4.1). */
+    val danger: Color,
+    /** Warnings' icons and words: an old build, a permission mode that lets everything through. */
+    val warning: Color,
+    /** Lines a diff adds and removes. */
+    val diffAdded: Color,
+    val diffRemoved: Color,
 )
+
+/** The bonfire's own colour, for the app's mark wherever it shows (notifications too). */
+val Ember = Color(0xFFE8833A)
 
 private val LightPalette = Palette(
     dark = false,
     page = Color(0xFFF3F1EE), card = Color.White, well = Color(0xFFF0EDE9), chip = Color(0xFFEAE6E1),
     pressed = Color(0xFFE7E2DC), separator = Color(0xFFE6E1DB),
     text = Color(0xFF1C1917), textSecondary = Color(0xFF6F6863), textTertiary = Color(0xFFA29B95),
-    ink = Color(0xFF1C1917), onInk = Color.White, bubble = Color(0xFFEDE6DE), ember = Color(0xFFE8833A),
+    ink = Color(0xFF1C1917), onInk = Color.White, bubble = Color(0xFFEDE6DE), ember = Ember,
+    danger = Color(0xFFD1242F), warning = Color(0xFF9A6700), diffAdded = Color(0xFF1A7F37), diffRemoved = Color(0xFFCF222E),
 )
 
 private val DarkPalette = Palette(
@@ -71,6 +94,7 @@ private val DarkPalette = Palette(
     pressed = Color(0xFF2E2A28), separator = Color(0xFF2C2826),
     text = Color(0xFFF4F1EE), textSecondary = Color(0xFFA8A19B), textTertiary = Color(0xFF746D68),
     ink = Color(0xFFF4F1EE), onInk = Color(0xFF151210), bubble = Color(0xFF2C2622), ember = Color(0xFFF0954F),
+    danger = Color(0xFFFF7B72), warning = Color(0xFFD29922), diffAdded = Color(0xFF3FB950), diffRemoved = Color(0xFFF85149),
 )
 
 val LocalPalette = staticCompositionLocalOf { LightPalette }
@@ -78,6 +102,25 @@ val LocalPalette = staticCompositionLocalOf { LightPalette }
 /** The palette of the current theme. */
 val palette: Palette
     @Composable @ReadOnlyComposable get() = LocalPalette.current
+
+/** How full a meter (context, quota) is, as docs/ui-guidelines.md 4.1 colours it. */
+enum class MeterLevel { NORMAL, WARNING, DANGER }
+
+/** Below 80 %: plain; from 80 %: a warning; from 95 %: danger. [fraction] is 0–1. */
+fun meterLevel(fraction: Float): MeterLevel = when {
+    fraction >= 0.95f -> MeterLevel.DANGER
+    fraction >= 0.80f -> MeterLevel.WARNING
+    else -> MeterLevel.NORMAL
+}
+
+/** A meter's colour on the current theme. Never a state's: a full context is not "needs you". */
+@Composable
+@ReadOnlyComposable
+fun meterColor(fraction: Float): Color = when (meterLevel(fraction)) {
+    MeterLevel.NORMAL -> palette.textSecondary
+    MeterLevel.WARNING -> palette.warning
+    MeterLevel.DANGER -> palette.danger
+}
 
 /** A 4 dp grid. */
 object Space {
@@ -102,7 +145,8 @@ object Radius {
 
 /**
  * Motion: state changes snap, layout changes glide. Only the "needs you"
- * dot moves on its own.
+ * dot moves on its own, and not when the system asks for less motion
+ * ([LocalReducedMotion]; docs/ui-guidelines.md 9.1, 9.2).
  */
 object Motion {
     private val emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -110,6 +154,33 @@ object Motion {
     fun <T> snappy(): FiniteAnimationSpec<T> = tween(250, easing = emphasized)
     fun <T> smooth(): FiniteAnimationSpec<T> = tween(300, easing = decelerate)
     const val SMOOTH_MS = 300
+
+    /** One breath of the "needs you" dot's ring. */
+    fun <T> breath(): DurationBasedAnimationSpec<T> = tween(1_000, easing = LinearEasing)
+}
+
+/**
+ * Whether the system asks for less motion: 「移除动画」 sets the animator
+ * duration scale to 0. Nothing repeats on its own then.
+ */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/** The animator duration scale's 0, followed while the app shows. */
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    fun read() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    var reduced by remember { mutableStateOf(read()) }
+    DisposableEffect(resolver) {
+        val watch = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduced = read()
+            }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, watch)
+        onDispose { resolver.unregisterContentObserver(watch) }
+    }
+    return reduced
 }
 
 private val Type = Typography(
@@ -146,14 +217,14 @@ fun BonfireTheme(content: @Composable () -> Unit) {
         surfaceContainerLowest = p.card, surfaceContainerLow = p.card, surfaceContainer = p.card,
         surfaceContainerHigh = p.card, surfaceContainerHighest = p.well, surfaceBright = p.card,
         outline = p.textTertiary, outlineVariant = p.separator,
-        error = StatePalette.needsYou.dot,
+        error = p.danger,
     )
     val shapes = Shapes(
         extraSmall = RoundedCornerShape(Radius.badge), small = RoundedCornerShape(Radius.control),
         medium = RoundedCornerShape(Radius.card), large = RoundedCornerShape(Radius.panel),
         extraLarge = RoundedCornerShape(Radius.panel),
     )
-    CompositionLocalProvider(LocalPalette provides p) {
+    CompositionLocalProvider(LocalPalette provides p, LocalReducedMotion provides rememberReducedMotion()) {
         MaterialTheme(colorScheme = scheme, typography = Type, shapes = shapes) {
             Surface(color = p.page, contentColor = p.text, content = content)
         }

@@ -1,5 +1,6 @@
 package app.bonfire.live
 
+import app.bonfire.ui.stateCounts
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,6 +15,8 @@ import app.bonfire.MainActivity
 import app.bonfire.R
 import app.bonfire.push.Notifier
 import app.bonfire.ui.agentLabel
+import app.bonfire.ui.theme.Ember
+import androidx.compose.ui.graphics.toArgb
 
 /**
  * One ongoing notification for the whole phone (docs/m4.md): what needs
@@ -29,7 +32,7 @@ object LiveNotification {
     private const val PREFS = "live"
 
     fun channel() = NotificationChannel(CHANNEL, "常驻状态", NotificationManager.IMPORTANCE_DEFAULT).apply {
-        description = "哪些在等你、哪些在干活，一直显示在通知栏和状态栏"
+        description = "需要你、工作中的会话，一直显示在通知栏和状态栏"
         // It changes all the time; only the cards' own notifications make a sound.
         setSound(null, null)
         enableVibration(false)
@@ -68,7 +71,7 @@ object LiveNotification {
         val head = o.top.first()
         val b = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xFFF2A541.toInt())
+            .setColor(Ember.toArgb())
             .setContentTitle(head.title.ifBlank { "Bonfire" })
             .setContentText(headline(head))
             .setOngoing(true)
@@ -115,15 +118,14 @@ object LiveNotification {
         else -> "完成未看"
     }
 
-    /** "1 个需要你 · 2 个在工作 · 3 个做完未看". */
-    fun counts(o: Overall) = listOf(o.needsYou to "个需要你", o.working to "个在工作", o.unread to "个做完未看")
-        .filter { it.first > 0 }.joinToString(" · ") { "${it.first} ${it.second}" }.ifEmpty { "都安静" }
+    /** "1 个需要你 · 2 个工作中 · 3 个完成未看". */
+    fun counts(o: Overall) = stateCounts(o.needsYou, o.working, o.unread).ifEmpty { "都安静" }
 
     /** What the most pressing session is about. */
     private fun headline(e: SummaryEntry) = when (e.state) {
         "needs_you" -> if (e.text.isBlank()) "需要你" else "需要你：${e.text}"
         "working" -> listOf("工作中", agentLabel(e.agent), e.machine).filter { it.isNotBlank() }.joinToString(" · ")
-        else -> if (e.text.isBlank()) "做完了" else "做完了：${e.text}"
+        else -> if (e.text.isBlank()) "完成未看" else "完成未看：${e.text}"
     }
 
     /** One session in the expanded list. */

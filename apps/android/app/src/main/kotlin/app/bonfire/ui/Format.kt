@@ -15,6 +15,11 @@ fun stateLabel(s: SessionState): String = when (s) {
     else -> "未知"
 }
 
+/** How many need you, work, finished unseen: "1 个需要你 · 2 个工作中 · 1 个完成未看"; none left out, "" for none at all. */
+fun stateCounts(needsYou: Int, working: Int, unread: Int): String =
+    listOf(needsYou to "需要你", working to "工作中", unread to "完成未看")
+        .filter { it.first > 0 }.joinToString(" · ") { "${it.first} 个${it.second}" }
+
 fun cardKind(ix: Interaction): String = when {
     ix.question != null -> "提问"
     ix.plan != null -> "计划审批"

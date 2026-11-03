@@ -1,5 +1,9 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,12 +39,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,7 +106,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
     val p = palette
     Panel(Modifier.fillMaxWidth(), border = StatePalette.needsYou.dot.copy(alpha = 0.28f)) {
         Column(Modifier.padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l - Space.xxs)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 CardIconTile(ix, 28.dp)
                 Text(cardTitle(ix, agent), style = MaterialTheme.typography.titleSmall)
             }
@@ -110,7 +116,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 Text(pm.tool_name, style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
                 Text(
                     pm.summary.ifBlank { pm.input }, style = Mono, maxLines = 10, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m + Space.xxs),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
                 )
                 if (pm.reason.isNotBlank()) {
                     Text(pm.reason, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
@@ -123,16 +129,16 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 }
                 // Each way to allow on its own row, with what it lets through.
                 val grants = permissionGrants(pm)
-                OptionBox(listOf(OptionRow("允许", "")) + grants.map { OptionRow(grantLabel(it.scope), it.note) }, picked = emptySet(), enabled = !busy) { i ->
+                OptionBox(listOf(OptionRow("允许", "")) + grants.map { OptionRow(grantLabel(it.scope), it.note) }, picked = emptySet(), enabled = !busy, pick = Pick.ACTION) { i ->
                     val scope = if (i == 0) PermissionScope.PERMISSION_SCOPE_ONCE else grants[i - 1].scope
                     answer(Resolution(permission = PermissionDecision(allow = true, scope = scope)))
                 }
                 // One field for the reason; the button says whether it goes along.
                 var reason by remember(ix.id) { mutableStateOf("") }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    WellField(reason, { reason = it }, "拒绝的理由（可选）", Modifier.weight(1f), enabled = !busy)
+                    WellField(reason, { reason = it }, "拒绝的理由（可选）", Modifier.weight(1f))
                     Capsule(
-                        if (reason.isBlank()) "拒绝" else "拒绝并说明",
+                        if (reason.isBlank()) "拒绝这个操作" else "拒绝并说明理由",
                         { answer(Resolution(permission = PermissionDecision(allow = false, message = reason.trim()))) },
                         enabled = !busy,
                     )
@@ -145,36 +151,42 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                     Text(
                         d.detail, style = Mono, color = p.textSecondary,
                         modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).clip(RoundedCornerShape(Radius.control)).background(p.well)
-                            .verticalScroll(rememberScrollState()).padding(Space.m + Space.xxs),
+                            .verticalScroll(rememberScrollState()).padding(Space.m),
                     )
                 }
                 val typeIn = d.options.firstOrNull { it.kind == "type_something" }
-                OptionBox(d.options.filter { it.kind != "type_something" }.map { OptionRow(it.label, it.detail) }, picked = emptySet(), enabled = !busy) { i ->
+                OptionBox(d.options.filter { it.kind != "type_something" }.map { OptionRow(it.label, it.detail) }, picked = emptySet(), enabled = !busy, pick = Pick.ACTION) { i ->
                     val o = d.options.filter { it.kind != "type_something" }[i]
                     answer(Resolution(dialog = DialogChoice(option_key = o.key, rev = d.rev)))
                 }
                 if (typeIn != null) {
                     var typed by remember(ix.id) { mutableStateOf("") }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                        WellField(typed, { typed = it }, typeIn.label, Modifier.weight(1f), secret = d.secret, enabled = !busy)
-                        Capsule("发送", { answer(Resolution(dialog = DialogChoice(option_key = typeIn.key, text = typed, rev = d.rev))) },
-                            emphasized = true, enabled = !busy && typed.isNotBlank())
+                        WellField(typed, { typed = it }, typeIn.label, Modifier.weight(1f), secret = d.secret)
+                        SendKey("发送回答", enabled = typed.isNotBlank(), busy = busy, quiet = true, onClick = {
+                            answer(Resolution(dialog = DialogChoice(option_key = typeIn.key, text = typed, rev = d.rev)))
+                        })
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "交给电脑处理", style = MaterialTheme.typography.bodySmall, color = p.textTertiary,
-                    modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(enabled = !busy) { answer(Resolution(hand_back = HandBack())) }
-                        .padding(vertical = Space.xs),
-                )
-            }
+            // A way out, quieter than the answers: a text button in secondary grey (docs/ui-guidelines.md 4.4).
+            TextButton(
+                { answer(Resolution(hand_back = HandBack())) }, enabled = !busy, contentPadding = PaddingValues(horizontal = Space.xs),
+                colors = ButtonDefaults.textButtonColors(contentColor = p.textSecondary),
+            ) { Text("交给电脑处理", style = MaterialTheme.typography.bodySmall) }
+            // On the card it was for, which stays as it was to answer again (docs/ui-guidelines.md 5.7).
             AnimatedVisibility(error != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                Text(error.orEmpty(), color = StatePalette.needsYou.text(), style = MaterialTheme.typography.bodySmall)
+                NoticeLine(error.orEmpty(), NoticeKind.ERROR, filled = false)
             }
         }
     }
 }
+
+/** Where an option's words start: its padding, the numbered circle and the gap after it. */
+private val OptionText = Space.l + 24.dp + Space.l
+
+/** What tapping an option does: answers at once, or picks one or several before an answer goes. */
+private enum class Pick { ACTION, ONE, SEVERAL }
 
 /** One choice: what it says, an optional line under it, and what choosing it looks like. */
 private data class OptionRow(val label: String, val detail: String, val preview: String = "")
@@ -187,7 +199,7 @@ private data class OptionRow(val label: String, val detail: String, val preview:
  */
 @Composable
 private fun OptionBox(
-    options: List<OptionRow>, picked: Set<Int>, enabled: Boolean,
+    options: List<OptionRow>, picked: Set<Int>, enabled: Boolean, pick: Pick,
     // Rows a thumb hits easily: for questions taken one at a time.
     tall: Boolean = false,
     // The option whose preview shows.
@@ -197,12 +209,20 @@ private fun OptionBox(
     val p = palette
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well)) {
         options.forEachIndexed { i, o ->
-            if (i > 0) Hairline(start = 46.dp)
+            if (i > 0) Hairline(start = OptionText)
             val on = i in picked
             val circle by animateColorAsState(if (on) p.ink else p.chip, Motion.snappy(), label = "pick")
             Row(
-                Modifier.fillMaxWidth().heightIn(min = if (tall) 56.dp else 0.dp).clickable(enabled = enabled) { onPick(i) }
-                    .padding(horizontal = Space.l, vertical = if (tall) Space.l else Space.m + Space.xxs),
+                // A screen reader hears a picked one as picked: a radio button or a check box (10.2).
+                Modifier.fillMaxWidth().heightIn(min = if (tall) 56.dp else 48.dp)
+                    .then(
+                        when (pick) {
+                            Pick.ACTION -> Modifier.clickable(enabled = enabled, role = Role.Button) { onPick(i) }
+                            Pick.ONE -> Modifier.selectable(on, enabled = enabled, role = Role.RadioButton) { onPick(i) }
+                            Pick.SEVERAL -> Modifier.toggleable(on, enabled = enabled, role = Role.Checkbox) { onPick(i) }
+                        },
+                    )
+                    .padding(horizontal = Space.l, vertical = if (tall) Space.l else Space.m),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(24.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) {
@@ -212,7 +232,7 @@ private fun OptionBox(
                         Text("${i + 1}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
                     }
                 }
-                Spacer(Modifier.width(Space.l - Space.xxs))
+                Spacer(Modifier.width(Space.l))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         val rec = isRecommended(o.label)
@@ -222,15 +242,15 @@ private fun OptionBox(
                     if (o.detail.isNotBlank()) Text(o.detail, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
                 if (o.preview.isNotEmpty() && previewing != i) {
-                    Icon(Icons.Rounded.Visibility, "有预览", tint = p.textTertiary, modifier = Modifier.padding(start = Space.s).size(16.dp))
+                    Icon(Icons.Rounded.Preview, "有预览", tint = p.textTertiary, modifier = Modifier.padding(start = Space.s).size(16.dp))
                 }
             }
             AnimatedVisibility(previewing == i && o.preview.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                PreviewBox(o.preview, Modifier.padding(start = 46.dp, end = Space.l, bottom = Space.l))
+                PreviewBox(o.preview, Modifier.padding(start = OptionText, end = Space.l, bottom = Space.l))
             }
         }
         footer?.let {
-            if (options.isNotEmpty()) Hairline(start = 46.dp)
+            if (options.isNotEmpty()) Hairline(start = OptionText)
             it()
         }
     }
@@ -244,7 +264,7 @@ private fun OptionBox(
 private fun PreviewBox(text: String, modifier: Modifier = Modifier) {
     val p = palette
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.card).horizontalScroll(rememberScrollState())) {
-        Text(text, style = Mono, softWrap = false, color = p.text, modifier = Modifier.padding(Space.m + Space.xxs))
+        Text(text, style = Mono, softWrap = false, color = p.text, modifier = Modifier.padding(Space.m))
     }
 }
 
@@ -283,7 +303,7 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
     if (paged) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             if (page > 0) {
-                IconButton({ page-- }, enabled = !busy, modifier = Modifier.size(28.dp)) {
+                IconButton({ page-- }, enabled = !busy) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "上一题", modifier = Modifier.size(18.dp))
                 }
             }
@@ -332,18 +352,19 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
             val chosen = order.indices.filter { q.options[order[it]].label in picked[i] }.toSet()
             val previews = hasPreviews(q)
             OptionBox(
-                order.map { OptionRow(q.options[it].label, q.options[it].description, q.options[it].preview) }, chosen, enabled = !busy, tall = paged,
+                order.map { OptionRow(q.options[it].label, q.options[it].description, q.options[it].preview) }, chosen, enabled = !busy,
+                pick = if (q.multi_select) Pick.SEVERAL else Pick.ONE, tall = paged,
                 previewing = peek[i].value?.let { order.indexOf(it) }?.takeIf { it >= 0 },
                 footer = {
                     // "Something else": a row that turns into a field. With
                     // previews the words are a note on the chosen option.
                     if (writing[i].value) {
-                        WellField(texts[i].value, { texts[i].value = it }, if (notesOnly(q)) "备注，跟着选的那项一起发" else "自己写答案", Modifier.padding(Space.s), enabled = !busy)
+                        WellField(texts[i].value, { texts[i].value = it }, if (notesOnly(q)) "备注，跟着选的那项一起发" else "自己写答案", Modifier.padding(Space.s))
                     } else {
                         Text(
                             if (notesOnly(q)) "加一句备注…" else "其他回答…", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
                             modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { writing[i].value = true }
-                                .padding(start = 46.dp, top = Space.m + Space.xxs, bottom = Space.m + Space.xxs),
+                                .padding(start = OptionText, top = Space.l, bottom = Space.l),
                         )
                     }
                 },
@@ -373,12 +394,12 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
     }
     when {
         !paged -> if (!oneTap || texts[0].value.isNotBlank()) {
-            Capsule("提交回答", { onSubmit(resolution()) }, emphasized = true, enabled = answered(0) && !busy, busy = busy)
+            Capsule("提交回答", { onSubmit(resolution()) }, enabled = answered(0) && !busy, busy = busy)
         }
         page < questions.size ->
-            Capsule(if (page == questions.size - 1) "看一下再提交" else "继续", { page++ }, emphasized = true, enabled = answered(page) && !busy)
+            Capsule(if (page == questions.size - 1) "看一下再提交" else "继续", { page++ }, enabled = answered(page) && !busy)
         else ->
-            Capsule("提交回答", { onSubmit(resolution()) }, emphasized = true, enabled = questions.indices.all(::answered) && !busy, busy = busy)
+            Capsule("提交回答", { onSubmit(resolution()) }, enabled = questions.indices.all(::answered) && !busy, busy = busy)
     }
 }
 
@@ -390,7 +411,7 @@ private fun Summary(questions: List<Question>, answer: (Int) -> List<String>, en
         questions.forEachIndexed { i, q ->
             if (i > 0) Hairline(start = Space.l)
             Row(
-                Modifier.fillMaxWidth().clickable(enabled = enabled) { onEdit(i) }.padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
+                Modifier.fillMaxWidth().clickable(enabled = enabled) { onEdit(i) }.padding(horizontal = Space.l, vertical = Space.l),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
@@ -415,11 +436,11 @@ private fun PlanForm(plan: String, busy: Boolean, onSubmit: (Resolution) -> Unit
     }
     var feedback by remember(plan) { mutableStateOf("") }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        Capsule("批准，自动接受编辑", { onSubmit(Resolution(plan = PlanDecision(approve = true, mode = PlanMode.PLAN_MODE_ACCEPT_EDITS))) }, emphasized = true, enabled = !busy)
+        Capsule("批准，自动接受编辑", { onSubmit(Resolution(plan = PlanDecision(approve = true, mode = PlanMode.PLAN_MODE_ACCEPT_EDITS))) }, enabled = !busy)
         Capsule("批准，逐个确认", { onSubmit(Resolution(plan = PlanDecision(approve = true, mode = PlanMode.PLAN_MODE_DEFAULT))) }, enabled = !busy)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-        WellField(feedback, { feedback = it }, "打回的意见", Modifier.weight(1f), enabled = !busy)
-        Capsule("打回", { onSubmit(Resolution(plan = PlanDecision(approve = false, feedback = feedback))) }, enabled = !busy && feedback.isNotBlank())
+        WellField(feedback, { feedback = it }, "打回的意见", Modifier.weight(1f))
+        Capsule("打回计划", { onSubmit(Resolution(plan = PlanDecision(approve = false, feedback = feedback))) }, enabled = !busy && feedback.isNotBlank())
     }
 }

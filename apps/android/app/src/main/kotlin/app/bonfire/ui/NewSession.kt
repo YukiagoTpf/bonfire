@@ -1,5 +1,7 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -28,8 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -61,7 +59,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -79,7 +76,6 @@ import app.bonfire.net.HubError
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import bonfire.v1.EnvStatus
@@ -241,7 +237,10 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                 Icon(Icons.Rounded.LocalFireDepartment, null, tint = p.textTertiary, modifier = Modifier.size(48.dp))
                 when {
                     busy -> Text("正在启动，可能要几十秒……", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
-                    places.isEmpty() -> Text("没有在线的机器", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
+                    places.isEmpty() -> Text(
+                        "没有在线的电脑。在电脑上运行 bonfire，或者去「电脑」看看哪台连不上", style = MaterialTheme.typography.bodyMedium,
+                        color = p.textSecondary, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = Space.xxl),
+                    )
                 }
             }
         }
@@ -251,10 +250,10 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             AnimatedVisibility(error != null, enter = fadeIn(), exit = fadeOut()) {
-                Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(), modifier = Modifier.padding(horizontal = Space.s))
+                NoticeLine("没读到这台电脑上的 agent：" + error.orEmpty(), NoticeKind.ERROR)
             }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.panel)).background(p.card)) {
-                PickRow(Icons.Rounded.Computer, place?.label ?: "选择机器", placeholder = place == null, enabled = !busy && places.isNotEmpty()) { close ->
+                PickRow(Icons.Rounded.Computer, place?.label ?: "选择电脑", placeholder = place == null, enabled = !busy && places.isNotEmpty()) { close ->
                     for (pl in places) Choice(pl.label, on = pl.key == placeKey) { close(); placeKey = pl.key }
                 }
                 HorizontalDivider(color = p.separator, modifier = Modifier.padding(start = 54.dp))
@@ -283,7 +282,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                 HorizontalDivider(color = p.separator, modifier = Modifier.padding(start = 54.dp))
                 val l = launchers.firstOrNull { it.name == launcher }
                 PickRow(
-                    Icons.Rounded.AutoAwesome, l?.let(::launcherName) ?: if (place == null) "选择 agent" else "正在读取…",
+                    Icons.Rounded.SmartToy, l?.let(::launcherName) ?: if (place == null) "选择 agent" else "正在读这台电脑上的 agent…",
                     placeholder = l == null, enabled = !busy && launchers.isNotEmpty(),
                 ) { close ->
                     for (x in launchers) Choice(launcherName(x), on = x.name == launcher) { close(); launcher = x.name }
@@ -291,7 +290,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             }
             if (launcher != null) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    OptionChip(Icons.Rounded.Memory, if (model.isEmpty()) "Model" else modelName(model), chosen = model.isNotEmpty(), enabled = !busy) { close ->
+                    OptionChip(Icons.Rounded.Memory, if (model.isEmpty()) "模型" else modelName(model), chosen = model.isNotEmpty(), enabled = !busy) { close ->
                         Choice("默认", "电脑上的设置", on = model.isEmpty()) { close(); pickModel("") }
                         HorizontalDivider(color = p.separator)
                         for (m in models) Choice(modelName(m.label), m.description, on = m.label == model) { close(); pickModel(m.label) }
@@ -301,7 +300,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                             onClick = { close(); typingModel = model },
                         )
                     }
-                    OptionChip(Icons.Rounded.Psychology, effort.ifEmpty { "Effort" }, chosen = effort.isNotEmpty(), enabled = !busy) { close ->
+                    OptionChip(Icons.Rounded.Psychology, effort.ifEmpty { "强度" }, chosen = effort.isNotEmpty(), enabled = !busy) { close ->
                         Choice("默认", "电脑上的设置", on = effort.isEmpty()) { close(); effort = "" }
                         HorizontalDivider(color = p.separator)
                         for (level in efforts) Choice(level, effortHint(level), on = level == effort) { close(); effort = level }
@@ -309,8 +308,8 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                     val modes = startPermissionModes(agent)
                     if (modes.isNotEmpty()) {
                         val pm = permission(agent, mode)
-                        OptionChip(pm?.icon ?: Icons.Rounded.PanTool, pm?.name ?: "Permissions", chosen = pm != null, enabled = !busy,
-                            tint = if (pm?.loud == true) p.ember else null) { close ->
+                        OptionChip(pm?.icon ?: Icons.Rounded.PanTool, pm?.name ?: "权限", chosen = pm != null, enabled = !busy,
+                            tint = if (pm?.loud == true) p.warning else null) { close ->
                             Choice("默认", "电脑上的设置", on = mode.isEmpty()) { close(); mode = "" }
                             HorizontalDivider(color = p.separator)
                             for (m in modes) {
@@ -323,8 +322,8 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Bottom) {
                 Box(
-                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
-                        .padding(horizontal = Space.xl, vertical = 10.dp),
+                    Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
+                        .padding(horizontal = Space.xl, vertical = Space.m),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (prompt.isEmpty()) Text("输入首条消息", style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1)
@@ -335,17 +334,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                         modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
                     )
                 }
-                Box(
-                    Modifier.size(44.dp).alpha(if (canStart || busy) 1f else 0.4f).clip(CircleShape).background(p.ink)
-                        .clickable(enabled = canStart) { start() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
-                    } else {
-                        Icon(Icons.Rounded.ArrowUpward, "发送", tint = p.onInk, modifier = Modifier.size(22.dp))
-                    }
-                }
+                SendKey("发送首条消息", enabled = canStart, onClick = ::start, busy = busy)
             }
         }
     }
@@ -357,7 +346,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
         TypeIn("项目目录", "电脑上的完整路径", draft, "/home/me/project", onDone = { cwd = it.trim(); typingDir = null }, onDismiss = { typingDir = null })
     }
     typingModel?.let { draft ->
-        TypeIn("Model", "agent 认得的模型名字", draft, "model", onDone = { pickModel(it.trim()); typingModel = null }, onDismiss = { typingModel = null })
+        TypeIn("模型", "agent 认得的模型名字", draft, "模型名字", onDone = { pickModel(it.trim()); typingModel = null }, onDismiss = { typingModel = null })
     }
 }
 

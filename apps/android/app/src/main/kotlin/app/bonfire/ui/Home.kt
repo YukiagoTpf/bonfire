@@ -1,5 +1,14 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -27,7 +36,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PushPin
@@ -37,6 +45,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
@@ -94,22 +103,22 @@ suspend fun answerCard(hubs: Hubs, hubId: String, ixId: String, r: Resolution): 
             val by = e.detail?.already_resolved?.resolved_by
             if (by?.device_id == "local") "已在电脑上处理" else "已在 ${by?.device_name ?: "别的设备"} 上回答"
         }
-        "prompt_changed" -> "屏幕上的内容变了，请看新的卡片"
+        "prompt_changed" -> "电脑上的提问变了，看新的那个再答"
         // Answered by keys on the computer's screen (docs/protocol.md §7.4).
         "refused" -> when (val r = e.detail?.refusal) {
             null -> e.message ?: e.code
             else -> when (r.refusal) {
-                Refusal.REFUSAL_NOT_CONFIRMED -> "电脑上的表单和卡片对不上，没交上去。可以再答一次，或者去电脑上答"
-                Refusal.REFUSAL_INPUT_DRAFT -> "电脑上有人正在表单里打字"
+                Refusal.REFUSAL_NOT_CONFIRMED -> "电脑上的提问和这里对不上，没交上去。可以再答一次，或者去电脑上答"
+                Refusal.REFUSAL_INPUT_DRAFT -> "电脑上有人正在答这个提问，没交上去"
                 else -> refusalText(r)
             }
         }
-        "expired" -> "已经过期了"
-        "disconnected" -> "没连上 hub"
-        else -> e.message ?: e.code
+        "expired" -> "这个提问已经过期了"
+        "disconnected" -> "没连上 hub，没交上去。连上后再答一次"
+        else -> "没交上去：" + (e.message ?: e.code)
     }
 } catch (e: Exception) {
-    e.message ?: "出错了"
+    "没交上去，再答一次" + (e.message?.let { "（$it）" } ?: "")
 }
 
 /** Opens a session: hub id, "machine/env/session". */
@@ -119,6 +128,17 @@ typealias OpenSession = (String, String) -> Unit
 val RowPadH = 16.dp
 private val AvatarColumn = 44.dp
 val RowTextStart = RowPadH + AvatarColumn + 12.dp
+
+/**
+ * Whether rows are laid out for accessibility text sizes (docs/ui-guidelines.md 3.5): from a font scale
+ * of 1.5, the time and the state's dot leave the title's line for the start of the second, and the title
+ * may take two lines.
+ */
+fun stacksRowMeta(fontScale: Float): Boolean = fontScale >= 1.5f
+
+/** [stacksRowMeta] at the current font scale. */
+@Composable
+fun largeText(): Boolean = stacksRowMeta(LocalDensity.current.fontScale)
 
 /** The time now, a little stale: enough for "5 分钟前" and for when a hub went out of reach. */
 @Composable
@@ -201,9 +221,13 @@ fun doing(p: Placed): String = when {
     else -> ""
 }
 
-/** A row's second line (docs/layout.md §3.1): "项目 · agent · 电脑 · 正在做什么"; on a project's page, without the project. */
-fun rowLine(p: Placed, showProject: Boolean = true): String =
-    listOf(if (showProject) p.project else "", agentLabel(p.s.agent), p.machine, doing(p)).filter { it.isNotBlank() }.joinToString(" · ")
+/**
+ * A row's second line (docs/layout.md §3.1): "项目 · agent · 电脑 · 正在做什么"; without the project or the
+ * machine where the page or the group's title says it already (docs/ui-guidelines.md 0.4).
+ */
+fun rowLine(p: Placed, showProject: Boolean = true, showMachine: Boolean = true): String =
+    listOf(if (showProject) p.project else "", agentLabel(p.s.agent), if (showMachine) p.machine else "", doing(p))
+        .filter { it.isNotBlank() }.joinToString(" · ")
 
 /**
  * A session in a list: its avatar, its title with the time and the state's
@@ -216,7 +240,10 @@ fun rowLine(p: Placed, showProject: Boolean = true): String =
 @Composable
 fun SessionRow(
     p: Placed, now: Long, first: Boolean, last: Boolean, selected: Boolean = false, showProject: Boolean = true,
-    quiet: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit,
+    quiet: Boolean = false, modifier: Modifier = Modifier,
+    // Under a group title that says it already: the machine, 需要你 (docs/ui-guidelines.md 0.4).
+    showMachine: Boolean = true, showNeedsYou: Boolean = true,
+    onClick: () -> Unit,
 ) {
     val pal = palette
     val s = p.s
@@ -226,39 +253,50 @@ fun SessionRow(
     var menu by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().cardSlice(first, last, if (selected) pal.pressed else pal.card)
-            .combinedClickable(onLongClick = changeAvatar?.let { { menu = true } }, onClick = onClick),
+            .combinedClickable(
+                onClickLabel = "打开会话", onLongClickLabel = changeAvatar?.let { "换头像" },
+                onLongClick = changeAvatar?.let { { menu = true } }, onClick = onClick,
+            )
+            // The dot's colour, in words (docs/ui-guidelines.md 4.3, 10.2).
+            .semantics { stateDescription = stateLabel(state) },
     ) {
         if (!first) Hairline(start = RowTextStart)
-        Row(Modifier.padding(start = RowPadH, end = RowPadH, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.Top) {
-            Box(Modifier.width(AvatarColumn).padding(top = 1.dp)) {
+        Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.Top) {
+            Box(Modifier.width(AvatarColumn)) {
                 SessionFace(p.hubId, s, p.project, if (quiet) 34.dp else 40.dp)
                 if (changeAvatar != null) {
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, null) },
+                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
                             onClick = { menu = false; changeAvatar() },
                         )
                     }
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(Modifier.width(Space.l))
+            val large = largeText()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val loud = state == SessionState.SESSION_STATE_UNREAD || state == SessionState.SESSION_STATE_NEEDS_YOU
+                    // One weight for every title: Chinese shows no step between 600 and 700; the state says unread (3.2).
                     val dim = quiet || state == SessionState.SESSION_STATE_OFFLINE || p.stale
                     Text(
                         s.displayTitle(), style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (loud) FontWeight.Bold else FontWeight.Medium,
                         color = if (dim) pal.textSecondary else pal.text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                        maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(Space.m))
-                    Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = pal.textTertiary, maxLines = 1)
-                    Spacer(Modifier.width(Space.s))
-                    StateDot(state, 8.dp)
+                    if (!large) {
+                        Spacer(Modifier.width(Space.m))
+                        Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
+                        Spacer(Modifier.width(Space.s))
+                        StateDot(state, 8.dp)
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    if (state == SessionState.SESSION_STATE_NEEDS_YOU) {
+                MetaLine(large, Space.s) {
+                    if (large) {
+                        StateDot(state, 8.dp)
+                        Text(ago(s.updated_at_ms, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
+                    }
+                    if (state == SessionState.SESSION_STATE_NEEDS_YOU && showNeedsYou) {
                         Text(
                             "需要你" + if (s.pending_interactions > 1) " ${s.pending_interactions}" else "",
                             style = MaterialTheme.typography.labelMedium, color = StatePalette.needsYou.text(), maxLines = 1,
@@ -269,8 +307,9 @@ fun SessionRow(
                         Text("草稿", style = MaterialTheme.typography.labelSmall, color = pal.ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Text(
-                        rowLine(p, showProject), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        rowLine(p, showProject, showMachine), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary,
+                        // Wrapping, it takes a line of its own rather than a share of one.
+                        maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = if (large) Modifier else Modifier.weight(1f, fill = false),
                     )
                 }
                 // Done and not seen: how it ended.
@@ -282,15 +321,36 @@ fun SessionRow(
     }
 }
 
+/**
+ * A row's second line: side by side; at accessibility sizes the parts wrap whole onto further lines
+ * rather than squeeze one another (docs/ui-guidelines.md 3.5).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MetaLine(large: Boolean, gap: Dp, content: @Composable RowScope.() -> Unit) {
+    if (large) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(Space.xxs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) { content() }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) { content() }
+    }
+}
+
 /** How many need you, work, wait unread: a dot and a number each, in the state's colours; none for 0. */
 @Composable
 fun StateCounts(needsYou: Int, working: Int, unread: Int) {
     // Nothing at all, so that what stands beside it keeps no gap for it.
     if (needsYou <= 0 && working <= 0 && unread <= 0) return
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    // Coloured numbers, read out in words (docs/ui-guidelines.md 4.3).
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = stateCounts(needsYou, working, unread) },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
         for ((n, tone) in listOf(needsYou to StatePalette.needsYou, working to StatePalette.working, unread to StatePalette.unread)) {
             if (n <= 0) continue
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(tone.dot))
                 Text("$n", style = MaterialTheme.typography.labelSmall, color = tone.text(), fontWeight = FontWeight.SemiBold)
             }
@@ -313,30 +373,38 @@ fun ProjectRow(
     var menu by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().cardSlice(first, last, if (selected) pal.pressed else pal.card)
-            .combinedClickable(onLongClick = onPin?.let { { menu = true } }, onClick = onClick),
+            .combinedClickable(
+                onClickLabel = "打开项目", onLongClickLabel = onPin?.let { if (pinned) "取消置顶" else "置顶" },
+                onLongClick = onPin?.let { { menu = true } }, onClick = onClick,
+            ),
     ) {
         if (!first) Hairline(start = RowTextStart)
-        Row(Modifier.padding(start = RowPadH, end = RowPadH, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(AvatarColumn)) { ProjectAvatar(project.name, 40.dp) }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(Modifier.width(Space.l))
+            val large = largeText()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(project.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Text(project.name, style = MaterialTheme.typography.titleSmall, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false))
                         if (pinned) {
                             Spacer(Modifier.width(Space.xs))
                             Icon(Icons.Rounded.PushPin, "已置顶", tint = pal.textTertiary, modifier = Modifier.size(13.dp))
                         }
                     }
-                    Spacer(Modifier.width(Space.m))
-                    Text(ago(project.lastActive, now), style = MaterialTheme.typography.labelSmall, color = pal.textTertiary, maxLines = 1)
+                    if (!large) {
+                        Spacer(Modifier.width(Space.m))
+                        Text(ago(project.lastActive, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                MetaLine(large, Space.m) {
+                    if (large) Text(ago(project.lastActive, now), style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1)
                     StateCounts(project.needsYou, project.working, project.unread)
                     Text(
                         ((if (showMachines) project.machines else emptyList()) + "${project.sessions.size} 个会话").joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall, color = pal.textSecondary, maxLines = if (large) 2 else 1,
+                        overflow = TextOverflow.Ellipsis, modifier = if (large) Modifier else Modifier.weight(1f, fill = false),
                     )
                 }
             }
@@ -364,9 +432,9 @@ fun ActionRow(
     val p = palette
     Column(modifier.fillMaxWidth().cardSlice(first, last, p.card).clickable(onClick = onClick)) {
         if (!first) Hairline(start = RowPadH + 32.dp)
-        Row(Modifier.padding(horizontal = RowPadH).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = RowPadH).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint ?: p.textSecondary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
         }
@@ -400,36 +468,46 @@ fun hubBanner(h: HubState): String? {
     }
 }
 
+/** What needs doing about a hub, as a warning line (docs/ui-guidelines.md 4.6, 5.10). */
 @Composable
 fun Banner(text: String, modifier: Modifier = Modifier) {
-    val tone = StatePalette.working
-    Text(
-        text, style = MaterialTheme.typography.bodySmall, color = tone.text(),
-        modifier = modifier.padding(top = Space.m).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(tone.dot.copy(alpha = 0.14f)).padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
-    )
+    NoticeLine(text, NoticeKind.WARNING, modifier.padding(top = Space.m))
+}
+
+/** A hub's connection, as a few words and how its dot looks. */
+enum class HubLight { CONNECTED, CONNECTING, AWAY, REJECTED }
+
+/**
+ * A hub's connection, as a dot and a few words: connected, connecting, out
+ * of reach (with when the cache is from), turned away (docs/ui-polish.md §4, F16).
+ */
+fun hubStatus(h: HubState, now: Long): Pair<HubLight, String> = when (h.status) {
+    is LinkStatus.Online -> HubLight.CONNECTED to "已连接"
+    is LinkStatus.Rejected -> HubLight.REJECTED to "被 hub 拒绝了"
+    is LinkStatus.Offline -> if (h.stale(now)) {
+        HubLight.AWAY to (if (h.heardAt > 0) "连不上，显示的是 ${cacheTime(h.heardAt, now)} 的缓存" else "连不上")
+    } else {
+        HubLight.CONNECTING to "正在连接"
+    }
+    else -> HubLight.CONNECTING to "正在连接"
 }
 
 /**
- * A hub's connection, as a dot and a few words: green connected, amber
- * connecting, grey out of reach (with when the cache is from), red turned
- * away (docs/ui-polish.md §4, F16).
+ * The dot of a hub's connection: plain greys and ink, the words say which; only turned away is red, as an
+ * error. Never a session state's colours (docs/ui-guidelines.md 4.3).
  */
-fun hubStatus(h: HubState, now: Long): Pair<Color, String> = when (h.status) {
-    is LinkStatus.Online -> StatePalette.unread.dot to "已连接"
-    is LinkStatus.Rejected -> StatePalette.needsYou.dot to "被 hub 拒绝了"
-    is LinkStatus.Offline -> if (h.stale(now)) {
-        StatePalette.offline.dot to (if (h.heardAt > 0) "连不上，显示的是 ${cacheTime(h.heardAt, now)} 的缓存" else "连不上")
-    } else {
-        StatePalette.working.dot to "正在连接"
-    }
-    else -> StatePalette.working.dot to "正在连接"
+@Composable
+fun HubLight.color(): Color = when (this) {
+    HubLight.CONNECTED -> palette.text
+    HubLight.CONNECTING -> palette.textSecondary
+    HubLight.AWAY -> palette.textTertiary
+    HubLight.REJECTED -> palette.danger
 }
 
 /** When a cache is from: the time today, else the date too. */
 fun cacheTime(ms: Long, now: Long): String {
     val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
-    val pattern = if (day.format(java.util.Date(ms)) == day.format(java.util.Date(now))) "HH:mm" else "M月d日 HH:mm"
+    val pattern = if (day.format(java.util.Date(ms)) == day.format(java.util.Date(now))) "HH:mm" else "MM/dd HH:mm"
     return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(ms))
 }
 
@@ -442,7 +520,7 @@ fun SearchField(query: String, placeholder: String, modifier: Modifier = Modifie
         query = query, onQueryChange = onQuery, onSearch = {}, expanded = false, onExpandedChange = {},
         placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Rounded.Search, null) },
-        trailingIcon = { if (query.isNotEmpty()) Icon(Icons.Rounded.Close, "清除", Modifier.clip(CircleShape).clickable { onQuery("") }) },
+        trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Rounded.Close, "清除搜索") } },
         colors = SearchBarDefaults.inputFieldColors(focusedContainerColor = p.card, unfocusedContainerColor = p.card),
         modifier = modifier.fillMaxWidth().padding(top = Space.s, bottom = Space.s).clip(CircleShape),
     )

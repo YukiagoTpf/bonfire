@@ -141,8 +141,13 @@ fun ProjectsScreen(
                     if (showAll) projectRows("all", projects, now, pins, onProject, selectedProject)
                 } else if (states.any { it.fleet.machines.isNotEmpty() }) {
                     item(key = "none") {
-                        Text("还没有会话", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
-                            modifier = Modifier.animateItem().padding(vertical = Space.xxl).fillMaxWidth(), textAlign = TextAlign.Center)
+                        Column(
+                            Modifier.animateItem().padding(vertical = Space.xxl).fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.l),
+                        ) {
+                            Text("没有会话，项目会在会话开过以后出现", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary, textAlign = TextAlign.Center)
+                            actions.onNewSession?.let { start -> Capsule("新建会话", { start(NewSessionSeed()) }, emphasized = true) }
+                        }
                     }
                 }
             }
@@ -211,7 +216,7 @@ fun ProjectPage(
     val project = Projects.group(placed(states, now).filter { it.project == name }).firstOrNull()
     var showEnded by rememberSaveable(name) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    // Every place it has run that can start a session now, for "在 X 上开新会话".
+    // Every place it has run that can start a session now, for "在 X 上新建会话".
     val places = project?.sessions.orEmpty().map { Triple(it.hubId, it.s.ref?.machine_id.orEmpty(), it.s.ref?.env_id.orEmpty()) }.distinct()
         .mapNotNull { (hub, m, e) -> project?.let { pr -> projectSeed(pr, states, hub, m, e) }?.let { seed -> seed to placeLabel(states, hub, m, e) } }
     val seed = project?.let { projectSeed(it, states) }
@@ -232,11 +237,11 @@ fun ProjectPage(
                 RoundIcon(if (on) Icons.Rounded.PushPin else Icons.Outlined.PushPin, if (on) "取消置顶" else "置顶", { pins.toggle(name) },
                     tint = if (on) p.text else p.textSecondary)
                 if (onNewSession != null && places.size > 1) Box {
-                    RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
+                    RoundIcon(Icons.Rounded.MoreHoriz, "$name 的更多操作", { menu = true })
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
                         for ((s, label) in places) {
                             DropdownMenuItem(
-                                text = { Text("在 $label 上开新会话") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },
+                                text = { Text("在 $label 上新建会话") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },
                                 onClick = { menu = false; onNewSession(s) },
                             )
                         }
@@ -262,7 +267,7 @@ fun ProjectPage(
                 if (onNewSession != null && seed != null) {
                     item(key = "start") {
                         Row(Modifier.padding(top = Space.m, bottom = Space.xs)) {
-                            Capsule("在这个项目里开新会话", { onNewSession(seed) }, emphasized = true)
+                            Capsule("在这个项目里新建会话", { onNewSession(seed) }, emphasized = true)
                         }
                     }
                 }

@@ -18,6 +18,8 @@ import app.bonfire.live.LiveNotification
 import app.bonfire.ui.agentLabel
 import app.bonfire.ui.displayLabel
 import app.bonfire.ui.duration
+import app.bonfire.ui.theme.Ember
+import androidx.compose.ui.graphics.toArgb
 import bonfire.v1.Answer
 import bonfire.v1.Answers
 import bonfire.v1.DialogChoice
@@ -171,7 +173,7 @@ object Notifier {
     private fun base(ctx: Context, channel: String, hub: String, session: String, d: Map<String, String>) =
         NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xFFF2A541.toInt())
+            .setColor(Ember.toArgb())
             .setSubText(listOf(d["machine"].orEmpty(), d["agent"]?.let(::agentLabel).orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
             .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)

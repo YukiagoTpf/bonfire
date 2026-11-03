@@ -1,5 +1,7 @@
 package app.bonfire.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -25,12 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -63,7 +65,6 @@ import app.bonfire.data.shows
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import app.bonfire.update.UpdateState
@@ -98,13 +99,13 @@ private fun envLine(e: Env): String? {
 private fun canUpdate(h: HubState, m: Machine, now: Long) =
     h.account.role == "owner" && !h.stale(now) && m.online && m.updates_itself && m.latest_build > m.daemon_build
 
-/** Updates a machine and says how it went. */
+/** Updates a machine; says something only when it did not start: the row shows the new build (docs/ui-guidelines.md 5.6). */
 @Composable
 private fun rememberUpdate(hubs: Hubs): (String, String) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     return remember(hubs) {
-        { hubId, machineId -> scope.launch { Toast.makeText(context, hubs.updateMachine(hubId, machineId), Toast.LENGTH_LONG).show() } }
+        { hubId, machineId -> scope.launch { hubs.updateMachine(hubId, machineId)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } } }
     }
 }
 
@@ -131,7 +132,7 @@ fun MachinesScreen(
             onDismissRequest = { removing = null },
             title = { Text("移除 $name？") },
             text = { Text("这台设备不再连它，要重新配对才能再连上。") },
-            confirmButton = { TextButton(onClick = { removing = null; hubs.remove(h.account.hubId) }) { Text("移除 hub") } },
+            confirmButton = { DangerButton("移除 hub", { removing = null; hubs.remove(h.account.hubId) }) },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
@@ -141,7 +142,17 @@ fun MachinesScreen(
     val connected = states.any { it.status is LinkStatus.Online }
     val counts = placed(states, now).filter { !it.ended }.groupBy { "${it.hubId}|${it.s.ref?.machine_id}" }
 
-    Box(Modifier.fillMaxSize().background(p.page), contentAlignment = Alignment.TopCenter) {
+    // The indicator shows while the pull is under way; the hubs' titles then say how connecting goes.
+    var pulling by remember { mutableStateOf(false) }
+    LaunchedEffect(pulling) { pulling = false }
+    PullToRefreshBox(
+        isRefreshing = pulling,
+        onRefresh = {
+            pulling = true
+            for (h in states) if (h.status !is LinkStatus.Online) hubs.reconnect(h.account.hubId)
+        },
+        modifier = Modifier.fillMaxSize().background(p.page), contentAlignment = Alignment.TopCenter,
+    ) {
         LazyColumn(
             Modifier.widthIn(max = 720.dp).fillMaxSize().then(steady.watch),
             state = listState,
@@ -166,8 +177,8 @@ fun MachinesScreen(
                 if (machines.isEmpty()) {
                     item(key = "hub-empty-${h.account.hubId}") {
                         Text(
-                            "没有电脑", style = MaterialTheme.typography.bodySmall, color = p.textTertiary,
-                            modifier = Modifier.animateItem().fillMaxWidth().cardSlice(true, true, p.card).padding(RowPadH, 14.dp),
+                            "没有电脑", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                            modifier = Modifier.animateItem().fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.l),
                         )
                     }
                 }
@@ -216,7 +227,8 @@ fun MachinesScreen(
 
 /**
  * A hub above its machines: its name, a dot and words for its connection,
- * its address; a menu to reconnect it or remove it. With one hub, smaller.
+ * its address; one menu at the end, to reconnect it (first, while it is
+ * not connected) or remove it (docs/ui-guidelines.md 1.4). With one hub, smaller.
  */
 @Composable
 private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier = Modifier, onReconnect: () -> Unit, onRemove: () -> Unit) {
@@ -235,30 +247,22 @@ private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier
                     color = if (small) p.textSecondary else p.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+                Box(Modifier.size(7.dp).clip(CircleShape).background(dot.color()))
             }
             Text(line, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(hubAddress(h.account.url), style = Mono.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = p.textTertiary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (h.status !is LinkStatus.Online) {
-            RoundIcon(Icons.Rounded.Refresh, "重新连接", onReconnect, size = 36.dp)
-            Spacer(Modifier.width(Space.s))
-        }
         Box {
-            RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true }, size = 36.dp)
+            RoundIcon(Icons.Rounded.MoreHoriz, "${h.account.hubName.ifBlank { h.account.hubId }} 的更多操作", { menu = true })
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text(line) }, onClick = {}, enabled = false)
                 if (h.status !is LinkStatus.Online) {
                     DropdownMenuItem(
                         text = { Text("重新连接") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                         onClick = { menu = false; onReconnect() },
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text("移除 hub") }, leadingIcon = { Icon(Icons.Rounded.Remove, null) },
-                    onClick = { menu = false; onRemove() },
-                )
+                DangerMenuItem("移除 hub", Icons.Rounded.DeleteOutline) { menu = false; onRemove() }
             }
         }
     }
@@ -285,12 +289,12 @@ private fun MachineRow(
     var menu by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().cardSlice(first, last, if (selected) p.pressed else p.card)
-            .combinedClickable(onLongClick = { menu = true }, onClick = onClick),
+            .combinedClickable(onClickLabel = "打开电脑", onLongClickLabel = "看 build 和更新", onLongClick = { menu = true }, onClick = onClick),
     ) {
         if (!first) Hairline(start = RowPadH + 32.dp)
         Row(Modifier.padding(start = RowPadH, end = RowPadH - 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Computer, null, tint = if (on) p.text else p.textTertiary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     Text(m.name, style = MaterialTheme.typography.titleSmall, color = if (on) p.text else p.textSecondary, maxLines = 1,
@@ -304,7 +308,7 @@ private fun MachineRow(
                         }
                     }
                     if (!stale && !m.online) Tag("离线")
-                    if (!stale && m.isBehind()) Tag("旧版", color = StatePalette.working.text())
+                    if (!stale && m.isBehind()) Tag("旧版", color = p.warning)
                 }
                 val line = listOf(osName(m.os), if (m.daemon_build > 0) "build ${m.daemon_build}" else m.daemon_version, usageGlance(m.usage))
                     .filter { it.isNotBlank() }.joinToString(" · ")
@@ -313,7 +317,7 @@ private fun MachineRow(
                     for (e in envs) {
                         val l = envLine(e) ?: continue
                         Text(l, style = MaterialTheme.typography.labelSmall,
-                            color = if (e.status == EnvStatus.ENV_STATUS_ERROR) StatePalette.needsYou.text() else p.textTertiary, maxLines = 1,
+                            color = if (e.status == EnvStatus.ENV_STATUS_ERROR) p.danger else p.textSecondary, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -368,10 +372,11 @@ fun MachinePage(
             title = m?.name ?: machineId, onBack = onBack,
             subtitle = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    // Being on is said in words; the dot is plain, not a session state's colour (docs/ui-guidelines.md 4.3).
                     val (dot, word) = when {
-                        stale -> StatePalette.offline.dot to "连不上 hub"
-                        on -> StatePalette.unread.dot to "在线"
-                        else -> StatePalette.offline.dot to "离线"
+                        stale -> p.textTertiary to "连不上 hub"
+                        on -> p.text to "在线"
+                        else -> p.textTertiary to "离线"
                     }
                     Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
                     Text(listOfNotNull(word, m?.os?.let(::osName)?.takeIf { it.isNotBlank() }, m?.arch?.takeIf { it.isNotBlank() }).joinToString(" · "),
@@ -425,15 +430,9 @@ fun MachinePage(
                         }
                     }
                 }
-                item(key = "projects") {
-                    SectionHeader("项目") { if (!stale) StateCounts(n(SessionState.SESSION_STATE_NEEDS_YOU), n(SessionState.SESSION_STATE_WORKING), n(SessionState.SESSION_STATE_UNREAD)) }
-                }
-                if (projects.isEmpty()) {
-                    item(key = "no-projects") {
-                        Text(
-                            "没有会话", style = MaterialTheme.typography.bodySmall, color = p.textTertiary,
-                            modifier = Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(RowPadH, 14.dp),
-                        )
+                if (projects.isNotEmpty()) {
+                    item(key = "projects") {
+                        SectionHeader("项目") { if (!stale) StateCounts(n(SessionState.SESSION_STATE_NEEDS_YOU), n(SessionState.SESSION_STATE_WORKING), n(SessionState.SESSION_STATE_UNREAD)) }
                     }
                 }
                 projectRows("mp", projects, now, pins, onProject, null, showMachines = false)

@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -14,18 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -42,7 +33,6 @@ import app.bonfire.data.Hubs
 import app.bonfire.data.key
 import app.bonfire.net.HubError
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import bonfire.v1.Envelope
@@ -63,10 +53,11 @@ class Starting(val hubId: String, val request: StartSession, val agent: String, 
 
     /** Starts the session; on success returns its key, and sends what was typed meanwhile. */
     suspend fun run(hubs: Hubs, scope: CoroutineScope): String? {
-        val link = hubs.link(hubId) ?: run { error = "没有连上 hub"; return null }
+        error = null
+        val link = hubs.link(hubId) ?: run { error = "没连上 hub，连上后再试"; return null }
         return try {
             val ref = link.call(Envelope(start_session = request), timeoutMs = 90_000).session_summary?.ref
-                ?: run { error = "没启动起来"; return null }
+                ?: run { error = "hub 没有回复新会话，看看电脑上的 herdr 再试"; return null }
             val queued = extra.toList()
             scope.launch {
                 for (t in queued) {
@@ -83,7 +74,7 @@ class Starting(val hubId: String, val request: StartSession, val agent: String, 
 
 /** The page of a session being started. */
 @Composable
-fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onClose: () -> Unit) {
+fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onRetry: () -> Unit) {
     val p = palette
     var text by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().background(p.page).imePadding()) {
@@ -102,11 +93,8 @@ fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onClose: () -> Uni
         ) {
             val error = starting.error
             if (error != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Icon(Icons.Rounded.Warning, null, tint = StatePalette.needsYou.text(), modifier = Modifier.size(18.dp))
-                    Text(error, style = MaterialTheme.typography.bodyMedium, color = StatePalette.needsYou.text(), modifier = Modifier.weight(1f))
-                    TextButton(onClose) { Text("关闭") }
-                }
+                // Back leaves; the line only says what did not happen and offers to try again (docs/ui-guidelines.md 5.4).
+                NoticeLine("会话没启动：$error", NoticeKind.ERROR, onRetry = onRetry, retryLabel = "再启动一次")
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = p.textTertiary)
@@ -122,16 +110,11 @@ fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onClose: () -> Uni
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                     ),
                 )
-                FilledIconButton(
-                    onClick = {
-                        val t = text.trim()
-                        if (t.isNotEmpty()) starting.extra.add(t)
-                        text = ""
-                    },
-                    enabled = error == null && text.isNotBlank(), shape = CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = p.ink),
-                ) { Icon(Icons.Rounded.ArrowUpward, "发送") }
-                Spacer(Modifier.size(0.dp))
+                SendKey("发送消息", enabled = error == null && text.isNotBlank(), onClick = {
+                    val t = text.trim()
+                    if (t.isNotEmpty()) starting.extra.add(t)
+                    text = ""
+                })
             }
         }
     }

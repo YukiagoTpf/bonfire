@@ -36,7 +36,8 @@ import app.bonfire.ui.theme.palette
 import bonfire.v1.CommandOption
 import kotlinx.coroutines.delay
 
-private val RowHeight = 40.dp
+/** A row of the palettes: 48 dp, to hit (docs/ui-guidelines.md 2.1). */
+private val RowHeight = 48.dp
 
 /**
  * The agent's slash commands, for a message that starts with "/": those
@@ -57,7 +58,7 @@ fun CommandPalette(commands: List<CommandOption>?, query: String, modifier: Modi
         list.isNotEmpty() -> LazyColumn(box.heightIn(max = RowHeight * 6)) {
             items(list, key = { it.name }) { c ->
                 Row(
-                    Modifier.fillMaxWidth().height(RowHeight).clickable { onPick(c.name) }.padding(horizontal = Space.l),
+                    Modifier.fillMaxWidth().heightIn(min = RowHeight).clickable { onPick(c.name) }.padding(horizontal = Space.l),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
                 ) {
                     Text("/" + c.name, style = Mono, color = p.text, maxLines = 1)
@@ -89,7 +90,7 @@ fun FilePalette(model: SessionModel, query: String, modifier: Modifier = Modifie
         list.isNotEmpty() -> LazyColumn(box.heightIn(max = RowHeight * 6)) {
             items(list, key = { it }) { path ->
                 Row(
-                    Modifier.fillMaxWidth().height(RowHeight).clickable { onPick(path) }.padding(horizontal = Space.l),
+                    Modifier.fillMaxWidth().heightIn(min = RowHeight).clickable { onPick(path) }.padding(horizontal = Space.l),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))

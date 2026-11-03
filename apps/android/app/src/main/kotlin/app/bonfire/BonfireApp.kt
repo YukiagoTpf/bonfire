@@ -88,7 +88,7 @@ class BonfireApp : Application() {
             return "hub 不让连了"
         }
         val card = if (a.kind == "question") {
-            withTimeoutOrNull(CARD_WAIT) { hubs.interaction(a.hub, a.ix) } ?: return "这张卡片已经不在了"
+            withTimeoutOrNull(CARD_WAIT) { hubs.interaction(a.hub, a.ix) } ?: return "这个提问已经不在了"
         } else {
             null
         }

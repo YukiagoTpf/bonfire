@@ -1,5 +1,9 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -22,9 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -68,7 +69,6 @@ import kotlinx.coroutines.launch
 import app.bonfire.term.Color as TermColor
 import app.bonfire.ui.theme.text
 import app.bonfire.ui.theme.palette
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.Space
 
 private val TermBg = Color(0xFF1E1E1E)
@@ -154,10 +154,10 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?
                         Spacer(Modifier.width(Space.l))
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                     }
-                    if (driving) Capsule("放手", { model.release() })
+                    if (driving) RoundIcon(Icons.Rounded.KeyboardHide, "交还终端", { model.release() })
                 }
                 if (driving) {
                     KeyBar(model)
@@ -175,8 +175,8 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?
             subtitle = { Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary) },
             actions = {
                 when {
-                    driving -> Capsule("放手", { model.release() })
-                    canDrive -> Capsule("接管", takeOver, emphasized = true)
+                    driving -> RoundIcon(Icons.Rounded.KeyboardHide, "交还终端", { model.release() })
+                    canDrive -> RoundIcon(Icons.Rounded.Keyboard, "接管终端", takeOver)
                 }
             },
         )
@@ -190,7 +190,7 @@ private fun modeLabel(mode: TerminalMode, driver: String, reason: String): Strin
     TerminalMode.TERMINAL_MODE_CONTROL -> "接管中"
     TerminalMode.TERMINAL_MODE_BUSY -> "电脑上有程序占着"
     TerminalMode.TERMINAL_MODE_TAKEN -> if (reason == "program") "被电脑上的程序接管了" else "被 $driver 接管了"
-    TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台机器不支持终端流"
+    TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台电脑不支持终端流"
     TerminalMode.TERMINAL_MODE_ENDED -> "已结束"
     else -> "连接中"
 }
@@ -201,24 +201,23 @@ private fun Banner(mode: TerminalMode, reason: String, note: String?, onForce: (
         TerminalMode.TERMINAL_MODE_BUSY -> "电脑上有程序占着这个终端。现在是镜像。"
         TerminalMode.TERMINAL_MODE_ENDED -> when (reason) {
             "session_gone" -> "会话已经不在了。"
-            "env_offline" -> "那台机器离线了。"
+            "env_offline" -> "那台电脑离线了。"
             "lease_expired" -> "连接超时，终端已关闭。"
             else -> "终端已结束。"
         }
-        TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台机器上的 herdr 不支持终端流。"
+        TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台电脑上的 herdr 不支持终端流。"
         else -> note
     } ?: return
-    val tone = StatePalette.working
     Row(
-        Modifier.fillMaxWidth().background(tone.dot.copy(alpha = 0.14f)).padding(horizontal = Space.l, vertical = Space.s),
+        Modifier.fillMaxWidth().background(palette.card).padding(end = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = tone.text())
-        when (mode) {
-            TerminalMode.TERMINAL_MODE_BUSY -> Capsule("强制接管", onForce)
-            TerminalMode.TERMINAL_MODE_ENDED -> if (reason != "session_gone") Capsule("重新连接", onReopen)
-            else -> {}
-        }
+        NoticeLine(
+            text, if (mode == TerminalMode.TERMINAL_MODE_ENDED || mode == TerminalMode.TERMINAL_MODE_UNSUPPORTED) NoticeKind.INFO else NoticeKind.WARNING,
+            Modifier.weight(1f),
+            onRetry = if (mode == TerminalMode.TERMINAL_MODE_ENDED && reason != "session_gone") onReopen else null, retryLabel = "重新连接终端",
+        )
+        if (mode == TerminalMode.TERMINAL_MODE_BUSY) Capsule("强制接管", onForce)
     }
 }
 
@@ -354,18 +353,24 @@ private fun KeyBar(model: TerminalModel) {
     fun key(seq: String) = send(seq.toByteArray())
     Column(Modifier.fillMaxWidth().background(palette.page).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Capsule(if (ctrl == 2) "Ctrl 🔒" else "Ctrl", { ctrl = (ctrl + 1) % 3 }, emphasized = ctrl > 0)
-                for ((label, seq) in listOf(
-                    "Esc" to "\u001b", "Tab" to "\t", "⇧Tab" to "\u001b[Z", "↑" to "\u001b[A", "↓" to "\u001b[B",
-                    "←" to "\u001b[D", "→" to "\u001b[C", "↵" to "\r", "^C" to "\u0003", "⌫" to "\u007f",
+                // Locked shows a lock icon, not an emoji that may come out in colour (docs/ui-guidelines.md 1.10).
+                Capsule(
+                    "Ctrl", { ctrl = (ctrl + 1) % 3 }, emphasized = ctrl > 0, trailingIcon = if (ctrl == 2) Icons.Rounded.Lock else null,
+                    description = when (ctrl) { 1 -> "Ctrl，按下一个键"; 2 -> "Ctrl，已锁定"; else -> "Ctrl" },
+                )
+                // Symbols get names a screen reader can say (docs/ui-guidelines.md 10.1).
+                for ((label, seq, name) in listOf(
+                    Triple("Esc", "\u001b", "Esc"), Triple("Tab", "\t", "Tab"), Triple("⇧Tab", "\u001b[Z", "Shift Tab"),
+                    Triple("↑", "\u001b[A", "上"), Triple("↓", "\u001b[B", "下"), Triple("←", "\u001b[D", "左"), Triple("→", "\u001b[C", "右"),
+                    Triple("↵", "\r", "回车"), Triple("^C", "\u0003", "Ctrl C"), Triple("⌫", "\u007f", "退格"),
                 )) {
-                    Capsule(label, { key(seq) })
+                    Capsule(label, { key(seq) }, description = name)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 WellField(text, { text = it }, if (ctrl > 0) "Ctrl + 一个字母" else "输入，发送后按 ↵ 提交", Modifier.weight(1f))
-                RoundIcon(Icons.Rounded.ArrowUpward, "发送", container = palette.ink, tint = palette.onInk, onClick = {
-                    if (text.isEmpty()) return@RoundIcon
+                SendKey("发送到终端", enabled = text.isNotEmpty(), onClick = {
+                    if (text.isEmpty()) return@SendKey
                     if (ctrl > 0) {
                         // Ctrl+letter is the letter's code & 0x1F.
                         val c = text[0].lowercaseChar()

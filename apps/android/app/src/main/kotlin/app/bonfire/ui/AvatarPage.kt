@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,7 +86,6 @@ import app.bonfire.data.validFamily
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import bonfire.v1.Persona
@@ -145,7 +145,7 @@ fun EmojiSheet(p: Placed, onPick: (String) -> Unit, onDismiss: () -> Unit) {
             ) {
                 if (s.agent_emoji.isNotEmpty()) EmojiTile(s.agent_emoji, p.project, 36.dp) else ProjectAvatar(p.project, 36.dp)
                 Text("让 agent 挑", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                if (auto) Icon(Icons.Rounded.Check, "已选", tint = pal.text, modifier = Modifier.size(20.dp))
+                if (auto) Icon(Icons.Rounded.Check, null, tint = pal.text, modifier = Modifier.size(20.dp))
             }
             // Any other, from the keyboard's emoji; up here, where the keyboard leaves it in sight.
             var typed by remember { mutableStateOf("") }
@@ -153,8 +153,9 @@ fun EmojiSheet(p: Placed, onPick: (String) -> Unit, onDismiss: () -> Unit) {
             val ok = validEmoji(candidate)
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    WellField(typed, { typed = it }, "用键盘输入其它 emoji", Modifier.weight(1f))
-                    Capsule("换上", { pick(candidate) }, emphasized = ok, enabled = ok)
+                    // The keyboard's done key, or the check beside the field (docs/ui-guidelines.md 1.1).
+                    WellField(typed, { typed = it }, "用键盘输入其它 emoji", Modifier.weight(1f), onDone = { if (ok) pick(candidate) })
+                    IconButton({ pick(candidate) }, enabled = ok) { Icon(Icons.Rounded.Check, "用这个 emoji", tint = if (ok) pal.text else pal.textTertiary) }
                 }
                 if (candidate.isNotEmpty() && !ok) {
                     Text("只能是一个 emoji", style = MaterialTheme.typography.bodySmall, color = pal.textSecondary,
@@ -228,7 +229,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
         scope.launch {
             val r = runCatching { what() }
             busy.remove(k)
-            r.exceptionOrNull()?.let { snackbar.showSnackbar(it.message ?: "出错了") }
+            r.exceptionOrNull()?.let { snackbar.showSnackbar(it.message ?: "人设图没改成，再试一次") }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -247,14 +248,13 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
     deleting?.let { (h, family) ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("删掉 ${familyName(family)} 的人设图？") },
-            text = { Text("hub 上的图会删掉，连着这个 hub 的设备都不再显示。") },
+            title = { Text("删除 ${familyName(family)} 的人设图？") },
+            text = { Text("会删除 hub 上的图，连着这个 hub 的设备都不再显示。") },
             confirmButton = {
-                TextButton(onClick = {
+                DangerButton("删除图片", {
                     deleting = null
-                    val link = hubs.link(h.account.hubId) ?: return@TextButton
-                    run(h.account.hubId, family) { Personas.delete(link, family) }
-                }) { Text("删除图片") }
+                    hubs.link(h.account.hubId)?.let { link -> run(h.account.hubId, family) { Personas.delete(link, family) } }
+                })
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )
@@ -264,7 +264,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
         val family = name.trim().lowercase()
         AlertDialog(
             onDismissRequest = { naming = null },
-            title = { Text("其它家族") },
+            title = { Text("添加其它家族") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     WellField(name, { name = it }, "比如 mistral")
@@ -314,7 +314,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
                         item(key = "old-$hubId") {
                             Text(
                                 "这个 hub 的 firelink 太旧，升级以后才能用人设图", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
-                                modifier = Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(RowPadH, 14.dp),
+                                modifier = Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.l),
                             )
                         }
                         continue
@@ -329,7 +329,7 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
                     }
                     if (owner) {
                         item(key = "other-$hubId") {
-                            ActionRow(Icons.Rounded.Add, "其它家族", first = false, last = true) { naming = h }
+                            ActionRow(Icons.Rounded.Add, "添加其它家族", first = false, last = true) { naming = h }
                         }
                     }
                 }
@@ -356,9 +356,9 @@ private fun ModeRow(
     val p = palette
     Column(Modifier.fillMaxWidth().cardSlice(first, last, p.card).selectable(mode == current, role = Role.RadioButton) { onSelect(mode) }) {
         if (!first) Hairline(start = RowTextStart)
-        Row(Modifier.padding(horizontal = RowPadH, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(44.dp)) { SessionAvatar("bonfire", "claude", "claude", "🧩", picture, mode, 40.dp) }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
                 Text(detail, style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
@@ -382,9 +382,9 @@ private fun PersonaRow(
     val tap = if (owner && !busy) Modifier.clickable(onClickLabel = if (persona == null) "导入" else "换一张", onClick = onImport) else Modifier
     Column(Modifier.fillMaxWidth().cardSlice(first, last, p.card)) {
         if (!first) Hairline(start = RowTextStart)
-        Row(tap.padding(start = RowPadH, end = Space.xs).height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(tap.padding(start = RowPadH, end = Space.xs).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(44.dp)) { PersonaCircle(name, picture, 40.dp) }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.l))
             Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             when {
                 busy -> CircularProgressIndicator(Modifier.padding(end = Space.l).size(20.dp), strokeWidth = 2.dp, color = p.textTertiary)
@@ -397,11 +397,7 @@ private fun PersonaRow(
                             text = { Text("换一张") }, leadingIcon = { Icon(Icons.Rounded.Image, null) },
                             onClick = { menu = false; onImport() },
                         )
-                        DropdownMenuItem(
-                            text = { Text("删除", color = StatePalette.needsYou.text()) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = StatePalette.needsYou.text()) },
-                            onClick = { menu = false; onDelete() },
-                        )
+                        DangerMenuItem("删除", Icons.Rounded.DeleteOutline) { menu = false; onDelete() }
                     }
                 }
             }

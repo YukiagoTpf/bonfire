@@ -39,6 +39,8 @@ class AvatarTest {
         val p = Placed("h1", s, "my-mac")
         assertEquals("bonfire · Claude · my-mac · 运行 go test", rowLine(p))
         assertEquals("Claude · my-mac · 运行 go test", rowLine(p, showProject = false))
+        // Under its machine's label in 最近 (docs/ui-guidelines.md 0.4).
+        assertEquals("bonfire · Claude · 运行 go test", rowLine(p, showMachine = false))
         // Out of reach: what it does is not known.
         assertEquals("bonfire · Claude · my-mac", rowLine(p.copy(stale = true)))
         val waiting = p.copy(s = s.copy(state = SessionState.SESSION_STATE_IDLE, waiting = true))

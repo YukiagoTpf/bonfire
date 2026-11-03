@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -59,7 +60,6 @@ import androidx.core.view.WindowCompat
 import app.bonfire.data.BlobSource
 import app.bonfire.net.PortForwards
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 
@@ -87,9 +87,9 @@ fun PortChips(ports: List<Pair<Int, String>>) {
             val down = page != null && !page.up
             val tint = if (down) p.textTertiary else p.textSecondary
             Row(
-                Modifier.clip(CircleShape).background(p.card).clickable { open = PortPage(port, path) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.minimumInteractiveComponentSize().clip(CircleShape).background(p.card).clickable { open = PortPage(port, path) }
+                    .padding(horizontal = Space.l, vertical = Space.s),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
                 Icon(if (down) Icons.Rounded.PublicOff else Icons.Rounded.Public, null, tint = tint, modifier = Modifier.size(16.dp))
                 val label = when {
@@ -169,14 +169,14 @@ fun PortPageDialog(src: BlobSource, page: PortPage, onClose: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().background(p.page)) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "关闭", tint = p.text) }
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "关闭页面", tint = p.text) }
                 Text(
                     title.ifEmpty { ":${page.port}" }, style = MaterialTheme.typography.titleMedium, color = p.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                if (canGoBack) IconButton(onClick = { web.goBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "后退", tint = p.text) }
+                if (canGoBack) IconButton(onClick = { web.goBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "后退一页", tint = p.text) }
                 IconButton(onClick = { if (failed != null || url == null) attempt++ else web.reload() }) {
-                    Icon(Icons.Rounded.Refresh, "刷新", tint = p.text)
+                    Icon(Icons.Rounded.Refresh, "刷新页面", tint = p.text)
                 }
             }
             if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
@@ -188,7 +188,7 @@ fun PortPageDialog(src: BlobSource, page: PortPage, onClose: () -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(Space.m, Alignment.CenterVertically),
                     ) {
-                        Icon(Icons.Rounded.PublicOff, null, tint = StatePalette.needsYou.text(), modifier = Modifier.size(32.dp))
+                        Icon(Icons.Rounded.PublicOff, null, tint = p.danger, modifier = Modifier.size(32.dp))
                         Text("打不开 :${page.port}", style = MaterialTheme.typography.titleMedium, color = p.text)
                         Text(msg, style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
                         Button(onClick = { attempt++ }) { Text("重试") }

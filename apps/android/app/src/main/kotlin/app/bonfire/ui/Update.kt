@@ -66,7 +66,7 @@ fun UpdateHint(updater: Updater, onOpen: () -> Unit, modifier: Modifier = Modifi
             Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (state is UpdateState.Available) {
                 Text("更新", style = MaterialTheme.typography.labelLarge, color = p.ink, modifier = Modifier.padding(horizontal = Space.m))
-                RoundIcon(Icons.Rounded.Close, "不再提示", { updater.markHinted(rel.build) }, size = 36.dp, container = p.card, tint = p.textTertiary)
+                SmallIconButton(Icons.Rounded.Close, "不再提示新版本", { updater.markHinted(rel.build) })
             } else {
                 Spacer(Modifier.width(Space.l))
             }

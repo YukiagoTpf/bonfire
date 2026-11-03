@@ -281,7 +281,7 @@ fun AppRoot(
                     val st = starting
                     if (st != null && s.open == "starting|${st.id}") {
                         BackHandler { open = null }
-                        StartingScreen(st, onBack = back, onClose = { open = null; starting = null })
+                        StartingScreen(st, onBack = back, onRetry = { begin(st) })
                     } else {
                         Placeholder()
                     }

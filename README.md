@@ -56,6 +56,7 @@ agent 一直是 herdr 窗格里那个普通的交互式进程：手机上看到�
 | [features.md](docs/features.md) | herdr 和各 agent 的操作逐项对照：手机上做哪些、怎么做、先后顺序 |
 | [ui-polish.md](docs/ui-polish.md) | 界面优化专项、文案，和用户反馈的问题 |
 | [ui-research.md](docs/ui-research.md) | 同类产品的界面调研，和由此来的建议 |
+| [layout.md](docs/layout.md) | 界面布局重构：现在 / 项目 / 电脑三个标签页，会话的头像 |
 | [m0.md](docs/m0.md) | M0：协议、hub、daemon、三种 agent、命令行客户端 |
 | [m1.md](docs/m1.md) | M1：Windows 和 WSL、Android App、FCM 推送 |
 | [m2.md](docs/m2.md) | M2：iPhone 和 iPad App、APNs 推送 |

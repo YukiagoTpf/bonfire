@@ -53,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,15 +73,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.bonfire.data.SessionModel
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
+import app.bonfire.ui.theme.meterColor
 import app.bonfire.ui.theme.palette
-import app.bonfire.ui.theme.text
-import app.bonfire.ui.theme.tint
 import bonfire.v1.Account
 import bonfire.v1.AgentUsage
 import bonfire.v1.BackgroundTask
@@ -105,7 +108,10 @@ import kotlinx.coroutines.launch
  * a way to compact it.
  */
 
-/** The row above the box. Nothing until the transcript has said something. */
+/**
+ * The row above the box. Nothing until the transcript has said something. What a change is doing, and
+ * why it did not go through, show in the page's feedback line (docs/ui-polish.md §5); dialogs only ask.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel, modifier: Modifier = Modifier, taskStop: TaskStop = TaskStop.NONE) {
@@ -114,148 +120,142 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
     val p = palette
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val feedback = LocalFeedback.current ?: remember { Feedback() }
     var models by remember { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
     var backgroundOpen by remember { mutableStateOf(false) }
     var efforts by remember { mutableStateOf(false) }
     var modesOpen by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
     val canChange = canChangeOptions(s.agent)
     val idle = s.state != SessionState.SESSION_STATE_WORKING
-    // Background tasks: asked to stop, until the hub says they ended; and those waiting for a yes. The
-    // sheet closes before the question opens (docs/ui-guidelines.md 6.1, 8.3).
+    // Background tasks asked to stop, until the hub says they ended. Questions open once their sheet has
+    // closed, never over it (docs/ui-guidelines.md 6.1, 8.3).
     var stopping by remember { mutableStateOf(emptySet<String>()) }
     var stopAsk by remember { mutableStateOf<StopAsk?>(null) }
+    var relaunchAsk by remember { mutableStateOf<ModelOption?>(null) }
     val backgroundSheet = rememberModalBottomSheetState()
+    val modelSheet = rememberModalBottomSheetState()
+    val usageSheet = rememberModalBottomSheetState()
+
+    /** Runs a change with its line: under way, then gone, or what did not go through and a retry. */
+    fun run(working: String, failed: String, retry: (() -> Unit)?, how: suspend () -> String?) {
+        changing = true
+        val n = feedback.working(working)
+        scope.launch {
+            val err = how()
+            changing = false
+            if (err == null) feedback.clear(n) else feedback.failed("$failed：$err", retry)
+            haptics.performHapticFeedback(if (err == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+        }
+    }
 
     fun stop(ask: StopAsk) {
         val ids = ask.tasks.map { it.tool_use_id }
         stopping = stopping + ids
-        error = null
-        scope.launch {
-            val failed = model.stopBackground(ids.firstOrNull().orEmpty(), ask.all)
-            if (failed != null) {
-                stopping = stopping - ids.toSet()
-                error = failed
-            }
-            haptics.performHapticFeedback(if (failed == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+        run(if (ask.all) "正在停止全部后台任务…" else "正在停止后台任务…", "后台任务没停止", null) {
+            model.stopBackground(ids.firstOrNull().orEmpty(), ask.all)?.also { stopping = stopping - ids.toSet() }
         }
     }
 
     fun changeMode(mode: String) {
         modesOpen = false
         if (mode == s.permission_mode || changing) return
-        changing = true
-        error = null
-        scope.launch {
-            error = model.setOptions(permissionMode = mode)
-            changing = false
-            haptics.performHapticFeedback(if (error == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
-        }
-    }
-
-    fun compact() {
-        changing = true
-        error = null
-        scope.launch {
-            error = model.compact()
-            changing = false
-            haptics.performHapticFeedback(if (error == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
-        }
+        run("正在换权限模式…", "权限模式没换成", { changeMode(mode) }) { model.setOptions(permissionMode = mode) }
     }
 
     fun change(effort: String) {
         efforts = false
         if (effort == s.effort || changing) return
-        changing = true
-        error = null
-        scope.launch {
-            error = model.setOptions(effort = effort)
-            changing = false
-            haptics.performHapticFeedback(if (error == null) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
-        }
+        run("正在换强度…", "强度没换成", { change(effort) }) { model.setOptions(effort = effort) }
     }
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        AnimatedVisibility(error != null, enter = fadeIn(), exit = fadeOut()) {
-            Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text())
+    fun compact() {
+        if (changing) return
+        run("正在压缩上下文…", "上下文没压缩", { compact() }) { model.compact() }
+    }
+
+    fun relaunch(m: ModelOption) {
+        run("正在重开会话，换成 ${modelName(m.label)}…", "会话没重开", { relaunch(m) }) { model.relaunch(s, m.label) }
+    }
+
+    Row(
+        modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (s.model.isNotBlank()) {
+            Chip(Icons.Rounded.Memory, modelName(s.model), "换模型", menu = canChange, enabled = canChange) { models = true }
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (s.model.isNotBlank()) {
-                Chip(Icons.Rounded.Memory, modelName(s.model), menu = canChange, enabled = canChange) { models = true }
-            }
-            if (s.effort.isNotBlank()) {
-                Box {
-                    Chip(Icons.Rounded.Psychology, s.effort, menu = canChange, enabled = canChange && idle) { efforts = true }
-                    DropdownMenu(efforts, onDismissRequest = { efforts = false }, containerColor = p.card) {
-                        for (level in effortLevels(s)) {
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(level, style = MaterialTheme.typography.bodyLarge, fontWeight = if (level == s.effort) FontWeight.SemiBold else FontWeight.Normal)
-                                        effortHint(level)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.textSecondary) }
-                                    }
-                                },
-                                trailingIcon = { if (level == s.effort) Icon(Icons.Rounded.Check, null, tint = p.ink) },
-                                onClick = { change(level) },
-                            )
-                        }
+        if (s.effort.isNotBlank()) {
+            Box {
+                Chip(Icons.Rounded.Psychology, s.effort, "换强度", menu = canChange, enabled = canChange && idle) { efforts = true }
+                DropdownMenu(efforts, onDismissRequest = { efforts = false }, containerColor = p.card) {
+                    for (level in effortLevels(s)) {
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(level, style = MaterialTheme.typography.bodyLarge, fontWeight = if (level == s.effort) FontWeight.SemiBold else FontWeight.Normal)
+                                    effortHint(level)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.textSecondary) }
+                                }
+                            },
+                            trailingIcon = { if (level == s.effort) Icon(Icons.Rounded.Check, null, tint = p.ink) },
+                            onClick = { change(level) },
+                        )
                     }
                 }
             }
-            permission(s.agent, s.permission_mode)?.let { pm ->
-                val modes = permissionModes(s.agent)
-                Box {
-                    Chip(pm.icon, pm.name, tint = if (pm.loud) p.ember else null, menu = modes.isNotEmpty() && idle,
-                        enabled = modes.isNotEmpty() && idle) { modesOpen = true }
-                    DropdownMenu(modesOpen, onDismissRequest = { modesOpen = false }, containerColor = p.card) {
-                        for (mode in modes) {
-                            val m = permission(s.agent, mode) ?: continue
-                            DropdownMenuItem(
-                                text = { Text(m.name, fontWeight = if (mode == s.permission_mode) FontWeight.SemiBold else FontWeight.Normal) },
-                                leadingIcon = { Icon(m.icon, null) },
-                                trailingIcon = { if (mode == s.permission_mode) Icon(Icons.Rounded.Check, null, tint = p.ink) },
-                                onClick = { changeMode(mode) },
-                            )
-                        }
+        }
+        permission(s.agent, s.permission_mode)?.let { pm ->
+            val modes = permissionModes(s.agent)
+            Box {
+                Chip(pm.icon, pm.name, "换权限模式", tint = if (pm.loud) p.warning else null, menu = modes.isNotEmpty() && idle,
+                    enabled = modes.isNotEmpty() && idle) { modesOpen = true }
+                DropdownMenu(modesOpen, onDismissRequest = { modesOpen = false }, containerColor = p.card) {
+                    for (mode in modes) {
+                        val m = permission(s.agent, mode) ?: continue
+                        DropdownMenuItem(
+                            text = { Text(m.name, fontWeight = if (mode == s.permission_mode) FontWeight.SemiBold else FontWeight.Normal) },
+                            leadingIcon = { Icon(m.icon, null) },
+                            trailingIcon = { if (mode == s.permission_mode) Icon(Icons.Rounded.Check, null, tint = p.ink) },
+                            onClick = { changeMode(mode) },
+                        )
                     }
                 }
             }
-            if (s.context_window > 0) {
-                val f = contextFraction(s.context_tokens, s.context_window)
-                AssistChip(
-                    onClick = { usageOpen = true }, border = null, shape = CircleShape,
-                    colors = AssistChipDefaults.assistChipColors(containerColor = p.chip, labelColor = p.textSecondary),
-                    label = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                            Bar(f, contextTone(f), Modifier.width(36.dp))
-                            Text("${percent(f)}%")
-                        }
-                    },
-                )
-                // Nearly full: compacting is one tap away.
-                if (f >= 0.9 && idle) {
-                    Chip(Icons.Rounded.Compress, "压缩", tint = StatePalette.needsYou.text(), enabled = !changing) { compact() }
-                }
-            }
-            // What it left running (docs/protocol.md §6.7).
-            val running = if (s.host_status == HostStatus.HOST_STATUS_NOT_RUNNING) 0 else s.background.count { it.state == "running" }
-            if (running > 0) Chip(Icons.Rounded.Settings, "后台 $running") { backgroundOpen = true }
-            if (changing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = p.textTertiary)
+        }
+        // The context opens the usage, where it can be compacted (docs/ui-polish.md §5).
+        if (s.context_window > 0) {
+            val f = contextFraction(s.context_tokens, s.context_window)
+            AssistChip(
+                onClick = { usageOpen = true }, border = null, shape = CircleShape,
+                colors = AssistChipDefaults.assistChipColors(containerColor = p.chip, labelColor = p.textSecondary),
+                modifier = Modifier.semantics { contentDescription = "看上下文用量"; stateDescription = "${percent(f)}%" },
+                label = {
+                    Row(
+                        Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    ) {
+                        Bar(f, meterColor(f), Modifier.width(36.dp))
+                        Text("${percent(f)}%")
+                    }
+                },
+            )
+        }
+        // What it left running (docs/protocol.md §6.7).
+        val running = if (s.host_status == HostStatus.HOST_STATUS_NOT_RUNNING) 0 else s.background.count { it.state == "running" }
+        if (running > 0) Chip(Icons.Rounded.Settings, "后台 $running", "看后台任务") { backgroundOpen = true }
+    }
+
+    /** Closes a sheet, then does what it asked for: the next one opens on the page, not over the sheet. */
+    fun after(sheet: SheetState, close: () -> Unit, then: () -> Unit) {
+        scope.launch { sheet.hide() }.invokeOnCompletion {
+            close()
+            then()
         }
     }
     if (backgroundOpen) {
         ModalBottomSheet(onDismissRequest = { backgroundOpen = false }, sheetState = backgroundSheet, containerColor = p.card) {
-            BackgroundPanel(s, taskStop, stopping) { ask ->
-                scope.launch { backgroundSheet.hide() }.invokeOnCompletion {
-                    backgroundOpen = false
-                    stopAsk = ask
-                }
-            }
+            BackgroundPanel(s, taskStop, stopping) { ask -> after(backgroundSheet, { backgroundOpen = false }) { stopAsk = ask } }
         }
     }
     stopAsk?.let { ask ->
@@ -272,29 +272,47 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
         )
     }
     if (models) {
-        ModalBottomSheet(onDismissRequest = { models = false }, containerColor = p.card) {
-            ModelPanel(s, model) { models = false }
+        ModalBottomSheet(onDismissRequest = { models = false }, sheetState = modelSheet, containerColor = p.card) {
+            ModelPanel(s, model, close = { after(modelSheet, { models = false }) {} }) { m ->
+                after(modelSheet, { models = false }) { relaunchAsk = m }
+            }
         }
     }
+    relaunchAsk?.let { m ->
+        AlertDialog(
+            onDismissRequest = { relaunchAsk = null },
+            title = { Text("重开会话换成 ${modelName(m.label)}？") },
+            text = { Text("agent 先退出，再带着这个模型接着这段对话") },
+            confirmButton = { TextButton({ relaunchAsk = null; relaunch(m) }) { Text("重开会话") } },
+            dismissButton = { TextButton({ relaunchAsk = null }) { Text("取消") } },
+        )
+    }
     if (usageOpen) {
-        ModalBottomSheet(onDismissRequest = { usageOpen = false }, containerColor = p.card) {
-            UsagePanel(s, usage, model) { usageOpen = false }
+        ModalBottomSheet(onDismissRequest = { usageOpen = false }, sheetState = usageSheet, containerColor = p.card) {
+            UsagePanel(s, usage, compacting = changing) { after(usageSheet, { usageOpen = false }) { compact() } }
         }
     }
 }
 
-/** One chip in the row: a symbol, a word, and a hint of a menu when it opens one. */
+/**
+ * One chip in the row: a symbol, a word, and a hint of a menu when it opens one. Material's chip takes
+ * 48 dp to hit; a screen reader hears what it does and what it is now, "换模型，Opus 5.5" (docs/ui-polish.md §5).
+ */
 @Composable
-private fun Chip(icon: ImageVector, text: String, tint: Color? = null, menu: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Chip(
+    icon: ImageVector, text: String, name: String, tint: Color? = null, menu: Boolean = false, enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val p = palette
     AssistChip(
         onClick = onClick, enabled = enabled, border = null, shape = CircleShape,
+        modifier = Modifier.semantics { contentDescription = name; stateDescription = text },
         colors = AssistChipDefaults.assistChipColors(
             containerColor = p.chip, labelColor = tint ?: p.text, leadingIconContentColor = tint ?: p.textSecondary,
             disabledContainerColor = p.chip, disabledLabelColor = tint ?: p.text, disabledLeadingIconContentColor = tint ?: p.textSecondary,
         ),
         label = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
                 Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (menu) Icon(Icons.Rounded.ArrowDropDown, null, tint = p.textTertiary, modifier = Modifier.size(18.dp))
             }
@@ -311,49 +329,37 @@ private fun Bar(f: Float, color: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * The models the agent offers, read from its own list on the computer; the pick is for this session only.
+ * One that needs the session started again goes to [onRelaunch], which asks first.
+ */
 @Composable
-private fun contextTone(f: Float): Color = when {
-    f >= 0.9f -> StatePalette.needsYou.dot
-    f >= 0.7f -> StatePalette.working.dot
-    else -> palette.textSecondary
-}
-
-@Composable
-private fun quotaTone(percent: Double): Color = when {
-    percent >= 95 -> StatePalette.needsYou.dot
-    percent >= 80 -> StatePalette.working.dot
-    else -> palette.textSecondary
-}
-
-/** The models the agent offers, read from its own list on the computer; the pick is for this session only. */
-@Composable
-private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit) {
+private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit, onRelaunch: (ModelOption) -> Unit) {
     val p = palette
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var models by remember { mutableStateOf<List<ModelOption>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
-    var relaunching by remember { mutableStateOf<ModelOption?>(null) }
     val busy = s.state == SessionState.SESSION_STATE_WORKING
     LaunchedEffect(Unit) {
         if (busy) return@LaunchedEffect
         val (list, err) = model.listModels()
         models = list
-        error = err
+        error = err?.let { "没读到模型列表：$it" }
     }
 
-    fun change(label: String, how: suspend () -> String?) {
+    fun change(label: String) {
         pending = label
         error = null
         scope.launch {
-            val err = how()
+            val err = model.setOptions(model = label)
             pending = null
             if (err == null) {
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 close()
             } else {
-                error = err
+                error = "模型没换成：$err"
             }
         }
     }
@@ -377,7 +383,7 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = Space.xl)) {
         Text("Model", style = MaterialTheme.typography.titleMedium, color = p.text, modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.s))
-        error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = StatePalette.needsYou.text(), modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.s)) }
+        error?.let { NoticeLine(it, NoticeKind.ERROR, Modifier.padding(horizontal = Space.xl), filled = false) }
         when {
             busy -> Text("Agent 工作中，做完再换", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary, modifier = Modifier.padding(horizontal = Space.xl))
             models == null && error == null -> Box(Modifier.fillMaxWidth().padding(Space.xl), contentAlignment = Alignment.Center) {
@@ -385,30 +391,16 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
             }
             else -> {
                 val (more, own) = models.orEmpty().partition { it.relaunch }
-                for (m in own) ModelRow(m, m.label) { change(m.label) { model.setOptions(model = m.label) } }
+                for (m in own) ModelRow(m, m.label) { change(m.label) }
                 if (more.isNotEmpty()) {
                     Text(
                         "重开会话才能用", style = MaterialTheme.typography.labelMedium, color = p.textSecondary,
                         modifier = Modifier.padding(start = Space.xl, end = Space.xl, top = Space.l, bottom = Space.xs),
                     )
-                    for (m in more) ModelRow(m, modelName(m.label)) { relaunching = m }
+                    for (m in more) ModelRow(m, modelName(m.label)) { onRelaunch(m) }
                 }
             }
         }
-    }
-    relaunching?.let { m ->
-        AlertDialog(
-            onDismissRequest = { relaunching = null },
-            title = { Text("重开会话换成 ${modelName(m.label)}？") },
-            text = { Text("agent 先退出，再带着这个模型接着这段对话") },
-            confirmButton = {
-                TextButton({
-                    relaunching = null
-                    change(m.label) { model.relaunch(s, m.label) }
-                }) { Text("重开") }
-            },
-            dismissButton = { TextButton({ relaunching = null }) { Text("取消") } },
-        )
     }
 }
 
@@ -486,11 +478,8 @@ private fun BackgroundRow(t: BackgroundTask, stopping: Boolean = false, action: 
     }
     val now = System.currentTimeMillis()
     val whenText = if (t.state == "running") "已跑 " + duration(now - t.started_at_ms) else ago(t.ended_at_ms)
-    val tone = when (t.state) {
-        "failed" -> StatePalette.needsYou.text()
-        "running" -> StatePalette.working.text()
-        else -> p.textSecondary
-    }
+    // Running is said in words; only a failure is coloured, as an error (docs/ui-guidelines.md 4.3).
+    val tone = if (t.state == "failed") p.danger else p.textSecondary
     Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = p.textSecondary, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -504,13 +493,10 @@ private fun BackgroundRow(t: BackgroundTask, stopping: Boolean = false, action: 
     }
 }
 
+/** The context and the accounts' limits; compacting is here, as 「压缩上下文」 ([onCompact] closes the sheet first). */
 @Composable
-private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, model: SessionModel, close: () -> Unit) {
+private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, compacting: Boolean, onCompact: () -> Unit) {
     val p = palette
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
-    var compacting by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
     val f = contextFraction(s.context_tokens, s.context_window)
     val busy = s.state == SessionState.SESSION_STATE_WORKING
     Column(
@@ -525,32 +511,13 @@ private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, model: SessionMode
                 Spacer(Modifier.weight(1f))
                 Text("${tokens(s.context_tokens)} / ${tokens(s.context_window)}", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
             }
-            LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth(), color = contextTone(f), trackColor = p.separator)
-            OutlinedButton(
-                onClick = {
-                    compacting = true
-                    error = null
-                    scope.launch {
-                        error = model.compact()
-                        compacting = false
-                        if (error == null) {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            close()
-                        }
-                    }
-                },
-                enabled = !compacting && !busy,
-            ) {
+            LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth(), color = meterColor(f), trackColor = p.separator)
+            OutlinedButton(onClick = onCompact, enabled = !compacting && !busy) {
                 Icon(Icons.Rounded.Compress, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(Space.s))
                 Text("压缩上下文")
-                if (compacting) {
-                    Spacer(Modifier.width(Space.s))
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                }
             }
             if (busy) Text("Agent 工作中，做完再压缩", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
-            error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text()) }
         }
         if (usage != null && usage.accounts.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -589,10 +556,10 @@ private fun AccountRow(a: Account, current: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             Text(accountName(a), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (faded) p.textTertiary else p.text)
-            if (current) Tag("当前", color = StatePalette.unread.text(), fill = StatePalette.unread.tint())
+            if (current) Tag("当前")
             Spacer(Modifier.weight(1f))
             accountState(a)?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = if (faded) StatePalette.needsYou.text() else StatePalette.working.text())
+                Text(it, style = MaterialTheme.typography.labelSmall, color = if (faded) p.danger else p.warning)
             }
         }
         for (q in a.windows) {
@@ -600,7 +567,7 @@ private fun AccountRow(a: Account, current: Boolean) {
             val used = if (over) 0.0 else q.used_percent
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(windowName(q), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, modifier = Modifier.width(64.dp))
-                Bar((used / 100).toFloat(), quotaTone(used), Modifier.weight(1f))
+                Bar((used / 100).toFloat(), meterColor((used / 100).toFloat()), Modifier.weight(1f))
                 Text("${used.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = p.text, modifier = Modifier.width(36.dp))
                 Text(if (over) "" else clock(q.resets_at_ms), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, modifier = Modifier.width(80.dp))
             }

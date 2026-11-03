@@ -251,7 +251,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             AnimatedVisibility(error != null, enter = fadeIn(), exit = fadeOut()) {
-                Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatePalette.needsYou.text(), modifier = Modifier.padding(horizontal = Space.s))
+                NoticeLine("没读到这台电脑上的 agent：" + error.orEmpty(), NoticeKind.ERROR)
             }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.panel)).background(p.card)) {
                 PickRow(Icons.Rounded.Computer, place?.label ?: "选择机器", placeholder = place == null, enabled = !busy && places.isNotEmpty()) { close ->
@@ -310,7 +310,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                     if (modes.isNotEmpty()) {
                         val pm = permission(agent, mode)
                         OptionChip(pm?.icon ?: Icons.Rounded.PanTool, pm?.name ?: "Permissions", chosen = pm != null, enabled = !busy,
-                            tint = if (pm?.loud == true) p.ember else null) { close ->
+                            tint = if (pm?.loud == true) p.warning else null) { close ->
                             Choice("默认", "电脑上的设置", on = mode.isEmpty()) { close(); mode = "" }
                             HorizontalDivider(color = p.separator)
                             for (m in modes) {
@@ -323,8 +323,8 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Bottom) {
                 Box(
-                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
-                        .padding(horizontal = Space.xl, vertical = 10.dp),
+                    Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
+                        .padding(horizontal = Space.xl, vertical = Space.m + Space.xxs),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (prompt.isEmpty()) Text("输入首条消息", style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1)
@@ -335,17 +335,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                         modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
                     )
                 }
-                Box(
-                    Modifier.size(44.dp).alpha(if (canStart || busy) 1f else 0.4f).clip(CircleShape).background(p.ink)
-                        .clickable(enabled = canStart) { start() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
-                    } else {
-                        Icon(Icons.Rounded.ArrowUpward, "发送", tint = p.onInk, modifier = Modifier.size(22.dp))
-                    }
-                }
+                SendKey("发送首条消息", enabled = canStart, onClick = ::start, busy = busy)
             }
         }
     }

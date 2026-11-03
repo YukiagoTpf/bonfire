@@ -2,6 +2,7 @@ package app.bonfire.ui
 
 import android.content.ClipData
 import android.content.Intent
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -292,7 +294,7 @@ fun TurnView(
         if (writing) LiveWords(live)
         if (running) Activity(t, writing)
         if (t.state == TurnState.TURN_STATE_INTERRUPTED) {
-            Tag("被中断", color = StatePalette.needsYou.text(), fill = StatePalette.needsYou.tint())
+            Tag("被中断")
         }
         if (!running) {
             Summary(t, cwd) { kind ->
@@ -340,12 +342,7 @@ private fun Words(step: Step, items: Map<Long, Item>, last: Boolean, onQuote: (S
     val text = full ?: step.text
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         SelectionContainer { MarkdownText(text) }
-        if (step.text_full_size > 0 && full == null) {
-            Text(
-                "显示全部", style = MaterialTheme.typography.labelMedium, color = p.ink,
-                modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(onClick = onMore).padding(vertical = Space.xs),
-            )
-        }
+        if (step.text_full_size > 0 && full == null) TextLink("显示全部", onMore)
         // Images it names show in place; videos and PDFs wait for a tap.
         val named = remember(text) { app.bonfire.data.namedFiles(text) }
         val images = named.filter { Files.mimeOf(it).startsWith("image/") }
@@ -365,34 +362,21 @@ private fun AnswerActions(text: String, onQuote: (String) -> Unit) {
     val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
-        SmallAction(Icons.Rounded.ContentCopy, "复制") {
+    val feedback = LocalFeedback.current
+    // Each key keeps its icon small and takes 48 dp to hit (docs/ui-guidelines.md 2.2).
+    Row(Modifier.offset(x = -Space.m), verticalAlignment = Alignment.CenterVertically) {
+        SmallIconButton(Icons.Rounded.ContentCopy, "复制这段回答", {
             scope.launch {
                 clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Bonfire", text)))
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                copied = true
-                delay(1_500)
-                copied = false
+                // Android 13 and later show what was copied themselves (docs/ui-guidelines.md 5.9).
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) feedback?.done("已复制")
             }
-        }
-        SmallAction(Icons.Rounded.Share, "分享") {
+        })
+        SmallIconButton(Icons.Rounded.Share, "分享这段回答", {
             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
-        }
-        SmallAction(Icons.Rounded.FormatQuote, "引用回复") { onQuote(text) }
-        AnimatedVisibility(copied, enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
-            Text("已复制", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
-        }
-    }
-}
-
-@Composable
-private fun SmallAction(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Box(
-        Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, description, tint = palette.textTertiary, modifier = Modifier.size(16.dp))
+        })
+        SmallIconButton(Icons.Rounded.FormatQuote, "引用这段回答", { onQuote(text) })
     }
 }
 
@@ -502,7 +486,7 @@ private fun ToolCall(use: Item, result: Item?, cwd: String, open: Boolean, onTog
         }
         if (showResult && result != null && result.text.isNotBlank()) {
             Text(
-                result.text, style = Mono, color = if (failed) StatePalette.needsYou.text() else p.textSecondary,
+                result.text, style = Mono, color = if (failed) p.danger else p.textSecondary,
                 maxLines = if (open) 40 else 6, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
             )
@@ -527,7 +511,7 @@ private fun StepItem(it: Item) {
         }
         ItemKind.ITEM_KIND_TOOL_RESULT -> if (it.text.isNotBlank()) {
             Text(
-                it.text, style = Mono, color = if (it.is_error) StatePalette.needsYou.text() else muted,
+                it.text, style = Mono, color = if (it.is_error) p.danger else muted,
                 maxLines = 6, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
             )
@@ -693,18 +677,19 @@ fun relPath(path: String, cwd: String): String {
 private fun ApiErrorCard(step: Step, onRetry: (() -> Unit)?) {
     val p = palette
     val e = step.api_error ?: return
-    val tone = if (e.temporary) StatePalette.working else StatePalette.needsYou
     var raw by remember { mutableStateOf(false) }
+    // A plain card with a small triangle, not a tinted block: amber when it passes by itself, red when
+    // something has to be done (docs/ui-guidelines.md 4.6, 5.10).
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tone.tint().copy(alpha = 0.5f)).padding(Space.l),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(p.card).padding(Space.l),
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Icon(Icons.Rounded.Warning, null, tint = tone.text(), modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Warning, if (e.temporary) "提醒" else "出错", tint = if (e.temporary) p.warning else p.danger, modifier = Modifier.size(18.dp))
             Text(apiErrorReason(e), style = MaterialTheme.typography.titleSmall, color = p.text, modifier = Modifier.weight(1f, fill = false))
             if (step.count > 1) Text("× ${step.count}", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
             Spacer(Modifier.weight(1f))
-            Tag(if (e.temporary) "临时故障" else "要处理", color = tone.text(), fill = tone.tint())
+            Tag(if (e.temporary) "临时故障" else "要处理")
         }
         Text(if (e.gave_up) apiErrorHint(e) else "Agent 在自己重试", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -715,10 +700,7 @@ private fun ApiErrorCard(step: Step, onRetry: (() -> Unit)?) {
                     Text("重试")
                 }
             }
-            Text(
-                if (raw) "收起原文" else "看原文", style = MaterialTheme.typography.labelMedium, color = p.textSecondary,
-                modifier = Modifier.clickable { raw = !raw }.padding(vertical = Space.xs),
-            )
+            TextLink(if (raw) "收起原文" else "看原文", { raw = !raw }, color = p.textSecondary)
         }
         if (raw) SelectionContainer {
             Text(step.text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = p.textSecondary)

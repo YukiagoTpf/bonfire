@@ -134,7 +134,7 @@ fun NowScreen(
                     SectionHeader("需要你", Modifier.animateItem()) { CountBadge(needs.size, StatePalette.needsYou.dot) }
                 }
                 val rows = needs.filterIsInstance<NeedsYouItem.Session>()
-                for (c in needs.filterIsInstance<NeedsYouItem.Card>()) {
+                needs.filterIsInstance<NeedsYouItem.Card>().forEachIndexed { i, c ->
                     item(key = "ix-${c.h.account.hubId}-${c.ix.id}") {
                         val h = c.h
                         val ix = c.ix
@@ -146,6 +146,7 @@ fun NowScreen(
                             place = h.fleet.machines[ix.session?.machine_id]?.name.orEmpty(),
                             onAnswer = { r -> answerCard(hubs, h.account.hubId, ix.id, r) },
                             onOpen = { onOpen(h.account.hubId, ix.session.key()) },
+                            emphasized = i == 0,
                             modifier = Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy())
                                 .padding(bottom = Space.m + Space.xxs),
                         )

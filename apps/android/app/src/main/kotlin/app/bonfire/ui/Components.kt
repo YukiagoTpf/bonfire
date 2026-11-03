@@ -1,6 +1,7 @@
 package app.bonfire.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,8 +9,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -19,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -35,18 +39,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -54,6 +75,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +91,7 @@ import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import bonfire.v1.SessionState
+import kotlinx.coroutines.delay
 
 /**
  * A session's state as a dot. "Needs you" sends out a fading ring once a
@@ -162,8 +189,11 @@ fun CountBadge(n: Int, color: Color, onColor: Color = Color.White) {
 }
 
 /**
- * A pill button. Emphasized ones are ink; the rest are quiet chips. Busy
- * shows a small spinner in place of the label.
+ * A pill button: 36 dp to see, 48 dp to hit (docs/ui-guidelines.md 2.1).
+ * Emphasized ones are ink; the rest are quiet chips. Busy shows a small
+ * spinner over the label, which stays (unseen) to keep the width and the
+ * name a screen reader says (1.8). [description] names a key whose label
+ * is a symbol ("⌫"); [trailingIcon] follows the label.
  */
 @Composable
 fun Capsule(
@@ -174,50 +204,256 @@ fun Capsule(
     enabled: Boolean = true,
     busy: Boolean = false,
     color: Color? = null,
+    description: String? = null,
+    trailingIcon: ImageVector? = null,
 ) {
     val p = palette
+    val on = enabled || busy
     val bg by animateColorAsState(
         when {
+            !on -> p.chip
             color != null -> color
             emphasized -> p.ink
             else -> p.chip
-        }.copy(alpha = if (enabled) 1f else 0.5f),
+        },
         Motion.snappy(), label = "capsule",
     )
-    val fg = if (emphasized || color != null) p.onInk else p.text
+    // Disabled reads as the faintest text, not as a see-through button (4.5).
+    val fg = when {
+        !on -> p.textTertiary
+        emphasized || color != null -> p.onInk
+        else -> p.text
+    }
     Box(
         modifier
+            .minimumInteractiveComponentSize()
             .height(36.dp)
             .clip(CircleShape)
             .background(bg)
-            .clickable(enabled = enabled && !busy, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
+            .padding(horizontal = Space.l + Space.xxs),
         contentAlignment = Alignment.Center,
     ) {
-        if (busy) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = fg, strokeWidth = 2.dp)
-        } else {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = fg.copy(alpha = if (enabled) 1f else 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier.alpha(if (busy) 0f else 1f), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (trailingIcon != null) Icon(trailingIcon, null, tint = fg, modifier = Modifier.size(16.dp))
         }
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = fg, strokeWidth = 2.dp)
     }
 }
 
-/** A round icon button on a soft fill. */
+/**
+ * A round icon button on a soft fill: IconButton's 40 dp circle and 48 dp
+ * to hit (docs/ui-guidelines.md 2.2).
+ */
 @Composable
 fun RoundIcon(
     icon: ImageVector,
     description: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
     container: Color? = null,
     tint: Color? = null,
+    enabled: Boolean = true,
+) {
+    IconButton(
+        onClick, modifier, enabled = enabled,
+        colors = IconButtonDefaults.iconButtonColors(containerColor = container ?: palette.card, contentColor = tint ?: palette.text),
+    ) {
+        Icon(icon, description, modifier = Modifier.size(20.dp))
+    }
+}
+
+/**
+ * A round key beside a text field, as the composer's "+" and send: 44 dp
+ * to see, 48 dp to hit, a button to a screen reader (docs/ui-guidelines.md 2.2).
+ */
+@Composable
+fun RoundKey(
+    description: String,
+    onClick: () -> Unit,
+    container: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
 ) {
     Box(
-        modifier.size(size).clip(CircleShape).background(container ?: palette.card).clickable(onClick = onClick),
+        modifier.minimumInteractiveComponentSize().size(44.dp).clip(CircleShape).background(container)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/**
+ * The send key beside a field: an arrow on ink, faint until there is
+ * something to send, a spinner while it goes. Quiet ones sit on a chip:
+ * on the session page only the box's own key is filled (docs/ui-guidelines.md 1.6).
+ */
+@Composable
+fun SendKey(description: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, busy: Boolean = false, quiet: Boolean = false) {
+    val p = palette
+    val fg = if (quiet) p.text else p.onInk
+    RoundKey(
+        description, onClick, if (quiet) p.chip else p.ink,
+        modifier.alpha(if (enabled || busy) 1f else 0.4f), enabled = enabled && !busy,
     ) {
-        Icon(icon, description, tint = tint ?: palette.text, modifier = Modifier.size(size * 0.5f))
+        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = fg)
+        else Icon(Icons.Rounded.ArrowUpward, null, tint = fg, modifier = Modifier.size(22.dp))
+    }
+}
+
+/**
+ * A small icon that does something in place (copy, share, quote): the
+ * icon stays small, the button around it takes 48 dp (docs/ui-guidelines.md 2.2).
+ */
+@Composable
+fun SmallIconButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null) {
+    IconButton(onClick, modifier) {
+        Icon(icon, description, tint = tint ?: palette.textSecondary, modifier = Modifier.size(16.dp))
+    }
+}
+
+/**
+ * A few words that do something in place ("显示全部", "看原文"): a text
+ * button, so 48 dp to hit and a button to a screen reader (docs/ui-guidelines.md 2.1).
+ */
+@Composable
+fun TextLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null) {
+    TextButton(
+        onClick, modifier, contentPadding = PaddingValues(horizontal = Space.xs),
+        colors = ButtonDefaults.textButtonColors(contentColor = color ?: palette.ink),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** What a notice line is about (docs/ui-guidelines.md 5.10). */
+enum class NoticeKind { ERROR, WARNING, INFO, PROGRESS, DONE }
+
+/**
+ * One line for errors, warnings, hints and what is under way
+ * (docs/ui-guidelines.md 5.10): the card's own fill, a small icon (a
+ * danger triangle, a warning triangle, a grey info, a spinner), a sentence
+ * of up to three lines. At the end, one of: a retry key, a chevron when the
+ * line leads elsewhere, or a key to put it away. Inside a card it goes
+ * without its fill (2.5). Screen readers hear it when it changes.
+ */
+@Composable
+fun NoticeLine(
+    text: String,
+    kind: NoticeKind,
+    modifier: Modifier = Modifier,
+    filled: Boolean = true,
+    onRetry: (() -> Unit)? = null,
+    retryLabel: String = "重试",
+    onClick: (() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
+) {
+    val p = palette
+    val tap = when {
+        onClick != null -> Modifier.clickable(onClick = onClick)
+        // With a retry key at the end, the line itself puts it away.
+        onDismiss != null && onRetry != null -> Modifier.clickable(onClickLabel = "关掉提示", onClick = onDismiss)
+        else -> Modifier
+    }
+    val trailing = onRetry != null || onClick != null || onDismiss != null
+    Row(
+        modifier.fillMaxWidth()
+            .then(if (filled) Modifier.clip(RoundedCornerShape(Radius.card)).background(p.card) else Modifier)
+            .then(tap)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .heightIn(min = 48.dp)
+            .padding(start = if (filled) Space.l else 0.dp, end = if (trailing) 0.dp else Space.l, top = Space.xs, bottom = Space.xs),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            when (kind) {
+                NoticeKind.ERROR -> Icon(Icons.Rounded.Warning, "出错", tint = p.danger, modifier = Modifier.size(18.dp))
+                NoticeKind.WARNING -> Icon(Icons.Rounded.Warning, "提醒", tint = p.warning, modifier = Modifier.size(18.dp))
+                NoticeKind.INFO -> Icon(Icons.Rounded.Info, null, tint = p.textSecondary, modifier = Modifier.size(18.dp))
+                NoticeKind.PROGRESS -> CircularProgressIndicator(Modifier.size(16.dp), color = p.textSecondary, strokeWidth = 2.dp)
+                NoticeKind.DONE -> Icon(Icons.Rounded.Check, null, tint = p.textSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+        Text(
+            text, style = MaterialTheme.typography.bodySmall, color = p.text, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(vertical = Space.xs),
+        )
+        when {
+            onRetry != null -> IconButton(onRetry) { Icon(Icons.Rounded.Refresh, retryLabel, tint = p.textSecondary, modifier = Modifier.size(20.dp)) }
+            onClick != null -> Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary,
+                modifier = Modifier.padding(end = Space.m).size(18.dp),
+            )
+            onDismiss != null -> IconButton(onDismiss) { Icon(Icons.Rounded.Close, "关掉提示", tint = p.textSecondary, modifier = Modifier.size(18.dp)) }
+        }
+    }
+}
+
+/** One thing a [Feedback] line says; compared by identity, so the same words twice are two notices. */
+class Notice(val kind: NoticeKind, val text: String, val retry: (() -> Unit)? = null, val retryLabel: String = "重试")
+
+/**
+ * A page's one line of feedback (docs/ui-polish.md §5, 用户定的): what is
+ * under way with a spinner, what went through for about 2 seconds, what
+ * failed until it is put away or the next thing replaces it. Dialogs stay
+ * for questions only.
+ */
+@Stable
+class Feedback {
+    var notice by mutableStateOf<Notice?>(null)
+        private set
+
+    /** Under way; returns the notice, for [clear] once it is over. */
+    fun working(text: String): Notice = Notice(NoticeKind.PROGRESS, text).also { notice = it }
+
+    fun done(text: String) {
+        notice = Notice(NoticeKind.DONE, text)
+    }
+
+    fun failed(text: String, retry: (() -> Unit)? = null, retryLabel: String = "重试"): Notice =
+        Notice(NoticeKind.ERROR, text, retry, retryLabel).also { notice = it }
+
+    /** Takes [n] away if it still shows; with none, whatever shows. */
+    fun clear(n: Notice? = null) {
+        if (n == null || notice === n) notice = null
+    }
+
+    /** A new attempt: what failed or went through before no longer applies. What is under way stays. */
+    fun clearOutcome() {
+        if (notice?.kind != NoticeKind.PROGRESS) notice = null
+    }
+}
+
+/** The session page's feedback, for the parts it holds (the turns, the box, the chips above it). */
+val LocalFeedback = staticCompositionLocalOf<Feedback?> { null }
+
+/** Shows a [Feedback]'s notice, sliding in and out; a done one goes after 2 seconds. */
+@Composable
+fun FeedbackLine(feedback: Feedback, modifier: Modifier = Modifier) {
+    val n = feedback.notice
+    LaunchedEffect(n) {
+        if (n?.kind == NoticeKind.DONE) {
+            delay(2_000)
+            feedback.clear(n)
+        }
+    }
+    // The last notice, so that it can slide out.
+    var shown by remember { mutableStateOf(n) }
+    if (n != null) shown = n
+    AnimatedVisibility(n != null, modifier, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+        shown?.let { s ->
+            NoticeLine(
+                s.text, s.kind,
+                onRetry = s.retry?.let { r -> { feedback.clear(s); r() } }, retryLabel = s.retryLabel,
+                onDismiss = if (s.kind == NoticeKind.ERROR) ({ feedback.clear(s) }) else null,
+            )
+        }
     }
 }
 

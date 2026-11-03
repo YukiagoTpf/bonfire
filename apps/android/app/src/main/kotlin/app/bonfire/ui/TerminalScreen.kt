@@ -208,17 +208,16 @@ private fun Banner(mode: TerminalMode, reason: String, note: String?, onForce: (
         TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台机器上的 herdr 不支持终端流。"
         else -> note
     } ?: return
-    val tone = StatePalette.working
     Row(
-        Modifier.fillMaxWidth().background(tone.dot.copy(alpha = 0.14f)).padding(horizontal = Space.l, vertical = Space.s),
+        Modifier.fillMaxWidth().background(palette.card).padding(end = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = tone.text())
-        when (mode) {
-            TerminalMode.TERMINAL_MODE_BUSY -> Capsule("强制接管", onForce)
-            TerminalMode.TERMINAL_MODE_ENDED -> if (reason != "session_gone") Capsule("重新连接", onReopen)
-            else -> {}
-        }
+        NoticeLine(
+            text, if (mode == TerminalMode.TERMINAL_MODE_ENDED || mode == TerminalMode.TERMINAL_MODE_UNSUPPORTED) NoticeKind.INFO else NoticeKind.WARNING,
+            Modifier.weight(1f),
+            onRetry = if (mode == TerminalMode.TERMINAL_MODE_ENDED && reason != "session_gone") onReopen else null, retryLabel = "重新连接终端",
+        )
+        if (mode == TerminalMode.TERMINAL_MODE_BUSY) Capsule("强制接管", onForce)
     }
 }
 
@@ -364,8 +363,8 @@ private fun KeyBar(model: TerminalModel) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 WellField(text, { text = it }, if (ctrl > 0) "Ctrl + 一个字母" else "输入，发送后按 ↵ 提交", Modifier.weight(1f))
-                RoundIcon(Icons.Rounded.ArrowUpward, "发送", container = palette.ink, tint = palette.onInk, onClick = {
-                    if (text.isEmpty()) return@RoundIcon
+                SendKey("发送到终端", enabled = text.isNotEmpty(), onClick = {
+                    if (text.isEmpty()) return@SendKey
                     if (ctrl > 0) {
                         // Ctrl+letter is the letter's code & 0x1F.
                         val c = text[0].lowercaseChar()

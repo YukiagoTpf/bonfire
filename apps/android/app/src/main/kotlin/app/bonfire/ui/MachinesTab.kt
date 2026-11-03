@@ -235,18 +235,18 @@ private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier
                     color = if (small) p.textSecondary else p.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+                Box(Modifier.size(7.dp).clip(CircleShape).background(dot.color()))
             }
             Text(line, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(hubAddress(h.account.url), style = Mono.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = p.textTertiary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (h.status !is LinkStatus.Online) {
-            RoundIcon(Icons.Rounded.Refresh, "重新连接", onReconnect, size = 36.dp)
+            RoundIcon(Icons.Rounded.Refresh, "重新连接", onReconnect)
             Spacer(Modifier.width(Space.s))
         }
         Box {
-            RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true }, size = 36.dp)
+            RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(line) }, onClick = {}, enabled = false)
                 if (h.status !is LinkStatus.Online) {
@@ -301,7 +301,7 @@ private fun MachineRow(
                         }
                     }
                     if (!stale && !m.online) Tag("离线")
-                    if (!stale && m.isBehind()) Tag("旧版", color = StatePalette.working.text())
+                    if (!stale && m.isBehind()) Tag("旧版", color = p.warning)
                 }
                 val line = listOf(osName(m.os), if (m.daemon_build > 0) "build ${m.daemon_build}" else m.daemon_version, usageGlance(m.usage))
                     .filter { it.isNotBlank() }.joinToString(" · ")
@@ -310,7 +310,7 @@ private fun MachineRow(
                     for (e in envs) {
                         val l = envLine(e) ?: continue
                         Text(l, style = MaterialTheme.typography.labelSmall,
-                            color = if (e.status == EnvStatus.ENV_STATUS_ERROR) StatePalette.needsYou.text() else p.textTertiary, maxLines = 1,
+                            color = if (e.status == EnvStatus.ENV_STATUS_ERROR) p.danger else p.textSecondary, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -365,10 +365,11 @@ fun MachinePage(
             title = m?.name ?: machineId, onBack = onBack,
             subtitle = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    // Being on is said in words; the dot is plain, not a session state's colour (docs/ui-guidelines.md 4.3).
                     val (dot, word) = when {
-                        stale -> StatePalette.offline.dot to "连不上 hub"
-                        on -> StatePalette.unread.dot to "在线"
-                        else -> StatePalette.offline.dot to "离线"
+                        stale -> p.textTertiary to "连不上 hub"
+                        on -> p.text to "在线"
+                        else -> p.textTertiary to "离线"
                     }
                     Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
                     Text(listOfNotNull(word, m?.os?.let(::osName)?.takeIf { it.isNotBlank() }, m?.arch?.takeIf { it.isNotBlank() }).joinToString(" · "),

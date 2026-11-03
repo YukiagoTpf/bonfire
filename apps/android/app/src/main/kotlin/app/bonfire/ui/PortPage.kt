@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -87,9 +88,9 @@ fun PortChips(ports: List<Pair<Int, String>>) {
             val down = page != null && !page.up
             val tint = if (down) p.textTertiary else p.textSecondary
             Row(
-                Modifier.clip(CircleShape).background(p.card).clickable { open = PortPage(port, path) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.minimumInteractiveComponentSize().clip(CircleShape).background(p.card).clickable { open = PortPage(port, path) }
+                    .padding(horizontal = Space.m + Space.xxs, vertical = Space.s),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
                 Icon(if (down) Icons.Rounded.PublicOff else Icons.Rounded.Public, null, tint = tint, modifier = Modifier.size(16.dp))
                 val label = when {
@@ -188,7 +189,7 @@ fun PortPageDialog(src: BlobSource, page: PortPage, onClose: () -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(Space.m, Alignment.CenterVertically),
                     ) {
-                        Icon(Icons.Rounded.PublicOff, null, tint = StatePalette.needsYou.text(), modifier = Modifier.size(32.dp))
+                        Icon(Icons.Rounded.PublicOff, null, tint = p.danger, modifier = Modifier.size(32.dp))
                         Text("打不开 :${page.port}", style = MaterialTheme.typography.titleMedium, color = p.text)
                         Text(msg, style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
                         Button(onClick = { attempt++ }) { Text("重试") }

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,19 +92,20 @@ fun CodeBlock(code: String, language: String?) {
         Row(Modifier.fillMaxWidth().padding(start = Space.m, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
             Text(language.orEmpty(), style = Mono.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = p.textSecondary)
             Spacer(Modifier.weight(1f))
-            Crossfade(copied, animationSpec = Motion.snappy(), label = "copied") { done ->
-                Icon(
-                    if (done) Icons.Rounded.Check else Icons.Rounded.ContentCopy, "复制", tint = p.textSecondary,
-                    modifier = Modifier.clip(CircleShape).clickable {
-                        scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Bonfire", code)))
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            copied = true
-                            delay(1_500)
-                            copied = false
-                        }
-                    }.padding(Space.s).size(16.dp),
-                )
+            // The icon turns into a check for a moment: the answer to the tap, in place (docs/ui-guidelines.md 2.2).
+            IconButton({
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Bonfire", code)))
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    copied = true
+                    delay(1_500)
+                    copied = false
+                }
+            }) {
+                Crossfade(copied, animationSpec = Motion.snappy(), label = "copied") { done ->
+                    Icon(if (done) Icons.Rounded.Check else Icons.Rounded.ContentCopy, if (done) "已复制代码" else "复制代码",
+                        tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                }
             }
         }
         Column(Modifier.horizontalScroll(rememberScrollState()).padding(start = Space.m, end = Space.m, bottom = Space.m)) {
@@ -141,16 +143,10 @@ fun DiffView(diff: String) {
             }
         }
         if (lines.size > shown.size) {
-            Text(
-                "显示全部 ${lines.size} 行", style = MaterialTheme.typography.labelMedium, color = p.ink,
-                modifier = Modifier.clickable { all = true }.padding(horizontal = Space.m, vertical = Space.s),
-            )
+            TextLink("显示全部 ${lines.size} 行", { all = true }, Modifier.padding(horizontal = Space.xs))
         }
     }
 }
-
-private val Added = Color(0xFF2DA44E)
-private val Removed = Color(0xFFCF222E)
 
 @Composable
 private fun DiffLine(l: String) {
@@ -163,7 +159,7 @@ private fun DiffLine(l: String) {
         return
     }
     val sign = l.firstOrNull() ?: ' '
-    val tint = when (sign) { '+' -> Added; '-' -> Removed; else -> Color.Unspecified }
+    val tint = when (sign) { '+' -> p.diffAdded; '-' -> p.diffRemoved; else -> Color.Unspecified }
     Row(
         Modifier.fillMaxWidth().background(if (tint == Color.Unspecified) Color.Transparent else tint.copy(alpha = 0.14f))
             .padding(start = Space.m - 2.dp, end = Space.m),
@@ -243,8 +239,8 @@ private fun Note(text: String) {
 private fun ChangeRow(f: ChangedFile, first: Boolean, last: Boolean, onClick: () -> Unit) {
     val p = palette
     val (icon, tint) = when (f.status) {
-        "added", "untracked" -> Icons.Rounded.AddCircleOutline to Added
-        "deleted" -> Icons.Rounded.RemoveCircleOutline to Removed
+        "added", "untracked" -> Icons.Rounded.AddCircleOutline to p.diffAdded
+        "deleted" -> Icons.Rounded.RemoveCircleOutline to p.diffRemoved
         "renamed" -> Icons.Rounded.DriveFileRenameOutline to p.textSecondary
         else -> Icons.Rounded.Difference to p.textSecondary
     }
@@ -259,9 +255,9 @@ private fun ChangeRow(f: ChangedFile, first: Boolean, last: Boolean, onClick: ()
                 if (dir.isNotEmpty()) Text(dir, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             }
             if (f.lines_added + f.lines_removed > 0) {
-                Text("+${f.lines_added}", style = MaterialTheme.typography.labelSmall, color = Added)
+                Text("+${f.lines_added}", style = MaterialTheme.typography.labelSmall, color = p.diffAdded)
                 Spacer(Modifier.width(Space.xs))
-                Text("−${f.lines_removed}", style = MaterialTheme.typography.labelSmall, color = Removed)
+                Text("−${f.lines_removed}", style = MaterialTheme.typography.labelSmall, color = p.diffRemoved)
             }
         }
     }

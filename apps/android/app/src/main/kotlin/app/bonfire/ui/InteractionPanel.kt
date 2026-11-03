@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,11 +36,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -157,20 +160,20 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                     var typed by remember(ix.id) { mutableStateOf("") }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                         WellField(typed, { typed = it }, typeIn.label, Modifier.weight(1f), secret = d.secret)
-                        Capsule("发送", { answer(Resolution(dialog = DialogChoice(option_key = typeIn.key, text = typed, rev = d.rev))) },
-                            emphasized = true, enabled = !busy && typed.isNotBlank())
+                        SendKey("发送回答", enabled = typed.isNotBlank(), busy = busy, quiet = true, onClick = {
+                            answer(Resolution(dialog = DialogChoice(option_key = typeIn.key, text = typed, rev = d.rev)))
+                        })
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "交给电脑处理", style = MaterialTheme.typography.bodySmall, color = p.textTertiary,
-                    modifier = Modifier.clip(RoundedCornerShape(Radius.badge)).clickable(enabled = !busy) { answer(Resolution(hand_back = HandBack())) }
-                        .padding(vertical = Space.xs),
-                )
-            }
+            // A way out, quieter than the answers: a text button in secondary grey (docs/ui-guidelines.md 4.4).
+            TextButton(
+                { answer(Resolution(hand_back = HandBack())) }, enabled = !busy, contentPadding = PaddingValues(horizontal = Space.xs),
+                colors = ButtonDefaults.textButtonColors(contentColor = p.textSecondary),
+            ) { Text("交给电脑处理", style = MaterialTheme.typography.bodySmall) }
+            // On the card it was for, which stays as it was to answer again (docs/ui-guidelines.md 5.7).
             AnimatedVisibility(error != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                Text(error.orEmpty(), color = StatePalette.needsYou.text(), style = MaterialTheme.typography.bodySmall)
+                NoticeLine("没交上去：" + error.orEmpty(), NoticeKind.ERROR, filled = false)
             }
         }
     }
@@ -373,12 +376,12 @@ private fun QuestionsForm(questions: List<Question>, busy: Boolean, onSubmit: (R
     }
     when {
         !paged -> if (!oneTap || texts[0].value.isNotBlank()) {
-            Capsule("提交回答", { onSubmit(resolution()) }, emphasized = true, enabled = answered(0) && !busy, busy = busy)
+            Capsule("提交回答", { onSubmit(resolution()) }, enabled = answered(0) && !busy, busy = busy)
         }
         page < questions.size ->
-            Capsule(if (page == questions.size - 1) "看一下再提交" else "继续", { page++ }, emphasized = true, enabled = answered(page) && !busy)
+            Capsule(if (page == questions.size - 1) "看一下再提交" else "继续", { page++ }, enabled = answered(page) && !busy)
         else ->
-            Capsule("提交回答", { onSubmit(resolution()) }, emphasized = true, enabled = questions.indices.all(::answered) && !busy, busy = busy)
+            Capsule("提交回答", { onSubmit(resolution()) }, enabled = questions.indices.all(::answered) && !busy, busy = busy)
     }
 }
 
@@ -415,7 +418,7 @@ private fun PlanForm(plan: String, busy: Boolean, onSubmit: (Resolution) -> Unit
     }
     var feedback by remember(plan) { mutableStateOf("") }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        Capsule("批准，自动接受编辑", { onSubmit(Resolution(plan = PlanDecision(approve = true, mode = PlanMode.PLAN_MODE_ACCEPT_EDITS))) }, emphasized = true, enabled = !busy)
+        Capsule("批准，自动接受编辑", { onSubmit(Resolution(plan = PlanDecision(approve = true, mode = PlanMode.PLAN_MODE_ACCEPT_EDITS))) }, enabled = !busy)
         Capsule("批准，逐个确认", { onSubmit(Resolution(plan = PlanDecision(approve = true, mode = PlanMode.PLAN_MODE_DEFAULT))) }, enabled = !busy)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {

@@ -401,30 +401,40 @@ fun hubBanner(h: HubState): String? {
     }
 }
 
+/** What needs doing about a hub, as a warning line (docs/ui-guidelines.md 4.6, 5.10). */
 @Composable
 fun Banner(text: String, modifier: Modifier = Modifier) {
-    val tone = StatePalette.working
-    Text(
-        text, style = MaterialTheme.typography.bodySmall, color = tone.text(),
-        modifier = modifier.padding(top = Space.m).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(tone.dot.copy(alpha = 0.14f)).padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
-    )
+    NoticeLine(text, NoticeKind.WARNING, modifier.padding(top = Space.m))
+}
+
+/** A hub's connection, as a few words and how its dot looks. */
+enum class HubLight { CONNECTED, CONNECTING, AWAY, REJECTED }
+
+/**
+ * A hub's connection, as a dot and a few words: connected, connecting, out
+ * of reach (with when the cache is from), turned away (docs/ui-polish.md §4, F16).
+ */
+fun hubStatus(h: HubState, now: Long): Pair<HubLight, String> = when (h.status) {
+    is LinkStatus.Online -> HubLight.CONNECTED to "已连接"
+    is LinkStatus.Rejected -> HubLight.REJECTED to "被 hub 拒绝了"
+    is LinkStatus.Offline -> if (h.stale(now)) {
+        HubLight.AWAY to (if (h.heardAt > 0) "连不上，显示的是 ${cacheTime(h.heardAt, now)} 的缓存" else "连不上")
+    } else {
+        HubLight.CONNECTING to "正在连接"
+    }
+    else -> HubLight.CONNECTING to "正在连接"
 }
 
 /**
- * A hub's connection, as a dot and a few words: green connected, amber
- * connecting, grey out of reach (with when the cache is from), red turned
- * away (docs/ui-polish.md §4, F16).
+ * The dot of a hub's connection: plain greys and ink, the words say which; only turned away is red, as an
+ * error. Never a session state's colours (docs/ui-guidelines.md 4.3).
  */
-fun hubStatus(h: HubState, now: Long): Pair<Color, String> = when (h.status) {
-    is LinkStatus.Online -> StatePalette.unread.dot to "已连接"
-    is LinkStatus.Rejected -> StatePalette.needsYou.dot to "被 hub 拒绝了"
-    is LinkStatus.Offline -> if (h.stale(now)) {
-        StatePalette.offline.dot to (if (h.heardAt > 0) "连不上，显示的是 ${cacheTime(h.heardAt, now)} 的缓存" else "连不上")
-    } else {
-        StatePalette.working.dot to "正在连接"
-    }
-    else -> StatePalette.working.dot to "正在连接"
+@Composable
+fun HubLight.color(): Color = when (this) {
+    HubLight.CONNECTED -> palette.text
+    HubLight.CONNECTING -> palette.textSecondary
+    HubLight.AWAY -> palette.textTertiary
+    HubLight.REJECTED -> palette.danger
 }
 
 /** When a cache is from: the time today, else the date too. */

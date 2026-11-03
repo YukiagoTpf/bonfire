@@ -89,10 +89,11 @@ message Unsubscribe {
 }
 
 message Deleted {
-  // "machine", "env", "session", "interaction".
+  // "machine", "env", "session", "interaction", "persona".
   string kind = 1;
   // machine: machine_id; env: "machine_id/env_id";
-  // session: "machine_id/env_id/session_id"; interaction: interaction id.
+  // session: "machine_id/env_id/session_id"; interaction: interaction id;
+  // persona: its family.
   string key = 2;
 }
 
@@ -107,6 +108,25 @@ message FleetUpdate {
   repeated SessionSummary sessions = 5;
   repeated Interaction interactions = 6;
   repeated Deleted deleted = 7;
+  // The hub's persona images (docs/protocol.md §5.3).
+  repeated Persona personas = 8;
+}
+
+// A persona image the owner imported for a family of models
+// (docs/protocol.md §5.3), one per family on a hub. The image itself is at
+// GET /v1/personas/{family}.
+message Persona {
+  // The family's key: "claude", "gpt", "deepseek", ...; lowercase letters,
+  // digits, ".", "_" and "-", at most 32.
+  string family = 1;
+  // The first 32 hex digits of the image's SHA-256, like a blob id: a new
+  // image has a new one, so the apps cache by it.
+  string image_id = 2;
+  // "image/png", "image/jpeg" or "image/webp".
+  string mime = 3;
+  uint64 size = 4;
+  int64 updated_at_ms = 5;
+  uint64 rev = 6;
 }
 
 // Sent as an event right after the Ok to Subscribe{session/...}. Items after
@@ -477,6 +497,14 @@ message SaveDraft {
   string text = 2;
   // When it was last edited, by this device's clock (Unix milliseconds).
   int64 edited_at_ms = 3;
+}
+
+// Sets a session's task emoji as the user's own (docs/protocol.md §5.2):
+// the agents' picks no longer change it. Empty: back to the agents' pick.
+// Owner and limited devices. Reply: Ok.
+message SetSessionEmoji {
+  SessionRef session = 1;
+  string emoji = 2;
 }
 
 // "Back to the computer" (docs/protocol.md §9.4): gives the terminal back

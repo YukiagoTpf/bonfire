@@ -223,6 +223,16 @@ message SessionSummary {
   // monitors; the latest 20, running ones first kept (docs/protocol.md
   // §6.7).
   repeated BackgroundTask background = 36;
+  // The session's task emoji: what it is about and how tense, e.g. 🚨 for
+  // an urgent fix, ☕ for a typo (docs/protocol.md §5.2). The user's own
+  // pick when emoji_by_user, else the agents'; empty: none yet.
+  string emoji = 37;
+  // emoji is the user's choice (SetSessionEmoji): the agents' picks no
+  // longer change it.
+  bool emoji_by_user = 38;
+  // The agents' latest pick, kept under the user's choice so that giving
+  // it back shows it again; empty: none yet.
+  string agent_emoji = 39;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside

@@ -93,6 +93,7 @@ message Envelope {
     QueueActionResult queue_action_result = 275;
     Rewind rewind = 276;
     Rewound rewound = 277;
+    SetSessionEmoji set_session_emoji = 278;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

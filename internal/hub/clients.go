@@ -249,6 +249,11 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not write")
 		}
 		return okReply(h.saveDraft(c.dev, b.SaveDraft))
+	case *pb.Envelope_SetSessionEmoji:
+		if !canAnswer(c.dev.Role) {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not write")
+		}
+		return okReply(h.setSessionEmoji(b.SetSessionEmoji))
 	case *pb.Envelope_ReturnToComputer:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not hand sessions back")
@@ -305,7 +310,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
-	caps := []string{protocol.CapTerminal}
+	caps := []string{protocol.CapTerminal, protocol.CapAvatars}
 	if h.liveActivitySender() != nil {
 		caps = append(caps, protocol.CapLiveActivity)
 	}

@@ -18,6 +18,9 @@ const (
 	// The hub keeps the iPhone's Live Activity up to date over APNs
 	// (§13.5): RegisterLiveActivity.
 	CapLiveActivity = "live_activity"
+	// The hub keeps session avatars (§5.2, §5.3): SetSessionEmoji, and
+	// persona images over HTTP.
+	CapAvatars = "avatars"
 )
 
 // HasCap reports whether a capability list contains c.

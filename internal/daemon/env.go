@@ -64,6 +64,8 @@ type Env struct {
 	launchesFile string
 	// Keeps transcript images and files sent from phones; nil keeps none.
 	files *Files
+	// Task emoji for sessions; nil picks none.
+	emojis *Emojis
 }
 
 type session struct {
@@ -92,6 +94,9 @@ type session struct {
 	// Settings seen on screen before the transcript says them (a
 	// permission mode switched), sent with the next report.
 	meta *pb.SessionMeta
+	// The first message, when the transcript was read from its start; it
+	// helps pick the task emoji.
+	firstPrompt string
 }
 
 // NewEnv creates an environment over a host.
@@ -448,7 +453,14 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		r.Sessions = append(r.Sessions, e.sessions[id].proto())
+		s := e.sessions[id]
+		ds := s.proto()
+		// Only a title of the agent's own says what the task is; and no
+		// hub, no use for a pick.
+		if s.title != "" && e.uplink != nil {
+			ds.Emoji = e.emojis.For(s.title, s.firstPrompt)
+		}
+		r.Sessions = append(r.Sessions, ds)
 	}
 	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(r)
 	if e.uplink != nil && string(b) == string(e.reported) {
@@ -583,6 +595,13 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			}
 			e.mu.Unlock()
 		}
+		if s.prevCursor == "" || b.Reset {
+			if p := firstPrompt(b.Items); p != "" {
+				e.mu.Lock()
+				s.firstPrompt = p
+				e.mu.Unlock()
+			}
+		}
 		if len(b.Items) == 0 && !b.Reset && b.Cursor == s.prevCursor && b.Meta == nil {
 			if !s.live {
 				s.status = "" // fully drained after the session ended
@@ -613,6 +632,17 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			e.mu.Unlock()
 		}
 	}
+}
+
+// firstPrompt is the first thing the user said in items read from the
+// start of a transcript.
+func firstPrompt(items []*pb.Item) string {
+	for _, it := range items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && strings.TrimSpace(it.Text) != "" {
+			return clipChars(oneLine(it.Text), emojiPromptChars)
+		}
+	}
+	return ""
 }
 
 func countAnswers(items []*pb.Item) int {

@@ -249,9 +249,10 @@ type Adapter interface {
 
 - **存储**：SQLite（WAL 模式），用纯 Go 驱动，方便交叉编译。表有（`internal/hub/store.go`）：
   - 设备和 token（只存哈希）、一次性配对码；
-  - fleet 对象：机器、环境、会话、交互，每个带最后一次变化的 `rev`；删掉的留墓碑，给还在追赶的客户端；
+  - fleet 对象：机器、环境、会话、交互、人设图的说明，每个带最后一次变化的 `rev`；删掉的留墓碑，给还在追赶的客户端；
   - 条目、轮，和每个会话的副本读到对话记录的哪里；
   - 推送设备和偏好、iPhone 实时活动的 token；
+  - 人设图本身，每个模型家族一张（`persona_images`，`protocol.md` 第 5.3 节）；
   - 串联的链路和它们的状态（第 11.2 节）。
   - 已读时间存在会话摘要里（`seen_at_ms`），不单独建表。审计表还没做。
 - **文件**：发给 agent 的图、对话里的图的副本，放在数据目录的 `blobs/` 下。默认上限 2 GB，7 天没人取就删。
@@ -362,6 +363,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | 正在做什么 | `activity`、`activity_kind`、`activity_since_ms`：在跑的工具和从什么时候开始 |
 | 设置和用量 | 模型、强度、权限模式、上下文、压缩次数、花费、账号（`protocol.md` 第 5.1 节） |
 | `draft` | 没发出去的草稿，跟着人换设备（第 8.6 节） |
+| `emoji`、`emoji_by_user`、`agent_emoji` | 任务 emoji：agent 挑的，或者用户自己选的（`protocol.md` 第 5.2 节） |
 | `background` | 后台任务（`protocol.md` 第 6.7 节） |
 | 待处理交互数 | |
 | `seen_at_ms`、`last_turn_ended_at_ms` | 最后一次被看、最近一轮结束的时间，算「完成未看」用（第 6.4 节） |
@@ -799,7 +801,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | --- | --- | --- |
 | `machine` | daemon | 机器连接 |
 | `owner` | 自己的手机、平板 | 全部 |
-| `limited` | 不完全信任的设备 | 看、回答交互、发消息、停后台任务；不能接管终端，不能新建或结束会话，不能转发端口、回到电脑、更新电脑、发版。`firelink kindle device <名字> -limited` 签发 |
+| `limited` | 不完全信任的设备 | 看、回答交互、发消息、停后台任务、换会话的 emoji；不能接管终端，不能新建或结束会话，不能转发端口、回到电脑、更新电脑、发版、导入人设图。`firelink kindle device <名字> -limited` 签发 |
 | `hublink` | 汇聚 hub（由远端 hub 签发） | hub 串联（第 11.2 节）：只能连 `/v1/hublink`，替汇聚 hub 的客户端操作 token 范围里的环境，权限同 owner（签 `-limited` 的同 limited）。范围由远端 hub 定，可吊销 |
 
 - **撤销**：在 hub 上 `firelink revoke <设备 id>`（id 用 `firelink devices` 查），立即生效，对应的连接被关闭（4410）。原来设想在 App 的「设置 › 设备」里撤销，还没做。

@@ -93,6 +93,15 @@ CREATE TABLE IF NOT EXISTS live_activities (
   updated_ms INTEGER NOT NULL
 );
 
+-- Persona images, one per model family (docs/protocol.md §5.3); the
+-- fleet has their descriptions as "persona" objects.
+CREATE TABLE IF NOT EXISTS persona_images (
+  family TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  data BLOB NOT NULL
+);
+
 -- Links to remote hubs this hub chains (docs/architecture.md §11.2), by
 -- their name in config.toml: dropped or not, and how they went last.
 CREATE TABLE IF NOT EXISTS links (
@@ -120,6 +129,7 @@ const (
 	kindEnv         = "env"
 	kindSession     = "session"
 	kindInteraction = "interaction"
+	kindPersona     = "persona"
 )
 
 // Store is the hub's SQLite database. Writes are serialized by the caller.
@@ -336,6 +346,29 @@ func (s *Store) TombstoneFloor() uint64 {
 	v, _ := s.Meta("tombstone_floor")
 	n, _ := strconv.ParseUint(v, 10, 64)
 	return n
+}
+
+// --- persona images
+
+// PutPersonaImage keeps a family's persona image, replacing the one before.
+func (s *Store) PutPersonaImage(family, id, mime string, data []byte) error {
+	_, err := s.db.Exec(`INSERT INTO persona_images (family, id, mime, data) VALUES (?, ?, ?, ?)
+		ON CONFLICT (family) DO UPDATE SET id = excluded.id, mime = excluded.mime, data = excluded.data`, family, id, mime, data)
+	return err
+}
+
+// PersonaImage returns a family's persona image; nil data when it has none.
+func (s *Store) PersonaImage(family string) (id, mime string, data []byte, err error) {
+	err = s.db.QueryRow(`SELECT id, mime, data FROM persona_images WHERE family = ?`, family).Scan(&id, &mime, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil, nil
+	}
+	return id, mime, data, err
+}
+
+func (s *Store) DeletePersonaImage(family string) error {
+	_, err := s.db.Exec(`DELETE FROM persona_images WHERE family = ?`, family)
+	return err
 }
 
 // --- items and turns

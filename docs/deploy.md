@@ -206,6 +206,9 @@ allowed_dirs = ["/home/me/project"]   # 新会话只能开在这些目录下面
 disable_send = true                   # 手机不能往 agent 里打字：发消息、按键、改模型和模式、重来、排队和后台任务的操作都拒绝
 disable_port_forward = true           # 手机不能经 hub 连这台电脑上只听本机的端口
 
+[avatars]
+pick_emoji = false                    # 不用这台电脑上的 Claude 给会话挑任务 emoji
+
 # 手机新建会话时能选的启动配置
 [[launchers]]
 name = "claude-gw"
@@ -220,6 +223,7 @@ description = "Claude 走网关"
 - **端口转发**：App 里点回答中的 `localhost:5173` 这类地址，经 hub 打开电脑上 agent 起的网页（`protocol.md` 第 9.6 节）。默认开，只有 owner 设备能用。hub 被攻破就能连到这台电脑上所有只听本机的端口（数据库、管理后台……），用不着就关掉。
 - 终端接管还没有本机开关（`architecture.md` 第 13.5 节列的「关掉终端接管」没做）。不想让某台设备接管，就把它配成 `-limited`（第 1.4 节）。
 - 要靠这些挡住被攻破的 hub，必须同时写 `auto_update = false`：开着自动更新，hub 能直接换掉程序。
+- **任务 emoji**（`protocol.md` 第 5.2 节）：默认开。会话有了标题以后，daemon 用这台电脑上的 Claude Code（`claude -p`，小模型 haiku）问一次配哪个 emoji：每个标题一次，一小时最多 20 次，用的是 Claude Code 在这台电脑上的账号或网关。Codex、Pi 会话的标题和第一句话也会这样发给 Claude。没装 Claude Code 的电脑不挑。不想要就写 `pick_emoji = false`。
 - `herdr_socket`、`herdr_path`：herdr 的 socket 或程序不在默认位置时写。
 
 ## 3. Android App

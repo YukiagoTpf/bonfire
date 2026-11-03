@@ -28,8 +28,20 @@ type Config struct {
 	HerdrPath string `toml:"herdr_path"`
 	// Update to newer builds from the hub on its own; on unless set to
 	// false (docs/architecture.md §14.2). `bonfire update` works either way.
-	AutoUpdate *bool `toml:"auto_update"`
+	AutoUpdate *bool   `toml:"auto_update"`
+	Avatars    Avatars `toml:"avatars"`
 }
+
+// Avatars is how sessions get their pictures (docs/layout.md §5).
+type Avatars struct {
+	// Have this computer's Claude pick each session's task emoji; on
+	// unless set to false. A small call per new title, on the account
+	// Claude Code uses here.
+	PickEmoji *bool `toml:"pick_emoji"`
+}
+
+// PickingEmoji reports whether sessions get their task emoji here.
+func (a Avatars) PickingEmoji() bool { return a.PickEmoji == nil || *a.PickEmoji }
 
 // Policy limits what remote devices can do on this machine.
 type Policy struct {

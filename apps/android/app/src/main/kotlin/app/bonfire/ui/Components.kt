@@ -218,8 +218,9 @@ fun RoundIcon(
 }
 
 /**
- * A page's top: back (when there is somewhere to go back to), a title with
- * an optional line under it, and actions on the right.
+ * A page's top: back (when there is somewhere to go back to), maybe a
+ * picture (an avatar), a title with an optional line under it, and actions
+ * on the right.
  */
 @Composable
 fun PageHeader(
@@ -227,6 +228,7 @@ fun PageHeader(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     subtitle: @Composable (() -> Unit)? = null,
+    leading: @Composable (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -238,6 +240,10 @@ fun PageHeader(
             Spacer(Modifier.width(Space.l))
         } else {
             Spacer(Modifier.width(Space.xs))
+        }
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(Space.m + Space.xxs))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

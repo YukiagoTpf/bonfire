@@ -101,13 +101,15 @@ data class NewSessionSeed(
     val launcher: String = "",
     /** For sessions not started from a launcher: the first launcher of it. */
     val agent: String = "",
+    /** The herdr workspace, from a project's page; "": the one named like the directory (docs/layout.md §3.3). */
+    val workspace: String = "",
 ) {
     fun places(hub: String, machine: String, env: String) = hubId == hub && machineId == machine && envId == env
 
     companion object {
         val Saver = listSaver<NewSessionSeed?, String>(
-            save = { s -> s?.let { listOf(it.hubId, it.machineId, it.envId, it.cwd, it.launcher, it.agent) }.orEmpty() },
-            restore = { l -> if (l.size == 6) NewSessionSeed(l[0], l[1], l[2], l[3], l[4], l[5]) else null },
+            save = { s -> s?.let { listOf(it.hubId, it.machineId, it.envId, it.cwd, it.launcher, it.agent, it.workspace) }.orEmpty() },
+            restore = { l -> if (l.size == 7) NewSessionSeed(l[0], l[1], l[2], l[3], l[4], l[5], l[6]) else null },
         )
     }
 }
@@ -161,7 +163,11 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
     var typingDir by remember { mutableStateOf<String?>(null) }
     var typingModel by remember { mutableStateOf<String?>(null) }
     // The herdr workspace to open the tab in; "": the one named like the project, made if missing (docs/features.md §2.2).
-    var workspace by remember(placeKey) { mutableStateOf("") }
+    var workspace by remember(placeKey) {
+        // A project's own workspace, unless it is named like the directory anyway.
+        val ws = seed.workspace.takeIf { place != null && seed.places(place.hub.account.hubId, place.machineId, place.envId) && it != lastComponent(seed.cwd) }
+        mutableStateOf(ws.orEmpty())
+    }
     var typingWorkspace by remember { mutableStateOf<String?>(null) }
     // Workspaces with sessions running there.
     val workspaces = place?.let { pl ->

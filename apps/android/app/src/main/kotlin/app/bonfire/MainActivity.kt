@@ -20,7 +20,7 @@ import app.bonfire.net.LocalNetwork
 import app.bonfire.net.Pairing
 import app.bonfire.ui.AppRoot
 import app.bonfire.ui.Posture
-import app.bonfire.ui.SessionFilter
+import app.bonfire.ui.HomeLink
 import app.bonfire.ui.theme.BonfireTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -30,8 +30,8 @@ class MainActivity : ComponentActivity() {
     private val kindle = mutableStateOf<KindleLink?>(null)
     /** A session to open ("hubId|machine/env/session"), from a notification. */
     private val warp = mutableStateOf<String?>(null)
-    /** The home page to show, filtered or not, from the widget or the tile. */
-    private val home = mutableStateOf<SessionFilter?>(null)
+    /** The 现在 tab, from the widget or the tile. */
+    private val home = mutableStateOf<HomeLink?>(null)
     private val posture = mutableStateOf(Posture())
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         val hubs = (application as BonfireApp).hubs
@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         }
         // bonfire://home, bonfire://home/needs_you
         if (data.scheme == "bonfire" && data.host == "home") {
-            home.value = if (seg.firstOrNull() == "needs_you") SessionFilter.NEEDS_YOU else SessionFilter.ALL
+            home.value = if (seg.firstOrNull() == "needs_you") HomeLink.NEEDS_YOU else HomeLink.NOW
         }
     }
 }

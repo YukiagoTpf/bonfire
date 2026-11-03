@@ -152,8 +152,9 @@ fun EmojiSheet(p: Placed, onPick: (String) -> Unit, onDismiss: () -> Unit) {
             val ok = validEmoji(candidate)
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    WellField(typed, { typed = it }, "用键盘输入其它 emoji", Modifier.weight(1f))
-                    Capsule("换上", { pick(candidate) }, emphasized = ok, enabled = ok)
+                    // The keyboard's done key, or the check beside the field (docs/ui-guidelines.md 1.1).
+                    WellField(typed, { typed = it }, "用键盘输入其它 emoji", Modifier.weight(1f), onDone = { if (ok) pick(candidate) })
+                    IconButton({ pick(candidate) }, enabled = ok) { Icon(Icons.Rounded.Check, "用这个 emoji", tint = if (ok) pal.text else pal.textTertiary) }
                 }
                 if (candidate.isNotEmpty() && !ok) {
                     Text("只能是一个 emoji", style = MaterialTheme.typography.bodySmall, color = pal.textSecondary,

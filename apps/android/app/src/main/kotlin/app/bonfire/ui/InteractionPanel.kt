@@ -135,7 +135,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                     WellField(reason, { reason = it }, "拒绝的理由（可选）", Modifier.weight(1f))
                     Capsule(
-                        if (reason.isBlank()) "拒绝" else "拒绝并说明",
+                        if (reason.isBlank()) "拒绝这个操作" else "拒绝并说明理由",
                         { answer(Resolution(permission = PermissionDecision(allow = false, message = reason.trim()))) },
                         enabled = !busy,
                     )
@@ -423,6 +423,6 @@ private fun PlanForm(plan: String, busy: Boolean, onSubmit: (Resolution) -> Unit
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         WellField(feedback, { feedback = it }, "打回的意见", Modifier.weight(1f))
-        Capsule("打回", { onSubmit(Resolution(plan = PlanDecision(approve = false, feedback = feedback))) }, enabled = !busy && feedback.isNotBlank())
+        Capsule("打回计划", { onSubmit(Resolution(plan = PlanDecision(approve = false, feedback = feedback))) }, enabled = !busy && feedback.isNotBlank())
     }
 }

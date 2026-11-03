@@ -1,5 +1,8 @@
 package app.bonfire.ui
 
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -153,7 +156,7 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?
                         Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
                         Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                     }
-                    if (driving) Capsule("放手", { model.release() })
+                    if (driving) RoundIcon(Icons.Rounded.KeyboardHide, "交还终端", { model.release() })
                 }
                 if (driving) {
                     KeyBar(model)
@@ -171,8 +174,8 @@ fun TerminalScreen(hubs: Hubs, hub: HubState, key: String, onBack: (() -> Unit)?
             subtitle = { Text(modeLabel(view.mode, view.driver, view.reason), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary) },
             actions = {
                 when {
-                    driving -> Capsule("放手", { model.release() })
-                    canDrive -> Capsule("接管", takeOver, emphasized = true)
+                    driving -> RoundIcon(Icons.Rounded.KeyboardHide, "交还终端", { model.release() })
+                    canDrive -> RoundIcon(Icons.Rounded.Keyboard, "接管终端", takeOver)
                 }
             },
         )
@@ -349,12 +352,18 @@ private fun KeyBar(model: TerminalModel) {
     fun key(seq: String) = send(seq.toByteArray())
     Column(Modifier.fillMaxWidth().background(palette.page).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Capsule(if (ctrl == 2) "Ctrl 🔒" else "Ctrl", { ctrl = (ctrl + 1) % 3 }, emphasized = ctrl > 0)
-                for ((label, seq) in listOf(
-                    "Esc" to "\u001b", "Tab" to "\t", "⇧Tab" to "\u001b[Z", "↑" to "\u001b[A", "↓" to "\u001b[B",
-                    "←" to "\u001b[D", "→" to "\u001b[C", "↵" to "\r", "^C" to "\u0003", "⌫" to "\u007f",
+                // Locked shows a lock icon, not an emoji that may come out in colour (docs/ui-guidelines.md 1.10).
+                Capsule(
+                    "Ctrl", { ctrl = (ctrl + 1) % 3 }, emphasized = ctrl > 0, trailingIcon = if (ctrl == 2) Icons.Rounded.Lock else null,
+                    description = when (ctrl) { 1 -> "Ctrl，按下一个键"; 2 -> "Ctrl，已锁定"; else -> "Ctrl" },
+                )
+                // Symbols get names a screen reader can say (docs/ui-guidelines.md 10.1).
+                for ((label, seq, name) in listOf(
+                    Triple("Esc", "\u001b", "Esc"), Triple("Tab", "\t", "Tab"), Triple("⇧Tab", "\u001b[Z", "Shift Tab"),
+                    Triple("↑", "\u001b[A", "上"), Triple("↓", "\u001b[B", "下"), Triple("←", "\u001b[D", "左"), Triple("→", "\u001b[C", "右"),
+                    Triple("↵", "\r", "回车"), Triple("^C", "\u0003", "Ctrl C"), Triple("⌫", "\u007f", "退格"),
                 )) {
-                    Capsule(label, { key(seq) })
+                    Capsule(label, { key(seq) }, description = name)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {

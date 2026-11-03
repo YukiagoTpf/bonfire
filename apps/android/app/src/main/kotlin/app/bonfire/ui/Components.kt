@@ -1,5 +1,8 @@
 package app.bonfire.ui
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -530,11 +533,13 @@ fun WellField(
     modifier: Modifier = Modifier,
     secret: Boolean = false,
     enabled: Boolean = true,
+    // The keyboard's own key does what the button beside the field does ("完成" picks the emoji).
+    onDone: (() -> Unit)? = null,
 ) {
     val p = palette
     Box(
         modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.control)).background(p.well)
-            .padding(horizontal = Space.l, vertical = 11.dp),
+            .padding(horizontal = Space.l, vertical = Space.m + Space.xxs),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = p.textTertiary)
@@ -543,6 +548,9 @@ fun WellField(
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.text), cursorBrush = SolidColor(p.text),
             // A password prompt: never shown, never kept.
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            singleLine = onDone != null,
+            keyboardOptions = if (onDone != null) KeyboardOptions(imeAction = ImeAction.Done) else KeyboardOptions.Default,
+            keyboardActions = KeyboardActions(onDone = onDone?.let { { it() } }),
             modifier = Modifier.fillMaxWidth(),
         )
     }

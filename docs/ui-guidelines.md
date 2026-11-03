@@ -30,21 +30,33 @@
   - 两个以上：收进「⋯」菜单；iOS 另加左滑。
 - 1.5 危险操作（删除、结束、移除）放菜单最后一项，红色；要确认的见第 6 节。
 - 1.6 一屏最多一个最强调的按钮（实心、品牌色）。同一个操作在每一页上分量一样。
+  - 「现在」页：只有最上面那张「需要你」卡片的第一个回答是实心，别的卡片的回答都是浅色。
+  - 会话页：实心的只有发送按钮，卡片的回答都是浅色。
 - 1.7 按钮的字不换行。放不下就缩短、换成图标，或者收进菜单。
 - 1.8 正在执行的按钮：显示转圈，宽度不变，不能再点（防连点）；读屏名字不变。
-- 1.9 一个意思一个图标，两端意思对上。现在用的：
+- 1.9 一个意思一个图标，两端意思对上；同一屏上一个图标不表示两个意思。定下的（2026-11-03）：
 
 | 意思 | iOS（SF Symbols） | Android（`Icons.Rounded`） |
 | --- | --- | --- |
 | 更多 | `ellipsis.circle` | `MoreHoriz` |
-| 添加 | `plus`、`plus.circle` | `Add`、`AddCircleOutline` |
-| 删除 | `trash` | `DeleteOutline` |
+| 添加、新建（含新建会话） | `plus` | `Add` |
+| 删除、移除 | `trash` | `DeleteOutline` |
 | 图片 | `photo` | `Image` |
-| 复制 | `doc.on.doc` | `ContentCopy` |
-| 重试、刷新 | `arrow.clockwise` | `Refresh` |
-| 关闭 | `xmark` | `Close` |
+| 复制（含复制恢复命令） | `doc.on.doc` | `ContentCopy` |
+| 分享 | `square.and.arrow.up` | `Share` |
+| 发送 | `arrow.up` | `ArrowUpward` |
+| 中断这一轮、停止后台任务 | `stop.fill` | `Stop` |
+| 重试、刷新、重新连接 | `arrow.clockwise` | `Refresh` |
+| 关闭、收起 | `xmark` | `Close` |
+| 完成、标为看过 | `checkmark` | `Check` |
 | 电脑 | `desktopcomputer` | `Computer` |
+| 终端、跑命令 | `terminal` | `Terminal` |
 | 出错、警告 | `exclamationmark.triangle.fill` | `Warning` |
+| 说明 | `info.circle` | `Info` |
+| 建议回复、技能 | `sparkles` | `AutoAwesome` |
+| auto、approve for me 模式 | `wand.and.stars` | `AutoFixHigh` |
+| 头像 | `person.crop.circle` | `Face` |
+| App 更新 | `arrow.down.circle` | `SystemUpdate` |
 
   新加一个意思时补进这张表；已有的意思不换近义图标。
 - 1.10 不用可能落到 emoji 字体的字符当图标（✳、✔、⚠ 这类）：系统字体没有时会变成彩色 emoji。用系统图标，或者自己画（第 14 节）。
@@ -64,12 +76,22 @@
 - 3.3 等宽字体只用在代码、命令、路径、版本号、ID 上。
 - 3.4 标题一行，放不下就截断，不挤掉右边的时间、状态。副标题最多两行。
 - 3.5 大字号下（iOS 辅助功能大字、Android 字体 200%）：并排的控件可以改成上下排；装饰图标可以去掉；截断的行数可以放开。都不能叠字、裁字。
+  - 列表行：到辅助功能字号（iOS `dynamicTypeSize.isAccessibilitySize`，Android 字体缩放 ≥ 1.5）时，右边的时间和状态点挪到第二行开头，标题最多两行。
 - 3.6 输入框按回车就发送时，输入法还在组字（拼音没选字）的回车不能发送。
 - 3.7 内容（agent 的回答、代码、路径）能选中复制；界面上的标签、按钮字不用。
 
 ## 4. 颜色和深色
 
-- 4.1 颜色从 token 取：iOS 是 `Theme.swift`（`StateTone`、`Color.ember`、`Color.ink`），Android 是 `theme/Theme.kt`（`palette`、`StatePalette`、`Radius`、`Motion`）。页面里不写十六进制色值。
+- 4.1 颜色从 token 取：iOS 是 `Theme.swift`（`StateTone`、`Color.ember`、`Color.ink`），Android 是 `theme/Theme.kt`（`palette`、`StatePalette`、`Radius`、`Motion`）。页面里不写十六进制色值。不是状态的东西用下面这几个（2026-11-03 加），两端取值一样：
+
+| token | 用在 | 浅色 | 深色 |
+| --- | --- | --- | --- |
+| `danger` | 出错的图标和字、危险按钮 | `#D1242F` | `#FF7B72` |
+| `warning` | 提醒的图标和字、「旧版」、危险的权限模式 | `#9A6700` | `#D29922` |
+| `diffAdded` | diff 加的行 | `#1A7F37` | `#3FB950` |
+| `diffRemoved` | diff 删的行 | `#CF222E` | `#F85149` |
+
+  用量条：80% 以下用次要文字色，80% 起 `warning`，95% 起 `danger`。`ember` 只给 App 自己的标志（篝火），不拿来提醒。
 - 4.2 每处改动，浅色、深色都看一遍。
 - 4.3 状态不只靠颜色：点的颜色加文字（「工作中」「需要你」）。状态色（需要你红、工作中琥珀、完成未看绿）只给状态用，别的东西不借。
 - 4.4 正文、次要文字对比度至少 4.5:1；最淡的那一档（`textTertiary`、`.tertiary`）只给提示和禁用，不给正文、按钮和状态。
@@ -88,6 +110,7 @@
 - 5.7 一次性的操作（批准、回答问题、停止）断线时不排队重发：失败要看得见，卡片恢复原样，让用户再点。普通消息可以排队，用请求 id 防重发。
 - 5.8 进度只用真实的事件推进，不做假的百分比。
 - 5.9 同一件事只提醒一次：状态的小变化不重复推送、不重复弹提示。
+- 5.10 出错、提醒、说明都用同一种提示行：普通底色（和卡片一样），左边一个小图标（出错 `danger` 色三角，提醒 `warning` 色三角，说明灰色 `info`），一句话，最多三行。要重试时右边一个重试图标（读屏叫「重试……」），要去别处时整行可点、带「›」。弹窗只留给要确认的事。
 
 ## 6. 危险操作
 
@@ -144,7 +167,11 @@
   - 时间点 `MM/DD HH:mm`，24 小时制。
   - 百分比取整：`45%`。
 - 11.7 **排版**：中文和英文、数字之间空一个半角空格；数字和中文单位之间也空一格（`5 分钟`）。
-- 11.8 **一词一义**：额度（quota）、用量（usage）、费用（cost）、账号（account）、上下文（context），不另起译名。
+- 11.8 **一词一义**：额度（quota）、用量（usage）、费用（cost）、账号（account）、上下文（context）、模型（model），不另起译名。还有这些（2026-11-03 定）：
+  - 电脑（不叫「机器」）；复制（不叫「拷贝」）；删除（不叫「删掉」）；新建会话（不叫「开新会话」「新对话」）。
+  - 状态：需要你、工作中、完成未看、待唤醒。数目也这么写：「2 个工作中 · 1 个完成未看」。
+  - 中断：停下 agent 正在做的这一轮；停止：停掉一个后台任务；结束：结束整个会话。
+  - 通知：只指推送；agent 在对话里发的提醒叫「提示」。
 - 11.9 不用界面实现的词（「卡片」「弹窗」「chip」「tooltip」）跟用户说话。
 
 ## 12. 两端

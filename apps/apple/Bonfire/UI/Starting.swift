@@ -31,7 +31,7 @@ final class Starting {
         do {
             let r = try await link.call(.with { $0.startSession = request }, timeout: .seconds(90))
             guard case .sessionSummary(let s) = r.body else {
-                error = "没启动起来"
+                error = "没启动起来，回到上一页再试一次"
                 return nil
             }
             let ref = s.ref
@@ -45,7 +45,7 @@ final class Starting {
             }
             return ref.key
         } catch {
-            self.error = error.localizedDescription
+            self.error = failure("没启动起来", error, next: "回到上一页再试一次")
             return nil
         }
     }

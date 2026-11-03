@@ -17,6 +17,9 @@ struct ProjectsView: View {
         let listed = hubs.listed(hold.fleet)
         let projects = Projects.group(listed)
         List {
+            if query.isEmpty && hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
+                Section { NoMachinesRow(hubs: hubs) }
+            }
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 browse(projects)
             } else {
@@ -27,10 +30,7 @@ struct ProjectsView: View {
         .holdsFleets(hold, hubs)
         .animation(.smooth, value: projects.map { "\($0.name)\($0.count(.needsYou))\($0.count(.working))\($0.count(.unread))" })
         .overlay {
-            if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
-                ContentUnavailableView("还没有电脑", systemImage: "desktopcomputer",
-                                       description: Text("在电脑上运行 bonfire kindle 把它加进来。"))
-            } else if !query.isEmpty && searchActions.isEmpty && Projects.matching(projects, query).isEmpty
+            if !query.isEmpty && searchActions.isEmpty && Projects.matching(projects, query).isEmpty
                         && !listed.contains(where: matches) && foundMachines.isEmpty {
                 ContentUnavailableView.search(text: query)
             }

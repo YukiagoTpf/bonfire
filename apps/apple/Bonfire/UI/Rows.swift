@@ -120,6 +120,7 @@ struct SessionItem: View {
     let hubs: Hubs
     let item: HubSession
     var showProject = true
+    var showMachine = true
     var quiet = false
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
@@ -128,7 +129,7 @@ struct SessionItem: View {
         let route = Route.session(hub: item.hubId, key: item.session.ref.key)
         let s = item.session
         Button { nav.open(route) } label: {
-            SessionRow(item: item, showProject: showProject, quiet: quiet).contentShape(.rect)
+            SessionRow(item: item, showProject: showProject, showMachine: showMachine, quiet: quiet).contentShape(.rect)
         }
         .openHighlight(nav.wide && nav.detail == route)
         .swipeActions(edge: .leading) {
@@ -230,6 +231,38 @@ struct StateCounts: View {
                 }
             }
         }
+    }
+}
+
+/// What a list says while it has no computer to show (docs/ui-guidelines.md
+/// 5.1, 5.2): connecting, with a spinner, while no hub has answered and
+/// nothing is cached; how to add one once a hub answered with none. A hub
+/// out of reach or turned away says so in its own line.
+struct NoMachinesRow: View {
+    let hubs: Hubs
+
+    var body: some View {
+        if hubs.hubs.contains(where: { $0.status.isOnline }) {
+            AddMachineHint()
+        } else if hubs.hubs.contains(where: { if case .connecting = $0.status { true } else { false } }) {
+            NoticeLine(kind: .progress, text: "正在连接 hub…").font(.subheadline)
+        }
+    }
+}
+
+/// How a computer joins a hub, with the hub's command to copy: the app
+/// cannot add one itself yet (docs/architecture.md §11).
+struct AddMachineHint: View {
+    @State private var copied = 0
+
+    var body: some View {
+        NoticeLine(kind: .info, text: "在 hub 上运行 firelink kindle machine <名字>，再到电脑上运行它打出的命令，电脑就加进来了",
+                   action: NoticeAction(label: "复制 hub 上的命令", symbol: copied > 0 ? "checkmark" : "doc.on.doc") {
+                       UIPasteboard.general.string = "firelink kindle machine "
+                       copied += 1
+                   })
+            .font(.subheadline)
+            .sensoryFeedback(.success, trigger: copied)
     }
 }
 

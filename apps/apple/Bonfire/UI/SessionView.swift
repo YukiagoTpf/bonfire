@@ -440,8 +440,6 @@ struct SessionView: View {
                     await model.loadEarlier()
                     loadingEarlier = false
                 }
-        } else if model.turns.isEmpty {
-            Text("还没有对话").font(.subheadline).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(24)
         }
     }
 }
@@ -666,7 +664,7 @@ private struct Composer: View {
             Button("仍然中断", role: .destructive) { interrupt() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会取消 \(agentLabel(session?.agent ?? "claude")) 的提问。要回答，用上面的卡片")
+            Text("会取消 \(agentLabel(session?.agent ?? "claude")) 的提问。要回答，在上面选")
         }
         .alert("电脑上有没发出去的字", isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } }), presenting: draft) { d in
             Button("清空并发送", role: .destructive) { send(clear: d.clearable) }

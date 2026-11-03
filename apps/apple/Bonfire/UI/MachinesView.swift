@@ -11,6 +11,9 @@ struct MachinesView: View {
     @AppStorage(AvatarMode.key) private var avatarMode = AvatarMode.task
     @State private var hold = FleetHold()
     @State private var removing: Hub?
+    /// An update from a row's menu that did not start: in the hub's
+    /// section, not an alert (docs/ui-guidelines.md 5.6, 5.10).
+    @State private var updateFailure: (hubId: String, text: String)?
 
     /// A hub's machines; the machines of a hub it chains apart, under that
     /// hub's name (docs/architecture.md §11.2).
@@ -39,12 +42,22 @@ struct MachinesView: View {
         List {
             ForEach(groups) { g in
                 Section {
-                    if g.machines.isEmpty {
-                        Text("还没有电脑").font(.subheadline).foregroundStyle(.tertiary)
+                    // A hub that answered with none: how to add one. One out of
+                    // reach says so in its title (5.1, 5.6).
+                    if g.machines.isEmpty && g.hub.status.isOnline && g.chained.isEmpty {
+                        AddMachineHint()
+                    }
+                    if let f = updateFailure, f.hubId == g.hub.id {
+                        NoticeLine(kind: .error, text: f.text)
+                            .font(.subheadline)
+                            .contentShape(.rect)
+                            .onTapGesture { updateFailure = nil }
+                            .accessibilityAction(named: "关掉提示") { updateFailure = nil }
                     }
                     ForEach(g.machines, id: \.machineID) { m in
                         MachineItem(hubs: hubs, hub: g.hub, fleet: hold.fleet(g.hub), machine: m,
-                                    sessions: listed.filter { $0.hubId == g.hub.id && $0.session.ref.machineID == m.machineID })
+                                    sessions: listed.filter { $0.hubId == g.hub.id && $0.session.ref.machineID == m.machineID },
+                                    onFailure: { updateFailure = (g.hub.id, $0) })
                     }
                 } header: {
                     HubHeader(hub: g.hub, chained: g.chained.isEmpty ? nil : (g.chainedName.isEmpty ? g.chained : g.chainedName),
@@ -168,8 +181,10 @@ func hubLine(_ h: Hub) -> String {
     }
 }
 
+/// "14:15" today, "11/02 14:15" before: 24 hours, whatever the locale (11.6).
 private func cacheTime(_ d: Date) -> String {
-    Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(.dateTime.month().day().hour().minute())
+    let ms = Int64(d.timeIntervalSince1970 * 1000)
+    return Calendar.current.isDateInToday(d) ? String(clock(ms).suffix(5)) : clock(ms)
 }
 
 /// "macOS", "Linux", "Windows" for the daemon's GOOS.
@@ -197,9 +212,10 @@ private struct MachineItem: View {
     let fleet: Fleet
     let machine: Bonfire_V1_Machine
     let sessions: [HubSession]
+    /// Says why an update did not start; one that started shows by itself.
+    let onFailure: (String) -> Void
 
     @Environment(\.appActions) private var actions
-    @State private var updateNote: String?
 
     var body: some View {
         NavigationLink(value: Route.machine(hub: hub.id, machine: machine.machineID)) {
@@ -209,14 +225,16 @@ private struct MachineItem: View {
             Text(machine.buildLine)
             if canUpdate(hub, machine) {
                 Button("更新到 build \(machine.latestBuild)", systemImage: "arrow.down.circle") {
-                    Task { updateNote = await hub.updateMachine(machine.machineID) }
+                    Task {
+                        let r = await hub.updateMachine(machine.machineID)
+                        if !r.ok { onFailure(r.note) }
+                    }
                 }
             }
             if let new = actions.newSession, let seed = startSeed(hub, fleet, machine) {
                 Button("在这台电脑上新建会话", systemImage: "plus") { new(seed) }
             }
         }
-        .alert(updateNote ?? "", isPresented: Binding { updateNote != nil } set: { if !$0 { updateNote = nil } }) {}
     }
 }
 
@@ -382,7 +400,7 @@ struct MachinePage: View {
                     Button {
                         updating = true
                         Task {
-                            updateNote = await hub.updateMachine(m.machineID)
+                            updateNote = await hub.updateMachine(m.machineID).note
                             updating = false
                         }
                     } label: {

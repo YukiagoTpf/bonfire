@@ -273,7 +273,7 @@ private final class PortForward {
     }
 
     static func describe(_ error: Error, _ port: UInt16) -> String {
-        guard let e = error as? HubError else { return error.localizedDescription }
+        guard let e = error as? HubError else { return plainReason(error) ?? "没打开，再试一次" }
         switch e.code {
         case "unsupported": return "这台电脑上的 bonfire 太旧，更新以后再试"
         case "forbidden": return e.message.contains("off") ? "这台电脑关掉了端口转发（disable_port_forward）" : "只有主人设备能打开电脑上的网页"

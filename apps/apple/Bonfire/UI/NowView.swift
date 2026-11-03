@@ -28,6 +28,9 @@ struct NowView: View {
         let uncarded = now.needsYou.filter { s in !cards.contains { $0.hub.id == s.hubId && $0.ix.session.key == s.session.ref.key } }
         List {
             notices
+            if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
+                Section { NoMachinesRow(hubs: hubs) }
+            }
             if !cards.isEmpty || !uncarded.isEmpty {
                 Section {
                     ForEach(Array(cards.enumerated()), id: \.element.ix.id) { i, c in card(c.hub, c.ix, listed, lead: i == 0) }
@@ -48,7 +51,8 @@ struct NowView: View {
             if now.isEmpty && cards.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) { quiet }
             ForEach(now.recent) { g in
                 Section {
-                    ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0) }
+                    // The group's title names the machine (docs/ui-guidelines.md 0.4).
+                    ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showMachine: false) }
                 } header: {
                     VStack(alignment: .leading, spacing: 10) {
                         if g.id == now.recent.first?.id { header("最近").foregroundStyle(Color.primary) }
@@ -74,12 +78,6 @@ struct NowView: View {
         .listStyle(.insetGrouped)
         .holdsFleets(hold, hubs)
         .animation(.smooth, value: shape(now, cards))
-        .overlay {
-            if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
-                ContentUnavailableView("还没有电脑", systemImage: "desktopcomputer",
-                                       description: Text("在电脑上运行 bonfire kindle 把它加进来。"))
-            }
-        }
         .navigationTitle("现在")
         .navigationSubtitle(subtitle(now))
         .refreshable { await hubs.refresh() }

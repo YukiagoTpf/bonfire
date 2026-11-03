@@ -34,7 +34,6 @@ struct NewSessionSheet: View {
         let label: String
     }
 
-    @Environment(\.dismiss) private var dismiss
     @State private var place: Place?
     @State private var launchers: [Bonfire_V1_Launcher] = []
     @State private var launcher: String?
@@ -53,8 +52,9 @@ struct NewSessionSheet: View {
     @State private var workspaceDraft = ""
     @State private var typingModel = false
     @State private var modelDraft = ""
-    @State private var busy = false
     @State private var error: String?
+    /// The agents of the picked computer could not be read.
+    @State private var launchersFailed = false
     @FocusState private var focused: Bool
 
     private var places: [Place] {
@@ -97,7 +97,7 @@ struct NewSessionSheet: View {
     }
 
     private var canStart: Bool {
-        !busy && place != nil && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
+        place != nil && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
             && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -108,10 +108,8 @@ struct NewSessionSheet: View {
                 Image(systemName: "flame")
                     .font(.largeTitle.weight(.light)).imageScale(.large)
                     .foregroundStyle(.tertiary)
-                    .symbolEffect(.breathe, isActive: busy)
-                if busy {
-                    Text("正在启动，可能要几十秒……").font(.subheadline).foregroundStyle(.secondary)
-                } else if places.isEmpty {
+                    .accessibilityHidden(true)
+                if places.isEmpty {
                     Text("没有在线的电脑").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -120,15 +118,9 @@ struct NewSessionSheet: View {
             .contentShape(.rect)
             .onTapGesture { focused = false }
             .safeAreaBar(edge: .bottom) { bottom }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }.disabled(busy)
-                }
-            }
             .task(id: place) { await loadLaunchers() }
             .task(id: [place?.machineId ?? "", place?.envId ?? "", launcher ?? ""]) { await loadModels() }
             .onAppear(perform: pickSeed)
-            .interactiveDismissDisabled(busy)
             .alert("项目目录", isPresented: $typingDir) {
                 TextField("/home/me/project", text: $dirDraft)
                     .textInputAutocapitalization(.never)
@@ -164,7 +156,13 @@ struct NewSessionSheet: View {
 
     private var bottom: some View {
         VStack(spacing: 10) {
-            if let error {
+            if launchersFailed, let p = place {
+                NoticeLine(kind: .error, text: "读不到 \(p.label) 上的 agent",
+                           action: NoticeAction(label: "再读一次 agent") { Task { await loadLaunchers() } })
+                    .font(.footnote)
+                    .noticeSurface()
+                    .transition(.blurReplace)
+            } else if let error {
                 NoticeLine(kind: .error, text: error)
                     .font(.footnote)
                     .noticeSurface()
@@ -184,8 +182,8 @@ struct NewSessionSheet: View {
         .padding(.bottom, 6)
         .frame(maxWidth: readableWidth)
         .frame(maxWidth: .infinity)
-        .disabled(busy)
         .animation(.snappy, value: error)
+        .animation(.snappy, value: launchersFailed)
     }
 
     private var machineRow: some View {
@@ -243,7 +241,7 @@ struct NewSessionSheet: View {
             .pickerStyle(.inline)
         } label: {
             let l = launchers.first { $0.name == launcher }
-            PickRow(symbol: "sparkle", text: l.map(launcherName) ?? (place == nil ? "选择 agent" : "正在读取…"),
+            PickRow(symbol: "sparkle", text: l.map(launcherName) ?? (place == nil ? "选择 agent" : launchersFailed ? "读不到 agent" : "正在读取 agent…"),
                     placeholder: l == nil)
         }
         .disabled(launchers.isEmpty)
@@ -271,13 +269,7 @@ struct NewSessionSheet: View {
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
                     Button(action: start) {
-                        ZStack {
-                            if busy {
-                                ProgressView().tint(Color(uiColor: .systemBackground))
-                            } else {
-                                Image(systemName: "arrow.up")
-                            }
-                        }
+                            Image(systemName: "arrow.up")
                         .font(.body.weight(.bold))
                         .foregroundStyle(Color(uiColor: .systemBackground))
                         .frame(width: 32, height: 32)
@@ -382,10 +374,11 @@ struct NewSessionSheet: View {
                 ?? l.launchers.first
             launcher = want?.name
             error = nil
+            launchersFailed = false
         } catch {
             launchers = []
             launcher = nil
-            self.error = error.localizedDescription
+            launchersFailed = true
         }
     }
 

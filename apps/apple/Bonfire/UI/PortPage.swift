@@ -134,7 +134,7 @@ struct PortPageView: View {
             url = u
             web.load(URLRequest(url: u))
         } catch {
-            failed = error.localizedDescription
+            failed = plainReason(error) ?? "没打开，点重试"
         }
     }
 }
@@ -197,7 +197,7 @@ private struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code == NSURLErrorCancelled { return }
-            parent.onFail(error.localizedDescription)
+            parent.onFail(plainReason(error).map { "页面没打开：\($0)" } ?? "页面没打开，点刷新再试")
         }
     }
 }

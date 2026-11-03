@@ -150,7 +150,7 @@ struct ChangesView: View {
         NavigationStack {
             Group {
                 if let error {
-                    ContentUnavailableView("没取到改动", systemImage: "exclamationmark.triangle.fill", description: Text(error))
+                    ContentUnavailableView("没取到改动", systemImage: "exclamationmark.triangle.fill", description: Text(error + "。下拉重试"))
                 } else if let list, !list.note.isEmpty {
                     ContentUnavailableView(list.note, systemImage: "plus.forwardslash.minus")
                 } else if let list, list.files.isEmpty {
@@ -191,7 +191,7 @@ struct ChangesView: View {
         loading = true
         let (l, e) = await model.listChanges()
         list = l
-        error = l == nil ? (e ?? "没取到") : nil
+        error = l == nil ? (e ?? "电脑没有回应") : nil
         loading = false
     }
 }

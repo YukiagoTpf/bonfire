@@ -123,21 +123,22 @@ func answerCard(_ hubs: Hubs, hub: String, interaction: String, _ r: Resolution)
         case "already_resolved":
             let by = e.detail?.alreadyResolved.resolvedBy
             return by?.deviceID == "local" ? "已在电脑上处理" : "已在 \(by?.deviceName.nonEmpty ?? "别的设备") 上回答"
-        case "prompt_changed": return "屏幕上的内容变了，请看新的卡片"
+        // In the user's words, not the app's: no "card", no "form" (docs/ui-guidelines.md 11.9).
+        case "prompt_changed": return "电脑上的问题变了，按新的回答"
         case "refused":
             guard let d = e.detail, case .refusal(let r)? = d.detail else { return e.message }
             // Answered by keys on the computer's screen (docs/protocol.md §7.4).
             switch r.refusal {
-            case .notConfirmed: return "电脑上的表单和卡片对不上，没交上去。可以再答一次，或者去电脑上答"
-            case .inputDraft: return "电脑上有人正在表单里打字"
+            case .notConfirmed: return "电脑上的问题和这里对不上，没交上去。再答一次，或者去电脑上答"
+            case .inputDraft: return "电脑上有人正在答这个问题，等一下再答"
             default: return refusalText(r)
             }
-        case "expired": return "已经过期了"
-        case "disconnected": return "没连上 hub"
-        default: return e.message.isEmpty ? e.code : e.message
+        case "expired": return "这个问题已经过期了"
+        case "disconnected": return "没连上 hub，连上再答"
+        default: return plainReason(e).map { "没答上：\($0)" } ?? "没答上，再试一次"
         }
     } catch {
-        return error.localizedDescription
+        return failure("没答上", error)
     }
 }
 

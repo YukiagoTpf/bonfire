@@ -95,7 +95,7 @@ struct UpdateSheet: View {
                             Task { await install() }
                         } label: {
                             HStack {
-                                Text("更新")
+                                Text("更新到 \(o.version)")
                                 Spacer()
                                 if installing { ProgressView() }
                             }
@@ -140,7 +140,7 @@ struct UpdateSheet: View {
         do {
             try await updates.install(hubs)
         } catch {
-            self.error = error.localizedDescription
+            self.error = failure("没更新成", error)
         }
         installing = false
     }

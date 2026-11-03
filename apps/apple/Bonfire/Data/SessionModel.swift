@@ -142,7 +142,7 @@ final class SessionModel {
             } catch let e as HubError where e.code == "not_found" && attempt < 19 {
                 try? await Task.sleep(for: .seconds(1))
             } catch {
-                self.error = error.localizedDescription
+                self.error = plainReason(error).map { "没取到这个会话：\($0)" } ?? "没取到这个会话，点右边重试"
                 loaded = true
                 return
             }
@@ -268,7 +268,7 @@ final class SessionModel {
             }
             return .failed(e.message.isEmpty ? e.code : e.message, maybeSent: e.detail?.inFlight == true)
         } catch {
-            return .failed(error.localizedDescription, maybeSent: false)
+            return .failed(failure("没发出去", error), maybeSent: false)
         }
     }
 
@@ -278,7 +278,7 @@ final class SessionModel {
             _ = try await link.call(.with { $0.interrupt = .with { $0.session = ref } })
             return nil
         } catch {
-            return error.localizedDescription
+            return reason(error)
         }
     }
 
@@ -439,7 +439,7 @@ final class SessionModel {
     }
 
     private func reason(_ error: Error) -> String {
-        guard let e = error as? HubError else { return error.localizedDescription }
+        guard let e = error as? HubError else { return plainReason(error) ?? "再试一次" }
         if let d = e.detail, case .refusal(let r)? = d.detail { return refusalText(r) }
         if e.code == "unsupported" { return "这个 agent 还不能在手机上改" }
         if e.code == "invalid" { return "这个会话没有这个选项" }

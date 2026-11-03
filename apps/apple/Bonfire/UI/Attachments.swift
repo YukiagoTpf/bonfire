@@ -336,7 +336,7 @@ private struct NamedImage: View {
             let a = try await Files.shared.attachment(source, path: path)
             if a.isImage { image = a } else { failed = "不是图片" }
         } catch {
-            failed = error.localizedDescription
+            failed = plainReason(error) ?? "没取到，点一下重试"
         }
     }
 }
@@ -379,7 +379,7 @@ struct FileCard: View {
             do {
                 preview = try await Files.shared.file(source, file)
             } catch {
-                failed = error.localizedDescription
+                failed = plainReason(error) ?? "没打开，点一下重试"
             }
             loading = false
         }
@@ -462,7 +462,7 @@ struct NamedFiles: View {
             do {
                 preview = try await Files.shared.fetch(source, path: p)
             } catch {
-                failed[p] = error.localizedDescription
+                failed[p] = plainReason(error) ?? "没打开，点一下重试"
             }
             loading = nil
         }

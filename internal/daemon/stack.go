@@ -36,6 +36,7 @@ type stack struct {
 	usage   *Usage
 	local   *LocalServer
 	files   *Files
+	emojis  *Emojis
 }
 
 // buildStack sets up an environment on this computer: id names it to the
@@ -83,6 +84,16 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.live = NewLiveTails(s.env, log)
 	s.usage = NewUsage(s.env, s.live, adapters, log)
 	s.tunnels = NewTunnels(cfg.Policy.DisablePortForward, log)
+	if cfg.Avatars.PickingEmoji() {
+		if bin, err := findClaude(); err != nil {
+			log.Info("task emoji are off", "err", err)
+		} else {
+			picker := &ClaudeEmojiPicker{Path: bin, Dir: filepath.Join(home, "run", "emoji")}
+			s.emojis = NewEmojis(picker, filepath.Join(home, "emoji.json"), log)
+			s.emojis.onPick = s.env.Kick
+			s.env.emojis = s.emojis
+		}
+	}
 	herdrBin := cfg.HerdrPath
 	if herdrBin == "" {
 		if herdrBin, err = herdr.FindBinary(); err != nil {
@@ -118,6 +129,9 @@ func (s *stack) run(ctx context.Context) {
 	}
 	go s.live.Run(ctx)
 	go s.files.Run(ctx)
+	if s.emojis != nil {
+		go s.emojis.Run(ctx)
+	}
 	if s.usage != nil {
 		go s.usage.Run(ctx)
 	}

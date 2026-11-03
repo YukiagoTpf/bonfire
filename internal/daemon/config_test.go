@@ -14,6 +14,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if _, ok := cfg.Launcher("claude"); !ok || len(cfg.Launchers) != 3 {
 		t.Fatalf("default launchers %+v", cfg.Launchers)
 	}
+	if !cfg.Avatars.PickingEmoji() {
+		t.Fatal("task emoji are picked by default")
+	}
 }
 
 func TestLoadConfigFile(t *testing.T) {
@@ -27,6 +30,9 @@ env = { ANTHROPIC_BASE_URL = "https://gateway.example.com" }
 
 [policy]
 allowed_dirs = ["/home/me/code"]
+
+[avatars]
+pick_emoji = false
 `), 0o600)
 	cfg, err := LoadConfig(path)
 	if err != nil {
@@ -35,6 +41,9 @@ allowed_dirs = ["/home/me/code"]
 	l, ok := cfg.Launcher("claude-max")
 	if !ok || l.Env["ANTHROPIC_BASE_URL"] == "" || len(cfg.Launchers) != 1 {
 		t.Fatalf("launchers %+v", cfg.Launchers)
+	}
+	if cfg.Avatars.PickingEmoji() {
+		t.Error("pick_emoji = false is not followed")
 	}
 	for dir, want := range map[string]bool{"/home/me/code": true, "/home/me/code/app": true, "/home/me/codex": false, "/etc": false} {
 		if got := cfg.Policy.DirAllowed(dir); got != want {

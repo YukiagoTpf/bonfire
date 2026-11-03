@@ -9,7 +9,7 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 | --- | --- |
 | 文档（`docs/`、README） | 中文 |
 | 代码注释、标识符、日志、提交信息、PR 描述 | 英文 |
-| 界面文案（App、Telegram bot） | 中文为主；agent 自己的叫法（模型名、强度、模式、Token）保留英文，见 `docs/ui-polish.md` 第 3 节 |
+| 界面文案（App、Telegram bot） | 中文为主；agent 自己的叫法（模型名、强度、模式、Token）保留英文，见 `docs/ui-guidelines.md` 第 11 节 |
 
 文档写短句，多用列表和表格，少用长段落。
 
@@ -33,6 +33,11 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 
 - 魂系彩蛋只用在命令名和界面上：每台机器上的 daemon 叫 `bonfire`，hub 叫 `firelink`，配对叫 kindle，切换设备叫 warp。
 - 代码里的包名、类型名用直白的英文：`hub`、`daemon`、`pairing`、`handoff`。
+
+## 界面
+
+- 改两个 App 的界面之前读 `docs/ui-guidelines.md`，提交说明里写依据的条目号；没写到又容易错的，先补进去再写代码。
+- 提交前按它第 13 节的清单过一遍，没测到的写清楚。
 
 ## 开发
 

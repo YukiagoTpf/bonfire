@@ -54,7 +54,8 @@ agent 一直是 herdr 窗格里那个普通的交互式进程：手机上看到�
 | [protocol.md](docs/protocol.md) | 协议：客户端、机器、hub 之间的消息，和兼容规则 |
 | [deploy.md](docs/deploy.md) | 部署：hub、每台电脑、两个 App、内网 hub、hub 串联 |
 | [features.md](docs/features.md) | herdr 和各 agent 的操作逐项对照：手机上做哪些、怎么做、先后顺序 |
-| [ui-polish.md](docs/ui-polish.md) | 界面优化专项、文案，和用户反馈的问题 |
+| [ui-guidelines.md](docs/ui-guidelines.md) | 界面规范：按钮、点按区域、文字、颜色、状态、文案，提交前的检查清单 |
+| [ui-polish.md](docs/ui-polish.md) | 界面优化专项，和用户反馈的问题 |
 | [ui-research.md](docs/ui-research.md) | 同类产品的界面调研，和由此来的建议 |
 | [layout.md](docs/layout.md) | 界面布局重构：现在 / 项目 / 电脑三个标签页，会话的头像 |
 | [m0.md](docs/m0.md) | M0：协议、hub、daemon、三种 agent、命令行客户端 |

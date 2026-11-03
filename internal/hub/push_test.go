@@ -122,6 +122,31 @@ func TestPushDialogOptions(t *testing.T) {
 	}
 }
 
+// A single choice gets its options as buttons, unless they have previews:
+// those are picked in the app, where the previews show.
+func TestPushQuestionOptions(t *testing.T) {
+	push := func(preview string) map[string]string {
+		r := newPushRig(t, nil)
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native",
+			Interaction: &pb.Interaction{
+				Id: "q1", Session: &pb.SessionRef{SessionId: "claude:a"}, Via: pb.InteractionVia_INTERACTION_VIA_SCREEN,
+				Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{Question: "Pick a layout", Options: []*pb.QuestionOption{
+					{Label: "Tabs", Preview: preview}, {Label: "One page"},
+				}}}}},
+			},
+		}}})
+		waitFor(t, "card push", func() bool { return len(r.fs.kinds()) == 1 })
+		return r.fs.last().Data
+	}
+	if d := push(""); d["options"] != `[{"key":"Tabs","label":"Tabs"},{"key":"One page","label":"One page"}]` {
+		t.Fatalf("question push %v", d)
+	}
+	if d := push("┌──┐\n│  │\n└──┘"); d["ix"] != "q1" || d["options"] != "" {
+		t.Fatalf("question with previews pushed %v", d)
+	}
+}
+
 func TestNoPushToTheForeground(t *testing.T) {
 	r := newPushRig(t, nil)
 	app := r.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)

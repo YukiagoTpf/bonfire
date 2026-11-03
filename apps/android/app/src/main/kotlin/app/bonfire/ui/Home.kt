@@ -27,6 +27,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
@@ -207,8 +209,10 @@ fun rowLine(p: Placed, showProject: Boolean = true): String =
  * A session in a list: its avatar, its title with the time and the state's
  * dot on the right, and where it is and what it does under it. Only "needs
  * you" is spelled out; unread makes the title bold and shows its last words.
- * quiet: drawn softer (waiting ones on the 现在 tab).
+ * quiet: drawn softer (waiting ones on the 现在 tab). A long press changes
+ * its avatar, where its hub lets this device (docs/layout.md §5).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SessionRow(
     p: Placed, now: Long, first: Boolean, last: Boolean, selected: Boolean = false, showProject: Boolean = true,
@@ -217,11 +221,25 @@ fun SessionRow(
     val pal = palette
     val s = p.s
     val state = p.state
-    Column(modifier.fillMaxWidth().cardSlice(first, last, if (selected) pal.pressed else pal.card).clickable(onClick = onClick)) {
+    val avatars = LocalAvatarActions.current
+    val changeAvatar = avatars?.takeIf { p.hubId in LocalAvatarLook.current.editable }?.let { a -> { a.changeEmoji(p.hubId, p.key) } }
+    var menu by remember { mutableStateOf(false) }
+    Column(
+        modifier.fillMaxWidth().cardSlice(first, last, if (selected) pal.pressed else pal.card)
+            .combinedClickable(onLongClick = changeAvatar?.let { { menu = true } }, onClick = onClick),
+    ) {
         if (!first) Hairline(start = RowTextStart)
         Row(Modifier.padding(start = RowPadH, end = RowPadH, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.Top) {
             Box(Modifier.width(AvatarColumn).padding(top = 1.dp)) {
-                SessionAvatar(p.project, s.agent, s.model, size = if (quiet) 34.dp else 40.dp)
+                SessionFace(p.hubId, s, p.project, if (quiet) 34.dp else 40.dp)
+                if (changeAvatar != null) {
+                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, null) },
+                            onClick = { menu = false; changeAvatar() },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -442,7 +460,7 @@ class SearchAction(val title: String, val icon: ImageVector, val words: List<Str
 /** The actions a search finds (docs/ui-polish.md U10). */
 fun searchActions(
     query: String, states: List<HubState>, onNewSession: ((NewSessionSeed) -> Unit)?, onNotifySettings: () -> Unit, onUpdates: () -> Unit,
-    onAddHub: () -> Unit,
+    onAddHub: () -> Unit, onAvatars: () -> Unit,
 ): List<SearchAction> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return emptyList()
@@ -463,6 +481,7 @@ fun searchActions(
         }
     }
     all += SearchAction("通知", Icons.Rounded.Notifications, listOf("通知", "推送", "notify"), onNotifySettings)
+    all += SearchAction("头像", Icons.Rounded.Face, listOf("头像", "人设", "emoji", "avatar", "persona"), onAvatars)
     all += SearchAction("检查更新", Icons.Rounded.SystemUpdate, listOf("更新", "版本", "update"), onUpdates)
     all += SearchAction("添加 hub", Icons.Rounded.Add, listOf("hub", "配对", "添加"), onAddHub)
     return all.filter { a -> q in a.title.lowercase() || a.words.any { q in it || (q.length > 1 && it in q) } }

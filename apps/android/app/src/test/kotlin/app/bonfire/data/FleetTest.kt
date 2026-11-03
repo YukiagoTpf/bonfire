@@ -5,6 +5,7 @@ import bonfire.v1.FleetUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
 import bonfire.v1.Machine
+import bonfire.v1.Persona
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
@@ -68,8 +69,57 @@ class FleetTest {
 
     @Test
     fun cacheRoundTrip() {
-        val f = Fleet().apply(FleetUpdate(rev = 3, full = true, sessions = listOf(session("pi:x", SessionState.SESSION_STATE_UNREAD, 1))))
+        val f = Fleet().apply(FleetUpdate(
+            rev = 3, full = true, sessions = listOf(session("pi:x", SessionState.SESSION_STATE_UNREAD, 1).copy(emoji = "☕", agent_emoji = "☕")),
+            personas = listOf(Persona(family = "claude", image_id = "0123456789abcdef0123456789abcdef", mime = "image/webp", size = 9, rev = 3)),
+        ))
         val back = Fleet().apply(FleetUpdate.ADAPTER.decode(FleetUpdate.ADAPTER.encode(f.toUpdate())))
         assertEquals(f, back)
+        assertEquals("0123456789abcdef0123456789abcdef", back.personas["claude"]?.image_id)
+    }
+
+    @Test
+    fun personasComeAndGo() {
+        var f = Fleet().apply(FleetUpdate(rev = 1, full = true, personas = listOf(
+            Persona(family = "claude", image_id = "a", rev = 1), Persona(family = "gpt", image_id = "b", rev = 1),
+        )))
+        assertEquals(setOf("claude", "gpt"), f.personas.keys)
+        // A new picture replaces the old; a deleted family goes.
+        f = f.apply(FleetUpdate(
+            rev = 2, personas = listOf(Persona(family = "claude", image_id = "c", rev = 2)),
+            deleted = listOf(Deleted(kind = "persona", key = "gpt")),
+        ))
+        assertEquals(mapOf("claude" to "c"), f.personas.mapValues { it.value.image_id })
+        // Sessions keep theirs.
+        f = f.apply(FleetUpdate(rev = 3, deleted = listOf(Deleted(kind = "session", key = "claude"))))
+        assertEquals(setOf("claude"), f.personas.keys)
+        f = f.apply(FleetUpdate(rev = 4, full = true))
+        assertEquals(0, f.personas.size)
+    }
+
+    @Test
+    fun emojiShowsAtOnceAndGoesBack() {
+        val key = "m1/native/claude:a"
+        val s = session("claude:a", SessionState.SESSION_STATE_IDLE, 1).copy(emoji = "🚨", agent_emoji = "🚨")
+        val f = Fleet().apply(FleetUpdate(rev = 1, full = true, sessions = listOf(s)))
+
+        val mine = f.withEmoji(key, "☕")
+        assertEquals("☕", mine.session(key)?.emoji)
+        assertEquals(true, mine.session(key)?.emoji_by_user)
+        assertEquals("🚨", mine.session(key)?.agent_emoji)
+        // Given back: the agents' again.
+        val back = mine.withEmoji(key, "")
+        assertEquals("🚨", back.session(key)?.emoji)
+        assertEquals(false, back.session(key)?.emoji_by_user)
+
+        // Turned down: as before.
+        val undone = mine.undoEmoji(key, s, mine.session(key)!!)
+        assertEquals("🚨", undone.session(key)?.emoji)
+        assertEquals(false, undone.session(key)?.emoji_by_user)
+        // Unless the hub sent the session meanwhile: that stands.
+        val sent = mine.apply(FleetUpdate(rev = 2, sessions = listOf(s.copy(emoji = "🧩", emoji_by_user = true))))
+        assertEquals("🧩", sent.undoEmoji(key, s, mine.session(key)!!).session(key)?.emoji)
+        // A session not there: nothing.
+        assertEquals(f, f.withEmoji("m1/native/nope", "☕"))
     }
 }

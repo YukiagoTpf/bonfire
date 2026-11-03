@@ -5,6 +5,7 @@ import bonfire.v1.FleetUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
 import bonfire.v1.Machine
+import bonfire.v1.Persona
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
@@ -41,6 +42,8 @@ data class Fleet(
     /** By "machine/env/session". */
     val sessions: Map<String, SessionSummary> = emptyMap(),
     val interactions: Map<String, Interaction> = emptyMap(),
+    /** The hub's persona images, by family (docs/protocol.md §5.3). */
+    val personas: Map<String, Persona> = emptyMap(),
 ) {
     fun apply(u: FleetUpdate): Fleet {
         val base = if (u.full) Fleet() else this
@@ -48,19 +51,22 @@ data class Fleet(
         val envs = base.envs.toMutableMap()
         val sessions = base.sessions.toMutableMap()
         val interactions = base.interactions.toMutableMap()
+        val personas = base.personas.toMutableMap()
         u.machines.forEach { machines[it.machine_id] = it }
         u.envs.forEach { envs[it.machine_id + "/" + it.env_id] = it }
         u.sessions.forEach { sessions[it.ref.key()] = it }
         u.interactions.forEach { interactions[it.id] = it }
+        u.personas.forEach { personas[it.family] = it }
         for (d in u.deleted) {
             when (d.kind) {
                 "machine" -> machines.remove(d.key)
                 "env" -> envs.remove(d.key)
                 "session" -> sessions.remove(d.key)
                 "interaction" -> interactions.remove(d.key)
+                "persona" -> personas.remove(d.key)
             }
         }
-        return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions)
+        return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions, personas)
     }
 
     /** The whole fleet as one full update, for the cache. */
@@ -68,7 +74,28 @@ data class Fleet(
         rev = rev, full = true,
         machines = machines.values.toList(), envs = envs.values.toList(),
         sessions = sessions.values.toList(), interactions = interactions.values.toList(),
+        personas = personas.values.toList(),
     )
+
+    /**
+     * As it will be once the hub takes a session's new task emoji
+     * (docs/protocol.md §5.2): the user's own; "" gives it back to the agents.
+     */
+    fun withEmoji(key: String, emoji: String): Fleet {
+        val s = sessions[key] ?: return this
+        val n = if (emoji.isEmpty()) s.copy(emoji = s.agent_emoji, emoji_by_user = false) else s.copy(emoji = emoji, emoji_by_user = true)
+        return copy(sessions = sessions + (key to n))
+    }
+
+    /**
+     * Back to the emoji it had [before] the hub said no, unless the hub sent
+     * the session again meanwhile: that is how it stands now.
+     */
+    fun undoEmoji(key: String, before: SessionSummary, tried: SessionSummary): Fleet {
+        val s = sessions[key] ?: return this
+        if (s !== tried) return this
+        return copy(sessions = sessions + (key to s.copy(emoji = before.emoji, emoji_by_user = before.emoji_by_user)))
+    }
 
     /** Cards waiting for someone, oldest first. */
     val pending: List<Interaction>

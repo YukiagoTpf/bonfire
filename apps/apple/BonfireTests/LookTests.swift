@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Bonfire
 
@@ -15,6 +16,17 @@ struct LookTests {
         #expect(MeterLevel(percent: 62) == .normal)
         #expect(MeterLevel(percent: 80) == .warning)
         #expect(MeterLevel(percent: 97) == .danger)
+    }
+
+    /// List rows move their time and dot under the title only at the
+    /// accessibility sizes, where the title gets two lines (3.5).
+    @Test func rowsStackAtAccessibilitySizes() {
+        #expect(RowShape(.large) == .inline)
+        #expect(RowShape(.xxxLarge) == .inline)
+        #expect(RowShape(.accessibility1) == .stacked)
+        #expect(RowShape(.accessibility5) == .stacked)
+        #expect(RowShape(.large).titleLines == 1)
+        #expect(RowShape(.accessibility3).titleLines == 2)
     }
 
     /// The system's words stay out; the app's and the hub's go through (5.4).

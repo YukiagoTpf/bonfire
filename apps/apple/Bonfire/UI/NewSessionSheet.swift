@@ -106,7 +106,7 @@ struct NewSessionSheet: View {
             VStack(spacing: 10) {
                 Spacer()
                 Image(systemName: "flame")
-                    .font(.system(size: 44, weight: .light))
+                    .font(.largeTitle.weight(.light)).imageScale(.large)
                     .foregroundStyle(.tertiary)
                     .symbolEffect(.breathe, isActive: busy)
                 if busy {

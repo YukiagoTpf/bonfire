@@ -425,7 +425,7 @@ struct SessionView: View {
         let tone = StateTone.of(state)
         let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: 7))
+        return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.caption2)
             + Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
             + Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary)
     }

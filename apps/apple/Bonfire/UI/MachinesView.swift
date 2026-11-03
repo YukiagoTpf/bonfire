@@ -257,14 +257,13 @@ private struct MachineRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(m.name).font(.body.weight(.medium)).foregroundStyle(on ? .primary : .secondary).lineLimit(1)
-                        .layoutPriority(1)
                     if !stale {
-                        if !m.online { Tag("离线") }
-                        if m.isBehind() { Tag("旧版", color: .warning) }
+                        if !m.online { Tag("离线").fixedSize() }
+                        if m.isBehind() { Tag("旧版", color: .warning).fixedSize() }
                     }
                     Spacer(minLength: 4)
                     if !stale {
-                        StateCounts(needsYou: count(.needsYou), working: count(.working), unread: count(.unread))
+                        StateCounts(needsYou: count(.needsYou), working: count(.working), unread: count(.unread)).fixedSize()
                     }
                 }
                 Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
@@ -337,7 +336,7 @@ struct MachinePage: View {
         return List {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: osSymbol(m.os)).font(.system(size: 44, weight: .light))
+                    Image(systemName: osSymbol(m.os)).font(.largeTitle.weight(.light)).imageScale(.large)
                         .foregroundStyle(m.online && !stale ? .primary : .secondary)
                     Text(m.name).font(.title2.weight(.bold))
                     Text(status(hub, m)).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)

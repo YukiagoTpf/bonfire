@@ -536,32 +536,55 @@ struct AccountRow: View {
                         Text(st).font(.caption).foregroundStyle(a.state == "unavailable" ? Color.danger : Color.warning)
                     }
                 }
-                ForEach(Array(a.windows.enumerated()), id: \.offset) { _, q in
-                    WindowRow(quota: q, now: now)
-                }
+                WindowRows(windows: a.windows, now: now)
             }
             .opacity(a.state == "unavailable" ? 0.6 : 1)
         }
     }
 }
 
-/// "5h ▬▬▬ 62% · 11/01 05:40".
-private struct WindowRow: View {
-    let quota: Quota
+/// An account's windows, "5h ▬▬▬ 62% 11/01 05:40" a line, the columns as
+/// wide as their widest cell. At the accessibility text sizes each window
+/// takes two lines: the words, then the bar (docs/ui-guidelines.md 3.5).
+private struct WindowRows: View {
+    let windows: [Quota]
     let now: Int64
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let q = quota
-        let over = q.resetsAtMs > 0 && q.resetsAtMs <= now
-        let used = over ? 0 : q.usedPercent
-        HStack(spacing: 8) {
-            Text(windowName(q)).frame(width: 64, alignment: .leading).foregroundStyle(.secondary)
-            ProgressView(value: min(100, used), total: 100).tint(MeterLevel(percent: used).color)
-            Text("\(Int(used.rounded()))%").monospacedDigit().frame(width: 40, alignment: .trailing)
-            Text(over ? "" : clock(q.resetsAtMs)).monospacedDigit().foregroundStyle(.secondary)
-                .frame(width: 84, alignment: .trailing)
+        if size.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(windows.enumerated()), id: \.offset) { _, q in
+                    let (used, reset) = figures(q)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text([windowName(q), "\(Int(used.rounded()))%", reset].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .monospacedDigit()
+                        ProgressView(value: min(100, used), total: 100).tint(MeterLevel(percent: used).color)
+                    }
+                }
+            }
+            .font(.caption)
+        } else {
+            // SwiftUI's: Grid alone is the terminal's.
+            SwiftUI.Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                ForEach(Array(windows.enumerated()), id: \.offset) { _, q in
+                    let (used, reset) = figures(q)
+                    GridRow {
+                        Text(windowName(q)).foregroundStyle(.secondary)
+                        ProgressView(value: min(100, used), total: 100).tint(MeterLevel(percent: used).color)
+                        Text("\(Int(used.rounded()))%").monospacedDigit().gridColumnAlignment(.trailing)
+                        Text(reset).monospacedDigit().foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .font(.caption)
         }
-        .font(.caption)
+    }
+
+    /// How much is used, and when it resets; a window past its reset is empty.
+    private func figures(_ q: Quota) -> (Double, String) {
+        let over = q.resetsAtMs > 0 && q.resetsAtMs <= now
+        return (over ? 0 : q.usedPercent, over ? "" : clock(q.resetsAtMs))
     }
 }
 

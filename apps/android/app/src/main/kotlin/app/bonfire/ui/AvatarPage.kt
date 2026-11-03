@@ -85,7 +85,6 @@ import app.bonfire.data.validFamily
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import bonfire.v1.Persona
@@ -247,8 +246,8 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
     deleting?.let { (h, family) ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("删掉 ${familyName(family)} 的人设图？") },
-            text = { Text("hub 上的图会删掉，连着这个 hub 的设备都不再显示。") },
+            title = { Text("删除 ${familyName(family)} 的人设图？") },
+            text = { Text("会删除 hub 上的图，连着这个 hub 的设备都不再显示。") },
             confirmButton = {
                 DangerButton("删除图片", {
                     deleting = null

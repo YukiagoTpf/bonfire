@@ -1,8 +1,9 @@
 package app.bonfire.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,20 +23,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.DoNotTouch
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GppMaybe
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
@@ -243,7 +240,7 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
         }
         // What it left running (docs/protocol.md §6.7).
         val running = if (s.host_status == HostStatus.HOST_STATUS_NOT_RUNNING) 0 else s.background.count { it.state == "running" }
-        if (running > 0) Chip(Icons.Rounded.Settings, "后台 $running", "看后台任务") { backgroundOpen = true }
+        if (running > 0) Chip(Icons.Rounded.Timelapse, "后台 $running", "看后台任务") { backgroundOpen = true }
     }
 
     /** Closes a sheet, then does what it asked for: the next one opens on the page, not over the sheet. */
@@ -382,7 +379,7 @@ private fun ModelPanel(s: SessionSummary, model: SessionModel, close: () -> Unit
     }
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = Space.xl)) {
-        Text("Model", style = MaterialTheme.typography.titleMedium, color = p.text, modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.s))
+        Text("模型", style = MaterialTheme.typography.titleMedium, color = p.text, modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.s))
         error?.let { NoticeLine(it, NoticeKind.ERROR, Modifier.padding(horizontal = Space.xl), filled = false) }
         when {
             busy -> Text("Agent 工作中，做完再换", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary, modifier = Modifier.padding(horizontal = Space.xl))
@@ -460,9 +457,9 @@ private fun BackgroundPanel(s: SessionSummary, taskStop: TaskStop, stopping: Set
 /** A background task's icon and kind. */
 private fun taskKind(t: BackgroundTask): Pair<ImageVector, String> = when (t.kind) {
     "shell" -> Icons.Rounded.Terminal to "命令"
-    "agent" -> Icons.Rounded.Groups to "子 agent"
-    "monitor" -> Icons.Rounded.Visibility to "监视"
-    else -> Icons.Rounded.Settings to t.kind
+    "agent" -> Icons.Rounded.SmartToy to "子 agent"
+    "monitor" -> Icons.Rounded.Sensors to "监视"
+    else -> Icons.Rounded.Timelapse to t.kind
 }
 
 @Composable
@@ -473,7 +470,7 @@ private fun BackgroundRow(t: BackgroundTask, stopping: Boolean = false, action: 
         "running" -> if (stopping) "停止中…" else "在跑"
         "completed" -> "完成"
         "failed" -> "失败"
-        "stopped" -> "停了"
+        "stopped" -> "已停止"
         else -> t.state
     }
     val now = System.currentTimeMillis()
@@ -505,7 +502,7 @@ private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, compacting: Boolea
         verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text("Context", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+            Text("上下文", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("${percent(f)}%", style = MaterialTheme.typography.headlineSmall, color = p.text)
                 Spacer(Modifier.weight(1f))
@@ -674,7 +671,7 @@ fun permission(agent: String, mode: String): Permission? {
         val parts = mode.split(':')
         return when (parts.getOrNull(1)) {
             "read-only" -> Permission("read only", Icons.Rounded.Visibility)
-            "workspace-write" -> if (parts.getOrNull(2) == "auto_review") Permission("approve for me", Icons.Rounded.AutoAwesome)
+            "workspace-write" -> if (parts.getOrNull(2) == "auto_review") Permission("approve for me", Icons.Rounded.AutoFixHigh)
                 else Permission("ask for approval", Icons.Rounded.PanTool)
             "danger-full-access" -> Permission("full access", Icons.Rounded.GppMaybe, loud = true)
             else -> Permission(mode, Icons.Rounded.Shield)
@@ -684,7 +681,7 @@ fun permission(agent: String, mode: String): Permission? {
         "default" -> Permission("manual", Icons.Rounded.PanTool)
         "acceptEdits" -> Permission("accept edits", Icons.Rounded.EditNote)
         "plan" -> Permission("plan", Icons.Rounded.Checklist)
-        "auto" -> Permission("auto", Icons.Rounded.AutoAwesome)
+        "auto" -> Permission("auto", Icons.Rounded.AutoFixHigh)
         "dontAsk" -> Permission("don't ask", Icons.Rounded.DoNotTouch)
         "bypassPermissions" -> Permission("bypass", Icons.Rounded.GppMaybe, loud = true)
         else -> Permission(mode, Icons.Rounded.Shield)

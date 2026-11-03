@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PushPin
@@ -236,7 +235,7 @@ fun SessionRow(
                 if (changeAvatar != null) {
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, null) },
+                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
                             onClick = { menu = false; changeAvatar() },
                         )
                     }

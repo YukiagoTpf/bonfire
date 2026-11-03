@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.material.icons.rounded.Face
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,11 +19,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,17 +43,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -80,7 +76,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,7 +89,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -111,7 +105,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -144,7 +137,6 @@ import bonfire.v1.Attachment
 import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.Item
-import bonfire.v1.ItemKind
 import bonfire.v1.QueueActionKind
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
@@ -329,22 +321,22 @@ fun SessionScreen(
                 }
             },
             actions = {
-                if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "终端", onTerminal)
+                if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "打开终端", onTerminal)
                 val newSession = onNewSession?.let { open -> summary?.let { s -> { open(s.seed(hub.account.hubId)) } } }
                 // Its task emoji, where the hub lets this device (docs/layout.md §5).
                 val avatars = LocalAvatarActions.current
                 val changeAvatar = avatars?.takeIf { summary != null && hub.account.hubId in LocalAvatarLook.current.editable }
                     ?.let { a -> { a.changeEmoji(hub.account.hubId, key) } }
                 if (!ended || newSession != null || resumeCommand != null || changeAvatar != null) Box {
-                    RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
+                    RoundIcon(Icons.Rounded.MoreHoriz, "更多会话操作", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         // A new tab beside this one; this session stays as it is.
                         if (newSession != null) DropdownMenuItem(
-                            text = { Text("新对话") }, leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
+                            text = { Text("新建会话") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },
                             onClick = { menu = false; newSession() },
                         )
                         if (changeAvatar != null) DropdownMenuItem(
-                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, null) },
+                            text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
                             onClick = { menu = false; changeAvatar() },
                         )
                         if (!ended) DropdownMenuItem(
@@ -357,7 +349,7 @@ fun SessionScreen(
                         )
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if (resumeCommand != null) DropdownMenuItem(
-                            text = { Text("拷贝恢复命令") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            text = { Text("复制恢复命令") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                             onClick = {
                                 menu = false
                                 clipboard.setText(AnnotatedString(resumeCommand))
@@ -444,7 +436,7 @@ private fun awayLine(turns: List<Turn>, lastLooked: Long, working: Boolean): Str
     val done = turns.filter { !it.abandoned && !isUnchanged(it) && it.state != TurnState.TURN_STATE_RUNNING && it.ended_at_ms > lastLooked + 5_000 }
     if (done.isEmpty()) return null
     val files = done.flatMap { t -> t.edits.map { it.path } }.toSet()
-    val parts = listOfNotNull("做完 ${done.size} 轮", files.size.takeIf { it > 0 }?.let { "改了 $it 个文件" }, "还在干活".takeIf { working })
+    val parts = listOfNotNull("做完 ${done.size} 轮", files.size.takeIf { it > 0 }?.let { "改了 $it 个文件" }, "还在工作中".takeIf { working })
     return "离开期间" + parts.joinToString(" · ")
 }
 
@@ -517,7 +509,7 @@ private fun TurnList(
         if (onContinued != null) item(key = "continued") {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 TextButton(onContinued) {
-                    Text("窗格里开了新对话")
+                    Text("窗格里新建了会话")
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp))
                 }
             }
@@ -632,7 +624,7 @@ private fun PromptBubble(text: String, attachments: List<Attachment>, withCode: 
                 )
             }
             DropdownMenuItem(
-                text = { Text("拷贝") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                text = { Text("复制") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                 onClick = { close(); clipboard.setText(AnnotatedString(text)) },
             )
         }
@@ -651,7 +643,7 @@ private fun QueuedBubble(text: String, actions: Set<String>, onAction: (QueueAct
         LaunchedEffect(open) { if (open) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
         DropdownMenu(open, onDismissRequest = close) {
             if ("queue.send_now" in actions) DropdownMenuItem(
-                text = { Text("立即发送") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, null) },
+                text = { Text("立即发送") }, leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) },
                 onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_SEND_NOW) },
             )
             if ("queue.withdraw" in actions) DropdownMenuItem(
@@ -659,7 +651,7 @@ private fun QueuedBubble(text: String, actions: Set<String>, onAction: (QueueAct
                 onClick = { close(); onAction(QueueActionKind.QUEUE_ACTION_KIND_WITHDRAW) },
             )
             DropdownMenuItem(
-                text = { Text("拷贝") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                text = { Text("复制") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                 onClick = { close(); clipboard.setText(AnnotatedString(text)) },
             )
         }
@@ -944,10 +936,10 @@ private fun Composer(
     if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
-            title = { Text("停下这一轮？") },
-            text = { Text("会取消 " + agentLabel(session?.agent ?: "claude") + " 的提问。要回答，用上面的卡片") },
-            confirmButton = { DangerButton("仍然停下", { confirmStop = false; interrupt() }) },
-            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("先不停") } },
+            title = { Text("中断这一轮？") },
+            text = { Text("会取消 " + agentLabel(session?.agent ?: "claude") + " 的提问。要回答，先在上面答完") },
+            confirmButton = { DangerButton("中断", { confirmStop = false; interrupt() }) },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("取消") } },
         )
     }
 

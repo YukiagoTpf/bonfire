@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -225,7 +225,7 @@ private fun OptionBox(
                     if (o.detail.isNotBlank()) Text(o.detail, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
                 if (o.preview.isNotEmpty() && previewing != i) {
-                    Icon(Icons.Rounded.Visibility, "有预览", tint = p.textTertiary, modifier = Modifier.padding(start = Space.s).size(16.dp))
+                    Icon(Icons.Rounded.Preview, "有预览", tint = p.textTertiary, modifier = Modifier.padding(start = Space.s).size(16.dp))
                 }
             }
             AnimatedVisibility(previewing == i && o.preview.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {

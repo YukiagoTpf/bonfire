@@ -60,7 +60,6 @@ import androidx.core.view.WindowCompat
 import app.bonfire.data.BlobSource
 import app.bonfire.net.PortForwards
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 

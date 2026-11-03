@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.material.icons.rounded.DeleteOutline
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -207,7 +206,7 @@ fun ChangesDialog(model: SessionModel, onClose: () -> Unit) {
             when {
                 f != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l)) {
                     if (f.diff.isNotEmpty()) DiffView(f.diff)
-                    else Note(if (f.binary) "二进制文件" else if (f.status == "deleted") "删掉了" else "太大，没显示")
+                    else Note(if (f.binary) "二进制文件" else if (f.status == "deleted") "已删除" else "太大，没显示")
                 }
                 error != null -> Note(error.orEmpty())
                 l == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.textTertiary) }
@@ -240,7 +239,7 @@ private fun ChangeRow(f: ChangedFile, first: Boolean, last: Boolean, onClick: ()
     val p = palette
     val (icon, tint) = when (f.status) {
         "added", "untracked" -> Icons.Rounded.AddCircleOutline to p.diffAdded
-        "deleted" -> Icons.Rounded.RemoveCircleOutline to p.diffRemoved
+        "deleted" -> Icons.Rounded.DeleteOutline to p.diffRemoved
         "renamed" -> Icons.Rounded.DriveFileRenameOutline to p.textSecondary
         else -> Icons.Rounded.Difference to p.textSecondary
     }

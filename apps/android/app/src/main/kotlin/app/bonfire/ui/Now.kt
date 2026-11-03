@@ -96,11 +96,7 @@ fun NowScreen(
     val connected = states.any { it.status is LinkStatus.Online }
     val subtitle = when {
         !connected && states.none { it.stale(now) } -> "正在连接…"
-        else -> listOfNotNull(
-            view.needsYou.size.takeIf { it > 0 }?.let { "$it 个需要你" },
-            view.working.size.takeIf { it > 0 }?.let { "$it 个在干活" },
-            view.unread.size.takeIf { it > 0 }?.let { "$it 个做完没看" },
-        ).joinToString(" · ")
+        else -> stateCounts(view.needsYou.size, view.working.size, view.unread.size)
     }
     // Hubs out of reach (not turned away: those have their banner) and how many machines are missing with them.
     val away = states.filter { it.stale(now) && it.status !is LinkStatus.Rejected }

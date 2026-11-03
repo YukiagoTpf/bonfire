@@ -64,7 +64,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -413,7 +412,7 @@ private fun WorkGroup(
                 listOfNotNull(
                     tally.tools.entries.joinToString(" · ") { (k, n) -> "${toolKindName(k)} $n" }.ifBlank { null },
                     tally.thinking.takeIf { it > 0 }?.let { "思考 $it" },
-                    w.steps.count { it.kind == StepKind.STEP_KIND_NOTICE }.takeIf { it > 0 }?.let { "通知 $it" },
+                    w.steps.count { it.kind == StepKind.STEP_KIND_NOTICE }.takeIf { it > 0 }?.let { "提示 $it" },
                 ).ifEmpty { listOf("查看步骤") }.plus(listOfNotNull(if (!live && ms >= 1_000) duration(ms) else null)).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )

@@ -78,7 +78,7 @@ class SummaryWidget : GlanceAppWidget() {
                 Counts(o)
             }
             if (rows == 0 && o.top.isEmpty() && size.height.value >= 80) {
-                Text("没有在等你或在干活的", style = TextStyle(fontSize = 13.sp, color = GlanceTheme.colors.onSurfaceVariant),
+                Text("没有需要你或工作中的会话", style = TextStyle(fontSize = 13.sp, color = GlanceTheme.colors.onSurfaceVariant),
                     modifier = GlanceModifier.padding(top = 8.dp))
             }
             for (e in o.top.take(rows)) Session(ctx, e)

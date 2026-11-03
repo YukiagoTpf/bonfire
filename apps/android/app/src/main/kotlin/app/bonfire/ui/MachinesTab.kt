@@ -63,7 +63,6 @@ import app.bonfire.data.shows
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import app.bonfire.update.UpdateState
@@ -246,7 +245,7 @@ private fun HubHeader(h: HubState, now: Long, small: Boolean, modifier: Modifier
             Spacer(Modifier.width(Space.s))
         }
         Box {
-            RoundIcon(Icons.Rounded.MoreHoriz, "菜单", { menu = true })
+            RoundIcon(Icons.Rounded.MoreHoriz, "${h.account.hubName.ifBlank { h.account.hubId }} 的更多操作", { menu = true })
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(line) }, onClick = {}, enabled = false)
                 if (h.status !is LinkStatus.Online) {

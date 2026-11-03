@@ -84,7 +84,6 @@ import android.webkit.MimeTypeMap
 import app.bonfire.data.isImage
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.palette
 import app.bonfire.ui.theme.text
 import bonfire.v1.Attachment

@@ -22,9 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -68,7 +65,6 @@ import kotlinx.coroutines.launch
 import app.bonfire.term.Color as TermColor
 import app.bonfire.ui.theme.text
 import app.bonfire.ui.theme.palette
-import app.bonfire.ui.theme.StatePalette
 import app.bonfire.ui.theme.Space
 
 private val TermBg = Color(0xFF1E1E1E)
@@ -190,7 +186,7 @@ private fun modeLabel(mode: TerminalMode, driver: String, reason: String): Strin
     TerminalMode.TERMINAL_MODE_CONTROL -> "接管中"
     TerminalMode.TERMINAL_MODE_BUSY -> "电脑上有程序占着"
     TerminalMode.TERMINAL_MODE_TAKEN -> if (reason == "program") "被电脑上的程序接管了" else "被 $driver 接管了"
-    TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台机器不支持终端流"
+    TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台电脑不支持终端流"
     TerminalMode.TERMINAL_MODE_ENDED -> "已结束"
     else -> "连接中"
 }
@@ -201,11 +197,11 @@ private fun Banner(mode: TerminalMode, reason: String, note: String?, onForce: (
         TerminalMode.TERMINAL_MODE_BUSY -> "电脑上有程序占着这个终端。现在是镜像。"
         TerminalMode.TERMINAL_MODE_ENDED -> when (reason) {
             "session_gone" -> "会话已经不在了。"
-            "env_offline" -> "那台机器离线了。"
+            "env_offline" -> "那台电脑离线了。"
             "lease_expired" -> "连接超时，终端已关闭。"
             else -> "终端已结束。"
         }
-        TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台机器上的 herdr 不支持终端流。"
+        TerminalMode.TERMINAL_MODE_UNSUPPORTED -> "这台电脑上的 herdr 不支持终端流。"
         else -> note
     } ?: return
     Row(

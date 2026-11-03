@@ -250,7 +250,7 @@ class Updater(context: Context, private val scope: CoroutineScope, private val h
         if (part.length() != rel.size) throw IOException("下载不完整，请重试")
         if (sha256(part) != rel.sha256) {
             part.delete()
-            throw IOException("下载的文件校验不对，已经删掉，请重试")
+            throw IOException("下载的文件校验不对，已经删除，请重试")
         }
         part.renameTo(apk)
         apk

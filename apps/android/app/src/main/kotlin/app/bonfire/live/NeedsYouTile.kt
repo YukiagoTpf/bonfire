@@ -49,7 +49,7 @@ class NeedsYouTile : TileService() {
         } else {
             tile.state = Tile.STATE_INACTIVE
             tile.label = "Bonfire"
-            tile.subtitle = if (o.working > 0) "${o.working} 个在工作" else "都安静"
+            tile.subtitle = if (o.working > 0) "${o.working} 个工作中" else "都安静"
         }
         tile.updateTile()
     }

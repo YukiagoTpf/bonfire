@@ -399,7 +399,7 @@ fun refusalText(r: SendRefusal): String = when (r.refusal) {
     bonfire.v1.Refusal.REFUSAL_INPUT_DRAFT -> "电脑上的输入框里有没发出去的字"
     bonfire.v1.Refusal.REFUSAL_PANE_CHANGED -> "那个窗格里已经换成别的程序或会话了"
     bonfire.v1.Refusal.REFUSAL_SESSION_OFFLINE -> "agent 没在运行"
-    bonfire.v1.Refusal.REFUSAL_ENV_OFFLINE -> "那台机器离线了"
+    bonfire.v1.Refusal.REFUSAL_ENV_OFFLINE -> "那台电脑离线了"
     bonfire.v1.Refusal.REFUSAL_BUSY -> "Agent 正在工作，等这一轮做完"
     bonfire.v1.Refusal.REFUSAL_NOT_CONFIRMED -> "没改成，去终端看看"
     bonfire.v1.Refusal.REFUSAL_PINNED -> "电脑上用环境变量 CLAUDE_CODE_EFFORT_LEVEL 定了强度，在这里改不了"

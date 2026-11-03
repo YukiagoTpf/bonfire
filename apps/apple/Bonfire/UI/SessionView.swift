@@ -562,11 +562,12 @@ private struct Composer: View {
                             }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
+                        // What the agent suggests sending next; a tap puts it in the box to edit
+                        // and send (docs/ui-polish.md U7, F18).
                         if !working && !typed && files.isEmpty && !sending && !model.suggestion.isEmpty {
                             Button {
                                 text = model.suggestion
-                                send()
+                                focused = true
                             } label: {
                                 Label(model.suggestion, systemImage: "sparkles")
                                     .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
@@ -574,7 +575,7 @@ private struct Composer: View {
                             }
                             .buttonStyle(.plain)
                             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
-                            .accessibilityHint("发送")
+                            .accessibilityHint("填进输入框")
                             .transition(.blurReplace)
                         }
                         if !files.isEmpty || loading > 0 {

@@ -94,6 +94,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -107,8 +109,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -676,6 +680,11 @@ private fun Composer(
     val files = remember { mutableStateListOf<OutgoingFile>() }
     val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
+    val inputFocus = remember { FocusRequester() }
+    // The box's text with its cursor: text put in from outside (a suggestion,
+    // a draft) leaves the cursor at its end.
+    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    if (field.text != text) field = TextFieldValue(text, TextRange(text.length))
 
     fun upload(f: OutgoingFile) {
         f.error = null
@@ -809,11 +818,16 @@ private fun Composer(
                     AtWord.find(text)?.let { m -> onText(text.replaceRange(m.range, "@$path ")) }
                 }
             }
-            // What the agent suggests sending next; a tap sends it (docs/ui-polish.md U7).
+            // What the agent suggests sending next; a tap puts it in the box to edit and
+            // send (docs/ui-polish.md U7, F18).
             val offer = suggestion.takeIf { !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
             AnimatedVisibility(offer.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
                 SuggestionChip(
-                    onClick = { send(message = offer) },
+                    onClick = {
+                        onText(offer)
+                        inputFocus.requestFocus()
+                        keyboard?.show()
+                    },
                     label = { Text(offer, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(SuggestionChipDefaults.IconSize)) },
                     modifier = Modifier.widthIn(max = ReadableWidth).padding(bottom = Space.xs),
@@ -873,10 +887,10 @@ private fun Composer(
                     }
                     // Not disabled while sending: that would take the keyboard away mid-send (F5, F6).
                     BasicTextField(
-                        value = text, onValueChange = onText,
+                        value = field, onValueChange = { field = it; onText(it.text) },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
                         cursorBrush = SolidColor(p.text), maxLines = 8,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).focusRequester(inputFocus),
                     )
                 }
                 Box(

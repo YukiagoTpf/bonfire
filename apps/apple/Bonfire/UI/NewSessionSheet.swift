@@ -72,7 +72,8 @@ struct NewSessionSheet: View {
 
     private var places: [Place] {
         hubs.hubs.filter { $0.status.isOnline && $0.account.role == "owner" }.flatMap { h in
-            h.fleet.envs.values.filter { $0.status == .online && hubs.shows(h, machineID: $0.machineID) }
+            // Only where a session can start: herdr, or a plugin that says it can (docs/protocol.md §11.11).
+            h.fleet.envs.values.filter { $0.status == .online && EnvCaps($0).start && hubs.shows(h, machineID: $0.machineID) }
                 .sorted { ($0.machineID, $0.envID) < ($1.machineID, $1.envID) }
                 .map { e in
                     let m = h.fleet.machines[e.machineID]?.name ?? e.machineID

@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bonfire.data.EnvCaps
 import app.bonfire.data.Files
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
@@ -215,6 +216,8 @@ fun SessionScreen(
     // What the session's agent lets the phone do (docs/protocol.md §6.5–6.7).
     val canWrite = hub.account.role == "owner" || hub.account.role == "limited"
     val actions = summary?.let { hub.fleet.actions(it) }.orEmpty()
+    // What its environment does: herdr all of it, a plugin what it says (docs/protocol.md §11.11).
+    val caps = summary?.let { hub.fleet.caps(it) } ?: EnvCaps.ALL
     // Going back to before one of the user's messages works where the agent offers it, from a device that
     // may write, while it does nothing (docs/protocol.md §6.6). The message comes back into the box. Only
     // Claude puts the code back too.
@@ -237,7 +240,7 @@ fun SessionScreen(
     }
 
     // After the agent gave up on a passing error: go on (docs/protocol.md §6.8).
-    val canRetry = !ended && state != SessionState.SESSION_STATE_WORKING && (hub.account.role == "owner" || hub.account.role == "limited")
+    val canRetry = !ended && caps.send && state != SessionState.SESSION_STATE_WORKING && (hub.account.role == "owner" || hub.account.role == "limited")
     fun retry() = scope.launch {
         feedback.clearOutcome()
         when (val o = model.send("继续")) {
@@ -279,7 +282,8 @@ fun SessionScreen(
     val gallery = remember(model) { { pageImages(model.view.value.turns.filterNot { it.abandoned }, model.blobSource.session) } }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val resumeCommand = summary?.resumeCommand()
+    // The agent's own command works only where it runs in a terminal.
+    val resumeCommand = summary?.takeIf { caps.herdr }?.resumeCommand()
     val clipboard = LocalClipboardManager.current
     CompositionLocalProvider(LocalBlobSource provides model.blobSource, LocalGallery provides gallery, LocalFeedback provides feedback) {
     ImageViewerHost {
@@ -305,13 +309,14 @@ fun SessionScreen(
                 }
             },
             actions = {
-                if (onTerminal != null && !ended) RoundIcon(Icons.Rounded.Terminal, "打开终端", onTerminal)
-                val newSession = onNewSession?.let { open -> summary?.let { s -> { open(s.seed(hub.account.hubId)) } } }
+                if (onTerminal != null && !ended && caps.terminal) RoundIcon(Icons.Rounded.Terminal, "打开终端", onTerminal)
+                val newSession = onNewSession?.takeIf { caps.start }?.let { open -> summary?.let { s -> { open(s.seed(hub.account.hubId)) } } }
                 // Its task emoji, where the hub lets this device (docs/layout.md §5).
                 val avatars = LocalAvatarActions.current
                 val changeAvatar = avatars?.takeIf { summary != null && hub.account.hubId in LocalAvatarLook.current.editable }
                     ?.let { a -> { a.changeEmoji(hub.account.hubId, key) } }
-                if (!ended || newSession != null || resumeCommand != null || changeAvatar != null) Box {
+                val live = !ended && (caps.focus || caps.files || caps.end)
+                if (live || newSession != null || resumeCommand != null || changeAvatar != null) Box {
                     RoundIcon(Icons.Rounded.MoreHoriz, "更多会话操作", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         // A new tab beside this one; this session stays as it is.
@@ -323,11 +328,11 @@ fun SessionScreen(
                             text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
                             onClick = { menu = false; changeAvatar() },
                         )
-                        if (!ended) DropdownMenuItem(
+                        if (!ended && caps.focus) DropdownMenuItem(
                             text = { Text("回到电脑") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },
                             onClick = { menu = false; returnToComputer() },
                         )
-                        if (!ended) DropdownMenuItem(
+                        if (!ended && caps.files) DropdownMenuItem(
                             text = { Text("改动") }, leadingIcon = { Icon(Icons.Rounded.Difference, null) },
                             onClick = { menu = false; changes = true },
                         )
@@ -342,7 +347,7 @@ fun SessionScreen(
                             },
                         )
                         // Dangerous, so last and red (docs/ui-guidelines.md 1.5).
-                        if (!ended) DangerMenuItem("结束会话", Icons.Rounded.StopCircle, enabled = state != SessionState.SESSION_STATE_WORKING) {
+                        if (!ended && caps.end) DangerMenuItem("结束会话", Icons.Rounded.StopCircle, enabled = state != SessionState.SESSION_STATE_WORKING) {
                             menu = false
                             confirmEnd = true
                         }
@@ -401,7 +406,7 @@ fun SessionScreen(
         }
         Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended,
             asking = cards.any { it.question != null }, session = summary, usage = usage,
-            suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true)
+            suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true, caps = caps)
     }
     }
     }
@@ -629,6 +634,7 @@ private fun Composer(
     session: SessionSummary?, usage: AgentUsage?, suggestion: String = "", taskStop: TaskStop = TaskStop.NONE,
     // The starting page's box had the keyboard: this one takes it.
     focusFirst: Boolean = false,
+    caps: EnvCaps = EnvCaps.ALL,
 ) {
     val p = palette
     val currentText by rememberUpdatedState(text)
@@ -716,7 +722,7 @@ private fun Composer(
         }
     }
 
-    val stop = working && text.isBlank() && files.isEmpty()
+    val stop = working && caps.interrupt && text.isBlank() && files.isEmpty()
     val canSend = !sending && (text.isNotBlank() || files.isNotEmpty()) && files.all { it.sent != null }
     val keyColor by animateColorAsState(if (stop) p.danger else p.ink, Motion.snappy(), label = "key")
     val keyAlpha by animateFloatAsState(if (stop || canSend || sending) 1f else 0.18f, Motion.snappy(), label = "keyAlpha")
@@ -724,7 +730,7 @@ private fun Composer(
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = Space.l, end = Space.l, top = Space.xs, bottom = Space.m)) {
         // What the agent suggests sending next, over the bar; a tap puts it in the box to edit and send
         // (docs/ui-polish.md U7, F18, F25).
-        val offer = suggestion.takeIf { !ended && !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
+        val offer = suggestion.takeIf { caps.send && !ended && !working && text.isBlank() && files.isEmpty() && !sending }.orEmpty()
         AnimatedVisibility(offer.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 SuggestionChip(
@@ -743,8 +749,8 @@ private fun Composer(
         FeedbackLine(feedback, Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs))
         if (ended) {
             // The session has ended: run the agent again with the same
-            // conversation (docs/features.md §2.2).
-            Box(
+            // conversation (docs/features.md §2.2), where its environment can.
+            if (caps.start) Box(
                 Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally)
                     .heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.ink)
                     .clickable(enabled = !resuming && session != null) { resume() },
@@ -764,72 +770,81 @@ private fun Composer(
                 ControlBar(
                     session, usage, model,
                     Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
-                    taskStop,
+                    taskStop, canChange = caps.options,
                 )
             }
-            // Typing a slash command: the agent's commands to pick from.
-            val slash = text.takeIf { it.startsWith("/") && it.none(Char::isWhitespace) }?.drop(1)
-            AnimatedVisibility(slash != null && files.isEmpty() && !sending, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                LaunchedEffect(Unit) { model.loadCommands() }
-                CommandPalette(model.commands, slash.orEmpty(), Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s)) { name ->
-                    send(message = "/$name")
-                }
-            }
-            // Typing "@": the directory's files to pick from.
-            val at = AtWord.find(text)?.takeIf { it.range.first == 0 || text[it.range.first - 1].isWhitespace() }
-            AnimatedVisibility(at != null && !sending, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                FilePalette(model, at?.value?.drop(1).orEmpty(), Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s)) { path ->
-                    AtWord.find(text)?.let { m -> onText(text.replaceRange(m.range, "@$path ")) }
-                }
-            }
-            AnimatedVisibility(files.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
-                OutgoingFiles(
-                    files, onRemove = { it.job?.cancel(); files.remove(it) }, onRetry = ::upload,
-                    modifier = Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s),
-                )
-            }
-            Row(
-                Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m),
-            ) {
-                // Photos, the camera, files.
-                AddFilesKey(enabled = !sending, onPick = { files += it; upload(it) }, onFail = { feedback.failed(it) })
-                // 2 dp above and below: level with the keys, which take 48 dp to hit around 44 to see.
-                Box(
-                    Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
-                        .padding(horizontal = Space.xl, vertical = Space.m),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (text.isEmpty()) {
-                        Text(
-                            // While it works, what is sent waits its turn (docs/ui-research.md R20).
-                            if (working) "补充说明（会排队发送）" else "发给 agent",
-                            style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+            // Nothing can be typed here: at most the key that stops the agent (docs/protocol.md §11.11).
+            if (!caps.send) {
+                if (stop) Row(Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.End) {
+                    RoundKey("中断这一轮", { if (asking) confirmStop = true else interrupt() }, p.danger) {
+                        Icon(Icons.Rounded.Stop, null, tint = p.onInk, modifier = Modifier.size(22.dp))
                     }
-                    // Not disabled while sending: that would take the keyboard away mid-send (F5, F6).
-                    BasicTextField(
-                        value = field, onValueChange = { field = it; onText(it.text) },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
-                        cursorBrush = SolidColor(p.text), maxLines = 8,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).focusRequester(inputFocus),
+                }
+            } else {
+                // Typing a slash command: the agent's commands to pick from.
+                val slash = text.takeIf { it.startsWith("/") && it.none(Char::isWhitespace) }?.drop(1)
+                AnimatedVisibility(caps.commands && slash != null && files.isEmpty() && !sending, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                    LaunchedEffect(Unit) { model.loadCommands() }
+                    CommandPalette(model.commands, slash.orEmpty(), Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s)) { name ->
+                        send(message = "/$name")
+                    }
+                }
+                // Typing "@": the directory's files to pick from.
+                val at = AtWord.find(text)?.takeIf { it.range.first == 0 || text[it.range.first - 1].isWhitespace() }
+                AnimatedVisibility(caps.files && at != null && !sending, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                    FilePalette(model, at?.value?.drop(1).orEmpty(), Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s)) { path ->
+                        AtWord.find(text)?.let { m -> onText(text.replaceRange(m.range, "@$path ")) }
+                    }
+                }
+                AnimatedVisibility(files.isNotEmpty(), enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+                    OutgoingFiles(
+                        files, onRemove = { it.job?.cancel(); files.remove(it) }, onRetry = ::upload,
+                        modifier = Modifier.widthIn(max = ReadableWidth).fillMaxWidth().padding(bottom = Space.s),
                     )
                 }
-                RoundKey(
-                    if (stop) "中断这一轮" else "发送消息",
-                    {
-                        if (stop) {
-                            if (asking) confirmStop = true else interrupt()
-                        } else {
-                            send()
-                        }
-                    },
-                    keyColor, Modifier.alpha(keyAlpha), enabled = stop || canSend,
+                Row(
+                    Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m),
                 ) {
-                    when {
-                        sending -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
-                        stop -> Icon(Icons.Rounded.Stop, null, tint = p.onInk, modifier = Modifier.size(22.dp))
-                        else -> Icon(Icons.Rounded.ArrowUpward, null, tint = p.onInk, modifier = Modifier.size(22.dp))
+                    // Photos, the camera, files.
+                    AddFilesKey(enabled = !sending, onPick = { files += it; upload(it) }, onFail = { feedback.failed(it) })
+                    // 2 dp above and below: level with the keys, which take 48 dp to hit around 44 to see.
+                    Box(
+                        Modifier.weight(1f).padding(vertical = Space.xxs).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.card)
+                            .padding(horizontal = Space.xl, vertical = Space.m),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (text.isEmpty()) {
+                            Text(
+                                // While it works, what is sent waits its turn (docs/ui-research.md R20).
+                                if (working) "补充说明（会排队发送）" else "发给 agent",
+                                style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        // Not disabled while sending: that would take the keyboard away mid-send (F5, F6).
+                        BasicTextField(
+                            value = field, onValueChange = { field = it; onText(it.text) },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
+                            cursorBrush = SolidColor(p.text), maxLines = 8,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).focusRequester(inputFocus),
+                        )
+                    }
+                    RoundKey(
+                        if (stop) "中断这一轮" else "发送消息",
+                        {
+                            if (stop) {
+                                if (asking) confirmStop = true else interrupt()
+                            } else {
+                                send()
+                            }
+                        },
+                        keyColor, Modifier.alpha(keyAlpha), enabled = stop || canSend,
+                    ) {
+                        when {
+                            sending -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.onInk)
+                            stop -> Icon(Icons.Rounded.Stop, null, tint = p.onInk, modifier = Modifier.size(22.dp))
+                            else -> Icon(Icons.Rounded.ArrowUpward, null, tint = p.onInk, modifier = Modifier.size(22.dp))
+                        }
                     }
                 }
             }

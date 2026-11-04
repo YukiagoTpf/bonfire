@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.EnvCaps
 import app.bonfire.data.HubState
 import app.bonfire.data.Placed
 import app.bonfire.data.Project
@@ -190,7 +192,7 @@ fun projectSeed(project: Project, states: List<HubState>, hubId: String? = null,
         val r = pl.s.ref
         (hubId == null || pl.hubId == hubId) && (machineId == null || r?.machine_id == machineId) && (envId == null || r?.env_id == envId) &&
             h.account.role == "owner" && h.status is LinkStatus.Online &&
-            h.fleet.envs["${r?.machine_id}/${r?.env_id}"]?.status == EnvStatus.ENV_STATUS_ONLINE
+            h.fleet.envs["${r?.machine_id}/${r?.env_id}"]?.let { it.status == EnvStatus.ENV_STATUS_ONLINE && EnvCaps.of(it).start } == true
     } ?: return null
     val r = from.s.ref
     return NewSessionSeed(
@@ -215,6 +217,8 @@ fun ProjectPage(
     val p = palette
     val project = Projects.group(placed(states, now).filter { it.project == name }).firstOrNull()
     var showEnded by rememberSaveable(name) { mutableStateOf(false) }
+    // Groups the user opened or folded; the others go by whether something in them is going.
+    val folds = remember(name) { mutableStateMapOf<String, Boolean>() }
     var menu by remember { mutableStateOf(false) }
     // Every place it has run that can start a session now, for "在 X 上新建会话".
     val places = project?.sessions.orEmpty().map { Triple(it.hubId, it.s.ref?.machine_id.orEmpty(), it.s.ref?.env_id.orEmpty()) }.distinct()
@@ -275,7 +279,19 @@ fun ProjectPage(
                 val ended = project?.ended.orEmpty()
                 if (running.isNotEmpty()) {
                     item(key = "running") { SectionHeader("在跑", Modifier.animateItem()) }
-                    sessionRows("r", running, now, selected, onOpen, showProject = false)
+                    // Folded by what their host files them under (a plugin's kinds, docs/layout.md §6); a group
+                    // with something going opens by itself, until the user folds it.
+                    for (g in project?.groups.orEmpty()) {
+                        if (g.name.isEmpty()) {
+                            sessionRows("r", g.sessions, now, selected, onOpen, showProject = false)
+                            continue
+                        }
+                        val open = folds[g.name] ?: g.active
+                        item(key = "g-${g.name}") {
+                            FoldHeader("${g.name} · ${g.sessions.size}", open, Modifier.animateItem()) { folds[g.name] = !open }
+                        }
+                        if (open) sessionRows("r-${g.name}", g.sessions, now, selected, onOpen, showProject = false)
+                    }
                 }
                 if (ended.isNotEmpty()) {
                     item(key = "ended") { FoldHeader("已结束 ${ended.size} 个", showEnded, Modifier.animateItem()) { showEnded = !showEnded } }

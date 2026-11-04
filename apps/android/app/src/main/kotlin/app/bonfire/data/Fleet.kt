@@ -134,10 +134,17 @@ data class Fleet(
      * nothing; Claude then had the queue and going back.
      */
     fun actions(s: SessionSummary): Set<String> {
-        val info = envs["${s.ref?.machine_id}/${s.ref?.env_id}"]?.agents?.firstOrNull { it.kind == s.agent }
+        val env = envs["${s.ref?.machine_id}/${s.ref?.env_id}"]
+        val info = env?.agents?.firstOrNull { it.kind == s.agent }
         if (info != null && info.actions.isNotEmpty()) return info.actions.toSet()
-        return if (s.agent == "claude") setOf("queue.send_now", "queue.withdraw", "rewind", "rewind.code") else emptySet()
+        // A plugin's agent does only what it says, though it be Claude.
+        return if (s.agent == "claude" && EnvCaps.of(env).herdr) setOf("queue.send_now", "queue.withdraw", "rewind", "rewind.code") else emptySet()
     }
+
+    /** What the phone may ask of where a session runs (docs/protocol.md §11.11). */
+    fun caps(s: SessionSummary): EnvCaps = caps(s.ref?.machine_id.orEmpty(), s.ref?.env_id.orEmpty())
+
+    fun caps(machineId: String, envId: String): EnvCaps = EnvCaps.of(envs["$machineId/$envId"])
 }
 
 /** When a working session's turn started (its last update from a hub too old to say); else its last update. */

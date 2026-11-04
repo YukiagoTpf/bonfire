@@ -71,6 +71,14 @@ private val pageOrder = compareBy<Placed> { pageRank(it) }.thenByDescending { or
 data class Project(val name: String, val sessions: List<Placed>) {
     /** Those still in their host, in page order. */
     val running: List<Placed> = sessions.filter { !it.ended }.sortedWith(pageOrder)
+    /**
+     * Its running sessions by what their host files them under
+     * (SessionSummary.group, docs/layout.md §6): those under none first, then
+     * the group with the most pressing session, then the latest, then by name.
+     */
+    val groups: List<SessionGroup> = running.groupBy { it.s.group.trim() }.map { (g, list) -> SessionGroup(g, list) }
+        .sortedWith(compareBy<SessionGroup> { it.name.isNotEmpty() }.thenBy { pageRank(it.sessions.first()) }
+            .thenByDescending { g -> g.sessions.maxOf { it.s.updated_at_ms } }.thenBy { it.name })
     /** Those that ended, the latest first. */
     val ended: List<Placed> = sessions.filter { it.ended }.sortedByDescending { it.s.updated_at_ms }
     /** When something last happened in it. */
@@ -94,6 +102,14 @@ data class Project(val name: String, val sessions: List<Placed>) {
     val needsYou get() = count(SessionState.SESSION_STATE_NEEDS_YOU)
     val working get() = count(SessionState.SESSION_STATE_WORKING)
     val unread get() = count(SessionState.SESSION_STATE_UNREAD)
+}
+
+/** Sessions of a project under one group of their host; [name] "" for those under none. In page order. */
+data class SessionGroup(val name: String, val sessions: List<Placed>) {
+    /** Something in it wants a look: it needs you, finished unseen, or works. Such a group opens by itself. */
+    val active: Boolean = sessions.any {
+        it.state == SessionState.SESSION_STATE_NEEDS_YOU || it.state == SessionState.SESSION_STATE_UNREAD || it.state == SessionState.SESSION_STATE_WORKING
+    }
 }
 
 object Projects {

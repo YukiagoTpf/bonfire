@@ -58,6 +58,10 @@ struct SessionView: View {
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
+    /// What its environment does: herdr all of it, a plugin what it says (docs/protocol.md §11.11).
+    private var caps: EnvCaps { summary.map { hub.fleet.caps($0) } ?? .all }
+    /// The agent's own command works only where it runs in a terminal.
+    private var resumeCommand: String? { caps.herdr ? summary?.resumeCommand : nil }
     /// The accounts of the session's agent on its computer.
     private var usage: AgentUsage? {
         guard let s = summary else { return nil }
@@ -169,7 +173,7 @@ struct SessionView: View {
             Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
                      asking: cards.contains { if case .question = $0.content { true } else { false } },
                      session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
-                     focusFirst: focusFirst)
+                     focusFirst: focusFirst, caps: caps)
                 .background { BarFade() }
         }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
@@ -178,15 +182,17 @@ struct SessionView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             let running = summary?.hostStatus != .notRunning
+            let caps = caps
+            let newSession = caps.start ? onNewSession : nil
             ToolbarItem(placement: .principal) { titleView }
                 .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if running {
+                if running && caps.terminal {
                     Button("打开终端", systemImage: "terminal") { terminal = true }
                 }
-                if running || onNewSession != nil || summary?.resumeCommand != nil || hub.canSetEmoji {
+                if running && (caps.focus || caps.files || caps.end) || newSession != nil || resumeCommand != nil || hub.canSetEmoji {
                     Menu("更多会话操作", systemImage: "ellipsis.circle") {
-                        if let onNewSession, let s = summary {
+                        if let onNewSession = newSession, let s = summary {
                             // A new tab beside this one, in the same workspace
                             // (docs/layout.md §3.3); this session stays as it is.
                             Button("新建会话", systemImage: "plus") {
@@ -198,12 +204,14 @@ struct SessionView: View {
                         if hub.canSetEmoji && summary != nil {
                             Button("换头像", systemImage: "face.smiling") { appActions.changeAvatar(hub.id, key) }
                         }
-                        if running {
+                        if running && caps.focus {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
+                        }
+                        if running && caps.files {
                             Button("看改动", systemImage: "plus.forwardslash.minus") { changes = true }
                         }
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
-                        if let cmd = summary?.resumeCommand {
+                        if let cmd = resumeCommand {
                             Section {
                                 Button("复制恢复命令", systemImage: "doc.on.doc") {
                                     UIPasteboard.general.string = cmd
@@ -212,7 +220,7 @@ struct SessionView: View {
                             }
                         }
                         // Last, and red (docs/ui-guidelines.md 1.5).
-                        if running {
+                        if running && caps.end {
                             Section {
                                 Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
                                     .disabled(state == .working)
@@ -265,7 +273,7 @@ struct SessionView: View {
     }
 
     private var canRetry: Bool {
-        summary?.hostStatus != .notRunning && state != .working && (hub.account.role == "owner" || hub.account.role == "limited")
+        summary?.hostStatus != .notRunning && caps.send && state != .working && (hub.account.role == "owner" || hub.account.role == "limited")
     }
 
     /// After the agent gave up on a passing error: go on.
@@ -506,6 +514,7 @@ private struct Composer: View {
     @Binding var pickPhotos: Bool
     @Binding var photos: [PhotosPickerItem]
     var focusFirst = false
+    var caps = EnvCaps.all
 
     @State private var focusedFirst = false
     @State private var sending = false
@@ -534,14 +543,14 @@ private struct Composer: View {
     private var slashQuery: String? {
         text.hasPrefix("/") && !text.contains(where: \.isWhitespace) ? String(text.dropFirst()) : nil
     }
-    private var stop: Bool { working && !typed && outgoing.isEmpty }
+    private var stop: Bool { working && caps.interrupt && !typed && outgoing.isEmpty }
     private var canSend: Bool { !sending && outgoing.ready && (typed || !outgoing.files.isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // What the agent suggests sending next, over the bar; a tap puts
             // it in the box to edit and send (docs/ui-polish.md U7, F18, F25).
-            if !ended && !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
+            if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
                 Button {
                     text = model.suggestion
                     focused = true
@@ -561,11 +570,19 @@ private struct Composer: View {
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
                     if ended {
-                        resumeButton
+                        // Run again where its environment can (docs/protocol.md §11.11).
+                        if caps.start { resumeButton }
                     } else {
-                        if let session { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop) }
+                        if let session { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop, canChange: caps.options) }
+                        // Nothing can be typed here: at most the key that stops the agent.
+                        if !caps.send, stop {
+                            HStack {
+                                Spacer()
+                                key
+                            }
+                        }
                         // Typing a slash command: the agent's commands to pick from.
-                        if let q = slashQuery, outgoing.files.isEmpty, !sending {
+                        if caps.send, caps.commands, let q = slashQuery, outgoing.files.isEmpty, !sending {
                             CommandPalette(commands: model.commands, query: q) { name in
                                 text = "/" + name
                                 send()
@@ -574,7 +591,7 @@ private struct Composer: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         // Typing "@": the directory's files to pick from.
-                        if let q = atQuery, !sending {
+                        if caps.send, caps.files, let q = atQuery, !sending {
                             FilePalette(model: model, query: q) { path in
                                 if let r = text.range(of: #"@[^\s@]*$"#, options: .regularExpression) {
                                     text.replaceSubrange(r, with: "@" + path + " ")
@@ -582,41 +599,26 @@ private struct Composer: View {
                             }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        if !outgoing.isEmpty {
+                        if caps.send, !outgoing.isEmpty {
                             OutgoingFiles(outgoing: outgoing)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        HStack(alignment: .bottom, spacing: 10) {
-                            AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos, disabled: sending)
-                            // While it works, what is sent waits its turn (docs/ui-research.md R20).
-                            TextField(working ? "补充说明（会排队发送）" : "发给 agent", text: $text, axis: .vertical)
-                                .lineLimit(1...8)
-                                // Not disabled while sending: that took the
-                                // keyboard away and brought it back (F5, F6).
-                                .focused($focused)
-                                .onAppear {
-                                    if focusFirst && !focusedFirst { focusedFirst = true; focused = true }
-                                }
-                                .padding(.horizontal, 16).padding(.vertical, 12)
-                                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-                            Button(action: tapKey) {
-                                ZStack {
-                                    if sending {
-                                        ProgressView().tint(Color(uiColor: .systemBackground))
-                                    } else {
-                                        Image(systemName: stop ? "stop.fill" : "arrow.up")
-                                            .contentTransition(.symbolEffect(.replace))
+                        if caps.send {
+                            HStack(alignment: .bottom, spacing: 10) {
+                                AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos, disabled: sending)
+                                // While it works, what is sent waits its turn (docs/ui-research.md R20).
+                                TextField(working ? "补充说明（会排队发送）" : "发给 agent", text: $text, axis: .vertical)
+                                    .lineLimit(1...8)
+                                    // Not disabled while sending: that took the
+                                    // keyboard away and brought it back (F5, F6).
+                                    .focused($focused)
+                                    .onAppear {
+                                        if focusFirst && !focusedFirst { focusedFirst = true; focused = true }
                                     }
-                                }
-                                .font(.body.weight(.bold))
-                                .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
-                                .frame(width: 32, height: 32)
+                                    .padding(.horizontal, 16).padding(.vertical, 12)
+                                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+                                key
                             }
-                            .buttonStyle(.glassProminent)
-                            .buttonBorderShape(.circle)
-                            .tint(stop ? Color.danger : .ink)
-                            .disabled(!(stop || canSend))
-                            .accessibilityLabel(stop ? "中断这一轮" : "发送消息")
                         }
                     }
                 }
@@ -654,6 +656,28 @@ private struct Composer: View {
         } message: { d in
             Text("输入框里现在是：\n\(d.text)\n\n清空它再发你的消息？")
         }
+    }
+
+    /// The round key: sends; with nothing typed while the agent works, stops it.
+    private var key: some View {
+        Button(action: tapKey) {
+            ZStack {
+                if sending {
+                    ProgressView().tint(Color(uiColor: .systemBackground))
+                } else {
+                    Image(systemName: stop ? "stop.fill" : "arrow.up")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .font(.body.weight(.bold))
+            .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
+            .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.circle)
+        .tint(stop ? Color.danger : .ink)
+        .disabled(!(stop || canSend))
+        .accessibilityLabel(stop ? "中断这一轮" : "发送消息")
     }
 
     /// The page's notice, else why the page could not load (with a retry):

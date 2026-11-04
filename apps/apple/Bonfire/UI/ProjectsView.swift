@@ -149,7 +149,7 @@ struct ProjectsView: View {
         if let new = actions.newSession {
             all.append(SearchAction(id: "new", title: "新建会话", symbol: "plus", words: ["新建", "会话", "new", "start"]) { new(NewSessionSeed()) })
             for h in hubs.hubs where h.account.role == "owner" {
-                for e in h.fleet.envs.values where e.status == .online && hubs.shows(h, machineID: e.machineID) {
+                for e in h.fleet.envs.values where e.status == .online && EnvCaps(e).start && hubs.shows(h, machineID: e.machineID) {
                     let m = h.fleet.machines[e.machineID]?.name ?? e.machineID
                     let place = e.envID == "native" ? m : "\(m) · \(e.envID)"
                     all.append(SearchAction(id: "new|\(h.id)|\(e.machineID)|\(e.envID)", title: "在 \(place) 上新建会话", symbol: "desktopcomputer",
@@ -166,6 +166,27 @@ struct ProjectsView: View {
         all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: actions.updates))
         all.append(SearchAction(id: "hub", title: "添加 Firelink", symbol: "plus", words: ["firelink", "hub", "配对", "添加"], run: actions.addHub))
         return all.filter { a in a.title.lowercased().contains(q) || a.words.contains { $0.contains(q) || (q.count > 1 && q.contains($0)) } }
+    }
+}
+
+/// A row that folds the rows under it in its section: what they are, and a
+/// chevron that turns.
+struct FoldRow: View {
+    let text: String
+    let open: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button { withAnimation(.snappy) { toggle() } } label: {
+            HStack {
+                Text(text).foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityValue(open ? "已展开" : "已收起")
     }
 }
 
@@ -192,7 +213,7 @@ struct ProjectMenu: View {
 /// A new session in a project (docs/layout.md §3.3): where its latest
 /// session ran, in its directory and workspace, with the same agent.
 func newSessionSeed(_ p: Project) -> NewSessionSeed? {
-    guard let h = (p.running.isEmpty ? p.sessions : p.running).max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs })
+    guard let h = (p.running.isEmpty ? p.sessions : p.running).filter(\.canStart).max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs })
     else { return nil }
     let s = h.session
     let ws = s.workspaceName.trimmingCharacters(in: .whitespaces)
@@ -211,10 +232,13 @@ struct ProjectPage: View {
     @State private var hold = FleetHold()
     /// On the page, not on rows an update rebuilds (docs/ui-research.md R8).
     @State private var showEnded = false
+    /// Groups the user opened or folded; the others go by whether something
+    /// in them is going.
+    @State private var folds: [String: Bool] = [:]
 
     var body: some View {
         let project = Projects.group(hubs.listed(hold.fleet)).first { $0.name == name } ?? Project(name: name, sessions: [])
-        let running = project.running, ended = project.ended
+        let ended = project.ended
         List {
             Section { header(project) }
                 .listRowBackground(Color.clear)
@@ -224,21 +248,27 @@ struct ProjectPage: View {
                     Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
                 }
             }
-            if !running.isEmpty {
-                Section("在跑") {
-                    ForEach(running) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+            // Folded by what their host files them under (a plugin's kinds,
+            // docs/layout.md §6); a group with something going opens by
+            // itself, until the user folds it.
+            ForEach(project.groups) { g in
+                if g.name.isEmpty {
+                    Section("在跑") {
+                        ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                    }
+                } else {
+                    let open = folds[g.name] ?? g.active
+                    Section {
+                        FoldRow(text: "\(g.name) · \(g.sessions.count)", open: open) { folds[g.name] = !open }
+                        if open {
+                            ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                        }
+                    }
                 }
             }
             if !ended.isEmpty {
                 Section {
-                    Button { withAnimation(.snappy) { showEnded.toggle() } } label: {
-                        HStack {
-                            Text("已结束 \(ended.count) 个").foregroundStyle(.secondary)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                                .rotationEffect(.degrees(showEnded ? 90 : 0))
-                        }
-                    }
+                    FoldRow(text: "已结束 \(ended.count) 个", open: showEnded) { showEnded.toggle() }
                     if showEnded {
                         ForEach(ended) { SessionItem(hubs: hubs, item: $0, showProject: false) }
                     }

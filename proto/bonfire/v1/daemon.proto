@@ -103,6 +103,10 @@ message DaemonSession {
   // The blob id of the repository's picture, which the hub fetches from
   // the machine like a transcript's image (§11.8); empty: none found.
   string repo_avatar = 20;
+  // What the session is filed under within its project, when its host
+  // sorts them: a plugin's own kinds ("Claude Agent", "Issue"); empty for
+  // herdr (docs/protocol.md §11.11).
+  string group = 21;
   // Hub links only (docs/protocol.md §11.7): what the remote hub knows of
   // the session beyond the host, which a daemon reports otherwise. The
   // settings as they stand (cost_usd is the total), when it was last seen

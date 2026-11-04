@@ -246,7 +246,7 @@ private func canUpdate(_ hub: Hub, _ m: Bonfire_V1_Machine) -> Bool {
 /// A new session on a machine: its first environment that is up.
 private func startSeed(_ hub: Hub, _ fleet: Fleet, _ m: Bonfire_V1_Machine) -> NewSessionSeed? {
     guard hub.account.role == "owner", !hub.isStale,
-          let e = fleet.envs(of: m.machineID).first(where: { $0.status == .online }) else { return nil }
+          let e = fleet.envs(of: m.machineID).first(where: { $0.status == .online && EnvCaps($0).start }) else { return nil }
     return NewSessionSeed(hubId: hub.id, machineId: m.machineID, envId: e.envID)
 }
 
@@ -320,9 +320,12 @@ func envTag(_ e: Bonfire_V1_Env) -> (String, Color)? {
     }
 }
 
-/// "herdr" for a machine's own, "WSL Ubuntu" for a distro.
+/// "herdr" for a machine's own, "WSL Ubuntu" for a distro, a plugin's by
+/// the name it gives (docs/protocol.md §11.11).
 func envName(_ e: Bonfire_V1_Env) -> String {
-    e.envID == "native" ? "herdr" : "WSL " + e.envID.replacingOccurrences(of: "wsl:", with: "")
+    if e.envID == "native" { return "herdr" }
+    if e.envID.hasPrefix("wsl:") { return "WSL " + e.envID.dropFirst(4) }
+    return e.name.isEmpty ? String(e.envID.drop { $0 != ":" }.dropFirst()) : e.name
 }
 
 /// A machine's page (docs/layout.md §3.4): whether it is on, how many of its

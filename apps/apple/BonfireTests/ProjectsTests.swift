@@ -191,4 +191,20 @@ struct ProjectsTests {
         #expect(paletteIndex("") == Int(2_166_136_261 % UInt32(projectPalette.count)))
         #expect(Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(paletteIndex)).count > 3)
     }
+
+    @Test func runningSessionsGoByTheirHostsGroups() {
+        func s(_ id: String, _ group: String, _ state: SessionState = .idle, at: Int64 = 1) -> HubSession {
+            var x = session(id, state, at: at, workspace: "Proj")
+            x.group = group
+            return item(x)
+        }
+        let p = Projects.group([
+            s("a", "Claude Agent", at: 5), s("b", "Issue", .working), s("c", ""), s("d", "Codex", at: 9),
+            s("e", "Claude Agent", .needsYou),
+        ])[0]
+        // None first; then the most pressing; then the latest.
+        #expect(p.groups.map(\.name) == ["", "Claude Agent", "Issue", "Codex"])
+        #expect(p.groups[1].sessions.map(\.session.ref.sessionID) == ["e", "a"])
+        #expect(p.groups.map(\.active) == [false, true, true, false])
+    }
 }

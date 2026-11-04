@@ -112,7 +112,11 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel, modifier: Modifier = Modifier, taskStop: TaskStop = TaskStop.NONE) {
+fun ControlBar(
+    session: SessionSummary, usage: AgentUsage?, model: SessionModel, modifier: Modifier = Modifier, taskStop: TaskStop = TaskStop.NONE,
+    /** Its environment takes changes to the settings (docs/protocol.md §11.11); else they only show. */
+    canChange: Boolean = true,
+) {
     val s = session
     if (s.model.isBlank() && s.context_window == 0L && s.permission_mode.isBlank()) return
     val p = palette
@@ -125,7 +129,7 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
     var efforts by remember { mutableStateOf(false) }
     var modesOpen by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
-    val canChange = canChangeOptions(s.agent)
+    val canChange = canChange && canChangeOptions(s.agent)
     val idle = s.state != SessionState.SESSION_STATE_WORKING
     // Background tasks asked to stop, until the hub says they ended. Questions open once their sheet has
     // closed, never over it (docs/ui-guidelines.md 6.1, 8.3).
@@ -206,8 +210,8 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
         permission(s.agent, s.permission_mode)?.let { pm ->
             val modes = permissionModes(s.agent)
             Box {
-                Chip(pm.icon, pm.name, "换权限模式", tint = if (pm.loud) p.warning else null, menu = modes.isNotEmpty() && idle,
-                    enabled = modes.isNotEmpty() && idle) { modesOpen = true }
+                Chip(pm.icon, pm.name, "换权限模式", tint = if (pm.loud) p.warning else null, menu = canChange && modes.isNotEmpty() && idle,
+                    enabled = canChange && modes.isNotEmpty() && idle) { modesOpen = true }
                 DropdownMenu(modesOpen, onDismissRequest = { modesOpen = false }, containerColor = p.card) {
                     for (mode in modes) {
                         val m = permission(s.agent, mode) ?: continue
@@ -287,7 +291,7 @@ fun ControlBar(session: SessionSummary, usage: AgentUsage?, model: SessionModel,
     }
     if (usageOpen) {
         ModalBottomSheet(onDismissRequest = { usageOpen = false }, sheetState = usageSheet, containerColor = p.card) {
-            UsagePanel(s, usage, compacting = changing) { after(usageSheet, { usageOpen = false }) { compact() } }
+            UsagePanel(s, usage, compacting = changing, onCompact = if (canChange) ({ after(usageSheet, { usageOpen = false }) { compact() } }) else null)
         }
     }
 }
@@ -491,9 +495,9 @@ private fun BackgroundRow(t: BackgroundTask, stopping: Boolean = false, action: 
     }
 }
 
-/** The context and the accounts' limits; compacting is here, as 「压缩上下文」 ([onCompact] closes the sheet first). */
+/** The context and the accounts' limits; compacting is here, as 「压缩上下文」 ([onCompact] closes the sheet first; none where the environment cannot). */
 @Composable
-private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, compacting: Boolean, onCompact: () -> Unit) {
+private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, compacting: Boolean, onCompact: (() -> Unit)?) {
     val p = palette
     val f = contextFraction(s.context_tokens, s.context_window)
     val busy = s.state == SessionState.SESSION_STATE_WORKING
@@ -510,12 +514,12 @@ private fun UsagePanel(s: SessionSummary, usage: AgentUsage?, compacting: Boolea
                 Text("${tokens(s.context_tokens)} / ${tokens(s.context_window)}", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
             }
             LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth(), color = meterColor(f), trackColor = p.separator)
-            OutlinedButton(onClick = onCompact, enabled = !compacting && !busy) {
+            if (onCompact != null) OutlinedButton(onClick = onCompact, enabled = !compacting && !busy) {
                 Icon(Icons.Rounded.Compress, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(Space.s))
                 Text("压缩上下文")
             }
-            if (busy) Text("Agent 工作中，做完再压缩", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+            if (onCompact != null && busy) Text("Agent 工作中，做完再压缩", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
         }
         if (usage != null && usage.accounts.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {

@@ -86,9 +86,11 @@ struct Fleet: Equatable {
     /// "queue.send_now", "rewind", "background.stop", … Older daemons say
     /// nothing; Claude then had the queue and going back.
     func actions(_ s: SessionSummary) -> Set<String> {
-        let info = envs[s.ref.machineID + "/" + s.ref.envID]?.agents.first { $0.kind == s.agent }
+        let env = envs[s.ref.machineID + "/" + s.ref.envID]
+        let info = env?.agents.first { $0.kind == s.agent }
         if let info, !info.actions.isEmpty { return Set(info.actions) }
-        return s.agent == "claude" ? ["queue.send_now", "queue.withdraw", "rewind", "rewind.code"] : []
+        // A plugin's agent does only what it says, though it be Claude.
+        return s.agent == "claude" && EnvCaps(env).herdr ? ["queue.send_now", "queue.withdraw", "rewind", "rewind.code"] : []
     }
 
     /// Cards waiting for someone, oldest first.

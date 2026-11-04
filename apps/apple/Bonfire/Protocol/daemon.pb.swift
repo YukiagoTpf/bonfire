@@ -321,6 +321,14 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
     set {_uniqueStorage()._repoAvatar = newValue}
   }
 
+  /// What the session is filed under within its project, when its host
+  /// sorts them: a plugin's own kinds ("Claude Agent", "Issue"); empty for
+  /// herdr (docs/protocol.md §11.11).
+  public var group: String {
+    get {_storage._group}
+    set {_uniqueStorage()._group = newValue}
+  }
+
   /// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
   /// the session beyond the host, which a daemon reports otherwise. The
   /// settings as they stand (cost_usd is the total), when it was last seen
@@ -1090,7 +1098,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{2}\u{1e}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{2}\u{1d}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1113,6 +1121,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _emoji: String = String()
     var _repo: String = String()
     var _repoAvatar: String = String()
+    var _group: String = String()
     var _settings: Bonfire_V1_SessionMeta? = nil
     var _seenAtMs: Int64 = 0
     var _accountID: String = String()
@@ -1147,6 +1156,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _emoji = source._emoji
       _repo = source._repo
       _repoAvatar = source._repoAvatar
+      _group = source._group
       _settings = source._settings
       _seenAtMs = source._seenAtMs
       _accountID = source._accountID
@@ -1189,6 +1199,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._emoji) }()
         case 19: try { try decoder.decodeSingularStringField(value: &_storage._repo) }()
         case 20: try { try decoder.decodeSingularStringField(value: &_storage._repoAvatar) }()
+        case 21: try { try decoder.decodeSingularStringField(value: &_storage._group) }()
         case 50: try { try decoder.decodeSingularMessageField(value: &_storage._settings) }()
         case 51: try { try decoder.decodeSingularInt64Field(value: &_storage._seenAtMs) }()
         case 52: try { try decoder.decodeSingularStringField(value: &_storage._accountID) }()
@@ -1265,6 +1276,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       if !_storage._repoAvatar.isEmpty {
         try visitor.visitSingularStringField(value: _storage._repoAvatar, fieldNumber: 20)
       }
+      if !_storage._group.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._group, fieldNumber: 21)
+      }
       try { if let v = _storage._settings {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 50)
       } }()
@@ -1306,6 +1320,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._emoji != rhs_storage._emoji {return false}
         if _storage._repo != rhs_storage._repo {return false}
         if _storage._repoAvatar != rhs_storage._repoAvatar {return false}
+        if _storage._group != rhs_storage._group {return false}
         if _storage._settings != rhs_storage._settings {return false}
         if _storage._seenAtMs != rhs_storage._seenAtMs {return false}
         if _storage._accountID != rhs_storage._accountID {return false}

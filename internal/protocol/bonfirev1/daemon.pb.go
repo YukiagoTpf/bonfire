@@ -536,6 +536,10 @@ type DaemonSession struct {
 	// The blob id of the repository's picture, which the hub fetches from
 	// the machine like a transcript's image (§11.8); empty: none found.
 	RepoAvatar string `protobuf:"bytes,20,opt,name=repo_avatar,json=repoAvatar,proto3" json:"repo_avatar,omitempty"`
+	// What the session is filed under within its project, when its host
+	// sorts them: a plugin's own kinds ("Claude Agent", "Issue"); empty for
+	// herdr (docs/protocol.md §11.11).
+	Group string `protobuf:"bytes,21,opt,name=group,proto3" json:"group,omitempty"`
 	// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
 	// the session beyond the host, which a daemon reports otherwise. The
 	// settings as they stand (cost_usd is the total), when it was last seen
@@ -716,6 +720,13 @@ func (x *DaemonSession) GetRepo() string {
 func (x *DaemonSession) GetRepoAvatar() string {
 	if x != nil {
 		return x.RepoAvatar
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetGroup() string {
+	if x != nil {
+		return x.Group
 	}
 	return ""
 }
@@ -2004,7 +2015,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\x97\x06\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xad\x06\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -2029,7 +2040,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x05emoji\x18\x12 \x01(\tR\x05emoji\x12\x12\n" +
 	"\x04repo\x18\x13 \x01(\tR\x04repo\x12\x1f\n" +
 	"\vrepo_avatar\x18\x14 \x01(\tR\n" +
-	"repoAvatar\x123\n" +
+	"repoAvatar\x12\x14\n" +
+	"\x05group\x18\x15 \x01(\tR\x05group\x123\n" +
 	"\bsettings\x182 \x01(\v2\x17.bonfire.v1.SessionMetaR\bsettings\x12\x1c\n" +
 	"\n" +
 	"seen_at_ms\x183 \x01(\x03R\bseenAtMs\x12\x1d\n" +

@@ -21,6 +21,8 @@ struct ControlBar: View {
     let usage: AgentUsage?
     let model: SessionModel
     var taskStop: TaskStop = .none
+    /// Its environment takes changes to the settings (docs/protocol.md §11.11); else they only show.
+    var canChange = true
     @Environment(NoticeBoard.self) private var board
     @State private var models = false
     @State private var showUsage = false
@@ -31,16 +33,17 @@ struct ControlBar: View {
 
     var body: some View {
         let s = session
-        let changeable = canChangeOptions(s.agent) && s.state != .working
+        let options = canChange && canChangeOptions(s.agent)
+        let changeable = options && s.state != .working
         if !s.model.isEmpty || s.contextWindow > 0 || !s.permissionMode.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if !s.model.isEmpty {
                         Button { models = true } label: {
-                            Chip(symbol: "cpu", text: modelName(s.model), menu: canChangeOptions(s.agent))
+                            Chip(symbol: "cpu", text: modelName(s.model), menu: options)
                         }
                         .buttonStyle(.plain)
-                        .disabled(!canChangeOptions(s.agent))
+                        .disabled(!options)
                         .accessibilityLabel("换模型")
                         .accessibilityValue(modelName(s.model))
                         .popover(isPresented: $models) {
@@ -62,7 +65,7 @@ struct ControlBar: View {
                         .accessibilityValue(s.effort)
                     }
                     if let p = permission(s.agent, s.permissionMode) {
-                        let modes = permissionModes(s.agent)
+                        let modes = canChange ? permissionModes(s.agent) : []
                         if modes.isEmpty {
                             Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .warning : nil)
                                 .accessibilityElement(children: .ignore)
@@ -99,7 +102,7 @@ struct ControlBar: View {
                         .accessibilityLabel("看用量")
                         .accessibilityValue("上下文 \(Int((contextFraction(s.contextTokens, s.contextWindow) * 100).rounded()))%")
                         .popover(isPresented: $showUsage) {
-                            UsagePanel(session: s, usage: usage, onCompact: compact)
+                            UsagePanel(session: s, usage: usage, onCompact: canChange ? { compact() } : nil)
                                 .presentationCompactAdaptation(.sheet)
                                 .presentationDetents([.medium, .large])
                         }
@@ -465,8 +468,9 @@ struct BackgroundPanel: View {
 struct UsagePanel: View {
     let session: SessionSummary
     let usage: AgentUsage?
-    /// Starts compacting; it shows in the page's notice line, the panel goes.
-    let onCompact: () -> Void
+    /// Starts compacting; it shows in the page's notice line, the panel
+    /// goes. None where the environment cannot.
+    let onCompact: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -484,15 +488,17 @@ struct UsagePanel: View {
                         }
                         ProgressView(value: f).tint(MeterLevel(fraction: f).color)
                     }
-                    Button("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left") {
-                        dismiss()
-                        onCompact()
+                    if let onCompact {
+                        Button("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left") {
+                            dismiss()
+                            onCompact()
+                        }
+                        .disabled(s.state == .working)
                     }
-                    .disabled(s.state == .working)
                 } header: {
                     Text("上下文")
                 } footer: {
-                    if s.state == .working { Text("Agent 工作中，做完再压缩") }
+                    if onCompact != nil && s.state == .working { Text("Agent 工作中，做完再压缩") }
                 }
                 if let usage, !usage.accounts.isEmpty {
                     Section {

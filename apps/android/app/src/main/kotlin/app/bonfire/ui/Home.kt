@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.EnvCaps
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
 import app.bonfire.data.Placed
@@ -549,7 +550,7 @@ fun searchActions(
         for (h in states) {
             if (h.account.role != "owner") continue
             for (e in h.fleet.envs.values) {
-                if (e.status != EnvStatus.ENV_STATUS_ONLINE || !states.shows(h, e.machine_id, now)) continue
+                if (e.status != EnvStatus.ENV_STATUS_ONLINE || !EnvCaps.of(e).start || !states.shows(h, e.machine_id, now)) continue
                 val m = h.fleet.machines[e.machine_id]?.name ?: e.machine_id
                 val place = if (e.env_id == "native") m else "$m · ${e.env_id}"
                 all += SearchAction("在 $place 上新建会话", Icons.Rounded.Computer, listOf(m.lowercase(), e.env_id.lowercase(), "新建")) {

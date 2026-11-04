@@ -228,7 +228,8 @@ extension Hubs {
         hubs.flatMap { h in
             let f = fleet(h)
             return f.sessions.values.filter { shows(h, machineID: $0.ref.machineID) }.map {
-                HubSession(hubId: h.id, session: $0, machine: f.machines[$0.ref.machineID]?.name ?? $0.ref.machineID, stale: h.isStale)
+                HubSession(hubId: h.id, session: $0, machine: f.machines[$0.ref.machineID]?.name ?? $0.ref.machineID, stale: h.isStale,
+                           canStart: f.caps($0).start)
             }
         }
     }

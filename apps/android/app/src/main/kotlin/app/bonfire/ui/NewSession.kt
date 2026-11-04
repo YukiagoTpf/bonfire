@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.EnvCaps
 import app.bonfire.data.Files
 import app.bonfire.data.HubState
 import app.bonfire.data.OutgoingFile
@@ -134,7 +135,8 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
     val haptics = LocalHapticFeedback.current
     val now = System.currentTimeMillis()
     val places = states.filter { it.status is LinkStatus.Online && it.account.role == "owner" }.flatMap { h ->
-        h.fleet.envs.values.filter { it.status == EnvStatus.ENV_STATUS_ONLINE && states.shows(h, it.machine_id, now) }
+        // Only where a session can start: herdr, or a plugin that says it can (docs/protocol.md §11.11).
+        h.fleet.envs.values.filter { it.status == EnvStatus.ENV_STATUS_ONLINE && EnvCaps.of(it).start && states.shows(h, it.machine_id, now) }
             .sortedWith(compareBy({ it.machine_id }, { it.env_id }))
             .map { e ->
                 val m = h.fleet.machines[e.machine_id]?.name ?: e.machine_id

@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bonfire.data.EnvCaps
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
 import app.bonfire.data.Projects
@@ -83,9 +84,14 @@ fun osName(os: String): String = when (os.lowercase()) {
     else -> os
 }
 
-/** An environment's name and how it is, when that is worth a word: "WSL Ubuntu 休眠", "herdr 没在运行". */
+/** An environment's name and how it is, when that is worth a word: "WSL Ubuntu 休眠", "herdr 没在运行", "Acme 休眠". */
 private fun envLine(e: Env): String? {
-    val label = if (e.env_id == "native") "herdr" else "WSL " + e.env_id.removePrefix("wsl:")
+    val label = when {
+        e.env_id == "native" -> "herdr"
+        e.env_id.startsWith("wsl:") -> "WSL " + e.env_id.removePrefix("wsl:")
+        // A plugin's: the name it gives, else its own (docs/protocol.md §11.11).
+        else -> e.name.ifBlank { e.env_id.removePrefix("plugin:") }
+    }
     return when (e.status) {
         EnvStatus.ENV_STATUS_HOST_DOWN -> "$label 没在运行"
         EnvStatus.ENV_STATUS_SLEEPING -> "$label 休眠"
@@ -364,7 +370,7 @@ fun MachinePage(
     val running = sessions.filter { !it.ended }
     fun n(st: SessionState) = running.count { it.state == st }
     // Where a session starts: herdr on the machine itself, else the first environment up.
-    val startEnv = envs.firstOrNull { it.status == EnvStatus.ENV_STATUS_ONLINE }
+    val startEnv = envs.firstOrNull { it.status == EnvStatus.ENV_STATUS_ONLINE && EnvCaps.of(it).start }
     val canStart = onNewSession != null && on && startEnv != null && h.account.role == "owner" && h.status is LinkStatus.Online
 
     Column(Modifier.fillMaxSize().background(p.page)) {

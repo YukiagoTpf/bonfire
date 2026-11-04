@@ -309,3 +309,16 @@ func TestRepoAvatar(t *testing.T) {
 	report("github.com/me/x", "")
 	both("gone", "github.com/me/x", "")
 }
+
+// The group a host files a session under goes to the apps, and over a hub
+// link.
+func TestSessionGroup(t *testing.T) {
+	lp := newLinkPair(t, ownScope)
+	lp.linked(t)
+	rkey := lp.remote.skey("claude:a")
+	lp.daemon.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix the bug",
+		WorkspaceName: "Proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, Group: "Issue"}))
+	waitFor(t, "group", func() bool {
+		return lp.remote.fleet.session(rkey).GetGroup() == "Issue" && lp.agg.fleet.session(lp.key).GetGroup() == "Issue"
+	})
+}

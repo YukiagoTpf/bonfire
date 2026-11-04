@@ -203,4 +203,18 @@ class ProjectsTest {
         val b = placed(session("claude:b", workspace = "w", updated = 5, avatar = "bbbb"))
         assertEquals(Project("w", listOf(a, b)).face, Project("w", listOf(b, a)).face)
     }
+
+    @Test
+    fun runningSessionsGoByTheirHostsGroups() {
+        fun s(id: String, group: String, state: SessionState = SessionState.SESSION_STATE_IDLE, updated: Long = 1) =
+            placed(session(id, state, updated, workspace = "Proj").copy(group = group))
+        val p = Project("Proj", listOf(
+            s("a", "Claude Agent", updated = 5), s("b", "Issue", SessionState.SESSION_STATE_WORKING),
+            s("c", ""), s("d", "Codex", updated = 9), s("e", "Claude Agent", SessionState.SESSION_STATE_NEEDS_YOU),
+        ))
+        // None first; then the most pressing; then the latest.
+        assertEquals(listOf("", "Claude Agent", "Issue", "Codex"), p.groups.map { it.name })
+        assertEquals(listOf("e", "a"), p.groups[1].sessions.map { it.s.ref?.session_id })
+        assertEquals(listOf(false, true, true, false), p.groups.map { it.active })
+    }
 }

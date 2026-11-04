@@ -9,6 +9,8 @@ struct HubSession: Identifiable, Equatable {
     var machine = ""
     /// Its hub is out of reach: what it does now is not known (F16).
     var stale = false
+    /// Where it runs can start a session (docs/protocol.md §11.11).
+    var canStart = true
 
     var id: String { hubId + "|" + session.ref.key }
     var project: String { projectName(session) }
@@ -39,6 +41,22 @@ struct Project: Identifiable, Equatable {
     var running: [HubSession] { sessions.filter(\.running) }
     var ended: [HubSession] { sessions.filter { !$0.running } }
 
+    /// Its running sessions by what their host files them under
+    /// (SessionSummary.group, docs/layout.md §6): those under none first,
+    /// then the group with the most pressing session, then the latest, then
+    /// by name.
+    var groups: [SessionGroup] {
+        Dictionary(grouping: running) { $0.session.group.trimmingCharacters(in: .whitespaces) }
+            .map { SessionGroup(name: $0.key, sessions: listOrder($0.value)) }
+            .sorted { a, b in
+                if a.name.isEmpty != b.name.isEmpty { return a.name.isEmpty }
+                let (ra, rb) = (listRank(a.sessions[0]), listRank(b.sessions[0]))
+                if ra != rb { return ra < rb }
+                if a.lastActiveMs != b.lastActiveMs { return a.lastActiveMs > b.lastActiveMs }
+                return a.name < b.name
+            }
+    }
+
     /// Sessions in a state; those of a hub out of reach are in none.
     func count(_ state: SessionState) -> Int { sessions.filter { $0.state == state }.count }
 
@@ -67,6 +85,19 @@ struct Project: Identifiable, Equatable {
             .map { $0[keyPath: key] }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
+}
+
+/// Sessions of a project under one group of their host; name "" for those
+/// under none. In list order.
+struct SessionGroup: Identifiable, Equatable {
+    let name: String
+    let sessions: [HubSession]
+
+    var id: String { name }
+    var lastActiveMs: Int64 { sessions.map(\.session.updatedAtMs).max() ?? 0 }
+    /// Something in it wants a look: it needs you, finished unseen, or
+    /// works. Such a group opens by itself.
+    var active: Bool { sessions.contains { [.needsYou, .unread, .working].contains($0.state) } }
 }
 
 enum Projects {
@@ -111,7 +142,7 @@ func listOrder(_ sessions: [HubSession]) -> [HubSession] {
     }
 }
 
-private func listRank(_ s: HubSession) -> Int {
+func listRank(_ s: HubSession) -> Int {
     switch s.state {
     case .needsYou: 0
     case .unread: 1

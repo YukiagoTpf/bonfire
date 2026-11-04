@@ -100,10 +100,16 @@ data class AvatarLook(
     val personas: Map<String, Map<String, Persona>> = emptyMap(),
     /** The hubs on which this device may change a session's emoji. */
     val editable: Set<String> = emptySet(),
+    /** The hubs on which this device may name a session (docs/protocol.md §5.5). */
+    val nameable: Set<String> = emptySet(),
 )
 
-/** What can be done with avatars from anywhere: fetch a persona's picture from its hub, open a session's emoji sheet. */
-class AvatarActions(val link: (String) -> HubLink?, val changeEmoji: (hubId: String, key: String) -> Unit)
+/** What can be done with avatars from anywhere: fetch a persona's picture from its hub, open a session's emoji sheet or name it. */
+class AvatarActions(
+    val link: (String) -> HubLink?,
+    val changeEmoji: (hubId: String, key: String) -> Unit,
+    val rename: (hubId: String, key: String) -> Unit = { _, _ -> },
+)
 
 val LocalAvatarLook = compositionLocalOf { AvatarLook() }
 val LocalAvatarActions = staticCompositionLocalOf<AvatarActions?> { null }

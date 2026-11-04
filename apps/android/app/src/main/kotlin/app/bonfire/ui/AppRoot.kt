@@ -92,12 +92,17 @@ fun AppRoot(
     // pictures, and the session whose emoji sheet is open ("hubId|key").
     val avatarPrefs = rememberAvatarPrefs()
     var avatarFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // The session being named ("hubId|key", docs/protocol.md §5.5).
+    var renameFor by rememberSaveable { mutableStateOf<String?>(null) }
     val look = AvatarLook(
         mode = avatarPrefs.mode,
         personas = states.associate { it.account.hubId to it.fleet.personas },
         editable = states.filter(::canSetEmoji).map { it.account.hubId }.toSet(),
+        nameable = states.filter(::canRename).map { it.account.hubId }.toSet(),
     )
-    val avatarActions = remember(hubs) { AvatarActions(link = hubs::link, changeEmoji = { h, k -> avatarFor = "$h|$k" }) }
+    val avatarActions = remember(hubs) {
+        AvatarActions(link = hubs::link, changeEmoji = { h, k -> avatarFor = "$h|$k" }, rename = { h, k -> renameFor = "$h|$k" })
+    }
     // Pictures no hub names any more go, once every hub's fleet is known.
     val personaIds = states.flatMap { h -> h.fleet.personas.values.map { it.image_id } }.toSet()
     val fleetsKnown = states.isNotEmpty() && states.all { it.fleet.rev > 0 }
@@ -178,6 +183,25 @@ fun AppRoot(
                     onDismiss = { avatarFor = null },
                 )
             }
+        }
+    }
+
+    renameFor?.let { id ->
+        val (hubId, key) = id.split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        val s = states.firstOrNull { it.account.hubId == hubId }?.fleet?.session(key)
+        if (s == null) {
+            renameFor = null
+        } else {
+            RenameDialog(
+                s,
+                onSave = { t ->
+                    renameFor = null
+                    scope.launch {
+                        hubs.setTitle(hubId, key, t)?.let { Toast.makeText(context, "没改成：$it", Toast.LENGTH_LONG).show() }
+                    }
+                },
+                onDismiss = { renameFor = null },
+            )
         }
     }
 

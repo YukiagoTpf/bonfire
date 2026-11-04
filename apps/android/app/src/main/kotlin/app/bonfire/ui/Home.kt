@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PushPin
@@ -251,12 +252,14 @@ fun SessionRow(
     val state = p.state
     val avatars = LocalAvatarActions.current
     val changeAvatar = avatars?.takeIf { p.hubId in LocalAvatarLook.current.editable }?.let { a -> { a.changeEmoji(p.hubId, p.key) } }
+    val rename = avatars?.takeIf { p.hubId in LocalAvatarLook.current.nameable }?.let { a -> { a.rename(p.hubId, p.key) } }
+    val hasMenu = changeAvatar != null || rename != null
     var menu by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().cardSlice(first, last, if (selected) pal.pressed else pal.card)
             .combinedClickable(
-                onClickLabel = "打开会话", onLongClickLabel = changeAvatar?.let { "换头像" },
-                onLongClick = changeAvatar?.let { { menu = true } }, onClick = onClick,
+                onClickLabel = "打开会话", onLongClickLabel = if (hasMenu) "会话操作" else null,
+                onLongClick = if (hasMenu) ({ menu = true }) else null, onClick = onClick,
             )
             // The dot's colour, in words (docs/ui-guidelines.md 4.3, 10.2).
             .semantics { stateDescription = stateLabel(state) },
@@ -265,11 +268,15 @@ fun SessionRow(
         Row(Modifier.padding(horizontal = RowPadH, vertical = Space.l), verticalAlignment = Alignment.Top) {
             Box(Modifier.width(AvatarColumn)) {
                 SessionFace(p.hubId, s, p.project, if (quiet) 34.dp else 40.dp)
-                if (changeAvatar != null) {
+                if (hasMenu) {
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
+                        if (changeAvatar != null) DropdownMenuItem(
                             text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
                             onClick = { menu = false; changeAvatar() },
+                        )
+                        if (rename != null) DropdownMenuItem(
+                            text = { Text("改名字") }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) },
+                            onClick = { menu = false; rename() },
                         )
                     }
                 }

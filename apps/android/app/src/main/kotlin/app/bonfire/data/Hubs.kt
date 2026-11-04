@@ -22,6 +22,7 @@ import bonfire.v1.SaveDraft
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionSummary
 import bonfire.v1.SetSessionEmoji
+import bonfire.v1.SetSessionTitle
 import bonfire.v1.Subscribe
 import bonfire.v1.UnregisterPush
 import bonfire.v1.UpdateMachine
@@ -362,6 +363,32 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 "unsupported" -> "会话所在的 Firelink 太旧，升级以后才能换"
                 "forbidden" -> "这台设备不能换头像"
                 else -> "头像没换成，再试一次" + (e.message?.let { "（$it）" } ?: "")
+            }
+        }
+    }
+
+    /**
+     * Names a session as the user typed; "" gives it back to the agent's
+     * title (docs/protocol.md §5.5). Shows at once, and goes back if the hub
+     * says no. null when it took, else why not.
+     */
+    suspend fun setTitle(hubId: String, key: String, title: String): String? {
+        val o = open[hubId] ?: return "这个 Firelink 已经移除了"
+        val before = o.fleet.value.session(key) ?: return "会话不在了"
+        o.fleet.update { it.withTitle(key, title) }
+        val tried = o.fleet.value.session(key) ?: before
+        return try {
+            o.link.call(Envelope(set_session_title = SetSessionTitle(session = before.ref, title = title)))
+            null
+        } catch (e: Exception) {
+            o.fleet.update { it.undoTitle(key, before, tried) }
+            when ((e as? HubError)?.code) {
+                "invalid" -> "名字最多 100 个字"
+                "not_found" -> "会话不在了"
+                "env_offline" -> "会话所在的 Firelink 没连上，等它连上再改"
+                "unsupported" -> "会话所在的 Firelink 太旧，升级以后才能改名字"
+                "forbidden" -> "这台设备不能改名字"
+                else -> "名字没改成，再试一次" + (e.message?.let { "（$it）" } ?: "")
             }
         }
     }

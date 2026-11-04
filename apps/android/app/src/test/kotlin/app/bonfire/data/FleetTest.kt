@@ -124,6 +124,28 @@ class FleetTest {
     }
 
     @Test
+    fun titleShowsAtOnceAndGoesBack() {
+        val key = "m1/native/claude:a"
+        val s = session("claude:a", SessionState.SESSION_STATE_IDLE, 1).copy(title = "guess the teacher", agent_title = "guess the teacher")
+        val f = Fleet().apply(FleetUpdate(rev = 1, full = true, sessions = listOf(s)))
+
+        val mine = f.withTitle(key, "deploy the gateway")
+        assertEquals("deploy the gateway", mine.session(key)?.title)
+        assertEquals(true, mine.session(key)?.title_by_user)
+        assertEquals("guess the teacher", mine.session(key)?.agent_title)
+        val back = mine.withTitle(key, "")
+        assertEquals("guess the teacher", back.session(key)?.title)
+        assertEquals(false, back.session(key)?.title_by_user)
+
+        val undone = mine.undoTitle(key, s, mine.session(key)!!)
+        assertEquals("guess the teacher", undone.session(key)?.title)
+        assertEquals(false, undone.session(key)?.title_by_user)
+        val sent = mine.apply(FleetUpdate(rev = 2, sessions = listOf(s.copy(title = "篝火", title_by_user = true))))
+        assertEquals("篝火", sent.undoTitle(key, s, mine.session(key)!!).session(key)?.title)
+        assertEquals(f, f.withTitle("m1/native/nope", "x"))
+    }
+
+    @Test
     fun cacheFromAnotherBuildAsksForTheWholeFleet() {
         val u = FleetUpdate(rev = 42, full = true, sessions = listOf(session("claude:a", SessionState.SESSION_STATE_IDLE, 1)))
         assertEquals(42L, Fleet.cached(u, "227", 227).rev)

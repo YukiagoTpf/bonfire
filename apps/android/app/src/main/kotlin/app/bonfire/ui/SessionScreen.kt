@@ -1,5 +1,6 @@
 package app.bonfire.ui
 
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Face
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -315,8 +316,10 @@ fun SessionScreen(
                 val avatars = LocalAvatarActions.current
                 val changeAvatar = avatars?.takeIf { summary != null && hub.account.hubId in LocalAvatarLook.current.editable }
                     ?.let { a -> { a.changeEmoji(hub.account.hubId, key) } }
+                val rename = avatars?.takeIf { summary != null && hub.account.hubId in LocalAvatarLook.current.nameable }
+                    ?.let { a -> { a.rename(hub.account.hubId, key) } }
                 val live = !ended && (caps.focus || caps.files || caps.end)
-                if (live || newSession != null || resumeCommand != null || changeAvatar != null) Box {
+                if (live || newSession != null || resumeCommand != null || changeAvatar != null || rename != null) Box {
                     RoundIcon(Icons.Rounded.MoreHoriz, "更多会话操作", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         // A new tab beside this one; this session stays as it is.
@@ -327,6 +330,10 @@ fun SessionScreen(
                         if (changeAvatar != null) DropdownMenuItem(
                             text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
                             onClick = { menu = false; changeAvatar() },
+                        )
+                        if (rename != null) DropdownMenuItem(
+                            text = { Text("改名字") }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) },
+                            onClick = { menu = false; rename() },
                         )
                         if (!ended && caps.focus) DropdownMenuItem(
                             text = { Text("回到电脑") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },

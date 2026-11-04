@@ -111,6 +111,23 @@ data class Fleet(
         return copy(sessions = sessions + (key to s.copy(emoji = before.emoji, emoji_by_user = before.emoji_by_user)))
     }
 
+    /**
+     * As it will be once the hub takes a session's new name
+     * (docs/protocol.md §5.5): the user's own; "" gives it back to the agent's title.
+     */
+    fun withTitle(key: String, title: String): Fleet {
+        val s = sessions[key] ?: return this
+        val n = if (title.isEmpty()) s.copy(title = s.agent_title, title_by_user = false) else s.copy(title = title, title_by_user = true)
+        return copy(sessions = sessions + (key to n))
+    }
+
+    /** Back to the name it had [before] the hub said no, unless the hub sent the session again meanwhile. */
+    fun undoTitle(key: String, before: SessionSummary, tried: SessionSummary): Fleet {
+        val s = sessions[key] ?: return this
+        if (s !== tried) return this
+        return copy(sessions = sessions + (key to s.copy(title = before.title, title_by_user = before.title_by_user)))
+    }
+
     /** Cards waiting for someone, oldest first. */
     val pending: List<Interaction>
         get() = interactions.values

@@ -254,6 +254,7 @@ func (h *Hub) putEnvLocked(m string, info *pb.EnvInfo) *pb.Env {
 	}
 	e.Name, e.Status, e.Error = info.Name, info.Status, info.Error
 	e.Os, e.Arch, e.HostKind, e.HostVersion, e.Agents = info.Os, info.Arch, info.HostKind, info.HostVersion, info.Agents
+	e.Caps = info.Caps
 	if e.Status == pb.EnvStatus_ENV_STATUS_UNSPECIFIED {
 		e.Status = pb.EnvStatus_ENV_STATUS_ONLINE
 	}

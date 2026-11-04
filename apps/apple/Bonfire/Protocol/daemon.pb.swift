@@ -104,6 +104,13 @@ public nonisolated struct Bonfire_V1_EnvInfo: Sendable {
 
   public var launchers: [Bonfire_V1_Launcher] = []
 
+  /// What clients may do here when host_kind is not "herdr" (a plugin's
+  /// environment): "start", "send", "interrupt", "end", "terminal",
+  /// "options", "files", "commands", "focus" (docs/protocol.md §11.11).
+  /// Empty there means read only. A herdr environment does all of them and
+  /// leaves this empty.
+  public var caps: [String] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -809,7 +816,7 @@ nonisolated extension Bonfire_V1_InteractionCloseReason: SwiftProtobuf._ProtoNam
 
 nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".EnvInfo"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}name\0\u{1}os\0\u{1}arch\0\u{1}status\0\u{1}error\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}launchers\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}name\0\u{1}os\0\u{1}arch\0\u{1}status\0\u{1}error\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}launchers\0\u{1}caps\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -827,6 +834,7 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
       case 8: try { try decoder.decodeSingularStringField(value: &self.hostVersion) }()
       case 9: try { try decoder.decodeRepeatedMessageField(value: &self.agents) }()
       case 10: try { try decoder.decodeRepeatedMessageField(value: &self.launchers) }()
+      case 11: try { try decoder.decodeRepeatedStringField(value: &self.caps) }()
       default: break
       }
     }
@@ -863,6 +871,9 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
     if !self.launchers.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.launchers, fieldNumber: 10)
     }
+    if !self.caps.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.caps, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -877,6 +888,7 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.hostVersion != rhs.hostVersion {return false}
     if lhs.agents != rhs.agents {return false}
     if lhs.launchers != rhs.launchers {return false}
+    if lhs.caps != rhs.caps {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -30,6 +30,10 @@ type Config struct {
 	// false (docs/architecture.md §14.2). `bonfire update` works either way.
 	AutoUpdate *bool   `toml:"auto_update"`
 	Avatars    Avatars `toml:"avatars"`
+	// Programs that each serve one more environment of this machine
+	// (docs/architecture.md §5.7). Only this file adds them; the hub
+	// cannot.
+	Plugins []Plugin `toml:"plugins"`
 }
 
 // Avatars is how sessions get their pictures (docs/layout.md §5).

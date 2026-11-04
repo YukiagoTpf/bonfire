@@ -83,17 +83,23 @@ func (InteractionCloseReason) EnumDescriptor() ([]byte, []int) {
 }
 
 type EnvInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Os            string                 `protobuf:"bytes,3,opt,name=os,proto3" json:"os,omitempty"`
-	Arch          string                 `protobuf:"bytes,4,opt,name=arch,proto3" json:"arch,omitempty"`
-	Status        EnvStatus              `protobuf:"varint,5,opt,name=status,proto3,enum=bonfire.v1.EnvStatus" json:"status,omitempty"`
-	Error         string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
-	HostKind      string                 `protobuf:"bytes,7,opt,name=host_kind,json=hostKind,proto3" json:"host_kind,omitempty"`
-	HostVersion   string                 `protobuf:"bytes,8,opt,name=host_version,json=hostVersion,proto3" json:"host_version,omitempty"`
-	Agents        []*AgentInfo           `protobuf:"bytes,9,rep,name=agents,proto3" json:"agents,omitempty"`
-	Launchers     []*Launcher            `protobuf:"bytes,10,rep,name=launchers,proto3" json:"launchers,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	EnvId       string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Os          string                 `protobuf:"bytes,3,opt,name=os,proto3" json:"os,omitempty"`
+	Arch        string                 `protobuf:"bytes,4,opt,name=arch,proto3" json:"arch,omitempty"`
+	Status      EnvStatus              `protobuf:"varint,5,opt,name=status,proto3,enum=bonfire.v1.EnvStatus" json:"status,omitempty"`
+	Error       string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	HostKind    string                 `protobuf:"bytes,7,opt,name=host_kind,json=hostKind,proto3" json:"host_kind,omitempty"`
+	HostVersion string                 `protobuf:"bytes,8,opt,name=host_version,json=hostVersion,proto3" json:"host_version,omitempty"`
+	Agents      []*AgentInfo           `protobuf:"bytes,9,rep,name=agents,proto3" json:"agents,omitempty"`
+	Launchers   []*Launcher            `protobuf:"bytes,10,rep,name=launchers,proto3" json:"launchers,omitempty"`
+	// What clients may do here when host_kind is not "herdr" (a plugin's
+	// environment): "start", "send", "interrupt", "end", "terminal",
+	// "options", "files", "commands", "focus" (docs/protocol.md §11.11).
+	// Empty there means read only. A herdr environment does all of them and
+	// leaves this empty.
+	Caps          []string `protobuf:"bytes,11,rep,name=caps,proto3" json:"caps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -194,6 +200,13 @@ func (x *EnvInfo) GetAgents() []*AgentInfo {
 func (x *EnvInfo) GetLaunchers() []*Launcher {
 	if x != nil {
 		return x.Launchers
+	}
+	return nil
+}
+
+func (x *EnvInfo) GetCaps() []string {
+	if x != nil {
+		return x.Caps
 	}
 	return nil
 }
@@ -1951,7 +1964,7 @@ var File_bonfire_v1_daemon_proto protoreflect.FileDescriptor
 const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\n" +
 	"\x17bonfire/v1/daemon.proto\x12\n" +
-	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xc0\x02\n" +
+	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xd4\x02\n" +
 	"\aEnvInfo\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
@@ -1963,7 +1976,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\fhost_version\x18\b \x01(\tR\vhostVersion\x12-\n" +
 	"\x06agents\x18\t \x03(\v2\x15.bonfire.v1.AgentInfoR\x06agents\x122\n" +
 	"\tlaunchers\x18\n" +
-	" \x03(\v2\x14.bonfire.v1.LauncherR\tlaunchers\"\xeb\x01\n" +
+	" \x03(\v2\x14.bonfire.v1.LauncherR\tlaunchers\x12\x12\n" +
+	"\x04caps\x18\v \x03(\tR\x04caps\"\xeb\x01\n" +
 	"\vDaemonHello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12%\n" +
 	"\x0edaemon_version\x18\x02 \x01(\tR\rdaemonVersion\x12\"\n" +

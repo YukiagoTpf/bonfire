@@ -23,5 +23,20 @@ const (
 	CapAvatars = "avatars"
 )
 
+// What clients may do in an environment whose host is not herdr: a
+// plugin's (EnvInfo.caps, docs/protocol.md §11.11). A herdr environment
+// does all of them and lists none.
+const (
+	EnvCapStart     = "start"     // StartSession, ListLaunchers
+	EnvCapSend      = "send"      // SendMessage, PutFile
+	EnvCapInterrupt = "interrupt" // Interrupt
+	EnvCapEnd       = "end"       // EndSession
+	EnvCapTerminal  = "terminal"  // TerminalOpen, SendKeys, ReadScreen
+	EnvCapOptions   = "options"   // SetSessionOptions, ListModels, Compact
+	EnvCapFiles     = "files"     // ListFiles, FetchFile, ListChanges
+	EnvCapCommands  = "commands"  // ListCommands
+	EnvCapFocus     = "focus"     // FocusSession
+)
+
 // HasCap reports whether a capability list contains c.
 func HasCap(caps []string, c string) bool { return slices.Contains(caps, c) }

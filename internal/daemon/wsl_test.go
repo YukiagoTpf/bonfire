@@ -69,15 +69,15 @@ func TestWSLFollow(t *testing.T) {
 	// wsl.exe, played by pipes and serveParent.
 	var spawned atomic.Int32
 	var exit atomic.Value // func(): the current child exits on its own
-	w := NewWSL(home, nil)
+	w := NewRemotes(home, true, &Config{}, nil)
 	w.every = 20 * time.Millisecond
 	w.running = func(context.Context) ([]string, error) { return []string{"Ubuntu"}, nil }
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
 	w.now = func() time.Time { return time.Unix(0, clock.Load()) }
-	w.spawn = func(pctx context.Context, distro, envID string) (*envProcess, error) {
-		if distro != "Ubuntu" || envID != id {
-			t.Errorf("spawned %s as %s", distro, envID)
+	w.spawn = func(pctx context.Context, r *remoteEnv) (*envProcess, error) {
+		if r.distro != "Ubuntu" || r.id != id {
+			t.Errorf("spawned %s as %s", r.distro, r.id)
 		}
 		spawned.Add(1)
 		inR, inW := io.Pipe()
@@ -159,7 +159,7 @@ func TestWSLFollow(t *testing.T) {
 	if n := spawned.Load(); n != 1 {
 		t.Fatalf("restarted during the rest: %d", n)
 	}
-	clock.Add(int64(wslIdleRest + time.Second))
+	clock.Add(int64(remoteIdleRest + time.Second))
 	waitFor(t, "started again", func() bool { return spawned.Load() == 2 })
 
 	// The hub connection drops and comes back: started again at once.

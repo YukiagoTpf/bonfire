@@ -941,7 +941,7 @@ public nonisolated struct Bonfire_V1_Env: Sendable {
 
   public var machineID: String = String()
 
-  /// "native" or "wsl:<distro>".
+  /// "native", "wsl:<distro>" or "plugin:<name>".
   public var envID: String = String()
 
   public var name: String = String()
@@ -954,12 +954,16 @@ public nonisolated struct Bonfire_V1_Env: Sendable {
 
   public var arch: String = String()
 
-  /// "herdr".
+  /// "herdr", or what a plugin names its host.
   public var hostKind: String = String()
 
   public var hostVersion: String = String()
 
   public var agents: [Bonfire_V1_AgentInfo] = []
+
+  /// What clients may do here when host_kind is not "herdr"; see
+  /// EnvInfo.caps.
+  public var caps: [String] = []
 
   public var rev: UInt64 = 0
 
@@ -2833,7 +2837,7 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Env"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{2}\u{5}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}caps\0\u{2}\u{4}rev\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2851,6 +2855,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
       case 8: try { try decoder.decodeSingularStringField(value: &self.hostKind) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self.hostVersion) }()
       case 10: try { try decoder.decodeRepeatedMessageField(value: &self.agents) }()
+      case 11: try { try decoder.decodeRepeatedStringField(value: &self.caps) }()
       case 15: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
       default: break
       }
@@ -2888,6 +2893,9 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if !self.agents.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.agents, fieldNumber: 10)
     }
+    if !self.caps.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.caps, fieldNumber: 11)
+    }
     if self.rev != 0 {
       try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 15)
     }
@@ -2905,6 +2913,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if lhs.hostKind != rhs.hostKind {return false}
     if lhs.hostVersion != rhs.hostVersion {return false}
     if lhs.agents != rhs.agents {return false}
+    if lhs.caps != rhs.caps {return false}
     if lhs.rev != rhs.rev {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

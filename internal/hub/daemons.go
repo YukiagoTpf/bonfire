@@ -351,8 +351,13 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			// The same session under its new id keeps its emoji.
 			sum.Emoji, sum.EmojiByUser, sum.AgentEmoji = renamed.Emoji, renamed.EmojiByUser, renamed.AgentEmoji
 		}
+		if renamed != nil && renamed.TitleByUser && !sum.TitleByUser {
+			// And the name the user gave it.
+			sum.Title, sum.TitleByUser = renamed.Title, true
+		}
 		prevAt, prevStatus := sum.UpdatedAtMs, sum.HostStatus
-		sum.Agent, sum.Title, sum.Cwd, sum.Launcher = ds.Agent, ds.Title, ds.Cwd, ds.Launcher
+		sum.Agent, sum.Cwd, sum.Launcher = ds.Agent, ds.Cwd, ds.Launcher
+		applyReportedTitle(sum, ds, d.link != nil)
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
 		sum.Waiting = ds.Waiting

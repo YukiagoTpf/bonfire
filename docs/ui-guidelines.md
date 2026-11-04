@@ -57,6 +57,7 @@
 | 建议回复、技能 | `sparkles` | `AutoAwesome` |
 | auto、approve for me 模式 | `wand.and.stars` | `AutoFixHigh` |
 | 头像、换头像 | `face.smiling` | `Face` |
+| 改名字 | `character.cursor.ibeam`（`pencil` 已经是草稿） | `DriveFileRenameOutline` |
 | 结束会话 | `stop.circle` | `StopCircle` |
 | 接管终端、交还终端 | `keyboard`、`keyboard.chevron.compact.down` | `Keyboard`、`KeyboardHide` |
 | Ctrl 锁定 | `lock.fill` | `Lock` |

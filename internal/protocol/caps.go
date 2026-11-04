@@ -21,6 +21,8 @@ const (
 	// The hub keeps session avatars (§5.2, §5.3): SetSessionEmoji, and
 	// persona images over HTTP.
 	CapAvatars = "avatars"
+	// The hub keeps the user's names for sessions (§5.5): SetSessionTitle.
+	CapTitles = "titles"
 )
 
 // What clients may do in an environment whose host is not herdr: a

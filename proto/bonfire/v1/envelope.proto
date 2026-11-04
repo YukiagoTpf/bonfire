@@ -94,6 +94,7 @@ message Envelope {
     Rewind rewind = 276;
     Rewound rewound = 277;
     SetSessionEmoji set_session_emoji = 278;
+    SetSessionTitle set_session_title = 279;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

@@ -359,6 +359,14 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
     set {_uniqueStorage()._userEmoji = newValue}
   }
 
+  /// Hub links only: the user's name for the session on the remote hub
+  /// (its title when title_by_user; title is then its agent_title); empty:
+  /// none.
+  public var userTitle: String {
+    get {_storage._userTitle}
+    set {_uniqueStorage()._userTitle = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1098,7 +1106,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{2}\u{1d}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{2}\u{1d}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1126,6 +1134,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _seenAtMs: Int64 = 0
     var _accountID: String = String()
     var _userEmoji: String = String()
+    var _userTitle: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1161,6 +1170,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _seenAtMs = source._seenAtMs
       _accountID = source._accountID
       _userEmoji = source._userEmoji
+      _userTitle = source._userTitle
     }
   }
 
@@ -1204,6 +1214,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 51: try { try decoder.decodeSingularInt64Field(value: &_storage._seenAtMs) }()
         case 52: try { try decoder.decodeSingularStringField(value: &_storage._accountID) }()
         case 53: try { try decoder.decodeSingularStringField(value: &_storage._userEmoji) }()
+        case 54: try { try decoder.decodeSingularStringField(value: &_storage._userTitle) }()
         default: break
         }
       }
@@ -1291,6 +1302,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       if !_storage._userEmoji.isEmpty {
         try visitor.visitSingularStringField(value: _storage._userEmoji, fieldNumber: 53)
       }
+      if !_storage._userTitle.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._userTitle, fieldNumber: 54)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1325,6 +1339,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._seenAtMs != rhs_storage._seenAtMs {return false}
         if _storage._accountID != rhs_storage._accountID {return false}
         if _storage._userEmoji != rhs_storage._userEmoji {return false}
+        if _storage._userTitle != rhs_storage._userTitle {return false}
         return true
       }
       if !storagesAreEqual {return false}

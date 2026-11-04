@@ -515,6 +515,14 @@ message SetSessionEmoji {
   string emoji = 2;
 }
 
+// Names a session as the user wants (docs/protocol.md §5.5): the agent's
+// titles no longer change it. Empty: back to the agent's title. Owner and
+// limited devices. Reply: Ok.
+message SetSessionTitle {
+  SessionRef session = 1;
+  string title = 2;
+}
+
 // "Back to the computer" (docs/protocol.md §9.4): gives the terminal back
 // to the computer, hands the session's open cards back to its terminal,
 // and with focus brings the pane forward in herdr there. Reply:

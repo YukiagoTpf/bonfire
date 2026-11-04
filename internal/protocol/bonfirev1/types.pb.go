@@ -1632,18 +1632,20 @@ func (x *SessionRef) GetSessionId() string {
 }
 
 type SessionSummary struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Ref               *SessionRef            `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	Agent             string                 `protobuf:"bytes,2,opt,name=agent,proto3" json:"agent,omitempty"`
-	Title             string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Cwd               string                 `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
-	Launcher          string                 `protobuf:"bytes,5,opt,name=launcher,proto3" json:"launcher,omitempty"`
-	WorkspaceName     string                 `protobuf:"bytes,6,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
-	TabName           string                 `protobuf:"bytes,7,opt,name=tab_name,json=tabName,proto3" json:"tab_name,omitempty"`
-	PaneId            string                 `protobuf:"bytes,8,opt,name=pane_id,json=paneId,proto3" json:"pane_id,omitempty"`
-	HostStatus        HostStatus             `protobuf:"varint,9,opt,name=host_status,json=hostStatus,proto3,enum=bonfire.v1.HostStatus" json:"host_status,omitempty"`
-	State             SessionState           `protobuf:"varint,10,opt,name=state,proto3,enum=bonfire.v1.SessionState" json:"state,omitempty"`
-	LaunchedByBonfire bool                   `protobuf:"varint,11,opt,name=launched_by_bonfire,json=launchedByBonfire,proto3" json:"launched_by_bonfire,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ref   *SessionRef            `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	Agent string                 `protobuf:"bytes,2,opt,name=agent,proto3" json:"agent,omitempty"`
+	// What the session is called: the user's name for it when
+	// title_by_user, else the agent's title.
+	Title             string       `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Cwd               string       `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Launcher          string       `protobuf:"bytes,5,opt,name=launcher,proto3" json:"launcher,omitempty"`
+	WorkspaceName     string       `protobuf:"bytes,6,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	TabName           string       `protobuf:"bytes,7,opt,name=tab_name,json=tabName,proto3" json:"tab_name,omitempty"`
+	PaneId            string       `protobuf:"bytes,8,opt,name=pane_id,json=paneId,proto3" json:"pane_id,omitempty"`
+	HostStatus        HostStatus   `protobuf:"varint,9,opt,name=host_status,json=hostStatus,proto3,enum=bonfire.v1.HostStatus" json:"host_status,omitempty"`
+	State             SessionState `protobuf:"varint,10,opt,name=state,proto3,enum=bonfire.v1.SessionState" json:"state,omitempty"`
+	LaunchedByBonfire bool         `protobuf:"varint,11,opt,name=launched_by_bonfire,json=launchedByBonfire,proto3" json:"launched_by_bonfire,omitempty"`
 	// False for adopted sessions and for Bonfire sessions restored by a host restart.
 	HooksAttached bool `protobuf:"varint,12,opt,name=hooks_attached,json=hooksAttached,proto3" json:"hooks_attached,omitempty"`
 	// Idle now, but more output is expected (scheduled wakeup, background task).
@@ -1712,10 +1714,16 @@ type SessionSummary struct {
 	// avatar or its owner's on its forge; empty: none. The apps' project
 	// tile shows it (docs/layout.md §5).
 	RepoAvatar string `protobuf:"bytes,41,opt,name=repo_avatar,json=repoAvatar,proto3" json:"repo_avatar,omitempty"`
+	// title is the user's own (SetSessionTitle): the agent's titles no
+	// longer change it (docs/protocol.md §5.5).
+	TitleByUser bool `protobuf:"varint,42,opt,name=title_by_user,json=titleByUser,proto3" json:"title_by_user,omitempty"`
+	// The agent's latest title, kept under the user's so that giving it
+	// back shows it again.
+	AgentTitle string `protobuf:"bytes,43,opt,name=agent_title,json=agentTitle,proto3" json:"agent_title,omitempty"`
 	// What it is filed under within its project, as its host says
 	// (DaemonSession.group); empty: nothing. The project page folds sessions
 	// by it (docs/layout.md §6).
-	Group string `protobuf:"bytes,42,opt,name=group,proto3" json:"group,omitempty"`
+	Group string `protobuf:"bytes,44,opt,name=group,proto3" json:"group,omitempty"`
 	// When the running turn started (Turn.started_at_ms); 0 when none runs
 	// or its start is not known. The apps sort working sessions by it, as it
 	// does not move with every update (docs/architecture.md §6.3); outside
@@ -2032,6 +2040,20 @@ func (x *SessionSummary) GetRepo() string {
 func (x *SessionSummary) GetRepoAvatar() string {
 	if x != nil {
 		return x.RepoAvatar
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetTitleByUser() bool {
+	if x != nil {
+		return x.TitleByUser
+	}
+	return false
+}
+
+func (x *SessionSummary) GetAgentTitle() string {
+	if x != nil {
+		return x.AgentTitle
 	}
 	return ""
 }
@@ -5027,7 +5049,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xe3\v\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xa8\f\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -5076,8 +5098,11 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"agentEmoji\x12\x12\n" +
 	"\x04repo\x18( \x01(\tR\x04repo\x12\x1f\n" +
 	"\vrepo_avatar\x18) \x01(\tR\n" +
-	"repoAvatar\x12\x14\n" +
-	"\x05group\x18* \x01(\tR\x05group\x12+\n" +
+	"repoAvatar\x12\"\n" +
+	"\rtitle_by_user\x18* \x01(\bR\vtitleByUser\x12\x1f\n" +
+	"\vagent_title\x18+ \x01(\tR\n" +
+	"agentTitle\x12\x14\n" +
+	"\x05group\x18, \x01(\tR\x05group\x12+\n" +
 	"\x12turn_started_at_ms\x18F \x01(\x03R\x0fturnStartedAtMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"m\n" +
 	"\bApiError\x12\x12\n" +

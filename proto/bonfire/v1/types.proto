@@ -167,6 +167,8 @@ enum SessionState {
 message SessionSummary {
   SessionRef ref = 1;
   string agent = 2;
+  // What the session is called: the user's name for it when
+  // title_by_user, else the agent's title.
   string title = 3;
   string cwd = 4;
   string launcher = 5;
@@ -244,10 +246,16 @@ message SessionSummary {
   // avatar or its owner's on its forge; empty: none. The apps' project
   // tile shows it (docs/layout.md §5).
   string repo_avatar = 41;
+  // title is the user's own (SetSessionTitle): the agent's titles no
+  // longer change it (docs/protocol.md §5.5).
+  bool title_by_user = 42;
+  // The agent's latest title, kept under the user's so that giving it
+  // back shows it again.
+  string agent_title = 43;
   // What it is filed under within its project, as its host says
   // (DaemonSession.group); empty: nothing. The project page folds sessions
   // by it (docs/layout.md §6).
-  string group = 42;
+  string group = 44;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside

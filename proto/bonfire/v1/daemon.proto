@@ -117,6 +117,10 @@ message DaemonSession {
   // Hub links only: the user's emoji on the remote hub (its emoji when
   // emoji_by_user); empty: none, the agents' shows.
   string user_emoji = 53;
+  // Hub links only: the user's name for the session on the remote hub
+  // (its title when title_by_user; title is then its agent_title); empty:
+  // none.
+  string user_title = 54;
 }
 
 // Full list of live sessions in one environment.

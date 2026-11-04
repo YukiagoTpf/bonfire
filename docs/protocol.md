@@ -116,6 +116,7 @@ message Error {
 | `summary_push` | hub，配了 FCM 时 | 摘要推送（第 13.4 节） |
 | `live_activity` | hub，配了 APNs 时 | iPhone 的实时活动，接 `RegisterLiveActivity`（第 13.5 节） |
 | `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
+| `titles` | hub | 会话名字：接 `SetSessionTitle`（第 5.5 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -441,6 +442,25 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 找到的按目录记在 `~/.bonfire/repo-faces.json`（最多 300 个），重启不重找。一天找一次；托管平台连不上时一小时后再找，这期间还用上次的图。每次找都把图的修改时间更新，7 天的清理不会删掉还在用的。
 - daemon 在 `SessionsReport` 每个会话的 `repo`、`repo_avatar` 里报，hub 原样存进会话摘要。会话结束以后还留着，项目页的「已结束」也有图。
 - 本机配置 `[avatars] repo_avatars = false` 关掉（`deploy.md` 第 2.4 节）：不跑 git，不联网。
+
+### 5.5 会话名字
+
+agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，那条消息撤回了，标题也不改。用户可以在 Bonfire 里给会话起个名字，只存在 hub 上，不碰 agent。
+
+会话摘要里：
+
+| 字段 | 说明 |
+| --- | --- |
+| `title` | 要显示的名字：用户起过就是用户的，否则是 agent 的标题 |
+| `title_by_user` | `title` 是用户起的，agent 的标题再变也不换 |
+| `agent_title` | agent 最近的标题。用户起过名时也留着，还回去马上就有 |
+
+- 请求 `SetSessionTitle{session, title}`，应答 `Ok`。owner、limited 能发；hub 声明了 `titles` 才发（第 2.4 节）。
+- hub 把换行这类控制字符换成空格、去掉两头的空格，最多 100 个字，长了回 `invalid`；会话不存在回 `not_found`。
+- 去掉空格后是空的：还给 agent，`title` 换回 `agent_title`。
+- 和会话摘要一起存，重启不丢。推送、实时活动、Telegram 都用 `title`，老的 App 也直接显示用户起的名字。
+- 会话换了 id（`renamed_from`）时，名字带到新 id 上。`/clear` 以后接手窗格的是另一个会话，不带。
+- 串联来的会话：和 emoji 一样先转给远端 hub，远端存好了自己才改；远端在 `DaemonSession.user_title` 里报用户起的名字，`title` 报 agent 的。链路断着回 `env_offline`；远端 hub 太旧回 `unsupported`。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -1227,7 +1247,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
   - 发消息、按键、中断、会话设置、压缩、列命令/文件/改动/模型/启动配置、读屏、看电脑上的文件、`SourceItemFull`：交给那台机器。
   - 新建会话、结束会话、`FocusSession`、`TunnelOpen`、`UpdateMachine`、终端接管：只有 owner 范围的链路能发（`-limited` 的回 `forbidden`）。`UpdateMachine` 代替 `UpdateDaemon`（那个不带机器 id）。
   - `MarkSeen`：汇聚 hub 上标为已看时也转过去。
-  - `SetSessionEmoji`：汇聚 hub 先转过去，远端存好了再改自己的（第 5.2 节）。人设图不经过链路，各 hub 各有各的（第 5.3 节）。
+  - `SetSessionEmoji`、`SetSessionTitle`：汇聚 hub 先转过去，远端存好了再改自己的（第 5.2、5.5 节）。人设图不经过链路，各 hub 各有各的（第 5.3 节）。
   - `TerminalOpen`：远端 hub 把链路当成一个终端订阅者。不带 `control` 是看（链路在驾驶就先放手），带了就接管。回 `TerminalState`：`mirror`、`control`、`busy`、`unsupported`、`ended`。
   - `PutFile`：每一块直接转给那台机器，远端 hub 不存。`ReadBlob`：远端 hub 有这个文件就从自己那里读，没有就转给那台机器。
 - 事件：`ItemsAck`、`LinkState`、`WatchLive`（远端 hub 把链路当成会话页的订阅者，开始或停止实时输出）、`TerminalInput`/`Resize`/`Scroll`（链路在驾驶时转给机器）、`TerminalClose`（链路退订）、`TunnelData`/`TunnelAck`/`TunnelClose`。`TerminalKeepalive` 远端不用：链路断了它自己放掉链路的流。

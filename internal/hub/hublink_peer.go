@@ -380,7 +380,7 @@ func (p *linkPeer) sessionsLocked(key string) *pb.Envelope {
 // knows of it beyond the host.
 func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
 	return &pb.DaemonSession{
-		SessionId: s.GetRef().GetSessionId(), Agent: s.Agent, Title: s.Title, Cwd: s.Cwd, Launcher: s.Launcher,
+		SessionId: s.GetRef().GetSessionId(), Agent: s.Agent, Title: agentTitle(s), Cwd: s.Cwd, Launcher: s.Launcher,
 		WorkspaceName: s.WorkspaceName, TabName: s.TabName, PaneId: s.PaneId, HostStatus: s.HostStatus,
 		LaunchedByBonfire: s.LaunchedByBonfire, HooksAttached: s.HooksAttached, Waiting: s.Waiting,
 		ContinuedBy: s.ContinuedBy, UpdatedAtMs: s.UpdatedAtMs, Repo: s.Repo, RepoAvatar: s.RepoAvatar, Group: s.Group,
@@ -390,6 +390,7 @@ func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
 		},
 		SeenAtMs: s.SeenAtMs, AccountId: s.AccountId,
 		Emoji: s.AgentEmoji, UserEmoji: userEmoji(s),
+		UserTitle: userTitle(s),
 	}
 }
 
@@ -722,6 +723,8 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		return nil, h.markSeen(b.MarkSeen.GetSession())
 	case *pb.Envelope_SetSessionEmoji:
 		return okReply(h.setSessionEmoji(b.SetSessionEmoji))
+	case *pb.Envelope_SetSessionTitle:
+		return okReply(h.setSessionTitle(b.SetSessionTitle))
 	case *pb.Envelope_TerminalOpen:
 		if b.TerminalOpen.GetControl() != nil && !owner {
 			return nil, forbidden("take over terminals")

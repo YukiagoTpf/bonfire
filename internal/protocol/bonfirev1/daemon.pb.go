@@ -549,7 +549,11 @@ type DaemonSession struct {
 	AccountId string       `protobuf:"bytes,52,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	// Hub links only: the user's emoji on the remote hub (its emoji when
 	// emoji_by_user); empty: none, the agents' shows.
-	UserEmoji     string `protobuf:"bytes,53,opt,name=user_emoji,json=userEmoji,proto3" json:"user_emoji,omitempty"`
+	UserEmoji string `protobuf:"bytes,53,opt,name=user_emoji,json=userEmoji,proto3" json:"user_emoji,omitempty"`
+	// Hub links only: the user's name for the session on the remote hub
+	// (its title when title_by_user; title is then its agent_title); empty:
+	// none.
+	UserTitle     string `protobuf:"bytes,54,opt,name=user_title,json=userTitle,proto3" json:"user_title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -755,6 +759,13 @@ func (x *DaemonSession) GetAccountId() string {
 func (x *DaemonSession) GetUserEmoji() string {
 	if x != nil {
 		return x.UserEmoji
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetUserTitle() string {
+	if x != nil {
+		return x.UserTitle
 	}
 	return ""
 }
@@ -2015,7 +2026,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xad\x06\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xcc\x06\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -2048,7 +2059,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\n" +
 	"account_id\x184 \x01(\tR\taccountId\x12\x1d\n" +
 	"\n" +
-	"user_emoji\x185 \x01(\tR\tuserEmoji\"}\n" +
+	"user_emoji\x185 \x01(\tR\tuserEmoji\x12\x1d\n" +
+	"\n" +
+	"user_title\x186 \x01(\tR\tuserTitle\"}\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
 	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x1d\n" +

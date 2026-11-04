@@ -276,7 +276,7 @@ func (p *linkPeer) machineLocked(m *pb.Machine) *pb.LinkMachine {
 
 func envInfo(e *pb.Env) *pb.EnvInfo {
 	return &pb.EnvInfo{EnvId: e.EnvId, Name: e.Name, Os: e.Os, Arch: e.Arch, Status: e.Status, Error: e.Error,
-		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents}
+		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents, Caps: e.Caps}
 }
 
 // fleet turns a fleet change into the events a daemon of these machines

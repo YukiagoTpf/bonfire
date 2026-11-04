@@ -26,6 +26,12 @@ message EnvInfo {
   string host_version = 8;
   repeated AgentInfo agents = 9;
   repeated Launcher launchers = 10;
+  // What clients may do here when host_kind is not "herdr" (a plugin's
+  // environment): "start", "send", "interrupt", "end", "terminal",
+  // "options", "files", "commands", "focus" (docs/protocol.md §11.11).
+  // Empty there means read only. A herdr environment does all of them and
+  // leaves this empty.
+  repeated string caps = 11;
 }
 
 message DaemonHello {

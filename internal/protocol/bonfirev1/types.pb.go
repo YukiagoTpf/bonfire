@@ -1376,18 +1376,21 @@ func (x *AgentInfo) GetActions() []string {
 type Env struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	// "native" or "wsl:<distro>".
+	// "native", "wsl:<distro>" or "plugin:<name>".
 	EnvId  string    `protobuf:"bytes,2,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
 	Name   string    `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Status EnvStatus `protobuf:"varint,4,opt,name=status,proto3,enum=bonfire.v1.EnvStatus" json:"status,omitempty"`
 	Error  string    `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
 	Os     string    `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
 	Arch   string    `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
-	// "herdr".
-	HostKind      string       `protobuf:"bytes,8,opt,name=host_kind,json=hostKind,proto3" json:"host_kind,omitempty"`
-	HostVersion   string       `protobuf:"bytes,9,opt,name=host_version,json=hostVersion,proto3" json:"host_version,omitempty"`
-	Agents        []*AgentInfo `protobuf:"bytes,10,rep,name=agents,proto3" json:"agents,omitempty"`
-	Rev           uint64       `protobuf:"varint,15,opt,name=rev,proto3" json:"rev,omitempty"`
+	// "herdr", or what a plugin names its host.
+	HostKind    string       `protobuf:"bytes,8,opt,name=host_kind,json=hostKind,proto3" json:"host_kind,omitempty"`
+	HostVersion string       `protobuf:"bytes,9,opt,name=host_version,json=hostVersion,proto3" json:"host_version,omitempty"`
+	Agents      []*AgentInfo `protobuf:"bytes,10,rep,name=agents,proto3" json:"agents,omitempty"`
+	// What clients may do here when host_kind is not "herdr"; see
+	// EnvInfo.caps.
+	Caps          []string `protobuf:"bytes,11,rep,name=caps,proto3" json:"caps,omitempty"`
+	Rev           uint64   `protobuf:"varint,15,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1488,6 +1491,13 @@ func (x *Env) GetHostVersion() string {
 func (x *Env) GetAgents() []*AgentInfo {
 	if x != nil {
 		return x.Agents
+	}
+	return nil
+}
+
+func (x *Env) GetCaps() []string {
+	if x != nil {
+		return x.Caps
 	}
 	return nil
 }
@@ -4980,7 +4990,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\tAgentInfo\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\aactions\x18Z \x03(\tR\aactions\"\xb9\x02\n" +
+	"\aactions\x18Z \x03(\tR\aactions\"\xcd\x02\n" +
 	"\x03Env\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
@@ -4993,7 +5003,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\thost_kind\x18\b \x01(\tR\bhostKind\x12!\n" +
 	"\fhost_version\x18\t \x01(\tR\vhostVersion\x12-\n" +
 	"\x06agents\x18\n" +
-	" \x03(\v2\x15.bonfire.v1.AgentInfoR\x06agents\x12\x10\n" +
+	" \x03(\v2\x15.bonfire.v1.AgentInfoR\x06agents\x12\x12\n" +
+	"\x04caps\x18\v \x03(\tR\x04caps\x12\x10\n" +
 	"\x03rev\x18\x0f \x01(\x04R\x03rev\"V\n" +
 	"\bLauncher\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +

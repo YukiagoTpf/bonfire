@@ -32,11 +32,11 @@ const (
 
 // HubLink keeps the machine connected to its hub and routes the hub's
 // requests to the environments: the one in this process and any served by
-// other processes (WSL).
+// other processes (WSL, plugins).
 type HubLink struct {
 	creds   *Credentials
 	native  *stack
-	remotes *WSL
+	remotes *Remotes
 	log     *slog.Logger
 	// update answers UpdateDaemon; nil when this daemon does not update
 	// itself, and then it does not say it can.

@@ -1,0 +1,278 @@
+// Command echo-plugin is a small Bonfire plugin (docs/architecture.md §5.7,
+// docs/protocol.md §11.11): an environment whose sessions answer each
+// message with the same text, and ask a question when a message ends with
+// "?". It keeps nothing: its sessions are gone when it restarts.
+//
+// It imports Bonfire's own packages for brevity. A plugin outside this
+// repository generates its code from proto/bonfire/v1 instead.
+//
+// Try it: build it, then add to ~/.bonfire/config.toml and restart the
+// daemon:
+//
+//	[[plugins]]
+//	name = "echo"
+//	command = ["/home/me/bin/echo-plugin"]
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+func main() {
+	// Stdout carries the protocol; the log goes to stderr, which the
+	// daemon keeps.
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	p := &plugin{env: os.Getenv("BONFIRE_ENV_ID"), sessions: map[string]*session{}}
+	if p.env == "" {
+		fmt.Fprintln(os.Stderr, "echo-plugin is started by the bonfire daemon")
+		os.Exit(2)
+	}
+	if err := p.serve(context.Background(), log); err != nil {
+		log.Error("ended", "err", err)
+		os.Exit(1)
+	}
+}
+
+type plugin struct {
+	env  string
+	conn *protocol.Conn
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	asks     map[string]string // open question card -> its session
+}
+
+type session struct {
+	id, title string
+	status    pb.HostStatus
+	items     []*pb.Item // all of them; the cursor is how many the hub has
+	sent      int        // reported so far
+	reply     *time.Timer
+}
+
+func (p *plugin) serve(ctx context.Context, log *slog.Logger) error {
+	p.conn = protocol.NewConn(protocol.NewStream(os.Stdin, os.Stdout, nil), p, log)
+	done := make(chan error, 1)
+	go func() { done <- p.conn.Run(ctx) }()
+	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: "echo-plugin 1", Envs: []*pb.EnvInfo{p.info()}}
+	if _, err := p.conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: hello}}); err != nil {
+		return err
+	}
+	// The welcome's cursors name sessions of an earlier run; this plugin
+	// kept none, so the hub marks them ended once it reports.
+	p.notify(ctx, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: p.info()}}})
+	p.mu.Lock()
+	p.reportLocked(ctx)
+	p.mu.Unlock()
+	return <-done // the daemon went away
+}
+
+func (p *plugin) info() *pb.EnvInfo {
+	return &pb.EnvInfo{
+		EnvId: p.env, Name: "Echo", Status: pb.EnvStatus_ENV_STATUS_ONLINE,
+		HostKind: "echo", HostVersion: "1",
+		Agents:    []*pb.AgentInfo{{Kind: "echo", Version: "1"}},
+		Launchers: []*pb.Launcher{{Name: "echo", Agent: "echo", Description: "Says what you say"}},
+		Caps:      []string{protocol.EnvCapStart, protocol.EnvCapSend, protocol.EnvCapInterrupt},
+	}
+}
+
+func (p *plugin) notify(ctx context.Context, ev *pb.Envelope) {
+	if err := p.conn.Notify(ctx, ev); err != nil {
+		slog.Warn("not sent", "err", err)
+	}
+}
+
+// reportLocked sends the session list and every session's new items.
+func (p *plugin) reportLocked(ctx context.Context) {
+	rep := &pb.SessionsReport{EnvId: p.env}
+	for _, s := range p.sessions {
+		rep.Sessions = append(rep.Sessions, &pb.DaemonSession{
+			SessionId: s.id, Agent: "echo", Title: s.title, Launcher: "echo",
+			WorkspaceName: "Echo", HostStatus: s.status, LaunchedByBonfire: true, History: s.id,
+		})
+	}
+	p.notify(ctx, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: rep}})
+	for _, s := range p.sessions {
+		if s.sent == len(s.items) {
+			continue
+		}
+		p.notify(ctx, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+			EnvId: p.env, SessionId: s.id, History: s.id,
+			PrevCursor: cursor(s.sent), Cursor: cursor(len(s.items)), Items: s.items[s.sent:],
+		}}})
+		s.sent = len(s.items)
+	}
+}
+
+// cursor is how many items the hub has, as the protocol's opaque string.
+func cursor(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+func item(role pb.Role, text string) *pb.Item {
+	return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: role, Text: text, TsMs: time.Now().UnixMilli()}
+}
+
+// HandleRequest answers what the daemon passes on from phones.
+func (p *plugin) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	switch b := req.Body.(type) {
+	case *pb.Envelope_StartSession:
+		return p.start(ctx, b.StartSession)
+	case *pb.Envelope_SendMessage:
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		s := p.sessions[b.SendMessage.GetSession().GetSessionId()]
+		if s == nil {
+			return nil, protocol.Errorf(protocol.CodeNotFound, "no such session")
+		}
+		p.sayLocked(ctx, s, b.SendMessage.GetText())
+		return &pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}}}, nil
+	case *pb.Envelope_Interrupt:
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if s := p.sessions[b.Interrupt.GetSession().GetSessionId()]; s != nil && s.reply != nil && s.reply.Stop() {
+			s.reply = nil
+			s.items = append(s.items, &pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, NoticeKind: "interrupted", TurnEnd: true, TsMs: time.Now().UnixMilli()})
+			s.status = pb.HostStatus_HOST_STATUS_IDLE
+			p.reportLocked(ctx)
+		}
+		return nil, nil
+	case *pb.Envelope_ResolveInteraction:
+		return nil, p.resolve(ctx, b.ResolveInteraction)
+	case *pb.Envelope_ListLaunchers:
+		return &pb.Envelope{Body: &pb.Envelope_LauncherList{LauncherList: &pb.LauncherList{Launchers: p.info().Launchers}}}, nil
+	}
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "echo-plugin does not do that")
+}
+
+// HandleEvent: the hub acknowledges items. A resync asks to report again
+// from the hub's cursor.
+func (p *plugin) HandleEvent(ctx context.Context, ev *pb.Envelope) {
+	ack := ev.GetItemsAck()
+	if ack == nil || !ack.GetResync() {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.sessions[ack.GetSessionId()]; s != nil {
+		n, _ := strconv.Atoi(ack.GetCursor())
+		if n > len(s.items) {
+			n = 0
+		}
+		s.sent = n
+		p.reportLocked(ctx)
+	}
+}
+
+func (p *plugin) start(ctx context.Context, m *pb.StartSession) (*pb.Envelope, error) {
+	b := make([]byte, 4)
+	rand.Read(b)
+	s := &session{id: "echo:" + hex.EncodeToString(b), title: "Echo", status: pb.HostStatus_HOST_STATUS_IDLE}
+	if t := strings.TrimSpace(m.GetPrompt()); t != "" {
+		s.title = cut(t, 40)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sessions[s.id] = s
+	if m.GetPrompt() != "" {
+		p.sayLocked(ctx, s, m.GetPrompt())
+	} else {
+		p.reportLocked(ctx)
+	}
+	return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
+		Ref: &pb.SessionRef{EnvId: p.env, SessionId: s.id}, Agent: "echo", Title: s.title, Launcher: "echo",
+	}}}, nil
+}
+
+// sayLocked takes the user's message and answers a second later, or asks
+// a question first.
+func (p *plugin) sayLocked(ctx context.Context, s *session, text string) {
+	s.items = append(s.items, &pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, TurnStart: true, TsMs: time.Now().UnixMilli()})
+	s.status = pb.HostStatus_HOST_STATUS_WORKING
+	p.reportLocked(ctx)
+	if strings.HasSuffix(strings.TrimSpace(text), "?") || strings.HasSuffix(strings.TrimSpace(text), "？") {
+		p.askLocked(ctx, s, text)
+		return
+	}
+	s.reply = time.AfterFunc(time.Second, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		s.reply = nil
+		p.answerLocked(context.Background(), s, text)
+	})
+}
+
+func (p *plugin) answerLocked(ctx context.Context, s *session, text string) {
+	it := item(pb.Role_ROLE_ASSISTANT, text)
+	it.TurnEnd = true
+	s.items = append(s.items, it)
+	s.status = pb.HostStatus_HOST_STATUS_DONE
+	p.reportLocked(ctx)
+}
+
+// askLocked opens a question card. It is answered from a phone only, so
+// it says "transcript": the hub keeps it even when no phone is around.
+func (p *plugin) askLocked(ctx context.Context, s *session, text string) {
+	id := "echo-ask-" + strings.TrimPrefix(s.id, "echo:") + "-" + strconv.Itoa(len(s.items))
+	if p.asks == nil {
+		p.asks = map[string]string{}
+	}
+	p.asks[id] = s.id
+	s.status = pb.HostStatus_HOST_STATUS_BLOCKED
+	p.reportLocked(ctx)
+	p.notify(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{EnvId: p.env, Interaction: &pb.Interaction{
+		Id: id, Session: &pb.SessionRef{EnvId: p.env, SessionId: s.id}, Via: pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT,
+		CreatedAtMs: time.Now().UnixMilli(), Title: "Echo asks",
+		Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{
+			Header: "Echo", Question: text,
+			Options: []*pb.QuestionOption{{Label: "Yes"}, {Label: "No"}},
+		}}}},
+	}}}})
+}
+
+func (p *plugin) resolve(ctx context.Context, r *pb.ResolveInteraction) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	sid, ok := p.asks[r.GetInteractionId()]
+	s := p.sessions[sid]
+	if !ok || s == nil {
+		return protocol.Errorf(protocol.CodeExpired, "no such question")
+	}
+	delete(p.asks, r.GetInteractionId())
+	var said []string
+	for _, a := range r.GetResolution().GetAnswers().GetAnswers() {
+		said = append(said, a.GetSelected()...)
+		if a.GetText() != "" {
+			said = append(said, a.GetText())
+		}
+	}
+	p.notify(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+		EnvId: p.env, InteractionId: r.GetInteractionId(), Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED,
+	}}})
+	p.answerLocked(ctx, s, "You said: "+strings.Join(said, ", "))
+	return nil
+}
+
+func cut(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}

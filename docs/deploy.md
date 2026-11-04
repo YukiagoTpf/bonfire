@@ -217,10 +217,16 @@ agent = "claude"                      # claude、codex、pi
 command = ["claude"]
 env = { ANTHROPIC_BASE_URL = "https://gw.example.com" }
 description = "Claude 走网关"
+
+# 插件：给这台电脑多报一个环境（architecture.md 第 5.7 节）
+[[plugins]]
+name = "echo"                         # 环境是 plugin:echo
+command = ["/home/me/bin/echo-plugin"]
 ```
 
 - daemon 启动时读一次，改完重启它：macOS `launchctl kickstart -k gui/$(id -u)/bonfire.daemon`，Linux `systemctl --user restart bonfire`，Windows 再运行一次 `bonfire install`（WSL 里的改了也这样，Windows 上的 daemon 重启时会把发行版里的一起重开）。
 - 不写 `[[launchers]]` 时是 `claude`、`codex`、`pi` 三个，直接运行同名命令。写了就只有写的这些，默认的要用也得写上。
+- **插件**：连着 hub 时 daemon 拉起它，以你的身份运行，工作目录是 `~/.bonfire/plugins/<名字>/`。插件程序能做你能做的一切，只装信得过的。上面的 `[policy]` 对插件的环境同样生效。写插件见 `protocol.md` 第 11.11 节，示例在 `examples/echo-plugin`。
 - **端口转发**：App 里点回答中的 `localhost:5173` 这类地址，经 hub 打开电脑上 agent 起的网页（`protocol.md` 第 9.6 节）。默认开，只有 owner 设备能用。hub 被攻破就能连到这台电脑上所有只听本机的端口（数据库、管理后台……），用不着就关掉。
 - 终端接管还没有本机开关（`architecture.md` 第 13.5 节列的「关掉终端接管」没做）。不想让某台设备接管，就把它配成 `-limited`（第 1.4 节）。
 - 要靠这些挡住被攻破的 hub，必须同时写 `auto_update = false`：开着自动更新，hub 能直接换掉程序。

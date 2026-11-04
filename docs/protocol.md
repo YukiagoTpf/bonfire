@@ -119,6 +119,7 @@ message Error {
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
+- 插件的环境能做什么也不是能力，是 `EnvInfo.caps`（第 11.11 节）。
 
 ## 3. 客户端连接
 
@@ -1085,7 +1086,7 @@ agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里�
 | `daemon_build` | build 号，本地编译的是 0 |
 | `hostname` | 配对时没起名字的话，hub 用它当机器名 |
 | `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节） |
-| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind: herdr`、`host_version`）、`agents[]`（种类、版本，和手机能让它做的事 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节） |
+| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind: herdr`、`host_version`）、`agents[]`（种类、版本，和手机能让它做的事 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
 - hub 回 `DaemonWelcome`，里面带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。
@@ -1283,6 +1284,64 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 | --- | --- | --- |
 | `SourceItemFull{session, source}` | `Item` | 按 `Item.source` 从对话记录里读一条的全文，最多 1 MB（第 6.1 节） |
 | `SourceItemsRequest{session, history, after_cursor, limit}` | `SourceItemsPage{history, items, cursor, more}` | 直接从对话记录读一页条目（默认 500 条，最多 2000），给 hub 没存的会话用。daemon 接，hub 现在不发 |
+
+### 11.11 插件
+
+插件给机器多报一个环境（`architecture.md` 第 5.7 节）。它对 daemon 说的就是第 11.4 节 WSL 环境 daemon 那套，下面只写插件要做的和不一样的地方。示例见 `examples/echo-plugin`。
+
+**拉起**：
+
+- daemon 按本机配置的 `command` 直接运行，不经过 shell。工作目录是 `~/.bonfire/plugins/<名字>/`。
+- 多两个环境变量：`BONFIRE_ENV_ID`（它的环境 id，`plugin:<名字>`）、`BONFIRE_PLUGIN_DIR`（它的目录）。配置里的 `env` 改不了这两个。
+- stdin、stdout 上传信封，每帧前 4 字节大端长度（第 11.4 节）。stderr 是日志，一行一条，daemon 收进自己的日志。
+
+**握手**：
+
+1. 插件发请求 `DaemonHello{protocol_version: 1, daemon_version, envs, capabilities}`：`daemon_version` 写插件自己的名字和版本，`envs` 里只有它的环境。版本不对时 daemon 回 `unsupported`。
+2. daemon 回 `DaemonWelcome{cursors}`：hub 手里这个环境每个会话的游标。插件从这些位置接着报条目（第 11.2 节）；不认识的会话不用管，不出现在会话列表里就算结束了。
+3. 插件接着推 `EnvUpdate{env}`：`status` 是 `online`，`host_kind` 写它接的系统，`caps` 写它能做什么，可以带 `agents`、`launchers`。再推 `SessionsReport`。
+
+**上报**（事件，第 11.2 节）：
+
+- `EnvUpdate`、`SessionsReport`、`ItemsReport`、`InteractionOpened`、`InteractionClosed`、`LiveTail`、`UsageReport`。
+- 每个都要带它自己的环境 id。别的环境的、不带环境的，daemon 丢掉。
+- `ItemsReport` 照第 11.2 节等 `ItemsAck`：`resync` 时从 hub 给的游标重报。
+- 会话 id 在它的环境里唯一、不变，习惯写成 `<agent>:<id>`。没有窗格，`pane_id` 留空。
+- `agent` 写真正干活的 agent（`claude`、`codex`……），App 的头像、模型家族照常认；写插件自己的名字也行。
+
+**卡片**：`via` 按来源那边是不是也能答来填。
+
+- 来源那边也能答（比如平台自己的网页）：`INTERACTION_VIA_TRANSCRIPT`。没有一端能回答时 hub 也不交回。在别处答了，插件推 `InteractionClosed{reason: answered_locally}`。
+- 只有 Bonfire 能答、agent 在等：`INTERACTION_VIA_HOOK`。没有一端能回答时 hub 立刻回 `hand_back`（第 11.3 节），插件把它交回来源那边。
+- 回答以 `ResolveInteraction` 请求到达。插件交给来源、应答 daemon，再推 `InteractionClosed{reason: resolved}`。
+
+**请求**：hub 转来的请求（第 11.10 节）原样转给插件。
+
+- 做不了的回 `unsupported`。
+- 本机 `[policy]` 不允许的，daemon 直接回 `forbidden`，到不了插件（`architecture.md` 第 5.7 节）。
+- `ListLaunchers` 的应答给 App 的欢迎页用。`StartSession` 应答 `SessionSummary`，至少带 `ref`。
+
+**`EnvInfo.caps`**：插件环境的 `host_kind` 不是 `herdr`，App 只做 `caps` 里有的。定义在 `internal/protocol/caps.go`：
+
+| 值 | 对应的请求 |
+| --- | --- |
+| `start` | `StartSession`（新建、恢复会话）、`ListLaunchers` |
+| `send` | `SendMessage`、`PutFile` |
+| `interrupt` | `Interrupt` |
+| `end` | `EndSession` |
+| `terminal` | `TerminalOpen`、`SendKeys`、`ReadScreen` |
+| `options` | `SetSessionOptions`、`ListModels`、`Compact` |
+| `files` | `ListFiles`、`FetchFile`、`ListChanges` |
+| `commands` | `ListCommands` |
+| `focus` | `FocusSession` |
+
+- 回答卡片不在里面：有卡片就能答。
+- `host_kind` 是 `herdr` 或空（老版本）时不看 `caps`，什么都能做。插件的环境 `caps` 为空表示只能看。
+- 插件没运行时，daemon 替它报休眠的环境：`host_kind` 是 `plugin`，`caps` 为空。
+
+**生命周期**：同第 11.4 节。连着 hub 才运行，断线时被直接结束；自己退出了，daemon 替它报休眠、空的会话列表，关掉它的卡片。
+
+**能力**：插件在 `DaemonHello.capabilities` 里声明它额外提供的东西。现在还没有；预留 `board`（看板，`architecture.md` 第 5.7 节）。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 

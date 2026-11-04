@@ -59,9 +59,10 @@ func Run(ctx context.Context, log *slog.Logger) error {
 			link.update = upd.Start
 		}
 	}
-	// WSL distributions this machine follows (docs/architecture.md §12.2).
-	if runtime.GOOS == "windows" {
-		link.remotes = NewWSL(home, log)
+	// WSL distributions this machine follows (docs/architecture.md §12.2)
+	// and plugins (§5.7).
+	if wsl := runtime.GOOS == "windows"; wsl || len(cfg.Plugins) > 0 {
+		link.remotes = NewRemotes(home, wsl, cfg, log)
 	}
 	err = link.Run(ctx)
 	if errors.Is(err, errFatal) {

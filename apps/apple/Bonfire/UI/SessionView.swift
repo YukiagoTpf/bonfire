@@ -190,7 +190,7 @@ struct SessionView: View {
                 if running && caps.terminal {
                     Button("打开终端", systemImage: "terminal") { terminal = true }
                 }
-                if running && (caps.focus || caps.files || caps.end) || newSession != nil || resumeCommand != nil || hub.canSetEmoji {
+                if running && (caps.focus || caps.files || caps.end) || newSession != nil || resumeCommand != nil || hub.canSetEmoji || hub.canRename {
                     Menu("更多会话操作", systemImage: "ellipsis.circle") {
                         if let onNewSession = newSession, let s = summary {
                             // A new tab beside this one, in the same workspace
@@ -203,6 +203,9 @@ struct SessionView: View {
                         }
                         if hub.canSetEmoji && summary != nil {
                             Button("换头像", systemImage: "face.smiling") { appActions.changeAvatar(hub.id, key) }
+                        }
+                        if hub.canRename && summary != nil {
+                            Button("改名字", systemImage: "character.cursor.ibeam") { appActions.rename(hub.id, key) }
                         }
                         if running && caps.focus {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }

@@ -67,6 +67,13 @@ final class Hub: Identifiable {
     /// Whether this device may change a session's emoji here now.
     var canSetEmoji: Bool { (account.role == "owner" || account.role == "limited") && hasAvatars }
 
+    /// Whether this device may name a session here now: the hub keeps
+    /// names (docs/protocol.md §5.5).
+    var canRename: Bool {
+        guard account.role == "owner" || account.role == "limited", case .online(let w) = link.status else { return false }
+        return w.capabilities.contains("titles")
+    }
+
     /// Whether this device may import and delete persona images here.
     var canEditPersonas: Bool { account.role == "owner" }
 
@@ -95,6 +102,37 @@ final class Hub: Identifiable {
             case "env_offline": return "那边的 Firelink 连不上，换不了"
             case "unsupported": return "那边的 Firelink 版本太旧，换不了头像"
             case "forbidden": return "这台设备不能改头像"
+            case "disconnected": return "没连上 Firelink"
+            default: return e.message.isEmpty ? e.code : e.message
+            }
+        }
+    }
+
+    /// Names a session as the user typed; "" gives it back to the agent's
+    /// title. Shown at once, taken back if the hub says no; nil, or why not.
+    func setTitle(_ key: String, _ title: String) async -> String? {
+        guard let was = fleet.sessions[key] else { return "会话不在了" }
+        fleet = fleet.naming(title, for: key)
+        let mine = fleet.sessions[key] ?? was
+        do {
+            _ = try await link.call(.with {
+                $0.setSessionTitle = .with { $0.session = SessionRef(key: key); $0.title = title }
+            })
+            return nil
+        } catch {
+            // Back, unless the hub has said something since.
+            if var now = fleet.sessions[key], now.title == mine.title, now.titleByUser == mine.titleByUser {
+                now.title = was.title
+                now.titleByUser = was.titleByUser
+                fleet.sessions[key] = now
+            }
+            guard let e = error as? HubError else { return plainReason(error) ?? "没改成，再试一次" }
+            switch e.code {
+            case "invalid": return "名字最多 100 个字"
+            case "not_found": return "会话不在了"
+            case "env_offline": return "那边的 Firelink 连不上，改不了"
+            case "unsupported": return "那边的 Firelink 版本太旧，改不了名字"
+            case "forbidden": return "这台设备不能改名字"
             case "disconnected": return "没连上 Firelink"
             default: return e.message.isEmpty ? e.code : e.message
             }

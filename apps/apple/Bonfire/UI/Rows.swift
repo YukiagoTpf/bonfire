@@ -140,6 +140,9 @@ struct SessionItem: View {
             if !item.stale, hubs.hub(item.hubId)?.canSetEmoji == true {
                 Button("换头像") { actions.changeAvatar(item.hubId, s.ref.key) }
             }
+            if !item.stale, hubs.hub(item.hubId)?.canRename == true {
+                Button("改名字") { actions.rename(item.hubId, s.ref.key) }
+            }
         }
         .swipeActions(edge: .leading) {
             if item.state == .unread {
@@ -156,6 +159,9 @@ struct SessionItem: View {
             }
             if !item.stale, hubs.hub(item.hubId)?.canSetEmoji == true {
                 Button("换头像", systemImage: "face.smiling") { actions.changeAvatar(item.hubId, s.ref.key) }
+            }
+            if !item.stale, hubs.hub(item.hubId)?.canRename == true {
+                Button("改名字", systemImage: "character.cursor.ibeam") { actions.rename(item.hubId, s.ref.key) }
             }
             if !s.cwd.isEmpty {
                 Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }

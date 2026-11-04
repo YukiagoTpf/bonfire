@@ -180,6 +180,27 @@ struct AvatarTests {
         #expect(f.pickingEmoji("🚨", for: "my-mac/native/b") == f)
     }
 
+    @Test func namingASession() {
+        let key = "my-mac/native/a"
+        let f = Fleet().applying(.with {
+            $0.rev = 1
+            $0.full = true
+            $0.sessions = [.with {
+                $0.ref = .with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "a" }
+                $0.title = "guess the teacher"
+                $0.agentTitle = "guess the teacher"
+            }]
+        })
+        let mine = f.naming("deploy the gateway", for: key)
+        #expect(mine.sessions[key]?.title == "deploy the gateway")
+        #expect(mine.sessions[key]?.titleByUser == true)
+        #expect(mine.sessions[key]?.agentTitle == "guess the teacher")
+        let back = mine.naming("", for: key)
+        #expect(back.sessions[key]?.title == "guess the teacher")
+        #expect(back.sessions[key]?.titleByUser == false)
+        #expect(f.naming("x", for: "my-mac/native/b") == f)
+    }
+
     @Test func preparesPictures() throws {
         // A large photo: a JPEG within the hub's limits, without its size.
         let photo = try #require(picture(width: 3000, height: 2000, opaque: true).jpegData(compressionQuality: 1))

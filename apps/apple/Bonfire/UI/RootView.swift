@@ -41,6 +41,7 @@ struct RootView: View {
         case notify
         case update
         case emoji(hubId: String, key: String)
+        case rename(hubId: String, key: String)
         var id: String {
             switch self {
             case .pair: "pair"
@@ -48,6 +49,7 @@ struct RootView: View {
             case .notify: "notify"
             case .update: "update"
             case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
+            case .rename(let hubId, let key): "rename|\(hubId)|\(key)"
             }
         }
     }
@@ -103,6 +105,8 @@ struct RootView: View {
                 UpdateSheet(hubs: hubs, updates: updates)
             case .emoji(let hubId, let key):
                 if let hub = hubs.hub(hubId) { EmojiSheet(hub: hub, key: key) }
+            case .rename(let hubId, let key):
+                if let hub = hubs.hub(hubId) { RenameSheet(hub: hub, key: key) }
             }
         }
         .onChange(of: inbox.kindle) { _, k in
@@ -190,7 +194,8 @@ struct RootView: View {
             notifySettings: { sheet = .notify },
             updates: { sheet = .update },
             select: { tab = $0 },
-            changeAvatar: { sheet = .emoji(hubId: $0, key: $1) }
+            changeAvatar: { sheet = .emoji(hubId: $0, key: $1) },
+            rename: { sheet = .rename(hubId: $0, key: $1) }
         )
     }
 

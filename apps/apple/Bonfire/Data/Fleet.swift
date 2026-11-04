@@ -81,6 +81,18 @@ struct Fleet: Equatable {
         return f
     }
 
+    /// The fleet with a session named as the user just typed, before the
+    /// hub says so (docs/protocol.md §5.5): theirs, or with "" the agent's
+    /// title back.
+    func naming(_ title: String, for key: String) -> Fleet {
+        guard var s = sessions[key] else { return self }
+        var f = self
+        s.title = title.isEmpty ? s.agentTitle : title
+        s.titleByUser = !title.isEmpty
+        f.sessions[key] = s
+        return f
+    }
+
     /// What the phone may ask of a session's agent beyond messages and keys,
     /// as its machine says (AgentInfo.actions, docs/protocol.md §6.5–6.7):
     /// "queue.send_now", "rewind", "background.stop", … Older daemons say

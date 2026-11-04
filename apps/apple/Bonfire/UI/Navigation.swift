@@ -93,6 +93,8 @@ struct AppActions: Equatable {
     var select: (AppTab) -> Void = { _ in }
     /// Picks a session's emoji: a hub's id and "machine/env/session".
     var changeAvatar: (_ hubId: String, _ key: String) -> Void = { _, _ in }
+    /// Names a session: a hub's id and "machine/env/session".
+    var rename: (_ hubId: String, _ key: String) -> Void = { _, _ in }
 
     static func == (a: AppActions, b: AppActions) -> Bool { (a.newSession == nil) == (b.newSession == nil) }
 }

@@ -75,12 +75,13 @@
 | 解散队伍 | `person.2.slash` | `GroupOff` |
 | 跟 Keeper 说 | `bubble.left` | `ChatBubbleOutline` |
 | 首页规则 | `line.3.horizontal.decrease` | `Rule` |
-| 看板（2026-11-06，iOS 那列由 iOS 补） | | `ViewKanban` |
-| 移到另一列（看板） | | `AutoMirrored.DriveFileMove` |
-| 扫码配对 | | `QrCodeScanner` |
-| 粘贴配对链接 | | `ContentPaste` |
-| 添加设备 | | `Devices` |
-| 就绪清单：好了、没就绪、没装 | | `Check`、`Close`（`danger` 色）、`Remove` |
+| 看板（2026-11-06） | `rectangle.split.3x1` | `ViewKanban` |
+| 把卡片移到别的列 | `arrow.right.square` | `AutoMirrored.DriveFileMove` |
+| 添加电脑 | `desktopcomputer.and.arrow.down` | （没有单独的图标，在「管理」里一行字） |
+| 添加设备、配对二维码 | `qrcode` | `Devices` |
+| 扫码配对 | `qrcode.viewfinder` | `QrCodeScanner` |
+| 粘贴配对链接 | `doc.on.clipboard` | `ContentPaste` |
+| 就绪情况：就绪、没装、没就绪 | `checkmark.circle.fill`、`minus.circle`、`xmark.circle.fill` | `Check`、`Remove`、`Close`（`danger` 色） |
 
   两端各用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准）。
 

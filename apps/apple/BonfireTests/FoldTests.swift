@@ -1,0 +1,153 @@
+import Foundation
+import Testing
+@testable import Bonfire
+
+/// The session page's turns grouped by what the user asked for
+/// (docs/layout.md §11.3).
+struct FoldTests {
+    private let min: Int64 = 60_000
+
+    private func turn(_ id: String, _ prompt: String = "", notice: String = "", answer: String = "", digest: String = "",
+                      at: Int64 = 0, ended: Int64 = 0, state: Bonfire_V1_TurnState = .done) -> Turn {
+        .with {
+            $0.turnID = id
+            $0.prompt = prompt
+            $0.answer = answer
+            $0.digest = digest
+            $0.state = state
+            $0.startedAtMs = at
+            $0.endedAtMs = ended
+            if !notice.isEmpty { $0.steps = [.with { $0.kind = .notice; $0.label = notice }] }
+        }
+    }
+
+    @Test func whatStartedATurn() {
+        #expect(TurnFold.origin(turn("a", "fix it")) == .you)
+        #expect(TurnFold.origin(turn("b", notice: "wakeup")) == .wakeup)
+        #expect(TurnFold.origin(turn("c", notice: "task_notification")) == .task)
+        #expect(TurnFold.origin(turn("d", answer: "went on")) == .onItsOwn)
+        var image = turn("e")
+        image.promptAttachments = [.with { $0.name = "a.png" }]
+        #expect(TurnFold.origin(image) == .you)
+    }
+
+    @Test func commandsAndClears() {
+        #expect(TurnFold.isClear(turn("a", " /clear ")))
+        #expect(TurnFold.isClear(turn("b", "/new")))
+        #expect(TurnFold.isClear(turn("c", "/reset")))
+        #expect(!TurnFold.isClear(turn("d", "/model")))
+        #expect(TurnFold.isCommand(turn("d", "/model", notice: "local_command")))
+        // Words after it, an answer, or a second line: the user's turn.
+        #expect(!TurnFold.isCommand(turn("e", "/clear", answer: "done")))
+        #expect(!TurnFold.isCommand(turn("f", "/tmp/x 里的日志\n看看")))
+        var tools = turn("g", "/review")
+        tools.steps = [.with { $0.kind = .tools; $0.count = 2 }]
+        #expect(!TurnFold.isCommand(tools))
+    }
+
+    @Test func eventsAreTheUsersTurnAndWhatFollowedIt() {
+        let talks = TurnFold.conversations([
+            turn("w0", notice: "wakeup"), turn("t0", notice: "task_notification"),
+            turn("u1", "fix it"), turn("t1", notice: "task_notification"), turn("m", "/model"), turn("w1", notice: "wakeup"),
+            turn("u2", "ship it"),
+        ])
+        #expect(talks.count == 1)
+        #expect(talks[0].id == "")
+        // Opened without the user: one event of its own, named for what started it.
+        #expect(talks[0].events.map { $0.turns.map(\.turnID) } == [["w0", "t0"], ["u1", "t1", "w1"], ["u2"]])
+        #expect(TurnFold.title(talks[0].events[0]) == "定时唤醒")
+    }
+
+    @Test func clearsSplitConversations() {
+        let talks = TurnFold.conversations([
+            turn("a", "one", at: 1), turn("c1", "/clear", at: 5), turn("c2", "/clear", at: 6),
+            turn("b", notice: "task_notification", at: 7), turn("c", "two", at: 8), turn("c3", "/new", at: 9),
+        ])
+        // The empty one between two clears goes; the one after the last stays.
+        #expect(talks.map(\.id) == ["", "c2", "c3"])
+        #expect(talks[0].startedAtMs == 1)
+        #expect(talks[1].startedAtMs == 6)
+        #expect(talks[1].events.map(\.id) == ["b", "c"])
+        #expect(talks[2].events.isEmpty)
+        #expect(TurnFold.conversations([]).map(\.id) == [""])
+    }
+
+    @Test func digestsOldAndNew() {
+        #expect(TurnFold.halves("你：把 #20 也修了 → 改了 4 个文件") == ("把 #20 也修了", "改了 4 个文件"))
+        #expect(TurnFold.halves("把 #20 也修了 → 改了 4 个文件") == ("把 #20 也修了", "改了 4 个文件"))
+        // An automatic turn in the new format: the outcome alone.
+        #expect(TurnFold.halves("CI 通过") == ("", "CI 通过"))
+        #expect(TurnFold.halves("你：继续 → CI 通过") == ("继续", "CI 通过"))
+        #expect(TurnFold.halves("a → b → c") == ("a", "b → c"))
+        #expect(TurnFold.halves("") == ("", ""))
+    }
+
+    @Test func titles() {
+        let e = { (t: Turn) in TurnFold.Event(turns: [t]) }
+        #expect(TurnFold.title(e(turn("a", "fix it\nplease", digest: "你：修好它 → 修好了"))) == "修好它")
+        #expect(TurnFold.title(e(turn("b", "fix it\nplease"))) == "fix it")
+        #expect(TurnFold.title(e(turn("c", "fix it", digest: "修好了"))) == "fix it")
+        #expect(TurnFold.title(e(turn("d", notice: "task_notification"))) == "后台任务")
+        #expect(TurnFold.title(e(turn("e", answer: "x"))) == "自己接着做")
+    }
+
+    @Test func outcomes() {
+        #expect(TurnFold.outcome(turn("a", digest: "你：x → 改了 4 个文件")) == "改了 4 个文件")
+        #expect(TurnFold.outcome(turn("b", notice: "wakeup", digest: "你：CI 通过")) == "CI 通过")
+        // No digest: the last paragraph's first sentence, not the answer's start.
+        let answer = "我先看了导出的入口 `export_csv`。\n\n```\nselect 1;\n\nselect 2;\n```\n\n**审查发现** 2 处空指针，已修。都在分页里。"
+        #expect(TurnFold.outcome(turn("c", answer: answer)) == "审查发现 2 处空指针，已修")
+        #expect(TurnFold.outcome(turn("d", answer: "Looked.\n\nDone. All 38 pass.")) == "Done.")
+        #expect(TurnFold.outcome(turn("e", answer: "- one\n- two")) == "one two")
+        // From the steps when the turn has no answer of its own.
+        var steps = turn("f")
+        steps.steps = [.with { $0.kind = .text; $0.text = "跑完了。" }, .with { $0.kind = .tools; $0.count = 1 }]
+        #expect(TurnFold.outcome(steps) == "跑完了")
+        #expect(TurnFold.outcome(turn("g", state: .running)) == "工作中")
+        var reading = turn("h", state: .running)
+        reading.activityKind = .read
+        reading.activity = "/home/me/project/a.go"
+        #expect(TurnFold.outcome(reading) == "读 a.go")
+        #expect(TurnFold.outcome(turn("i", state: .interrupted)) == "被中断")
+    }
+
+    @Test func spans() {
+        let one = TurnFold.Event(turns: [turn("a", at: 10 * min)])
+        #expect(TurnFold.span(one) == (10 * min, nil))
+        let sameMinute = TurnFold.Event(turns: [turn("a", at: 10 * min), turn("b", at: 10 * min + 30_000)])
+        #expect(TurnFold.span(sameMinute) == (10 * min, nil))
+        let later = TurnFold.Event(turns: [turn("a", at: 10 * min), turn("b", at: 20 * min), turn("c", at: 59 * min)])
+        #expect(TurnFold.span(later) == (10 * min, 59 * min))
+    }
+
+    @Test func threeLinesAtMostAndWhatIsNew() {
+        let e = TurnFold.Event(turns: [
+            turn("u", "go", digest: "go → went", ended: 5),
+            turn("t1", notice: "task_notification", digest: "t1", ended: 15),
+            turn("w", notice: "wakeup", answer: "", ended: 16),  // nothing to say: no line
+            turn("t2", notice: "task_notification", digest: "t2", ended: 20),
+            turn("t3", notice: "task_notification", digest: "t3", ended: 30),
+            turn("t4", notice: "task_notification", digest: "t4", ended: 0, state: .running),
+        ])
+        let o = TurnFold.outcomes(e, seenAt: 10)
+        #expect(o.shown.map(\.text) == ["went", "t1", "t2"])
+        #expect(o.shown.map(\.origin) == [.you, .task, .task])
+        #expect(o.shown.map(\.new) == [false, true, true])
+        #expect(o.more == 2)
+        #expect(o.moreNew)
+        // Not looked at before: nothing marked.
+        #expect(!TurnFold.outcomes(e, seenAt: 0).shown.contains { $0.new })
+        #expect(TurnFold.spoken(e, seenAt: 10) == "go，went，t1，新，t2，新，还有 2 条")
+    }
+
+    @Test func theDemoSessionHasEveryKind() {
+        let talks = TurnFold.conversations(DemoFleet.events(now: 1_000 * min))
+        #expect(talks.count == 2)
+        #expect(talks[0].events.count == 4)
+        #expect(TurnFold.title(talks[0].events[0]) == "修登录页跳转")
+        #expect(talks[1].events.map(TurnFold.title) == ["导出页的 CSV 太慢，看看为什么", "那就改吧，顺便加分页", "发个预发布"])
+        let second = TurnFold.outcomes(talks[1].events[1], seenAt: 900 * min)
+        #expect(second.shown.map(\.text) == ["改了 4 个文件，加了分页，38 个测试全过", "审查发现 2 处空指针，已修", "CI 通过"])
+        #expect(second.shown.map(\.new) == [false, true, true])
+    }
+}

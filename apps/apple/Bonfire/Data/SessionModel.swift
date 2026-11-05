@@ -100,8 +100,9 @@ final class SessionModel {
 
     #if DEBUG
     /// The demo's made-up turns (App/Demo.swift): its hub never sends any.
-    func showDemo(_ turns: [Turn]) {
+    func showDemo(_ turns: [Turn], suggestion: String = "") {
         self.turns = turns
+        self.suggestion = suggestion
         hasEarlier = false
         loaded = true
     }

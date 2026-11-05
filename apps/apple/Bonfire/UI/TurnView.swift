@@ -22,6 +22,8 @@ private enum Segment: Identifiable {
     case apiError(Step)
     /// A scheduled wakeup started the turn: a line with what it asked.
     case wakeup(Step)
+    /// A background task's end started the turn: a line with its summary.
+    case task(Step)
     /// A message the user sent meanwhile, where the agent took it in.
     case interjection(String, seq: UInt64)
 
@@ -32,6 +34,7 @@ private enum Segment: Identifiable {
         case .compaction(let s): "c\(s.seqFrom)"
         case .apiError(let s): "e\(s.seqFrom)"
         case .wakeup(let s): "z\(s.seqFrom)"
+        case .task(let s): "k\(s.seqFrom)"
         case .interjection(_, let seq): "i\(seq)"
         }
     }
@@ -79,6 +82,9 @@ private enum Segment: Identifiable {
             } else if s.kind == .notice && s.label == "wakeup" {
                 if !work.isEmpty { out.append(.work(work)); work = [] }
                 out.append(.wakeup(s))
+            } else if s.kind == .notice && s.label == "task_notification" && s.seqFrom == t.steps.first?.seqFrom {
+                // Only the one it starts with; those taken in midway are work.
+                out.append(.task(s))
             } else {
                 work.append(s)
             }
@@ -250,7 +256,9 @@ struct TurnView<B: View>: View {
                     let last = i == segs.count - 1 && !running && s.apiError.gaveUp && s.apiError.temporary
                     ApiErrorCard(step: s, onRetry: last ? onRetry : nil)
                 case .wakeup(let s):
-                    WakeupLine(text: s.text)
+                    OriginLine(label: "定时唤醒", systemImage: "alarm", text: s.text)
+                case .task(let s):
+                    OriginLine(label: "后台任务", systemImage: "timer", text: s.text)
                 case .interjection(let text, let seq):
                     bubble(text, "中途补充", t.interjectionAttachments.filter { $0.seq == seq })
                 }

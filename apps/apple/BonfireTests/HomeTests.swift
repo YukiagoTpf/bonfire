@@ -121,26 +121,6 @@ struct HomeTests {
         #expect(f.userPending.map(\.id) == ["up"])
     }
 
-    @Test func turnsFoldToTheirDigestElseTheirWords() {
-        let digested = Turn.with { $0.digest = "你：把 #20 也修了 → 改了 4 个文件，已发 0.10.2" }
-        #expect(TurnFold.lines(digested) == ("你：把 #20 也修了", "改了 4 个文件，已发 0.10.2"))
-        // An old hub's turn: the prompt and the answer's first line.
-        let plain = Turn.with { $0.prompt = "fix it\nplease"; $0.answer = "**Done.**\n\nMore." }
-        #expect(TurnFold.lines(plain) == ("你：fix it", "Done. More."))
-        #expect(TurnFold.lines(Turn()).said == "继续")
-    }
-
-    @Test func awayIsTwoTurnsOrMoreSinceSeen() {
-        func t(_ end: Int64, running: Bool = false) -> Turn {
-            .with { $0.endedAtMs = end; $0.state = running ? .running : .done; $0.digest = "a → r\(end)" }
-        }
-        #expect(TurnFold.away([t(5), t(20)], seenAt: 10).isEmpty)
-        #expect(TurnFold.away([t(5), t(20), t(30), t(0, running: true)], seenAt: 10).count == 2)
-        #expect(TurnFold.awayText([t(20), t(30)]) == "r20；r30")
-        #expect(TurnFold.away([t(20), t(30)], seenAt: 0).isEmpty)
-        #expect(TurnFold.awayFor(0, now: 2 * 3_600_000 + 5) == "2 小时")
-    }
-
     @Test func aProjectsPageSplitsTheTeamFromTheRest() {
         var done = session("l0", .idle, at: 3, role: .leader, attention: .archived, parent: "k")
         done.doneAtMs = 2

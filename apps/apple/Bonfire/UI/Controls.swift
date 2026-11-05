@@ -610,14 +610,16 @@ struct CompactionLine: View {
     }
 }
 
-/// A scheduled wakeup (Claude's /loop) started the turn: not the user's
-/// words, so not a bubble.
-struct WakeupLine: View {
+/// What started a turn that was not the user's words, so not a bubble: a
+/// scheduled wakeup (Claude's /loop), a background task that ended.
+struct OriginLine: View {
+    let label: String
+    let systemImage: String
     let text: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label("定时唤醒", systemImage: "alarm").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Label(label, systemImage: systemImage).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             if !text.isEmpty {
                 Text(text).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
             }

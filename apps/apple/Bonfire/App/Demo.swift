@@ -118,6 +118,13 @@ enum DemoFleet {
             emoji: "✍️", at: 8) {
             $0.lastText = "初稿写好了：三个例子、一张对比表，放在 posts/go-iter.md，约 2400 字。"
         }
+        // The session page's events and conversations (docs/layout.md §11.3).
+        let csv = add("csv", .needsYou, .waitingOnYou, project: "tidepool", title: "导出页 CSV 优化",
+                      goal: "导出 CSV 提速并加分页", now: "rc1 已打好，CI 通过", emoji: "🧾", at: 3) {
+            $0.pendingInteractions = 1
+            $0.seenAtMs = now - 100 * min
+            $0.brief.ask = "推到 main 吗？"
+        }
         add("docker", .working, .running, machine: "my-pc", project: "game-client",
             title: "Fix the flaky asset bundle build on CI runners", agent: "codex", model: "gpt-5.5-codex", emoji: "🚨", at: 6)
         add("tests", .working, .running, project: "payments-api", title: "跑性能测试", agent: "pi",
@@ -137,6 +144,18 @@ enum DemoFleet {
                 $0.questions = [.with {
                     $0.question = "要不要连港股一起支持？"
                     $0.options = ["只做日股，港股另开一件", "日股、港股一起做", "交给 Leader 定"].map { l in .with { $0.label = l } }
+                }]
+            }
+        }
+        f.interactions["i-csv"] = .with {
+            $0.id = "i-csv"
+            $0.state = .pending
+            $0.createdAtMs = now - 1 * min
+            $0.session = csv
+            $0.question = .with {
+                $0.questions = [.with {
+                    $0.question = "推到 main 吗？"
+                    $0.options = ["推到 main", "先不推"].map { l in .with { $0.label = l } }
                 }]
             }
         }
@@ -294,6 +313,7 @@ enum DemoFleet {
                 $0.endedAtMs = running ? 0 : now - at * min + 3 * min
             }
         }
+        if key.hasSuffix("claude:csv") { return events(now: now) }
         guard key.hasSuffix("claude:l22") || key.hasSuffix("codex:perm") || key.hasSuffix("claude:blog") else { return [] }
         return [
             turn(1, "做 #22，格式照港股题", "定了计划：拆成 4 件，开了 4 个 Worker。", digest: "Keeper：做 #22 → 拆成 4 件，开了 4 个 Worker", at: 180),
@@ -302,6 +322,77 @@ enum DemoFleet {
             turn(4, "Worker「改文档」做完了，等你审",
                  "文档改了 README 和题型说明，我在对照解析器的字段核对。「查兼容」出错是 CI 镜像缺 tzdata，已经让它换镜像重跑。",
                  digest: "", at: 4),
+        ]
+    }
+
+    /// What the session page suggests sending next, for a session.
+    static func suggestion(_ key: String) -> String {
+        key.hasSuffix("claude:csv") ? "让 agent 推到 main" : ""
+    }
+
+    /// A day of one session, every way a turn starts and folds: an earlier
+    /// conversation, a /clear, the user's turns, a background task's and a
+    /// wakeup's, a turn before digests, digests old ("你：…") and new, turns
+    /// since the user last looked (100 minutes ago), and the latest asking.
+    static func events(now: Int64) -> [Turn] {
+        let min: Int64 = 60_000
+        var n = 0
+        func turn(_ prompt: String, _ answer: String, digest: String = "", at: Int64, took: Int64 = 3,
+                  notice: String = "", noticeText: String = "", tools: UInt32 = 4) -> Turn {
+            n += 1
+            let from = UInt64(n * 100)
+            return .with {
+                $0.turnID = "e\(n)"
+                $0.seqFrom = from
+                $0.seqTo = from + 99
+                $0.prompt = prompt
+                $0.answer = answer
+                $0.digest = digest
+                $0.state = .done
+                $0.startedAtMs = now - at * min
+                $0.endedAtMs = now - (at - took) * min
+                $0.stats = .with { $0.tools = tools; $0.durationMs = took * min }
+                if !notice.isEmpty {
+                    $0.steps.append(.with { $0.kind = .notice; $0.label = notice; $0.text = noticeText; $0.seqFrom = from; $0.seqTo = from })
+                }
+                if tools > 0 {
+                    $0.steps.append(.with {
+                        $0.kind = .tools; $0.count = tools; $0.seqFrom = from + 1; $0.seqTo = from + 20
+                        $0.tools = [.with { $0.kind = .read; $0.count = tools - tools / 2 }, .with { $0.kind = .run; $0.count = tools / 2 }]
+                    })
+                }
+                if !answer.isEmpty {
+                    $0.steps.append(.with { $0.kind = .text; $0.text = answer; $0.seqFrom = from + 21; $0.seqTo = from + 21 })
+                }
+            }
+        }
+        return [
+            // Before the clear: fixing the login page's redirect.
+            turn("修登录页跳转：登录以后要回到原来的页面", "改了 `login.ts` 和 `router.ts`，登录后带上 `next` 参数跳回去。\n\n已合并到 main。",
+                 digest: "你：修登录页跳转 → 改了 2 个文件，已合并", at: 301),
+            turn("加个「记住我」，7 天", "cookie 的过期时间改成 7 天，勾选框放在密码下面。",
+                 digest: "加「记住我」7 天 → 加了 cookie 过期时间", at: 280),
+            // Before digests: the last paragraph's first sentence stands for it.
+            turn("退出登录以后把 cookie 也清掉", "我先看了退出的入口，它只清了内存里的会话。\n\n现在退出会清掉 cookie 和本地缓存。顺便补了一个测试。",
+                 at: 262),
+            turn("登录按钮加个加载状态", "点了以后按钮转圈、不能再点。", digest: "登录按钮加加载状态 → 转圈，防连点", at: 250),
+            turn("/clear", "", at: 135, took: 0, tools: 0),
+            turn("导出页的 CSV 太慢了，看看为什么，顺便看看能不能分页",
+                 "我先看了导出的入口 `export_csv`，它对每一行都会单独去查一次用户表，1 万行就是 1 万次查询。\n\n是 N+1。我在后台跑了一个基准，跑完告诉你。",
+                 digest: "导出页的 CSV 太慢，看看为什么 → 是 N+1：每行单独查一次用户表", at: 134, took: 6, tools: 14),
+            turn("", "基准跑完了。1 万行导出用了 41 秒，其中查询占了 38 秒。",
+                 digest: "后台基准：1 万行 41 秒，查询占 38 秒", at: 116, took: 1,
+                 notice: "task_notification", noticeText: "bench export_csv 10k rows: done"),
+            turn("那就改吧，顺便加分页", "改成一次批量查用户，导出接口加了 `page`、`pageSize`。\n\n改了 4 个文件，38 个测试全过。",
+                 digest: "你：那就改吧，顺便加分页 → 改了 4 个文件，加了分页，38 个测试全过", at: 110, took: 8, tools: 21),
+            // No digest yet: its last paragraph's first sentence.
+            turn("", "按约好的时间看了一遍改动。\n\n审查发现 2 处空指针，已修。都在分页参数为空的时候。",
+                 at: 61, took: 4, notice: "wakeup", noticeText: "复查导出改动"),
+            turn("", "CI 跑完了，全过。", digest: "CI 通过", at: 61, took: 1,
+                 notice: "task_notification", noticeText: "ci: passed", tools: 0),
+            turn("发个预发布",
+                 "打了 `v0.10.2-rc1`，CHANGELOG 也补上了：\n\n- 导出改成批量查用户，1 万行 41 秒 → 3.2 秒\n- 导出接口加了 `page`、`pageSize`\n\nCI 通过。要推到 main 吗？",
+                 at: 3, took: 2, tools: 9),
         ]
     }
 }

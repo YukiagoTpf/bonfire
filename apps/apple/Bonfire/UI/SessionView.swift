@@ -40,9 +40,13 @@ struct SessionView: View {
     /// A changed file whose diff is open.
     @State private var diffFile: ChangedFile?
     @State private var changes = false
-    /// Turns opened from their line; the latest is open anyway (§11.3).
-    @State private var openTurns: Set<String> = []
-    @State private var briefFolded = false
+    /// Events opened or folded by hand: the latest is open unless folded
+    /// (§11.3).
+    @State private var flipped: Set<String> = []
+    /// Earlier conversations opened, by their clear.
+    @State private var openEarlier: Set<String> = []
+    /// A card to scroll to, asked by the brief.
+    @State private var cardShown: String?
     /// When the user last looked, as the page opened: what went on since.
     @State private var seenAt: Int64
     @State private var confirmStopTeam = false
@@ -76,7 +80,7 @@ struct SessionView: View {
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
         _seenAt = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
         #if DEBUG
-        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key).map { t in var t = t; if !hub.demoTeams { t.digest = "" }; return t }) }
+        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key).map { t in var t = t; if !hub.demoTeams { t.digest = "" }; return t }, suggestion: DemoFleet.suggestion(key)) }
         #endif
     }
 
@@ -117,35 +121,37 @@ struct SessionView: View {
         let rail = railShown
         HStack(spacing: 0) {
         ZStack {
+        ScrollViewReader { proxy in
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            // 12 between things, a rule between events (docs/ui-guidelines.md 2.4).
+            LazyVStack(alignment: .leading, spacing: 12) {
                 top
+                if !rail, let it = item, showsBrief(it) {
+                    BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
+                                onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
+                        .padding(.bottom, 4)
+                }
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
-                let latest = shown.last?.turnID
-                let away = TurnFold.away(shown, seenAt: seenAt)
-                if !away.isEmpty { AwayBlock(turns: away, seenAt: seenAt) }
-                // A turn a line, the latest open (docs/layout.md §11.3).
-                ForEach(shown, id: \.turnID) { t in
-                    if t.turnID == latest {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if shown.count > 1 {
-                                Text("最新一轮").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            turnView(t, live: live)
-                        }
-                    } else if openTurns.contains(t.turnID) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Button { withAnimation(.snappy) { _ = openTurns.remove(t.turnID) } } label: {
-                                Label("收起这一轮", systemImage: "chevron.up")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                    .frame(minHeight: 32).contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            turnView(t, live: false)
-                        }
-                    } else {
-                        FoldedTurn(turn: t) { withAnimation(.snappy) { _ = openTurns.insert(t.turnID) } }
+                // By what the user asked for, earlier conversations a line
+                // each, the latest event open (docs/layout.md §11.3).
+                let talks = TurnFold.conversations(shown)
+                let now = talks[talks.count - 1]
+                let latest = now.events.last?.id
+                ForEach(talks.dropLast()) { c in
+                    EarlierConversation(conversation: c, open: openEarlier.contains(c.id)) {
+                        withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
+                    }
+                    if openEarlier.contains(c.id) {
+                        events(c.events, latest: nil, live: false)
+                            .padding(.leading, 12)
+                    }
+                }
+                if now.id != "" { ConversationHeader(conversation: now).padding(.top, 4) }
+                ForEach(Array(now.events.enumerated()), id: \.element.id) { i, e in
+                    VStack(alignment: .leading, spacing: 12) {
+                        if i > 0 { Divider() }
+                        event(e, latest: latest, live: live)
                     }
                 }
                 // A keeper's leaders, as their briefs (§11.3).
@@ -184,6 +190,7 @@ struct SessionView: View {
                     InteractionPanel(ix: ix, agent: summary?.agent ?? "") {
                         await answerCard(hubs, hub: hub.id, interaction: ix.id, $0)
                     }
+                    .id(ix.id)
                     .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity.combined(with: .scale(scale: 0.95))))
                 }
                 if let next = continuedKey {
@@ -208,6 +215,12 @@ struct SessionView: View {
             .animation(.smooth, value: live)
         }
         .scrollPosition($position)
+        // The brief's "见下方": to the card it asks about.
+        .onChange(of: cardShown) { _, id in
+            guard let id else { return }
+            withAnimation(.smooth) { proxy.scrollTo(id, anchor: .center) }
+            cardShown = nil
+        }
         .defaultScrollAnchor(.bottom)
         // Follows new content at the bottom; holds still while reading above,
         // and while earlier turns come in on top.
@@ -245,16 +258,23 @@ struct SessionView: View {
                      interrupts: item.map { $0.role == .worker && !$0.session.takenOver } ?? false)
                 .background { BarFade() }
         }
+        }
         // Kept while another tab shows: where it was read to stays.
         .opacity(tab == .chat ? 1 : 0)
         .allowsHitTesting(tab == .chat)
         .accessibilityHidden(tab != .chat)
         if tab == .team, let l = item {
             ScrollView {
-                TeamList(hubs: hubs, leader: l, onOpen: onDown, onStop: { confirmStopTeam = true })
-                    .padding(16)
-                    .frame(maxWidth: readableWidth)
-                    .frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 16) {
+                    if showsBrief(l) {
+                        BriefHeader(item: l, card: hub.fleet.userCard(l.session), toCard: nil,
+                                    onAnswer: { await answerUserCard(l, $0) }, onOpen: {})
+                    }
+                    TeamList(hubs: hubs, leader: l, onOpen: onDown, onStop: { confirmStopTeam = true })
+                }
+                .padding(16)
+                .frame(maxWidth: readableWidth)
+                .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground))
         }
@@ -266,7 +286,7 @@ struct SessionView: View {
             Divider().ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    BriefHeader(item: it, card: hub.fleet.userCard(it.session), folded: .constant(false),
+                    BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
                                 onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
                     if it.role == .leader && hub.hasTeams {
                         Text("队伍").font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
@@ -396,23 +416,49 @@ struct SessionView: View {
 
     private var shownTab: SessionTab { tabs.contains(tab) ? tab : .chat }
 
-    /// Under the title: a worker's way back, the brief, a leader's tabs.
+    /// Whether the page starts with the brief: one is there, or the
+    /// session waits, or it has a part in a team.
+    private func showsBrief(_ it: HubSession) -> Bool {
+        hasBrief(it) || it.waitsOnYou || it.role != .unspecified
+    }
+
+    /// The brief's way down to the card it asks about, when that card is on
+    /// this page; nil: it is answered in the brief.
+    private func toCard(_ cards: [Interaction]) -> (() -> Void)? {
+        guard let it = item, let card = hub.fleet.userCard(it.session), cards.contains(where: { $0.id == card.id }) else { return nil }
+        return { cardShown = card.id }
+    }
+
+    /// Events one under another, a rule between them.
+    private func events(_ list: [TurnFold.Event], latest: String?, live: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
+                if i > 0 { Divider() }
+                event(e, latest: latest, live: live)
+            }
+        }
+    }
+
+    /// An event, open when it is the latest unless folded by hand, or
+    /// opened by hand.
+    private func event(_ e: TurnFold.Event, latest: String?, live: Bool) -> some View {
+        EventView(event: e, seenAt: seenAt, open: (e.id == latest) != flipped.contains(e.id),
+                  onToggle: { withAnimation(.snappy) { flipped.formSymmetricDifference([e.id]) } }) { t in
+            turnView(t, live: live)
+        }
+    }
+
+    /// Under the title: a worker's way back, a leader's tabs.
     @ViewBuilder private func header(rail: Bool) -> some View {
         let tabs = tabs
         if let it = item {
             let worker = it.role == .worker
-            let brief = !rail && (hasBrief(it) || it.waitsOnYou || it.role != .unspecified)
-            if worker || brief || tabs.count > 1 {
+            if worker || tabs.count > 1 {
                 VStack(spacing: 8) {
                     if worker {
                         WorkerBar(item: it, leader: leader, canTakeOver: hub.canSteer && it.running,
                                   onLeader: { if let l = leader { onUp(l.session.ref.key) } },
                                   onTakeOver: { await takeOver() })
-                    }
-                    if brief {
-                        BriefHeader(item: it, card: hub.fleet.userCard(it.session), folded: $briefFolded,
-                                    fill: shownTab == .team ? .secondarySystemGroupedBackground : .secondarySystemBackground,
-                                    onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
                     }
                     if tabs.count > 1 {
                         Picker("会话内容", selection: $tab) {
@@ -426,7 +472,6 @@ struct SessionView: View {
                 .frame(maxWidth: readableWidth)
                 .frame(maxWidth: .infinity)
                 .background(Color(uiColor: shownTab == .team ? .systemGroupedBackground : .systemBackground).ignoresSafeArea(edges: .top))
-                .animation(.snappy, value: briefFolded)
             }
         }
     }

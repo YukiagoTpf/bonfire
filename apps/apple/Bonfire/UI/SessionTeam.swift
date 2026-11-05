@@ -1,10 +1,10 @@
 import SwiftUI
 
 /*
- * The session page's brief and team (docs/layout.md §11.3): the brief under
- * the title, folding away; the turns a line each, the latest open; what
- * went on while you were away; a leader's team as a tab (a column on a
- * wide page); a worker's way back to its leader.
+ * The session page's brief and team (docs/layout.md §11.3): the brief on
+ * top of the page; the turns grouped by what the user asked for, the
+ * latest open, earlier conversations a line each; a leader's team as a tab
+ * (a column on a wide page); a worker's way back to its leader.
  */
 
 /// The tabs under a leader's title.
@@ -14,146 +14,401 @@ enum SessionTab: Hashable {
 
 // MARK: - Folding turns
 
-/// How the turns fold (§11.3): pure, for the tests.
+/// How the turns fold (§11.3): a thing the user asked for, with what the
+/// agent went on to do by itself after it; conversations split where the
+/// user cleared it. Pure, for the tests.
 enum TurnFold {
-    /// A folded turn's two lines: what started it and what came of it.
-    static func lines(_ t: Turn) -> (said: String, came: String) {
-        let d = t.digest.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !d.isEmpty {
-            let parts = d.components(separatedBy: " → ")
-            if parts.count >= 2 { return (parts[0], parts.dropFirst().joined(separator: " → ")) }
-            return (d, "")
+    /// What started a turn.
+    enum Origin: Equatable {
+        case you, wakeup, task
+        /// Nothing said: the agent went on by itself.
+        case onItsOwn
+    }
+
+    /// A thing the user asked for: their turn and the ones that followed
+    /// without them. A conversation that starts without them has one of
+    /// the others' turns first.
+    struct Event: Identifiable, Equatable {
+        var turns: [Turn]
+        var id: String { turns[0].turnID }
+        var origin: Origin { TurnFold.origin(turns[0]) }
+    }
+
+    /// The events between two clears.
+    struct Conversation: Identifiable, Equatable {
+        /// The clear that started it ("" for the first one).
+        var id: String
+        /// When the clear was; 0 for the first one.
+        var clearedAtMs: Int64 = 0
+        var events: [Event] = []
+        var startedAtMs: Int64 { clearedAtMs > 0 ? clearedAtMs : events.first?.turns[0].startedAtMs ?? 0 }
+    }
+
+    /// One line under a folded event: what came of a turn.
+    struct Outcome: Identifiable, Equatable {
+        var id: String
+        var origin: Origin
+        var text: String
+        /// Ended since the user last looked.
+        var new: Bool
+    }
+
+    /// A slash command alone: no model, nothing to tell as a thing done.
+    static func isCommand(_ t: Turn) -> Bool {
+        let p = t.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return p.hasPrefix("/") && !p.contains(where: \.isNewline) && t.answer.isEmpty
+            && t.steps.allSatisfy { $0.kind == .notice }
+    }
+
+    /// A command that starts a new conversation.
+    static func isClear(_ t: Turn) -> Bool {
+        guard isCommand(t) else { return false }
+        let name = t.prompt.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first ?? ""
+        return ["/clear", "/new", "/reset"].contains(name)
+    }
+
+    /// By the notice the turn starts with (as the turn view shows it), else
+    /// whether the user said anything.
+    static func origin(_ t: Turn) -> Origin {
+        if let s = t.steps.first, s.kind == .notice {
+            if s.label == "wakeup" { return .wakeup }
+            if s.label == "task_notification" { return .task }
         }
-        let said = firstLine(t.prompt)
-        let came = firstLine(preview(t.answer))
-        return (said.isEmpty ? "继续" : "你：\(said)", came)
+        let said = !t.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !t.promptAttachments.isEmpty
+        return said ? .you : .onItsOwn
     }
 
-    /// The turns done since the user last looked, when two or more: the
-    /// block on top ("你离开的 2 小时里"). Not the one under way.
-    static func away(_ turns: [Turn], seenAt: Int64) -> [Turn] {
-        guard seenAt > 0 else { return [] }
-        let done = turns.filter { $0.state != .running && $0.endedAtMs > seenAt }
-        return done.count >= 2 ? done : []
+    /// The turns shown, in order, as conversations: the last is this one,
+    /// kept even when nothing happened since the clear; earlier ones with
+    /// nothing in them go.
+    static func conversations(_ turns: [Turn]) -> [Conversation] {
+        var out: [Conversation] = []
+        var current = Conversation(id: "")
+        for t in turns {
+            if isClear(t) {
+                if !current.events.isEmpty { out.append(current) }
+                current = Conversation(id: t.turnID, clearedAtMs: t.startedAtMs)
+            } else if isCommand(t) {
+                continue
+            } else if origin(t) == .you || current.events.isEmpty {
+                current.events.append(Event(turns: [t]))
+            } else {
+                current.events[current.events.count - 1].turns.append(t)
+            }
+        }
+        return out + [current]
     }
 
-    /// The block's line: what came of each, one after another.
-    static func awayText(_ turns: [Turn]) -> String {
-        turns.map { lines($0).came.isEmpty ? lines($0).said : lines($0).came }
-            .filter { !$0.isEmpty }
-            .joined(separator: "；")
+    /// The digest's halves: what was asked, when it says, and what came of
+    /// it. The old digests start "你："; the new ones leave out the ask
+    /// where nobody asked.
+    static func halves(_ digest: String) -> (said: String, came: String) {
+        let d = digest.trimmingCharacters(in: .whitespacesAndNewlines)
+        func bare(_ s: Substring) -> String {
+            var s = s.trimmingCharacters(in: .whitespaces)
+            for p in ["你：", "你:"] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces) }
+            return s
+        }
+        guard let r = d.range(of: " → ") else { return ("", bare(d[...])) }
+        return (bare(d[..<r.lowerBound]), bare(d[r.upperBound...]))
     }
 
-    /// "2 小时", "40 分钟": how long the user was away.
-    static func awayFor(_ seenAt: Int64, now: Int64 = nowMs()) -> String {
-        let m = max(1, (now - seenAt) / 60_000)
-        if m < 60 { return "\(m) 分钟" }
-        if m < 60 * 24 { return "\(m / 60) 小时" }
-        return "\(m / 60 / 24) 天"
+    /// An event's title: the ask, else the user's first line; what started
+    /// it when the user did not.
+    static func title(_ e: Event) -> String {
+        let t = e.turns[0]
+        switch origin(t) {
+        case .wakeup: return "定时唤醒"
+        case .task: return "后台任务"
+        case .onItsOwn: return "自己接着做"
+        case .you:
+            let said = halves(t.digest).said
+            if !said.isEmpty { return said }
+            let line = firstLine(t.prompt)
+            return line.isEmpty ? "发了 \(t.promptAttachments.count) 个文件" : line
+        }
+    }
+
+    /// What came of a turn: the digest's, else the first sentence of the
+    /// answer's last paragraph (its start is mostly "我先看了…"), else what
+    /// it does now.
+    static func outcome(_ t: Turn) -> String {
+        let came = halves(t.digest).came
+        if !came.isEmpty { return came }
+        let words = !t.answer.isEmpty ? t.answer : t.steps.last { $0.kind == .text && !$0.text.isEmpty }?.text ?? ""
+        if !words.isEmpty { return lastSaid(words) }
+        switch t.state {
+        case .running: return t.activityKind == .unspecified ? "工作中" : activityLabel(t.activityKind, t.activity)
+        case .interrupted: return "被中断"
+        default: return ""
+        }
+    }
+
+    /// The first sentence of a text's last paragraph, without Markdown.
+    static func lastSaid(_ markdown: String) -> String {
+        let prose = markdown.replacing(/(?s)```.*?(```|$)/, with: "")
+        let last = prose.split(separator: /\n[ \t]*\n/).map { preview(String($0)) }.last { !$0.isEmpty } ?? ""
+        var end = last.endIndex
+        if let i = last.firstIndex(where: { "。！？".contains($0) }) { end = last.index(after: i) }
+        if let m = last.firstMatch(of: /[.!?](\s|$)/), m.range.lowerBound < end { end = last.index(after: m.range.lowerBound) }
+        var s = String(last[..<end])
+        if s.hasSuffix("。") { s.removeLast() }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// When an event ran: its first turn's start, and its last turn's
+    /// start when that was another minute.
+    static func span(_ e: Event) -> (from: Int64, to: Int64?) {
+        let from = e.turns[0].startedAtMs, last = e.turns[e.turns.count - 1].startedAtMs
+        return (from, e.turns.count > 1 && last / 60_000 != from / 60_000 ? last : nil)
+    }
+
+    /// The lines under a folded event: three at most; how many more, and
+    /// whether any of those is new.
+    static func outcomes(_ e: Event, seenAt: Int64) -> (shown: [Outcome], more: Int, moreNew: Bool) {
+        let all = e.turns.enumerated().compactMap { i, t -> Outcome? in
+            let text = outcome(t)
+            guard !text.isEmpty else { return nil }
+            let new = seenAt > 0 && t.state != .running && t.endedAtMs > seenAt
+            return Outcome(id: t.turnID, origin: i == 0 ? e.origin : origin(t), text: text, new: new)
+        }
+        let rest = all.dropFirst(3)
+        return (Array(all.prefix(3)), rest.count, rest.contains { $0.new })
+    }
+
+    /// The event as the screen reader says it: the title, then what came.
+    static func spoken(_ e: Event, seenAt: Int64) -> String {
+        let o = outcomes(e, seenAt: seenAt)
+        var parts = [title(e)] + o.shown.map { $0.new ? "\($0.text)，新" : $0.text }
+        if o.more > 0 { parts.append("还有 \(o.more) 条") }
+        return parts.joined(separator: "，")
     }
 }
 
-/// A folded turn: its two lines and when; a tap opens it.
-struct FoldedTurn: View {
-    let turn: Turn
-    let onOpen: () -> Void
+/// A time of day, "14:07".
+private func hourMinute(_ ms: Int64) -> String {
+    if ms <= 0 { return "" }
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm"
+    return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+}
+
+/// When an event ran, "14:31–15:20".
+private func spanText(_ e: TurnFold.Event) -> String {
+    let s = TurnFold.span(e)
+    guard s.from > 0 else { return "" }
+    return s.to.map { "\(hourMinute(s.from))–\(hourMinute($0))" } ?? hourMinute(s.from)
+}
+
+/// A thing the user asked for (§11.3): its title and when, and a line for
+/// what came of each turn; open, its turns as they went. A tap on the top
+/// opens or folds it.
+struct EventView<T: View>: View {
+    let event: TurnFold.Event
+    let seenAt: Int64
+    let open: Bool
+    let onToggle: () -> Void
+    @ViewBuilder let turn: (Turn) -> T
+    @Environment(\.dynamicTypeSize) private var size
+    /// Where the outcomes' marks sit, growing with the text (3.1).
+    @ScaledMetric(relativeTo: .subheadline) private var markWidth: CGFloat = 18
 
     var body: some View {
-        let l = TurnFold.lines(turn)
-        Button(action: onOpen) {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onToggle) {
+                VStack(alignment: .leading, spacing: 4) {
+                    head
+                    if !open { lines }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(open ? TurnFold.title(event) : TurnFold.spoken(event, seenAt: seenAt))
+            .accessibilityHint(open ? "收起这件事" : "展开这件事")
+            .accessibilityAddTraits(.isButton)
+            if open {
+                ForEach(event.turns, id: \.turnID) { turn($0) }
+            }
+        }
+    }
+
+    /// The title and the time beside it; the time under it at the larger
+    /// accessibility sizes (3.4, 3.5).
+    @ViewBuilder private var head: some View {
+        let title = Text(TurnFold.title(event)).font(.body.weight(.medium))
+        let time = Text(spanText(event)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        if size.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                title.lineLimit(2)
+                time
+            }
+        } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(l.said).font(.subheadline).lineLimit(1)
-                    if !l.came.isEmpty {
-                        Text(l.came).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                title.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                time.lineLimit(1).fixedSize()
+            }
+        }
+    }
+
+    @ViewBuilder private var lines: some View {
+        let o = TurnFold.outcomes(event, seenAt: seenAt)
+        ForEach(o.shown) { line in
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                mark(line.origin).frame(width: markWidth)
+                Text(line.text)
+                    .foregroundStyle(line.origin == .you ? .primary : .secondary)
+                    .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if line.new { newMark }
+            }
+            .font(.subheadline)
+        }
+        if o.more > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Color.clear.frame(width: markWidth, height: 1)
+                Text("还有 \(o.more) 条").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if o.moreNew { newMark }
+            }
+            .font(.footnote)
+        }
+    }
+
+    /// Since the user last looked: 新进展's colour, which says just that (4.3).
+    private var newMark: some View {
+        Text("新").font(.caption).foregroundStyle(StateTone.unread.text)
+    }
+
+    /// What led to the line: the user's turn an arrow, the others what
+    /// started them (ui-guidelines 1.9).
+    @ViewBuilder private func mark(_ o: TurnFold.Origin) -> some View {
+        switch o {
+        case .you: Text("→").foregroundStyle(.tertiary)
+        case .task: Image(systemName: "timer").foregroundStyle(.tertiary)
+        case .wakeup: Image(systemName: "alarm").foregroundStyle(.tertiary)
+        case .onItsOwn: Image(systemName: "arrow.turn.down.right").foregroundStyle(.tertiary)
+        }
+    }
+}
+
+/// An earlier conversation folded to a line, on the page's quiet fill:
+/// "之前的对话 · 修登录页跳转 · 4 件", when it started; a tap opens its
+/// events in place.
+struct EarlierConversation: View {
+    let conversation: TurnFold.Conversation
+    let open: Bool
+    let onToggle: () -> Void
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let first = conversation.events.first.map(TurnFold.title) ?? ""
+        let n = conversation.events.count
+        Button(action: onToggle) {
+            // Cut in the middle: the count at its end stays (3.4).
+            let what = Text("之前的对话 · \(first) · \(n) 件")
+                .lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+            let when = HStack(spacing: 6) {
+                Text(hourMinute(conversation.startedAtMs)).monospacedDigit()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+            }
+            Group {
+                if size.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) { what; when }
+                } else {
+                    HStack(spacing: 8) {
+                        what.frame(maxWidth: .infinity, alignment: .leading)
+                        when.fixedSize()
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if turn.startedAtMs > 0 {
-                    Text(Date(timeIntervalSince1970: Double(turn.startedAtMs) / 1000), format: .dateTime.hour().minute())
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
             }
-            .frame(minHeight: 44)
+            .font(.subheadline).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 2)
+            .background(Color(uiColor: .secondarySystemFill), in: .rect(cornerRadius: 12))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("展开这一轮")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("之前的对话，\(first)，\(n) 件，\(hourMinute(conversation.startedAtMs)) 开始")
+        .accessibilityHint(open ? "收起这段对话" : "展开这段对话")
+        .accessibilityAddTraits(.isButton)
     }
 }
 
-/// What went on while the user was away: the turns' outcomes in a line or
-/// three, on the page's quiet fill.
-struct AwayBlock: View {
-    let turns: [Turn]
-    let seenAt: Int64
+/// Over this conversation when the user cleared one before it:
+/// "14:06 新对话 · 3 件事".
+struct ConversationHeader: View {
+    let conversation: TurnFold.Conversation
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("你离开的 \(TurnFold.awayFor(seenAt))里").font(.footnote).foregroundStyle(.secondary)
-            Text(TurnFold.awayText(turns)).font(.subheadline).lineLimit(4)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(uiColor: .secondarySystemFill), in: .rect(cornerRadius: 12))
-        .accessibilityElement(children: .combine)
+        let n = conversation.events.count
+        Text(hourMinute(conversation.startedAtMs) + " 新对话" + (n > 0 ? " · \(n) 件事" : ""))
+            .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
 // MARK: - The brief
 
-/// The brief under the title (§11.3): what it is for, where it stands, what
-/// it wants decided with the answer there. Folds to its goal.
+/// The brief on top of the page (§11.3): what it is for, where it stands,
+/// what it wants decided. When that is the session's own card, further
+/// down, the line points to it and the answer is there only (0.4, 1.6); a
+/// card passed up from a worker is answered here.
 struct BriefHeader: View {
     let item: HubSession
     let card: Interaction?
-    @Binding var folded: Bool
-    /// On the conversation's white, a grey; on the team's grey, the card's white.
-    var fill = UIColor.secondarySystemGroupedBackground
+    /// Scrolls to the card on the page; nil when it is not on it.
+    var toCard: (() -> Void)?
     let onAnswer: (Resolution) async -> String?
     let onOpen: () -> Void
+    /// The red dot, as big as the text's x-height or so (3.1).
+    @ScaledMetric(relativeTo: .subheadline) private var dot: CGFloat = 8
 
     var body: some View {
-        let waits = item.waitsOnYou
-        let ask = waits ? (item.askLine ?? card.map { firstLine(cardText($0)) }) : nil
-        VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.snappy) { folded.toggle() } } label: {
-                HStack(spacing: 8) {
-                    Text(item.goal).font(.headline).lineLimit(folded ? 1 : 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.down")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(folded ? 0 : 180))
-                }
-                .contentShape(.rect)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(item.goal).font(.headline).lineLimit(2)
+            if !item.nowLine.isEmpty {
+                Text(item.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(item.goal)
-            .accessibilityHint(folded ? "展开简报" : "收起简报")
-            if !folded {
-                if !item.nowLine.isEmpty {
-                    Text(item.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
-                }
-                let outcome = item.session.brief.outcome.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !outcome.isEmpty {
-                    Text(outcome).font(.subheadline).lineLimit(3)
-                }
+            let outcome = item.session.brief.outcome.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !outcome.isEmpty {
+                Text(outcome).font(.subheadline).lineLimit(3)
             }
             if let ask {
                 HStack(alignment: .center, spacing: 8) {
-                    Text(ask).font(.subheadline).lineLimit(folded ? 1 : 3)
+                    Circle().fill(StateTone.needsYou.dot).frame(width: dot, height: dot)
+                        .accessibilityHidden(true)
+                    Text(ask).font(.subheadline).lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if card != nil {
+                    if let toCard {
+                        Button(action: toCard) {
+                            HStack(spacing: 2) {
+                                Text("见下方")
+                                Image(systemName: "arrow.down")
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("去下方回答")
+                    } else if card != nil {
                         CardAnswer(card: card, onAnswer: onAnswer, onOpen: onOpen)
                     }
                 }
-                .padding(.leading, 9)
-                .overlay(alignment: .leading) { StateTone.needsYou.dot.frame(width: 3) }
+                .padding(.top, 2)
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: fill), in: .rect(cornerRadius: 16))
+    }
+
+    /// "要你定：…", unless what is asked says it already.
+    private var ask: String? {
+        guard item.waitsOnYou, let a = item.askLine ?? card.map({ firstLine(cardText($0)) }), !a.isEmpty else { return nil }
+        return a.hasPrefix("要你") || a.hasPrefix("Leader 求助") ? a : "要你定：" + a
     }
 }
 

@@ -201,6 +201,44 @@ public nonisolated enum Bonfire_V1_TurnDonePush: SwiftProtobuf.Enum, Swift.CaseI
 
 }
 
+public nonisolated enum Bonfire_V1_InviteKind: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case machine // = 1
+  case device // = 2
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .machine
+    case 2: self = .device
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .machine: return 1
+    case .device: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_InviteKind] = [
+    .unspecified,
+    .machine,
+    .device,
+  ]
+
+}
+
 public nonisolated struct Bonfire_V1_ClientHello: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1843,6 +1881,55 @@ public nonisolated struct Bonfire_V1_GetAttentionRules: Sendable {
   public init() {}
 }
 
+/// An owner asks the hub for a one-time pairing code, as `firelink kindle`
+/// makes on the hub's machine. Reply: Invite.
+public nonisolated struct Bonfire_V1_CreateInvite: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var kind: Bonfire_V1_InviteKind = .unspecified
+
+  /// The new machine's or device's name.
+  public var name: String = String()
+
+  /// Devices only: a limited device (§13.2).
+  public var limited: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_Invite: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Valid for 10 minutes and once.
+  public var code: String = String()
+
+  public var expiresAtMs: Int64 = 0
+
+  /// Devices: bonfire://kindle?hub=…&code=…[&pin=…], for the QR code.
+  public var link: String = String()
+
+  /// Machines: one command for macOS and Linux that downloads bonfire from
+  /// the hub, pairs and installs it (GET /v1/install/{code}).
+  public var installSh: String = String()
+
+  /// Machines: the same for Windows PowerShell (GET /v1/install/{code}.ps1).
+  public var installPs1: String = String()
+
+  /// The bonfire kindle command, for a machine that has bonfire already
+  /// (or, for devices, the command-line client).
+  public var cli: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
@@ -1861,6 +1948,10 @@ nonisolated extension Bonfire_V1_PushPlatform: SwiftProtobuf._ProtoNameProviding
 
 nonisolated extension Bonfire_V1_TurnDonePush: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TURN_DONE_PUSH_UNSPECIFIED\0\u{1}TURN_DONE_PUSH_ALWAYS\0\u{1}TURN_DONE_PUSH_LONG\0\u{1}TURN_DONE_PUSH_NEVER\0")
+}
+
+nonisolated extension Bonfire_V1_InviteKind: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0INVITE_KIND_UNSPECIFIED\0\u{1}INVITE_KIND_MACHINE\0\u{1}INVITE_KIND_DEVICE\0")
 }
 
 nonisolated extension Bonfire_V1_ClientHello: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -4814,6 +4905,101 @@ nonisolated extension Bonfire_V1_GetAttentionRules: SwiftProtobuf.Message, Swift
   }
 
   public static func ==(lhs: Bonfire_V1_GetAttentionRules, rhs: Bonfire_V1_GetAttentionRules) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_CreateInvite: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CreateInvite"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}name\0\u{1}limited\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.limited) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.kind != .unspecified {
+      try visitor.visitSingularEnumField(value: self.kind, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.limited != false {
+      try visitor.visitSingularBoolField(value: self.limited, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_CreateInvite, rhs: Bonfire_V1_CreateInvite) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.limited != rhs.limited {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_Invite: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Invite"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}code\0\u{3}expires_at_ms\0\u{1}link\0\u{3}install_sh\0\u{3}install_ps1\0\u{1}cli\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.code) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.expiresAtMs) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.link) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.installSh) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.installPs1) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.cli) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.code.isEmpty {
+      try visitor.visitSingularStringField(value: self.code, fieldNumber: 1)
+    }
+    if self.expiresAtMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.expiresAtMs, fieldNumber: 2)
+    }
+    if !self.link.isEmpty {
+      try visitor.visitSingularStringField(value: self.link, fieldNumber: 3)
+    }
+    if !self.installSh.isEmpty {
+      try visitor.visitSingularStringField(value: self.installSh, fieldNumber: 4)
+    }
+    if !self.installPs1.isEmpty {
+      try visitor.visitSingularStringField(value: self.installPs1, fieldNumber: 5)
+    }
+    if !self.cli.isEmpty {
+      try visitor.visitSingularStringField(value: self.cli, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_Invite, rhs: Bonfire_V1_Invite) -> Bool {
+    if lhs.code != rhs.code {return false}
+    if lhs.expiresAtMs != rhs.expiresAtMs {return false}
+    if lhs.link != rhs.link {return false}
+    if lhs.installSh != rhs.installSh {return false}
+    if lhs.installPs1 != rhs.installPs1 {return false}
+    if lhs.cli != rhs.cli {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

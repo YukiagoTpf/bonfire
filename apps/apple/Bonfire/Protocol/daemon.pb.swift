@@ -159,9 +159,21 @@ public nonisolated struct Bonfire_V1_EnvInfo: Sendable {
   /// leaves this empty.
   public var caps: [String] = []
 
+  /// The machine's setup check (Env.setup); unset: keep the last one.
+  public var setup: Bonfire_V1_SetupCheck {
+    get {_setup ?? Bonfire_V1_SetupCheck()}
+    set {_setup = newValue}
+  }
+  /// Returns true if `setup` has been explicitly set.
+  public var hasSetup: Bool {self._setup != nil}
+  /// Clears the value of `setup`. Subsequent reads from it will return its default value.
+  public mutating func clearSetup() {self._setup = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _setup: Bonfire_V1_SetupCheck? = nil
 }
 
 public nonisolated struct Bonfire_V1_DaemonHello: Sendable {
@@ -235,28 +247,31 @@ public nonisolated struct Bonfire_V1_DaemonWelcome: Sendable {
   public init() {}
 }
 
-public nonisolated struct Bonfire_V1_EnvUpdate: Sendable {
+public nonisolated struct Bonfire_V1_EnvUpdate: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   public var env: Bonfire_V1_EnvInfo {
-    get {_env ?? Bonfire_V1_EnvInfo()}
-    set {_env = newValue}
+    get {_storage._env ?? Bonfire_V1_EnvInfo()}
+    set {_uniqueStorage()._env = newValue}
   }
   /// Returns true if `env` has been explicitly set.
-  public var hasEnv: Bool {self._env != nil}
+  public var hasEnv: Bool {_storage._env != nil}
   /// Clears the value of `env`. Subsequent reads from it will return its default value.
-  public mutating func clearEnv() {self._env = nil}
+  public mutating func clearEnv() {_uniqueStorage()._env = nil}
 
   /// Hub links only.
-  public var machineID: String = String()
+  public var machineID: String {
+    get {_storage._machineID}
+    set {_uniqueStorage()._machineID = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _env: Bonfire_V1_EnvInfo? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
@@ -1260,7 +1275,7 @@ nonisolated extension Bonfire_V1_TeamWaitUntil: SwiftProtobuf._ProtoNameProvidin
 
 nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".EnvInfo"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}name\0\u{1}os\0\u{1}arch\0\u{1}status\0\u{1}error\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}launchers\0\u{1}caps\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}name\0\u{1}os\0\u{1}arch\0\u{1}status\0\u{1}error\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}launchers\0\u{1}caps\0\u{1}setup\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1279,12 +1294,17 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
       case 9: try { try decoder.decodeRepeatedMessageField(value: &self.agents) }()
       case 10: try { try decoder.decodeRepeatedMessageField(value: &self.launchers) }()
       case 11: try { try decoder.decodeRepeatedStringField(value: &self.caps) }()
+      case 12: try { try decoder.decodeSingularMessageField(value: &self._setup) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.envID.isEmpty {
       try visitor.visitSingularStringField(value: self.envID, fieldNumber: 1)
     }
@@ -1318,6 +1338,9 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
     if !self.caps.isEmpty {
       try visitor.visitRepeatedStringField(value: self.caps, fieldNumber: 11)
     }
+    try { if let v = self._setup {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1333,6 +1356,7 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.agents != rhs.agents {return false}
     if lhs.launchers != rhs.launchers {return false}
     if lhs.caps != rhs.caps {return false}
+    if lhs._setup != rhs._setup {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1502,36 +1526,74 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
   public static let protoMessageName: String = _protobuf_package + ".EnvUpdate"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}env\0\u{4}1machine_id\0")
 
+  fileprivate class _StorageClass {
+    var _env: Bonfire_V1_EnvInfo? = nil
+    var _machineID: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _env = source._env
+      _machineID = source._machineID
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularMessageField(value: &self._env) }()
-      case 50: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularMessageField(value: &_storage._env) }()
+        case 50: try { try decoder.decodeSingularStringField(value: &_storage._machineID) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._env {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
-    } }()
-    if !self.machineID.isEmpty {
-      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 50)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._env {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+      } }()
+      if !_storage._machineID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._machineID, fieldNumber: 50)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_EnvUpdate, rhs: Bonfire_V1_EnvUpdate) -> Bool {
-    if lhs._env != rhs._env {return false}
-    if lhs.machineID != rhs.machineID {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._env != rhs_storage._env {return false}
+        if _storage._machineID != rhs_storage._machineID {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -677,3 +677,38 @@ message AttentionRules {
 }
 
 message GetAttentionRules {}
+
+// ---------------------------------------------------------------------------
+// Adding machines and devices from the app (docs/architecture.md §13.3)
+
+enum InviteKind {
+  INVITE_KIND_UNSPECIFIED = 0;
+  INVITE_KIND_MACHINE = 1;
+  INVITE_KIND_DEVICE = 2;
+}
+
+// An owner asks the hub for a one-time pairing code, as `firelink kindle`
+// makes on the hub's machine. Reply: Invite.
+message CreateInvite {
+  InviteKind kind = 1;
+  // The new machine's or device's name.
+  string name = 2;
+  // Devices only: a limited device (§13.2).
+  bool limited = 3;
+}
+
+message Invite {
+  // Valid for 10 minutes and once.
+  string code = 1;
+  int64 expires_at_ms = 2;
+  // Devices: bonfire://kindle?hub=…&code=…[&pin=…], for the QR code.
+  string link = 3;
+  // Machines: one command for macOS and Linux that downloads bonfire from
+  // the hub, pairs and installs it (GET /v1/install/{code}).
+  string install_sh = 4;
+  // Machines: the same for Windows PowerShell (GET /v1/install/{code}.ps1).
+  string install_ps1 = 5;
+  // The bonfire kindle command, for a machine that has bonfire already
+  // (or, for devices, the command-line client).
+  string cli = 6;
+}

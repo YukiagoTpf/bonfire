@@ -122,6 +122,9 @@ message Env {
   // EnvInfo.caps.
   repeated string caps = 11;
   uint64 rev = 15;
+  // The machine's setup check; native environments only. Unset by older
+  // daemons.
+  SetupCheck setup = 16;
 }
 
 message Launcher {
@@ -966,4 +969,27 @@ message Error {
     SendRefusal refusal = 10;
     AlreadyResolved already_resolved = 11;
   }
+}
+
+// What `bonfire doctor` found on a machine (docs/protocol.md §5.8): the
+// daemon checks when it starts and every hour.
+message SetupCheck {
+  // Empty when herdr is not found.
+  string herdr_version = 1;
+  // herdr is found, new enough and running.
+  bool herdr_ok = 2;
+  repeated AgentSetup agents = 3;
+  // Problems and how to fix them, one line each, in English.
+  repeated string notes = 4;
+  int64 checked_at_ms = 5;
+}
+
+message AgentSetup {
+  // "claude", "codex", "pi".
+  string name = 1;
+  // On PATH.
+  bool found = 2;
+  string version = 3;
+  // herdr's integration (hooks) for it is installed and current.
+  bool hooks_ok = 4;
 }

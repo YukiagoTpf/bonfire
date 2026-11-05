@@ -117,6 +117,7 @@ message Error {
 | `live_activity` | hub，配了 APNs 时 | iPhone 的实时活动，接 `RegisterLiveActivity`（第 13.5 节） |
 | `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
 | `titles` | hub | 会话名字：接 `SetSessionTitle`（第 5.5 节） |
+| `invites` | hub，配置里写了 `url` 时 | App 里添加电脑和设备：接 `CreateInvite`（第 9.7 节），有一键装的 HTTP 接口（第 3.4 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -196,6 +197,9 @@ message Error {
 | `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`，两部分，`meta` 在前：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。大小、哈希、时间由 hub 算。成功回 201 和这个版本（同 `latest`）。不是 owner 回 403；发的是 `bonfire-*`、而 hub 配置没打开 `releases.bonfire_uploads` 也回 403（默认关，只能在 hub 本机 `firelink release`，`architecture.md` 第 13.5 节）；`build` 不比已有的大回 409；包超过 512 MB 回 413 |
 | `GET /v1/app/ios/{build}/manifest.plist?t=` | 票 | iOS 的安装清单，给 `itms-services://` 用。系统下载时不带 token，所以用票：App 先用 token 换一张（下一行）。清单里安装包的地址也带这张票：`/v1/app/ios/{build}/package?t=`。票不对、过期、不是这一版的回 401，计入失败限频 |
 | `POST /v1/app/ios/{build}/ticket?bundle_id=` | token（任何角色） | 换上一行用的票：`{"ticket", "expires_at_ms"}`。只对这一版有效，10 分钟内可以用几次（清单一次，安装包可能分段续传）。`bundle_id` 是 App 自己的，写进清单。没有这一版回 404。票放在内存里，hub 重启就失效 |
+| `GET /v1/install/{code}` | 一次性码（在路径里） | 一键装电脑的 sh 脚本（macOS、Linux），第 9.7 节。`code` 要是没用过、没过期的**机器**码；下载脚本**不用掉**码，脚本里的 `bonfire kindle` 才用掉。码不对、过期、用过或不是机器码都回 401，计入失败限频。`Content-Type: text/plain; charset=utf-8`，`Cache-Control: no-store` |
+| `GET /v1/install/{code}.ps1` | 同上 | 同上，Windows PowerShell 的脚本 |
+| `GET /v1/install/{code}/bonfire/{platform}` | 同上 | 脚本下载的程序：这个平台最新的 bonfire（`bonfire-<系统>-<架构>`，同 `/v1/app/latest`）。不用掉码。没有这个平台的版本回 404。支持 `Range`，`ETag` 是 `"<sha256>"` |
 
 这几个接口的错误体都是 `{"error": "..."}`；token 不对回 401，和 WebSocket 认证一起计入失败限频。
 
@@ -567,6 +571,21 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
 | `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上。owner |
+
+### 5.8 电脑就绪情况
+
+`Env.setup`（`SetupCheck`）：`bonfire doctor` 在这台电脑上查到的东西。App 在电脑页、添加电脑以后显示成清单。
+
+| 字段 | 说明 |
+| --- | --- |
+| `herdr_version` | 找到的 herdr 的版本；没找到是空 |
+| `herdr_ok` | herdr 找到了、不低于 0.9.2、在运行 |
+| `agents[]` | `AgentSetup{name, found, version, hooks_ok}`：`claude`、`codex`、`pi` 各一条。`found` 是 PATH 里找得到；`hooks_ok` 是 herdr 给它的集成（`herdr integration status` 里是 `current`）装好了、是新的 |
+| `notes[]` | 有问题的项和修法，一项一行，英文（同 `bonfire doctor` 的输出） |
+| `checked_at_ms` | 查的时间 |
+
+- daemon 启动时查一次，之后每小时一次，查完放进原生环境的 `EnvInfo.setup` 随 `EnvUpdate` 报（第 11.2 节）。WSL 和插件的环境不带。
+- hub 放在内存里，随 `fleet` 推；`EnvInfo` 里没带 `setup` 时 hub 保留上一次的。旧 daemon 不报，App 就不显示清单。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -1175,6 +1194,45 @@ agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里�
 - 手机发往电脑的方向没有确认：daemon 替本机程序最多攒 64 段，攒满就关掉这条隧道。网页的上传一般很小。
 - 入口：回答里提到 `localhost:<端口>`、`127.0.0.1:<端口>` 时，下面出一枚「:5173 · 页面标题」（标题是经隧道取的首页 `<title>`，取不到写「没在运行」）。点开是 App 里的浏览器。iOS 上回答里指向这些地址的链接也走这里。
 
+### 9.7 添加电脑和设备
+
+`CreateInvite{kind, name, limited}`，应答 `Invite{code, expires_at_ms, link, install_sh, install_ps1, cli}`。只有 owner 能发，hub 有 `invites` 能力时才发（第 2.4 节）。
+
+- `kind`：`INVITE_KIND_MACHINE`（电脑）或 `INVITE_KIND_DEVICE`（手机、平板、命令行客户端）。`limited` 只对设备有用（`architecture.md` 第 13.2 节）。
+- `name` 要有，最长 64 字节，否则回 `invalid`。
+- 码和 `firelink kindle` 打的一样：10 分钟、只能用一次、hub 只存哈希（`architecture.md` 第 13.3 节）。一台 owner 设备 10 分钟内最多建 20 个，多了回 `rate_limited`。
+- hub 配置里没写 `url` 回 `unsupported`（不知道告诉新电脑去哪连）。
+
+各字段：
+
+| 字段 | 电脑 | 设备 |
+| --- | --- | --- |
+| `link` | 空 | `bonfire://kindle?hub=<地址>&code=<码>[&pin=<指纹>]`，给 App 显示成二维码 |
+| `install_sh` | macOS、Linux 上贴进终端的一行，见下 | 空 |
+| `install_ps1` | Windows 上贴进 PowerShell 的一行，见下 | 空 |
+| `cli` | `bonfire kindle [-pin …] <地址> <码>`，给已经有 bonfire 的电脑 | `bonfire kindle -device [-pin …] <地址> <码>` |
+
+一键装（`install_sh`）：
+
+```sh
+curl -fsSL https://hub.example.com:8443/v1/install/<码> | sh
+```
+
+- 自签证书的 hub 多两个参数：`curl -fsSL -k --pinnedpubkey 'sha256//<公钥哈希>' …`。`-k` 不看证书链，`--pinnedpubkey` 只认 hub 证书的公钥（SubjectPublicKeyInfo 的 SHA-256，base64），对不上 curl 直接断开。脚本里后面的下载用同样的参数。
+- 脚本按 `uname` 认系统和架构，从 `GET /v1/install/<码>/bonfire/<平台>` 下载 hub 上最新的 bonfire，核对 sha256（写在脚本里），放在临时目录，再依次运行 `bonfire kindle [-pin …] <地址> <码>`、`bonfire install`（把自己装到 `~/.bonfire/bin/`）、`bonfire doctor`。
+- hub 上没有这个平台的版本时，脚本说清楚缺哪个平台、该在 hub 上 `firelink release`，然后退出，码不会用掉。
+- 要 `curl`，以及 `shasum` 或 `sha256sum`。
+
+Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`）：
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex (New-Object Net.WebClient).DownloadString('https://hub.example.com:8443/v1/install/<码>.ps1')
+```
+
+- 自签证书的 hub：前面多一段 `ServerCertificateValidationCallback`，只认证书 DER 的 SHA-256 等于指纹的（同第 13.1 节的 `pin`）。脚本里的下载也在这个会话里，用同一个回调。
+- 限制：这个回调是 PowerShell 脚本块，只在 Windows 自带的 Windows PowerShell 5.1（`powershell`）里可靠；PowerShell 7（`pwsh`）在别的线程上调它会失败，连自签 hub 要用 `powershell`。
+- 脚本下载 `bonfire-windows-amd64`、用 `Get-FileHash` 核对，再运行同样三条命令。WSL 要另外 `bonfire wsl install <发行版>`（`deploy.md` 第 2.1 节），一键装不管。
+
 ## 10. 错误码
 
 | code | 含义 |
@@ -1189,7 +1247,7 @@ agent 在电脑上起了网页（比如 `localhost:5173`），手机在 App 里�
 | `refused` | 往终端里打字的请求被拒（发消息、改设置、排队操作、回退……），原因见 `detail` 里的 `refusal`（第 8.1 节） |
 | `attach_busy` | 终端接管位被占 |
 | `too_large` | 帧超过 2 MB：发的一方自己不发，报这个错 |
-| `rate_limited` | 太频繁。定义了，现在没有地方发 |
+| `rate_limited` | 太频繁：现在只有 `CreateInvite`（第 9.7 节） |
 | `disconnected` | 等应答时连接断了，带 `in_flight`（可能已经执行）。hub 转给机器的请求遇到机器断线，客户端收到的也是它 |
 | `internal` | 其它，包括 hub 等机器的应答超时（第 11.10 节） |
 
@@ -1224,7 +1282,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 | 事件 | 说明 |
 | --- | --- |
-| `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）。`offline` 是 hub 在机器断线时自己标的 |
+| `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）、就绪检查的结果（`setup`，第 5.8 节）。`offline` 是 hub 在机器断线时自己标的 |
 | `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`、任务 emoji（`emoji`，第 5.2 节）、仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）。列表一变就推，另外每 10 秒兜底推一次 |
 | `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |

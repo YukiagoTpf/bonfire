@@ -1188,42 +1188,91 @@ public nonisolated struct Bonfire_V1_AgentInfo: Sendable {
   public init() {}
 }
 
-public nonisolated struct Bonfire_V1_Env: Sendable {
+public nonisolated struct Bonfire_V1_Env: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  public var machineID: String = String()
+  public var machineID: String {
+    get {_storage._machineID}
+    set {_uniqueStorage()._machineID = newValue}
+  }
 
   /// "native", "wsl:<distro>" or "plugin:<name>".
-  public var envID: String = String()
+  public var envID: String {
+    get {_storage._envID}
+    set {_uniqueStorage()._envID = newValue}
+  }
 
-  public var name: String = String()
+  public var name: String {
+    get {_storage._name}
+    set {_uniqueStorage()._name = newValue}
+  }
 
-  public var status: Bonfire_V1_EnvStatus = .unspecified
+  public var status: Bonfire_V1_EnvStatus {
+    get {_storage._status}
+    set {_uniqueStorage()._status = newValue}
+  }
 
-  public var error: String = String()
+  public var error: String {
+    get {_storage._error}
+    set {_uniqueStorage()._error = newValue}
+  }
 
-  public var os: String = String()
+  public var os: String {
+    get {_storage._os}
+    set {_uniqueStorage()._os = newValue}
+  }
 
-  public var arch: String = String()
+  public var arch: String {
+    get {_storage._arch}
+    set {_uniqueStorage()._arch = newValue}
+  }
 
   /// "herdr", or what a plugin names its host.
-  public var hostKind: String = String()
+  public var hostKind: String {
+    get {_storage._hostKind}
+    set {_uniqueStorage()._hostKind = newValue}
+  }
 
-  public var hostVersion: String = String()
+  public var hostVersion: String {
+    get {_storage._hostVersion}
+    set {_uniqueStorage()._hostVersion = newValue}
+  }
 
-  public var agents: [Bonfire_V1_AgentInfo] = []
+  public var agents: [Bonfire_V1_AgentInfo] {
+    get {_storage._agents}
+    set {_uniqueStorage()._agents = newValue}
+  }
 
   /// What clients may do here when host_kind is not "herdr"; see
   /// EnvInfo.caps.
-  public var caps: [String] = []
+  public var caps: [String] {
+    get {_storage._caps}
+    set {_uniqueStorage()._caps = newValue}
+  }
 
-  public var rev: UInt64 = 0
+  public var rev: UInt64 {
+    get {_storage._rev}
+    set {_uniqueStorage()._rev = newValue}
+  }
+
+  /// The machine's setup check; native environments only. Unset by older
+  /// daemons.
+  public var setup: Bonfire_V1_SetupCheck {
+    get {_storage._setup ?? Bonfire_V1_SetupCheck()}
+    set {_uniqueStorage()._setup = newValue}
+  }
+  /// Returns true if `setup` has been explicitly set.
+  public var hasSetup: Bool {_storage._setup != nil}
+  /// Clears the value of `setup`. Subsequent reads from it will return its default value.
+  public mutating func clearSetup() {_uniqueStorage()._setup = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 public nonisolated struct Bonfire_V1_Launcher: Sendable {
@@ -2999,6 +3048,52 @@ public nonisolated struct Bonfire_V1_Error: Sendable {
   public init() {}
 }
 
+/// What `bonfire doctor` found on a machine (docs/protocol.md §4.6): the
+/// daemon checks when it starts and every hour.
+public nonisolated struct Bonfire_V1_SetupCheck: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Empty when herdr is not found.
+  public var herdrVersion: String = String()
+
+  /// herdr is found, new enough and running.
+  public var herdrOk: Bool = false
+
+  public var agents: [Bonfire_V1_AgentSetup] = []
+
+  /// Problems and how to fix them, one line each, in English.
+  public var notes: [String] = []
+
+  public var checkedAtMs: Int64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_AgentSetup: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "claude", "codex", "pi".
+  public var name: String = String()
+
+  /// On PATH.
+  public var found: Bool = false
+
+  public var version: String = String()
+
+  /// herdr's integration (hooks) for it is installed and current.
+  public var hooksOk: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
@@ -3391,84 +3486,153 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Env"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}caps\0\u{2}\u{4}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}caps\0\u{2}\u{4}rev\0\u{1}setup\0")
+
+  fileprivate class _StorageClass {
+    var _machineID: String = String()
+    var _envID: String = String()
+    var _name: String = String()
+    var _status: Bonfire_V1_EnvStatus = .unspecified
+    var _error: String = String()
+    var _os: String = String()
+    var _arch: String = String()
+    var _hostKind: String = String()
+    var _hostVersion: String = String()
+    var _agents: [Bonfire_V1_AgentInfo] = []
+    var _caps: [String] = []
+    var _rev: UInt64 = 0
+    var _setup: Bonfire_V1_SetupCheck? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _machineID = source._machineID
+      _envID = source._envID
+      _name = source._name
+      _status = source._status
+      _error = source._error
+      _os = source._os
+      _arch = source._arch
+      _hostKind = source._hostKind
+      _hostVersion = source._hostVersion
+      _agents = source._agents
+      _caps = source._caps
+      _rev = source._rev
+      _setup = source._setup
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.envID) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self.name) }()
-      case 4: try { try decoder.decodeSingularEnumField(value: &self.status) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.error) }()
-      case 6: try { try decoder.decodeSingularStringField(value: &self.os) }()
-      case 7: try { try decoder.decodeSingularStringField(value: &self.arch) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self.hostKind) }()
-      case 9: try { try decoder.decodeSingularStringField(value: &self.hostVersion) }()
-      case 10: try { try decoder.decodeRepeatedMessageField(value: &self.agents) }()
-      case 11: try { try decoder.decodeRepeatedStringField(value: &self.caps) }()
-      case 15: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._machineID) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._envID) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._name) }()
+        case 4: try { try decoder.decodeSingularEnumField(value: &_storage._status) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._error) }()
+        case 6: try { try decoder.decodeSingularStringField(value: &_storage._os) }()
+        case 7: try { try decoder.decodeSingularStringField(value: &_storage._arch) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._hostKind) }()
+        case 9: try { try decoder.decodeSingularStringField(value: &_storage._hostVersion) }()
+        case 10: try { try decoder.decodeRepeatedMessageField(value: &_storage._agents) }()
+        case 11: try { try decoder.decodeRepeatedStringField(value: &_storage._caps) }()
+        case 15: try { try decoder.decodeSingularUInt64Field(value: &_storage._rev) }()
+        case 16: try { try decoder.decodeSingularMessageField(value: &_storage._setup) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.machineID.isEmpty {
-      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 1)
-    }
-    if !self.envID.isEmpty {
-      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 2)
-    }
-    if !self.name.isEmpty {
-      try visitor.visitSingularStringField(value: self.name, fieldNumber: 3)
-    }
-    if self.status != .unspecified {
-      try visitor.visitSingularEnumField(value: self.status, fieldNumber: 4)
-    }
-    if !self.error.isEmpty {
-      try visitor.visitSingularStringField(value: self.error, fieldNumber: 5)
-    }
-    if !self.os.isEmpty {
-      try visitor.visitSingularStringField(value: self.os, fieldNumber: 6)
-    }
-    if !self.arch.isEmpty {
-      try visitor.visitSingularStringField(value: self.arch, fieldNumber: 7)
-    }
-    if !self.hostKind.isEmpty {
-      try visitor.visitSingularStringField(value: self.hostKind, fieldNumber: 8)
-    }
-    if !self.hostVersion.isEmpty {
-      try visitor.visitSingularStringField(value: self.hostVersion, fieldNumber: 9)
-    }
-    if !self.agents.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.agents, fieldNumber: 10)
-    }
-    if !self.caps.isEmpty {
-      try visitor.visitRepeatedStringField(value: self.caps, fieldNumber: 11)
-    }
-    if self.rev != 0 {
-      try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 15)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if !_storage._machineID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._machineID, fieldNumber: 1)
+      }
+      if !_storage._envID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._envID, fieldNumber: 2)
+      }
+      if !_storage._name.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._name, fieldNumber: 3)
+      }
+      if _storage._status != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._status, fieldNumber: 4)
+      }
+      if !_storage._error.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._error, fieldNumber: 5)
+      }
+      if !_storage._os.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._os, fieldNumber: 6)
+      }
+      if !_storage._arch.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._arch, fieldNumber: 7)
+      }
+      if !_storage._hostKind.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._hostKind, fieldNumber: 8)
+      }
+      if !_storage._hostVersion.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._hostVersion, fieldNumber: 9)
+      }
+      if !_storage._agents.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._agents, fieldNumber: 10)
+      }
+      if !_storage._caps.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._caps, fieldNumber: 11)
+      }
+      if _storage._rev != 0 {
+        try visitor.visitSingularUInt64Field(value: _storage._rev, fieldNumber: 15)
+      }
+      try { if let v = _storage._setup {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_Env, rhs: Bonfire_V1_Env) -> Bool {
-    if lhs.machineID != rhs.machineID {return false}
-    if lhs.envID != rhs.envID {return false}
-    if lhs.name != rhs.name {return false}
-    if lhs.status != rhs.status {return false}
-    if lhs.error != rhs.error {return false}
-    if lhs.os != rhs.os {return false}
-    if lhs.arch != rhs.arch {return false}
-    if lhs.hostKind != rhs.hostKind {return false}
-    if lhs.hostVersion != rhs.hostVersion {return false}
-    if lhs.agents != rhs.agents {return false}
-    if lhs.caps != rhs.caps {return false}
-    if lhs.rev != rhs.rev {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._machineID != rhs_storage._machineID {return false}
+        if _storage._envID != rhs_storage._envID {return false}
+        if _storage._name != rhs_storage._name {return false}
+        if _storage._status != rhs_storage._status {return false}
+        if _storage._error != rhs_storage._error {return false}
+        if _storage._os != rhs_storage._os {return false}
+        if _storage._arch != rhs_storage._arch {return false}
+        if _storage._hostKind != rhs_storage._hostKind {return false}
+        if _storage._hostVersion != rhs_storage._hostVersion {return false}
+        if _storage._agents != rhs_storage._agents {return false}
+        if _storage._caps != rhs_storage._caps {return false}
+        if _storage._rev != rhs_storage._rev {return false}
+        if _storage._setup != rhs_storage._setup {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6436,6 +6600,101 @@ nonisolated extension Bonfire_V1_Error: SwiftProtobuf.Message, SwiftProtobuf._Me
     if lhs.message != rhs.message {return false}
     if lhs.inFlight != rhs.inFlight {return false}
     if lhs.detail != rhs.detail {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_SetupCheck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetupCheck"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}herdr_version\0\u{3}herdr_ok\0\u{1}agents\0\u{1}notes\0\u{3}checked_at_ms\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.herdrVersion) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.herdrOk) }()
+      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.agents) }()
+      case 4: try { try decoder.decodeRepeatedStringField(value: &self.notes) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self.checkedAtMs) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.herdrVersion.isEmpty {
+      try visitor.visitSingularStringField(value: self.herdrVersion, fieldNumber: 1)
+    }
+    if self.herdrOk != false {
+      try visitor.visitSingularBoolField(value: self.herdrOk, fieldNumber: 2)
+    }
+    if !self.agents.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.agents, fieldNumber: 3)
+    }
+    if !self.notes.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.notes, fieldNumber: 4)
+    }
+    if self.checkedAtMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.checkedAtMs, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_SetupCheck, rhs: Bonfire_V1_SetupCheck) -> Bool {
+    if lhs.herdrVersion != rhs.herdrVersion {return false}
+    if lhs.herdrOk != rhs.herdrOk {return false}
+    if lhs.agents != rhs.agents {return false}
+    if lhs.notes != rhs.notes {return false}
+    if lhs.checkedAtMs != rhs.checkedAtMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_AgentSetup: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".AgentSetup"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}found\0\u{1}version\0\u{3}hooks_ok\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.found) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.version) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.hooksOk) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    if self.found != false {
+      try visitor.visitSingularBoolField(value: self.found, fieldNumber: 2)
+    }
+    if !self.version.isEmpty {
+      try visitor.visitSingularStringField(value: self.version, fieldNumber: 3)
+    }
+    if self.hooksOk != false {
+      try visitor.visitSingularBoolField(value: self.hooksOk, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_AgentSetup, rhs: Bonfire_V1_AgentSetup) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs.found != rhs.found {return false}
+    if lhs.version != rhs.version {return false}
+    if lhs.hooksOk != rhs.hooksOk {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

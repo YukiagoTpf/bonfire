@@ -939,20 +939,31 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 **加机器：**
 
-1. 在 hub 上运行 `firelink kindle machine <名字>`。原来设想 App 里也能点「添加机器」，还没做。
-2. 拿到一条命令：`bonfire kindle [-pin <证书指纹>] https://<hub 地址> <一次性码>`。自签名的 hub 带 `-pin`（第 13.1 节）。
-3. 在那台机器上运行这条命令。daemon 拿到机器 token，存进 `~/.bonfire/credentials.json`（权限 0600）。Windows 上用 DPAPI 加密保存。
+1. 拿一个机器码，两种办法：
+   - App 里（owner）「添加电脑」：发 `CreateInvite{kind: machine}`（`protocol.md` 第 9.7 节），hub 要配了 `url`；
+   - 在 hub 上运行 `firelink kindle machine <名字>`。
+2. 拿到的是一键装的命令（macOS、Linux 一行 `curl … | sh`，Windows 一行 PowerShell），和原来的 `bonfire kindle [-pin <证书指纹>] https://<hub 地址> <一次性码>`。自签名的 hub 带 `-pin`（第 13.1 节），一键装的命令里带公钥哈希或指纹。
+3. 在那台机器上运行一键装的命令：从 hub 下载这个平台最新的 bonfire（`firelink release` 发上去的那些，第 14.2 节）、核对 sha256、`bonfire kindle`、`bonfire install`、`bonfire doctor`。已经有 bonfire 的机器直接运行 `bonfire kindle`。
+4. daemon 拿到机器 token，存进 `~/.bonfire/credentials.json`（权限 0600）。Windows 上用 DPAPI 加密保存。
+5. daemon 启动时和每小时查一次 herdr、agent、hook 有没有就绪（`SetupCheck`，`protocol.md` 第 5.8 节），报给 hub，App 显示成清单。
+
+一键装的脚本：
+
+- `GET /v1/install/<码>`（sh）、`GET /v1/install/<码>.ps1`，不要 token，码就是凭证。
+- **下载脚本和程序不用掉码**，脚本里的 `bonfire kindle` 才用掉。码 10 分钟后照样失效；码不对计入配对的失败限频。
+- 脚本和程序只给机器码，设备码拿不到。
+- 下载链路的信任和配对一样：正式证书的 hub 靠系统根证书；自签的靠钉住的公钥（curl `--pinnedpubkey`）或证书指纹（PowerShell 的校验回调）。程序再按脚本里的 sha256 核对。
 
 **加设备：**
 
-1. 在 hub 上运行 `firelink kindle device <名字> [-limited]`，打出一个二维码：`bonfire://kindle?hub=<地址>&code=<一次性码>[&pin=<证书指纹>]`，还有给命令行客户端的 `bonfire kindle -device …`。在已配对的 App 里点「添加设备」出二维码，还没做。
+1. 在已配对的 App（owner）里点「添加设备」（`CreateInvite{kind: device, limited}`，`protocol.md` 第 9.7 节），或者在 hub 上运行 `firelink kindle device <名字> [-limited]`，得到一个二维码：`bonfire://kindle?hub=<地址>&code=<一次性码>[&pin=<证书指纹>]`，还有给命令行客户端的 `bonfire kindle -device …`。
 2. 新设备的 App 扫码，调 `POST /v1/pair` 换到自己的 token，存进系统的钥匙串（iOS Keychain、Android Keystore）。带 `pin` 的，连同指纹一起存（第 13.1 节）。
 
 **一次性码**：
 
 - 256 位随机数，hub 只存哈希；
 - 10 分钟有效，只能用一次；
-- 有频率限制。
+- 有频率限制：配对失败按地址限；App 里建码每台 owner 设备 10 分钟最多 20 个。
 
 ### 13.4 为什么不做端到端加密
 

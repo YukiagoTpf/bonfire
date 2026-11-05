@@ -32,6 +32,8 @@ message EnvInfo {
   // Empty there means read only. A herdr environment does all of them and
   // leaves this empty.
   repeated string caps = 11;
+  // The machine's setup check (Env.setup); unset: keep the last one.
+  SetupCheck setup = 12;
 }
 
 message DaemonHello {

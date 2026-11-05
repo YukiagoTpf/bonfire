@@ -22,6 +22,9 @@ import (
 // gets.
 type fakePlugin struct {
 	id string
+	// A board it reports, and whether its hello announces one.
+	board    *pb.Board
+	announce bool
 	// Reported as the environment's host_version.
 	note string
 
@@ -39,7 +42,7 @@ func (f *fakePlugin) HandleRequest(_ context.Context, req *pb.Envelope) (*pb.Env
 		return &pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: &pb.SendResult{}}}, nil
 	case *pb.Envelope_StartSession:
 		return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{}}}, nil
-	case *pb.Envelope_Interrupt, *pb.Envelope_ResolveInteraction:
+	case *pb.Envelope_Interrupt, *pb.Envelope_ResolveInteraction, *pb.Envelope_MoveCard:
 		return nil, nil
 	}
 	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
@@ -65,6 +68,13 @@ func (f *fakePlugin) serve(ctx context.Context, r io.Reader, w io.Writer) error 
 	go func() { runErr <- conn.Run(ctx) }()
 	defer conn.Close("bye")
 	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: "fake 1", Envs: []*pb.EnvInfo{{EnvId: f.id}}}
+	caps, column := []string{protocol.EnvCapSend, protocol.EnvCapInterrupt}, ""
+	if f.board != nil {
+		caps, column = append(caps, protocol.EnvCapBoard), f.board.GetColumns()[0].GetId()
+	}
+	if f.announce {
+		hello.Capabilities = []string{protocol.CapBoard}
+	}
 	reply, err := conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: hello}})
 	if err != nil {
 		return err
@@ -73,9 +83,9 @@ func (f *fakePlugin) serve(ctx context.Context, r io.Reader, w io.Writer) error 
 	f.cursors = reply.GetDaemonWelcome().GetCursors()
 	f.mu.Unlock()
 	conn.Notify(ctx, envUpdate(&pb.EnvInfo{EnvId: f.id, Name: "Echo", HostKind: "echo", HostVersion: f.note,
-		Status: pb.EnvStatus_ENV_STATUS_ONLINE, Caps: []string{protocol.EnvCapSend, protocol.EnvCapInterrupt}}))
+		Status: pb.EnvStatus_ENV_STATUS_ONLINE, Caps: caps, Board: f.board}))
 	conn.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{
-		EnvId: f.id, Sessions: []*pb.DaemonSession{{SessionId: "echo:1", Agent: "echo", Title: "hello"}}}}})
+		EnvId: f.id, Sessions: []*pb.DaemonSession{{SessionId: "echo:1", Agent: "echo", Title: "hello", BoardColumn: column}}}}})
 	select {
 	case <-runErr:
 	case <-ctx.Done():
@@ -284,4 +294,74 @@ func sameDir(a, b string) bool {
 		return filepath.Clean(a) == filepath.Clean(b)
 	}
 	return ra == rb
+}
+
+// TestPluginBoard: a plugin's board reaches the hub when its hello
+// announces it, and so do moves of its cards (docs/protocol.md §11.11).
+func TestPluginBoard(t *testing.T) {
+	board := &pb.Board{Columns: []*pb.BoardColumn{{Id: "todo", Name: "待处理", Droppable: true}, {Id: "done", Name: "完成", Terminal: true}}}
+	for _, announce := range []bool{true, false} {
+		t.Run(fmt.Sprint("announce=", announce), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			const id = "plugin:echo"
+			w := NewRemotes(t.TempDir(), false, &Config{Plugins: []Plugin{{Name: "echo", Command: []string{"echo-plugin"}}}}, nil)
+			w.every = 20 * time.Millisecond
+			plugin := &fakePlugin{id: id, board: board, announce: announce}
+			w.spawn = func(pctx context.Context, r *remoteEnv) (*envProcess, error) {
+				inR, inW := io.Pipe()
+				outR, outW := io.Pipe()
+				cctx, ccancel := context.WithCancel(pctx)
+				done := make(chan error, 1)
+				go func() {
+					done <- plugin.serve(cctx, inR, outW)
+					outW.Close()
+				}()
+				return &envProcess{stdout: outR, stdin: inW, wait: func() error { err := <-done; ccancel(); return err }}, nil
+			}
+			native := newActionRig(t)
+			link := &HubLink{native: &stack{env: native.env, ix: native.ix, actions: native.act, dialogs: NewScreenDialogs(native.env, native.ix, native.act, nil), live: NewLiveTails(native.env, nil)}, remotes: w, log: w.log}
+			up := &recUplink{}
+			w.attach(ctx, up, nil)
+			defer w.detach(ctx)
+			waitFor(t, "the plugin reports", func() bool {
+				return up.has(func(e *pb.Envelope) bool { return len(e.GetSessionsReport().GetSessions()) == 1 })
+			})
+			var env *pb.EnvInfo
+			var column string
+			up.mu.Lock()
+			for _, e := range up.evs {
+				if u := e.GetEnvUpdate().GetEnv(); u.GetStatus() == pb.EnvStatus_ENV_STATUS_ONLINE {
+					env = u
+				}
+				if s := e.GetSessionsReport().GetSessions(); len(s) == 1 {
+					column = s[0].GetBoardColumn()
+				}
+			}
+			up.mu.Unlock()
+			shown := env.GetBoard() != nil || slices.Contains(env.GetCaps(), protocol.EnvCapBoard) || column != ""
+			if shown != announce || announce && (len(env.GetBoard().GetColumns()) != 2 || column != "todo") {
+				t.Fatalf("env %v, column %q", env, column)
+			}
+
+			move := &pb.Envelope{Body: &pb.Envelope_MoveCard{MoveCard: &pb.MoveCard{Session: &pb.SessionRef{EnvId: id, SessionId: "echo:1"}, Column: "todo"}}}
+			_, err := link.HandleRequest(ctx, move)
+			if !announce {
+				if protocol.CodeOf(err) != protocol.CodeUnsupported {
+					t.Fatalf("move without a board: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("move: %v", err)
+			}
+			w.policy = Policy{DisableSend: true}
+			if _, err := link.HandleRequest(ctx, move); protocol.CodeOf(err) != protocol.CodeForbidden {
+				t.Fatalf("move with sending disabled: %v", err)
+			}
+			if got := plugin.requests(); !slices.Equal(got, []string{"*bonfirev1.Envelope_MoveCard"}) {
+				t.Fatalf("the plugin got %v", got)
+			}
+		})
+	}
 }

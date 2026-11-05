@@ -94,7 +94,8 @@ func (p Policy) allows(req *pb.Envelope) error {
 			return protocol.Errorf(protocol.CodeForbidden, "directory %s is not allowed", cwd)
 		}
 	case *pb.Envelope_SendMessage, *pb.Envelope_SendKeys, *pb.Envelope_QueueAction, *pb.Envelope_Rewind,
-		*pb.Envelope_StopBackgroundTask, *pb.Envelope_SetSessionOptions, *pb.Envelope_Compact, *pb.Envelope_EndSession:
+		*pb.Envelope_StopBackgroundTask, *pb.Envelope_SetSessionOptions, *pb.Envelope_Compact, *pb.Envelope_EndSession,
+		*pb.Envelope_MoveCard:
 		if p.DisableSend {
 			return protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
 		}
@@ -104,4 +105,17 @@ func (p Policy) allows(req *pb.Envelope) error {
 		}
 	}
 	return nil
+}
+
+// withoutBoard takes the board out of a report from a plugin that did not
+// announce one (protocol.CapBoard): its columns, its "board" cap, its
+// sessions' columns.
+func withoutBoard(ev *pb.Envelope) {
+	if env := ev.GetEnvUpdate().GetEnv(); env != nil {
+		env.Board = nil
+		env.Caps = slices.DeleteFunc(env.Caps, func(c string) bool { return c == protocol.EnvCapBoard })
+	}
+	for _, s := range ev.GetSessionsReport().GetSessions() {
+		s.BoardColumn = ""
+	}
 }

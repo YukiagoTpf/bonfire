@@ -295,6 +295,8 @@ type remoteEnv struct {
 	ixs     map[string]bool // its open cards
 	next    time.Time       // no new process before
 	cancel  context.CancelFunc
+	// The plugin announced a board in its hello (protocol.CapBoard).
+	board bool
 }
 
 // String names the environment in logs and errors.
@@ -409,10 +411,13 @@ func (r *remoteEnv) call(ctx context.Context, req *pb.Envelope) (*pb.Envelope, e
 		}
 	}
 	r.mu.Lock()
-	c := r.conn
+	c, board := r.conn, r.board
 	r.mu.Unlock()
 	if c == nil {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "%s is asleep", r)
+	}
+	if req.GetMoveCard() != nil && !board {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "%s has no board", r)
 	}
 	return c.Call(ctx, req)
 }
@@ -450,6 +455,7 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	r.w.mu.Unlock()
 	r.mu.Lock()
 	r.conn = r.pending
+	r.board = r.plugin != nil && protocol.HasCap(hello.GetCapabilities(), protocol.CapBoard)
 	r.mu.Unlock()
 	r.w.log.Info("environment up", "env", r.id, "by", r.String(), "version", hello.GetDaemonVersion())
 	return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: &pb.DaemonWelcome{Cursors: cursors}}}, nil
@@ -470,6 +476,11 @@ func (r *remoteEnv) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		return
 	}
 	r.mu.Lock()
+	if r.plugin != nil && !r.board {
+		// A board needs the capability announced (docs/protocol.md
+		// §11.11): without it, none is shown.
+		withoutBoard(ev)
+	}
 	if o := ev.GetInteractionOpened(); o != nil {
 		r.ixs[o.GetInteraction().GetId()] = true
 	}

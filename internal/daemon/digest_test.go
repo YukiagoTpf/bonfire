@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,7 +36,7 @@ func (f *fakeAsker) questions() []string {
 	return append([]string(nil), f.asked...)
 }
 
-const goodDigest = `{"digest":"你：修登录 → 改了 2 个文件","goal":"修登录","now":"等用户试","outcome":"","ask":"要不要发版？","kind":"debug"}`
+const goodDigest = `{"digest":"修登录 → 改了 2 个文件","goal":"修登录","now":"等用户试","outcome":"","ask":"要不要发版？","kind":"debug"}`
 
 func newDigestRig(t *testing.T, file string) (*Digests, *fakeAsker, *fakeClock) {
 	t.Helper()
@@ -46,6 +47,7 @@ func newDigestRig(t *testing.T, file string) (*Digests, *fakeAsker, *fakeClock) 
 	return d, a, c
 }
 
+// runDigests digests what waits, each digest reported as it is kept.
 func runDigests(d *Digests) {
 	for {
 		t, prev, ok := d.next()
@@ -53,6 +55,9 @@ func runDigests(d *Digests) {
 			return
 		}
 		d.digest(context.Background(), t, prev)
+		if _, _, seq := d.For(t.session); seq > 0 {
+			d.Reported(t.session, seq)
+		}
 	}
 }
 
@@ -90,11 +95,11 @@ func TestDigestsATurn(t *testing.T) {
 			t.Fatalf("question lacks %q:\n%s", want, qs[0])
 		}
 	}
-	if strings.Contains(qs[0], "上一版简报") {
+	if strings.Contains(qs[0], "上一版简报（") {
 		t.Fatal("a brief before the first")
 	}
 	b, line, seq := d.For("s1")
-	if seq != 1 || line != "你：修登录 → 改了 2 个文件" || b.Goal != "修登录" || b.Ask != "要不要发版？" ||
+	if seq != 1 || line != "修登录 → 改了 2 个文件" || b.Goal != "修登录" || b.Ask != "要不要发版？" ||
 		b.Kind != pb.BriefKind_BRIEF_KIND_DEBUG || b.Source != pb.BriefSource_BRIEF_SOURCE_DIGEST || b.UpdatedAtMs == 0 {
 		t.Fatalf("got %v %q %d", b, line, seq)
 	}
@@ -103,7 +108,7 @@ func TestDigestsATurn(t *testing.T) {
 	d.Observe("s1", 7, oneTurn("发版", "发了"), false)
 	runDigests(d)
 	qs = a.questions()
-	if len(qs) != 2 || !strings.Contains(qs[1], "上一版简报") || !strings.Contains(qs[1], "目标：修登录") {
+	if len(qs) != 2 || !strings.Contains(qs[1], "上一版简报（") || !strings.Contains(qs[1], "目标：修登录") {
 		t.Fatalf("second question:\n%s", qs[len(qs)-1])
 	}
 	if _, _, seq := d.For("s1"); seq != 7 {
@@ -158,6 +163,194 @@ func TestDigestsOnlyTheLatestTurn(t *testing.T) {
 	}
 	if b, _, _ := d.For("s4"); b != nil {
 		t.Fatal("digested a turn whose start was not read")
+	}
+}
+
+func TestDigestsEveryTurnInOrder(t *testing.T) {
+	d, a, _ := newDigestRig(t, "")
+	d.Observe("s1", 1, oneTurn("一", "好"), false)
+	runDigests(d)
+	// Three turns end in one report as it works: each is digested, oldest
+	// first, and the brief kept is the latest's.
+	var items []*pb.Item
+	for _, p := range []string{"二", "三", "四"} {
+		items = append(items, oneTurn(p, "好")...)
+	}
+	d.Observe("s1", 3, items, false)
+	runDigests(d)
+	qs := a.questions()
+	if len(qs) != 4 {
+		t.Fatalf("asked %d times", len(qs))
+	}
+	for i, p := range []string{"一", "二", "三", "四"} {
+		if !strings.Contains(qs[i], "用户说：\n"+p+"\n") {
+			t.Fatalf("question %d:\n%s", i, qs[i])
+		}
+	}
+	if _, _, seq := d.For("s1"); seq != 7 {
+		t.Fatalf("seq %d", seq)
+	}
+	// More than digestQueue waiting: the oldest are dropped.
+	items = nil
+	for i := range digestQueue + 2 {
+		items = append(items, oneTurn(string(rune('A'+i)), "好")...)
+	}
+	d.Observe("s1", 9, items, false)
+	runDigests(d)
+	qs = a.questions()[4:]
+	if len(qs) != digestQueue || !strings.Contains(qs[0], "用户说：\nC\n") {
+		t.Fatalf("asked %d times, first:\n%s", len(qs), qs[0])
+	}
+	if _, _, seq := d.For("s1"); seq != 9+2*uint64(digestQueue+1) {
+		t.Fatalf("seq %d", seq)
+	}
+}
+
+func TestDigestsWaitForTheReport(t *testing.T) {
+	d, a, c := newDigestRig(t, "")
+	d.Observe("s1", 1, oneTurn("一", "好"), false)
+	d.Observe("s1", 3, oneTurn("二", "好"), false)
+	d.Observe("s2", 1, oneTurn("别的", "好"), false)
+	step := func() (string, bool) {
+		turn, prev, ok := d.next()
+		if !ok {
+			return "", false
+		}
+		d.digest(context.Background(), turn, prev)
+		return turn.session, true
+	}
+	if s, _ := step(); s != "s1" {
+		t.Fatalf("first %s", s)
+	}
+	// s1's second turn waits until its first digest was reported; s2's
+	// does not.
+	if s, _ := step(); s != "s2" {
+		t.Fatalf("second %s", s)
+	}
+	if _, ok := step(); ok {
+		t.Fatal("digested s1's next turn before its digest was reported")
+	}
+	d.Reported("s1", 3) // a report with some other digest
+	if _, ok := step(); ok {
+		t.Fatal("taken for reported by another seq")
+	}
+	d.Reported("s1", 1)
+	if s, _ := step(); s != "s1" {
+		t.Fatalf("third %s", s)
+	}
+	if _, _, seq := d.For("s1"); seq != 3 || len(a.questions()) != 3 {
+		t.Fatalf("seq %d", seq)
+	}
+	// Never reported (no hub, say): it waits digestReportWait at most.
+	d.Observe("s1", 5, oneTurn("三", "好"), false)
+	if _, ok := step(); ok {
+		t.Fatal("did not wait")
+	}
+	c.add(digestReportWait)
+	if s, _ := step(); s != "s1" {
+		t.Fatalf("after the wait %s", s)
+	}
+}
+
+// aTurn is a turn not started by the user: its opening notice, the answer.
+func aTurn(kind, text, answer string) []*pb.Item {
+	return []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: kind, Text: text, TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: answer, TurnEnd: true},
+	}
+}
+
+func TestDigestsTurnsNotByUser(t *testing.T) {
+	d, a, _ := newDigestRig(t, "")
+	d.Observe("s1", 1, oneTurn("修登录", "好"), false)
+	runDigests(d)
+	if qs := a.questions(); !strings.Contains(qs[0], digestByUser) || strings.Contains(qs[0], digestNotByUser) ||
+		!strings.Contains(qs[0], "目标沿用上一版，除非用户明显换了一件事") || !strings.Contains(qs[0], "不写「已完成」「待命中」这种空话") {
+		t.Fatalf("question:\n%s", qs[0])
+	}
+	// The model writes the old way and moves the goal: the line keeps only
+	// the outcome, the goal stays.
+	a.answer = `{"digest":"你：等 CI → CI 通过，38 个测试全过","goal":"跑 CI","now":"等用户发版","kind":"ops"}`
+	cases := []struct {
+		items []*pb.Item
+		says  string
+	}{
+		{aTurn("wakeup", "check the build", "CI 通过"), "这一轮是定时唤醒开的，不是用户。通知：check the build"},
+		{aTurn("task_notification", "Background command finished", "跑完了"), "这一轮是后台任务做完开的，不是用户。通知：Background command finished"},
+		{[]*pb.Item{
+			{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "", TurnStart: true},
+			{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: "接着跑", TurnEnd: true},
+		}, "这一轮不是用户开的，agent 自己接着做。"},
+	}
+	seq := uint64(3)
+	for i, c := range cases {
+		d.Observe("s1", seq, c.items, false)
+		runDigests(d)
+		qs := a.questions()
+		q := qs[len(qs)-1]
+		if len(qs) != i+2 || !strings.Contains(q, c.says) || !strings.Contains(q, digestNotByUser) ||
+			strings.Contains(q, digestByUser) || strings.Contains(q, "用户说") {
+			t.Fatalf("case %d question:\n%s", i, q)
+		}
+		b, line, got := d.For("s1")
+		if got != seq || line != "CI 通过，38 个测试全过" || b.Goal != "修登录" || b.Now != "等用户发版" {
+			t.Fatalf("case %d: %v %q %d", i, b, line, got)
+		}
+		seq += uint64(len(c.items))
+	}
+	// Said while a wakeup's turn worked: not the turn's start.
+	items := aTurn("wakeup", "", "好")
+	items = slices.Insert(items, 1, &pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "顺便看下日志"})
+	d.Observe("s1", seq, items, false)
+	runDigests(d)
+	if qs := a.questions(); !strings.Contains(qs[len(qs)-1], "用户中途说：\n顺便看下日志") {
+		t.Fatalf("question:\n%s", qs[len(qs)-1])
+	}
+	// The user's turn: "你：" goes, the rest stays; the goal may change.
+	seq += uint64(len(items))
+	d.Observe("s1", seq, oneTurn("跑一下 CI", "过了"), false)
+	runDigests(d)
+	if b, line, _ := d.For("s1"); line != "等 CI → CI 通过，38 个测试全过" || b.Goal != "跑 CI" {
+		t.Fatalf("%v %q", b, line)
+	}
+}
+
+func TestDigestsCommandsAndClear(t *testing.T) {
+	d, a, _ := newDigestRig(t, "")
+	d.Observe("s1", 1, oneTurn("修登录", "好"), false)
+	runDigests(d)
+	command := func(text string) *pb.Item {
+		return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, TurnStart: true}
+	}
+	output := &pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "local_command", Text: "Set model to haiku"}
+	// A command alone is no turn; a command with an answer is.
+	d.Observe("s1", 3, []*pb.Item{command("/model haiku"), output}, false)
+	d.Observe("s1", 5, oneTurn("/loop 5m 看 CI", "CI 还在跑"), false)
+	runDigests(d)
+	qs := a.questions()
+	if len(qs) != 2 || !strings.Contains(qs[1], "用户说：\n/loop 5m 看 CI") || !strings.Contains(qs[1], "上一版简报（") {
+		t.Fatalf("asked %q", qs)
+	}
+	// After /clear the brief before it is not given.
+	d.Observe("s1", 7, []*pb.Item{command("/clear")}, false)
+	d.Observe("s1", 8, oneTurn("写个新脚本", "写好了"), false)
+	d.Observe("s1", 10, oneTurn("再加个参数", "加了"), false)
+	runDigests(d)
+	qs = a.questions()
+	if len(qs) != 4 || strings.Contains(qs[2], "上一版简报（") || !strings.Contains(qs[3], "上一版简报（") {
+		t.Fatalf("asked %q", qs[2:])
+	}
+	// So too when only the last of a history read is digested.
+	d2, a2, _ := newDigestRig(t, "")
+	d2.Observe("s1", 1, oneTurn("修登录", "好"), false)
+	runDigests(d2)
+	all := append(oneTurn("修登录", "好"), command("/new"))
+	all = append(all, oneTurn("新的事", "好")...)
+	all = append(all, oneTurn("接着", "好")...)
+	d2.Observe("s1", 1, all, true)
+	runDigests(d2)
+	if qs := a2.questions(); len(qs) != 2 || !strings.Contains(qs[1], "用户说：\n接着") || strings.Contains(qs[1], "上一版简报（") {
+		t.Fatalf("asked %q", qs)
 	}
 }
 
@@ -219,7 +412,7 @@ func TestParseDigest(t *testing.T) {
 	good := []string{
 		goodDigest,
 		"```json\n" + goodDigest + "\n```",
-		`{"digest":"你：问好 → 回了你好","kind":""}`,
+		`{"digest":"问好 → 回了你好","kind":""}`,
 		`{"digest":"x","goal":null,"kind":"CHAT"}`,
 	}
 	for _, s := range good {
@@ -311,9 +504,21 @@ func TestEnvReportsTurnDigest(t *testing.T) {
 	if last == 0 || got.TurnDigestSeq != uint64(last) {
 		t.Fatalf("seq %d, the last turn starts at %d", got.TurnDigestSeq, last)
 	}
-	if qs := a.questions(); len(qs) != 1 || !strings.Contains(qs[0], "最后的回答：\nThe background build passed.") {
+	// The last turn is a background task's: only its outcome.
+	if got.TurnDigest != "改了 2 个文件" {
+		t.Fatalf("line %q", got.TurnDigest)
+	}
+	if qs := a.questions(); len(qs) != 1 || !strings.Contains(qs[0], "最后的回答：\nThe background build passed.") ||
+		!strings.Contains(qs[0], "后台任务做完开的") || !strings.Contains(qs[0], digestNotByUser) {
 		t.Fatalf("asked %q", qs)
 	}
+	// The report that carried it lets the session's next turn be digested.
+	waitFor(t, "the digest taken for reported", func() bool {
+		digests.mu.Lock()
+		defer digests.mu.Unlock()
+		_, unsent := digests.unsent[got.SessionId]
+		return !unsent
+	})
 }
 
 // A stand-in claude: it is run like the emoji's and its answer comes back.

@@ -536,15 +536,24 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `escalation` | 求助：问题、谁先问的、转上来的卡片 |
 | `taken_over` | 用户接管了这个 Worker |
 
-轮次里的 `Turn.digest`：这一轮一行，比如「你：把 #20 也修了 → 改了 4 个文件，已发 0.10.2」。
+轮次里的 `Turn.digest`：这一轮一行。
+
+- 用户开的轮：「<用户要的> → <结果>」，比如「把 #20 也修了 → 改了 4 个文件，已发 0.10.2」。
+- 不是用户开的轮（定时唤醒、后台任务做完、prompt 为空）：只写结果，没有「→」，比如「CI 通过，38 个测试全过」。
+- 2026-11-06 以前写成「你：… → …」，自动轮也这样；两端去掉开头的「你：」再拆。
 
 **简报从哪来**：
 
 - agent 自己写的（`bonfire team brief`，`source = agent`）优先，小模型的不盖掉它。
-- 其余的：每轮结束，daemon 用那台电脑上的小模型写一次（和挑 emoji 一样：`claude -p --no-session-persistence --model haiku --tools ""`，在 `~/.bonfire/run/digest` 里跑，关掉用户的 hook，第 5.2 节）。给它：这一轮用户的话、最后的回答、改动的文件、上一版简报，一共不超过 4000 个字；要它回 JSON：`digest`、`goal`、`now`、`outcome`、`ask`、`kind`。不确定的留空，不编。
+- 其余的：每轮结束，daemon 用那台电脑上的小模型写一次（和挑 emoji 一样：`claude -p --no-session-persistence --model haiku --tools ""`，在 `~/.bonfire/run/digest` 里跑，关掉用户的 hook，第 5.2 节）。给它：这一轮用户的话（或者这一轮是谁开的：定时唤醒、后台任务，带上通知）、最后的回答、改动的文件、上一版简报，一共不超过 4000 个字；要它回 JSON：`digest`、`goal`、`now`、`outcome`、`ask`、`kind`。不确定的留空，不编；结果写具体的数字、文件、版本、结论，不写「已完成」「待命中」。
+  - 目标：不是用户开的轮，daemon 沿用上一版的 `goal`，不用模型写的；用户开的轮，提示词要它沿用上一版，除非用户明显换了一件事。
+  - 只有斜杠命令（一行、以 `/` 开头）、没有回答的轮不写。`/clear`、`/new`、`/reset` 之后的第一轮不给上一版简报，从头写。
+  - daemon 收拾模型写的那一行：去掉开头的「你：」；不是用户开的轮只留「→」后面的。
   - 一个 daemon 一次只跑一个，一小时最多 60 次，失败停 10 分钟；本机配置 `[digest] enabled = false` 关掉。没有 Claude 的电脑不写，App 退回标题和 `last_text`。
   - daemon 在 `SessionsReport` 里报（`DaemonSession.digest_brief`、`turn_digest`、`turn_digest_seq`），hub 存进摘要和那一轮。每个会话只报最近写的一份，存在 `~/.bonfire/digest.json`（最多 500 个会话），daemon 重启不重写；同一轮（同一个 seq、同一句话）只写一次，回答不是合格的 JSON 就扔掉、这一轮不再写。
-  - 一次读到好几轮（从头读对话记录）只写最后一轮。不是用户开的轮（定时唤醒、后台任务回来）也写。
+  - 每轮都写：结束的轮在每个会话的小队列里排着（最多 5 个，满了丢最老的），同一个会话按 seq 从老到新写；会话之间轮流，上限还是整台电脑算。
+  - 每条都要报到 hub：一个会话写好一条以后，等带着它的 `SessionsReport` 发出去，才写这个会话的下一条；最多等 10 分钟（连不上 hub、herdr 不通时），过了就接着写，中间那条就到不了 hub。
+  - 从头读对话记录（第一次读、记录被改写）读到的好几轮是历史，只写最后一轮。不是用户开的轮也写。
   - `turn_digest_seq` 是这一轮第一条条目的 seq（`Turn.seq_from`）。seq 是 hub 分的，daemon 从 `ItemCursor.next_seq`、`ItemsAck.next_seq`（下一条条目的 seq）接着数。老 hub 不给（0）时 daemon 报 0：hub 只收简报，不往轮次上写。
 
 **attention 怎么算**（hub，按顺序，先中先算）：

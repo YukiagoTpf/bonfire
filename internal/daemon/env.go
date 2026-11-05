@@ -448,7 +448,22 @@ func (e *Env) reconcile(ctx context.Context) {
 	e.mu.Unlock()
 
 	if up != nil && report != nil {
-		events = append([]*pb.Envelope{report}, events...)
+		if err := e.send(ctx, up, report); err != nil {
+			// Sent again next time, not taken for sent.
+			e.mu.Lock()
+			if e.uplink == up {
+				e.reported = nil
+			}
+			e.mu.Unlock()
+			return
+		}
+		// The digests in it reached the hub's link: the sessions' next
+		// turns may be digested.
+		for _, ds := range report.GetSessionsReport().GetSessions() {
+			if ds.TurnDigest != "" {
+				e.digests.Reported(ds.SessionId, ds.TurnDigestSeq)
+			}
+		}
 	}
 	e.send(ctx, up, events...)
 }
@@ -786,16 +801,17 @@ func startSeq(cursor string, next uint64) uint64 {
 	return next
 }
 
-func (e *Env) send(ctx context.Context, up Uplink, evs ...*pb.Envelope) {
+func (e *Env) send(ctx context.Context, up Uplink, evs ...*pb.Envelope) error {
 	if up == nil {
-		return
+		return nil
 	}
 	for _, ev := range evs {
 		if err := up.Notify(ctx, ev); err != nil {
 			e.log.Debug("report failed", "err", err)
-			return
+			return err
 		}
 	}
+	return nil
 }
 
 // refresh looks at the host now, rather than at the next tick, and waits

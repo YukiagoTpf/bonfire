@@ -52,3 +52,10 @@ fun SetupCheck.problems(): Int = items().count { it.problem }
 
 /** "2 项没就绪", or null when ready. */
 fun SetupCheck.problemLine(): String? = problems().takeIf { it > 0 }?.let { "$it 项没就绪" }
+
+/** The hub makes codes for new computers and devices from the app (docs/protocol.md §2.4, §9.7). */
+const val INVITES_CAP = "invites"
+
+/** This device may add computers and devices to the hub: an owner, on a hub that says `invites`. */
+fun HubState.canInvite(): Boolean =
+    account.role == "owner" && INVITES_CAP in (status as? app.bonfire.net.LinkStatus.Online)?.welcome?.capabilities.orEmpty()

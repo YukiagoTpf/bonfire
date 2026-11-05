@@ -13,6 +13,10 @@ import app.bonfire.live.Live
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
 import bonfire.v1.ArchiveSession
+import bonfire.v1.CreateInvite
+import bonfire.v1.Invite
+import bonfire.v1.InviteKind
+import bonfire.v1.MoveCard
 import bonfire.v1.AskKeeper
 import bonfire.v1.AttentionRules
 import bonfire.v1.GetAttentionRules
@@ -489,6 +493,51 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             Result.success(keeper.ref.key())
         } catch (e: HubError) {
             Result.failure(IllegalStateException(hubErrorText(e, "跟 Keeper 说")))
+        }
+    }
+
+    /**
+     * Moves a session's card on its plugin's board (MoveCard,
+     * docs/protocol.md §11.11). The card changes column when the plugin
+     * reports it again, not here. null when the plugin took it, else why not.
+     */
+    suspend fun moveCard(hubId: String, key: String, column: String): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) return Demo.move(key, column)
+        return try {
+            val o = open[hubId] ?: return "这个 Firelink 已经移除了"
+            val ref = o.fleet.value.session(key)?.ref ?: return "会话不在了"
+            o.link.call(Envelope(move_card = MoveCard(session = ref, column = column)))
+            null
+        } catch (e: HubError) {
+            when (e.code) {
+                "invalid" -> "这一列不能放"
+                "unsupported" -> "这个环境不能挪卡片"
+                "refused", "forbidden" -> "那台电脑不让挪"
+                "internal" -> "插件没应答，等一会儿再试" + (e.message?.let { "（$it）" } ?: "")
+                else -> hubErrorText(e, "挪过去")
+            }
+        }
+    }
+
+    /**
+     * A code for a new computer or device (CreateInvite, docs/protocol.md
+     * §9.7): the link and the install commands. Owners only, on a hub that
+     * says `invites`.
+     */
+    suspend fun createInvite(hubId: String, kind: InviteKind, name: String, limited: Boolean = false): Result<Invite> {
+        if (hubId == Demo.HUB && Demo.enabled()) return Result.success(Demo.invite(kind, name, scope))
+        val o = open[hubId] ?: return Result.failure(IllegalStateException("这个 Firelink 已经移除了"))
+        return try {
+            val r = o.link.call(Envelope(create_invite = CreateInvite(kind = kind, name = name, limited = limited))).invite
+                ?: return Result.failure(IllegalStateException("Firelink 没给配对码"))
+            Result.success(r)
+        } catch (e: HubError) {
+            Result.failure(IllegalStateException(when (e.code) {
+                "invalid" -> "名字不能空着，最长 64 个字节"
+                "rate_limited" -> "10 分钟里建的太多了，过一会儿再试"
+                "unsupported" -> "Firelink 的配置里没写 url，在 Firelink 上运行 firelink kindle"
+                else -> hubErrorText(e, "生成配对码")
+            }))
         }
     }
 

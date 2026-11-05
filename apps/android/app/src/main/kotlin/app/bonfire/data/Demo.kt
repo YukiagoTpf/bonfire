@@ -4,7 +4,10 @@ import androidx.compose.runtime.mutableStateOf
 import app.bonfire.BuildConfig
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
+import bonfire.v1.AgentSetup
 import bonfire.v1.Attention
+import bonfire.v1.Board
+import bonfire.v1.BoardColumn
 import bonfire.v1.Brief
 import bonfire.v1.BriefKind
 import bonfire.v1.BriefSource
@@ -14,6 +17,8 @@ import bonfire.v1.Escalation
 import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
+import bonfire.v1.Invite
+import bonfire.v1.InviteKind
 import bonfire.v1.Machine
 import bonfire.v1.PermissionRequest
 import bonfire.v1.Question
@@ -23,12 +28,15 @@ import bonfire.v1.SessionRef
 import bonfire.v1.SessionRole
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
+import bonfire.v1.SetupCheck
 import bonfire.v1.TeamCounts
 import bonfire.v1.ToolKind
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
 import bonfire.v1.Welcome
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
@@ -41,6 +49,13 @@ import okhttp3.OkHttpClient
  * nothing of teams and briefs. Its session pages show made-up turns; what
  * the user does to it (seen, muted, archived, ended, taken over, a team
  * stopped, a word to a keeper) changes its sessions here.
+ *
+ * It also has a plugin environment "plaza" with a board (four columns, a
+ * hundred cards in five groups, docs/protocol.md §11.11), setup checks on
+ * its computers (§5.8), and makes made-up invites (§9.7).
+ * `--ez demo_unpaired true` shows the app before any Firelink;
+ * `--ez demo_nocomputer true` a Firelink without computers, where one
+ * joins a few seconds after a computer invite.
  */
 object Demo {
     const val HUB = "demo"
@@ -54,6 +69,13 @@ object Demo {
     val taken = mutableStateOf(setOf<String>())
     /** Words said to a project's keeper, by project. */
     val told = mutableStateOf(mapOf<String, String>())
+    /** Before any Firelink: no hubs at all. */
+    val unpaired = mutableStateOf(false)
+    /** A Firelink without computers, until one joins on an invite. */
+    val noComputer = mutableStateOf(false)
+    val joined = mutableStateOf(false)
+    /** Cards moved on the board: key → column. */
+    val moves = mutableStateOf(mapOf<String, String>())
     private var link: HubLink? = null
 
     fun enabled(): Boolean = BuildConfig.DEBUG && on.value
@@ -151,6 +173,8 @@ object Demo {
     )
 
     fun states(now: Long): List<HubState> {
+        if (unpaired.value) return emptyList()
+        if (noComputer.value) return listOf(bare(now))
         val interactions = listOf(
             // #22's worker asked its leader; the leader passed it up.
             Interaction(
@@ -168,8 +192,16 @@ object Demo {
                 permission = PermissionRequest(tool_name = "Bash", summary = "make migrate DB=test", input = "make migrate DB=test"),
             ),
         )
-        val machines = listOf(Machine(machine_id = "m1", name = "my-mac", online = true), Machine(machine_id = "m2", name = "dev-box", online = true))
-        val envs = machines.map { Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE) }
+        val machines = listOf(
+            Machine(machine_id = "m1", name = "my-mac", online = true, os = "darwin"),
+            Machine(machine_id = "m2", name = "dev-box", online = true, os = "linux"),
+        )
+        val envs = machines.map {
+            Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE, setup = if (it.machine_id == "m1") READY else UNREADY)
+        } + Env(
+            machine_id = "m1", env_id = "plugin:plaza", name = "plaza", host_kind = "plugin", status = EnvStatus.ENV_STATUS_ONLINE,
+            caps = listOf("send", "interrupt", BOARD_CAP), board = Board(COLUMNS),
+        )
         val old = old.value
         val sessions = sessions(now).let { list ->
             // An older hub: no teams, no briefs, no attention; the keepers and workers come as plain sessions.
@@ -177,7 +209,7 @@ object Demo {
                 it.copy(role = SessionRole.SESSION_ROLE_UNSPECIFIED, parent = null, team = null, brief = null,
                     attention = Attention.ATTENTION_UNSPECIFIED, escalation = null, done_at_ms = 0, archived_at_ms = 0)
             } else list
-        }.map { s -> edited(s, now) }
+        }.map { s -> edited(s, now) } + boardSessions(now).map { s -> edited(s, now) }
         val fleet = Fleet(
             rev = 1,
             machines = machines.associateBy { it.machine_id },
@@ -187,7 +219,7 @@ object Demo {
                 .map { if (old) it.copy(handled_by = null) else it }.associateBy { it.id },
         )
         val account = HubAccount("https://hub.example.com", HUB, "Firelink", "demo", "owner", "")
-        val caps = if (old) emptyList() else listOf(BRIEFS_CAP, TEAMS_CAP, "titles", "avatars")
+        val caps = if (old) emptyList() else listOf(BRIEFS_CAP, TEAMS_CAP, "titles", "avatars", INVITES_CAP)
         return listOf(HubState(account, LinkStatus.Online(Welcome(capabilities = caps)), fleet, now))
     }
 
@@ -203,7 +235,107 @@ object Demo {
         if (k in muted.value) o = o.copy(muted = true, attention = if (o.attention == WAIT || o.attention == Attention.ATTENTION_UNSPECIFIED) o.attention else Attention.ATTENTION_QUIET)
         if (k in archived.value) o = o.copy(archived_at_ms = now, attention = if (o.attention == Attention.ATTENTION_UNSPECIFIED) o.attention else Attention.ATTENTION_ARCHIVED)
         if (k in taken.value) o = o.copy(taken_over = true, attention = if (o.attention == TEAM) Attention.ATTENTION_RUNNING else o.attention)
+        moves.value[k]?.let { o = o.copy(board_column = it, updated_at_ms = now) }
         return o
+    }
+
+    /** herdr and Claude, Codex ready; Pi not installed. */
+    private val READY = SetupCheck(
+        herdr_version = "0.9.5", herdr_ok = true, checked_at_ms = 1,
+        agents = listOf(AgentSetup("claude", true, "2.1.308", true), AgentSetup("codex", true, "0.166.0", true), AgentSetup("pi", false)),
+    )
+
+    /** herdr not running, Codex's hooks not in: 2 项没就绪. */
+    private val UNREADY = SetupCheck(
+        herdr_version = "0.9.5", herdr_ok = false, checked_at_ms = 1,
+        agents = listOf(AgentSetup("claude", true, "2.1.308", true), AgentSetup("codex", true, "0.166.0", false), AgentSetup("pi", false)),
+        notes = listOf("herdr: 0.9.5, not running: start herdr in a terminal; agents run inside it", "codex: herdr hooks outdated: herdr integration install codex"),
+    )
+
+    private val COLUMNS = listOf(
+        BoardColumn(id = "todo", name = "待处理", droppable = true),
+        BoardColumn(id = "doing", name = "进行中"),
+        BoardColumn(id = "review", name = "待审", droppable = true),
+        BoardColumn(id = "done", name = "完成", droppable = true, confirm = true, terminal = true),
+    )
+    private val GROUPS = listOf("支付", "搜索", "增长", "客服", "基础设施")
+    private val TASKS = listOf(
+        "退款回调超时重试", "调低慢查询告警阈值", "整理客服话术库", "补齐缺失埋点", "依赖升级", "对账任务提速", "风控阈值调优", "订单超时关单",
+        "支付渠道切换", "搜索结果去重", "新用户引导页改版", "工单自动分配", "日志采样率调低", "缓存穿透防护", "导出 CSV 乱码", "短信模板审核",
+        "图片 CDN 迁移", "数据库连接池", "接口限流", "权限审计日志", "账单导出", "搜索联想词",
+    )
+
+    /** plaza's cards: 12 to do, 30 in progress, 4 for review, the rest done; two for review and one in progress wait on you. */
+    private fun boardSessions(now: Long): List<SessionSummary> = (0 until 100).map { i ->
+        val column = when {
+            i < 12 -> "todo"
+            i < 42 -> "doing"
+            i < 46 -> "review"
+            else -> "done"
+        }
+        val waits = i == 42 || i == 43 || i == 12
+        val working = column == "doing" && i % 3 == 0 && !waits
+        val task = TASKS[i % TASKS.size]
+        val title = if (i < TASKS.size) task else "$task #${i / TASKS.size + 1}"
+        session(
+            "c-$i", "plaza", title, now, (i * 37L) % 600 + 3, "",
+            state = when {
+                waits -> N
+                working -> W
+                else -> SessionState.SESSION_STATE_IDLE
+            },
+            attention = when {
+                waits -> WAIT
+                working -> RUN
+                else -> Attention.ATTENTION_QUIET
+            },
+            brief = when {
+                i == 42 -> brief(title, "改了 3 个文件，测试都过了", ask = "合到 main？")
+                i == 43 -> brief(title, "", ask = "两种做法，选哪个？")
+                i == 12 -> brief(title, "第 3/5 步：改阈值", ask = "要动线上配置，允许吗？")
+                i % 4 == 1 -> brief(title, "第 ${i % 5 + 1}/5 步：${if (working) "写测试" else "等 CI"}")
+                else -> null
+            },
+            agent = "plaza", model = "",
+        ).copy(
+            ref = SessionRef(machine_id = "m1", env_id = "plugin:plaza", session_id = "c-$i"), board_column = column, group = GROUPS[i % GROUPS.size],
+            cwd = "", context_tokens = 0, context_window = 0,
+        )
+    }
+
+    /** As a hub moving a card: a moment later, or why not; c-8 never answers. */
+    suspend fun move(key: String, column: String): String? {
+        delay(500)
+        if (key.endsWith("/c-8")) return "插件没应答，等一会儿再试"
+        if (COLUMNS.none { it.id == column && it.droppable }) return "这一列不能放"
+        moves.value += key to column
+        return null
+    }
+
+    /** A Firelink with no computers yet; one joins once a computer invite was made. */
+    private fun bare(now: Long): HubState {
+        val machines = if (joined.value) listOf(Machine(machine_id = "m9", name = "new-pc", online = true, os = "linux")) else emptyList()
+        val envs = machines.map { Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE, setup = UNREADY) }
+        val fleet = Fleet(rev = 1, machines = machines.associateBy { it.machine_id }, envs = envs.associateBy { it.machine_id + "/" + it.env_id })
+        val account = HubAccount("https://hub.example.com", HUB, "Firelink", "demo", "owner", "")
+        return HubState(account, LinkStatus.Online(Welcome(capabilities = listOf(BRIEFS_CAP, TEAMS_CAP, INVITES_CAP))), fleet, now)
+    }
+
+    /** A made-up invite; for a computer on the bare Firelink, one joins 6 seconds later. */
+    fun invite(kind: InviteKind, name: String, scope: CoroutineScope): Invite {
+        val code = "DEMO-" + (1000..9999).random()
+        val expires = System.currentTimeMillis() + 10 * MIN
+        if (kind == InviteKind.INVITE_KIND_MACHINE && noComputer.value) scope.launch { delay(6_000); joined.value = true }
+        return if (kind == InviteKind.INVITE_KIND_MACHINE) Invite(
+            code = code, expires_at_ms = expires,
+            install_sh = "curl -fsSL https://hub.example.com:8443/v1/install/$code | sh",
+            install_ps1 = "[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex ((New-Object Net.WebClient).DownloadString('https://hub.example.com:8443/v1/install/$code.ps1'))",
+            cli = "bonfire kindle https://hub.example.com:8443 $code",
+        ) else Invite(
+            code = code, expires_at_ms = expires,
+            link = "bonfire://kindle?hub=https%3A%2F%2Fhub.example.com%3A8443&code=$code",
+            cli = "bonfire kindle -device https://hub.example.com:8443 $code",
+        )
     }
 
     /** A team stopped: the leader and its workers end. */

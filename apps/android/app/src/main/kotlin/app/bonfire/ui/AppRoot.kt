@@ -70,7 +70,10 @@ fun AppRoot(
 ) {
     val real by hubs.hubs.collectAsStateWithLifecycle()
     // Debug builds: the made-up hub instead, for screenshots (data/Demo.kt).
-    val demo = remember(Demo.on.value, Demo.old.value, Demo.seen.value, Demo.ended.value, Demo.muted.value, Demo.archived.value, Demo.taken.value) { if (Demo.enabled()) Demo.states(System.currentTimeMillis()) else null }
+    val demo = remember(
+        Demo.on.value, Demo.old.value, Demo.seen.value, Demo.ended.value, Demo.muted.value, Demo.archived.value, Demo.taken.value,
+        Demo.unpaired.value, Demo.noComputer.value, Demo.joined.value, Demo.moves.value,
+    ) { if (Demo.enabled()) Demo.states(System.currentTimeMillis()) else null }
     val states = demo ?: real
     var adding by rememberSaveable { mutableStateOf(false) }
     // The welcome page, when open, and what it starts with picked.

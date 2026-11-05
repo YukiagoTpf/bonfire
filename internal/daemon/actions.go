@@ -395,6 +395,14 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		// resume it with the first one of its agent.
 		l, ok = a.cfg.LauncherOf(prefix)
 	}
+	if !ok && m.GetLauncher() == "" && m.GetRole() != pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+		// A keeper or leader the hub opens with no launcher of a session
+		// to go by (AskKeeper in a new project): Claude's first, else the
+		// first there is.
+		if l, ok = a.cfg.LauncherOf("claude"); !ok && len(a.cfg.Launchers) > 0 {
+			l, ok = a.cfg.Launchers[0], true
+		}
+	}
 	if !ok {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "no launcher %q on this machine", m.GetLauncher())
 	}

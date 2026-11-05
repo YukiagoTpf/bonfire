@@ -1,6 +1,6 @@
 # Bonfire 协议
 
-状态：2026-10-30 第一版定稿，之后按第 2.3 节只增不改；内容对到 2026-11-03 的代码（含会话头像，第 5.2、5.3 节）。整体设计见 `architecture.md`，名词也以那里为准。实现时以 `proto/` 里的定义为准，改动要同步回本文档。
+状态：2026-10-30 第一版定稿，之后按第 2.3 节只增不改；内容对到 2026-11-06 的代码（含队伍和简报第 5.7 节、电脑就绪第 5.8 节、添加电脑第 9.7 节、插件看板第 11.11 节）。整体设计见 `architecture.md`，名词也以那里为准。实现时以 `proto/` 里的定义为准，改动要同步回本文档。
 
 ## 1. 范围
 
@@ -28,9 +28,9 @@ Telegram bot 跑在 hub 进程里，直接调 hub 的内部接口，不走客户
 | 文件 | 内容 |
 | --- | --- |
 | `envelope.proto` | 信封 |
-| `types.proto` | 共用的类型：机器、环境、会话摘要、条目、轮次、交互、错误 |
-| `client.proto` | 客户端连接（第 3–8 节）、推送登记（第 13.1 节） |
-| `daemon.proto` | 机器连接（第 11 节） |
+| `types.proto` | 共用的类型：机器、环境（含看板、就绪检查）、会话摘要（含简报、队伍）、条目、轮次、交互、错误 |
+| `client.proto` | 客户端连接（第 3–8 节）、首页和队伍（第 5.7 节）、看板（第 11.11 节）、邀请（第 9.7 节）、推送登记（第 13.1 节） |
+| `daemon.proto` | 机器连接（第 11 节），含队伍请求（第 11.12 节） |
 | `terminal.proto` | 终端（第 9.1–9.3 节、第 11.5 节） |
 | `tunnel.proto` | 端口转发（第 9.6 节） |
 | `hublink.proto` | hub 串联（第 11.7 节） |
@@ -83,15 +83,15 @@ message Error {
 | 编号 | 用途 |
 | --- | --- |
 | 100–199 | 握手和通用应答（`ClientHello` 100、`Welcome` 101、`DaemonHello` 102、`DaemonWelcome` 103、`Ok` 110） |
-| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–278 |
-| 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429 |
+| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290 |
+| 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（daemon 发给 hub，第 11.12 节） |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
 | 720–739 | hub 串联 720–722 |
-| 740 | 实时活动登记 `RegisterLiveActivity` |
-| 760、761 | 电脑前有没有人 `InputIdleRequest`、`InputIdle` |
-| 780 | 停掉后台任务 `StopBackgroundTask` |
+| 740–749 | 实时活动登记：现在只有 `RegisterLiveActivity` 740 |
+| 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
+| 780–799 | agent 的动作：现在只有停掉后台任务 `StopBackgroundTask` 780 |
 
-消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`AgentInfo.actions` 90。
+消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`SessionSummary.turn_started_at_ms` 70、`AgentInfo.actions` 90、`Env.board` 30。
 
 ### 2.3 兼容规则
 
@@ -118,6 +118,9 @@ message Error {
 | `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
 | `titles` | hub | 会话名字：接 `SetSessionTitle`（第 5.5 节） |
 | `invites` | hub，配置里写了 `url` 时 | App 里添加电脑和设备：接 `CreateInvite`（第 9.7 节），有一键装的 HTTP 接口（第 3.4 节） |
+| `briefs` | hub | 简报和首页：会话摘要带 `brief`、`attention`，轮次带 `digest`；接 `SetSessionMuted`、`ArchiveSession`、`GetAttentionRules`、`AttentionRules`（第 5.7 节） |
+| `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
+| `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -144,7 +147,7 @@ message Error {
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
-| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
+| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
 | `device_id` | 这台设备在 hub 上的 id |
 
@@ -185,23 +188,23 @@ message Error {
 
 | 方法和路径 | 认证 | 说明 |
 | --- | --- | --- |
-| `GET /v1/health` | 不需要 | `{"ok":true}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
+| `GET /v1/health` | 不需要 | `{"ok":true}`；数据库连不上回 503 `{"ok":false}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
-| `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；会话不存在回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
-| `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，可以一直缓存。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
+| `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；交给机器时出别的错回 502；会话不存在回 404；hub 关掉了文件区回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
+| `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404，超过 512 MB 回 413，hub 放不下回 507，取的时候出别的错回 502；机器的 token 回 403。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，`Cache-Control: private, max-age=31536000, immutable`。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
 | `PUT /v1/personas/{family}` | owner 设备的 token | 导入或换掉一个模型家族的人设图（第 5.3 节）。请求体就是图：PNG、JPEG 或 WebP，按文件头认，`Content-Type` 不管；最大 512 KB。成功回 200：`{"family","image_id","mime","size","updated_at_ms"}`。不是 owner 回 403；家族名不对回 400；不是这三种图回 415；太大回 413；已经有 64 个、又是新的家族回 409 |
 | `DELETE /v1/personas/{family}` | owner 设备的 token | 删掉这个家族的图，回 204；没有回 404 |
 | `GET /v1/personas/{family}` | 客户端设备的 token | 这个家族的图。`ETag` 是 `"<image_id>"`，`Cache-Control: private, no-cache`，带 `If-None-Match` 回 304；没有回 404。带 `Content-Security-Policy: sandbox` |
-| `GET /v1/app/latest?platform=android` | token（任何角色） | 这个平台的最新版本：`platform`、`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`（小写十六进制）、`published_at_ms`。没有发过版回 404。`platform` 是 `android`、`ios`，或者 bonfire 自己的 `bonfire-<系统>-<架构>`（`darwin-arm64`、`darwin-amd64`、`linux-amd64`、`linux-arm64`、`windows-amd64`，daemon 自动更新用，`architecture.md` 第 14.2 节），别的回 400 |
+| `GET /v1/app/latest?platform=android` | token（任何角色） | 这个平台的最新版本：`platform`、`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`（小写十六进制）、`published_at_ms`。没有发过版、hub 没配发版目录回 404。`platform` 是 `android`、`ios`，或者 bonfire 自己的 `bonfire-<系统>-<架构>`（`darwin-arm64`、`darwin-amd64`、`linux-amd64`、`linux-arm64`、`windows-amd64`，daemon 自动更新用，`architecture.md` 第 14.2 节），别的回 400 |
 | `GET /v1/app/{platform}/{build}/package` | token（任何角色） | 安装包（APK、IPA，或 bonfire 的程序）。支持 `Range` 续传，`ETag` 是 `"<sha256>"`，可以配 `If-Range`。已经被清掉的版本回 404 |
 | `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`，两部分，`meta` 在前：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`）和 `package`。大小、哈希、时间由 hub 算。成功回 201 和这个版本（同 `latest`）。不是 owner 回 403；发的是 `bonfire-*`、而 hub 配置没打开 `releases.bonfire_uploads` 也回 403（默认关，只能在 hub 本机 `firelink release`，`architecture.md` 第 13.5 节）；`build` 不比已有的大回 409；包超过 512 MB 回 413 |
 | `GET /v1/app/ios/{build}/manifest.plist?t=` | 票 | iOS 的安装清单，给 `itms-services://` 用。系统下载时不带 token，所以用票：App 先用 token 换一张（下一行）。清单里安装包的地址也带这张票：`/v1/app/ios/{build}/package?t=`。票不对、过期、不是这一版的回 401，计入失败限频 |
-| `POST /v1/app/ios/{build}/ticket?bundle_id=` | token（任何角色） | 换上一行用的票：`{"ticket", "expires_at_ms"}`。只对这一版有效，10 分钟内可以用几次（清单一次，安装包可能分段续传）。`bundle_id` 是 App 自己的，写进清单。没有这一版回 404。票放在内存里，hub 重启就失效 |
-| `GET /v1/install/{code}` | 一次性码（在路径里） | 一键装电脑的 sh 脚本（macOS、Linux），第 9.7 节。`code` 要是没用过、没过期的**机器**码；下载脚本**不用掉**码，脚本里的 `bonfire kindle` 才用掉。码不对、过期、用过或不是机器码都回 401，计入失败限频。`Content-Type: text/plain; charset=utf-8`，`Cache-Control: no-store` |
+| `POST /v1/app/ios/{build}/ticket?bundle_id=` | token（任何角色） | 换上一行用的票：`{"ticket", "expires_at_ms"}`。只对这一版有效，10 分钟内可以用几次（清单一次，安装包可能分段续传）。`bundle_id` 是 App 自己的，写进清单。`bundle_id` 没给或不对回 400；没有这一版回 404。票放在内存里，hub 重启就失效 |
+| `GET /v1/install/{code}` | 一次性码（在路径里） | 一键装电脑的 sh 脚本（macOS、Linux），第 9.7 节。`code` 要是没用过、没过期的**机器**码；下载脚本**不用掉**码，脚本里的 `bonfire kindle` 才用掉。码不对、过期、用过或不是机器码都回 401，计入失败限频；hub 配置里没写 `url` 回 404。`Content-Type: text/plain; charset=utf-8`，`Cache-Control: no-store` |
 | `GET /v1/install/{code}.ps1` | 同上 | 同上，Windows PowerShell 的脚本 |
 | `GET /v1/install/{code}/bonfire/{platform}` | 同上 | 脚本下载的程序：这个平台最新的 bonfire（`bonfire-<系统>-<架构>`，同 `/v1/app/latest`）。不用掉码。没有这个平台的版本回 404。支持 `Range`，`ETag` 是 `"<sha256>"` |
 
-这几个接口的错误体都是 `{"error": "..."}`；token 不对回 401，和 WebSocket 认证一起计入失败限频。
+这几个接口的错误体都是 `{"error": "..."}`；token 不对回 401，和 WebSocket 认证一起计入失败限频。「token（任何角色）」不含 `hublink`：串联的 token 调 HTTP 接口一律 401（第 11.7 节）。
 
 hub 上的文件 7 天没人取就删；总量满了（默认 2 GB，配置 `files_max_mb`）先删最久没人取的。
 
@@ -212,7 +215,7 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - 请求：`{"code": "<一次性码>", "platform": "darwin"}`。
 - 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。
 - 失败：401（码不对、过期或已用过）、400（请求格式不对）、429（失败太多）。错误体是 `{"error": "..."}`。
-- 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。
+- 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。所有地址加起来 10 分钟内失败 100 次，所有地址都回 429。HTTP 接口的 token、iOS 安装票、一键装的码也算在里面；请求格式不对（400）也算一次失败。
 
 WebSocket 认证失败时，hub 先完成升级，再用关闭码告诉对方原因（第 3.3 节），这样客户端和 daemon 知道不要再重连。hub 怎么 ping 见第 3.2 节。
 
@@ -225,7 +228,7 @@ hub 在每条连接（App 和机器都算）结束时记一行 `link closed`：
 | 字段 | 说明 |
 | --- | --- |
 | `kind`、`ip`、`lasted` | 哪种连接、对方地址（App 经代理时是代理出口）、连了多久 |
-| `why` | 谁断的、怎么断的：`hub: ping timeout`、`hub: too slow (1013)`、`hub: write failed` 是 hub 断的；`peer closed <码> "<原因>"` 是对方正常关的；其它是读的时候出的错（比如连接被重置） |
+| `why` | 谁断的、怎么断的：`hub: ` 开头的是 hub 断的，比如 `hub: ping timeout`、`hub: too slow (1013)`、`hub: write failed`、`hub: replaced by a newer connection (1001)`、`hub: no hello (4401)`、`hub: protocol version (4400)`；`peer closed <码> "<原因>"` 是对方正常关的；其它是读的时候出的错（比如连接被重置） |
 | `quiet` | 多久没收到对方的消息（ping、pong 不算） |
 | `pong_ago`、`rtt`、`max_rtt` | hub 的 ping 最后一次收到 pong 是多久前，最近和最慢的往返时间 |
 | `in`、`out`、`out_bytes`、`max_out` | 收发了几条消息、发了多少字节、发过最大的一条多大 |
@@ -243,7 +246,7 @@ App 在下一次 `ClientHello` 里带上自己看到的（`drops`，`LinkDrop`�
 | `conn` | App 启动以来的第几条连接 |
 | `opened_at`、`closed_at` | 毫秒时间戳。日志里换算成 `ago`（多久前断的）和 `lasted`（连了多久） |
 | `reason` | App 这边看到的原因：`receive failed: <系统给的错误>`、`no pong`（20 秒一次的 ping 连着 60 秒没回）、`foreground check`（回前台时 3 秒没回 pong）、`send failed: <错误>`、`hello failed: <错误>`、`stopped`（App 自己关的，比如进后台） |
-| `close_code` | hub 发来的关闭码，没有是 0 |
+| `close_code` | hub 发来的关闭码，没有是 0。日志里这一项叫 `code` |
 | `network` | 连上和断开时的网络：`wifi`、`cellular`、`wired`、`none`，开着 VPN（比如 Clash）加 `+vpn`；中途变了写成 `wifi->cellular` |
 | `foreground`、`welcomed` | 断的时候在不在前台；这条连接有没有握手成功 |
 
@@ -266,7 +269,7 @@ App 在下一次 `ClientHello` 里带上自己看到的（`drops`，`LinkDrop`�
 
 hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个对象都记着自己最后一次变化时的 `rev`。对象有这几种：
 
-- `Machine`、`Env`；
+- `Machine`、`Env`（`Env` 带就绪检查 `setup`，第 5.8 节；插件的看板 `board`，第 11.11 节）；
 - `SessionSummary`；
 - `Interaction`；
 - `Persona`：人设图（第 5.3 节），在 `FleetUpdate.personas`。
@@ -303,6 +306,10 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 某台设备上没发出去的草稿（`draft`，第 8.4 节）；
 - 任务 emoji（`emoji`，第 5.2 节）；
 - 仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）；
+- 用户起的名字（`title_by_user`、`agent_title`，第 5.5 节）；
+- 项目里的分组（`group`、`subgroup`）和看板上的列（`board_column`），插件报的（第 11.11 节）；
+- 待办、改动和最近几件事（`todos`、`edited_files`、`lines_added`、`lines_removed`、`recent`，第 5.6 节）；
+- 简报、首页放哪、归档和静音、队伍（`brief`、`attention`、`archived_at_ms`、`muted`、`role`、`parent`、`team`……，第 5.7 节）；
 - 待处理交互的卡片内容。
 
 **标为看过**：`MarkSeen{session}`，应答 `Ok`。App 打开着会话页、在首页上点「已看」时发。hub 记下 `seen_at_ms`，「完成未看」就不算了（`architecture.md` 第 6.4 节）。串联来的会话，hub 也转给远端 hub（第 11.7 节）。
@@ -356,10 +363,10 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 
 **agent 挑**（daemon）：
 
-- 会话有了 agent 自己的标题（Claude 的 AI 标题、Codex 的第一句话、Pi 的会话名或第一句话）以后，daemon 用那台电脑上的 Claude Code 问一次：`claude -p --no-session-persistence --model haiku --tools "" --settings <只写了 disableAllHooks 的文件>`。问题从标准输入给：标题，加上用户的第一句话（从头读对话记录时才知道，最多 300 字；和标题一样就不加）。2026-11-03 实测一次约 5 秒。
+- 会话有了 agent 自己的标题（Claude 的 AI 标题、Codex 的第一句话、Pi 的会话名或第一句话）以后，daemon 用那台电脑上的 Claude Code 问一次：`claude -p --no-session-persistence --model haiku --tools "" --settings <只写了 disableAllHooks 的文件>`。问题从标准输入给：标题（最多 200 字），加上用户的第一句话（从头读对话记录时才知道，最多 300 字；以标题开头的就不加）。一次最多等 90 秒。2026-11-03 实测一次约 5 秒。
 - 标题变了再问。新标题要过 10 秒还在才问，改来改去的中间标题不问；同一个标题只问一次。
 - 回答要正好是一个 emoji，不是就扔掉，这个标题一小时内不再问。
-- 一个 daemon 进程一次只问一个，一小时最多 20 次。调用失败（没登录、没额度）就停 10 分钟。
+- 每个环境（原生、每个 WSL）各自一次只问一个，一小时最多 20 次。调用失败（没登录、没额度）就全部停 10 分钟，这个标题一小时内也不再问。2 分钟没再报的标题就不等了。
 - 挑过的按标题存在 `~/.bonfire/emoji.json`（最多 500 个），daemon 重启不重问。
 - 在 Bonfire 自己的目录 `~/.bonfire/run/emoji` 里运行：Claude 会给每个运行过的目录在 `~/.claude/projects/` 下留一个空的记忆目录，不能留到用户的项目上。用户的 hook 都关掉（`disableAllHooks`），免得每问一次就弹一次通知、或者告诉 herdr 一个不存在的会话。
 - 找不到 `claude` 就不挑：先找 PATH，再找 `~/.local/bin`、`~/.claude/local`，macOS、Linux 还有 `/opt/homebrew/bin`、`/usr/local/bin`、`/usr/bin`，Windows 还有 `%APPDATA%\npm`。本机配置 `[avatars] pick_emoji = false` 也关掉（`deploy.md` 第 2.4 节）。WSL 环境用发行版里的 Claude 和发行版里的配置。
@@ -436,10 +443,10 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - 按这个顺序，第一个找到的算：
   1. 工作区里的图标（不用联网）：
      - `.idea/icon.png`（JetBrains 的项目图标）；
-     - App 的图标：往下最多 6 层、最多 3000 个目录里找 Xcode 的 `AppIcon.appiconset`（取最大的浅色图，名字带 `dark`、`tinted` 的不要），再找 Android 的 `res/mipmap-xxxhdpi`、`mipmap-xxhdpi` 里的 `ic_launcher`（PNG 或 WebP）。`node_modules`、`vendor`、`Pods`、`build`、`dist`、`target` 这类目录和隐藏目录不进；
+     - App 的图标：往下最多 6 层、最多 3000 个目录里找 Xcode 的 `AppIcon.appiconset`（取最大的浅色图，名字带 `dark`、`tinted` 的不要），再找 Android 的 `res/mipmap-xxxhdpi`、`mipmap-xxhdpi` 里的 `ic_launcher`、`ic_launcher_round`（PNG 或 WebP）。`node_modules`、`vendor`、`Pods`、`build`、`dist`、`target`、`DerivedData`、`third_party` 这类目录和隐藏目录不进（`repoface.go` 的 `walkSkip`）；
      - 固定位置：`src-tauri/icons/icon.png`、`build/icon.png`、Next.js 的 `app/icon.png`、`public/apple-touch-icon.png`、`public/icon.png`、`public/logo.png`、根目录的 `icon.png`、`logo.png`、`.github/`、`assets/`、`docs/` 里的 `icon.png`、`logo.png` 等（`internal/daemon/repoface.go` 里的表）。
-     - 只认 PNG（Android 的 WebP 原样用），边长至少 32 像素，宽高比在 0.8 到 1.25 之间：带字的横幅 logo 不要。
-  2. 托管平台上项目自己的头像：GitLab（`GET /api/v4/projects/<路径>` 的 `avatar_url`）、Gitea 和 Forgejo（`GET /api/v1/repos/<owner>/<name>` 的 `avatar_url`）。
+     - 只认 PNG（Android 的 WebP 原样用，256 KB 以内，不看尺寸），边长至少 32 像素，宽高比在 0.8 到 1.25 之间：带字的横幅 logo 不要。
+  2. 托管平台上项目自己的头像：GitLab（`GET /api/v4/projects/<路径>` 的 `avatar_url`）、Gitea 和 Forgejo（`GET /api/v1/repos/<owner>/<name>` 的 `avatar_url`）。托管平台上的图 PNG、JPEG、GIF 都收，不看宽高比（第 3 步也一样）。
   3. 主人的头像：GitHub `https://github.com/<owner>.png`；GitLab 项目所在的群组（`namespace.avatar_url`，私有项目再问 `/api/v4/groups/<群组>`、`/api/v4/users?username=`）；Gitea 的 `owner.avatar_url`（再问 `/api/v1/users/`、`/orgs/`）。
 - 认托管平台：`github.com`；`gitlab.com` 和名字里带 `gitlab` 的；`codeberg.org` 和名字里带 `gitea`、`forgejo` 的。别的地址先按 GitLab 问，再按 Gitea 问。都是不带登录的请求，要登录才看得到的拿不到，就没有头像。
 - 图缩到长边 256 像素存成 PNG（本来就小的 PNG、JPEG 原样），放进 daemon 的图片缓存（第 11.8 节的 `~/.bonfire/blobs/`）。
@@ -466,9 +473,11 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - 会话换了 id（`renamed_from`）时，名字带到新 id 上。`/clear` 以后接手窗格的是另一个会话，不带。
 - 串联来的会话：和 emoji 一样先转给远端 hub，远端存好了自己才改；远端在 `DaemonSession.user_title` 里报用户起的名字，`title` 报 agent 的。链路断着回 `env_offline`；远端 hub 太旧回 `unsupported`。
 
-### 5.6 指挥台的字段
+### 5.6 待办、改动和最近几件事
 
-2026-11-05 加，给「现在」的瓦片墙和看板（`layout.md` 第 10 节）。都在会话摘要里，hub 折叠条目时顺手算，跟着摘要变，不读屏、不另外订阅。
+2026-11-05 加，原来给指挥台的瓦片墙、看板和会话页的仪表（`layout.md` 第 10 节）。2026-11-06 两个 App 换成 Keeper、Leader 和简报的首页（第 5.7 节），瓦片墙、看板和仪表连同代码拿掉了（iOS 8e30944、Android 6307b21），现在 App 不显示这几个字段。hub 照旧算、照旧随 `fleet` 推。
+
+都在会话摘要里，hub 折叠条目时顺手算，跟着摘要变，不读屏、不另外订阅。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -508,7 +517,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 **推送频率**：这几个字段和 `activity` 在同一批条目里变，而 `activity`、`activity_since_ms` 本来每批都变，所以不多出摘要更新；一批里变几次也只发一次。锁屏、通知、实时活动的推送看的是它们自己的摘要（第 13 节），不看这几个字段，不会因此多推。
 
-- 老的 hub 不报，App 看到空的就不画那一块。
+- 老的 hub 不报，是空的。
 - 串联来的会话：汇聚 hub 自己折叠远端转来的条目（第 11.7 节），用同样的办法算，和远端算出来的一样，`DaemonSession` 不另外带。
 
 ### 5.7 简报、首页和队伍
@@ -548,7 +557,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 6. 其余 → 安静。
 7. 静音的：工作中、新进展算安静（等你照常出来；队伍里、归档的不变）。
 
-- 「等你」细一点：没结束的会话里，给用户的卡片、herdr 报 blocked 而没有一张 `handled_by` 别人的卡片、最近一轮以 API 报错结束；有 `escalation` 的不管结束没结束都算。
+- 「等你」细一点：没结束、机器也在线的会话里，给用户的卡片、herdr 报 blocked 而没有一张 `handled_by` 别人的卡片、最近一轮以 API 报错结束；有 `escalation` 的不管结束没结束都算。
 - 「新进展」：`last_turn_ended_at_ms` 比 `seen_at_ms` 新，会话结束了也算。
 - hub 每次发出摘要前重算一遍；卡片变了，它的会话跟着重算；另外每 30 秒按时间规则扫一遍。
 - 推送：队伍里的会话不推「做完了」，`handled_by` 有值的卡片、队伍里会话的卡片不推；静音的、插件看板上的（第 11.11 节）只在等你时推「做完了」，卡片照推。
@@ -570,7 +579,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `AskKeeper{project, machine_id, env_id, cwd, text, attachments}` | `KeeperReply{keeper, started}` | 跟 Keeper 说。项目没有 Keeper 时 hub 在项目最近用过的电脑上开一个（`StartSession{role = keeper}`）再发话。owner |
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
-| `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上。owner |
+| `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上，马上按新规则扫一遍。`archive_idle_hours` 最多一年（8760），`escalate_after_minutes` 最多一周（10080），超了回 `invalid`。owner |
 
 ### 5.8 电脑就绪情况
 
@@ -610,7 +619,10 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `tool_use_id`、`tool_name`、`tool_input` | 工具调用和结果靠 `tool_use_id` 配对 |
 | `tool_kind`、`tool_summary`、`file_path`、`lines_added`、`lines_removed` | 工具调用是干什么的，由 agent 适配器认出来：种类（读文件、改文件、跑命令、搜代码、上网、子 agent、待办、其它），一句话说明（命令、路径、搜索词），读或改的文件，改动加减的行数 |
 | `diff` | 改文件的工具调用改了什么，由 agent 适配器算好，App 直接画成红绿行：每行一个记号，`+` 加的、`-` 删的、空格是前后没改的（只留改动前后各 3 行）；`@@` 开头的一行表示中间省掉了没改的行（Codex 的补丁会带原来的位置，如 `@@ -12,7 +12,8 @@`）。Claude 的 Edit、MultiEdit、Write，Codex 的补丁，Pi 的 edit、write 都有。新建的文件整个算加的。最多 24 KB，截断时最后一行是 `@@` |
-| `ts` | 时间 |
+| `ts_ms` | 时间 |
+| `is_error` | 工具结果是出错的；后台任务的通知失败了（第 6.7 节） |
+| `compaction` | 压缩的通知条目上：手动还是自动、压缩前后的 token 数、耗时（第 5.1 节） |
+| `api_error` | `api_error` 提示上的结构化原因（第 6.8 节） |
 | `source` | 在 agent 对话记录里的位置，排查问题用 |
 | `image` | `kind` 是 `image` 时：类型、大小、尺寸、`blob_id`。daemon 读得到图的内容时才有 `blob_id`，用 `GET /v1/blobs/{id}` 取（第 3.4 节） |
 | `attachments` | 用户的话带的文件（第 8.1 节）：`blob_id`、文件名、类型、大小。agent 收到的是路径和一段说明，daemon 认出来以后把说明从 `text` 里去掉。工具结果上则是 agent 用 `bonfire share` 发给手机的文件（`features.md` 第 4.4 节） |
@@ -622,7 +634,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `turn_id`、`rev` | `rev` 每次更新都变 |
 | `prompt` | 用户的那句话 |
 | `answer` | 最后一段回答文字（全文） |
-| `steps` | 按顺序的每一步：一段话一步；连续的工具调用合成一步，连续的思考也是。每步带种类、数量、条目范围、开始和结束时间（从上一步结束算起）。文字步骤带这段话（`text`，截到 4 KB，截过的话 `text_full_size` 是全文字节数，全文在条目里）；工具步骤带按种类的计数（`tools`） |
+| `steps` | 按顺序的每一步：一段话一步；连续的工具调用合成一步，连续的思考也是。每步带种类、数量、条目范围、开始和结束时间（从上一步结束算起）。文字步骤带这段话（`text`，截到 4 KB，截过的话 `text_full_size` 是全文字节数，全文在条目里）；工具步骤带按种类的计数（`tools`）；提示步骤（`notice`）的 `label` 是 `notice_kind`，`text` 同样截到 4 KB，压缩的带 `compaction`，模型报错的带 `api_error`（第 6.8 节） |
 | `edits` | 这一轮改过的文件，按第一次改的先后：路径、加减的行数。工具结果说成功了才算（被拒绝的不算），最多 200 个 |
 | `activity_kind`、`activity`、`activity_since_ms` | 这一轮还在跑时，agent 正在做什么：最近一个还没出结果的工具调用；没有的话是在想或在写（`activity_kind` 不设），从上一条条目算起 |
 | `stats` | 工具和思考的次数、总耗时 |
@@ -636,6 +648,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `shared` | 这一轮 agent 用 `bonfire share` 发给手机的文件，最多 20 个。每个带 `seq`：是哪一条工具结果带来的，App 据此把它放在那段过程后面 |
 | `started_at_ms`、`ended_at_ms` | 这一轮开始、结束的时间 |
 | `abandoned` | 对话回到了这一轮之前，它不再算进对话，客户端不显示（第 6.6 节）。`source_from` 是 hub 自己用的：这一轮从对话记录哪里开始 |
+| `digest` | 这一轮一行的简报，小模型写的（第 5.7 节）；还没有是空的 |
 
 截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB；待办工具（`tool_kind` 是待办）的输入到 32 KB，hub 要从里面读清单（第 5.6 节）。全文用请求 `ItemFullRequest{session, seq}` 取，应答是那条 `Item`。hub 没有存全文时，按条目的 `source` 向 daemon 要（`SourceItemFull{session, source}`，应答 `Item`），最多 1 MB。
 
@@ -651,10 +664,10 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
   3. 手里有实时输出的话，当前那份 `LiveTail`（第 6.4 节）；
   4. 之后实时推。
 - hub 的处理：
-  - `history` 不一致（对话记录被改写了，比如 rewind），或者 since_seq 比 hub 上最后一个 `seq` 还大：快照带 `rewritten: true`，客户端丢掉这个会话的本地缓存。
+  - 带了 `history`，而它和 hub 的不一致（对话记录被改写了，比如 rewind），或者 since_seq 比 hub 上最后一个 `seq` 还大：快照带 `rewritten: true`，客户端丢掉这个会话的本地缓存。不带 `history` 的不算改写。
   - 补发 `seq > since_seq` 的条目，每批最多 500 条、1 MB，最多 8 批。还没补完时最后一批带 `more_after: true`，客户端改用分页接口取，或者直接跳到最新一页。
   - 快照里的轮次：带了 since_seq 和 `history`、又没被改写时，只放 `seq_to > since_seq` 的轮次，加上被放弃的（第 6.6 节）。
-  - 不带 since_seq 或 `history` 的订阅（第一次打开会话页），和被改写的：快照照旧给最近 20 轮，条目从最新那一轮的第一条补起。
+  - 不带 since_seq 的订阅（第一次打开会话页），和被改写的：快照照旧给最近 20 轮，条目从最新那一轮的第一条补起。带 since_seq、不带 `history` 的：快照给最近 20 轮，条目从 since_seq 后面补。
   - App 断线重连后按这个续：since_seq 是本地轮次里最大的 `seq_to`，`history` 是上次快照的。原来每次都从零订阅，hub 每次重发 20 轮，慢的蜂窝网络上一次几百 KB 发不完、连接被断、重连再发（`ui-polish.md` F14）。
 - 实时推的每一批都是 `SessionItems{session, history, from_seq, to_seq, items}`：
   - `from_seq` 等于本地的最后一个 `seq` 加 1：直接接上。
@@ -685,10 +698,10 @@ agent 正在写、还没写进对话记录的那段话（三家都是一段写�
 
 比屏幕还长的一段，开头已经滚出屏幕：剩下的部分接在上一次读到的后面。
 
-- `LiveTail{session, turn_id, text, ts}`，每次推整段，后一份覆盖前一份。`turn_id` 是正在跑的那一轮。
+- `LiveTail{session, turn_id, text, ts_ms, suggestion}`，每次推整段，后一份覆盖前一份。`turn_id` 是正在跑的那一轮。
 - 最多 8 KB，太长只留结尾（正在写的是结尾）。
 - daemon 只在有人订阅了这个会话时读屏；agent 正在工作时才产生这份数据。
-- agent 停下来等人时，同一份 `LiveTail` 带上 `suggestion`：Claude 在空输入框里给出的灰色建议（下一句可以发什么），App 显示在输入框上方，点了直接发。新会话里「Try "…"」那种示例不算；输入框里有字、有对话框时没有。建议变了、没了都推一次，`text` 是空的。
+- agent 停下来等人时，同一份 `LiveTail` 带上 `suggestion`：Claude 在空输入框里给出的灰色建议（下一句可以发什么），App 显示在输入框上方，点了直接发。新会话里「Try "…"」那种示例不算；输入框里有字、有对话框时没有。建议变了、没了都推一次，`text` 是空的。hub 把建议截到 500 字。
 - 同一次读屏顺带看屏上的权限模式（Claude 的底栏「⏸ manual mode on」，Codex 最后一行「Permission selection requested: …」），和上次读到的不一样就随下一次 `ItemsReport` 的 `meta` 报上去：电脑上切了模式，手机不用等下一条消息就知道。
 
 开关：
@@ -742,16 +755,16 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
 
 | `action` | daemon 做什么 |
 | --- | --- |
-| `SEND_NOW` | 按 Ctrl+X Ctrl+S（Claude 的 `chat:sendNow`，同 Ctrl+Enter）：前台在跑的命令挪到后台，排队的消息马上交给模型，算这一轮的中途补充 |
-| `WITHDRAW` | 撤回 `queued` 里的第 `index` 条（`text` 是 hub 显示的那段，用来核对）。Claude 只能整队拉回，所以：<br>1. 从对话记录算出完整的排队（hub 只存前 500 字）；<br>2. 屏幕上输入框空着、有「Press up to edit queued messages」才继续，输入框里有字回 `refused`（`input_draft`），已经没有排队回 `not_found`；<br>3. 按上键，全部拉回输入框；<br>4. 一次按一下 Ctrl+U，每次读屏，删空就停。空输入框里的 Ctrl+U 是往上翻半页，不能多按；<br>5. 剩下的按原来的顺序重新排进去；<br>6. 撤回的那条整段回给 App，App 接在输入框已有的字后面 |
+| `QUEUE_ACTION_KIND_SEND_NOW` | 按 Ctrl+X Ctrl+S（Claude 的 `chat:sendNow`，同 Ctrl+Enter）：前台在跑的命令挪到后台，排队的消息马上交给模型，算这一轮的中途补充 |
+| `QUEUE_ACTION_KIND_WITHDRAW` | 撤回 `queued` 里的第 `index` 条（`text` 是 hub 显示的那段，用来核对）。Claude 只能整队拉回，所以：<br>1. 从对话记录算出完整的排队（hub 只存前 500 字）；<br>2. 屏幕上输入框空着、有「Press up to edit queued messages」才继续，输入框里有字回 `refused`（`input_draft`），已经没有排队回 `not_found`；<br>3. 按上键，全部拉回输入框；<br>4. 一次按一下 Ctrl+U，每次读屏，删空就停。空输入框里的 Ctrl+U 是往上翻半页，不能多按；<br>5. 剩下的按原来的顺序重新排进去；<br>6. 撤回的那条整段回给 App，App 接在输入框已有的字后面 |
 
 Codex、Pi（0.166、1.4 实测）：
 
 | | Codex | Pi |
 | --- | --- | --- |
 | 手机发的消息 | 回车是「引导」：马上交给 Codex，模型下一个工具调用后读到。屏上列在「Messages to be submitted after next tool call」下面 | 回车是「Steering:」，等这一轮的工具调用结束（Alt+Enter 是「Follow-up:」）。屏上只显示每条的第一行，太长截成「...」 |
-| `SEND_NOW` | 屏上有等着的引导才按 Esc（「press esc to interrupt and send immediately」）：打断这一轮，引导的消息作为新一轮马上发出。没有就回 `not_found`，什么都不按（这时 Esc 只会停下这一轮） | 屏上有排队才做；编辑框里有字回 `refused`（`input_draft`）。按 Esc：停下这一轮，排队的回到编辑框（`\n\n` 隔开）；等它停下、编辑框有字，回车发出。Pi 没有不打断就交出去的键 |
-| `WITHDRAW` | 不支持（`unsupported`）：引导的已经交给 Codex。Tab 排的（「Queued follow-up inputs」）能用 Shift+Left 拉回最后一条，但会顶掉输入框里的字，手机发的也不是这种 | 和 Claude 一样整队拉回（Alt+Up；Windows、WSL 上 Pi 绑的是 Alt+Q）、清空、其余排回去。完整的文字：daemon 记着最近 30 分钟往这个窗格打过的字（最多 20 条），和屏上每条的第一行对上。对不上的（电脑上打的、Follow-up）回 `invalid`，什么都不按：排回去会弄丢它 |
+| `QUEUE_ACTION_KIND_SEND_NOW` | 屏上有等着的引导才按 Esc（「press esc to interrupt and send immediately」）：打断这一轮，引导的消息作为新一轮马上发出。没有就回 `not_found`，什么都不按（这时 Esc 只会停下这一轮） | 屏上有排队才做；编辑框里有字回 `refused`（`input_draft`）。按 Esc：停下这一轮，排队的回到编辑框（`\n\n` 隔开）；等它停下、编辑框有字，回车发出。Pi 没有不打断就交出去的键 |
+| `QUEUE_ACTION_KIND_WITHDRAW` | 不支持（`unsupported`）：引导的已经交给 Codex。Tab 排的（「Queued follow-up inputs」）能用 Shift+Left 拉回最后一条，但会顶掉输入框里的字，手机发的也不是这种 | 和 Claude 一样整队拉回（Alt+Up；Windows、WSL 上 Pi 绑的是 Alt+Q）、清空、其余排回去。完整的文字：daemon 记着最近 30 分钟往这个窗格打过的字（最多 20 条），和屏上每条的第一行对上。对不上的（电脑上打的、Follow-up）回 `invalid`，什么都不按：排回去会弄丢它 |
 
 - Codex、Pi 的「排队中」是 App 自己显示的（发出后、还没出现在哪一轮里）。撤回时 `index` 是它在 App 自己那几条里的位置，`text` 是发出的原文。
 - 哪些能用，daemon 在 `AgentInfo.actions` 里说（第 11.1 节），App 按它显示菜单：`queue.send_now`、`queue.withdraw`。老的 daemon 不报，App 当作只有 Claude 能用这两项。
@@ -834,7 +847,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 - daemon 按报错原文分类（`agent.ClassifyAPIError`）。Claude 的来源有两种：重试时的 `system` `api_error` 记录（只报第一次和最后一次，最后一次 `gave_up`）；放弃以后写的那条回答（`isApiErrorMessage`），以前当成回答显示（一大段 JSON），现在报成 `api_error` 提示。
 - hub 把一轮里连着的几次报错合成一步：`count` 是次数，`api_error` 和正文是最后一次的。
 - 客户端显示成卡片：一句白话原因，「临时故障」或「要处理」，一句怎么办；原文点开才看。最新一轮的最后一步是这张卡、agent 已经放弃、而且是临时故障时，给「重试」：发一句「继续」。
-- Codex、Pi 的报错还是普通提示。
+- Pi 的报错（`stopReason: error`）也报成 `api_error` 提示，但不带结构化的 `api_error`：分不了类，没有「重试」。Codex 的报错还是普通提示。
 
 ## 7. 交互
 
@@ -845,14 +858,16 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | 字段 | 说明 |
 | --- | --- |
 | `id` | 由 daemon 确定性地生成：同一件事重报多次，id 也相同 |
-| `session_id` | |
-| `kind` | `question`（提问）、`plan`（计划审批）、`permission`（权限）、`dialog`（读屏解析出来的终端对话框） |
-| `via` | `hook`、`screen` 或 `transcript`（等在对话记录里的提问，第 7.3 节），只给排查问题用，客户端不按它分支 |
+| `session` | `SessionRef` |
+| `content` | 种类，是个 `oneof`：`question`（提问）、`plan`（计划审批）、`permission`（权限）、`dialog`（读屏解析出来的终端对话框）。下文说的「`kind`」就是它 |
+| `via` | `hook`、`screen` 或 `transcript`（等在对话记录里的提问，第 7.3 节）；枚举里还有 `extension`，现在没有谁报。客户端不按它分支；hub 按它分：只有 `hook` 的卡片会在没人能答时交回终端（第 11.3 节）、被「回到电脑」交回（第 9.4 节） |
 | `state` | `pending`、`resolved`、`expired`、`cancelled`、`handed_back`（交回终端了） |
-| `created_at`、`expires_at` | |
+| `created_at_ms`、`expires_at_ms` | |
 | `title` | 一行摘要，列表和通知用 |
 | `resolved_by` | 设备 id、设备名、时间。在电脑上答的，设备 id 是 `local` |
 | `resolution` | 最后生效的那个回答 |
+| `handled_by` | Worker 的卡片先交给它的 Leader：这时是 Leader 的会话；空：等用户（第 11.12 节） |
+| `rev` | `fleet` 的版本号 |
 
 按 `kind` 不同，还带下面的内容：
 
@@ -861,15 +876,15 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `question` | `questions[]`，每题有 `header`、`question`、`multi_select`、`options[]`（`label`、`description`、`preview`）。`preview` 是选了它是什么样子，agent 自己画的等宽文字（比如 ASCII 线框图），按原样显示、不折行；没有是空的（2026-11-03） |
 | `plan` | `plan_markdown` |
 | `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`；`note` 写明放行什么，卡片原样显示；`agent_label` 是 agent 自己的说法。agent 不说时为空，比如 Claude 的「本会话」） |
-| `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示） |
+| `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`：空，或者 `type_something`，选了要打字）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示） |
 
 ### 7.2 回答
 
-`ResolveInteraction{id, resolution, request_id}`。`resolution` 是下面的一种：
+`ResolveInteraction{interaction_id, resolution, request_id}`。`resolution` 是下面的一种：
 
 | 种类 | 内容 |
 | --- | --- |
-| `answers` | 每题选中的 label（多选可以选多个），或者自己填的文字 |
+| `answers` | 每题一个 `Answer`，按 `question`（问题原文）对上：选中的 label（`selected`，多选可以选多个），和自己填的文字（`text`，可以和选项一起给） |
 | `plan` | `approve`；批准时带 `mode`（自动执行 / 自动接受编辑 / 逐个确认；还有跳过所有权限确认，只在 agent 启动时就跳过了权限确认才管用）；打回时带 `feedback` |
 | `permission` | `allow`；`scope`（`once` / `session` / `always`：`always` 是以后的会话也算，agent 记成规则）；拒绝时可以带 `message`（理由） |
 | `dialog` | `option_key`；选的是输入框时带 `text`；还有当时看到的 `rev` |
@@ -880,7 +895,10 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 - 成功：hub 把交互标为 `resolved`，通过 `fleet` 推给所有端。其它端收到以后立刻收起卡片，显示「已在 某设备 上回答：允许」。
 - `already_resolved`：别的端先答了。`detail` 里带 `resolved_by` 和 `resolution`。
 - `prompt_changed`：`dialog` 的 `rev` 和 daemon 按键前重读屏幕算出来的不一致，什么都没按。hub 按当前屏幕再建一张新卡。
-- `expired`：交互已经过期，或者已经交回终端了。
+- `expired`：交互已经不在等了：过期、交回终端、取消了。
+- `not_found`：没有这张卡片；`env_offline`：那台机器不在线。
+- 同一个 `request_id` 重发（第一次已经生效）：直接回成功。
+- daemon 回 `prompt_changed`、`expired`、`not_found`：hub 把卡片标成 `expired`，新卡片由 daemon 再报。daemon 回别的错（比如 `refused`、`invalid`）：卡片回到 `pending`，清掉 `resolved_by`、`resolution`，可以再答。
 
 **谁先答算谁的**：hub 按交互 id 做一次比较并交换（compare-and-swap），只有第一个回答生效，并转给 daemon。daemon 那边同一个交互也只执行一次。
 
@@ -1010,7 +1028,9 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `none` | 什么都没打，原因见 `refusal` |
 | `unknown` | 打字途中出错，可能已经到了（错误带 `in_flight`）。同一个 `client_msg_id` 再发也只回同样的错误，不会打第二遍 |
 
-电脑上的本机配置关掉了发消息（`[policy] disable_send`，`deploy.md` 第 2.4 节）时回 `forbidden`；会话不存在回 `not_found`。
+电脑上的本机配置关掉了发消息（`[policy] disable_send`，`deploy.md` 第 2.4 节）时回 `forbidden`；会话不存在回 `not_found`；没有字也没有附件回 `invalid`。
+
+`disable_send` 管的是所有往终端里打字的请求，都回 `forbidden`：发消息、`SendKeys`、排队操作（第 6.5 节）、从这里重来（第 6.6 节）、停后台任务（第 6.7 节）、回答异步提问（第 7.3 节）、改设置、读会话的模型列表、压缩、结束会话（第 8.3 节）；插件的环境还有 `MoveCard`（第 11.11 节）。`Interrupt` 不管。
 
 `refusal`（拒绝原因）：
 
@@ -1023,7 +1043,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `env_offline` | 那台机器的环境不在线 | |
 | `busy` | agent 正在工作（只有第 8.3 节的请求会回） | |
 | `not_confirmed` | 按了键，屏上没看到该有的变化（第 8.3 节） | |
-| `pinned` | 这个设置被电脑上定死了，改了也不生效：Claude 的强度被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 定住（第 8.3 节） | `message` 里写是哪个变量、什么值 |
+| `pinned` | 这个设置被电脑上定死了，改了也不生效：Claude 的强度被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 定住（第 8.3 节） | `Error.message` 里写是哪个变量、什么值 |
 | `open_elsewhere` | 要恢复的会话已经在好几个窗格里开着，或者开着却要换启动参数恢复（第 8.3 节） | |
 
 带图的消息：Claude、Codex 把贴进去的图片路径换成附件要一会儿，回车有时被吃掉。daemon 发完 2 秒再读一次屏，输入框里还是刚发的那段字（去掉「[Image #1]」这样的标记，不管怎么折行），就再按一次回车；是别的字（电脑上有人在打）就不动（`ui-research.md` R18）。
@@ -1035,14 +1055,14 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 `FetchFile{session, path}`：回答里提到的图片、视频、PDF（`features.md` 第 4.4 节）。图片在回答出现在屏幕上时取，视频和 PDF 在用户点了「查看」时取；App 记住取到的结果，同一个路径不重复问。hub 转给 daemon；应答是 `Attachment`，再用 `GET /v1/blobs/{id}` 取。owner、limited 设备能用。
 
 - `path` 照回答里写的给：绝对路径，`~/` 开头，或者相对会话目录。
-- daemon 只认对话记录里原样出现过的路径（Windows 路径按 JSON 里转义过的样子也找一遍），只认图片、视频、PDF，500 MB 以内。不符合回 `forbidden`；文件不在了回 `not_found`。
+- daemon 只认对话记录里原样出现过的路径（Windows 路径按 JSON 里转义过的样子也找一遍），只认图片、视频、PDF。路径没出现过、不是这几种回 `forbidden`；超过 500 MB、不是普通文件、`path` 是空的回 `invalid`；文件不在了回 `not_found`。
 
 ### 8.2 按键和中断
 
 - `SendKeys{session, keys[], text}`：键名用统一的写法，比如 `esc`、`enter`、`up`、`ctrl+c`。
 - `Interrupt{session}`：发 agent 对应的中断键。三家的中断键都是 Esc，对话框、提问在屏幕上时会把它们一起取消：这个会话有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
 
-这两种都不检查草稿，只做窗格身份校验（`architecture.md` 第 8.5 节的第 1 项）。都回 `Ok`。
+这两种都不检查草稿，只做窗格身份校验（`architecture.md` 第 8.5 节的第 1 项）。都回 `Ok`。`[policy] disable_send` 时 `SendKeys` 回 `forbidden`，`Interrupt` 照常。
 
 读屏：`ReadScreen{session, lines, recent, ansi}`，应答 `Screen{text, host_status}`。读一次窗格的屏幕：`recent` 连回滚区一起，`ansi` 带颜色。命令行 `bonfire screen` 用；App 看终端走第 9 节的终端流。agent 不在运行回 `refused`（`session_offline`）。
 
@@ -1061,11 +1081,11 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
 | `EndSession{session, close_pane}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, model, effort, permission_mode, attachments}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节）。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
-  - 三个值都只能是 120 字以内、不带空白和控制字符的词，否则回 `invalid`。
+  - 三个值都只能是 120 字节以内、不带空格和 ASCII 控制字符的词，否则回 `invalid`。
 - 首条消息带文件（2026-11-04）：`StartSession{attachments}`，文件先用 `POST /v1/uploads?env=…` 传上去（第 3.4 节）。daemon 把它们放在收件箱的暂存目录 `inbox/new/<blob id>/`；agent 就绪、要发首条消息时挪进这个会话的收件箱，再和 `prompt` 一起照 `SendMessage{attachments}` 发（`features.md` 第 4.2 节）。`blob_id` 不对回 `invalid`。暂存目录里没用上的文件和收件箱一样 7 天后删。
 - 恢复已结束的会话：也用 `StartSession`。用户在电脑上自己开的会话没有启动配置，`launcher` 留空时 daemon 按会话 id 前面的 agent 用它的第一个启动配置；带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`；daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 在新窗格里接着原来那条会话，会话 id 不变，所以它在原来的页上复活。
   - 恢复之前 daemon 先现看一遍 herdr（`ui-research.md` R18）：这个会话已经在一个窗格里开着（比如刚在电脑上开的），就不再开第二份，直接回那个会话的摘要，App 接着往那里发；开在好几个窗格里、或者要带别的模型、强度、权限恢复，回 `refused`、`open_elsewhere`。两份 agent 写同一个对话记录会互相盖掉。
@@ -1163,6 +1183,8 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 3. `focus` 为真时，hub 向 daemon 发请求 `FocusSession{session}`（应答 `Ok`）。daemon 先校验窗格身份（`architecture.md` 第 8.5 节的第 1 项），再调 herdr 的 `pane.focus`：herdr 切到窗格所在的工作区和标签页，把那个标签页记成看过。成功后 `focused` 为真；daemon 失败时，整个请求回那个错误，前两步照样做了。
 
 机器离线时回 `env_offline`，什么都不做。
+
+另外 hub 给发请求的设备记 30 分钟的「在电脑前」：这期间不给它推「做完了」（第 13.2 节），也不给它开实时活动（第 13.5 节）。过了 1 分钟以后 App 再回到前台，就提前结束。
 
 ### 9.5 让电脑现在更新
 
@@ -1283,7 +1305,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | 事件 | 说明 |
 | --- | --- |
 | `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）、就绪检查的结果（`setup`，第 5.8 节）。`offline` 是 hub 在机器断线时自己标的 |
-| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`、任务 emoji（`emoji`，第 5.2 节）、仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）。列表一变就推，另外每 10 秒兜底推一次 |
+| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`、任务 emoji（`emoji`，第 5.2 节）、仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）、简报（`digest_brief`、`turn_digest`、`turn_digest_seq`，第 5.7 节）；插件还报 `group`、`subgroup`、`board_column` 和 `forget`（第 11.11 节）。列表一变就推，另外每 10 秒兜底推一次 |
 | `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
@@ -1333,6 +1355,8 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
   - 环境 daemon 上报的事件原样转给 hub；`env_id` 不是它自己的，丢掉。
   - 环境在睡：请求回 `env_offline`。
 - 环境 daemon 只在 Windows 上的 daemon 连着 hub 时运行，断线就结束，重连后再拉起。
+- Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
+- 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）：Windows 上的 daemon 只转 `env_id` 是这个环境自己的，别的回 `forbidden`；插件发的一律 `forbidden`。
 - 环境 daemon 结束时，Windows 上的 daemon 替它告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。
 
 ### 11.5 终端流
@@ -1388,7 +1412,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 | --- | --- | --- |
 | `LinkMachine` | 机器变了（上下线、名字、build、用量），或进出范围 | 汇聚 hub 照抄名字、在线、版本、build、系统、`usage`、`latest_build`、`updates_itself`。`gone` 为真：删掉这台机器连同它的环境、会话、条目、交互 |
 | `EnvUpdate{machine_id, env}` | 环境变了 | 同第 11.2 节 |
-| `SessionsReport{machine_id, env_id, sessions[]}` | 这个环境的会话有变化，只在列表和上次发的不一样时发 | 列出远端 hub 上这个环境的**全部**会话，已结束的也在，`host_status` 是 `not_running`。不在列表里的，汇聚 hub 当成没了（第 11.2 节的规则）。`DaemonSession` 另带 `settings`（`SessionMeta`：模型、强度、权限模式、能选的强度、上下文、窗口，`cost_usd` 是总数）、`seen_at_ms`、`account_id`，汇聚 hub 照抄；已读时间取两边较晚的。任务 emoji 也照抄：`emoji` 是远端的 `agent_emoji`，`user_emoji` 是远端用户选的（没选是空，第 5.2 节） |
+| `SessionsReport{machine_id, env_id, sessions[]}` | 这个环境的会话有变化，只在列表和上次发的不一样时发 | 列出远端 hub 上这个环境的**全部**会话，已结束的也在，`host_status` 是 `not_running`。不在列表里的，汇聚 hub 当成没了（第 11.2 节的规则）。`DaemonSession` 另带 `settings`（`SessionMeta`：模型、强度、权限模式、能选的强度、上下文、窗口，`cost_usd` 是总数）、`seen_at_ms`、`account_id`，汇聚 hub 照抄；已读时间取两边较晚的。任务 emoji 也照抄：`emoji` 是远端的 `agent_emoji`，`user_emoji` 是远端用户选的（没选是空，第 5.2 节）；名字同样：`title` 是远端的 `agent_title`，`user_title` 是远端用户起的（第 5.5 节）。简报照抄：`digest_brief` 是远端的 `brief`（第 5.7 节）。`group`、`subgroup`、`board_column` 照转 |
 | `ItemsReport{machine_id, …}` | 远端 hub 存下新条目以后 | 见下面「条目」。不带 `meta` |
 | `InteractionOpened` | 卡片变成待处理 | 同第 11.3 节。汇聚 hub 不替它交回终端（远端 hub 已经按 `LinkState` 判断过） |
 | `InteractionClosed{machine_id, interaction_id, reason, resolved_by, resolution}` | 卡片不再待处理 | `reason` 按远端的状态：已回答 `resolved`（电脑上答的是 `answered_locally`）、`handed_back`、`expired`，其它 `session_gone`。汇聚 hub 上还待处理的，照抄 `resolved_by`、`resolution` |
@@ -1408,7 +1432,8 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 **汇聚 hub 发的**：
 
 - 请求：客户端对串联机器发的请求，原样转过去（去掉 id 前缀）。远端 hub 像自己的 App 发来的一样处理：发消息按 `client_msg_id` 去重、一个会话一条条来；排队操作和从这里重来用同一把锁；`ResolveInteraction` 再比较并交换一次，回 `already_resolved` 时带着远端那边的回答。都先查范围，范围外的回 `forbidden`。
-  - 发消息、按键、中断、会话设置、压缩、列命令/文件/改动/模型/启动配置、读屏、看电脑上的文件、`SourceItemFull`：交给那台机器。
+  - 发消息、按键、中断、会话设置、压缩、列命令/文件/改动/模型/启动配置、读屏、看电脑上的文件、`SourceItemFull`、`MoveCard`（不分链路的范围）：交给那台机器。
+  - `StopBackgroundTask` 现在不经过链路，远端 hub 回 `unsupported`。
   - 新建会话、结束会话、`FocusSession`、`TunnelOpen`、`UpdateMachine`、终端接管：只有 owner 范围的链路能发（`-limited` 的回 `forbidden`）。`UpdateMachine` 代替 `UpdateDaemon`（那个不带机器 id）。
   - `MarkSeen`：汇聚 hub 上标为已看时也转过去。
   - `SetSessionEmoji`、`SetSessionTitle`：汇聚 hub 先转过去，远端存好了再改自己的（第 5.2、5.5 节）。人设图不经过链路，各 hub 各有各的（第 5.3 节）。
@@ -1420,7 +1445,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 
 **传输**：`wss://…/v1/hublink` 可以直连，也可以跑在 tailcat 隧道转发出来的本地端口上（`architecture.md` 第 11.2 节）：汇聚 hub 运行 `tailcat forward <地址> 0:<端口>`，从它 stderr 的 `# forwarding 127.0.0.1:<本地端口> -> remote …` 读出端口，连 `wss://127.0.0.1:<本地端口>/v1/hublink`，按 `pin` 认证书。隧道只是载体，这套信封协议本身不变。
 
-只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、三个新消息（信封 720–722）、上面列的字段（50–53 号）。
+只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、三个新消息（信封 720–722）、上面列的字段（50–54 号：各消息的 `machine_id` 50，`InteractionClosed` 的 `resolved_by`、`resolution` 51、52，`DaemonSession` 的 `settings`、`seen_at_ms`、`account_id`、`user_emoji`、`user_title` 50–54；`Machine.hub_id`、`hub_name` 50、51）。`DaemonSession` 的 55–57 是简报（第 5.7 节），不只用在链路上。
 
 ### 11.8 文件
 
@@ -1610,7 +1635,7 @@ daemon 启动 agent 时：
 ```jsonc
 // 请求
 {"kind":"hook","agent":"claude","event":"PermissionRequest",
- "launch":"<BONFIRE_LAUNCH>","attempt":"<hook 进程自己生成的 id>","resume":false,
+ "launch":"<BONFIRE_LAUNCH>","pane":"<HERDR_PANE_ID>","attempt":"<hook 进程自己生成的 id>","resume":false,
  "input":{ /* agent 传给 hook 的原始 stdin */ }}
 
 // 应答：output 原样打到 stdout，然后按 exit_code 退出
@@ -1628,7 +1653,9 @@ daemon 启动 agent 时：
 
 ### 12.3 命令行
 
-`bonfire warp`、`bonfire update` 也走这个 socket，`kind` 是对应的命令名。具体命令见 `architecture.md`。
+`bonfire warp`、`bonfire update`、`bonfire team` 也走这个 socket，`kind` 是对应的命令名（daemon 认 `hook`、`update`、`warp`、`team` 四种）。具体命令见 `architecture.md`。
+
+不走 socket 的：`bonfire doctor` 自己在本机查（第 5.8 节）；`bonfire share` 把文件放进 `~/.bonfire/shared/`、打一行标记（第 11.8 节）；`bonfire keeper` 像 App 一样连 hub 发 `AskKeeper`（第 5.7 节）。
 
 `bonfire update`（`architecture.md` 第 14.2 节）：请求 `{"kind":"update"}`，应答 `{"message":"…","error":"…"}`。daemon 马上向 hub 查一次、有新的就换上，`message` 说结果；没配对 hub 时 `error` 是「not paired with a hub」。
 
@@ -1654,7 +1681,7 @@ daemon 启动 agent 时：
 
 `{"kind":"team","launch":"<BONFIRE_LAUNCH>","pane":"<HERDR_PANE_ID>","op":{ /* TeamRequest 的 op，protojson */ }}`，应答 `{"reply":{ /* TeamReply，protojson */ },"error":"…"}`。
 
-- daemon 用 `launch` 认 Bonfire 启动的会话，没有时按 `pane` 找那个窗格里的会话；都认不出回 `error`。
+- daemon 用 `launch` 认 Bonfire 启动的会话，没有时按 `pane` 找那个窗格里的会话；都认不出回 `error`。本机配置 `[team] disable` 时直接回 `error`，不发给 hub。
 - 命令行把应答打成 JSON（`--json`）或几行字（默认），给 agent 读。
 - `answer` 要先知道卡片是哪种才能把回答的字变成 `Resolution`：命令行先发一次 `status`，在 `members[].open` 里按 id 或 id 开头找到卡片，再发 `answer`。
 - 等的时间：`wait` 的应答最多等 `timeout_s`（不填或超过 600 按 600）再加 15 秒；别的请求 15 秒。
@@ -1688,7 +1715,7 @@ daemon 启动 agent 时：
 | --- | --- |
 | `needs_you` | 卡片变成待处理时立即推。一个会话在手机上只挂一条：这个会话已经有一条推出去、还没撤的，新卡片不再推。<br>有一台能回答的设备正在前台开着这个会话的页面时先不推：人已经看到了。没人开着这一页满 60 秒、卡片还在等，再推（`ui-research.md` R5） |
 | `dismiss` | 会话没有待处理的卡片了，撤掉它那一条（`ix` 是当初推的那张卡片）。在电脑上答掉的，等 3 秒再撤：读屏来的对话框一变（换到下一题、多打一个字）就是一张新卡片，3 秒内同一个会话又有新卡片，就当作同一件事，通知留着、不重推。会话里还有别的卡片时，挂着通知的那张在手机或别的设备上答掉了，撤掉它、给下一张推一条 |
-| `turn_done` | 一轮结束后等 60 秒。这期间有人看过（`seen_at` 不早于结束时间）、又开始干活、或者又结束了一轮，就不推。<br>推之前问那台电脑键盘鼠标多久没动（第 11.9 节）：2 分钟内动过、而且是这一轮开始 15 秒以后动的，算电脑前有人，不推；设备偏好开了 `push_at_computer` 的照推 |
+| `turn_done` | 一轮结束后等 60 秒。这期间有人看过（`seen_at` 不早于结束时间）、又开始干活、或者又结束了一轮，就不推。<br>推之前问那台电脑键盘鼠标多久没动（第 11.9 节）：2 分钟内动过、而且是这一轮开始 15 秒以后动的，算电脑前有人，不推；设备偏好开了 `push_at_computer` 的照推；点过「回到电脑」、还在 30 分钟静音期的设备不推（第 9.4 节）。<br>按首页规则也不推：队伍里的会话；静音的、插件看板上的只在等你时推（第 5.7 节） |
 
 ### 13.3 推送内容
 

@@ -298,6 +298,12 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		}
 		r, err := h.updateMachine(b.UpdateMachine)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_UpdateStarted{UpdateStarted: r}}, err)
+	case *pb.Envelope_CreateInvite:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not add machines or devices")
+		}
+		r, err := h.createInvite(c.dev, b.CreateInvite)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_Invite{Invite: r}}, err)
 	case *pb.Envelope_RegisterPush:
 		return okReply(h.registerPush(c.dev, b.RegisterPush))
 	case *pb.Envelope_UnregisterPush:
@@ -353,6 +359,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs}
+	if h.address() != nil {
+		caps = append(caps, protocol.CapInvites)
+	}
 	if h.liveActivitySender() != nil {
 		caps = append(caps, protocol.CapLiveActivity)
 	}

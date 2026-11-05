@@ -57,6 +57,8 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/personas/{family}", s.personaPut)
 	mux.HandleFunc("DELETE /v1/personas/{family}", s.personaDelete)
 	mux.HandleFunc("GET /v1/personas/{family}", s.personaGet)
+	mux.HandleFunc("GET /v1/install/{code}", s.installScript)
+	mux.HandleFunc("GET /v1/install/{code}/bonfire/{platform}", s.installPackage)
 	return mux
 }
 

@@ -110,6 +110,8 @@ type Hub struct {
 	attn  map[string]*attnState
 	rules *pb.AttentionRules
 	kept  map[string]int64
+	// The hub's address for invites and install scripts (invite.go).
+	inv invites
 }
 
 type quiet struct{ since, until time.Time }

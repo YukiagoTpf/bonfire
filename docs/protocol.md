@@ -1226,7 +1226,7 @@ curl -fsSL https://hub.example.com:8443/v1/install/<码> | sh
 Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`）：
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex (New-Object Net.WebClient).DownloadString('https://hub.example.com:8443/v1/install/<码>.ps1')
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex ((New-Object Net.WebClient).DownloadString('https://hub.example.com:8443/v1/install/<码>.ps1'))
 ```
 
 - 自签证书的 hub：前面多一段 `ServerCertificateValidationCallback`，只认证书 DER 的 SHA-256 等于指纹的（同第 13.1 节的 `pin`）。脚本里的下载也在这个会话里，用同一个回调。

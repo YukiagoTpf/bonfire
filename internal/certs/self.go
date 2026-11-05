@@ -4,9 +4,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -108,6 +110,19 @@ func (s *Self) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 }
 
 // Pin is what clients check the certificate by.
+func (s *Self) PublicKeyPin() string {
+	if s.cert == nil || len(s.cert.Certificate) == 0 {
+		return ""
+	}
+	c, err := x509.ParseCertificate(s.cert.Certificate[0])
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(c.RawSubjectPublicKeyInfo)
+	return "sha256//" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// Pin is the certificate's pin, sha256:<hex of the DER's SHA-256>.
 func (s *Self) Pin() string {
 	if s.cert == nil || len(s.cert.Certificate) == 0 {
 		return ""

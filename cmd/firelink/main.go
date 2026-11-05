@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -44,7 +43,7 @@ or FIRELINK_CONFIG). FIRELINK_LOG=debug for verbose logs.
 `
 
 // pairCodeTTL is how long a pairing code works (docs/architecture.md §13.3).
-const pairCodeTTL = 10 * time.Minute
+const pairCodeTTL = hub.InviteTTL
 
 func main() {
 	// -config may also come before the command.
@@ -217,6 +216,15 @@ func serveCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.URL != "" {
+		addr, err := hubAddress(cfg)
+		if err == nil {
+			err = h.SetAddress(addr)
+		}
+		if err != nil {
+			log.Warn("adding machines and devices from the app is off", "err", err)
+		}
+	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
@@ -304,28 +312,41 @@ func kindleCmd(args []string) error {
 		return err
 	}
 	// A self-signed hub: clients trust its certificate by the pin.
-	pinArg, pinParam := "", ""
-	if cfg.TLS.Mode == "self" {
-		c, err := selfCert(cfg)
-		if err != nil {
-			return err
-		}
-		pinArg, pinParam = " -pin "+c.Pin(), "&pin="+c.Pin()
+	addr, err := hubAddress(cfg)
+	if err != nil {
+		return err
 	}
+	inv := hub.InviteFor(addr, role, code, time.Now().Add(pairCodeTTL))
 	fmt.Printf("Pairing code for %q (%s), valid for %v and once:\n\n", pos[1], pairing.RoleName(role), pairCodeTTL)
 	if role == pb.DeviceRole_DEVICE_ROLE_MACHINE {
-		fmt.Printf("  bonfire kindle%s %s %s\n", pinArg, cfg.URL, code)
+		if addr.Check() == nil {
+			fmt.Printf("On a new machine, one command downloads bonfire from this hub, pairs and installs it.\nmacOS, Linux:\n\n  %s\n\nWindows (in PowerShell):\n\n  %s\n\nWith bonfire there already:\n\n", inv.InstallSh, inv.InstallPs1)
+		}
+		fmt.Printf("  %s\n", inv.Cli)
 		return nil
 	}
-	link := fmt.Sprintf("bonfire://kindle?hub=%s&code=%s%s", url.QueryEscape(cfg.URL), code, pinParam)
 	fmt.Println("Scan with the app:")
 	fmt.Println()
-	if qr, err := qrText(link); err == nil {
+	if qr, err := qrText(inv.Link); err == nil {
 		fmt.Print(qr)
 		fmt.Println()
 	}
-	fmt.Printf("  %s\n\nor for the command-line client:\n\n  bonfire kindle -device%s %s %s\n", link, pinArg, cfg.URL, code)
+	fmt.Printf("  %s\n\nor for the command-line client:\n\n  %s\n", inv.Link, inv.Cli)
 	return nil
+}
+
+// hubAddress is how machines and devices reach the hub: its url, and for
+// a self-signed hub the pins of its certificate.
+func hubAddress(cfg *Config) (hub.Address, error) {
+	a := hub.Address{URL: cfg.URL}
+	if cfg.TLS.Mode == "self" {
+		c, err := selfCert(cfg)
+		if err != nil {
+			return a, err
+		}
+		a.Pin, a.KeyPin = c.Pin(), c.PublicKeyPin()
+	}
+	return a, nil
 }
 
 // releaseCmd publishes the bonfire builds `make dist` made, checked

@@ -30,6 +30,9 @@ const (
 	// SessionSummary.brief and attention, Turn.digest, SetSessionMuted,
 	// ArchiveSession, AttentionRules.
 	CapBriefs = "briefs"
+	// The hub makes pairing codes for owners (§9.7): CreateInvite, and the
+	// install scripts over HTTP.
+	CapInvites = "invites"
 )
 
 // What clients may do in an environment whose host is not herdr: a

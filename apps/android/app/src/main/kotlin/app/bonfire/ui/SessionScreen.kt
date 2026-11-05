@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,7 +48,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
@@ -55,6 +56,8 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -201,8 +204,9 @@ fun SessionScreen(
     val continued = summary?.continued_by?.takeIf { it.isNotEmpty() }?.let { "${ref.machine_id}/${ref.env_id}/$it" }
     var menu by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
-    var changes by remember { mutableStateOf(false) }
-    if (changes) ChangesDialog(model) { changes = false }
+    // The tab under the gauges (docs/layout.md §10.3), and a bump to open the usage sheet.
+    var tab by remember(hub.account.hubId, key) { mutableStateOf(SessionTab.CHAT) }
+    var openUsage by remember { mutableStateOf(0) }
     // The page's one line of feedback, above the box: what runs, went through, or failed (docs/ui-polish.md §5).
     val feedback = remember(hub.account.hubId, key) { Feedback() }
     // The page could not follow the session: said on the line while it lasts.
@@ -339,10 +343,6 @@ fun SessionScreen(
                             text = { Text("回到电脑") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },
                             onClick = { menu = false; returnToComputer() },
                         )
-                        if (!ended && caps.files) DropdownMenuItem(
-                            text = { Text("改动") }, leadingIcon = { Icon(Icons.Rounded.Difference, null) },
-                            onClick = { menu = false; changes = true },
-                        )
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if (resumeCommand != null) DropdownMenuItem(
                             text = { Text("复制恢复命令") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
@@ -372,25 +372,35 @@ fun SessionScreen(
                     else feedback.failed("会话没结束：$err。可以再试，或者在电脑上退出 agent", retry = { confirmEnd = true }, retryLabel = "再结束一次")
                 }
             }
-            AlertDialog(
-                onDismissRequest = { confirmEnd = false },
-                title = { Text("结束会话？") },
-                text = { Text("agent 会正常退出，对话留在已结束里，可以再恢复") },
-                confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        DangerButton("结束", { end(false) })
-                        DangerButton("结束并关窗格", { end(true) })
-                    }
-                },
-                dismissButton = { TextButton({ confirmEnd = false }) { Text("取消") } },
+            EndSessionDialog(::end, onDismiss = { confirmEnd = false })
+        }
+        // Unfolded wide enough, the plan and the edits stay in a column on the right; else they are tabs.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val side = maxWidth >= SideColumnFrom
+        val files = !ended && caps.files
+        val tabs = if (side) listOf(SessionTab.CHAT) else sessionTabs(summary, files)
+        val shown = if (tab in tabs) tab else SessionTab.CHAT
+        Column(Modifier.fillMaxSize()) {
+        summary?.let { s ->
+            SessionGauges(
+                s, Modifier.padding(bottom = Space.s),
+                onContext = { openUsage++ },
+                onPlan = if (!side && SessionTab.PLAN in tabs) ({ tab = SessionTab.PLAN }) else null,
+                onEdits = if (!side && files) ({ tab = SessionTab.EDITS }) else null,
             )
         }
+        SessionTabs(tabs, shown, { tab = it })
+        Row(Modifier.weight(1f).fillMaxWidth()) {
         Box(
             // A tap on the page, off any control, puts the keyboard away.
-            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = { focus.clearFocus(); keyboard?.hide() }) },
+            Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) { detectTapGestures(onTap = { focus.clearFocus(); keyboard?.hide() }) },
             contentAlignment = Alignment.TopCenter,
         ) {
-            TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
+            when (shown) {
+            // The gauge above says how far it is (docs/ui-guidelines.md 0.4).
+            SessionTab.PLAN -> PlanList(summary?.todos.orEmpty(), Modifier.widthIn(max = ReadableWidth))
+            SessionTab.EDITS -> ChangesPane(model, Modifier.widthIn(max = ReadableWidth))
+            SessionTab.CHAT -> TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
                 // Claude's queue shows in its transcript; Codex's and Pi's only in the app (pending). Either is
                 // worked where the agent allows.
@@ -401,6 +411,15 @@ fun SessionScreen(
                 rewindsCode = "rewind.code" in actions,
                 onRetry = if (canRetry) ({ retry() }) else null,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
+            }
+        }
+        val todos = summary?.todos.orEmpty()
+        if (side && (todos.isNotEmpty() || files)) {
+            VerticalDivider(color = p.separator)
+            SideColumn(model, todos, files, Modifier.width(SideColumnWidth).fillMaxHeight())
+        }
+        }
+        }
         }
         // The accounts of the session's agent on its computer.
         val usage = summary?.let { s -> hub.fleet.machines[ref.machine_id]?.usage?.firstOrNull { it.agent == s.agent } }
@@ -413,9 +432,27 @@ fun SessionScreen(
         }
         Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended,
             asking = cards.any { it.question != null }, session = summary, usage = usage,
-            suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true, caps = caps)
+            suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true, caps = caps, openUsage = openUsage)
     }
     }
+    }
+}
+
+/** From this width of the session's pane the plan and the edits stay on the right (docs/layout.md §10.3). */
+private val SideColumnFrom = 640.dp
+private val SideColumnWidth = 300.dp
+
+/** Unfolded: the plan on top, the edits below it, without tabs. */
+@Composable
+private fun SideColumn(model: SessionModel, todos: List<bonfire.v1.TodoItem>, files: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        if (todos.isNotEmpty()) {
+            PlanList(todos, if (files) Modifier.weight(1f, fill = false).heightIn(max = 360.dp) else Modifier.weight(1f), header = true)
+        }
+        if (files) {
+            if (todos.isNotEmpty()) HorizontalDivider(color = palette.separator)
+            ChangesPane(model, Modifier.weight(1f))
+        }
     }
 }
 
@@ -642,6 +679,7 @@ private fun Composer(
     // The starting page's box had the keyboard: this one takes it.
     focusFirst: Boolean = false,
     caps: EnvCaps = EnvCaps.ALL,
+    openUsage: Int = 0,
 ) {
     val p = palette
     val currentText by rememberUpdatedState(text)
@@ -777,7 +815,7 @@ private fun Composer(
                 ControlBar(
                     session, usage, model,
                     Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally).padding(bottom = Space.xs),
-                    taskStop, canChange = caps.options,
+                    taskStop, canChange = caps.options, openUsage = openUsage,
                 )
             }
             // Nothing can be typed here: at most the key that stops the agent (docs/protocol.md §11.11).

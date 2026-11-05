@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -58,8 +58,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import app.bonfire.data.SessionModel
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Motion
@@ -171,11 +169,12 @@ private fun DiffLine(l: String) {
 
 /**
  * What the session's directory changed, as git sees it: the files, then
- * each one's diff (docs/features.md §3.6). Full screen; back goes from a
- * file to the list, then out.
+ * each one's diff (docs/features.md §3.6). The session page's 改动 tab, or
+ * its side column unfolded (docs/layout.md §10.3); back goes from a file to
+ * the list.
  */
 @Composable
-fun ChangesDialog(model: SessionModel, onClose: () -> Unit) {
+fun ChangesPane(model: SessionModel, modifier: Modifier = Modifier) {
     val p = palette
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<ChangeList?>(null) }
@@ -187,40 +186,46 @@ fun ChangesDialog(model: SessionModel, onClose: () -> Unit) {
         scope.launch {
             val (l, e) = model.listChanges()
             list = l
-            error = if (l == null) "没取到改动" + (e?.let { "：$it" } ?: "") + "。点右上角刷新再试" else null
+            error = if (l == null) "没取到改动" + (e?.let { "：$it" } ?: "") + "。点刷新再试" else null
             loading = false
         }
     }
     LaunchedEffect(Unit) { load() }
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        BackHandler(open != null) { open = null }
-        Column(Modifier.fillMaxSize().background(p.page).systemBarsPadding()) {
-            val f = open
-            PageHeader(title = f?.path?.substringAfterLast('/') ?: "改动", onBack = { if (f != null) open = null else onClose() }) {
-                if (f == null) {
-                    if (loading) CircularProgressIndicator(Modifier.padding(Space.m).size(20.dp), strokeWidth = 2.dp, color = p.textTertiary)
-                    else RoundIcon(Icons.Rounded.Refresh, "刷新", { load() })
-                }
+    BackHandler(open != null) { open = null }
+    Column(modifier.fillMaxSize()) {
+        val f = open
+        // A line of its own: which file, or how many and the refresh.
+        Row(Modifier.fillMaxWidth().padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            if (f != null) {
+                IconButton({ open = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回改动列表", Modifier.size(20.dp)) }
+                Text(f.path.substringAfterLast('/'), style = Mono, color = p.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            } else {
+                Text(
+                    list?.files?.size?.takeIf { it > 0 }?.let { "$it 个文件" }.orEmpty(), style = MaterialTheme.typography.labelMedium,
+                    color = p.textSecondary, modifier = Modifier.weight(1f).padding(start = Space.l),
+                )
+                if (loading) CircularProgressIndicator(Modifier.padding(Space.l).size(20.dp), strokeWidth = 2.dp, color = p.textTertiary)
+                else IconButton({ load() }) { Icon(Icons.Rounded.Refresh, "刷新改动", Modifier.size(20.dp)) }
             }
-            val l = list
-            when {
-                f != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l)) {
-                    if (f.diff.isNotEmpty()) DiffView(f.diff)
-                    else Note(if (f.binary) "二进制文件" else if (f.status == "deleted") "已删除" else "太大，没显示")
+        }
+        val l = list
+        when {
+            f != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.s)) {
+                if (f.diff.isNotEmpty()) DiffView(f.diff)
+                else Note(if (f.binary) "二进制文件" else if (f.status == "deleted") "已删除" else "太大，没显示")
+            }
+            error != null -> Note(error.orEmpty())
+            l == null -> Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.textTertiary) }
+            l.note.isNotEmpty() -> Note(l.note)
+            l.files.isEmpty() -> Note("没有改动")
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.s)) {
+                items(l.files.size) { i ->
+                    val file = l.files[i]
+                    ChangeRow(file, first = i == 0, last = i == l.files.lastIndex) { open = file }
                 }
-                error != null -> Note(error.orEmpty())
-                l == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.textTertiary) }
-                l.note.isNotEmpty() -> Note(l.note)
-                l.files.isEmpty() -> Note("没有改动")
-                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Space.l)) {
-                    items(l.files.size) { i ->
-                        val file = l.files[i]
-                        ChangeRow(file, first = i == 0, last = i == l.files.lastIndex) { open = file }
-                    }
-                    if (l.more) item {
-                        Text("改动的文件太多，只列出前 ${l.files.size} 个", style = MaterialTheme.typography.labelSmall, color = p.textSecondary,
-                            modifier = Modifier.padding(Space.m))
-                    }
+                if (l.more) item {
+                    Text("改动的文件太多，只列出前 ${l.files.size} 个", style = MaterialTheme.typography.labelSmall, color = p.textSecondary,
+                        modifier = Modifier.padding(Space.m))
                 }
             }
         }

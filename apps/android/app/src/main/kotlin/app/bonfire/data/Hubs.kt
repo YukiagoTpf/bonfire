@@ -13,6 +13,8 @@ import app.bonfire.live.Live
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
 import bonfire.v1.ClientState
+import bonfire.v1.EndSession
+import bonfire.v1.MarkSeen
 import bonfire.v1.Envelope
 import bonfire.v1.FleetUpdate
 import bonfire.v1.Interaction
@@ -229,7 +231,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         }
     }
 
-    fun link(hubId: String): HubLink? = open[hubId]?.link
+    fun link(hubId: String): HubLink? = open[hubId]?.link ?: if (hubId == Demo.HUB && Demo.enabled()) Demo.link(http, scope) else null
 
     fun draft(hubId: String, key: String): String = drafts.text(hubId, key)
 
@@ -389,6 +391,37 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 "unsupported" -> "会话所在的 Firelink 太旧，升级以后才能改名字"
                 "forbidden" -> "这台设备不能改名字"
                 else -> "名字没改成，再试一次" + (e.message?.let { "（$it）" } ?: "")
+            }
+        }
+    }
+
+    /** Marks a session seen from a list (docs/layout.md §10.2 "标为看过"); null when it went through, else why not. */
+    suspend fun markSeen(hubId: String, key: String): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) { Demo.seen.value += key; return null }
+        val o = open[hubId] ?: return "这个 Firelink 已经移除了"
+        val s = o.fleet.value.session(key) ?: return "会话不在了"
+        return try {
+            o.link.call(Envelope(mark_seen = MarkSeen(session = s.ref)))
+            null
+        } catch (e: HubError) {
+            if (e.code == "disconnected") "没连上 Firelink，连上后再试" else e.message ?: e.code
+        }
+    }
+
+    /** Ends a session from a list: its agent exits on its own, with closePane its pane closes too; null when asked, else why not. */
+    suspend fun endSession(hubId: String, key: String, closePane: Boolean): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) { Demo.ended.value += key; return null }
+        val o = open[hubId] ?: return "这个 Firelink 已经移除了"
+        val s = o.fleet.value.session(key) ?: return "会话不在了"
+        return try {
+            o.link.call(Envelope(end_session = EndSession(session = s.ref, close_pane = closePane)))
+            null
+        } catch (e: HubError) {
+            e.detail?.refusal?.let(::refusalText) ?: when (e.code) {
+                "disconnected" -> "没连上 Firelink，连上后再试"
+                "env_offline" -> "那台电脑离线了"
+                "unsupported" -> "这个 agent 还不能在手机上结束"
+                else -> e.message ?: e.code
             }
         }
     }

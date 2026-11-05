@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.BlobSource
+import app.bonfire.data.Demo
 import app.bonfire.data.Hubs
 import app.bonfire.data.Personas
 import app.bonfire.data.Placed
@@ -67,7 +68,10 @@ fun AppRoot(
     onKindleHandled: () -> Unit, onWarpHandled: () -> Unit,
     home: HomeLink? = null, onHomeHandled: () -> Unit = {},
 ) {
-    val states by hubs.hubs.collectAsStateWithLifecycle()
+    val real by hubs.hubs.collectAsStateWithLifecycle()
+    // Debug builds: the made-up hub instead, for screenshots (data/Demo.kt).
+    val demo = remember(Demo.on.value, Demo.seen.value, Demo.ended.value) { if (Demo.enabled()) Demo.states(System.currentTimeMillis()) else null }
+    val states = demo ?: real
     var adding by rememberSaveable { mutableStateOf(false) }
     // The welcome page, when open, and what it starts with picked.
     var creating by rememberSaveable(stateSaver = NewSessionSeed.Saver) { mutableStateOf<NewSessionSeed?>(null) }
@@ -86,6 +90,8 @@ fun AppRoot(
     var updates by remember { mutableStateOf(false) }
     if (updates) UpdateDialog(updater) { updates = false }
     val pins = rememberPins()
+    // The 现在 tab's wall or board, grouping, density and pinned sessions (docs/layout.md §10.4).
+    val nowPrefs = rememberNowPrefs()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Avatars (docs/layout.md §5): the mode set here, the hubs' persona
@@ -273,7 +279,7 @@ fun AppRoot(
                             hubs, updater, states, onMachine = { h, mId -> nav = nav.push("$MACHINE$h|$mId") }, actions = actions,
                         )
                         else -> NowScreen(
-                            hubs, updater, states, onOpen = openSession, selected = selected,
+                            hubs, updater, states, nowPrefs, onOpen = openSession, selected = selected,
                             onNewSession = startNew?.let { { it(NewSessionSeed()) } },
                             onProjects = { nav = nav.go(Tab.PROJECTS) }, onMachines = { nav = nav.go(Tab.MACHINES) },
                             onUpdates = { updates = true }, toTop = nowToTop,
@@ -372,15 +378,20 @@ fun AppRoot(
                 } else {
                     SideRail(nav.tab, pinnedOpen, needsYou, pinned, onTab, onPinned)
                 }
+                // The wall takes the whole width until a session opens beside it (docs/layout.md §10.2).
+                val wall = nav.tab == Tab.NOW && nav.top == null && screen.open == null && screen.creating == null
                 val listWidth = if (panes == Panes.WIDE) 400.dp else maxOf(320.dp, (width - RailWidth) * 0.42f)
-                list(Modifier.width(listWidth).fillMaxHeight())
-                VerticalDivider(color = palette.separator)
-                AnimatedContent(
-                    targetState = screen,
-                    transitionSpec = { fadeIn(Motion.snappy()) togetherWith fadeOut(Motion.snappy()) },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    label = "detail",
-                ) { s -> detail(s, null) }
+                // One place in the tree either way, so the list keeps its state.
+                list(if (wall) Modifier.weight(1f).fillMaxHeight() else Modifier.width(listWidth).fillMaxHeight())
+                if (!wall) {
+                    VerticalDivider(color = palette.separator)
+                    AnimatedContent(
+                        targetState = screen,
+                        transitionSpec = { fadeIn(Motion.snappy()) togetherWith fadeOut(Motion.snappy()) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        label = "detail",
+                    ) { s -> detail(s, null) }
+                }
             }
         }
     }

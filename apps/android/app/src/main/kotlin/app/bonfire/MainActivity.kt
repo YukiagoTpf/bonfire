@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
+        if (BuildConfig.DEBUG && intent?.hasExtra("demo") == true) app.bonfire.data.Demo.on.value = intent.getBooleanExtra("demo", false)
         val data = intent?.data ?: return
         Pairing.parse(data.toString())?.let {
             kindle.value = it

@@ -164,11 +164,15 @@ class Steady(val states: List<HubState>, val watch: Modifier)
  * then what came meanwhile, in one go (docs/ui-research.md R8).
  */
 @Composable
-fun rememberSteady(live: List<HubState>, listState: LazyListState): Steady {
+fun rememberSteady(live: List<HubState>, listState: LazyListState): Steady = rememberSteady(live, listState.isScrollInProgress)
+
+/** [rememberSteady] for any list (the wall's grid, the board's columns): [scrolling] whether it moves now. */
+@Composable
+fun rememberSteady(live: List<HubState>, scrolling: Boolean): Steady {
     var touching by remember { mutableStateOf(false) }
     val latest by rememberUpdatedState(live)
     var held by remember { mutableStateOf<List<HubState>?>(null) }
-    val busy = touching || listState.isScrollInProgress
+    val busy = touching || scrolling
     LaunchedEffect(busy) {
         if (busy) {
             if (held == null) held = latest

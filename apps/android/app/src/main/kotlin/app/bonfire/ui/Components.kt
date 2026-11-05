@@ -421,6 +421,11 @@ class Feedback {
         notice = Notice(NoticeKind.DONE, text)
     }
 
+    /** A word on why nothing happened (a drag that went back); goes by itself after a few seconds. */
+    fun info(text: String) {
+        notice = Notice(NoticeKind.INFO, text)
+    }
+
     fun failed(text: String, retry: (() -> Unit)? = null, retryLabel: String = "重试"): Notice =
         Notice(NoticeKind.ERROR, text, retry, retryLabel).also { notice = it }
 
@@ -443,8 +448,8 @@ val LocalFeedback = staticCompositionLocalOf<Feedback?> { null }
 fun FeedbackLine(feedback: Feedback, modifier: Modifier = Modifier) {
     val n = feedback.notice
     LaunchedEffect(n) {
-        if (n?.kind == NoticeKind.DONE) {
-            delay(2_000)
+        if (n?.kind == NoticeKind.DONE || n?.kind == NoticeKind.INFO) {
+            delay(if (n.kind == NoticeKind.DONE) 2_000 else 4_000)
             feedback.clear(n)
         }
     }
@@ -456,7 +461,7 @@ fun FeedbackLine(feedback: Feedback, modifier: Modifier = Modifier) {
             NoticeLine(
                 s.text, s.kind,
                 onRetry = s.retry?.let { r -> { feedback.clear(s); r() } }, retryLabel = s.retryLabel,
-                onDismiss = if (s.kind == NoticeKind.ERROR) ({ feedback.clear(s) }) else null,
+                onDismiss = if (s.kind == NoticeKind.ERROR || s.kind == NoticeKind.INFO) ({ feedback.clear(s) }) else null,
             )
         }
     }
@@ -556,4 +561,25 @@ fun WellField(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+/**
+ * Asks before ending a session (docs/ui-guidelines.md 6.1): the agent exits
+ * on its own; [onEnd] with whether its pane closes too. [title] names it
+ * where the session is not the page's own (the 现在 tab).
+ */
+@Composable
+fun EndSessionDialog(onEnd: (closePane: Boolean) -> Unit, onDismiss: () -> Unit, title: String? = null) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (title.isNullOrBlank()) "结束会话？" else "结束「$title」？") },
+        text = { Text("agent 会正常退出，对话留在已结束里，可以再恢复") },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                DangerButton("结束", { onEnd(false) })
+                DangerButton("结束并关窗格", { onEnd(true) })
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("取消") } },
+    )
 }

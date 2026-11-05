@@ -116,6 +116,8 @@ fun ControlBar(
     session: SessionSummary, usage: AgentUsage?, model: SessionModel, modifier: Modifier = Modifier, taskStop: TaskStop = TaskStop.NONE,
     /** Its environment takes changes to the settings (docs/protocol.md §11.11); else they only show. */
     canChange: Boolean = true,
+    /** Bumped to open the usage sheet from elsewhere (the session page's gauges, docs/layout.md §10.3). */
+    openUsage: Int = 0,
 ) {
     val s = session
     if (s.model.isBlank() && s.context_window == 0L && s.permission_mode.isBlank()) return
@@ -125,6 +127,7 @@ fun ControlBar(
     val feedback = LocalFeedback.current ?: remember { Feedback() }
     var models by remember { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(openUsage) { if (openUsage > 0) usageOpen = true }
     var backgroundOpen by remember { mutableStateOf(false) }
     var efforts by remember { mutableStateOf(false) }
     var modesOpen by remember { mutableStateOf(false) }

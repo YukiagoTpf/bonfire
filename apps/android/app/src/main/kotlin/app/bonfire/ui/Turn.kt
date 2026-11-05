@@ -134,6 +134,9 @@ private sealed interface Segment {
     /** A scheduled wakeup started the turn: a line with what it asked. */
     data class Wakeup(val step: Step) : Segment
 
+    /** A background task's notification started the turn: a line with how it ended. */
+    data class Task(val step: Step) : Segment
+
     /** A message the user sent meanwhile, where the agent took it in. */
     data class Interjection(val text: String, val seq: Long) : Segment
 
@@ -187,6 +190,10 @@ private fun segments(t: Turn): List<Segment> {
         } else if (s.kind == StepKind.STEP_KIND_NOTICE && s.label == "wakeup") {
             if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
             out += Segment.Wakeup(s)
+        } else if (s.kind == StepKind.STEP_KIND_NOTICE && s.label == "task_notification") {
+            // Only one that starts a turn is a step; those taken in midway are markers.
+            if (work.isNotEmpty()) out += Segment.Work(work).also { work = mutableListOf() }
+            out += Segment.Task(s)
         } else {
             work += s
         }
@@ -288,6 +295,7 @@ fun TurnView(
                     ApiErrorCard(seg.step, if (last) onRetry else null)
                 }
                 is Segment.Wakeup -> WakeupLine(seg.step.text)
+                is Segment.Task -> TaskLine(seg.step.text)
                 is Segment.Interjection -> bubble(seg.text, "中途补充", t.interjection_attachments.filter { it.seq == seg.seq })
             }
         }

@@ -97,7 +97,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
         // Opened already: a starting page's, taken over by the session's page.
         if (jobs.isNotEmpty()) return
         // Debug builds' made-up hub: its turns, no link (data/Demo.kt).
-        Demo.turns(ref.key())?.let { _view.value = SessionView(turns = it, hasEarlier = false, loaded = true); return }
+        Demo.turns(ref.key())?.let { _view.value = SessionView(turns = it, hasEarlier = false, loaded = true, suggestion = Demo.suggestion(ref.key())); return }
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             link.events.collect { ev -> handle(ev) }
         }

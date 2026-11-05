@@ -29,8 +29,11 @@ import bonfire.v1.SessionRole
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import bonfire.v1.SetupCheck
+import bonfire.v1.Step
+import bonfire.v1.StepKind
 import bonfire.v1.TeamCounts
 import bonfire.v1.ToolKind
+import bonfire.v1.ToolTally
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
 import bonfire.v1.Welcome
@@ -159,6 +162,9 @@ object Demo {
         // On their own.
         session("s-refund", "payments-api", "退款对账迁移", now, 2, "🗄️", N, WAIT, machine = "m2", agent = "codex", pending = 1,
             brief = brief("退款对账迁移", "迁移脚本写完，要在测试库上跑"), model = "gpt-5.5"),
+        // The session page's things and conversations (docs/layout.md §11.3): see csvTurns.
+        session("s-csv", "tidepool", "导出页 CSV 优化", now, 3, "🧾", N, WAIT, pending = 1,
+            brief = brief("导出 CSV 提速并加分页", "rc1 已打好，CI 通过", ask = "推到 main 吗？")).copy(seen_at_ms = now - 90 * MIN),
         session("s-docs", "bonfire", "协议文档 5.6 节", now, 8, "📝", U, Attention.ATTENTION_NEW,
             brief = brief("协议文档 5.6 节", "三个字段都写进了 5.6 节，附了一张表"),
             lastText = "改好了：todos、edited_files、recent 三个字段都写进了 5.6 节。"),
@@ -186,6 +192,11 @@ object Demo {
             Interaction(
                 id = "ix-cert", session = ref("m2", "l-cert"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 1 * MIN,
                 permission = PermissionRequest(tool_name = "Bash", summary = "systemctl restart gateway", input = "systemctl restart gateway"),
+            ),
+            Interaction(
+                id = "ix-csv", session = ref("m1", "s-csv"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 2 * MIN,
+                question = Questions(listOf(Question(question = "推到 main 吗？",
+                    options = listOf(QuestionOption("推到 main"), QuestionOption("先别推，我再看看"))))),
             ),
             Interaction(
                 id = "ix-refund", session = ref("m2", "s-refund"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 2 * MIN,
@@ -344,11 +355,15 @@ object Demo {
         ended.value += sessions(now).filter { it.ref.key() == leaderKey || it.parent?.key() == leaderKey }.map { it.ref.key() }
     }
 
+    /** What the agent suggests next on a session's page. */
+    fun suggestion(key: String): String = if (key.endsWith("/s-csv")) "让 agent 推到 main" else ""
+
     /** Made-up turns for a session's page: three done, one running. */
     fun turns(key: String): List<Turn>? {
         if (!enabled()) return null
         val now = System.currentTimeMillis()
         val s = (sessions(now) + boardSessions(now)).firstOrNull { it.ref.key() == key } ?: return null
+        if (s.ref?.session_id == "s-csv") return csvTurns(now)
         val asks = when (s.role) {
             SessionRole.SESSION_ROLE_WORKER -> listOf("写 parser/jp.go，格式照 hk.go" to "读了 hk.go，列出 4 种题型", "先做选择题和填空" to "两种写完，单测过")
             SessionRole.SESSION_ROLE_LEADER -> listOf("做 #22，格式照港股题" to "定了计划：拆成 4 件，开了 4 个 Worker", "Worker「写测试」做完" to "看过测试，22 个都过",
@@ -371,5 +386,63 @@ object Demo {
             activity_kind = ToolKind.TOOL_KIND_EDIT, activity = "parser/jp.go", seq_from = 100, seq_to = 120,
         )
         return done + last
+    }
+
+    /**
+     * One of everything the session page groups (docs/layout.md §11.3): an
+     * earlier conversation, /clear, the user's turns with background tasks and
+     * wakeups after them, an old turn without a digest, new digests and old ones
+     * ("你：…"), turns since the user last looked, and the latest waiting on a card.
+     */
+    private fun csvTurns(now: Long): List<Turn> {
+        var seq = 0L
+        fun t(
+            id: String, ago: Long, took: Long = 4, prompt: String = "", digest: String = "", answer: String = "", start: String? = null,
+            startText: String = "", tools: List<ToolTally> = emptyList(),
+        ): Turn {
+            val at = now - ago * MIN
+            val from = ++seq
+            seq += 8
+            val steps = listOfNotNull(
+                start?.let { Step(kind = StepKind.STEP_KIND_NOTICE, label = it, text = startText, seq_from = from, seq_to = from, started_at_ms = at, ended_at_ms = at) },
+                tools.takeIf { it.isNotEmpty() }?.let {
+                    Step(kind = StepKind.STEP_KIND_TOOLS, tools = it, count = it.sumOf { c -> c.count }, seq_from = from + 1, seq_to = from + 6,
+                        started_at_ms = at, ended_at_ms = at + (took - 1) * MIN)
+                },
+            )
+            return Turn(
+                turn_id = id, prompt = prompt, answer = answer, digest = digest, state = TurnState.TURN_STATE_DONE, steps = steps,
+                started_at_ms = at, ended_at_ms = at + took * MIN, seq_from = from, seq_to = seq,
+            )
+        }
+        fun command(id: String, ago: Long, prompt: String) = Turn(
+            turn_id = id, prompt = prompt, state = TurnState.TURN_STATE_DONE, started_at_ms = now - ago * MIN, ended_at_ms = now - ago * MIN,
+            steps = listOf(Step(kind = StepKind.STEP_KIND_NOTICE, label = "local_command")), seq_from = ++seq, seq_to = seq,
+        )
+        val read = ToolTally(ToolKind.TOOL_KIND_READ, 5)
+        val run = ToolTally(ToolKind.TOOL_KIND_RUN, 3)
+        val edit = ToolTally(ToolKind.TOOL_KIND_EDIT, 4)
+        return listOf(
+            // The earlier conversation.
+            t("a1", 300, prompt = "登录页登录完跳回首页了，应该回到原来那页", digest = "修登录页跳转 → 改了 redirect 参数，登录完回到原页面",
+                answer = "改好了：登录完按 redirect 参数回到原页面。", tools = listOf(read, edit)),
+            t("a2", 290, start = "task_notification", startText = "e2e tests finished", digest = "e2e 全过，12 个用例"),
+            // From before the hub wrote digests.
+            t("a3", 270, prompt = "顺便把「记住我」也修了", answer = "看了一下「记住我」。\n\n改好了：cookie 的过期时间原来是 0。测试也补了。", tools = listOf(read, edit)),
+            command("a4", 262, "/model opus"),
+            t("a5", 260, prompt = "发个补丁版", digest = "你：发个补丁版 → 发了 0.10.1", answer = "发了 0.10.1。", tools = listOf(run)),
+            command("clear", 135, "/clear"),
+            // This conversation.
+            t("b1", 134, 18, prompt = "导出页的 CSV 太慢，看看为什么", digest = "导出页的 CSV 太慢，看看为什么 → 是 N+1：每行单独查一次用户表",
+                answer = "找到了：是 N+1，每行单独查一次用户表。", tools = listOf(read, run)),
+            t("b2", 116, start = "task_notification", startText = "bench export finished", digest = "后台基准：1 万行 41 秒，查询占 38 秒"),
+            t("b3", 110, 18, prompt = "那就改吧，顺便加分页", digest = "你：那就改吧，顺便加分页 → 改了 4 个文件，加了分页，38 个测试全过",
+                answer = "改了 4 个文件，加了分页，38 个测试全过。", tools = listOf(read, edit, run)),
+            t("b4", 80, start = "task_notification", startText = "review finished", digest = "审查发现 2 处空指针，已修"),
+            t("b5", 70, start = "task_notification", startText = "bench export finished", digest = "再跑基准：1 万行 41 秒 → 3.2 秒"),
+            t("b6", 61, start = "wakeup", startText = "看一眼 CI", digest = "CI 通过"),
+            t("b7", 6, 4, prompt = "发个预发布", tools = listOf(read, edit, run),
+                answer = "打了 `v0.10.2-rc1`，CHANGELOG 也补上了：\n\n- 导出改成批量查用户，1 万行 41 秒 → 3.2 秒\n- 导出接口加了 `page`、`pageSize`\n\nCI 通过。要推到 main 吗？"),
+        )
     }
 }

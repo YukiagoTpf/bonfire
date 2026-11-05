@@ -1,16 +1,13 @@
 package app.bonfire.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,12 +18,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -43,8 +41,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import app.bonfire.data.askLine
+import app.bonfire.ui.theme.Motion
+import app.bonfire.ui.theme.text
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.bonfire.data.Placed
@@ -60,53 +74,51 @@ import app.bonfire.ui.theme.palette
 import bonfire.v1.Interaction
 import bonfire.v1.Resolution
 import bonfire.v1.Turn
-import bonfire.v1.TurnState
 
 /*
- * The session page's brief, folded turns and team (docs/layout.md §11.3).
+ * The session page's brief, its things and conversations, and team (docs/layout.md §11.3).
  */
 
 /**
- * The brief under the title: what it is for, where it stands, and what it
- * asks of you; folds to its goal. [ask] is a card passed up to it (a
- * worker's, through its leader), answered right here.
+ * The brief under the title, as a few lines at the top of the page: what it
+ * is for, where it stands, and what it asks of you (docs/layout.md §11.3).
+ * [ask] is a card passed up to it (a worker's, through its leader), answered
+ * right here; [onSeeBelow] scrolls to this session's own card, answered there
+ * (docs/ui-guidelines.md 0.4, 1.6).
  */
 @Composable
 fun BriefHeader(
-    p: Placed, meta: String, ask: Interaction?, agent: String, onAnswer: suspend (Interaction, Resolution) -> String?,
-    modifier: Modifier = Modifier,
+    p: Placed, ask: Interaction?, own: Interaction?, agent: String, onAnswer: suspend (Interaction, Resolution) -> String?,
+    onSeeBelow: (() -> Unit)?, modifier: Modifier = Modifier,
 ) {
     val pal = palette
-    var folded by rememberSaveable(p.id) { mutableStateOf(false) }
     val waits = p.waitsOnYou
-    val askText = if (waits) secondLine(p, ask).takeIf { it != preview(p.s.nowLine()) }.orEmpty() else ""
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(pal.card).height(IntrinsicSize.Min),
-    ) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            if (waits) Box(Modifier.width(3.dp).fillMaxHeight().background(StatePalette.needsYou.dot))
-            Column(Modifier.weight(1f).padding(start = Space.xl, top = Space.l, bottom = Space.l), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-                Text(p.s.goal(), style = MaterialTheme.typography.titleMedium, maxLines = if (folded) 1 else 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() })
-                AnimatedVisibility(!folded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-                        val now = preview(p.s.nowLine())
-                        if (now.isNotBlank()) Text(now, style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        val outcome = p.s.brief?.outcome.orEmpty()
-                        if (outcome.isNotBlank()) Text("结果：$outcome", style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (askText.isNotBlank()) Text(askText, style = MaterialTheme.typography.bodyMedium, color = pal.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        MetaLine(p.dotState, meta)
-                    }
+    val now = preview(p.s.nowLine())
+    val askText = if (waits) p.askLine(ask ?: own, ::askText) else ""
+    Column(modifier.fillMaxWidth().padding(horizontal = Space.xs, vertical = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
+        Text(p.s.goal(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() })
+        if (now.isNotBlank() && now != askText) Text(now, style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val outcome = p.s.brief?.outcome.orEmpty()
+        if (outcome.isNotBlank()) Text("结果：$outcome", style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (askText.isNotBlank()) {
+            val below = onSeeBelow.takeIf { own != null && ask == null }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 32.dp).clip(RoundedCornerShape(Radius.control))
+                    .then(if (below != null) Modifier.clickable(role = Role.Button, onClickLabel = "看要你定的事", onClick = below) else Modifier),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(StatePalette.needsYou.dot))
+                Text("要你定：$askText", style = MaterialTheme.typography.bodyMedium, color = pal.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                if (below != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("见下方", style = MaterialTheme.typography.labelMedium, color = pal.textSecondary, maxLines = 1, softWrap = false)
+                    Icon(Icons.Rounded.ArrowDownward, null, tint = pal.textSecondary, modifier = Modifier.size(14.dp))
                 }
-            }
-            IconButton({ folded = !folded }) {
-                Icon(if (folded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess, if (folded) "展开简报" else "收起简报", tint = pal.textTertiary)
             }
         }
         // The question passed up: answered here, not on the worker's page.
-        if (ask != null && !folded) {
-            Box(Modifier.padding(start = Space.m, end = Space.m, bottom = Space.m)) { InteractionPanel(ask, agent) { r -> onAnswer(ask, r) } }
-        }
+        if (ask != null) Box(Modifier.padding(top = Space.s)) { InteractionPanel(ask, agent) { r -> onAnswer(ask, r) } }
     }
 }
 
@@ -200,78 +212,120 @@ fun TeamPane(workers: List<Placed>, now: Long, selected: String?, onOpen: (Place
     }
 }
 
-/**
- * A turn folded to one line (docs/layout.md §11.3): its digest, else what
- * you said and the first line of the answer; when it ended.
- */
-@Composable
-fun DigestRow(t: Turn, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val pal = palette
-    val (said, did) = digestParts(t)
-    Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).clickable(role = Role.Button, onClickLabel = "展开这一轮", onClick = onClick)
-            .padding(horizontal = Space.xs, vertical = Space.s),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-            Text(said, style = MaterialTheme.typography.bodyMedium, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (did.isNotBlank()) Text(did, style = MaterialTheme.typography.bodySmall, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        val at = t.ended_at_ms.takeIf { it > 0 } ?: t.started_at_ms
-        if (at > 0) {
-            Spacer(Modifier.width(Space.m))
-            Text(turnClock(at), style = MaterialTheme.typography.labelSmall, color = pal.textTertiary)
-        }
-    }
-}
-
-/** A turn's digest as two lines: what was asked, and what came of it. */
-fun digestParts(t: Turn): Pair<String, String> {
-    val d = t.digest.trim()
-    if (d.isNotEmpty()) {
-        val i = d.indexOf('→')
-        return if (i > 0) d.substring(0, i).trim() to d.substring(i + 1).trim() else d to ""
-    }
-    val said = t.prompt.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-    val did = preview(t.answer).lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-    return (if (said.isNotEmpty()) "你：$said" else "这一轮") to did
-}
-
 /** "18:24", or "11/04 18:24" before today. */
 fun turnClock(ms: Long): String {
     val fmt = if (System.currentTimeMillis() - ms < 20 * 60 * 60 * 1000L) "HH:mm" else "MM/dd HH:mm"
     return java.text.SimpleDateFormat(fmt, java.util.Locale.ROOT).format(java.util.Date(ms))
 }
 
-/** The turns that ended since [seenAt]; the block shows when two or more did (docs/layout.md §11.3). */
-fun awayTurns(turns: List<Turn>, seenAt: Long): List<Turn> =
-    if (seenAt <= 0) emptyList() else turns.filter { it.state != TurnState.TURN_STATE_RUNNING && it.ended_at_ms > seenAt }
+/** "14:07", "14:31–15:20": when a thing began, and when its last turn did. */
+fun thingClock(th: Thing): String = thingSpan(th)?.let { (from, to) -> turnClock(from) + (to?.let { "–" + turnClock(it) } ?: "") }.orEmpty()
 
-/** "2 小时", "40 分钟": how long the user was away. */
-fun awayFor(seenAt: Long, now: Long): String {
-    val m = ((now - seenAt) / 60_000).coerceAtLeast(1)
-    return when {
-        m < 60 -> "$m 分钟"
-        m < 48 * 60 -> "${m / 60} 小时"
-        else -> "${m / 1440} 天"
-    }
-}
+/** Digits all one width, so times line up (docs/layout.md §11.3). */
+private val Tabular = TextStyle(fontFeatureSettings = "tnum")
 
-/** "你离开的 2 小时里": the turns run meanwhile, their digests one after another. */
+/**
+ * A thing on the session page (docs/layout.md §11.3): its title and when,
+ * and when folded, a line per turn of what came of it. A tap opens or folds
+ * it; it reads as one element (docs/ui-guidelines.md 10.2).
+ */
 @Composable
-fun AwayBlock(turns: List<Turn>, seenAt: Long, now: Long, modifier: Modifier = Modifier) {
+fun ThingRow(th: Thing, open: Boolean, seenAt: Long, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val pal = palette
+    val title = thingTitle(th)
+    val clock = thingClock(th)
+    val lines = resultLines(th, seenAt)
+    // Large text: the time goes under the title, which may take two lines (docs/ui-guidelines.md 3.5).
+    val large = LocalDensity.current.fontScale >= 1.5f
+    val label = if (open) "收起这件事" else "展开这件事"
+    val spoken = listOf(title).plus(if (open) emptyList() else lines.take(ResultsShown).map { it.text + if (it.fresh) "，新" else "" })
+        .plus(listOf(clock).filter { it.isNotEmpty() }).joinToString("，")
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(pal.card).padding(Space.xl),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control))
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onToggle)
+            .clearAndSetSemantics {
+                contentDescription = spoken
+                role = Role.Button
+                stateDescription = if (open) "已展开" else "已收起"
+                onClick(label) { onToggle(); true }
+            }
+            .padding(horizontal = Space.xs, vertical = Space.xs),
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
-        Text("你离开的 ${awayFor(seenAt, now)}里", style = MaterialTheme.typography.labelMedium, color = pal.textSecondary)
-        Text(
-            turns.joinToString("；") { digestParts(it).second.ifEmpty { digestParts(it).first } }, style = MaterialTheme.typography.bodyMedium,
-            color = pal.text, maxLines = 4, overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.Top) {
+            Text(
+                title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = pal.text,
+                maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            if (!large && clock.isNotEmpty()) {
+                Spacer(Modifier.width(Space.m))
+                Text(clock, style = MaterialTheme.typography.labelMedium.merge(Tabular), color = pal.textSecondary, maxLines = 1,
+                    modifier = Modifier.padding(top = Space.xxs))
+            }
+        }
+        if (large && clock.isNotEmpty()) Text(clock, style = MaterialTheme.typography.labelMedium.merge(Tabular), color = pal.textSecondary)
+        if (!open) {
+            for (l in lines.take(ResultsShown)) ResultRow(l)
+            if (lines.size > ResultsShown) {
+                Text("还有 ${lines.size - ResultsShown} 条", style = MaterialTheme.typography.labelMedium, color = pal.textSecondary,
+                    modifier = Modifier.padding(start = 22.dp))
+            }
+        }
     }
 }
+
+/** What came of one turn: an arrow for the user's, the task's or the wakeup's icon for the others (docs/ui-guidelines.md 1.9). */
+@Composable
+private fun ResultRow(l: ResultLine) {
+    val pal = palette
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Icon(
+            when (l.cause) {
+                Cause.TASK -> Icons.Rounded.Timelapse
+                Cause.WAKEUP -> Icons.Rounded.Alarm
+                else -> Icons.AutoMirrored.Rounded.ArrowForward
+            },
+            null, tint = pal.textTertiary, modifier = Modifier.size(14.dp),
+        )
+        Text(l.text, style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+        // Ended since the user last looked: 新进展's colour, which means just that (docs/ui-guidelines.md 4.3).
+        if (l.fresh) Text("新", style = MaterialTheme.typography.labelSmall, color = StatePalette.unread.text(), maxLines = 1)
+    }
+}
+
+/**
+ * A conversation before a /clear, folded to one line: "之前的对话 · <its
+ * first thing> · N 件", when it began; opens in place on its things
+ * (docs/ui-guidelines.md 7.6).
+ */
+@Composable
+fun ConversationLine(c: Conversation, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val pal = palette
+    val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
+    val first = c.things.firstOrNull()?.let(::thingTitle)
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(pal.card)
+            .clickable(role = Role.Button, onClickLabel = if (open) "收起之前的对话" else "展开之前的对话", onClick = onToggle)
+            .semantics { stateDescription = if (open) "已展开" else "已收起" }
+            .padding(start = Space.xl, end = Space.m, top = Space.l, bottom = Space.l),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            listOfNotNull("之前的对话", first, "${c.things.size} 件").joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
+            color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        if (c.startedAt > 0) {
+            Spacer(Modifier.width(Space.m))
+            Text(turnClock(c.startedAt), style = MaterialTheme.typography.labelMedium.merge(Tabular), color = pal.textSecondary, maxLines = 1)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = pal.textTertiary, modifier = Modifier.size(20.dp).rotate(turn))
+    }
+}
+
+/** Over this conversation when a /clear began it: "14:06 新对话 · 3 件事". */
+fun conversationTitle(c: Conversation): String =
+    listOfNotNull(c.startedAt.takeIf { it > 0 }?.let(::turnClock), "新对话").joinToString(" ") + if (c.things.isEmpty()) "" else " · ${c.things.size} 件事"
 
 /** A leader a keeper opened, in the keeper's conversation (docs/layout.md §11.3). */
 @Composable

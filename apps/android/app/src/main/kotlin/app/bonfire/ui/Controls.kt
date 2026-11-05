@@ -622,6 +622,21 @@ fun WakeupLine(text: String) {
     }
 }
 
+/** A background task's notification started the turn: as a wakeup's, with the task's icon (docs/ui-guidelines.md 1.9). */
+@Composable
+fun TaskLine(text: String) {
+    val p = palette
+    Column(Modifier.fillMaxWidth().padding(vertical = Space.xs), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Icon(Icons.Rounded.Timelapse, null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
+            Text("后台任务", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+        }
+        if (text.isNotEmpty()) {
+            Text(text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 // --- Words (docs/ui-polish.md §3)
 
 /**

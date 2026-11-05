@@ -1,0 +1,160 @@
+package app.bonfire.ui
+
+import bonfire.v1.Step
+import bonfire.v1.StepKind
+import bonfire.v1.ToolKind
+import bonfire.v1.Turn
+import bonfire.v1.TurnState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TurnGroupsTest {
+    private val min = 60_000L
+
+    private fun turn(
+        id: String, prompt: String = "", answer: String = "", digest: String = "", at: Long = 0, ended: Long = 0,
+        notice: String? = null, state: TurnState = TurnState.TURN_STATE_DONE, steps: List<Step> = emptyList(),
+    ) = Turn(
+        turn_id = id, prompt = prompt, answer = answer, digest = digest, started_at_ms = at, ended_at_ms = ended, state = state,
+        steps = listOfNotNull(notice?.let { Step(kind = StepKind.STEP_KIND_NOTICE, label = it, text = "x") }) + steps,
+    )
+
+    private fun command(id: String, prompt: String, at: Long = 0) =
+        turn(id, prompt, at = at, steps = listOf(Step(kind = StepKind.STEP_KIND_NOTICE, label = "local_command")))
+
+    @Test
+    fun causes() {
+        assertEquals(Cause.YOU, causeOf(turn("a", "看看为什么慢")))
+        assertEquals(Cause.WAKEUP, causeOf(turn("b", notice = "wakeup")))
+        assertEquals(Cause.TASK, causeOf(turn("c", notice = "task_notification")))
+        assertEquals(Cause.SELF, causeOf(turn("d")))
+        // A notice later in the turn does not say what began it.
+        val later = turn("e", "改吧", steps = listOf(Step(kind = StepKind.STEP_KIND_TOOLS), Step(kind = StepKind.STEP_KIND_NOTICE, label = "wakeup")))
+        assertEquals(Cause.YOU, causeOf(later))
+    }
+
+    @Test
+    fun commands() {
+        assertTrue(isCommandTurn(command("a", "/model opus")))
+        assertTrue(isBoundary(command("b", " /clear ")))
+        assertTrue(isBoundary(command("c", "/new")))
+        assertFalse(isBoundary(command("d", "/compact")))
+        // Answered or several lines: words for the agent, not a command.
+        assertFalse(isCommandTurn(turn("e", "/review 这个 PR", answer = "看过了")))
+        assertFalse(isCommandTurn(turn("f", "/x\n第二行")))
+        assertFalse(isCommandTurn(turn("g", "/x", steps = listOf(Step(kind = StepKind.STEP_KIND_TOOLS)))))
+    }
+
+    @Test
+    fun thingsRunOnFromTheUsersTurn() {
+        val turns = listOf(
+            turn("1", "导出太慢"), turn("2", notice = "task_notification"),
+            turn("3", "那就改吧"), turn("4", notice = "task_notification"), turn("5", notice = "wakeup"),
+            command("6", "/model opus"),
+            turn("7", "发个预发布"),
+        )
+        val cs = conversations(turns)
+        assertEquals(1, cs.size)
+        assertFalse(cs[0].afterBoundary)
+        assertEquals(listOf(listOf("1", "2"), listOf("3", "4", "5", "6"), listOf("7")), cs[0].things.map { th -> th.turns.map { it.turn_id } })
+        // The command goes along, out of sight.
+        assertEquals(listOf("3", "4", "5"), cs[0].things[1].shown.map { it.turn_id })
+    }
+
+    @Test
+    fun boundariesSplitConversations() {
+        val turns = listOf(
+            turn("1", "修登录页跳转", at = 10 * min), turn("2", "顺便加测试", at = 20 * min),
+            command("c", "/clear", at = 30 * min),
+            turn("3", notice = "wakeup", at = 31 * min), turn("4", notice = "task_notification", at = 32 * min),
+            turn("5", "导出太慢", at = 40 * min),
+        )
+        val cs = conversations(turns)
+        assertEquals(2, cs.size)
+        assertEquals(listOf("1", "2"), cs[0].things.map { it.id })
+        assertEquals(10 * min, cs[0].startedAt)
+        assertTrue(cs[1].afterBoundary)
+        assertEquals(30 * min, cs[1].startedAt)
+        // Begun without the user: a thing of their own, titled by what began them.
+        assertEquals(listOf(listOf("3", "4"), listOf("5")), cs[1].things.map { th -> th.turns.map { it.turn_id } })
+        assertEquals(Cause.WAKEUP, cs[1].things[0].cause)
+        assertEquals("定时唤醒", thingTitle(cs[1].things[0]))
+    }
+
+    @Test
+    fun emptyConversations() {
+        assertEquals(emptyList<Conversation>(), conversations(emptyList()))
+        // Two clears in a row leave no empty conversation between; one just cleared stays, empty.
+        val cs = conversations(listOf(turn("1", "a"), command("c1", "/clear"), command("c2", "/clear"), turn("2", "b"), command("c3", "/reset", at = 5 * min)))
+        assertEquals(listOf(1, 1, 0), cs.map { it.things.size })
+        assertTrue(cs.last().afterBoundary)
+        assertEquals(5 * min, cs.last().startedAt)
+        // Commands alone before anything else are not a thing.
+        assertEquals(emptyList<Conversation>(), conversations(listOf(command("m", "/model opus"))))
+    }
+
+    @Test
+    fun titles() {
+        assertEquals("导出页的 CSV 太慢", thingTitle(Thing(listOf(turn("1", "x", digest = "导出页的 CSV 太慢 → 是 N+1")))))
+        // The old digests start with 你：.
+        assertEquals("把 #20 也修了", thingTitle(Thing(listOf(turn("1", "x", digest = "你：把 #20 也修了 → 改了 4 个文件")))))
+        // No digest: the first line of what the user said.
+        assertEquals("看看为什么", thingTitle(Thing(listOf(turn("1", "\n  看看为什么\n第二行")))))
+        assertEquals("后台任务", thingTitle(Thing(listOf(turn("1", notice = "task_notification")))))
+    }
+
+    @Test
+    fun results() {
+        assertEquals("是 N+1：每行单独查一次用户表", turnResult(turn("1", "x", digest = "导出太慢 → 是 N+1：每行单独查一次用户表")))
+        assertEquals("改了 4 个文件", turnResult(turn("1", "x", digest = "你：把 #20 也修了 → 改了 4 个文件")))
+        // New digests of turns the user did not start say only the result, which may hold an arrow of its own.
+        assertEquals("1 万行 41 秒 → 3.2 秒", turnResult(turn("1", notice = "task_notification", digest = "1 万行 41 秒 → 3.2 秒")))
+        assertEquals("CI 通过", turnResult(turn("1", notice = "wakeup", digest = "你：CI 通过")))
+        // An old digest of such a turn still has both halves.
+        assertEquals("审查发现 2 处", turnResult(turn("1", notice = "wakeup", digest = "你：看看审查 → 审查发现 2 处")))
+        // A digest without an arrow for the user's turn: all of it.
+        assertEquals("改好了", turnResult(turn("1", "x", digest = "改好了")))
+    }
+
+    @Test
+    fun resultWithoutDigest() {
+        val answer = "打了 v0.10.2-rc1，CHANGELOG 也补上了：\n\n- 导出改成批量查\n- 加了 **page**\n\nCI 通过。要推到 main 吗？"
+        assertEquals("CI 通过", turnResult(turn("1", "x", answer = answer)))
+        assertEquals("从 41 秒降到 3.2 秒", turnResult(turn("1", "x", answer = "从 41 秒降到 3.2 秒. 别的没动")))
+        assertEquals("要推到 main 吗？", firstSentence("要推到 main 吗？还有别的"))
+        // A code block at the end is not what came of it.
+        assertEquals("改好了", turnResult(turn("1", "x", answer = "改好了。\n\n```\nfoo\n\nbar\n```")))
+        // Running, no answer yet: what it does now.
+        assertEquals("工作中", turnResult(turn("1", "x", state = TurnState.TURN_STATE_RUNNING)))
+        assertEquals("改 jp.go", turnResult(turn("1", "x", state = TurnState.TURN_STATE_RUNNING).copy(activity_kind = ToolKind.TOOL_KIND_EDIT, activity = "parser/jp.go")))
+        assertEquals("", turnResult(turn("1", "x")))
+    }
+
+    @Test
+    fun freshAndLines() {
+        val th = Thing(listOf(
+            turn("1", "改吧", digest = "改吧 → 改了 4 个文件", ended = 10 * min),
+            turn("2", notice = "task_notification", digest = "审查发现 2 处空指针", ended = 30 * min),
+            turn("3", notice = "wakeup", ended = 40 * min),
+            turn("4", notice = "wakeup", state = TurnState.TURN_STATE_RUNNING),
+        ))
+        val lines = resultLines(th, seenAt = 20 * min)
+        // The wakeup with nothing to say leaves no line; the running one says it works.
+        assertEquals(listOf("改了 4 个文件", "审查发现 2 处空指针", "工作中"), lines.map { it.text })
+        assertEquals(listOf(false, true, false), lines.map { it.fresh })
+        assertEquals(listOf(Cause.YOU, Cause.TASK, Cause.WAKEUP), lines.map { it.cause })
+        assertTrue(resultLines(th, seenAt = 0).none { it.fresh })
+    }
+
+    @Test
+    fun spans() {
+        assertNull(thingSpan(Thing(listOf(turn("1", "x")))))
+        assertEquals(10 * min to null, thingSpan(Thing(listOf(turn("1", "x", at = 10 * min)))))
+        // The same minute: one time.
+        assertEquals(10 * min to null, thingSpan(Thing(listOf(turn("1", "x", at = 10 * min), turn("2", notice = "wakeup", at = 10 * min + 30_000)))))
+        assertEquals(10 * min to 50 * min, thingSpan(Thing(listOf(turn("1", "x", at = 10 * min), turn("2", at = 30 * min), turn("3", at = 50 * min)))))
+    }
+}

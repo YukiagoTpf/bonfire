@@ -31,7 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +81,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -159,6 +162,38 @@ import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** One row of the session page's conversation, top to bottom (docs/layout.md §11.3). */
+private sealed interface PageRow {
+    val key: String
+    val inset: Boolean get() = false
+
+    /** A conversation before a /clear, folded to a line. */
+    data class Earlier(val c: Conversation, val open: Boolean) : PageRow {
+        override val key get() = "c-" + c.id
+    }
+
+    /** Over this conversation, when a /clear began it. */
+    data class Title(val c: Conversation) : PageRow {
+        override val key get() = "title"
+    }
+
+    data class Rule(val before: String, override val inset: Boolean) : PageRow {
+        override val key get() = "r-$before"
+    }
+
+    data class Head(val th: Thing, val open: Boolean, override val inset: Boolean) : PageRow {
+        override val key get() = "h-" + th.id
+    }
+
+    data class Body(val t: Turn, override val inset: Boolean) : PageRow {
+        override val key get() = "t-" + t.turn_id
+    }
+
+    data class Leader(val l: Placed) : PageRow {
+        override val key get() = "l-" + l.id
+    }
+}
+
 /** Readable width for the conversation, centred on wide screens. */
 private val ReadableWidth = 760.dp
 
@@ -235,6 +270,7 @@ fun SessionScreen(
     val passedUp = me?.s?.escalation?.interaction_id?.takeIf { it.isNotEmpty() }?.let { hub.fleet.interactions[it] }
         ?.takeIf { it.session.key() != key && it.state == bonfire.v1.InteractionState.INTERACTION_STATE_PENDING }
     var teamTab by rememberSaveable(hubId, key) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     // A word to a worker not taken over asks once on this page.
     var speakOk by remember(hubId, key) { mutableStateOf(false) }
     var speakAsk by remember { mutableStateOf(false) }
@@ -458,9 +494,15 @@ fun SessionScreen(
         val side = maxWidth >= SideColumnFrom && me != null
         val brief: @Composable (Modifier) -> Unit = { m ->
             if (me != null) BriefHeader(
-                // The title above says the state in words (docs/ui-guidelines.md 0.4); the dot stays.
-                me, metaLine(me, now, teamLine(me), withState = false),
-                passedUp?.takeIf { !teamTab || side }, passedUp?.let { hub.fleet.session(it.session.key())?.agent } ?: me.s.agent, onAnswer = { ix, r -> answerCard(hubs, hubId, ix.id, r) }, modifier = m,
+                me, passedUp?.takeIf { !teamTab || side }, cards.firstOrNull(),
+                passedUp?.let { hub.fleet.session(it.session.key())?.agent } ?: me.s.agent, onAnswer = { ix, r -> answerCard(hubs, hubId, ix.id, r) },
+                // Its own card is in the conversation: scrolled to, answered there (docs/ui-guidelines.md 0.4, 1.6).
+                onSeeBelow = {
+                    teamTab = false
+                    // Newest at the bottom: the first card is above the later ones, under 窗格里新建了会话.
+                    scope.launch { listState.animateScrollToItem((if (continued != null) 1 else 0) + cards.size - 1) }
+                },
+                modifier = m,
             )
         }
         val teamPane: @Composable (Modifier) -> Unit = { m ->
@@ -485,7 +527,7 @@ fun SessionScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             if (showTeam) teamPane(Modifier.widthIn(max = ReadableWidth))
-            else TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
+            else TurnList(model, listState, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
                 // Claude's queue shows in its transcript; Codex's and Pi's only in the app (pending). Either is
                 // worked where the agent allows.
@@ -555,6 +597,7 @@ private fun ChangesDialog(model: SessionModel, onClose: () -> Unit) {
 @Composable
 private fun TurnList(
     model: SessionModel,
+    listState: LazyListState,
     turns: List<Turn>,
     items: Map<Long, Item>,
     liveTail: String,
@@ -574,19 +617,20 @@ private fun TurnList(
     onRetry: (() -> Unit)?,
     onQuote: (String) -> Unit,
     onContinued: (() -> Unit)?,
-    /** When the user last looked, for "你离开的…里"; 0 when not known. */
+    /** When the user last looked, for "新"; 0 when not known. */
     seenAt: Long = 0,
     now: Long = System.currentTimeMillis(),
     /** A keeper's leaders, by the turn each shows after (docs/layout.md §11.3). */
     leaders: Map<String, List<Placed>> = emptyMap(),
     onLeader: (Placed) -> Unit = {},
 ) {
-    val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
     val open = remember { mutableStateMapOf<String, Boolean>() }
-    // Turns opened past their one line; the latest is always whole (docs/layout.md §11.3).
+    // Things and earlier conversations opened or folded by hand; the latest thing starts open (docs/layout.md §11.3).
     val unfolded = remember { mutableStateMapOf<String, Boolean>() }
-    val away = remember(turns, seenAt) { awayTurns(turns.filterNot { it.abandoned }.dropLast(1), seenAt) }
+    val convOpen = remember { mutableStateMapOf<String, Boolean>() }
+    // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
+    val conversations = remember(turns) { conversations(turns.filterNot { isUnchanged(it) || it.abandoned }) }
+    val latest = conversations.lastOrNull()?.things?.lastOrNull()?.id
     // Until the turn ends: the session's state may change before the words
     // reach the transcript, and the hub clears them once they have.
     val live = liveTail.isNotBlank() && turns.lastOrNull()?.state == TurnState.TURN_STATE_RUNNING
@@ -602,15 +646,59 @@ private fun TurnList(
     val bottom = (if (onContinued != null) "continued" else null)
         ?: cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: turns.lastOrNull()?.turn_id
     LaunchedEffect(bottom) { if (follow) listState.scrollToItem(0) }
+    // The page top to bottom, then laid out from the bottom.
+    val rows = buildList {
+        fun things(c: Conversation, inset: Boolean) {
+            c.things.forEachIndexed { i, th ->
+                if (i > 0) add(PageRow.Rule(th.id, inset))
+                val isOpen = unfolded[th.id] ?: (th.id == latest)
+                add(PageRow.Head(th, isOpen, inset))
+                if (isOpen) th.turns.forEach { add(PageRow.Body(it, inset)) }
+                th.turns.flatMap { leaders[it.turn_id].orEmpty() }.forEach { add(PageRow.Leader(it)) }
+            }
+        }
+        conversations.dropLast(1).forEach { c ->
+            val isOpen = convOpen[c.id] == true
+            add(PageRow.Earlier(c, isOpen))
+            if (isOpen) things(c, inset = true)
+        }
+        conversations.lastOrNull()?.let { c ->
+            if (c.afterBoundary) add(PageRow.Title(c))
+            things(c, inset = false)
+        }
+    }
+    val lastTurn = turns.lastOrNull()?.turn_id
+    // A line just opened: what opened pushes it up in a list laid out from the bottom, so it goes to the top.
+    // Its key, and a count so that the same line can ask again.
+    var reveal by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(reveal) {
+        val k = reveal?.first ?: return@LaunchedEffect
+        val at = rows.indexOfFirst { it.key == k }.takeIf { it >= 0 } ?: return@LaunchedEffect
+        val index = (if (onContinued != null) 1 else 0) + cards.size + queued.size + rows.size - 1 - at
+        listState.scrollToItem(index)
+        // Offsets run from the bottom; the line's top goes to the top of the list, as far as it scrolls. Kept
+        // there while what opened takes its height (answers, chips), up to half a second: the list holds its
+        // bottom, so that growth would push the line back up.
+        val until = System.nanoTime() + 500_000_000L
+        while (System.nanoTime() < until) {
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+            if (item == null) listState.scrollToItem(index) else {
+                val by = item.offset - (info.viewportEndOffset - info.afterContentPadding - item.size)
+                if (by != 0) listState.scrollBy(by.toFloat())
+            }
+            withFrameNanos {}
+        }
+    }
     // Newest at the bottom: the list is reversed, so index 0 is the bottom.
     LazyColumn(
         state = listState, reverseLayout = true,
         modifier = Modifier.widthIn(max = ReadableWidth).fillMaxSize(),
         contentPadding = PaddingValues(horizontal = Space.xl, vertical = Space.l),
-        verticalArrangement = Arrangement.spacedBy(Space.xl, Alignment.Bottom),
+        verticalArrangement = Arrangement.spacedBy(Space.m, Alignment.Bottom),
     ) {
         if (onContinued != null) item(key = "continued") {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = Space.m), contentAlignment = Alignment.Center) {
                 TextButton(onContinued) {
                     Text("窗格里新建了会话")
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp))
@@ -618,7 +706,7 @@ private fun TurnList(
             }
         }
         items(cards.reversed(), key = { "ix-" + it.id }) { ix ->
-            Box(Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy())) {
+            Box(Modifier.animateItem(fadeInSpec = Motion.smooth(), placementSpec = Motion.smooth(), fadeOutSpec = Motion.snappy()).padding(top = Space.m)) {
                 InteractionPanel(ix, agent) { r -> onAnswer(ix, r) }
             }
         }
@@ -628,35 +716,30 @@ private fun TurnList(
             val local = i >= hubQueued
             val index = if (local) i - hubQueued else i
             if (queueActions.isNotEmpty()) {
-                QueuedBubble(q, queueActions, { kind -> onQueue(kind, index, q, local) }, Modifier.animateItem())
+                QueuedBubble(q, queueActions, { kind -> onQueue(kind, index, q, local) }, Modifier.animateItem().padding(top = Space.m))
             } else {
-                Bubble(q, note = "排队中", modifier = Modifier.animateItem())
+                Bubble(q, note = "排队中", modifier = Modifier.animateItem().padding(top = Space.m))
             }
         }
-        // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
-        val shown = turns.filterNot { isUnchanged(it) || it.abandoned }
-        val firstAway = away.firstOrNull()?.turn_id
-        for (t in shown.reversed()) {
-            val latest = t.turn_id == shown.last().turn_id
-            leaders[t.turn_id]?.let { ls ->
-                items(ls, key = { "l-" + it.id }) { l -> LeaderInChat(l, now, { onLeader(l) }, Modifier.animateItem()) }
-            }
-            item(key = "t-" + t.turn_id) {
-                if (latest || unfolded[t.turn_id] == true) {
-                    Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                        if (!latest) DigestRow(t, { unfolded[t.turn_id] = false })
-                        // What it writes now goes with the turn under way.
-                        val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
-                        TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == turns.last().turn_id) onRetry else null) { text, note, files ->
-                            if (note == null && onRewind != null) PromptBubble(text, files, rewindsCode) { code -> onRewind(t, code) } else Bubble(text, note, files)
-                        }
+        items(rows.asReversed(), key = { it.key }) { r ->
+            // One level in for an earlier conversation's things (docs/ui-guidelines.md 7.6).
+            val m = Modifier.animateItem().padding(start = if (r.inset) Space.l else 0.dp)
+            when (r) {
+                is PageRow.Earlier -> ConversationLine(r.c, r.open, { convOpen[r.c.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m)
+                is PageRow.Title -> GroupTitle(conversationTitle(r.c), m.padding(bottom = Space.xs))
+                // Between two things, a thin rule with about 12 above and below (docs/ui-guidelines.md 2.4).
+                is PageRow.Rule -> HorizontalDivider(m.padding(vertical = Space.xs), color = palette.separator)
+                is PageRow.Head -> ThingRow(r.th, r.open, seenAt, { unfolded[r.th.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m)
+                is PageRow.Leader -> LeaderInChat(r.l, now, { onLeader(r.l) }, m)
+                is PageRow.Body -> Box(m.padding(top = Space.xs, bottom = Space.s)) {
+                    val t = r.t
+                    // What it writes now goes with the turn under way.
+                    val tail = if (live && t.turn_id == lastTurn) liveTail else ""
+                    TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == lastTurn) onRetry else null) { text, note, files ->
+                        if (note == null && onRewind != null) PromptBubble(text, files, rewindsCode) { code -> onRewind(t, code) } else Bubble(text, note, files)
                     }
-                } else {
-                    DigestRow(t, { unfolded[t.turn_id] = true }, Modifier.animateItem())
                 }
             }
-            // Above the turns run while the user was away (two or more), what they came to.
-            if (t.turn_id == firstAway && away.size >= 2) item(key = "away") { AwayBlock(away, seenAt, now, Modifier.animateItem()) }
         }
         item(key = "top") {
             when {

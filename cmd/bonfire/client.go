@@ -42,6 +42,7 @@ const clientUsage = `client commands (after "bonfire kindle -device"):
   bonfire launchers <machine>[/<env>]
   bonfire models <machine>[/<env>] <launcher>    models a new session may start with
   bonfire start [-model m] [-effort e] [-mode p] <machine>[/<env>] <launcher> <dir> [prompt...]
+  bonfire keeper [-machine m] [-dir d] <project> <text...>  tell a project's Keeper; starts one if none
 
 <session> is a session id, a prefix of the agent's session id, or part of
 the title. Answers: a question takes one label (or free text) per question;
@@ -169,6 +170,8 @@ func clientCmd(name string, args []string) error {
 		return modelsCmd(ctx, c, fleet, args)
 	case "start":
 		return startCmd(ctx, c, fleet, args)
+	case "keeper":
+		return keeperCmd(ctx, c, fleet, args)
 	}
 	return fmt.Errorf("unknown command %q", name)
 }
@@ -675,6 +678,40 @@ func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 		return nil
 	}
 	fmt.Printf("started %s in pane %s\n", client.Key(s.Ref), s.PaneId)
+	return nil
+}
+
+// keeperCmd tells a project's keeper something (AskKeeper); the hub starts
+// one when the project has none (docs/architecture.md §5.8).
+func keeperCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
+	fs := flag.NewFlagSet("keeper", flag.ContinueOnError)
+	on := fs.String("machine", "", "where to start a new keeper: <machine>[/<env>]; default: where the project was last used")
+	dir := fs.String("dir", "", "the directory for a new keeper; default: the project's last one")
+	args, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(args) < 2 {
+		return errors.New("usage: bonfire keeper [-machine m] [-dir d] <project> <text...>")
+	}
+	ask := &pb.AskKeeper{Project: args[0], Cwd: *dir, Text: strings.Join(args[1:], " ")}
+	if *on != "" {
+		m, env, err := machineEnv(f, *on)
+		if err != nil {
+			return err
+		}
+		ask.MachineId, ask.EnvId = m.MachineId, env
+	}
+	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_AskKeeper{AskKeeper: ask}})
+	if err != nil {
+		return err
+	}
+	r := reply.GetKeeperReply()
+	if r.GetStarted() {
+		fmt.Printf("started %s Keeper (%s) and told it\n", args[0], client.Key(r.GetKeeper().GetRef()))
+		return nil
+	}
+	fmt.Printf("told %s Keeper (%s)\n", args[0], client.Key(r.GetKeeper().GetRef()))
 	return nil
 }
 

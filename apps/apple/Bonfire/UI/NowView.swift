@@ -100,10 +100,10 @@ struct NowView: View {
             if home.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) {
                 Section { quiet }.listRowBackground(Color.clear)
             }
-            if !home.solo.isEmpty {
+            if !home.solo.isEmpty || !home.fresh.isEmpty {
                 Section {
                     NavigationLink(value: Route.solo) {
-                        Text("独行 · \(home.solo.count) 个会话")
+                        Text("独行 · \(home.solo.count + home.fresh.count) 个会话")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .frame(minHeight: 32)
                     }
@@ -165,10 +165,10 @@ struct NowView: View {
             if home.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) {
                 Section { quiet }.listRowBackground(Color.clear)
             }
-            if !home.solo.isEmpty {
+            if !home.solo.isEmpty || !home.fresh.isEmpty {
                 Section {
                     NavigationLink(value: Route.solo) {
-                        Text("独行 · \(home.solo.count) 个会话").font(.subheadline).foregroundStyle(.secondary)
+                        Text("独行 · \(home.solo.count + home.fresh.count) 个会话").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -396,7 +396,7 @@ struct NewWorkMenu: View {
         if hubs.hubs.contains(where: \.canSteer) {
             Menu("新建", systemImage: "plus") {
                 Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(nil) }
-                Button("自己开一个会话", systemImage: "terminal") { actions.newSession?(NewSessionSeed()) }
+                Button("自己开一个会话", systemImage: "plus") { actions.newSession?(NewSessionSeed()) }
             }
         } else if let new = actions.newSession {
             Button("新建会话", systemImage: "plus") { new(NewSessionSeed()) }
@@ -415,14 +415,13 @@ struct SoloView: View {
     var body: some View {
         let solo = SoloSections(hubs.listed(hold.fleet))
         List {
-            section("等你", solo.waiting)
             section("工作中", solo.working)
             section("新进展", solo.fresh)
             section("安静", solo.quiet)
         }
         .listStyle(.insetGrouped)
         .overlay {
-            if solo.waiting.isEmpty && solo.working.isEmpty && solo.fresh.isEmpty && solo.quiet.isEmpty {
+            if solo.working.isEmpty && solo.fresh.isEmpty && solo.quiet.isEmpty {
                 ContentUnavailableView("没有独行的会话", systemImage: "person")
             }
         }

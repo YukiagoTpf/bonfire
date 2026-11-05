@@ -174,6 +174,20 @@ enum DemoFleet {
         return f
     }
 
+    /// The fleet as a hub before briefs and teams would send it: no roles,
+    /// briefs, attention, digests or handed-over cards.
+    static func old(now: Int64 = nowMs()) -> Fleet {
+        var f = make(now: now)
+        for (k, var s) in f.sessions {
+            s.role = .unspecified; s.attention = .unspecified; s.clearParent(); s.clearTeam(); s.clearBrief()
+            s.clearEscalation(); s.archivedAtMs = 0; s.doneAtMs = 0; s.muted = false
+            if s.lastText.isEmpty { s.lastText = s.title }
+            f.sessions[k] = s
+        }
+        f.interactions["i-team"]?.clearHandledBy()
+        return f
+    }
+
     /// A session's turns for the session page: the leader's day, folded.
     static func turns(_ key: String, now: Int64 = nowMs()) -> [Turn] {
         let min: Int64 = 60_000

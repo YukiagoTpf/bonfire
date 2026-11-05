@@ -29,6 +29,8 @@ final class Hub: Identifiable {
 
     /// A made-up hub of a debug build's demo (BONFIRE_DEMO): never connected.
     fileprivate(set) var demo = false
+    /// The demo plays a hub with briefs and teams (BONFIRE_DEMO=1), or one before them (=old).
+    fileprivate(set) var demoTeams = true
 
     @ObservationIgnored fileprivate var tasks: [Task<Void, Never>] = []
     /// Drafts edited here and waiting to go to the hub, by session key.
@@ -237,11 +239,13 @@ final class Hubs {
         // Screenshots of the wall with made-up sessions (docs/layout.md §10):
         // SIMCTL_CHILD_BONFIRE_DEMO=1 xcrun simctl launch …, on a build of
         // its own bundle id, so no real pairing is touched.
-        if ProcessInfo.processInfo.environment["BONFIRE_DEMO"] == "1" {
+        // BONFIRE_DEMO=old: the same, as a hub before briefs and teams sends it.
+        if let mode = ProcessInfo.processInfo.environment["BONFIRE_DEMO"], mode == "1" || mode == "old" {
             let hub = Hub(account: HubAccount(url: "wss://hub.example.com", hubId: "demo", hubName: "Firelink",
                                               deviceId: "demo", role: "owner", token: ""),
-                          fleet: DemoFleet.make())
+                          fleet: mode == "old" ? DemoFleet.old() : DemoFleet.make())
             hub.demo = true
+            hub.demoTeams = mode != "old"
             hubs.append(hub)
         }
         #endif
@@ -443,13 +447,13 @@ extension Hub {
     /// The hub keeps briefs and attention, and runs teams: it said so in
     /// its last hello. The demo's made-up hub does all of it.
     var hasTeams: Bool {
-        if demo { return true }
+        if demo { return demoTeams }
         if case .online(let w) = link.status { return w.capabilities.contains("teams") }
         return false
     }
 
     var hasBriefs: Bool {
-        if demo { return true }
+        if demo { return demoTeams }
         if case .online(let w) = link.status { return w.capabilities.contains("briefs") }
         return false
     }

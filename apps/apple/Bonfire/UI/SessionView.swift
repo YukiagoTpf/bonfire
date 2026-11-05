@@ -76,7 +76,7 @@ struct SessionView: View {
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
         _seenAt = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
         #if DEBUG
-        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key)) }
+        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key).map { t in var t = t; if !hub.demoTeams { t.digest = "" }; return t }) }
         #endif
     }
 

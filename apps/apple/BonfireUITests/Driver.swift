@@ -41,7 +41,7 @@ final class Driver: XCTestCase {
     func testDrive() throws {
         let steps = (ProcessInfo.processInfo.environment["DRIVE"] ?? "").split(separator: ";").map(String.init)
         try XCTSkipIf(steps.isEmpty, "no DRIVE steps")
-        // TEST_RUNNER_APP: a build of another bundle id (the wall demo).
+        // TEST_RUNNER_APP: a build of another bundle id (the demo).
         let app = XCUIApplication(bundleIdentifier: ProcessInfo.processInfo.environment["APP"] ?? "app.bonfire")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         app.activate()
@@ -52,7 +52,7 @@ final class Driver: XCTestCase {
                 let env = ProcessInfo.processInfo.environment
                 if let link = env["OPEN"] { app.launchEnvironment["BONFIRE_OPEN"] = link }
                 // TEST_RUNNER_DEMO=1: the made-up fleet (debug builds);
-                // TEST_RUNNER_ARGS: launch arguments, "-now.layout board".
+                // TEST_RUNNER_ARGS: launch arguments.
                 if let demo = env["DEMO"] { app.launchEnvironment["BONFIRE_DEMO"] = demo }
                 if let args = env["ARGS"] { app.launchArguments = args.split(separator: " ").map(String.init) }
                 app.launch()

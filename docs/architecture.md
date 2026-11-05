@@ -1,6 +1,6 @@
 # Bonfire 架构设计
 
-状态：第一版定稿（2026-10-30），2026-11-03 按当时的代码（e9d94f3）整体核对过一遍。改设计时同步更新本文档。协议细节见 `protocol.md`。
+状态：第一版定稿（2026-10-30）。按当时的代码整体核对过两遍：2026-11-03（e9d94f3）、2026-11-06（98800eb）。改设计时同步更新本文档。协议细节见 `protocol.md`。
 
 ## 1. 要做什么
 
@@ -56,7 +56,7 @@
 
 | 名词 | 代码里 | 界面和命令里 | 说明 |
 | --- | --- | --- | --- |
-| hub | `hub` | firelink（传火祭祀场） | 跑在一台常开的服务器上，所有端都连它 |
+| hub | `hub` | 命令 `firelink`，界面上叫 Firelink（传火祭祀场） | 跑在一台常开的服务器上，所有端都连它。界面上显示 hub 自己配置的名字 |
 | daemon | `daemon` | bonfire（篝火） | 每台机器上一个。命令也叫 `bonfire` |
 | 机器 | `Machine` | 机器 | 一台物理电脑或 VPS |
 | 环境 | `Env` | 环境 | 机器上一个独立的 herdr。Windows 的原生和 WSL 是同一台机器的两个环境，其它机器只有一个 |
@@ -66,12 +66,16 @@
 | 会话 | `Session` | 会话 | agent 的一次对话，有自己的会话 id 和对话记录。在跑的时候对应一个窗格 |
 | 条目 | `Item` | — | 对话记录里的一条：一段文字、一次工具调用…… |
 | 轮 | `Turn` | — | 从用户的一句话开始，到下一句为止 |
-| 交互 | `Interaction` | 需要你 | 需要人处理的事：提问、计划审批、权限确认、终端对话框 |
+| 交互 | `Interaction` | 卡片、等你 | 需要人处理的事：提问、计划审批、权限确认、终端对话框 |
 | 客户端 | `Client` | 设备 | App 或 Telegram |
 | 配对 | `pairing` | kindle（点燃篝火） | 把一台机器或一台设备加入 hub |
 | 交接 | `handoff` | warp（传送） | 把会话带到另一台设备上接着做，见第 8.6 节 |
 | hub 串联 | `hublink` | 传火（`firelink link`） | 让一个 hub 的客户端看到、操纵另一个 hub 的电脑，见第 11.2 节 |
 | 插件 | `Plugin` | 插件 | 本机配置里登记的外部程序，给这台机器多报一个环境，见第 5.7 节 |
+| 看板 | `Board` | 看板 | 插件环境里的列，会话就是卡片，见第 5.7 节 |
+| 队伍 | `team`、`SessionRole` | Keeper、Leader、Worker | agent 开 agent：Keeper 开 Leader，Leader 开 Worker，见第 5.8 节 |
+| 简报 | `Brief` | 简报 | 一件事的目标、现在、结果、要你定的，见第 5.8 节 |
+| 首页位置 | `Attention` | 等你、新进展…… | hub 算的「这个会话该放首页哪」，见第 6.3 节 |
 
 ## 4. 整体结构
 
@@ -107,12 +111,12 @@
 | 连接层 | 各处 | 信封、握手、能力协商、订阅、续传、保活（`protocol.md`） | 业务含义 |
 | 宿主层 | daemon | 窗格列表和事件、读屏、写入、终端流、开新窗格；插件的环境转给插件（第 5.7 节） | agent 的语义 |
 | Agent 层 | daemon | 启动参数和 hook 注入、认出会话、读对话记录、解析屏幕；把回答变成 hook 输出或按键 | 跨机器的事 |
-| 状态层 | hub | 统一状态、轮次折叠、交互队列、推送、多端已读、配对 | 读屏、按键 |
+| 状态层 | hub | 统一状态、首页位置和归档、简报、轮次折叠、交互队列（含队伍里谁先答）、推送、多端已读、配对、看板的列 | 读屏、按键 |
 | 客户端层 | App、Telegram | 画界面、本地缓存、注册推送 | 业务逻辑 |
 
 ### 5.1 宿主层
 
-接口示意，不是最终代码：
+接口示意，不是最终代码。真的接口是 `internal/daemon/host.go` 的 `Host`（队伍用的布局操作另在 `layout.go` 的 `LayoutHost`），终端流是 `internal/host/herdr/terminal.go` 起的子进程：
 
 ```go
 type Host interface {
@@ -145,7 +149,7 @@ herdr 适配器的具体做法见第 5.2 节。
 | agent 会话 id | 窗格信息里的 `agent_session`。需要用户装了 herdr 对这个 agent 的集成；没装时由 agent 适配器自己找（第 5.3 节） |
 | 读屏 | `pane.read`：`visible` 或 `recent`，`text` 或 `ansi`，最多 1000 行，不给光标位置 |
 | 写入 | 发消息用 `agent.prompt`：自带括号粘贴和回车，agent 处于 blocked 时会拒绝。<br>按键用 `pane.send_keys`，其它文本用 `pane.send_input`。<br>`pane.send_input` 不会自动按回车，要显式带 `keys: ["Enter"]`；命令行的 `herdr pane run` 才会自动加 |
-| 开新会话 | 1. `tab.create`，带 `focus: false`、`cwd`、`env`。返回 `workspace_not_found`（刚启动的 herdr 一个 workspace 都没有）时，先 `workspace.create`；<br>2. 等 shell 准备好；<br>3. `pane.send_input` 输入启动命令（用绝对路径），带 `keys: ["Enter"]`；<br>4. `agent.wait` 等 agent 就绪。<br>agent 退出后窗格回到 shell，和用户自己在 herdr 里开的一样 |
+| 开新会话 | 1. 取快照，按名字找 workspace（名字是 `StartSession.workspace`，空就用目录名）。找到就在里面 `tab.create`，找不到就 `workspace.create`，都带 `focus: false`、`cwd`、`env`；<br>2. 等 300 毫秒，让 shell 准备好；<br>3. `pane.send_input` 输入启动命令（启动配置里写的那条），带回车键；<br>4. 每隔一会儿读屏，看到空的输入框才算 agent 就绪，最多等 30 分钟（`Actions.firstPrompt`）。不用 `agent.wait`。<br>队伍的 Keeper、Leader、Worker 另开页签或分屏（第 5.8 节）。<br>agent 退出后窗格回到 shell，和用户自己在 herdr 里开的一样 |
 | 终端流 | 只有命令行能用：`herdr terminal session observe` / `control`。每个被看的窗格起一个子进程，输出每行一个 JSON 帧 |
 | 进程信息 | `pane.process_info` 返回进程号等，用来做身份检查 |
 
@@ -181,7 +185,7 @@ herdr 适配器的具体做法见第 5.2 节。
 
 ### 5.3 Agent 层
 
-接口示意：
+接口示意。真的接口是 `internal/agent/agent.go` 的 `Adapter`，各家多出来的能力（排队、重来、后台任务、设置……）是另外的可选接口：
 
 ```go
 type Adapter interface {
@@ -252,18 +256,22 @@ type Adapter interface {
 ### 5.4 hub 内部
 
 - **存储**：SQLite（WAL 模式），用纯 Go 驱动，方便交叉编译。表有（`internal/hub/store.go`）：
-  - 设备和 token（只存哈希）、一次性配对码；
+  - `meta`：键值对，放 `hub_id`、hub 的名字、全局 `rev`、首页规则（`attention_rules`）这些；
+  - 设备和 token（只存哈希）、一次性配对码。hublink 的 token 和码另带授权范围（`scope`）；
   - fleet 对象：机器、环境、会话、交互、人设图的说明，每个带最后一次变化的 `rev`；删掉的留墓碑，给还在追赶的客户端；
   - 条目、轮，和每个会话的副本读到对话记录的哪里；
   - 推送设备和偏好、iPhone 实时活动的 token；
   - 人设图本身，每个模型家族一张（`persona_images`，`protocol.md` 第 5.3 节）；
   - 串联的链路和它们的状态（第 11.2 节）。
   - 已读时间存在会话摘要里（`seen_at_ms`），不单独建表。审计表还没做。
-- **文件**：发给 agent 的图、对话里的图的副本，放在数据目录的 `blobs/` 下。默认上限 2 GB，7 天没人取就删。
+- **文件**：发给 agent 的图、对话里的图和仓库头像的副本，放在数据目录的 `blobs/` 下。默认上限 2 GB，7 天没人取就删。
 - **条目副本**：hub 存一份条目，机器离线时手机上也能看历史。这就是「存档点」。
   - 计划是保留最近 30 天有更新的会话，更早的只留摘要，条目要看时再找 daemon 取。还没做：现在条目一直留着。
+  - 例外：daemon（多是插件）在会话列表里报 `forget`，说这个会话彻底没了，hub 连同它的条目一起删掉（`internal/hub/daemons.go` 的 `forgetLocked`）。
   - 源头永远是机器上的对话记录。hub 的副本坏了，可以从 daemon 重建。
 - **内部事件总线**：App 的连接、串联来的链路（远端 hub 那头）都是总线的订阅者，看到的是同一份状态。M3 的 Telegram 也会是。
+- **首页位置和归档**（`internal/hub/attention.go`）：hub 给每个会话算 `attention`（第 6.3 节），按首页规则自动归档：看过、空闲满 24 小时的（默认），简报里算测试、闲聊的结束了就归档。有新的一轮就回来。规则存在 `meta` 里，owner 在 App 的「首页规则」里改（`AttentionRules`）。
+- **简报**：每个会话一份（`SessionSummary.brief`，`protocol.md` 第 5.7 节）。Keeper、Leader 用 `bonfire team brief` 自己写；没写的，daemon 每轮结束用电脑上的 Claude 写一句（`internal/daemon/digest.go`，每小时最多 60 次；电脑上找不到 Claude、或本机配置 `[digest] enabled = false` 时不写），hub 放到这一轮上（`Turn.digest`），也拿来填简报。agent 自己写的不会被盖掉。
 
 ### 5.5 客户端
 
@@ -278,9 +286,17 @@ type Adapter interface {
 
 **两边一样的（核心体验）：**
 
-- 结构：三个标签页「现在 / 项目 / 电脑」（2026-11-03，`layout.md`；原来的首页是按机器分组的一棵树）。「现在」顶上是「需要你」的卡片（带快捷回答），下面是工作中、完成未看、待唤醒；「项目」按 herdr 工作区认项目，跨电脑、跨 hub 合在一起；「电脑」按 hub 分组放运维的东西。会话页是轮次，下面是输入框；卡片在会话页里能完整回答。
-- 状态：红、琥珀、绿、灰只表示状态，别的含义不借用它们。每种状态三个颜色：点、小字（在白底上够清楚）、浅底。
-- 列表：只有「需要你」写成字，其它状态只看点，「完成未看」的标题加粗；不再运行的会话折叠在项目页最后的「已结束」里。会话行左边是头像（`layout.md` 第 5 节）。
+- 结构：三个标签页「现在 / 项目 / 电脑」（2026-11-03，`layout.md`；原来的首页是按机器分组的一棵树）。
+  - 「现在」列事，不列会话（2026-11-06，`layout.md` 第 11.2 节）：每个项目的 Keeper 一行；「等你」一组（独行的等你、用户接管的 Worker）；在跑的 Leader 按项目分组，每个一张简报卡，一组超过 4 张折起；新进展；其余独行的会话收成一行「独行 · N 个会话 ›」；带看板的环境一行「<看板>：N 件等你 ›」。分在哪组按 hub 算的 `attention`（第 6.3 节）。中间试过的指挥台（瓦片墙、仪表条，`layout.md` 第 10 节）已经拿掉。
+  - 「+」：hub 上有队伍时，「跟 Keeper 说」为主，「自己开一个会话」（欢迎页）为次；没有队伍时直接进欢迎页。
+  - 「项目」按 herdr 工作区认项目，跨电脑、跨 hub 合在一起；项目页先是 Keeper，再是在跑的 Leader、独行的会话，最后折起的「已完成 N 个」（熄火的 Leader、归档的、结束的）。
+  - 「电脑」按 hub 分组放运维的东西：电脑的就绪清单（`SetupCheck`）、「添加电脑」「添加设备」（`CreateInvite`）、插件环境的看板。hub 在界面上叫 Firelink，显示它自己配置的名字。
+  - 会话页是轮次，下面是输入框；卡片在会话页里能完整回答。Leader 的会话页多一块「队伍」。
+  - 第一次打开、还没配对时是一页引导（iOS `Onboarding.swift`，Android `PairScreen.kt`）。
+  - 会话能改名（`SetSessionTitle`）、静音、归档、换头像；设置里有「首页规则」（`AttentionRules`）。
+  - 插件环境做不了的按钮按环境的 `caps` 藏掉（第 5.7 节）。
+- 状态：红、琥珀、绿、灰只表示状态，别的含义不借用它们。每种状态三个颜色：点、小字（在白底上够清楚）、浅底。界面上的字是「等你、工作中、新进展、已看、未运行」（iOS `Format.swift` 的 `stateLabel`）。
+- 列表：会话行左边是头像（`layout.md` 第 5 节），项目的头像是仓库的图（`protocol.md` 第 5.4 节），没有就是文件夹。
 - 对话：你的话是气泡，agent 的回答不加框；中间一行灰字「工具 5 · 思考 1 · 4 分 17 秒 ›」，点开列出步骤。
 - 输入：发送键没字时变淡；agent 在干活、输入框是空的时变成红色的停止键。
 - 动效的原则：只有「需要你」的点会自己动；列表重新排序时行平滑移动，数字变化时滚动；回答、发送成功时轻震一下，失败时换一种震动。
@@ -291,7 +307,7 @@ type Adapter interface {
 - 颜色：暖灰的页面，白色圆角卡片；能点的东西用墨黑（深色模式里是近白）。
 - 尺寸：间距走 4 dp 网格；圆角五档：标签 6、控件 10、卡片 14、气泡 20、面板 22。
 - 字：层次主要靠字重和灰度。分组标题比行标题小，粗、灰；代码、路径、id 用等宽字。
-- 列表：一组一张卡片（「现在」按状态、「项目」按置顶 / 最近 / 全部、「电脑」按 hub），标题在卡片外面；行的左边是头像（`layout.md` 第 5 节），行与行之间的细线从文字那一列开始。正文最宽 760 dp。
+- 列表：一组一张卡片（「现在」按上面那几组、「项目」按置顶 / 最近 / 全部、「电脑」按 hub），标题在卡片外面；行的左边是头像（`layout.md` 第 5 节），行与行之间的细线从文字那一列开始。正文最宽 760 dp。
 - 导航（2026-11-03，`layout.md` 第 8 节）：窄屏底部 `NavigationBar`；展开的内屏 `NavigationRail`，下面是置顶的项目；更宽时常驻侧栏。
 - 动效：
   - 两种节奏：状态变化快（250 ms），布局变化缓（300 ms）。
@@ -303,8 +319,8 @@ type Adapter interface {
 
 - 系统的导航栏和大标题；工具栏按钮、输入框用 Liquid Glass。
 - `TabView` 用 `sidebarAdaptable`：iPhone 是底部标签栏，每个标签页里是导航栈，能从边缘右滑返回，进了会话页标签栏收起；iPad 是侧栏，每个标签页里左边列表、右边会话（`layout.md` 第 9 节）。
-- 列表用系统的分组列表；会话行能左右滑（标为已看）、长按出菜单；下拉刷新重连。
-- 配对、通知设置用弹层（sheet），里面是系统的表单。新建会话是一个全高的弹层：欢迎页（`features.md` 第 3.11 节），下拉关掉就是取消。
+- 列表用系统的分组列表；会话行右滑「标为看过」，左滑归档、静音，长按出菜单（`SessionActions.swift`）；下拉刷新重连。
+- 配对、通知设置用弹层（sheet），里面是系统的表单。欢迎页（`features.md` 第 3.11 节）是一个全高的弹层，下拉关掉就是取消；「跟 Keeper 说」也是弹层（`KeeperSheet.swift`）。
 - 颜色用系统的语义色，深色模式、高对比度跟系统走；只有状态色是自己的。
 - 动效用系统的：弹簧动画、SF Symbols 的效果（「需要你」的点用 breathe，发送键和停止键用 replace 切换）、数字滚动、`sensoryFeedback` 震动。
 
@@ -314,16 +330,16 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 | 形态 | 用法 | 界面 |
 | --- | --- | --- |
-| 合上，用外屏 | **遥控器**：快速处理「需要你」 | 外屏就是一块普通手机屏幕，用单栏布局，底部是三个标签。打开 App 先看到「现在」：「需要你」的卡片队列和正在干活的会话；电脑的状态在「电脑」标签里。按钮做大，单手就能允许、拒绝、选选项、批准计划 |
-| 展开，用内屏 | **指挥台** | 两栏，竖着横着都一样：最左边一条窄栏是三个标签和置顶的项目，左边是这个标签的列表（项目页、电脑页也在这一栏里往里推），右边是选中的会话。不自动摆出终端；会话页上点「终端」，终端在右栏里打开 |
+| 合上，用外屏 | **遥控器**：快速处理「等你」 | 外屏就是一块普通手机屏幕，用单栏布局，底部是三个标签。打开 App 先看到「现在」（第 5.5 节：Keeper、等你、在跑的 Leader、新进展、独行）；电脑的状态在「电脑」标签里。按钮做大，单手就能允许、拒绝、选选项、批准计划 |
+| 展开，用内屏 | **大屏** | 竖着横着都一样：最左边一条窄栏是三个标签和置顶的项目；「现在」换成项目树（项目 → Keeper → 在跑的 Leader，`ui/Tree.kt`），别的标签是列表（项目页、电脑页也在这一栏里往里推）；右边是选中的会话，够宽（640 dp 起）时会话右边再放简报和队伍（`layout.md` 第 11.5 节）。不自动摆出终端；会话页上点「终端」，终端在会话那一栏里打开 |
 | 半折，像小笔记本那样立着 | **迷你终端** | 只在已经打开了终端时生效：终端挪到上半屏（接管时尺寸按上半屏算），下半屏是输入框和快捷键栏（Esc、Tab、方向键、Ctrl、Shift+Tab 切换模式……） |
 
-另外两个想法（形态之间的衔接 M1 做了，`m1.md` 第 6 步；监控墙还没做）：
+另外两个想法：
 
-- **监控墙**：展开时可以切到宫格视图，每格是一个正在跑的 agent，带状态色边框，显示最新一句或者缩小的实时终端。点一格就放大成会话页。同时跑好几个 agent 时一眼看全。
-- **形态之间无缝衔接**：
+- **监控墙**：展开时切到宫格视图，每格一个正在跑的 agent。2026-11-05 做成了指挥台的瓦片墙（`layout.md` 第 10 节），用户看了不要，2026-11-06 两个 App 都拿掉了（`layout.md` 第 11 节），改成上面的简报卡。不再做。
+- **形态之间无缝衔接**（M1 做了，`m1.md` 第 6 步）：
   - 在外屏点开一张卡片，再展开手机，内屏直接停在那个会话、那张卡片上。
-  - 合上时，外屏回到「现在」，「需要你」的队列在最上面。
+  - 合上时，外屏回到「现在」。
   - 打开着终端时半折，终端挪到上半屏；放平后回到原来的样子。
 
 做法：
@@ -347,7 +363,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
   ```toml
   [[plugins]]
-  name = "echo"                           # 小写字母、数字、横线；环境是 plugin:echo
+  name = "echo"                           # 小写字母、数字、横线，最多 32 个字；环境是 plugin:echo
   title = "Echo"                          # 没运行时显示的名字，可省
   command = ["/home/me/bin/echo-plugin"]  # 程序和参数，不经过 shell
   env = { ECHO_GREETING = "hi" }          # 加给它的环境变量，可省
@@ -358,22 +374,23 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - **生命周期**：照 WSL 的规矩。
   - 连着 hub 才运行；断线时 daemon 直接结束它，不等它收尾，重连后再拉起。插件不用存游标，握手时 hub 给。
   - 它自己退出了：环境标成休眠，会话标成未运行，它的卡片关掉。正常退出等 2 分钟、出错等 1 分钟再拉起。
-  - 工作目录是 `~/.bonfire/plugins/<名字>/`（0700），放它自己的配置、凭据和状态。
+  - 工作目录是 `~/.bonfire/plugins/<名字>/`（0700），放它自己的配置、凭据和状态。daemon 给它设 `BONFIRE_ENV_ID`、`BONFIRE_PLUGIN_DIR`，配置里的 `env` 盖不掉（`spawnPlugin`）。
+  - 等多久再拉起是下限：daemon 每 30 秒查一次（`remoteCheckEvery`），所以实际可能晚到 30 秒。
 - **Bonfire 把关**（插件不可信）：
   - 插件只能报自己的环境。报别的环境的、不带环境的，一律丢掉。
   - 本机 `[policy]` 在转发前先查，规则和本机环境一样：关了新建会话、关了发消息（也管按键、排队、回退、停后台任务、换设置、压缩、结束会话、拖看板卡片；不管中断和回答卡片）、限定目录（新建会话带了目录才查）、关了端口转发。
   - hub 照常查设备角色（第 13.2 节）。
 - **插件管**：数据从哪来、怎么翻译成会话和条目、操作怎么落地、它自己的登录凭据。
 - **在 App 里**：这台电脑下多一个环境，会话的工作区名照常决定它算哪个项目（`layout.md` 第 3.2 节）。
-  - 环境的 `caps` 说它能做什么：新建、发消息、中断、结束、终端（含按键、读屏）、设置、文件、命令、回到电脑（`protocol.md` 第 11.11 节）。App 按它藏掉做不了的按钮；herdr 的环境不填，什么都能做。
-  - 两个 App 按 `caps` 藏按钮还没做。现在点了做不了的，插件回 `unsupported`。
+  - 环境的 `caps` 说它能做什么：新建、发消息、中断、结束、终端（含按键、读屏）、设置、文件、命令、回到电脑、看板（`internal/protocol/caps.go`，`protocol.md` 第 11.11 节）。herdr 的环境不填，什么都能做。
+  - 两个 App 按它藏掉做不了的按钮（iOS `EnvCaps.swift`，Android `EnvCaps.kt`）：插件环境的 `caps` 空着就是只读；回答卡片不看 `caps`。真点到做不了的，插件回 `unsupported`。
 - **不做**（收束）：
   - 插件不画自己的界面，不下发网页、脚本。App 只画 Bonfire 定义过的数据形状。
   - 不做插件市场、签名、自动更新。hub 不能装插件。
   - 不给 agent 注入工具。
 - **以后加能力**：插件在握手的 `capabilities` 里声明，Bonfire 定义新的数据形状、在两个 App 里画，插件往里填。
 
-**看板**（能力名 `board`）：2026-11-04 预留，2026-11-06 定了形状、做了后端（hub、daemon、`examples/echo-plugin`）；两个 App 之后做。
+**看板**（能力名 `board`）：2026-11-04 预留，2026-11-06 定了形状，同一天做了后端（hub、daemon、`examples/echo-plugin`）和两个 App（iOS `BoardView.swift`，Android `BoardPage.kt`）。
 
 - 给会话很多的 agent 平台用（一个 issue 一个会话）。用户 2026-11-04 说别的东西不太需要 issue 来管，所以只做这一种形状。
 - 卡片就是会话，不另起一套数据：
@@ -381,8 +398,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 每个会话报自己在哪一列（`board_column`）。标题、项目、分组、状态都用会话本来的。
 - 操作只有一种：把卡片拖到另一列（`MoveCard`）。hub 查列、插件去改来源那边的状态，再重报会话。打开会话是 App 自己的事。
 - 走同一条插件管道：插件在握手里声明 `board`，hub 存下来、随 fleet 推、串联照转。本机 `[policy]` 关了发消息时，拖卡片也不让。
-- 首页和推送：带看板的环境里的会话不在首页列（App 做），hub 照常算 `attention`；推送只推等你，不推每一轮做完。
-- 放在项目页（`layout.md` 第 6 节）：手机一列一页、左右滑，长按卡片「移到…」；iPad、展开的折叠屏多列并排。会话页标题下写列名，点了回看板。
+- 首页和推送：带看板的环境里的会话不在首页列，两个 App 都只在「现在」放一行「<看板>：N 件等你 ›」；hub 照常算 `attention`。推送：卡片照推，「做完了」只在等你时推（`pushesTurnDone`）。
+- 入口：「现在」那一行、「电脑」页环境下的「看板」；iOS 的项目页也有（`ProjectsView.swift`），Android 的项目页没有。手机一列一页、左右滑，长按卡片「移到…」；iPad、展开的折叠屏多列并排（`layout.md` 第 6 节）。会话页标题下写列名，点了回看板。
 - 刻意做窄：不做自定义字段、列内排序、在手机上编辑卡片、优先级和负责人这些卡片字段。宽了就成了用 JSON 重写界面。
 - 细节见 `protocol.md` 第 11.11 节。
 
@@ -399,7 +416,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `worker` | Worker | 每个 Leader 0–N 个 | 干具体的活。是真的 agent 进程，不是 subagent |
 | 空 | 独行 | 任意 | 用户自己开的会话，照旧 |
 
-- 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送，能从 Leader 的「队伍」点进去看、接管。
+- 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
 - 叫法：命令和协议用英文直白的词；界面用「等你」「求助」「队伍」「解散队伍」「独行」「熄火」（`layout.md` 第 11 节）。
 
 **herdr 布局**（daemon 维护）：
@@ -410,7 +427,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | 页签 1 | Keeper，页签名「Keeper」 |
 | 页签 2… | 每个 Leader 一个，页签名是事的短名（`task_title`，12 个字以内），按开的先后 |
 | 页签里 | Leader 占左半；它的 Worker 在同一个页签里分屏，右边上下排，超过 4 个排两列；窗格标题是 Worker 的任务 |
-| 熄火 | Worker 先结束，Leader 的页签整个关掉；会话记录还在，App 里能看、能恢复 |
+| 熄火 | Worker 先结束；Leader 这一轮结束后 hub 再结束它（0.5 秒后先试一次，之后每 2 秒看一次，最多等 10 分钟，还在干活就不动它，`internal/hub/team_requests.go` 的 `endWhenIdle`），Leader 的页签整个关掉；会话记录还在，App 里能看、能恢复 |
 
 - 用 herdr 的 `tab.create`、`tab.move`（Keeper 保持在第 1 个）、`pane.split`、`pane.rename`、`layout.export` 和 `layout.set_split_ratio`（调比例）、`tab.close`。
 - 不用 `layout.apply`：它是新建一个页签再关掉旧的，页签里正在跑的进程会没了。
@@ -428,32 +445,47 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 | 命令 | 做什么 |
 | --- | --- |
-| `spawn [--role leader\|worker] [--agent <启动配置>] [--machine <电脑>] [--dir <目录>] [--title <短名>] "<任务>"` | 开一个下级，返回会话 id |
+| `spawn [--role leader\|worker] [--agent <启动配置>] [--machine <电脑>] [--dir <目录>] [--title <短名>] [--model …] [--effort …] [--mode <权限模式>] "<任务>"` | 开一个下级，返回会话 id。不写时：角色是自己的下一级，启动配置、目录跟自己一样，短名取任务第一行的前 12 个字 |
 | `send <会话> "<话>"` | 给下级发话 |
-| `status [会话…]` | 下级的简报、状态、开着的卡片（JSON） |
-| `wait [会话…] [--until done\|needs\|any] [--timeout 秒]` | 一直等到某个下级做完一轮或开了卡片，像等 subagent |
+| `status [会话…]` | 下级的简报、状态、开着的卡片。不带参数列直接的下级 |
+| `wait [会话…] [--until done\|needs\|any] [--timeout 秒]` | 一直等到某个下级做完一轮或开了卡片，像等 subagent。默认 `any`、600 秒，最多 600 秒；超时回 `timed_out` |
 | `answer <卡片> <回答…>` | 回答下级的卡片，回答的写法同 `bonfire answer` |
 | `brief [--goal …] [--now …] [--ask …] [--outcome …]` | 写自己的简报 |
 | `escalate "<问题>"`、`escalate --card <卡片>` | 求助：问题交给上级（Leader → Keeper → 用户；Keeper 求助直接给用户） |
 | `done ["<结果>"]` | Leader 熄火 |
-| `stop <会话>` | 结束一个下级 |
+| `stop <会话>` | 结束一个下级，连同它下面还在跑的 |
+
+- 会话可以写 id、id 的开头或标题。默认打几行字，加 `--json` 打 hub 的原始回复。
+- 队伍不经 hub 串联：开在串联来的电脑上、或者调用者在串联来的电脑上，hub 回 `unsupported`（`internal/hub/team_ops.go`）。
+
+**用户用的命令**：`bonfire keeper [--machine <电脑>[/<环境>]] [--dir <目录>] <项目> "<话>"`（命令行客户端），和 App 里的「跟 Keeper 说」一样发 `AskKeeper`：
+
+- 项目里有在跑的 Keeper，就把话发给它；
+- 没有就开一个：电脑、环境、目录默认取这个项目最近更新的会话的，同一台电脑上还沿用它的启动配置；都不知道就报错（`internal/hub/team_requests.go` 的 `askKeeper`）；
+- 没有启动配置时，daemon 用 Claude 的第一个，没有 Claude 就用列表里第一个（`Actions.StartSession`）。
 
 **身份和权限**：
 
 - 调用者是谁由 daemon 认：Bonfire 启动的进程带 `BONFIRE_LAUNCH`；用户在电脑上自己开的，按调用进程所在的 herdr 窗格（`HERDR_PANE_ID`）认。认不出的不能用 `team`。
 - 只能管自己的后代。Keeper 开 Leader，Leader 开 Worker，Worker 不能再开（本机配置能放开一层）。
-- 本机配置 `[team]`：同时最多几个 Worker（默认 6）、每个 Leader 最多几个（默认 4）、一天最多开几个（默认 40）、能用的目录（同 `allowed_dirs`）、`disable = true` 整个关掉。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
+- 本机配置 `[team]`（`internal/daemon/team.go` 的 `TeamConfig`）：`max_workers`（同时最多几个 Worker，默认 6）、`max_workers_per_leader`（默认 4）、`max_spawns_per_day`（一天最多开几个 Leader 和 Worker，默认 40）、`allow_worker_spawn`、`disable = true` 整个关掉。Keeper 只受 `disable` 管。
+  - 队伍开的会话照样走新建会话的检查，所以 `[policy]` 的 `disable_start_session`、`allowed_dirs` 也管它们。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
 
 **Worker 的卡片**（hub 管）：
 
 - Worker 开了卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：Leader 在 `wait` 里收到；Leader 空闲着的话，hub 往它的输入框送一句（`SendMessage`，`protocol.md` 第 11.12 节）「Worker <名字> 问：…（bonfire team answer <卡片> …）」。
 - Leader 答了就结束；Leader 求助、或者超过 `escalate_after_minutes`（默认 10 分钟）没人答，转给 Keeper 再到用户，出现在首页「等你」，带「Leader 求助」。
+  - `escalate_after_minutes` 是 hub 存的首页规则（`AttentionRules`），在 App 的「首页规则」里改，0 是不转；不是本机配置。每一级各算一次时间。
+  - 管它的那一级已经不在运行了，卡片马上往上转（`internal/hub/team_cards.go`）。
+  - 转到用户的卡片、用户接管了的 Worker 的卡片照常推送。
 - 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
 
 **教 agent 当 Keeper 和 Leader**：
 
 - Bonfire 带两份说明（`integrations/team/`）：Keeper 的、Leader 的。daemon 开 Keeper、Leader 时，把对应的说明作为附加的系统提示给 agent（Claude `--append-system-prompt`，Codex、Pi 写进首条消息前面；说明打进了 bonfire 程序），说清：怎么拆事、每个 Worker 开自己的 git worktree、怎么 `wait`、怎么验收合并、什么时候求助、做完 `done`。
 - Keeper 的长期记忆放在项目里 `.bonfire/keeper.md`，项目自己决定提不提交。
+
+**简报**（`SessionSummary.brief`，`protocol.md` 第 5.7 节）：目标、现在、结果、要你定的，App 的简报卡就画这几行。Keeper、Leader 自己用 `bonfire team brief` 写；没写的，daemon 每轮结束后让电脑上的 Claude 写（第 5.4 节）。
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker；到了本机上限，`spawn` 报错，Leader 自己求助。
 
@@ -465,7 +497,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | --- | --- | --- |
 | hub | `hub_id` | `firelink init` 时随机生成，10 位 base32。名字另外存，可以改 |
 | 机器 | `machine_id` | 配对时由 hub 随机生成。名字可以改 |
-| 环境 | `env_id` | `native`，或 `wsl:<发行版>` |
+| 环境 | `env_id` | `native`、`wsl:<发行版>`，或插件的 `plugin:<名字>`（第 5.7 节） |
 | 会话 | `session_id` | `<agent>:<agent 自己的会话 id>`，比如 `claude:3f2a…` |
 
 - 跨 hub 时，完整引用是 `hub_id/machine_id/env_id/session_id`。客户端里所有缓存都按这个键存。
@@ -479,7 +511,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 | 字段 | 说明 |
 | --- | --- |
-| 标题 | 用户在 Bonfire 里起的名字；没起过是 agent 生成的标题，再没有用目录名（`protocol.md` 第 5.5 节） |
+| `title`、`title_by_user`、`agent_title` | 用户在 Bonfire 里起的名字（`SetSessionTitle`）；没起过是 agent 生成的标题，再没有用目录名（`protocol.md` 第 5.5 节） |
 | `cwd` | 工作目录 |
 | agent 和启动配置 | |
 | 位置 | herdr 的 workspace、tab 名字（给人看）和窗格引用 |
@@ -495,20 +527,28 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `draft` | 没发出去的草稿，跟着人换设备（第 8.6 节） |
 | `emoji`、`emoji_by_user`、`agent_emoji` | 任务 emoji：agent 挑的，或者用户自己选的（`protocol.md` 第 5.2 节） |
 | `background` | 后台任务（`protocol.md` 第 6.7 节） |
-| 待处理交互数 | |
-| `seen_at_ms`、`last_turn_ended_at_ms` | 最后一次被看、最近一轮结束的时间，算「完成未看」用（第 6.4 节） |
+| `repo`、`repo_avatar` | 仓库和它的头像（`protocol.md` 第 5.4 节） |
+| `group`、`subgroup` | 宿主报的分组，项目页按它折叠（插件用） |
+| `todos`、`edited_files`、`lines_added`、`lines_removed`、`recent` | agent 的待办、改了几个文件几行、最近做的几件事（`protocol.md` 第 5.6 节） |
+| `role`、`parent`、`team` | 队伍里的角色、谁开的它、手下的数目（第 5.8 节） |
+| `brief`、`escalation`、`taken_over`、`done_at_ms` | 简报、求助、被用户接管、熄火的时间（第 5.8 节） |
+| `attention`、`archived_at_ms`、`muted` | 首页放哪（第 6.3 节）、归档时间、静音 |
+| `board_column` | 在看板的哪一列（第 5.7 节） |
+| `pending_interactions` | 待处理交互数 |
+| `continued_by` | 同一个窗格里接着开的新会话（第 6.1 节） |
+| `seen_at_ms`、`last_turn_ended_at_ms`、`last_turn_duration_ms` | 最后一次被看、最近一轮结束的时间和它用了多久，算「完成未看」用（第 6.4 节） |
 | `turn_started_at_ms` | 这一轮开始的时间，排序和计时用 |
-| `updated_at`、`rev` | |
+| `updated_at_ms`、`rev` | |
 
 ### 6.3 统一状态
 
-App、Telegram、推送都只认这一套状态，由 hub 计算：
+App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub/fold.go` 的 `state`）。首页按另一个由它算出来的 `attention` 分组，见本节最后。
 
 | 状态 | 含义 | 怎么算 | 颜色 |
 | --- | --- | --- | --- |
-| `needs_you` 需要你 | 卡在需要人处理的地方 | 有待处理的交互；或者宿主报 `blocked` | 红，呼吸 |
+| `needs_you` 需要你（界面上「等你」） | 卡在需要人处理的地方 | 有待处理的交互；或者宿主报 `blocked` | 红，呼吸 |
 | `working` 工作中 | 正在跑 | 宿主报 `working`，并且没有待处理的交互 | 琥珀，呼吸 |
-| `unread` 完成未看 | 一轮做完了，结果还没看 | 宿主报 `done`，并且这一轮结束后哪一端都没看过 | 绿 |
+| `unread` 完成未看（界面上「新进展」） | 一轮做完了，结果还没看 | 宿主报 `done`，并且这一轮结束后哪一端都没看过 | 绿 |
 | `idle` 已看 | 做完且看过，在等输入 | 其它空闲情况 | 灰 |
 | `offline` 未运行 | 不在宿主里，只有对话记录 | 宿主报 `not_running`，或者它所在的环境离线。会话页上点「恢复会话」，用 agent 自己的恢复参数在新标签页里重开，会话 id 不变（2026-11-01，`protocol.md` 第 8.3 节） | 浅灰 |
 | `unknown` 未知 | 宿主认出了 agent，但判断不了状态 | | 灰 |
@@ -516,12 +556,23 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 - **排序**：需要你 → 完成未看 → 工作中 → 待唤醒 → 已看 → 未知 → 未运行。同一状态内按最后更新时间排；工作中的按这一轮开始的时间（`turn_started_at_ms`）排，新开始的在上，干活时不随每次更新换位（`ui-research.md` R8）。
 - **待唤醒**：状态是已看，但之后还会有新消息（会话摘要的 `waiting`）。比如有定时任务没到点，或者后台命令、子 agent 还在跑。
 
+**首页位置**（`attention`，2026-11-05，`internal/hub/attention.go` 的 `attentionLocked`，`protocol.md` 第 5.7 节）：两个 App 的「现在」按它分组，推送也看它。从上往下判断，先对上的算：
+
+| 值 | 界面上 | 什么时候 |
+| --- | --- | --- |
+| `waiting_on_you` | 等你 | 有给用户的卡片、有求助（`escalation`），或者最近一轮出错了 |
+| `team` | — | Leader 管着的 Worker，不上首页 |
+| `archived` | 已完成 | 归档了（手动或按首页规则，第 5.4 节），或者熄火的 Leader |
+| `running` | 工作中 | 在跑 |
+| `new` | 新进展 | 看过以后又做完一轮 |
+| `quiet` | 安静 | 其它；静音的会话不等你时也算这里 |
+
 ### 6.4 已读
 
 - **哪些操作算看过**：
   - 在 App 里打开会话页；
   - 在会话页里看着它做完；
-  - 在列表里左滑标为已看；
+  - 在 iOS 的列表里右滑或长按「标为看过」（Android 的列表上现在没有这一项）；
   - 在 Telegram 里点了这一轮的消息（能知道的话；M3 还没做）；
   - 在电脑上的 herdr 里聚焦了这个窗格。
 - hub 记每个会话最后一次被看的时间。看过之后它又做完一轮，就重新变成「完成未看」。
@@ -541,11 +592,14 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
    - 启动配置只能从**这台机器本地配置的列表**里选（比如「Claude 默认」「Claude 走某个网关」「Codex」），hub 不能让 daemon 执行任意命令。
    - agent 适配器生成命令行、环境变量、只给这个进程用的 hook 配置，还有预先指定的会话 id。
    - 选了模型、强度、权限的，变成启动参数，只作用于这个进程（`protocol.md` 第 8.3 节）；daemon 只认不带空白的短词。
-4. 用 herdr 新开一个 tab：
-   - 目录已经有对应的 workspace，就放进去；没有就新建一个，以目录名命名。
-   - App 里也可以指定 workspace。
-5. 等 agent 准备好。碰到信任目录之类的对话框，就作为 `dialog` 交互交给用户。
-6. 启动参数管不到的设置（Codex 的强度）先打成命令，再发首条消息，开始增量读对话记录。
+   - Keeper、Leader 带上队伍的说明（第 5.8 节）；没指定启动配置时用 Claude 的第一个。
+4. 用 herdr 新开一个 tab（`Actions.openTab`）：
+   - 按名字找 workspace：名字是 App 指定的 workspace，没指定就用目录名。找到就放进去，没有就新建一个。所以两个同名目录会进同一个 workspace。
+   - 队伍的会话不走这一步，按第 5.8 节开页签、分屏。
+5. 等 agent 准备好，最多 30 分钟（读屏看到空的输入框，第 5.2 节）。碰到信任目录之类的对话框，就作为 `dialog` 交互交给用户。等不到就不发首条消息，只记日志。
+6. 启动参数管不到的设置（Codex 的强度）先打成命令，再发首条消息，连同欢迎页里选的图和文件（2026-11-04），开始增量读对话记录。
+
+恢复会话时，这个会话已经在某个窗格里开着，就不再开一份（`Actions.openAlready`）。
 
 ### 7.2 收编用户自己开的会话
 
@@ -566,12 +620,15 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 ### 7.4 回答交互
 
-两种来源，客户端看到的是同一种卡片：
+三种来源，客户端看到的是同一种卡片：
 
 | 来源 | 什么时候 | 回答怎么交回去 |
 | --- | --- | --- |
-| hook | Bonfire 启动的会话，并且 hook 在等远程的回答（第 8.2 节） | 结构化地交回：hook 输出 JSON，agent 继续 |
-| 读屏 | 用户自己开的会话；或者 hook 放行了，对话框显示在终端里 | 先重读屏幕，核对 `rev`，再按键 |
+| hook | Bonfire 启动的 Claude，并且 hook 在等远程的回答（第 8.2 节） | 结构化地交回：hook 输出 JSON，agent 继续 |
+| 读屏 | 用户自己开的会话；Codex、Pi（没有 hook）；或者 hook 放行了，对话框显示在终端里 | 先重读屏幕，核对 `rev`，再按键 |
+| 对话记录 | Codex 问了接着干的异步提问（`INTERACTION_VIA_TRANSCRIPT`，`internal/daemon/asks.go`） | 回答作为一条消息发过去 |
+
+队伍里 Worker 的卡片先交给它的 Leader（第 5.8 节）。
 
 ### 7.5 看终端
 
@@ -580,7 +637,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 ### 7.6 会话里的其它操作
 
-都由 App 发请求、hub 转给 daemon、daemon 读屏核对后按键或打命令，写入前照样检查（第 8.5 节）。细节在 `protocol.md`：
+往窗格里写的，都由 App 发请求、hub 转给 daemon、daemon 读屏核对后按键或打命令，写入前照样检查（第 8.5 节）。改名、静音、归档、换 emoji 只改 hub 上的摘要（`internal/hub/titles.go` 这些），不碰窗格。分发都在 `internal/hub/clients.go`。细节在 `protocol.md`：
 
 | 操作 | 做了 | 见 |
 | --- | --- | --- |
@@ -591,8 +648,12 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 后台任务：列出、停掉 | 列出 Claude 2026-11-02、Codex 2026-11-03；停掉 2026-11-03。Pi 没有后台任务 | `protocol.md` 第 6.7 节 |
 | 改动页（git 看目录里改了什么）、`@` 补全文件路径 | 2026-11-02 | `protocol.md` 第 8.3 节 |
 | 端口转发：在 App 里打开 agent 在电脑上起的网页 | 2026-11-02 | `protocol.md` 第 9.6 节，限制见第 13.5 节 |
+| 改名（`SetSessionTitle`）、静音、归档 | 2026-11-04、11-05 | `protocol.md` 第 5.5、5.7 节 |
+| agent 干活时插话也能带图（`Turn.interjection_attachments`） | 2026-11-04 | `protocol.md` 第 6.1 节 |
+| 跟 Keeper 说（`AskKeeper`）、解散队伍（`StopTeam`）、接管 Worker（`TakeOver`） | 2026-11-05 | 第 5.8 节，`protocol.md` 第 5.7 节 |
+| 看板上拖卡片（`MoveCard`） | 2026-11-06 | 第 5.7 节，`protocol.md` 第 11.11 节 |
 
-- 只有 owner 设备能新建、结束会话，接管终端，转发端口，回到电脑，更新电脑（第 13.2 节）。
+- 只有 owner 设备能新建、结束会话，接管终端，转发端口，回到电脑，更新电脑，加电脑和设备（`CreateInvite`），改首页规则，跟 Keeper 说、解散队伍、接管 Worker（第 13.2 节）。
 
 ## 8. 交接规则
 
@@ -635,7 +696,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | 情况 | 做法 |
 | --- | --- |
 | 权限确认、计划审批 | 两边同时等，先答者生效。hook 一直等到有回答，或者电脑上答了 |
-| 提问，Bonfire 启动的会话，并且至少有一端能回答（有在线的 App 或命令行客户端、有推送设备，或者串联它的汇聚 hub 那边有这样的端；M3 以后还有绑了的 Telegram） | 拦截 |
+| 提问，Bonfire 启动的会话，并且至少有一端能回答（有在线的 App 或命令行客户端、有推送设备，或者串联它的汇聚 hub 那边有这样的端；M3 以后还有绑了的 Telegram）；或者是一个 Worker，它的卡片有 Leader 来答（第 5.8 节） | 拦截 |
 | 提问，电脑前的人想自己处理 | 在终端里按 Esc。Claude 打断这一轮，并给 hook 发 SIGTERM，daemon 发现后撤销卡片。然后在终端里接着说 |
 | 提问，用户在 App 里点「交给电脑」 | hook 放行，问题出现在终端里。卡片 id 不变，转成旁听，手机上仍然可以用按键答 |
 | 提问，拦截超过上限（默认 30 分钟） | 同上 |
@@ -705,9 +766,11 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 | 事件 | 规则 |
 | --- | --- |
-| 需要你 | 立即推。拦截下来的交互在终端里不显示，人在电脑前也答不了，所以不等。一个会话只挂一条，读屏来的对话框在电脑上一题题答、打字，不会每变一下就推一次（2026-11-02 用户手机连震十几下后改的，`protocol.md` 第 13.2 节）。<br>卡片出来时，有一台能回答的设备正在前台开着这个会话的页面，就不推：人看着呢（2026-11-03，`ui-research.md` R5）。这一页没人开着满 60 秒、卡片还在等，再推，免得放下 iPad 走开以后没人知道 |
-| 一轮做完 | 等 60 秒。这期间在任何一端看过（包括在 herdr 里看过）就不推。设备偏好里可以选「不推」「只推耗时长的」（默认，2 分钟以上）「总是推」。<br>在一台设备上点了「回到电脑」，之后 30 分钟这台设备不推「做完了」（人在电脑前，`ui-research.md` R16）；App 再回到前台（离点的时候超过 1 分钟）就恢复。「需要你」照推。<br>**电脑前有人**也不推（2026-11-03）：推之前问会话所在的那台电脑，键盘鼠标 2 分钟内动过、而且是这一轮开始 15 秒以后动的，就算有人（第 8.1 节）。2 分钟加上等的 60 秒，正好是结束前 1 分钟以内还在用；开这一轮时按的回车不算。每台设备的通知设置里可以关掉这一条（打开「电脑前有人时也通知」） |
-| 被屏蔽的会话或 workspace | 什么都不推，列表里弱化显示 |
+| 需要你 | 立即推。拦截下来的交互在终端里不显示，人在电脑前也答不了，所以不等。一个会话只挂一条，读屏来的对话框在电脑上一题题答、打字，不会每变一下就推一次（2026-11-02 用户手机连震十几下后改的，`protocol.md` 第 13.2 节）。<br>卡片出来时，有一台能回答的设备正在前台开着这个会话的页面，就不推：人看着呢（2026-11-03，`ui-research.md` R5）。这一页没人开着满 60 秒、卡片还在等，再推，免得放下 iPad 走开以后没人知道。<br>每台设备能关掉「需要你」的推送（`PushPrefs.mute_needs_you`） |
+| 一轮做完 | 等 60 秒。这期间在任何一端看过（包括在 herdr 里看过）就不推；到时候状态已经不是「完成未看」（又开了卡片、又在干活、agent 退出了）也不推（`internal/hub/push.go`）。设备偏好里可以选「不推」「只推耗时长的」（默认，2 分钟以上，每台设备能改：`PushPrefs.long_turn_seconds`）「总是推」。<br>在一台设备上点了「回到电脑」，之后 30 分钟这台设备不推「做完了」（人在电脑前，`ui-research.md` R16）；App 再回到前台（离点的时候超过 1 分钟）就恢复。「需要你」照推。<br>**电脑前有人**也不推（2026-11-03）：推之前问会话所在的那台电脑，键盘鼠标 2 分钟内动过、而且是这一轮开始 15 秒以后动的，就算有人（第 8.1 节）。2 分钟加上等的 60 秒，正好是结束前 1 分钟以内还在用；开这一轮时按的回车不算。每台设备的通知设置里可以关掉这一条（打开「电脑前有人时也通知」） |
+| 静音的会话（`SetSessionMuted`，只能按会话静音） | 卡片照推；「做完了」只在它等你时推。首页上不等你时算「安静」（`internal/hub/attention.go` 的 `pushesTurnDone`、`pushesCard`） |
+| 看板上的会话（第 5.7 节） | 同静音：卡片照推，「做完了」只在等你时推 |
+| 队伍 | Leader 管着的 Worker 不推：它的卡片先给 Leader（`handled_by`），「做完了」也不推。卡片转到用户、或者用户接管了它以后照推（第 5.8 节） |
 
 ### 9.2 推送渠道
 
@@ -821,7 +884,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 - 远端 hub 上 `firelink link token <名字> -env <机器>[/<环境>]…`：机器写名字或 id，签发时换成 id，改名不影响。
   - `-all`：全部机器，以后配对的也算。
-  - `-limited`：链路当 limited 设备用，能看、答卡片、发消息，不能新建会话、接管终端、转发端口（第 13.2 节）。不加就是 owner。
+  - `-limited`：链路当 limited 设备用，能看、答卡片、发消息，不能新建、结束会话，接管终端，转发端口，回到电脑，更新电脑（第 13.2 节，`linkPeer.HandleRequest`）。不加就是 owner。
 - 只授权远端 hub 自己的机器。它自己串联来的别的 hub 的机器不往下传，不做多级串联。
 - 范围存在 token 上。要改范围就重新签一个，再吊销旧的。
 - hublink token 只能连 `/v1/hublink`：拿它连 `/v1/client`、`/v1/daemon` 或调 HTTP 接口都被拒。
@@ -830,8 +893,8 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 | 在哪 | 做什么 |
 | --- | --- |
-| 远端 hub | `firelink link token …` 打出一个一次性码（10 分钟）和要填进汇聚 hub 配置的 `url`、`pin`。`firelink devices` 列出每个 hublink 能到哪；`firelink revoke <设备 id>` 吊销，链路立刻断开（4410） |
-| 汇聚 hub | `config.toml` 里一段 `[[links]]`：`name`、`url`、自签证书的 `pin`，走 tailcat 时换成 `transport = "tailcat"` 和 `tailcat_address_file`。加完重启 firelink |
+| 远端 hub | `firelink link token …` 打出一个一次性码（10 分钟）和要填进汇聚 hub 配置的 `url`、`pin`。`firelink devices` 列出每个 hublink 能到哪；`firelink revoke <设备 id>` 吊销，运行中的 hub 30 秒内断开链路（4410） |
+| 汇聚 hub | `config.toml` 里一段 `[[links]]`：`name`、`url`、自签证书的 `pin`，可选 `token_file`（默认 `<data_dir>/links/<名字>.token`）。走 tailcat 时 `transport = "tailcat"`（默认 `direct`），加上 `tailcat_address_file`，可选 `tailcat_port`（默认 8443）、`tailcat_bin`（默认 PATH 里的 `tailcat`）。加完重启 firelink（`cmd/firelink/config.go` 的 `LinkConfig`） |
 | 汇聚 hub | `firelink link add <名字> <一次性码>`：换到 token，存进 `<data_dir>/links/<名字>.token`（0600）。token 不打印、不进配置文件 |
 | 汇聚 hub | `firelink link list` 看每条链路连没连上、连的是哪个 hub；`firelink link drop <名字>` 断开并删掉它的机器，`firelink link up <名字>` 恢复。运行中的 hub 几秒内跟上 |
 
@@ -867,6 +930,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 - App 里 owner 的开关（断开、恢复一条链路）：要把链路列进 fleet、加一个请求，两个 App 各做一个开关。现在用命令。
 - 多级串联（远端 hub 再把它串联来的机器往下传）。
+- 队伍（第 5.8 节）：现在不经过链路，开在串联来的电脑上的、从那边来的 `bonfire team` 都回 `unsupported`。
 
 ## 12. Windows 和 WSL
 
@@ -893,16 +957,18 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 ### 12.2 WSL
 
-- **启动**：Windows 上的 daemon 用 `wsl.exe -d <发行版> -- ~/.bonfire/bin/bonfire env --stdio` 拉起 WSL 里的 Linux 版 daemon，协议见 `protocol.md` 第 11.4 节。
+- **启动**：Windows 上的 daemon 用 `wsl.exe -d <发行版> -e sh -lc 'exec $HOME/.bonfire/bin/bonfire env --stdio --id $0' wsl:<发行版>` 拉起 WSL 里的 Linux 版 daemon（`spawnWSL`）。走登录 shell，所以用的是用户自己的 PATH；`--id` 必须带。协议见 `protocol.md` 第 11.4 节。
   - WSL 里的 daemon 不自己连网，也没有自己的 token。
   - 拉起、转发、休眠这一套和插件共用一份代码（`internal/daemon/remotes.go`，第 5.7 节）。
   - App 里显示成同一台机器下的另一个环境。
 - **安装**：在 Windows 上运行 `bonfire wsl install <发行版>`：
-  - 把 Linux 版的二进制（默认是 `bonfire.exe` 旁边的 `bonfire-linux`）经 stdin 拷到发行版里的 `~/.bonfire/bin/bonfire`，不用转换路径；
+  - 把 Linux 版的二进制（默认是 `bonfire.exe` 旁边的 `bonfire-linux` 或 `bonfire-linux-amd64`，`-bin` 能指定）经 stdin 拷到发行版里的 `~/.bonfire/bin/bonfire`，不用转换路径；
+  - 以后每次拉起前，daemon 比一下发行版里那份和 `~/.bonfire/bin/bonfire-linux` 的校验和，不一样就拷进去（`syncLinux`，第 14.2 节）；
   - 把发行版记进 `~/.bonfire/wsl.json`（`bonfire wsl list`、`bonfire wsl remove` 管理）。daemon 每次看都重读，不用重启。
   - WSL 里的 agent 由 Bonfire 启动时，hook 调的是 WSL 里的这个 bonfire，连它自己的本机 socket。
 - **用「跟随」模式**，不常驻，也不完全按需：
-  - Windows 上的 daemon 每 30 秒看一次发行版有没有在运行（`wsl.exe --list --running`）。在运行就拉起环境 daemon；没运行就不碰它。
+  - Windows 上的 daemon 每 30 秒看一次发行版有没有在运行（`wsl.exe --list --running --quiet`）。在运行就拉起环境 daemon；没运行就不碰它。
+  - 只在连着 hub 时运行，和插件一样（第 5.7 节）：断线时结束它，重连后马上拉起，不等。
   - 环境 daemon 发现 herdr 没在跑、而且 10 分钟里没有会话，就自己退出，让 WSL 能正常休眠。
   - 环境 daemon 结束以后，等一会儿再拉起：自己退出的等 2 分钟（让发行版有时间停下来），别的原因等 1 分钟。
   - App 里在环境旁标「休眠」。点「唤醒」（启动发行版和 herdr）还没做。
@@ -932,10 +998,10 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 | --- | --- | --- |
 | `machine` | daemon | 机器连接 |
 | `owner` | 自己的手机、平板 | 全部 |
-| `limited` | 不完全信任的设备 | 看、回答交互、发消息、停后台任务、换会话的 emoji；不能接管终端，不能新建或结束会话，不能转发端口、回到电脑、更新电脑、发版、导入人设图。`firelink kindle device <名字> -limited` 签发 |
+| `limited` | 不完全信任的设备 | 看、回答交互、发消息和按键、中断、换设置、压缩、重来、排队消息的操作、停后台任务、存草稿、取文件、改名、静音、归档、换会话的 emoji、拖看板卡片。<br>不能：新建（包括给新会话传文件）或结束会话，接管终端，转发端口，回到电脑，更新电脑，加电脑和设备（`CreateInvite`），改首页规则，跟 Keeper 说，解散队伍，接管 Worker，发版，导入人设图（`internal/hub/clients.go`）。<br>`firelink kindle device <名字> -limited` 或 App 里「添加设备」选 limited 签发 |
 | `hublink` | 汇聚 hub（由远端 hub 签发） | hub 串联（第 11.2 节）：只能连 `/v1/hublink`，替汇聚 hub 的客户端操作 token 范围里的环境，权限同 owner（签 `-limited` 的同 limited）。范围由远端 hub 定，可吊销 |
 
-- **撤销**：在 hub 上 `firelink revoke <设备 id>`（id 用 `firelink devices` 查），立即生效，对应的连接被关闭（4410）。原来设想在 App 的「设置 › 设备」里撤销，还没做。
+- **撤销**：在 hub 上 `firelink revoke <设备 id>`（id 用 `firelink devices` 查）。库里马上标上，运行中的 hub 每 30 秒扫一次，关掉这些连接（4410，`Hub.closeRevoked`）。原来设想在 App 的「设置 › 设备」里撤销，还没做。
 
 ### 13.3 kindle：配对
 
@@ -951,7 +1017,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 一键装的脚本：
 
-- `GET /v1/install/<码>`（sh）、`GET /v1/install/<码>.ps1`，不要 token，码就是凭证。
+- `GET /v1/install/<码>`（sh）、`GET /v1/install/<码>.ps1`，脚本再从 `GET /v1/install/<码>/bonfire/<平台>` 下载程序。都不要 token，码就是凭证（`internal/hub/machine_install.go`）。
 - **下载脚本和程序不用掉码**，脚本里的 `bonfire kindle` 才用掉。码 10 分钟后照样失效；码不对计入配对的失败限频。
 - 脚本和程序只给机器码，设备码拿不到。
 - 下载链路的信任和配对一样：正式证书的 hub 靠系统根证书；自签的靠钉住的公钥（curl `--pinnedpubkey`）或证书指纹（PowerShell 的校验回调）。程序再按脚本里的 sha256 核对。
@@ -965,7 +1031,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 - 256 位随机数，hub 只存哈希；
 - 10 分钟有效，只能用一次；
-- 有频率限制：配对失败按地址限；App 里建码每台 owner 设备 10 分钟最多 20 个。
+- 有频率限制：配对失败 10 分钟内每个地址最多 10 次、全部加起来最多 100 次（`internal/hub/server.go`）；App 里建码每台 owner 设备 10 分钟最多 20 个。
 
 ### 13.4 为什么不做端到端加密
 
@@ -983,6 +1049,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
   - 新会话只允许某些目录（`allowed_dirs`）；
   - 关掉端口转发（`disable_port_forward`）。端口转发让 owner 设备连到电脑上只听本机的端口（`protocol.md` 第 9.6 节）：开发服务器以外，数据库、管理后台这些也在其中，hub 被攻破就都能连。
   - 原来设想的「关掉终端接管」还没做。现在只有 hub 那边的限制：只有 owner 设备能接管。
+  - 另有 `[team]`：队伍能开多少 agent，或者整个关掉（第 5.8 节）。hub 同样改不了。
   - 注意：开着自动更新时，hub 能直接换掉程序，这些策略就挡不住了。要靠它们防 hub，同时得写 `auto_update = false`（见下面「自动更新」）。
 - **启动配置只能从本机的列表里选**（`config.toml` 的 `[[launchers]]`，没写时是三种 agent 的默认命令），hub 不能让 daemon 执行任意命令。
 - **daemon 本地审计**（还没做）：每次远程写入（哪台设备、哪个会话、什么操作）都记一行。密码提示里输入的内容不记。
@@ -991,7 +1058,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
   - token 只存哈希；
   - 数据库文件权限 0600。
 - **hub 会被全网扫描**：证书的签发记录是公开的（Certificate Transparency），新域名一出现就会被扫描器盯上。实测证书签下来不到 2 分钟，就有扫描器来访问这个端口。所以：
-  - 不需要认证的接口只留健康检查和配对；
+  - 不需要 token 的接口只留健康检查、配对、一键装（凭一次性码，第 13.3 节）和 iOS 的安装清单、安装包（凭 10 分钟的票，第 14.3 节）；
   - 健康检查不返回版本号，免得被拿去对照已知漏洞；
   - 配对接口和认证失败都要限频；
   - 可以改用通配符证书（比如 `*.example.com`，DNS-01 能签），这样公开的签发记录里看不到 hub 的具体域名。
@@ -1038,18 +1105,22 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 | 内容 | 路径 |
 | --- | --- |
-| 配置（启动配置、本地策略、`auto_update`） | `~/.bonfire/config.toml` |
+| 配置（启动配置、本地策略、`[team]`、`[[plugins]]`、`[avatars]`、`[digest]`、`auto_update`） | `~/.bonfire/config.toml` |
 | 机器凭据 | `~/.bonfire/credentials.json`（Windows 上 DPAPI 加密） |
 | 命令行客户端的凭据 | `~/.bonfire/client.json` |
 | 程序 | `~/.bonfire/bin/`（Windows 上还有 `bonfirew.exe`、`bonfire-linux`） |
 | 本机 socket | `~/.bonfire/run/daemon.sock`；Windows 上是同名路径前加 `\\.\pipe\` 的命名管道 |
 | Bonfire 启动的窗格 | `~/.bonfire/launched-panes.json`（第 5.3 节） |
+| 队伍 | `~/.bonfire/team.json`（第 5.8 节） |
+| 每轮的摘要 | `~/.bonfire/digest.json`（第 5.4 节）；调 Claude 用的临时目录 `~/.bonfire/run/digest/`、`~/.bonfire/run/emoji/` |
+| 插件的工作目录 | `~/.bonfire/plugins/<名字>/`（第 5.7 节） |
 | 跟随的 WSL 发行版 | `~/.bonfire/wsl.json`（只在 Windows 上，第 12.2 节） |
 | 文件 | `~/.bonfire/inbox/`（手机发来的）、`~/.bonfire/blobs/`（对话记录里的图、仓库头像）、`~/.bonfire/shared/`（`bonfire share` 和发给手机的文件） |
 | 任务 emoji、仓库头像找到的 | `~/.bonfire/emoji.json`、`~/.bonfire/repo-faces.json`（`protocol.md` 第 5.2、5.4 节） |
 | 日志 | macOS、Windows：`~/.bonfire/daemon.log`；Linux：`journalctl --user -u bonfire` |
 
-- daemon 自己不用数据库，状态都在内存里，重启后从 herdr 和对话记录重建，条目从 hub 给的游标接着报。
+- `~/.bonfire` 能用环境变量 `BONFIRE_HOME` 换掉。
+- daemon 自己不用数据库。会话的状态在内存里，重启后从 herdr 和对话记录重建，条目从 hub 给的游标接着报；上面表里的几个 JSON 文件（启动的窗格、队伍、摘要、emoji、仓库头像）存在盘上，重启后读回来。
 
 - **代理**：遵守 `HTTPS_PROXY` 环境变量。
 - **版本**：daemon 把自己的版本和 build 号报给 hub，hub 给每台电脑带上它那个平台最新的 build（`protocol.md` 第 5.1 节）。
@@ -1061,7 +1132,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
     - 在 hub 那台机器上：`sudo -u firelink firelink release <dist 目录>`，不用重启 hub；
     - 从别处用 owner 的命令行客户端：`bonfire release dist <dist 目录>`。hub 配置里要打开 `releases.bonfire_uploads`，默认关（第 13.5 节）。
     - 都先按 `SHA256SUMS` 核对每个文件，少一个也不行，所以要把整个 dist 目录下全。`dist` 目录来自 `make dist`。
-  - daemon 启动 2 分钟后问一次 hub，以后每 30 分钟问一次。hub 上这个平台的 build 比自己新，就：
+  - daemon 启动 2 分钟后问一次 hub，以后每 30 分钟（再加 0–5 分钟的随机数，`internal/daemon/update.go`）问一次。hub 上这个平台的 build 比自己新，就：
     1. 下载，核对大小和 SHA-256；
     2. 试运行一次新程序的 `version`，跑不起来就放弃；
     3. 把 `~/.bonfire/bin` 里的程序换掉，旧的留成 `.old`，出问题时可以手动换回去；
@@ -1096,8 +1167,8 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 1. **发版**：Mac 上 `make release-android`（`apps/android/release.sh`）：编译、R8 压缩、签名，`bonfire release` 用命令行客户端的 owner token 传到 hub（`POST /v1/app/releases`，`protocol.md` 第 3.4 节）。更新说明是上一个版本以来的提交标题。
 2. **存**：hub 每个平台只留最近 3 个版本，放在数据目录的 `releases/<平台>/` 下（`<版本号>.pkg` 和 `<版本号>.json`）。
 3. **检查**：App 启动、回到前台时问每个 hub 的 `GET /v1/app/latest`，最多 1 小时一次，取版本号最大的。有新版本时：
-   - 首页顶部一行「有新版本 0.1.0（68）· 更新」，关掉或点开后这个版本不再提示；下载、等授权、装失败时这一行一直在，显示进度或原因。
-   - 右上角菜单里「检查更新」变成「有新版本」，点开是更新对话框：当前版本、新版本、更新说明、进度。
+   - 「现在」顶上一行「有新版本 0.1.0（68）· 更新」，关掉或点开后这个版本不再提示；下载、等授权、装失败时这一行一直在，显示进度或原因。
+   - 「电脑」页「管理」里的「检查更新」变成「有新版本」（搜索里也能找到），点开是更新对话框：当前版本、新版本、更新说明、进度（`ui/MachinesTab.kt`）。
 4. **装**：下载（显示进度，断了从断点续）→ 校验大小和 SHA-256 → 没有「安装未知应用」权限就先带用户去系统设置，回来后接着装 → 交给 `PackageInstaller` → 系统确认 → 装好后旧进程被系统关掉，新版本发一条通知「Bonfire 已更新 · 点按打开」。
    - Android 12 起，上一版是 Bonfire 自己装的，就可以不弹确认（`USER_ACTION_NOT_REQUIRED`）。实测（2026-10-31，模拟器，Android 17）：从 adb 装的那版更新时要确认；之后 Bonfire 成了安装来源，系统不再问。
    - 有 Google Play 服务的手机上，Play Protect 每个新版本都会拦一下（「App scan recommended」，它没见过这个包）：展开「More details」点「Install without scanning」，或者让它扫描。不想每次都点，可以在 Play 商店的 Play Protect 设置里关掉扫描。
@@ -1121,17 +1192,21 @@ App、Telegram、推送都只认这一套状态，由 hub 计算：
 
 ```
 proto/bonfire/v1/             协议定义（.proto）
-cmd/bonfire/                  bonfire：daemon、hook、命令行客户端，kindle、install、update、warp、share、wsl、release
-cmd/firelink/                 firelink：hub，和 init、kindle、devices、revoke、release、link 这些管理命令
+cmd/bonfire/                  bonfire：daemon、hook、env（WSL 的环境 daemon），kindle、install、uninstall、doctor、update、warp、share、wsl、release、team、version；
+                              命令行客户端：fleet、watch、send、answer、keys、interrupt、screen、term、launchers、models、start、keeper
+cmd/firelink/                 firelink：serve（hub），和 init、kindle、devices、revoke、release、link、version 这些管理命令
 internal/protocol/            信封、连接层、能力、错误码；bonfirev1/ 是生成的 Go 代码
-internal/daemon/              daemon：跟着 herdr、报会话、交互、各种操作、终端流、隧道、自动更新、WSL 和插件
+internal/daemon/              daemon：跟着 herdr、报会话、交互、各种操作、终端流、隧道、自动更新、WSL 和插件（含看板）、
+                              队伍和它的 herdr 布局、每轮的摘要、任务 emoji、仓库头像、就绪检查（doctor）
 internal/host/herdr/          herdr 客户端：JSON API、事件、终端流子进程；Windows 上走命名管道
 internal/agent/               agent 适配器的接口和共用部分
 internal/agent/{claude,codex,pi}/
 internal/agent/jsonl/         增量读 JSON Lines 对话记录
 internal/agent/proc/          herdr 不给的进程信息：启动时间、环境变量
 internal/screen/              读屏解析：ANSI、对话框、草稿、卡片、屏幕上正在写的回答
-internal/hub/                 hub：存储、fleet、轮次折叠、交互、推送决策、终端、文件、隧道、发版、串联
+internal/hub/                 hub：存储、fleet、轮次折叠、交互、推送决策、终端、文件、隧道、发版、串联、
+                              首页位置和简报（attention.go）、队伍（team*.go）、看板（board.go）、邀请和一键装（invite.go、machine_install.go）、
+                              会话名字（titles.go）、头像（avatars.go）、摘要里的待办和改动（wall.go）、给小组件和实时活动的汇总
 internal/push/{fcm,apns}/     推送的发送端
 internal/pairing/             配对的客户端一侧（kindle）
 internal/client/              最小的 hub 客户端，命令行和端到端测试用
@@ -1163,9 +1238,10 @@ docs/
 | 证书 | `go-acme/lego`，DNS-01 | 443 被占也能签 |
 | Windows 命名管道 | `github.com/Microsoft/go-winio` | 连 herdr、本机 socket（第 12.1 节） |
 | 配置 | TOML，`github.com/BurntSushi/toml` | |
+| 配对二维码（firelink） | `github.com/skip2/go-qrcode` | 终端里打出二维码 |
 | 协议 | protobuf + buf | 见 `protocol.md` 第 2 节 |
-| iOS / iPadOS | SwiftUI、swift-protobuf、`URLSessionWebSocketTask`；WidgetKit、ActivityKit（M4） | |
-| Android | Compose、OkHttp、Wire、FCM；Media3（视频）、Jetpack Glance（小组件） | |
+| iOS / iPadOS | SwiftUI、swift-protobuf、`URLSessionWebSocketTask`；WidgetKit、ActivityKit（小组件、实时活动） | |
+| Android | Compose、OkHttp、Wire、FCM；Media3（视频）、Jetpack Glance（小组件）、ZXing（添加设备的二维码） | |
 | 终端渲染 | 自己写小网格 | 见第 5.5 节 |
 | hub 串联的隧道 | tailcat，单独的程序 | 见第 11.2 节 |
 
@@ -1178,7 +1254,7 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 - **被控端**：让哪些电脑能被连上，也就是 daemon 那一侧。Windows 属于这一边，它是被控制的开发机。
 - **控制端**：用什么设备来看和指挥，也就是客户端那一侧。
 
-两条线并行推进，下表按时间排（状态到 2026-11-03）：
+两条线并行推进，下表按时间排（状态到 2026-11-06）：
 
 | 阶段 | 被控端（电脑） | 控制端（设备） | 做完能怎么用 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -1194,6 +1270,12 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
   - iOS：锁屏和灵动岛上的实时活动（整台手机一个，App 在后台时由一个 hub 经 APNs 更新），小组件读 App 写进 App Group 的快照（`protocol.md` 第 13.4、13.5 节）。iPhone 模拟器上锁屏的实时活动出来了；灵动岛、小组件还没看。
   - 两边都还没上真机（第 17 节第 14 条）。
 - 里程碑之外另做的（App 的无线更新、P0 到 P2、界面优化、bonfire 自动更新、端口转发、Codex 的卡片等），顺序和日期见 `features.md` 第 5 节。
+- 2026-11-03 以后另做的，`features.md` 里还没有：
+  - 界面：三个标签页和头像（`layout.md` 第 3–9 节）；指挥台，做了又拿掉（第 10 节）；Keeper、Leader 和简报的首页（第 11 节）；界面规范（`ui-guidelines.md`）。
+  - 队伍、简报、首页规则（本文第 5.8、6.3 节，`protocol.md` 第 5.7、11.12、12.4 节）。
+  - 插件和看板（第 5.7 节，`protocol.md` 第 11.11 节）。
+  - 第一次配置：一键装、`bonfire doctor`、App 里加电脑和设备（第 13.3 节，`protocol.md` 第 5.8、9.7 节，`deploy.md`）。
+  - 会话改名、仓库头像、任务 emoji 和人设图（`protocol.md` 第 5.2–5.5 节）。
 
 ## 17. 验证
 
@@ -1225,6 +1307,7 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | 15 | Codex 的卡片（2026-11-03，`protocol.md` 第 7.3 节）接真的 Codex 走一遍：审批、Plan 模式的提问、异步提问在手机上答。现在只用录下来的屏幕和对话记录测过 | R11 能不能算完成 |
 | 16 | hub 串联走真的 tailcat，两台机器之间跑一次（第 11.2 节）。现在只用假的 tailcat 测过 | 公司 hub 能不能在外面看 |
 | 17 | iPad 真机：装 App，看分屏、台前调度下的布局（`m2.md` 第 5、7 步） | M2 收尾 |
+| 18 | 两个 App 接真的 hub 走一遍看板、添加电脑和设备、就绪清单。2026-11-06 只在模拟器上、对着演示数据看过（提交 75f19a2、e376e20 里写的没测到的） | 第一次配置、看板能不能算完成 |
 
 ## 18. 已定的决定
 
@@ -1254,7 +1337,9 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | 20 | 人在电脑前时（2026-11-02、11-03） | 只用来决定推不推「做完了」，不用来拦交互。信号：点了「回到电脑」的设备 30 分钟不推；推之前问电脑键盘鼠标 2 分钟内动过没有（Linux 不知道，当作没人），每台设备能关 | 第 8.1、9.1 节 |
 | 21 | 不打开 App 怎么看（2026-11-03） | 整台手机一个实时活动、一条常驻通知，不是每个会话一个；App 在后台时，iOS 的实时活动只由一个 hub 更新，Android 靠摘要推送 | `m4.md`、`ui-research.md` R22 |
 | 22 | M3 什么时候做（2026-11-03） | Telegram 往后放，先做 Codex 补齐、hub 串联、M4、小修 | 第 16 节，`features.md` 第 5 节 |
-| 23 | 插件（2026-11-04） | 插件是本机配置里的外部程序，给机器多报一个环境，复用 WSL 环境 daemon 的协议。Bonfire 只管拉起、转发、把关（只认它自己的环境，本机策略先查）；数据和操作的逻辑都在插件里；不画插件自己的界面。下一个能力是看板，只给接 agent 平台的插件用 | 第 5.7 节，`protocol.md` 第 11.11 节 |
+| 23 | 插件（2026-11-04） | 插件是本机配置里的外部程序，给机器多报一个环境，复用 WSL 环境 daemon 的协议。Bonfire 只管拉起、转发、把关（只认它自己的环境，本机策略先查）；数据和操作的逻辑都在插件里；不画插件自己的界面。下一个能力是看板，只给接 agent 平台的插件用（2026-11-06 做了） | 第 5.7 节，`protocol.md` 第 11.11 节 |
+| 24 | agent 怎么指挥 agent（2026-11-05） | Keeper、Leader、Worker 三级，都是 herdr 里真的 agent 进程，不用 subagent；用户只看 Keeper 和 Leader；`bonfire team` 经 daemon 到 hub；本机 `[team]` 限数目 | 第 5.8 节 |
+| 25 | 首页放什么（2026-11-05） | 列事不列会话：Keeper、等你、在跑的 Leader 的简报卡、新进展，其余收起；指挥台的瓦片墙、仪表条不要了 | 第 5.5 节，`layout.md` 第 11 节 |
 
 更早定下的方向（对接 herdr TUI 而不是 herdr-core、双原生客户端、不做端到端加密、第一版的三种 agent、多 hub 等）已经写进前面各节。
 

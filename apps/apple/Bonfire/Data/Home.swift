@@ -244,6 +244,54 @@ struct SoloSections: Equatable {
     }
 }
 
+/// A project's page (docs/layout.md §11.4): its leaders at work, its
+/// sessions on their own by their host's groups, the finished ones. Its
+/// keeper is HomeSections'; workers go under their leaders.
+struct ProjectParts: Equatable {
+    var leaders: [HubSession] = []
+    var solo: [SessionGroup] = []
+    /// Leaders done, archived and ended sessions, the latest first.
+    var finished: [HubSession] = []
+
+    init(_ p: Project) {
+        var solo: [HubSession] = []
+        for s in p.sessions {
+            let gone = !s.running || s.attention == .archived
+            switch s.role {
+            case .keeper:
+                if !s.running { finished.append(s) }
+            case .leader:
+                if gone || s.session.doneAtMs > 0 { finished.append(s) } else { leaders.append(s) }
+            case .worker:
+                // Its leader's; one taken over and its leader gone: on its own.
+                if s.session.takenOver && !gone { solo.append(s) }
+            default:
+                if gone { finished.append(s) } else { solo.append(s) }
+            }
+        }
+        leaders = leaders.sorted {
+            if $0.waitsOnYou != $1.waitsOnYou { return $0.waitsOnYou }
+            return (workingSince($0.session), $0.id) > (workingSince($1.session), $1.id)
+        }
+        self.solo = groupsOf(solo) { $0.session.group }
+        finished.sort { ($0.session.updatedAtMs, $0.id) > ($1.session.updatedAtMs, $1.id) }
+    }
+}
+
+/// The tree of a wide window's Now (docs/layout.md §11.5).
+enum HomeTree {
+    /// Projects with a keeper or a leader at work: in the leaders' order
+    /// (one waiting first), then those with a keeper alone, A–Z.
+    static func projects(_ home: HomeSections) -> [String] {
+        var out = home.leaders.map(\.project)
+        let waitingKeepers = home.keepers.filter(\.waitsOnYou).map(\.project).filter { !out.contains($0) }
+        out.insert(contentsOf: waitingKeepers, at: 0)
+        out += home.keepers.map(\.project).filter { !out.contains($0) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return out
+    }
+}
+
 extension Fleet {
     /// The card that is the user's to answer for a session: the one its
     /// escalation passed up, else its own not left to its leader.

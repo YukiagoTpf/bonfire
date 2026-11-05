@@ -90,7 +90,7 @@ struct BriefCard: View {
             if !item.waitsOnYou {
                 StateDot(state: attentionState(item), size: 7).accessibilityHidden(true)
             }
-            Text(meta).lineLimit(1)
+            Text(meta).lineLimit(size.isAccessibilitySize ? 3 : 1)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -170,24 +170,27 @@ struct KeeperRow: View {
     let item: HubSession
     let team: TeamLine
     let leaders: [HubSession]
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
+        // Big text: more lines, no faces on the right (ui-guidelines 3.5).
+        let big = size.isAccessibilitySize
         HStack(alignment: .top, spacing: 12) {
             ProjectFace(project: Project(name: item.project, sessions: [item]), size: 36)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(projectTitle(item.project)) Keeper").font(.headline).lineLimit(1)
+                Text("\(projectTitle(item.project)) Keeper").font(.headline).lineLimit(big ? 2 : 1)
                 HStack(spacing: 6) {
                     StateDot(state: dotState, size: 7).accessibilityHidden(true)
-                    Text(stateLine).lineLimit(1)
+                    Text(stateLine).lineLimit(big ? 2 : 1)
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 if !item.nowLine.isEmpty {
-                    Text(item.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(item.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(big ? 3 : 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            LeaderFaces(leaders: leaders).accessibilityHidden(true)
+            if !big { LeaderFaces(leaders: leaders).accessibilityHidden(true) }
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)

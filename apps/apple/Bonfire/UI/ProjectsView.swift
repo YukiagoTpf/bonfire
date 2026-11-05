@@ -224,8 +224,9 @@ func newSessionSeed(_ p: Project) -> NewSessionSeed? {
                           launcher: s.launcher, agent: s.agent, workspace: ws == p.name ? ws : "")
 }
 
-/// A project's page (docs/layout.md §3.3): where it runs, starting a
-/// session in it, its sessions in state order, the ended ones folded.
+/// A project's page (docs/layout.md §3.3, §11.4): where it runs, its
+/// keeper, its leaders at work (their workers fold under them), its
+/// sessions on their own, then the finished ones folded.
 struct ProjectPage: View {
     let hubs: Hubs
     let name: String
@@ -238,26 +239,46 @@ struct ProjectPage: View {
     /// Groups the user opened or folded; the others go by whether something
     /// in them is going.
     @State private var folds: [String: Bool] = [:]
+    /// Leaders whose workers show.
+    @State private var teams: Set<String> = []
+    @State private var board = NoticeBoard()
+    @State private var ending: HubSession?
 
     var body: some View {
         let project = Projects.group(hubs.listed(hold.fleet)).first { $0.name == name } ?? Project(name: name, sessions: [])
-        let ended = project.ended
+        let home = HomeSections(project.sessions)
+        let parts = ProjectParts(project)
         List {
             Section { header(project) }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            // Its keeper first, or the way to one (docs/layout.md §11.4).
+            if let k = home.keepers.first {
+                Section {
+                    Button { open(k) } label: {
+                        KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k))
+                    }
+                    .buttonStyle(.plain)
+                    .sessionActions(k, hubs: hubs, board: board, onEnd: { ending = $0 })
+                }
+            } else if actions.newSession != nil, project.sessions.contains(where: { hubs.hub($0.hubId)?.canSteer == true }) {
+                Section {
+                    Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(name) }
+                }
+            }
             if let new = actions.newSession, let seed = newSessionSeed(project) {
                 Section {
                     Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
                 }
             }
-            // Folded by what their host files them under (a plugin's kinds,
-            // docs/layout.md §6); a group with something going opens by
-            // itself, until the user folds it.
-            ForEach(project.groups) { g in
+            if !parts.leaders.isEmpty { leaders(parts.leaders, home) }
+            // On their own, by what their host files them under (a plugin's
+            // kinds, docs/layout.md §6); a group with something going opens
+            // by itself, until the user folds it.
+            ForEach(parts.solo) { g in
                 if g.name.isEmpty {
-                    Section("在跑") {
-                        ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                    Section(parts.leaders.isEmpty && home.keepers.isEmpty ? "在跑" : "独行") {
+                        ForEach(g.sessions) { item($0) }
                     }
                 } else {
                     let open = folds[g.name] ?? g.active
@@ -265,7 +286,7 @@ struct ProjectPage: View {
                         FoldRow(text: "\(g.name) · \(g.sessions.count)", open: open) { folds[g.name] = !open }
                         if open {
                             if g.subgroups.isEmpty {
-                                ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                                ForEach(g.sessions) { item($0) }
                             } else {
                                 // One level more inside (docs/ui-guidelines.md 7.6).
                                 ForEach(g.subgroups) { sub in
@@ -275,7 +296,7 @@ struct ProjectPage: View {
                                         FoldRow(text: "\(sub.name) · \(sub.sessions.count)", open: subOpen, inset: true) { folds[key] = !subOpen }
                                     }
                                     if subOpen {
-                                        ForEach(sub.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                                        ForEach(sub.sessions) { item($0) }
                                     }
                                 }
                             }
@@ -283,21 +304,29 @@ struct ProjectPage: View {
                     }
                 }
             }
-            if !ended.isEmpty {
+            if !parts.finished.isEmpty {
                 Section {
-                    FoldRow(text: "已结束 \(ended.count) 个", open: showEnded) { showEnded.toggle() }
+                    FoldRow(text: "已完成 \(parts.finished.count) 个", open: showEnded) { showEnded.toggle() }
                     if showEnded {
-                        ForEach(ended) { SessionItem(hubs: hubs, item: $0, showProject: false) }
+                        ForEach(parts.finished) { item($0) }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
         .holdsFleets(hold, hubs)
-        .animation(.smooth, value: project.sessions.map { "\($0.id)\($0.state.rawValue)" })
+        .animation(.smooth, value: project.sessions.map { "\($0.id)\($0.state.rawValue)\($0.attention.rawValue)" })
         .navigationTitle(projectTitle(name))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await hubs.refresh() }
+        .safeAreaInset(edge: .bottom) {
+            if let n = board.current {
+                NoticeLine(kind: n.kind, text: n.text, action: n.action).font(.footnote).noticeSurface()
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+            }
+        }
+        .environment(board)
+        .endConfirmation($ending, hubs: hubs, board: board)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 let pinned = pins.contains(name)
@@ -307,6 +336,58 @@ struct ProjectPage: View {
                 Menu("\(projectTitle(name)) 的更多操作", systemImage: "ellipsis.circle") { ProjectMenu(project: project) }
             }
         }
+    }
+
+    /// The leaders at work, each with its workers folded under it.
+    private func leaders(_ list: [HubSession], _ home: HomeSections) -> some View {
+        Section {
+            ForEach(list) { l in
+                leader(l, home)
+                let workers = home.workers(of: l)
+                if !workers.isEmpty {
+                    let shown = teams.contains(l.id)
+                    FoldRow(text: "Worker · \(workers.count)", open: shown, inset: true) {
+                        if shown { teams.remove(l.id) } else { teams.insert(l.id) }
+                    }
+                    if shown {
+                        ForEach(workers) { w in
+                            Button { open(w) } label: { WorkerCard(item: w, plain: true).padding(.leading, 16) }
+                                .buttonStyle(.plain)
+                                .openHighlight(nav.wide && nav.detail == Route.session(hub: w.hubId, key: w.session.ref.key))
+                                .sessionActions(w, hubs: hubs, board: board, onEnd: nil)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("在跑的 Leader")
+        }
+    }
+
+    @Environment(Navigator.self) private var nav
+
+    private func open(_ s: HubSession) { nav.open(.session(hub: s.hubId, key: s.session.ref.key)) }
+
+    private func item(_ s: HubSession) -> some View {
+        SessionItem(hubs: hubs, item: s, showProject: false, quiet: s.waiting, onEnd: { ending = $0 })
+    }
+
+    /// A leader as its brief, with its answer when it waits on you.
+    private func leader(_ l: HubSession, _ home: HomeSections) -> some View {
+        let card = hubs.hub(l.hubId).flatMap { hold.fleet($0).userCard(l.session) }
+        let route = Route.session(hub: l.hubId, key: l.session.ref.key)
+        return Button { open(l) } label: {
+            BriefCard(item: l, team: home.team(l), card: card,
+                      onAnswer: { r in
+                          guard let card else { return "这个问题不在了" }
+                          return await answerCard(hubs, hub: l.hubId, interaction: card.id, r)
+                      },
+                      onOpen: { open(l) })
+                .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(BriefBackground(waits: l.waitsOnYou, open: nav.wide && nav.detail == route))
+        .sessionActions(l, hubs: hubs, board: board, onEnd: { ending = $0 })
     }
 
     /// Its tile, its name, where it runs and in which directories.

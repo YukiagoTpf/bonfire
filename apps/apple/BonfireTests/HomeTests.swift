@@ -141,6 +141,26 @@ struct HomeTests {
         #expect(TurnFold.awayFor(0, now: 2 * 3_600_000 + 5) == "2 小时")
     }
 
+    @Test func aProjectsPageSplitsTheTeamFromTheRest() {
+        var done = session("l0", .idle, at: 3, role: .leader, attention: .archived, parent: "k")
+        done.doneAtMs = 2
+        var archived = session("a", .idle, at: 4, attention: .archived)
+        archived.archivedAtMs = 4
+        let p = Projects.group([
+            item(session("k", .idle, role: .keeper)),
+            item(session("l1", .working, at: 9, role: .leader, attention: .running, parent: "k")),
+            item(session("l2", .idle, at: 5, role: .leader, attention: .waitingOnYou, parent: "k")),
+            item(done), item(archived),
+            item(session("w", .working, role: .worker, attention: .team, parent: "l1")),
+            item(session("s", .working, at: 6)),
+            item(session("x", .offline, at: 1)),
+        ])[0]
+        let parts = ProjectParts(p)
+        #expect(parts.leaders.map(\.session.ref.sessionID) == ["l2", "l1"])
+        #expect(parts.solo.flatMap(\.sessions).map(\.session.ref.sessionID) == ["s"])
+        #expect(parts.finished.map(\.session.ref.sessionID) == ["a", "l0", "x"])
+    }
+
     @Test func soloSectionsLeaveTeamsOut() {
         let solo = SoloSections([
             item(session("a", .working)), item(session("b", .unread)), item(session("c", .idle)),

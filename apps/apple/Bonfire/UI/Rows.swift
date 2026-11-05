@@ -122,54 +122,18 @@ struct SessionItem: View {
     var showProject = true
     var showMachine = true
     var quiet = false
+    /// Asks before ending it (endConfirmation); nil: no end here.
+    var onEnd: ((HubSession) -> Void)?
     @Environment(Navigator.self) private var nav
-    @Environment(\.appActions) private var actions
+    @Environment(NoticeBoard.self) private var board: NoticeBoard?
 
     var body: some View {
         let route = Route.session(hub: item.hubId, key: item.session.ref.key)
-        let s = item.session
         Button { nav.open(route) } label: {
             SessionRow(item: item, showProject: showProject, showMachine: showMachine, quiet: quiet).contentShape(.rect)
         }
         .openHighlight(nav.wide && nav.detail == route)
-        // The long press's actions, named for VoiceOver too (10.2).
-        .accessibilityActions {
-            if item.state == .unread {
-                Button("标为看过") { hubs.markSeen(item.hubId, key: s.ref.key) }
-            }
-            if !item.stale, hubs.hub(item.hubId)?.canSetEmoji == true {
-                Button("换头像") { actions.changeAvatar(item.hubId, s.ref.key) }
-            }
-            if !item.stale, hubs.hub(item.hubId)?.canRename == true {
-                Button("改名字") { actions.rename(item.hubId, s.ref.key) }
-            }
-        }
-        .swipeActions(edge: .leading) {
-            if item.state == .unread {
-                // The system's grey: the state's green is for the state (4.3).
-                Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
-            }
-        }
-        .contextMenu {
-            if item.state == .unread {
-                Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: s.ref.key) }
-            }
-            if showProject {
-                Button("打开项目 \(projectTitle(item.project))", systemImage: "folder") { nav.open(.project(item.project)) }
-            }
-            if !item.stale, hubs.hub(item.hubId)?.canSetEmoji == true {
-                Button("换头像", systemImage: "face.smiling") { actions.changeAvatar(item.hubId, s.ref.key) }
-            }
-            if !item.stale, hubs.hub(item.hubId)?.canRename == true {
-                Button("改名字", systemImage: "character.cursor.ibeam") { actions.rename(item.hubId, s.ref.key) }
-            }
-            if !s.cwd.isEmpty {
-                Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = s.cwd }
-            }
-            if let cmd = s.resumeCommand {
-                Button("复制恢复命令", systemImage: "doc.on.doc") { UIPasteboard.general.string = cmd }
-            }
-        }
+        .sessionActions(item, hubs: hubs, board: board, showProject: showProject, onEnd: onEnd)
     }
 }
 

@@ -2,14 +2,17 @@ import SwiftUI
 
 // What a long press or a swipe does to a session in the lists
 // (docs/layout.md §11.5): mute, archive, rename, change the face, end, or
-// for a leader stop its team. The menu and the swipe say the same
-// (docs/ui-guidelines.md 7.2); the end is last and red, and confirmed (1.5, 6.1).
+// for a leader stop its team. The menu, the swipes and VoiceOver's actions
+// say the same (docs/ui-guidelines.md 7.2, 10.2); the end is last and red,
+// and confirmed (1.5, 6.1).
 
 extension View {
-    /// The long press's menu and, in a list, the swipes.
-    func sessionActions(_ item: HubSession, hubs: Hubs, board: NoticeBoard,
-                        onEnd: @escaping (HubSession) -> Void) -> some View {
-        modifier(SessionActions(item: item, hubs: hubs, board: board, onEnd: onEnd))
+    /// The long press's menu and, in a list, the swipes. `board` says how
+    /// it went; `onEnd` asks before ending (endConfirmation), nil: no end
+    /// here. `showProject`: the menu opens its project.
+    func sessionActions(_ item: HubSession, hubs: Hubs, board: NoticeBoard?, showProject: Bool = false,
+                        onEnd: ((HubSession) -> Void)?) -> some View {
+        modifier(SessionActions(item: item, hubs: hubs, board: board, showProject: showProject, onEnd: onEnd))
     }
 
     /// Asks before ending a session or stopping a leader's team, then does.
@@ -21,40 +24,53 @@ extension View {
 private struct SessionActions: ViewModifier {
     let item: HubSession
     let hubs: Hubs
-    let board: NoticeBoard
-    let onEnd: (HubSession) -> Void
+    let board: NoticeBoard?
+    let showProject: Bool
+    let onEnd: ((HubSession) -> Void)?
     @Environment(\.appActions) private var actions
+    @Environment(Navigator.self) private var nav: Navigator?
 
-    private var hub: Hub? { hubs.hub(item.hubId) }
+    private var hub: Hub? { item.stale ? nil : hubs.hub(item.hubId) }
     private var key: String { item.session.ref.key }
+    private var archived: Bool { item.session.archivedAtMs > 0 }
+    private var muted: Bool { item.session.muted }
 
     func body(content: Content) -> some View {
         content
             .contextMenu { menu }
+            .swipeActions(edge: .leading) {
+                if item.state == .unread {
+                    // The system's grey: the state's green is for the state (4.3).
+                    Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: key) }
+                }
+            }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if hub?.canFile == true {
-                    Button { archive() } label: {
-                        Label(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
-                    }
-                    .tint(.indigo)
-                    Button { mute() } label: {
-                        Label(item.session.muted ? "取消静音" : "静音", systemImage: item.session.muted ? "bell" : "bell.slash")
-                    }
-                    .tint(.gray)
+                    Button(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox") { archive() }
+                        .tint(.indigo)
+                    Button(muted ? "取消静音" : "静音", systemImage: muted ? "bell" : "bell.slash") { mute() }
+                        .tint(.gray)
                 }
+            }
+            .accessibilityActions {
+                if item.state == .unread { Button("标为看过") { hubs.markSeen(item.hubId, key: key) } }
+                if hub?.canFile == true {
+                    Button(muted ? "取消静音" : "静音") { mute() }
+                    Button(archived ? "取消归档" : "归档") { archive() }
+                }
+                if hub?.canRename == true { Button("改名字") { actions.rename(item.hubId, key) } }
+                if hub?.canSetEmoji == true { Button("换头像") { actions.changeAvatar(item.hubId, key) } }
             }
     }
 
-    private var archived: Bool { item.session.archivedAtMs > 0 }
-
     @ViewBuilder private var menu: some View {
+        if item.state == .unread {
+            Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: key) }
+        }
         if let hub {
             if hub.canFile {
-                Button(item.session.muted ? "取消静音" : "静音", systemImage: item.session.muted ? "bell" : "bell.slash") { mute() }
+                Button(muted ? "取消静音" : "静音", systemImage: muted ? "bell" : "bell.slash") { mute() }
                 Button(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox") { archive() }
-            }
-            if item.state == .unread {
-                Button("标为看过", systemImage: "checkmark") { hubs.markSeen(item.hubId, key: key) }
             }
             if hub.canRename {
                 Button("改名字", systemImage: "character.cursor.ibeam") { actions.rename(item.hubId, key) }
@@ -62,33 +78,48 @@ private struct SessionActions: ViewModifier {
             if hub.canSetEmoji {
                 Button("换头像", systemImage: "face.smiling") { actions.changeAvatar(item.hubId, key) }
             }
-            if item.running && hub.account.role == "owner" && hub.fleet.caps(item.session).end {
-                Section {
-                    if item.role == .leader && hub.canSteer {
-                        Button("解散队伍", systemImage: "person.2.slash", role: .destructive) { onEnd(item) }
-                    } else {
-                        Button("结束会话", systemImage: "stop.circle", role: .destructive) { onEnd(item) }
-                            .disabled(item.state == .working)
-                    }
+        }
+        if showProject, let nav {
+            Button("打开项目 \(projectTitle(item.project))", systemImage: "folder") { nav.open(.project(item.project)) }
+        }
+        if !item.session.cwd.isEmpty {
+            Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.session.cwd }
+        }
+        if let cmd = item.session.resumeCommand {
+            Button("复制恢复命令", systemImage: "doc.on.doc") { UIPasteboard.general.string = cmd }
+        }
+        if let onEnd, let hub, item.running, hub.account.role == "owner", hub.fleet.caps(item.session).end {
+            Section {
+                if item.role == .leader && hub.canSteer {
+                    Button("解散队伍", systemImage: "person.2.slash", role: .destructive) { onEnd(item) }
+                } else {
+                    Button("结束会话", systemImage: "stop.circle", role: .destructive) { onEnd(item) }
+                        .disabled(item.state == .working)
                 }
             }
         }
     }
 
     private func mute() {
-        let on = !item.session.muted
-        Task {
-            await board.run(on ? "正在静音…" : "正在取消静音…", done: nil, failed: on ? "没静音" : "没取消静音") {
-                await hubs.setMuted(item.hubId, key: key, on)
-            }
+        let on = !muted
+        run(on ? "正在静音…" : "正在取消静音…", failed: on ? "没静音" : "没取消静音") {
+            await hubs.setMuted(item.hubId, key: key, on)
         }
     }
 
     private func archive() {
         let on = !archived
+        run(on ? "正在归档…" : "正在取消归档…", failed: on ? "没归档" : "没取消归档") {
+            await hubs.archive(item.hubId, key: key, on)
+        }
+    }
+
+    private func run(_ text: String, failed: String, _ work: @escaping () async -> String?) {
         Task {
-            await board.run(on ? "正在归档…" : "正在取消归档…", done: nil, failed: on ? "没归档" : "没取消归档") {
-                await hubs.archive(item.hubId, key: key, on)
+            if let board {
+                await board.run(text, done: nil, failed: failed, work)
+            } else {
+                _ = await work()
             }
         }
     }

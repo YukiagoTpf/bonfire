@@ -21,10 +21,35 @@ struct NowView: View {
     /// Groups of more cards fold after this many (§11.2).
     static let groupLimit = 4
     @State private var unfolded: Set<String> = []
+    /// The tree's leaders whose workers show (a wide window).
+    @State private var expanded: Set<String> = []
 
     var body: some View {
         let listed = hubs.listed(hold.fleet)
         let home = HomeSections(listed)
+        Group {
+            // A wide window: the projects as a tree beside the session (§11.5).
+            if nav.wide { tree(home) } else { cards(home) }
+        }
+        .contentMargins(.top, 4, for: .scrollContent)
+        .animation(.smooth, value: home.shape)
+        .holdsFleets(hold, hubs)
+        .refreshable { await hubs.refresh() }
+        .safeAreaInset(edge: .bottom) { noticeBar }
+        .animation(.snappy, value: board.shape)
+        .navigationTitle("现在")
+        .navigationSubtitle(subtitle(home))
+        .toolbar {
+            if actions.newSession != nil {
+                ToolbarItem(placement: .topBarTrailing) { NewWorkMenu(hubs: hubs) }
+            }
+        }
+        .endConfirmation($ending, hubs: hubs, board: board)
+    }
+
+    // MARK: - Cards (a phone)
+
+    private func cards(_ home: HomeSections) -> some View {
         List {
             notices
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
@@ -88,20 +113,93 @@ struct NowView: View {
         .listStyle(.insetGrouped)
         .listRowSpacing(12)
         .listSectionSpacing(16)
-        .contentMargins(.top, 4, for: .scrollContent)
-        .animation(.smooth, value: home.shape)
-        .holdsFleets(hold, hubs)
-        .refreshable { await hubs.refresh() }
-        .safeAreaInset(edge: .bottom) { noticeBar }
-        .animation(.snappy, value: board.shape)
-        .navigationTitle("现在")
-        .navigationSubtitle(subtitle(home))
-        .toolbar {
-            if actions.newSession != nil {
-                ToolbarItem(placement: .topBarTrailing) { NewWorkMenu(hubs: hubs) }
+    }
+
+    // MARK: - Tree (a wide window)
+
+    /// Projects → Keeper → leaders at work (their workers fold under them),
+    /// a row each; the brief and the team are the session page's, beside.
+    private func tree(_ home: HomeSections) -> some View {
+        List {
+            notices
+            if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
+                Section { NoMachinesRow(hubs: hubs) }
+            }
+            if !home.waiting.isEmpty {
+                Section {
+                    ForEach(home.waiting) { treeRow($0, home, title: $0.goal) }
+                } header: {
+                    header("等你", count: home.waiting.count)
+                }
+            }
+            ForEach(HomeTree.projects(home), id: \.self) { p in
+                Section {
+                    if let k = home.keepers.first(where: { $0.project == p }) {
+                        treeRow(k, home, title: "Keeper", face: AnyView(ProjectFace(project: Project(name: p, sessions: [k]), size: 28)))
+                    }
+                    ForEach(home.leaders.first { $0.project == p }?.leaders ?? []) { l in
+                        let workers = home.workers(of: l)
+                        if workers.isEmpty {
+                            treeRow(l, home, title: l.goal)
+                        } else {
+                            DisclosureGroup(isExpanded: Binding(
+                                get: { expanded.contains(l.id) || workers.contains { nav.detail == route($0) } },
+                                set: { if $0 { expanded.insert(l.id) } else { expanded.remove(l.id) } })) {
+                                ForEach(workers) { treeRow($0, home, title: $0.goal, size: 24) }
+                            } label: {
+                                treeRow(l, home, title: l.goal)
+                            }
+                        }
+                    }
+                } header: {
+                    header(projectTitle(p), count: (home.leaders.first { $0.project == p }?.leaders.count ?? 0))
+                }
+            }
+            if !home.fresh.isEmpty {
+                Section {
+                    ForEach(home.fresh) { treeRow($0, home, title: $0.goal) }
+                } header: {
+                    header("新进展", count: home.fresh.count)
+                }
+            }
+            if home.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) {
+                Section { quiet }.listRowBackground(Color.clear)
+            }
+            if !home.solo.isEmpty {
+                Section {
+                    NavigationLink(value: Route.solo) {
+                        Text("独行 · \(home.solo.count) 个会话").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
-        .endConfirmation($ending, hubs: hubs, board: board)
+        .listStyle(.insetGrouped)
+    }
+
+    private func route(_ s: HubSession) -> Route { .session(hub: s.hubId, key: s.session.ref.key) }
+
+    /// A row of the tree: a face, a name, and the state's dot (word for
+    /// VoiceOver: StateDot's label).
+    private func treeRow(_ s: HubSession, _ home: HomeSections, title: String, size: CGFloat = 28,
+                         face: AnyView? = nil) -> some View {
+        Button { open(s) } label: {
+            HStack(spacing: 10) {
+                (face ?? AnyView(SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: size)))
+                    .accessibilityHidden(true)
+                Text(title).font(size < 28 ? .subheadline : .body).lineLimit(1)
+                Spacer(minLength: 4)
+                if s.role == .keeper {
+                    Text(ago(s.session.updatedAtMs)).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    StateDot(state: attentionState(s), size: 8)
+                }
+            }
+            .frame(minHeight: 36)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .openHighlight(nav.detail == route(s))
+        .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
     }
 
     // MARK: - Rows
@@ -310,7 +408,6 @@ struct NewWorkMenu: View {
 /// quiet (§11.2).
 struct SoloView: View {
     let hubs: Hubs
-    @Environment(Navigator.self) private var nav
     @State private var hold = FleetHold()
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
@@ -337,6 +434,7 @@ struct SoloView: View {
             }
         }
         .navigationTitle("独行")
+        .environment(board)
         .endConfirmation($ending, hubs: hubs, board: board)
     }
 
@@ -344,11 +442,7 @@ struct SoloView: View {
         if !list.isEmpty {
             Section {
                 ForEach(list) { s in
-                    let route = Route.session(hub: s.hubId, key: s.session.ref.key)
-                    Button { nav.open(route) } label: { SessionRow(item: s) }
-                        .buttonStyle(.plain)
-                        .openHighlight(nav.wide && nav.detail == route)
-                        .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
+                    SessionItem(hubs: hubs, item: s, quiet: s.waiting, onEnd: { ending = $0 })
                 }
             } header: {
                 Text(title).font(.footnote).foregroundStyle(.secondary).textCase(nil)

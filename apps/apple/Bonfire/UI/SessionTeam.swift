@@ -201,6 +201,8 @@ struct TeamList: View {
 /// agent.
 struct WorkerCard: View {
     let item: HubSession
+    /// A row of a list, which draws the card itself.
+    var plain = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -219,8 +221,8 @@ struct WorkerCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .padding(plain ? 0 : 12)
+        .background(plain ? .clear : Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
         .contentShape(.rect(cornerRadius: 16))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

@@ -72,9 +72,11 @@
 | 上下文占比（瓦片底行，2026-11-05；瓦片已去掉） | `gauge.with.needle` | `Speed` |
 | 静音、取消静音（2026-11-05 晚） | `bell.slash`、`bell` | `NotificationsOff`、`Notifications` |
 | 归档、取消归档 | `archivebox`、`tray.and.arrow.up` | `Archive`、`Unarchive` |
-| 解散队伍 | `person.2.slash` | `GroupRemove` |
+| 解散队伍 | `person.2.slash` | `GroupOff` |
 | 跟 Keeper 说 | `bubble.left` | `ChatBubbleOutline` |
-| 首页规则 | `line.3.horizontal.decrease` | `FilterList` |
+| 首页规则 | `line.3.horizontal.decrease` | `Rule` |
+
+  两端各用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准）。
 
   新加一个意思时补进这张表；已有的意思不换近义图标。
 - 1.10 不用可能落到 emoji 字体的字符当图标（✳、✔、⚠ 这类）：系统字体没有时会变成彩色 emoji。用系统图标，或者自己画（第 14 节）。

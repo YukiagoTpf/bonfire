@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -221,7 +222,8 @@ fun EscalationFiles(hubs: Hubs, p: Placed, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically,
         ) {
             for (a in images) BlobImage(a, FILE_THUMB, set = images)
-            for (a in files.filterNot { it.isImage }) FileCard(a)
+            // Narrower than in a conversation, its name shortened in the middle, so that the row reads as one that goes on.
+            for (a in files.filterNot { it.isImage }) Box(Modifier.widthIn(max = 200.dp)) { FileCard(a) }
         }
     }
 }

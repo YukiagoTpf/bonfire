@@ -232,10 +232,12 @@ struct NowView: View {
     }
 
     private func brief(_ s: HubSession, _ home: HomeSections, showsProject: Bool = false) -> some View {
-        let card = hubs.hub(s.hubId).flatMap { hold.fleet($0).userCard(s.session) }
+        let hub = hubs.hub(s.hubId)
+        let card = hub.flatMap { hold.fleet($0).userCard(s.session) }
         let route = Route.session(hub: s.hubId, key: s.session.ref.key)
         return Button { open(s) } label: {
             BriefCard(item: s, team: home.team(s), card: card, showsProject: showsProject,
+                      link: hub?.link, asker: hub.flatMap { hold.fleet($0).asker(of: s.session) },
                       onAnswer: { r in
                           guard let card else { return "这个问题不在了" }
                           return await answerCard(hubs, hub: s.hubId, interaction: card.id, r)
@@ -251,7 +253,8 @@ struct NowView: View {
     private func keeper(_ k: HubSession, _ home: HomeSections) -> some View {
         let route = Route.session(hub: k.hubId, key: k.session.ref.key)
         return Button { open(k) } label: {
-            KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k))
+            KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k), link: hubs.hub(k.hubId)?.link,
+                      asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) })
                 .padding(.vertical, 12)
                 .background { if nav.wide && nav.detail == route { Color.primary.opacity(0.06).padding(.horizontal, -16) } }
         }

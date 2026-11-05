@@ -45,6 +45,10 @@ struct BriefCard: View {
     /// Said already by the group's title (ui-guidelines 0.4): left out.
     var showsProject = false
     var compact = false
+    /// Its hub, to fetch the files its question came with.
+    var link: HubLink?
+    /// Who asked first, when it passes on someone else's question.
+    var asker: String?
     let onAnswer: (Resolution) async -> String?
     let onOpen: () -> Void
 
@@ -55,6 +59,7 @@ struct BriefCard: View {
         HStack(alignment: .top, spacing: 12) {
             SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: compact ? 28 : 36)
                 .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.goal)
                     .font(compact ? .subheadline.weight(.semibold) : .headline)
@@ -77,6 +82,13 @@ struct BriefCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onOpen() }
+                // Each file its own element, opened in place (10.2).
+                if waits, let files = escalationFiles {
+                    EscalationFiles(files: item.session.escalation.attachments)
+                        .environment(\.blobSource, files)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if waits && !size.isAccessibilitySize {
                 CardAnswer(card: card, onAnswer: onAnswer, onOpen: onOpen)
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -84,6 +96,8 @@ struct BriefCard: View {
         }
         .contentShape(.rect)
     }
+
+    private var escalationFiles: BlobSource? { escalationSource(item, link) }
 
     private var metaLine: some View {
         HStack(spacing: 6) {
@@ -99,6 +113,7 @@ struct BriefCard: View {
     /// "工作中 · 4 个 Worker · 1 个出错 · 25 分钟".
     private var meta: String {
         var parts = [attentionLabel(item)]
+        if item.waitsOnYou, let asker { parts.append("来自 \(asker)") }
         if showsProject { parts.append(projectTitle(item.project)) }
         if team.workers > 0 { parts.append("\(team.workers) 个 Worker") }
         if team.failed > 0 { parts.append("\(team.failed) 个出错") }
@@ -170,6 +185,10 @@ struct KeeperRow: View {
     let item: HubSession
     let team: TeamLine
     let leaders: [HubSession]
+    /// Its hub, to fetch the files its question came with.
+    var link: HubLink?
+    /// Who asked first, when it passes on a leader's question.
+    var asker: String?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -178,6 +197,7 @@ struct KeeperRow: View {
         HStack(alignment: .top, spacing: 12) {
             ProjectFace(project: Project(name: item.project, sessions: [item]), size: 36)
                 .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(projectTitle(item.project)) Keeper").font(.headline).lineLimit(big ? 2 : 1)
                 HStack(spacing: 6) {
@@ -185,16 +205,24 @@ struct KeeperRow: View {
                     Text(stateLine).lineLimit(big ? 2 : 1)
                 }
                 .font(.caption).foregroundStyle(.secondary)
-                if !item.nowLine.isEmpty {
-                    Text(item.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(big ? 3 : 1)
+                // Waiting on you: its question, not where it stands.
+                let line = item.waitsOnYou ? (item.askLine ?? item.nowLine) : item.nowLine
+                if !line.isEmpty {
+                    Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(big ? 4 : item.waitsOnYou ? 2 : 1)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+                // Each file its own element, opened in place (10.2).
+                if item.waitsOnYou, let files = escalationSource(item, link) {
+                    EscalationFiles(files: item.session.escalation.attachments)
+                        .environment(\.blobSource, files)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !big { LeaderFaces(leaders: leaders).accessibilityHidden(true) }
         }
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 
     private var dotState: SessionState {
@@ -207,6 +235,7 @@ struct KeeperRow: View {
         let n = max(team.leaders, leaders.count)
         var parts: [String] = []
         if item.waitsOnYou { parts.append("等你") }
+        if item.waitsOnYou, let asker { parts.append("来自 \(asker)") }
         if n > 0 {
             parts.append("\(n) 个 Leader 在干")
         } else if !item.waitsOnYou {
@@ -259,5 +288,51 @@ struct BriefBackground: View {
             .overlay(alignment: .leading) {
                 if waits { StateTone.needsYou.dot.frame(width: 3) }
             }
+    }
+}
+
+/// Where a question's files are fetched from: the session that has them
+/// (files_from), else the one asking; nil: it has none.
+func escalationSource(_ item: HubSession, _ link: HubLink?) -> BlobSource? {
+    guard let key = item.session.escalationFilesKey, let link else { return nil }
+    return BlobSource(link: link, session: key)
+}
+
+extension SessionSummary {
+    /// The session whose machine has its question's files, to fetch them
+    /// with; nil: the question has none.
+    var escalationFilesKey: String? {
+        let e = escalation
+        guard hasEscalation, !e.attachments.isEmpty else { return nil }
+        return (e.hasFilesFrom ? e.filesFrom : ref).key
+    }
+}
+
+/// The files a question came with, on its card: images small, side by
+/// side; other files as cards, two at most and a count of the rest.
+struct EscalationFiles: View {
+    let files: [Attachment]
+
+    var body: some View {
+        let images = files.filter(\.isImage)
+        let others = files.filter { !$0.isImage }
+        VStack(alignment: .leading, spacing: 6) {
+            if !images.isEmpty { ImageRow(images: images, height: 72) }
+            ForEach(others.prefix(2), id: \.blobID) { FileCard(file: $0) }
+            if others.count > 2 {
+                Text("还有 \(others.count - 2) 个文件，在会话里").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+extension Fleet {
+    /// Who asked first, for a question passed on: "Leader <its task>";
+    /// nil when it asks itself or the asker is not known.
+    func asker(of s: SessionSummary) -> String? {
+        let e = s.escalation
+        guard s.hasEscalation, e.hasFrom, e.from.key != s.ref.key, let a = sessions[e.from.key] else { return nil }
+        let name = a.displayTitle
+        return a.role == .leader ? "Leader \(name)" : a.role == .worker ? "Worker \(name)" : name
     }
 }

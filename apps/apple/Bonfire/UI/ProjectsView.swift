@@ -264,7 +264,8 @@ struct ProjectPage: View {
             if let k = home.keepers.first {
                 Section {
                     Button { open(k) } label: {
-                        KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k))
+                        KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k), link: hubs.hub(k.hubId)?.link,
+                                  asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) })
                     }
                     .buttonStyle(.plain)
                     .sessionActions(k, hubs: hubs, board: board, onEnd: { ending = $0 })
@@ -382,10 +383,12 @@ struct ProjectPage: View {
 
     /// A leader as its brief, with its answer when it waits on you.
     private func leader(_ l: HubSession, _ home: HomeSections) -> some View {
-        let card = hubs.hub(l.hubId).flatMap { hold.fleet($0).userCard(l.session) }
+        let hub = hubs.hub(l.hubId)
+        let card = hub.flatMap { hold.fleet($0).userCard(l.session) }
         let route = Route.session(hub: l.hubId, key: l.session.ref.key)
         return Button { open(l) } label: {
             BriefCard(item: l, team: home.team(l), card: card,
+                      link: hub?.link, asker: hub.flatMap { hold.fleet($0).asker(of: l.session) },
                       onAnswer: { r in
                           guard let card else { return "这个问题不在了" }
                           return await answerCard(hubs, hub: l.hubId, interaction: card.id, r)

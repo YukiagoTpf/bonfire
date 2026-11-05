@@ -150,4 +150,26 @@ struct HomeTests {
         #expect(solo.fresh.map(\.session.ref.sessionID) == ["b"])
         #expect(solo.quiet.map(\.session.ref.sessionID) == ["c"])
     }
+
+    @Test func aPassedOnQuestionKeepsItsFilesAndAsker() {
+        let leader = session("l", .idle, role: .leader, parent: "k")
+        var keeper = session("k", .idle, role: .keeper, attention: .waitingOnYou)
+        keeper.escalation = .with {
+            $0.text = "A or B?"
+            $0.from = leader.ref
+            $0.filesFrom = leader.ref
+            $0.attachments = [.with { $0.blobID = "a1"; $0.name = "A.png"; $0.mime = "image/png" }]
+        }
+        var fleet = Fleet()
+        fleet.sessions = [leader.ref.key: leader, keeper.ref.key: keeper]
+        #expect(keeper.escalationFilesKey == "my-mac/native/l")
+        #expect(fleet.asker(of: keeper) == "Leader \(leader.displayTitle)")
+        // Its own question: its own files, nobody else asked.
+        keeper.escalation.from = keeper.ref
+        keeper.escalation.clearFilesFrom()
+        #expect(keeper.escalationFilesKey == "my-mac/native/k")
+        #expect(fleet.asker(of: keeper) == nil)
+        keeper.escalation.attachments = []
+        #expect(keeper.escalationFilesKey == nil)
+    }
 }

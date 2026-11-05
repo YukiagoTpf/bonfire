@@ -12,6 +12,14 @@ import app.bonfire.net.Pairing
 import app.bonfire.live.Live
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
+import bonfire.v1.ArchiveSession
+import bonfire.v1.AskKeeper
+import bonfire.v1.AttentionRules
+import bonfire.v1.GetAttentionRules
+import bonfire.v1.SessionRole
+import bonfire.v1.SetSessionMuted
+import bonfire.v1.StopTeam
+import bonfire.v1.TakeOver
 import bonfire.v1.ClientState
 import bonfire.v1.EndSession
 import bonfire.v1.MarkSeen
@@ -424,6 +432,97 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 else -> e.message ?: e.code
             }
         }
+    }
+
+    /** A request about one session (docs/protocol.md §5.7); null when it went through, else why not in a line. */
+    private suspend fun sessionCall(hubId: String, key: String, what: String, body: (SessionRef) -> Envelope): String? {
+        val o = open[hubId] ?: return "这个 Firelink 已经移除了"
+        val ref = o.fleet.value.session(key)?.ref ?: return "会话不在了"
+        return try {
+            o.link.call(body(ref))
+            null
+        } catch (e: HubError) {
+            hubErrorText(e, what)
+        }
+    }
+
+    /** Only shows when it waits on you (SetSessionMuted). */
+    suspend fun setMuted(hubId: String, key: String, muted: Boolean): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) { Demo.muted.value = if (muted) Demo.muted.value + key else Demo.muted.value - key; return null }
+        return sessionCall(hubId, key, if (muted) "静音" else "取消静音") { Envelope(set_session_muted = SetSessionMuted(session = it, muted = muted)) }
+    }
+
+    /** Off the home page, not ended (ArchiveSession); [archived] false brings it back. */
+    suspend fun archive(hubId: String, key: String, archived: Boolean): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) { Demo.archived.value = if (archived) Demo.archived.value + key else Demo.archived.value - key; return null }
+        return sessionCall(hubId, key, if (archived) "归档" else "取消归档") { Envelope(archive_session = ArchiveSession(session = it, archived = archived)) }
+    }
+
+    /** 解散队伍: ends the leader and its workers (StopTeam). */
+    suspend fun stopTeam(hubId: String, key: String): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) { Demo.stopTeam(key); return null }
+        return sessionCall(hubId, key, "解散队伍") { Envelope(stop_team = StopTeam(leader = it)) }
+    }
+
+    /** The user takes a worker over from its leader (TakeOver). */
+    suspend fun takeOver(hubId: String, key: String): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) { Demo.taken.value += key; return null }
+        return sessionCall(hubId, key, "接管") { Envelope(take_over = TakeOver(session = it)) }
+    }
+
+    /**
+     * 跟 Keeper 说 (AskKeeper): the keeper's key when it went through (the
+     * hub starts one if the project had none), else why not.
+     */
+    suspend fun askKeeper(hubId: String, ask: AskKeeper): Result<String> {
+        if (hubId == Demo.HUB && Demo.enabled()) {
+            Demo.told.value += ask.project to ask.text
+            val k = Demo.sessions(System.currentTimeMillis())
+                .firstOrNull { it.workspace_name == ask.project && it.role == SessionRole.SESSION_ROLE_KEEPER }
+            return k?.let { Result.success(it.ref.key()) } ?: Result.failure(IllegalStateException("这个项目没有 Keeper，假 Firelink 不会开新的"))
+        }
+        val o = open[hubId] ?: return Result.failure(IllegalStateException("这个 Firelink 已经移除了"))
+        return try {
+            val keeper = o.link.call(Envelope(ask_keeper = ask)).keeper_reply?.keeper
+                ?: return Result.failure(IllegalStateException("Firelink 没说是哪个 Keeper"))
+            o.fleet.update { f -> f.copy(sessions = f.sessions + (keeper.ref.key() to keeper)) }
+            Result.success(keeper.ref.key())
+        } catch (e: HubError) {
+            Result.failure(IllegalStateException(hubErrorText(e, "跟 Keeper 说")))
+        }
+    }
+
+    /** The hub's home page rules (GetAttentionRules). */
+    suspend fun attentionRules(hubId: String): Result<AttentionRules> {
+        if (hubId == Demo.HUB && Demo.enabled()) return Result.success(demoRules)
+        val o = open[hubId] ?: return Result.failure(IllegalStateException("这个 Firelink 已经移除了"))
+        return try {
+            Result.success(o.link.call(Envelope(get_attention_rules = GetAttentionRules())).attention_rules ?: AttentionRules())
+        } catch (e: HubError) {
+            Result.failure(IllegalStateException(hubErrorText(e, "读首页规则")))
+        }
+    }
+
+    suspend fun setAttentionRules(hubId: String, rules: AttentionRules): String? {
+        if (hubId == Demo.HUB && Demo.enabled()) { demoRules = rules; return null }
+        val o = open[hubId] ?: return "这个 Firelink 已经移除了"
+        return try {
+            o.link.call(Envelope(attention_rules = rules))
+            null
+        } catch (e: HubError) {
+            hubErrorText(e, "改首页规则")
+        }
+    }
+
+    @Volatile private var demoRules = AttentionRules(archive_idle_hours = 24, archive_tests = true, escalate_after_minutes = 10)
+
+    private fun hubErrorText(e: HubError, what: String): String = when (e.code) {
+        "disconnected" -> "没连上 Firelink，连上后再试"
+        "not_found" -> "会话不在了"
+        "env_offline" -> "那台电脑离线了"
+        "forbidden" -> "这台设备不能$what"
+        "unsupported" -> "这个 Firelink 太旧，升级以后才能$what"
+        else -> "没能$what" + (e.message?.let { "（$it）" } ?: "")
     }
 
     suspend fun resolve(hubId: String, interactionId: String, r: Resolution) {

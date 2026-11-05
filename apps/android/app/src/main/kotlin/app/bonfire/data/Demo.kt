@@ -4,8 +4,13 @@ import androidx.compose.runtime.mutableStateOf
 import app.bonfire.BuildConfig
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
+import bonfire.v1.Attention
+import bonfire.v1.Brief
+import bonfire.v1.BriefKind
+import bonfire.v1.BriefSource
 import bonfire.v1.Env
 import bonfire.v1.EnvStatus
+import bonfire.v1.Escalation
 import bonfire.v1.HostStatus
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
@@ -15,28 +20,40 @@ import bonfire.v1.Question
 import bonfire.v1.QuestionOption
 import bonfire.v1.Questions
 import bonfire.v1.SessionRef
+import bonfire.v1.SessionRole
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
-import bonfire.v1.TodoItem
-import bonfire.v1.TodoStatus
+import bonfire.v1.TeamCounts
 import bonfire.v1.ToolKind
+import bonfire.v1.Turn
+import bonfire.v1.TurnState
 import bonfire.v1.Welcome
 import kotlinx.coroutines.CoroutineScope
 import okhttp3.OkHttpClient
 
 /**
- * Debug builds only: a made-up hub to see the 现在 wall, the board and the
- * session page's gauges with every field filled, before the hubs fill them
- * (docs/protocol.md §5.6), and to take screenshots without real names
- * (CLAUDE.md). On with `adb shell am start -n app.bonfire/.MainActivity --ez demo true`,
- * off with `--ez demo false`. Its sessions' pages open on a link that never connects.
+ * Debug builds only: a made-up hub with keepers, leaders, workers and solo
+ * sessions in every attention (docs/layout.md §11), with briefs and turn
+ * digests, before the hubs fill them (docs/protocol.md §5.7), and to take
+ * screenshots without real names (CLAUDE.md). On with
+ * `adb shell am start -n app.bonfire/.MainActivity --ez demo true`, off with
+ * `--ez demo false`; `--ez demo_old true` shows it as a hub that knows
+ * nothing of teams and briefs. Its session pages show made-up turns; what
+ * the user does to it (seen, muted, archived, ended, taken over, a team
+ * stopped, a word to a keeper) changes its sessions here.
  */
 object Demo {
     const val HUB = "demo"
     val on = mutableStateOf(false)
-    /** Keys the user marked seen or ended here, so the board's two drags show what they do. */
+    /** As a hub before teams and briefs: the new fields left empty. */
+    val old = mutableStateOf(false)
     val seen = mutableStateOf(setOf<String>())
     val ended = mutableStateOf(setOf<String>())
+    val muted = mutableStateOf(setOf<String>())
+    val archived = mutableStateOf(setOf<String>())
+    val taken = mutableStateOf(setOf<String>())
+    /** Words said to a project's keeper, by project. */
+    val told = mutableStateOf(mapOf<String, String>())
     private var link: HubLink? = null
 
     fun enabled(): Boolean = BuildConfig.DEBUG && on.value
@@ -46,107 +63,181 @@ object Demo {
         link ?: HubLink("https://hub.example.com", "", "demo", BuildConfig.VERSION_NAME, http, scope) {}.also { link = it }
 
     private fun ref(machine: String, id: String) = SessionRef(machine_id = machine, env_id = "native", session_id = id)
+    private const val MIN = 60_000L
 
-    private fun todos(vararg t: Pair<String, TodoStatus>) = t.map { TodoItem(it.first, it.second) }
+    private fun brief(goal: String, now: String, ask: String = "", outcome: String = "", kind: BriefKind = BriefKind.BRIEF_KIND_DEV) =
+        Brief(goal = goal, now = now, ask = ask, outcome = outcome, kind = kind, source = BriefSource.BRIEF_SOURCE_DIGEST)
+
+    private fun session(
+        id: String, project: String, title: String, now: Long, ago: Long, emoji: String,
+        state: SessionState = SessionState.SESSION_STATE_IDLE, attention: Attention = Attention.ATTENTION_QUIET,
+        role: SessionRole = SessionRole.SESSION_ROLE_UNSPECIFIED, parent: String? = null, team: TeamCounts? = null,
+        brief: Brief? = null, agent: String = "claude", machine: String = "m1", lastText: String = "",
+        escalation: Escalation? = null, doneAgo: Long = 0, pending: Int = 0, model: String = "claude-opus-5-5",
+    ) = SessionSummary(
+        ref = ref(machine, id), agent = agent, title = title, workspace_name = project, cwd = "/home/me/$project",
+        state = state, host_status = when (state) {
+            SessionState.SESSION_STATE_WORKING -> HostStatus.HOST_STATUS_WORKING
+            SessionState.SESSION_STATE_NEEDS_YOU -> HostStatus.HOST_STATUS_BLOCKED
+            SessionState.SESSION_STATE_UNREAD -> HostStatus.HOST_STATUS_DONE
+            else -> HostStatus.HOST_STATUS_IDLE
+        },
+        updated_at_ms = now - ago * MIN, turn_started_at_ms = if (state == SessionState.SESSION_STATE_WORKING) now - ago * MIN else 0,
+        last_turn_ended_at_ms = if (state != SessionState.SESSION_STATE_WORKING) now - ago * MIN else 0,
+        emoji = emoji, model = model, role = role, parent = parent?.let { ref(machine, it) }, team = team, brief = brief,
+        attention = attention, last_text = lastText, escalation = escalation, pending_interactions = pending,
+        done_at_ms = if (doneAgo > 0) now - doneAgo * MIN else 0, seen_at_ms = now - 150 * MIN, context_tokens = 76_000, context_window = 200_000,
+    )
+
+    private val W = SessionState.SESSION_STATE_WORKING
+    private val N = SessionState.SESSION_STATE_NEEDS_YOU
+    private val U = SessionState.SESSION_STATE_UNREAD
+    private val KEEPER = SessionRole.SESSION_ROLE_KEEPER
+    private val LEADER = SessionRole.SESSION_ROLE_LEADER
+    private val WORKER = SessionRole.SESSION_ROLE_WORKER
+    private val WAIT = Attention.ATTENTION_WAITING_ON_YOU
+    private val RUN = Attention.ATTENTION_RUNNING
+    private val TEAM = Attention.ATTENTION_TEAM
+
+    fun sessions(now: Long): List<SessionSummary> = listOf(
+        // 题库插件: a keeper, four leaders at it (one waits on you), one done.
+        session("k-quiz", "题库插件", "题库插件 Keeper", now, 5, "", attention = RUN, role = KEEPER,
+            team = TeamCounts(leaders = 4, leaders_working = 3), brief = brief("看着题库插件", "#22 要你定一题，#24 照着做"),
+            lastText = "#22 要你定一题，#24 照着做。"),
+        session("l-22", "题库插件", "#22 日股题型", now, 4, "🧩", N, WAIT, LEADER, "k-quiz",
+            TeamCounts(workers = 4, working = 1, idle = 2, failed = 1),
+            brief("#22 日股题型", "解析器写到一半，文档等 Leader 审", ask = "要不要连港股一起支持？"),
+            escalation = Escalation(text = "要不要连港股一起支持？", from = ref("m1", "w-22-compat"), at_ms = now - 10 * MIN)),
+        session("l-23", "题库插件", "#23 题库去重", now, 25, "🧹", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 2),
+            brief("#23 题库去重", "读完 issue，在比对两种去重办法")),
+        session("l-24", "题库插件", "#24 港股题型", now, 8, "🀄", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 1, idle = 1),
+            brief("#24 港股题型", "照 #22 的解析器抄一份，先写测试")),
+        session("l-25", "题库插件", "#25 错题本导出", now, 50, "📤", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 1, working = 1),
+            brief("#25 错题本导出", "CSV 做完，在做 PDF 版式")),
+        session("l-21", "题库插件", "#21 难度标签", now, 180, "🏷️", attention = Attention.ATTENTION_ARCHIVED, role = LEADER, parent = "k-quiz",
+            brief = brief("#21 难度标签", "", outcome = "合进 main，发了 0.10.1"), doneAgo = 170),
+        // #22's workers.
+        session("w-22-parser", "题库插件", "写解析器", now, 1, "", W, TEAM, WORKER, "l-22", brief = brief("写解析器", "parser/jp.go 写到第 3 种题")),
+        session("w-22-tests", "题库插件", "写测试", now, 30, "", attention = TEAM, role = WORKER, parent = "l-22", agent = "codex",
+            brief = brief("写测试", "22 个用例，全过", kind = BriefKind.BRIEF_KIND_TEST), model = "gpt-5.5"),
+        session("w-22-docs", "题库插件", "改文档", now, 12, "", attention = TEAM, role = WORKER, parent = "l-22",
+            brief = brief("改文档", "README 和题型说明改完，等 Leader 审")),
+        session("w-22-compat", "题库插件", "查兼容", now, 12, "", N, TEAM, WORKER, "l-22", agent = "codex", pending = 1,
+            brief = brief("查兼容", "CI 镜像缺 tzdata，Leader 让它重跑", kind = BriefKind.BRIEF_KIND_DEBUG), model = "gpt-5.5"),
+        // 网关: a keeper waiting on you through a leader's permission card.
+        session("k-gw", "网关", "网关 Keeper", now, 2, "", attention = RUN, role = KEEPER, machine = "m2",
+            team = TeamCounts(leaders = 2, leaders_working = 1), brief = brief("看着网关", "换证书要你点允许")),
+        session("l-cert", "网关", "网关换新证书", now, 1, "🔐", N, WAIT, LEADER, "k-gw", TeamCounts(workers = 1, working = 0, waiting = 1),
+            brief("网关换新证书", "新证书签好了，要重启网关", kind = BriefKind.BRIEF_KIND_OPS), machine = "m2", pending = 1),
+        session("l-rate", "网关", "限流令牌桶", now, 35, "🚦", W, RUN, LEADER, "k-gw", TeamCounts(workers = 2, working = 2),
+            brief("限流令牌桶", "压测跑到第二轮，P99 还在看"), machine = "m2"),
+        // bonfire: a keeper with nothing at hand.
+        session("k-bf", "bonfire", "bonfire Keeper", now, 90, "", role = KEEPER, team = TeamCounts(),
+            brief = brief("看着 bonfire", "#31 拆好了，等你排期")),
+        // On their own.
+        session("s-refund", "payments-api", "退款对账迁移", now, 2, "🗄️", N, WAIT, machine = "m2", agent = "codex", pending = 1,
+            brief = brief("退款对账迁移", "迁移脚本写完，要在测试库上跑"), model = "gpt-5.5"),
+        session("s-docs", "bonfire", "协议文档 5.6 节", now, 8, "📝", U, Attention.ATTENTION_NEW,
+            brief = brief("协议文档 5.6 节", "三个字段都写进了 5.6 节，附了一张表"),
+            lastText = "改好了：todos、edited_files、recent 三个字段都写进了 5.6 节。"),
+        session("s-ci", "payments-api", "CI 偶发失败", now, 6, "🔁", W, RUN, machine = "m2", agent = "codex",
+            brief = brief("CI 偶发失败", "跑 20 遍 TestRefund，看哪次挂", kind = BriefKind.BRIEF_KIND_DEBUG), model = "gpt-5.5"),
+        session("s-watch", "game-client", "每小时检查构建", now, 30, "⏰", agent = "pi", lastText = "下次 15:00 再看一遍。", model = "deepseek-v4-pro"),
+        session("s-blog", "blog", "写 Go 1.27 迭代器的介绍", now, 50, "✍️", brief = brief("Go 1.27 迭代器介绍", "初稿写完，等你看", kind = BriefKind.BRIEF_KIND_RESEARCH)),
+        session("s-long", "payments-api", "A very long English session title that will not fit on one line of the card at all", now, 90, "📚", machine = "m2"),
+        session("s-longzh", "bonfire", "一个很长很长的中文会话标题，用来看简报卡上放不下的时候怎么截断", now, 180, "🧶"),
+        session("s-chat", "blog", "随便聊聊", now, 300, "💬", attention = Attention.ATTENTION_ARCHIVED,
+            brief = brief("闲聊", "", kind = BriefKind.BRIEF_KIND_CHAT)).copy(archived_at_ms = now - 200 * MIN),
+    )
 
     fun states(now: Long): List<HubState> {
-        val min = 60_000L
-        val done = TodoStatus.TODO_STATUS_DONE
-        val doing = TodoStatus.TODO_STATUS_IN_PROGRESS
-        val todo = TodoStatus.TODO_STATUS_PENDING
-        val sessions = listOf(
-            SessionSummary(
-                ref = ref("m1", "claude:tiles"), agent = "claude", title = "重构瓦片布局", workspace_name = "bonfire", cwd = "/home/me/bonfire",
-                state = SessionState.SESSION_STATE_WORKING, host_status = HostStatus.HOST_STATUS_WORKING, model = "claude-opus-5-5",
-                updated_at_ms = now - 1 * min, turn_started_at_ms = now - 23 * min, activity_kind = ToolKind.TOOL_KIND_EDIT,
-                activity = "apps/android/app/src/main/kotlin/app/bonfire/ui/Wall.kt", activity_since_ms = now - 1 * min,
-                context_tokens = 142_000, context_window = 200_000, cost_usd = 2.84, emoji = "🧱",
-                todos = todos("读规格" to done, "拆出 Tile" to done, "墙的网格" to done, "看板和拖动" to doing, "会话页仪表" to todo, "截图验证" to todo),
-                edited_files = 4, lines_added = 213, lines_removed = 57,
-                recent = listOf("Bash make test (12 秒)", "Edit Tile.kt +38 −6", "Edit Wall.kt +12 −3"),
-            ),
-            SessionSummary(
-                ref = ref("m1", "claude:docs"), agent = "claude", title = "协议文档 5.6 节", workspace_name = "bonfire", cwd = "/home/me/bonfire",
-                state = SessionState.SESSION_STATE_UNREAD, host_status = HostStatus.HOST_STATUS_DONE, updated_at_ms = now - 8 * min,
-                last_turn_ended_at_ms = now - 8 * min, context_tokens = 61_000, context_window = 200_000, emoji = "📝",
-                last_text = "改好了：todos、edited_files、recent 三个字段都写进了 5.6 节，附了一张表。",
-                edited_files = 1, lines_added = 13, lines_removed = 0,
-                recent = listOf("Read docs/protocol.md", "Edit docs/protocol.md +13 −0", "改好了：三个字段都写进了 5.6 节"),
-            ),
-            SessionSummary(
-                ref = ref("m2", "codex:migrate"), agent = "codex", title = "退款对账迁移", workspace_name = "payments-api", cwd = "/home/me/payments-api",
-                state = SessionState.SESSION_STATE_NEEDS_YOU, host_status = HostStatus.HOST_STATUS_BLOCKED, updated_at_ms = now - 2 * min,
-                pending_interactions = 1, context_tokens = 88_000, context_window = 272_000, emoji = "🗄️",
-                todos = todos("写迁移脚本" to done, "测试库上跑一遍" to doing, "核对金额" to todo),
-                edited_files = 2, lines_added = 96, lines_removed = 4,
-            ),
-            SessionSummary(
-                ref = ref("m1", "claude:question"), agent = "claude", title = "看板瓦片的协议字段", workspace_name = "bonfire", cwd = "/home/me/bonfire",
-                state = SessionState.SESSION_STATE_NEEDS_YOU, host_status = HostStatus.HOST_STATUS_BLOCKED, updated_at_ms = now - 4 * min,
-                pending_interactions = 1, emoji = "🧩",
-            ),
-            SessionSummary(
-                ref = ref("m2", "codex:ci"), agent = "codex", title = "CI 偶发失败", workspace_name = "payments-api", cwd = "/home/me/payments-api",
-                state = SessionState.SESSION_STATE_WORKING, host_status = HostStatus.HOST_STATUS_WORKING, updated_at_ms = now,
-                turn_started_at_ms = now - 6 * min, activity_kind = ToolKind.TOOL_KIND_RUN, activity = "go test ./... -run TestRefund -count 20",
-                activity_since_ms = now - 2 * min, context_tokens = 240_000, context_window = 272_000, emoji = "🔁",
-                recent = listOf("Read internal/refund/ledger_test.go", "Bash go test ./internal/refund"),
-            ),
-            SessionSummary(
-                ref = ref("m1", "pi:watch"), agent = "pi", title = "每小时检查构建", workspace_name = "game-client", cwd = "/home/me/game-client",
-                state = SessionState.SESSION_STATE_IDLE, host_status = HostStatus.HOST_STATUS_IDLE, waiting = true, updated_at_ms = now - 30 * min,
-                emoji = "⏰", last_text = "下次 15:00 再看一遍。",
-            ),
-            SessionSummary(
-                ref = ref("m1", "claude:blog"), agent = "claude", title = "写 Go 1.27 迭代器的介绍", workspace_name = "blog", cwd = "/home/me/blog",
-                state = SessionState.SESSION_STATE_IDLE, host_status = HostStatus.HOST_STATUS_IDLE, updated_at_ms = now - 50 * min,
-                last_turn_ended_at_ms = now - 50 * min, emoji = "✍️",
-            ),
-            SessionSummary(
-                ref = ref("m2", "claude:long"), agent = "claude",
-                title = "A very long English session title that will not fit on one line of the tile at all",
-                workspace_name = "payments-api", cwd = "/home/me/payments-api", state = SessionState.SESSION_STATE_IDLE,
-                host_status = HostStatus.HOST_STATUS_IDLE, updated_at_ms = now - 90 * min, last_turn_ended_at_ms = now - 90 * min, emoji = "📚",
-            ),
-            SessionSummary(
-                ref = ref("m1", "claude:old"), agent = "claude", title = "一个很长很长的中文会话标题，用来看瓦片上放不下的时候怎么截断",
-                workspace_name = "bonfire", cwd = "/home/me/bonfire", state = SessionState.SESSION_STATE_OFFLINE,
-                host_status = HostStatus.HOST_STATUS_NOT_RUNNING, updated_at_ms = now - 3 * 60 * min, emoji = "🧹",
-            ),
-        )
         val interactions = listOf(
+            // #22's worker asked its leader; the leader passed it up.
             Interaction(
-                id = "ix1", session = ref("m1", "claude:question"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 4 * min,
-                question = Questions(
-                    questions = listOf(
-                        Question(
-                            question = "瓦片上的实时预览要几行？",
-                            options = listOf(QuestionOption("3 行"), QuestionOption("只要当前动作"), QuestionOption("5 行")),
-                        ),
-                    ),
-                ),
+                id = "ix-compat", session = ref("m1", "w-22-compat"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 12 * MIN,
+                handled_by = ref("m1", "l-22"),
+                question = Questions(listOf(Question(question = "两边代码格式不同，要不要连港股一起支持？",
+                    options = listOf(QuestionOption("只做日股，港股另开一件"), QuestionOption("日股、港股一起做"))))),
             ),
             Interaction(
-                id = "ix2", session = ref("m2", "codex:migrate"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 2 * min,
+                id = "ix-cert", session = ref("m2", "l-cert"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 1 * MIN,
+                permission = PermissionRequest(tool_name = "Bash", summary = "systemctl restart gateway", input = "systemctl restart gateway"),
+            ),
+            Interaction(
+                id = "ix-refund", session = ref("m2", "s-refund"), state = InteractionState.INTERACTION_STATE_PENDING, created_at_ms = now - 2 * MIN,
                 permission = PermissionRequest(tool_name = "Bash", summary = "make migrate DB=test", input = "make migrate DB=test"),
             ),
         )
         val machines = listOf(Machine(machine_id = "m1", name = "my-mac", online = true), Machine(machine_id = "m2", name = "dev-box", online = true))
         val envs = machines.map { Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE) }
+        val old = old.value
+        val sessions = sessions(now).let { list ->
+            // An older hub: no teams, no briefs, no attention; the keepers and workers come as plain sessions.
+            if (old) list.map {
+                it.copy(role = SessionRole.SESSION_ROLE_UNSPECIFIED, parent = null, team = null, brief = null,
+                    attention = Attention.ATTENTION_UNSPECIFIED, escalation = null, done_at_ms = 0, archived_at_ms = 0)
+            } else list
+        }.map { s -> edited(s, now) }
         val fleet = Fleet(
             rev = 1,
             machines = machines.associateBy { it.machine_id },
             envs = envs.associateBy { it.machine_id + "/" + it.env_id },
-            sessions = sessions.map {
-                when (it.ref.key()) {
-                    in ended.value -> it.copy(state = SessionState.SESSION_STATE_IDLE, host_status = HostStatus.HOST_STATUS_NOT_RUNNING, updated_at_ms = now)
-                    in seen.value -> if (it.state == SessionState.SESSION_STATE_UNREAD) it.copy(state = SessionState.SESSION_STATE_IDLE) else it
-                    else -> it
-                }
-            }.associateBy { it.ref.key() },
-            interactions = interactions.associateBy { it.id },
+            sessions = sessions.associateBy { it.ref.key() },
+            interactions = interactions.filter { ix -> sessions.any { it.ref.key() == ix.session.key() && it.host_status != HostStatus.HOST_STATUS_NOT_RUNNING } }
+                .map { if (old) it.copy(handled_by = null) else it }.associateBy { it.id },
         )
         val account = HubAccount("https://hub.example.com", HUB, "Firelink", "demo", "owner", "")
-        return listOf(HubState(account, LinkStatus.Online(Welcome()), fleet, now))
+        val caps = if (old) emptyList() else listOf(BRIEFS_CAP, TEAMS_CAP, "titles", "avatars")
+        return listOf(HubState(account, LinkStatus.Online(Welcome(capabilities = caps)), fleet, now))
+    }
+
+    /** What the user did to it here. */
+    private fun edited(s: SessionSummary, now: Long): SessionSummary {
+        val k = s.ref.key()
+        var o = s
+        if (k in ended.value) o = o.copy(state = SessionState.SESSION_STATE_IDLE, host_status = HostStatus.HOST_STATUS_NOT_RUNNING, updated_at_ms = now,
+            attention = if (o.attention == Attention.ATTENTION_UNSPECIFIED) o.attention else Attention.ATTENTION_ARCHIVED,
+            done_at_ms = if (o.role == SessionRole.SESSION_ROLE_LEADER) now else o.done_at_ms)
+        if (k in seen.value && o.state == SessionState.SESSION_STATE_UNREAD) o = o.copy(state = SessionState.SESSION_STATE_IDLE,
+            attention = if (o.attention == Attention.ATTENTION_NEW) Attention.ATTENTION_QUIET else o.attention)
+        if (k in muted.value) o = o.copy(muted = true, attention = if (o.attention == WAIT || o.attention == Attention.ATTENTION_UNSPECIFIED) o.attention else Attention.ATTENTION_QUIET)
+        if (k in archived.value) o = o.copy(archived_at_ms = now, attention = if (o.attention == Attention.ATTENTION_UNSPECIFIED) o.attention else Attention.ATTENTION_ARCHIVED)
+        if (k in taken.value) o = o.copy(taken_over = true, attention = if (o.attention == TEAM) Attention.ATTENTION_RUNNING else o.attention)
+        return o
+    }
+
+    /** A team stopped: the leader and its workers end. */
+    fun stopTeam(leaderKey: String) {
+        val now = System.currentTimeMillis()
+        ended.value += sessions(now).filter { it.ref.key() == leaderKey || it.parent?.key() == leaderKey }.map { it.ref.key() }
+    }
+
+    /** Made-up turns for a session's page: three done, one running. */
+    fun turns(key: String): List<Turn>? {
+        if (!enabled()) return null
+        val now = System.currentTimeMillis()
+        val s = sessions(now).firstOrNull { it.ref.key() == key } ?: return null
+        val asks = when (s.role) {
+            SessionRole.SESSION_ROLE_WORKER -> listOf("写 parser/jp.go，格式照 hk.go" to "读了 hk.go，列出 4 种题型", "先做选择题和填空" to "两种写完，单测过")
+            SessionRole.SESSION_ROLE_LEADER -> listOf("做 #22，格式照港股题" to "定了计划：拆成 4 件，开了 4 个 Worker", "Worker「写测试」做完" to "看过测试，22 个都过",
+                "Worker「查兼容」问港股" to "拿不准，转给你了")
+            SessionRole.SESSION_ROLE_KEEPER -> listOf("把 #22 和 #23 开起来" to "开了两个 Leader：#22 日股题型、#23 题库去重", "#24 照 #22 做" to "开了 Leader「#24 港股题型」")
+            else -> listOf("把 #20 也修了" to "改了 4 个文件，测试都过了", "#21 一起，修完先别发版" to "修好 #21，发了 0.10.2")
+        }
+        val done = asks.mapIndexed { i, (p, a) ->
+            val at = now - (asks.size - i + 1) * 40 * MIN
+            Turn(
+                turn_id = "t$i", prompt = p, answer = "$a。\n\n细节：照着原来的写法，没动别的文件。", state = TurnState.TURN_STATE_DONE,
+                started_at_ms = at, ended_at_ms = at + 6 * MIN, digest = "你：$p → $a", seq_from = (i * 10 + 1).toLong(), seq_to = (i * 10 + 9).toLong(),
+            )
+        }
+        val last = Turn(
+            turn_id = "t-last", prompt = "顺手看看 ${s.goal()} 还差什么",
+            answer = if (s.state == SessionState.SESSION_STATE_WORKING) "" else "还差两处：说明里的例子和一个边界情况。我先把例子补上。",
+            state = if (s.state == SessionState.SESSION_STATE_WORKING) TurnState.TURN_STATE_RUNNING else TurnState.TURN_STATE_DONE,
+            started_at_ms = now - 10 * MIN, ended_at_ms = if (s.state == SessionState.SESSION_STATE_WORKING) 0 else now - 4 * MIN,
+            activity_kind = ToolKind.TOOL_KIND_EDIT, activity = "parser/jp.go", seq_from = 100, seq_to = 120,
+        )
+        return done + last
     }
 }

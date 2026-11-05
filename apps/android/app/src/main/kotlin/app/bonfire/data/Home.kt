@@ -87,15 +87,19 @@ data class Home(
     val fresh: List<Placed>,
     /** The rest of the solo ones (working, quiet): behind the "独行 · N 个会话" line, by attention. */
     val solo: List<BriefGroup>,
+    /** Plugin boards (docs/protocol.md §11.11): their sessions are not listed here, only a line each. */
+    val boards: List<BoardLine> = emptyList(),
 ) {
     val soloCount: Int get() = solo.sumOf { it.cards.size }
-    val isEmpty: Boolean get() = keepers.isEmpty() && waiting.isEmpty() && leaders.isEmpty() && fresh.isEmpty()
+    val isEmpty: Boolean get() = keepers.isEmpty() && waiting.isEmpty() && leaders.isEmpty() && fresh.isEmpty() && boards.isEmpty()
     /** Nothing waits and nothing is new: "都在自己跑，没有等你的". */
-    val calm: Boolean get() = waiting.isEmpty() && fresh.isEmpty() && keepers.none { it.waiting } && leaders.none { g -> g.cards.any { it.waitsOnYou } }
+    val calm: Boolean get() = waiting.isEmpty() && fresh.isEmpty() && keepers.none { it.waiting } && leaders.none { g -> g.cards.any { it.waitsOnYou } } &&
+        boards.none { it.waiting > 0 }
 
     /** How many things wait on you on this page: keepers, leaders and solo ones. */
     val waitingCount: Int
-        get() = keepers.count { it.keeper.waitsOnYou } + leaders.sumOf { g -> g.cards.count { it.waitsOnYou } } + waiting.size
+        get() = keepers.count { it.keeper.waitsOnYou } + leaders.sumOf { g -> g.cards.count { it.waitsOnYou } } + waiting.size +
+            boards.sumOf { it.waiting }
 
     /**
      * The line under the title: "2 个 Keeper · 4 个 Leader 在跑 · 1 件等你"
@@ -123,8 +127,12 @@ data class Home(
         const val SOLO_RUNNING = "running"
         const val SOLO_QUIET = "quiet"
 
-        fun of(sessions: List<Placed>, names: Comparator<String> = Projects.byName()): Home {
-            val shown = sessions.filter { !it.stale }
+        /** [boards]: plugin environments with a board; their sessions go behind a line each. */
+        fun of(sessions: List<Placed>, names: Comparator<String> = Projects.byName(), boards: List<BoardEnv> = emptyList()): Home {
+            val onBoards = boards.map { it.id }.toSet()
+            val (carded, listed) = sessions.filter { !it.stale }.partition { it.envKey in onBoards }
+            val shown = listed
+            val boardLines = boards.map { b -> BoardLine(b, carded.count { it.envKey == b.id && it.waitsOnYou }) }
             val byKey = shown.associateBy { "${it.hubId}|${it.key}" }
             fun parentOf(p: Placed): Placed? = p.s.parent?.let { byKey["${p.hubId}|${it.key()}"] }
 
@@ -152,6 +160,7 @@ data class Home(
                     BriefGroup(SOLO_RUNNING, "工作中", soloOf(Attention.ATTENTION_RUNNING).sortedWith(latest)),
                     BriefGroup(SOLO_QUIET, "安静", soloOf(Attention.ATTENTION_QUIET).sortedWith(latest)),
                 ).filter { it.cards.isNotEmpty() },
+                boards = boardLines,
             )
         }
 

@@ -1,0 +1,54 @@
+package app.bonfire.data
+
+import bonfire.v1.SetupCheck
+
+/*
+ * How ready a computer is (docs/protocol.md §5.8): what `bonfire doctor`
+ * found there, as a checklist. The fixes follow doctor's own, in Chinese.
+ */
+
+/** One line of the checklist: [ok] or not; [fix] says what to do when not, "" when nothing need be done. */
+data class SetupItem(val name: String, val ok: Boolean, val detail: String, val fix: String = "") {
+    /** Counts as not ready: it is not ok and there is something to do. */
+    val problem: Boolean get() = !ok && fix.isNotEmpty()
+}
+
+/** The agents doctor looks for, as the app names them. */
+private fun agentName(name: String): String = when (name) {
+    "claude" -> "Claude Code"
+    "codex" -> "Codex"
+    "pi" -> "Pi"
+    else -> name
+}
+
+/**
+ * The checklist: herdr, then each agent. An agent that is not installed is
+ * no problem unless none is: one is enough. One found whose herdr hooks are
+ * not in is.
+ */
+fun SetupCheck.items(): List<SetupItem> {
+    val out = mutableListOf<SetupItem>()
+    out += when {
+        herdr_ok -> SetupItem("herdr", true, herdr_version.ifBlank { "在运行" })
+        herdr_version.isBlank() -> SetupItem("herdr", false, "没找到", "装 herdr 0.9.2 以上，再在电脑上运行 bonfire install")
+        else -> SetupItem("herdr", false, herdr_version, "运行 herdr update，再在终端里打开 herdr")
+    }
+    for (a in agents) {
+        val name = agentName(a.name)
+        out += when {
+            !a.found -> SetupItem(name, false, "没装")
+            a.hooks_ok -> SetupItem(name, true, a.version.ifBlank { "已装" })
+            else -> SetupItem(name, false, a.version.ifBlank { "已装" } + " · herdr 集成没装好", "运行 herdr integration install ${a.name}")
+        }
+    }
+    if (agents.isNotEmpty() && agents.none { it.found }) {
+        out += SetupItem("agent", false, "一个都没装", "装 Claude Code、Codex 或 Pi，再在电脑上运行 bonfire install")
+    }
+    return out
+}
+
+/** How many things need doing; 0 when ready. */
+fun SetupCheck.problems(): Int = items().count { it.problem }
+
+/** "2 项没就绪", or null when ready. */
+fun SetupCheck.problemLine(): String? = problems().takeIf { it > 0 }?.let { "$it 项没就绪" }

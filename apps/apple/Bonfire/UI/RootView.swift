@@ -68,6 +68,7 @@ struct RootView: View {
     @State private var tab = AppTab.now
     @State private var navs = Navigators()
     @State private var pins = PinnedProjects()
+    @State private var wall = WallSettings()
     @State private var sheet: Sheet?
     /// Sessions being started, by Starting.id. A class: the page pushed in
     /// the same update finds its own; a dictionary in @State came one update
@@ -142,7 +143,7 @@ struct RootView: View {
         let projects = pins.names.isEmpty ? [] : Projects.group(listed)
         return TabView(selection: $tab) {
             Tab("现在", systemImage: "flame", value: AppTab.now) {
-                page(.now) { NowView(hubs: hubs, updates: updates) }
+                page(.now, wall: true) { NowView(hubs: hubs, updates: updates) }
             }
             .badge(listed.filter { $0.running && $0.state == .needsYou }.count)
             Tab("项目", systemImage: "folder", value: AppTab.projects) {
@@ -169,11 +170,12 @@ struct RootView: View {
         // The sidebar shows to start with, not the tab bar on top.
         .defaultAdaptableTabBarPlacement(.sidebar)
         .environment(pins)
+        .environment(wall)
         .environment(\.appActions, actions)
     }
 
-    private func page<Root: View>(_ t: AppTab, @ViewBuilder root: @escaping () -> Root) -> some View {
-        TabPage(hubs: hubs, nav: navs(t), wide: sizeClass == .regular, starting: { startings[$0] }, root: root)
+    private func page<Root: View>(_ t: AppTab, wall: Bool = false, @ViewBuilder root: @escaping () -> Root) -> some View {
+        TabPage(hubs: hubs, nav: navs(t), wide: sizeClass == .regular, wall: wall, starting: { startings[$0] }, root: root)
     }
 
     /// A pinned project's sessions that need you, work and wait unread, in

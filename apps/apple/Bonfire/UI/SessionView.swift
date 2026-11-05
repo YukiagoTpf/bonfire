@@ -29,7 +29,12 @@ struct SessionView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var loadingEarlier = false
     @State private var terminal = false
-    @State private var changes = false
+    /// The tab picked under the title (docs/layout.md §10.3).
+    @State private var tab = SessionTab.chat
+    @State private var pageWidth: CGFloat = 0
+    @State private var showUsage = false
+    /// A changed file whose diff is open.
+    @State private var diffFile: ChangedFile?
     @State private var confirmEnd = false
     /// The page's one line of feedback, above the box (docs/ui-guidelines.md 5.10).
     @State private var board = NoticeBoard()
@@ -79,6 +84,10 @@ struct SessionView: View {
         // Until the turn ends: the session's state may change before the
         // words reach the transcript, and the hub clears them once they have.
         let live = !model.liveTail.isEmpty && model.turns.last?.state == .running
+        let tab = shownTab
+        let rail = railShown
+        HStack(spacing: 0) {
+        ZStack {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 top
@@ -176,6 +185,24 @@ struct SessionView: View {
                      focusFirst: focusFirst, caps: caps)
                 .background { BarFade() }
         }
+        // Kept while another tab shows: where it was read to stays.
+        .opacity(tab == .chat ? 1 : 0)
+        .allowsHitTesting(tab == .chat)
+        .accessibilityHidden(tab != .chat)
+        if tab == .plan { PlanPage(todos: summary?.todos ?? []) }
+        if tab == .changes { ChangesPage(model: model) { diffFile = $0 } }
+        }
+        .safeAreaBar(edge: .top) { dash(rail: rail) }
+        // A wide page: the plan and the edits in a column of their own
+        // (docs/layout.md §10.3, ui-guidelines 8.7).
+        if rail {
+            Divider().ignoresSafeArea()
+            SessionRail(model: model, todos: summary?.todos ?? [], files: hasChanges) { diffFile = $0 }
+                .frame(width: pageWidth >= 900 ? 320 : 260)
+        }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .onChange(of: tab) { _, t in if t != .chat { hideKeyboard() } }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         // The title for the back button's history; the bar shows the face.
         .navigationTitle(summary?.displayTitle ?? model.ref.sessionID)
@@ -210,8 +237,8 @@ struct SessionView: View {
                         if running && caps.focus {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
                         }
-                        if running && caps.files {
-                            Button("看改动", systemImage: "plus.forwardslash.minus") { changes = true }
+                        if running && caps.files && !railShown {
+                            Button("看改动", systemImage: "plus.forwardslash.minus") { self.tab = .changes }
                         }
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if let cmd = resumeCommand {
@@ -243,7 +270,7 @@ struct SessionView: View {
         .environment(\.blobSource, model.blobSource)
         .environment(\.gallery) { [model] in pageImages(model.turns.filter { !$0.abandoned }, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
-        .sheet(isPresented: $changes) { ChangesView(model: model) }
+        .navigationDestination(item: $diffFile) { FileDiffPage(file: $0) }
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
@@ -263,6 +290,54 @@ struct SessionView: View {
                     if state != .working { model.dropPending() }
                 }
             }
+        }
+    }
+
+    /// Its edits can be read where it runs.
+    private var hasChanges: Bool { summary?.hostStatus != .notRunning && caps.files }
+
+    /// Wide enough for the plan and the edits beside the conversation.
+    private var railShown: Bool { pageWidth >= 660 && (hasChanges || !(summary?.todos ?? []).isEmpty) }
+
+    /// The tabs there are: no plan when the agent keeps none, none but the
+    /// conversation beside the right-hand column.
+    private var tabs: [SessionTab] {
+        guard !railShown else { return [.chat] }
+        return [.chat] + ((summary?.todos ?? []).isEmpty ? [] : [.plan]) + (hasChanges ? [.changes] : [])
+    }
+
+    private var shownTab: SessionTab { tabs.contains(tab) ? tab : .chat }
+
+    /// The gauges and the tabs under the title.
+    @ViewBuilder private func dash(rail: Bool) -> some View {
+        let tabs = tabs
+        if let s = summary, SessionMeter.shows(s) || tabs.count > 1 {
+            VStack(spacing: 8) {
+                if SessionMeter.shows(s) {
+                    SessionMeter(session: s, goes: { tabs.contains($0) }, onPick: { tab = $0 }, onContext: { showUsage = true })
+                        .popover(isPresented: $showUsage) {
+                            UsagePanel(session: s, usage: usage, onCompact: caps.options ? { compact() } : nil)
+                                .presentationCompactAdaptation(.sheet)
+                                .presentationDetents([.medium, .large])
+                        }
+                }
+                if tabs.count > 1 {
+                    Picker("会话内容", selection: $tab) {
+                        ForEach(tabs, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .padding(.horizontal, 12).padding(.bottom, 8)
+            .frame(maxWidth: readableWidth)
+            .frame(maxWidth: .infinity)
+            .animation(.snappy, value: tabs)
+        }
+    }
+
+    private func compact() {
+        Task {
+            await board.run("正在压缩上下文…", done: "已压缩上下文", failed: "没压缩成") { await model.compact() }
         }
     }
 

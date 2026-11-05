@@ -241,7 +241,3 @@ struct MachineSessions: Identifiable, Equatable {
     let machine: String
     let sessions: [HubSession]
 }
-
-private func finishedAt(_ s: SessionSummary) -> Int64 {
-    s.lastTurnEndedAtMs > 0 ? s.lastTurnEndedAtMs : s.updatedAtMs
-}

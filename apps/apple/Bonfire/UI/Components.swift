@@ -208,6 +208,17 @@ final class NoticeBoard {
         current = Notice(kind: .warning, text: text, action: action)
     }
 
+    /// A note on why something did not happen (a board drop that sprang
+    /// back): grey, gone after a few seconds.
+    func note(_ text: String) {
+        let n = Notice(kind: .info, text: text)
+        current = n
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if current?.id == n.id { current = nil }
+        }
+    }
+
     /// Runs `work` with "text" and a spinner showing; its answer, nil for
     /// done, else why not, then says how it went: `done`, or the failure
     /// put after `failed` ("没压缩成：…").
@@ -267,7 +278,9 @@ extension View {
     func answerStyle(primary: Bool) -> some View {
         Group {
             if primary {
-                buttonStyle(.borderedProminent).tint(.ink)
+                // Ink is white in the dark: the words take the page's colour,
+                // or they vanish on it.
+                buttonStyle(.borderedProminent).tint(.ink).foregroundStyle(Color(uiColor: .systemBackground))
             } else {
                 buttonStyle(.bordered).tint(.primary)
             }

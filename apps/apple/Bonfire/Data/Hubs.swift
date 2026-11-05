@@ -27,6 +27,9 @@ final class Hub: Identifiable {
     /// The hub's own name, or its address.
     var name: String { account.hubName.isEmpty ? (URL(string: account.url)?.host ?? account.url) : account.hubName }
 
+    /// A made-up hub of a debug build's demo (BONFIRE_DEMO): never connected.
+    fileprivate(set) var demo = false
+
     @ObservationIgnored fileprivate var tasks: [Task<Void, Never>] = []
     /// Drafts edited here and waiting to go to the hub, by session key.
     @ObservationIgnored private var draftSaves: [String: Task<Void, Never>] = [:]
@@ -230,6 +233,18 @@ final class Hubs {
         // Connected when the app comes to the foreground, not at launch in
         // the background (a notification's answer).
         for a in AccountStore.load() { add(a, connect: false) }
+        #if DEBUG
+        // Screenshots of the wall with made-up sessions (docs/layout.md §10):
+        // SIMCTL_CHILD_BONFIRE_DEMO=1 xcrun simctl launch …, on a build of
+        // its own bundle id, so no real pairing is touched.
+        if ProcessInfo.processInfo.environment["BONFIRE_DEMO"] == "1" {
+            let hub = Hub(account: HubAccount(url: "wss://hub.example.com", hubId: "demo", hubName: "Firelink",
+                                              deviceId: "demo", role: "owner", token: ""),
+                          fleet: DemoFleet.make())
+            hub.demo = true
+            hubs.append(hub)
+        }
+        #endif
     }
 
     func hub(_ id: String) -> Hub? { hubs.first { $0.id == id } }
@@ -337,7 +352,7 @@ final class Hubs {
     /// App to the foreground: reconnect now and say so; to the background: say so.
     func setForeground(_ fg: Bool) {
         foreground = fg
-        for h in hubs {
+        for h in hubs where !h.demo {
             if fg {
                 h.link.start()
                 h.link.kick()
@@ -348,7 +363,7 @@ final class Hubs {
 
     /// Pull to refresh: reconnect now, and wait a little for the hubs.
     func refresh() async {
-        for h in hubs {
+        for h in hubs where !h.demo {
             h.link.start()
             h.link.kick()
         }
@@ -360,6 +375,23 @@ final class Hubs {
     /// Marks a session seen without opening it.
     func markSeen(_ hubId: String, key: String) {
         hub(hubId)?.link.send(.with { $0.markSeen = .with { $0.session = SessionRef(key: key) } })
+    }
+
+    /// Ends a session without opening it (the wall's long press, the
+    /// board's drop): the agent exits on its own. Nil once asked, else why not.
+    func endSession(_ hubId: String, key: String, closePane: Bool = false) async -> String? {
+        guard let l = hub(hubId)?.link else { return "没连上 Firelink" }
+        do {
+            _ = try await l.call(.with { $0.endSession = .with { $0.session = SessionRef(key: key); $0.closePane = closePane } })
+            return nil
+        } catch let e as HubError {
+            if let d = e.detail, case .refusal(let r)? = d.detail { return refusalText(r) }
+            if e.code == "env_offline" { return "那台电脑离线了" }
+            if e.code == "disconnected" { return "没连上 Firelink" }
+            return plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)
+        } catch {
+            return plainReason(error) ?? "再试一次"
+        }
     }
 
     /// Tells every connected hub about this device's pushes again.

@@ -21,6 +21,7 @@ import XCTest
 ///   type:<text>        type into the focused field
 ///   swipe:up|down|left|right
 ///   drag:<x1>,<y1>,<x2>,<y2>  drag from one point to another (a list in a popover)
+///   lift:<x1>,<y1>,<x2>,<y2>  hold, then drag and drop (a board tile)
 ///   sbdrag:<x1>,<y1>,<x2>,<y2>  the same on the home screen (pull down
 ///                      Notification Center from the top edge)
 ///   rotate:landscape|portrait
@@ -40,14 +41,20 @@ final class Driver: XCTestCase {
     func testDrive() throws {
         let steps = (ProcessInfo.processInfo.environment["DRIVE"] ?? "").split(separator: ";").map(String.init)
         try XCTSkipIf(steps.isEmpty, "no DRIVE steps")
-        let app = XCUIApplication(bundleIdentifier: "app.bonfire")
+        // TEST_RUNNER_APP: a build of another bundle id (the wall demo).
+        let app = XCUIApplication(bundleIdentifier: ProcessInfo.processInfo.environment["APP"] ?? "app.bonfire")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         app.activate()
         for step in steps {
             let (cmd, arg) = split(step)
             switch cmd {
             case "launch":
-                if let link = ProcessInfo.processInfo.environment["OPEN"] { app.launchEnvironment["BONFIRE_OPEN"] = link }
+                let env = ProcessInfo.processInfo.environment
+                if let link = env["OPEN"] { app.launchEnvironment["BONFIRE_OPEN"] = link }
+                // TEST_RUNNER_DEMO=1: the made-up fleet (debug builds);
+                // TEST_RUNNER_ARGS: launch arguments, "-now.layout board".
+                if let demo = env["DEMO"] { app.launchEnvironment["BONFIRE_DEMO"] = demo }
+                if let args = env["ARGS"] { app.launchArguments = args.split(separator: " ").map(String.init) }
                 app.launch()
             case "tap":
                 try element(app, arg).tap()
@@ -93,6 +100,13 @@ final class Driver: XCTestCase {
                 let origin = app.coordinate(withNormalizedOffset: .zero)
                 origin.withOffset(CGVector(dx: v[0], dy: v[1]))
                     .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: v[2], dy: v[3])))
+            case "lift":
+                // Held first, then moved slowly: a drag and drop (the board).
+                let v = arg.split(separator: ",").compactMap { Double($0) }
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                origin.withOffset(CGVector(dx: v[0], dy: v[1]))
+                    .press(forDuration: 0.8, thenDragTo: origin.withOffset(CGVector(dx: v[2], dy: v[3])),
+                           withVelocity: .slow, thenHoldForDuration: 0.6)
             case "sbdrag":
                 let v = arg.split(separator: ",").compactMap { Double($0) }
                 let origin = springboard.coordinate(withNormalizedOffset: .zero)

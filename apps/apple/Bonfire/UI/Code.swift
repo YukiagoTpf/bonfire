@@ -136,51 +136,65 @@ private struct Rows: Layout {
 
 typealias ChangedFile = Bonfire_V1_ChangedFile
 
-/// What the session's directory changed, as git sees it: the files, then
-/// each one's diff (docs/features.md §3.6).
-struct ChangesView: View {
+/// What the session's directory changed, as git sees it: the files, each
+/// opening its diff (docs/features.md §3.6). A section of a list: the
+/// session page's Edits tab, or its right-hand column on a wide page.
+struct ChangesSections: View {
     let model: SessionModel
+    /// A title of its own over the files (the right-hand column).
+    var header = false
+    let onPick: (ChangedFile) -> Void
 
     @State private var list: Bonfire_V1_ChangeList?
     @State private var error: String?
     @State private var loading = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let error {
-                    ContentUnavailableView("没取到改动", systemImage: "exclamationmark.triangle.fill", description: Text(error + "。下拉重试"))
-                } else if let list, !list.note.isEmpty {
-                    ContentUnavailableView(list.note, systemImage: "plus.forwardslash.minus")
-                } else if let list, list.files.isEmpty {
-                    ContentUnavailableView("没有改动", systemImage: "checkmark.circle")
-                } else if let list {
-                    List {
-                        Section {
-                            ForEach(list.files, id: \.path) { f in
-                                NavigationLink(value: f.path) { ChangeRow(file: f) }
-                            }
-                        } footer: {
-                            if list.more { Text("改动的文件太多，只列出前 \(list.files.count) 个") }
+        Section {
+            if let error {
+                NoticeLine(kind: .error, text: "没取到改动：" + error,
+                           action: NoticeAction(label: "重新取改动") { Task { await load() } })
+                    .font(.subheadline)
+            } else if let list, !list.note.isEmpty {
+                NoticeLine(kind: .info, text: list.note).font(.subheadline)
+            } else if let list, list.files.isEmpty {
+                Text("没有改动").font(.subheadline).foregroundStyle(.secondary)
+            } else if let list {
+                ForEach(list.files, id: \.path) { f in
+                    Button { onPick(f) } label: {
+                        HStack {
+                            ChangeRow(file: f)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                         }
+                        .contentShape(.rect)
                     }
-                    .navigationDestination(for: String.self) { path in
-                        if let f = list.files.first(where: { $0.path == path }) { FileDiffPage(file: f) }
-                    }
-                } else {
-                    ProgressView()
+                    .buttonStyle(.plain)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        } header: {
+            HStack {
+                if header {
+                    Text("改动").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                } else if let list, !list.files.isEmpty {
+                    Text("\(list.files.count) 个文件").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                // A failure has its own retry (ui-guidelines 5.10).
+                if error == nil {
+                    Button("刷新改动", systemImage: "arrow.clockwise") { Task { await load() } }
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                        .disabled(loading)
                 }
             }
-            .navigationTitle("改动")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新改动", systemImage: "arrow.clockwise") { Task { await load() } }.disabled(loading)
-                }
-            }
-            .task { await load() }
-            .refreshable { await load() }
+            .textCase(nil)
+        } footer: {
+            if let list, list.more { Text("改动的文件太多，只列出前 \(list.files.count) 个") }
         }
+        .task { await load() }
     }
 
     private func load() async {
@@ -234,7 +248,7 @@ private struct ChangeRow: View {
 }
 
 /// One file's diff, full page.
-private struct FileDiffPage: View {
+struct FileDiffPage: View {
     let file: ChangedFile
 
     var body: some View {

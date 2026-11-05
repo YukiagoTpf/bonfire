@@ -109,13 +109,39 @@ struct TabPage<Root: View>: View {
     let hubs: Hubs
     @Bindable var nav: Navigator
     let wide: Bool
+    /// Now's wall (docs/layout.md §10): in a wide window it takes the
+    /// whole width until a session opens beside it, not a list's column.
+    var wall = false
     let starting: (String) -> Starting?
     @ViewBuilder let root: () -> Root
     @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
         Group {
-            if wide {
+            if wide && wall {
+                GeometryReader { g in
+                    HStack(spacing: 0) {
+                        stack.frame(maxWidth: .infinity)
+                        if let d = nav.detail {
+                            Divider().ignoresSafeArea()
+                            NavigationStack {
+                                page(d).toolbar {
+                                    ToolbarItem(placement: .topBarLeading) {
+                                        Button("关闭会话页", systemImage: "xmark") { nav.detail = nil }
+                                    }
+                                }
+                            }
+                            .id(d)
+                            // The wall keeps a narrow column (two small tiles
+                            // across); the session the rest, room for its
+                            // right-hand column on a big iPad.
+                            .frame(width: g.size.width - min(440, max(340, g.size.width * 0.36)))
+                            .transition(.move(edge: .trailing))
+                        }
+                    }
+                }
+                .animation(.smooth, value: nav.detail == nil)
+            } else if wide {
                 // Both columns always: the list has no button to come back.
                 NavigationSplitView(columnVisibility: $columns) {
                     stack

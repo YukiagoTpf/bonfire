@@ -68,6 +68,8 @@
 | 置顶、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） |
 | 看改动 | `plus.forwardslash.minus` | `Difference` |
 | App 更新 | `arrow.down.circle` | `SystemUpdate` |
+| 排列方式（墙的分组、每行几个，2026-11-05） | `rectangle.grid.2x2` | `GridView` |
+| 上下文占比（瓦片底行，2026-11-05） | `gauge.with.needle` | `Speed` |
 
   新加一个意思时补进这张表；已有的意思不换近义图标。
 - 1.10 不用可能落到 emoji 字体的字符当图标（✳、✔、⚠ 这类）：系统字体没有时会变成彩色 emoji。用系统图标，或者自己画（第 14 节）。

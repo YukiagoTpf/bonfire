@@ -66,6 +66,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// Asks once to show notifications, then tells the hubs.
     func authorize() async {
+        #if DEBUG
+        // The demo's made-up hub sends nothing to be told of.
+        if hubs.hubs.allSatisfy(\.demo) { return }
+        #endif
         let center = UNUserNotificationCenter.current()
         if await center.notificationSettings().authorizationStatus == .notDetermined {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])

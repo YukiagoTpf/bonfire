@@ -383,7 +383,7 @@ func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
 		SessionId: s.GetRef().GetSessionId(), Agent: s.Agent, Title: agentTitle(s), Cwd: s.Cwd, Launcher: s.Launcher,
 		WorkspaceName: s.WorkspaceName, TabName: s.TabName, PaneId: s.PaneId, HostStatus: s.HostStatus,
 		LaunchedByBonfire: s.LaunchedByBonfire, HooksAttached: s.HooksAttached, Waiting: s.Waiting,
-		ContinuedBy: s.ContinuedBy, UpdatedAtMs: s.UpdatedAtMs, Repo: s.Repo, RepoAvatar: s.RepoAvatar, Group: s.Group,
+		ContinuedBy: s.ContinuedBy, UpdatedAtMs: s.UpdatedAtMs, Repo: s.Repo, RepoAvatar: s.RepoAvatar, Group: s.Group, Subgroup: s.Subgroup,
 		Settings: &pb.SessionMeta{
 			Model: s.Model, Effort: s.Effort, PermissionMode: s.PermissionMode, Efforts: s.Efforts,
 			ContextTokens: s.ContextTokens, ContextWindow: s.ContextWindow, CostUsd: s.CostUsd,

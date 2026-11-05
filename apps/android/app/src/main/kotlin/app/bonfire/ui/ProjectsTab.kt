@@ -170,13 +170,14 @@ fun LazyListScope.projectRows(
     }
 }
 
-/** A section title that folds what is under it. */
+/** A section title that folds what is under it; [inset]: one level in, under another such title. */
 @Composable
-fun FoldHeader(text: String, open: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+fun FoldHeader(text: String, open: Boolean, modifier: Modifier = Modifier, inset: Boolean = false, onToggle: () -> Unit) {
     val p = palette
     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
     Row(
-        modifier.fillMaxWidth().padding(top = Space.l).clickable(onClick = onToggle).padding(start = Space.xs, end = Space.xs, top = Space.m, bottom = Space.m),
+        modifier.fillMaxWidth().padding(top = if (inset) Space.xs else Space.l).clickable(onClick = onToggle)
+            .padding(start = if (inset) Space.l else Space.xs, end = Space.xs, top = Space.m, bottom = Space.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, style = MaterialTheme.typography.labelMedium, color = p.textSecondary, modifier = Modifier.weight(1f))
@@ -290,7 +291,24 @@ fun ProjectPage(
                         item(key = "g-${g.name}") {
                             FoldHeader("${g.name} · ${g.sessions.size}", open, Modifier.animateItem()) { folds[g.name] = !open }
                         }
-                        if (open) sessionRows("r-${g.name}", g.sessions, now, selected, onOpen, showProject = false)
+                        if (!open) continue
+                        if (g.subgroups.isEmpty()) {
+                            sessionRows("r-${g.name}", g.sessions, now, selected, onOpen, showProject = false)
+                            continue
+                        }
+                        // One level more inside (docs/ui-guidelines.md 7.6): indented, folded the same way.
+                        for (sub in g.subgroups) {
+                            if (sub.name.isEmpty()) {
+                                sessionRows("r-${g.name}", sub.sessions, now, selected, onOpen, showProject = false)
+                                continue
+                            }
+                            val key = g.name + "\u0000" + sub.name
+                            val subOpen = folds[key] ?: sub.active
+                            item(key = "g-$key") {
+                                FoldHeader("${sub.name} · ${sub.sessions.size}", subOpen, Modifier.animateItem(), inset = true) { folds[key] = !subOpen }
+                            }
+                            if (subOpen) sessionRows("r-$key", sub.sessions, now, selected, onOpen, showProject = false)
+                        }
                     }
                 }
                 if (ended.isNotEmpty()) {

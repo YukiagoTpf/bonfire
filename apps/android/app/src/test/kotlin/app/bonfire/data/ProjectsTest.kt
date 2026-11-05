@@ -217,4 +217,19 @@ class ProjectsTest {
         assertEquals(listOf("e", "a"), p.groups[1].sessions.map { it.s.ref?.session_id })
         assertEquals(listOf(false, true, true, false), p.groups.map { it.active })
     }
+
+    @Test
+    fun aGroupGoesOnByItsSubgroups() {
+        fun s(id: String, group: String, sub: String, state: SessionState = SessionState.SESSION_STATE_IDLE, updated: Long = 1) =
+            placed(session(id, state, updated, workspace = "Acme").copy(group = group, subgroup = sub))
+        val p = Project("Acme", listOf(
+            s("a", "Team A", "Helper Bot", updated = 5), s("b", "Team A", "Issue", SessionState.SESSION_STATE_WORKING),
+            s("c", "Team A", "Helper Bot", updated = 9), s("d", "Team B", ""),
+        ))
+        val teamA = p.groups.first { it.name == "Team A" }
+        assertEquals(listOf("Issue", "Helper Bot"), teamA.subgroups.map { it.name })
+        assertEquals(listOf("c", "a"), teamA.subgroups[1].sessions.map { it.s.ref?.session_id })
+        // No second level there: none.
+        assertTrue(p.groups.first { it.name == "Team B" }.subgroups.isEmpty())
+    }
 }

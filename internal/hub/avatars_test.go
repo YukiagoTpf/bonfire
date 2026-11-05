@@ -317,8 +317,13 @@ func TestSessionGroup(t *testing.T) {
 	lp.linked(t)
 	rkey := lp.remote.skey("claude:a")
 	lp.daemon.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix the bug",
-		WorkspaceName: "Proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, Group: "Issue"}))
+		WorkspaceName: "Proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, Group: "Team", Subgroup: "Issue"}))
 	waitFor(t, "group", func() bool {
-		return lp.remote.fleet.session(rkey).GetGroup() == "Issue" && lp.agg.fleet.session(lp.key).GetGroup() == "Issue"
+		for _, s := range []*pb.SessionSummary{lp.remote.fleet.session(rkey), lp.agg.fleet.session(lp.key)} {
+			if s.GetGroup() != "Team" || s.GetSubgroup() != "Issue" {
+				return false
+			}
+		}
+		return true
 	})
 }

@@ -254,8 +254,13 @@ message SessionSummary {
   string agent_title = 43;
   // What it is filed under within its project, as its host says
   // (DaemonSession.group); empty: nothing. The project page folds sessions
-  // by it (docs/layout.md §6).
+  // by it (docs/layout.md §6). It was 42 in build 277 only; 42 went to
+  // title_by_user from build 280, so a hub of 277 and apps of 280 do not
+  // agree on it.
   string group = 44;
+  // Within the group, one level more (DaemonSession.subgroup); empty:
+  // none. The project page folds by it inside the group.
+  string subgroup = 45;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside

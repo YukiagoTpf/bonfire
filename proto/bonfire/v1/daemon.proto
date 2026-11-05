@@ -107,6 +107,9 @@ message DaemonSession {
   // sorts them: a plugin's own kinds ("Claude Agent", "Issue"); empty for
   // herdr (docs/protocol.md §11.11).
   string group = 21;
+  // Within the group, what it is filed under in turn: a plugin's second
+  // level ("Helper Bot", "Issue" within a workspace); empty: none.
+  string subgroup = 22;
   // Hub links only (docs/protocol.md §11.7): what the remote hub knows of
   // the session beyond the host, which a daemon reports otherwise. The
   // settings as they stand (cost_usd is the total), when it was last seen

@@ -540,6 +540,9 @@ type DaemonSession struct {
 	// sorts them: a plugin's own kinds ("Claude Agent", "Issue"); empty for
 	// herdr (docs/protocol.md §11.11).
 	Group string `protobuf:"bytes,21,opt,name=group,proto3" json:"group,omitempty"`
+	// Within the group, what it is filed under in turn: a plugin's second
+	// level ("Helper Bot", "Issue" within a workspace); empty: none.
+	Subgroup string `protobuf:"bytes,22,opt,name=subgroup,proto3" json:"subgroup,omitempty"`
 	// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
 	// the session beyond the host, which a daemon reports otherwise. The
 	// settings as they stand (cost_usd is the total), when it was last seen
@@ -731,6 +734,13 @@ func (x *DaemonSession) GetRepoAvatar() string {
 func (x *DaemonSession) GetGroup() string {
 	if x != nil {
 		return x.Group
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetSubgroup() string {
+	if x != nil {
+		return x.Subgroup
 	}
 	return ""
 }
@@ -2038,7 +2048,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xcc\x06\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xe8\x06\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -2064,7 +2074,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x04repo\x18\x13 \x01(\tR\x04repo\x12\x1f\n" +
 	"\vrepo_avatar\x18\x14 \x01(\tR\n" +
 	"repoAvatar\x12\x14\n" +
-	"\x05group\x18\x15 \x01(\tR\x05group\x123\n" +
+	"\x05group\x18\x15 \x01(\tR\x05group\x12\x1a\n" +
+	"\bsubgroup\x18\x16 \x01(\tR\bsubgroup\x123\n" +
 	"\bsettings\x182 \x01(\v2\x17.bonfire.v1.SessionMetaR\bsettings\x12\x1c\n" +
 	"\n" +
 	"seen_at_ms\x183 \x01(\x03R\bseenAtMs\x12\x1d\n" +

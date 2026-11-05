@@ -1276,10 +1276,19 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
 
   /// What it is filed under within its project, as its host says
   /// (DaemonSession.group); empty: nothing. The project page folds sessions
-  /// by it (docs/layout.md §6).
+  /// by it (docs/layout.md §6). It was 42 in build 277 only; 42 went to
+  /// title_by_user from build 280, so a hub of 277 and apps of 280 do not
+  /// agree on it.
   public var group: String {
     get {_storage._group}
     set {_uniqueStorage()._group = newValue}
+  }
+
+  /// Within the group, one level more (DaemonSession.subgroup); empty:
+  /// none. The project page folds by it inside the group.
+  public var subgroup: String {
+    get {_storage._subgroup}
+    set {_uniqueStorage()._subgroup = newValue}
   }
 
   /// When the running turn started (Turn.started_at_ms); 0 when none runs
@@ -3026,7 +3035,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{4}\u{1a}turn_started_at_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{4}\u{19}turn_started_at_ms\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -3072,6 +3081,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _titleByUser: Bool = false
     var _agentTitle: String = String()
     var _group: String = String()
+    var _subgroup: String = String()
     var _turnStartedAtMs: Int64 = 0
     var _rev: UInt64 = 0
 
@@ -3127,6 +3137,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _titleByUser = source._titleByUser
       _agentTitle = source._agentTitle
       _group = source._group
+      _subgroup = source._subgroup
       _turnStartedAtMs = source._turnStartedAtMs
       _rev = source._rev
     }
@@ -3191,6 +3202,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 42: try { try decoder.decodeSingularBoolField(value: &_storage._titleByUser) }()
         case 43: try { try decoder.decodeSingularStringField(value: &_storage._agentTitle) }()
         case 44: try { try decoder.decodeSingularStringField(value: &_storage._group) }()
+        case 45: try { try decoder.decodeSingularStringField(value: &_storage._subgroup) }()
         case 70: try { try decoder.decodeSingularInt64Field(value: &_storage._turnStartedAtMs) }()
         default: break
         }
@@ -3336,6 +3348,9 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if !_storage._group.isEmpty {
         try visitor.visitSingularStringField(value: _storage._group, fieldNumber: 44)
       }
+      if !_storage._subgroup.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._subgroup, fieldNumber: 45)
+      }
       if _storage._turnStartedAtMs != 0 {
         try visitor.visitSingularInt64Field(value: _storage._turnStartedAtMs, fieldNumber: 70)
       }
@@ -3391,6 +3406,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._titleByUser != rhs_storage._titleByUser {return false}
         if _storage._agentTitle != rhs_storage._agentTitle {return false}
         if _storage._group != rhs_storage._group {return false}
+        if _storage._subgroup != rhs_storage._subgroup {return false}
         if _storage._turnStartedAtMs != rhs_storage._turnStartedAtMs {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true

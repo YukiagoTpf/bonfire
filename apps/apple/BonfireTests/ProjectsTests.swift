@@ -207,4 +207,22 @@ struct ProjectsTests {
         #expect(p.groups[1].sessions.map(\.session.ref.sessionID) == ["e", "a"])
         #expect(p.groups.map(\.active) == [false, true, true, false])
     }
+
+    @Test func aGroupGoesOnByItsSubgroups() {
+        func s(_ id: String, _ group: String, _ sub: String, _ state: SessionState = .idle, at: Int64 = 1) -> HubSession {
+            var x = session(id, state, at: at, workspace: "Acme")
+            x.group = group
+            x.subgroup = sub
+            return item(x)
+        }
+        let p = Projects.group([
+            s("a", "Team A", "Helper Bot", at: 5), s("b", "Team A", "Issue", .working),
+            s("c", "Team A", "Helper Bot", at: 9), s("d", "Team B", ""),
+        ])[0]
+        let teamA = p.groups.first { $0.name == "Team A" }!
+        #expect(teamA.subgroups.map(\.name) == ["Issue", "Helper Bot"])
+        #expect(teamA.subgroups[1].sessions.map(\.session.ref.sessionID) == ["c", "a"])
+        // No second level there: none.
+        #expect(p.groups.first { $0.name == "Team B" }!.subgroups.isEmpty)
+    }
 }

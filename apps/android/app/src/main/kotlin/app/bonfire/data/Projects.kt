@@ -76,9 +76,7 @@ data class Project(val name: String, val sessions: List<Placed>) {
      * (SessionSummary.group, docs/layout.md §6): those under none first, then
      * the group with the most pressing session, then the latest, then by name.
      */
-    val groups: List<SessionGroup> = running.groupBy { it.s.group.trim() }.map { (g, list) -> SessionGroup(g, list) }
-        .sortedWith(compareBy<SessionGroup> { it.name.isNotEmpty() }.thenBy { pageRank(it.sessions.first()) }
-            .thenByDescending { g -> g.sessions.maxOf { it.s.updated_at_ms } }.thenBy { it.name })
+    val groups: List<SessionGroup> = groupsOf(running) { it.s.group }
     /** Those that ended, the latest first. */
     val ended: List<Placed> = sessions.filter { it.ended }.sortedByDescending { it.s.updated_at_ms }
     /** When something last happened in it. */
@@ -106,11 +104,28 @@ data class Project(val name: String, val sessions: List<Placed>) {
 
 /** Sessions of a project under one group of their host; [name] "" for those under none. In page order. */
 data class SessionGroup(val name: String, val sessions: List<Placed>) {
+    /**
+     * Its sessions by the host's second level (SessionSummary.subgroup), in
+     * the same order as groups; empty when none of them has one.
+     */
+    val subgroups: List<SessionGroup> by lazy {
+        if (sessions.all { it.s.subgroup.isBlank() }) emptyList() else groupsOf(sessions) { it.s.subgroup }
+    }
+
     /** Something in it wants a look: it needs you, finished unseen, or works. Such a group opens by itself. */
     val active: Boolean = sessions.any {
         it.state == SessionState.SESSION_STATE_NEEDS_YOU || it.state == SessionState.SESSION_STATE_UNREAD || it.state == SessionState.SESSION_STATE_WORKING
     }
 }
+
+/**
+ * Sessions (in page order) grouped by [key]: those under none first, then
+ * the group with the most pressing session, then the latest, then by name.
+ */
+fun groupsOf(sessions: List<Placed>, key: (Placed) -> String): List<SessionGroup> =
+    sessions.groupBy { key(it).trim() }.map { (g, list) -> SessionGroup(g, list) }
+        .sortedWith(compareBy<SessionGroup> { it.name.isNotEmpty() }.thenBy { pageRank(it.sessions.first()) }
+            .thenByDescending { g -> g.sessions.maxOf { it.s.updated_at_ms } }.thenBy { it.name })
 
 object Projects {
     /** Groups sessions into projects by name, sorted by name (docs/layout.md §3.2 "全部"). */

@@ -1722,8 +1722,13 @@ type SessionSummary struct {
 	AgentTitle string `protobuf:"bytes,43,opt,name=agent_title,json=agentTitle,proto3" json:"agent_title,omitempty"`
 	// What it is filed under within its project, as its host says
 	// (DaemonSession.group); empty: nothing. The project page folds sessions
-	// by it (docs/layout.md §6).
+	// by it (docs/layout.md §6). It was 42 in build 277 only; 42 went to
+	// title_by_user from build 280, so a hub of 277 and apps of 280 do not
+	// agree on it.
 	Group string `protobuf:"bytes,44,opt,name=group,proto3" json:"group,omitempty"`
+	// Within the group, one level more (DaemonSession.subgroup); empty:
+	// none. The project page folds by it inside the group.
+	Subgroup string `protobuf:"bytes,45,opt,name=subgroup,proto3" json:"subgroup,omitempty"`
 	// When the running turn started (Turn.started_at_ms); 0 when none runs
 	// or its start is not known. The apps sort working sessions by it, as it
 	// does not move with every update (docs/architecture.md §6.3); outside
@@ -2061,6 +2066,13 @@ func (x *SessionSummary) GetAgentTitle() string {
 func (x *SessionSummary) GetGroup() string {
 	if x != nil {
 		return x.Group
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetSubgroup() string {
+	if x != nil {
+		return x.Subgroup
 	}
 	return ""
 }
@@ -5049,7 +5061,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xa8\f\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xc4\f\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -5102,7 +5114,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\rtitle_by_user\x18* \x01(\bR\vtitleByUser\x12\x1f\n" +
 	"\vagent_title\x18+ \x01(\tR\n" +
 	"agentTitle\x12\x14\n" +
-	"\x05group\x18, \x01(\tR\x05group\x12+\n" +
+	"\x05group\x18, \x01(\tR\x05group\x12\x1a\n" +
+	"\bsubgroup\x18- \x01(\tR\bsubgroup\x12+\n" +
 	"\x12turn_started_at_ms\x18F \x01(\x03R\x0fturnStartedAtMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"m\n" +
 	"\bApiError\x12\x12\n" +

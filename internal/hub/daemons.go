@@ -361,7 +361,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
 		sum.Waiting = ds.Waiting
-		sum.Repo, sum.RepoAvatar, sum.Group = ds.Repo, ds.RepoAvatar, ds.Group
+		sum.Repo, sum.RepoAvatar, sum.Group, sum.Subgroup = ds.Repo, ds.RepoAvatar, ds.Group, ds.Subgroup
 		if m := ds.Settings; m != nil {
 			// A remote hub's word on what a daemon tells otherwise (hub
 			// links, docs/protocol.md §11.7).

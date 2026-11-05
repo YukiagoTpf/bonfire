@@ -174,12 +174,15 @@ struct ProjectsView: View {
 struct FoldRow: View {
     let text: String
     let open: Bool
+    /// One level in, under another fold row.
+    var inset = false
     let toggle: () -> Void
 
     var body: some View {
         Button { withAnimation(.snappy) { toggle() } } label: {
             HStack {
                 Text(text).foregroundStyle(.secondary)
+                    .padding(.leading, inset ? 16 : 0)
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(open ? 90 : 0))
@@ -261,7 +264,21 @@ struct ProjectPage: View {
                     Section {
                         FoldRow(text: "\(g.name) · \(g.sessions.count)", open: open) { folds[g.name] = !open }
                         if open {
-                            ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                            if g.subgroups.isEmpty {
+                                ForEach(g.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                            } else {
+                                // One level more inside (docs/ui-guidelines.md 7.6).
+                                ForEach(g.subgroups) { sub in
+                                    let key = g.name + "\u{0}" + sub.name
+                                    let subOpen = sub.name.isEmpty || (folds[key] ?? sub.active)
+                                    if !sub.name.isEmpty {
+                                        FoldRow(text: "\(sub.name) · \(sub.sessions.count)", open: subOpen, inset: true) { folds[key] = !subOpen }
+                                    }
+                                    if subOpen {
+                                        ForEach(sub.sessions) { SessionItem(hubs: hubs, item: $0, showProject: false, quiet: $0.waiting) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

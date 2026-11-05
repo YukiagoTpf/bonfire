@@ -45,17 +45,7 @@ struct Project: Identifiable, Equatable {
     /// (SessionSummary.group, docs/layout.md §6): those under none first,
     /// then the group with the most pressing session, then the latest, then
     /// by name.
-    var groups: [SessionGroup] {
-        Dictionary(grouping: running) { $0.session.group.trimmingCharacters(in: .whitespaces) }
-            .map { SessionGroup(name: $0.key, sessions: listOrder($0.value)) }
-            .sorted { a, b in
-                if a.name.isEmpty != b.name.isEmpty { return a.name.isEmpty }
-                let (ra, rb) = (listRank(a.sessions[0]), listRank(b.sessions[0]))
-                if ra != rb { return ra < rb }
-                if a.lastActiveMs != b.lastActiveMs { return a.lastActiveMs > b.lastActiveMs }
-                return a.name < b.name
-            }
-    }
+    var groups: [SessionGroup] { groupsOf(running) { $0.session.group } }
 
     /// Sessions in a state; those of a hub out of reach are in none.
     func count(_ state: SessionState) -> Int { sessions.filter { $0.state == state }.count }
@@ -98,6 +88,26 @@ struct SessionGroup: Identifiable, Equatable {
     /// Something in it wants a look: it needs you, finished unseen, or
     /// works. Such a group opens by itself.
     var active: Bool { sessions.contains { [.needsYou, .unread, .working].contains($0.state) } }
+    /// Its sessions by the host's second level (SessionSummary.subgroup),
+    /// in the same order as groups; empty when none of them has one.
+    var subgroups: [SessionGroup] {
+        sessions.allSatisfy { $0.session.subgroup.trimmingCharacters(in: .whitespaces).isEmpty }
+            ? [] : groupsOf(sessions) { $0.session.subgroup }
+    }
+}
+
+/// Sessions grouped by key: those under none first, then the group with
+/// the most pressing session, then the latest, then by name.
+func groupsOf(_ sessions: [HubSession], by key: (HubSession) -> String) -> [SessionGroup] {
+    Dictionary(grouping: sessions) { key($0).trimmingCharacters(in: .whitespaces) }
+        .map { SessionGroup(name: $0.key, sessions: listOrder($0.value)) }
+        .sorted { a, b in
+            if a.name.isEmpty != b.name.isEmpty { return a.name.isEmpty }
+            let (ra, rb) = (listRank(a.sessions[0]), listRank(b.sessions[0]))
+            if ra != rb { return ra < rb }
+            if a.lastActiveMs != b.lastActiveMs { return a.lastActiveMs > b.lastActiveMs }
+            return a.name < b.name
+        }
 }
 
 enum Projects {

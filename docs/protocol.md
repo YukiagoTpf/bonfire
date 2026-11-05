@@ -551,7 +551,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - 「等你」细一点：没结束的会话里，给用户的卡片、herdr 报 blocked 而没有一张 `handled_by` 别人的卡片、最近一轮以 API 报错结束；有 `escalation` 的不管结束没结束都算。
 - 「新进展」：`last_turn_ended_at_ms` 比 `seen_at_ms` 新，会话结束了也算。
 - hub 每次发出摘要前重算一遍；卡片变了，它的会话跟着重算；另外每 30 秒按时间规则扫一遍。
-- 推送：队伍里的会话不推「做完了」，`handled_by` 有值的卡片、队伍里会话的卡片不推；静音的只在等你时推「做完了」，卡片照推。
+- 推送：队伍里的会话不推「做完了」，`handled_by` 有值的卡片、队伍里会话的卡片不推；静音的、插件看板上的（第 11.11 节）只在等你时推「做完了」，卡片照推。
 
 - 自动归档：安静超过 `archive_idle_hours`（默认 24，从 `updated_at_ms`、`last_turn_ended_at_ms` 里晚的那个算）；`archive_tests`（默认开）时，类型是测试、闲聊的，结束就归档。有新的一轮就回来。
   - 用户用 `ArchiveSession{archived = false}` 拿回来的，在有新动静（状态变化、一轮结束）之前自动规则不再归档它（hub 记在 `meta` 表里，最多 1000 个）。
@@ -1520,6 +1520,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 | `files` | `ListFiles`、`FetchFile`、`ListChanges` |
 | `commands` | `ListCommands` |
 | `focus` | `FocusSession` |
+| `board` | `MoveCard`（看板，见下面） |
 
 - 回答卡片不在里面：有卡片就能答。
 - `host_kind` 是 `herdr` 或空（老版本）时不看 `caps`，什么都能做。插件的环境 `caps` 为空表示只能看。
@@ -1527,7 +1528,39 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 **生命周期**：同第 11.4 节。连着 hub 才运行，断线时被直接结束；自己退出了，daemon 替它报休眠、空的会话列表，关掉它的卡片。
 
-**能力**：插件在 `DaemonHello.capabilities` 里声明它额外提供的东西。现在还没有；预留 `board`（看板，`architecture.md` 第 5.7 节）。
+**能力**：插件在 `DaemonHello.capabilities` 里声明它额外提供的东西。现在只有 `board`。
+
+**看板**（能力 `board`，2026-11-06，`architecture.md` 第 5.7 节）：给会话很多的平台用。看板上的卡片就是会话，每个会话在一列里。
+
+- 插件要做三件事：
+  1. `DaemonHello.capabilities` 带 `board`；
+  2. `EnvUpdate` 的环境 `caps` 带 `board`，`board` 里报列（`Board{columns}`，从左到右）；
+  3. `SessionsReport` 里每个会话报 `board_column`（列的 `id`），变了照常重报。
+- 没声明 `board` 的插件，daemon 把它报的列、`caps` 里的 `board`、会话的 `board_column` 都去掉，`MoveCard` 直接回 `unsupported`。
+- 列 `BoardColumn`：
+
+| 字段 | 意思 |
+| --- | --- |
+| `id` | 这个环境里不变，会话和 `MoveCard` 用它 |
+| `name` | App 显示的名字（「进行中」） |
+| `terminal` | 终点列（完成、关闭） |
+| `droppable` | 能把卡片拖进来 |
+| `confirm` | 拖进来之前 App 先问一句 |
+
+- hub 照转、存：`Env.board`、`SessionSummary.board_column`，随 fleet 推；串联照转（第 11.7 节）。
+- 拖卡片：
+
+| 请求 | 应答 | 谁能发 |
+| --- | --- | --- |
+| `MoveCard{session, column}` | `Ok` | owner、limited |
+
+  - hub 先查：会话不在回 `not_found`；环境 `caps` 没有 `board` 回 `unsupported`；环境没报列、列不存在、列不是 `droppable` 回 `invalid`。
+  - 查过了照第 11.10 节转给 daemon，等 15 秒；daemon 先按本机 `[policy]` 查（算「发消息」那一类），再转给插件。
+  - 插件去改来源那边的状态，应答 `Ok`，再重报 `SessionsReport`：卡片换列以重报为准，hub 不自己改。
+- 首页、推送：
+  - 带看板的环境里的会话，App 不在首页列（App 那边之后做）；hub 照常算 `attention`。
+  - 推送只推等你：卡片照推；「做完了」只在 `attention` 是等你时推，不是每一轮都推（同静音，第 5.7 节）。
+- 示例见 `examples/echo-plugin`：待处理、进行中、待审、完成四列。新会话在待处理，发消息到进行中，回答了到待审；进行中不能拖进去，完成要先确认。
 
 ### 11.12 队伍请求
 

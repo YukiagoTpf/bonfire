@@ -462,6 +462,19 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - 会话换了 id（`renamed_from`）时，名字带到新 id 上。`/clear` 以后接手窗格的是另一个会话，不带。
 - 串联来的会话：和 emoji 一样先转给远端 hub，远端存好了自己才改；远端在 `DaemonSession.user_title` 里报用户起的名字，`title` 报 agent 的。链路断着回 `env_offline`；远端 hub 太旧回 `unsupported`。
 
+### 5.6 指挥台的字段
+
+2026-11-05 加，给「现在」的瓦片墙和看板（`layout.md` 第 10 节）。都在会话摘要里，跟着摘要变，不读屏、不另外订阅。
+
+| 字段 | 说明 |
+| --- | --- |
+| `todos` | agent 最近一次写的待办清单，照它的顺序：`text`、`status`（待做 / 在做 / 做完）。Claude 的 todo、task 工具，Codex 的 plan；agent 没有清单时是空的 |
+| `edited_files`、`lines_added`、`lines_removed` | 这个会话到现在的改动：各轮 `Turn.edits` 加起来，文件按路径去重 |
+| `recent` | 最近做的几件事，旧的在前，最多 3 条，每条一行：工具步骤用它的 activity 那行（`Edit internal/hub/wall.go`），文字用最后一行。每条最多 120 个字 |
+
+- 老的 hub 不报，App 看到空的就不画那一块。
+- 串联来的会话照远端报的转。
+
 ## 6. `session/<id>`：轮次和条目
 
 ### 6.1 三种数据

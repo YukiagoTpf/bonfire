@@ -261,12 +261,39 @@ message SessionSummary {
   // Within the group, one level more (DaemonSession.subgroup); empty:
   // none. The project page folds by it inside the group.
   string subgroup = 45;
+  // The agent's to-do list as it last wrote it (Claude's todo and task
+  // tools, Codex's plan), in its order; empty: it keeps none
+  // (docs/protocol.md §5.6). The apps' tiles show the progress.
+  repeated TodoItem todos = 46;
+  // What the session changed so far, summed over its turns' edits
+  // (Turn.edits): distinct files, and lines added and removed.
+  uint32 edited_files = 47;
+  uint32 lines_added = 48;
+  uint32 lines_removed = 49;
+  // The last few things it did, oldest first, at most 3, one line each:
+  // tool steps as their activity line ("Edit internal/hub/wall.go",
+  // "Bash make test"), text as its last line. The wall's tile shows them
+  // (docs/layout.md §10); they change with the summary, no screen read.
+  repeated string recent = 50;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside
   // the app it says "working for 4 minutes" (docs/protocol.md §13.4).
   int64 turn_started_at_ms = 70;
   uint64 rev = 31;
+}
+
+// One entry of an agent's to-do list (SessionSummary.todos).
+message TodoItem {
+  string text = 1;
+  TodoStatus status = 2;
+}
+
+enum TodoStatus {
+  TODO_STATUS_UNSPECIFIED = 0;
+  TODO_STATUS_PENDING = 1;
+  TODO_STATUS_IN_PROGRESS = 2;
+  TODO_STATUS_DONE = 3;
 }
 
 // A model API error, read for what went wrong (docs/protocol.md §6.8).

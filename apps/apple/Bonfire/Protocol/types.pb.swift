@@ -188,6 +188,48 @@ public nonisolated enum Bonfire_V1_SessionState: SwiftProtobuf.Enum, Swift.CaseI
 
 }
 
+public nonisolated enum Bonfire_V1_TodoStatus: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case pending // = 1
+  case inProgress // = 2
+  case done // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .pending
+    case 2: self = .inProgress
+    case 3: self = .done
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .pending: return 1
+    case .inProgress: return 2
+    case .done: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_TodoStatus] = [
+    .unspecified,
+    .pending,
+    .inProgress,
+    .done,
+  ]
+
+}
+
 public nonisolated enum Bonfire_V1_Role: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -1291,6 +1333,40 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
     set {_uniqueStorage()._subgroup = newValue}
   }
 
+  /// The agent's to-do list as it last wrote it (Claude's todo and task
+  /// tools, Codex's plan), in its order; empty: it keeps none
+  /// (docs/protocol.md §5.6). The apps' tiles show the progress.
+  public var todos: [Bonfire_V1_TodoItem] {
+    get {_storage._todos}
+    set {_uniqueStorage()._todos = newValue}
+  }
+
+  /// What the session changed so far, summed over its turns' edits
+  /// (Turn.edits): distinct files, and lines added and removed.
+  public var editedFiles: UInt32 {
+    get {_storage._editedFiles}
+    set {_uniqueStorage()._editedFiles = newValue}
+  }
+
+  public var linesAdded: UInt32 {
+    get {_storage._linesAdded}
+    set {_uniqueStorage()._linesAdded = newValue}
+  }
+
+  public var linesRemoved: UInt32 {
+    get {_storage._linesRemoved}
+    set {_uniqueStorage()._linesRemoved = newValue}
+  }
+
+  /// The last few things it did, oldest first, at most 3, one line each:
+  /// tool steps as their activity line ("Edit internal/hub/wall.go",
+  /// "Bash make test"), text as its last line. The wall's tile shows them
+  /// (docs/layout.md §10); they change with the summary, no screen read.
+  public var recent: [String] {
+    get {_storage._recent}
+    set {_uniqueStorage()._recent = newValue}
+  }
+
   /// When the running turn started (Turn.started_at_ms); 0 when none runs
   /// or its start is not known. The apps sort working sessions by it, as it
   /// does not move with every update (docs/architecture.md §6.3); outside
@@ -1310,6 +1386,21 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// One entry of an agent's to-do list (SessionSummary.todos).
+public nonisolated struct Bonfire_V1_TodoItem: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var text: String = String()
+
+  public var status: Bonfire_V1_TodoStatus = .unspecified
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// A model API error, read for what went wrong (docs/protocol.md §6.8).
@@ -2514,6 +2605,10 @@ nonisolated extension Bonfire_V1_SessionState: SwiftProtobuf._ProtoNameProviding
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SESSION_STATE_UNSPECIFIED\0\u{1}SESSION_STATE_NEEDS_YOU\0\u{1}SESSION_STATE_WORKING\0\u{1}SESSION_STATE_UNREAD\0\u{1}SESSION_STATE_IDLE\0\u{1}SESSION_STATE_OFFLINE\0\u{1}SESSION_STATE_UNKNOWN\0")
 }
 
+nonisolated extension Bonfire_V1_TodoStatus: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TODO_STATUS_UNSPECIFIED\0\u{1}TODO_STATUS_PENDING\0\u{1}TODO_STATUS_IN_PROGRESS\0\u{1}TODO_STATUS_DONE\0")
+}
+
 nonisolated extension Bonfire_V1_Role: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ROLE_UNSPECIFIED\0\u{1}ROLE_USER\0\u{1}ROLE_ASSISTANT\0\u{1}ROLE_SYSTEM\0")
 }
@@ -3035,7 +3130,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{4}\u{19}turn_started_at_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{4}\u{14}turn_started_at_ms\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -3082,6 +3177,11 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _agentTitle: String = String()
     var _group: String = String()
     var _subgroup: String = String()
+    var _todos: [Bonfire_V1_TodoItem] = []
+    var _editedFiles: UInt32 = 0
+    var _linesAdded: UInt32 = 0
+    var _linesRemoved: UInt32 = 0
+    var _recent: [String] = []
     var _turnStartedAtMs: Int64 = 0
     var _rev: UInt64 = 0
 
@@ -3138,6 +3238,11 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _agentTitle = source._agentTitle
       _group = source._group
       _subgroup = source._subgroup
+      _todos = source._todos
+      _editedFiles = source._editedFiles
+      _linesAdded = source._linesAdded
+      _linesRemoved = source._linesRemoved
+      _recent = source._recent
       _turnStartedAtMs = source._turnStartedAtMs
       _rev = source._rev
     }
@@ -3203,6 +3308,11 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 43: try { try decoder.decodeSingularStringField(value: &_storage._agentTitle) }()
         case 44: try { try decoder.decodeSingularStringField(value: &_storage._group) }()
         case 45: try { try decoder.decodeSingularStringField(value: &_storage._subgroup) }()
+        case 46: try { try decoder.decodeRepeatedMessageField(value: &_storage._todos) }()
+        case 47: try { try decoder.decodeSingularUInt32Field(value: &_storage._editedFiles) }()
+        case 48: try { try decoder.decodeSingularUInt32Field(value: &_storage._linesAdded) }()
+        case 49: try { try decoder.decodeSingularUInt32Field(value: &_storage._linesRemoved) }()
+        case 50: try { try decoder.decodeRepeatedStringField(value: &_storage._recent) }()
         case 70: try { try decoder.decodeSingularInt64Field(value: &_storage._turnStartedAtMs) }()
         default: break
         }
@@ -3351,6 +3461,21 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if !_storage._subgroup.isEmpty {
         try visitor.visitSingularStringField(value: _storage._subgroup, fieldNumber: 45)
       }
+      if !_storage._todos.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._todos, fieldNumber: 46)
+      }
+      if _storage._editedFiles != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._editedFiles, fieldNumber: 47)
+      }
+      if _storage._linesAdded != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._linesAdded, fieldNumber: 48)
+      }
+      if _storage._linesRemoved != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._linesRemoved, fieldNumber: 49)
+      }
+      if !_storage._recent.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._recent, fieldNumber: 50)
+      }
       if _storage._turnStartedAtMs != 0 {
         try visitor.visitSingularInt64Field(value: _storage._turnStartedAtMs, fieldNumber: 70)
       }
@@ -3407,12 +3532,52 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._agentTitle != rhs_storage._agentTitle {return false}
         if _storage._group != rhs_storage._group {return false}
         if _storage._subgroup != rhs_storage._subgroup {return false}
+        if _storage._todos != rhs_storage._todos {return false}
+        if _storage._editedFiles != rhs_storage._editedFiles {return false}
+        if _storage._linesAdded != rhs_storage._linesAdded {return false}
+        if _storage._linesRemoved != rhs_storage._linesRemoved {return false}
+        if _storage._recent != rhs_storage._recent {return false}
         if _storage._turnStartedAtMs != rhs_storage._turnStartedAtMs {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TodoItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TodoItem"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{1}status\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.status) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 1)
+    }
+    if self.status != .unspecified {
+      try visitor.visitSingularEnumField(value: self.status, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TodoItem, rhs: Bonfire_V1_TodoItem) -> Bool {
+    if lhs.text != rhs.text {return false}
+    if lhs.status != rhs.status {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -1574,7 +1574,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `brief`：写进调用者自己的 `brief`，`source = agent`；只盖掉给了的字段。
 - `escalate`：交给上一级。调用者的上级还在运行（Leader 的 Keeper）：带卡片时卡片的 `handled_by` 改成上级，不带时 hub 往上级的输入框送一句「Leader <名字> 求助：…（回答用 bonfire team send <id> …）」。没有上级（Keeper、没有 Keeper 的 Leader）：写调用者的 `escalation`，卡片的 `handled_by` 清掉，出现在首页「等你」。
   - `escalation` 什么时候去掉：带卡片的，卡片关了；不带的，用户（App 的 `SendMessage`、`AskKeeper`）或上级（`send`）给它发了话。
-- `done`：只有 Leader。结束它的 Worker（关窗格）、写 `done_at_ms` 和 `brief.outcome`、去掉 `escalation`，应答发出后结束 Leader 并关掉它的页签。
+- `done`：只有 Leader。结束它的 Worker（关窗格）、写 `done_at_ms` 和 `brief.outcome`、去掉 `escalation`，应答发出后，等 Leader 这一轮结束再结束它、关掉页签（它是在一轮里调的 `done`，daemon 不结束正在工作的 agent；每 2 秒看一次，最多等 10 分钟）。
 - 串联来的会话、串联来的电脑：先不支持队伍（回 `unsupported`）。
 
 **Worker 的卡片**（hub 管）：

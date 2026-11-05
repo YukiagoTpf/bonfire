@@ -362,12 +362,13 @@ func (h *Hub) reattendLocked(skey string) {
 // --- pushes
 
 // pushesTurnDone: a worker's turns are its leader's business, and a muted
-// session only pushes when it waits on the user.
-func pushesTurnDone(s *pb.SessionSummary) bool {
+// session, or one that is a card on its plugin's board (a platform with many
+// sessions, docs/protocol.md §11.11), only pushes when it waits on the user.
+func pushesTurnDone(s *pb.SessionSummary, onBoard bool) bool {
 	switch {
 	case s.Attention == pb.Attention_ATTENTION_TEAM:
 		return false
-	case s.Muted:
+	case s.Muted || onBoard:
 		return s.Attention == pb.Attention_ATTENTION_WAITING_ON_YOU
 	}
 	return true

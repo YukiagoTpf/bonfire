@@ -48,7 +48,15 @@ const (
 	EnvCapFiles     = "files"     // ListFiles, FetchFile, ListChanges
 	EnvCapCommands  = "commands"  // ListCommands
 	EnvCapFocus     = "focus"     // FocusSession
+	// A board of its sessions (EnvInfo.board, DaemonSession.board_column):
+	// MoveCard. A plugin offering one also announces CapBoard in its
+	// DaemonHello.
+	EnvCapBoard = "board"
 )
+
+// CapBoard is what a plugin announces in DaemonHello.capabilities when it
+// reports a board (docs/protocol.md §11.11).
+const CapBoard = "board"
 
 // HasCap reports whether a capability list contains c.
 func HasCap(caps []string, c string) bool { return slices.Contains(caps, c) }

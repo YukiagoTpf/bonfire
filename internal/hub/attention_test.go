@@ -274,8 +274,13 @@ func TestPushesByAttention(t *testing.T) {
 	muted := &pb.SessionSummary{Attention: pb.Attention_ATTENTION_QUIET, Muted: true}
 	mutedWaiting := &pb.SessionSummary{Attention: pb.Attention_ATTENTION_WAITING_ON_YOU, Muted: true}
 	plain := &pb.SessionSummary{Attention: pb.Attention_ATTENTION_NEW}
-	if pushesTurnDone(team) || pushesTurnDone(muted) || !pushesTurnDone(mutedWaiting) || !pushesTurnDone(plain) {
+	if pushesTurnDone(team, false) || pushesTurnDone(muted, false) || !pushesTurnDone(mutedWaiting, false) || !pushesTurnDone(plain, false) {
 		t.Fatal("turn done pushes")
+	}
+	// A card on a plugin's board pushes only when it waits on the user.
+	waiting := &pb.SessionSummary{Attention: pb.Attention_ATTENTION_WAITING_ON_YOU}
+	if pushesTurnDone(plain, true) || !pushesTurnDone(waiting, true) {
+		t.Fatal("board turn done pushes")
 	}
 	card := &pb.Interaction{Id: "q"}
 	leaders := &pb.Interaction{Id: "q", HandledBy: &pb.SessionRef{SessionId: "leader"}}

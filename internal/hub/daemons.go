@@ -265,6 +265,7 @@ func (h *Hub) putEnvLocked(m string, info *pb.EnvInfo) *pb.Env {
 	if info.Setup != nil {
 		e.Setup = info.Setup // unset: keep the last check
 	}
+	e.Board = info.Board
 	if e.Status == pb.EnvStatus_ENV_STATUS_UNSPECIFIED {
 		e.Status = pb.EnvStatus_ENV_STATUS_ONLINE
 	}
@@ -376,6 +377,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
 		sum.Waiting = ds.Waiting
 		sum.Repo, sum.RepoAvatar, sum.Group, sum.Subgroup = ds.Repo, ds.RepoAvatar, ds.Group, ds.Subgroup
+		sum.BoardColumn = ds.BoardColumn
 		if m := ds.Settings; m != nil {
 			// A remote hub's word on what a daemon tells otherwise (hub
 			// links, docs/protocol.md §11.7).

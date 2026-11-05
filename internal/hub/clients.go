@@ -273,6 +273,11 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not write")
 		}
 		return okReply(h.archiveSession(b.ArchiveSession))
+	case *pb.Envelope_MoveCard:
+		if !canAnswer(c.dev.Role) {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not move cards")
+		}
+		return h.moveCard(req)
 	case *pb.Envelope_GetAttentionRules_:
 		return &pb.Envelope{Body: &pb.Envelope_AttentionRules{AttentionRules: h.AttentionRules()}}, nil
 	case *pb.Envelope_AttentionRules:

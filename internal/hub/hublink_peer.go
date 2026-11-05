@@ -276,7 +276,7 @@ func (p *linkPeer) machineLocked(m *pb.Machine) *pb.LinkMachine {
 
 func envInfo(e *pb.Env) *pb.EnvInfo {
 	return &pb.EnvInfo{EnvId: e.EnvId, Name: e.Name, Os: e.Os, Arch: e.Arch, Status: e.Status, Error: e.Error,
-		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents, Caps: e.Caps, Setup: e.Setup}
+		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents, Caps: e.Caps, Setup: e.Setup, Board: e.Board}
 }
 
 // fleet turns a fleet change into the events a daemon of these machines
@@ -383,7 +383,7 @@ func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
 		SessionId: s.GetRef().GetSessionId(), Agent: s.Agent, Title: agentTitle(s), Cwd: s.Cwd, Launcher: s.Launcher,
 		WorkspaceName: s.WorkspaceName, TabName: s.TabName, PaneId: s.PaneId, HostStatus: s.HostStatus,
 		LaunchedByBonfire: s.LaunchedByBonfire, HooksAttached: s.HooksAttached, Waiting: s.Waiting,
-		ContinuedBy: s.ContinuedBy, UpdatedAtMs: s.UpdatedAtMs, Repo: s.Repo, RepoAvatar: s.RepoAvatar, Group: s.Group, Subgroup: s.Subgroup,
+		ContinuedBy: s.ContinuedBy, UpdatedAtMs: s.UpdatedAtMs, Repo: s.Repo, RepoAvatar: s.RepoAvatar, Group: s.Group, Subgroup: s.Subgroup, BoardColumn: s.BoardColumn,
 		Settings: &pb.SessionMeta{
 			Model: s.Model, Effort: s.Effort, PermissionMode: s.PermissionMode, Efforts: s.Efforts,
 			ContextTokens: s.ContextTokens, ContextWindow: s.ContextWindow, CostUsd: s.CostUsd,
@@ -726,6 +726,8 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		return okReply(h.setSessionEmoji(b.SetSessionEmoji))
 	case *pb.Envelope_SetSessionTitle:
 		return okReply(h.setSessionTitle(b.SetSessionTitle))
+	case *pb.Envelope_MoveCard:
+		return h.moveCard(req)
 	case *pb.Envelope_TerminalOpen:
 		if b.TerminalOpen.GetControl() != nil && !owner {
 			return nil, forbidden("take over terminals")

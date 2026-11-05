@@ -1,10 +1,14 @@
 package app.bonfire.data
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import androidx.compose.runtime.mutableStateOf
 import app.bonfire.BuildConfig
 import app.bonfire.net.HubLink
 import app.bonfire.net.LinkStatus
 import bonfire.v1.AgentSetup
+import bonfire.v1.Attachment
 import bonfire.v1.Attention
 import bonfire.v1.Board
 import bonfire.v1.BoardColumn
@@ -40,7 +44,14 @@ import bonfire.v1.Welcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.ByteArrayOutputStream
 
 /**
  * Debug builds only: a made-up hub with keepers, leaders, workers and solo
@@ -85,7 +96,53 @@ object Demo {
 
     @Synchronized
     fun link(http: OkHttpClient, scope: CoroutineScope): HubLink =
-        link ?: HubLink("https://hub.example.com", "", "demo", BuildConfig.VERSION_NAME, http, scope) {}.also { link = it }
+        link ?: HubLink("https://hub.example.com", "", "demo", BuildConfig.VERSION_NAME, http.newBuilder().addInterceptor(::blob).build(), scope) {}
+            .also { link = it }
+
+    /** The files questions come with here, and the session whose machine has each. */
+    private val JP_PNG = Attachment(blob_id = "demo-jp-layout", name = "jp-layout.png", mime = "image/png", width = 640, height = 400)
+    private val HK_PNG = Attachment(blob_id = "demo-hk-sample", name = "hk-sample.png", mime = "image/png", width = 400, height = 400)
+    private val REPORT_HTML = "<!doctype html><meta charset=utf-8><title>解析报告</title><h1>日股题型解析</h1>" +
+        "<p>22 个用例全过；港股的 3 种格式还没覆盖。</p><table><tr><th>格式</th><th>用例</th></tr><tr><td>JP-A</td><td>12</td></tr>" +
+        "<tr><td>JP-B</td><td>10</td></tr></table>"
+    private val REPORT = Attachment(blob_id = "demo-parser-report", name = "parser-report.html", mime = "text/html", size = REPORT_HTML.toByteArray().size.toLong())
+    private val blobs = mapOf(JP_PNG.blob_id to (ref("m1", "l-22") to JP_PNG), REPORT.blob_id to (ref("m1", "l-22") to REPORT), HK_PNG.blob_id to (ref("m1", "l-24") to HK_PNG))
+
+    /** GET /v1/blobs/{id}?session=…: made up here; one asked of the wrong session is not there, as on a hub. */
+    private fun blob(chain: Interceptor.Chain): Response {
+        val req = chain.request()
+        val path = req.url.encodedPath
+        if (!path.startsWith("/v1/blobs/")) return chain.proceed(req)
+        val (from, a) = blobs[path.removePrefix("/v1/blobs/")] ?: return notFound(req)
+        if (req.url.queryParameter("session") != from.key()) return notFound(req)
+        val bytes = if (a == REPORT) REPORT_HTML.toByteArray() else picture(a)
+        return Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(bytes.toResponseBody(a.mime.toMediaType())).build()
+    }
+
+    private fun notFound(req: Request) = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(404).message("Not Found")
+        .body("{\"error\":\"no such blob\"}".toResponseBody("application/json".toMediaType())).build()
+
+    /** A screenshot-like picture: a header and rows of a table, in the demo's own colours. */
+    private fun picture(a: Attachment): ByteArray {
+        val bmp = Bitmap.createBitmap(a.width, a.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        c.drawColor(if (a == JP_PNG) 0xFFF4EFE8.toInt() else 0xFFE8EFF4.toInt())
+        paint.color = if (a == JP_PNG) 0xFFE07B39.toInt() else 0xFF3A7BD5.toInt()
+        c.drawRect(0f, 0f, a.width.toFloat(), a.height * 0.18f, paint)
+        paint.color = 0xFFFFFFFF.toInt()
+        paint.textSize = a.height * 0.08f
+        c.drawText(if (a == JP_PNG) "JP 题型 · 版式" else "HK 样例", a.width * 0.05f, a.height * 0.12f, paint)
+        for (i in 0 until 5) {
+            val top = a.height * (0.26f + i * 0.14f)
+            paint.color = if (i % 2 == 0) 0xFFFFFFFF.toInt() else 0xFFEDE6DE.toInt()
+            c.drawRect(a.width * 0.05f, top, a.width * 0.95f, top + a.height * 0.11f, paint)
+            paint.color = 0xFF8A817A.toInt()
+            c.drawRect(a.width * 0.08f, top + a.height * 0.04f, a.width * (0.3f + 0.1f * i), top + a.height * 0.07f, paint)
+        }
+        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
 
     private fun ref(machine: String, id: String) = SessionRef(machine_id = machine, env_id = "native", session_id = id)
     private const val MIN = 60_000L
@@ -126,13 +183,17 @@ object Demo {
 
     fun sessions(now: Long): List<SessionSummary> = listOf(
         // 题库插件: a keeper, four leaders at it (one waits on you), one done.
-        session("k-quiz", "题库插件", "题库插件 Keeper", now, 5, "", role = KEEPER,
+        // It passes #24's question on, with the picture #24 shared.
+        session("k-quiz", "题库插件", "题库插件 Keeper", now, 5, "", attention = WAIT, role = KEEPER,
             team = TeamCounts(leaders = 4, leaders_working = 3), brief = brief("看着题库插件", "#22 要你定一题，#24 照着做"),
-            lastText = "#22 要你定一题，#24 照着做。"),
+            lastText = "#22 要你定一题，#24 照着做。",
+            escalation = Escalation(text = "#24 的港股样例和 #22 的版式不一样，要不要等 #22 定了再动？", from = ref("m1", "l-24"),
+                at_ms = now - 3 * MIN, attachments = listOf(HK_PNG), files_from = ref("m1", "l-24"))),
         session("l-22", "题库插件", "#22 日股题型", now, 4, "🧩", N, WAIT, LEADER, "k-quiz",
             TeamCounts(workers = 4, working = 1, idle = 2, failed = 1),
             brief("#22 日股题型", "解析器写到一半，文档等 Leader 审", ask = "要不要连港股一起支持？"),
-            escalation = Escalation(text = "要不要连港股一起支持？", from = ref("m1", "w-22-compat"), interaction_id = "ix-compat", at_ms = now - 10 * MIN)),
+            escalation = Escalation(text = "要不要连港股一起支持？", from = ref("m1", "w-22-compat"), interaction_id = "ix-compat", at_ms = now - 10 * MIN,
+                attachments = listOf(JP_PNG, REPORT))),
         session("l-23", "题库插件", "#23 题库去重", now, 25, "🧹", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 2),
             brief("#23 题库去重", "读完 issue，在比对两种去重办法")),
         session("l-24", "题库插件", "#24 港股题型", now, 8, "🀄", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 1, idle = 1),

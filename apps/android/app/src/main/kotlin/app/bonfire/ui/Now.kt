@@ -48,6 +48,7 @@ import app.bonfire.data.Home
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
 import app.bonfire.data.Placed
+import app.bonfire.data.escalationFiles
 import app.bonfire.data.isLeader
 import app.bonfire.data.waitsOnYou
 import app.bonfire.data.placed
@@ -131,7 +132,7 @@ fun NowScreen(
             }
             if (home.keepers.isNotEmpty()) {
                 item("keepers-h") { GroupTitle("Keeper", Modifier.animateItem()) }
-                item("keepers") { KeeperPanel(home.keepers, now, selected, open, Modifier.animateItem()) }
+                item("keepers") { KeeperPanel(home.keepers, now, selected, open, Modifier.animateItem(), hubs = hubs) }
             }
             if (home.waiting.isNotEmpty()) {
                 item("waiting-h") { GroupTitle("等你", Modifier.animateItem()) }
@@ -193,6 +194,7 @@ fun BriefItem(
     BriefCard(
         pl, secondLine(pl, card), metaLine(pl, now, extra, withState), modifier, selected = selected == pl.id,
         answer = card?.let { c -> { AnswerButton(hubs, pl, c) { onOpen(pl) } } },
+        below = if (pl.waitsOnYou && pl.escalationFiles.isNotEmpty()) ({ EscalationFiles(hubs, pl) }) else null,
     ) { onOpen(pl) }
 }
 

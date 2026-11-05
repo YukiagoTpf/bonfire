@@ -1,5 +1,6 @@
 package app.bonfire.data
 
+import bonfire.v1.Attachment
 import bonfire.v1.Attention
 import bonfire.v1.Interaction
 import bonfire.v1.SessionRole
@@ -62,6 +63,22 @@ fun Placed.askLine(card: Interaction?, cardText: (Interaction) -> String = { it.
     s.escalation?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { return if (isLeader) "Leader 求助：$it" else it }
     s.brief?.ask?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
     return card?.let(cardText)?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }.orEmpty()
+}
+
+/** The files that came with its escalation (docs/protocol.md §5.7); empty when none. */
+val Placed.escalationFiles: List<Attachment> get() = s.escalation?.attachments.orEmpty()
+
+/** The session whose machine holds [escalationFiles], to fetch them with: files_from, else this one. */
+val Placed.escalationFilesFrom: String get() = (s.escalation?.files_from ?: s.ref).key()
+
+/**
+ * The leader who asked first, among [sessions], when it is not this one:
+ * a keeper passing a leader's question on. Null when it asked itself.
+ */
+fun Placed.askedBy(sessions: List<Placed>): Placed? {
+    val from = s.escalation?.from ?: return null
+    if (from.key() == key) return null
+    return sessions.firstOrNull { it.hubId == hubId && it.key == from.key() && it.isLeader }
 }
 
 /** One project's keeper and the leaders it opened that still run. */

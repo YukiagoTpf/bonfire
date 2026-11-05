@@ -1,5 +1,6 @@
 package app.bonfire.data
 
+import bonfire.v1.Attachment
 import bonfire.v1.Attention
 import bonfire.v1.Brief
 import bonfire.v1.Escalation
@@ -130,5 +131,23 @@ class HomeTest {
         assertFalse(home.isEmpty.not() && home.waiting.isNotEmpty())
         assertTrue(home.calm)
         assertEquals("", home.counts())
+    }
+
+    @Test
+    fun aQuestionsFilesComeFromFilesFromElseItsOwnSession() {
+        val png = Attachment(blob_id = "b1", name = "a.png", mime = "image/png")
+        val own = session("l", needs, role = leader).let { it.copy(s = it.s.copy(escalation = Escalation(text = "?", from = ref("l"), attachments = listOf(png)))) }
+        assertEquals(listOf(png), own.escalationFiles)
+        assertEquals("m1/native/l", own.escalationFilesFrom)
+        assertEquals(null, own.askedBy(listOf(own)))
+
+        // A keeper passing a leader's question on: the files are on the leader's machine.
+        val l = session("l2", working, role = leader, parent = "k")
+        val k = session("k", needs, role = keeper).let {
+            it.copy(s = it.s.copy(escalation = Escalation(text = "?", from = ref("l2"), attachments = listOf(png), files_from = ref("l2"))))
+        }
+        assertEquals("m1/native/l2", k.escalationFilesFrom)
+        assertEquals("l2", k.askedBy(listOf(k, l))?.s?.title)
+        assertEquals(emptyList<Attachment>(), session("q").escalationFiles)
     }
 }

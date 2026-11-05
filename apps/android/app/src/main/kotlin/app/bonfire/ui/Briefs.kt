@@ -4,6 +4,17 @@ import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import app.bonfire.data.BlobSource
+import app.bonfire.data.askedBy
+import app.bonfire.data.escalationFiles
+import app.bonfire.data.escalationFilesFrom
+import app.bonfire.data.isImage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -131,6 +142,7 @@ private val BAR = 3.dp
  * it stands or what it asks, and a line of state. [meta] is the third line
  * after the dot, without the state's own word when [meta] says it.
  * [answer] is the card's one button ("回答", "允许"); none when null.
+ * [below] goes under the lines: the files a question came with.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -142,6 +154,7 @@ fun BriefCard(
     selected: Boolean = false,
     faceSize: Dp = 32.dp,
     answer: @Composable (() -> Unit)? = null,
+    below: @Composable (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val pal = palette
@@ -174,12 +187,57 @@ fun BriefCard(
                     Text(second, style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 MetaLine(p.dotState, meta)
+                below?.invoke()
             }
             if (answer != null) {
                 Spacer(Modifier.width(Space.m))
                 answer()
             }
         }
+    }
+}
+
+/** The thumbnails' height: small, yet not rounded into a blob by the image's own corners. */
+private val FILE_THUMB = 72.dp
+
+/**
+ * The files a question for you came with (docs/protocol.md §5.7): images
+ * as small thumbnails, the rest as file cards, in a row that scrolls
+ * sideways. A tap opens them as on the session page; they are fetched from
+ * the machine of files_from. Nothing when there are none.
+ */
+@Composable
+fun EscalationFiles(hubs: Hubs, p: Placed, modifier: Modifier = Modifier) {
+    val files = p.escalationFiles
+    if (files.isEmpty()) return
+    val link = hubs.link(p.hubId) ?: return
+    val from = p.escalationFilesFrom
+    val src = remember(link, from) { BlobSource(link, from) }
+    val images = files.filter { it.isImage }
+    CompositionLocalProvider(LocalBlobSource provides src) {
+        // Not a lazy row: the brief card measures its height by intrinsics.
+        Row(
+            modifier.padding(top = Space.s).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (a in images) BlobImage(a, FILE_THUMB, set = images)
+            for (a in files.filterNot { it.isImage }) FileCard(a)
+        }
+    }
+}
+
+/** "来自 Leader <名字> ›" on a keeper's question: opens that leader. */
+@Composable
+private fun AskedBy(leader: Placed, onClick: () -> Unit) {
+    val pal = palette
+    val name = leader.s.displayTitle()
+    Row(
+        Modifier.minimumInteractiveComponentSize().clickable(onClickLabel = "打开 Leader $name", onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("来自 Leader $name", style = MaterialTheme.typography.bodySmall, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = pal.textTertiary, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -249,18 +307,20 @@ fun AnswerButton(hubs: Hubs, p: Placed, card: Interaction, onOpen: () -> Unit) {
  * and the faces of the leaders at it.
  */
 @Composable
-fun KeeperPanel(lines: List<KeeperLine>, now: Long, selected: String?, onOpen: (Placed) -> Unit, modifier: Modifier = Modifier) {
+fun KeeperPanel(
+    lines: List<KeeperLine>, now: Long, selected: String?, onOpen: (Placed) -> Unit, modifier: Modifier = Modifier, hubs: Hubs? = null,
+) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(palette.card)) {
         lines.forEachIndexed { i, k ->
             if (i > 0) Hairline(start = Space.xl + 40.dp + Space.l)
-            KeeperRow(k, selected = selected == k.keeper.id) { onOpen(k.keeper) }
+            KeeperRow(k, hubs, selected = selected == k.keeper.id, onOpenLeader = onOpen) { onOpen(k.keeper) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun KeeperRow(k: KeeperLine, selected: Boolean, onClick: () -> Unit) {
+private fun KeeperRow(k: KeeperLine, hubs: Hubs?, selected: Boolean, onOpenLeader: (Placed) -> Unit, onClick: () -> Unit) {
     val pal = palette
     val p = k.keeper
     var menu by remember { mutableStateOf(false) }
@@ -296,13 +356,18 @@ private fun KeeperRow(k: KeeperLine, selected: Boolean, onClick: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
             Text("${p.project} Keeper", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             MetaLine(state.asState(), status)
-            val last = preview(p.s.nowLine())
+            // What it asks you, when it asks; else its last words.
+            val last = p.s.escalation?.text?.trim()?.takeIf { it.isNotEmpty() && p.waitsOnYou } ?: preview(p.s.nowLine())
             if (last.isNotBlank()) Text(last, style = MaterialTheme.typography.bodySmall, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // A leader's question it passes on: who asked, and the files that came with it.
+            p.askedBy(k.leaders)?.let { l -> AskedBy(l) { onOpenLeader(l) } }
+            if (hubs != null) EscalationFiles(hubs, p)
         }
         val at = k.leaders.filter { it.state == SessionState.SESSION_STATE_WORKING || it.waitsOnYou }
         if (at.isNotEmpty() && !largeText()) {
             Spacer(Modifier.width(Space.m))
-            Row(horizontalArrangement = Arrangement.spacedBy((-6).dp), verticalAlignment = Alignment.CenterVertically) {
+            // By the first lines, not the middle of a row that grew files.
+            Row(Modifier.align(Alignment.Top).padding(top = Space.l), horizontalArrangement = Arrangement.spacedBy((-6).dp), verticalAlignment = Alignment.CenterVertically) {
                 // The task alone: no persona mark in the corner at this size.
                 for (l in at.take(3)) EmojiTile(l.s.emoji, l.project, 24.dp)
                 if (at.size > 3) {

@@ -140,10 +140,11 @@ func (s *server) installPackage(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.UnixMilli(rel.Published), f)
 }
 
-// shQuote quotes for sh: single quotes, with ' as '\''.
+// shQuote quotes for sh: in single quotes, each quote closed, escaped
+// and reopened.
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// psQuote quotes for PowerShell: single quotes, with ' doubled.
+// psQuote quotes for PowerShell: in single quotes, each quote doubled.
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 // InstallScriptSh is the script for macOS and Linux. builds are the newest

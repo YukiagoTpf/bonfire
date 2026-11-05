@@ -397,10 +397,21 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			changed = append(changed, sum)
 		}
 	}
+	forget := map[string]bool{}
+	for _, id := range r.Forget {
+		if validID(id) {
+			forget[sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: id})] = true
+		}
+	}
 	now := h.now().UnixMilli()
 	for _, skey := range h.sessionsOfLocked(m + "/" + r.EnvId + "/") {
 		s := h.sessions[skey]
 		if present[skey] {
+			continue
+		}
+		// Gone for good: no ended row, no transcript (docs/protocol.md §11.11).
+		if forget[skey] {
+			dels = append(dels, h.forgetLocked(skey)...)
 			continue
 		}
 		// An ended session without a single item (e.g. one that never got
@@ -592,4 +603,22 @@ func cloneTurns(in []*pb.Turn) []*pb.Turn {
 		out[i] = proto.Clone(t).(*pb.Turn)
 	}
 	return out
+}
+
+// forgetLocked drops a session, its cards and its stored transcript, and
+// returns what the apps are to delete.
+func (h *Hub) forgetLocked(skey string) []*pb.Deleted {
+	delete(h.sessions, skey)
+	delete(h.sendLocks, skey)
+	dels := []*pb.Deleted{{Kind: kindSession, Key: skey}}
+	for id, it := range h.ixs {
+		if sessionKey(it.ix.GetSession()) == skey {
+			delete(h.ixs, id)
+			dels = append(dels, &pb.Deleted{Kind: kindInteraction, Key: id})
+		}
+	}
+	if err := h.store.DeleteStream(skey); err != nil {
+		h.log.Warn("dropping a transcript failed", "session", skey, "err", err)
+	}
+	return dels
 }

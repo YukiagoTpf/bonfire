@@ -127,6 +127,11 @@ message DaemonSession {
 message SessionsReport {
   string env_id = 1;
   repeated DaemonSession sessions = 2;
+  // Sessions of this environment gone for good, not ended: the hub drops
+  // them with their transcripts, and the apps with them. A plugin that
+  // follows a window of its platform names what left it (docs/protocol.md
+  // §11.11). Those not named, and not listed, end as before.
+  repeated string forget = 3;
   // Hub links only. A remote hub lists ended sessions too, as not running.
   string machine_id = 50;
 }

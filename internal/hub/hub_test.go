@@ -676,6 +676,35 @@ func TestEndedEmptySessionIsDeleted(t *testing.T) {
 	waitFor(t, "deleted", func() bool { return th.fleet.session(th.skey("codex:pane-w1:p1")) == nil })
 }
 
+// A session the host says is gone for good goes with its transcript; one
+// it only stops listing ends as before.
+func TestForgottenSession(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(
+		&pb.DaemonSession{SessionId: "acme:a", HostStatus: pb.HostStatus_HOST_STATUS_IDLE},
+		&pb.DaemonSession{SessionId: "acme:b", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
+	for _, sid := range []string{"acme:a", "acme:b"} {
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+			EnvId: "native", SessionId: sid, History: "h", Cursor: "1", Items: []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_TEXT, Text: "hi"}},
+		}}})
+		<-d.acks
+	}
+	r := sessionsReport()
+	r.GetSessionsReport().Forget = []string{"acme:a", "acme:nope"}
+	d.send(t, r)
+	waitFor(t, "forgotten", func() bool {
+		b := th.fleet.session(th.skey("acme:b"))
+		return th.fleet.session(th.skey("acme:a")) == nil && b != nil && b.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING
+	})
+	if items, _ := th.store.Items(th.skey("acme:a"), 1, 0, 10); len(items) != 0 {
+		t.Fatalf("transcript kept: %v", items)
+	}
+	if items, _ := th.store.Items(th.skey("acme:b"), 1, 0, 10); len(items) != 1 {
+		t.Fatalf("ended one lost its transcript: %v", items)
+	}
+}
+
 // page is a session page subscribed to a session.
 type page struct {
 	*mirror

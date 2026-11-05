@@ -471,6 +471,21 @@ func (s *Store) DeleteStreams(prefix string) error {
 	return tx.Commit()
 }
 
+// DeleteStream drops one session's items, turns and position.
+func (s *Store) DeleteStream(skey string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"items", "turns", "streams"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE skey = ?`, skey); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // Items returns items with from <= seq <= to (to 0: open-ended), up to limit.
 func (s *Store) Items(skey string, from, to uint64, limit int) ([]*pb.Item, error) {
 	if to == 0 {

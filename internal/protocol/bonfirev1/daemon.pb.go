@@ -775,6 +775,11 @@ type SessionsReport struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	EnvId    string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
 	Sessions []*DaemonSession       `protobuf:"bytes,2,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// Sessions of this environment gone for good, not ended: the hub drops
+	// them with their transcripts, and the apps with them. A plugin that
+	// follows a window of its platform names what left it (docs/protocol.md
+	// §11.11). Those not named, and not listed, end as before.
+	Forget []string `protobuf:"bytes,3,rep,name=forget,proto3" json:"forget,omitempty"`
 	// Hub links only. A remote hub lists ended sessions too, as not running.
 	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -821,6 +826,13 @@ func (x *SessionsReport) GetEnvId() string {
 func (x *SessionsReport) GetSessions() []*DaemonSession {
 	if x != nil {
 		return x.Sessions
+	}
+	return nil
+}
+
+func (x *SessionsReport) GetForget() []string {
+	if x != nil {
+		return x.Forget
 	}
 	return nil
 }
@@ -2061,10 +2073,11 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\n" +
 	"user_emoji\x185 \x01(\tR\tuserEmoji\x12\x1d\n" +
 	"\n" +
-	"user_title\x186 \x01(\tR\tuserTitle\"}\n" +
+	"user_title\x186 \x01(\tR\tuserTitle\"\x95\x01\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
-	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x1d\n" +
+	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x16\n" +
+	"\x06forget\x18\x03 \x03(\tR\x06forget\x12\x1d\n" +
 	"\n" +
 	"machine_id\x182 \x01(\tR\tmachineId\"\xa8\x02\n" +
 	"\vItemsReport\x12\x15\n" +

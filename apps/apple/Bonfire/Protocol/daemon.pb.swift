@@ -384,6 +384,12 @@ public nonisolated struct Bonfire_V1_SessionsReport: Sendable {
 
   public var sessions: [Bonfire_V1_DaemonSession] = []
 
+  /// Sessions of this environment gone for good, not ended: the hub drops
+  /// them with their transcripts, and the apps with them. A plugin that
+  /// follows a window of its platform names what left it (docs/protocol.md
+  /// §11.11). Those not named, and not listed, end as before.
+  public var forget: [String] = []
+
   /// Hub links only. A remote hub lists ended sessions too, as not running.
   public var machineID: String = String()
 
@@ -1351,7 +1357,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionsReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}sessions\0\u{4}0machine_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}sessions\0\u{1}forget\0\u{4}/machine_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1361,6 +1367,7 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
       case 2: try { try decoder.decodeRepeatedMessageField(value: &self.sessions) }()
+      case 3: try { try decoder.decodeRepeatedStringField(value: &self.forget) }()
       case 50: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
       default: break
       }
@@ -1374,6 +1381,9 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
     if !self.sessions.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.sessions, fieldNumber: 2)
     }
+    if !self.forget.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.forget, fieldNumber: 3)
+    }
     if !self.machineID.isEmpty {
       try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 50)
     }
@@ -1383,6 +1393,7 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
   public static func ==(lhs: Bonfire_V1_SessionsReport, rhs: Bonfire_V1_SessionsReport) -> Bool {
     if lhs.envID != rhs.envID {return false}
     if lhs.sessions != rhs.sessions {return false}
+    if lhs.forget != rhs.forget {return false}
     if lhs.machineID != rhs.machineID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

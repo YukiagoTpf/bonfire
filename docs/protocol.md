@@ -1327,6 +1327,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 - 每个都要带它自己的环境 id。别的环境的、不带环境的，daemon 丢掉。
 - `ItemsReport` 照第 11.2 节等 `ItemsAck`：`resync` 时从 hub 给的游标重报。
 - 会话 id 在它的环境里唯一、不变，习惯写成 `<agent>:<id>`。没有窗格，`pane_id` 留空。
+- 跟着平台上一个窗口走的插件（最近几天的、用户自己的），窗口外的会话写进 `SessionsReport.forget`：hub 连同对话记录删掉，App 里也没了，不留成「已结束」。没写进 `forget`、只是不再列出的，照常算结束。
 - 项目照常按 `workspace_name` 认。项目里还要再分的（比如按哪个 bot、是不是 issue），写 `group`；App 的项目页按它折叠（`layout.md` 第 3.3 节）。`tab_name` 是 herdr 的标签页，插件一般不填。
 - `agent` 写真正干活的 agent（`claude`、`codex`……），App 的头像、模型家族照常认；写插件自己的名字也行。
 

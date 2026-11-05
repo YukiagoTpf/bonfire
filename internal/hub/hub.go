@@ -113,6 +113,11 @@ type session struct {
 	fold   *folder // nil until needed
 	subs   map[sink]bool
 	live   *pb.LiveTail // what the agent is writing, while followed
+	// Each turn's edits by turn id, for the summary's totals (wall.go); nil
+	// until read from the store.
+	edits map[string][]*pb.FileEdit
+	// To-do calls whose results are still to come, by tool_use_id.
+	todoCalls map[string]todoCall
 }
 
 type interaction struct {

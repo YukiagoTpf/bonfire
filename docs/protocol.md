@@ -464,16 +464,48 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 ### 5.6 指挥台的字段
 
-2026-11-05 加，给「现在」的瓦片墙和看板（`layout.md` 第 10 节）。都在会话摘要里，跟着摘要变，不读屏、不另外订阅。
+2026-11-05 加，给「现在」的瓦片墙和看板（`layout.md` 第 10 节）。都在会话摘要里，hub 折叠条目时顺手算，跟着摘要变，不读屏、不另外订阅。
 
 | 字段 | 说明 |
 | --- | --- |
-| `todos` | agent 最近一次写的待办清单，照它的顺序：`text`、`status`（待做 / 在做 / 做完）。Claude 的 todo、task 工具，Codex 的 plan；agent 没有清单时是空的 |
+| `todos` | agent 最近一次写的待办清单，照它的顺序：`text`、`status`（待做 / 在做 / 做完）、`id`（agent 自己的编号，没有时为空）。agent 没有清单时是空的 |
 | `edited_files`、`lines_added`、`lines_removed` | 这个会话到现在的改动：各轮 `Turn.edits` 加起来，文件按路径去重 |
-| `recent` | 最近做的几件事，旧的在前，最多 3 条，每条一行：工具步骤用它的 activity 那行（`Edit internal/hub/wall.go`），文字用最后一行。每条最多 120 个字 |
+| `recent` | 最近做的几件事，旧的在前，最多 3 条，每条一行 |
+
+**`todos` 从哪来**（hub 按工具名读条目，后写的算数）：
+
+| agent | 工具 | 怎么读 |
+| --- | --- | --- |
+| Claude | `TodoWrite` | 输入里的 `todos[]`（`content`、`status`），整份换掉 |
+| Claude | `TaskCreate` | 先按 `subject` 加一条待做；结果「Task #N created successfully: …」给它编号 N。结果是错误就撤掉 |
+| Claude | `TaskUpdate` | 按 `taskId` 改 `status`、`subject`；`deleted` 删掉；不认识的编号（hub 接手前建的）补一条 |
+| Claude | `TaskList` | 结果每行「#N [status] subject」，整份换掉；认识的编号保留原来的字 |
+| Codex | `update_plan` | `plan[]`（`step`、`status`），整份换掉。Codex 不为它写完成的条目，daemon 从模型那份记录（`response_item`）里读：普通的函数调用，或者 code mode 的 exec 里 `tools.update_plan({…})`，报成一个 `update_plan` 工具调用，输入是 JSON |
+| Pi | — | 没有自带的清单工具（只有示例扩展），不报 |
+
+- 状态：`pending` 待做、`in_progress` 在做、`completed` 做完；别的当待做。
+- 最多 50 条，每条最多 200 个字。待办工具的输入 daemon 不截到 4 KB，到 32 KB 才截（第 6.1 节）；截过的、读不出的输入不改清单。
+- 只看主对话，子 agent 的不算（Claude 适配器本来就跳过 sidechain）。
+
+**改动怎么累计**：
+
+- 只算 hub 手里的轮次。hub 存着整份对话记录，所以就是整个会话。
+- 被拒绝的改动不算（`Turn.edits` 本来就不算）；回退以后丢下的轮次（`abandoned`）不算。
+- hub 重启：数目存在摘要里，照旧。重启后这个会话第一次来新条目时，hub 从库里读一遍各轮的 `edits` 重算，之后按变了的轮次更新。升级前就有的会话，也是到那时才补上。
+- 对话记录被改写（`rewritten`）：从零重算，跟着重读的条目长回来。
+- 会话换了 id（`renamed_from`）：跟着新 id 自己的对话记录算，不从旧 id 带（换 id 的都是第一轮以前的临时 id，没有改动）。
+
+**`recent` 怎么取**：
+
+- 工具调用：工具名加它说的事（`tool_summary`），会话目录下的路径写成相对路径：`Edit internal/hub/wall.go`、`Bash make test`。待办工具不算（清单自己会显示）。
+- agent 的一段话：去掉 Markdown 记号和代码块以后的最后一行。
+- 用户的话、思考、提示不算；和上一条一样的不重复记。每条最多 120 个字，超了以「…」结尾。
+- 存在摘要里，重启照旧；对话记录被改写时清空，跟着重读的条目长回来。
+
+**推送频率**：这几个字段和 `activity` 在同一批条目里变，而 `activity`、`activity_since_ms` 本来每批都变，所以不多出摘要更新；一批里变几次也只发一次。锁屏、通知、实时活动的推送看的是它们自己的摘要（第 13 节），不看这几个字段，不会因此多推。
 
 - 老的 hub 不报，App 看到空的就不画那一块。
-- 串联来的会话照远端报的转。
+- 串联来的会话：汇聚 hub 自己折叠远端转来的条目（第 11.7 节），用同样的办法算，和远端算出来的一样，`DaemonSession` 不另外带。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -525,7 +557,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `started_at_ms`、`ended_at_ms` | 这一轮开始、结束的时间 |
 | `abandoned` | 对话回到了这一轮之前，它不再算进对话，客户端不显示（第 6.6 节）。`source_from` 是 hub 自己用的：这一轮从对话记录哪里开始 |
 
-截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB。全文用请求 `ItemFullRequest{session, seq}` 取，应答是那条 `Item`。hub 没有存全文时，按条目的 `source` 向 daemon 要（`SourceItemFull{session, source}`，应答 `Item`），最多 1 MB。
+截断上限沿用常见做法：工具输出 4 KB，其它文字 24 KB；待办工具（`tool_kind` 是待办）的输入到 32 KB，hub 要从里面读清单（第 5.6 节）。全文用请求 `ItemFullRequest{session, seq}` 取，应答是那条 `Item`。hub 没有存全文时，按条目的 `source` 向 daemon 要（`SourceItemFull{session, source}`，应答 `Item`），最多 1 MB。
 
 ### 6.2 订阅和续传
 

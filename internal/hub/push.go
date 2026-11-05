@@ -571,6 +571,12 @@ var (
 // plain turns Markdown into one line to read on a lock screen: no marks,
 // no code blocks, no breaks.
 func plain(md string) string {
+	return strings.Join(plainLines(md), " ")
+}
+
+// plainLines is Markdown's lines of text without marks, leaving out code
+// blocks, empty lines and rules.
+func plainLines(md string) []string {
 	var out []string
 	fence := false
 	for l := range strings.Lines(md) {
@@ -585,7 +591,7 @@ func plain(md string) string {
 		l = mdLead.ReplaceAllString(l, "")
 		out = append(out, mdMarks.Replace(mdLink.ReplaceAllString(l, "$1")))
 	}
-	return strings.Join(out, " ")
+	return out
 }
 
 func hasPreviews(q *pb.Question) bool {

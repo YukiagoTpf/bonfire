@@ -2194,9 +2194,13 @@ func (x *SessionSummary) GetRev() uint64 {
 
 // One entry of an agent's to-do list (SessionSummary.todos).
 type TodoItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	Status        TodoStatus             `protobuf:"varint,2,opt,name=status,proto3,enum=bonfire.v1.TodoStatus" json:"status,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Text   string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	Status TodoStatus             `protobuf:"varint,2,opt,name=status,proto3,enum=bonfire.v1.TodoStatus" json:"status,omitempty"`
+	// The agent's own id for it (Claude's task number), which later updates
+	// name; empty when its tool keeps none (a whole list each time) or the
+	// agent has not numbered it yet. Opaque; the apps may key rows by it.
+	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2243,6 +2247,13 @@ func (x *TodoItem) GetStatus() TodoStatus {
 		return x.Status
 	}
 	return TodoStatus_TODO_STATUS_UNSPECIFIED
+}
+
+func (x *TodoItem) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
 }
 
 // A model API error, read for what went wrong (docs/protocol.md §6.8).
@@ -5277,10 +5288,11 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\rlines_removed\x181 \x01(\rR\flinesRemoved\x12\x16\n" +
 	"\x06recent\x182 \x03(\tR\x06recent\x12+\n" +
 	"\x12turn_started_at_ms\x18F \x01(\x03R\x0fturnStartedAtMs\x12\x10\n" +
-	"\x03rev\x18\x1f \x01(\x04R\x03rev\"N\n" +
+	"\x03rev\x18\x1f \x01(\x04R\x03rev\"^\n" +
 	"\bTodoItem\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12.\n" +
-	"\x06status\x18\x02 \x01(\x0e2\x16.bonfire.v1.TodoStatusR\x06status\"m\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x16.bonfire.v1.TodoStatusR\x06status\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\"m\n" +
 	"\bApiError\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\rR\x06status\x12\x1c\n" +

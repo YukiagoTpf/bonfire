@@ -287,6 +287,10 @@ message SessionSummary {
 message TodoItem {
   string text = 1;
   TodoStatus status = 2;
+  // The agent's own id for it (Claude's task number), which later updates
+  // name; empty when its tool keeps none (a whole list each time) or the
+  // agent has not numbered it yet. Opaque; the apps may key rows by it.
+  string id = 3;
 }
 
 enum TodoStatus {

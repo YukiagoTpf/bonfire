@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -73,6 +75,9 @@ func (h *Hub) abandonFrom(ref *pb.SessionRef, turnID string) {
 	if err := h.store.AppendItems(skey, false, nil, gone, s.stream); err != nil {
 		h.log.Warn("marking turns left behind failed", "session", skey, "err", err)
 		return
+	}
+	if h.tallyEditsLocked(skey, s, gone, false) {
+		h.publishLocked([]proto.Message{s.sum}, nil)
 	}
 	if len(gone) > 0 && len(s.subs) > 0 {
 		s.pushLocked(&pb.Envelope{Body: &pb.Envelope_TurnUpdate{TurnUpdate: &pb.TurnUpdate{Session: ref, Turns: cloneTurns(gone)}}})

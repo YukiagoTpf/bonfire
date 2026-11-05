@@ -1398,6 +1398,11 @@ public nonisolated struct Bonfire_V1_TodoItem: Sendable {
 
   public var status: Bonfire_V1_TodoStatus = .unspecified
 
+  /// The agent's own id for it (Claude's task number), which later updates
+  /// name; empty when its tool keeps none (a whole list each time) or the
+  /// agent has not numbered it yet. Opaque; the apps may key rows by it.
+  public var id: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3550,7 +3555,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Bonfire_V1_TodoItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TodoItem"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{1}status\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{1}status\0\u{1}id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3560,6 +3565,7 @@ nonisolated extension Bonfire_V1_TodoItem: SwiftProtobuf.Message, SwiftProtobuf.
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 2: try { try decoder.decodeSingularEnumField(value: &self.status) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.id) }()
       default: break
       }
     }
@@ -3572,12 +3578,16 @@ nonisolated extension Bonfire_V1_TodoItem: SwiftProtobuf.Message, SwiftProtobuf.
     if self.status != .unspecified {
       try visitor.visitSingularEnumField(value: self.status, fieldNumber: 2)
     }
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_TodoItem, rhs: Bonfire_V1_TodoItem) -> Bool {
     if lhs.text != rhs.text {return false}
     if lhs.status != rhs.status {return false}
+    if lhs.id != rhs.id {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

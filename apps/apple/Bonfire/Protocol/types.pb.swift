@@ -3048,7 +3048,7 @@ public nonisolated struct Bonfire_V1_Error: Sendable {
   public init() {}
 }
 
-/// What `bonfire doctor` found on a machine (docs/protocol.md §4.6): the
+/// What `bonfire doctor` found on a machine (docs/protocol.md §5.8): the
 /// daemon checks when it starts and every hour.
 public nonisolated struct Bonfire_V1_SetupCheck: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the

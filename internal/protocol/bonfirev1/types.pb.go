@@ -5779,7 +5779,7 @@ func (*Error_Refusal) isError_Detail() {}
 
 func (*Error_AlreadyResolved) isError_Detail() {}
 
-// What `bonfire doctor` found on a machine (docs/protocol.md §4.6): the
+// What `bonfire doctor` found on a machine (docs/protocol.md §5.8): the
 // daemon checks when it starts and every hour.
 type SetupCheck struct {
 	state protoimpl.MessageState `protogen:"open.v1"`

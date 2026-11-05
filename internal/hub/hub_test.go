@@ -130,6 +130,9 @@ type fakeDaemon struct {
 	tunnelEvs   chan *pb.Envelope
 	// The computer's input idle time; nil answers "unsupported".
 	idle *pb.InputIdle
+	// Answers requests before the cases below when it returns a reply or
+	// an error (team_test.go).
+	onRequest func(req *pb.Envelope) (*pb.Envelope, error)
 }
 
 func (f *fakeDaemon) setIdle(idle *pb.InputIdle) {
@@ -139,6 +142,14 @@ func (f *fakeDaemon) setIdle(idle *pb.InputIdle) {
 }
 
 func (f *fakeDaemon) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	f.mu.Lock()
+	on := f.onRequest
+	f.mu.Unlock()
+	if on != nil {
+		if reply, err := on(req); reply != nil || err != nil {
+			return reply, err
+		}
+	}
 	if r := req.GetResolveInteraction(); r != nil {
 		f.resolves <- r
 		f.mu.Lock()

@@ -79,7 +79,7 @@ fun BriefHeader(
     val pal = palette
     var folded by rememberSaveable(p.id) { mutableStateOf(false) }
     val waits = p.waitsOnYou
-    val askText = if (waits) secondLine(p, ask).takeIf { it != p.s.nowLine() }.orEmpty() else ""
+    val askText = if (waits) secondLine(p, ask).takeIf { it != preview(p.s.nowLine()) }.orEmpty() else ""
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(pal.card).height(IntrinsicSize.Min),
     ) {
@@ -90,7 +90,7 @@ fun BriefHeader(
                     modifier = Modifier.semantics { heading() })
                 AnimatedVisibility(!folded) {
                     Column(verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-                        val now = p.s.nowLine()
+                        val now = preview(p.s.nowLine())
                         if (now.isNotBlank()) Text(now, style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         val outcome = p.s.brief?.outcome.orEmpty()
                         if (outcome.isNotBlank()) Text("结果：$outcome", style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -186,7 +186,7 @@ fun TeamPane(workers: List<Placed>, now: Long, selected: String?, onOpen: (Place
             Text("还没有 Worker", style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, modifier = Modifier.padding(vertical = Space.xxl))
         }
         items(workers, key = { it.id }) { w ->
-            BriefCard(w, w.s.nowLine(), metaLine(w, now, agentLabel(w.s.agent), withState = true), selected = selected == w.id, faceSize = 28.dp) { onOpen(w) }
+            BriefCard(w, preview(w.s.nowLine()), metaLine(w, now, agentLabel(w.s.agent), withState = true), selected = selected == w.id, faceSize = 28.dp) { onOpen(w) }
         }
         if (onStop != null) item("stop") {
             Column(Modifier.fillMaxWidth().padding(top = Space.l), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -276,7 +276,7 @@ fun AwayBlock(turns: List<Turn>, seenAt: Long, now: Long, modifier: Modifier = M
 /** A leader a keeper opened, in the keeper's conversation (docs/layout.md §11.3). */
 @Composable
 fun LeaderInChat(l: Placed, now: Long, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    BriefCard(l, l.s.nowLine(), metaLine(l, now, teamLine(l)), modifier.padding(end = Space.xxxl), faceSize = 28.dp, onClick = onOpen)
+    BriefCard(l, preview(l.s.nowLine()), metaLine(l, now, teamLine(l)), modifier.padding(end = Space.xxxl), faceSize = 28.dp, onClick = onOpen)
 }
 
 /** Which turn each of a keeper's leaders goes after: the last one that names it, else the latest. */

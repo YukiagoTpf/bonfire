@@ -460,7 +460,7 @@ fun SessionScreen(
             if (me != null) BriefHeader(
                 // The title above says the state in words (docs/ui-guidelines.md 0.4); the dot stays.
                 me, metaLine(me, now, teamLine(me), withState = false),
-                passedUp, passedUp?.let { hub.fleet.session(it.session.key())?.agent } ?: me.s.agent, onAnswer = { ix, r -> answerCard(hubs, hubId, ix.id, r) }, modifier = m,
+                passedUp?.takeIf { !teamTab || side }, passedUp?.let { hub.fleet.session(it.session.key())?.agent } ?: me.s.agent, onAnswer = { ix, r -> answerCard(hubs, hubId, ix.id, r) }, modifier = m,
             )
         }
         val teamPane: @Composable (Modifier) -> Unit = { m ->

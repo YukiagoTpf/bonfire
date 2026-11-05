@@ -101,7 +101,11 @@ val Placed.dotState: SessionState
 
 /** Its state in a word: a worker's its own (工作中, 已看), the rest their attention's. */
 val Placed.stateWord: String
-    get() = if (attention == Attention.ATTENTION_TEAM) stateLabel(state) else attentionLabel(attention)
+    get() = when {
+        isLeader && s.done_at_ms > 0 -> "熄火"
+        attention == Attention.ATTENTION_TEAM -> stateLabel(state)
+        else -> attentionLabel(attention)
+    }
 
 /** The attention in words (docs/ui-guidelines.md 11.8). */
 fun attentionLabel(a: Attention): String = when (a) {
@@ -164,7 +168,8 @@ fun BriefCard(
             }
             Spacer(Modifier.width(Space.l))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-                Text(p.s.goal(), style = MaterialTheme.typography.titleMedium, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Two lines at accessibility sizes (docs/ui-guidelines.md 3.5).
+                Text(p.s.goal(), style = MaterialTheme.typography.titleMedium, color = pal.text, maxLines = if (largeText()) 2 else 1, overflow = TextOverflow.Ellipsis)
                 if (second.isNotBlank()) {
                     Text(second, style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -196,7 +201,7 @@ fun teamLine(p: Placed): String {
 
 /** The second line of a brief: what it asks when it waits on you, else where it stands. */
 fun secondLine(p: Placed, card: Interaction?): String =
-    if (p.waitsOnYou) p.askLine(card, ::askText).ifEmpty { p.s.nowLine() } else p.s.nowLine()
+    if (p.waitsOnYou) p.askLine(card, ::askText).ifEmpty { preview(p.s.nowLine()) } else preview(p.s.nowLine())
 
 /** A card in one line for a brief: a command to run as "要运行 …", else the card's own words. */
 fun askText(ix: Interaction): String {
@@ -291,7 +296,7 @@ private fun KeeperRow(k: KeeperLine, selected: Boolean, onClick: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
             Text("${p.project} Keeper", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             MetaLine(state.asState(), status)
-            val last = p.s.nowLine()
+            val last = preview(p.s.nowLine())
             if (last.isNotBlank()) Text(last, style = MaterialTheme.typography.bodySmall, color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val at = k.leaders.filter { it.state == SessionState.SESSION_STATE_WORKING || it.waitsOnYou }

@@ -101,7 +101,7 @@ object Demo {
 
     fun sessions(now: Long): List<SessionSummary> = listOf(
         // 题库插件: a keeper, four leaders at it (one waits on you), one done.
-        session("k-quiz", "题库插件", "题库插件 Keeper", now, 5, "", attention = RUN, role = KEEPER,
+        session("k-quiz", "题库插件", "题库插件 Keeper", now, 5, "", role = KEEPER,
             team = TeamCounts(leaders = 4, leaders_working = 3), brief = brief("看着题库插件", "#22 要你定一题，#24 照着做"),
             lastText = "#22 要你定一题，#24 照着做。"),
         session("l-22", "题库插件", "#22 日股题型", now, 4, "🧩", N, WAIT, LEADER, "k-quiz",
@@ -125,7 +125,7 @@ object Demo {
         session("w-22-compat", "题库插件", "查兼容", now, 12, "", N, TEAM, WORKER, "l-22", agent = "codex", pending = 1,
             brief = brief("查兼容", "CI 镜像缺 tzdata，Leader 让它重跑", kind = BriefKind.BRIEF_KIND_DEBUG), model = "gpt-5.5"),
         // 网关: a keeper waiting on you through a leader's permission card.
-        session("k-gw", "网关", "网关 Keeper", now, 2, "", attention = RUN, role = KEEPER, machine = "m2",
+        session("k-gw", "网关", "网关 Keeper", now, 2, "", role = KEEPER, machine = "m2",
             team = TeamCounts(leaders = 2, leaders_working = 1), brief = brief("看着网关", "换证书要你点允许")),
         session("l-cert", "网关", "网关换新证书", now, 1, "🔐", N, WAIT, LEADER, "k-gw", TeamCounts(workers = 1, working = 0, waiting = 1),
             brief("网关换新证书", "新证书签好了，要重启网关", kind = BriefKind.BRIEF_KIND_OPS), machine = "m2", pending = 1),

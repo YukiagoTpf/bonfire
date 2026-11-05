@@ -87,6 +87,9 @@ fun ProjectTreeScreen(
     ) {
         item("header") { TabHeader("现在", home.counts()) { if (onPlus != null) NewSessionButton(onPlus) } }
         item("update") { UpdateHint(updater, onOpen = onUpdates) }
+        for (h in steady.states) {
+            hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg) } }
+        }
         for (pr in tree) {
             item("p-${pr.name}") { GroupTitle(pr.name, Modifier.padding(bottom = Space.s)) }
             item("c-${pr.name}") {

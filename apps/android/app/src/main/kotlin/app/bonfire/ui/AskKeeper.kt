@@ -117,7 +117,7 @@ fun AskKeeperSheet(
                 )
                 error?.let { NoticeLine(it, NoticeKind.ERROR, onRetry = ::send) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Capsule("发给 ${picked.orEmpty()} Keeper", ::send, emphasized = true, enabled = text.isNotBlank() && target != null, busy = busy)
+                    Capsule("发给${picked.orEmpty()} Keeper", ::send, emphasized = true, enabled = text.isNotBlank() && target != null, busy = busy)
                 }
             }
             if (onNewSession != null) {

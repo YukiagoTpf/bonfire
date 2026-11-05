@@ -318,7 +318,7 @@ fun ProjectPage(
                         }
                         if (shown) {
                             items(workers, key = { "w-${it.id}" }) { w ->
-                                BriefCard(w, w.s.nowLine(), metaLine(w, now, agentLabel(w.s.agent)), Modifier.padding(start = Space.xxl, bottom = Space.m).animateItem(),
+                                BriefCard(w, preview(w.s.nowLine()), metaLine(w, now, agentLabel(w.s.agent)), Modifier.padding(start = Space.xxl, bottom = Space.m).animateItem(),
                                     selected = selected == w.id, faceSize = 28.dp) { open(w) }
                             }
                         }

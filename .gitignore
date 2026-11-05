@@ -19,3 +19,6 @@
 
 # Agent worktrees (local)
 /.claude/worktrees/
+
+# A Keeper's notes on this project (docs/architecture.md §5.8): may hold personal details.
+/.bonfire/

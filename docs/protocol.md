@@ -1462,16 +1462,28 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 ### 11.12 队伍请求
 
-agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。
+agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
 
-- hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker）。不行回 `forbidden`，`message` 写原因给 agent 看。
-- `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, …}`，记下 `parent`。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
-- `wait`：hub 挂着这个请求，等到条件满足或超时（最长 600 秒，agent 再调一次接着等）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
-- `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession` 一样走，只是身份是调用者。
-- `brief`：写进调用者自己的 `brief`，`source = agent`。
-- `escalate`：写调用者的 `escalation`；带卡片时把那张卡片的 `handled_by` 改成上一级（到 Keeper 再往上就是用户）。
-- `done`：Leader 熄火：结束它的 Worker（关窗格）、写 `done_at_ms` 和 `brief.outcome`、结束 Leader 并关掉它的页签。
-- 串联来的会话：先不支持队伍（回 `unsupported`）。
+- hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
+- 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
+- `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, workspace, …}`，记下 `parent`。没给的取调用者的：电脑和环境、目录、启动配置、工作区（项目）。`task_title` 是 `title`，没给时取任务第一行，都截到 12 个字。Worker 的 `parent_pane_id` 是 Leader 的窗格。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
+- `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后从头算）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
+- `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。`stop` 连它的后代一起结束。
+- `brief`：写进调用者自己的 `brief`，`source = agent`；只盖掉给了的字段。
+- `escalate`：交给上一级。调用者的上级还在运行（Leader 的 Keeper）：带卡片时卡片的 `handled_by` 改成上级，不带时 hub 往上级的输入框送一句「Leader <名字> 求助：…（回答用 bonfire team send <id> …）」。没有上级（Keeper、没有 Keeper 的 Leader）：写调用者的 `escalation`，卡片的 `handled_by` 清掉，出现在首页「等你」。
+  - `escalation` 什么时候去掉：带卡片的，卡片关了；不带的，用户（App 的 `SendMessage`、`AskKeeper`）或上级（`send`）给它发了话。
+- `done`：只有 Leader。结束它的 Worker（关窗格）、写 `done_at_ms` 和 `brief.outcome`、去掉 `escalation`，应答发出后结束 Leader 并关掉它的页签。
+- 串联来的会话、串联来的电脑：先不支持队伍（回 `unsupported`）。
+
+**Worker 的卡片**（hub 管）：
+
+- Worker（没被接管）开卡片时，它的 Leader 还在运行，`handled_by` 设成 Leader；这种卡片没有 App 在线也不交回终端。
+- Leader 空闲（idle、done）时 hub 往它的输入框送一句「Worker <名字> 问：…（bonfire team answer <卡片> …）」，一张卡片只送一次；忙着的 Leader 在 `wait` 里看到，或者等它空下来再送（hub 每 30 秒看一次）。
+- 交给一级以后超过 `escalate_after_minutes`（默认 10 分钟）没人答，或者那一级结束了，往上一级转：Leader → Keeper → 用户，规则同 `escalate`。
+- `handled_by` 有值的卡片不推送；Worker（没被接管）做完一轮也不推送。
+- `TakeOver`：`taken_over = true`，清掉它开着的卡片的 `handled_by`，往 Leader 的输入框送一句「用户接管了 Worker <名字>…」。
+- `StopTeam`：先结束 Worker，再结束 Leader，都关窗格；不写 `done_at_ms`。
+- `AskKeeper`：项目里有运行着的 Keeper 就发话；没有时，在项目最近用过的会话那台电脑、那个目录、用那个启动配置开（`machine_id`、`env_id`、`cwd` 给了就用给的），话作为第一条消息。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 

@@ -436,7 +436,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **Worker 的卡片**（hub 管）：
 
-- Worker 开了卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：Leader 在 `wait` 里收到；Leader 空闲着的话，daemon 往它的输入框送一句「Worker <名字> 问：…（bonfire team answer <卡片> …）」。
+- Worker 开了卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：Leader 在 `wait` 里收到；Leader 空闲着的话，hub 往它的输入框送一句（`SendMessage`，`protocol.md` 第 11.12 节）「Worker <名字> 问：…（bonfire team answer <卡片> …）」。
 - Leader 答了就结束；Leader 求助、或者超过 `escalate_after_minutes`（默认 10 分钟）没人答，转给 Keeper 再到用户，出现在首页「等你」，带「Leader 求助」。
 - 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
 

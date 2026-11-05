@@ -3,6 +3,10 @@
 // message with the same text, and ask a question when a message ends with
 // "?". It keeps nothing: its sessions are gone when it restarts.
 //
+// It also shows a board (capability "board"): each session is a card in
+// 待处理, 进行中, 待审 or 完成, by where its conversation stands, and a
+// phone can move it to another column (MoveCard).
+//
 // It imports Bonfire's own packages for brevity. A plugin outside this
 // repository generates its code from proto/bonfire/v1 instead.
 //
@@ -56,6 +60,7 @@ type plugin struct {
 
 type session struct {
 	id, title string
+	column    string // its card's column on the board
 	status    pb.HostStatus
 	items     []*pb.Item // all of them; the cursor is how many the hub has
 	sent      int        // reported so far
@@ -66,7 +71,8 @@ func (p *plugin) serve(ctx context.Context, log *slog.Logger) error {
 	p.conn = protocol.NewConn(protocol.NewStream(os.Stdin, os.Stdout, nil), p, log)
 	done := make(chan error, 1)
 	go func() { done <- p.conn.Run(ctx) }()
-	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: "echo-plugin 1", Envs: []*pb.EnvInfo{p.info()}}
+	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: "echo-plugin 1", Envs: []*pb.EnvInfo{p.info()},
+		Capabilities: []string{protocol.CapBoard}}
 	if _, err := p.conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: hello}}); err != nil {
 		return err
 	}
@@ -85,8 +91,50 @@ func (p *plugin) info() *pb.EnvInfo {
 		HostKind: "echo", HostVersion: "1",
 		Agents:    []*pb.AgentInfo{{Kind: "echo", Version: "1"}},
 		Launchers: []*pb.Launcher{{Name: "echo", Agent: "echo", Description: "Says what you say"}},
-		Caps:      []string{protocol.EnvCapStart, protocol.EnvCapSend, protocol.EnvCapInterrupt},
+		Caps:      []string{protocol.EnvCapStart, protocol.EnvCapSend, protocol.EnvCapInterrupt, protocol.EnvCapBoard},
+		Board:     board(),
 	}
+}
+
+// The board's columns. A card goes to 进行中 when the session works and
+// to 待审 when it answered; a phone moves it to the others. 进行中 follows
+// the session, so nothing is dropped there; 完成 asks first.
+const (
+	colTodo   = "todo"
+	colDoing  = "doing"
+	colReview = "review"
+	colDone   = "done"
+)
+
+func board() *pb.Board {
+	return &pb.Board{Columns: []*pb.BoardColumn{
+		{Id: colTodo, Name: "待处理", Droppable: true},
+		{Id: colDoing, Name: "进行中"},
+		{Id: colReview, Name: "待审", Droppable: true},
+		{Id: colDone, Name: "完成", Terminal: true, Droppable: true, Confirm: true},
+	}}
+}
+
+// moveLocked puts a session's card in a column a phone chose.
+func (p *plugin) moveLocked(ctx context.Context, m *pb.MoveCard) error {
+	s := p.sessions[m.GetSession().GetSessionId()]
+	if s == nil {
+		return protocol.Errorf(protocol.CodeNotFound, "no such session")
+	}
+	var col *pb.BoardColumn
+	for _, c := range board().Columns {
+		if c.Id == m.GetColumn() {
+			col = c
+		}
+	}
+	if col == nil || !col.Droppable {
+		return protocol.Errorf(protocol.CodeInvalid, "cards cannot be moved to %q", m.GetColumn())
+	}
+	if s.column != col.Id {
+		s.column = col.Id
+		p.reportLocked(ctx)
+	}
+	return nil
 }
 
 func (p *plugin) notify(ctx context.Context, ev *pb.Envelope) {
@@ -102,6 +150,7 @@ func (p *plugin) reportLocked(ctx context.Context) {
 		rep.Sessions = append(rep.Sessions, &pb.DaemonSession{
 			SessionId: s.id, Agent: "echo", Title: s.title, Launcher: "echo",
 			WorkspaceName: "Echo", HostStatus: s.status, LaunchedByBonfire: true, History: s.id,
+			BoardColumn: s.column,
 		})
 	}
 	p.notify(ctx, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: rep}})
@@ -155,6 +204,10 @@ func (p *plugin) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envel
 		return nil, nil
 	case *pb.Envelope_ResolveInteraction:
 		return nil, p.resolve(ctx, b.ResolveInteraction)
+	case *pb.Envelope_MoveCard:
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return nil, p.moveLocked(ctx, b.MoveCard)
 	case *pb.Envelope_ListLaunchers:
 		return &pb.Envelope{Body: &pb.Envelope_LauncherList{LauncherList: &pb.LauncherList{Launchers: p.info().Launchers}}}, nil
 	}
@@ -183,7 +236,7 @@ func (p *plugin) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 func (p *plugin) start(ctx context.Context, m *pb.StartSession) (*pb.Envelope, error) {
 	b := make([]byte, 4)
 	rand.Read(b)
-	s := &session{id: "echo:" + hex.EncodeToString(b), title: "Echo", status: pb.HostStatus_HOST_STATUS_IDLE}
+	s := &session{id: "echo:" + hex.EncodeToString(b), title: "Echo", column: colTodo, status: pb.HostStatus_HOST_STATUS_IDLE}
 	if t := strings.TrimSpace(m.GetPrompt()); t != "" {
 		s.title = cut(t, 40)
 	}
@@ -204,7 +257,7 @@ func (p *plugin) start(ctx context.Context, m *pb.StartSession) (*pb.Envelope, e
 // a question first.
 func (p *plugin) sayLocked(ctx context.Context, s *session, text string) {
 	s.items = append(s.items, &pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, TurnStart: true, TsMs: time.Now().UnixMilli()})
-	s.status = pb.HostStatus_HOST_STATUS_WORKING
+	s.status, s.column = pb.HostStatus_HOST_STATUS_WORKING, colDoing
 	p.reportLocked(ctx)
 	if strings.HasSuffix(strings.TrimSpace(text), "?") || strings.HasSuffix(strings.TrimSpace(text), "？") {
 		p.askLocked(ctx, s, text)
@@ -222,7 +275,7 @@ func (p *plugin) answerLocked(ctx context.Context, s *session, text string) {
 	it := item(pb.Role_ROLE_ASSISTANT, text)
 	it.TurnEnd = true
 	s.items = append(s.items, it)
-	s.status = pb.HostStatus_HOST_STATUS_DONE
+	s.status, s.column = pb.HostStatus_HOST_STATUS_DONE, colReview
 	p.reportLocked(ctx)
 }
 

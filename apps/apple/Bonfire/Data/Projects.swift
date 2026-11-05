@@ -11,6 +11,9 @@ struct HubSession: Identifiable, Equatable {
     var stale = false
     /// Where it runs can start a session (docs/protocol.md §11.11).
     var canStart = true
+    /// Its environment shows its sessions as a board (docs/protocol.md
+    /// §11.11): off the home page, on the board.
+    var onBoard = false
 
     var id: String { hubId + "|" + session.ref.key }
     var project: String { projectName(session) }

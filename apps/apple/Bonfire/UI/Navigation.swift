@@ -21,6 +21,18 @@ enum Route: Hashable {
     case solo
     /// The hubs' rules for the home page (docs/layout.md §11.5).
     case homeRules
+    /// A plugin's board (docs/layout.md §6): "machine/env" of a hub, and
+    /// the column to open on.
+    case board(hub: String, env: String, column: String?)
+    /// A machine's checklist (docs/protocol.md §5.8).
+    case setup(hub: String, machine: String)
+    /// Adding a machine or a device with a code from the hub (§9.7).
+    case addMachine(hub: String)
+    case addDevice(hub: String)
+
+    var isBoard: Bool {
+        if case .board = self { true } else { false }
+    }
 
     var isSession: Bool {
         switch self {
@@ -44,7 +56,8 @@ final class Navigator {
 
     /// Opens a page; another session in place of the one shown.
     func open(_ r: Route) {
-        if r.isSession && wide {
+        // A wide window's board takes the whole width; its cards open beside it.
+        if (r.isSession || r.isBoard) && wide {
             detail = r
         } else if r.isSession, path.last?.isSession == true {
             path[path.count - 1] = r
@@ -92,8 +105,8 @@ final class Navigator {
     /// Wide to narrow, the session goes on the stack; back, beside it.
     private func adapt() {
         if wide {
-            if let last = path.last, last.isSession { detail = last }
-            path.removeAll(where: \.isSession)
+            if let last = path.last, last.isSession || last.isBoard { detail = last }
+            path.removeAll { $0.isSession || $0.isBoard }
         } else if let d = detail {
             path.append(d)
             detail = nil
@@ -151,7 +164,9 @@ struct TabPage<Root: View>: View {
                     }
                 }
                 .navigationSplitViewStyle(.balanced)
-                .onChange(of: columns) { columns = .all }
+                // A board takes the list's room too (docs/layout.md §6).
+                .onChange(of: columns) { columns = wanted }
+                .onChange(of: nav.detail?.isBoard == true, initial: true) { columns = wanted }
             } else {
                 stack
             }
@@ -159,6 +174,8 @@ struct TabPage<Root: View>: View {
         .environment(nav)
         .onChange(of: wide, initial: true) { _, w in nav.wide = w }
     }
+
+    private var wanted: NavigationSplitViewVisibility { nav.detail?.isBoard == true ? .detailOnly : .all }
 
     private var stack: some View {
         // The tabs' sidebar has its own button; the split view's goes, on
@@ -195,13 +212,21 @@ struct TabPage<Root: View>: View {
             SoloView(hubs: hubs)
         case .homeRules:
             HomeRulesView(hubs: hubs)
+        case .board(let hubId, let env, let column):
+            BoardPage(hubs: hubs, hubId: hubId, envKey: env, column: column, wide: wide)
+        case .setup(let hubId, let machine):
+            SetupPage(hubs: hubs, hubId: hubId, machineId: machine)
+        case .addMachine(let hubId):
+            AddMachineView(hubs: hubs, hubId: hubId)
+        case .addDevice(let hubId):
+            AddDeviceView(hubs: hubs, hubId: hubId)
         }
     }
 }
 
 /// A session's page in a tab: on a phone it covers the tab bar, the box
 /// at the bottom of the screen.
-private struct SessionPage: View {
+struct SessionPage: View {
     let hubs: Hubs
     let hub: Hub
     let key: String
@@ -261,7 +286,7 @@ extension Hubs {
             let f = fleet(h)
             return f.sessions.values.filter { shows(h, machineID: $0.ref.machineID) }.map {
                 HubSession(hubId: h.id, session: $0, machine: f.machines[$0.ref.machineID]?.name ?? $0.ref.machineID, stale: h.isStale,
-                           canStart: f.caps($0).start)
+                           canStart: f.caps($0).start, onBoard: f.env(of: $0)?.showsBoard ?? false)
             }
         }
     }

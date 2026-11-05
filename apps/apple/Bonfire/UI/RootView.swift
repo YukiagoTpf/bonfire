@@ -77,16 +77,43 @@ struct RootView: View {
     @State private var startings = Startings()
     /// The window's, not a column's.
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The hub whose first machine is being added, on the app's first screen.
+    @State private var firstMachine: String?
+    /// Hubs whose first machine the user put off: not asked again.
+    @AppStorage("bonfire.firstMachine.later") private var later = ""
+
+    /// A hub that can add a machine from here when no hub has one.
+    private var needsFirstMachine: String? {
+        guard hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) else { return nil }
+        let off = Set(later.split(separator: ",").map(String.init))
+        return hubs.hubs.first { $0.canInvite && $0.fleetLoaded && !off.contains($0.id) }?.id
+    }
+
+    private func finishFirst(_ hubId: String, _ step: FirstStep) {
+        firstMachine = nil
+        switch step {
+        case .keeper: sheet = .keeper(project: nil)
+        case .session(let seed): sheet = .newSession(seed)
+        case .later: later = (later.split(separator: ",").map(String.init) + [hubId]).joined(separator: ",")
+        }
+    }
 
     var body: some View {
         Group {
             if hubs.hubs.isEmpty {
+                WelcomeView(hubs: hubs, incoming: inbox.kindle, onDone: { inbox.kindle = nil })
+            } else if let id = firstMachine, hubs.hub(id) != nil {
+                // The first machine, before the tabs (docs/layout.md §11.6).
                 NavigationStack {
-                    PairView(hubs: hubs, incoming: inbox.kindle, onDone: { inbox.kindle = nil })
+                    AddMachineView(hubs: hubs, hubId: id, first: true) { finishFirst(id, $0) }
                 }
+                .environment(Navigator())
             } else {
                 tabs
             }
+        }
+        .onChange(of: needsFirstMachine, initial: true) { _, id in
+            if firstMachine == nil, let id { firstMachine = id }
         }
         .sheet(item: $sheet) { s in
             switch s {

@@ -2,7 +2,7 @@ import Foundation
 
 /// A pairing link from a QR code: bonfire://kindle?hub=<url>&code=<code>,
 /// with &pin=sha256:<hex> for a self-signed hub.
-struct KindleLink: Equatable {
+struct KindleLink: Hashable {
     let hubURL: String
     let code: String
     var pin: String? = nil

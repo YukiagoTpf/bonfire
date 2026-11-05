@@ -162,6 +162,11 @@ enum DemoFleet {
                 $0.scopes = [.session]
             }
         }
+        // What bonfire doctor found: my-pc's Codex lacks its hooks.
+        f.envs["my-mac/native"]?.setup = setup(now: now)
+        f.envs["my-pc/native"]?.setup = setup(now: now, codexHooks: false)
+        board(&f, now: now)
+
         // A worker's card its leader is to answer: off the home page.
         f.interactions["i-team"] = .with {
             $0.id = "i-team"
@@ -171,6 +176,91 @@ enum DemoFleet {
             $0.handledBy = jp
             $0.permission = .with { $0.toolName = "Bash"; $0.summary = "go test ./parser/..." }
         }
+        return f
+    }
+
+    /// A checklist as bonfire doctor reports it (docs/protocol.md §5.8).
+    static func setup(now: Int64, codexHooks: Bool = true, codex: Bool = true) -> Bonfire_V1_SetupCheck {
+        .with {
+            $0.herdrVersion = "0.9.5"
+            $0.herdrOk = true
+            $0.agents = [
+                .with { $0.name = "claude"; $0.found = true; $0.version = "2.1.308"; $0.hooksOk = true },
+                .with { $0.name = "codex"; $0.found = codex; $0.version = codex ? "0.166.0" : ""; $0.hooksOk = codex && codexHooks },
+                .with { $0.name = "pi"; $0.found = false },
+            ]
+            if codex && !codexHooks { $0.notes = ["codex: herdr hooks outdated; fix: herdr integration install codex"] }
+            $0.checkedAtMs = now - 20 * 60_000
+        }
+    }
+
+    /// A plugin platform's board (docs/protocol.md §11.11): four columns,
+    /// about a hundred cards in five groups, three waiting on you.
+    static func board(_ f: inout Fleet, now: Int64) {
+        let env = "plugin:plaza"
+        f.envs["my-mac/\(env)"] = .with {
+            $0.machineID = "my-mac"
+            $0.envID = env
+            $0.name = "plaza"
+            $0.hostKind = "plaza"
+            $0.status = .online
+            $0.caps = ["send", "board"]
+            $0.board = .with {
+                $0.columns = [
+                    .with { $0.id = "todo"; $0.name = "待处理"; $0.droppable = true },
+                    .with { $0.id = "doing"; $0.name = "进行中" },
+                    .with { $0.id = "review"; $0.name = "待审"; $0.droppable = true },
+                    .with { $0.id = "done"; $0.name = "完成"; $0.terminal = true; $0.droppable = true; $0.confirm = true },
+                ]
+            }
+        }
+        let groups = ["基础设施", "支付", "搜索", "增长", "客服"]
+        let verbs = ["优化", "修复", "补测试：", "重构", "评估", "上线", "排查", "整理"]
+        let things = ["慢查询告警", "退款回调超时", "依赖升级", "推送限频", "优惠券叠加规则", "埋点缺失", "导出 CSV 乱码",
+                      "搜索联想词", "对账任务提速", "风控阈值", "订单超时关单", "支付渠道切换", "客服话术库"]
+        // 12 to do, 30 under way, 2 to review, the rest done.
+        let columns = Array(repeating: "todo", count: 12) + Array(repeating: "doing", count: 30)
+            + ["review", "review"] + Array(repeating: "done", count: 60)
+        for (i, col) in columns.enumerated() {
+            let goal = verbs[i % verbs.count] + things[(i * 5) % things.count]
+            let waits = col == "review" || i == 13
+            let s = SessionSummary.with {
+                $0.ref = .with { $0.machineID = "my-mac"; $0.envID = env; $0.sessionID = "plaza:\(1000 + i)" }
+                $0.agent = "claude"
+                $0.title = "PLAZA-\(1000 + i)"
+                $0.workspaceName = "plaza"
+                $0.group = groups[(i * 3) % groups.count]
+                $0.boardColumn = col
+                $0.state = waits ? .needsYou : col == "doing" ? .working : .idle
+                $0.attention = waits ? .waitingOnYou : col == "doing" ? .running : .quiet
+                $0.hostStatus = col == "doing" ? .working : .idle
+                $0.updatedAtMs = now - Int64((i * 37) % 600 + 3) * 60_000
+                $0.turnStartedAtMs = col == "doing" ? $0.updatedAtMs : 0
+                $0.brief = .with {
+                    $0.goal = goal
+                    if i == 12 { $0.now = "第 3/5 步：改阈值" }
+                    if waits { $0.ask = col == "review" ? "要你审：合到 main？" : "要你定：先关掉旧的告警吗？" }
+                }
+            }
+            f.sessions[s.ref.key] = s
+        }
+    }
+
+    /// The hub of BONFIRE_DEMO=nomachines once the first machine's command
+    /// ran: the machine, its herdr, and what doctor found.
+    static func joined(_ f: Fleet, name: String, now: Int64 = nowMs()) -> Fleet {
+        var f = f
+        let id = "m-" + name
+        f.machines[id] = .with { $0.machineID = id; $0.name = name; $0.online = true; $0.os = "darwin"; $0.daemonBuild = 290 }
+        f.envs[id + "/native"] = .with {
+            $0.machineID = id
+            $0.envID = "native"
+            $0.status = .online
+            $0.hostKind = "herdr"
+            $0.hostVersion = "0.9.5"
+            $0.setup = setup(now: now, codexHooks: false)
+        }
+        f.rev += 1
         return f
     }
 

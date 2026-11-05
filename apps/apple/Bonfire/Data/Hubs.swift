@@ -55,8 +55,13 @@ final class Hub: Identifiable {
         })
     }
 
+    /// A fleet came from the hub since the app started: an empty one is
+    /// then really empty, not yet to come (the first machine's page).
+    fileprivate(set) var fleetLoaded = false
+
     /// Takes an update of the fleet.
     fileprivate func apply(_ u: Bonfire_V1_FleetUpdate) {
+        fleetLoaded = true
         fleet = fleet.applying(u)
         if fleet.personas != personas { personas = fleet.personas }
     }
@@ -234,20 +239,26 @@ final class Hubs {
     init() {
         // Connected when the app comes to the foreground, not at launch in
         // the background (a notification's answer).
-        for a in AccountStore.load() { add(a, connect: false) }
         #if DEBUG
-        // Screenshots of the wall with made-up sessions (docs/layout.md §10):
+        // Screenshots with made-up sessions (docs/layout.md §11.6):
         // SIMCTL_CHILD_BONFIRE_DEMO=1 xcrun simctl launch …, on a build of
         // its own bundle id, so no real pairing is touched.
         // BONFIRE_DEMO=old: the same, as a hub before briefs and teams sends it.
-        if let mode = ProcessInfo.processInfo.environment["BONFIRE_DEMO"], mode == "1" || mode == "old" {
+        // BONFIRE_DEMO=unpaired: no hub at all; =nomachines: a hub without a
+        // machine, where one joins a few seconds after its command shows.
+        let mode = ProcessInfo.processInfo.environment["BONFIRE_DEMO"]
+        if mode == nil { for a in AccountStore.load() { add(a, connect: false) } }
+        if let mode, ["1", "old", "nomachines"].contains(mode) {
             let hub = Hub(account: HubAccount(url: "wss://hub.example.com", hubId: "demo", hubName: "Firelink",
                                               deviceId: "demo", role: "owner", token: ""),
-                          fleet: mode == "old" ? DemoFleet.old() : DemoFleet.make())
+                          fleet: mode == "old" ? DemoFleet.old() : mode == "nomachines" ? Fleet() : DemoFleet.make())
             hub.demo = true
             hub.demoTeams = mode != "old"
+            hub.fleetLoaded = true
             hubs.append(hub)
         }
+        #else
+        for a in AccountStore.load() { add(a, connect: false) }
         #endif
     }
 
@@ -458,6 +469,15 @@ extension Hub {
         return false
     }
 
+    /// Makes pairing codes for new machines and devices in the app
+    /// (docs/protocol.md §9.7): an owner's, on a hub that knows its address.
+    var canInvite: Bool {
+        guard account.role == "owner" else { return false }
+        if demo { return demoTeams }
+        if case .online(let w) = link.status { return w.capabilities.contains("invites") }
+        return false
+    }
+
     /// Mutes and archives here: owner or limited, on a hub that keeps them.
     var canFile: Bool { (account.role == "owner" || account.role == "limited") && hasBriefs }
 
@@ -563,6 +583,72 @@ extension Hubs {
     func setAttentionRules(_ hubId: String, _ rules: Bonfire_V1_AttentionRules) async -> String? {
         await ask(hubId, .with { $0.attentionRules = rules })
     }
+}
+
+// MARK: - Boards and invites (docs/protocol.md §9.7, §11.11)
+
+extension Hubs {
+    /// Moves a card to another column of its board. The hub's next update
+    /// puts it there, not this: the plugin says where it went.
+    func moveCard(_ hubId: String, key: String, to column: String) async -> String? {
+        await ask(hubId, .with { $0.moveCard = .with { $0.session = SessionRef(key: key); $0.column = column } }) {
+            $0.sessions[key]?.boardColumn = column
+            $0.sessions[key]?.updatedAtMs = nowMs()
+        }
+    }
+
+    /// A pairing code for a new machine or device, with what to do with it.
+    func createInvite(_ hubId: String, kind: Bonfire_V1_InviteKind, name: String,
+                      limited: Bool = false) async -> Result<Bonfire_V1_Invite, KeeperFailure> {
+        guard let h = hub(hubId) else { return .failure(KeeperFailure("没连上 Firelink")) }
+        #if DEBUG
+        if h.demo { return .success(demoInvite(h, kind: kind, name: name)) }
+        #endif
+        do {
+            let r = try await h.link.call(.with {
+                $0.createInvite = .with { $0.kind = kind; $0.name = name; $0.limited = limited }
+            })
+            guard case .invite(let inv)? = r.body else { return .failure(KeeperFailure("Firelink 没回话，再试一次")) }
+            return .success(inv)
+        } catch let e as HubError {
+            switch e.code {
+            case "disconnected": return .failure(KeeperFailure("没连上 Firelink"))
+            case "rate_limited": return .failure(KeeperFailure("10 分钟里建的码太多了，过几分钟再试"))
+            case "unsupported": return .failure(KeeperFailure("Firelink 的配置里没写 url，到 Firelink 上用 firelink kindle"))
+            case "forbidden": return .failure(KeeperFailure("只有 owner 设备能添加"))
+            default: return .failure(KeeperFailure(plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)))
+            }
+        } catch {
+            return .failure(KeeperFailure(plainReason(error) ?? "再试一次"))
+        }
+    }
+
+    #if DEBUG
+    /// The demo's code; a machine comes up a few seconds later, as if its
+    /// command had been run.
+    private func demoInvite(_ h: Hub, kind: Bonfire_V1_InviteKind, name: String) -> Bonfire_V1_Invite {
+        let code = "K7Q2-9XMP"
+        if kind == .machine {
+            Task { [weak h] in
+                try? await Task.sleep(for: .seconds(6))
+                guard let h else { return }
+                h.fleet = DemoFleet.joined(h.fleet, name: name)
+            }
+        }
+        return .with {
+            $0.code = code
+            $0.expiresAtMs = nowMs() + 10 * 60_000
+            if kind == .device {
+                $0.link = "bonfire://kindle?hub=wss://hub.example.com&code=\(code)"
+                $0.cli = "bonfire kindle -device https://hub.example.com \(code)"
+            } else {
+                $0.installSh = "curl -fsSL https://hub.example.com/v1/install/\(code) | sh"
+                $0.installPs1 = "[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex ((New-Object Net.WebClient).DownloadString('https://hub.example.com/v1/install/\(code).ps1'))"
+                $0.cli = "bonfire kindle https://hub.example.com \(code)"
+            }
+        }
+    }
+    #endif
 }
 
 struct KeeperFailure: Error, Equatable {

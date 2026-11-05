@@ -221,20 +221,35 @@ struct NoMachinesRow: View {
     let hubs: Hubs
 
     var body: some View {
-        if hubs.hubs.contains(where: { $0.status.isOnline }) {
-            AddMachineHint()
+        if let h = hubs.hubs.first(where: \.canInvite) {
+            AddMachineHint(hub: h)
+        } else if let h = hubs.hubs.first(where: { $0.status.isOnline }) {
+            AddMachineHint(hub: h)
         } else if hubs.hubs.contains(where: { if case .connecting = $0.status { true } else { false } }) {
             NoticeLine(kind: .progress, text: "正在连接 Firelink…").font(.subheadline)
         }
     }
 }
 
-/// How a computer joins a hub, with the hub's command to copy: the app
-/// cannot add one itself yet (docs/architecture.md §11).
+/// How a computer joins a hub: in the app, with a hub that makes codes
+/// (docs/protocol.md §9.7); else with the hub's command to copy.
 struct AddMachineHint: View {
+    let hub: Hub
     @State private var copied = 0
+    @Environment(Navigator.self) private var nav
 
     var body: some View {
+        if hub.canInvite {
+            Button { nav.open(.addMachine(hub: hub.id)) } label: {
+                NoticeLine(kind: .info, text: "还没有电脑，添加一台", goes: true).font(.subheadline).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        } else {
+            hint
+        }
+    }
+
+    private var hint: some View {
         NoticeLine(kind: .info, text: "在 Firelink 上运行 firelink kindle machine <名字>，再到电脑上运行它打出的命令，电脑就加进来了",
                    action: NoticeAction(label: "复制 Firelink 上的命令", symbol: copied > 0 ? "checkmark" : "doc.on.doc") {
                        UIPasteboard.general.string = "firelink kindle machine "

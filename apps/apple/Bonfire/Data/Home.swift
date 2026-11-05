@@ -124,6 +124,9 @@ struct HomeSections: Equatable {
     var solo: [HubSession] = []
     /// Sessions under each one, by HubSession.id of the parent.
     var children: [String: [HubSession]] = [:]
+    /// Cards on plugins' boards waiting on you: off the page, but counted
+    /// (docs/layout.md §6).
+    var boardWaiting = 0
 
     init(_ sessions: [HubSession]) {
         var leaderList: [HubSession] = []
@@ -133,6 +136,10 @@ struct HomeSections: Equatable {
         var keeperByProject: [String: HubSession] = [:]
         for s in sessions where s.running && !s.stale {
             let a = s.attention
+            if s.onBoard {
+                if a == .waitingOnYou { boardWaiting += 1 }
+                continue
+            }
             switch s.role {
             case .keeper:
                 // One a project; two hubs or machines: the busier, then the latest.
@@ -182,11 +189,11 @@ struct HomeSections: Equatable {
 
     var leaderCount: Int { leaders.reduce(0) { $0 + $1.leaders.count } }
     var waitingCount: Int {
-        keepers.filter(\.waitsOnYou).count + leaders.reduce(0) { $0 + $1.waiting } + waiting.count
+        keepers.filter(\.waitsOnYou).count + leaders.reduce(0) { $0 + $1.waiting } + waiting.count + boardWaiting
     }
 
     /// Nothing on the page but the solo row: "都在自己跑，没有等你的".
-    var isEmpty: Bool { keepers.isEmpty && leaders.isEmpty && waiting.isEmpty && fresh.isEmpty }
+    var isEmpty: Bool { keepers.isEmpty && leaders.isEmpty && waiting.isEmpty && fresh.isEmpty && boardWaiting == 0 }
 
     /// "2 个 Keeper · 4 个 Leader 在跑 · 1 件等你" (docs/ui-guidelines.md
     /// 11.8). Without teams, what the sessions on their own do.
@@ -232,7 +239,7 @@ struct SoloSections: Equatable {
     var quiet: [HubSession] = []
 
     init(_ sessions: [HubSession]) {
-        for s in listOrder(sessions) where s.running && !s.stale && s.role == .unspecified {
+        for s in listOrder(sessions) where s.running && !s.stale && s.role == .unspecified && !s.onBoard {
             switch s.attention {
             case .waitingOnYou: waiting.append(s)
             case .running: working.append(s)

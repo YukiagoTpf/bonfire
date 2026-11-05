@@ -8,6 +8,7 @@ struct MachinesView: View {
     let updates: Updates
 
     @Environment(\.appActions) private var actions
+    @Environment(Navigator.self) private var nav
     @AppStorage(AvatarMode.key) private var avatarMode = AvatarMode.task
     @State private var hold = FleetHold()
     @State private var removing: Hub?
@@ -45,7 +46,7 @@ struct MachinesView: View {
                     // A hub that answered with none: how to add one. One out of
                     // reach says so in its title (5.1, 5.6).
                     if g.machines.isEmpty && g.hub.status.isOnline && g.chained.isEmpty {
-                        AddMachineHint()
+                        AddMachineHint(hub: g.hub)
                     }
                     if let f = updateFailure, f.hubId == g.hub.id {
                         NoticeLine(kind: .error, text: f.text)
@@ -67,6 +68,13 @@ struct MachinesView: View {
                 .headerProminence(groups.count > 1 ? .increased : .standard)
             }
             Section("管理") {
+                // With a hub that makes codes in the app (docs/protocol.md §9.7);
+                // without, the hint in an empty hub's section says how.
+                let inviting = hubs.hubs.filter(\.canInvite)
+                if !inviting.isEmpty {
+                    addRow("添加电脑", symbol: "desktopcomputer.and.arrow.down", inviting) { .addMachine(hub: $0) }
+                    addRow("添加设备", symbol: "qrcode", inviting) { .addDevice(hub: $0) }
+                }
                 Button(action: actions.addHub) { Label("添加 Firelink", systemImage: "plus") }
                 Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
                 // What leaves the home page, on the hubs (docs/layout.md §11.5).
@@ -107,6 +115,21 @@ struct MachinesView: View {
             }
         } message: {
             Text("这台设备不再连它，也不再收它的通知；要再用得重新配对")
+        }
+    }
+
+    /// One hub: the page; several: which hub first.
+    @ViewBuilder private func addRow(_ title: String, symbol: String, _ hubs: [Hub], route: @escaping (String) -> Route) -> some View {
+        if hubs.count == 1, let h = hubs.first {
+            NavigationLink(value: route(h.id)) { Label(title, systemImage: symbol) }
+        } else {
+            Menu {
+                ForEach(hubs) { h in
+                    Button(h.name) { nav.path.append(route(h.id)) }
+                }
+            } label: {
+                Label(title, systemImage: symbol)
+            }
         }
     }
 
@@ -223,7 +246,8 @@ private struct MachineItem: View {
 
     var body: some View {
         NavigationLink(value: Route.machine(hub: hub.id, machine: machine.machineID)) {
-            MachineRow(machine: machine, envs: fleet.envs(of: machine.machineID), sessions: sessions, stale: hub.isStale)
+            MachineRow(machine: machine, envs: fleet.envs(of: machine.machineID), sessions: sessions, stale: hub.isStale,
+                       problems: fleet.setup(of: machine.machineID)?.problems ?? 0)
         }
         .contextMenu {
             Text(machine.buildLine)
@@ -269,6 +293,8 @@ private struct MachineRow: View {
     let sessions: [HubSession]
     /// Its hub is out of reach: how it is now is not known (F16).
     let stale: Bool
+    /// Items of its checklist that need a fix (docs/protocol.md §5.8).
+    var problems = 0
 
     var body: some View {
         let m = machine
@@ -289,6 +315,11 @@ private struct MachineRow: View {
                     }
                 }
                 Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                if problems > 0 && !stale {
+                    // Inline, as large as the words (ui-guidelines 7.4).
+                    (Text(Image(systemName: "exclamationmark.triangle.fill")).foregroundStyle(Color.warning) + Text(" \(problems) 项没就绪"))
+                        .font(.subheadline)
+                }
                 if on {
                     let tags = envs.compactMap(envTag)
                     if !tags.isEmpty {
@@ -340,6 +371,7 @@ struct MachinePage: View {
     let machineId: String
 
     @Environment(\.appActions) private var actions
+    @Environment(Navigator.self) private var nav
     @State private var hold = FleetHold()
     @State private var updateNote: String?
     @State private var updating = false
@@ -374,6 +406,20 @@ struct MachinePage: View {
                 .frame(maxWidth: .infinity)
             }
             .listRowBackground(Color.clear)
+            // What its doctor found, under its name (docs/protocol.md §5.8).
+            if let setup = fleet.setup(of: m.machineID), !stale {
+                Section {
+                    Button { nav.open(.setup(hub: hub.id, machine: m.machineID)) } label: {
+                        let n = setup.problems
+                        if n > 0 {
+                            NoticeLine(kind: .warning, text: "\(n) 项没就绪", goes: true).contentShape(.rect)
+                        } else {
+                            NoticeLine(kind: .success, text: "herdr 和 agent 都就绪了", goes: true).contentShape(.rect)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             if let new = actions.newSession, let seed = startSeed(hub, fleet, m) {
                 Section {
                     Button("在这台电脑上新建会话", systemImage: "plus") { new(seed) }
@@ -393,6 +439,21 @@ struct MachinePage: View {
                 ForEach(envs, id: \.envID) { e in
                     LabeledContent(envName(e)) {
                         Text([envStatus(e), e.hostVersion].filter { !$0.isEmpty }.joined(separator: " · "))
+                    }
+                    // A plugin's board, under it (docs/layout.md §6).
+                    if e.showsBoard, let b = hubs.boards(hold.fleet).first(where: { $0.hubId == hub.id && $0.envKey == m.machineID + "/" + e.envID }) {
+                        Button { nav.open(b.route) } label: {
+                            HStack {
+                                Label("看板", systemImage: "rectangle.split.3x1")
+                                Spacer()
+                                Text(b.waiting > 0 ? "\(b.waiting) 件等你" : "\(b.total) 件").foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.leading, 16)
                     }
                 }
             } header: {

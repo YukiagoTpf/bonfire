@@ -126,7 +126,7 @@ struct PairView: View {
 }
 
 /// The camera, reading QR codes.
-private struct Scanner: UIViewControllerRepresentable {
+struct Scanner: UIViewControllerRepresentable {
     let onCode: (String) -> Void
 
     static var available: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }

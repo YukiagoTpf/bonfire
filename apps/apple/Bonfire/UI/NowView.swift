@@ -27,9 +27,10 @@ struct NowView: View {
     var body: some View {
         let listed = hubs.listed(hold.fleet)
         let home = HomeSections(listed)
+        let boards = hubs.boards(hold.fleet)
         Group {
             // A wide window: the projects as a tree beside the session (§11.5).
-            if nav.wide { tree(home) } else { cards(home) }
+            if nav.wide { tree(home, boards) } else { cards(home, boards) }
         }
         .contentMargins(.top, 4, for: .scrollContent)
         .animation(.smooth, value: home.shape)
@@ -49,7 +50,7 @@ struct NowView: View {
 
     // MARK: - Cards (a phone)
 
-    private func cards(_ home: HomeSections) -> some View {
+    private func cards(_ home: HomeSections, _ boards: [BoardEntry]) -> some View {
         List {
             notices
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
@@ -62,6 +63,7 @@ struct NowView: View {
                     header("等你", count: home.waiting.count)
                 }
             }
+            waitingBoards(boards)
             if !home.keepers.isEmpty {
                 Section {
                     // One card, a row each (the design's): the swipe is the menu's.
@@ -100,13 +102,16 @@ struct NowView: View {
             if home.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) {
                 Section { quiet }.listRowBackground(Color.clear)
             }
-            if !home.solo.isEmpty || !home.fresh.isEmpty {
+            if !home.solo.isEmpty || !home.fresh.isEmpty || boards.contains(where: { $0.waiting == 0 }) {
                 Section {
-                    NavigationLink(value: Route.solo) {
-                        Text("独行 · \(home.solo.count + home.fresh.count) 个会话")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .frame(minHeight: 32)
+                    if !home.solo.isEmpty || !home.fresh.isEmpty {
+                        NavigationLink(value: Route.solo) {
+                            Text("独行 · \(home.solo.count + home.fresh.count) 个会话")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .frame(minHeight: 32)
+                        }
                     }
+                    ForEach(boards.filter { $0.waiting == 0 }) { BoardEntryRow(entry: $0) }
                 }
             }
         }
@@ -119,7 +124,7 @@ struct NowView: View {
 
     /// Projects → Keeper → leaders at work (their workers fold under them),
     /// a row each; the brief and the team are the session page's, beside.
-    private func tree(_ home: HomeSections) -> some View {
+    private func tree(_ home: HomeSections, _ boards: [BoardEntry]) -> some View {
         List {
             notices
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
@@ -132,6 +137,7 @@ struct NowView: View {
                     header("等你", count: home.waiting.count)
                 }
             }
+            waitingBoards(boards)
             ForEach(HomeTree.projects(home), id: \.self) { p in
                 Section {
                     if let k = home.keepers.first(where: { $0.project == p }) {
@@ -165,11 +171,14 @@ struct NowView: View {
             if home.isEmpty && hubs.hubs.contains(where: { !$0.fleet.machines.isEmpty }) {
                 Section { quiet }.listRowBackground(Color.clear)
             }
-            if !home.solo.isEmpty || !home.fresh.isEmpty {
+            if !home.solo.isEmpty || !home.fresh.isEmpty || boards.contains(where: { $0.waiting == 0 }) {
                 Section {
-                    NavigationLink(value: Route.solo) {
-                        Text("独行 · \(home.solo.count + home.fresh.count) 个会话").font(.subheadline).foregroundStyle(.secondary)
+                    if !home.solo.isEmpty || !home.fresh.isEmpty {
+                        NavigationLink(value: Route.solo) {
+                            Text("独行 · \(home.solo.count + home.fresh.count) 个会话").font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
+                    ForEach(boards.filter { $0.waiting == 0 }) { BoardEntryRow(entry: $0) }
                 }
             }
         }
@@ -177,6 +186,20 @@ struct NowView: View {
     }
 
     private func route(_ s: HubSession) -> Route { .session(hub: s.hubId, key: s.session.ref.key) }
+
+    /// A board with cards waiting on you: one line under them, "plaza：3 件等你 ›",
+    /// its bar red as theirs (docs/layout.md §6).
+    @ViewBuilder private func waitingBoards(_ boards: [BoardEntry]) -> some View {
+        let waiting = boards.filter { $0.waiting > 0 }
+        if !waiting.isEmpty {
+            Section {
+                ForEach(waiting) { b in
+                    BoardEntryRow(entry: b)
+                        .listRowBackground(BriefBackground(waits: true, open: nav.detail == b.route))
+                }
+            }
+        }
+    }
 
     /// A row of the tree: a face, a name, and the state's dot (word for
     /// VoiceOver: StateDot's label).

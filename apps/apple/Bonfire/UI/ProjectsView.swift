@@ -252,6 +252,14 @@ struct ProjectPage: View {
             Section { header(project) }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            // A platform's board, on top: its cards are its sessions (docs/layout.md §6).
+            let boardIDs = Set(project.sessions.filter(\.onBoard).map { $0.hubId + "|" + $0.session.ref.machineID + "/" + $0.session.ref.envID })
+            let boards = hubs.boards(hold.fleet).filter { boardIDs.contains($0.id) }
+            if !boards.isEmpty {
+                Section {
+                    ForEach(boards) { BoardEntryRow(entry: $0) }
+                }
+            }
             // Its keeper first, or the way to one (docs/layout.md §11.4).
             if let k = home.keepers.first {
                 Section {

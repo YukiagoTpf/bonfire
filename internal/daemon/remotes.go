@@ -430,6 +430,9 @@ func (r *remoteEnv) notify(ctx context.Context, ev *pb.Envelope) {
 // HandleRequest answers the process's hello with the hub's cursors for its
 // environment.
 func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if req.GetTeamRequest() != nil {
+		return r.forwardTeam(ctx, req)
+	}
 	hello := req.GetDaemonHello()
 	if hello == nil {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")

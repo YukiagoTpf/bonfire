@@ -34,6 +34,8 @@ type Config struct {
 	// (docs/architecture.md §5.7). Only this file adds them; the hub
 	// cannot.
 	Plugins []Plugin `toml:"plugins"`
+	// Limits on agent teams started here (docs/architecture.md §5.8).
+	Team TeamConfig `toml:"team"`
 }
 
 // Avatars is how sessions get their pictures (docs/layout.md §5).

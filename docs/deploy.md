@@ -206,6 +206,13 @@ allowed_dirs = ["/home/me/project"]   # 新会话只能开在这些目录下面
 disable_send = true                   # 手机不能往 agent 里打字：发消息、按键、改模型和模式、重来、排队和后台任务的操作都拒绝
 disable_port_forward = true           # 手机不能经 hub 连这台电脑上只听本机的端口
 
+[team]                                # Agent 队伍（architecture.md 第 5.8 节），下面是默认值
+disable = false                       # true：不能用 bonfire team，hub 也不能在这里开 Keeper、Leader、Worker
+max_workers = 6                       # 这台电脑上同时最多几个 Worker
+max_workers_per_leader = 4            # 每个 Leader 同时最多几个 Worker
+max_spawns_per_day = 40               # 一天最多开几个 Leader 和 Worker（Keeper 不算）
+allow_worker_spawn = false            # Worker 能不能再开 Worker
+
 [avatars]
 pick_emoji = false                    # 不用这台电脑上的 Claude 给会话挑任务 emoji
 repo_avatars = false                  # 不给项目找仓库头像（不跑 git、不连 GitHub/GitLab）
@@ -232,6 +239,7 @@ command = ["/home/me/bin/echo-plugin"]
 - 要靠这些挡住被攻破的 hub，必须同时写 `auto_update = false`：开着自动更新，hub 能直接换掉程序。
 - **任务 emoji**（`protocol.md` 第 5.2 节）：默认开。会话有了标题以后，daemon 用这台电脑上的 Claude Code（`claude -p`，小模型 haiku）问一次配哪个 emoji：每个标题一次，一小时最多 20 次，用的是 Claude Code 在这台电脑上的账号或网关。Codex、Pi 会话的标题和第一句话也会这样发给 Claude。没装 Claude Code 的电脑不挑。不想要就写 `pick_emoji = false`。
 - **仓库头像**（`protocol.md` 第 5.4 节）：默认开。daemon 在会话目录的 git 仓库里找图标，找不到就不带登录地问 GitHub、GitLab、Gitea 要项目或主人的头像，一个目录一天问一次。会把仓库地址（`github.com/owner/name`）报给 hub。不想要就写 `repo_avatars = false`。
+- **Agent 队伍**：`[team]` 由开 agent 的这台电脑查，hub 放宽不了。超了 `spawn` 报错，原因写给 agent 看。目录限制同 `[policy] allowed_dirs`。计数和队伍窗格记在 `~/.bonfire/team.json`，一天按本机时间算。
 - `herdr_socket`、`herdr_path`：herdr 的 socket 或程序不在默认位置时写。
 
 ## 3. Android App

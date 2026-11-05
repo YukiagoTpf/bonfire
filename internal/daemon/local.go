@@ -18,6 +18,8 @@ type LocalServer struct {
 	ln  net.Listener
 	// `bonfire warp`; nil answers nothing.
 	warp func(ctx context.Context, target string) WarpResponse
+	// `bonfire team`; nil answers nothing.
+	team func(ctx context.Context, req TeamLocalRequest) TeamLocalResponse
 	// `bonfire update`; nil when not paired.
 	update func(ctx context.Context) (string, error)
 
@@ -84,6 +86,16 @@ func (s *LocalServer) handle(ctx context.Context, c net.Conn) {
 			if err != nil {
 				resp.Error = err.Error()
 			}
+		}
+		writeJSON(c, resp)
+		return
+	}
+	if req.Kind == "team" {
+		var t TeamLocalRequest
+		json.Unmarshal(line, &t)
+		resp := TeamLocalResponse{Error: "not available"}
+		if s.team != nil {
+			resp = s.team(ctx, t)
 		}
 		writeJSON(c, resp)
 		return

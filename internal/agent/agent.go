@@ -337,6 +337,11 @@ type LaunchRequest struct {
 	// For this session only (docs/features.md §3.11); empty: the agent's
 	// own setting. Model is a label from NewSessionModels.
 	Model, Effort, PermissionMode string
+	// Instructions to add to the agent's system prompt (an agent team's
+	// keeper or leader, docs/architecture.md §5.8). An adapter that passes
+	// them sets LaunchSpec.TookSystemPrompt; otherwise the daemon puts them
+	// before the first message.
+	SystemPrompt string
 }
 
 // NewSessionModels is implemented by agents that can list the models a new
@@ -371,4 +376,6 @@ type LaunchSpec struct {
 	// Commands to type once the agent's prompt box is up, before the first
 	// message: settings with no launch argument (Codex's effort).
 	AfterStart []string
+	// The command carries LaunchRequest.SystemPrompt.
+	TookSystemPrompt bool
 }

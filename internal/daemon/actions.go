@@ -49,6 +49,8 @@ type Actions struct {
 	typing map[string]*sync.Mutex
 	// What was typed into each session lately (queue.go).
 	typedTexts map[string][]typedText
+	// Launch tokens and agent teams' panes (team.go).
+	team *teamState
 }
 
 type sentMsg struct {
@@ -67,7 +69,11 @@ func NewActions(env *Env, cfg *Config, adapters []agent.Adapter, stateDir, hookC
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}, typing: map[string]*sync.Mutex{}}
+	teamPath := ""
+	if stateDir != "" {
+		teamPath = filepath.Join(stateDir, teamFile)
+	}
+	return &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}, typing: map[string]*sync.Mutex{}, team: loadTeamState(teamPath)}
 }
 
 func refused(r pb.Refusal, msg string) error {
@@ -420,11 +426,16 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 			return sum, err
 		}
 	}
+	if err := a.checkTeam(ctx, m); err != nil {
+		return nil, err
+	}
+	guide := teamGuide(m.GetRole())
 	spec, err := ad.Launch(agent.LaunchRequest{
 		Launcher: l, SessionID: newUUID(), ResumeSessionID: resume,
 		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
 		Inbox: a.env.files.InboxRoot(), ShareCommand: strings.TrimSuffix(a.hookCmd, " hook") + " share",
 		Model: m.GetModel(), Effort: m.GetEffort(), PermissionMode: m.GetPermissionMode(),
+		SystemPrompt: guide,
 	})
 	if err != nil {
 		return nil, err
@@ -436,7 +447,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		env[k] = v
 	}
 
-	paneID, err := a.openTab(ctx, cwd, m.GetWorkspace(), env)
+	paneID, err := a.openPane(ctx, cwd, m, env)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +463,11 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		a.env.expectPane(paneID, l.Name)
 	}
 	a.env.Kick()
-	if p, atts := m.GetPrompt(), m.GetAttachments(); p != "" || len(atts) > 0 || len(spec.AfterStart) > 0 {
+	prompt := m.GetPrompt()
+	if !spec.TookSystemPrompt {
+		prompt = withGuide(guide, prompt)
+	}
+	if p, atts := prompt, m.GetAttachments(); p != "" || len(atts) > 0 || len(spec.AfterStart) > 0 {
 		go a.firstPrompt(context.WithoutCancel(ctx), sid, paneID, spec.AfterStart, p, atts)
 	}
 	return &pb.SessionSummary{

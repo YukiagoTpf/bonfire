@@ -410,7 +410,15 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | 页签里 | Leader 占左半；它的 Worker 在同一个页签里分屏，右边上下排，超过 4 个排两列；窗格标题是 Worker 的任务 |
 | 熄火 | Worker 先结束，Leader 的页签整个关掉；会话记录还在，App 里能看、能恢复 |
 
-- 用 herdr 的 `tab.create`、`tab.move`（Keeper 保持在第 1 个）、`pane.split`、`layout.apply`、`pane.rename`、`tab.close`。
+- 用 herdr 的 `tab.create`、`tab.move`（Keeper 保持在第 1 个）、`pane.split`、`pane.rename`、`layout.export` 和 `layout.set_split_ratio`（调比例）、`tab.close`。
+- 不用 `layout.apply`：它是新建一个页签再关掉旧的，页签里正在跑的进程会没了。
+- Worker 怎么摆（`internal/daemon/layout.go`）：
+  - 第 1 个：Leader 窗格向右分；
+  - 第 2–4 个：最后一个 Worker 向下分；
+  - 再多：最大的那个 Worker（一样大取最早的）宽就向右分、窄就向下分，于是排成两列；
+  - 每开一个、每结束一个（`EndSession` 带 `close_pane`）都重调一次比例：Leader 占一半，Worker 均分剩下的。
+- 项目工作区按名字找（`StartSession.workspace`，空就用目录名），没有就新建；新建的工作区第 1 个页签直接改名。已经有工作区时，Keeper 新开页签「Keeper」再挪到第 1 个，Leader 的页签挪到 Keeper 和别的 Leader 后面。
+- daemon 记在 `~/.bonfire/team.json`：哪个窗格是谁、`BONFIRE_LAUNCH` 在哪个窗格、今天开了几个。
 - 用户自己在这个工作区开的页签不动，排在 Leader 后面。
 - 用户在电脑上切到那个页签、在窗格里打字就是接手；App 里那个会话显示电脑上有人在用（第 9.1 节）。
 
@@ -442,7 +450,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **教 agent 当 Keeper 和 Leader**：
 
-- Bonfire 带两份说明（`integrations/team/`）：Keeper 的、Leader 的。daemon 开 Keeper、Leader 时，把对应的说明作为附加的系统提示给 agent（Claude `--append-system-prompt`，Codex 写进首条消息前面），说清：怎么拆事、每个 Worker 开自己的 git worktree、怎么 `wait`、怎么验收合并、什么时候求助、做完 `done`。
+- Bonfire 带两份说明（`integrations/team/`）：Keeper 的、Leader 的。daemon 开 Keeper、Leader 时，把对应的说明作为附加的系统提示给 agent（Claude `--append-system-prompt`，Codex、Pi 写进首条消息前面；说明打进了 bonfire 程序），说清：怎么拆事、每个 Worker 开自己的 git worktree、怎么 `wait`、怎么验收合并、什么时候求助、做完 `done`。
 - Keeper 的长期记忆放在项目里 `.bonfire/keeper.md`，项目自己决定提不提交。
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker；到了本机上限，`spawn` 报错，Leader 自己求助。
@@ -1122,6 +1130,7 @@ internal/sysproc/             子进程不弹黑框（Windows）
 internal/version/             版本号和 build 号
 deploy/firelink/              systemd 单元、配置示例
 examples/echo-plugin/         插件的示例（第 5.7 节）
+integrations/team/            给 Keeper、Leader 的说明（第 5.8 节），打进 bonfire 程序
 apps/android/                 Compose
 apps/apple/                   SwiftUI（iOS、iPadOS），用 XcodeGen 生成工程
   Bonfire/                    App

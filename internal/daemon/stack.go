@@ -122,6 +122,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 		time.Sleep(time.Second)
 	}
 	s.local.warp = s.actions.Warp
+	s.local.team = s.actions.Team
 	log.Info("environment ready", "env", id, "herdr", sock)
 	return s, nil
 }
@@ -228,7 +229,7 @@ func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelo
 	case *pb.Envelope_Compact:
 		return nil, s.actions.Compact(ctx, b.Compact)
 	case *pb.Envelope_EndSession:
-		return nil, s.actions.EndSession(ctx, b.EndSession)
+		return nil, s.actions.EndTeamSession(ctx, b.EndSession)
 	case *pb.Envelope_FocusSession:
 		return nil, s.actions.FocusSession(ctx, b.FocusSession)
 	case *pb.Envelope_TunnelOpen:

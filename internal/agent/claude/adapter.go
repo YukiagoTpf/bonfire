@@ -99,8 +99,16 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	if req.Inbox != "" {
 		argv = append(argv, "--add-dir", req.Inbox)
 	}
+	var extra []string
 	if req.ShareCommand != "" {
-		argv = append(argv, "--append-system-prompt", agent.ShareHint(req.ShareCommand))
+		extra = append(extra, agent.ShareHint(req.ShareCommand))
+	}
+	if req.SystemPrompt != "" {
+		extra = append(extra, req.SystemPrompt)
+		spec.TookSystemPrompt = true
+	}
+	if len(extra) > 0 {
+		argv = append(argv, "--append-system-prompt", strings.Join(extra, "\n\n"))
 	}
 	if req.Model != "" {
 		argv = append(argv, "--model", req.Model)

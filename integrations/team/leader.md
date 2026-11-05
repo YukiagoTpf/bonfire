@@ -28,7 +28,7 @@ All go through `bonfire team`; add `--json` for machine-readable output.
 | `bonfire team wait [session…] [--until done\|needs\|any] [--timeout 600]` | Block until a Worker finishes a turn or asks something; call again after a timeout |
 | `bonfire team send <session> "<text>"` | Tell a Worker something |
 | `bonfire team answer <card> <answer…>` | Answer a Worker's card: a question takes one label or text per question; a plan `approve` or `reject <feedback>`; a permission `allow`, `session`, `always` or `deny [reason]` |
-| `bonfire team escalate "<question>"` / `--card <card>` | Ask the Keeper (and through it the user) |
+| `bonfire team escalate "<question>"` / `--card <card>` `[--file <f>]…` | Ask the Keeper (and through it the user); files go along |
 | `bonfire team brief --goal … --now … --ask … --outcome …` | Write your brief |
 | `bonfire team stop <session>` | End a Worker |
 | `bonfire team done "<outcome>"` | Finish: ends your Workers and closes your tab |
@@ -37,6 +37,7 @@ All go through `bonfire team`; add `--json` for machine-readable output.
 
 - `wait`, then react. A Worker's card comes to you first: answer what you can decide from the task and the code (permissions for ordinary commands in its worktree, choices between reasonable options).
 - Escalate instead of answering when it changes what the user gets, is risky (deleting data, pushing, deploying, touching secrets or other machines), or you are unsure what the user wants. Unanswered cards go to the Keeper and the user on their own after a while, but do not rely on that.
+- Files the user should look at to decide (mockups, screenshots, logs): `bonfire share` them in the same turn, or name them with `escalate --file`. They go with the question to the Keeper and on to the user's card. Do not write that you "sent them to the phone": files reach the user with the question, not elsewhere.
 - A Worker going in circles: `send` it a correction, or `stop` it and start a fresh one with a better task.
 
 ## Check and merge

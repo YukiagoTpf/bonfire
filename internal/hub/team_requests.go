@@ -129,10 +129,13 @@ func (h *Hub) teamAnswer(caller string, op *pb.TeamAnswer) (*pb.TeamReply, error
 	}
 	c := h.sessions[caller].sum
 	dev := &Device{ID: "team", Name: titleWord(roleName(c.Role)) + " " + memberName(c)}
+	wk, pk := sessionKey(ws.sum.Ref), sessionKey(ws.sum.GetParent())
 	h.mu.Unlock()
 	if err := h.resolve(dev, &pb.ResolveInteraction{InteractionId: op.InteractionId, Resolution: op.Resolution}); err != nil {
 		return nil, err
 	}
+	h.dropRelay(caller, wk)
+	h.dropRelay(caller, pk)
 	return h.replyAbout(it.ix.Session, "answered %s")
 }
 
@@ -180,6 +183,7 @@ func (h *Hub) teamEscalate(caller string, op *pb.TeamEscalate) (*pb.TeamReply, e
 	now := h.now()
 	up := h.liveLocked(c.sum.Parent)
 	name := memberName(c.sum)
+	files := mergeFiles(op.Attachments, h.sharedNowLocked(c, now))
 	if op.InteractionId != "" {
 		it := h.ixs[op.InteractionId]
 		if it == nil || it.ix.State != pb.InteractionState_INTERACTION_STATE_PENDING {
@@ -194,6 +198,14 @@ func (h *Hub) teamEscalate(caller string, op *pb.TeamEscalate) (*pb.TeamReply, e
 			text = fmt.Sprintf("%s 求助：%s", name, text)
 		}
 		changed := h.passUpLocked(it.ix, c.sum.Ref, text, now)
+		switch {
+		case up != nil && len(files) > 0:
+			h.relayLocked(sessionKey(up.sum.Ref), c.sum.Ref, files)
+		case up == nil && c.sum.Escalation != nil:
+			h.withFilesLocked(c, c.sum.Escalation, files, func(from string) bool {
+				return from == sessionKey(it.ix.Session) || from == sessionKey(h.sessions[sessionKey(it.ix.Session)].sum.GetParent())
+			})
+		}
 		h.publishLocked(changed, nil)
 		h.mu.Unlock()
 		if up != nil {
@@ -208,17 +220,123 @@ func (h *Hub) teamEscalate(caller string, op *pb.TeamEscalate) (*pb.TeamReply, e
 	if up != nil {
 		uref := cloneRef(up.sum.Ref)
 		upName := memberName(up.sum)
+		uk := sessionKey(uref)
+		var with string
+		if len(files) > 0 {
+			h.relayLocked(uk, c.sum.Ref, files)
+			with = fmt.Sprintf("附件：%s，转给用户时会自动带上。", fileNames(files))
+		}
 		h.mu.Unlock()
-		msg := fmt.Sprintf("%s %s 求助：%s（回答用 bonfire team send %s …）", titleWord(roleName(c.sum.Role)), name, text, c.sum.Ref.SessionId)
+		msg := fmt.Sprintf("%s %s 求助：%s%s（回答用 bonfire team send %s …）", titleWord(roleName(c.sum.Role)), name, text, with, c.sum.Ref.SessionId)
 		if _, err := h.sendMessage(&pb.SendMessage{Session: uref, Text: msg}); err != nil {
 			return nil, err
 		}
 		return &pb.TeamReply{Message: "asked " + upName}, nil
 	}
-	c.sum.Escalation = &pb.Escalation{Text: text, From: cloneRef(c.sum.Ref), AtMs: now.UnixMilli()}
+	e := &pb.Escalation{Text: text, From: cloneRef(c.sum.Ref), AtMs: now.UnixMilli()}
+	if h.withFilesLocked(c, e, files, func(string) bool { return true }) {
+		// A keeper passing a leader's question on: who asked comes along.
+		e.From = cloneRef(e.FilesFrom)
+	}
+	c.sum.Escalation = e
 	h.publishLocked([]proto.Message{c.sum}, nil)
 	h.mu.Unlock()
 	return &pb.TeamReply{Message: "asked the user"}, nil
+}
+
+// relayLocked remembers a question's files for the keeper (or leader) it
+// went to, replacing an earlier one from the same asker.
+func (h *Hub) relayLocked(to string, from *pb.SessionRef, files []*pb.Attachment) {
+	fk := sessionKey(from)
+	q := slices.DeleteFunc(h.team.relay[to], func(r relayed) bool { return sessionKey(r.from) == fk })
+	h.team.relay[to] = append(q, relayed{from: cloneRef(from), files: files})
+}
+
+// withFilesLocked puts files on the escalation a session hands to the
+// user: those of the newest question it got from a running team member
+// that match (which it then no longer holds), and its own. Reports
+// whether a held one was used; files_from is then that member.
+func (h *Hub) withFilesLocked(c *session, e *pb.Escalation, own []*pb.Attachment, match func(from string) bool) bool {
+	ck := sessionKey(c.sum.Ref)
+	q := h.team.relay[ck]
+	for i := len(q) - 1; i >= 0; i-- {
+		r := q[i]
+		if h.liveLocked(r.from) == nil || !match(sessionKey(r.from)) {
+			continue
+		}
+		h.team.relay[ck] = slices.Delete(slices.Clone(q), i, i+1)
+		e.FilesFrom = cloneRef(r.from)
+		// The asker's own files are on its machine, so they only join
+		// when the one it came from is on the same one.
+		e.Attachments = r.files
+		if sameEnv(r.from, c.sum.Ref) {
+			e.Attachments = mergeFiles(r.files, own)
+		}
+		return true
+	}
+	if len(own) > 0 {
+		e.Attachments, e.FilesFrom = own, cloneRef(c.sum.Ref)
+	}
+	return false
+}
+
+// dropRelay forgets the question with files a session got from one of its
+// team, once it wrote to that one: it answered itself.
+func (h *Hub) dropRelay(skey, from string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.team.relay[skey] = slices.DeleteFunc(h.team.relay[skey], func(r relayed) bool { return sessionKey(r.from) == from })
+	if len(h.team.relay[skey]) == 0 {
+		delete(h.team.relay, skey)
+	}
+}
+
+// sharedNowLocked lists the files a session sent with `bonfire share` in
+// the turn it is in (or ended a moment ago), as Turn.shared has them.
+func (h *Hub) sharedNowLocked(s *session, now time.Time) []*pb.Attachment {
+	if s.fold == nil || s.fold.cur == nil {
+		return nil
+	}
+	t := s.fold.cur
+	if t.State != pb.TurnState_TURN_STATE_RUNNING && now.UnixMilli()-t.EndedAtMs > sharedNowGrace.Milliseconds() {
+		return nil
+	}
+	return t.Shared
+}
+
+// sharedNowGrace is how long after a turn ended its shared files still go
+// with an escalate: the transcript can reach the hub after the command.
+const sharedNowGrace = time.Minute
+
+// mergeFiles joins lists of files, each once (by blob id), without the
+// seqs that place them in a turn.
+func mergeFiles(lists ...[]*pb.Attachment) []*pb.Attachment {
+	var out []*pb.Attachment
+	seen := map[string]bool{}
+	for _, l := range lists {
+		for _, a := range l {
+			if a.GetBlobId() == "" || seen[a.BlobId] {
+				continue
+			}
+			seen[a.BlobId] = true
+			c := proto.Clone(a).(*pb.Attachment)
+			c.Seq = 0
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func fileNames(files []*pb.Attachment) string {
+	names := make([]string, len(files))
+	for i, a := range files {
+		names[i] = a.Name
+	}
+	return strings.Join(names, "、")
+}
+
+func sameEnv(a, b *pb.SessionRef) bool {
+	return a.GetMachineId() == b.GetMachineId() && a.GetEnvId() == b.GetEnvId()
 }
 
 // endSession ends a team member and closes its pane.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -49,6 +50,21 @@ func TestTeamArgs(t *testing.T) {
 	}
 	if _, err := buildTeam(t, "escalate", "-card", "ix1", "and", "words"); err == nil {
 		t.Fatal("a question or a card, not both")
+	}
+	t.Setenv("BONFIRE_HOME", t.TempDir())
+	f := filepath.Join(t.TempDir(), "plan.html")
+	if err := os.WriteFile(f, []byte("<p>plan</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req, err = buildTeam(t, "escalate", "-file", f, "which", "plan?", "-file", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := req.GetEscalate(); e.Text != "which plan?" || len(e.Attachments) != 2 || e.Attachments[0].Name != "plan.html" || e.Attachments[0].BlobId == "" {
+		t.Fatalf("escalate with files %v", e)
+	}
+	if _, err := buildTeam(t, "escalate", "-file", filepath.Join(t.TempDir(), "gone.png"), "q"); err == nil {
+		t.Fatal("a missing file fails before asking")
 	}
 	if req, _ := buildTeam(t, "brief", "-now", "testing", "-ask", ""); req.GetBrief().Now != "testing" {
 		t.Fatalf("brief %v", req)

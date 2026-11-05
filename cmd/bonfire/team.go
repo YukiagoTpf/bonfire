@@ -21,7 +21,7 @@ const teamUsage = `agent teams (run by a keeper or leader agent, docs/architectu
   bonfire team wait [session...] [-until done|needs|any] [-timeout seconds]
   bonfire team answer <card> <answer...>          answers as for bonfire answer
   bonfire team brief [-goal g] [-now n] [-ask a] [-outcome o]
-  bonfire team escalate "<question>" | -card <card>
+  bonfire team escalate "<question>" | -card <card>  [-file f]...  files go along to the user
   bonfire team done ["<outcome>"]
   bonfire team stop <session>
 Add -json for the hub's reply as JSON. <session> is an id, an id prefix or a title.
@@ -218,14 +218,47 @@ func teamBrief(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 
 func teamEscalate(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 	card := fs.String("card", "", "pass this card of your team up instead")
+	var files fileList
+	fs.Var(&files, "file", "send this file along, as bonfire share does (repeatable)")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return nil, err
 	}
 	if (*card == "") == (len(pos) == 0) {
-		return nil, errors.New(`usage: bonfire team escalate "<question>" | -card <card>`)
+		return nil, errors.New(`usage: bonfire team escalate "<question>" | -card <card> [-file f]...`)
 	}
-	return &pb.TeamRequest{Op: &pb.TeamRequest_Escalate{Escalate: &pb.TeamEscalate{Text: strings.Join(pos, " "), InteractionId: *card}}}, nil
+	atts, err := shareFiles(files)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.TeamRequest{Op: &pb.TeamRequest_Escalate{Escalate: &pb.TeamEscalate{Text: strings.Join(pos, " "), InteractionId: *card, Attachments: atts}}}, nil
+}
+
+// shareFiles puts files where the hub can fetch them, like bonfire share,
+// and prints the same line for each, so they also show in the agent's
+// own conversation.
+func shareFiles(paths []string) ([]*pb.Attachment, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	home, err := daemon.Home()
+	if err != nil {
+		return nil, err
+	}
+	var out []*pb.Attachment
+	for _, p := range paths {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return nil, err
+		}
+		a, err := daemon.ShareFile(home, abs)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Println(daemon.ShareLine(a))
+		out = append(out, a)
+	}
+	return out, nil
 }
 
 func teamDone(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {

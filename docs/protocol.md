@@ -533,7 +533,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `archived_at_ms`、`muted` | 归档（不是结束）、静音（只有等你时才出来） |
 | `role`、`parent`、`team` | 队伍：角色、上级、Keeper 和 Leader 上的下级数目 |
 | `done_at_ms` | Leader 熄火的时间 |
-| `escalation` | 求助：问题、谁先问的、转上来的卡片 |
+| `escalation` | 求助：问题、谁先问的、转上来的卡片、带的文件（`attachments`，在 `files_from` 那个会话的电脑上，用 `GET /v1/blobs/{id}?session=<files_from>` 取，第 3.4 节） |
 | `taken_over` | 用户接管了这个 Worker |
 
 轮次里的 `Turn.digest`：这一轮一行。
@@ -1609,6 +1609,8 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。`stop` 连它的后代一起结束。
 - `brief`：写进调用者自己的 `brief`，`source = agent`；只盖掉给了的字段。
 - `escalate`：交给上一级。调用者的上级还在运行（Leader 的 Keeper）：带卡片时卡片的 `handled_by` 改成上级，不带时 hub 往上级的输入框送一句「Leader <名字> 求助：…（回答用 bonfire team send <id> …）」。没有上级（Keeper、没有 Keeper 的 Leader）：写调用者的 `escalation`，卡片的 `handled_by` 清掉，出现在首页「等你」。
+  - 带文件：`TeamEscalate.attachments`（命令行 `--file`，像 `bonfire share` 那样先拷进 shared），加上调用者当前这一轮（还在跑，或结束不到 1 分钟）`Turn.shared` 里的，按 `blob_id` 去重。写进 `escalation` 时 `files_from` 是调用者。
+  - 交给上级时：送的那句后面加「附件：a.png、b.html，转给用户时会自动带上。」，hub 在上级名下记下这一条（只在内存里，同一个调用者只留最新的）。上级下一次求助（不带卡片，或者带的是这个调用者的、它 Worker 的卡片）带上最近一条还在运行的下级的：`attachments` 是那些文件（同一台电脑、同一环境时再合上上级自己的），`files_from` 是那个下级；不带卡片时 `from` 也写成那个下级。上级用 `send` 给那个下级发了话、或 `answer` 了它那边的卡片，这一条就去掉。
   - `escalation` 什么时候去掉：带卡片的，卡片关了；不带的，用户（App 的 `SendMessage`、`AskKeeper`）或上级（`send`）给它发了话。
 - `done`：只有 Leader。结束它的 Worker（关窗格）、写 `done_at_ms` 和 `brief.outcome`、去掉 `escalation`，应答发出后，等 Leader 这一轮结束再结束它、关掉页签（它是在一轮里调的 `done`，daemon 不结束正在工作的 agent；每 2 秒看一次，最多等 10 分钟）。
 - 串联来的会话、串联来的电脑：先不支持队伍（回 `unsupported`）。

@@ -451,7 +451,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `wait [会话…] [--until done\|needs\|any] [--timeout 秒]` | 一直等到某个下级做完一轮或开了卡片，像等 subagent。默认 `any`、600 秒，最多 600 秒；超时回 `timed_out` |
 | `answer <卡片> <回答…>` | 回答下级的卡片，回答的写法同 `bonfire answer` |
 | `brief [--goal …] [--now …] [--ask …] [--outcome …]` | 写自己的简报 |
-| `escalate "<问题>"`、`escalate --card <卡片>` | 求助：问题交给上级（Leader → Keeper → 用户；Keeper 求助直接给用户） |
+| `escalate "<问题>"`、`escalate --card <卡片>`，可加 `--file <文件>` | 求助：问题交给上级（Leader → Keeper → 用户；Keeper 求助直接给用户）。这一轮 `bonfire share` 过的文件和 `--file` 的跟着问题走，经 Keeper 转一手也带着，卡片上能看能点开 |
 | `done ["<结果>"]` | Leader 熄火 |
 | `stop <会话>` | 结束一个下级，连同它下面还在跑的 |
 

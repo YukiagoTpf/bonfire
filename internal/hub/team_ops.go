@@ -282,6 +282,7 @@ func (h *Hub) teamSend(caller string, op *pb.TeamSend) (*pb.TeamReply, error) {
 		return nil, err
 	}
 	h.answeredEscalation(sessionKey(ref))
+	h.dropRelay(caller, sessionKey(ref))
 	return h.replyAbout(ref, "sent to %s")
 }
 

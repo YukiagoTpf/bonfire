@@ -47,6 +47,10 @@ type teamState struct {
 	// and its ending, and cards ("caller\x00child", "caller\x00card").
 	seenTurn map[string]int64
 	seenCard map[string]bool
+	// Questions with files a keeper got from its leaders (bonfire team
+	// escalate) and has not passed on yet, newest last, by the keeper's
+	// session key: its next escalate carries the newest one's files.
+	relay map[string][]relayed
 	// escalateAfter reads AttentionRules.escalate_after_minutes; nil: the
 	// default. Called under Hub.mu.
 	escalateAfter func() time.Duration
@@ -59,7 +63,14 @@ func newTeamState() teamState {
 		told:     map[string]string{},
 		seenTurn: map[string]int64{},
 		seenCard: map[string]bool{},
+		relay:    map[string][]relayed{},
 	}
+}
+
+// relayed is a leader's question waiting on its keeper, with its files.
+type relayed struct {
+	from  *pb.SessionRef
+	files []*pb.Attachment
 }
 
 // escalateAfterLocked is how long a worker's card waits on its leader (or

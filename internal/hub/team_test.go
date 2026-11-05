@@ -485,3 +485,49 @@ func TestNoPushForCardsTheLeaderHandles(t *testing.T) {
 		t.Fatalf("push %v", d)
 	}
 }
+
+func TestEscalateCarriesFiles(t *testing.T) {
+	r := keeperLeaderWorker(t)
+	esc := func(id, text string, files ...*pb.Attachment) {
+		t.Helper()
+		if _, err := r.team(t, id, &pb.TeamRequest{Op: &pb.TeamRequest_Escalate{Escalate: &pb.TeamEscalate{Text: text, Attachments: files}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := &pb.Attachment{BlobId: strings.Repeat("a", 32), Name: "plan.html", Mime: "text/html"}
+	shot := &pb.Attachment{BlobId: strings.Repeat("b", 32), Name: "A.png", Mime: "image/png", Seq: 7}
+	// The leader shared a screenshot in the turn it is in, and names the page.
+	r.Hub.mu.Lock()
+	r.sessions[r.skey("claude:s1")].fold = &folder{cur: &pb.Turn{State: pb.TurnState_TURN_STATE_RUNNING, Shared: []*pb.Attachment{shot, page}}}
+	r.Hub.mu.Unlock()
+	esc("claude:s1", "A or B?", page)
+	told := <-r.d.sends
+	if !strings.Contains(told.Text, "附件：plan.html、A.png") {
+		t.Fatalf("keeper told %q", told.Text)
+	}
+	// The keeper passes it on in its own words: the files and the leader
+	// come along.
+	esc("claude:k", "Leader 问：A 还是 B？")
+	e := r.sum("claude:k").Escalation
+	if len(e.GetAttachments()) != 2 || e.Attachments[0].Name != "plan.html" || e.Attachments[1].Seq != 0 ||
+		e.GetFrom().GetSessionId() != "claude:s1" || e.GetFilesFrom().GetSessionId() != "claude:s1" {
+		t.Fatalf("keeper escalation %v", e)
+	}
+	// Its next question is its own.
+	esc("claude:k", "ship it?")
+	if e := r.sum("claude:k").Escalation; len(e.GetAttachments()) != 0 || e.GetFrom().GetSessionId() != "claude:k" || e.GetFilesFrom() != nil {
+		t.Fatalf("own escalation %v", e)
+	}
+	// A question the keeper answered itself does not lend its files.
+	esc("claude:s1", "again?", page)
+	<-r.d.sends
+	if _, err := r.team(t, "claude:k", &pb.TeamRequest{Op: &pb.TeamRequest_Send{Send: &pb.TeamSend{Session: "claude:s1", Text: "A"}}}); err != nil {
+		t.Fatal(err)
+	}
+	<-r.d.sends
+	// The keeper's own files stay with it.
+	esc("claude:k", "look", shot)
+	if e := r.sum("claude:k").Escalation; len(e.GetAttachments()) != 1 || e.GetFrom().GetSessionId() != "claude:k" || e.GetFilesFrom().GetSessionId() != "claude:k" {
+		t.Fatalf("keeper's files %v", e)
+	}
+}

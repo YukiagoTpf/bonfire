@@ -293,12 +293,7 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 	self := cloneRef(c.sum.Ref)
 	h.mu.Unlock()
 	n, _ := h.endAll(below)
-	go func() {
-		time.Sleep(doneEndDelay)
-		if err := h.endSession(self); err != nil {
-			h.log.Info("ending a done leader failed", "session", sessionKey(self), "err", err)
-		}
-	}()
+	go h.endWhenIdle(self)
 	return &pb.TeamReply{Message: fmt.Sprintf("done: ended %d of %d team members; this session ends now", n, len(below))}, nil
 }
 
@@ -414,4 +409,36 @@ func (h *Hub) keeperReply(ref *pb.SessionRef, started bool) *pb.KeeperReply {
 		r.Keeper = proto.Clone(s.sum).(*pb.SessionSummary)
 	}
 	return r
+}
+
+// endWhenIdle ends a done leader once its turn is over: it runs `bonfire
+// team done` from within a turn, and the daemon will not end an agent at
+// work. Gives up after doneEndWait.
+func (h *Hub) endWhenIdle(ref *pb.SessionRef) {
+	time.Sleep(doneEndDelay)
+	deadline := h.now().Add(doneEndWait)
+	for {
+		h.mu.Lock()
+		c := h.sessions[sessionKey(ref)]
+		gone := c == nil || c.sum.State == pb.SessionState_SESSION_STATE_OFFLINE
+		busy := c != nil && c.sum.State == pb.SessionState_SESSION_STATE_WORKING
+		h.mu.Unlock()
+		if gone {
+			return
+		}
+		if !busy {
+			err := h.endSession(ref)
+			if err == nil {
+				return
+			}
+			if !h.now().Before(deadline) {
+				h.log.Info("ending a done leader failed", "session", sessionKey(ref), "err", err)
+				return
+			}
+		} else if !h.now().Before(deadline) {
+			h.log.Info("a done leader is still at work; left running", "session", sessionKey(ref))
+			return
+		}
+		time.Sleep(doneEndPoll)
+	}
 }

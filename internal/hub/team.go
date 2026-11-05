@@ -28,6 +28,10 @@ const (
 	// A leader that ran `bonfire team done` ends this long after its reply
 	// went out.
 	doneEndDelay = 500 * time.Millisecond
+	// It ran done from within a turn: the hub waits for the turn to end
+	// before ending it, checking this often, for at most this long.
+	doneEndPoll = 2 * time.Second
+	doneEndWait = 10 * time.Minute
 )
 
 // teamState is what the hub keeps about teams beyond the summaries, in

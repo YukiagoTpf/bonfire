@@ -49,6 +49,8 @@ func Run(ctx context.Context, log *slog.Logger) error {
 		return nil
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
+	// The setup check for the app's checklist (docs/protocol.md §5.8).
+	go runDoctor(ctx, NewDoctor(cfg.HerdrSocket, nil), st.env, log)
 	upd := NewUpdater(creds, home, cancel, log)
 	st.local.update = upd.Check
 	link := newHubLink(creds, st, log)

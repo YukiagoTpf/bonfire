@@ -73,6 +73,8 @@ type Env struct {
 	faces *RepoFaces
 	// Turn digests for sessions' briefs; nil writes none.
 	digests *Digests
+	// The latest setup check (doctor.go); native environments only.
+	setup *pb.SetupCheck
 }
 
 type session struct {
@@ -561,6 +563,7 @@ func (e *Env) Info() *pb.EnvInfo {
 		info.Agents = append(info.Agents, &pb.AgentInfo{Kind: kind, Actions: agent.Actions(ad)})
 	}
 	slices.SortFunc(info.Agents, func(a, b *pb.AgentInfo) int { return strings.Compare(a.Kind, b.Kind) })
+	info.Setup = e.setup
 	return info
 }
 

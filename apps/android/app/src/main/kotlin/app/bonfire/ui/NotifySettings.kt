@@ -121,7 +121,7 @@ fun NotifySettingsDialog(hubs: Hubs, onDismiss: () -> Unit) {
                     Text("常驻通知", modifier = Modifier.weight(1f))
                     Switch(checked = live, onCheckedChange = null)
                 }
-                Text("一直显示需要你、工作中的会话，没事时收起。", style = MaterialTheme.typography.bodySmall, color = muted)
+                Text("一直显示等你、工作中的会话，没事时收起。", style = MaterialTheme.typography.bodySmall, color = muted)
                 // Android 16 and later show it in the status bar, unless turned off for the app.
                 if (live && Build.VERSION.SDK_INT >= 36 && !ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -310,7 +310,7 @@ fun SessionRow(
                     }
                     if (state == SessionState.SESSION_STATE_NEEDS_YOU && showNeedsYou) {
                         Text(
-                            "需要你" + if (s.pending_interactions > 1) " ${s.pending_interactions}" else "",
+                            "等你" + if (s.pending_interactions > 1) " ${s.pending_interactions}" else "",
                             style = MaterialTheme.typography.labelMedium, color = StatePalette.needsYou.text(), maxLines = 1,
                         )
                     }

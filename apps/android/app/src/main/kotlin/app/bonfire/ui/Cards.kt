@@ -144,7 +144,7 @@ fun cardTitle(ix: Interaction, agent: String): String {
         ix.plan != null -> "计划等你批准"
         ix.permission != null -> "$who 请求授权"
         ix.dialog != null -> "$who 等你选择"
-        else -> "需要你"
+        else -> "等你"
     }
 }
 

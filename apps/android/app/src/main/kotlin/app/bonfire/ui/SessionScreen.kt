@@ -139,6 +139,22 @@ import bonfire.v1.SessionSummary
 import bonfire.v1.StepKind
 import bonfire.v1.Turn
 import bonfire.v1.TurnState
+import app.bonfire.data.Placed
+import app.bonfire.data.isKeeper
+import app.bonfire.data.isLeader
+import app.bonfire.data.isWorker
+import app.bonfire.data.parentOf
+import app.bonfire.data.teamOf
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Difference
+import androidx.compose.material.icons.rounded.GroupOff
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -204,11 +220,46 @@ fun SessionScreen(
     val continued = summary?.continued_by?.takeIf { it.isNotEmpty() }?.let { "${ref.machine_id}/${ref.env_id}/$it" }
     var menu by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
-    // The tab under the gauges (docs/layout.md §10.3), and a bump to open the usage sheet.
-    var tab by remember(hub.account.hubId, key) { mutableStateOf(SessionTab.CHAT) }
-    var openUsage by remember { mutableStateOf(0) }
     // The page's one line of feedback, above the box: what runs, went through, or failed (docs/ui-polish.md §5).
     val feedback = remember(hub.account.hubId, key) { Feedback() }
+    // Its place in a team (docs/layout.md §11.3): a leader's or keeper's own, a worker's leader.
+    val hubId = hub.account.hubId
+    val here = remember(hub.fleet) { hub.fleet.sessions.values.map { Placed(hubId, it, hub.fleet.machines[it.ref?.machine_id]?.name.orEmpty()) } }
+    val me = summary?.let { Placed(hubId, it, hub.fleet.machines[ref.machine_id]?.name.orEmpty()) }
+    val team = me?.takeIf { it.isLeader || it.isKeeper }?.let { teamOf(here, it) }.orEmpty()
+    val leader = me?.takeIf { it.isWorker }?.let { parentOf(here, it) }
+    val now = rememberNow()
+    // When the user last looked, as it was on opening: the page marks it seen.
+    val seenAt = remember(hubId, key) { summary?.seen_at_ms ?: 0L }
+    // A worker's card its leader passed up: answered in the brief.
+    val passedUp = me?.s?.escalation?.interaction_id?.takeIf { it.isNotEmpty() }?.let { hub.fleet.interactions[it] }
+        ?.takeIf { it.session.key() != key && it.state == bonfire.v1.InteractionState.INTERACTION_STATE_PENDING }
+    var teamTab by rememberSaveable(hubId, key) { mutableStateOf(false) }
+    // A word to a worker not taken over asks once on this page.
+    var speakOk by remember(hubId, key) { mutableStateOf(false) }
+    var speakAsk by remember { mutableStateOf(false) }
+    var stopping by remember { mutableStateOf(false) }
+    var changes by remember { mutableStateOf(false) }
+    if (changes) ChangesDialog(model) { changes = false }
+    val owner = hub.account.role == "owner"
+    fun takeOver() {
+        scope.launch {
+            val err = hubs.takeOver(hubId, key)
+            if (err == null) feedback.done("已接管，它的提问都给你") else feedback.failed("没接管：$err")
+        }
+    }
+    if (stopping && me != null) {
+        StopTeamDialog(me, onStop = {
+            stopping = false
+            scope.launch { hubs.stopTeam(hubId, key)?.let { feedback.failed("队伍没解散：$it") } }
+        }, onDismiss = { stopping = false })
+    }
+    if (speakAsk) {
+        SpeakToWorkerDialog(
+            onTakeOver = if (owner) ({ speakAsk = false; speakOk = true; takeOver() }) else null,
+            onOnce = { speakAsk = false; speakOk = true }, onDismiss = { speakAsk = false },
+        )
+    }
     // The page could not follow the session: said on the line while it lasts.
     var openNotice by remember(hub.account.hubId, key) { mutableStateOf<Notice?>(null) }
     LaunchedEffect(view.error) {
@@ -307,7 +358,7 @@ fun SessionScreen(
                         fontWeight = if (loud) FontWeight.SemiBold else FontWeight.Normal,
                     )
                     Text(
-                        listOfNotNull(summary?.agent?.let(::agentLabel), hub.fleet.machines[ref.machine_id]?.name, summary?.let(::place))
+                        listOfNotNull(me?.let(::roleLabel), summary?.agent?.let(::agentLabel), hub.fleet.machines[ref.machine_id]?.name, summary?.let(::place))
                             .filter { it.isNotBlank() }.joinToString(" · ", prefix = "· "),
                         style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -353,8 +404,35 @@ fun SessionScreen(
                                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) feedback.done("已复制恢复命令")
                             },
                         )
-                        // Dangerous, so last and red (docs/ui-guidelines.md 1.5).
-                        if (!ended && caps.end) DangerMenuItem("结束会话", Icons.Rounded.StopCircle, enabled = state != SessionState.SESSION_STATE_WORKING) {
+                        if (!ended && caps.files) DropdownMenuItem(
+                            text = { Text("看改动") }, leadingIcon = { Icon(Icons.Rounded.Difference, null) },
+                            onClick = { menu = false; changes = true },
+                        )
+                        // As the long press on its card (docs/ui-guidelines.md 7.2).
+                        if (me != null && canWrite && !me.isWorker) {
+                            DropdownMenuItem(
+                                text = { Text(if (me.s.muted) "取消静音" else "静音") },
+                                leadingIcon = { Icon(if (me.s.muted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff, null) },
+                                onClick = {
+                                    menu = false
+                                    scope.launch { hubs.setMuted(hubId, key, !me.s.muted)?.let { feedback.failed("没改成：$it") } }
+                                },
+                            )
+                            val archived = me.s.archived_at_ms > 0
+                            DropdownMenuItem(
+                                text = { Text(if (archived) "取消归档" else "归档") },
+                                leadingIcon = { Icon(if (archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, null) },
+                                onClick = {
+                                    menu = false
+                                    scope.launch { hubs.archive(hubId, key, !archived)?.let { feedback.failed("没改成：$it") } }
+                                },
+                            )
+                        }
+                        // Dangerous, so last and red (docs/ui-guidelines.md 1.5). A leader ends with its team.
+                        if (me?.isLeader == true && owner && !ended) DangerMenuItem("解散队伍", Icons.Rounded.GroupOff) {
+                            menu = false
+                            stopping = true
+                        } else if (!ended && caps.end) DangerMenuItem("结束会话", Icons.Rounded.StopCircle, enabled = state != SessionState.SESSION_STATE_WORKING) {
                             menu = false
                             confirmEnd = true
                         }
@@ -374,33 +452,40 @@ fun SessionScreen(
             }
             EndSessionDialog(::end, onDismiss = { confirmEnd = false })
         }
-        // Unfolded wide enough, the plan and the edits stay in a column on the right; else they are tabs.
+        // Unfolded wide enough, the brief and the team stay in a column on the right; else the brief is on
+        // top and the team a tab (docs/layout.md §11.3, §11.5).
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val side = maxWidth >= SideColumnFrom
-        val files = !ended && caps.files
-        val tabs = if (side) listOf(SessionTab.CHAT) else sessionTabs(summary, files)
-        val shown = if (tab in tabs) tab else SessionTab.CHAT
-        Column(Modifier.fillMaxSize()) {
-        summary?.let { s ->
-            SessionGauges(
-                s, Modifier.padding(bottom = Space.s),
-                onContext = { openUsage++ },
-                onPlan = if (!side && SessionTab.PLAN in tabs) ({ tab = SessionTab.PLAN }) else null,
-                onEdits = if (!side && files) ({ tab = SessionTab.EDITS }) else null,
+        val side = maxWidth >= SideColumnFrom && me != null
+        val brief: @Composable (Modifier) -> Unit = { m ->
+            if (me != null) BriefHeader(
+                // The title above says the state in words (docs/ui-guidelines.md 0.4); the dot stays.
+                me, metaLine(me, now, teamLine(me), withState = false),
+                passedUp, passedUp?.let { hub.fleet.session(it.session.key())?.agent } ?: me.s.agent, onAnswer = { ix, r -> answerCard(hubs, hubId, ix.id, r) }, modifier = m,
             )
         }
-        SessionTabs(tabs, shown, { tab = it })
+        val teamPane: @Composable (Modifier) -> Unit = { m ->
+            TeamPane(team, now, null, { onOpen(it.key) }, if (owner && me?.isLeader == true && !ended) ({ stopping = true }) else null, m)
+        }
+        val showTeam = !side && teamTab && me?.isLeader == true
+        Column(Modifier.fillMaxSize()) {
+        if (me != null && me.isWorker) {
+            WorkerBar(
+                me, leader, onLeader = leader?.let { l -> { onOpen(l.key) } }, onTakeOver = if (owner && !ended) ({ takeOver() }) else null,
+                modifier = Modifier.padding(horizontal = Space.l, vertical = Space.xs),
+            )
+        }
+        if (!side) brief(Modifier.padding(horizontal = Space.l, vertical = Space.xs))
+        if (!side && me?.isLeader == true) {
+            TeamTabs(teamTab, team.size, { teamTab = it }, Modifier.padding(horizontal = Space.l, vertical = Space.xs))
+        }
         Row(Modifier.weight(1f).fillMaxWidth()) {
         Box(
             // A tap on the page, off any control, puts the keyboard away.
             Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) { detectTapGestures(onTap = { focus.clearFocus(); keyboard?.hide() }) },
             contentAlignment = Alignment.TopCenter,
         ) {
-            when (shown) {
-            // The gauge above says how far it is (docs/ui-guidelines.md 0.4).
-            SessionTab.PLAN -> PlanList(summary?.todos.orEmpty(), Modifier.widthIn(max = ReadableWidth))
-            SessionTab.EDITS -> ChangesPane(model, Modifier.widthIn(max = ReadableWidth))
-            SessionTab.CHAT -> TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
+            if (showTeam) teamPane(Modifier.widthIn(max = ReadableWidth))
+            else TurnList(model, view.turns, view.items, view.liveTail, view.hasEarlier, view.loaded, cards, summary?.agent.orEmpty(),
                 summary?.queued.orEmpty() + view.pending, summary?.cwd.orEmpty(), onAnswer = { ix, r -> answerCard(hubs, hub.account.hubId, ix.id, r) },
                 // Claude's queue shows in its transcript; Codex's and Pi's only in the app (pending). Either is
                 // worked where the agent allows.
@@ -410,13 +495,19 @@ fun SessionScreen(
                 onRewind = if (canRewind) { t, code -> rewind(t, code) } else null,
                 rewindsCode = "rewind.code" in actions,
                 onRetry = if (canRetry) ({ retry() }) else null,
-                onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } })
-            }
+                onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } },
+                seenAt = seenAt, now = now,
+                leaders = if (me?.isKeeper == true) leadersByTurn(view.turns, team) else emptyMap(), onLeader = { onOpen(it.key) })
         }
-        val todos = summary?.todos.orEmpty()
-        if (side && (todos.isNotEmpty() || files)) {
+        if (side) {
             VerticalDivider(color = p.separator)
-            SideColumn(model, todos, files, Modifier.width(SideColumnWidth).fillMaxHeight())
+            Column(Modifier.width(SideColumnWidth).fillMaxHeight().padding(top = Space.s)) {
+                brief(Modifier.padding(horizontal = Space.l))
+                if (me?.isLeader == true) {
+                    GroupTitle(if (team.isEmpty()) "队伍" else "队伍 ${team.size}", Modifier.padding(horizontal = Space.l))
+                    teamPane(Modifier.weight(1f))
+                }
+            }
         }
         }
         }
@@ -430,27 +521,32 @@ fun SessionScreen(
             "background.stop_all" in actions -> TaskStop.ALL
             else -> TaskStop.NONE
         }
-        Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended,
-            asking = cards.any { it.question != null }, session = summary, usage = usage,
-            suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true, caps = caps, openUsage = openUsage)
+        Box {
+            Composer(model, draft, { draft = it }, working = state == SessionState.SESSION_STATE_WORKING, ended = ended,
+                asking = cards.any { it.question != null }, session = summary, usage = usage,
+                suggestion = view.suggestion, taskStop = taskStop, focusFirst = handed?.focus == true, caps = caps)
+            // A worker not taken over: the first tap on the box asks once (docs/layout.md §11.3).
+            if (me != null && me.isWorker && !me.s.taken_over && !speakOk && !ended && canWrite) {
+                Box(
+                    Modifier.matchParentSize().clickable(onClickLabel = "跟 Worker 说", role = Role.Button) { speakAsk = true },
+                )
+            }
+        }
     }
     }
     }
 }
 
-/** From this width of the session's pane the plan and the edits stay on the right (docs/layout.md §10.3). */
+/** From this width of the session's pane the brief and the team stay on the right (docs/layout.md §11.5). */
 private val SideColumnFrom = 640.dp
-private val SideColumnWidth = 300.dp
+private val SideColumnWidth = 320.dp
 
-/** Unfolded: the plan on top, the edits below it, without tabs. */
+/** The files it changed, full screen; back goes from a file to the list, then out. */
 @Composable
-private fun SideColumn(model: SessionModel, todos: List<bonfire.v1.TodoItem>, files: Boolean, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        if (todos.isNotEmpty()) {
-            PlanList(todos, if (files) Modifier.weight(1f, fill = false).heightIn(max = 360.dp) else Modifier.weight(1f), header = true)
-        }
-        if (files) {
-            if (todos.isNotEmpty()) HorizontalDivider(color = palette.separator)
+private fun ChangesDialog(model: SessionModel, onClose: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(palette.page).systemBarsPadding()) {
+            PageHeader("改动", onBack = onClose)
             ChangesPane(model, Modifier.weight(1f))
         }
     }
@@ -478,10 +574,19 @@ private fun TurnList(
     onRetry: (() -> Unit)?,
     onQuote: (String) -> Unit,
     onContinued: (() -> Unit)?,
+    /** When the user last looked, for "你离开的…里"; 0 when not known. */
+    seenAt: Long = 0,
+    now: Long = System.currentTimeMillis(),
+    /** A keeper's leaders, by the turn each shows after (docs/layout.md §11.3). */
+    leaders: Map<String, List<Placed>> = emptyMap(),
+    onLeader: (Placed) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val open = remember { mutableStateMapOf<String, Boolean>() }
+    // Turns opened past their one line; the latest is always whole (docs/layout.md §11.3).
+    val unfolded = remember { mutableStateMapOf<String, Boolean>() }
+    val away = remember(turns, seenAt) { awayTurns(turns.filterNot { it.abandoned }.dropLast(1), seenAt) }
     // Until the turn ends: the session's state may change before the words
     // reach the transcript, and the hub clears them once they have.
     val live = liveTail.isNotBlank() && turns.lastOrNull()?.state == TurnState.TURN_STATE_RUNNING
@@ -529,12 +634,29 @@ private fun TurnList(
             }
         }
         // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
-        items(turns.filterNot { isUnchanged(it) || it.abandoned }.reversed(), key = { "t-" + it.turn_id }) { t ->
-            // What it writes now goes with the turn under way.
-            val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
-            TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == turns.last().turn_id) onRetry else null) { text, note, files ->
-                if (note == null && onRewind != null) PromptBubble(text, files, rewindsCode) { code -> onRewind(t, code) } else Bubble(text, note, files)
+        val shown = turns.filterNot { isUnchanged(it) || it.abandoned }
+        val firstAway = away.firstOrNull()?.turn_id
+        for (t in shown.reversed()) {
+            val latest = t.turn_id == shown.last().turn_id
+            leaders[t.turn_id]?.let { ls ->
+                items(ls, key = { "l-" + it.id }) { l -> LeaderInChat(l, now, { onLeader(l) }, Modifier.animateItem()) }
             }
+            item(key = "t-" + t.turn_id) {
+                if (latest || unfolded[t.turn_id] == true) {
+                    Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                        if (!latest) DigestRow(t, { unfolded[t.turn_id] = false })
+                        // What it writes now goes with the turn under way.
+                        val tail = if (live && t.turn_id == turns.last().turn_id) liveTail else ""
+                        TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == turns.last().turn_id) onRetry else null) { text, note, files ->
+                            if (note == null && onRewind != null) PromptBubble(text, files, rewindsCode) { code -> onRewind(t, code) } else Bubble(text, note, files)
+                        }
+                    }
+                } else {
+                    DigestRow(t, { unfolded[t.turn_id] = true }, Modifier.animateItem())
+                }
+            }
+            // Above the turns run while the user was away (two or more), what they came to.
+            if (t.turn_id == firstAway && away.size >= 2) item(key = "away") { AwayBlock(away, seenAt, now, Modifier.animateItem()) }
         }
         item(key = "top") {
             when {

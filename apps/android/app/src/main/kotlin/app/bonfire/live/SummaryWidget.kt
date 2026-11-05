@@ -78,7 +78,7 @@ class SummaryWidget : GlanceAppWidget() {
                 Counts(o)
             }
             if (rows == 0 && o.top.isEmpty() && size.height.value >= 80) {
-                Text("没有需要你或工作中的会话", style = TextStyle(fontSize = 13.sp, color = GlanceTheme.colors.onSurfaceVariant),
+                Text("没有等你或工作中的会话", style = TextStyle(fontSize = 13.sp, color = GlanceTheme.colors.onSurfaceVariant),
                     modifier = GlanceModifier.padding(top = 8.dp))
             }
             for (e in o.top.take(rows)) Session(ctx, e)
@@ -120,7 +120,7 @@ class SummaryWidget : GlanceAppWidget() {
             Spacer(GlanceModifier.width(8.dp))
             if (e.state == "needs_you") {
                 val tone = StatePalette.needsYou
-                Text("需要你", maxLines = 1, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                Text("等你", maxLines = 1, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium,
                     color = ColorProvider(tone.textLight, tone.textDark)))
             } else {
                 Text(e.machine, maxLines = 1, style = TextStyle(fontSize = 12.sp, color = GlanceTheme.colors.onSurfaceVariant))

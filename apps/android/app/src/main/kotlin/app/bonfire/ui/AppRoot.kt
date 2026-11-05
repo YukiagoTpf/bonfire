@@ -90,8 +90,8 @@ fun AppRoot(
     var updates by remember { mutableStateOf(false) }
     if (updates) UpdateDialog(updater) { updates = false }
     val pins = rememberPins()
-    // The 现在 tab's wall or board, grouping, density and pinned sessions (docs/layout.md §10.4).
-    val nowPrefs = rememberNowPrefs()
+    // "+" as 跟 Keeper 说 (docs/layout.md §11.2): open, and the project it starts with ("" none).
+    var askKeeper by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Avatars (docs/layout.md §5): the mode set here, the hubs' persona
@@ -164,6 +164,22 @@ fun AppRoot(
     }
     val canStart = states.any { it.account.role == "owner" }
     val startNew: ((NewSessionSeed) -> Unit)? = if (canStart) ({ creating = it }) else null
+    val anyKeeper = states.any(::canAskKeeper)
+    // "+": 跟 Keeper 说 where a hub has keepers, else the welcome page as before.
+    val plus: (() -> Unit)? = when {
+        anyKeeper -> ({ askKeeper = "" })
+        startNew != null -> ({ startNew(NewSessionSeed()) })
+        else -> null
+    }
+    askKeeper?.let { pr ->
+        CompositionLocalProvider(LocalAvatarLook provides look) {
+            AskKeeperSheet(
+                hubs, states, pr.ifEmpty { null }, onDismiss = { askKeeper = null },
+                onAsked = { h, k -> askKeeper = null; openSession(h, k) },
+                onNewSession = startNew?.let { s -> { askKeeper = null; s(NewSessionSeed()) } },
+            )
+        }
+    }
     val actions = ListActions(
         startNew, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true }, onAddHub = { adding = true },
         onAvatars = { nav = nav.push(AVATARS) },
@@ -215,7 +231,8 @@ fun AppRoot(
     BackHandler(enabled = nav.top == null && nav.tab != Tab.NOW) { nav = nav.go(Tab.NOW) }
     BackHandler(enabled = nav.top != null) { nav = nav.pop() }
 
-    CompositionLocalProvider(LocalAvatarLook provides look, LocalAvatarActions provides avatarActions) {
+    val sessionMenu = rememberSessionMenu(hubs, states)
+    CompositionLocalProvider(LocalAvatarLook provides look, LocalAvatarActions provides avatarActions, LocalSessionMenu provides sessionMenu) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Through LocalDensity, so a display size change (the activity
         // handles it without restarting) lays the panes out again.
@@ -260,6 +277,7 @@ fun AppRoot(
                 saved.SaveableStateProvider("${s.tab}/${s.page}") {
                     val page = s.page
                     when {
+                        page == SOLO -> SoloPage(hubs, states, onBack = { nav = nav.pop() }, onOpen = openSession, selected = selected)
                         page == AVATARS -> AvatarsPage(hubs, states, avatarPrefs, onBack = { nav = nav.pop() })
                         page != null && page.startsWith(PROJECT) -> ProjectPage(
                             states, page.removePrefix(PROJECT), pins, onBack = { nav = nav.pop() }, onOpen = openSession,
@@ -279,8 +297,9 @@ fun AppRoot(
                             hubs, updater, states, onMachine = { h, mId -> nav = nav.push("$MACHINE$h|$mId") }, actions = actions,
                         )
                         else -> NowScreen(
-                            hubs, updater, states, nowPrefs, onOpen = openSession, selected = selected,
-                            onNewSession = startNew?.let { { it(NewSessionSeed()) } },
+                            hubs, updater, states, onOpen = openSession, selected = selected,
+                            onPlus = plus, onAskKeeper = if (anyKeeper) ({ askKeeper = "" }) else null,
+                            onSolo = { nav = nav.push(SOLO) },
                             onProjects = { nav = nav.go(Tab.PROJECTS) }, onMachines = { nav = nav.go(Tab.MACHINES) },
                             onUpdates = { updates = true }, toTop = nowToTop,
                         )
@@ -378,20 +397,15 @@ fun AppRoot(
                 } else {
                     SideRail(nav.tab, pinnedOpen, needsYou, pinned, onTab, onPinned)
                 }
-                // The wall takes the whole width until a session opens beside it (docs/layout.md §10.2).
-                val wall = nav.tab == Tab.NOW && nav.top == null && screen.open == null && screen.creating == null
                 val listWidth = if (panes == Panes.WIDE) 400.dp else maxOf(320.dp, (width - RailWidth) * 0.42f)
-                // One place in the tree either way, so the list keeps its state.
-                list(if (wall) Modifier.weight(1f).fillMaxHeight() else Modifier.width(listWidth).fillMaxHeight())
-                if (!wall) {
-                    VerticalDivider(color = palette.separator)
-                    AnimatedContent(
-                        targetState = screen,
-                        transitionSpec = { fadeIn(Motion.snappy()) togetherWith fadeOut(Motion.snappy()) },
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        label = "detail",
-                    ) { s -> detail(s, null) }
-                }
+                list(Modifier.width(listWidth).fillMaxHeight())
+                VerticalDivider(color = palette.separator)
+                AnimatedContent(
+                    targetState = screen,
+                    transitionSpec = { fadeIn(Motion.snappy()) togetherWith fadeOut(Motion.snappy()) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    label = "detail",
+                ) { s -> detail(s, null) }
             }
         }
     }
@@ -402,6 +416,7 @@ fun AppRoot(
 private const val PROJECT = "p:"
 private const val MACHINE = "m:"
 private const val AVATARS = "avatars"
+private const val SOLO = "solo"
 
 /** What the list side shows; deeper pages have a larger [depth]. */
 data class ListScreen(val tab: Tab, val depth: Int, val page: String?)

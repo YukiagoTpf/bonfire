@@ -107,7 +107,7 @@ object Demo {
         session("l-22", "题库插件", "#22 日股题型", now, 4, "🧩", N, WAIT, LEADER, "k-quiz",
             TeamCounts(workers = 4, working = 1, idle = 2, failed = 1),
             brief("#22 日股题型", "解析器写到一半，文档等 Leader 审", ask = "要不要连港股一起支持？"),
-            escalation = Escalation(text = "要不要连港股一起支持？", from = ref("m1", "w-22-compat"), at_ms = now - 10 * MIN)),
+            escalation = Escalation(text = "要不要连港股一起支持？", from = ref("m1", "w-22-compat"), interaction_id = "ix-compat", at_ms = now - 10 * MIN)),
         session("l-23", "题库插件", "#23 题库去重", now, 25, "🧹", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 2),
             brief("#23 题库去重", "读完 issue，在比对两种去重办法")),
         session("l-24", "题库插件", "#24 港股题型", now, 8, "🀄", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 1, idle = 1),

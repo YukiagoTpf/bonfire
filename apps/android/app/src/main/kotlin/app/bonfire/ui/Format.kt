@@ -7,25 +7,25 @@ import bonfire.v1.ToolKind
 
 /** UI words for the unified states (docs/architecture.md §6.3). */
 fun stateLabel(s: SessionState): String = when (s) {
-    SessionState.SESSION_STATE_NEEDS_YOU -> "需要你"
+    SessionState.SESSION_STATE_NEEDS_YOU -> "等你"
     SessionState.SESSION_STATE_WORKING -> "工作中"
-    SessionState.SESSION_STATE_UNREAD -> "完成未看"
+    SessionState.SESSION_STATE_UNREAD -> "新进展"
     SessionState.SESSION_STATE_IDLE -> "已看"
     SessionState.SESSION_STATE_OFFLINE -> "未运行"
     else -> "未知"
 }
 
-/** How many need you, work, finished unseen: "1 个需要你 · 2 个工作中 · 1 个完成未看"; none left out, "" for none at all. */
+/** How many need you, work, finished unseen: "1 件等你 · 2 个工作中 · 1 个新进展"; none left out, "" for none at all. */
 fun stateCounts(needsYou: Int, working: Int, unread: Int): String =
-    listOf(needsYou to "需要你", working to "工作中", unread to "完成未看")
-        .filter { it.first > 0 }.joinToString(" · ") { "${it.first} 个${it.second}" }
+    listOf(needsYou to "件等你", working to "个工作中", unread to "个新进展")
+        .filter { it.first > 0 }.joinToString(" · ") { "${it.first} ${it.second}" }
 
 fun cardKind(ix: Interaction): String = when {
     ix.question != null -> "提问"
     ix.plan != null -> "计划审批"
     ix.permission != null -> "权限确认"
     ix.dialog != null -> "终端对话框"
-    else -> "需要你"
+    else -> "等你"
 }
 
 fun agentLabel(agent: String): String = when (agent) {

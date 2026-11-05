@@ -139,6 +139,8 @@ object Radius {
     val badge = 6.dp
     val control = 10.dp
     val card = 14.dp
+    /** A brief's card on 现在 and the project page (docs/layout.md §11.2). */
+    val brief = 16.dp
     val bubble = 20.dp
     val panel = 22.dp
 }

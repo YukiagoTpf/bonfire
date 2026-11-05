@@ -1730,6 +1730,33 @@ public nonisolated struct Bonfire_V1_SetSessionMuted: Sendable {
   fileprivate var _session: Bonfire_V1_SessionRef? = nil
 }
 
+/// Move a session's card on its plugin's board to another column
+/// (docs/protocol.md §11.11): the hub checks the column, the plugin changes
+/// the state where the card comes from. Reply: Ok.
+public nonisolated struct Bonfire_V1_MoveCard: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: Bonfire_V1_SessionRef {
+    get {_session ?? Bonfire_V1_SessionRef()}
+    set {_session = newValue}
+  }
+  /// Returns true if `session` has been explicitly set.
+  public var hasSession: Bool {self._session != nil}
+  /// Clears the value of `session`. Subsequent reads from it will return its default value.
+  public mutating func clearSession() {self._session = nil}
+
+  /// BoardColumn.id; the column must be droppable.
+  public var column: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _session: Bonfire_V1_SessionRef? = nil
+}
+
 /// Put a session away from the home page, or bring it back. Reply: Ok.
 public nonisolated struct Bonfire_V1_ArchiveSession: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -4645,6 +4672,45 @@ nonisolated extension Bonfire_V1_SetSessionMuted: SwiftProtobuf.Message, SwiftPr
   public static func ==(lhs: Bonfire_V1_SetSessionMuted, rhs: Bonfire_V1_SetSessionMuted) -> Bool {
     if lhs._session != rhs._session {return false}
     if lhs.muted != rhs.muted {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_MoveCard: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".MoveCard"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}column\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.column) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._session {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.column.isEmpty {
+      try visitor.visitSingularStringField(value: self.column, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_MoveCard, rhs: Bonfire_V1_MoveCard) -> Bool {
+    if lhs._session != rhs._session {return false}
+    if lhs.column != rhs.column {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

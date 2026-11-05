@@ -628,6 +628,15 @@ message SetSessionMuted {
   bool muted = 2;
 }
 
+// Move a session's card on its plugin's board to another column
+// (docs/protocol.md §11.11): the hub checks the column, the plugin changes
+// the state where the card comes from. Reply: Ok.
+message MoveCard {
+  SessionRef session = 1;
+  // BoardColumn.id; the column must be droppable.
+  string column = 2;
+}
+
 // Put a session away from the home page, or bring it back. Reply: Ok.
 message ArchiveSession {
   SessionRef session = 1;

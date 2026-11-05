@@ -125,6 +125,28 @@ message Env {
   // The machine's setup check; native environments only. Unset by older
   // daemons.
   SetupCheck setup = 16;
+  // The plugin's board, as EnvInfo.board; unset: none.
+  Board board = 30;
+}
+
+// A plugin's board (docs/protocol.md §11.11): its sessions are the cards,
+// each in one column.
+message Board {
+  // Left to right.
+  repeated BoardColumn columns = 1;
+}
+
+message BoardColumn {
+  // Stable within the environment; what sessions and MoveCard name.
+  string id = 1;
+  // What the apps show ("进行中").
+  string name = 2;
+  // An end column: done, closed.
+  bool terminal = 3;
+  // Cards may be moved into it (MoveCard).
+  bool droppable = 4;
+  // Moving a card in asks the user first.
+  bool confirm = 5;
 }
 
 message Launcher {
@@ -306,6 +328,9 @@ message SessionSummary {
   // The user took this worker over from its leader (TakeOver): its cards
   // come to the user, its leader is told.
   bool taken_over = 60;
+  // The board column it is in (DaemonSession.board_column); empty: its
+  // environment has no board, or it is in none.
+  string board_column = 61;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside

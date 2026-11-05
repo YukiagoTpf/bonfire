@@ -1268,11 +1268,61 @@ public nonisolated struct Bonfire_V1_Env: @unchecked Sendable {
   /// Clears the value of `setup`. Subsequent reads from it will return its default value.
   public mutating func clearSetup() {_uniqueStorage()._setup = nil}
 
+  /// The plugin's board, as EnvInfo.board; unset: none.
+  public var board: Bonfire_V1_Board {
+    get {_storage._board ?? Bonfire_V1_Board()}
+    set {_uniqueStorage()._board = newValue}
+  }
+  /// Returns true if `board` has been explicitly set.
+  public var hasBoard: Bool {_storage._board != nil}
+  /// Clears the value of `board`. Subsequent reads from it will return its default value.
+  public mutating func clearBoard() {_uniqueStorage()._board = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// A plugin's board (docs/protocol.md §11.11): its sessions are the cards,
+/// each in one column.
+public nonisolated struct Bonfire_V1_Board: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Left to right.
+  public var columns: [Bonfire_V1_BoardColumn] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_BoardColumn: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Stable within the environment; what sessions and MoveCard name.
+  public var id: String = String()
+
+  /// What the apps show ("进行中").
+  public var name: String = String()
+
+  /// An end column: done, closed.
+  public var terminal: Bool = false
+
+  /// Cards may be moved into it (MoveCard).
+  public var droppable: Bool = false
+
+  /// Moving a card in asks the user first.
+  public var confirm: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Bonfire_V1_Launcher: Sendable {
@@ -1710,6 +1760,13 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   public var takenOver: Bool {
     get {_storage._takenOver}
     set {_uniqueStorage()._takenOver = newValue}
+  }
+
+  /// The board column it is in (DaemonSession.board_column); empty: its
+  /// environment has no board, or it is in none.
+  public var boardColumn: String {
+    get {_storage._boardColumn}
+    set {_uniqueStorage()._boardColumn = newValue}
   }
 
   /// When the running turn started (Turn.started_at_ms); 0 when none runs
@@ -3486,7 +3543,7 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Env"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}caps\0\u{2}\u{4}rev\0\u{1}setup\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}caps\0\u{2}\u{4}rev\0\u{1}setup\0\u{2}\u{e}board\0")
 
   fileprivate class _StorageClass {
     var _machineID: String = String()
@@ -3502,6 +3559,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
     var _caps: [String] = []
     var _rev: UInt64 = 0
     var _setup: Bonfire_V1_SetupCheck? = nil
+    var _board: Bonfire_V1_Board? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3525,6 +3583,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
       _caps = source._caps
       _rev = source._rev
       _setup = source._setup
+      _board = source._board
     }
   }
 
@@ -3556,6 +3615,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
         case 11: try { try decoder.decodeRepeatedStringField(value: &_storage._caps) }()
         case 15: try { try decoder.decodeSingularUInt64Field(value: &_storage._rev) }()
         case 16: try { try decoder.decodeSingularMessageField(value: &_storage._setup) }()
+        case 30: try { try decoder.decodeSingularMessageField(value: &_storage._board) }()
         default: break
         }
       }
@@ -3607,6 +3667,9 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
       try { if let v = _storage._setup {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
       } }()
+      try { if let v = _storage._board {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3629,10 +3692,91 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
         if _storage._caps != rhs_storage._caps {return false}
         if _storage._rev != rhs_storage._rev {return false}
         if _storage._setup != rhs_storage._setup {return false}
+        if _storage._board != rhs_storage._board {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_Board: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Board"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}columns\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.columns) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.columns.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.columns, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_Board, rhs: Bonfire_V1_Board) -> Bool {
+    if lhs.columns != rhs.columns {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_BoardColumn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".BoardColumn"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}terminal\0\u{1}droppable\0\u{1}confirm\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.terminal) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.droppable) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.confirm) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.terminal != false {
+      try visitor.visitSingularBoolField(value: self.terminal, fieldNumber: 3)
+    }
+    if self.droppable != false {
+      try visitor.visitSingularBoolField(value: self.droppable, fieldNumber: 4)
+    }
+    if self.confirm != false {
+      try visitor.visitSingularBoolField(value: self.confirm, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_BoardColumn, rhs: Bonfire_V1_BoardColumn) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.terminal != rhs.terminal {return false}
+    if lhs.droppable != rhs.droppable {return false}
+    if lhs.confirm != rhs.confirm {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3720,7 +3864,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{4}\u{a}turn_started_at_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{4}\u{9}turn_started_at_ms\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -3782,6 +3926,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _doneAtMs: Int64 = 0
     var _escalation: Bonfire_V1_Escalation? = nil
     var _takenOver: Bool = false
+    var _boardColumn: String = String()
     var _turnStartedAtMs: Int64 = 0
     var _rev: UInt64 = 0
 
@@ -3853,6 +3998,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _doneAtMs = source._doneAtMs
       _escalation = source._escalation
       _takenOver = source._takenOver
+      _boardColumn = source._boardColumn
       _turnStartedAtMs = source._turnStartedAtMs
       _rev = source._rev
     }
@@ -3933,6 +4079,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 58: try { try decoder.decodeSingularInt64Field(value: &_storage._doneAtMs) }()
         case 59: try { try decoder.decodeSingularMessageField(value: &_storage._escalation) }()
         case 60: try { try decoder.decodeSingularBoolField(value: &_storage._takenOver) }()
+        case 61: try { try decoder.decodeSingularStringField(value: &_storage._boardColumn) }()
         case 70: try { try decoder.decodeSingularInt64Field(value: &_storage._turnStartedAtMs) }()
         default: break
         }
@@ -4126,6 +4273,9 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if _storage._takenOver != false {
         try visitor.visitSingularBoolField(value: _storage._takenOver, fieldNumber: 60)
       }
+      if !_storage._boardColumn.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._boardColumn, fieldNumber: 61)
+      }
       if _storage._turnStartedAtMs != 0 {
         try visitor.visitSingularInt64Field(value: _storage._turnStartedAtMs, fieldNumber: 70)
       }
@@ -4197,6 +4347,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._doneAtMs != rhs_storage._doneAtMs {return false}
         if _storage._escalation != rhs_storage._escalation {return false}
         if _storage._takenOver != rhs_storage._takenOver {return false}
+        if _storage._boardColumn != rhs_storage._boardColumn {return false}
         if _storage._turnStartedAtMs != rhs_storage._turnStartedAtMs {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true

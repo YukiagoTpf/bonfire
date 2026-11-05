@@ -34,6 +34,10 @@ message EnvInfo {
   repeated string caps = 11;
   // The machine's setup check (Env.setup); unset: keep the last one.
   SetupCheck setup = 12;
+  // A plugin's board (capability "board", docs/protocol.md §11.11): its
+  // columns, in order. Each session says which it is in
+  // (DaemonSession.board_column). Unset: no board.
+  Board board = 30;
 }
 
 message DaemonHello {
@@ -136,6 +140,9 @@ message DaemonSession {
   Brief digest_brief = 55;
   string turn_digest = 56;
   uint64 turn_digest_seq = 57;
+  // The board column the session is in (BoardColumn.id), when its
+  // environment has a board (docs/protocol.md §11.11); empty: none.
+  string board_column = 60;
 }
 
 // Full list of live sessions in one environment.

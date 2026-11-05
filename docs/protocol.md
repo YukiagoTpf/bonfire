@@ -1554,6 +1554,8 @@ daemon 启动 agent 时：
 
 - daemon 用 `launch` 认 Bonfire 启动的会话，没有时按 `pane` 找那个窗格里的会话；都认不出回 `error`。
 - 命令行把应答打成 JSON（`--json`）或几行字（默认），给 agent 读。
+- `answer` 要先知道卡片是哪种才能把回答的字变成 `Resolution`：命令行先发一次 `status`，在 `members[].open` 里按 id 或 id 开头找到卡片，再发 `answer`。
+- 等的时间：`wait` 的应答最多等 `timeout_s`（不填或超过 600 按 600）再加 15 秒；别的请求 15 秒。
 
 ## 13. 推送
 

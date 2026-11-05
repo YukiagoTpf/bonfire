@@ -42,6 +42,7 @@ struct RootView: View {
         case update
         case emoji(hubId: String, key: String)
         case rename(hubId: String, key: String)
+        case keeper(project: String?)
         var id: String {
             switch self {
             case .pair: "pair"
@@ -50,6 +51,7 @@ struct RootView: View {
             case .update: "update"
             case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
             case .rename(let hubId, let key): "rename|\(hubId)|\(key)"
+            case .keeper(let p): "keeper|" + (p ?? "")
             }
         }
     }
@@ -68,7 +70,6 @@ struct RootView: View {
     @State private var tab = AppTab.now
     @State private var navs = Navigators()
     @State private var pins = PinnedProjects()
-    @State private var wall = WallSettings()
     @State private var sheet: Sheet?
     /// Sessions being started, by Starting.id. A class: the page pushed in
     /// the same update finds its own; a dictionary in @State came one update
@@ -108,6 +109,14 @@ struct RootView: View {
                 if let hub = hubs.hub(hubId) { EmojiSheet(hub: hub, key: key) }
             case .rename(let hubId, let key):
                 if let hub = hubs.hub(hubId) { RenameSheet(hub: hub, key: key) }
+            case .keeper(let project):
+                KeeperSheet(hubs: hubs, project: project) { hubId, key in
+                    // Under the sheet, which goes down over it (ui-guidelines 9.5).
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) { navs(tab).open(.session(hub: hubId, key: key)) }
+                    sheet = nil
+                }
             }
         }
         .onChange(of: inbox.kindle) { _, k in
@@ -143,9 +152,9 @@ struct RootView: View {
         let projects = pins.names.isEmpty ? [] : Projects.group(listed)
         return TabView(selection: $tab) {
             Tab("现在", systemImage: "flame", value: AppTab.now) {
-                page(.now, wall: true) { NowView(hubs: hubs, updates: updates) }
+                page(.now) { NowView(hubs: hubs, updates: updates) }
             }
-            .badge(listed.filter { $0.running && $0.state == .needsYou }.count)
+            .badge(HomeSections(listed).waitingCount)
             Tab("项目", systemImage: "folder", value: AppTab.projects) {
                 page(.projects) { ProjectsView(hubs: hubs) }
             }
@@ -170,12 +179,11 @@ struct RootView: View {
         // The sidebar shows to start with, not the tab bar on top.
         .defaultAdaptableTabBarPlacement(.sidebar)
         .environment(pins)
-        .environment(wall)
         .environment(\.appActions, actions)
     }
 
-    private func page<Root: View>(_ t: AppTab, wall: Bool = false, @ViewBuilder root: @escaping () -> Root) -> some View {
-        TabPage(hubs: hubs, nav: navs(t), wide: sizeClass == .regular, wall: wall, starting: { startings[$0] }, root: root)
+    private func page<Root: View>(_ t: AppTab, @ViewBuilder root: @escaping () -> Root) -> some View {
+        TabPage(hubs: hubs, nav: navs(t), wide: sizeClass == .regular, starting: { startings[$0] }, root: root)
     }
 
     /// A pinned project's sessions that need you, work and wait unread, in
@@ -197,7 +205,8 @@ struct RootView: View {
             updates: { sheet = .update },
             select: { tab = $0 },
             changeAvatar: { sheet = .emoji(hubId: $0, key: $1) },
-            rename: { sheet = .rename(hubId: $0, key: $1) }
+            rename: { sheet = .rename(hubId: $0, key: $1) },
+            askKeeper: { sheet = .keeper(project: $0) }
         )
     }
 

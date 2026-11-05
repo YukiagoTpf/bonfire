@@ -104,65 +104,6 @@ struct ProjectsTests {
         #expect(Projects.matching(ps, " ").count == 2)
     }
 
-    @Test func nowHoldsWhatIsGoingOn() {
-        var w1 = session("w1", .working, at: 50)
-        w1.turnStartedAtMs = 10
-        var w2 = session("w2", .working, at: 5)
-        w2.turnStartedAtMs = 20
-        var u1 = session("u1", .unread, at: 1)
-        u1.lastTurnEndedAtMs = 30
-        let u2 = session("u2", .unread, at: 40)
-        var wait = session("wait", .idle, at: 1)
-        wait.waiting = true
-        var gone = session("gone", .unread, at: 99)
-        gone.hostStatus = .notRunning
-        let now = NowSections([
-            item(w1), item(w2), item(u1), item(u2), item(wait), item(gone),
-            item(session("idle", .idle, at: 1)),
-            item(session("needs", .needsYou, at: 1)),
-            item(session("away", .working, at: 1), hub: "work", stale: true),
-        ])
-        #expect(now.needsYou.map(\.session.ref.sessionID) == ["needs"])
-        #expect(now.working.map(\.session.ref.sessionID) == ["w2", "w1"])
-        #expect(now.unread.map(\.session.ref.sessionID) == ["u2", "u1"])
-        #expect(now.waiting.map(\.session.ref.sessionID) == ["wait"])
-        #expect(now.recent.flatMap(\.sessions).map(\.session.ref.sessionID) == ["idle"])
-        #expect(now.summary == "1 个需要你 · 2 个工作中 · 2 个完成未看")
-        #expect(NowSections([item(session("idle", .idle, at: 1))]).isEmpty)
-    }
-
-    @Test func recentAreTheLatestSeen() {
-        var seen = (0..<10).map { i in
-            var s = session("s\(i)", .idle, at: 100)
-            s.lastTurnEndedAtMs = Int64(i)
-            return s
-        }
-        // No turn ended yet: by its last change.
-        seen[0].lastTurnEndedAtMs = 0
-        seen[0].updatedAtMs = 50
-        var ended = session("ended", .idle, at: 99)
-        ended.hostStatus = .notRunning
-        let now = NowSections(seen.map { item($0) } + [item(ended), item(session("away", .idle, at: 99), hub: "work", stale: true)])
-        #expect(now.recent.map(\.machine) == ["my-mac"])
-        #expect(now.recent[0].sessions.map(\.session.ref.sessionID) == ["s0", "s9", "s8", "s7", "s6"])
-        #expect(now.isEmpty)
-    }
-
-    @Test func recentGoBySourceMachine() {
-        var a = session("a", .idle, at: 1, machine: "my-mac")
-        a.lastTurnEndedAtMs = 10
-        var b = session("b", .idle, at: 1, machine: "my-box")
-        b.lastTurnEndedAtMs = 30
-        var c = session("c", .idle, at: 1, machine: "my-mac")
-        c.lastTurnEndedAtMs = 20
-        // Same machine id on another hub: another machine.
-        var d = session("d", .idle, at: 1, machine: "my-mac")
-        d.lastTurnEndedAtMs = 5
-        let now = NowSections([item(a), item(b), item(c), item(d, hub: "work")])
-        #expect(now.recent.map(\.id) == ["home|my-box", "home|my-mac", "work|my-mac"])
-        #expect(now.recent[1].sessions.map(\.session.ref.sessionID) == ["c", "a"])
-    }
-
     @Test func pinsStayOnTheDevice() throws {
         let defaults = try #require(UserDefaults(suiteName: "ProjectsTests.pins"))
         defaults.removePersistentDomain(forName: "ProjectsTests.pins")

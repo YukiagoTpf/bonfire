@@ -377,8 +377,8 @@ final class Hubs {
         hub(hubId)?.link.send(.with { $0.markSeen = .with { $0.session = SessionRef(key: key) } })
     }
 
-    /// Ends a session without opening it (the wall's long press, the
-    /// board's drop): the agent exits on its own. Nil once asked, else why not.
+    /// Ends a session without opening it (a long press): the agent exits
+    /// on its own. Nil once asked, else why not.
     func endSession(_ hubId: String, key: String, closePane: Bool = false) async -> String? {
         guard let l = hub(hubId)?.link else { return "没连上 Firelink" }
         do {
@@ -435,4 +435,133 @@ final class Hubs {
         // After the fleet: a crash in between only costs a whole fleet once more.
         try? Data(String(Updates.build).utf8).write(to: cacheDir.appending(path: "\(hubId).build"), options: .atomic)
     }
+}
+
+// MARK: - Home page and teams (docs/protocol.md §5.7)
+
+extension Hub {
+    /// The hub keeps briefs and attention, and runs teams: it said so in
+    /// its last hello. The demo's made-up hub does all of it.
+    var hasTeams: Bool {
+        if demo { return true }
+        if case .online(let w) = link.status { return w.capabilities.contains("teams") }
+        return false
+    }
+
+    var hasBriefs: Bool {
+        if demo { return true }
+        if case .online(let w) = link.status { return w.capabilities.contains("briefs") }
+        return false
+    }
+
+    /// Mutes and archives here: owner or limited, on a hub that keeps them.
+    var canFile: Bool { (account.role == "owner" || account.role == "limited") && hasBriefs }
+
+    /// Steers teams here: an owner's, on a hub that runs them.
+    var canSteer: Bool { account.role == "owner" && hasTeams }
+}
+
+extension Hubs {
+    /// Asks a hub; nil once done, else why not in a line. The demo's hub
+    /// applies `edit` to its fleet instead.
+    func ask(_ hubId: String, _ body: Envelope, demo edit: ((inout Fleet) -> Void)? = nil) async -> String? {
+        guard let h = hub(hubId) else { return "没连上 Firelink" }
+        if h.demo {
+            edit?(&h.fleet)
+            return nil
+        }
+        do {
+            _ = try await h.link.call(body)
+            return nil
+        } catch let e as HubError {
+            if let d = e.detail, case .refusal(let r)? = d.detail { return refusalText(r) }
+            if e.code == "env_offline" { return "那台电脑离线了" }
+            if e.code == "disconnected" { return "没连上 Firelink" }
+            return plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)
+        } catch {
+            return plainReason(error) ?? "再试一次"
+        }
+    }
+
+    func setMuted(_ hubId: String, key: String, _ muted: Bool) async -> String? {
+        await ask(hubId, .with { $0.setSessionMuted = .with { $0.session = SessionRef(key: key); $0.muted = muted } }) {
+            $0.sessions[key]?.muted = muted
+            if muted, $0.sessions[key]?.attention != .waitingOnYou { $0.sessions[key]?.attention = .quiet }
+        }
+    }
+
+    func archive(_ hubId: String, key: String, _ archived: Bool) async -> String? {
+        await ask(hubId, .with { $0.archiveSession = .with { $0.session = SessionRef(key: key); $0.archived = archived } }) {
+            $0.sessions[key]?.archivedAtMs = archived ? nowMs() : 0
+            $0.sessions[key]?.attention = archived ? .archived : .quiet
+        }
+    }
+
+    /// Ends a leader and its workers ("解散队伍").
+    func stopTeam(_ hubId: String, key: String) async -> String? {
+        await ask(hubId, .with { $0.stopTeam = .with { $0.leader = SessionRef(key: key) } }) { f in
+            let workers = f.sessions.values.filter { $0.parent.key == key }.map(\.ref.key)
+            for k in workers + [key] {
+                f.sessions[k]?.hostStatus = .notRunning
+                f.sessions[k]?.state = .offline
+                f.sessions[k]?.attention = .archived
+            }
+            f.sessions[key]?.doneAtMs = nowMs()
+        }
+    }
+
+    /// The user takes a worker over from its leader.
+    func takeOver(_ hubId: String, key: String) async -> String? {
+        await ask(hubId, .with { $0.takeOver = .with { $0.session = SessionRef(key: key) } }) {
+            $0.sessions[key]?.takenOver = true
+            $0.sessions[key]?.attention = .quiet
+        }
+    }
+
+    /// Tells a project's keeper something ("跟 Keeper 说"): the keeper's
+    /// key once it has it, else why not.
+    func askKeeper(_ hubId: String, project: String, machineId: String, envId: String, cwd: String,
+                   text: String) async -> Result<String, KeeperFailure> {
+        guard let h = hub(hubId) else { return .failure(KeeperFailure("没连上 Firelink")) }
+        if h.demo {
+            let keeper = h.fleet.sessions.values.first { $0.role == .keeper && projectName($0) == project }
+            return keeper.map { .success($0.ref.key) } ?? .failure(KeeperFailure("演示里这个项目没有 Keeper"))
+        }
+        do {
+            let r = try await h.link.call(.with {
+                $0.askKeeper = .with {
+                    $0.project = project
+                    $0.machineID = machineId
+                    $0.envID = envId
+                    $0.cwd = cwd
+                    $0.text = text
+                }
+            }, timeout: .seconds(60))
+            guard case .keeperReply(let k)? = r.body else { return .failure(KeeperFailure("Firelink 没回话，再试一次")) }
+            return .success(k.keeper.ref.key)
+        } catch let e as HubError {
+            if e.code == "disconnected" { return .failure(KeeperFailure("没连上 Firelink")) }
+            if e.code == "env_offline" { return .failure(KeeperFailure("那台电脑离线了，换一台再说")) }
+            return .failure(KeeperFailure(plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)))
+        } catch {
+            return .failure(KeeperFailure(plainReason(error) ?? "再试一次"))
+        }
+    }
+
+    func attentionRules(_ hubId: String) async -> Bonfire_V1_AttentionRules? {
+        guard let h = hub(hubId) else { return nil }
+        if h.demo { return .with { $0.archiveIdleHours = 24; $0.archiveTests = true; $0.escalateAfterMinutes = 10 } }
+        guard let r = try? await h.link.call(.with { $0.getAttentionRules = .init() }),
+              case .attentionRules(let rules)? = r.body else { return nil }
+        return rules
+    }
+
+    func setAttentionRules(_ hubId: String, _ rules: Bonfire_V1_AttentionRules) async -> String? {
+        await ask(hubId, .with { $0.attentionRules = rules })
+    }
+}
+
+struct KeeperFailure: Error, Equatable {
+    let text: String
+    init(_ text: String) { self.text = text }
 }

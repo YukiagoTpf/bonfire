@@ -39,6 +39,6 @@ nonisolated func cardHeadline(_ kind: String, agent: String) -> String {
     case "plan": return "计划等你批准"
     case "permission": return "\(who) 请求授权"
     case "dialog": return "\(who) 等你选择"
-    default: return "需要你"
+    default: return "等你"
     }
 }

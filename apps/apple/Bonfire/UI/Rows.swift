@@ -86,13 +86,13 @@ struct SessionRow: View {
         }
     }
 
-    /// "需要你 · bonfire · Claude · my-mac · 运行 npm test".
+    /// "等你 · bonfire · Claude · my-mac · 运行 npm test".
     private var line: Text {
         let s = item.session
         let state = item.state
         var parts: [Text] = []
         if state == .needsYou {
-            parts.append(Text("需要你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
+            parts.append(Text("等你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
                 .fontWeight(.semibold).foregroundStyle(StateTone.needsYou.text))
         }
         // Being written on some device (docs/architecture.md §8.6).

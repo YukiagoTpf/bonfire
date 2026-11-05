@@ -9,6 +9,11 @@ struct SessionView: View {
     let key: String
     /// Opens another session of the same hub, by key.
     let onOpen: (String) -> Void
+    /// Opens a session under this one (a leader's worker, a keeper's
+    /// leader): back comes here.
+    let onDown: (String) -> Void
+    /// Goes to the session over this one (a worker's leader).
+    let onUp: (String) -> Void
     /// Opens the welcome page with this session's machine, project and agent.
     let onNewSession: ((NewSessionSeed) -> Void)?
 
@@ -29,12 +34,18 @@ struct SessionView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var loadingEarlier = false
     @State private var terminal = false
-    /// The tab picked under the title (docs/layout.md §10.3).
+    /// The tab picked under a leader's title (docs/layout.md §11.3).
     @State private var tab = SessionTab.chat
     @State private var pageWidth: CGFloat = 0
-    @State private var showUsage = false
     /// A changed file whose diff is open.
     @State private var diffFile: ChangedFile?
+    @State private var changes = false
+    /// Turns opened from their line; the latest is open anyway (§11.3).
+    @State private var openTurns: Set<String> = []
+    @State private var briefFolded = false
+    /// When the user last looked, as the page opened: what went on since.
+    @State private var seenAt: Int64
+    @State private var confirmStopTeam = false
     @State private var confirmEnd = false
     /// The page's one line of feedback, above the box (docs/ui-guidelines.md 5.10).
     @State private var board = NoticeBoard()
@@ -49,17 +60,35 @@ struct SessionView: View {
     @Environment(\.appActions) private var appActions
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
+         onDown: ((String) -> Void)? = nil, onUp: ((String) -> Void)? = nil,
          onNewSession: ((NewSessionSeed) -> Void)? = nil) {
         self.hubs = hubs
         self.hub = hub
         self.key = key
         self.onOpen = onOpen
+        self.onDown = onDown ?? onOpen
+        self.onUp = onUp ?? onOpen
         self.onNewSession = onNewSession
         let handed = SessionModel.handed(key)
         _model = State(initialValue: handed?.model ?? SessionModel(link: hub.link, key: key))
         _following = State(initialValue: handed?.following)
         _focusFirst = State(initialValue: handed?.focus ?? false)
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
+        _seenAt = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
+        #if DEBUG
+        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key)) }
+        #endif
+    }
+
+    /// The session as the lists know it, with its team's place.
+    private var item: HubSession? {
+        summary.map { HubSession(hubId: hub.id, session: $0, machine: hub.fleet.machines[$0.ref.machineID]?.name ?? "", stale: hub.isStale) }
+    }
+
+    /// A worker's leader.
+    private var leader: HubSession? {
+        guard let s = summary, s.role == .worker, s.hasParent, let p = hub.fleet.sessions[s.parent.key] else { return nil }
+        return HubSession(hubId: hub.id, session: p, stale: hub.isStale)
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
@@ -92,18 +121,48 @@ struct SessionView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 top
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
-                ForEach(model.turns.filter { !isUnchanged($0) && !$0.abandoned }, id: \.turnID) { t in
-                    TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
-                             loadItems: { await model.loadItems(from: $0, to: $1) },
-                             onQuote: { draft = quote($0) + draft },
-                             // What it writes now goes with the turn under way.
-                             live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "",
-                             onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil) { text, note, files in
-                        let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
-                        if note == nil, canRewind {
-                            bubble.contextMenu { promptMenu(t) }
-                        } else {
-                            bubble
+                let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
+                let latest = shown.last?.turnID
+                let away = TurnFold.away(shown, seenAt: seenAt)
+                if !away.isEmpty { AwayBlock(turns: away, seenAt: seenAt) }
+                // A turn a line, the latest open (docs/layout.md §11.3).
+                ForEach(shown, id: \.turnID) { t in
+                    if t.turnID == latest {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if shown.count > 1 {
+                                Text("最新一轮").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            turnView(t, live: live)
+                        }
+                    } else if openTurns.contains(t.turnID) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button { withAnimation(.snappy) { _ = openTurns.remove(t.turnID) } } label: {
+                                Label("收起这一轮", systemImage: "chevron.up")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .frame(minHeight: 32).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            turnView(t, live: false)
+                        }
+                    } else {
+                        FoldedTurn(turn: t) { withAnimation(.snappy) { _ = openTurns.insert(t.turnID) } }
+                    }
+                }
+                // A keeper's leaders, as their briefs (§11.3).
+                if let k = item, k.role == .keeper {
+                    let home = HomeSections(hubs.listed())
+                    let leaders = home.leaders(of: k)
+                    if !leaders.isEmpty {
+                        Text("它开的 Leader").font(.footnote).foregroundStyle(.secondary)
+                        ForEach(leaders) { l in
+                            Button { onDown(l.session.ref.key) } label: {
+                                BriefCard(item: l, team: home.team(l), card: hub.fleet.userCard(l.session),
+                                          onAnswer: { r in await answerUserCard(l, r) }, onOpen: { onDown(l.session.ref.key) })
+                                    .padding(16)
+                                    .background { BriefBackground(waits: l.waitsOnYou) }
+                                    .clipShape(.rect(cornerRadius: 16))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -182,23 +241,42 @@ struct SessionView: View {
             Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
                      asking: cards.contains { if case .question = $0.content { true } else { false } },
                      session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
-                     focusFirst: focusFirst, caps: caps)
+                     focusFirst: focusFirst, caps: caps,
+                     interrupts: item.map { $0.role == .worker && !$0.session.takenOver } ?? false)
                 .background { BarFade() }
         }
         // Kept while another tab shows: where it was read to stays.
         .opacity(tab == .chat ? 1 : 0)
         .allowsHitTesting(tab == .chat)
         .accessibilityHidden(tab != .chat)
-        if tab == .plan { PlanPage(todos: summary?.todos ?? []) }
-        if tab == .changes { ChangesPage(model: model) { diffFile = $0 } }
+        if tab == .team, let l = item {
+            ScrollView {
+                TeamList(hubs: hubs, leader: l, onOpen: onDown, onStop: { confirmStopTeam = true })
+                    .padding(16)
+                    .frame(maxWidth: readableWidth)
+                    .frame(maxWidth: .infinity)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
         }
-        .safeAreaBar(edge: .top) { dash(rail: rail) }
-        // A wide page: the plan and the edits in a column of their own
-        // (docs/layout.md §10.3, ui-guidelines 8.7).
-        if rail {
+        }
+        .safeAreaBar(edge: .top) { header(rail: rail) }
+        // A wide page: the brief and the team in a column of their own
+        // (docs/layout.md §11.5, ui-guidelines 8.7).
+        if rail, let it = item {
             Divider().ignoresSafeArea()
-            SessionRail(model: model, todos: summary?.todos ?? [], files: hasChanges) { diffFile = $0 }
-                .frame(width: pageWidth >= 900 ? 320 : 260)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    BriefHeader(item: it, card: hub.fleet.userCard(it.session), folded: .constant(false),
+                                onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
+                    if it.role == .leader && hub.hasTeams {
+                        Text("队伍").font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
+                        TeamList(hubs: hubs, leader: it, onOpen: onDown, onStop: { confirmStopTeam = true })
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .frame(width: pageWidth >= 1000 ? 340 : 300)
         }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
@@ -237,8 +315,8 @@ struct SessionView: View {
                         if running && caps.focus {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
                         }
-                        if running && caps.files && !railShown {
-                            Button("看改动", systemImage: "plus.forwardslash.minus") { self.tab = .changes }
+                        if running && caps.files {
+                            Button("看改动", systemImage: "plus.forwardslash.minus") { changes = true }
                         }
                         // To go on with it in a terminal on the computer (docs/ui-research.md R20).
                         if let cmd = resumeCommand {
@@ -270,7 +348,13 @@ struct SessionView: View {
         .environment(\.blobSource, model.blobSource)
         .environment(\.gallery) { [model] in pageImages(model.turns.filter { !$0.abandoned }, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
+        .navigationDestination(isPresented: $changes) { ChangesPage(model: model) { diffFile = $0 } }
         .navigationDestination(item: $diffFile) { FileDiffPage(file: $0) }
+        .confirmationDialog("解散队伍？", isPresented: $confirmStopTeam, titleVisibility: .visible) {
+            Button("解散队伍", role: .destructive) { stopTeam() }
+        } message: {
+            Text("Leader 和它的 Worker 都会结束，页签关掉，改动留在各自的目录里")
+        }
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
@@ -293,51 +377,95 @@ struct SessionView: View {
         }
     }
 
-    /// Its edits can be read where it runs.
-    private var hasChanges: Bool { summary?.hostStatus != .notRunning && caps.files }
+    /// Wide enough for the brief and the team beside the conversation
+    /// (ui-guidelines 8.7): only where there is a brief or a team.
+    private var railShown: Bool {
+        guard pageWidth >= 760, let it = item else { return false }
+        return it.role == .leader || it.role == .keeper || hasBrief(it)
+    }
 
-    /// Wide enough for the plan and the edits beside the conversation.
-    private var railShown: Bool { pageWidth >= 660 && (hasChanges || !(summary?.todos ?? []).isEmpty) }
+    private func hasBrief(_ it: HubSession) -> Bool {
+        !it.session.brief.goal.isEmpty || !it.session.brief.now.isEmpty || it.askLine != nil
+    }
 
-    /// The tabs there are: no plan when the agent keeps none, none but the
-    /// conversation beside the right-hand column.
+    /// The tabs there are: a leader's team, unless it is in the column.
     private var tabs: [SessionTab] {
-        guard !railShown else { return [.chat] }
-        return [.chat] + ((summary?.todos ?? []).isEmpty ? [] : [.plan]) + (hasChanges ? [.changes] : [])
+        guard !railShown, item?.role == .leader, hub.hasTeams else { return [.chat] }
+        return [.chat, .team]
     }
 
     private var shownTab: SessionTab { tabs.contains(tab) ? tab : .chat }
 
-    /// The gauges and the tabs under the title.
-    @ViewBuilder private func dash(rail: Bool) -> some View {
+    /// Under the title: a worker's way back, the brief, a leader's tabs.
+    @ViewBuilder private func header(rail: Bool) -> some View {
         let tabs = tabs
-        if let s = summary, SessionMeter.shows(s) || tabs.count > 1 {
-            VStack(spacing: 8) {
-                if SessionMeter.shows(s) {
-                    SessionMeter(session: s, goes: { tabs.contains($0) }, onPick: { tab = $0 }, onContext: { showUsage = true })
-                        .popover(isPresented: $showUsage) {
-                            UsagePanel(session: s, usage: usage, onCompact: caps.options ? { compact() } : nil)
-                                .presentationCompactAdaptation(.sheet)
-                                .presentationDetents([.medium, .large])
-                        }
-                }
-                if tabs.count > 1 {
-                    Picker("会话内容", selection: $tab) {
-                        ForEach(tabs, id: \.self) { Text($0.label).tag($0) }
+        if let it = item {
+            let worker = it.role == .worker
+            let brief = !rail && (hasBrief(it) || it.waitsOnYou || it.role != .unspecified)
+            if worker || brief || tabs.count > 1 {
+                VStack(spacing: 8) {
+                    if worker {
+                        WorkerBar(item: it, leader: leader, canTakeOver: hub.canSteer && it.running,
+                                  onLeader: { if let l = leader { onUp(l.session.ref.key) } },
+                                  onTakeOver: { await takeOver() })
                     }
-                    .pickerStyle(.segmented)
+                    if brief {
+                        BriefHeader(item: it, card: hub.fleet.userCard(it.session), folded: $briefFolded,
+                                    fill: shownTab == .team ? .secondarySystemGroupedBackground : .secondarySystemBackground,
+                                    onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
+                    }
+                    if tabs.count > 1 {
+                        Picker("会话内容", selection: $tab) {
+                            Text("对话").tag(SessionTab.chat)
+                            Text("队伍 \(HomeSections(hubs.listed()).workers(of: it).count)").tag(SessionTab.team)
+                        }
+                        .pickerStyle(.segmented)
+                    }
                 }
+                .padding(.horizontal, 12).padding(.bottom, 8)
+                .frame(maxWidth: readableWidth)
+                .frame(maxWidth: .infinity)
+                .background(Color(uiColor: shownTab == .team ? .systemGroupedBackground : .systemBackground).ignoresSafeArea(edges: .top))
+                .animation(.snappy, value: briefFolded)
             }
-            .padding(.horizontal, 12).padding(.bottom, 8)
-            .frame(maxWidth: readableWidth)
-            .frame(maxWidth: .infinity)
-            .animation(.snappy, value: tabs)
         }
     }
 
-    private func compact() {
+    /// A turn as it went, with its bubbles' menus.
+    private func turnView(_ t: Turn, live: Bool) -> some View {
+        TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
+                 loadItems: { await model.loadItems(from: $0, to: $1) },
+                 onQuote: { draft = quote($0) + draft },
+                 // What it writes now goes with the turn under way.
+                 live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "",
+                 onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil) { text, note, files in
+            let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
+            if note == nil, canRewind {
+                bubble.contextMenu { promptMenu(t) }
+            } else {
+                bubble
+            }
+        }
+    }
+
+    /// Answers the card that is the user's for a session (a worker's passed
+    /// up to its leader's brief, or its own).
+    private func answerUserCard(_ s: HubSession, _ r: Resolution) async -> String? {
+        guard let card = hub.fleet.userCard(s.session) else { return "这个问题不在了" }
+        return await answerCard(hubs, hub: hub.id, interaction: card.id, r)
+    }
+
+    private func stopTeam() {
         Task {
-            await board.run("正在压缩上下文…", done: "已压缩上下文", failed: "没压缩成") { await model.compact() }
+            await board.run("正在解散队伍…", done: "已解散队伍", failed: "队伍没解散") {
+                await hubs.stopTeam(hub.id, key: key)
+            }
+        }
+    }
+
+    private func takeOver() async {
+        await board.run("正在接管…", done: "已接管，它的提问会直接给你", failed: "没接管成") {
+            await hubs.takeOver(hub.id, key: key)
         }
     }
 
@@ -593,8 +721,13 @@ private struct Composer: View {
     @Binding var photos: [PhotosPickerItem]
     var focusFirst = false
     var caps = EnvCaps.all
+    /// A worker its leader steers: the first message here asks first
+    /// (docs/layout.md §11.3).
+    var interrupts = false
 
     @State private var focusedFirst = false
+    @State private var askInterrupt = false
+    @State private var interruptAgreed = false
     @State private var sending = false
     @State private var resuming = false
     @Environment(NoticeBoard.self) private var board
@@ -728,6 +861,12 @@ private struct Composer: View {
         } message: {
             Text("会取消 \(agentLabel(session?.agent ?? "claude")) 的提问。要回答，在上面选")
         }
+        .confirmationDialog("打断 Leader 的安排？", isPresented: $askInterrupt, titleVisibility: .visible) {
+            Button("仍然发送") { interruptAgreed = true; send() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("这个 Worker 是 Leader 派的。你的话会直接发给它，Leader 不知道。要自己管它，先点上面的「接管」")
+        }
         .alert("电脑上有没发出去的字", isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } }), presenting: draft) { d in
             Button("清空并发送", role: .destructive) { send(clear: d.clearable) }
             Button("取消", role: .cancel) {}
@@ -814,6 +953,8 @@ private struct Composer: View {
     private func tapKey() {
         if stop {
             if asking { confirmStop = true } else { interrupt() }
+        } else if interrupts && !interruptAgreed {
+            askInterrupt = true
         } else {
             send()
         }

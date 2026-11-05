@@ -69,6 +69,10 @@ struct MachinesView: View {
             Section("管理") {
                 Button(action: actions.addHub) { Label("添加 Firelink", systemImage: "plus") }
                 Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
+                // What leaves the home page, on the hubs (docs/layout.md §11.5).
+                if hubs.hubs.contains(where: \.hasBriefs) {
+                    NavigationLink(value: Route.homeRules) { Label("首页规则", systemImage: "line.3.horizontal.decrease") }
+                }
                 NavigationLink(value: Route.avatars) {
                     LabeledContent {
                         Text(avatarMode == .task ? "任务" : "人设")

@@ -1,0 +1,260 @@
+import SwiftUI
+
+// Briefs on cards (docs/layout.md §11): a session as what it is for, where
+// it stands and what it wants of you, in three lines at most. Colour only
+// in the state dot and the bar on the left of one waiting on you.
+
+/// The attention's own word and dot (docs/ui-guidelines.md 4.3, 11.8).
+func attentionLabel(_ s: HubSession) -> String {
+    switch s.attention {
+    case .waitingOnYou: "等你"
+    case .new: "新进展"
+    case .running: "工作中"
+    case .archived: s.session.doneAtMs > 0 ? "熄火" : "已归档"
+    default: s.state == .working ? "工作中" : s.waiting ? "待唤醒" : s.running ? "空闲" : "已结束"
+    }
+}
+
+func attentionState(_ s: HubSession) -> SessionState {
+    switch s.attention {
+    case .waitingOnYou: .needsYou
+    case .new: .unread
+    case .running: .working
+    default: s.state == .working ? .working : s.running ? .idle : .offline
+    }
+}
+
+/// "25 分钟" while it works; else when it last changed.
+func briefTime(_ s: HubSession, card: Interaction? = nil) -> String {
+    if s.waitsOnYou {
+        let at = s.session.escalation.atMs > 0 ? s.session.escalation.atMs : card?.createdAtMs ?? s.session.updatedAtMs
+        return ago(at)
+    }
+    if s.state == .working { return elapsed(since: workingSince(s.session)) }
+    return ago(s.session.updatedAtMs)
+}
+
+/// A brief as a card: the task's face and goal, where it stands (or what it
+/// wants decided), then its state, team and time. One waiting on you has a
+/// red bar on its left and its answer on the card.
+struct BriefCard: View {
+    let item: HubSession
+    var team = TeamLine()
+    /// The user's card waiting in it, for the answer on the card.
+    var card: Interaction?
+    /// Said already by the group's title (ui-guidelines 0.4): left out.
+    var showsProject = false
+    var compact = false
+    let onAnswer: (Resolution) async -> String?
+    let onOpen: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let waits = item.waitsOnYou
+        HStack(alignment: .top, spacing: 12) {
+            SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: compact ? 28 : 36)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.goal)
+                    .font(compact ? .subheadline.weight(.semibold) : .headline)
+                    .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                let second = waits ? (item.askLine ?? card.map { firstLine(cardText($0)) } ?? item.nowLine) : item.nowLine
+                if !second.isEmpty {
+                    Text(second)
+                        .font(compact ? .footnote : .subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(size.isAccessibilitySize ? 4 : 1)
+                }
+                metaLine
+                // Big text: the answer under the lines, not squeezing them (3.5).
+                if waits && size.isAccessibilitySize {
+                    CardAnswer(card: card, onAnswer: onAnswer, onOpen: onOpen).padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The words one element that opens the session; the answer its own (10.2).
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onOpen() }
+            if waits && !size.isAccessibilitySize {
+                CardAnswer(card: card, onAnswer: onAnswer, onOpen: onOpen)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+        .contentShape(.rect)
+    }
+
+    private var metaLine: some View {
+        HStack(spacing: 6) {
+            if !item.waitsOnYou {
+                StateDot(state: attentionState(item), size: 7).accessibilityHidden(true)
+            }
+            Text(meta).lineLimit(1)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    /// "工作中 · 4 个 Worker · 1 个出错 · 25 分钟".
+    private var meta: String {
+        var parts = [attentionLabel(item)]
+        if showsProject { parts.append(projectTitle(item.project)) }
+        if team.workers > 0 { parts.append("\(team.workers) 个 Worker") }
+        if team.failed > 0 { parts.append("\(team.failed) 个出错") }
+        if item.session.muted { parts.append("静音") }
+        let t = briefTime(item, card: card)
+        if !t.isEmpty { parts.append(t) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The answer on a waiting card: "允许" for a permission, a menu of the
+/// quick answers for a question, else "回答", which opens the session.
+struct CardAnswer: View {
+    let card: Interaction?
+    let onAnswer: (Resolution) async -> String?
+    let onOpen: () -> Void
+
+    @State private var busy = false
+    @State private var failed = 0
+    @State private var answered = 0
+
+    var body: some View {
+        Group {
+            if let card, case .permission = card.content, let allow = quickAnswers(card).first {
+                Button { run(allow.resolution) } label: { label("允许") }
+                    .accessibilityLabel("允许：\(cardText(card))")
+            } else if let card, case let quick = quickAnswers(card), !quick.isEmpty {
+                Menu {
+                    ForEach(quick) { q in
+                        Button(q.label) { run(q.resolution) }
+                    }
+                    Divider()
+                    Button("打开会话", systemImage: "arrow.right") { onOpen() }
+                } label: { label("回答") }
+                .accessibilityLabel("回答：\(cardText(card))")
+            } else {
+                Button(action: onOpen) { label("回答") }
+                    .accessibilityLabel("回答，打开会话")
+            }
+        }
+        .answerStyle(primary: false)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .disabled(busy)
+        .sensoryFeedback(.success, trigger: answered)
+        .sensoryFeedback(.error, trigger: failed)
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).lineLimit(1).fixedSize()
+            .opacity(busy ? 0 : 1)
+            .overlay { if busy { ProgressView().controlSize(.small) } }
+    }
+
+    /// One-off: a failure shows on the session page, not retried
+    /// (ui-guidelines 5.7); the card stays as it was.
+    private func run(_ r: Resolution) {
+        busy = true
+        Task {
+            if await onAnswer(r) == nil { answered += 1 } else { failed += 1; onOpen() }
+            busy = false
+        }
+    }
+}
+
+/// A project's keeper as a row: its face, "<项目> Keeper", what it and its
+/// leaders do, its last words, and its leaders' small faces.
+struct KeeperRow: View {
+    let item: HubSession
+    let team: TeamLine
+    let leaders: [HubSession]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ProjectFace(project: Project(name: item.project, sessions: [item]), size: 36)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(projectTitle(item.project)) Keeper").font(.headline).lineLimit(1)
+                HStack(spacing: 6) {
+                    StateDot(state: dotState, size: 7).accessibilityHidden(true)
+                    Text(stateLine).lineLimit(1)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                if !item.nowLine.isEmpty {
+                    Text(item.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            LeaderFaces(leaders: leaders).accessibilityHidden(true)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var dotState: SessionState {
+        if item.waitsOnYou { return .needsYou }
+        return team.leaders > 0 || item.state == .working ? .working : .idle
+    }
+
+    /// "等你 · 2 个 Leader 在干" / "2 个 Leader 在干" / "空闲".
+    private var stateLine: String {
+        let n = max(team.leaders, leaders.count)
+        var parts: [String] = []
+        if item.waitsOnYou { parts.append("等你") }
+        if n > 0 {
+            parts.append("\(n) 个 Leader 在干")
+        } else if !item.waitsOnYou {
+            parts.append(item.state == .working ? "工作中" : "空闲")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Up to three leaders' faces, overlapping, then "+N".
+struct LeaderFaces: View {
+    let leaders: [HubSession]
+
+    var body: some View {
+        HStack(spacing: -6) {
+            // The task's emoji alone: at this size the agent's corner is noise.
+            ForEach(leaders.prefix(3)) { l in
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color(uiColor: .tertiarySystemFill))
+                    .overlay {
+                        if l.session.emoji.isEmpty {
+                            Text(monogram(l.goal)).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        } else {
+                            Text(l.session.emoji).font(.system(size: 14))
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 8).inset(by: -1.5))
+            }
+            if leaders.count > 3 {
+                Text("+\(leaders.count - 3)")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    .frame(minWidth: 24, minHeight: 24)
+                    .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 7))
+            }
+        }
+    }
+}
+
+/// The waiting card's background: the card's, with a 3-point red bar on
+/// its left.
+struct BriefBackground: View {
+    let waits: Bool
+    /// Its session is open beside the list (a wide window).
+    var open = false
+
+    var body: some View {
+        Color(uiColor: .secondarySystemGroupedBackground)
+            .overlay { if open { Color.primary.opacity(0.08) } }
+            .overlay(alignment: .leading) {
+                if waits { StateTone.needsYou.dot.frame(width: 3) }
+            }
+    }
+}

@@ -17,6 +17,10 @@ enum Route: Hashable {
     case starting(String)
     /// The faces: task or persona, and the hubs' persona pictures.
     case avatars
+    /// The sessions on their own (docs/layout.md §11.2).
+    case solo
+    /// The hubs' rules for the home page (docs/layout.md §11.5).
+    case homeRules
 
     var isSession: Bool {
         switch self {
@@ -46,6 +50,22 @@ final class Navigator {
             path[path.count - 1] = r
         } else {
             path.append(r)
+        }
+    }
+
+    /// Opens a session under the one shown (a leader's worker): back
+    /// comes to it. In a wide window, beside the list as any other.
+    func push(_ r: Route) {
+        if wide { detail = r } else { path.append(r) }
+    }
+
+    /// Goes to the session over the one shown (a worker's leader): back,
+    /// if that is where it came from.
+    func up(_ r: Route) {
+        if !wide, path.count >= 2, path[path.count - 2] == r {
+            path.removeLast()
+        } else {
+            open(r)
         }
     }
 
@@ -95,6 +115,8 @@ struct AppActions: Equatable {
     var changeAvatar: (_ hubId: String, _ key: String) -> Void = { _, _ in }
     /// Names a session: a hub's id and "machine/env/session".
     var rename: (_ hubId: String, _ key: String) -> Void = { _, _ in }
+    /// "跟 Keeper 说", about a project or one to pick.
+    var askKeeper: (_ project: String?) -> Void = { _ in }
 
     static func == (a: AppActions, b: AppActions) -> Bool { (a.newSession == nil) == (b.newSession == nil) }
 }
@@ -109,39 +131,13 @@ struct TabPage<Root: View>: View {
     let hubs: Hubs
     @Bindable var nav: Navigator
     let wide: Bool
-    /// Now's wall (docs/layout.md §10): in a wide window it takes the
-    /// whole width until a session opens beside it, not a list's column.
-    var wall = false
     let starting: (String) -> Starting?
     @ViewBuilder let root: () -> Root
     @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
         Group {
-            if wide && wall {
-                GeometryReader { g in
-                    HStack(spacing: 0) {
-                        stack.frame(maxWidth: .infinity)
-                        if let d = nav.detail {
-                            Divider().ignoresSafeArea()
-                            NavigationStack {
-                                page(d).toolbar {
-                                    ToolbarItem(placement: .topBarLeading) {
-                                        Button("关闭会话页", systemImage: "xmark") { nav.detail = nil }
-                                    }
-                                }
-                            }
-                            .id(d)
-                            // The wall keeps a narrow column (two small tiles
-                            // across); the session the rest, room for its
-                            // right-hand column on a big iPad.
-                            .frame(width: g.size.width - min(440, max(340, g.size.width * 0.36)))
-                            .transition(.move(edge: .trailing))
-                        }
-                    }
-                }
-                .animation(.smooth, value: nav.detail == nil)
-            } else if wide {
+            if wide {
                 // Both columns always: the list has no button to come back.
                 NavigationSplitView(columnVisibility: $columns) {
                     stack
@@ -195,6 +191,10 @@ struct TabPage<Root: View>: View {
             }
         case .avatars:
             AvatarSettings(hubs: hubs)
+        case .solo:
+            SoloView(hubs: hubs)
+        case .homeRules:
+            HomeRulesView(hubs: hubs)
         }
     }
 }
@@ -212,8 +212,12 @@ private struct SessionPage: View {
     var body: some View {
         SessionView(hubs: hubs, hub: hub, key: key,
                     onOpen: { nav.open(.session(hub: hub.id, key: $0)) },
+                    onDown: { nav.push(.session(hub: hub.id, key: $0)) },
+                    onUp: { nav.up(.session(hub: hub.id, key: $0)) },
                     onNewSession: hub.account.role == "owner" ? actions.newSession : nil)
             .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
+            // Another session in its place is another page, not this one's state.
+            .id(key)
     }
 }
 

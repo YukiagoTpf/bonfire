@@ -3,9 +3,9 @@ import Foundation
 /// UI words for the unified states (docs/architecture.md §6.3).
 func stateLabel(_ s: SessionState) -> String {
     switch s {
-    case .needsYou: "需要你"
+    case .needsYou: "等你"
     case .working: "工作中"
-    case .unread: "完成未看"
+    case .unread: "新进展"
     case .idle: "已看"
     case .offline: "未运行"
     default: "未知"

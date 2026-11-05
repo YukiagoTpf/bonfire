@@ -13,9 +13,9 @@ nonisolated enum GlanceKind: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
-        case .needsYou: "需要你"
+        case .needsYou: "等你"
         case .working: "工作中"
-        case .unseen: "完成未看"
+        case .unseen: "新进展"
         }
     }
 }

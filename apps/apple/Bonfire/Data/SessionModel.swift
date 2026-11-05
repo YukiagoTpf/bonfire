@@ -98,6 +98,15 @@ final class SessionModel {
     /// The page has it.
     static func taken(_ key: String) { handed[key] = nil }
 
+    #if DEBUG
+    /// The demo's made-up turns (App/Demo.swift): its hub never sends any.
+    func showDemo(_ turns: [Turn]) {
+        self.turns = turns
+        hasEarlier = false
+        loaded = true
+    }
+    #endif
+
     /// Follows the session until cancelled, subscribing again whenever the
     /// link comes back.
     private func run() async {

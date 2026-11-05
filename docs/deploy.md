@@ -127,6 +127,29 @@ fl                           # 不带参数：列出全部命令
 
 需要 herdr 0.9.2 或更新的版本，以及要接入的 agent（Claude Code 等）。
 
+**一键装**（推荐）：hub 上已经 `firelink release` 过这个平台的 bonfire（第 2.3 节），配置里写了 `url`。
+
+1. 拿机器码：App 里（owner）「添加电脑」，或者在 hub 上 `firelink kindle machine <名字>`。两处都给出下面的命令，10 分钟内有效。
+2. 在新电脑上贴一行：
+
+```sh
+# macOS、Linux
+curl -fsSL https://hub.example.com:8443/v1/install/<码> | sh
+```
+
+```powershell
+# Windows：贴进 PowerShell（cmd 里先输入 powershell）
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex ((New-Object Net.WebClient).DownloadString('https://hub.example.com:8443/v1/install/<码>.ps1'))
+```
+
+- 脚本从 hub 下载这个平台最新的 bonfire、核对 sha256，再运行 `bonfire kindle`、`bonfire install`、`bonfire doctor`（下面）。
+- 自签证书的 hub（第 6 节）：命令里带着公钥哈希（curl `--pinnedpubkey`）或证书指纹（PowerShell 的校验回调），照抄就行。Windows 上要用自带的 Windows PowerShell 5.1（`powershell`），PowerShell 7（`pwsh`）里这个回调可能不起作用（没测过）。
+- 下载脚本不用掉码；hub 上没有这个平台的 build 时，脚本说缺哪个，码还能用。
+- `bonfire install` 会把当前的 `PATH`、代理变量写进服务（下面），所以在平时用 agent 的那个终端里贴。
+- WSL 不在一键装里，装完照第 2.1 节加。
+
+**手动装**：
+
 ```sh
 make build                              # 或者 make build-linux 后拷过去
 bin/bonfire kindle https://hub.example.com:8443 <一次性码>   # 码来自 fl kindle machine
@@ -147,6 +170,15 @@ bin/bonfire install
 Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/` 整个拷过去再运行上面两条命令。凭据在 Windows 上用 DPAPI 加密保存。
 
 `bonfire uninstall` 去掉后台服务，配对和设置保留。
+
+`bonfire doctor` 查这台电脑有没有就绪，每项一行，✗ 的下面写修法：
+
+- herdr：找没找到、版本（不低于 0.9.2）、在不在运行；
+- claude、codex、pi：PATH 里有没有、版本，herdr 给它的集成（hook）装没装、是不是新的（`herdr integration status`；没装用 `herdr integration install <名字>`）；
+- hub：配对了的话，连不连得上；
+- 代理变量：设了哪些（密码打成 `***`）。
+
+daemon 启动时和每小时也查一次，结果报给 hub，App 的电脑页显示成清单（`protocol.md` 第 5.8 节）。daemon 查的是服务里的 `PATH`，和终端里的可能不一样：终端里 `doctor` 都对、App 里还是 ✗，就在终端里再运行一次 `bonfire install`。
 
 ### 2.1 WSL
 

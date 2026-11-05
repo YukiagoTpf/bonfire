@@ -1230,7 +1230,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 ```
 
 - 自签证书的 hub：前面多一段 `ServerCertificateValidationCallback`，只认证书 DER 的 SHA-256 等于指纹的（同第 13.1 节的 `pin`）。脚本里的下载也在这个会话里，用同一个回调。
-- 限制：这个回调是 PowerShell 脚本块，只在 Windows 自带的 Windows PowerShell 5.1（`powershell`）里可靠；PowerShell 7（`pwsh`）在别的线程上调它会失败，连自签 hub 要用 `powershell`。
+- 限制：这个回调是 PowerShell 脚本块，只在 Windows 自带的 Windows PowerShell 5.1（`powershell`）里可靠；PowerShell 7（`pwsh`）可能在没有 runspace 的线程上调它而失败（没测过），连自签 hub 用 `powershell`。
 - 脚本下载 `bonfire-windows-amd64`、用 `Get-FileHash` 核对，再运行同样三条命令。WSL 要另外 `bonfire wsl install <发行版>`（`deploy.md` 第 2.1 节），一键装不管。
 
 ## 10. 错误码

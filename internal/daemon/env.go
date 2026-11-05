@@ -33,6 +33,9 @@ const (
 	// Text limits for reported items; the full text is fetched on demand.
 	maxToolText = 4 << 10
 	maxText     = 24 << 10
+	// A to-do call's input whole: the hub reads the agent's list from it
+	// (docs/protocol.md §5.6).
+	maxTodoInput = 32 << 10
 	// A done→idle change this soon after we touched the pane is ours.
 	seenGrace = 3 * time.Second
 )
@@ -664,11 +667,14 @@ func countAnswers(items []*pb.Item) int {
 func truncate(items []*pb.Item) []*pb.Item {
 	out := make([]*pb.Item, len(items))
 	for i, it := range items {
-		limit := maxText
+		limit, inputLimit := maxText, maxToolText
 		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT || it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE {
 			limit = maxToolText
 		}
-		if len(it.Text) <= limit && len(it.ToolInput) <= maxToolText {
+		if it.ToolKind == pb.ToolKind_TOOL_KIND_TASKS {
+			inputLimit = maxTodoInput
+		}
+		if len(it.Text) <= limit && len(it.ToolInput) <= inputLimit {
 			out[i] = it
 			continue
 		}
@@ -677,9 +683,9 @@ func truncate(items []*pb.Item) []*pb.Item {
 			c.FullSize = uint64(len(c.Text))
 			c.Text = cutUTF8(c.Text, limit)
 		}
-		if len(c.ToolInput) > maxToolText {
+		if len(c.ToolInput) > inputLimit {
 			c.FullSize = max(c.FullSize, uint64(len(c.ToolInput)))
-			c.ToolInput = cutUTF8(c.ToolInput, maxToolText)
+			c.ToolInput = cutUTF8(c.ToolInput, inputLimit)
 		}
 		out[i] = c
 	}

@@ -362,6 +362,17 @@ func TestTruncate(t *testing.T) {
 	if len(in[0].Text) != len(long) {
 		t.Fatal("truncate must not modify its input")
 	}
+	// A to-do list stays whole, for the hub to read; other inputs are cut.
+	calls := truncate([]*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, ToolKind: pb.ToolKind_TOOL_KIND_TASKS, ToolInput: string(long)},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, ToolKind: pb.ToolKind_TOOL_KIND_RUN, ToolInput: string(long)},
+	})
+	if len(calls[0].ToolInput) != len(long) {
+		t.Fatalf("to-do input cut to %d bytes", len(calls[0].ToolInput))
+	}
+	if len(calls[1].ToolInput) >= maxToolText {
+		t.Fatalf("tool input not truncated: %d bytes", len(calls[1].ToolInput))
+	}
 }
 
 // Codex writes its rollout only when the first turn starts. Until then the

@@ -397,6 +397,10 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string
 	case "compacted":
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "compacted", Text: "Conversation compacted"})
 		return items, ""
+	case "response_item":
+		// Only the plan, which no completed item shows (plan.go).
+		planItems(r.Payload, add)
+		return items, ""
 	case "event_msg":
 	default:
 		return nil, ""

@@ -110,6 +110,7 @@ fl link list                 # hub 串联（第 7 节）
 fl                           # 不带参数：列出全部命令
 ```
 
+- owner 设备在 App 的「电脑」页也能「添加电脑」「添加设备」（可选受限），给出同样的码和命令。这要配置里写了 `url`；每台设备 10 分钟内最多要 20 个码。
 - 配对出来的设备默认是 owner。`-limited` 的只能看、回答卡片、发消息；不能新建和结束会话、接管终端、转发端口、「回到电脑」、更新电脑、发版。
 - **升级**：替换 `/usr/local/bin/firelink`，`systemctl restart firelink`。停的时候 hub 先让连接收尾（最多 5 秒），再关数据库。
 - **数据**都在 `/var/lib/firelink/`：
@@ -291,7 +292,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 - **推送**：用自己的 Firebase 项目。在 Firebase 控制台加一个 Android 应用，包名默认是 `app.bonfire`（想换就在 `~/.gradle/gradle.properties` 里写 `bonfire.applicationId=...`），下载 `google-services.json` 放到 `apps/android/app/`（不进仓库）。没有这个文件也能编译和使用，只是收不到推送。hub 这边的配置见第 1.3 节。
-- **配对**：在 hub 上运行 `fl kindle device <名字>`，用 App 扫它打印的二维码。
+- **配对**：在 hub 上运行 `fl kindle device <名字>`，用 App 扫它打印的二维码。已经配对的 owner 设备也能在「电脑」页「添加设备」出码。
 - **常驻通知、小组件、快捷设置磁贴**（`m4.md`）：不用另外配。App 没连着 hub 时靠 hub 的摘要推送更新，所以 hub 和 App 都要配好 FCM；没配的 hub，它的会话只在 App 连着时算进去。
 
 ### 3.1 发版：App 自己更新

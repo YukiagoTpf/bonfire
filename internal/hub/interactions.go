@@ -24,7 +24,7 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 	}
 	m := d.dev.ID
 	ix.Session = &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: ix.Session.SessionId}
-	ix.ResolvedBy, ix.Resolution = nil, nil
+	ix.ResolvedBy, ix.Resolution, ix.HandledBy = nil, nil, nil
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -53,7 +53,8 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 		// decided that already, knowing whether this one could answer
 		// (LinkState).
 		inTerminal := ix.Via == pb.InteractionVia_INTERACTION_VIA_SCREEN || ix.Via == pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT
-		if d.link == nil && !h.canAnswerLocked() && !inTerminal {
+		// A worker's leader answers it (team.go).
+		if d.link == nil && !h.canAnswerLocked() && !inTerminal && h.cardHandlerLocked(sessionKey(ix.Session)) == nil {
 			// Nobody could answer: let the agent ask in its terminal.
 			go h.deliver(d, &interaction{ix: ix, machine: m}, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
 			return
@@ -64,6 +65,7 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 	if ix.CreatedAtMs == 0 {
 		ix.CreatedAtMs = now.UnixMilli()
 	}
+	h.routeCardLocked(ix, now)
 	changed := []proto.Message{ix}
 	if s := h.refreshLocked(sessionKey(ix.Session)); s != nil {
 		changed = append(changed, s)

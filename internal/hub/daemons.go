@@ -103,6 +103,13 @@ func (d *daemonConn) callCtx(ctx context.Context, req *pb.Envelope) (*pb.Envelop
 }
 
 func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if tr := req.GetTeamRequest(); tr != nil {
+		if !d.hello.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnauthenticated, "say hello first")
+		}
+		r, err := d.hub.teamRequest(ctx, d, tr)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_TeamReply{TeamReply: r}}, err)
+	}
 	hello := req.GetDaemonHello()
 	if hello == nil {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
@@ -235,7 +242,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	h.mu.Unlock()
 	h.renewLiveWatches(m)
 
-	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version}
+	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams}}
 	for skey, st := range cursors {
 		ref := splitKey(skey)
 		w.Cursors = append(w.Cursors, &pb.ItemCursor{EnvId: ref.EnvId, SessionId: ref.SessionId, History: st.History, Cursor: st.Cursor})
@@ -354,6 +361,10 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if renamed != nil && renamed.TitleByUser && !sum.TitleByUser {
 			// And the name the user gave it.
 			sum.Title, sum.TitleByUser = renamed.Title, true
+		}
+		if renamed != nil {
+			// And its place in its team.
+			changed = append(changed, h.teamRenamedLocked(renamed, sum)...)
 		}
 		prevAt, prevStatus := sum.UpdatedAtMs, sum.HostStatus
 		sum.Agent, sum.Cwd, sum.Launcher = ds.Agent, ds.Cwd, ds.Launcher

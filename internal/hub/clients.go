@@ -185,6 +185,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return nil, h.markSeen(b.MarkSeen.GetSession())
 	case *pb.Envelope_SendMessage:
 		r, err := h.sendMessage(b.SendMessage)
+		if err == nil && r.GetDelivery() == pb.Delivery_DELIVERY_YES {
+			// The user answered its question (team.go).
+			h.answeredEscalation(sessionKey(b.SendMessage.GetSession()))
+		}
 		return wrap(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: r}}, err)
 	case *pb.Envelope_StartSession:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
@@ -283,6 +287,22 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return okReply(h.unregisterPush(c.dev))
 	case *pb.Envelope_RegisterLiveActivity:
 		return okReply(h.registerLiveActivity(c.dev, b.RegisterLiveActivity))
+	case *pb.Envelope_StopTeam:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not end sessions")
+		}
+		return okReply(h.stopTeam(b.StopTeam.GetLeader()))
+	case *pb.Envelope_AskKeeper:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not start sessions")
+		}
+		r, err := h.askKeeper(b.AskKeeper)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_KeeperReply{KeeperReply: r}}, err)
+	case *pb.Envelope_TakeOver:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not take sessions over")
+		}
+		return okReply(h.takeOver(b.TakeOver.GetSession()))
 	case *pb.Envelope_TerminalControl:
 		st, err := h.terminalControl(c, c.dev, b.TerminalControl)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
@@ -315,7 +335,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
-	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles}
+	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams}
 	if h.liveActivitySender() != nil {
 		caps = append(caps, protocol.CapLiveActivity)
 	}

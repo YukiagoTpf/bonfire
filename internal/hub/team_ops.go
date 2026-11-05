@@ -1,0 +1,334 @@
+package hub
+
+// What `bonfire team …` asks of the hub (TeamRequest, docs/protocol.md
+// §11.12), and the apps' team requests (StopTeam, AskKeeper, §5.7).
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+func invalidf(format string, a ...any) error {
+	return protocol.Errorf(protocol.CodeInvalid, format, a...)
+}
+
+func forbiddenf(format string, a ...any) error {
+	return protocol.Errorf(protocol.CodeForbidden, format, a...)
+}
+
+// teamRequest does what an agent asked, as the session the daemon knows it
+// as.
+func (h *Hub) teamRequest(ctx context.Context, d *daemonConn, r *pb.TeamRequest) (*pb.TeamReply, error) {
+	if d.link != nil {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "teams are not supported over a hub link")
+	}
+	if !validID(r.EnvId) || !validID(r.SessionId) {
+		return nil, invalidf("missing session")
+	}
+	caller := sessionKey(&pb.SessionRef{MachineId: d.dev.ID, EnvId: r.EnvId, SessionId: r.SessionId})
+	h.mu.Lock()
+	known := h.sessions[caller] != nil
+	h.mu.Unlock()
+	if !known {
+		return nil, errNotFound("this session on the hub")
+	}
+	switch op := r.Op.(type) {
+	case *pb.TeamRequest_Spawn:
+		return h.teamSpawn(caller, op.Spawn)
+	case *pb.TeamRequest_Send:
+		return h.teamSend(caller, op.Send)
+	case *pb.TeamRequest_Status:
+		return h.teamStatus(caller, op.Status)
+	case *pb.TeamRequest_Wait:
+		return h.teamWait(ctx, caller, op.Wait)
+	case *pb.TeamRequest_Answer:
+		return h.teamAnswer(caller, op.Answer)
+	case *pb.TeamRequest_Brief:
+		return h.teamBrief(caller, op.Brief)
+	case *pb.TeamRequest_Escalate:
+		return h.teamEscalate(caller, op.Escalate)
+	case *pb.TeamRequest_Done:
+		return h.teamDone(caller, op.Done)
+	case *pb.TeamRequest_Stop:
+		return h.teamStop(caller, op.Stop)
+	}
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported team request")
+}
+
+// memberLocked is a team member as agents read it.
+func (h *Hub) memberLocked(s *session) *pb.TeamMember {
+	sum := s.sum
+	m := &pb.TeamMember{
+		Ref: cloneRef(sum.Ref), Title: memberName(sum), Role: sum.Role, State: sum.State,
+		LastText: sum.LastText, PaneId: sum.PaneId,
+	}
+	if sum.Brief != nil {
+		m.Brief = proto.Clone(sum.Brief).(*pb.Brief)
+	}
+	if sum.Team != nil {
+		m.Team = proto.Clone(sum.Team).(*pb.TeamCounts)
+	}
+	m.Open = h.openCardsLocked(sessionKey(sum.Ref))
+	return m
+}
+
+// openCardsLocked lists a session's pending cards, oldest first.
+func (h *Hub) openCardsLocked(skey string) []*pb.Interaction {
+	var out []*pb.Interaction
+	for _, it := range h.ixs {
+		if it.ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && sessionKey(it.ix.Session) == skey {
+			out = append(out, proto.Clone(it.ix).(*pb.Interaction))
+		}
+	}
+	slices.SortFunc(out, func(a, b *pb.Interaction) int { return int(a.CreatedAtMs - b.CreatedAtMs) })
+	return out
+}
+
+// findMemberLocked finds a session below the caller by id, title or id
+// prefix (TeamSend.session).
+func (h *Hub) findMemberLocked(caller, name string) (*session, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, invalidf("which session?")
+	}
+	team := h.descendantsLocked(caller)
+	match := func(f func(s *pb.SessionSummary) bool) []*session {
+		var out []*session
+		for _, k := range team {
+			if s := h.sessions[k]; f(s.sum) {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	for _, f := range []func(s *pb.SessionSummary) bool{
+		func(s *pb.SessionSummary) bool { return s.Ref.SessionId == name || sessionKey(s.Ref) == name },
+		func(s *pb.SessionSummary) bool { return memberName(s) == name },
+		func(s *pb.SessionSummary) bool {
+			id := s.Ref.SessionId
+			_, bare, _ := strings.Cut(id, ":")
+			return strings.HasPrefix(id, name) || (bare != "" && strings.HasPrefix(bare, name))
+		},
+	} {
+		switch got := match(f); len(got) {
+		case 0:
+		case 1:
+			return got[0], nil
+		default:
+			// Running ones before ended ones of the same name.
+			var live []*session
+			for _, s := range got {
+				if running(s.sum) {
+					live = append(live, s)
+				}
+			}
+			if len(live) == 1 {
+				return live[0], nil
+			}
+			return nil, invalidf("%q names %d sessions of your team; use its id", name, len(got))
+		}
+	}
+	if s := h.sessions[caller]; s != nil {
+		for _, other := range h.sessions {
+			if other.sum.Ref.SessionId == name && !h.descendantLocked(caller, other) {
+				return nil, forbiddenf("%s is not in your team: you may only manage sessions you spawned", name)
+			}
+		}
+	}
+	return nil, errNotFound(fmt.Sprintf("team member %q", name))
+}
+
+// targetMachineLocked finds where a spawn goes: the caller's machine and
+// environment, or a machine by name or id and its environment of the same
+// id (else its first online one).
+func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (string, string, error) {
+	mid, env := caller.Ref.MachineId, caller.Ref.EnvId
+	if name != "" {
+		mid = ""
+		for id, m := range h.machines {
+			if id == name || strings.EqualFold(m.GetName(), name) {
+				mid = id
+				break
+			}
+		}
+		if mid == "" {
+			return "", "", errNotFound(fmt.Sprintf("machine %q", name))
+		}
+	}
+	if d := h.daemons[mid]; d != nil && d.link != nil {
+		return "", "", protocol.Errorf(protocol.CodeUnsupported, "teams are not supported over a hub link")
+	}
+	if !h.envOnlineLocked(mid, env) {
+		env = ""
+		var ids []string
+		for k, e := range h.envs {
+			if strings.HasPrefix(k, mid+"/") && e.Status == pb.EnvStatus_ENV_STATUS_ONLINE {
+				ids = append(ids, e.EnvId)
+			}
+		}
+		slices.Sort(ids)
+		if len(ids) == 0 || h.daemons[mid] == nil {
+			return "", "", protocol.Errorf(protocol.CodeEnvOffline, "that machine is offline")
+		}
+		env = ids[0]
+	}
+	return mid, env, nil
+}
+
+// startTeamSession starts a session for a team and records its role and
+// parent.
+func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*session, error) {
+	reply, err := h.forward(m.MachineId, m.EnvId, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: m}}, startTimeout)
+	if err != nil {
+		return nil, err
+	}
+	got := reply.GetSessionSummary()
+	if got == nil || !validID(got.GetRef().GetSessionId()) {
+		return nil, protocol.Errorf(protocol.CodeInternal, "the machine did not say which session it started")
+	}
+	ref := &pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: got.Ref.SessionId}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	skey := sessionKey(ref)
+	s := h.sessions[skey]
+	if s == nil {
+		// Not reported yet: start from what the machine said.
+		s = h.sessionLocked(ref)
+		s.sum = proto.Clone(got).(*pb.SessionSummary)
+		s.sum.Ref = ref
+	}
+	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
+	s.sum.State = h.stateLocked(s.sum)
+	h.publishLocked([]proto.Message{s.sum}, nil)
+	return s, nil
+}
+
+func (h *Hub) teamSpawn(caller string, op *pb.TeamSpawn) (*pb.TeamReply, error) {
+	h.mu.Lock()
+	c := h.sessions[caller]
+	role := below(c.sum.Role)
+	if role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+		h.mu.Unlock()
+		return nil, forbiddenf("a %s may not spawn sessions; ask your leader (bonfire team escalate)", roleName(c.sum.Role))
+	}
+	if op.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && op.Role != role {
+		h.mu.Unlock()
+		return nil, forbiddenf("a %s may only spawn a %s", roleName(c.sum.Role), roleName(role))
+	}
+	mid, env, err := h.targetMachineLocked(c.sum, op.Machine)
+	if err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
+	title := clipTitle(op.Title, teamTitleMax)
+	if title == "" {
+		title = clipTitle(strings.SplitN(strings.TrimSpace(op.Prompt), "\n", 2)[0], teamTitleMax)
+	}
+	m := &pb.StartSession{
+		MachineId: mid, EnvId: env, Cwd: orElse(op.Cwd, c.sum.Cwd), Launcher: orElse(op.Launcher, c.sum.Launcher),
+		Prompt: op.Prompt, Workspace: c.sum.WorkspaceName,
+		Model: op.Model, Effort: op.Effort, PermissionMode: op.PermissionMode,
+		Role: role, TaskTitle: title,
+	}
+	if role == pb.SessionRole_SESSION_ROLE_WORKER {
+		m.ParentPaneId = c.sum.PaneId
+	}
+	parent := cloneRef(c.sum.Ref)
+	h.mu.Unlock()
+
+	s, err := h.startTeamSession(m, parent)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	mem := h.memberLocked(s)
+	return &pb.TeamReply{
+		Members: []*pb.TeamMember{mem},
+		Message: fmt.Sprintf("started %s %s (%s)", roleName(role), orElse(title, mem.Title), mem.Ref.SessionId),
+	}, nil
+}
+
+// orElse is a, else b.
+func orElse(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func (h *Hub) teamSend(caller string, op *pb.TeamSend) (*pb.TeamReply, error) {
+	if strings.TrimSpace(op.Text) == "" {
+		return nil, invalidf("nothing to send")
+	}
+	h.mu.Lock()
+	s, err := h.findMemberLocked(caller, op.Session)
+	var ref *pb.SessionRef
+	if err == nil {
+		ref = cloneRef(s.sum.Ref)
+	}
+	h.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: op.Text}); err != nil {
+		return nil, err
+	}
+	h.answeredEscalation(sessionKey(ref))
+	return h.replyAbout(ref, "sent to %s")
+}
+
+// replyAbout is a reply with one member, its title in the message.
+func (h *Hub) replyAbout(ref *pb.SessionRef, format string) (*pb.TeamReply, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionKey(ref)]
+	if s == nil {
+		return &pb.TeamReply{Message: fmt.Sprintf(format, ref.GetSessionId())}, nil
+	}
+	mem := h.memberLocked(s)
+	return &pb.TeamReply{Members: []*pb.TeamMember{mem}, Message: fmt.Sprintf(format, mem.Title)}, nil
+}
+
+// membersLocked resolves names, or all the caller's direct children.
+func (h *Hub) membersLocked(caller string, names []string) ([]*session, error) {
+	var out []*session
+	if len(names) == 0 {
+		for _, k := range h.childrenLocked(caller) {
+			out = append(out, h.sessions[k])
+		}
+		return out, nil
+	}
+	for _, n := range names {
+		s, err := h.findMemberLocked(caller, n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (h *Hub) teamStatus(caller string, op *pb.TeamStatus) (*pb.TeamReply, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ss, err := h.membersLocked(caller, op.Sessions)
+	if err != nil {
+		return nil, err
+	}
+	r := &pb.TeamReply{}
+	for _, s := range ss {
+		r.Members = append(r.Members, h.memberLocked(s))
+	}
+	if len(ss) == 0 {
+		r.Message = "no team members yet"
+	}
+	return r, nil
+}

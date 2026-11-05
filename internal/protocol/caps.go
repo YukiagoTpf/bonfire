@@ -23,6 +23,9 @@ const (
 	CapAvatars = "avatars"
 	// The hub keeps the user's names for sessions (§5.5): SetSessionTitle.
 	CapTitles = "titles"
+	// The hub runs agent teams (docs/architecture.md §5.8): StopTeam,
+	// AskKeeper, TakeOver from apps, TeamRequest from daemons.
+	CapTeams = "teams"
 )
 
 // What clients may do in an environment whose host is not herdr: a

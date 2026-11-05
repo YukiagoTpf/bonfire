@@ -243,8 +243,9 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 	for _, ix := range u.Interactions {
 		prev := p.ixs[ix.Id]
 		p.ixs[ix.Id] = ix
-		pending := ix.State == pb.InteractionState_INTERACTION_STATE_PENDING
-		was := prev != nil && prev.State == pb.InteractionState_INTERACTION_STATE_PENDING
+		// A card a worker's leader answers is not the user's (team.go).
+		pending := ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && ix.HandledBy == nil
+		was := prev != nil && prev.State == pb.InteractionState_INTERACTION_STATE_PENDING && prev.HandledBy == nil
 		switch {
 		case pending && !was:
 			p.cardOpened(ix, !first)
@@ -256,7 +257,7 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 		if d.Kind != kindInteraction {
 			continue
 		}
-		if prev := p.ixs[d.Key]; prev != nil && prev.State == pb.InteractionState_INTERACTION_STATE_PENDING {
+		if prev := p.ixs[d.Key]; prev != nil && prev.State == pb.InteractionState_INTERACTION_STATE_PENDING && prev.HandledBy == nil {
 			p.cardClosed(prev)
 		}
 		delete(p.ixs, d.Key)
@@ -385,6 +386,9 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 	p.mu.Unlock()
 	if sum == nil || sum.LastTurnEndedAtMs != endedAt || sum.SeenAtMs >= endedAt || sum.State != pb.SessionState_SESSION_STATE_UNREAD {
 		return // looked at, superseded, or busy again
+	}
+	if sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && !sum.TakenOver {
+		return // its leader looks after it (docs/architecture.md §5.8)
 	}
 	data := p.base("turn_done", sum, machine)
 	data["text"] = clip(plain(sum.LastText))

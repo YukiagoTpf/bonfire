@@ -102,6 +102,9 @@ type Hub struct {
 	blobs *Blobs
 	pmu   sync.Mutex
 	pulls map[string]*blobPull // fetches from machines in flight, by id
+
+	// Agent teams beyond the summaries (team.go). Under mu.
+	team teamState
 }
 
 type quiet struct{ since, until time.Time }
@@ -158,6 +161,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		peers:     map[*linkPeer]bool{},
 		tunnels:   map[string]*tunnel{},
 		tunnelIDs: map[tunnelKey]string{},
+		team:      newTeamState(),
 	}
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err
@@ -263,6 +267,7 @@ func (h *Hub) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			h.sweep()
+			h.teamSweep()
 			h.closeRevoked()
 			h.refreshBuilds()
 			if h.blobs != nil {
@@ -387,6 +392,8 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 	if len(objs) == 0 && len(dels) == 0 {
 		return
 	}
+	objs = h.teamPublishLocked(objs)
+	defer h.team.kickLocked()
 	rev := h.rev + 1
 	upd := &pb.FleetUpdate{Rev: rev}
 	changes := make([]Change, 0, len(objs)+len(dels))

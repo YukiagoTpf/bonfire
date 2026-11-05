@@ -113,6 +113,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.code.scanner)
+    // Drawing pairing links as QR codes (docs/protocol.md §9.7).
+    implementation(libs.zxing.core)
     implementation(libs.markdown.m3)
     // The home-screen widget (docs/m4.md).
     implementation(libs.glance.appwidget)

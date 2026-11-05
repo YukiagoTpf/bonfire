@@ -32,6 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import app.bonfire.ui.theme.palette
 import androidx.compose.ui.unit.dp
 import app.bonfire.data.Hubs
 import app.bonfire.net.KindleLink
@@ -41,6 +47,9 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.launch
+
+/** How to set up a Firelink (docs/deploy.md), in the project's repository. */
+const val DEPLOY_GUIDE = "https://github.com/YukiagoTpf/bonfire/blob/main/docs/deploy.md"
 
 /**
  * Kindle: pair this phone with a hub by scanning the QR code that
@@ -55,6 +64,8 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
     var link by remember { mutableStateOf(incoming) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pasting by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(incoming) { if (incoming != null) link = incoming }
 
@@ -96,11 +107,20 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
         verticalArrangement = Arrangement.Center,
     ) {
         Column(Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("点燃篝火", style = MaterialTheme.typography.headlineMedium)
+            val firstRun = onCancel == null
+            if (firstRun) {
+                Icon(Icons.Rounded.LocalFireDepartment, null, tint = palette.ember, modifier = Modifier.size(40.dp))
+                Text("Bonfire", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "在手机上看着、指挥各台电脑上的 coding agent。先和你的 Firelink 配对。",
+                    style = MaterialTheme.typography.bodyLarge, color = palette.textSecondary,
+                )
+            } else {
+                Text("添加 Firelink", style = MaterialTheme.typography.headlineMedium)
+            }
             Text(
-                "在 Firelink 上运行 firelink kindle device <名字>，扫描它显示的二维码，或者粘贴它给出的 bonfire://kindle 链接。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "配对码在已配对的 Bonfire「电脑 › 管理 › 添加设备」里，或者在 Firelink 上运行 firelink kindle device <名字>。",
+                style = MaterialTheme.typography.bodySmall, color = palette.textSecondary,
             )
             val k = link
             if (k != null) {
@@ -125,13 +145,37 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                 ) {
                     Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
-                    Text("扫描二维码")
+                    Text("扫码配对")
                 }
-                WellField(text, { text = it }, "或者粘贴链接")
-                Capsule("下一步", {
-                    val parsed = Pairing.parse(text)
-                    if (parsed == null) error = "链接格式不对，应该是 bonfire://kindle?hub=…&code=…" else link = parsed
-                }, enabled = text.isNotBlank())
+                if (!pasting) {
+                    OutlinedButton(
+                        onClick = {
+                            // The clipboard first: most of the time the link is there.
+                            val clip = clipboard.getText()?.text.orEmpty()
+                            val parsed = Pairing.parse(clip.trim())
+                            if (parsed != null) link = parsed else { text = ""; pasting = true }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null)
+                        Spacer(Modifier.padding(4.dp))
+                        Text("粘贴配对链接")
+                    }
+                } else {
+                    Text("剪贴板里没有配对链接，贴在这里：", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    WellField(text, { text = it }, "bonfire://kindle?…")
+                    Capsule("配对这个链接", {
+                        val parsed = Pairing.parse(text.trim())
+                        if (parsed == null) error = "链接格式不对，应该是 bonfire://kindle?hub=…&code=…" else link = parsed
+                    }, enabled = text.isNotBlank())
+                }
+                if (firstRun) {
+                    val uri = LocalUriHandler.current
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("还没有 Firelink？", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                        TextLink("看部署说明", { uri.openUri(DEPLOY_GUIDE) })
+                    }
+                }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (onCancel != null) {

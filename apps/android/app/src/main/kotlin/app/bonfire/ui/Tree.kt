@@ -47,6 +47,9 @@ import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.palette
 import app.bonfire.update.Updater
+import app.bonfire.data.BoardEnv
+import app.bonfire.data.canInvite
+import app.bonfire.data.envKey
 import bonfire.v1.Attention
 
 /** One project in the tree: its keeper, its running leaders, its solo ones that wait or have news. */
@@ -72,14 +75,18 @@ fun projectTree(sessions: List<Placed>): List<TreeProject> =
 @Composable
 fun ProjectTreeScreen(
     updater: Updater, live: List<HubState>, onOpen: OpenSession, selected: String?, onPlus: (() -> Unit)?, onSolo: () -> Unit,
-    onUpdates: () -> Unit, modifier: Modifier = Modifier,
+    onUpdates: () -> Unit, modifier: Modifier = Modifier, onBoard: (String) -> Unit = {}, onAddMachine: ((String) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
     val now = rememberNow()
-    val all = placed(steady.states, now)
-    val home = Home.of(all)
+    val boards = BoardEnv.all(steady.states, now)
+    val everything = placed(steady.states, now)
+    val home = Home.of(everything, boards = boards)
+    // A board's sessions are behind its line (docs/layout.md §6).
+    val all = boards.map { it.id }.toSet().let { ids -> everything.filter { it.envKey !in ids } }
     val tree = projectTree(all)
+    val noMachines = steady.states.all { it.fleet.machines.isEmpty() }
     val open: (Placed) -> Unit = { onOpen(it.hubId, it.key) }
     LazyColumn(
         modifier.fillMaxSize().background(palette.page).statusBarsPadding().then(steady.watch), state = listState,
@@ -89,6 +96,13 @@ fun ProjectTreeScreen(
         item("update") { UpdateHint(updater, onOpen = onUpdates) }
         for (h in steady.states) {
             hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg) } }
+        }
+        if (noMachines) item("empty") {
+            val inviting = steady.states.firstOrNull { it.canInvite() }
+            NoMachines(onAdd = if (inviting != null && onAddMachine != null) ({ onAddMachine(inviting.account.hubId) }) else null)
+        }
+        for (b in home.boards.filter { it.waiting > 0 }) {
+            item("board-${b.board.id}") { MoreLine(b.text, Modifier.padding(bottom = Space.l), card = true) { onBoard(b.board.id) } }
         }
         for (pr in tree) {
             item("p-${pr.name}") { GroupTitle(pr.name, Modifier.padding(bottom = Space.s)) }
@@ -109,8 +123,11 @@ fun ProjectTreeScreen(
                 }
             }
         }
+        for (b in home.boards.filter { it.waiting == 0 }) {
+            item("board-${b.board.id}") { MoreLine(b.text, Modifier.padding(top = Space.l), card = true) { onBoard(b.board.id) } }
+        }
         if (home.soloCount > 0) item("solo") { MoreLine("独行 · ${home.soloCount} 个会话", Modifier.padding(top = Space.l), card = true, onClick = onSolo) }
-        if (tree.isEmpty()) item("none") {
+        if (tree.isEmpty() && !noMachines) item("none") {
             Text("都在自己跑，没有等你的", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary, modifier = Modifier.padding(Space.xl))
         }
         item("end") { Spacer(Modifier.navigationBarsPadding()) }

@@ -185,6 +185,9 @@ fun AppRoot(
             )
         }
     }
+    // Adding a computer or a device to a hub (docs/protocol.md §9.7).
+    val onAddMachine: (String) -> Unit = { nav = nav.push(ADD_MACHINE + it) }
+    val onAddDevice: (String) -> Unit = { nav = nav.push(ADD_DEVICE + it) }
     val actions = ListActions(
         startNew, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true }, onAddHub = { adding = true },
         onAvatars = { nav = nav.push(AVATARS) }, onHomeRules = { homeRules = true },
@@ -282,6 +285,22 @@ fun AppRoot(
                 saved.SaveableStateProvider("${s.tab}/${s.page}") {
                     val page = s.page
                     when {
+                        page != null && page.startsWith(BOARD) -> BoardPage(
+                            hubs, states, page.removePrefix(BOARD), wide = false, onBack = { nav = nav.pop() }, onOpen = openSession, selected = selected,
+                        )
+                        page != null && page.startsWith(ADD_MACHINE) -> {
+                            val hubId = page.removePrefix(ADD_MACHINE)
+                            AddMachinePage(
+                                hubs, states, hubId, first = states.firstOrNull { it.account.hubId == hubId }?.fleet?.machines?.isEmpty() == true,
+                                onBack = { nav = nav.pop() }, onAskKeeper = if (anyKeeper) ({ askKeeper = "" }) else null,
+                                onNewSession = startNew?.let { s -> { m: String -> s(NewSessionSeed(hubId = hubId, machineId = m, envId = "native")) } },
+                            )
+                        }
+                        page != null && page.startsWith(ADD_DEVICE) -> AddDevicePage(hubs, states, page.removePrefix(ADD_DEVICE), onBack = { nav = nav.pop() })
+                        page != null && page.startsWith(SETUP) -> {
+                            val (hubId, machineId) = page.removePrefix(SETUP).split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                            SetupPage(states, hubId, machineId, onBack = { nav = nav.pop() })
+                        }
                         page == SOLO -> SoloPage(hubs, states, onBack = { nav = nav.pop() }, onOpen = openSession, selected = selected)
                         page == AVATARS -> AvatarsPage(hubs, states, avatarPrefs, onBack = { nav = nav.pop() })
                         page != null && page.startsWith(PROJECT) -> ProjectPage(
@@ -293,6 +312,7 @@ fun AppRoot(
                             MachinePage(
                                 hubs, states, hubId, machineId, pins, onBack = { nav = nav.pop() },
                                 onProject = { nav = nav.push(PROJECT + it) }, onNewSession = startNew,
+                                onBoard = { nav = nav.push(BOARD + it) }, onSetup = { nav = nav.push("$SETUP$hubId|$machineId") },
                             )
                         }
                         s.tab == Tab.PROJECTS -> ProjectsScreen(
@@ -300,11 +320,13 @@ fun AppRoot(
                         )
                         s.tab == Tab.MACHINES -> MachinesScreen(
                             hubs, updater, states, onMachine = { h, mId -> nav = nav.push("$MACHINE$h|$mId") }, actions = actions,
+                            onBoard = { nav = nav.push(BOARD + it) }, onAddMachine = onAddMachine, onAddDevice = onAddDevice,
                         )
                         // Unfolded: the projects as a tree, the session beside it (docs/layout.md §11.5).
                         panes != Panes.ONE -> ProjectTreeScreen(
                             updater, states, onOpen = openSession, selected = selected, onPlus = plus,
                             onSolo = { nav = nav.push(SOLO) }, onUpdates = { updates = true },
+                            onBoard = { nav = nav.push(BOARD + it) }, onAddMachine = onAddMachine,
                         )
                         else -> NowScreen(
                             hubs, updater, states, onOpen = openSession, selected = selected,
@@ -312,6 +334,7 @@ fun AppRoot(
                             onSolo = { nav = nav.push(SOLO) },
                             onProjects = { nav = nav.go(Tab.PROJECTS) }, onMachines = { nav = nav.go(Tab.MACHINES) },
                             onUpdates = { updates = true }, toTop = nowToTop,
+                            onBoard = { nav = nav.push(BOARD + it) }, onAddMachine = onAddMachine,
                         )
                     }
                 }
@@ -407,6 +430,15 @@ fun AppRoot(
                 } else {
                     SideRail(nav.tab, pinnedOpen, needsYou, pinned, onTab, onPinned)
                 }
+                val board = nav.top?.takeIf { it.startsWith(BOARD) }
+                if (board != null) {
+                    // A board takes the list's place and the session's: its columns side by side, the open card on the right (docs/layout.md §6).
+                    BoardPage(
+                        hubs, states, board.removePrefix(BOARD), wide = true, onBack = { nav = nav.pop() }, onOpen = openSession, selected = selected,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        detail = if (screen.open != null || screen.creating != null) ({ m -> Box(m) { detail(screen) { open = null } } }) else null,
+                    )
+                } else {
                 val listWidth = if (panes == Panes.WIDE) 400.dp else maxOf(320.dp, (width - RailWidth) * 0.42f)
                 list(Modifier.width(listWidth).fillMaxHeight())
                 VerticalDivider(color = palette.separator)
@@ -416,6 +448,7 @@ fun AppRoot(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     label = "detail",
                 ) { s -> detail(s, null) }
+                }
             }
         }
     }
@@ -427,6 +460,13 @@ private const val PROJECT = "p:"
 private const val MACHINE = "m:"
 private const val AVATARS = "avatars"
 private const val SOLO = "solo"
+/** A plugin's board: "b:<hubId>|<machine>/<env>". */
+private const val BOARD = "b:"
+/** Adding a computer or a device to a hub: "am:<hubId>", "ad:<hubId>". */
+private const val ADD_MACHINE = "am:"
+private const val ADD_DEVICE = "ad:"
+/** A computer's checklist: "s:<hubId>|<machineId>". */
+private const val SETUP = "s:"
 
 /** What the list side shows; deeper pages have a larger [depth]. */
 data class ListScreen(val tab: Tab, val depth: Int, val page: String?)

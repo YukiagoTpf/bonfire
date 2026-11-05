@@ -197,7 +197,7 @@ object Demo {
             Machine(machine_id = "m2", name = "dev-box", online = true, os = "linux"),
         )
         val envs = machines.map {
-            Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE, setup = if (it.machine_id == "m1") READY else UNREADY)
+            Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE, setup = (if (it.machine_id == "m1") READY else UNREADY).copy(checked_at_ms = now - 20 * MIN))
         } + Env(
             machine_id = "m1", env_id = "plugin:plaza", name = "plaza", host_kind = "plugin", status = EnvStatus.ENV_STATUS_ONLINE,
             caps = listOf("send", "interrupt", BOARD_CAP), board = Board(COLUMNS),
@@ -315,7 +315,7 @@ object Demo {
     /** A Firelink with no computers yet; one joins once a computer invite was made. */
     private fun bare(now: Long): HubState {
         val machines = if (joined.value) listOf(Machine(machine_id = "m9", name = "new-pc", online = true, os = "linux")) else emptyList()
-        val envs = machines.map { Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE, setup = UNREADY) }
+        val envs = machines.map { Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE, setup = UNREADY.copy(checked_at_ms = now)) }
         val fleet = Fleet(rev = 1, machines = machines.associateBy { it.machine_id }, envs = envs.associateBy { it.machine_id + "/" + it.env_id })
         val account = HubAccount("https://hub.example.com", HUB, "Firelink", "demo", "owner", "")
         return HubState(account, LinkStatus.Online(Welcome(capabilities = listOf(BRIEFS_CAP, TEAMS_CAP, INVITES_CAP))), fleet, now)

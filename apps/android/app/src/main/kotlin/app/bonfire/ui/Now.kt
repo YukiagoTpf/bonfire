@@ -41,7 +41,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.BoardEnv
 import app.bonfire.data.BriefGroup
+import app.bonfire.data.canInvite
 import app.bonfire.data.Home
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
@@ -58,7 +60,10 @@ import app.bonfire.ui.theme.palette
 import app.bonfire.update.Updater
 
 /** How many things wait on you, as the tab's badge counts them: what 现在 shows as 等你. */
-fun needsYouCount(states: List<HubState>, now: Long): Int = Home.of(placed(states, now)).waitingCount
+fun needsYouCount(states: List<HubState>, now: Long): Int = homeOf(states, now).waitingCount
+
+/** The home page as it stands: boards' sessions behind a line each (docs/layout.md §6). */
+fun homeOf(states: List<HubState>, now: Long): Home = Home.of(placed(states, now), boards = BoardEnv.all(states, now))
 
 /**
  * The 现在 tab (docs/layout.md §11.2): the keepers, the leaders at work by
@@ -71,14 +76,14 @@ fun needsYouCount(states: List<HubState>, now: Long): Int = Home.of(placed(state
 fun NowScreen(
     hubs: Hubs, updater: Updater, live: List<HubState>, onOpen: OpenSession, selected: String?,
     onPlus: (() -> Unit)?, onAskKeeper: (() -> Unit)?, onSolo: () -> Unit, onProjects: () -> Unit, onMachines: () -> Unit,
-    onUpdates: () -> Unit, toTop: Int = 0,
+    onUpdates: () -> Unit, toTop: Int = 0, onBoard: (String) -> Unit = {}, onAddMachine: ((String) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
     val states = steady.states
     val now = rememberNow()
     val p = palette
-    val home = Home.of(placed(states, now))
+    val home = homeOf(states, now)
     LaunchedEffect(toTop) { if (toTop > 0) listState.scrollToItem(0) }
     // Something new to wait on goes on top; the list would otherwise stay on what was first on screen and hide it.
     var seenWaiting by rememberSaveable { mutableStateOf(home.waitingCount) }
@@ -118,7 +123,10 @@ fun NowScreen(
                 }
             }
             when {
-                noMachines && !connecting -> item("empty") { NoMachines(Modifier.animateItem()) }
+                noMachines && !connecting -> item("empty") {
+                    val inviting = states.firstOrNull { it.canInvite() }
+                    NoMachines(Modifier.animateItem(), onAdd = if (inviting != null && onAddMachine != null) ({ onAddMachine(inviting.account.hubId) }) else null)
+                }
                 !noMachines && home.isEmpty -> item("quiet") { Quiet(home.soloCount > 0, onAskKeeper, onProjects, Modifier.animateItem()) }
             }
             if (home.keepers.isNotEmpty()) {
@@ -128,6 +136,10 @@ fun NowScreen(
             if (home.waiting.isNotEmpty()) {
                 item("waiting-h") { GroupTitle("等你", Modifier.animateItem()) }
                 briefs("waiting", home.waiting, hubs, states, now, selected, open, withState = false, withProject = true)
+            }
+            // A board with something waiting on you: up here, with what else waits.
+            for (b in home.boards.filter { it.waiting > 0 }) {
+                item("board-${b.board.id}") { MoreLine(b.text, Modifier.animateItem(), card = true) { onBoard(b.board.id) } }
             }
             home.leaders.forEachIndexed { i, g ->
                 item("g-${g.key}-h") { GroupTitle(g.title, Modifier.animateItem(), trailing = if (i == 0) "在跑的 Leader" else null) }
@@ -142,6 +154,10 @@ fun NowScreen(
             if (home.fresh.isNotEmpty()) {
                 item("fresh-h") { GroupTitle("新进展", Modifier.animateItem()) }
                 briefs("fresh", home.fresh, hubs, states, now, selected, open, withState = false, withProject = true)
+            }
+            // A board with nothing waiting: next to the solo ones.
+            for (b in home.boards.filter { it.waiting == 0 }) {
+                item("board-${b.board.id}") { MoreLine(b.text, Modifier.animateItem().padding(top = Space.m), card = true) { onBoard(b.board.id) } }
             }
             if (home.soloCount > 0) {
                 item("solo") {
@@ -206,7 +222,7 @@ fun MoreLine(text: String, modifier: Modifier = Modifier, card: Boolean = false,
 
 /** No computer on any hub yet: what to do, which happens on the computer (docs/ui-guidelines.md 5.1). */
 @Composable
-private fun NoMachines(modifier: Modifier = Modifier) {
+fun NoMachines(modifier: Modifier = Modifier, onAdd: (() -> Unit)? = null) {
     val p = palette
     Column(
         modifier.fillMaxWidth().padding(vertical = Space.xxxl + Space.xxl),
@@ -214,10 +230,18 @@ private fun NoMachines(modifier: Modifier = Modifier) {
     ) {
         Icon(Icons.Rounded.Computer, null, tint = p.textTertiary, modifier = Modifier.size(40.dp))
         Text("没有电脑连上来", style = MaterialTheme.typography.bodyMedium, color = p.text)
-        Text(
-            "在电脑上运行 bonfire kindle，把它加到 Firelink 上", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
-            textAlign = TextAlign.Center,
-        )
+        if (onAdd != null) {
+            Text(
+                "在电脑上贴一行命令，它就连上来了", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+            Capsule("添加第一台电脑", onAdd, emphasized = true)
+        } else {
+            Text(
+                "在电脑上运行 bonfire kindle，把它加到 Firelink 上", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -248,7 +272,7 @@ fun SoloPage(hubs: Hubs, live: List<HubState>, onBack: () -> Unit, onOpen: OpenS
     val steady = rememberSteady(live, listState)
     val states = steady.states
     val now = rememberNow()
-    val home = Home.of(placed(states, now))
+    val home = homeOf(states, now)
     val groups = listOf(BriefGroup(Home.SOLO_WAITING, "等你", home.waiting), BriefGroup(Home.SOLO_NEW, "新进展", home.fresh)) + home.solo
     val open: (Placed) -> Unit = { onOpen(it.hubId, it.key) }
     Column(Modifier.fillMaxSize().background(palette.page)) {

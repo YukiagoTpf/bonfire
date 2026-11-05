@@ -16,6 +16,8 @@ firebaseBom = "35.1.0"
 codeScanner = "16.1.0"
 markdown = "0.46.0"
 glance = "1.2.0"
+# QR codes for pairing links (Apache-2.0, THIRD_PARTY_NOTICES.md).
+zxing = "3.5.4"
 junit = "4.13.2"
 
 [libraries]
@@ -43,6 +45,7 @@ firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 markdown-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown" }
 glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 code-scanner = { module = "com.google.android.gms:play-services-code-scanner", version.ref = "codeScanner" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

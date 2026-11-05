@@ -54,7 +54,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.ViewKanban
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
+import app.bonfire.data.BoardLine
+import app.bonfire.data.canInvite
+import app.bonfire.data.problemLine
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.EnvCaps
 import app.bonfire.data.HubState
@@ -124,7 +134,8 @@ private fun rememberUpdate(hubs: Hubs): (String, String) -> Unit {
 @Composable
 fun MachinesScreen(
     hubs: Hubs, updater: Updater, live: List<HubState>, onMachine: (String, String) -> Unit, actions: ListActions,
-    selectedMachine: String? = null,
+    selectedMachine: String? = null, onBoard: (String) -> Unit = {}, onAddMachine: ((String) -> Unit)? = null,
+    onAddDevice: ((String) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -148,6 +159,29 @@ fun MachinesScreen(
     val online = all.count { (h, m) -> !h.stale(now) && m.online }
     val connected = states.any { it.status is LinkStatus.Online }
     val counts = placed(states, now).filter { !it.ended }.groupBy { "${it.hubId}|${it.s.ref?.machine_id}" }
+    val boards = homeOf(states, now).boards.groupBy { "${it.board.hubId}|${it.board.machineId}" }
+    // Hubs this device may add computers and devices to (docs/protocol.md §9.7).
+    val inviting = states.filter { it.canInvite() }
+    var pickHub by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    pickHub?.let { go ->
+        AlertDialog(
+            onDismissRequest = { pickHub = null },
+            title = { Text("加到哪个 Firelink？") },
+            text = {
+                Column {
+                    for (h in inviting) {
+                        Text(
+                            h.account.hubName.ifBlank { h.account.hubId }, style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth().clickable { pickHub = null; go(h.account.hubId) }.padding(vertical = Space.l),
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { pickHub = null }) { Text("取消") } },
+        )
+    }
+    val toHub: ((String) -> Unit) -> Unit = { go -> if (inviting.size == 1) go(inviting[0].account.hubId) else pickHub = go }
 
     // The indicator shows while the pull is under way; the hubs' titles then say how connecting goes.
     var pulling by remember { mutableStateOf(false) }
@@ -183,10 +217,14 @@ fun MachinesScreen(
                 }
                 if (machines.isEmpty()) {
                     item(key = "hub-empty-${h.account.hubId}") {
-                        Text(
-                            "没有电脑", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
-                            modifier = Modifier.animateItem().fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.l),
-                        )
+                        if (onAddMachine != null && h.canInvite()) {
+                            ActionRow(Icons.Rounded.Add, "添加第一台电脑", first = true, last = true, modifier = Modifier.animateItem()) { onAddMachine(h.account.hubId) }
+                        } else {
+                            Text(
+                                "没有电脑", style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                                modifier = Modifier.animateItem().fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.l),
+                            )
+                        }
                     }
                 }
                 itemsIndexed(machines, key = { _, m -> "m-${h.account.hubId}-${m.machine_id}" }) { i, m ->
@@ -197,7 +235,7 @@ fun MachinesScreen(
                         needsYou = n(SessionState.SESSION_STATE_NEEDS_YOU), working = n(SessionState.SESSION_STATE_WORKING),
                         unread = n(SessionState.SESSION_STATE_UNREAD),
                         first = i == 0, last = i == machines.lastIndex, selected = selectedMachine == "${h.account.hubId}|${m.machine_id}",
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier.animateItem(), boards = boards["${h.account.hubId}|${m.machine_id}"].orEmpty(), onBoard = onBoard,
                         onUpdate = if (canUpdate(h, m, now)) ({ update(h.account.hubId, m.machine_id) }) else null,
                     ) { onMachine(h.account.hubId, m.machine_id) }
                 }
@@ -215,7 +253,12 @@ fun MachinesScreen(
             item(key = "manage-rows") {
                 val u by updater.state.collectAsStateWithLifecycle()
                 Column(Modifier.fillMaxWidth()) {
-                    ActionRow(Icons.Rounded.Add, "添加 Firelink", first = true, last = false, onClick = actions.onAddHub)
+                    val adding = inviting.isNotEmpty() && onAddMachine != null && onAddDevice != null
+                    if (adding) {
+                        ActionRow(Icons.Rounded.Computer, "添加电脑", first = true, last = false) { toHub(onAddMachine!!) }
+                        ActionRow(Icons.Rounded.Devices, "添加设备", first = false, last = false) { toHub(onAddDevice!!) }
+                    }
+                    ActionRow(Icons.Rounded.Add, "添加 Firelink", first = !adding, last = false, onClick = actions.onAddHub)
                     ActionRow(Icons.Rounded.Notifications, "通知", first = false, last = false, onClick = actions.onNotifySettings)
                     ActionRow(
                         Icons.Rounded.Face, "头像", first = false, last = false,
@@ -289,7 +332,8 @@ fun hubAddress(url: String): String = url.substringAfter("://").trimEnd('/')
 @Composable
 private fun MachineRow(
     h: HubState, m: Machine, envs: List<Env>, now: Long, needsYou: Int, working: Int, unread: Int,
-    first: Boolean, last: Boolean, selected: Boolean, modifier: Modifier = Modifier, onUpdate: (() -> Unit)?, onClick: () -> Unit,
+    first: Boolean, last: Boolean, selected: Boolean, modifier: Modifier = Modifier, onUpdate: (() -> Unit)?,
+    boards: List<BoardLine> = emptyList(), onBoard: (String) -> Unit = {}, onClick: () -> Unit,
 ) {
     val p = palette
     val stale = h.stale(now)
@@ -328,6 +372,10 @@ private fun MachineRow(
                             color = if (e.status == EnvStatus.ENV_STATUS_ERROR) p.danger else p.textSecondary, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
+                    // What bonfire doctor found wanting there (docs/protocol.md §5.8); the machine's page has the list.
+                    envs.firstOrNull { it.env_id == "native" }?.setup?.problemLine()?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = p.warning, maxLines = 1)
+                    }
                 }
             }
             if (!stale) StateCounts(needsYou, working, unread)
@@ -344,6 +392,26 @@ private fun MachineRow(
                 }
             }
         }
+        // A plugin environment's board, under the machine (docs/layout.md §6).
+        if (on) for (b in boards) BoardRow(b, indent = 32.dp) { onBoard(b.board.id) }
+    }
+}
+
+/** A board's row: its icon, "<name> 看板", how many wait on you, a chevron; a hairline above unless [first]. */
+@Composable
+fun BoardRow(b: BoardLine, indent: Dp = 0.dp, first: Boolean = false, onClick: () -> Unit) {
+    val p = palette
+    if (!first) Hairline(start = RowPadH + indent)
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "打开看板", onClick = onClick).heightIn(min = 48.dp)
+            .padding(start = RowPadH + indent, end = RowPadH - 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.ViewKanban, null, tint = p.textSecondary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(Space.m))
+        Text("${b.board.name} 看板", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (b.waiting > 0) Text("${b.waiting} 件等你", style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -354,7 +422,7 @@ private fun MachineRow(
 @Composable
 fun MachinePage(
     hubs: Hubs, live: List<HubState>, hubId: String, machineId: String, pins: Pins, onBack: (() -> Unit)?,
-    onProject: (String) -> Unit, onNewSession: ((NewSessionSeed) -> Unit)?,
+    onProject: (String) -> Unit, onNewSession: ((NewSessionSeed) -> Unit)?, onBoard: (String) -> Unit = {}, onSetup: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -423,6 +491,30 @@ fun MachinePage(
                                 Text(k, style = MaterialTheme.typography.bodyMedium, color = p.textSecondary, modifier = Modifier.width(88.dp))
                                 Text(v, style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+                    }
+                }
+                val setup = envs.firstOrNull { it.env_id == "native" }?.setup
+                val boards = homeOf(states, now).boards.filter { it.board.hubId == hubId && it.board.machineId == machineId }
+                if (setup != null || (on && boards.isNotEmpty())) {
+                    item(key = "more") {
+                        Column(Modifier.padding(top = Space.l).fillMaxWidth().cardSlice(true, true, p.card)) {
+                            if (setup != null) {
+                                val bad = setup.problemLine()
+                                Row(
+                                    Modifier.fillMaxWidth().clickable(onClickLabel = "看就绪情况", onClick = onSetup).heightIn(min = 48.dp)
+                                        .padding(start = RowPadH, end = RowPadH - 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(if (bad != null) Icons.Rounded.Warning else Icons.Rounded.Check, null,
+                                        tint = if (bad != null) p.warning else p.textSecondary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(Space.m))
+                                    Text("就绪情况", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    Text(bad ?: "都好了", style = MaterialTheme.typography.labelSmall, color = if (bad != null) p.warning else p.textSecondary)
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            if (on) boards.forEachIndexed { i, b -> BoardRow(b, first = i == 0 && setup == null) { onBoard(b.board.id) } }
                         }
                     }
                 }

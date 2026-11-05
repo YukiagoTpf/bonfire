@@ -256,7 +256,9 @@ func TestHelperPlugin(t *testing.T) {
 	wd, _ := os.Getwd()
 	dir := os.Getenv("BONFIRE_PLUGIN_DIR")
 	note := dir
-	if filepath.Clean(wd) != filepath.Clean(dir) {
+	// Getwd resolves symlinks (macOS's /var is /private/var); compare the
+	// directories themselves.
+	if !sameDir(wd, dir) {
 		note = "ran in " + wd
 	}
 	fmt.Fprintln(os.Stderr, "helper plugin up")
@@ -271,4 +273,15 @@ func TestPluginCheck(t *testing.T) {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
+}
+
+// sameDir reports whether a and b are the same directory, symlinks
+// resolved.
+func sameDir(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return ra == rb
 }

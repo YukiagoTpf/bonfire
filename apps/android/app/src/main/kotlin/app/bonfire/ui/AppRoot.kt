@@ -87,6 +87,8 @@ fun AppRoot(
     var nowToTop by remember { mutableIntStateOf(0) }
     var notifySettings by remember { mutableStateOf(false) }
     if (notifySettings) NotifySettingsDialog(hubs) { notifySettings = false }
+    var homeRules by remember { mutableStateOf(false) }
+    if (homeRules) HomeRulesDialog(hubs, states) { homeRules = false }
     var updates by remember { mutableStateOf(false) }
     if (updates) UpdateDialog(updater) { updates = false }
     val pins = rememberPins()
@@ -182,7 +184,7 @@ fun AppRoot(
     }
     val actions = ListActions(
         startNew, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true }, onAddHub = { adding = true },
-        onAvatars = { nav = nav.push(AVATARS) },
+        onAvatars = { nav = nav.push(AVATARS) }, onHomeRules = { homeRules = true },
     )
 
     // A session's emoji sheet: the pick shows at once and goes back if the hub says no.
@@ -280,8 +282,8 @@ fun AppRoot(
                         page == SOLO -> SoloPage(hubs, states, onBack = { nav = nav.pop() }, onOpen = openSession, selected = selected)
                         page == AVATARS -> AvatarsPage(hubs, states, avatarPrefs, onBack = { nav = nav.pop() })
                         page != null && page.startsWith(PROJECT) -> ProjectPage(
-                            states, page.removePrefix(PROJECT), pins, onBack = { nav = nav.pop() }, onOpen = openSession,
-                            onNewSession = startNew, selected = selected,
+                            hubs, states, page.removePrefix(PROJECT), pins, onBack = { nav = nav.pop() }, onOpen = openSession,
+                            onNewSession = startNew, selected = selected, onAskKeeper = if (anyKeeper) ({ askKeeper = it }) else null,
                         )
                         page != null && page.startsWith(MACHINE) -> {
                             val (hubId, machineId) = page.removePrefix(MACHINE).split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
@@ -295,6 +297,11 @@ fun AppRoot(
                         )
                         s.tab == Tab.MACHINES -> MachinesScreen(
                             hubs, updater, states, onMachine = { h, mId -> nav = nav.push("$MACHINE$h|$mId") }, actions = actions,
+                        )
+                        // Unfolded: the projects as a tree, the session beside it (docs/layout.md §11.5).
+                        panes != Panes.ONE -> ProjectTreeScreen(
+                            updater, states, onOpen = openSession, selected = selected, onPlus = plus,
+                            onSolo = { nav = nav.push(SOLO) }, onUpdates = { updates = true },
                         )
                         else -> NowScreen(
                             hubs, updater, states, onOpen = openSession, selected = selected,

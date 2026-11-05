@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
@@ -550,7 +551,7 @@ class SearchAction(val title: String, val icon: ImageVector, val words: List<Str
 /** The actions a search finds (docs/ui-polish.md U10). */
 fun searchActions(
     query: String, states: List<HubState>, onNewSession: ((NewSessionSeed) -> Unit)?, onNotifySettings: () -> Unit, onUpdates: () -> Unit,
-    onAddHub: () -> Unit, onAvatars: () -> Unit,
+    onAddHub: () -> Unit, onAvatars: () -> Unit, onHomeRules: () -> Unit = {},
 ): List<SearchAction> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return emptyList()
@@ -572,6 +573,7 @@ fun searchActions(
     }
     all += SearchAction("通知", Icons.Rounded.Notifications, listOf("通知", "推送", "notify"), onNotifySettings)
     all += SearchAction("头像", Icons.Rounded.Face, listOf("头像", "人设", "emoji", "avatar", "persona"), onAvatars)
+    all += SearchAction("首页规则", Icons.Rounded.Rule, listOf("首页", "规则", "归档", "Worker", "rules"), onHomeRules)
     all += SearchAction("检查更新", Icons.Rounded.SystemUpdate, listOf("更新", "版本", "update"), onUpdates)
     all += SearchAction("添加 Firelink", Icons.Rounded.Add, listOf("firelink", "hub", "配对", "添加"), onAddHub)
     return all.filter { a -> q in a.title.lowercase() || a.words.any { q in it || (q.length > 1 && it in q) } }

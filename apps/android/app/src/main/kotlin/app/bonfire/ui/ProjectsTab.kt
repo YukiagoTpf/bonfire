@@ -43,7 +43,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.items
 import app.bonfire.data.EnvCaps
+import app.bonfire.data.Hubs
+import app.bonfire.data.KeeperLine
+import app.bonfire.data.ProjectHome
+import app.bonfire.data.groupsOf
+import app.bonfire.data.nowLine
+import app.bonfire.data.parentOf
+import app.bonfire.data.teamOf
 import app.bonfire.data.HubState
 import app.bonfire.data.Placed
 import app.bonfire.data.Project
@@ -64,6 +72,8 @@ class ListActions(
     val onAddHub: () -> Unit,
     /** The avatar settings: the mode, the persona pictures (docs/layout.md §5). */
     val onAvatars: () -> Unit,
+    /** 首页规则 on the hubs (docs/layout.md §11.5). */
+    val onHomeRules: () -> Unit = {},
 )
 
 /**
@@ -104,7 +114,7 @@ fun ProjectsScreen(
             item(key = "search") { SearchField(query, "搜索项目、会话、电脑", Modifier.animateItem()) { query = it } }
             if (searching) {
                 // What a search can do besides finding things (docs/ui-polish.md U10).
-                val found = searchActions(query, states, actions.onNewSession, actions.onNotifySettings, actions.onUpdates, actions.onAddHub, actions.onAvatars)
+                val found = searchActions(query, states, actions.onNewSession, actions.onNotifySettings, actions.onUpdates, actions.onAddHub, actions.onAvatars, actions.onHomeRules)
                 val foundProjects = projects.filter { it.name.contains(query.trim(), ignoreCase = true) }
                 val foundSessions = all.filter { matchesQuery(it, query) }
                     .sortedWith(compareBy<Placed> { app.bonfire.data.pageRank(it) }.thenByDescending { it.s.updated_at_ms })
@@ -203,13 +213,14 @@ fun projectSeed(project: Project, states: List<HubState>, hubId: String? = null,
 }
 
 /**
- * A project's page (docs/layout.md §3.3): where it is, a button to start a
- * session in it, its running sessions by state and, folded, those that ended.
+ * A project's page (docs/layout.md §11.4): where it is, its keeper (or
+ * 跟 Keeper 说), its running leaders with their workers, the solo sessions
+ * by attention and, folded, the finished ones (done leaders, archived).
  */
 @Composable
 fun ProjectPage(
-    live: List<HubState>, name: String, pins: Pins, onBack: (() -> Unit)?, onOpen: OpenSession,
-    onNewSession: ((NewSessionSeed) -> Unit)?, selected: String?,
+    hubs: Hubs, live: List<HubState>, name: String, pins: Pins, onBack: (() -> Unit)?, onOpen: OpenSession,
+    onNewSession: ((NewSessionSeed) -> Unit)?, selected: String?, onAskKeeper: ((String) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -225,6 +236,11 @@ fun ProjectPage(
     val places = project?.sessions.orEmpty().map { Triple(it.hubId, it.s.ref?.machine_id.orEmpty(), it.s.ref?.env_id.orEmpty()) }.distinct()
         .mapNotNull { (hub, m, e) -> project?.let { pr -> projectSeed(pr, states, hub, m, e) }?.let { seed -> seed to placeLabel(states, hub, m, e) } }
     val seed = project?.let { projectSeed(it, states) }
+    val home = ProjectHome.of(project?.sessions.orEmpty())
+    val all = project?.sessions.orEmpty()
+    // Leaders whose workers are showing.
+    val teams = remember(name) { mutableStateMapOf<String, Boolean>() }
+    val open: (Placed) -> Unit = { onOpen(it.hubId, it.key) }
 
     Column(Modifier.fillMaxSize().background(p.page)) {
         PageHeader(
@@ -269,37 +285,67 @@ fun ProjectPage(
                         }
                     }
                 }
-                if (onNewSession != null && seed != null) {
+                // Its keeper, or a word to one that starts it (docs/layout.md §11.4).
+                val keeper = home.keeper
+                if (keeper != null) {
+                    item(key = "keeper") {
+                        KeeperPanel(listOf(KeeperLine(keeper, home.leaders.filter { parentOf(all, it)?.id == keeper.id })), now, selected, open,
+                            Modifier.padding(top = Space.m).animateItem())
+                    }
+                }
+                if ((keeper == null && onAskKeeper != null) || (onNewSession != null && seed != null)) {
                     item(key = "start") {
-                        Row(Modifier.padding(top = Space.m, bottom = Space.xs)) {
-                            Capsule("在这个项目里新建会话", { onNewSession(seed) }, emphasized = true)
+                        Row(Modifier.padding(top = Space.m, bottom = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                            if (keeper == null && onAskKeeper != null) Capsule("跟 Keeper 说", { onAskKeeper(name) }, emphasized = true)
+                            if (onNewSession != null && seed != null) {
+                                Capsule(if (keeper == null && onAskKeeper != null) "自己开一个会话" else "在这个项目里新建会话", { onNewSession(seed) },
+                                    emphasized = keeper != null || onAskKeeper == null)
+                            }
                         }
                     }
                 }
-                val running = project?.running.orEmpty()
-                val ended = project?.ended.orEmpty()
-                if (running.isNotEmpty()) {
-                    item(key = "running") { SectionHeader("在跑", Modifier.animateItem()) }
+                if (home.leaders.isNotEmpty()) {
+                    item(key = "leaders") { SectionHeader("在跑的 Leader", Modifier.animateItem()) }
+                    for (l in home.leaders) {
+                        val workers = teamOf(all, l)
+                        item(key = "l-${l.id}") {
+                            BriefItem(l, hubs, states, now, selected, open, modifier = Modifier.padding(bottom = if (workers.isEmpty()) Space.l else Space.xxs).animateItem())
+                        }
+                        if (workers.isEmpty()) continue
+                        val shown = teams[l.id] == true
+                        item(key = "lw-${l.id}") {
+                            FoldHeader("${workers.size} 个 Worker", shown, Modifier.animateItem(), inset = true) { teams[l.id] = !shown }
+                        }
+                        if (shown) {
+                            items(workers, key = { "w-${it.id}" }) { w ->
+                                BriefCard(w, w.s.nowLine(), metaLine(w, now, agentLabel(w.s.agent)), Modifier.padding(start = Space.xxl, bottom = Space.m).animateItem(),
+                                    selected = selected == w.id, faceSize = 28.dp) { open(w) }
+                            }
+                        }
+                    }
+                }
+                if (home.solo.isNotEmpty()) {
+                    item(key = "running") { SectionHeader(if (home.leaders.isEmpty() && keeper == null) "在跑" else "独行", Modifier.animateItem()) }
                     // Folded by what their host files them under (a plugin's kinds, docs/layout.md §6); a group
                     // with something going opens by itself, until the user folds it.
-                    for (g in project?.groups.orEmpty()) {
+                    for (g in groupsOf(home.solo) { it.s.group }) {
                         if (g.name.isEmpty()) {
-                            sessionRows("r", g.sessions, now, selected, onOpen, showProject = false)
+                            briefRows("r", g.sessions, hubs, states, now, selected, open)
                             continue
                         }
-                        val open = folds[g.name] ?: g.active
+                        val gOpen = folds[g.name] ?: g.active
                         item(key = "g-${g.name}") {
-                            FoldHeader("${g.name} · ${g.sessions.size}", open, Modifier.animateItem()) { folds[g.name] = !open }
+                            FoldHeader("${g.name} · ${g.sessions.size}", gOpen, Modifier.animateItem()) { folds[g.name] = !gOpen }
                         }
-                        if (!open) continue
+                        if (!gOpen) continue
                         if (g.subgroups.isEmpty()) {
-                            sessionRows("r-${g.name}", g.sessions, now, selected, onOpen, showProject = false)
+                            briefRows("r-${g.name}", g.sessions, hubs, states, now, selected, open)
                             continue
                         }
                         // One level more inside (docs/ui-guidelines.md 7.6): indented, folded the same way.
                         for (sub in g.subgroups) {
                             if (sub.name.isEmpty()) {
-                                sessionRows("r-${g.name}", sub.sessions, now, selected, onOpen, showProject = false)
+                                briefRows("r-${g.name}", sub.sessions, hubs, states, now, selected, open)
                                 continue
                             }
                             val key = g.name + "\u0000" + sub.name
@@ -307,13 +353,14 @@ fun ProjectPage(
                             item(key = "g-$key") {
                                 FoldHeader("${sub.name} · ${sub.sessions.size}", subOpen, Modifier.animateItem(), inset = true) { folds[key] = !subOpen }
                             }
-                            if (subOpen) sessionRows("r-$key", sub.sessions, now, selected, onOpen, showProject = false)
+                            if (subOpen) briefRows("r-$key", sub.sessions, hubs, states, now, selected, open)
                         }
                     }
                 }
-                if (ended.isNotEmpty()) {
-                    item(key = "ended") { FoldHeader("已结束 ${ended.size} 个", showEnded, Modifier.animateItem()) { showEnded = !showEnded } }
-                    if (showEnded) sessionRows("e", ended, now, selected, onOpen, showProject = false)
+                val finished = home.finished
+                if (finished.isNotEmpty()) {
+                    item(key = "ended") { FoldHeader("已完成 ${finished.size} 个", showEnded, Modifier.animateItem()) { showEnded = !showEnded } }
+                    if (showEnded) briefRows("e", finished, hubs, states, now, selected, open)
                 }
                 if (project == null) {
                     item(key = "gone") {
@@ -331,4 +378,13 @@ fun ProjectPage(
 fun placeLabel(states: List<HubState>, hubId: String, machineId: String, envId: String): String {
     val m = states.firstOrNull { it.account.hubId == hubId }?.fleet?.machines?.get(machineId)?.name ?: machineId
     return if (envId == "native" || envId.isEmpty()) m else "$m · $envId"
+}
+
+/** Brief cards with room between them, in a list without its own spacing. */
+private fun LazyListScope.briefRows(
+    section: String, list: List<Placed>, hubs: Hubs, states: List<HubState>, now: Long, selected: String?, onOpen: (Placed) -> Unit,
+) {
+    items(list, key = { "$section-${it.id}" }) { pl ->
+        BriefItem(pl, hubs, states, now, selected, onOpen, modifier = Modifier.padding(bottom = Space.l).animateItem())
+    }
 }

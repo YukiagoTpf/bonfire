@@ -94,8 +94,8 @@ data class Project(val name: String, val sessions: List<Placed>) {
     /** Its directories, the most recently used first. */
     val dirs: List<String> = sessions.sortedByDescending { it.s.updated_at_ms }.map { it.s.cwd }.filter { it.isNotBlank() }.distinct()
 
-    /** How many of its running sessions are in a state; those of a hub out of reach are in none. */
-    fun count(state: SessionState): Int = running.count { it.state == state }
+    /** How many of its running sessions are in a state; those of a hub out of reach are in none, workers are their leaders'. */
+    fun count(state: SessionState): Int = running.count { it.state == state && it.attention != bonfire.v1.Attention.ATTENTION_TEAM }
 
     val needsYou get() = count(SessionState.SESSION_STATE_NEEDS_YOU)
     val working get() = count(SessionState.SESSION_STATE_WORKING)

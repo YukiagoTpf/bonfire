@@ -28,7 +28,7 @@ const (
 	// herdr's shell needs a moment to read its rc files before typing.
 	shellSettle = 300 * time.Millisecond
 	// How long a new session may take before its first prompt is dropped.
-	firstPromptWait = 5 * time.Minute
+	firstPromptWait = 30 * time.Minute
 	// An agent reads a pasted image path and turns it into an attachment.
 	imagePasteSettle = 400 * time.Millisecond
 )

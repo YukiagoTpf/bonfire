@@ -245,7 +245,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams}}
 	for skey, st := range cursors {
 		ref := splitKey(skey)
-		w.Cursors = append(w.Cursors, &pb.ItemCursor{EnvId: ref.EnvId, SessionId: ref.SessionId, History: st.History, Cursor: st.Cursor})
+		w.Cursors = append(w.Cursors, &pb.ItemCursor{EnvId: ref.EnvId, SessionId: ref.SessionId, History: st.History, Cursor: st.Cursor, NextSeq: max(st.NextSeq, 1)})
 	}
 	d.log.Info("machine connected", "name", mach.GetName(), "version", hello.DaemonVersion)
 	return w, nil
@@ -475,7 +475,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	st := s.stream
 	follows := r.PrevCursor == st.Cursor && (st.History == "" || st.History == r.History)
 	if !r.Rewritten && !follows {
-		return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, Resync: true}
+		return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, Resync: true, NextSeq: max(st.NextSeq, 1)}
 	}
 	fold := s.fold.clone() // s.fold stays as it was until the items are stored
 	if r.Rewritten {
@@ -579,7 +579,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 			h.clearLiveLocked(s)
 		}
 	}
-	return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor}
+	return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, NextSeq: st.NextSeq}
 }
 
 // snapshotLocked builds the start of a session subscription: the latest

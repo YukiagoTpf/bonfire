@@ -358,6 +358,9 @@ type ItemCursor struct {
 	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	History   string                 `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
 	Cursor    string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// The seq the hub gives the next item reported (docs/protocol.md §5.7):
+	// the daemon names a turn by its first item's seq. 0: an older hub.
+	NextSeq uint64 `protobuf:"varint,5,opt,name=next_seq,json=nextSeq,proto3" json:"next_seq,omitempty"`
 	// On a hub link (docs/protocol.md §11.7): the remote hub's machine. The
 	// other messages on a link name their machine the same way.
 	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -421,6 +424,13 @@ func (x *ItemCursor) GetCursor() string {
 		return x.Cursor
 	}
 	return ""
+}
+
+func (x *ItemCursor) GetNextSeq() uint64 {
+	if x != nil {
+		return x.NextSeq
+	}
+	return 0
 }
 
 func (x *ItemCursor) GetMachineId() string {
@@ -1057,6 +1067,8 @@ type ItemsAck struct {
 	History   string                 `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
 	Cursor    string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	Resync    bool                   `protobuf:"varint,5,opt,name=resync,proto3" json:"resync,omitempty"`
+	// As in ItemCursor: the seq of the next item after cursor.
+	NextSeq uint64 `protobuf:"varint,6,opt,name=next_seq,json=nextSeq,proto3" json:"next_seq,omitempty"`
 	// Hub links only.
 	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1126,6 +1138,13 @@ func (x *ItemsAck) GetResync() bool {
 		return x.Resync
 	}
 	return false
+}
+
+func (x *ItemsAck) GetNextSeq() uint64 {
+	if x != nil {
+		return x.NextSeq
+	}
+	return 0
 }
 
 func (x *ItemsAck) GetMachineId() string {
@@ -2961,14 +2980,15 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\fcapabilities\x18\x03 \x03(\tR\fcapabilities\x12\x1a\n" +
 	"\bhostname\x18\x04 \x01(\tR\bhostname\x12'\n" +
 	"\x04envs\x18\x05 \x03(\v2\x13.bonfire.v1.EnvInfoR\x04envs\x12!\n" +
-	"\fdaemon_build\x18\x06 \x01(\x03R\vdaemonBuild\"\x93\x01\n" +
+	"\fdaemon_build\x18\x06 \x01(\x03R\vdaemonBuild\"\xae\x01\n" +
 	"\n" +
 	"ItemCursor\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x18\n" +
 	"\ahistory\x18\x03 \x01(\tR\ahistory\x12\x16\n" +
-	"\x06cursor\x18\x04 \x01(\tR\x06cursor\x12\x1d\n" +
+	"\x06cursor\x18\x04 \x01(\tR\x06cursor\x12\x19\n" +
+	"\bnext_seq\x18\x05 \x01(\x04R\anextSeq\x12\x1d\n" +
 	"\n" +
 	"machine_id\x182 \x01(\tR\tmachineId\"\xc2\x01\n" +
 	"\rDaemonWelcome\x12\x15\n" +
@@ -3040,14 +3060,15 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\trewritten\x18\a \x01(\bR\trewritten\x12+\n" +
 	"\x04meta\x18\b \x01(\v2\x17.bonfire.v1.SessionMetaR\x04meta\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xa9\x01\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xc4\x01\n" +
 	"\bItemsAck\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x18\n" +
 	"\ahistory\x18\x03 \x01(\tR\ahistory\x12\x16\n" +
 	"\x06cursor\x18\x04 \x01(\tR\x06cursor\x12\x16\n" +
-	"\x06resync\x18\x05 \x01(\bR\x06resync\x12\x1d\n" +
+	"\x06resync\x18\x05 \x01(\bR\x06resync\x12\x19\n" +
+	"\bnext_seq\x18\x06 \x01(\x04R\anextSeq\x12\x1d\n" +
 	"\n" +
 	"machine_id\x182 \x01(\tR\tmachineId\"e\n" +
 	"\x11InteractionOpened\x12\x15\n" +

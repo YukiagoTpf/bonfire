@@ -71,6 +71,8 @@ type Env struct {
 	emojis *Emojis
 	// The faces of the sessions' repositories; nil looks for none.
 	faces *RepoFaces
+	// Turn digests for sessions' briefs; nil writes none.
+	digests *Digests
 }
 
 type session struct {
@@ -96,6 +98,9 @@ type session struct {
 	synced     bool   // the hub's cursor for this session is known
 	prevCursor string // cursor the hub holds
 	answers    int    // assistant texts reported, for LiveTails
+	// The seq the hub gives the next item reported; 0: not known (an
+	// older hub). Turn digests name their turn by it.
+	nextSeq uint64
 	// Settings seen on screen before the transcript says them (a
 	// permission mode switched), sent with the next report.
 	meta *pb.SessionMeta
@@ -351,7 +356,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		s := e.sessions[sid]
 		if s == nil {
 			// While attached, a new session reports from the start.
-			s = &session{id: sid, adapter: f.ad, synced: e.uplink != nil}
+			s = &session{id: sid, adapter: f.ad, synced: e.uplink != nil, nextSeq: 1}
 			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
 				if name, ok := e.expected[key]; ok {
 					s.launcher, s.launched = name, true
@@ -467,6 +472,7 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 		}
 		if e.uplink != nil {
 			ds.Repo, ds.RepoAvatar = e.faces.For(ds.Cwd)
+			ds.DigestBrief, ds.TurnDigest, ds.TurnDigestSeq = e.digests.For(s.id)
 		}
 		r.Sessions = append(r.Sessions, ds)
 	}
@@ -634,6 +640,14 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			return
 		}
 		s.prevCursor = b.Cursor
+		base := s.nextSeq
+		if b.Reset {
+			base = 1
+		}
+		if base > 0 {
+			s.nextSeq = base + uint64(len(b.Items))
+		}
+		e.digests.Observe(s.id, base, b.Items, b.Reset)
 		if n := countAnswers(b.Items); n > 0 {
 			e.mu.Lock()
 			s.answers += n
@@ -714,6 +728,8 @@ func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) e
 		for id, s := range e.sessions {
 			c := byID[id]
 			s.synced, s.prevCursor = true, c.GetCursor()
+			s.nextSeq = startSeq(c.GetCursor(), c.GetNextSeq())
+			e.digests.Forget(id)
 			if s.ident != nil && s.ident.Transcript != "" {
 				s.tr = s.adapter.OpenTranscript(s.ident.Transcript, c.GetHistory(), c.GetCursor())
 			}
@@ -752,8 +768,19 @@ func (e *Env) HandleItemsAck(ctx context.Context, ack *pb.ItemsAck) error {
 			return
 		}
 		s.prevCursor = ack.GetCursor()
+		s.nextSeq = startSeq(ack.GetCursor(), ack.GetNextSeq())
+		e.digests.Forget(s.id)
 		s.tr = s.adapter.OpenTranscript(s.ident.Transcript, ack.GetHistory(), ack.GetCursor())
 	})
+}
+
+// startSeq is the seq of the next item after the hub's cursor: 1 from
+// the start, else what the hub said (0 from an older hub: not known).
+func startSeq(cursor string, next uint64) uint64 {
+	if cursor == "" {
+		return 1
+	}
+	return next
 }
 
 func (e *Env) send(ctx context.Context, up Uplink, evs ...*pb.Envelope) {

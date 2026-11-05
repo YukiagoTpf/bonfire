@@ -201,6 +201,10 @@ public nonisolated struct Bonfire_V1_ItemCursor: Sendable {
 
   public var cursor: String = String()
 
+  /// The seq the hub gives the next item reported (docs/protocol.md §5.7):
+  /// the daemon names a turn by its first item's seq. 0: an older hub.
+  public var nextSeq: UInt64 = 0
+
   /// On a hub link (docs/protocol.md §11.7): the remote hub's machine. The
   /// other messages on a link name their machine the same way.
   public var machineID: String = String()
@@ -532,6 +536,9 @@ public nonisolated struct Bonfire_V1_ItemsAck: Sendable {
   public var cursor: String = String()
 
   public var resync: Bool = false
+
+  /// As in ItemCursor: the seq of the next item after cursor.
+  public var nextSeq: UInt64 = 0
 
   /// Hub links only.
   public var machineID: String = String()
@@ -1388,7 +1395,7 @@ nonisolated extension Bonfire_V1_DaemonHello: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_ItemCursor: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ItemCursor"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{1}cursor\0\u{4}.machine_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{1}cursor\0\u{3}next_seq\0\u{4}-machine_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1400,6 +1407,7 @@ nonisolated extension Bonfire_V1_ItemCursor: SwiftProtobuf.Message, SwiftProtobu
       case 2: try { try decoder.decodeSingularStringField(value: &self.sessionID) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.history) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.cursor) }()
+      case 5: try { try decoder.decodeSingularUInt64Field(value: &self.nextSeq) }()
       case 50: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
       default: break
       }
@@ -1419,6 +1427,9 @@ nonisolated extension Bonfire_V1_ItemCursor: SwiftProtobuf.Message, SwiftProtobu
     if !self.cursor.isEmpty {
       try visitor.visitSingularStringField(value: self.cursor, fieldNumber: 4)
     }
+    if self.nextSeq != 0 {
+      try visitor.visitSingularUInt64Field(value: self.nextSeq, fieldNumber: 5)
+    }
     if !self.machineID.isEmpty {
       try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 50)
     }
@@ -1430,6 +1441,7 @@ nonisolated extension Bonfire_V1_ItemCursor: SwiftProtobuf.Message, SwiftProtobu
     if lhs.sessionID != rhs.sessionID {return false}
     if lhs.history != rhs.history {return false}
     if lhs.cursor != rhs.cursor {return false}
+    if lhs.nextSeq != rhs.nextSeq {return false}
     if lhs.machineID != rhs.machineID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
@@ -1919,7 +1931,7 @@ nonisolated extension Bonfire_V1_ItemsReport: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_ItemsAck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ItemsAck"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{1}cursor\0\u{1}resync\0\u{4}-machine_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{1}cursor\0\u{1}resync\0\u{3}next_seq\0\u{4},machine_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1932,6 +1944,7 @@ nonisolated extension Bonfire_V1_ItemsAck: SwiftProtobuf.Message, SwiftProtobuf.
       case 3: try { try decoder.decodeSingularStringField(value: &self.history) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.cursor) }()
       case 5: try { try decoder.decodeSingularBoolField(value: &self.resync) }()
+      case 6: try { try decoder.decodeSingularUInt64Field(value: &self.nextSeq) }()
       case 50: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
       default: break
       }
@@ -1954,6 +1967,9 @@ nonisolated extension Bonfire_V1_ItemsAck: SwiftProtobuf.Message, SwiftProtobuf.
     if self.resync != false {
       try visitor.visitSingularBoolField(value: self.resync, fieldNumber: 5)
     }
+    if self.nextSeq != 0 {
+      try visitor.visitSingularUInt64Field(value: self.nextSeq, fieldNumber: 6)
+    }
     if !self.machineID.isEmpty {
       try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 50)
     }
@@ -1966,6 +1982,7 @@ nonisolated extension Bonfire_V1_ItemsAck: SwiftProtobuf.Message, SwiftProtobuf.
     if lhs.history != rhs.history {return false}
     if lhs.cursor != rhs.cursor {return false}
     if lhs.resync != rhs.resync {return false}
+    if lhs.nextSeq != rhs.nextSeq {return false}
     if lhs.machineID != rhs.machineID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

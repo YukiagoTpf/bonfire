@@ -530,7 +530,9 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - agent 自己写的（`bonfire team brief`，`source = agent`）优先，小模型的不盖掉它。
 - 其余的：每轮结束，daemon 用那台电脑上的小模型写一次（和挑 emoji 一样：`claude -p --no-session-persistence --model haiku --tools ""`，在 `~/.bonfire/run/digest` 里跑，关掉用户的 hook，第 5.2 节）。给它：这一轮用户的话、最后的回答、改动的文件、上一版简报，一共不超过 4000 个字；要它回 JSON：`digest`、`goal`、`now`、`outcome`、`ask`、`kind`。不确定的留空，不编。
   - 一个 daemon 一次只跑一个，一小时最多 60 次，失败停 10 分钟；本机配置 `[digest] enabled = false` 关掉。没有 Claude 的电脑不写，App 退回标题和 `last_text`。
-  - daemon 在 `SessionsReport` 里报（`DaemonSession.digest_brief`、`turn_digest`、`turn_digest_seq`），hub 存进摘要和那一轮。
+  - daemon 在 `SessionsReport` 里报（`DaemonSession.digest_brief`、`turn_digest`、`turn_digest_seq`），hub 存进摘要和那一轮。每个会话只报最近写的一份，存在 `~/.bonfire/digest.json`（最多 500 个会话），daemon 重启不重写；同一轮（同一个 seq、同一句话）只写一次，回答不是合格的 JSON 就扔掉、这一轮不再写。
+  - 一次读到好几轮（从头读对话记录）只写最后一轮。不是用户开的轮（定时唤醒、后台任务回来）也写。
+  - `turn_digest_seq` 是这一轮第一条条目的 seq（`Turn.seq_from`）。seq 是 hub 分的，daemon 从 `ItemCursor.next_seq`、`ItemsAck.next_seq`（下一条条目的 seq）接着数。老 hub 不给（0）时 daemon 报 0：hub 只收简报，不往轮次上写。
 
 **attention 怎么算**（hub，按顺序，先中先算）：
 

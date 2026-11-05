@@ -50,6 +50,9 @@ message ItemCursor {
   string session_id = 2;
   string history = 3;
   string cursor = 4;
+  // The seq the hub gives the next item reported (docs/protocol.md §5.7):
+  // the daemon names a turn by its first item's seq. 0: an older hub.
+  uint64 next_seq = 5;
   // On a hub link (docs/protocol.md §11.7): the remote hub's machine. The
   // other messages on a link name their machine the same way.
   string machine_id = 50;
@@ -169,6 +172,8 @@ message ItemsAck {
   string history = 3;
   string cursor = 4;
   bool resync = 5;
+  // As in ItemCursor: the seq of the next item after cursor.
+  uint64 next_seq = 6;
   // Hub links only.
   string machine_id = 50;
 }

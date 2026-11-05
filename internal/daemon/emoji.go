@@ -294,18 +294,25 @@ type ClaudeEmojiPicker struct {
 const claudeEmojiSettings = `{"disableAllHooks": true}` + "\n"
 
 func (c *ClaudeEmojiPicker) PickEmoji(ctx context.Context, title, firstPrompt string) (string, error) {
-	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
+	return askClaudeOnce(ctx, c.Path, c.Dir, emojiQuestion(title, firstPrompt))
+}
+
+// askClaudeOnce runs one question through claude -p in dir, a directory
+// of Bonfire's own, with the user's hooks off, and returns the start of
+// the answer.
+func askClaudeOnce(ctx context.Context, bin, dir, question string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	settings := filepath.Join(c.Dir, "settings.json")
+	settings := filepath.Join(dir, "settings.json")
 	if err := os.WriteFile(settings, []byte(claudeEmojiSettings), 0o600); err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, c.Path, claudeEmojiArgs(settings)...)
-	cmd.Dir = c.Dir
-	cmd.Stdin = strings.NewReader(emojiQuestion(title, firstPrompt))
+	cmd := exec.CommandContext(ctx, bin, claudeEmojiArgs(settings)...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(question)
 	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &capped{b: &out, max: 4 << 10}, &capped{b: &errOut, max: 4 << 10}
+	cmd.Stdout, cmd.Stderr = &capped{b: &out, max: 8 << 10}, &capped{b: &errOut, max: 4 << 10}
 	cmd.WaitDelay = 5 * time.Second
 	sysproc.HideWindow(cmd)
 	if err := cmd.Run(); err != nil {

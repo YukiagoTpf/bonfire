@@ -30,6 +30,7 @@ type Config struct {
 	// false (docs/architecture.md §14.2). `bonfire update` works either way.
 	AutoUpdate *bool   `toml:"auto_update"`
 	Avatars    Avatars `toml:"avatars"`
+	Digest     Digest  `toml:"digest"`
 	// Programs that each serve one more environment of this machine
 	// (docs/architecture.md §5.7). Only this file adds them; the hub
 	// cannot.
@@ -56,6 +57,18 @@ func (a Avatars) PickingEmoji() bool { return a.PickEmoji == nil || *a.PickEmoji
 // FindingRepoAvatars reports whether sessions' repositories get their
 // pictures here.
 func (a Avatars) FindingRepoAvatars() bool { return a.RepoAvatars == nil || *a.RepoAvatars }
+
+// Digest is the sessions' briefs written at each turn's end
+// (docs/protocol.md §5.7).
+type Digest struct {
+	// Have this computer's Claude write each session's brief and a line
+	// per turn; on unless set to false. A small call per turn, on the
+	// account Claude Code uses here.
+	Enabled *bool `toml:"enabled"`
+}
+
+// Digesting reports whether turns get their digests here.
+func (d Digest) Digesting() bool { return d.Enabled == nil || *d.Enabled }
 
 // Policy limits what remote devices can do on this machine.
 type Policy struct {

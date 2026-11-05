@@ -38,6 +38,7 @@ type stack struct {
 	files   *Files
 	emojis  *Emojis
 	faces   *RepoFaces
+	digests *Digests
 }
 
 // buildStack sets up an environment on this computer: id names it to the
@@ -95,6 +96,16 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 			s.env.emojis = s.emojis
 		}
 	}
+	if cfg.Digest.Digesting() {
+		if bin, err := findClaude(); err != nil {
+			log.Info("turn digests are off", "err", err)
+		} else {
+			asker := &ClaudeDigestAsker{Path: bin, Dir: filepath.Join(home, "run", "digest")}
+			s.digests = NewDigests(asker, filepath.Join(home, "digest.json"), log)
+			s.digests.onDigest = s.env.Kick
+			s.env.digests = s.digests
+		}
+	}
 	if cfg.Avatars.FindingRepoAvatars() {
 		s.faces = NewRepoFaces(s.files, filepath.Join(home, "repo-faces.json"), log)
 		s.faces.onFace = s.env.Kick
@@ -138,6 +149,9 @@ func (s *stack) run(ctx context.Context) {
 	go s.files.Run(ctx)
 	if s.emojis != nil {
 		go s.emojis.Run(ctx)
+	}
+	if s.digests != nil {
+		go s.digests.Run(ctx)
 	}
 	if s.faces != nil {
 		go s.faces.Run(ctx)

@@ -31,7 +31,9 @@ fun SetupCheck.items(): List<SetupItem> {
     out += when {
         herdr_ok -> SetupItem("herdr", true, herdr_version.ifBlank { "在运行" })
         herdr_version.isBlank() -> SetupItem("herdr", false, "没找到", "装 herdr 0.9.2 以上，再在电脑上运行 bonfire install")
-        else -> SetupItem("herdr", false, herdr_version, "运行 herdr update，再在终端里打开 herdr")
+        // New enough, so it is not running; else it is too old (or doctor could not tell its version).
+        atLeast(herdr_version, HERDR_MIN) -> SetupItem("herdr", false, "$herdr_version · 没在运行", "在终端里打开 herdr，agent 都在它里面跑")
+        else -> SetupItem("herdr", false, herdr_version, "运行 herdr update，升到 0.9.2 以上")
     }
     for (a in agents) {
         val name = agentName(a.name)
@@ -45,6 +47,16 @@ fun SetupCheck.items(): List<SetupItem> {
         out += SetupItem("agent", false, "一个都没装", "装 Claude Code、Codex 或 Pi，再在电脑上运行 bonfire install")
     }
     return out
+}
+
+/** The oldest herdr bonfire works with (docs/protocol.md §5.8). */
+private val HERDR_MIN = listOf(0, 9, 2)
+
+/** "0.9.5" (maybe "herdr 0.9.5-preview") is at least [min]; false when it does not read as a version. */
+internal fun atLeast(version: String, min: List<Int>): Boolean {
+    val nums = Regex("""(\d+)\.(\d+)\.(\d+)""").find(version)?.groupValues?.drop(1)?.map { it.toInt() } ?: return false
+    for (i in min.indices) if (nums[i] != min[i]) return nums[i] > min[i]
+    return true
 }
 
 /** How many things need doing; 0 when ready. */

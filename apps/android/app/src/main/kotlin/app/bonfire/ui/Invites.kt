@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -149,11 +151,15 @@ private fun CodeState(invite: Invite, now: Long, waiting: String?, onAgain: () -
 
 /** A name for the new computer or device, then the button that makes the code. */
 @Composable
-private fun NameStep(name: String, onName: (String) -> Unit, placeholder: String, button: String, busy: Boolean, error: String?, onMake: () -> Unit) {
+private fun NameStep(
+    name: String, onName: (String) -> Unit, placeholder: String, button: String, busy: Boolean, error: String?, onMake: () -> Unit,
+    extra: @Composable () -> Unit = {},
+) {
     val p = palette
     Column(verticalArrangement = Arrangement.spacedBy(Space.l)) {
         Text("名字", style = MaterialTheme.typography.labelLarge, color = p.textSecondary, modifier = Modifier.padding(horizontal = Space.xs))
         WellField(name, onName, placeholder, onDone = { if (name.isNotBlank() && !busy) onMake() })
+        extra()
         error?.let { NoticeLine(it, NoticeKind.ERROR) }
         Capsule(button, onMake, emphasized = true, enabled = name.isNotBlank(), busy = busy)
     }
@@ -284,17 +290,23 @@ fun AddDevicePage(hubs: Hubs, live: List<HubState>, hubId: String, onBack: () ->
         ) {
             val inv = invite
             if (inv == null) {
-                item("limited") {
-                    Row(Modifier.fillMaxWidth().cardSlice(true, true, p.card).padding(horizontal = RowPadH, vertical = Space.m),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-                            Text("受限设备", style = MaterialTheme.typography.bodyLarge)
-                            Text("能看、回答、发消息；不能新建或结束会话、接管终端", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                item("name") {
+                    NameStep(name, { name = it }, "比如 ipad", "生成二维码", busy, error, ::make) {
+                        // The whole row flips it (ui-guidelines 1.4, 2.3).
+                        Row(
+                            Modifier.fillMaxWidth().cardSlice(true, true, p.card)
+                                .toggleable(limited, role = Role.Switch, onValueChange = { limited = it })
+                                .padding(horizontal = RowPadH, vertical = Space.m),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
+                                Text("受限设备", style = MaterialTheme.typography.bodyLarge)
+                                Text("能看、回答、发消息；不能新建或结束会话、接管终端", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            }
+                            Switch(limited, null)
                         }
-                        Switch(limited, { limited = it }, Modifier.semantics { contentDescription = "受限设备" })
                     }
                 }
-                item("name") { NameStep(name, { name = it }, "比如 ipad", "生成二维码", busy, error, ::make) }
                 return@LazyColumn
             }
             item("how") {

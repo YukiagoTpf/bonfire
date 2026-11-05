@@ -366,7 +366,9 @@ private fun MachineRow(
                     .filter { it.isNotBlank() }.joinToString(" · ")
                 if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (on) {
+                    // A board says itself in its own row below (ui-guidelines 0.4).
                     for (e in envs) {
+                        if (e.status == EnvStatus.ENV_STATUS_ONLINE && boards.any { b -> b.board.envId == e.env_id }) continue
                         val l = envLine(e) ?: continue
                         Text(l, style = MaterialTheme.typography.labelSmall,
                             color = if (e.status == EnvStatus.ENV_STATUS_ERROR) p.danger else p.textSecondary, maxLines = 1,

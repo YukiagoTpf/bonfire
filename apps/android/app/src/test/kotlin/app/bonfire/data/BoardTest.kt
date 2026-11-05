@@ -114,6 +114,9 @@ class BoardTest {
         assertNull(ready.problemLine())
         assertEquals(3, ready.items().size)
 
+        assertTrue(atLeast("herdr 0.9.4-preview", listOf(0, 9, 2)))
+        assertFalse(atLeast("0.8.12", listOf(0, 9, 2)))
+        assertTrue(SetupCheck(herdr_version = "0.9.5").items()[0].fix.contains("打开 herdr"))
         val bad = SetupCheck(herdr_version = "0.9.1", agents = listOf(AgentSetup("claude", true, "2.1", false), AgentSetup("codex", false)))
         assertEquals("2 项没就绪", bad.problemLine())
         assertTrue(bad.items().first { it.name == "Claude Code" }.fix.contains("herdr integration install claude"))

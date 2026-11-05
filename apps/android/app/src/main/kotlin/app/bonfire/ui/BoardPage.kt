@@ -162,7 +162,9 @@ fun BoardPage(
         )
     }
 
-    Column(modifier.fillMaxSize().background(p.page)) {
+    // The open session beside the whole board, from the top, as beside a list.
+    Row(modifier.fillMaxSize().background(p.page)) {
+    Column(Modifier.weight(1f).fillMaxHeight()) {
         PageHeader(
             title = board?.name ?: "看板", onBack = onBack,
             subtitle = {
@@ -182,10 +184,15 @@ fun BoardPage(
         }
         error?.let { NoticeLine(it, NoticeKind.ERROR, Modifier.padding(horizontal = Space.xl, vertical = Space.xs), onDismiss = { error = null }) }
         if (wide) {
-            WideBoard(view, all?.groups.orEmpty(), group, { group = it }, moving, now, selected, onOpen, ask, detail, Modifier.weight(1f))
+            WideBoard(view, all?.groups.orEmpty(), group, { group = it }, moving, now, selected, onOpen, ask, Modifier.weight(1f))
         } else {
             PagedBoard(view, all?.groups.orEmpty(), group, { group = it }, moving, now, onOpen, ask, Modifier.weight(1f))
         }
+    }
+    if (detail != null) {
+        VerticalDivider(color = p.separator)
+        detail(Modifier.weight(1.2f).fillMaxHeight())
+    }
     }
 }
 
@@ -271,14 +278,13 @@ private class Drag {
 @Composable
 private fun WideBoard(
     view: BoardView, groups: List<String>, group: String, onGroup: (String) -> Unit, moving: Map<String, String>, now: Long,
-    selected: String?, onOpen: OpenSession, ask: (Placed, BoardColumn) -> Unit, detail: (@Composable (Modifier) -> Unit)?,
-    modifier: Modifier = Modifier,
+    selected: String?, onOpen: OpenSession, ask: (Placed, BoardColumn) -> Unit, modifier: Modifier = Modifier,
 ) {
     val p = palette
     val drag = remember { Drag() }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    Row(modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { origin = it.positionInRoot() }) {
+    run {
+        BoxWithConstraints(modifier.fillMaxWidth().onGloballyPositioned { origin = it.positionInRoot() }) {
             val n = view.lanes.size.coerceAtLeast(1)
             val laneWidth = maxOf(LaneWidth, (maxWidth - Space.xl * 2 - Space.l * (n - 1)) / n)
             Column(Modifier.fillMaxSize()) {
@@ -314,10 +320,6 @@ private fun WideBoard(
                     BoardCard(c, now, moving[c.id]?.let { id -> view.lanes.firstOrNull { it.column.id == id }?.column?.name }, selected = false)
                 }
             }
-        }
-        if (detail != null) {
-            VerticalDivider(color = p.separator)
-            detail(Modifier.weight(1.2f).fillMaxHeight())
         }
     }
 }

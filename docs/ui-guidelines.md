@@ -75,6 +75,12 @@
 | 解散队伍 | `person.2.slash` | `GroupOff` |
 | 跟 Keeper 说 | `bubble.left` | `ChatBubbleOutline` |
 | 首页规则 | `line.3.horizontal.decrease` | `Rule` |
+| 看板（2026-11-06，iOS 那列由 iOS 补） | | `ViewKanban` |
+| 移到另一列（看板） | | `AutoMirrored.DriveFileMove` |
+| 扫码配对 | | `QrCodeScanner` |
+| 粘贴配对链接 | | `ContentPaste` |
+| 添加设备 | | `Devices` |
+| 就绪清单：好了、没就绪、没装 | | `Check`、`Close`（`danger` 色）、`Remove` |
 
   两端各用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准）。
 

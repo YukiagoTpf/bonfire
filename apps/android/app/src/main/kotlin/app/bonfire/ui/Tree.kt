@@ -102,7 +102,7 @@ fun ProjectTreeScreen(
             NoMachines(onAdd = if (inviting != null && onAddMachine != null) ({ onAddMachine(inviting.account.hubId) }) else null)
         }
         for (b in home.boards.filter { it.waiting > 0 }) {
-            item("board-${b.board.id}") { MoreLine(b.text, Modifier.padding(bottom = Space.l), card = true) { onBoard(b.board.id) } }
+            item("board-${b.board.id}") { MoreLine(b.text, Modifier.padding(top = Space.m, bottom = Space.l), card = true) { onBoard(b.board.id) } }
         }
         for (pr in tree) {
             item("p-${pr.name}") { GroupTitle(pr.name, Modifier.padding(bottom = Space.s)) }

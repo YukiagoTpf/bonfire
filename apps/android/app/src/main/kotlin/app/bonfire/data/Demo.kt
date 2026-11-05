@@ -348,7 +348,7 @@ object Demo {
     fun turns(key: String): List<Turn>? {
         if (!enabled()) return null
         val now = System.currentTimeMillis()
-        val s = sessions(now).firstOrNull { it.ref.key() == key } ?: return null
+        val s = (sessions(now) + boardSessions(now)).firstOrNull { it.ref.key() == key } ?: return null
         val asks = when (s.role) {
             SessionRole.SESSION_ROLE_WORKER -> listOf("写 parser/jp.go，格式照 hk.go" to "读了 hk.go，列出 4 种题型", "先做选择题和填空" to "两种写完，单测过")
             SessionRole.SESSION_ROLE_LEADER -> listOf("做 #22，格式照港股题" to "定了计划：拆成 4 件，开了 4 个 Worker", "Worker「写测试」做完" to "看过测试，22 个都过",

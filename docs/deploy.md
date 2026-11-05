@@ -201,6 +201,7 @@ bonfire wsl list
 bonfire kindle -device https://hub.example.com:8443 <一次性码>   # 码来自 fl kindle device
 bonfire fleet
 bonfire watch <会话>
+bonfire keeper my-project "把 issue #22 做了"   # 跟项目的 Keeper 说；没有就开一个（architecture.md 第 5.8 节）
 bonfire                 # 不带参数：列出全部命令
 ```
 

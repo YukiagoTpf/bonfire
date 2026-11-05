@@ -282,6 +282,15 @@ func sessionLine(s *pb.SessionSummary) string {
 	if !s.HooksAttached {
 		line += "  (no hooks)"
 	}
+	if s.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+		line += "  [" + enumName(s.Role, "SESSION_ROLE_") + "]"
+	}
+	if s.Attention != pb.Attention_ATTENTION_UNSPECIFIED {
+		line += "  <" + enumName(s.Attention, "ATTENTION_") + ">"
+	}
+	if b := s.Brief; b.GetGoal() != "" || b.GetNow() != "" {
+		line += "\n            brief: " + short(b.GetGoal(), 30) + " — " + short(b.GetNow(), 60)
+	}
 	if s.LastText != "" {
 		line += "\n            " + short(s.LastText, 100)
 	}

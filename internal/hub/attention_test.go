@@ -192,6 +192,15 @@ func TestAttention(t *testing.T) {
 	reportItems(d, t, "claude:a", "3", "4", aTurn("retry", "done"))
 	want("it went through", pb.Attention_ATTENTION_NEW)
 
+	// News nobody looked at for longer than the rule is archived too; a
+	// new turn brings it back.
+	th.clock.add(25 * time.Hour)
+	th.sweepAttention()
+	want("unseen for a day", pb.Attention_ATTENTION_ARCHIVED)
+	th.clock.add(time.Second)
+	reportItems(d, t, "claude:a", "4", "5", aTurn("back", "here"))
+	want("back with a new turn", pb.Attention_ATTENTION_NEW)
+
 	// Quiet for longer than the rule: archived by the sweep; brought back
 	// by the user, it stays.
 	th.clock.add(time.Second)

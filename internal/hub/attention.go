@@ -305,9 +305,9 @@ func (h *Hub) archivesLocked(skey string, s *pb.SessionSummary, a pb.Attention) 
 			return true
 		}
 	}
-	// Quiet: seen, not muted into it.
-	quiet := s.State != pb.SessionState_SESSION_STATE_WORKING && (s.LastTurnEndedAtMs == 0 || s.SeenAtMs >= s.LastTurnEndedAtMs)
-	if r.ArchiveIdleHours == 0 || !quiet || last == 0 {
+	// Seen or not: news nobody looked at for a day is not news any more
+	// (sessions that ended days ago stayed on the home page).
+	if r.ArchiveIdleHours == 0 || s.State == pb.SessionState_SESSION_STATE_WORKING || last == 0 {
 		return false
 	}
 	return h.now().Sub(time.UnixMilli(max(last, kept))) >= time.Duration(r.ArchiveIdleHours)*time.Hour

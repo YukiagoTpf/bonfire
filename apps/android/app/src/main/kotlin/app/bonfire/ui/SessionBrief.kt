@@ -188,12 +188,17 @@ fun TeamTabs(team: Boolean, workers: Int, onTeam: (Boolean) -> Unit, modifier: M
  * (docs/layout.md §11.3). [onStop] null: not this device's to do.
  */
 @Composable
-fun TeamPane(workers: List<Placed>, now: Long, selected: String?, onOpen: (Placed) -> Unit, onStop: (() -> Unit)?, modifier: Modifier = Modifier) {
+fun TeamPane(
+    workers: List<Placed>, now: Long, selected: String?, onOpen: (Placed) -> Unit, onStop: (() -> Unit)?, modifier: Modifier = Modifier,
+    /** Above the workers, scrolling with them: the leader's brief on a narrow page. */
+    header: (@Composable () -> Unit)? = null,
+) {
     val pal = palette
     LazyColumn(
         modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = Space.xl, vertical = Space.l),
         verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
+        if (header != null) item("brief") { header() }
         if (workers.isEmpty()) item("none") {
             Text("还没有 Worker", style = MaterialTheme.typography.bodyMedium, color = pal.textSecondary, modifier = Modifier.padding(vertical = Space.xxl))
         }

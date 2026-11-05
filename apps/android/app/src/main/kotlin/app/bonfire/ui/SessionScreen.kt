@@ -488,8 +488,9 @@ fun SessionScreen(
             }
             EndSessionDialog(::end, onDismiss = { confirmEnd = false })
         }
-        // Unfolded wide enough, the brief and the team stay in a column on the right; else the brief is on
-        // top and the team a tab (docs/layout.md §11.3, §11.5).
+        // Unfolded wide enough, the brief and the team stay in a column on the right; else the brief is the
+        // top of the conversation (and of the team tab), scrolling away with it, and the team a tab
+        // (docs/layout.md §11.3, §11.5).
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val side = maxWidth >= SideColumnFrom && me != null
         val brief: @Composable (Modifier) -> Unit = { m ->
@@ -506,7 +507,8 @@ fun SessionScreen(
             )
         }
         val teamPane: @Composable (Modifier) -> Unit = { m ->
-            TeamPane(team, now, null, { onOpen(it.key) }, if (owner && me?.isLeader == true && !ended) ({ stopping = true }) else null, m)
+            TeamPane(team, now, null, { onOpen(it.key) }, if (owner && me?.isLeader == true && !ended) ({ stopping = true }) else null, m,
+                header = if (side) null else ({ brief(Modifier.padding(bottom = Space.s)) }))
         }
         val showTeam = !side && teamTab && me?.isLeader == true
         Column(Modifier.fillMaxSize()) {
@@ -516,7 +518,6 @@ fun SessionScreen(
                 modifier = Modifier.padding(horizontal = Space.l, vertical = Space.xs),
             )
         }
-        if (!side) brief(Modifier.padding(horizontal = Space.l, vertical = Space.xs))
         if (!side && me?.isLeader == true) {
             TeamTabs(teamTab, team.size, { teamTab = it }, Modifier.padding(horizontal = Space.l, vertical = Space.xs))
         }
@@ -539,7 +540,8 @@ fun SessionScreen(
                 onRetry = if (canRetry) ({ retry() }) else null,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } },
                 seenAt = seenAt, now = now,
-                leaders = if (me?.isKeeper == true) leadersByTurn(view.turns, team) else emptyMap(), onLeader = { onOpen(it.key) })
+                leaders = if (me?.isKeeper == true) leadersByTurn(view.turns, team) else emptyMap(), onLeader = { onOpen(it.key) },
+                header = if (side || me == null) null else ({ brief(Modifier.padding(bottom = Space.s)) }))
         }
         if (side) {
             VerticalDivider(color = p.separator)
@@ -623,6 +625,8 @@ private fun TurnList(
     /** A keeper's leaders, by the turn each shows after (docs/layout.md §11.3). */
     leaders: Map<String, List<Placed>> = emptyMap(),
     onLeader: (Placed) -> Unit = {},
+    /** At the very top, scrolling away with the conversation: the brief (docs/layout.md §11.3). */
+    header: (@Composable () -> Unit)? = null,
 ) {
     val open = remember { mutableStateMapOf<String, Boolean>() }
     // Things and earlier conversations opened or folded by hand; the latest thing starts open (docs/layout.md §11.3).
@@ -754,6 +758,8 @@ private fun TurnList(
                 }
             }
         }
+        // Last in the reversed list: above everything, the first thing on the page.
+        if (header != null) item(key = "brief") { header() }
     }
 }
 

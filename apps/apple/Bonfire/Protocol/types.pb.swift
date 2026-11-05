@@ -1873,11 +1873,28 @@ public nonisolated struct Bonfire_V1_Escalation: Sendable {
 
   public var atMs: Int64 = 0
 
+  /// Files that come with it: the ones the asker named (bonfire team
+  /// escalate --file) and the ones it shared with `bonfire share` in the
+  /// turn it asked in, kept when a keeper passes the question on.
+  public var attachments: [Bonfire_V1_Attachment] = []
+
+  /// The session whose machine holds attachments: fetch them with
+  /// GET /v1/blobs/{blob_id}?session=<this one>. Unset: from.
+  public var filesFrom: Bonfire_V1_SessionRef {
+    get {_filesFrom ?? Bonfire_V1_SessionRef()}
+    set {_filesFrom = newValue}
+  }
+  /// Returns true if `filesFrom` has been explicitly set.
+  public var hasFilesFrom: Bool {self._filesFrom != nil}
+  /// Clears the value of `filesFrom`. Subsequent reads from it will return its default value.
+  public mutating func clearFilesFrom() {self._filesFrom = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _from: Bonfire_V1_SessionRef? = nil
+  fileprivate var _filesFrom: Bonfire_V1_SessionRef? = nil
 }
 
 /// One entry of an agent's to-do list (SessionSummary.todos).
@@ -4481,7 +4498,7 @@ nonisolated extension Bonfire_V1_Brief: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_Escalation: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Escalation"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{1}from\0\u{3}interaction_id\0\u{3}at_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{1}from\0\u{3}interaction_id\0\u{3}at_ms\0\u{1}attachments\0\u{3}files_from\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4493,6 +4510,8 @@ nonisolated extension Bonfire_V1_Escalation: SwiftProtobuf.Message, SwiftProtobu
       case 2: try { try decoder.decodeSingularMessageField(value: &self._from) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.interactionID) }()
       case 4: try { try decoder.decodeSingularInt64Field(value: &self.atMs) }()
+      case 5: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._filesFrom) }()
       default: break
       }
     }
@@ -4515,6 +4534,12 @@ nonisolated extension Bonfire_V1_Escalation: SwiftProtobuf.Message, SwiftProtobu
     if self.atMs != 0 {
       try visitor.visitSingularInt64Field(value: self.atMs, fieldNumber: 4)
     }
+    if !self.attachments.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.attachments, fieldNumber: 5)
+    }
+    try { if let v = self._filesFrom {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4523,6 +4548,8 @@ nonisolated extension Bonfire_V1_Escalation: SwiftProtobuf.Message, SwiftProtobu
     if lhs._from != rhs._from {return false}
     if lhs.interactionID != rhs.interactionID {return false}
     if lhs.atMs != rhs.atMs {return false}
+    if lhs.attachments != rhs.attachments {return false}
+    if lhs._filesFrom != rhs._filesFrom {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

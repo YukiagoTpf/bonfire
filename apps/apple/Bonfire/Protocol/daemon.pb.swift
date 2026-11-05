@@ -1194,6 +1194,11 @@ public nonisolated struct Bonfire_V1_TeamEscalate: Sendable {
   /// Pass up a worker's card instead of a question of one's own.
   public var interactionID: String = String()
 
+  /// Files to show with it (--file), already in the caller's shared folder
+  /// like `bonfire share` puts them. The hub adds the ones the caller
+  /// shared in its current turn.
+  public var attachments: [Bonfire_V1_Attachment] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3181,7 +3186,7 @@ nonisolated extension Bonfire_V1_TeamAnswer: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_TeamEscalate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TeamEscalate"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{3}interaction_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{3}interaction_id\0\u{1}attachments\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3191,6 +3196,7 @@ nonisolated extension Bonfire_V1_TeamEscalate: SwiftProtobuf.Message, SwiftProto
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.interactionID) }()
+      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
       default: break
       }
     }
@@ -3203,12 +3209,16 @@ nonisolated extension Bonfire_V1_TeamEscalate: SwiftProtobuf.Message, SwiftProto
     if !self.interactionID.isEmpty {
       try visitor.visitSingularStringField(value: self.interactionID, fieldNumber: 2)
     }
+    if !self.attachments.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.attachments, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_TeamEscalate, rhs: Bonfire_V1_TeamEscalate) -> Bool {
     if lhs.text != rhs.text {return false}
     if lhs.interactionID != rhs.interactionID {return false}
+    if lhs.attachments != rhs.attachments {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

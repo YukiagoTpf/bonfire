@@ -398,6 +398,10 @@ message TeamEscalate {
   string text = 1;
   // Pass up a worker's card instead of a question of one's own.
   string interaction_id = 2;
+  // Files to show with it (--file), already in the caller's shared folder
+  // like `bonfire share` puts them. The hub adds the ones the caller
+  // shared in its current turn.
+  repeated Attachment attachments = 3;
 }
 
 message TeamDone {

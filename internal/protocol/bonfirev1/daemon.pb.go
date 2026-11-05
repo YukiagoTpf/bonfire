@@ -2679,6 +2679,10 @@ type TeamEscalate struct {
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	// Pass up a worker's card instead of a question of one's own.
 	InteractionId string `protobuf:"bytes,2,opt,name=interaction_id,json=interactionId,proto3" json:"interaction_id,omitempty"`
+	// Files to show with it (--file), already in the caller's shared folder
+	// like `bonfire share` puts them. The hub adds the ones the caller
+	// shared in its current turn.
+	Attachments   []*Attachment `protobuf:"bytes,3,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2725,6 +2729,13 @@ func (x *TeamEscalate) GetInteractionId() string {
 		return x.InteractionId
 	}
 	return ""
+}
+
+func (x *TeamEscalate) GetAttachments() []*Attachment {
+	if x != nil {
+		return x.Attachments
+	}
+	return nil
 }
 
 type TeamDone struct {
@@ -3211,10 +3222,11 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x0einteraction_id\x18\x01 \x01(\tR\rinteractionId\x126\n" +
 	"\n" +
 	"resolution\x18\x02 \x01(\v2\x16.bonfire.v1.ResolutionR\n" +
-	"resolution\"I\n" +
+	"resolution\"\x83\x01\n" +
 	"\fTeamEscalate\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12%\n" +
-	"\x0einteraction_id\x18\x02 \x01(\tR\rinteractionId\"$\n" +
+	"\x0einteraction_id\x18\x02 \x01(\tR\rinteractionId\x128\n" +
+	"\vattachments\x18\x03 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\"$\n" +
 	"\bTeamDone\x12\x18\n" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\"$\n" +
 	"\bTeamStop\x12\x18\n" +
@@ -3362,18 +3374,19 @@ var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	54, // 37: bonfire.v1.TeamSpawn.role:type_name -> bonfire.v1.SessionRole
 	1,  // 38: bonfire.v1.TeamWait.until:type_name -> bonfire.v1.TeamWaitUntil
 	50, // 39: bonfire.v1.TeamAnswer.resolution:type_name -> bonfire.v1.Resolution
-	37, // 40: bonfire.v1.TeamReply.members:type_name -> bonfire.v1.TeamMember
-	52, // 41: bonfire.v1.TeamMember.ref:type_name -> bonfire.v1.SessionRef
-	54, // 42: bonfire.v1.TeamMember.role:type_name -> bonfire.v1.SessionRole
-	55, // 43: bonfire.v1.TeamMember.state:type_name -> bonfire.v1.SessionState
-	46, // 44: bonfire.v1.TeamMember.brief:type_name -> bonfire.v1.Brief
-	48, // 45: bonfire.v1.TeamMember.open:type_name -> bonfire.v1.Interaction
-	56, // 46: bonfire.v1.TeamMember.team:type_name -> bonfire.v1.TeamCounts
-	47, // [47:47] is the sub-list for method output_type
-	47, // [47:47] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	53, // 40: bonfire.v1.TeamEscalate.attachments:type_name -> bonfire.v1.Attachment
+	37, // 41: bonfire.v1.TeamReply.members:type_name -> bonfire.v1.TeamMember
+	52, // 42: bonfire.v1.TeamMember.ref:type_name -> bonfire.v1.SessionRef
+	54, // 43: bonfire.v1.TeamMember.role:type_name -> bonfire.v1.SessionRole
+	55, // 44: bonfire.v1.TeamMember.state:type_name -> bonfire.v1.SessionState
+	46, // 45: bonfire.v1.TeamMember.brief:type_name -> bonfire.v1.Brief
+	48, // 46: bonfire.v1.TeamMember.open:type_name -> bonfire.v1.Interaction
+	56, // 47: bonfire.v1.TeamMember.team:type_name -> bonfire.v1.TeamCounts
+	48, // [48:48] is the sub-list for method output_type
+	48, // [48:48] is the sub-list for method input_type
+	48, // [48:48] is the sub-list for extension type_name
+	48, // [48:48] is the sub-list for extension extendee
+	0,  // [0:48] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }

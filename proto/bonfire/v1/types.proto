@@ -425,6 +425,13 @@ message Escalation {
   // answered by a message to the session.
   string interaction_id = 3;
   int64 at_ms = 4;
+  // Files that come with it: the ones the asker named (bonfire team
+  // escalate --file) and the ones it shared with `bonfire share` in the
+  // turn it asked in, kept when a keeper passes the question on.
+  repeated Attachment attachments = 5;
+  // The session whose machine holds attachments: fetch them with
+  // GET /v1/blobs/{blob_id}?session=<this one>. Unset: from.
+  SessionRef files_from = 6;
 }
 
 // One entry of an agent's to-do list (SessionSummary.todos).

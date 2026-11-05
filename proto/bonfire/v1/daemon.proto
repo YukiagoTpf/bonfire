@@ -124,6 +124,13 @@ message DaemonSession {
   // (its title when title_by_user; title is then its agent_title); empty:
   // none.
   string user_title = 54;
+  // The daemon's digest of the session's latest ended turn
+  // (docs/protocol.md §5.7): the brief a small model wrote, the turn in one
+  // line, and that turn's first item seq (Turn.seq_from) so the hub puts
+  // the line on the right turn. Unset: none yet.
+  Brief digest_brief = 55;
+  string turn_digest = 56;
+  uint64 turn_digest_seq = 57;
 }
 
 // Full list of live sessions in one environment.
@@ -297,4 +304,112 @@ message InputIdle {
   // desktop session).
   bool known = 1;
   uint64 idle_ms = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Agent teams (docs/architecture.md §5.8, docs/protocol.md §11.12)
+
+// Daemon → hub request: an agent ran `bonfire team …`. The daemon says who
+// asked (the session it knows the caller as); the hub checks the caller may
+// do it (only its own descendants) and does it. Reply: TeamReply.
+message TeamRequest {
+  string env_id = 1;
+  string session_id = 2;
+  oneof op {
+    TeamSpawn spawn = 10;
+    TeamSend send = 11;
+    TeamStatus status = 12;
+    TeamWait wait = 13;
+    TeamAnswer answer = 14;
+    Brief brief = 15;
+    TeamEscalate escalate = 16;
+    TeamDone done = 17;
+    TeamStop stop = 18;
+  }
+}
+
+message TeamSpawn {
+  // Leader (from a keeper) or worker (from a leader); unset: one below the
+  // caller.
+  SessionRole role = 1;
+  // A launcher on the target machine; empty: the caller's agent's first.
+  string launcher = 2;
+  // Machine name; empty: the caller's machine and environment.
+  string machine = 3;
+  // Working directory; empty: the caller's.
+  string cwd = 4;
+  string prompt = 5;
+  // Short task name: the tab (leader) or pane (worker) title.
+  string title = 6;
+  string model = 7;
+  string effort = 8;
+  string permission_mode = 9;
+}
+
+// A session is named by id, id prefix or title, among the caller's team.
+message TeamSend {
+  string session = 1;
+  string text = 2;
+}
+
+// Empty sessions: all of the caller's children.
+message TeamStatus {
+  repeated string sessions = 1;
+}
+
+enum TeamWaitUntil {
+  TEAM_WAIT_UNTIL_UNSPECIFIED = 0;
+  // A turn ended (or the session ended).
+  TEAM_WAIT_UNTIL_DONE = 1;
+  // It opened a card.
+  TEAM_WAIT_UNTIL_NEEDS = 2;
+  // Either.
+  TEAM_WAIT_UNTIL_ANY = 3;
+}
+
+// Blocks until one of the sessions (empty: any child) gets there, or the
+// timeout; the reply's members are the ones that did.
+message TeamWait {
+  repeated string sessions = 1;
+  TeamWaitUntil until = 2;
+  uint32 timeout_s = 3;
+}
+
+message TeamAnswer {
+  string interaction_id = 1;
+  Resolution resolution = 2;
+}
+
+message TeamEscalate {
+  string text = 1;
+  // Pass up a worker's card instead of a question of one's own.
+  string interaction_id = 2;
+}
+
+message TeamDone {
+  string outcome = 1;
+}
+
+message TeamStop {
+  string session = 1;
+}
+
+message TeamReply {
+  repeated TeamMember members = 1;
+  // For the agent to read, e.g. "started worker 写解析器 (claude:abc…)".
+  string message = 2;
+  // TeamWait ran out of time.
+  bool timed_out = 3;
+}
+
+message TeamMember {
+  SessionRef ref = 1;
+  string title = 2;
+  SessionRole role = 3;
+  SessionState state = 4;
+  Brief brief = 5;
+  string last_text = 6;
+  repeated Interaction open = 7;
+  TeamCounts team = 8;
+  string pane_id = 9;
 }

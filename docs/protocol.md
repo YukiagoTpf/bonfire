@@ -507,6 +507,56 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - 老的 hub 不报，App 看到空的就不画那一块。
 - 串联来的会话：汇聚 hub 自己折叠远端转来的条目（第 11.7 节），用同样的办法算，和远端算出来的一样，`DaemonSession` 不另外带。
 
+### 5.7 简报、首页和队伍
+
+2026-11-05 加（`layout.md` 第 11 节，`architecture.md` 第 5.8 节）。hub 声明 `briefs`、`teams` 两个能力。
+
+会话摘要里：
+
+| 字段 | 说明 |
+| --- | --- |
+| `brief` | 简报：`goal` 目标（一行）、`now` 现在、`outcome` 结果、`ask` 要用户定的、`kind` 类型（开发 / 排查 / 运维 / 调研 / 闲聊 / 测试）、`source` 谁写的 |
+| `attention` | 首页放哪：等你 / 新进展 / 工作中 / 安静 / 归档 / 队伍里（Worker，不上首页）。hub 算，两端、推送、Telegram 用同一份 |
+| `archived_at_ms`、`muted` | 归档（不是结束）、静音（只有等你时才出来） |
+| `role`、`parent`、`team` | 队伍：角色、上级、Keeper 和 Leader 上的下级数目 |
+| `done_at_ms` | Leader 熄火的时间 |
+| `escalation` | 求助：问题、谁先问的、转上来的卡片 |
+| `taken_over` | 用户接管了这个 Worker |
+
+轮次里的 `Turn.digest`：这一轮一行，比如「你：把 #20 也修了 → 改了 4 个文件，已发 0.10.2」。
+
+**简报从哪来**：
+
+- agent 自己写的（`bonfire team brief`，`source = agent`）优先，小模型的不盖掉它。
+- 其余的：每轮结束，daemon 用那台电脑上的小模型写一次（和挑 emoji 一样：`claude -p --no-session-persistence --model haiku --tools ""`，在 `~/.bonfire/run/digest` 里跑，关掉用户的 hook，第 5.2 节）。给它：这一轮用户的话、最后的回答、改动的文件、上一版简报，一共不超过 4000 个字；要它回 JSON：`digest`、`goal`、`now`、`outcome`、`ask`、`kind`。不确定的留空，不编。
+  - 一个 daemon 一次只跑一个，一小时最多 60 次，失败停 10 分钟；本机配置 `[digest] enabled = false` 关掉。没有 Claude 的电脑不写，App 退回标题和 `last_text`。
+  - daemon 在 `SessionsReport` 里报（`DaemonSession.digest_brief`、`turn_digest`、`turn_digest_seq`），hub 存进摘要和那一轮。
+
+**attention 怎么算**（hub，按顺序，先中先算）：
+
+1. 有给用户的卡片（不是 `handled_by` 别人的）、有 `escalation`、这一轮失败了 → 等你。
+2. Worker、没被接管 → 队伍里。
+3. `archived_at_ms` 或 `done_at_ms` 有值 → 归档。
+4. 工作中 → 工作中。
+5. 上次看以后有一轮做完 → 新进展。
+6. 其余 → 安静。
+7. 静音的：除了等你，一律算安静。
+
+- 自动归档：安静超过 `archive_idle_hours`（默认 24）；类型是测试、闲聊的，结束就归档。有新的一轮就回来。
+- Keeper 的 `team.leaders`、`team.leaders_working`；Leader 的 `team.workers` 等，hub 按会话树算。
+
+**请求**：
+
+| 请求 | 应答 | 说明 |
+| --- | --- | --- |
+| `SetSessionMuted{session, muted}` | `Ok` | owner、limited |
+| `ArchiveSession{session, archived}` | `Ok` | owner、limited |
+| `StopTeam{leader}` | `Ok` | 解散队伍：结束 Worker 和 Leader、关页签。owner |
+| `AskKeeper{project, machine_id, env_id, cwd, text, attachments}` | `KeeperReply{keeper, started}` | 跟 Keeper 说。项目没有 Keeper 时 hub 在项目最近用过的电脑上开一个（`StartSession{role = keeper}`）再发话。owner |
+| `TakeOver{session}` | `Ok` | 接管 Worker。owner |
+| `GetAttentionRules{}` | `AttentionRules` | |
+| `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上。owner |
+
 ## 6. `session/<id>`：轮次和条目
 
 ### 6.1 三种数据
@@ -1410,6 +1460,19 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 **能力**：插件在 `DaemonHello.capabilities` 里声明它额外提供的东西。现在还没有；预留 `board`（看板，`architecture.md` 第 5.7 节）。
 
+### 11.12 队伍请求
+
+agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。
+
+- hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker）。不行回 `forbidden`，`message` 写原因给 agent 看。
+- `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, …}`，记下 `parent`。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
+- `wait`：hub 挂着这个请求，等到条件满足或超时（最长 600 秒，agent 再调一次接着等）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
+- `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession` 一样走，只是身份是调用者。
+- `brief`：写进调用者自己的 `brief`，`source = agent`。
+- `escalate`：写调用者的 `escalation`；带卡片时把那张卡片的 `handled_by` 改成上一级（到 Keeper 再往上就是用户）。
+- `done`：Leader 熄火：结束它的 Worker（关窗格）、写 `done_at_ms` 和 `brief.outcome`、结束 Leader 并关掉它的页签。
+- 串联来的会话：先不支持队伍（回 `unsupported`）。
+
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 
 ### 12.1 socket 路径
@@ -1472,6 +1535,13 @@ daemon 启动 agent 时：
   - 会话 id、窗格 id，或者 agent 会话 id 的开头；
   - 标题、工作区名里的字，不分大小写。
 - 认出一个，就像第 9.4 节的第 3 步那样切过去，回 `focused`；认出好几个，回 `error` 和候选。
+
+### 12.4 `bonfire team`
+
+`{"kind":"team","launch":"<BONFIRE_LAUNCH>","pane":"<HERDR_PANE_ID>","op":{ /* TeamRequest 的 op，protojson */ }}`，应答 `{"reply":{ /* TeamReply，protojson */ },"error":"…"}`。
+
+- daemon 用 `launch` 认 Bonfire 启动的会话，没有时按 `pane` 找那个窗格里的会话；都认不出回 `error`。
+- 命令行把应答打成 JSON（`--json`）或几行字（默认），给 agent 读。
 
 ## 13. 推送
 

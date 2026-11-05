@@ -82,6 +82,61 @@ func (InteractionCloseReason) EnumDescriptor() ([]byte, []int) {
 	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{0}
 }
 
+type TeamWaitUntil int32
+
+const (
+	TeamWaitUntil_TEAM_WAIT_UNTIL_UNSPECIFIED TeamWaitUntil = 0
+	// A turn ended (or the session ended).
+	TeamWaitUntil_TEAM_WAIT_UNTIL_DONE TeamWaitUntil = 1
+	// It opened a card.
+	TeamWaitUntil_TEAM_WAIT_UNTIL_NEEDS TeamWaitUntil = 2
+	// Either.
+	TeamWaitUntil_TEAM_WAIT_UNTIL_ANY TeamWaitUntil = 3
+)
+
+// Enum value maps for TeamWaitUntil.
+var (
+	TeamWaitUntil_name = map[int32]string{
+		0: "TEAM_WAIT_UNTIL_UNSPECIFIED",
+		1: "TEAM_WAIT_UNTIL_DONE",
+		2: "TEAM_WAIT_UNTIL_NEEDS",
+		3: "TEAM_WAIT_UNTIL_ANY",
+	}
+	TeamWaitUntil_value = map[string]int32{
+		"TEAM_WAIT_UNTIL_UNSPECIFIED": 0,
+		"TEAM_WAIT_UNTIL_DONE":        1,
+		"TEAM_WAIT_UNTIL_NEEDS":       2,
+		"TEAM_WAIT_UNTIL_ANY":         3,
+	}
+)
+
+func (x TeamWaitUntil) Enum() *TeamWaitUntil {
+	p := new(TeamWaitUntil)
+	*p = x
+	return p
+}
+
+func (x TeamWaitUntil) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TeamWaitUntil) Descriptor() protoreflect.EnumDescriptor {
+	return file_bonfire_v1_daemon_proto_enumTypes[1].Descriptor()
+}
+
+func (TeamWaitUntil) Type() protoreflect.EnumType {
+	return &file_bonfire_v1_daemon_proto_enumTypes[1]
+}
+
+func (x TeamWaitUntil) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TeamWaitUntil.Descriptor instead.
+func (TeamWaitUntil) EnumDescriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{1}
+}
+
 type EnvInfo struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	EnvId       string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
@@ -556,7 +611,14 @@ type DaemonSession struct {
 	// Hub links only: the user's name for the session on the remote hub
 	// (its title when title_by_user; title is then its agent_title); empty:
 	// none.
-	UserTitle     string `protobuf:"bytes,54,opt,name=user_title,json=userTitle,proto3" json:"user_title,omitempty"`
+	UserTitle string `protobuf:"bytes,54,opt,name=user_title,json=userTitle,proto3" json:"user_title,omitempty"`
+	// The daemon's digest of the session's latest ended turn
+	// (docs/protocol.md §5.7): the brief a small model wrote, the turn in one
+	// line, and that turn's first item seq (Turn.seq_from) so the hub puts
+	// the line on the right turn. Unset: none yet.
+	DigestBrief   *Brief `protobuf:"bytes,55,opt,name=digest_brief,json=digestBrief,proto3" json:"digest_brief,omitempty"`
+	TurnDigest    string `protobuf:"bytes,56,opt,name=turn_digest,json=turnDigest,proto3" json:"turn_digest,omitempty"`
+	TurnDigestSeq uint64 `protobuf:"varint,57,opt,name=turn_digest_seq,json=turnDigestSeq,proto3" json:"turn_digest_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -778,6 +840,27 @@ func (x *DaemonSession) GetUserTitle() string {
 		return x.UserTitle
 	}
 	return ""
+}
+
+func (x *DaemonSession) GetDigestBrief() *Brief {
+	if x != nil {
+		return x.DigestBrief
+	}
+	return nil
+}
+
+func (x *DaemonSession) GetTurnDigest() string {
+	if x != nil {
+		return x.TurnDigest
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetTurnDigestSeq() uint64 {
+	if x != nil {
+		return x.TurnDigestSeq
+	}
+	return 0
 }
 
 // Full list of live sessions in one environment.
@@ -2003,6 +2086,856 @@ func (x *InputIdle) GetIdleMs() uint64 {
 	return 0
 }
 
+// Daemon → hub request: an agent ran `bonfire team …`. The daemon says who
+// asked (the session it knows the caller as); the hub checks the caller may
+// do it (only its own descendants) and does it. Reply: TeamReply.
+type TeamRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	EnvId     string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Types that are valid to be assigned to Op:
+	//
+	//	*TeamRequest_Spawn
+	//	*TeamRequest_Send
+	//	*TeamRequest_Status
+	//	*TeamRequest_Wait
+	//	*TeamRequest_Answer
+	//	*TeamRequest_Brief
+	//	*TeamRequest_Escalate
+	//	*TeamRequest_Done
+	//	*TeamRequest_Stop
+	Op            isTeamRequest_Op `protobuf_oneof:"op"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamRequest) Reset() {
+	*x = TeamRequest{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamRequest) ProtoMessage() {}
+
+func (x *TeamRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamRequest.ProtoReflect.Descriptor instead.
+func (*TeamRequest) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *TeamRequest) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *TeamRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *TeamRequest) GetOp() isTeamRequest_Op {
+	if x != nil {
+		return x.Op
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetSpawn() *TeamSpawn {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Spawn); ok {
+			return x.Spawn
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetSend() *TeamSend {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Send); ok {
+			return x.Send
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetStatus() *TeamStatus {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Status); ok {
+			return x.Status
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetWait() *TeamWait {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Wait); ok {
+			return x.Wait
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetAnswer() *TeamAnswer {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Answer); ok {
+			return x.Answer
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetBrief() *Brief {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Brief); ok {
+			return x.Brief
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetEscalate() *TeamEscalate {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Escalate); ok {
+			return x.Escalate
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetDone() *TeamDone {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Done); ok {
+			return x.Done
+		}
+	}
+	return nil
+}
+
+func (x *TeamRequest) GetStop() *TeamStop {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Stop); ok {
+			return x.Stop
+		}
+	}
+	return nil
+}
+
+type isTeamRequest_Op interface {
+	isTeamRequest_Op()
+}
+
+type TeamRequest_Spawn struct {
+	Spawn *TeamSpawn `protobuf:"bytes,10,opt,name=spawn,proto3,oneof"`
+}
+
+type TeamRequest_Send struct {
+	Send *TeamSend `protobuf:"bytes,11,opt,name=send,proto3,oneof"`
+}
+
+type TeamRequest_Status struct {
+	Status *TeamStatus `protobuf:"bytes,12,opt,name=status,proto3,oneof"`
+}
+
+type TeamRequest_Wait struct {
+	Wait *TeamWait `protobuf:"bytes,13,opt,name=wait,proto3,oneof"`
+}
+
+type TeamRequest_Answer struct {
+	Answer *TeamAnswer `protobuf:"bytes,14,opt,name=answer,proto3,oneof"`
+}
+
+type TeamRequest_Brief struct {
+	Brief *Brief `protobuf:"bytes,15,opt,name=brief,proto3,oneof"`
+}
+
+type TeamRequest_Escalate struct {
+	Escalate *TeamEscalate `protobuf:"bytes,16,opt,name=escalate,proto3,oneof"`
+}
+
+type TeamRequest_Done struct {
+	Done *TeamDone `protobuf:"bytes,17,opt,name=done,proto3,oneof"`
+}
+
+type TeamRequest_Stop struct {
+	Stop *TeamStop `protobuf:"bytes,18,opt,name=stop,proto3,oneof"`
+}
+
+func (*TeamRequest_Spawn) isTeamRequest_Op() {}
+
+func (*TeamRequest_Send) isTeamRequest_Op() {}
+
+func (*TeamRequest_Status) isTeamRequest_Op() {}
+
+func (*TeamRequest_Wait) isTeamRequest_Op() {}
+
+func (*TeamRequest_Answer) isTeamRequest_Op() {}
+
+func (*TeamRequest_Brief) isTeamRequest_Op() {}
+
+func (*TeamRequest_Escalate) isTeamRequest_Op() {}
+
+func (*TeamRequest_Done) isTeamRequest_Op() {}
+
+func (*TeamRequest_Stop) isTeamRequest_Op() {}
+
+type TeamSpawn struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Leader (from a keeper) or worker (from a leader); unset: one below the
+	// caller.
+	Role SessionRole `protobuf:"varint,1,opt,name=role,proto3,enum=bonfire.v1.SessionRole" json:"role,omitempty"`
+	// A launcher on the target machine; empty: the caller's agent's first.
+	Launcher string `protobuf:"bytes,2,opt,name=launcher,proto3" json:"launcher,omitempty"`
+	// Machine name; empty: the caller's machine and environment.
+	Machine string `protobuf:"bytes,3,opt,name=machine,proto3" json:"machine,omitempty"`
+	// Working directory; empty: the caller's.
+	Cwd    string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Prompt string `protobuf:"bytes,5,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Short task name: the tab (leader) or pane (worker) title.
+	Title          string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
+	Model          string `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
+	Effort         string `protobuf:"bytes,8,opt,name=effort,proto3" json:"effort,omitempty"`
+	PermissionMode string `protobuf:"bytes,9,opt,name=permission_mode,json=permissionMode,proto3" json:"permission_mode,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *TeamSpawn) Reset() {
+	*x = TeamSpawn{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamSpawn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamSpawn) ProtoMessage() {}
+
+func (x *TeamSpawn) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamSpawn.ProtoReflect.Descriptor instead.
+func (*TeamSpawn) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *TeamSpawn) GetRole() SessionRole {
+	if x != nil {
+		return x.Role
+	}
+	return SessionRole_SESSION_ROLE_UNSPECIFIED
+}
+
+func (x *TeamSpawn) GetLauncher() string {
+	if x != nil {
+		return x.Launcher
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetMachine() string {
+	if x != nil {
+		return x.Machine
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetPermissionMode() string {
+	if x != nil {
+		return x.PermissionMode
+	}
+	return ""
+}
+
+// A session is named by id, id prefix or title, among the caller's team.
+type TeamSend struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamSend) Reset() {
+	*x = TeamSend{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamSend) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamSend) ProtoMessage() {}
+
+func (x *TeamSend) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamSend.ProtoReflect.Descriptor instead.
+func (*TeamSend) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *TeamSend) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *TeamSend) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// Empty sessions: all of the caller's children.
+type TeamStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sessions      []string               `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamStatus) Reset() {
+	*x = TeamStatus{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamStatus) ProtoMessage() {}
+
+func (x *TeamStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamStatus.ProtoReflect.Descriptor instead.
+func (*TeamStatus) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *TeamStatus) GetSessions() []string {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+// Blocks until one of the sessions (empty: any child) gets there, or the
+// timeout; the reply's members are the ones that did.
+type TeamWait struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sessions      []string               `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	Until         TeamWaitUntil          `protobuf:"varint,2,opt,name=until,proto3,enum=bonfire.v1.TeamWaitUntil" json:"until,omitempty"`
+	TimeoutS      uint32                 `protobuf:"varint,3,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamWait) Reset() {
+	*x = TeamWait{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamWait) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamWait) ProtoMessage() {}
+
+func (x *TeamWait) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamWait.ProtoReflect.Descriptor instead.
+func (*TeamWait) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *TeamWait) GetSessions() []string {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *TeamWait) GetUntil() TeamWaitUntil {
+	if x != nil {
+		return x.Until
+	}
+	return TeamWaitUntil_TEAM_WAIT_UNTIL_UNSPECIFIED
+}
+
+func (x *TeamWait) GetTimeoutS() uint32 {
+	if x != nil {
+		return x.TimeoutS
+	}
+	return 0
+}
+
+type TeamAnswer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	InteractionId string                 `protobuf:"bytes,1,opt,name=interaction_id,json=interactionId,proto3" json:"interaction_id,omitempty"`
+	Resolution    *Resolution            `protobuf:"bytes,2,opt,name=resolution,proto3" json:"resolution,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamAnswer) Reset() {
+	*x = TeamAnswer{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamAnswer) ProtoMessage() {}
+
+func (x *TeamAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamAnswer.ProtoReflect.Descriptor instead.
+func (*TeamAnswer) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *TeamAnswer) GetInteractionId() string {
+	if x != nil {
+		return x.InteractionId
+	}
+	return ""
+}
+
+func (x *TeamAnswer) GetResolution() *Resolution {
+	if x != nil {
+		return x.Resolution
+	}
+	return nil
+}
+
+type TeamEscalate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// Pass up a worker's card instead of a question of one's own.
+	InteractionId string `protobuf:"bytes,2,opt,name=interaction_id,json=interactionId,proto3" json:"interaction_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamEscalate) Reset() {
+	*x = TeamEscalate{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamEscalate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamEscalate) ProtoMessage() {}
+
+func (x *TeamEscalate) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamEscalate.ProtoReflect.Descriptor instead.
+func (*TeamEscalate) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *TeamEscalate) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *TeamEscalate) GetInteractionId() string {
+	if x != nil {
+		return x.InteractionId
+	}
+	return ""
+}
+
+type TeamDone struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Outcome       string                 `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamDone) Reset() {
+	*x = TeamDone{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamDone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamDone) ProtoMessage() {}
+
+func (x *TeamDone) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamDone.ProtoReflect.Descriptor instead.
+func (*TeamDone) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *TeamDone) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+type TeamStop struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamStop) Reset() {
+	*x = TeamStop{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamStop) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamStop) ProtoMessage() {}
+
+func (x *TeamStop) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamStop.ProtoReflect.Descriptor instead.
+func (*TeamStop) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *TeamStop) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+type TeamReply struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Members []*TeamMember          `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`
+	// For the agent to read, e.g. "started worker 写解析器 (claude:abc…)".
+	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// TeamWait ran out of time.
+	TimedOut      bool `protobuf:"varint,3,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamReply) Reset() {
+	*x = TeamReply{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamReply) ProtoMessage() {}
+
+func (x *TeamReply) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamReply.ProtoReflect.Descriptor instead.
+func (*TeamReply) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *TeamReply) GetMembers() []*TeamMember {
+	if x != nil {
+		return x.Members
+	}
+	return nil
+}
+
+func (x *TeamReply) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *TeamReply) GetTimedOut() bool {
+	if x != nil {
+		return x.TimedOut
+	}
+	return false
+}
+
+type TeamMember struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ref           *SessionRef            `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Role          SessionRole            `protobuf:"varint,3,opt,name=role,proto3,enum=bonfire.v1.SessionRole" json:"role,omitempty"`
+	State         SessionState           `protobuf:"varint,4,opt,name=state,proto3,enum=bonfire.v1.SessionState" json:"state,omitempty"`
+	Brief         *Brief                 `protobuf:"bytes,5,opt,name=brief,proto3" json:"brief,omitempty"`
+	LastText      string                 `protobuf:"bytes,6,opt,name=last_text,json=lastText,proto3" json:"last_text,omitempty"`
+	Open          []*Interaction         `protobuf:"bytes,7,rep,name=open,proto3" json:"open,omitempty"`
+	Team          *TeamCounts            `protobuf:"bytes,8,opt,name=team,proto3" json:"team,omitempty"`
+	PaneId        string                 `protobuf:"bytes,9,opt,name=pane_id,json=paneId,proto3" json:"pane_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TeamMember) Reset() {
+	*x = TeamMember{}
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TeamMember) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TeamMember) ProtoMessage() {}
+
+func (x *TeamMember) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_daemon_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TeamMember.ProtoReflect.Descriptor instead.
+func (*TeamMember) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *TeamMember) GetRef() *SessionRef {
+	if x != nil {
+		return x.Ref
+	}
+	return nil
+}
+
+func (x *TeamMember) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *TeamMember) GetRole() SessionRole {
+	if x != nil {
+		return x.Role
+	}
+	return SessionRole_SESSION_ROLE_UNSPECIFIED
+}
+
+func (x *TeamMember) GetState() SessionState {
+	if x != nil {
+		return x.State
+	}
+	return SessionState_SESSION_STATE_UNSPECIFIED
+}
+
+func (x *TeamMember) GetBrief() *Brief {
+	if x != nil {
+		return x.Brief
+	}
+	return nil
+}
+
+func (x *TeamMember) GetLastText() string {
+	if x != nil {
+		return x.LastText
+	}
+	return ""
+}
+
+func (x *TeamMember) GetOpen() []*Interaction {
+	if x != nil {
+		return x.Open
+	}
+	return nil
+}
+
+func (x *TeamMember) GetTeam() *TeamCounts {
+	if x != nil {
+		return x.Team
+	}
+	return nil
+}
+
+func (x *TeamMember) GetPaneId() string {
+	if x != nil {
+		return x.PaneId
+	}
+	return ""
+}
+
 var File_bonfire_v1_daemon_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_daemon_proto_rawDesc = "" +
@@ -2048,7 +2981,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xe8\x06\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xe7\a\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -2084,7 +3017,11 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\n" +
 	"user_emoji\x185 \x01(\tR\tuserEmoji\x12\x1d\n" +
 	"\n" +
-	"user_title\x186 \x01(\tR\tuserTitle\"\x95\x01\n" +
+	"user_title\x186 \x01(\tR\tuserTitle\x124\n" +
+	"\fdigest_brief\x187 \x01(\v2\x11.bonfire.v1.BriefR\vdigestBrief\x12\x1f\n" +
+	"\vturn_digest\x188 \x01(\tR\n" +
+	"turnDigest\x12&\n" +
+	"\x0fturn_digest_seq\x189 \x01(\x04R\rturnDigestSeq\"\x95\x01\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
 	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x16\n" +
@@ -2179,7 +3116,70 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x10InputIdleRequest\":\n" +
 	"\tInputIdle\x12\x14\n" +
 	"\x05known\x18\x01 \x01(\bR\x05known\x12\x17\n" +
-	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs*\xbd\x02\n" +
+	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs\"\xef\x03\n" +
+	"\vTeamRequest\x12\x15\n" +
+	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12-\n" +
+	"\x05spawn\x18\n" +
+	" \x01(\v2\x15.bonfire.v1.TeamSpawnH\x00R\x05spawn\x12*\n" +
+	"\x04send\x18\v \x01(\v2\x14.bonfire.v1.TeamSendH\x00R\x04send\x120\n" +
+	"\x06status\x18\f \x01(\v2\x16.bonfire.v1.TeamStatusH\x00R\x06status\x12*\n" +
+	"\x04wait\x18\r \x01(\v2\x14.bonfire.v1.TeamWaitH\x00R\x04wait\x120\n" +
+	"\x06answer\x18\x0e \x01(\v2\x16.bonfire.v1.TeamAnswerH\x00R\x06answer\x12)\n" +
+	"\x05brief\x18\x0f \x01(\v2\x11.bonfire.v1.BriefH\x00R\x05brief\x126\n" +
+	"\bescalate\x18\x10 \x01(\v2\x18.bonfire.v1.TeamEscalateH\x00R\bescalate\x12*\n" +
+	"\x04done\x18\x11 \x01(\v2\x14.bonfire.v1.TeamDoneH\x00R\x04done\x12*\n" +
+	"\x04stop\x18\x12 \x01(\v2\x14.bonfire.v1.TeamStopH\x00R\x04stopB\x04\n" +
+	"\x02op\"\x85\x02\n" +
+	"\tTeamSpawn\x12+\n" +
+	"\x04role\x18\x01 \x01(\x0e2\x17.bonfire.v1.SessionRoleR\x04role\x12\x1a\n" +
+	"\blauncher\x18\x02 \x01(\tR\blauncher\x12\x18\n" +
+	"\amachine\x18\x03 \x01(\tR\amachine\x12\x10\n" +
+	"\x03cwd\x18\x04 \x01(\tR\x03cwd\x12\x16\n" +
+	"\x06prompt\x18\x05 \x01(\tR\x06prompt\x12\x14\n" +
+	"\x05title\x18\x06 \x01(\tR\x05title\x12\x14\n" +
+	"\x05model\x18\a \x01(\tR\x05model\x12\x16\n" +
+	"\x06effort\x18\b \x01(\tR\x06effort\x12'\n" +
+	"\x0fpermission_mode\x18\t \x01(\tR\x0epermissionMode\"8\n" +
+	"\bTeamSend\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"(\n" +
+	"\n" +
+	"TeamStatus\x12\x1a\n" +
+	"\bsessions\x18\x01 \x03(\tR\bsessions\"t\n" +
+	"\bTeamWait\x12\x1a\n" +
+	"\bsessions\x18\x01 \x03(\tR\bsessions\x12/\n" +
+	"\x05until\x18\x02 \x01(\x0e2\x19.bonfire.v1.TeamWaitUntilR\x05until\x12\x1b\n" +
+	"\ttimeout_s\x18\x03 \x01(\rR\btimeoutS\"k\n" +
+	"\n" +
+	"TeamAnswer\x12%\n" +
+	"\x0einteraction_id\x18\x01 \x01(\tR\rinteractionId\x126\n" +
+	"\n" +
+	"resolution\x18\x02 \x01(\v2\x16.bonfire.v1.ResolutionR\n" +
+	"resolution\"I\n" +
+	"\fTeamEscalate\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12%\n" +
+	"\x0einteraction_id\x18\x02 \x01(\tR\rinteractionId\"$\n" +
+	"\bTeamDone\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\"$\n" +
+	"\bTeamStop\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\"t\n" +
+	"\tTeamReply\x120\n" +
+	"\amembers\x18\x01 \x03(\v2\x16.bonfire.v1.TeamMemberR\amembers\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1b\n" +
+	"\ttimed_out\x18\x03 \x01(\bR\btimedOut\"\xe1\x02\n" +
+	"\n" +
+	"TeamMember\x12(\n" +
+	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12+\n" +
+	"\x04role\x18\x03 \x01(\x0e2\x17.bonfire.v1.SessionRoleR\x04role\x12.\n" +
+	"\x05state\x18\x04 \x01(\x0e2\x18.bonfire.v1.SessionStateR\x05state\x12'\n" +
+	"\x05brief\x18\x05 \x01(\v2\x11.bonfire.v1.BriefR\x05brief\x12\x1b\n" +
+	"\tlast_text\x18\x06 \x01(\tR\blastText\x12+\n" +
+	"\x04open\x18\a \x03(\v2\x17.bonfire.v1.InteractionR\x04open\x12*\n" +
+	"\x04team\x18\b \x01(\v2\x16.bonfire.v1.TeamCountsR\x04team\x12\x17\n" +
+	"\apane_id\x18\t \x01(\tR\x06paneId*\xbd\x02\n" +
 	"\x16InteractionCloseReason\x12(\n" +
 	"$INTERACTION_CLOSE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!INTERACTION_CLOSE_REASON_RESOLVED\x10\x01\x12-\n" +
@@ -2187,7 +3187,12 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"$INTERACTION_CLOSE_REASON_HOOK_EXITED\x10\x03\x12$\n" +
 	" INTERACTION_CLOSE_REASON_EXPIRED\x10\x04\x12(\n" +
 	"$INTERACTION_CLOSE_REASON_HANDED_BACK\x10\x05\x12)\n" +
-	"%INTERACTION_CLOSE_REASON_SESSION_GONE\x10\x06BEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
+	"%INTERACTION_CLOSE_REASON_SESSION_GONE\x10\x06*~\n" +
+	"\rTeamWaitUntil\x12\x1f\n" +
+	"\x1bTEAM_WAIT_UNTIL_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14TEAM_WAIT_UNTIL_DONE\x10\x01\x12\x19\n" +
+	"\x15TEAM_WAIT_UNTIL_NEEDS\x10\x02\x12\x17\n" +
+	"\x13TEAM_WAIT_UNTIL_ANY\x10\x03BEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
 	file_bonfire_v1_daemon_proto_rawDescOnce sync.Once
@@ -2201,80 +3206,116 @@ func file_bonfire_v1_daemon_proto_rawDescGZIP() []byte {
 	return file_bonfire_v1_daemon_proto_rawDescData
 }
 
-var file_bonfire_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_bonfire_v1_daemon_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_bonfire_v1_daemon_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(InteractionCloseReason)(0), // 0: bonfire.v1.InteractionCloseReason
-	(*EnvInfo)(nil),             // 1: bonfire.v1.EnvInfo
-	(*DaemonHello)(nil),         // 2: bonfire.v1.DaemonHello
-	(*ItemCursor)(nil),          // 3: bonfire.v1.ItemCursor
-	(*DaemonWelcome)(nil),       // 4: bonfire.v1.DaemonWelcome
-	(*EnvUpdate)(nil),           // 5: bonfire.v1.EnvUpdate
-	(*DaemonSession)(nil),       // 6: bonfire.v1.DaemonSession
-	(*SessionsReport)(nil),      // 7: bonfire.v1.SessionsReport
-	(*ItemsReport)(nil),         // 8: bonfire.v1.ItemsReport
-	(*ItemsAck)(nil),            // 9: bonfire.v1.ItemsAck
-	(*InteractionOpened)(nil),   // 10: bonfire.v1.InteractionOpened
-	(*InteractionClosed)(nil),   // 11: bonfire.v1.InteractionClosed
-	(*PaneSeen)(nil),            // 12: bonfire.v1.PaneSeen
-	(*UsageReport)(nil),         // 13: bonfire.v1.UsageReport
-	(*SourceItemsRequest)(nil),  // 14: bonfire.v1.SourceItemsRequest
-	(*SourceItemsPage)(nil),     // 15: bonfire.v1.SourceItemsPage
-	(*SourceItemFull)(nil),      // 16: bonfire.v1.SourceItemFull
-	(*PutFile)(nil),             // 17: bonfire.v1.PutFile
-	(*FileState)(nil),           // 18: bonfire.v1.FileState
-	(*ReadBlob)(nil),            // 19: bonfire.v1.ReadBlob
-	(*BlobPart)(nil),            // 20: bonfire.v1.BlobPart
-	(*WatchLive)(nil),           // 21: bonfire.v1.WatchLive
-	(*FocusSession)(nil),        // 22: bonfire.v1.FocusSession
-	(*UpdateDaemon)(nil),        // 23: bonfire.v1.UpdateDaemon
-	(*InputIdleRequest)(nil),    // 24: bonfire.v1.InputIdleRequest
-	(*InputIdle)(nil),           // 25: bonfire.v1.InputIdle
-	nil,                         // 26: bonfire.v1.UsageReport.SessionAccountsEntry
-	(EnvStatus)(0),              // 27: bonfire.v1.EnvStatus
-	(*AgentInfo)(nil),           // 28: bonfire.v1.AgentInfo
-	(*Launcher)(nil),            // 29: bonfire.v1.Launcher
-	(HostStatus)(0),             // 30: bonfire.v1.HostStatus
-	(*SessionMeta)(nil),         // 31: bonfire.v1.SessionMeta
-	(*Item)(nil),                // 32: bonfire.v1.Item
-	(*Interaction)(nil),         // 33: bonfire.v1.Interaction
-	(*ResolvedBy)(nil),          // 34: bonfire.v1.ResolvedBy
-	(*Resolution)(nil),          // 35: bonfire.v1.Resolution
-	(*AgentUsage)(nil),          // 36: bonfire.v1.AgentUsage
-	(*SessionRef)(nil),          // 37: bonfire.v1.SessionRef
-	(*Attachment)(nil),          // 38: bonfire.v1.Attachment
+	(TeamWaitUntil)(0),          // 1: bonfire.v1.TeamWaitUntil
+	(*EnvInfo)(nil),             // 2: bonfire.v1.EnvInfo
+	(*DaemonHello)(nil),         // 3: bonfire.v1.DaemonHello
+	(*ItemCursor)(nil),          // 4: bonfire.v1.ItemCursor
+	(*DaemonWelcome)(nil),       // 5: bonfire.v1.DaemonWelcome
+	(*EnvUpdate)(nil),           // 6: bonfire.v1.EnvUpdate
+	(*DaemonSession)(nil),       // 7: bonfire.v1.DaemonSession
+	(*SessionsReport)(nil),      // 8: bonfire.v1.SessionsReport
+	(*ItemsReport)(nil),         // 9: bonfire.v1.ItemsReport
+	(*ItemsAck)(nil),            // 10: bonfire.v1.ItemsAck
+	(*InteractionOpened)(nil),   // 11: bonfire.v1.InteractionOpened
+	(*InteractionClosed)(nil),   // 12: bonfire.v1.InteractionClosed
+	(*PaneSeen)(nil),            // 13: bonfire.v1.PaneSeen
+	(*UsageReport)(nil),         // 14: bonfire.v1.UsageReport
+	(*SourceItemsRequest)(nil),  // 15: bonfire.v1.SourceItemsRequest
+	(*SourceItemsPage)(nil),     // 16: bonfire.v1.SourceItemsPage
+	(*SourceItemFull)(nil),      // 17: bonfire.v1.SourceItemFull
+	(*PutFile)(nil),             // 18: bonfire.v1.PutFile
+	(*FileState)(nil),           // 19: bonfire.v1.FileState
+	(*ReadBlob)(nil),            // 20: bonfire.v1.ReadBlob
+	(*BlobPart)(nil),            // 21: bonfire.v1.BlobPart
+	(*WatchLive)(nil),           // 22: bonfire.v1.WatchLive
+	(*FocusSession)(nil),        // 23: bonfire.v1.FocusSession
+	(*UpdateDaemon)(nil),        // 24: bonfire.v1.UpdateDaemon
+	(*InputIdleRequest)(nil),    // 25: bonfire.v1.InputIdleRequest
+	(*InputIdle)(nil),           // 26: bonfire.v1.InputIdle
+	(*TeamRequest)(nil),         // 27: bonfire.v1.TeamRequest
+	(*TeamSpawn)(nil),           // 28: bonfire.v1.TeamSpawn
+	(*TeamSend)(nil),            // 29: bonfire.v1.TeamSend
+	(*TeamStatus)(nil),          // 30: bonfire.v1.TeamStatus
+	(*TeamWait)(nil),            // 31: bonfire.v1.TeamWait
+	(*TeamAnswer)(nil),          // 32: bonfire.v1.TeamAnswer
+	(*TeamEscalate)(nil),        // 33: bonfire.v1.TeamEscalate
+	(*TeamDone)(nil),            // 34: bonfire.v1.TeamDone
+	(*TeamStop)(nil),            // 35: bonfire.v1.TeamStop
+	(*TeamReply)(nil),           // 36: bonfire.v1.TeamReply
+	(*TeamMember)(nil),          // 37: bonfire.v1.TeamMember
+	nil,                         // 38: bonfire.v1.UsageReport.SessionAccountsEntry
+	(EnvStatus)(0),              // 39: bonfire.v1.EnvStatus
+	(*AgentInfo)(nil),           // 40: bonfire.v1.AgentInfo
+	(*Launcher)(nil),            // 41: bonfire.v1.Launcher
+	(HostStatus)(0),             // 42: bonfire.v1.HostStatus
+	(*SessionMeta)(nil),         // 43: bonfire.v1.SessionMeta
+	(*Brief)(nil),               // 44: bonfire.v1.Brief
+	(*Item)(nil),                // 45: bonfire.v1.Item
+	(*Interaction)(nil),         // 46: bonfire.v1.Interaction
+	(*ResolvedBy)(nil),          // 47: bonfire.v1.ResolvedBy
+	(*Resolution)(nil),          // 48: bonfire.v1.Resolution
+	(*AgentUsage)(nil),          // 49: bonfire.v1.AgentUsage
+	(*SessionRef)(nil),          // 50: bonfire.v1.SessionRef
+	(*Attachment)(nil),          // 51: bonfire.v1.Attachment
+	(SessionRole)(0),            // 52: bonfire.v1.SessionRole
+	(SessionState)(0),           // 53: bonfire.v1.SessionState
+	(*TeamCounts)(nil),          // 54: bonfire.v1.TeamCounts
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
-	27, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
-	28, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
-	29, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
-	1,  // 3: bonfire.v1.DaemonHello.envs:type_name -> bonfire.v1.EnvInfo
-	3,  // 4: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
-	1,  // 5: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
-	30, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
-	31, // 7: bonfire.v1.DaemonSession.settings:type_name -> bonfire.v1.SessionMeta
-	6,  // 8: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
-	32, // 9: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	31, // 10: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
-	33, // 11: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
-	0,  // 12: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	34, // 13: bonfire.v1.InteractionClosed.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	35, // 14: bonfire.v1.InteractionClosed.resolution:type_name -> bonfire.v1.Resolution
-	36, // 15: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
-	26, // 16: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
-	37, // 17: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	32, // 18: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	37, // 19: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	37, // 20: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
-	38, // 21: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
-	37, // 22: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
-	37, // 23: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	37, // 24: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	39, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
+	40, // 1: bonfire.v1.EnvInfo.agents:type_name -> bonfire.v1.AgentInfo
+	41, // 2: bonfire.v1.EnvInfo.launchers:type_name -> bonfire.v1.Launcher
+	2,  // 3: bonfire.v1.DaemonHello.envs:type_name -> bonfire.v1.EnvInfo
+	4,  // 4: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
+	2,  // 5: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
+	42, // 6: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
+	43, // 7: bonfire.v1.DaemonSession.settings:type_name -> bonfire.v1.SessionMeta
+	44, // 8: bonfire.v1.DaemonSession.digest_brief:type_name -> bonfire.v1.Brief
+	7,  // 9: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
+	45, // 10: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
+	43, // 11: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	46, // 12: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	0,  // 13: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
+	47, // 14: bonfire.v1.InteractionClosed.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	48, // 15: bonfire.v1.InteractionClosed.resolution:type_name -> bonfire.v1.Resolution
+	49, // 16: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
+	38, // 17: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
+	50, // 18: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	45, // 19: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	50, // 20: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	50, // 21: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
+	51, // 22: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
+	50, // 23: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
+	50, // 24: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	50, // 25: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
+	28, // 26: bonfire.v1.TeamRequest.spawn:type_name -> bonfire.v1.TeamSpawn
+	29, // 27: bonfire.v1.TeamRequest.send:type_name -> bonfire.v1.TeamSend
+	30, // 28: bonfire.v1.TeamRequest.status:type_name -> bonfire.v1.TeamStatus
+	31, // 29: bonfire.v1.TeamRequest.wait:type_name -> bonfire.v1.TeamWait
+	32, // 30: bonfire.v1.TeamRequest.answer:type_name -> bonfire.v1.TeamAnswer
+	44, // 31: bonfire.v1.TeamRequest.brief:type_name -> bonfire.v1.Brief
+	33, // 32: bonfire.v1.TeamRequest.escalate:type_name -> bonfire.v1.TeamEscalate
+	34, // 33: bonfire.v1.TeamRequest.done:type_name -> bonfire.v1.TeamDone
+	35, // 34: bonfire.v1.TeamRequest.stop:type_name -> bonfire.v1.TeamStop
+	52, // 35: bonfire.v1.TeamSpawn.role:type_name -> bonfire.v1.SessionRole
+	1,  // 36: bonfire.v1.TeamWait.until:type_name -> bonfire.v1.TeamWaitUntil
+	48, // 37: bonfire.v1.TeamAnswer.resolution:type_name -> bonfire.v1.Resolution
+	37, // 38: bonfire.v1.TeamReply.members:type_name -> bonfire.v1.TeamMember
+	50, // 39: bonfire.v1.TeamMember.ref:type_name -> bonfire.v1.SessionRef
+	52, // 40: bonfire.v1.TeamMember.role:type_name -> bonfire.v1.SessionRole
+	53, // 41: bonfire.v1.TeamMember.state:type_name -> bonfire.v1.SessionState
+	44, // 42: bonfire.v1.TeamMember.brief:type_name -> bonfire.v1.Brief
+	46, // 43: bonfire.v1.TeamMember.open:type_name -> bonfire.v1.Interaction
+	54, // 44: bonfire.v1.TeamMember.team:type_name -> bonfire.v1.TeamCounts
+	45, // [45:45] is the sub-list for method output_type
+	45, // [45:45] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }
@@ -2283,13 +3324,24 @@ func file_bonfire_v1_daemon_proto_init() {
 		return
 	}
 	file_bonfire_v1_types_proto_init()
+	file_bonfire_v1_daemon_proto_msgTypes[25].OneofWrappers = []any{
+		(*TeamRequest_Spawn)(nil),
+		(*TeamRequest_Send)(nil),
+		(*TeamRequest_Status)(nil),
+		(*TeamRequest_Wait)(nil),
+		(*TeamRequest_Answer)(nil),
+		(*TeamRequest_Brief)(nil),
+		(*TeamRequest_Escalate)(nil),
+		(*TeamRequest_Done)(nil),
+		(*TeamRequest_Stop)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_daemon_proto_rawDesc), len(file_bonfire_v1_daemon_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   26,
+			NumEnums:      2,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

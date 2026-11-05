@@ -233,6 +233,12 @@ message StartSession {
   // the agent is ready. Only to machines whose LauncherList says
   // takes_files.
   repeated Attachment attachments = 11;
+  // Agent teams (docs/architecture.md §5.8), set by the hub for bonfire
+  // team spawn and AskKeeper: the role, the parent's pane (a worker goes in
+  // a split of it), and the short task name for the tab or pane title.
+  SessionRole role = 12;
+  string parent_pane_id = 13;
+  string task_title = 14;
 }
 
 // Not used: files go up with POST /v1/uploads and are sent as attachments.
@@ -612,3 +618,62 @@ message UnregisterPush {}
 message ClientState {
   bool foreground = 1;
 }
+
+// ---------------------------------------------------------------------------
+// Home page and agent teams (docs/protocol.md §5.7, docs/architecture.md §5.8)
+
+// Show the session only when it waits on the user. Reply: Ok.
+message SetSessionMuted {
+  SessionRef session = 1;
+  bool muted = 2;
+}
+
+// Put a session away from the home page, or bring it back. Reply: Ok.
+message ArchiveSession {
+  SessionRef session = 1;
+  bool archived = 2;
+}
+
+// End a leader and all its workers ("解散队伍"), closing its tab. Reply: Ok.
+message StopTeam {
+  SessionRef leader = 1;
+}
+
+// Tell a project's keeper something ("跟 Keeper 说"). The hub starts the
+// keeper when the project has none, on the machine the project was last
+// used on unless machine_id says. Reply: KeeperReply.
+message AskKeeper {
+  // The project: its herdr workspace name.
+  string project = 1;
+  string machine_id = 2;
+  string env_id = 3;
+  // Where to start a new keeper; empty: the project's last directory.
+  string cwd = 4;
+  string text = 5;
+  repeated Attachment attachments = 6;
+}
+
+message KeeperReply {
+  SessionSummary keeper = 1;
+  // A keeper was started for this.
+  bool started = 2;
+}
+
+// The user takes a worker over from its leader: its cards come to the
+// user; the leader is told. Reply: Ok.
+message TakeOver {
+  SessionRef session = 1;
+}
+
+// Hub settings for the home page (docs/protocol.md §5.7).
+message AttentionRules {
+  // Idle and seen this long: archived. 0: never.
+  uint32 archive_idle_hours = 1;
+  // Ended test and chat sessions are archived at once.
+  bool archive_tests = 2;
+  // A worker's card nobody answered this long goes from its leader to the
+  // user. 0: never.
+  uint32 escalate_after_minutes = 3;
+}
+
+message GetAttentionRules {}

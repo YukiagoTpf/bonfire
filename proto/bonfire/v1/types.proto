@@ -275,12 +275,128 @@ message SessionSummary {
   // "Bash make test"), text as its last line. The wall's tile shows them
   // (docs/layout.md §10); they change with the summary, no screen read.
   repeated string recent = 50;
+  // Agent teams (docs/architecture.md §5.8): the session's role, the
+  // session that spawned it (a worker's leader, a leader's keeper), and on
+  // a keeper or leader the counts of its team. Unset role: a session on
+  // its own ("独行").
+  SessionRole role = 51;
+  SessionRef parent = 52;
+  TeamCounts team = 53;
+  // What it is about, where it stands and what it needs from the user
+  // (docs/protocol.md §5.7): written by the agent itself (bonfire team
+  // brief) or digested by a small model at each turn's end.
+  Brief brief = 54;
+  // Where it belongs on the home page, as the hub works it out for all
+  // apps, pushes and Telegram alike (docs/protocol.md §5.7).
+  Attention attention = 55;
+  // Put away: off the home page but not ended (ArchiveSession, or idle
+  // past the hub's rule); 0: not archived. A new turn brings it back.
+  int64 archived_at_ms = 56;
+  // Only shows when it waits on the user (SetSessionMuted).
+  bool muted = 57;
+  // A leader the team marked done ("熄火", bonfire team done): its tab is
+  // closed, it shows under its project's finished ones.
+  int64 done_at_ms = 58;
+  // A leader's or keeper's question for the user (bonfire team escalate),
+  // or a worker's card its leader passed up; unset: none.
+  Escalation escalation = 59;
+  // The user took this worker over from its leader (TakeOver): its cards
+  // come to the user, its leader is told.
+  bool taken_over = 60;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside
   // the app it says "working for 4 minutes" (docs/protocol.md §13.4).
   int64 turn_started_at_ms = 70;
   uint64 rev = 31;
+}
+
+enum SessionRole {
+  SESSION_ROLE_UNSPECIFIED = 0;
+  // A project's standing agent: the user tells it what to do, it opens
+  // leaders. One per project; tab 1 of the project's herdr workspace.
+  SESSION_ROLE_KEEPER = 1;
+  // Runs one piece of work: plans, spawns workers, checks and merges.
+  SESSION_ROLE_LEADER = 2;
+  // Does a part of a leader's work, in a split of the leader's tab.
+  SESSION_ROLE_WORKER = 3;
+}
+
+message TeamCounts {
+  // A leader's workers by state (ended ones not counted).
+  uint32 workers = 1;
+  uint32 working = 2;
+  // Workers with an open card.
+  uint32 waiting = 3;
+  // Workers whose last turn ended and that are idle.
+  uint32 idle = 4;
+  // Workers whose last turn failed (API error, crash).
+  uint32 failed = 5;
+  // A keeper's leaders that are not done.
+  uint32 leaders = 6;
+  // Of those, the ones working now.
+  uint32 leaders_working = 7;
+}
+
+enum BriefKind {
+  BRIEF_KIND_UNSPECIFIED = 0;
+  BRIEF_KIND_DEV = 1;
+  BRIEF_KIND_DEBUG = 2;
+  BRIEF_KIND_OPS = 3;
+  BRIEF_KIND_RESEARCH = 4;
+  BRIEF_KIND_CHAT = 5;
+  BRIEF_KIND_TEST = 6;
+}
+
+enum BriefSource {
+  BRIEF_SOURCE_UNSPECIFIED = 0;
+  // The agent wrote it (bonfire team brief); a digest does not replace it.
+  BRIEF_SOURCE_AGENT = 1;
+  // A small model wrote it from the last turn.
+  BRIEF_SOURCE_DIGEST = 2;
+}
+
+// A session in a few lines ("简报"). Empty fields: not known; the apps fall
+// back to the title and last_text.
+message Brief {
+  // What it is for, one line, about 20 characters.
+  string goal = 1;
+  // Where it stands, one line.
+  string now = 2;
+  // When it is done: what came of it.
+  string outcome = 3;
+  // What it needs the user to decide; empty: nothing.
+  string ask = 4;
+  BriefKind kind = 5;
+  BriefSource source = 6;
+  int64 updated_at_ms = 7;
+}
+
+enum Attention {
+  ATTENTION_UNSPECIFIED = 0;
+  // Waits on the user: an open card for the user, an escalation, a
+  // failed turn ("等你").
+  ATTENTION_WAITING_ON_YOU = 1;
+  // A turn ended since the user last looked ("新进展").
+  ATTENTION_NEW = 2;
+  // Working.
+  ATTENTION_RUNNING = 3;
+  // Idle and seen; not on the home page's main part.
+  ATTENTION_QUIET = 4;
+  // Archived (archived_at_ms) or a leader that is done.
+  ATTENTION_ARCHIVED = 5;
+  // A worker its leader looks after: never on the home page.
+  ATTENTION_TEAM = 6;
+}
+
+message Escalation {
+  string text = 1;
+  // Who asked first: the leader itself, or the worker whose card it is.
+  SessionRef from = 2;
+  // The worker's card passed up, when it is one; empty: a plain question,
+  // answered by a message to the session.
+  string interaction_id = 3;
+  int64 at_ms = 4;
 }
 
 // One entry of an agent's to-do list (SessionSummary.todos).
@@ -600,6 +716,9 @@ message Turn {
   // Images and files sent with interjections, each with its
   // interjection's seq (interjection_seqs).
   repeated Attachment interjection_attachments = 23;
+  // The turn in one line, by a small model when it ended ("你：把 #20 也修了
+  // → 改了 4 个文件，已发 0.10.2"); empty: none yet.
+  string digest = 24;
 }
 
 // ---------------------------------------------------------------------------
@@ -726,6 +845,10 @@ message Interaction {
     PermissionRequest permission = 12;
     Dialog dialog = 13;
   }
+  // A worker's card goes to its leader first (docs/architecture.md §5.8):
+  // set while the leader is the one expected to answer; unset: the user.
+  // The apps keep such cards off the home page; anyone may still answer.
+  SessionRef handled_by = 22;
   ResolvedBy resolved_by = 20;
   Resolution resolution = 21;
   uint64 rev = 31;

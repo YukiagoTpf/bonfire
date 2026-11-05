@@ -79,6 +79,54 @@ public nonisolated enum Bonfire_V1_InteractionCloseReason: SwiftProtobuf.Enum, S
 
 }
 
+public nonisolated enum Bonfire_V1_TeamWaitUntil: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// A turn ended (or the session ended).
+  case done // = 1
+
+  /// It opened a card.
+  case needs // = 2
+
+  /// Either.
+  case any // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .done
+    case 2: self = .needs
+    case 3: self = .any
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .done: return 1
+    case .needs: return 2
+    case .any: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_TeamWaitUntil] = [
+    .unspecified,
+    .done,
+    .needs,
+    .any,
+  ]
+
+}
+
 public nonisolated struct Bonfire_V1_EnvInfo: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -372,6 +420,29 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
   public var userTitle: String {
     get {_storage._userTitle}
     set {_uniqueStorage()._userTitle = newValue}
+  }
+
+  /// The daemon's digest of the session's latest ended turn
+  /// (docs/protocol.md §5.7): the brief a small model wrote, the turn in one
+  /// line, and that turn's first item seq (Turn.seq_from) so the hub puts
+  /// the line on the right turn. Unset: none yet.
+  public var digestBrief: Bonfire_V1_Brief {
+    get {_storage._digestBrief ?? Bonfire_V1_Brief()}
+    set {_uniqueStorage()._digestBrief = newValue}
+  }
+  /// Returns true if `digestBrief` has been explicitly set.
+  public var hasDigestBrief: Bool {_storage._digestBrief != nil}
+  /// Clears the value of `digestBrief`. Subsequent reads from it will return its default value.
+  public mutating func clearDigestBrief() {_uniqueStorage()._digestBrief = nil}
+
+  public var turnDigest: String {
+    get {_storage._turnDigest}
+    set {_uniqueStorage()._turnDigest = newValue}
+  }
+
+  public var turnDigestSeq: UInt64 {
+    get {_storage._turnDigestSeq}
+    set {_uniqueStorage()._turnDigestSeq = newValue}
   }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -835,12 +906,349 @@ public nonisolated struct Bonfire_V1_InputIdle: Sendable {
   public init() {}
 }
 
+/// Daemon → hub request: an agent ran `bonfire team …`. The daemon says who
+/// asked (the session it knows the caller as); the hub checks the caller may
+/// do it (only its own descendants) and does it. Reply: TeamReply.
+public nonisolated struct Bonfire_V1_TeamRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var envID: String = String()
+
+  public var sessionID: String = String()
+
+  public var op: Bonfire_V1_TeamRequest.OneOf_Op? = nil
+
+  public var spawn: Bonfire_V1_TeamSpawn {
+    get {
+      if case .spawn(let v)? = op {return v}
+      return Bonfire_V1_TeamSpawn()
+    }
+    set {op = .spawn(newValue)}
+  }
+
+  public var send: Bonfire_V1_TeamSend {
+    get {
+      if case .send(let v)? = op {return v}
+      return Bonfire_V1_TeamSend()
+    }
+    set {op = .send(newValue)}
+  }
+
+  public var status: Bonfire_V1_TeamStatus {
+    get {
+      if case .status(let v)? = op {return v}
+      return Bonfire_V1_TeamStatus()
+    }
+    set {op = .status(newValue)}
+  }
+
+  public var wait: Bonfire_V1_TeamWait {
+    get {
+      if case .wait(let v)? = op {return v}
+      return Bonfire_V1_TeamWait()
+    }
+    set {op = .wait(newValue)}
+  }
+
+  public var answer: Bonfire_V1_TeamAnswer {
+    get {
+      if case .answer(let v)? = op {return v}
+      return Bonfire_V1_TeamAnswer()
+    }
+    set {op = .answer(newValue)}
+  }
+
+  public var brief: Bonfire_V1_Brief {
+    get {
+      if case .brief(let v)? = op {return v}
+      return Bonfire_V1_Brief()
+    }
+    set {op = .brief(newValue)}
+  }
+
+  public var escalate: Bonfire_V1_TeamEscalate {
+    get {
+      if case .escalate(let v)? = op {return v}
+      return Bonfire_V1_TeamEscalate()
+    }
+    set {op = .escalate(newValue)}
+  }
+
+  public var done: Bonfire_V1_TeamDone {
+    get {
+      if case .done(let v)? = op {return v}
+      return Bonfire_V1_TeamDone()
+    }
+    set {op = .done(newValue)}
+  }
+
+  public var stop: Bonfire_V1_TeamStop {
+    get {
+      if case .stop(let v)? = op {return v}
+      return Bonfire_V1_TeamStop()
+    }
+    set {op = .stop(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Op: Equatable, Sendable {
+    case spawn(Bonfire_V1_TeamSpawn)
+    case send(Bonfire_V1_TeamSend)
+    case status(Bonfire_V1_TeamStatus)
+    case wait(Bonfire_V1_TeamWait)
+    case answer(Bonfire_V1_TeamAnswer)
+    case brief(Bonfire_V1_Brief)
+    case escalate(Bonfire_V1_TeamEscalate)
+    case done(Bonfire_V1_TeamDone)
+    case stop(Bonfire_V1_TeamStop)
+
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_TeamSpawn: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Leader (from a keeper) or worker (from a leader); unset: one below the
+  /// caller.
+  public var role: Bonfire_V1_SessionRole = .unspecified
+
+  /// A launcher on the target machine; empty: the caller's agent's first.
+  public var launcher: String = String()
+
+  /// Machine name; empty: the caller's machine and environment.
+  public var machine: String = String()
+
+  /// Working directory; empty: the caller's.
+  public var cwd: String = String()
+
+  public var prompt: String = String()
+
+  /// Short task name: the tab (leader) or pane (worker) title.
+  public var title: String = String()
+
+  public var model: String = String()
+
+  public var effort: String = String()
+
+  public var permissionMode: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// A session is named by id, id prefix or title, among the caller's team.
+public nonisolated struct Bonfire_V1_TeamSend: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: String = String()
+
+  public var text: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Empty sessions: all of the caller's children.
+public nonisolated struct Bonfire_V1_TeamStatus: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var sessions: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Blocks until one of the sessions (empty: any child) gets there, or the
+/// timeout; the reply's members are the ones that did.
+public nonisolated struct Bonfire_V1_TeamWait: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var sessions: [String] = []
+
+  public var until: Bonfire_V1_TeamWaitUntil = .unspecified
+
+  public var timeoutS: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_TeamAnswer: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var interactionID: String = String()
+
+  public var resolution: Bonfire_V1_Resolution {
+    get {_resolution ?? Bonfire_V1_Resolution()}
+    set {_resolution = newValue}
+  }
+  /// Returns true if `resolution` has been explicitly set.
+  public var hasResolution: Bool {self._resolution != nil}
+  /// Clears the value of `resolution`. Subsequent reads from it will return its default value.
+  public mutating func clearResolution() {self._resolution = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _resolution: Bonfire_V1_Resolution? = nil
+}
+
+public nonisolated struct Bonfire_V1_TeamEscalate: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var text: String = String()
+
+  /// Pass up a worker's card instead of a question of one's own.
+  public var interactionID: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_TeamDone: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var outcome: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_TeamStop: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_TeamReply: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var members: [Bonfire_V1_TeamMember] = []
+
+  /// For the agent to read, e.g. "started worker 写解析器 (claude:abc…)".
+  public var message: String = String()
+
+  /// TeamWait ran out of time.
+  public var timedOut: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_TeamMember: @unchecked Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var ref: Bonfire_V1_SessionRef {
+    get {_storage._ref ?? Bonfire_V1_SessionRef()}
+    set {_uniqueStorage()._ref = newValue}
+  }
+  /// Returns true if `ref` has been explicitly set.
+  public var hasRef: Bool {_storage._ref != nil}
+  /// Clears the value of `ref`. Subsequent reads from it will return its default value.
+  public mutating func clearRef() {_uniqueStorage()._ref = nil}
+
+  public var title: String {
+    get {_storage._title}
+    set {_uniqueStorage()._title = newValue}
+  }
+
+  public var role: Bonfire_V1_SessionRole {
+    get {_storage._role}
+    set {_uniqueStorage()._role = newValue}
+  }
+
+  public var state: Bonfire_V1_SessionState {
+    get {_storage._state}
+    set {_uniqueStorage()._state = newValue}
+  }
+
+  public var brief: Bonfire_V1_Brief {
+    get {_storage._brief ?? Bonfire_V1_Brief()}
+    set {_uniqueStorage()._brief = newValue}
+  }
+  /// Returns true if `brief` has been explicitly set.
+  public var hasBrief: Bool {_storage._brief != nil}
+  /// Clears the value of `brief`. Subsequent reads from it will return its default value.
+  public mutating func clearBrief() {_uniqueStorage()._brief = nil}
+
+  public var lastText: String {
+    get {_storage._lastText}
+    set {_uniqueStorage()._lastText = newValue}
+  }
+
+  public var `open`: [Bonfire_V1_Interaction] {
+    get {_storage._open}
+    set {_uniqueStorage()._open = newValue}
+  }
+
+  public var team: Bonfire_V1_TeamCounts {
+    get {_storage._team ?? Bonfire_V1_TeamCounts()}
+    set {_uniqueStorage()._team = newValue}
+  }
+  /// Returns true if `team` has been explicitly set.
+  public var hasTeam: Bool {_storage._team != nil}
+  /// Clears the value of `team`. Subsequent reads from it will return its default value.
+  public mutating func clearTeam() {_uniqueStorage()._team = nil}
+
+  public var paneID: String {
+    get {_storage._paneID}
+    set {_uniqueStorage()._paneID = newValue}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_InteractionCloseReason: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0INTERACTION_CLOSE_REASON_UNSPECIFIED\0\u{1}INTERACTION_CLOSE_REASON_RESOLVED\0\u{1}INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY\0\u{1}INTERACTION_CLOSE_REASON_HOOK_EXITED\0\u{1}INTERACTION_CLOSE_REASON_EXPIRED\0\u{1}INTERACTION_CLOSE_REASON_HANDED_BACK\0\u{1}INTERACTION_CLOSE_REASON_SESSION_GONE\0")
+}
+
+nonisolated extension Bonfire_V1_TeamWaitUntil: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TEAM_WAIT_UNTIL_UNSPECIFIED\0\u{1}TEAM_WAIT_UNTIL_DONE\0\u{1}TEAM_WAIT_UNTIL_NEEDS\0\u{1}TEAM_WAIT_UNTIL_ANY\0")
 }
 
 nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -1119,7 +1527,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{2}\u{1c}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{2}\u{1c}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1149,6 +1557,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _accountID: String = String()
     var _userEmoji: String = String()
     var _userTitle: String = String()
+    var _digestBrief: Bonfire_V1_Brief? = nil
+    var _turnDigest: String = String()
+    var _turnDigestSeq: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1186,6 +1597,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _accountID = source._accountID
       _userEmoji = source._userEmoji
       _userTitle = source._userTitle
+      _digestBrief = source._digestBrief
+      _turnDigest = source._turnDigest
+      _turnDigestSeq = source._turnDigestSeq
     }
   }
 
@@ -1231,6 +1645,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 52: try { try decoder.decodeSingularStringField(value: &_storage._accountID) }()
         case 53: try { try decoder.decodeSingularStringField(value: &_storage._userEmoji) }()
         case 54: try { try decoder.decodeSingularStringField(value: &_storage._userTitle) }()
+        case 55: try { try decoder.decodeSingularMessageField(value: &_storage._digestBrief) }()
+        case 56: try { try decoder.decodeSingularStringField(value: &_storage._turnDigest) }()
+        case 57: try { try decoder.decodeSingularUInt64Field(value: &_storage._turnDigestSeq) }()
         default: break
         }
       }
@@ -1324,6 +1741,15 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       if !_storage._userTitle.isEmpty {
         try visitor.visitSingularStringField(value: _storage._userTitle, fieldNumber: 54)
       }
+      try { if let v = _storage._digestBrief {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 55)
+      } }()
+      if !_storage._turnDigest.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._turnDigest, fieldNumber: 56)
+      }
+      if _storage._turnDigestSeq != 0 {
+        try visitor.visitSingularUInt64Field(value: _storage._turnDigestSeq, fieldNumber: 57)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1360,6 +1786,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._accountID != rhs_storage._accountID {return false}
         if _storage._userEmoji != rhs_storage._userEmoji {return false}
         if _storage._userTitle != rhs_storage._userTitle {return false}
+        if _storage._digestBrief != rhs_storage._digestBrief {return false}
+        if _storage._turnDigest != rhs_storage._turnDigest {return false}
+        if _storage._turnDigestSeq != rhs_storage._turnDigestSeq {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -2173,6 +2602,677 @@ nonisolated extension Bonfire_V1_InputIdle: SwiftProtobuf.Message, SwiftProtobuf
   public static func ==(lhs: Bonfire_V1_InputIdle, rhs: Bonfire_V1_InputIdle) -> Bool {
     if lhs.known != rhs.known {return false}
     if lhs.idleMs != rhs.idleMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{2}\u{8}spawn\0\u{1}send\0\u{1}status\0\u{1}wait\0\u{1}answer\0\u{1}brief\0\u{1}escalate\0\u{1}done\0\u{1}stop\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.sessionID) }()
+      case 10: try {
+        var v: Bonfire_V1_TeamSpawn?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .spawn(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .spawn(v)
+        }
+      }()
+      case 11: try {
+        var v: Bonfire_V1_TeamSend?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .send(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .send(v)
+        }
+      }()
+      case 12: try {
+        var v: Bonfire_V1_TeamStatus?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .status(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .status(v)
+        }
+      }()
+      case 13: try {
+        var v: Bonfire_V1_TeamWait?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .wait(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .wait(v)
+        }
+      }()
+      case 14: try {
+        var v: Bonfire_V1_TeamAnswer?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .answer(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .answer(v)
+        }
+      }()
+      case 15: try {
+        var v: Bonfire_V1_Brief?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .brief(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .brief(v)
+        }
+      }()
+      case 16: try {
+        var v: Bonfire_V1_TeamEscalate?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .escalate(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .escalate(v)
+        }
+      }()
+      case 17: try {
+        var v: Bonfire_V1_TeamDone?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .done(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .done(v)
+        }
+      }()
+      case 18: try {
+        var v: Bonfire_V1_TeamStop?
+        var hadOneofValue = false
+        if let current = self.op {
+          hadOneofValue = true
+          if case .stop(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.op = .stop(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 1)
+    }
+    if !self.sessionID.isEmpty {
+      try visitor.visitSingularStringField(value: self.sessionID, fieldNumber: 2)
+    }
+    switch self.op {
+    case .spawn?: try {
+      guard case .spawn(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+    }()
+    case .send?: try {
+      guard case .send(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+    }()
+    case .status?: try {
+      guard case .status(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+    }()
+    case .wait?: try {
+      guard case .wait(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
+    }()
+    case .answer?: try {
+      guard case .answer(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
+    }()
+    case .brief?: try {
+      guard case .brief(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 15)
+    }()
+    case .escalate?: try {
+      guard case .escalate(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
+    }()
+    case .done?: try {
+      guard case .done(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 17)
+    }()
+    case .stop?: try {
+      guard case .stop(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 18)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamRequest, rhs: Bonfire_V1_TeamRequest) -> Bool {
+    if lhs.envID != rhs.envID {return false}
+    if lhs.sessionID != rhs.sessionID {return false}
+    if lhs.op != rhs.op {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamSpawn"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}role\0\u{1}launcher\0\u{1}machine\0\u{1}cwd\0\u{1}prompt\0\u{1}title\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.role) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.launcher) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.machine) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.cwd) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.prompt) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.title) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.model) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.effort) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.permissionMode) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.role != .unspecified {
+      try visitor.visitSingularEnumField(value: self.role, fieldNumber: 1)
+    }
+    if !self.launcher.isEmpty {
+      try visitor.visitSingularStringField(value: self.launcher, fieldNumber: 2)
+    }
+    if !self.machine.isEmpty {
+      try visitor.visitSingularStringField(value: self.machine, fieldNumber: 3)
+    }
+    if !self.cwd.isEmpty {
+      try visitor.visitSingularStringField(value: self.cwd, fieldNumber: 4)
+    }
+    if !self.prompt.isEmpty {
+      try visitor.visitSingularStringField(value: self.prompt, fieldNumber: 5)
+    }
+    if !self.title.isEmpty {
+      try visitor.visitSingularStringField(value: self.title, fieldNumber: 6)
+    }
+    if !self.model.isEmpty {
+      try visitor.visitSingularStringField(value: self.model, fieldNumber: 7)
+    }
+    if !self.effort.isEmpty {
+      try visitor.visitSingularStringField(value: self.effort, fieldNumber: 8)
+    }
+    if !self.permissionMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.permissionMode, fieldNumber: 9)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamSpawn, rhs: Bonfire_V1_TeamSpawn) -> Bool {
+    if lhs.role != rhs.role {return false}
+    if lhs.launcher != rhs.launcher {return false}
+    if lhs.machine != rhs.machine {return false}
+    if lhs.cwd != rhs.cwd {return false}
+    if lhs.prompt != rhs.prompt {return false}
+    if lhs.title != rhs.title {return false}
+    if lhs.model != rhs.model {return false}
+    if lhs.effort != rhs.effort {return false}
+    if lhs.permissionMode != rhs.permissionMode {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamSend: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamSend"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}text\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.session) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.session.isEmpty {
+      try visitor.visitSingularStringField(value: self.session, fieldNumber: 1)
+    }
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamSend, rhs: Bonfire_V1_TeamSend) -> Bool {
+    if lhs.session != rhs.session {return false}
+    if lhs.text != rhs.text {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamStatus"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}sessions\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.sessions) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.sessions.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.sessions, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamStatus, rhs: Bonfire_V1_TeamStatus) -> Bool {
+    if lhs.sessions != rhs.sessions {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamWait: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamWait"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}sessions\0\u{1}until\0\u{3}timeout_s\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.sessions) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.until) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.timeoutS) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.sessions.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.sessions, fieldNumber: 1)
+    }
+    if self.until != .unspecified {
+      try visitor.visitSingularEnumField(value: self.until, fieldNumber: 2)
+    }
+    if self.timeoutS != 0 {
+      try visitor.visitSingularUInt32Field(value: self.timeoutS, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamWait, rhs: Bonfire_V1_TeamWait) -> Bool {
+    if lhs.sessions != rhs.sessions {return false}
+    if lhs.until != rhs.until {return false}
+    if lhs.timeoutS != rhs.timeoutS {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamAnswer: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamAnswer"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}interaction_id\0\u{1}resolution\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.interactionID) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._resolution) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.interactionID.isEmpty {
+      try visitor.visitSingularStringField(value: self.interactionID, fieldNumber: 1)
+    }
+    try { if let v = self._resolution {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamAnswer, rhs: Bonfire_V1_TeamAnswer) -> Bool {
+    if lhs.interactionID != rhs.interactionID {return false}
+    if lhs._resolution != rhs._resolution {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamEscalate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamEscalate"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{3}interaction_id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.interactionID) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 1)
+    }
+    if !self.interactionID.isEmpty {
+      try visitor.visitSingularStringField(value: self.interactionID, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamEscalate, rhs: Bonfire_V1_TeamEscalate) -> Bool {
+    if lhs.text != rhs.text {return false}
+    if lhs.interactionID != rhs.interactionID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamDone: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamDone"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}outcome\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.outcome) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.outcome.isEmpty {
+      try visitor.visitSingularStringField(value: self.outcome, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamDone, rhs: Bonfire_V1_TeamDone) -> Bool {
+    if lhs.outcome != rhs.outcome {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamStop: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamStop"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.session) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.session.isEmpty {
+      try visitor.visitSingularStringField(value: self.session, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamStop, rhs: Bonfire_V1_TeamStop) -> Bool {
+    if lhs.session != rhs.session {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamReply"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}members\0\u{1}message\0\u{3}timed_out\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.members) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.message) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.timedOut) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.members.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.members, fieldNumber: 1)
+    }
+    if !self.message.isEmpty {
+      try visitor.visitSingularStringField(value: self.message, fieldNumber: 2)
+    }
+    if self.timedOut != false {
+      try visitor.visitSingularBoolField(value: self.timedOut, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamReply, rhs: Bonfire_V1_TeamReply) -> Bool {
+    if lhs.members != rhs.members {return false}
+    if lhs.message != rhs.message {return false}
+    if lhs.timedOut != rhs.timedOut {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_TeamMember: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TeamMember"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}title\0\u{1}role\0\u{1}state\0\u{1}brief\0\u{3}last_text\0\u{1}open\0\u{1}team\0\u{3}pane_id\0")
+
+  fileprivate class _StorageClass {
+    var _ref: Bonfire_V1_SessionRef? = nil
+    var _title: String = String()
+    var _role: Bonfire_V1_SessionRole = .unspecified
+    var _state: Bonfire_V1_SessionState = .unspecified
+    var _brief: Bonfire_V1_Brief? = nil
+    var _lastText: String = String()
+    var _open: [Bonfire_V1_Interaction] = []
+    var _team: Bonfire_V1_TeamCounts? = nil
+    var _paneID: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _ref = source._ref
+      _title = source._title
+      _role = source._role
+      _state = source._state
+      _brief = source._brief
+      _lastText = source._lastText
+      _open = source._open
+      _team = source._team
+      _paneID = source._paneID
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularMessageField(value: &_storage._ref) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._title) }()
+        case 3: try { try decoder.decodeSingularEnumField(value: &_storage._role) }()
+        case 4: try { try decoder.decodeSingularEnumField(value: &_storage._state) }()
+        case 5: try { try decoder.decodeSingularMessageField(value: &_storage._brief) }()
+        case 6: try { try decoder.decodeSingularStringField(value: &_storage._lastText) }()
+        case 7: try { try decoder.decodeRepeatedMessageField(value: &_storage._open) }()
+        case 8: try { try decoder.decodeSingularMessageField(value: &_storage._team) }()
+        case 9: try { try decoder.decodeSingularStringField(value: &_storage._paneID) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._ref {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+      } }()
+      if !_storage._title.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._title, fieldNumber: 2)
+      }
+      if _storage._role != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._role, fieldNumber: 3)
+      }
+      if _storage._state != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._state, fieldNumber: 4)
+      }
+      try { if let v = _storage._brief {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+      } }()
+      if !_storage._lastText.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._lastText, fieldNumber: 6)
+      }
+      if !_storage._open.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._open, fieldNumber: 7)
+      }
+      try { if let v = _storage._team {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+      } }()
+      if !_storage._paneID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._paneID, fieldNumber: 9)
+      }
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_TeamMember, rhs: Bonfire_V1_TeamMember) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._ref != rhs_storage._ref {return false}
+        if _storage._title != rhs_storage._title {return false}
+        if _storage._role != rhs_storage._role {return false}
+        if _storage._state != rhs_storage._state {return false}
+        if _storage._brief != rhs_storage._brief {return false}
+        if _storage._lastText != rhs_storage._lastText {return false}
+        if _storage._open != rhs_storage._open {return false}
+        if _storage._team != rhs_storage._team {return false}
+        if _storage._paneID != rhs_storage._paneID {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

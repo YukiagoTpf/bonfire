@@ -95,6 +95,14 @@ message Envelope {
     Rewound rewound = 277;
     SetSessionEmoji set_session_emoji = 278;
     SetSessionTitle set_session_title = 279;
+    SetSessionMuted set_session_muted = 280;
+    ArchiveSession archive_session = 281;
+    StopTeam stop_team = 282;
+    AskKeeper ask_keeper = 283;
+    KeeperReply keeper_reply = 284;
+    TakeOver take_over = 285;
+    AttentionRules attention_rules = 286;
+    GetAttentionRules get_attention_rules = 287;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;
@@ -115,6 +123,8 @@ message Envelope {
     BlobPart blob_part = 427;
     FocusSession focus_session = 428;
     UpdateDaemon update_daemon = 429;
+    TeamRequest team_request = 430;
+    TeamReply team_reply = 431;
 
     TerminalFrame terminal_frame = 600;
     TerminalState terminal_state = 601;

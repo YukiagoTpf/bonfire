@@ -384,6 +384,69 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - 放在项目页（`layout.md` 第 3.3 节）：手机一列一页、左右滑，长按卡片「移到…」；iPad、展开的折叠屏多列并排。会话页标题下写「#12 · 进行中」，点了回看板。
 - 刻意做窄：不做自定义字段、列内排序、在手机上编辑卡片。宽了就成了用 JSON 重写界面。
 
+### 5.8 Agent 队伍
+
+2026-11-05 定。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
+
+**三种角色**（`SessionSummary.role`）：
+
+| 角色 | 界面上 | 一个项目里 | 干什么 |
+| --- | --- | --- | --- |
+| `keeper` | 「<项目名> Keeper」 | 1 个，常驻 | 用户跟它说要做什么；它拆成事、开 Leader、汇总、回答 Leader 拿不准的 |
+| `leader` | Leader | 每件事 1 个 | 定计划、开 Worker、验收合并、写简报；做完「熄火」 |
+| `worker` | Worker | 每个 Leader 0–N 个 | 干具体的活。是真的 agent 进程，不是 subagent |
+| 空 | 独行 | 任意 | 用户自己开的会话，照旧 |
+
+- 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送，能从 Leader 的「队伍」点进去看、接管。
+- 叫法：命令和协议用英文直白的词；界面用「等你」「求助」「队伍」「解散队伍」「独行」「熄火」（`layout.md` 第 11 节）。
+
+**herdr 布局**（daemon 维护）：
+
+| herdr | 对应 |
+| --- | --- |
+| 工作区 | 一个项目，名字就是项目名 |
+| 页签 1 | Keeper，页签名「Keeper」 |
+| 页签 2… | 每个 Leader 一个，页签名是事的短名（`task_title`，12 个字以内），按开的先后 |
+| 页签里 | Leader 占左半；它的 Worker 在同一个页签里分屏，右边上下排，超过 4 个排两列；窗格标题是 Worker 的任务 |
+| 熄火 | Worker 先结束，Leader 的页签整个关掉；会话记录还在，App 里能看、能恢复 |
+
+- 用 herdr 的 `tab.create`、`tab.move`（Keeper 保持在第 1 个）、`pane.split`、`layout.apply`、`pane.rename`、`tab.close`。
+- 用户自己在这个工作区开的页签不动，排在 Leader 后面。
+- 用户在电脑上切到那个页签、在窗格里打字就是接手；App 里那个会话显示电脑上有人在用（第 9.1 节）。
+
+**agent 用的命令**：`bonfire team <子命令>`，走本机 socket 到 daemon（`protocol.md` 第 12.4 节），daemon 转成 `TeamRequest` 发给 hub（第 11.12 节），hub 做。
+
+| 命令 | 做什么 |
+| --- | --- |
+| `spawn [--role leader\|worker] [--agent <启动配置>] [--machine <电脑>] [--dir <目录>] [--title <短名>] "<任务>"` | 开一个下级，返回会话 id |
+| `send <会话> "<话>"` | 给下级发话 |
+| `status [会话…]` | 下级的简报、状态、开着的卡片（JSON） |
+| `wait [会话…] [--until done\|needs\|any] [--timeout 秒]` | 一直等到某个下级做完一轮或开了卡片，像等 subagent |
+| `answer <卡片> <回答…>` | 回答下级的卡片，回答的写法同 `bonfire answer` |
+| `brief [--goal …] [--now …] [--ask …] [--outcome …]` | 写自己的简报 |
+| `escalate "<问题>"`、`escalate --card <卡片>` | 求助：问题交给上级（Leader → Keeper → 用户；Keeper 求助直接给用户） |
+| `done ["<结果>"]` | Leader 熄火 |
+| `stop <会话>` | 结束一个下级 |
+
+**身份和权限**：
+
+- 调用者是谁由 daemon 认：Bonfire 启动的进程带 `BONFIRE_LAUNCH`；用户在电脑上自己开的，按调用进程所在的 herdr 窗格（`HERDR_PANE_ID`）认。认不出的不能用 `team`。
+- 只能管自己的后代。Keeper 开 Leader，Leader 开 Worker，Worker 不能再开（本机配置能放开一层）。
+- 本机配置 `[team]`：同时最多几个 Worker（默认 6）、每个 Leader 最多几个（默认 4）、一天最多开几个（默认 40）、能用的目录（同 `allowed_dirs`）、`disable = true` 整个关掉。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
+
+**Worker 的卡片**（hub 管）：
+
+- Worker 开了卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：Leader 在 `wait` 里收到；Leader 空闲着的话，daemon 往它的输入框送一句「Worker <名字> 问：…（bonfire team answer <卡片> …）」。
+- Leader 答了就结束；Leader 求助、或者超过 `escalate_after_minutes`（默认 10 分钟）没人答，转给 Keeper 再到用户，出现在首页「等你」，带「Leader 求助」。
+- 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
+
+**教 agent 当 Keeper 和 Leader**：
+
+- Bonfire 带两份说明（`integrations/team/`）：Keeper 的、Leader 的。daemon 开 Keeper、Leader 时，把对应的说明作为附加的系统提示给 agent（Claude `--append-system-prompt`，Codex 写进首条消息前面），说清：怎么拆事、每个 Worker 开自己的 git worktree、怎么 `wait`、怎么验收合并、什么时候求助、做完 `done`。
+- Keeper 的长期记忆放在项目里 `.bonfire/keeper.md`，项目自己决定提不提交。
+
+**跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker；到了本机上限，`spawn` 报错，Leader 自己求助。
+
 ## 6. 数据模型
 
 ### 6.1 ID

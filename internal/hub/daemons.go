@@ -382,6 +382,10 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		sum.SeenAtMs = max(sum.SeenAtMs, ds.SeenAtMs)
 		applyReportedEmoji(sum, ds, d.link != nil)
+		applyReportedBrief(sum, ds, d.link != nil)
+		if d.link == nil {
+			h.applyTurnDigestLocked(skey, s, ds)
+		}
 		// A restarted daemon meets every session anew and reports it as
 		// changed now; keep the time of the last real change.
 		if ds.UpdatedAtMs != 0 && (prevAt == 0 || prevStatus != ds.HostStatus) {
@@ -520,6 +524,10 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	sum.Todos = applyTodos(sum.Todos, s.todoCalls, items)
 	sum.Recent = applyRecent(sum.Recent, sum.Cwd, items)
 	h.tallyEditsLocked(skey, s, turns, r.Rewritten)
+	h.noteTurnsLocked(skey, turns, r.Rewritten)
+	if !r.Rewritten {
+		unarchiveOnTurn(sum, items)
+	}
 	applyMeta(sum, r.Meta, items)
 	var changed []proto.Message
 	if m := h.machines[d.dev.ID]; m != nil && mergeQuotas(m, r.Meta.GetQuotas()) {

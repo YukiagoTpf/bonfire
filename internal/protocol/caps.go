@@ -26,6 +26,10 @@ const (
 	// The hub runs agent teams (docs/architecture.md §5.8): StopTeam,
 	// AskKeeper, TakeOver from apps, TeamRequest from daemons.
 	CapTeams = "teams"
+	// The hub keeps briefs and works out the home page (§5.7):
+	// SessionSummary.brief and attention, Turn.digest, SetSessionMuted,
+	// ArchiveSession, AttentionRules.
+	CapBriefs = "briefs"
 )
 
 // What clients may do in an environment whose host is not herdr: a

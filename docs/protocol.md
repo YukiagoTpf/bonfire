@@ -542,9 +542,18 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 4. 工作中 → 工作中。
 5. 上次看以后有一轮做完 → 新进展。
 6. 其余 → 安静。
-7. 静音的：除了等你，一律算安静。
+7. 静音的：工作中、新进展算安静（等你照常出来；队伍里、归档的不变）。
 
-- 自动归档：安静超过 `archive_idle_hours`（默认 24）；类型是测试、闲聊的，结束就归档。有新的一轮就回来。
+- 「等你」细一点：没结束的会话里，给用户的卡片、herdr 报 blocked 而没有一张 `handled_by` 别人的卡片、最近一轮以 API 报错结束；有 `escalation` 的不管结束没结束都算。
+- 「新进展」：`last_turn_ended_at_ms` 比 `seen_at_ms` 新，会话结束了也算。
+- hub 每次发出摘要前重算一遍；卡片变了，它的会话跟着重算；另外每 30 秒按时间规则扫一遍。
+- 推送：队伍里的会话不推「做完了」，`handled_by` 有值的卡片、队伍里会话的卡片不推；静音的只在等你时推「做完了」，卡片照推。
+
+- 自动归档：安静超过 `archive_idle_hours`（默认 24，从 `updated_at_ms`、`last_turn_ended_at_ms` 里晚的那个算）；`archive_tests`（默认开）时，类型是测试、闲聊的，结束就归档。有新的一轮就回来。
+  - 用户用 `ArchiveSession{archived = false}` 拿回来的，在有新动静（状态变化、一轮结束）之前自动规则不再归档它（hub 记在 `meta` 表里，最多 1000 个）。
+  - 规则存在 hub 的 `meta` 表里，没改过就是默认值（`escalate_after_minutes` 默认 10）；改成 0 就是「不归档」「不转上来」。
+- 简报：daemon 报的 `digest_brief` 存成摘要的 `brief`（`source = digest`）；已经是 `source = agent` 的不换。`turn_digest` 存到 `seq_from = turn_digest_seq` 的那一轮（存储里那一轮、正在折叠的那一轮都改，订阅着的收到 `TurnUpdate`）；那一轮还没到就等下一次报告。串联来的会话照抄远端 hub 的 `brief`，轮次上的一行不跟过来。
+- `SetSessionMuted`、`ArchiveSession` 只改这个 hub 上的摘要，串联来的会话也不转给远端 hub。
 - Keeper 的 `team.leaders`、`team.leaders_working`；Leader 的 `team.workers` 等，hub 按会话树算。
 
 **请求**：

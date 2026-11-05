@@ -105,6 +105,11 @@ type Hub struct {
 
 	// Agent teams beyond the summaries (team.go). Under mu.
 	team teamState
+	// The home page (attention.go), under mu: per session, the rules, and
+	// the sessions brought back from the archive; nil until needed.
+	attn  map[string]*attnState
+	rules *pb.AttentionRules
+	kept  map[string]int64
 }
 
 type quiet struct{ since, until time.Time }
@@ -163,6 +168,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		tunnelIDs: map[tunnelKey]string{},
 		team:      newTeamState(),
 	}
+	h.team.escalateAfter = h.escalateAfterRuleLocked
 	if h.rev, err = store.Rev(); err != nil {
 		return nil, err
 	}
@@ -268,6 +274,7 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-t.C:
 			h.sweep()
 			h.teamSweep()
+			h.sweepAttention()
 			h.closeRevoked()
 			h.refreshBuilds()
 			if h.blobs != nil {
@@ -394,6 +401,7 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 	}
 	objs = h.teamPublishLocked(objs)
 	defer h.team.kickLocked()
+	objs = h.attendAllLocked(objs)
 	rev := h.rev + 1
 	upd := &pb.FleetUpdate{Rev: rev}
 	changes := make([]Change, 0, len(objs)+len(dels))

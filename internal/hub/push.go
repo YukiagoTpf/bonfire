@@ -390,6 +390,9 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 	if sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && !sum.TakenOver {
 		return // its leader looks after it (docs/architecture.md §5.8)
 	}
+	if !pushesTurnDone(sum) {
+		return
+	}
 	data := p.base("turn_done", sum, machine)
 	data["text"] = clip(plain(sum.LastText))
 	data["duration_ms"] = strconv.FormatInt(sum.LastTurnDurationMs, 10)
@@ -455,6 +458,9 @@ type pushOption struct {
 // returning to how many devices.
 func (p *pusher) needsYou(ix *pb.Interaction) int {
 	s, machine := p.sessionOf(ix)
+	if !pushesCard(s, ix) {
+		return 0
+	}
 	data := p.base("needs_you", s, machine)
 	data["ix"] = ix.Id
 	data["text"] = clip(ix.GetTitle())

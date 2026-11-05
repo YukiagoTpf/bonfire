@@ -390,7 +390,8 @@ func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
 		},
 		SeenAtMs: s.SeenAtMs, AccountId: s.AccountId,
 		Emoji: s.AgentEmoji, UserEmoji: userEmoji(s),
-		UserTitle: userTitle(s),
+		UserTitle:   userTitle(s),
+		DigestBrief: s.Brief,
 	}
 }
 

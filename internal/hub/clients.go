@@ -263,6 +263,23 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not write")
 		}
 		return okReply(h.setSessionTitle(b.SetSessionTitle))
+	case *pb.Envelope_SetSessionMuted:
+		if !canAnswer(c.dev.Role) {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not write")
+		}
+		return okReply(h.setSessionMuted(b.SetSessionMuted))
+	case *pb.Envelope_ArchiveSession:
+		if !canAnswer(c.dev.Role) {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not write")
+		}
+		return okReply(h.archiveSession(b.ArchiveSession))
+	case *pb.Envelope_GetAttentionRules_:
+		return &pb.Envelope{Body: &pb.Envelope_AttentionRules{AttentionRules: h.AttentionRules()}}, nil
+	case *pb.Envelope_AttentionRules:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not change the rules")
+		}
+		return okReply(h.setAttentionRules(b.AttentionRules))
 	case *pb.Envelope_ReturnToComputer:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not hand sessions back")
@@ -335,7 +352,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
-	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams}
+	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs}
 	if h.liveActivitySender() != nil {
 		caps = append(caps, protocol.CapLiveActivity)
 	}

@@ -585,7 +585,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `SetSessionMuted{session, muted}` | `Ok` | owner、limited |
 | `ArchiveSession{session, archived}` | `Ok` | owner、limited |
 | `StopTeam{leader}` | `Ok` | 解散队伍：结束 Worker 和 Leader、关页签。owner |
-| `AskKeeper{project, machine_id, env_id, cwd, text, attachments}` | `KeeperReply{keeper, started}` | 跟 Keeper 说。项目没有 Keeper 时 hub 在项目最近用过的电脑上开一个（`StartSession{role = keeper}`）再发话。owner |
+| `AskKeeper{project, machine_id, env_id, cwd, text, attachments}` | `KeeperReply{keeper, started}` | 跟 Keeper 说。带了 `machine_id` 时只认这台电脑上的 Keeper、也开在这台上；App 总是带（`layout.md` 第 11.2 节）。项目没有 Keeper 时 hub 在项目最近用过的电脑上开一个（`StartSession{role = keeper}`）再发话。owner |
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
 | `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上，马上按新规则扫一遍。`archive_idle_hours` 最多一年（8760），`escalate_after_minutes` 最多一周（10080），超了回 `invalid`。owner |

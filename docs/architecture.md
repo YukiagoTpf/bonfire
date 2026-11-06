@@ -460,7 +460,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **用户用的命令**：`bonfire keeper [--machine <电脑>[/<环境>]] [--dir <目录>] <项目> "<话>"`（命令行客户端），和 App 里的「跟 Keeper 说」一样发 `AskKeeper`：
 
-- 项目里有在跑的 Keeper，就把话发给它；
+- 项目里有在跑的 Keeper，就把话发给它；带了电脑时只认这台电脑上的（App 总是带，`layout.md` 第 11.2 节）；
 - 没有就开一个：电脑、环境、目录默认取这个项目最近更新的会话的，同一台电脑上还沿用它的启动配置；都不知道就报错（`internal/hub/team_requests.go` 的 `askKeeper`）；
 - 没有启动配置时，daemon 用 Claude 的第一个，没有 Claude 就用列表里第一个（`Actions.StartSession`）。
 

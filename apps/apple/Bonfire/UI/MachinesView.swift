@@ -10,11 +10,14 @@ struct MachinesView: View {
     @Environment(\.appActions) private var actions
     @Environment(Navigator.self) private var nav
     @AppStorage(AvatarMode.key) private var avatarMode = AvatarMode.task
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var hold = FleetHold()
     @State private var removing: Hub?
     /// An update from a row's menu that did not start: in the hub's
     /// section, not an alert (docs/ui-guidelines.md 5.6, 5.10).
     @State private var updateFailure: (hubId: String, text: String)?
+    /// The hub whose newer firelink is being shown.
+    @State private var firelinkHub: Hub?
 
     /// A hub's machines; the machines of a hub it chains apart, under that
     /// hub's name (docs/architecture.md §11.2).
@@ -99,6 +102,25 @@ struct MachinesView: View {
                         }
                     }
                 }
+                // A newer firelink, which the owner installs on the server
+                // (docs/protocol.md §3.6).
+                ForEach(hubs.hubs.filter { $0.firelinkUpdate != nil }) { h in
+                    if let u = h.firelinkUpdate {
+                        Button { firelinkHub = h } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Firelink 有新版")
+                                    Text(u.line(hub: hubs.hubs.count > 1 ? h.name : nil))
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                        // Whole in the largest sizes (ui-guidelines 3.5, 7.7).
+                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
+                                }
+                            } icon: {
+                                Image(systemName: "arrow.down.circle")
+                            }
+                        }
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -107,6 +129,7 @@ struct MachinesView: View {
         .navigationTitle("电脑")
         .navigationSubtitle(subtitle(groups))
         .refreshable { await hubs.refresh() }
+        .sheet(item: $firelinkHub) { FirelinkUpdateSheet(hub: $0, several: hubs.hubs.count > 1) }
         .confirmationDialog("移除 \(removing?.name ?? "")？", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } },
                             titleVisibility: .visible) {
             Button("移除 Firelink", role: .destructive) {

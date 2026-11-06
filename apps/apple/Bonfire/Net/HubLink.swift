@@ -323,7 +323,8 @@ final class HubLink {
                         $0.appVersion = Self.appVersion
                         $0.platform = Self.platform
                         $0.deviceID = deviceId
-                        $0.capabilities = ["terminal"]
+                        // hub_update: a newer firelink comes as an event (docs/protocol.md §3.6).
+                        $0.capabilities = ["terminal", "hub_update"]
                         $0.drops = told
                     }
                 })

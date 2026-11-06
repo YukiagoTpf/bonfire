@@ -70,7 +70,7 @@
 | 只读模式 | `eye` | `Visibility` |
 | 置顶项目、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） |
 | 看改动 | `plus.forwardslash.minus` | `Difference` |
-| App 更新 | `arrow.down.circle` | `SystemUpdate` |
+| App 更新、Firelink 有新版（2026-11-06） | `arrow.down.circle` | `SystemUpdate` |
 | 排列方式（已删：墙 2026-11-05 晚去掉了，`layout.md` 第 11 节；图标不再用） | `rectangle.grid.2x2` | `GridView` |
 | 上下文占比（已删：瓦片去掉了；图标不再用） | `gauge.with.needle` | `Speed` |
 | 静音、取消静音（2026-11-05 晚） | `bell.slash`、`bell` | `NotificationsOff`、`Notifications` |

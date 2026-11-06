@@ -59,6 +59,18 @@ final class Hub: Identifiable {
     /// then really empty, not yet to come (the first machine's page).
     fileprivate(set) var fleetLoaded = false
 
+    /// A newer firelink the hub found for itself, for its owner to install
+    /// on the server (docs/protocol.md §3.6); nil when there is none. From
+    /// every hello and the events after it; not kept on disk.
+    fileprivate(set) var firelinkUpdate: FirelinkUpdate?
+
+    /// Takes what the hub says of a newer firelink: in its hello, or as an
+    /// event since (build 0: none any more). Only an owner's is shown.
+    fileprivate func takeFirelinkUpdate(_ u: Bonfire_V1_HubUpdate?) {
+        let next = FirelinkUpdate.shown(u, role: account.role)
+        if next != firelinkUpdate { firelinkUpdate = next }
+    }
+
     /// Takes an update of the fleet.
     fileprivate func apply(_ u: Bonfire_V1_FleetUpdate) {
         fleetLoaded = true
@@ -219,6 +231,32 @@ final class Hub: Identifiable {
     }
 }
 
+/// A newer firelink than the hub runs (docs/protocol.md §3.6).
+struct FirelinkUpdate: Equatable {
+    let version: String
+    let build: Int64
+
+    /// Nil for build 0: no newer one.
+    init?(_ u: Bonfire_V1_HubUpdate) {
+        guard u.build > 0 else { return nil }
+        version = u.version
+        build = u.build
+    }
+
+    /// What the app shows of what the hub says: owners only, who can run
+    /// `firelink update` on the server.
+    static func shown(_ u: Bonfire_V1_HubUpdate?, role: String) -> FirelinkUpdate? {
+        role == "owner" ? u.flatMap(FirelinkUpdate.init) : nil
+    }
+
+    /// "v0.3.0-12-gabc1234（build 512）"; with the hub's name before it when
+    /// the app has several: "home · …".
+    func line(hub: String? = nil) -> String {
+        let v = version.isEmpty ? "build \(build)" : "\(version)（build \(build)）"
+        return hub.map { "\($0) · \(v)" } ?? v
+    }
+}
+
 /// The paired hubs. In the foreground all hubs are connected at once; one that
 /// cannot be reached shows its cached fleet (docs/architecture.md §11).
 @Observable
@@ -267,6 +305,10 @@ final class Hubs {
             work.fleetLoaded = true
             hubs.append(work)
         }
+        // BONFIRE_DEMO_FIRELINK=<version>: the demo's hubs have a newer firelink.
+        if let v = ProcessInfo.processInfo.environment["BONFIRE_DEMO_FIRELINK"] {
+            for h in hubs where h.demo { h.firelinkUpdate = FirelinkUpdate(.with { $0.version = v; $0.build = 512 }) }
+        }
         #else
         for a in AccountStore.load() { add(a, connect: false) }
         #endif
@@ -308,7 +350,10 @@ final class Hubs {
             var was = false
             for await st in statuses {
                 guard let hub else { return }
-                if case .online(let w) = st { hub.rename(w.hubName) }
+                if case .online(let w) = st {
+                    hub.rename(w.hubName)
+                    hub.takeFirelinkUpdate(w.hasUpdate ? w.update : nil)
+                }
                 if st.isOnline { was = true } else if was { hub.heardAt = .now; was = false }
             }
         })
@@ -317,7 +362,12 @@ final class Hubs {
         hub.tasks.append(Task { [weak hub, weak self] in
             var save: Task<Void, Never>?
             for await ev in events {
-                guard let hub, case .fleetUpdate(let u) = ev.body else { continue }
+                guard let hub else { continue }
+                if case .hubUpdate(let u) = ev.body {
+                    hub.takeFirelinkUpdate(u)
+                    continue
+                }
+                guard case .fleetUpdate(let u) = ev.body else { continue }
                 // First, so a page showing a session sees its new draft.
                 hub.mergeDrafts(u.sessions)
                 hub.apply(u)

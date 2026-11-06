@@ -29,6 +29,7 @@ import bonfire.v1.EndSession
 import bonfire.v1.MarkSeen
 import bonfire.v1.Envelope
 import bonfire.v1.FleetUpdate
+import bonfire.v1.HubUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.ResolveInteraction
 import bonfire.v1.Resolution
@@ -60,8 +61,13 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/** What the app shows about one hub; heardAt is when it was last in reach (ms, 0 if never). */
-data class HubState(val account: HubAccount, val status: LinkStatus, val fleet: Fleet, val heardAt: Long = 0) {
+/**
+ * What the app shows about one hub; heardAt is when it was last in reach (ms, 0 if never); firelinkUpdate a
+ * newer firelink the hub told this owner device of (docs/protocol.md §3.6), not kept across launches.
+ */
+data class HubState(
+    val account: HubAccount, val status: LinkStatus, val fleet: Fleet, val heardAt: Long = 0, val firelinkUpdate: HubUpdate? = null,
+) {
     /**
      * Out of reach for over 5 s, or turned away: the fleet is the cache, its states may be long gone
      * (docs/protocol.md §3.2, docs/ui-polish.md §4, F16).
@@ -143,6 +149,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         val fleet = MutableStateFlow(loadCache(a.hubId))
         // In reach when the cache was last written; then whenever a connection ends.
         val heard = MutableStateFlow(File(cacheDir, "${a.hubId}.pb").lastModified())
+        // A newer firelink: from each hello, then from the hub's events (docs/protocol.md §3.6).
+        val firelink = MutableStateFlow<HubUpdate?>(null)
         // The cache may hold drafts no update will bring again.
         mergeDrafts(a.hubId, fleet.value.sessions.values, send = false)
         val link = HubLink(a.url, a.token, a.deviceId, BuildConfig.VERSION_NAME, httpFor(a.pin), scope) { l ->
@@ -158,6 +166,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var save: Job? = null
             link.events.collect { ev ->
+                ev.hub_update?.let { firelink.value = it.offered() }
                 val u = ev.fleet_update ?: return@collect
                 // First, so a page showing a session sees its new draft.
                 mergeDrafts(a.hubId, u.sessions)
@@ -177,6 +186,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 if (st is LinkStatus.Online) {
                     was = true
                     rename(account, st.welcome.hub_name)
+                    firelink.value = st.welcome.update.offered()
                 } else if (was) {
                     heard.value = System.currentTimeMillis()
                     was = false
@@ -186,7 +196,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             }
         }
         jobs += scope.launch {
-            combine(link.status, fleet, heard, account) { st, f, h, acc -> HubState(acc, st, f, h) }.collect { hs ->
+            combine(link.status, fleet, heard, account, firelink) { st, f, h, acc, up -> HubState(acc, st, f, h, up) }.collect { hs ->
                 states[a.hubId] = hs
                 publish()
                 if ((hs.status as? LinkStatus.Rejected)?.code == CloseCode.REVOKED) {

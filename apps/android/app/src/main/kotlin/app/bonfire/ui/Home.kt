@@ -436,19 +436,30 @@ fun ProjectRow(
     }
 }
 
-/** A plain row in a card: an icon, a title, maybe a value on the right; tappable. */
+/**
+ * A plain row in a card: an icon, a title, maybe a value on the right; tappable. A [subtitle] goes under
+ * the title, one line, for what may be too long beside it (a version).
+ */
 @Composable
 fun ActionRow(
     icon: ImageVector, title: String, first: Boolean, last: Boolean, modifier: Modifier = Modifier,
-    detail: String? = null, tint: Color? = null, onClick: () -> Unit,
+    detail: String? = null, tint: Color? = null, subtitle: String? = null, onClick: () -> Unit,
 ) {
     val p = palette
     Column(modifier.fillMaxWidth().cardSlice(first, last, p.card).clickable(onClick = onClick)) {
         if (!first) Hairline(start = RowPadH + 32.dp)
-        Row(Modifier.padding(horizontal = RowPadH).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.padding(horizontal = RowPadH, vertical = if (subtitle != null) Space.m else 0.dp).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(icon, null, tint = tint ?: p.textSecondary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(Space.l))
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) {
+                    Text(subtitle, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
         }
     }

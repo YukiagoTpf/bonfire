@@ -1,5 +1,6 @@
 package app.bonfire.net
 
+import app.bonfire.data.HUB_UPDATE_CAP
 import bonfire.v1.ClientHello
 import bonfire.v1.Envelope
 import bonfire.v1.Error
@@ -163,7 +164,7 @@ class HubLink(
                 val reply = request(
                     Envelope(client_hello = ClientHello(
                         protocol_version = PROTOCOL_VERSION, app_version = appVersion, platform = "android",
-                        device_id = deviceId, capabilities = listOf("terminal"),
+                        device_id = deviceId, capabilities = listOf("terminal", HUB_UPDATE_CAP),
                     ))
                 )
                 val welcome = reply.welcome ?: throw HubError("internal", "no welcome")

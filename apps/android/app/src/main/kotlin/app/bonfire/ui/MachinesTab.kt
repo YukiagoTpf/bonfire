@@ -64,6 +64,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import app.bonfire.data.BoardLine
 import app.bonfire.data.canInvite
+import app.bonfire.data.firelinkUpdateLine
+import app.bonfire.data.firelinkUpdates
 import app.bonfire.data.problemLine
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.EnvCaps
@@ -182,6 +184,11 @@ fun MachinesScreen(
         )
     }
     val toHub: ((String) -> Unit) -> Unit = { go -> if (inviting.size == 1) go(inviting[0].account.hubId) else pickHub = go }
+    val firelinks = states.firelinkUpdates()
+    var firelinkOffer by remember { mutableStateOf<String?>(null) }
+    firelinks.firstOrNull { (h, _) -> h.account.hubId == firelinkOffer }?.let { (h, up) ->
+        FirelinkUpdateDialog(h, up, named = states.size > 1) { firelinkOffer = null }
+    }
 
     // The indicator shows while the pull is under way; the hubs' titles then say how connecting goes.
     var pulling by remember { mutableStateOf(false) }
@@ -266,9 +273,16 @@ fun MachinesScreen(
                     )
                     ActionRow(Icons.Rounded.Rule, "首页规则", first = false, last = false, onClick = actions.onHomeRules)
                     ActionRow(
-                        Icons.Rounded.SystemUpdate, if (u is UpdateState.Current) "检查更新" else "有新版本", first = false, last = true,
+                        Icons.Rounded.SystemUpdate, if (u is UpdateState.Current) "检查更新" else "有新版本", first = false, last = firelinks.isEmpty(),
                         tint = if (u is UpdateState.Current) null else p.ink, onClick = actions.onUpdates,
                     )
+                    // A hub with a newer firelink: only the server updates it (docs/protocol.md §3.6).
+                    firelinks.forEachIndexed { i, (h, up) ->
+                        ActionRow(
+                            Icons.Rounded.SystemUpdate, "Firelink 有新版", first = false, last = i == firelinks.lastIndex, tint = p.ink,
+                            subtitle = firelinkUpdateLine(h.account.hubName.ifBlank { h.account.hubId }, up, states.size > 1),
+                        ) { firelinkOffer = h.account.hubId }
+                    }
                 }
             }
             item(key = "end") { Spacer(Modifier.navigationBarsPadding()) }

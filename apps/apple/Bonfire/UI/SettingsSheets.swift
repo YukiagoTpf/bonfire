@@ -60,6 +60,66 @@ struct NotifySettingsSheet: View {
     }
 }
 
+/// A newer firelink on a hub (docs/protocol.md §3.6). The app only says
+/// so: the owner runs the command on the server, which checks the
+/// release's signature first.
+struct FirelinkUpdateSheet: View {
+    let hub: Hub
+    /// The app has several hubs: the title says which.
+    let several: Bool
+
+    @State private var copied = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private static let command = "sudo firelink update"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if case .online(let w) = hub.status, !w.serverVersion.isEmpty {
+                        LabeledContent("当前版本", value: w.serverVersion)
+                    }
+                    if let u = hub.firelinkUpdate {
+                        LabeledContent("新版本", value: u.line())
+                    } else {
+                        Text("已经是最新版本").foregroundStyle(.secondary)
+                    }
+                }
+                if hub.firelinkUpdate != nil {
+                    Section {
+                        Text(Self.command)
+                            .font(.mono)
+                            .textSelection(.enabled)
+                            .padding(.vertical, 4)
+                            .listRowSeparator(.hidden)
+                        Button {
+                            UIPasteboard.general.string = Self.command
+                            copied += 1
+                        } label: {
+                            // Shorter in the largest sizes, not wrapped (ui-guidelines 1.7).
+                            Label(copied > 0 ? "已复制" : typeSize.isAccessibilitySize ? "复制" : "复制更新命令",
+                                  systemImage: copied > 0 ? "checkmark" : "doc.on.doc")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .accessibilityLabel(copied > 0 ? "已复制" : "复制更新命令")
+                        .answerStyle(primary: true)
+                        .buttonStyle(.borderless)
+                        .padding(.bottom, 4)
+                    } header: {
+                        Text("在服务器上运行")
+                    } footer: {
+                        Text("核对签名后换上新版并重启 Firelink，App 会自己重连。")
+                    }
+                }
+            }
+            .navigationTitle(several ? "\(hub.name) 有新版" : "Firelink 有新版")
+            .navigationBarTitleDisplayMode(.inline)
+            .sensoryFeedback(.success, trigger: copied)
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// The app's version and a newer build from a hub, if there is one.
 struct UpdateSheet: View {
     let hubs: Hubs

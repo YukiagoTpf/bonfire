@@ -343,8 +343,6 @@ private fun KeeperRow(k: KeeperLine, hubs: Hubs?, where: String?, selected: Bool
             else -> "空闲"
         },
         if (k.working > 0) "${k.working} 个 Leader 在干" else null,
-        // Which one, where the same project has keepers in more than one place.
-        where,
     ).joinToString(" · ")
     Row(
         Modifier.fillMaxWidth().background(if (selected) pal.pressed else pal.card)
@@ -362,7 +360,10 @@ private fun KeeperRow(k: KeeperLine, hubs: Hubs?, where: String?, selected: Bool
         }
         Spacer(Modifier.width(Space.l))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-            Text("${p.project} Keeper", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Which one, where the project has more than one (docs/layout.md §11.2): "· my-mac"; two lines
+            // then, so that large text does not cut it off and leave two rows the same.
+            Text(listOfNotNull("${p.project} Keeper", where).joinToString(" · "), style = MaterialTheme.typography.titleMedium,
+                maxLines = if (where != null) 2 else 1, overflow = TextOverflow.Ellipsis)
             MetaLine(state.asState(), status)
             // What it asks you, when it asks; else its last words.
             val last = p.s.escalation?.text?.trim()?.takeIf { it.isNotEmpty() && p.waitsOnYou } ?: preview(p.s.nowLine())

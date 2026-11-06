@@ -206,6 +206,12 @@ class KeeperTargetsTest {
     }
 
     @Test
+    fun theTreeHasAKeeperPerPlace() {
+        val tree = app.bonfire.ui.projectTree(placed(listOf(home, work), 0))
+        assertEquals(listOf("work|w1/native/k", "home|m2/native/b"), tree.single { it.name == "tidepool" }.keepers.map { it.id })
+    }
+
+    @Test
     fun theProjectPageHasAKeeperPerPlace() {
         val all = placed(listOf(home, work), 0).filter { it.project == "tidepool" }
         assertEquals(listOf("work|w1/native/k", "home|m2/native/b"), ProjectHome.of(all).keepers.map { it.id })

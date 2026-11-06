@@ -250,9 +250,9 @@ fun ProjectPage(
     val targets = keeperTargets(states, now).filter { it.project == name }
     val at = pickTarget(targets, askFrom)
     val ask = onAskKeeper != null && at?.keeper == null
-    // Where each keeper is, when the project is in more than one place.
-    val spread = all.map { Triple(it.hubId, it.s.ref?.machine_id, it.s.ref?.env_id) }.distinct().size > 1
-    val where: (Placed) -> String? = { k -> keeperPlace(k, states).takeIf { spread } }
+    // From a machine's page, its keepers alone (docs/layout.md §11.4); each says where it is when there are more.
+    val keepers = home.keepers.filter { k -> from == null || from.hubId.isEmpty() || (k.hubId == from.hubId && k.s.ref?.machine_id == from.machineId) }
+    val where: (Placed) -> String? = { k -> keeperPlace(k, states).takeIf { keepers.size > 1 } }
     // Leaders whose workers are showing.
     val teams = remember(name) { mutableStateMapOf<String, Boolean>() }
     val open: (Placed) -> Unit = { onOpen(it.hubId, it.key) }
@@ -301,7 +301,6 @@ fun ProjectPage(
                     }
                 }
                 // Its keepers, or a word to one that starts it (docs/layout.md §11.4).
-                val keepers = home.keepers
                 if (keepers.isNotEmpty()) {
                     item(key = "keeper") {
                         KeeperPanel(keepers.map { k -> KeeperLine(k, home.leaders.filter { parentOf(all, it)?.id == k.id }) }, now, selected, open,

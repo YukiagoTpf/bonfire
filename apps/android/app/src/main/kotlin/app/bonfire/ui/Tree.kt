@@ -33,11 +33,13 @@ import androidx.compose.ui.unit.dp
 import app.bonfire.data.Home
 import app.bonfire.data.HubState
 import app.bonfire.data.Placed
+import app.bonfire.data.ProjectHome
 import app.bonfire.data.Projects
 import app.bonfire.data.attention
 import app.bonfire.data.goal
 import app.bonfire.data.isKeeper
 import app.bonfire.data.isSolo
+import app.bonfire.data.keeperPlace
 import app.bonfire.data.leaderRunning
 import app.bonfire.data.orderTime
 import app.bonfire.data.placed
@@ -52,19 +54,19 @@ import app.bonfire.data.canInvite
 import app.bonfire.data.envKey
 import bonfire.v1.Attention
 
-/** One project in the tree: its keeper, its running leaders, its solo ones that wait or have news. */
-data class TreeProject(val name: String, val keeper: Placed?, val leaders: List<Placed>, val solo: List<Placed>) {
-    val waiting: Boolean get() = keeper?.waitsOnYou == true || leaders.any { it.waitsOnYou } || solo.any { it.waitsOnYou }
+/** One project in the tree: its keepers (one per hub, machine and env), its running leaders, its solo ones that wait or have news. */
+data class TreeProject(val name: String, val keepers: List<Placed>, val leaders: List<Placed>, val solo: List<Placed>) {
+    val waiting: Boolean get() = keepers.any { it.waitsOnYou } || leaders.any { it.waitsOnYou } || solo.any { it.waitsOnYou }
 }
 
 /** The tree (docs/layout.md §11.5): the projects with something on the home page, those waiting on you first. */
 fun projectTree(sessions: List<Placed>): List<TreeProject> =
     Projects.group(sessions.filter { !it.stale }).mapNotNull { pr ->
-        val keeper = pr.sessions.filter { it.isKeeper && !it.ended && it.attention != Attention.ATTENTION_ARCHIVED }.maxByOrNull { it.s.updated_at_ms }
+        val keepers = ProjectHome.of(pr.sessions.filter { it.attention != Attention.ATTENTION_ARCHIVED }).keepers
         val leaders = pr.sessions.filter { it.leaderRunning }.sortedWith(compareBy<Placed> { !it.waitsOnYou }.thenByDescending { orderTime(it) })
         val solo = pr.sessions.filter { it.isSolo && (it.attention == Attention.ATTENTION_WAITING_ON_YOU || it.attention == Attention.ATTENTION_NEW) }
-        if (keeper == null && leaders.isEmpty() && solo.isEmpty()) null
-        else TreeProject(pr.name, keeper, leaders, solo) to pr.lastActive
+        if (keepers.isEmpty() && leaders.isEmpty() && solo.isEmpty()) null
+        else TreeProject(pr.name, keepers, leaders, solo) to pr.lastActive
     }.sortedWith(compareBy<Pair<TreeProject, Long>> { !it.first.waiting }.thenByDescending { it.second }).map { it.first }
 
 /**
@@ -108,8 +110,9 @@ fun ProjectTreeScreen(
             item("p-${pr.name}") { GroupTitle(pr.name, Modifier.padding(bottom = Space.s)) }
             item("c-${pr.name}") {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(palette.card)) {
-                    pr.keeper?.let { k ->
-                        TreeRow(k, "Keeper", selected == k.id, 0.dp) { open(k) }
+                    // Several: each with where it is (docs/layout.md §11.5).
+                    for (k in pr.keepers) {
+                        TreeRow(k, if (pr.keepers.size > 1) "Keeper · ${keeperPlace(k, steady.states)}" else "Keeper", selected == k.id, 0.dp) { open(k) }
                     }
                     for (l in pr.leaders) {
                         TreeRow(l, l.s.goal(), selected == l.id, 0.dp) { open(l) }

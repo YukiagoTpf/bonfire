@@ -72,7 +72,8 @@ func (a *Actions) openPane(ctx context.Context, cwd string, m *pb.StartSession, 
 		if title == "" {
 			title = "Worker"
 		}
-		paneID, tp, err = a.openWorker(ctx, lh, cwd, m.GetParentPaneId(), title, env)
+		resumed := m.GetResumeAgentSessionId() != ""
+		paneID, tp, err = a.openWorker(ctx, lh, cwd, m.GetWorkspace(), m.GetParentPaneId(), title, resumed, env)
 	default:
 		return "", protocol.Errorf(protocol.CodeInvalid, "unknown role")
 	}
@@ -209,8 +210,9 @@ func (a *Actions) leaderTabIndex(snap *herdr.Snapshot, wsID, tabID string) (at, 
 
 // openWorker splits the leader's tab for a Worker: the first one to the
 // right of the leader, the next ones under the last, past four beside the
-// biggest.
-func (a *Actions) openWorker(ctx context.Context, lh LayoutHost, cwd, parent, title string, env map[string]string) (string, *teamPane, error) {
+// biggest. A Worker resumed whose leader is not running gets a tab of its
+// own, with no parent.
+func (a *Actions) openWorker(ctx context.Context, lh LayoutHost, cwd, workspace, parent, title string, resumed bool, env map[string]string) (string, *teamPane, error) {
 	snap, err := a.env.host.Snapshot(ctx)
 	if err != nil {
 		return "", nil, err
@@ -220,6 +222,13 @@ func (a *Actions) openWorker(ctx context.Context, lh LayoutHost, cwd, parent, ti
 		if p.PaneID == parent {
 			tabID, wsID = p.TabID, p.WorkspaceID
 		}
+	}
+	if tabID == "" && resumed {
+		paneID, wsID, tabID, _, err := a.newTab(ctx, lh, cwd, workspace, title, env)
+		if err != nil {
+			return "", nil, err
+		}
+		return paneID, &teamPane{Role: "worker", Workspace: wsID, Tab: tabID}, nil
 	}
 	if tabID == "" {
 		return "", nil, protocol.Errorf(protocol.CodeInvalid, "pane %s is not here", parent)

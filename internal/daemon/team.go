@@ -281,6 +281,16 @@ func withGuide(guide, prompt string) string {
 	return guide + "\n\n---\n\n" + prompt
 }
 
+// firstText is the first message a new session gets: for an agent that
+// took no system prompt, the guide goes before it, in a new conversation
+// only; a resumed one has the guide in it already.
+func firstText(guide, prompt string, tookSystemPrompt, resumed bool) string {
+	if tookSystemPrompt || resumed {
+		return prompt
+	}
+	return withGuide(guide, prompt)
+}
+
 // teamPermissionMode is the permission mode a session starts in: for a
 // keeper, leader or worker, the one of its agent that asks nothing, unless
 // [team] ask_permissions (docs/architecture.md §5.8); Pi asks nothing
@@ -299,7 +309,8 @@ func (t TeamConfig) teamPermissionMode(role pb.SessionRole, agent, mode string) 
 }
 
 // checkTeam holds a StartSession with a role to the [team] limits; it
-// counts the spawn when it passes.
+// counts the spawn when it passes. A member resumed is one the user brings
+// back, not a new one: no limits, no count.
 func (a *Actions) checkTeam(ctx context.Context, m *pb.StartSession) error {
 	role := m.GetRole()
 	if role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
@@ -309,7 +320,7 @@ func (a *Actions) checkTeam(ctx context.Context, m *pb.StartSession) error {
 	if tc.Disable {
 		return protocol.Errorf(protocol.CodeForbidden, "agent teams are off on this machine ([team] disable)")
 	}
-	if role == pb.SessionRole_SESSION_ROLE_KEEPER {
+	if role == pb.SessionRole_SESSION_ROLE_KEEPER || m.GetResumeAgentSessionId() != "" {
 		return nil
 	}
 	mark := a.team.mark()

@@ -21,6 +21,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/screen"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -447,6 +448,11 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 			return sum, err
 		}
 	}
+	if resume != "" && m.GetRole() != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && a.cfg.Team.Disable {
+		// No teams here: the member comes back as a session of its own.
+		m = proto.Clone(m).(*pb.StartSession)
+		m.Role, m.ParentPaneId = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""
+	}
 	if err := a.checkTeam(ctx, m); err != nil {
 		return nil, err
 	}
@@ -485,11 +491,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		a.env.expectPane(paneID, l.Name)
 	}
 	a.env.Kick()
-	prompt := m.GetPrompt()
-	if !spec.TookSystemPrompt {
-		prompt = withGuide(guide, prompt)
-	}
-	if p, atts := prompt, m.GetAttachments(); p != "" || len(atts) > 0 || len(spec.AfterStart) > 0 {
+	if p, atts := firstText(guide, m.GetPrompt(), spec.TookSystemPrompt, resume != ""), m.GetAttachments(); p != "" || len(atts) > 0 || len(spec.AfterStart) > 0 {
 		go a.firstPrompt(context.WithoutCancel(ctx), sid, paneID, spec.AfterStart, p, atts)
 	}
 	return &pb.SessionSummary{

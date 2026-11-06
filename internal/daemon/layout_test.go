@@ -3,12 +3,14 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -349,7 +351,10 @@ func newTeamRig(t *testing.T) *teamRig {
 
 func (r *teamRig) start(t *testing.T, m *pb.StartSession) (*pb.SessionSummary, error) {
 	t.Helper()
-	m.EnvId, m.Launcher = "native", "claude"
+	m.EnvId = "native"
+	if m.Launcher == "" {
+		m.Launcher = "claude"
+	}
 	if m.Cwd == "" {
 		m.Cwd = "/home/me/proj"
 	}
@@ -566,6 +571,136 @@ func TestTeamPermissionMode(t *testing.T) {
 	} {
 		if got := c.tc.teamPermissionMode(c.role, c.agent, c.in); got != c.want {
 			t.Errorf("%v %s %q: %q, want %q", c.role, c.agent, c.in, got, c.want)
+		}
+	}
+}
+
+func (r *teamRig) spawns() int {
+	r.act.team.mu.Lock()
+	defer r.act.team.mu.Unlock()
+	return r.act.team.Spawns
+}
+
+// A keeper, leader or worker the user ended comes back in its place in the
+// team, asking nothing, without counting as a new one.
+func TestTeamResume(t *testing.T) {
+	r := newTeamRig(t)
+	leader := r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "a"})
+	spawns := r.spawns()
+	r.cfg.Team.MaxWorkers, r.cfg.Team.MaxSpawnsPerDay = 1, spawns
+
+	resumed := func(m *pb.StartSession, id string) (pane string, typed string) {
+		t.Helper()
+		m.ResumeAgentSessionId, m.PermissionMode = "claude:"+id, "default"
+		pane = r.mustStart(t, m)
+		typed = lastTyped(r.host.sentLog())
+		if !strings.Contains(typed, "--resume "+id) || !strings.Contains(typed, "--permission-mode bypassPermissions") || !strings.Contains(typed, "claude-hooks-bypass.json") {
+			t.Fatalf("%v resumed with %q", m.Role, typed)
+		}
+		if tok := r.host.lastEnv["BONFIRE_LAUNCH"]; tok == "" || r.act.team.launchPane(tok) != pane {
+			t.Fatalf("%v's launch not kept: %q", m.Role, tok)
+		}
+		return pane, typed
+	}
+	keeper, typed := resumed(&pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_KEEPER}, "k1")
+	if !strings.Contains(typed, "--append-system-prompt") || !strings.Contains(typed, "Keeper") {
+		t.Fatalf("resumed keeper has no guide: %q", typed)
+	}
+	leader2, typed := resumed(&pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "parser"}, "l1")
+	if !strings.Contains(typed, "You are a Leader") {
+		t.Fatalf("resumed leader has no guide: %q", typed)
+	}
+	if got := r.host.tabOrder("w1"); !slices.Equal(got, []string{"Keeper", "a", "parser", "mine"}) {
+		t.Fatalf("tabs after the keeper and leader came back: %v", got)
+	}
+	// Past max_workers, but a worker brought back is not a new one.
+	w1, _ := resumed(&pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: leader, TaskTitle: "b"}, "w1")
+	w2, _ := resumed(&pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: leader, TaskTitle: "c"}, "w2")
+	for _, w := range []string{w1, w2} {
+		if r.host.tabOf(w) != r.host.tabOf(leader) {
+			t.Fatalf("worker %s not beside its leader: %s", w, r.host.tree(r.host.tabOf(leader)))
+		}
+	}
+	// Its leader is not running: a tab of its own, with no parent.
+	lone, _ := resumed(&pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: "w9:p9", TaskTitle: "lexer"}, "w3")
+	orphan, _ := resumed(&pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER}, "w4")
+	if got := r.host.tabOrder("w1"); !slices.Equal(got, []string{"Keeper", "a", "parser", "mine", "lexer", "Worker"}) {
+		t.Fatalf("tabs after lone workers came back: %v", got)
+	}
+	if r.spawns() != spawns {
+		t.Fatalf("resumes counted as spawns: %d, was %d", r.spawns(), spawns)
+	}
+
+	kept := loadTeamState(filepath.Join(r.stateDir, teamFile))
+	for pane, want := range map[string]teamPane{
+		keeper: {Role: "keeper"}, leader2: {Role: "leader"},
+		w1: {Role: "worker", Parent: leader}, w2: {Role: "worker", Parent: leader},
+		lone: {Role: "worker"}, orphan: {Role: "worker"},
+	} {
+		got, ok := kept.pane(pane)
+		if !ok || got.Role != want.Role || got.Parent != want.Parent || got.Tab != r.host.tabOf(pane) {
+			t.Errorf("team.json for %s: %+v (%v), want %+v", pane, got, ok, want)
+		}
+	}
+}
+
+// With [team] ask_permissions, a member comes back in the mode it brings.
+func TestTeamResumeAskPermissions(t *testing.T) {
+	r := newTeamRig(t)
+	r.cfg.Team.AskPermissions = true
+	r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "a",
+		ResumeAgentSessionId: "claude:l1", PermissionMode: "plan"})
+	if got := lastTyped(r.host.sentLog()); !strings.Contains(got, "--resume l1") || !strings.Contains(got, "--permission-mode plan") {
+		t.Fatalf("leader resumed with ask_permissions %q", got)
+	}
+}
+
+// With teams off, a member comes back as a session of its own.
+func TestTeamResumeTeamsOff(t *testing.T) {
+	r := newTeamRig(t)
+	leader := r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "a"})
+	r.cfg.Team.Disable = true
+	pane := r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: leader, TaskTitle: "b",
+		ResumeAgentSessionId: "claude:w1", PermissionMode: "acceptEdits"})
+	if got := lastTyped(r.host.sentLog()); !strings.Contains(got, "--resume w1") || !strings.Contains(got, "--permission-mode acceptEdits") {
+		t.Fatalf("worker resumed with teams off %q", got)
+	}
+	if r.host.tabOf(pane) == r.host.tabOf(leader) {
+		t.Fatal("placed in the team with teams off")
+	}
+	if _, ok := r.act.team.pane(pane); ok {
+		t.Fatal("a team pane with teams off")
+	}
+	// New members are still refused.
+	if _, err := r.start(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: leader}); protocol.CodeOf(err) != protocol.CodeForbidden {
+		t.Fatalf("a new worker with teams off: %v", err)
+	}
+}
+
+func TestTeamResumeCodex(t *testing.T) {
+	r := newTeamRig(t)
+	r.act = NewActions(r.env, r.cfg, []agent.Adapter{&claude.Adapter{ConfigDir: t.TempDir()}, &codex.Adapter{Home: t.TempDir()}}, r.stateDir, `'/opt/bonfire' hook`, nil)
+	r.mustStart(t, &pb.StartSession{Launcher: "codex", Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "a",
+		ResumeAgentSessionId: "codex:c1", PermissionMode: "on-request:workspace-write"})
+	if got := lastTyped(r.host.sentLog()); !strings.Contains(got, "resume c1") || !strings.Contains(got, "-a never -s danger-full-access") {
+		t.Fatalf("codex leader resumed with %q", got)
+	}
+}
+
+func TestFirstText(t *testing.T) {
+	for _, c := range []struct {
+		took, resumed bool
+		prompt, want  string
+	}{
+		{false, false, "hi", "G\n\n---\n\nhi"},
+		{false, false, "", "G"},
+		{true, false, "hi", "hi"},
+		// Resumed: the guide is in the conversation already.
+		{false, true, "hi", "hi"},
+		{false, true, "", ""},
+	} {
+		if got := firstText("G", c.prompt, c.took, c.resumed); got != c.want {
+			t.Errorf("took %v resumed %v %q: %q, want %q", c.took, c.resumed, c.prompt, got, c.want)
 		}
 	}
 }

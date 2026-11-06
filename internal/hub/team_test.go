@@ -839,7 +839,9 @@ func TestTeamCardPushWaits(t *testing.T) {
 		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
 			TeamRole: pb.SessionRole_SESSION_ROLE_WORKER, TeamParentPane: "p0"},
 	))
-	waitFor(t, "worker role", func() bool { return r.fleet.session(r.skey("claude:a")).GetRole() == pb.SessionRole_SESSION_ROLE_WORKER })
+	waitFor(t, "worker role", func() bool {
+		return r.fleet.session(r.skey("claude:a")).GetRole() == pb.SessionRole_SESSION_ROLE_WORKER
+	})
 	openQuestion(r.d, t, "q1")
 	waitFor(t, "card", func() bool { return r.fleet.ix("q1") != nil })
 	time.Sleep(100 * time.Millisecond)

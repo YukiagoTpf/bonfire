@@ -26,6 +26,9 @@ private enum Segment: Identifiable {
     case task(Step)
     /// A message the user sent meanwhile, where the agent took it in.
     case interjection(String, seq: UInt64)
+    /// Messages the team sent meanwhile, one after another: a faint line
+    /// (docs/layout.md §11.3).
+    case team([String], seq: UInt64)
 
     var id: String {
         switch self {
@@ -36,6 +39,7 @@ private enum Segment: Identifiable {
         case .wakeup(let s): "z\(s.seqFrom)"
         case .task(let s): "k\(s.seqFrom)"
         case .interjection(_, let seq): "i\(seq)"
+        case .team(_, let seq): "j\(seq)"
         }
     }
 
@@ -61,11 +65,24 @@ private enum Segment: Identifiable {
         var work: [Step] = []
         // Messages taken in midway go where they came, when the hub says
         // where (docs/ui-polish.md §4, F7).
-        var said = placesInterjections(t) ? Array(zip(t.interjections, t.interjectionSeqs)) : []
+        var said = placesInterjections(t) ? Array(t.interjections.indices) : []
+        let team = Set(TurnFold.teamInterjections(t))
+        // The user's as bubbles; the team's one line for those in a row,
+        // none in the team's own turn, whose line on top has them.
+        func say(_ i: Int) {
+            let text = t.interjections[i], seq = t.interjectionSeqs[i]
+            guard team.contains(i) else { out.append(.interjection(text, seq: seq)); return }
+            if t.fromTeam { return }
+            if case .team(let words, let first) = out.last {
+                out[out.count - 1] = .team(words + [text], seq: first)
+            } else {
+                out.append(.team([text], seq: seq))
+            }
+        }
         for s in t.steps {
-            while let next = said.first, next.1 < s.seqFrom {
+            while let next = said.first, t.interjectionSeqs[next] < s.seqFrom {
                 if !work.isEmpty { out.append(.work(work)); work = [] }
-                out.append(.interjection(next.0, seq: next.1))
+                say(next)
                 said.removeFirst()
             }
             if s.kind == .text {
@@ -90,7 +107,7 @@ private enum Segment: Identifiable {
             }
         }
         if !work.isEmpty { out.append(.work(work)) }
-        out += said.map { .interjection($0.0, seq: $0.1) }
+        said.forEach(say)
         return out
     }
 
@@ -217,6 +234,9 @@ struct TurnView<B: View>: View {
     /// Tries the turn again after the agent gave up on a passing error;
     /// given for the latest turn only.
     var onRetry: (() -> Void)?
+    /// The team's words this turn starts a run of (TurnFold.teamWords):
+    /// one line on top, in place of its prompt.
+    var teamWords: [String] = []
     @ViewBuilder let bubble: (String, String?, [Attachment]) -> B
 
     var body: some View {
@@ -234,7 +254,12 @@ struct TurnView<B: View>: View {
         let lastWords = segs.lastIndex { if case .words = $0 { true } else { false } }
         let placed = Segment.placesInterjections(t)
         VStack(alignment: .leading, spacing: 10) {
-            if !t.prompt.isEmpty || !t.promptAttachments.isEmpty { bubble(t.prompt, nil, t.promptAttachments) }
+            // The team's prompt is not the user's to see as theirs (§11.3).
+            if !teamWords.isEmpty {
+                TeamWordsLine(words: teamWords, open: open.contains(teamKey("")), onToggle: { flip(teamKey("")) })
+            } else if !t.fromTeam && (!t.prompt.isEmpty || !t.promptAttachments.isEmpty) {
+                bubble(t.prompt, nil, t.promptAttachments)
+            }
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 // Folded by an older hub, which did not say where they came:
                 // before the last answer, as far as the transcript lets us tell.
@@ -261,6 +286,8 @@ struct TurnView<B: View>: View {
                     OriginLine(label: "后台任务", systemImage: "timer", text: s.text)
                 case .interjection(let text, let seq):
                     bubble(text, "中途补充", t.interjectionAttachments.filter { $0.seq == seq })
+                case .team(let words, _):
+                    TeamWordsLine(words: words, open: open.contains(teamKey(seg.id)), onToggle: { flip(teamKey(seg.id)) })
                 }
             }
             if (running || lastWords == nil) && !placed { interjections }
@@ -283,11 +310,29 @@ struct TurnView<B: View>: View {
         }
     }
 
+    /// Placed by an older hub: the user's as bubbles, then the team's as
+    /// one line (none in the team's own turn: the line on top has them).
     @ViewBuilder private var interjections: some View {
-        ForEach(Array(turn.interjections.enumerated()), id: \.offset) { _, text in bubble(text, "中途补充", []) }
+        let team = TurnFold.teamInterjections(turn)
+        ForEach(Array(turn.interjections.enumerated()), id: \.offset) { i, text in
+            if !team.contains(i) { bubble(text, "中途补充", []) }
+        }
+        if !team.isEmpty && !turn.fromTeam {
+            TeamWordsLine(words: team.map { turn.interjections[$0] }, open: open.contains(teamKey("j")),
+                          onToggle: { flip(teamKey("j")) })
+        }
     }
 
     private func key(_ seg: Segment) -> String { turn.turnID + seg.id }
+
+    /// Where a line of the team's words is open, in the page's open lines.
+    private func teamKey(_ id: String) -> String { "team:" + turn.turnID + id }
+
+    private func flip(_ k: String) {
+        withAnimation(.snappy) {
+            if open.contains(k) { open.remove(k) } else { open.insert(k) }
+        }
+    }
 
     private func toggle(_ seg: Segment, _ steps: [Step]) {
         let k = key(seg)

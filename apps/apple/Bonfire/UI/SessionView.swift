@@ -80,7 +80,7 @@ struct SessionView: View {
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
         _seenAt = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
         #if DEBUG
-        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key).map { t in var t = t; if !hub.demoTeams { t.digest = "" }; return t }, suggestion: DemoFleet.suggestion(key)) }
+        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key).map { t in var t = t; if !hub.demoTeams { t.digest = ""; t.fromTeam = false; t.teamInterjections = [] }; return t }, suggestion: DemoFleet.suggestion(key)) }
         #endif
     }
 
@@ -138,7 +138,7 @@ struct SessionView: View {
                 let talks = TurnFold.conversations(shown)
                 let now = talks[talks.count - 1]
                 ForEach(talks.dropLast()) { c in
-                    EarlierConversation(conversation: c, open: openEarlier.contains(c.id)) {
+                    EarlierConversation(conversation: c, open: openEarlier.contains(c.id), goal: goal) {
                         withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
                     }
                     if openEarlier.contains(c.id) {
@@ -171,20 +171,7 @@ struct SessionView: View {
                         }
                     }
                 }
-                // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
-                // Claude's queue shows in its transcript and can be worked from here.
-                ForEach(Array((summary?.queued ?? []).enumerated()), id: \.offset) { i, q in
-                    Bubble(text: q, note: "排队中", systemImage: "clock")
-                        .contextMenu { queueMenu(i, q) }
-                        .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
-                }
-                // Sent from here while Codex or Pi worked: the app's own queue,
-                // worked where the agent allows (AgentInfo.actions).
-                ForEach(Array(model.pending.enumerated()), id: \.offset) { i, q in
-                    Bubble(text: q, note: "排队中", systemImage: "clock")
-                        .contextMenu { queueMenu(i, q, local: true) }
-                        .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
-                }
+                queue
                 ForEach(cards, id: \.id) { ix in
                     InteractionPanel(ix: ix, agent: summary?.agent ?? "") {
                         await answerCard(hubs, hub: hub.id, interaction: ix.id, $0)
@@ -437,6 +424,30 @@ struct SessionView: View {
         return { cardShown = card.id }
     }
 
+    /// What waits for the agent to take it, under the turns.
+    @ViewBuilder private var queue: some View {
+        // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
+        // Claude's queue shows in its transcript and can be worked from here.
+        // The team's are one line, not the user's to withdraw (§11.3).
+        let queued = summary.map(TurnFold.queued) ?? (yours: [], team: 0)
+        ForEach(queued.yours, id: \.0) { q in
+            Bubble(text: q.1, note: "排队中", systemImage: "clock")
+                .contextMenu { queueMenu(q.0, q.1) }
+                .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
+        }
+        if queued.team > 0 {
+            TeamQueuedLine(count: queued.team)
+                .transition(.opacity)
+        }
+        // Sent from here while Codex or Pi worked: the app's own queue,
+        // worked where the agent allows (AgentInfo.actions).
+        ForEach(Array(model.pending.enumerated()), id: \.offset) { i, q in
+            Bubble(text: q, note: "排队中", systemImage: "clock")
+                .contextMenu { queueMenu(i, q, local: true) }
+                .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
+        }
+    }
+
     /// Events one under another, a rule between them.
     private func events(_ list: [TurnFold.Event], current: TurnFold.Conversation?, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -451,10 +462,21 @@ struct SessionView: View {
     /// this conversation.
     private func event(_ e: TurnFold.Event, current: TurnFold.Conversation?, live: Bool) -> some View {
         let open = TurnFold.isOpen(e, in: current, manual: manual)
-        return EventView(event: e, seenAt: seenAt, open: open,
+        let team = TurnFold.teamWords(e)
+        return EventView(event: e, seenAt: seenAt, open: open, goal: goal, teamNew: teamNew,
                          onToggle: { withAnimation(.snappy) { manual[e.id] = !open } }) { t in
-            turnView(t, live: live)
+            turnView(t, live: live, teamWords: team[t.turnID] ?? [])
         }
+    }
+
+    /// The brief's goal alone: an event the team started goes by it (§11.3).
+    private var goal: String { summary?.brief.goal ?? "" }
+
+    /// The team's turn the hub counted as new progress (a leader done,
+    /// docs/protocol.md §11.12): the last, while the session is 新进展.
+    private var teamNew: String {
+        guard summary?.attention == .new, let last = model.turns.last, last.fromTeam else { return "" }
+        return last.turnID
     }
 
     /// Under the title: a worker's way back, a leader's tabs.
@@ -486,13 +508,14 @@ struct SessionView: View {
     }
 
     /// A turn as it went, with its bubbles' menus.
-    private func turnView(_ t: Turn, live: Bool) -> some View {
+    private func turnView(_ t: Turn, live: Bool, teamWords: [String] = []) -> some View {
         TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
                  loadItems: { await model.loadItems(from: $0, to: $1) },
                  onQuote: { draft = quote($0) + draft },
                  // What it writes now goes with the turn under way.
                  live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "",
-                 onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil) { text, note, files in
+                 onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil,
+                 teamWords: teamWords) { text, note, files in
             let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
             if note == nil, canRewind {
                 bubble.contextMenu { promptMenu(t) }

@@ -91,6 +91,9 @@ enum DemoFleet {
         let bfKeeper = add("kb", .working, .running, project: "bonfire", title: "bonfire keeper",
                            now: "团队页的 hub 快好了", role: .keeper, at: 2) {
             $0.team = .with { $0.leaders = 2; $0.leadersWorking = 2 }
+            // Queued while it works: a leader's report (the team's) and the user's.
+            $0.queued = ["Leader「herdr 页签布局」：split 做完了，等你看", "做完记得把 layout.md 也改了"]
+            $0.teamQueued = [0]
         }
         add("lt", .working, .running, project: "bonfire", title: "Team page", goal: "bonfire 团队页",
             now: "协议加了 role 和 parent，在写 hub", role: .leader, parent: bfKeeper, emoji: "🪵", at: 60) {
@@ -345,7 +348,7 @@ enum DemoFleet {
         var f = make(now: now)
         for (k, var s) in f.sessions {
             s.role = .unspecified; s.attention = .unspecified; s.clearParent(); s.clearTeam(); s.clearBrief()
-            s.clearEscalation(); s.archivedAtMs = 0; s.doneAtMs = 0; s.muted = false
+            s.clearEscalation(); s.archivedAtMs = 0; s.doneAtMs = 0; s.muted = false; s.teamQueued = []
             if s.lastText.isEmpty { s.lastText = s.title }
             f.sessions[k] = s
         }
@@ -353,10 +356,13 @@ enum DemoFleet {
         return f
     }
 
-    /// A session's turns for the session page: the leader's day, folded.
+    /// A session's turns for the session page: the leader's day, folded;
+    /// a keeper's, with what the team said kept out of the way
+    /// (docs/layout.md §11.3).
     static func turns(_ key: String, now: Int64 = nowMs()) -> [Turn] {
         let min: Int64 = 60_000
-        func turn(_ n: Int, _ prompt: String, _ answer: String, digest: String, at: Int64, running: Bool = false) -> Turn {
+        func turn(_ n: Int, _ prompt: String, _ answer: String, digest: String, at: Int64, running: Bool = false,
+                  team: Bool = false) -> Turn {
             .with {
                 $0.turnID = "t\(n)"
                 $0.seqFrom = UInt64(n * 10)
@@ -364,20 +370,54 @@ enum DemoFleet {
                 $0.prompt = prompt
                 $0.answer = answer
                 $0.digest = digest
+                $0.fromTeam = team
                 $0.state = running ? .running : .done
                 $0.startedAtMs = now - at * min
                 $0.endedAtMs = running ? 0 : now - at * min + 3 * min
             }
         }
+        /// A message taken in midway, after the turn's first steps; the team's when [team].
+        func interject(_ t: inout Turn, _ text: String, team: Bool = false) {
+            if t.steps.isEmpty {
+                t.steps = [
+                    .with { $0.kind = .tools; $0.count = 3; $0.seqFrom = t.seqFrom + 1; $0.seqTo = t.seqFrom + 3; $0.tools = [.with { $0.kind = .read; $0.count = 3 }] },
+                    .with { $0.kind = .text; $0.text = t.answer; $0.seqFrom = t.seqFrom + 5; $0.seqTo = t.seqFrom + 5 },
+                ]
+            }
+            if team { t.teamInterjections.append(UInt32(t.interjections.count)) }
+            t.interjections.append(text)
+            t.interjectionSeqs.append(t.seqFrom + 4)
+        }
         if key.hasSuffix("claude:csv") { return events(now: now) }
+        if key.hasSuffix("claude:kb") {
+            // A keeper: the user's asks, two leaders' questions in a row,
+            // a leader's word taken in midway.
+            var working = turn(4, "团队页先只做 iOS，Android 下周", "", digest: "", at: 2, running: true)
+            interject(&working, "Leader「bonfire 团队页」：iOS 的 Worker 开好了", team: true)
+            working.steps.removeLast()
+            return [
+                turn(1, "做 bonfire 团队页，再把 herdr 的页签布局理一理", "开了两个 Leader：「bonfire 团队页」「herdr 页签布局」。",
+                     digest: "做团队页和页签布局 → 开了 2 个 Leader", at: 90),
+                turn(2, "Leader「herdr 页签布局」求助：右边两列的 split 要不要跟着页签顺序走？",
+                     "跟着页签顺序走，已经回给 Leader。", digest: "split 跟着页签顺序走，已回 Leader", at: 40, team: true),
+                turn(3, "Worker「hub」问：SessionSummary 加 role 还是另开一个消息？",
+                     "加在 SessionSummary 上，字段号接着往下排。", digest: "role 加在 SessionSummary 上", at: 15, team: true),
+                working,
+            ]
+        }
         guard key.hasSuffix("claude:l22") || key.hasSuffix("codex:perm") || key.hasSuffix("claude:blog") else { return [] }
+        let leader = key.hasSuffix("claude:l22")
+        var asked = turn(4, "文档那边到哪了？", "README 改完了，题型说明还差日股那一节。", digest: "文档到哪了 → README 改完，题型说明差日股一节", at: 20)
+        if leader { interject(&asked, "Worker「改文档」问：日股的题型说明放 README 还是单独一页？", team: true) }
         return [
-            turn(1, "做 #22，格式照港股题", "定了计划：拆成 4 件，开了 4 个 Worker。", digest: "Keeper：做 #22 → 拆成 4 件，开了 4 个 Worker", at: 180),
-            turn(2, "Worker「写测试」做完", "看过测试，22 个都过。", digest: "Worker「写测试」做完 → 看过测试，22 个都过", at: 110),
-            turn(3, "Worker「查兼容」问港股", "拿不准，转给你了。", digest: "Worker「查兼容」问港股 → 拿不准，转给你", at: 60),
-            turn(4, "Worker「改文档」做完了，等你审",
+            // The keeper's task: the leader's first turn, an event of its own.
+            turn(1, "Keeper 派的任务：做 #22，格式照港股题", "定了计划：拆成 4 件，开了 4 个 Worker。", digest: "拆成 4 件，开了 4 个 Worker", at: 180, team: leader),
+            turn(2, "Worker「写测试」做完", "看过测试，22 个都过。", digest: "看过测试，22 个都过", at: 110, team: leader),
+            turn(3, "Worker「查兼容」问港股", "拿不准，转给你了。", digest: "拿不准，转给你", at: 60, team: leader),
+            asked,
+            turn(5, "Worker「改文档」做完了，等你审",
                  "文档改了 README 和题型说明，我在对照解析器的字段核对。「查兼容」出错是 CI 镜像缺 tzdata，已经让它换镜像重跑。",
-                 digest: "", at: 4),
+                 digest: "", at: 4, team: leader),
         ]
     }
 

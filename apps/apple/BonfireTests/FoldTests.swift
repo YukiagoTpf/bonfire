@@ -8,8 +8,9 @@ struct FoldTests {
     private let min: Int64 = 60_000
 
     private func turn(_ id: String, _ prompt: String = "", notice: String = "", answer: String = "", digest: String = "",
-                      at: Int64 = 0, ended: Int64 = 0, state: Bonfire_V1_TurnState = .done) -> Turn {
+                      at: Int64 = 0, ended: Int64 = 0, state: Bonfire_V1_TurnState = .done, team: Bool = false) -> Turn {
         .with {
+            $0.fromTeam = team
             $0.turnID = id
             $0.prompt = prompt
             $0.answer = answer
@@ -168,9 +169,85 @@ struct FoldTests {
         #expect(talks.count == 2)
         #expect(talks[0].events.count == 4)
         #expect(TurnFold.title(talks[0].events[0]) == "修登录页跳转")
-        #expect(talks[1].events.map(TurnFold.title) == ["导出页的 CSV 太慢，看看为什么", "那就改吧，顺便加分页", "发个预发布"])
+        #expect(talks[1].events.map { TurnFold.title($0) } == ["导出页的 CSV 太慢，看看为什么", "那就改吧，顺便加分页", "发个预发布"])
         let second = TurnFold.outcomes(talks[1].events[1], seenAt: 900 * min)
         #expect(second.shown.map(\.text) == ["改了 4 个文件，加了分页，38 个测试全过", "审查发现 2 处空指针，已修", "CI 通过"])
         #expect(second.shown.map(\.new) == [false, true, true])
+    }
+
+    @Test func theTeamsTurnsGoWithTheEvent() {
+        #expect(TurnFold.origin(turn("a", "Worker「x」问", team: true)) == .team)
+        // A leader's first turn is the task passed down: an event of its
+        // own, by the brief's goal, else what came of it.
+        let talks = TurnFold.conversations([
+            turn("task", "Keeper 派的任务：做 #22", digest: "拆成 4 件", team: true),
+            turn("q", "Worker「查兼容」问港股", digest: "转给你", team: true),
+            turn("u", "港股先不做"), turn("r", "Worker「写测试」做完", team: true), turn("t", notice: "task_notification"),
+        ])
+        #expect(talks[0].events.map { $0.turns.map(\.turnID) } == [["task", "q"], ["u", "r", "t"]])
+        let first = talks[0].events[0]
+        #expect(TurnFold.title(first, goal: " #22 日股题型 ") == "#22 日股题型")
+        #expect(TurnFold.title(first) == "拆成 4 件")
+        #expect(TurnFold.title(TurnFold.Event(turns: [turn("x", "do it", team: true)])) == "队伍内部")
+        // The user's events keep their own titles.
+        #expect(TurnFold.title(talks[0].events[1], goal: "#22 日股题型") == "港股先不做")
+    }
+
+    @Test func theTeamsLinesSayWhatCameNotTheWords() {
+        let e = TurnFold.Event(turns: [
+            turn("u", "go", digest: "go → went", ended: 20),
+            turn("q", "Worker「x」问：要不要连港股", digest: "你：Worker 问港股 → 转给你", ended: 30, team: true),
+            turn("d", "Worker「y」做完", answer: "看过了。\n\n22 个都过。", ended: 40, team: true),
+        ])
+        let o = TurnFold.outcomes(e, seenAt: 10)
+        #expect(o.shown.map(\.text) == ["went", "转给你", "22 个都过"])
+        #expect(o.shown.map(\.origin) == [.you, .team, .team])
+        // Not new progress, but for the one the hub counted (a leader done).
+        #expect(o.shown.map(\.new) == [true, false, false])
+        #expect(TurnFold.outcomes(e, seenAt: 10, teamNew: "d").shown.map(\.new) == [true, false, true])
+    }
+
+    @Test func theTeamsWordsGatherInRuns() {
+        var mid = turn("r", "Worker「y」做完", team: true)
+        mid.interjections = ["user's", "team's", "bad"]
+        mid.teamInterjections = [1, 7, 1]
+        var yours = turn("u", "go")
+        yours.interjections = ["team's own"]
+        yours.teamInterjections = [0]
+        let e = TurnFold.Event(turns: [
+            turn("a", "first", team: true), mid, turn("w", notice: "wakeup"), turn("b", " ", team: true), yours,
+            turn("c", "again", team: true),
+        ])
+        // One line for turns in a row, with their team interjections; none
+        // for a user's turn (its own are placed inside it).
+        #expect(TurnFold.teamWords(e) == ["a": ["first", "Worker「y」做完", "team's"], "b": [], "c": ["again"]])
+        #expect(TurnFold.teamInterjections(mid) == [1])
+        // An old Firelink: no marks, nothing gathered.
+        #expect(TurnFold.teamWords(TurnFold.Event(turns: [turn("a", "first"), turn("b", "second")])).isEmpty)
+    }
+
+    @Test func theTeamsQueuedAreALine() {
+        var s = SessionSummary()
+        s.queued = ["team's", "yours", "team's too"]
+        s.teamQueued = [0, 2, 9]
+        let q = TurnFold.queued(s)
+        #expect(q.yours.map(\.0) == [1])
+        #expect(q.yours.map(\.1) == ["yours"])
+        #expect(q.team == 2)
+        s.teamQueued = []
+        #expect(TurnFold.queued(s).yours.map(\.0) == [0, 1, 2])
+        #expect(TurnFold.queued(s).team == 0)
+    }
+
+    @Test func theDemoTeamsHaveTheirOwnWords() {
+        let leader = TurnFold.conversations(DemoFleet.turns("my-mac/native/claude:l22"))[0]
+        #expect(leader.events.map { $0.turns.map(\.turnID) } == [["t1", "t2", "t3"], ["t4", "t5"]])
+        #expect(TurnFold.title(leader.events[0], goal: "#22 日股题型") == "#22 日股题型")
+        #expect(TurnFold.teamWords(leader.events[0])["t1"]?.count == 3)
+        let keeper = TurnFold.conversations(DemoFleet.turns("my-mac/native/claude:kb"))[0]
+        #expect(keeper.events.map { $0.turns.map(\.turnID) } == [["t1", "t2", "t3"], ["t4"]])
+        #expect(TurnFold.teamWords(keeper.events[0]) == ["t2": [keeper.events[0].turns[1].prompt, keeper.events[0].turns[2].prompt]])
+        let kb = DemoFleet.make().sessions.values.first { $0.ref.sessionID == "claude:kb" }
+        #expect(kb.map { TurnFold.queued($0).team } == 1)
     }
 }

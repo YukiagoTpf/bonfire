@@ -21,6 +21,9 @@ enum TurnFold {
     /// What started a turn.
     enum Origin: Equatable {
         case you, wakeup, task
+        /// The team put the prompt in: a member's question, a task passed
+        /// down (Turn.from_team, docs/protocol.md §11.12).
+        case team
         /// Nothing said: the agent went on by itself.
         case onItsOwn
     }
@@ -70,6 +73,7 @@ enum TurnFold {
     /// By the notice the turn starts with (as the turn view shows it), else
     /// whether the user said anything.
     static func origin(_ t: Turn) -> Origin {
+        if t.fromTeam { return .team }
         if let s = t.steps.first, s.kind == .notice {
             if s.label == "wakeup" { return .wakeup }
             if s.label == "task_notification" { return .task }
@@ -122,10 +126,16 @@ enum TurnFold {
     }
 
     /// An event's title: the ask, else the user's first line; what started
-    /// it when the user did not.
-    static func title(_ e: Event) -> String {
+    /// it when the user did not. One the team started (a leader's or
+    /// worker's task) goes by the brief's [goal], else what came of it.
+    static func title(_ e: Event, goal: String = "") -> String {
         let t = e.turns[0]
         switch origin(t) {
+        case .team:
+            let g = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !g.isEmpty { return g }
+            let came = outcome(t)
+            return came.isEmpty ? "队伍内部" : came
         case .wakeup: return "定时唤醒"
         case .task: return "后台任务"
         case .onItsOwn: return "自己接着做"
@@ -172,12 +182,14 @@ enum TurnFold {
     }
 
     /// The lines under a folded event: three at most; how many more, and
-    /// whether any of those is new.
-    static func outcomes(_ e: Event, seenAt: Int64) -> (shown: [Outcome], more: Int, moreNew: Bool) {
+    /// whether any of those is new. The team's turns are not new progress
+    /// (§11.12), but for [teamNew], the one the hub counted as such (a
+    /// leader's last, done).
+    static func outcomes(_ e: Event, seenAt: Int64, teamNew: String = "") -> (shown: [Outcome], more: Int, moreNew: Bool) {
         let all = e.turns.enumerated().compactMap { i, t -> Outcome? in
             let text = outcome(t)
             guard !text.isEmpty else { return nil }
-            let new = seenAt > 0 && t.state != .running && t.endedAtMs > seenAt
+            let new = seenAt > 0 && t.state != .running && t.endedAtMs > seenAt && (!t.fromTeam || t.turnID == teamNew)
             return Outcome(id: t.turnID, origin: i == 0 ? e.origin : origin(t), text: text, new: new)
         }
         let rest = all.dropFirst(3)
@@ -185,11 +197,105 @@ enum TurnFold {
     }
 
     /// The event as the screen reader says it: the title, then what came.
-    static func spoken(_ e: Event, seenAt: Int64) -> String {
-        let o = outcomes(e, seenAt: seenAt)
-        var parts = [title(e)] + o.shown.map { $0.new ? "\($0.text)，新" : $0.text }
+    static func spoken(_ e: Event, seenAt: Int64, goal: String = "", teamNew: String = "") -> String {
+        let o = outcomes(e, seenAt: seenAt, teamNew: teamNew)
+        var parts = [title(e, goal: goal)] + o.shown.map { $0.new ? "\($0.text)，新" : $0.text }
         if o.more > 0 { parts.append("还有 \(o.more) 条") }
         return parts.joined(separator: "，")
+    }
+
+    /// The team's words in an event (§11.3): a run of its turns gathers
+    /// them, prompts and the team's interjections in order, under the run's
+    /// first turn; that turn draws them as one line, the others none.
+    static func teamWords(_ e: Event) -> [String: [String]] {
+        var out: [String: [String]] = [:]
+        var run = ""
+        for (i, t) in e.turns.enumerated() {
+            guard t.fromTeam else { run = ""; continue }
+            if run.isEmpty { run = t.turnID }
+            var words = t.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [t.prompt]
+            words += teamInterjections(t).map { t.interjections[$0] }
+            out[run, default: []] += words
+        }
+        return out
+    }
+
+    /// Which of a turn's interjections the team sent, in order; indexes the
+    /// turn does not have are left out.
+    static func teamInterjections(_ t: Turn) -> [Int] {
+        Set(t.teamInterjections.map(Int.init)).filter { $0 < t.interjections.count }.sorted()
+    }
+
+    /// What is queued for the user to see, by index, and how many the team
+    /// queued (SessionSummary.team_queued): those are one line, not bubbles.
+    static func queued(_ s: SessionSummary) -> (yours: [(Int, String)], team: Int) {
+        let team = Set(s.teamQueued.map(Int.init))
+        let yours = s.queued.enumerated().filter { !team.contains($0.offset) }.map { ($0.offset, $0.element) }
+        return (yours, s.queued.indices.filter(team.contains).count)
+    }
+}
+
+/// The team's own words where they came (§11.3): one faint line,
+/// "队伍内部 · N 条", that opens in place on them, in the secondary colour.
+struct TeamWordsLine: View {
+    let words: [String]
+    let open: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // As quiet as a work line; not .tertiary, which is for hints (ui-guidelines 4.4).
+            Button(action: onToggle) {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.3").foregroundStyle(.tertiary)
+                    Text("队伍内部 · \(words.count) 条")
+                    Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+                // The whole row, as the line is short (ui-guidelines 2.3).
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("队伍内部，\(words.count) 条")
+            .accessibilityHint(open ? "收起队伍的话" : "展开队伍的话")
+            .accessibilityAddTraits(.isButton)
+            if open {
+                HStack(alignment: .top, spacing: 12) {
+                    Capsule().fill(.separator).frame(width: 2)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(words.enumerated()), id: \.offset) { _, w in
+                            Text(w).font(.footnote).foregroundStyle(.secondary).lineLimit(30)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(.leading, 4)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Where the queue is: the team's queued messages as one faint line, not
+/// to be withdrawn (§11.3).
+struct TeamQueuedLine: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "person.3").foregroundStyle(.tertiary).accessibilityHidden(true)
+            Text("队伍内部 · \(count) 条排队")
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -215,6 +321,10 @@ struct EventView<T: View>: View {
     let event: TurnFold.Event
     let seenAt: Int64
     let open: Bool
+    /// The brief's goal: the title of an event the team started.
+    var goal = ""
+    /// The team's turn the hub counted as new progress, if any.
+    var teamNew = ""
     let onToggle: () -> Void
     @ViewBuilder let turn: (Turn) -> T
     @Environment(\.dynamicTypeSize) private var size
@@ -233,7 +343,7 @@ struct EventView<T: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(open ? TurnFold.title(event) : TurnFold.spoken(event, seenAt: seenAt))
+            .accessibilityLabel(open ? TurnFold.title(event, goal: goal) : TurnFold.spoken(event, seenAt: seenAt, goal: goal, teamNew: teamNew))
             .accessibilityHint(open ? "收起这件事" : "展开这件事")
             .accessibilityAddTraits(.isButton)
             if open {
@@ -245,7 +355,7 @@ struct EventView<T: View>: View {
     /// The title and the time beside it; the time under it at the larger
     /// accessibility sizes (3.4, 3.5).
     @ViewBuilder private var head: some View {
-        let title = Text(TurnFold.title(event)).font(.body.weight(.medium))
+        let title = Text(TurnFold.title(event, goal: goal)).font(.body.weight(.medium))
         let time = Text(spanText(event)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
         if size.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
@@ -261,7 +371,7 @@ struct EventView<T: View>: View {
     }
 
     @ViewBuilder private var lines: some View {
-        let o = TurnFold.outcomes(event, seenAt: seenAt)
+        let o = TurnFold.outcomes(event, seenAt: seenAt, teamNew: teamNew)
         ForEach(o.shown) { line in
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 mark(line.origin).frame(width: markWidth)
@@ -297,6 +407,7 @@ struct EventView<T: View>: View {
         case .task: Image(systemName: "timer").foregroundStyle(.tertiary)
         case .wakeup: Image(systemName: "alarm").foregroundStyle(.tertiary)
         case .onItsOwn: Image(systemName: "arrow.turn.down.right").foregroundStyle(.tertiary)
+        case .team: Image(systemName: "person.3").foregroundStyle(.tertiary)
         }
     }
 }
@@ -307,11 +418,12 @@ struct EventView<T: View>: View {
 struct EarlierConversation: View {
     let conversation: TurnFold.Conversation
     let open: Bool
+    var goal = ""
     let onToggle: () -> Void
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let first = conversation.events.first.map(TurnFold.title) ?? ""
+        let first = conversation.events.first.map { TurnFold.title($0, goal: goal) } ?? ""
         let n = conversation.events.count
         Button(action: onToggle) {
             // Cut in the middle: the count at its end stays (3.4).

@@ -683,6 +683,9 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 			return nil, forbidden("start sessions")
 		}
 		m := b.StartSession
+		// As from an app: team roles come from this hub's own team
+		// requests only, and teams do not reach over a link.
+		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
 		reply, err := h.forward(m.MachineId, m.EnvId, req, startTimeout)
 		if s := reply.GetSessionSummary(); s != nil && s.Ref != nil {
 			s.Ref.MachineId = m.MachineId

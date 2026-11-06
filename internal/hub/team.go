@@ -23,6 +23,8 @@ const (
 	defaultEscalateAfter = 10 * time.Minute
 	// A tab or pane title (TeamSpawn.title), in characters.
 	teamTitleMax = 12
+	// A keeper's task name, for its tab.
+	keeperTitle = "Keeper"
 	// How far up a parent chain the hub looks: a tree is three levels deep.
 	teamDepthMax = 8
 	// A leader that ran `bonfire team done` ends this long after its reply

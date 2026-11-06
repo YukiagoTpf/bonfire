@@ -198,6 +198,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		// Team roles come from the hub's own team requests only
 		// (docs/architecture.md §5.8), never from a device.
 		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
+		// A team member resumed keeps its place, from the hub's word.
+		h.mu.Lock()
+		h.resumedPlaceLocked(m)
+		h.mu.Unlock()
 		reply, err := h.forward(m.MachineId, m.EnvId, req, startTimeout)
 		if s := reply.GetSessionSummary(); s != nil && s.Ref != nil {
 			s.Ref.MachineId = m.MachineId

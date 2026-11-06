@@ -491,7 +491,7 @@ func (h *Hub) askKeeper(m *pb.AskKeeper) (*pb.KeeperReply, error) {
 	}
 	start := &pb.StartSession{
 		MachineId: m.MachineId, EnvId: m.EnvId, Cwd: m.Cwd, Prompt: m.Text, Attachments: m.Attachments,
-		Workspace: project, Role: pb.SessionRole_SESSION_ROLE_KEEPER, TaskTitle: "Keeper",
+		Workspace: project, Role: pb.SessionRole_SESSION_ROLE_KEEPER, TaskTitle: keeperTitle,
 	}
 	if last != nil {
 		if start.MachineId == "" {

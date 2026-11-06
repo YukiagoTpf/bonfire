@@ -531,13 +531,15 @@ private struct NamedImage: View {
     }
 }
 
-/// A file that is not an image: name, size; Quick Look on a tap.
+/// A file that is not an image: name, size; Quick Look on a tap, or the
+/// app's web page for HTML.
 struct FileCard: View {
     let file: Attachment
     @Environment(\.blobSource) private var source
     @State private var loading = false
     @State private var failed: String?
     @State private var preview: URL?
+    @State private var page: HTMLFile?
 
     var body: some View {
         Button(action: open) {
@@ -559,6 +561,7 @@ struct FileCard: View {
         .buttonStyle(.plain)
         .disabled(loading)
         .quickLookPreview($preview)
+        .sheet(item: $page) { HTMLPageView(file: $0) }
     }
 
     private func open() {
@@ -567,7 +570,12 @@ struct FileCard: View {
         failed = nil
         Task {
             do {
-                preview = try await Files.shared.file(source, file)
+                let u = try await Files.shared.file(source, file)
+                if isHTML(mime: file.mime, name: file.name) {
+                    page = HTMLFile(url: u, name: file.name.isEmpty ? u.lastPathComponent : file.name)
+                } else {
+                    preview = u
+                }
             } catch {
                 failed = plainReason(error) ?? "没打开，点一下重试"
             }
@@ -616,6 +624,7 @@ struct NamedFiles: View {
     @State private var loading: String?
     @State private var failed: [String: String] = [:]
     @State private var preview: URL?
+    @State private var page: HTMLFile?
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -642,6 +651,7 @@ struct NamedFiles: View {
         }
         .scrollIndicators(.hidden)
         .quickLookPreview($preview)
+        .sheet(item: $page) { HTMLPageView(file: $0) }
     }
 
     private func open(_ p: String) {
@@ -650,7 +660,13 @@ struct NamedFiles: View {
         failed[p] = nil
         Task {
             do {
-                preview = try await Files.shared.fetch(source, path: p)
+                let a = try await Files.shared.attachment(source, path: p)
+                let u = try await Files.shared.file(source, a)
+                if isHTML(mime: a.mime, name: a.name.isEmpty ? p : a.name) {
+                    page = HTMLFile(url: u, name: a.name.isEmpty ? u.lastPathComponent : a.name)
+                } else {
+                    preview = u
+                }
             } catch {
                 failed[p] = plainReason(error) ?? "没打开，点一下重试"
             }

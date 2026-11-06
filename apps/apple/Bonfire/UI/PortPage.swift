@@ -143,8 +143,12 @@ struct PortPageView: View {
     }
 }
 
-private final class WebHolder {
-    lazy var web = WKWebView()
+/// Keeps a page's web view across the view's updates; made on first use.
+final class WebHolder {
+    private let make: @MainActor () -> WKWebView
+    lazy var web = make()
+
+    init(_ make: @escaping @MainActor () -> WKWebView = { WKWebView() }) { self.make = make }
 }
 
 /// Opens a link to a port on the machine (http://localhost:5173/...) as
@@ -159,12 +163,14 @@ func portPage(_ url: URL) -> PortPage? {
     return PortPage(port: p, path: path)
 }
 
-private struct WebView: UIViewRepresentable {
+struct WebView: UIViewRepresentable {
     let web: WKWebView
     @Binding var title: String
     @Binding var loading: Bool
     @Binding var canGoBack: Bool
     let onFail: (String) -> Void
+    /// Whether a navigation goes ahead; all do without it.
+    var decide: ((WKNavigationAction) -> WKNavigationActionPolicy)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -197,6 +203,10 @@ private struct WebView: UIViewRepresentable {
                     MainActor.assumeIsolated { self?.parent.canGoBack = w.canGoBack }
                 },
             ]
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(parent.decide?(navigationAction) ?? .allow)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

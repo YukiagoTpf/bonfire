@@ -1344,6 +1344,7 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
   - 插件和看板（第 5.7 节，`protocol.md` 第 11.11 节）。
   - 第一次配置：一键装、`bonfire doctor`、App 里加电脑和设备（第 13.3 节，`protocol.md` 第 5.8、9.7 节，`deploy.md`）。
   - 会话改名、仓库头像、任务 emoji 和人设图（`protocol.md` 第 5.2–5.5 节）。
+  - 装 hub（2026-11-06）：一行装和 `firelink setup`、`proxy` 模式和 IP 证书（第 13.1、14.1 节）、发布签名（第 13.5、14.2 节）、hub 有新版时提示（第 14.1 节，`protocol.md` 第 3.6 节）。
 
 ## 17. 验证
 
@@ -1376,6 +1377,8 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | 16 | hub 串联走真的 tailcat，两台机器之间跑一次（第 11.2 节）。现在只用假的 tailcat 测过 | 公司 hub 能不能在外面看 |
 | 17 | iPad 真机：装 App，看分屏、台前调度下的布局（`m2.md` 第 5、7 步） | M2 收尾 |
 | 18 | 两个 App 接真的 hub 走一遍看板、添加电脑和设备、就绪清单。2026-11-06 只在模拟器上、对着演示数据看过（提交 75f19a2、e376e20 里写的没测到的） | 第一次配置、看板能不能算完成 |
+| 19 | 装 hub 走一遍真的（2026-11-06 只在临时容器里、用假的 systemctl、假的 Cloudflare API 和假的 ACME 测过）：空 VPS 上一行装；Cloudflare Tunnel（真的 cloudflared、systemd 的 credential）；Let's Encrypt 真签一张 IP 证书、6 天后续上；GitHub Actions 出第一个 Release、`firelink update -check` 从它拿到新版 | 首次安装能不能算完成 |
+| 20 | 签名的过渡：老 daemon 装上签名版以后，下一次只认签过名的（`deploy.md` 第 8.4 节） | 签名能不能算完成 |
 
 ## 18. 已定的决定
 
@@ -1408,6 +1411,9 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | 23 | 插件（2026-11-04） | 插件是本机配置里的外部程序，给机器多报一个环境，复用 WSL 环境 daemon 的协议。Bonfire 只管拉起、转发、把关（只认它自己的环境，本机策略先查）；数据和操作的逻辑都在插件里；不画插件自己的界面。下一个能力是看板，只给接 agent 平台的插件用（2026-11-06 做了） | 第 5.7 节，`protocol.md` 第 11.11 节 |
 | 24 | agent 怎么指挥 agent（2026-11-05） | Keeper、Leader、Worker 三级，都是 herdr 里真的 agent 进程，不用 subagent；用户只看 Keeper 和 Leader；`bonfire team` 经 daemon 到 hub；本机 `[team]` 限数目 | 第 5.8 节 |
 | 25 | 首页放什么（2026-11-05） | 列事不列会话：Keeper、等你、在跑的 Leader 的简报卡、新进展，其余收起；指挥台的瓦片墙、仪表条不要了 | 第 5.5 节，`layout.md` 第 11 节 |
+| 26 | 怎么装 hub（2026-11-06） | 服务器上一行装：脚本从 GitHub Release 下载、核对、验签，`firelink setup` 问几个问题。有 Cloudflare 上的域名默认直连 + DNS-01，Cloudflare Tunnel 是选项（hub 走 `proxy` 模式）；没域名先试 Let's Encrypt 的 IP 证书，80、443 用不了自动退回自签加指纹。trycloudflare（重启换地址）、Tailscale Serve（手机要开 VPN，和代理软件冲突）不用 | 第 13.1、14.1 节，`deploy.md` 第 1 节 |
+| 27 | 发的程序签不签名（2026-11-06） | 签：ed25519 签 `SHA256SUMS`，公钥编进程序；`firelink release`、daemon 自更新、`firelink update` 只认签过的。老 daemon 不认签名，照常能装上签名版，这就是过渡的路；先升 firelink 再发版 | 第 13.5、14.2 节，`deploy.md` 第 8 节 |
+| 28 | hub 自己怎么更新（2026-11-06） | 只提示：hub 每天查一次 Release，有新版就告诉 owner 的 App；换要人在服务器上运行 `firelink update` | 第 14.1 节 |
 
 更早定下的方向（对接 herdr TUI 而不是 herdr-core、双原生客户端、不做端到端加密、第一版的三种 agent、多 hub 等）已经写进前面各节。
 

@@ -542,6 +542,7 @@ P0 里的每一项 iOS 和 Android 一起做，界面各按各的平台（`archi
   - Agent 队伍：Keeper、Leader、Worker，`bonfire team`、`bonfire keeper`，每轮的简报，首页按 Keeper 和在跑的 Leader 列，首页规则（`architecture.md` 第 5.8 节，`layout.md` 第 11 节）；
   - 首次配置：一键装的脚本、`bonfire doctor` 和 App 电脑页的就绪清单、App 里「添加电脑」「添加设备」（`CreateInvite`，`deploy.md` 第 2 节）；
   - 「hub」在界面上叫 Firelink（`ui-guidelines.md` 第 11.8 节）。
+  - 装 hub（2026-11-06）：一行装、`firelink setup`（有域名直连或 Cloudflare Tunnel，没域名 IP 证书或自签）、发布签名、hub 有新版时 App 提示、`firelink update`（`deploy.md` 第 1、8 节）。
 
 - 开发者账号一通过，先做 M2 的 APNs 推送和真机部署（`m2.md` 第 6、7 步），同时把 iOS 的更新换成在哪都能装的方式。**2026-11-01 账号通过，当天做完**：推送、经 hub 的 Ad Hoc 发版，iPhone 上实测过；iPad 真机还没装。
 - 零碎的随时插进来：`ui-polish.md` 第 4 节的四个问题（2026-11-01 用户反馈：粗体没渲染、首页图标太大、图堆在最后、看图不能左右翻），用户定了插队，当天修好。同一天还清掉了两件：
@@ -565,4 +566,5 @@ P0 里的每一项 iOS 和 Android 一起做，界面各按各的平台（`archi
 | --- | --- |
 | 下一步 | M3：Telegram bot（`architecture.md` 第 10 节）；按钮和消息编辑频率的规矩一起做（`ui-research.md` R7） |
 | 等用户定 | `ui-research.md` 第 10 节没做的建议；界面第三批的 U6、U12、U13（`ui-polish.md` 第 2 节）；待办清单在 App 里显示在哪（第 3.6 节）；Codex 的计划模式入口和计划卡片（第 3.4、3.5 节）；没有网关的 Claude 订阅用户的额度（第 3.10 节）；`bonfire skill install`（第 4.4 节）；系统分享菜单、推送里的缩略图（第 4.3、4.4 节）；App 里断开传火链路的开关（上面）；普通 shell 窗格、命名 session（第 2.2 节） |
+| 另立一项 | App 的公开分发：TestFlight 或 App Store、公开的 APK（推送要中继）。现在 iOS 要自己的付费开发者账号、Android 要自己编，没有这些的人装不上 App。2026-11-06 用户定这次不做（首次安装那批只管 hub 和电脑，`deploy.md` 第 1 节） |
 | 等真机看 | iOS 小组件、灵动岛；Android 小组件、三星的「实时更新」样子（`m4.md`）；真 Codex 的审批卡片；真 tailcat 的传火；iOS 断连的修改（`ui-polish.md` F14，用一段时间再看记录）；iPad 真机（`m2.md` 第 7 步） |

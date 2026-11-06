@@ -16,6 +16,7 @@ agent 一直是 herdr 窗格里那个普通的交互式进程：手机上看到�
   - 首页列事不列会话：每个项目的 Keeper、等你的、在跑的 Leader 的简报卡；首页规则管自动归档。会话能改名、静音、归档，项目带仓库的头像。
 - **agent 队伍**：Keeper 拆事、开 Leader，Leader 开 Worker，都是 herdr 里真的 agent 进程。agent 用 `bonfire team` 指挥下级，你只看 Keeper 和 Leader；在 App 里或用 `bonfire keeper` 跟 Keeper 说话。
 - **插件**：本机配置里登记的外部程序，给电脑多报一个环境，比如把别的 agent 平台的对话接进来。可以带看板，在 App 里拖卡片。示例在 `examples/echo-plugin`。
+- **装 hub**：服务器上一行装，`firelink setup` 问几个问题：有 Cloudflare 上的域名就直连或走 Cloudflare Tunnel，没有就用 Let's Encrypt 的 IP 证书或自签。发的程序带 ed25519 签名，电脑只装签过名的更新；hub 有新版时 App 里提示。
 - **第一次配置**：App 里「添加电脑」给出一行安装命令（下载、配对、装成服务、`bonfire doctor` 自检），电脑的就绪清单显示在 App 里；「添加设备」给出二维码。
 - **推送**：Android 走 FCM，iOS 走 APNs，通知上能直接回答。
 - **系统集成**：Android 常驻通知、小组件、快捷设置磁贴；iOS 实时活动、小组件。代码做完，模拟器上看过一部分，还没上真机。

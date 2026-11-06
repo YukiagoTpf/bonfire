@@ -413,7 +413,7 @@ private fun NamedImage(path: String, height: Dp) {
     }
 }
 
-/** A file that is not an image: name, size; opens in the app that handles it. */
+/** A file that is not an image: name, size; opens in the app's page if HTML, else in the app that handles it. */
 @Composable
 fun FileCard(a: Attachment) {
     val src = LocalBlobSource.current
@@ -423,11 +423,15 @@ fun FileCard(a: Attachment) {
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<File?>(null) }
     fun open() {
         loading = true
         failed = null
         scope.launch {
-            failed = runCatching { openFile(context, Files.file(src!!, a), a.mime) }.exceptionOrNull()?.let { it.message ?: "打不开" }
+            failed = runCatching {
+                val f = Files.file(src!!, a)
+                if (isHtml(a.mime, a.name)) page = f else openFile(context, f, a.mime)
+            }.exceptionOrNull()?.let { it.message ?: "打不开" }
             loading = false
         }
     }
@@ -450,6 +454,7 @@ fun FileCard(a: Attachment) {
         }
     }
     if (playing && src != null) VideoPlayer(src, a, onOtherApp = { open() }) { playing = false }
+    page?.let { HtmlPageDialog(it) { page = null } }
 }
 
 /** Opens a fetched file in the app that handles its type (a PDF reader, a video it cannot play). */
@@ -474,6 +479,7 @@ fun NamedFiles(paths: List<String>) {
     var failed by remember { mutableStateOf(mapOf<String, String>()) }
     var viewing by remember { mutableStateOf<Attachment?>(null) }
     var playing by remember { mutableStateOf<Attachment?>(null) }
+    var page by remember { mutableStateOf<File?>(null) }
     val viewer = LocalImageViewer.current
     LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         items(paths, key = { it }) { path ->
@@ -489,6 +495,7 @@ fun NamedFiles(paths: List<String>) {
                                 when {
                                     a.mime.startsWith("image/") -> viewer?.invoke(listOf(a), 0) ?: run { viewing = a }
                                     a.mime.startsWith("video/") -> playing = a
+                                    isHtml(a.mime, a.name) -> page = Files.file(src, a)
                                     else -> openFile(context, Files.file(src, a), a.mime)
                                 }
                             }.onFailure { failed = failed + (path to (it.message ?: "打不开")) }
@@ -513,6 +520,7 @@ fun NamedFiles(paths: List<String>) {
         }
     }
     viewing?.let { ImageViewer(src, listOf(it), 0) { viewing = null } }
+    page?.let { HtmlPageDialog(it) { page = null } }
     playing?.let { v ->
         VideoPlayer(src, v, onOtherApp = { scope.launch { runCatching { openFile(context, Files.file(src, v), v.mime) } } }) { playing = null }
     }

@@ -64,6 +64,8 @@ enum DemoFleet {
                 $0.atMs = now - 4 * min
             }
             $0.contextTokens = 76_000; $0.contextWindow = 200_000
+            // A team's sessions start without permission prompts (docs/architecture.md §5.8).
+            $0.permissionMode = "bypassPermissions"
         }
         add("l23", .working, .running, project: "quiz-plugin", title: "Dedupe the question bank", goal: "#23 题库去重",
             now: "读完 issue，在比对两种去重办法", role: .leader, parent: quizKeeper, emoji: "🧹", at: 25) {
@@ -94,6 +96,7 @@ enum DemoFleet {
             // Queued while it works: a leader's report (the team's) and the user's.
             $0.queued = ["Leader「herdr 页签布局」：split 做完了，等你看", "做完记得把 layout.md 也改了"]
             $0.teamQueued = [0]
+            $0.permissionMode = "bypassPermissions"
         }
         add("lt", .working, .running, project: "bonfire", title: "Team page", goal: "bonfire 团队页",
             now: "协议加了 role 和 parent，在写 hub", role: .leader, parent: bfKeeper, emoji: "🪵", at: 60) {

@@ -138,7 +138,7 @@ struct SessionView: View {
                 let talks = TurnFold.conversations(shown)
                 let now = talks[talks.count - 1]
                 ForEach(talks.dropLast()) { c in
-                    EarlierConversation(conversation: c, open: openEarlier.contains(c.id), goal: goal) {
+                    EarlierConversation(conversation: c, open: openEarlier.contains(c.id), team: teamTitle) {
                         withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
                     }
                     if openEarlier.contains(c.id) {
@@ -429,13 +429,15 @@ struct SessionView: View {
         // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
         // Claude's queue shows in its transcript and can be worked from here.
         // The team's are one line, not the user's to withdraw (§11.3).
-        let queued = summary.map(TurnFold.queued) ?? (yours: [], team: 0)
-        ForEach(queued.yours, id: \.0) { q in
+        let queued = summary.map(TurnFold.queued) ?? (yours: [], team: 0, teamAt: 0)
+        ForEach(Array(queued.yours.enumerated()), id: \.element.0) { n, q in
+            // The team's line where its first one is in the queue.
+            if n == queued.teamAt && queued.team > 0 { TeamQueuedLine(count: queued.team).transition(.opacity) }
             Bubble(text: q.1, note: "排队中", systemImage: "clock")
                 .contextMenu { queueMenu(q.0, q.1) }
                 .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
         }
-        if queued.team > 0 {
+        if queued.team > 0 && queued.teamAt == queued.yours.count {
             TeamQueuedLine(count: queued.team)
                 .transition(.opacity)
         }
@@ -463,14 +465,21 @@ struct SessionView: View {
     private func event(_ e: TurnFold.Event, current: TurnFold.Conversation?, live: Bool) -> some View {
         let open = TurnFold.isOpen(e, in: current, manual: manual)
         let team = TurnFold.teamWords(e)
-        return EventView(event: e, seenAt: seenAt, open: open, goal: goal, teamNew: teamNew,
+        return EventView(event: e, seenAt: seenAt, open: open, team: teamTitle, teamNew: teamNew,
                          onToggle: { withAnimation(.snappy) { manual[e.id] = !open } }) { t in
             turnView(t, live: live, teamWords: team[t.turnID] ?? [])
         }
     }
 
-    /// The brief's goal alone: an event the team started goes by it (§11.3).
-    private var goal: String { summary?.brief.goal ?? "" }
+    /// An event the team started goes by who passed the task down; the
+    /// brief above has the goal (§11.3, ui-guidelines 0.4).
+    private var teamTitle: String {
+        switch summary?.role {
+        case .leader: "Keeper 派的任务"
+        case .worker: "Leader 派的任务"
+        default: ""
+        }
+    }
 
     /// The team's turn the hub counted as new progress (a leader done,
     /// docs/protocol.md §11.12): the last, while the session is 新进展.

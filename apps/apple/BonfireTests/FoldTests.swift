@@ -178,7 +178,7 @@ struct FoldTests {
     @Test func theTeamsTurnsGoWithTheEvent() {
         #expect(TurnFold.origin(turn("a", "Worker「x」问", team: true)) == .team)
         // A leader's first turn is the task passed down: an event of its
-        // own, by the brief's goal, else what came of it.
+        // own, by who passed it, else what came of it.
         let talks = TurnFold.conversations([
             turn("task", "Keeper 派的任务：做 #22", digest: "拆成 4 件", team: true),
             turn("q", "Worker「查兼容」问港股", digest: "转给你", team: true),
@@ -186,11 +186,11 @@ struct FoldTests {
         ])
         #expect(talks[0].events.map { $0.turns.map(\.turnID) } == [["task", "q"], ["u", "r", "t"]])
         let first = talks[0].events[0]
-        #expect(TurnFold.title(first, goal: " #22 日股题型 ") == "#22 日股题型")
+        #expect(TurnFold.title(first, team: "Keeper 派的任务") == "Keeper 派的任务")
         #expect(TurnFold.title(first) == "拆成 4 件")
         #expect(TurnFold.title(TurnFold.Event(turns: [turn("x", "do it", team: true)])) == "队伍内部")
         // The user's events keep their own titles.
-        #expect(TurnFold.title(talks[0].events[1], goal: "#22 日股题型") == "港股先不做")
+        #expect(TurnFold.title(talks[0].events[1], team: "Keeper 派的任务") == "港股先不做")
     }
 
     @Test func theTeamsLinesSayWhatCameNotTheWords() {
@@ -234,6 +234,10 @@ struct FoldTests {
         #expect(q.yours.map(\.0) == [1])
         #expect(q.yours.map(\.1) == ["yours"])
         #expect(q.team == 2)
+        // The team's line before the user's, as its first came first.
+        #expect(q.teamAt == 0)
+        s.teamQueued = [2]
+        #expect(TurnFold.queued(s).teamAt == 2)
         s.teamQueued = []
         #expect(TurnFold.queued(s).yours.map(\.0) == [0, 1, 2])
         #expect(TurnFold.queued(s).team == 0)
@@ -242,7 +246,7 @@ struct FoldTests {
     @Test func theDemoTeamsHaveTheirOwnWords() {
         let leader = TurnFold.conversations(DemoFleet.turns("my-mac/native/claude:l22"))[0]
         #expect(leader.events.map { $0.turns.map(\.turnID) } == [["t1", "t2", "t3"], ["t4", "t5"]])
-        #expect(TurnFold.title(leader.events[0], goal: "#22 日股题型") == "#22 日股题型")
+        #expect(TurnFold.title(leader.events[0]) == "拆成 4 件，开了 4 个 Worker")
         #expect(TurnFold.teamWords(leader.events[0])["t1"]?.count == 3)
         let keeper = TurnFold.conversations(DemoFleet.turns("my-mac/native/claude:kb"))[0]
         #expect(keeper.events.map { $0.turns.map(\.turnID) } == [["t1", "t2", "t3"], ["t4"]])

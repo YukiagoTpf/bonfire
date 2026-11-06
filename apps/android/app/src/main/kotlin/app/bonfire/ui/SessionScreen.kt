@@ -503,7 +503,7 @@ fun SessionScreen(
                     // Newest at the bottom: the first card is above the later ones, under 窗格里新建了会话.
                     scope.launch { listState.animateScrollToItem((if (continued != null) 1 else 0) + cards.size - 1) }
                 },
-                modifier = m,
+                modifier = m, hubs = hubs,
             )
         }
         val teamPane: @Composable (Modifier) -> Unit = { m ->

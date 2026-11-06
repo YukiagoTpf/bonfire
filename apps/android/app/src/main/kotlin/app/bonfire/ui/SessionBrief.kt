@@ -62,6 +62,7 @@ import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.text
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.Hubs
 import app.bonfire.data.Placed
 import app.bonfire.data.attention
 import app.bonfire.data.goal
@@ -90,7 +91,7 @@ import bonfire.v1.Turn
 @Composable
 fun BriefHeader(
     p: Placed, ask: Interaction?, own: Interaction?, agent: String, onAnswer: suspend (Interaction, Resolution) -> String?,
-    onSeeBelow: (() -> Unit)?, modifier: Modifier = Modifier,
+    onSeeBelow: (() -> Unit)?, modifier: Modifier = Modifier, hubs: Hubs? = null,
 ) {
     val pal = palette
     val waits = p.waitsOnYou
@@ -118,6 +119,8 @@ fun BriefHeader(
                 }
             }
         }
+        // The files the question came with, as on its home card.
+        if (waits && hubs != null) EscalationFiles(hubs, p)
         // The question passed up: answered here, not on the worker's page.
         if (ask != null) Box(Modifier.padding(top = Space.s)) { InteractionPanel(ask, agent) { r -> onAnswer(ask, r) } }
     }

@@ -62,6 +62,8 @@
 | 接管终端、交还终端 | `keyboard`、`keyboard.chevron.compact.down` | `Keyboard`、`KeyboardHide` |
 | Ctrl 锁定 | `lock.fill` | `Lock` |
 | 后台任务 | `timer` | `Timelapse` |
+| 定时唤醒（2026-11-06） | `alarm` | `Alarm` |
+| agent 自己接着做（会话页按事分组的结果行） | `arrow.turn.down.right` | `SubdirectoryArrowRight` |
 | 子 agent | `person.2` | `SmartToy` |
 | 监视任务 | `dot.radiowaves.left.and.right` | `Sensors` |
 | 只读模式 | `eye` | `Visibility` |

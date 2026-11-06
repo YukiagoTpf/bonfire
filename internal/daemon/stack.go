@@ -81,6 +81,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.env.KeepLaunches(filepath.Join(home, "launched-panes.json"))
 	s.ix = NewInteractions(s.env, adapters, log)
 	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
+	s.ix.knownLaunch = s.actions.knownLaunch
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
 	s.asks = NewAskCards(s.env, s.actions, log)
 	s.live = NewLiveTails(s.env, log)

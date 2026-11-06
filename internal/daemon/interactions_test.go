@@ -34,11 +34,16 @@ type hookRig struct {
 	ctx  context.Context
 }
 
+const rigLaunch = "launch-1"
+
 func newHookRig(t *testing.T) *hookRig {
 	t.Helper()
 	cfg, _, _ := claudeSetup(t, 0)
 	env, host, ctx := newTestEnv(t, cfg)
 	ix := NewInteractions(env, []agent.Adapter{&claude.Adapter{ConfigDir: cfg}}, nil)
+	// The hook runs as an agent Bonfire started (docs/protocol.md §12.2).
+	t.Setenv("BONFIRE_LAUNCH", rigLaunch)
+	ix.knownLaunch = func(tok string) bool { return tok == rigLaunch }
 	dir, err := os.MkdirTemp("", "bf") // short path for the socket
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +190,7 @@ func TestHookProcessGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeJSON(c, HookRequest{Kind: "hook", Agent: "claude", Event: "PreToolUse", Attempt: "a1", Input: json.RawMessage(hookAsk)})
+	writeJSON(c, HookRequest{Kind: "hook", Agent: "claude", Event: "PreToolUse", Launch: rigLaunch, Attempt: "a1", Input: json.RawMessage(hookAsk)})
 	var ix *pb.Interaction
 	waitFor(t, "interaction opened", func() bool { ix = openedIx(up); return ix != nil })
 	c.Close() // Esc in Claude kills the hook
@@ -213,5 +218,36 @@ func TestReconnectAnnouncesOpenInteractions(t *testing.T) {
 	r.ix.Resolve(r.ctx, ix.Id, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
 	if got := waitHook(t, ch); got.out != "" {
 		t.Fatalf("hand back must print nothing, got %q", got.out)
+	}
+}
+
+// A hook without a launch token Bonfire gave out (an agent started outside
+// Bonfire, or by a daemon that did not keep its tokens) passes through:
+// the terminal asks, no card opens.
+func TestHookUnknownLaunchPassesThrough(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	r.ix.SetUplink(r.ctx, up)
+	for _, tok := range []string{"", "forged"} {
+		t.Setenv("BONFIRE_LAUNCH", tok)
+		res := waitHook(t, r.runHook("PreToolUse", hookAsk))
+		if res.code != 0 || res.out != "" {
+			t.Fatalf("token %q: got %+v, want a silent pass", tok, res)
+		}
+	}
+	if openedIx(up) != nil {
+		t.Fatal("no card may open for an unknown launch")
+	}
+}
+
+// The daemon knows the tokens it put into the agents it started, also
+// after a restart (team.json).
+func TestKnownLaunch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "team.json")
+	a := &Actions{team: loadTeamState(path)}
+	a.team.started("tok", "w1:p1", nil)
+	b := &Actions{team: loadTeamState(path)}
+	if !b.knownLaunch("tok") || b.knownLaunch("other") || b.knownLaunch("") {
+		t.Fatal("knownLaunch")
 	}
 }

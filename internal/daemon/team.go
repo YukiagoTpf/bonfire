@@ -121,6 +121,11 @@ func (t *teamState) launchPane(token string) string {
 	return t.Launches[token]
 }
 
+// knownLaunch tells whether this daemon started an agent with the token.
+func (a *Actions) knownLaunch(token string) bool {
+	return token != "" && a.team.launchPane(token) != ""
+}
+
 func (t *teamState) pane(id string) (teamPane, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

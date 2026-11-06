@@ -54,6 +54,11 @@ type Interactions struct {
 	log      *slog.Logger
 	wait     time.Duration
 
+	// knownLaunch tells whether a BONFIRE_LAUNCH is one this daemon gave
+	// an agent it started; hooks of anything else pass through. Nil knows
+	// none.
+	knownLaunch func(token string) bool
+
 	mu      sync.Mutex
 	uplink  Uplink
 	pending map[string]*pendingIx
@@ -109,6 +114,11 @@ func closed(envID, id string, reason pb.InteractionCloseReason) *pb.Envelope {
 // HandleHook serves one hook call. ctx ends when the hook process goes away
 // (for example when the user presses Esc and the agent kills it).
 func (m *Interactions) HandleHook(ctx context.Context, req *HookRequest) HookResponse {
+	if req.Launch == "" || m.knownLaunch == nil || !m.knownLaunch(req.Launch) {
+		// Not an agent Bonfire started (docs/protocol.md §12.2).
+		m.log.Debug("hook from an unknown launch", "agent", req.Agent, "event", req.Event, "pane", req.Pane)
+		return passthrough
+	}
 	ad := m.adapters[req.Agent]
 	if ad == nil {
 		return passthrough

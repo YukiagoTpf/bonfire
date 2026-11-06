@@ -1660,7 +1660,10 @@ daemon 启动 agent 时：
 
 - **连不上就放行**：连不上 daemon、daemon 连不上 hub，或者当前没有任何一端能回答时，hook 立刻以 0 退出、什么都不输出。agent 照常显示自己的终端对话框，就像没装 Bonfire。
 - **重启不丢**：已经连上 daemon、还在等回答时 daemon 断了，hook 每秒重连一次，带同一个 `attempt` 重发（`resume: true`），最多重试 2 分钟。
-- `launch_token` 对不上（不是 Bonfire 启动的进程）：daemon 直接回空输出。
+- `launch_token` 缺了或对不上（不是这台 daemon 启动的进程）：daemon 直接回空输出、以 0 退出，不开卡片，agent 照常显示自己的终端对话框。
+  - daemon 认的 token 记在 `~/.bonfire/team.json` 的 `launches`（token → 窗格），每次启动 agent 都记，daemon 重启不丢；窗格关了才删。
+  - 只认 token，不比对 `pane`：hook 带来的窗格 id 只用来找会话。
+  - 兼容：记 `launches` 之前的 daemon 启动的、还在跑的 agent，token 不在表里，从这一版起它们的对话框只在电脑上答，手机上不出卡片。在 Bonfire 里结束这个会话再恢复（daemon 会给新进程一个记下来的 token）就好了。
 
 ### 12.3 命令行
 

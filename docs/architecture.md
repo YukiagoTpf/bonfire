@@ -1128,6 +1128,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
 ### 14.1 firelink
 
 - **形式**：Linux 上一个二进制，用 systemd 跑，用专门的系统用户。
+- **安装**（2026-11-06）：一行 `curl … install.sh | sh` 下载、验签，再运行 `firelink setup`：问 hub 的名字、有没有 Cloudflare 上的域名（有：直连或 Tunnel，用 API 建 DNS 记录、tunnel；没有：公网 IP 先试 IP 证书、不行自签，或只在局域网），写配置、发布随带的 bonfire、启动、打第一台设备的二维码。外部动作都走可注入的接口，测试不连真的 Cloudflare 和 systemd（`cmd/firelink/setup*.go`、`internal/cloudflare`，`deploy.md` 第 1.1、1.2 节）。
 - **文件位置**：配置在 `/etc/firelink/config.toml`，数据在 `/var/lib/firelink/`。
 - **端口**：可配置。443 被别的服务占了就用别的端口，比如 8443。以后也可以让占着 443 的服务按 SNI 转过来。
   - IP 证书签发、续期时还要临时用 80 或 443，systemd 里要给 `CAP_NET_BIND_SERVICE`（`deploy.md` 第 1.5 节）。

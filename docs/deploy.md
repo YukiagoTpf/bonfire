@@ -4,45 +4,93 @@
 
 ## 1. firelink（hub）
 
-一台有公网 IP 的 Linux 服务器，1 核 2 GB 内存就够。
+一台 Linux 服务器（systemd，amd64 或 arm64），1 核 2 GB 内存就够。从外面连要有公网 IP，没有的话用 Cloudflare Tunnel（第 1.2 节）。
 
-### 1.1 准备
+### 1.1 一行装
 
-- **域名**：一条 A 记录指向服务器。
-- **端口**：任选一个空闲端口。443 被占了就用 8443 之类。防火墙放行这个端口。
-- **证书**（二选一）：
-  - **ACME**（推荐）：用 Cloudflare 的 DNS-01 签 Let's Encrypt 证书，不需要 80、443 端口。要一个 Cloudflare API token，权限是这个域名所在 zone 的「DNS 编辑」。
-  - **证书文件**：自己签好放到服务器上。文件变了 hub 会自动重新加载。
-
-### 1.2 安装
-
-在本机交叉编译，传到服务器：
+服务器上用 root 运行：
 
 ```sh
-make build-linux     # bin/linux-amd64/、bin/linux-arm64/
-scp bin/linux-amd64/firelink deploy/firelink/firelink.service deploy/firelink/config.example.toml server:/tmp/
+curl -fsSL https://github.com/YukiagoTpf/bonfire/releases/latest/download/install.sh | sh
 ```
 
-在服务器上（root）：
+- 脚本下载最新的发布：hub 的程序和给各平台电脑的 bonfire。核对 sha256、验签（第 8 节）以后把程序装到 `/usr/local/bin/firelink`，再运行 `firelink setup`。
+- `firelink setup` 问几个问题（第 1.2 节），然后建用户和目录、写配置、发布 bonfire、启动 hub，最后在终端里打出手机配对的二维码。App 扫码后会带你添加第一台电脑（第 2 节）。
+- 已经装过的机器再运行这一行：换新程序、发布新的 bonfire、重启，不再问问题。
+- 手动一步步装（自己编译、不用脚本）见文件末尾的「附录：手动装 hub」。
+
+先准备好：
+
+- **有域名**：域名要托管在 Cloudflare，再建一个 API token（下面）。
+- **防火墙**：直连时放行 hub 的端口（默认 8443）；用 IP 证书时 80 或 443 也要能从外面连到。云厂商的安全组也要放行。用 Tunnel 不用开入站端口。
+
+**建 Cloudflare API token**：
+
+1. Cloudflare 后台：右上角头像 › My Profile › API Tokens › Create Token。
+2. 模板选「Edit zone DNS」，它带着 `Zone · DNS · Edit`。
+3. 要用 Tunnel：Permissions 里「+ Add more」，加一行 `Account · Cloudflare Tunnel · Edit`。
+4. Zone Resources：Include › Specific zone › 选 hub 用的域名。加了 Tunnel 权限的，Account Resources 选这个域名所在的账号。
+5. Continue to summary › Create Token，复制。token 只显示这一次。
+
+| 用法 | 要的权限 | token 留不留在服务器上 |
+| --- | --- | --- |
+| 直连（默认） | `Zone · DNS · Edit` | 留：`/etc/firelink/cloudflare-token`（640，root:firelink），hub 续证书要用。别给它别的权限 |
+| Cloudflare Tunnel | `Zone · DNS · Edit` 和 `Account · Cloudflare Tunnel · Edit` | 不留：`setup` 用完就丢。之后可以在后台删掉这个 token，以后重新配置时再建一个 |
+
+- 权限不够、token 不对，`setup` 会说缺哪一项、为什么不认。
+- 在 `setup` 里贴 token 时不回显。不想手贴就写进一个文件，用 `-cloudflare-token-file`，或者设环境变量 `CLOUDFLARE_API_TOKEN`。
+
+### 1.2 `firelink setup` 问什么、做什么
+
+问题按顺序，方括号里是默认值，直接回车就用它。每个问题都有对应的参数；加 `-y` 就一个都不问，取参数和默认值（适合脚本）。
+
+| 问题 | 什么时候问 | 默认 | 参数 |
+| --- | --- | --- | --- |
+| `Keep it or set it up anew?` | 配置已经在了 | 保持：只发布、重启 | `-reconfigure` 重新配置 |
+| `Hub name, shown in the apps` | 都问 | 机器名 | `-name` |
+| `Is there a domain on Cloudflare for this hub?` | 都问 | 否；给了 token 时是 | `-access direct\|tunnel` 答是，`-access ip\|lan` 答否 |
+| `Cloudflare API token (not shown)` | 有域名 | 无，错了能再输两次 | `-cloudflare-token-file`、`CLOUDFLARE_API_TOKEN` |
+| `Which domain?` | token 能管好几个域名 | 第一个 | `-zone` |
+| `Name for the hub in example.com` | 有域名 | `bonfire`，`@` 是域名本身 | `-subdomain` |
+| `How do apps reach bonfire.example.com?` | 有域名 | 1：直连 | `-access direct\|tunnel` |
+| `Use it only inside a local network?` | 没域名 | 否 | `-access lan` |
+| `Address computers and phones reach this server at` | 只在局域网 | 本机的内网地址 | `-ip` |
+| `Port for the hub` | 除了 Tunnel | 8443；重新配置时是原来的 | `-port` |
+
+- 公网 IPv4 自己查（`https://1.1.1.1/cdn-cgi/trace`，`-ip-url` 能换），查不到才问；`-ip` 直接给。
+- 端口被别的程序占着会再问一次（`-y` 时报错）。
+- 别的参数：`-dist <目录>`（`install.sh` 给的；用里面的 unit 和配置样例，发布里面的 bonfire）、`-device <名字>`（第一台设备的名字，默认 `phone`）、`-replace-dns`（见下面）、`-email`（Let's Encrypt 的联系地址）、`-acme-ca`（换 ACME 服务，比如试用时的 Let's Encrypt staging）。`firelink setup -h` 列出全部。
+
+**四种结果**：
+
+| 选的 | `setup` 做的 | 配置里 |
+| --- | --- | --- |
+| 有域名，直连 | 查公网 IPv4；建 A 记录 `bonfire.example.com` → 这个 IP（不开 Cloudflare 代理），有就改；存 token | `url = "https://bonfire.example.com:8443"`，`tls.mode = "acme"`（DNS-01）。要放行端口 |
+| 有域名，Tunnel | 用 API 建 tunnel `firelink-bonfire-example-com`（已经有就用它）；路由 `bonfire.example.com` → `http://127.0.0.1:8443`，最后一条 404；CNAME 指到 tunnel（开代理）；装 cloudflared；装成服务 `firelink-tunnel` | `url = "https://bonfire.example.com"`，`listen = "127.0.0.1:8443"`，`tls.mode = "proxy"`。不用开入站端口 |
+| 没域名，公网 | 查公网 IP。80 或 443 空着（hub 自己用 443 时只看 80）就以 root 向 Let's Encrypt 试签一张 IP 证书，最多等 2 分钟 | 签下来：`tls.mode = "acme"`、`domains = ["203.0.113.7"]`、`challenge`、`profile = "shortlived"`。签不下来或 80、443 都被占：自动用自签（`tls.mode = "self"`），说原因 |
+| 没域名，局域网 | 不碰网络 | `url = "https://10.0.0.5:8443"`，`tls.mode = "self"` |
+
+- **IP 证书**：6 天有效，hub 大约 3 天续一次，每次都要用 80（或 443）一小会儿，所以这个端口要一直能从外面连到。`setup` 给 hub 加了绑低端口的权限：`/etc/systemd/system/firelink.service.d/setup-bind.conf`。hub 用 1024 以下的端口时也加这个。详见第 1.5 节。
+- **自签**：配对的码和二维码里带证书指纹，App 只认这张证书。iPhone 上 App 里的更新可能用不了（第 1.5 节），`setup` 会提醒。
+- **cloudflared**：Debian、Ubuntu 用 Cloudflare 的 apt 源（`pkg.cloudflare.com`，跟着 `apt upgrade` 更新）；别的系统从 cloudflared 的 GitHub Release 下载单个程序到 `/usr/local/bin/cloudflared`，不会自己更新，重跑 `setup` 或手动换。要 2025.4.0 以后的版本：tunnel 的 token 存在 `/etc/firelink/tunnel-token`（600，只有 root 能读），经 systemd 的 credential 交给 cloudflared（`--token-file`），不出现在命令行和 unit 文件里。
+- **DNS 记录冲突**：这个名字上已经有别的记录挡着（比如从直连改成 Tunnel 时原来的 A 记录、反过来的 CNAME），`setup` 先问要不要换掉，默认不换；`-y` 时要加 `-replace-dns` 才换。同一个名字上有两条 A 记录时不动，让你自己删。
+
+问完以后：
+
+1. 写 `/etc/firelink/config.toml`（640，root:firelink）。第一次从 `config.example.toml` 改，只动 `name`、`listen`、`url` 和 `[tls]`，别的注释都在。重新配置时推送、串联这些设置照旧，原来的存成 `config.toml.old`。
+2. 清掉上一次留下、这一次用不着的：直连的 token 文件、`firelink-tunnel` 服务、绑低端口的 drop-in。Cloudflare 上的 tunnel 不删，`setup` 提醒你去后台删。
+3. 以 firelink 用户 `firelink init`、`firelink release <dist>`（有 `-dist` 时）。发布失败（比如没签名）不中断 `setup`，只提醒：hub 照样能用，电脑的一键装要等发布成功。
+4. `systemctl daemon-reload`、`enable firelink`、`restart firelink`。
+5. 在本机连 hub 的 `/v1/health`（自签的按指纹连）：一般 30 秒内，第一次签证书最多等 3 分钟。起不来就打出最后 30 行日志、退出。再从外面的地址试一次，连不上只提醒（多半是防火墙、安全组）。
+6. 打第一台设备的配对二维码（`firelink kindle device phone`），10 分钟内有效。过期了用 `fl kindle device phone`（第 1.4 节）再要一个。
+
+- 再运行 `firelink setup`：问「保持」还是「重新配置」，默认保持，只发布、重启，不打二维码。要换方式（比如直连换 Tunnel）就选重新配置。
+- 无人值守：一行装后面加 `sh -s --`，参数传给 `setup`；没有终端时（比如脚本里）必须带 `-y`。
 
 ```sh
-install -m 755 /tmp/firelink /usr/local/bin/firelink
-useradd --system --home /var/lib/firelink --shell /usr/sbin/nologin firelink
-install -d -m 750 -o root -g firelink /etc/firelink
-install -m 640 -o root -g firelink /tmp/config.example.toml /etc/firelink/config.toml
-# 编辑 /etc/firelink/config.toml：name、listen、url、tls
-
-# ACME 用的 Cloudflare token，只给 firelink 读
-install -m 640 -o root -g firelink /dev/null /etc/firelink/cloudflare-token
-# 把 token 写进去（一行），别留在 shell 历史里
-
-install -m 644 /tmp/firelink.service /etc/systemd/system/firelink.service
-systemctl daemon-reload
-install -d -m 700 -o firelink -g firelink /var/lib/firelink
-sudo -u firelink firelink init -config /etc/firelink/config.toml
-systemctl enable --now firelink
-journalctl -u firelink -f        # 第一次启动会签证书，约 15 秒
-curl https://hub.example.com:8443/v1/health   # {"ok":true}
+curl -fsSL https://github.com/YukiagoTpf/bonfire/releases/latest/download/install.sh | sh -s -- -y -access direct -zone example.com -cloudflare-token-file /root/cf-token
+curl -fsSL https://github.com/YukiagoTpf/bonfire/releases/latest/download/install.sh | sh -s -- -y -access lan -ip 10.0.0.5
+sudo firelink setup -y -reconfigure -access ip    # 装好以后单独运行
 ```
 
 ### 1.3 推送（可选）
@@ -219,7 +267,7 @@ mode = "proxy"
 - 客户端的地址（限频、日志用）从 `client_ip_header` 读，只认本机来的连接。
 - `tls` 下别的键（`domains`、`cloudflare_token_file` 等）不用写。
 
-Cloudflare Tunnel，手动配（`firelink setup` 选 Tunnel 时用 API 做这几步，第 1.1 节）：
+Cloudflare Tunnel，手动配（`firelink setup` 选 Tunnel 时用 API 做这几步，第 1.2 节）：
 
 1. 域名托管在 Cloudflare。后台「Networking › Tunnels」建一个 tunnel，按页面给的命令在服务器上装 cloudflared（`cloudflared service install <token>`）。
 2. 给这个 tunnel 加一条 Published application route：子域名 `hub`、域名 `example.com`、Service `http://127.0.0.1:8443`。写 `127.0.0.1`，别写 `localhost`。
@@ -803,3 +851,46 @@ systemctl edit firelink
   - hub 把旧的签名版当新版发：daemon 只看 hub 说的 build 号；
   - 一键装电脑的脚本（App 里「添加电脑」给的那行，`architecture.md` 第 13.3 节）只核 hub 给的 sha256、不验签：第一次装信任的是 hub，装上以后的更新才验签；
   - hub 本来就能往 agent 里打字（`architecture.md` 第 13.5 节）。签名防的是借更新换程序，不是 hub 本身。
+
+## 附录：手动装 hub
+
+不用 `install.sh`、`firelink setup`，自己编译、一步步装。第 1.1、1.2 节的一行装做的就是这些。
+
+### 准备
+
+- **域名**：一条 A 记录指向服务器。
+- **端口**：任选一个空闲端口。443 被占了就用 8443 之类。防火墙放行这个端口。
+- **证书**（二选一）：
+  - **ACME**（推荐）：用 Cloudflare 的 DNS-01 签 Let's Encrypt 证书，不需要 80、443 端口。要一个 Cloudflare API token，权限是这个域名所在 zone 的「DNS 编辑」。
+  - **证书文件**：自己签好放到服务器上。文件变了 hub 会自动重新加载。
+
+### 安装
+
+在本机交叉编译，传到服务器：
+
+```sh
+make build-linux     # bin/linux-amd64/、bin/linux-arm64/
+scp bin/linux-amd64/firelink deploy/firelink/firelink.service deploy/firelink/config.example.toml server:/tmp/
+```
+
+在服务器上（root）：
+
+```sh
+install -m 755 /tmp/firelink /usr/local/bin/firelink
+useradd --system --home /var/lib/firelink --shell /usr/sbin/nologin firelink
+install -d -m 750 -o root -g firelink /etc/firelink
+install -m 640 -o root -g firelink /tmp/config.example.toml /etc/firelink/config.toml
+# 编辑 /etc/firelink/config.toml：name、listen、url、tls
+
+# ACME 用的 Cloudflare token，只给 firelink 读
+install -m 640 -o root -g firelink /dev/null /etc/firelink/cloudflare-token
+# 把 token 写进去（一行），别留在 shell 历史里
+
+install -m 644 /tmp/firelink.service /etc/systemd/system/firelink.service
+systemctl daemon-reload
+install -d -m 700 -o firelink -g firelink /var/lib/firelink
+sudo -u firelink firelink init -config /etc/firelink/config.toml
+systemctl enable --now firelink
+journalctl -u firelink -f        # 第一次启动会签证书，约 15 秒
+curl https://hub.example.com:8443/v1/health   # {"ok":true}
+```

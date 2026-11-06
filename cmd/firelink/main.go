@@ -27,6 +27,7 @@ import (
 )
 
 const usage = `usage:
+  firelink setup [-dist <dir>] [-y] ...            set this server up as a hub, as root (firelink setup -h)
   firelink init [-name <hub name>]                 create the database
   firelink serve                                   run the hub
   firelink kindle machine <name>                   pairing code for a machine
@@ -64,6 +65,8 @@ func main() {
 	case "version":
 		fmt.Println("firelink", version.Version)
 		return
+	case "setup":
+		err = setupCmd(args)
 	case "init":
 		err = initCmd(args)
 	case "serve":

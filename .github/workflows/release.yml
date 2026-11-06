@@ -1,7 +1,7 @@
 # A release on GitHub: `make dist` signed with the release key
-# (docs/deploy.md §8), a provenance attestation for every file, and
-# install.sh for the hub. Runs for a pushed dist-* tag, or by hand, which
-# tags the commit dist-<build>.
+# (docs/deploy.md §8), a provenance attestation for every file (public
+# repositories only), and install.sh for the hub. Runs for a pushed
+# dist-* tag, or by hand, which tags the commit dist-<build>.
 #
 # Needs the secret BONFIRE_RELEASE_SIGNING_KEY: the PEM of the private
 # key whose public key the programs have built in. A fork with its own key
@@ -61,7 +61,10 @@ jobs:
           rm -f "$key"
           test -s "dist/$TAG/SHA256SUMS.sig"
 
-      - uses: actions/attest@v4
+      # GitHub keeps attestations for public repositories only; on a
+      # private one the step fails, so the release goes out without them.
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest@v4
         with:
           subject-path: |
             dist/${{ steps.name.outputs.tag }}/*

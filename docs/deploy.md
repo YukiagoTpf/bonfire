@@ -806,7 +806,7 @@ systemctl edit firelink
   sha256sum -c --ignore-missing SHA256SUMS
   ```
 
-- GitHub 上的 Release 每个文件还有 CI 出的证明：`gh attestation verify <文件> -R YukiagoTpf/bonfire`。没有 OpenSSL 3 时用这个。
+- 仓库公开以后，GitHub 上的 Release 每个文件还有 CI 出的证明：`gh attestation verify <文件> -R YukiagoTpf/bonfire`。没有 OpenSSL 3 时用这个。私有仓库 GitHub 不给存证明，CI 跳过这一步。
 
 ### 8.2 钥匙
 
@@ -826,7 +826,7 @@ systemctl edit firelink
 - 单独签、验：`go run ./tools/releasekey sign <私钥> <dist 目录>`、`go run ./tools/releasekey verify <dist 目录>`。
 - CI（`.github/workflows/release.yml`）：
   - 打 `dist-*` 标签，或者在 Actions 里手动运行（标签自动是 `dist-<build 号>`）；
-  - `make test` → 用 secret 签名的 `make dist` → 给每个文件出证明（`actions/attest`）→ `gh release create`，带 dist 的全部文件和 `install.sh`；
+  - `make test` → 用 secret 签名的 `make dist` → 给每个文件出证明（`actions/attest`，只在公开仓库；私有时跳过，Release 照发）→ `gh release create`，带 dist 的全部文件和 `install.sh`；
   - 不标 prerelease：`releases/latest/download` 只认正式版，一行装从那里下载。
 - 平时的检查：`.github/workflows/ci.yml`，push 和 PR 跑 `make lint`、`make test`。
 

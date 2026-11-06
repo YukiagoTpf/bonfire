@@ -488,8 +488,34 @@ struct SessionView: View {
         return last.turnID
     }
 
-    /// Under the title: a worker's way back, a leader's tabs.
+    /// Under the title: a worker's way back, a leader's tabs, a lost hub.
     @ViewBuilder private func header(rail: Bool) -> some View {
+        VStack(spacing: 0) {
+            teamHeader
+            if hub.status.isOffline && !hub.demo { linkNotice }
+        }
+        .animation(.smooth, value: hub.status.isOffline)
+    }
+
+    /// The hub is lost for more than a few seconds: one line under the
+    /// title, gone once it is back (docs/ui-guidelines.md 5.6, 5.10;
+    /// docs/layout.md §9.7).
+    private var linkNotice: some View {
+        NoticeLine(kind: .warning, text: "连不上 Firelink，正在重连",
+                   action: NoticeAction(label: "重新连接") {
+                       hub.link.start()
+                       hub.link.kick()
+                   })
+            .font(.footnote)
+            .noticeSurface()
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .frame(maxWidth: readableWidth)
+            .frame(maxWidth: .infinity)
+            .transition(.blurReplace)
+            .onAppear { AccessibilityNotification.Announcement("连不上 Firelink，正在重连").post() }
+    }
+
+    @ViewBuilder private var teamHeader: some View {
         let tabs = tabs
         if let it = item {
             let worker = it.role == .worker

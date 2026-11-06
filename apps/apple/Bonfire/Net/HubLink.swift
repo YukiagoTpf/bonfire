@@ -44,6 +44,7 @@ enum LinkStatus: Equatable {
     case rejected(Int)
 
     var isOnline: Bool { if case .online = self { true } else { false } }
+    var isOffline: Bool { if case .offline = self { true } else { false } }
 }
 
 /// One connection to a hub (docs/protocol.md §3): says hello, lets the owner
@@ -72,6 +73,12 @@ final class HubLink {
     @ObservationIgnored private var statusListeners: [UUID: AsyncStream<LinkStatus>.Continuation] = [:]
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// Closed for the background: a request in the foreground dials again.
+    @ObservationIgnored private var suspended = false
+    /// Closed for good: never dials again.
+    @ObservationIgnored private var stopped = false
+    /// Whether the app is in front, for a request on a suspended link.
+    @ObservationIgnored var inForeground: () -> Bool = { UIApplication.shared.applicationState != .background }
     @ObservationIgnored private var wake: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var pauses = 0
     @ObservationIgnored private var lastHeard = Date()
@@ -153,13 +160,33 @@ final class HubLink {
     }
 
     func start() {
-        guard loop == nil else { return }
+        guard loop == nil, !stopped else { return }
         if case .rejected = status { return }
+        suspended = false
         markDown("connecting")
         loop = Task { await run() }
     }
 
+    /// Long in the background (pushes take over): closes the connection
+    /// until start(), or a request made back in the foreground
+    /// (docs/protocol.md §3.2).
+    func suspend() {
+        guard !stopped else { return }
+        if loop != nil { appLog.info("link suspended") }
+        end()
+        if case .rejected = status { return }
+        suspended = true
+    }
+
+    /// For good (the hub removed, or paired again on a new link): nothing
+    /// dials it again.
     func stop() {
+        stopped = true
+        suspended = false
+        end()
+    }
+
+    private func end() {
         loop?.cancel()
         loop = nil
         if socket != nil { ending[conn] = ("stopped", .now) }
@@ -432,11 +459,17 @@ final class HubLink {
     /// Never left the phone: safe to send again.
     private struct NotSent: Error {}
 
-    /// Waits for the hub, waking the loop if it is waiting out a backoff;
+    /// Waits for the hub, waking the loop if it is waiting out a backoff,
+    /// or dialling again if it was suspended and the app is in front (F14);
     /// false if it does not come in time, was stopped or turned this device
     /// away.
     private func waitOnline(_ timeout: Duration) async -> Bool {
         if status.isOnline && socket != nil { return true }
+        if loop == nil && suspended && inForeground() {
+            appLog.info("a request in the foreground: dialling the suspended link")
+            start()
+            kick()
+        }
         guard loop != nil else { return false }
         wakeUp(true)
         let deadline = ContinuousClock.now + timeout

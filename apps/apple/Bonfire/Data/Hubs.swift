@@ -426,8 +426,9 @@ final class Hubs {
     }
 
     /// Disconnects everything (long in the background; pushes take over).
+    /// A request made back in the foreground dials again (HubLink.suspend).
     func suspendLinks() {
-        for h in hubs { h.link.stop() }
+        for h in hubs { h.link.suspend() }
     }
 
     func resolve(_ hubId: String, interaction: String, _ r: Bonfire_V1_Resolution) async throws {

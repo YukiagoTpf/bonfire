@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Timelapse
@@ -279,7 +280,7 @@ fun ThingRow(th: Thing, open: Boolean, seenAt: Long, onToggle: () -> Unit, modif
     }
 }
 
-/** What came of one turn: an arrow for the user's, the task's or the wakeup's icon for the others (docs/ui-guidelines.md 1.9). */
+/** What came of one turn: an arrow for the user's, a turned arrow when it went on by itself, the task's or the wakeup's icon (docs/ui-guidelines.md 1.9). */
 @Composable
 private fun ResultRow(l: ResultLine) {
     val pal = palette
@@ -288,7 +289,9 @@ private fun ResultRow(l: ResultLine) {
             when (l.cause) {
                 Cause.TASK -> Icons.Rounded.Timelapse
                 Cause.WAKEUP -> Icons.Rounded.Alarm
-                else -> Icons.AutoMirrored.Rounded.ArrowForward
+                // Went on by itself: not the user's arrow (docs/ui-guidelines.md 1.9).
+                Cause.SELF -> Icons.Rounded.SubdirectoryArrowRight
+                Cause.YOU -> Icons.AutoMirrored.Rounded.ArrowForward
             },
             null, tint = pal.textTertiary, modifier = Modifier.size(14.dp),
         )

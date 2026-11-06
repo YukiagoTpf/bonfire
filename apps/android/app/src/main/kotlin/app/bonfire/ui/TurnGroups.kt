@@ -193,6 +193,22 @@ fun resultLines(th: Thing, seenAt: Long): List<ResultLine> = th.shown.mapNotNull
     turnResult(t).takeIf { it.isNotEmpty() }?.let { ResultLine(t, causeOf(t), it, isFresh(t, seenAt)) }
 }
 
+/** How many of this conversation's last things start open: the user often has just read and answered one. */
+const val RecentOpen = 2
+
+/**
+ * Whether each thing shows whole: what the user opened or folded by hand
+ * ([manual], by thing id, kept while the page is open), else open for the
+ * last [RecentOpen] things of the latest conversation. Earlier conversations'
+ * things start folded.
+ */
+fun isThingOpen(id: String, conversations: List<Conversation>, manual: Map<String, Boolean>): Boolean =
+    manual[id] ?: (id in recentThings(conversations))
+
+/** The latest conversation's last [RecentOpen] things, by id. */
+fun recentThings(conversations: List<Conversation>): Set<String> =
+    conversations.lastOrNull()?.things.orEmpty().takeLast(RecentOpen).map { it.id }.toSet()
+
 /** How many result lines show before "还有 N 条". */
 const val ResultsShown = 3
 

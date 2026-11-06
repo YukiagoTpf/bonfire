@@ -157,4 +157,24 @@ class TurnGroupsTest {
         assertEquals(10 * min to null, thingSpan(Thing(listOf(turn("1", "x", at = 10 * min), turn("2", notice = "wakeup", at = 10 * min + 30_000)))))
         assertEquals(10 * min to 50 * min, thingSpan(Thing(listOf(turn("1", "x", at = 10 * min), turn("2", at = 30 * min), turn("3", at = 50 * min)))))
     }
+
+    @Test
+    fun theLastTwoThingsStartOpen() {
+        val before = listOf(turn("0", "旧的"), command("c", "/clear"))
+        val three = before + listOf(turn("1", "导出太慢"), turn("2", notice = "task_notification"), turn("3", "那就改吧"), turn("4", "发个预发布"))
+        val cs = conversations(three)
+        fun open(id: String, manual: Map<String, Boolean> = emptyMap()) = isThingOpen(id, cs, manual)
+        // Each turn of an open thing shows; the thing before the last two, and earlier conversations', start folded.
+        assertEquals(setOf("3", "4"), recentThings(cs))
+        assertEquals(listOf(false, false, true, true), listOf("0", "1", "3", "4").map { open(it) })
+        // The user answers: a new thing; the one that was latest still shows, the third from the end folds.
+        val cs2 = conversations(three + turn("5", "推吧"))
+        assertEquals(listOf(false, false, true, true), listOf("1", "3", "4", "5").map { isThingOpen(it, cs2, emptyMap()) })
+        // Opened or folded by hand: kept, a new thing or not.
+        val manual = mapOf("1" to true, "4" to false)
+        assertEquals(listOf(true, false, true), listOf("1", "4", "5").map { isThingOpen(it, cs2, manual) })
+        // A conversation of one thing: that one.
+        assertEquals(setOf("9"), recentThings(conversations(listOf(command("c", "/clear"), turn("9", "只有这件")))))
+        assertEquals(emptySet<String>(), recentThings(emptyList()))
+    }
 }

@@ -629,12 +629,12 @@ private fun TurnList(
     header: (@Composable () -> Unit)? = null,
 ) {
     val open = remember { mutableStateMapOf<String, Boolean>() }
-    // Things and earlier conversations opened or folded by hand; the latest thing starts open (docs/layout.md §11.3).
+    // Things and earlier conversations opened or folded by hand, kept while the page is open; the last two things
+    // start open, so what the user just read and answered stays whole (docs/layout.md §11.3).
     val unfolded = remember { mutableStateMapOf<String, Boolean>() }
     val convOpen = remember { mutableStateMapOf<String, Boolean>() }
     // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
     val conversations = remember(turns) { conversations(turns.filterNot { isUnchanged(it) || it.abandoned }) }
-    val latest = conversations.lastOrNull()?.things?.lastOrNull()?.id
     // Until the turn ends: the session's state may change before the words
     // reach the transcript, and the hub clears them once they have.
     val live = liveTail.isNotBlank() && turns.lastOrNull()?.state == TurnState.TURN_STATE_RUNNING
@@ -655,7 +655,7 @@ private fun TurnList(
         fun things(c: Conversation, inset: Boolean) {
             c.things.forEachIndexed { i, th ->
                 if (i > 0) add(PageRow.Rule(th.id, inset))
-                val isOpen = unfolded[th.id] ?: (th.id == latest)
+                val isOpen = isThingOpen(th.id, conversations, unfolded)
                 add(PageRow.Head(th, isOpen, inset))
                 if (isOpen) th.turns.forEach { add(PageRow.Body(it, inset)) }
                 th.turns.flatMap { leaders[it.turn_id].orEmpty() }.forEach { add(PageRow.Leader(it)) }

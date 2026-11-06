@@ -257,7 +257,7 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
 
     suspend fun send(
         text: String, attachments: List<Attachment> = emptyList(), clientMsgId: String = UUID.randomUUID().toString(), clearDraft: String = "",
-    ): SendOutcome = try {
+    ): SendOutcome = if (Demo.turns(ref.key()) != null) demoReply(text) else try {
         val r = link.call(
             Envelope(send_message = SendMessage(session = ref, text = text, attachments = attachments, client_msg_id = clientMsgId, clear_draft = clearDraft)),
         )
@@ -273,6 +273,17 @@ class SessionModel(private val link: HubLink, val ref: SessionRef, private val s
             refusal != null -> SendOutcome.Refused(refusal, refusalText(refusal))
             else -> SendOutcome.Failed(e.message ?: e.code, maybeSent = e.detail?.in_flight == true)
         }
+    }
+
+    /** The made-up hub's answer to a message: a turn that runs a few seconds, then ends (data/Demo.kt). */
+    private fun demoReply(text: String): SendOutcome {
+        val (running, done) = Demo.reply(text, _view.value.turns.size)
+        _view.value = _view.value.copy(turns = _view.value.turns + running, suggestion = "")
+        scope.launch {
+            delay(4_000)
+            _view.value = _view.value.copy(turns = _view.value.turns.map { if (it.turn_id == done.turn_id) done else it })
+        }
+        return SendOutcome.Sent
     }
 
     suspend fun interrupt(): String? = try {

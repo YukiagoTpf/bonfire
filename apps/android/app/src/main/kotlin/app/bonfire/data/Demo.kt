@@ -355,6 +355,26 @@ object Demo {
         ended.value += sessions(now).filter { it.ref.key() == leaderKey || it.parent?.key() == leaderKey }.map { it.ref.key() }
     }
 
+    /**
+     * A message sent on a made-up session's page: the turn it starts, running, and
+     * the same turn ended a few seconds on. The user's reply is a new thing; the one
+     * before it should stay open (docs/layout.md §11.3).
+     */
+    fun reply(text: String, n: Int): Pair<Turn, Turn> {
+        val now = System.currentTimeMillis()
+        val running = Turn(
+            turn_id = "reply-$n", prompt = text, state = TurnState.TURN_STATE_RUNNING, started_at_ms = now,
+            activity_kind = ToolKind.TOOL_KIND_RUN, activity = "git push origin main", seq_from = 1_000L + n * 10, seq_to = 1_000L + n * 10,
+        )
+        val done = running.copy(
+            state = TurnState.TURN_STATE_DONE, ended_at_ms = now + 4_000, activity_kind = ToolKind.TOOL_KIND_UNSPECIFIED, activity = "",
+            answer = "推到 main 了，CI 在跑。", digest = "$text → 推到 main 了，CI 在跑",
+            steps = listOf(Step(kind = StepKind.STEP_KIND_TOOLS, tools = listOf(ToolTally(ToolKind.TOOL_KIND_RUN, 2)), count = 2,
+                seq_from = running.seq_from, seq_to = running.seq_to, started_at_ms = now, ended_at_ms = now + 3_000)),
+        )
+        return running to done
+    }
+
     /** What the agent suggests next on a session's page. */
     fun suggestion(key: String): String = if (key.endsWith("/s-csv")) "让 agent 推到 main" else ""
 
@@ -436,6 +456,8 @@ object Demo {
             t("b1", 134, 18, prompt = "导出页的 CSV 太慢，看看为什么", digest = "导出页的 CSV 太慢，看看为什么 → 是 N+1：每行单独查一次用户表",
                 answer = "找到了：是 N+1，每行单独查一次用户表。", tools = listOf(read, run)),
             t("b2", 116, start = "task_notification", startText = "bench export finished", digest = "后台基准：1 万行 41 秒，查询占 38 秒"),
+            // Went on by itself: no prompt, no notice.
+            t("b2b", 113, 2, digest = "又看了另外两个导出查询，没有 N+1"),
             t("b3", 110, 18, prompt = "那就改吧，顺便加分页", digest = "你：那就改吧，顺便加分页 → 改了 4 个文件，加了分页，38 个测试全过",
                 answer = "改了 4 个文件，加了分页，38 个测试全过。", tools = listOf(read, edit, run)),
             t("b4", 80, start = "task_notification", startText = "review finished", digest = "审查发现 2 处空指针，已修"),

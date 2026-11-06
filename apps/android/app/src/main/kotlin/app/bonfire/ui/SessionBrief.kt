@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Timelapse
@@ -239,11 +240,15 @@ private val Tabular = TextStyle(fontFeatureSettings = "tnum")
  * it; it reads as one element (docs/ui-guidelines.md 10.2).
  */
 @Composable
-fun ThingRow(th: Thing, open: Boolean, seenAt: Long, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+fun ThingRow(
+    th: Thing, open: Boolean, seenAt: Long, onToggle: () -> Unit, modifier: Modifier = Modifier,
+    // The brief's goal, the title of a thing the team began; when a leader called done, its turn is still new.
+    goal: String = "", doneAt: Long = 0,
+) {
     val pal = palette
-    val title = thingTitle(th)
+    val title = thingTitle(th, goal)
     val clock = thingClock(th)
-    val lines = resultLines(th, seenAt)
+    val lines = resultLines(th, seenAt, doneAt)
     // Large text: the time goes under the title, which may take two lines (docs/ui-guidelines.md 3.5).
     val large = LocalDensity.current.fontScale >= 1.5f
     val label = if (open) "收起这件事" else "展开这件事"
@@ -283,7 +288,10 @@ fun ThingRow(th: Thing, open: Boolean, seenAt: Long, onToggle: () -> Unit, modif
     }
 }
 
-/** What came of one turn: an arrow for the user's, a turned arrow when it went on by itself, the task's or the wakeup's icon (docs/ui-guidelines.md 1.9). */
+/**
+ * What came of one turn: an arrow for the user's, a turned arrow when it went on by itself, the task's, the
+ * wakeup's or the team's icon (docs/ui-guidelines.md 1.9).
+ */
 @Composable
 private fun ResultRow(l: ResultLine) {
     val pal = palette
@@ -294,6 +302,7 @@ private fun ResultRow(l: ResultLine) {
                 Cause.WAKEUP -> Icons.Rounded.Alarm
                 // Went on by itself: not the user's arrow (docs/ui-guidelines.md 1.9).
                 Cause.SELF -> Icons.Rounded.SubdirectoryArrowRight
+                Cause.TEAM -> Icons.Rounded.Groups
                 Cause.YOU -> Icons.AutoMirrored.Rounded.ArrowForward
             },
             null, tint = pal.textTertiary, modifier = Modifier.size(14.dp),
@@ -311,10 +320,10 @@ private fun ResultRow(l: ResultLine) {
  * (docs/ui-guidelines.md 7.6).
  */
 @Composable
-fun ConversationLine(c: Conversation, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+fun ConversationLine(c: Conversation, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, goal: String = "") {
     val pal = palette
     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
-    val first = c.things.firstOrNull()?.let(::thingTitle)
+    val first = c.things.firstOrNull()?.let { thingTitle(it, goal) }
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(pal.card)
             .clickable(role = Role.Button, onClickLabel = if (open) "收起之前的对话" else "展开之前的对话", onClick = onToggle)

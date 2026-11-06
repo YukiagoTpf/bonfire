@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Computer
@@ -158,6 +159,7 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -533,6 +535,9 @@ fun SessionScreen(
                 // Claude's queue shows in its transcript; Codex's and Pi's only in the app (pending). Either is
                 // worked where the agent allows.
                 hubQueued = summary?.queued.orEmpty().size,
+                // The team's queued words: one faint line, not bubbles (docs/layout.md §11.3).
+                teamQueued = teamQueued(summary?.queued.orEmpty(), summary?.queued.orEmpty().size, summary?.team_queued.orEmpty()),
+                goal = summary?.brief?.goal?.trim().orEmpty(), doneAt = summary?.done_at_ms ?: 0,
                 queueActions = if (canWrite) actions.filter { it.startsWith("queue.") }.toSet() else emptySet(),
                 onQueue = ::queue,
                 onRewind = if (canRewind) { t, code -> rewind(t, code) } else null,
@@ -612,6 +617,12 @@ private fun TurnList(
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
     /** How many of queued come from the agent's transcript (the hub); the rest are the app's own. */
     hubQueued: Int,
+    /** Which of the hub's queued the team sent: left out, counted in one line, not taken back. */
+    teamQueued: Set<Int> = emptySet(),
+    /** The brief's goal: the title of a thing the team began. */
+    goal: String = "",
+    /** When a leader called done (SessionSummary.done_at_ms); 0: not. */
+    doneAt: Long = 0,
     queueActions: Set<String>,
     onQueue: (kind: QueueActionKind, index: Int, text: String, local: Boolean) -> Unit,
     onRewind: ((Turn, Boolean) -> Unit)?,
@@ -647,6 +658,9 @@ private fun TurnList(
             if (!moving) follow = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 48
         }
     }
+    // The user's queued messages, by where they are in queued; the team's show as one line over them.
+    val mine = queued.withIndex().filterNot { it.index in teamQueued }
+    val queueRows = mine.size + if (teamQueued.isNotEmpty()) 1 else 0
     val bottom = (if (onContinued != null) "continued" else null)
         ?: cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: turns.lastOrNull()?.turn_id
     LaunchedEffect(bottom) { if (follow) listState.scrollToItem(0) }
@@ -678,7 +692,7 @@ private fun TurnList(
     LaunchedEffect(reveal) {
         val k = reveal?.first ?: return@LaunchedEffect
         val at = rows.indexOfFirst { it.key == k }.takeIf { it >= 0 } ?: return@LaunchedEffect
-        val index = (if (onContinued != null) 1 else 0) + cards.size + queued.size + rows.size - 1 - at
+        val index = (if (onContinued != null) 1 else 0) + cards.size + queueRows + rows.size - 1 - at
         listState.scrollToItem(index)
         // Offsets run from the bottom; the line's top goes to the top of the list, as far as it scrolls. Kept
         // there while what opened takes its height (answers, chips), up to half a second: the list holds its
@@ -715,8 +729,7 @@ private fun TurnList(
             }
         }
         // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
-        items(queued.reversed().withIndex().toList(), key = { "q-" + it.index }) { (ri, q) ->
-            val i = queued.size - 1 - ri
+        items(mine.asReversed(), key = { "q-" + it.index }) { (i, q) ->
             val local = i >= hubQueued
             val index = if (local) i - hubQueued else i
             if (queueActions.isNotEmpty()) {
@@ -725,15 +738,19 @@ private fun TurnList(
                 Bubble(q, note = "排队中", modifier = Modifier.animateItem().padding(top = Space.m))
             }
         }
+        // The team's queued words, first in the queue: a faint line, nothing to send or take back (docs/layout.md §11.3).
+        if (teamQueued.isNotEmpty()) item(key = "q-team") {
+            TeamQueuedLine(teamQueued.size, Modifier.animateItem().padding(top = Space.m))
+        }
         items(rows.asReversed(), key = { it.key }) { r ->
             // One level in for an earlier conversation's things (docs/ui-guidelines.md 7.6).
             val m = Modifier.animateItem().padding(start = if (r.inset) Space.l else 0.dp)
             when (r) {
-                is PageRow.Earlier -> ConversationLine(r.c, r.open, { convOpen[r.c.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m)
+                is PageRow.Earlier -> ConversationLine(r.c, r.open, { convOpen[r.c.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m, goal)
                 is PageRow.Title -> GroupTitle(conversationTitle(r.c), m.padding(bottom = Space.xs))
                 // Between two things, a thin rule with about 12 above and below (docs/ui-guidelines.md 2.4).
                 is PageRow.Rule -> HorizontalDivider(m.padding(vertical = Space.xs), color = palette.separator)
-                is PageRow.Head -> ThingRow(r.th, r.open, seenAt, { unfolded[r.th.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m)
+                is PageRow.Head -> ThingRow(r.th, r.open, seenAt, { unfolded[r.th.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m, goal, doneAt)
                 is PageRow.Leader -> LeaderInChat(r.l, now, { onLeader(r.l) }, m)
                 is PageRow.Body -> Box(m.padding(top = Space.xs, bottom = Space.s)) {
                     val t = r.t
@@ -837,6 +854,19 @@ private fun PromptBubble(text: String, attachments: List<Attachment>, withCode: 
                 onClick = { close(); clipboard.setText(AnnotatedString(text)) },
             )
         }
+    }
+}
+
+/** The team's queued messages, as one faint line on the right where the queue is. */
+@Composable
+private fun TeamQueuedLine(n: Int, modifier: Modifier = Modifier) {
+    val p = palette
+    Row(
+        modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Groups, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
+        Text(teamQueuedLine(n), style = MaterialTheme.typography.labelSmall, color = p.textTertiary, maxLines = 1)
     }
 }
 

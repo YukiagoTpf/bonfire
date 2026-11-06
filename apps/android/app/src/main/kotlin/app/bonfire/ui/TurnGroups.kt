@@ -25,6 +25,9 @@ enum class Cause {
 
     /** None of these: the agent went on by itself. */
     SELF,
+
+    /** The team put the words in (Turn.from_team): a member's question, a send, the task it started with. */
+    TEAM,
 }
 
 fun causeOf(t: Turn): Cause {
@@ -32,6 +35,7 @@ fun causeOf(t: Turn): Cause {
     return when {
         first?.label == "wakeup" -> Cause.WAKEUP
         first?.label == "task_notification" -> Cause.TASK
+        t.from_team -> Cause.TEAM
         t.prompt.isNotBlank() -> Cause.YOU
         else -> Cause.SELF
     }
@@ -43,6 +47,7 @@ fun causeLabel(c: Cause): String = when (c) {
     Cause.WAKEUP -> "定时唤醒"
     Cause.TASK -> "后台任务"
     Cause.SELF -> "自己接着做"
+    Cause.TEAM -> "队伍内部"
 }
 
 /** A turn that only ran one of the agent's commands: one line, no answer, no tools. */
@@ -127,18 +132,24 @@ private fun digestHalves(t: Turn, cause: Cause): Pair<String, String>? {
     val d = t.digest.trim()
     if (d.isEmpty()) return null
     // A turn not begun by the user says only its outcome, which may hold an arrow itself; an old digest still
-    // starts with the user's words.
-    if (cause != Cause.YOU && !d.startsWith("你：")) return "" to d
+    // starts with the user's words. The daemon does not know the team's words from the user's, so their turns'
+    // digests may say what was asked too.
+    if (cause != Cause.YOU && cause != Cause.TEAM && !d.startsWith("你：")) return "" to d
     val i = d.indexOf(Arrow).takeIf { it >= 0 }
     if (i != null) return d.substring(0, i).withoutYou() to d.substring(i + Arrow.length).trim()
     val j = d.indexOf('→').takeIf { it > 0 } ?: return d.withoutYou() to ""
     return d.substring(0, j).withoutYou() to d.substring(j + 1).trim()
 }
 
-/** A thing's title: the first half of its first turn's digest, else the first line of the user's words. */
-fun thingTitle(th: Thing): String {
+/**
+ * A thing's title: the first half of its first turn's digest, else the first line of the user's words. One the
+ * team began (a leader's or worker's task) takes the brief's [goal], else what came of its first turn: never the
+ * team's words.
+ */
+fun thingTitle(th: Thing, goal: String = ""): String {
     val t = th.shown.first()
     val cause = causeOf(t)
+    if (cause == Cause.TEAM) return goal.trim().ifEmpty { turnResult(t) }.ifEmpty { causeLabel(cause) }
     if (cause != Cause.YOU) return causeLabel(cause)
     digestHalves(t, cause)?.first?.takeIf { it.isNotEmpty() }?.let { return it }
     return t.prompt.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().withoutYou()
@@ -185,13 +196,30 @@ fun firstSentence(text: String): String {
 /** A result line under a thing's title. [fresh]: the turn ended after the user last looked. */
 data class ResultLine(val turn: Turn, val cause: Cause, val text: String, val fresh: Boolean)
 
-/** Ended after [seenAt] (0: not known, so nothing is new). */
-fun isFresh(t: Turn, seenAt: Long): Boolean = seenAt > 0 && t.state != TurnState.TURN_STATE_RUNNING && t.ended_at_ms > seenAt
+/**
+ * Ended after [seenAt] (0: not known, so nothing is new). The team's turns are not new progress
+ * (docs/protocol.md §11.12), except the one a leader called done in: it ended after [doneAt].
+ */
+fun isFresh(t: Turn, seenAt: Long, doneAt: Long = 0): Boolean =
+    seenAt > 0 && t.state != TurnState.TURN_STATE_RUNNING && t.ended_at_ms > seenAt && (!t.from_team || (doneAt > 0 && t.ended_at_ms >= doneAt))
 
 /** One line per turn of the thing, in order; turns with nothing to say leave none. */
-fun resultLines(th: Thing, seenAt: Long): List<ResultLine> = th.shown.mapNotNull { t ->
-    turnResult(t).takeIf { it.isNotEmpty() }?.let { ResultLine(t, causeOf(t), it, isFresh(t, seenAt)) }
+fun resultLines(th: Thing, seenAt: Long, doneAt: Long = 0): List<ResultLine> = th.shown.mapNotNull { t ->
+    turnResult(t).takeIf { it.isNotEmpty() }?.let { ResultLine(t, causeOf(t), it, isFresh(t, seenAt, doneAt)) }
 }
+
+/** Which of a turn's interjections the team sent, as indexes into them; out of range ones left out. */
+fun teamInterjections(t: Turn): Set<Int> = t.team_interjections.filter { it in t.interjections.indices }.toSet()
+
+/** Which of the hub's queue ([queued], its first [hubQueued] messages) the team sent. */
+fun teamQueued(queued: List<String>, hubQueued: Int, team: List<Int>): Set<Int> =
+    team.filter { it in 0 until minOf(hubQueued, queued.size) }.toSet()
+
+/** The faint line in place of the team's words (docs/layout.md §11.3). */
+fun teamWordsLine(n: Int): String = "队伍内部 · $n 条"
+
+/** The faint line in place of the team's queued messages. */
+fun teamQueuedLine(n: Int): String = "队伍内部 · $n 条排队"
 
 /** How many of this conversation's last things start open: the user often has just read and answered one. */
 const val RecentOpen = 2

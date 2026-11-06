@@ -163,6 +163,8 @@ object Demo {
         role: SessionRole = SessionRole.SESSION_ROLE_UNSPECIFIED, parent: String? = null, team: TeamCounts? = null,
         brief: Brief? = null, agent: String = "claude", machine: String = "m1", lastText: String = "",
         escalation: Escalation? = null, doneAgo: Long = 0, pending: Int = 0, model: String = "claude-opus-5-5",
+        // Waiting in its queue, and which of those the team sent (docs/protocol.md §11.12).
+        queued: List<String> = emptyList(), teamQueued: List<Int> = emptyList(),
     ) = SessionSummary(
         ref = ref(machine, id), agent = agent, title = title, workspace_name = project, cwd = "/home/me/$project",
         state = state, host_status = when (state) {
@@ -176,6 +178,7 @@ object Demo {
         emoji = emoji, model = model, role = role, parent = parent?.let { ref(machine, it) }, team = team, brief = brief,
         attention = attention, last_text = lastText, escalation = escalation, pending_interactions = pending,
         done_at_ms = if (doneAgo > 0) now - doneAgo * MIN else 0, seen_at_ms = now - 150 * MIN, context_tokens = 76_000, context_window = 200_000,
+        queued = queued, team_queued = teamQueued,
     )
 
     private val W = SessionState.SESSION_STATE_WORKING
@@ -195,12 +198,14 @@ object Demo {
             team = TeamCounts(leaders = 4, leaders_working = 3), brief = brief("看着题库插件", "#22 要你定一题，#24 照着做"),
             lastText = "#22 要你定一题，#24 照着做。",
             escalation = Escalation(text = "#24 的港股样例和 #22 的版式不一样，要不要等 #22 定了再动？", from = ref("m1", "l-24"),
-                at_ms = now - 3 * MIN, attachments = listOf(HK_PNG), files_from = ref("m1", "l-24"))),
+                at_ms = now - 3 * MIN, attachments = listOf(HK_PNG), files_from = ref("m1", "l-24")),
+            queued = listOf("Leader「#23 题库去重」：两种去重办法比完了，选按题干哈希"), teamQueued = listOf(0)),
         session("l-22", "题库插件", "#22 日股题型", now, 4, "🧩", N, WAIT, LEADER, "k-quiz",
             TeamCounts(workers = 4, working = 1, idle = 2, failed = 1),
             brief("#22 日股题型", "解析器写到一半，文档等 Leader 审", ask = "要不要连港股一起支持？"),
             escalation = Escalation(text = "要不要连港股一起支持？", from = ref("m1", "w-22-compat"), interaction_id = "ix-compat", at_ms = now - 10 * MIN,
-                attachments = listOf(JP_PNG, REPORT))),
+                attachments = listOf(JP_PNG, REPORT)),
+            queued = listOf("Worker「写文档」做完：README 补了日股一节", "Worker「解析器」问：假名题干要不要转成罗马字？"), teamQueued = listOf(0, 1)),
         session("l-23", "题库插件", "#23 题库去重", now, 25, "🧹", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 2),
             brief("#23 题库去重", "读完 issue，在比对两种去重办法")),
         session("l-24", "题库插件", "#24 港股题型", now, 8, "🀄", W, RUN, LEADER, "k-quiz", TeamCounts(workers = 2, working = 1, idle = 1),
@@ -470,24 +475,39 @@ object Demo {
     /** What the agent suggests next on a session's page. */
     fun suggestion(key: String): String = if (key.endsWith("/s-csv")) "让 agent 推到 main" else ""
 
+    /** A made-up turn's words and answer; [team]: the team's, with [midway] its reports taken in meanwhile. */
+    private data class Ask(val prompt: String, val answer: String, val team: Boolean = false, val midway: List<String> = emptyList())
+
     /** Made-up turns for a session's page: three done, one running. */
     fun turns(key: String): List<Turn>? {
         if (!enabled()) return null
         val now = System.currentTimeMillis()
         val s = (sessions(now) + boardSessions(now)).firstOrNull { it.ref.key() == key } ?: return null
         if (s.ref?.session_id == "s-csv") return csvTurns(now)
+        // The team's words (from_team, docs/layout.md §11.3): a leader's task, workers' questions and reports taken
+        // in midway, a leader's call for help.
+        val reports = listOf("Worker「写文档」做完：README 补了日股一节", "Worker「解析器」：选择题写完了")
         val asks = when (s.role) {
-            SessionRole.SESSION_ROLE_WORKER -> listOf("写 parser/jp.go，格式照 hk.go" to "读了 hk.go，列出 4 种题型", "先做选择题和填空" to "两种写完，单测过")
-            SessionRole.SESSION_ROLE_LEADER -> listOf("做 #22，格式照港股题" to "定了计划：拆成 4 件，开了 4 个 Worker", "Worker「写测试」做完" to "看过测试，22 个都过",
-                "Worker「查兼容」问港股" to "拿不准，转给你了")
-            SessionRole.SESSION_ROLE_KEEPER -> listOf("把 #22 和 #23 开起来" to "开了两个 Leader：#22 日股题型、#23 题库去重", "#24 照 #22 做" to "开了 Leader「#24 港股题型」")
-            else -> listOf("把 #20 也修了" to "改了 4 个文件，测试都过了", "#21 一起，修完先别发版" to "修好 #21，发了 0.10.2")
+            SessionRole.SESSION_ROLE_WORKER -> listOf(Ask("写 parser/jp.go，格式照 hk.go", "读了 hk.go，列出 4 种题型"), Ask("先做选择题和填空", "两种写完，单测过"))
+            SessionRole.SESSION_ROLE_LEADER -> listOf(
+                Ask("你是 Leader。任务：#22 日股题型，格式照港股题。拆成几件，开 Worker 去做，做完调 bonfire team done。", "定了计划：拆成 4 件，开了 4 个 Worker", team = true),
+                Ask("Worker「写测试」做完：22 个用例，都过", "看过测试，22 个都过", team = true, midway = reports),
+                Ask("Worker「查兼容」问：要不要连港股一起支持？", "拿不准，转给你了", team = true),
+            )
+            SessionRole.SESSION_ROLE_KEEPER -> listOf(
+                Ask("把 #22 和 #23 开起来", "开了两个 Leader：#22 日股题型、#23 题库去重"), Ask("#24 照 #22 做", "开了 Leader「#24 港股题型」"),
+                Ask("Leader「#24 港股题型」求助：#24 的港股样例和 #22 的版式不一样，要不要等 #22 定了再动？", "转给你了：等不等 #22 的版式", team = true),
+            )
+            else -> listOf(Ask("把 #20 也修了", "改了 4 个文件，测试都过了"), Ask("#21 一起，修完先别发版", "修好 #21，发了 0.10.2"))
         }
-        val done = asks.mapIndexed { i, (p, a) ->
+        val done = asks.mapIndexed { i, (p, a, team, midway) ->
             val at = now - (asks.size - i + 1) * 40 * MIN
             Turn(
                 turn_id = "t$i", prompt = p, answer = "$a。\n\n细节：照着原来的写法，没动别的文件。", state = TurnState.TURN_STATE_DONE,
-                started_at_ms = at, ended_at_ms = at + 6 * MIN, digest = "你：$p → $a", seq_from = (i * 10 + 1).toLong(), seq_to = (i * 10 + 9).toLong(),
+                started_at_ms = at, ended_at_ms = at + 6 * MIN, seq_from = (i * 10 + 1).toLong(), seq_to = (i * 10 + 9).toLong(),
+                // The daemon writes the team's like the user's: what was asked, then what came of it.
+                digest = if (team) "${p.substringBefore('：')} → $a" else "你：$p → $a", from_team = team,
+                interjections = midway, team_interjections = midway.indices.toList(),
             )
         }
         val last = Turn(

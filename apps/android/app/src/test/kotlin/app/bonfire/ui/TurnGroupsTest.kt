@@ -177,4 +177,64 @@ class TurnGroupsTest {
         assertEquals(setOf("9"), recentThings(conversations(listOf(command("c", "/clear"), turn("9", "只有这件")))))
         assertEquals(emptySet<String>(), recentThings(emptyList()))
     }
+
+    private fun team(id: String, prompt: String, answer: String = "", digest: String = "", ended: Long = 0) =
+        turn(id, prompt, answer = answer, digest = digest, ended = ended).copy(from_team = true)
+
+    @Test
+    fun theTeamsTurnsRunOnInTheThing() {
+        assertEquals(Cause.TEAM, causeOf(team("a", "Worker「查兼容」问：要不要连港股？")))
+        // An old hub says nothing: the user's, as before.
+        assertEquals(Cause.YOU, causeOf(turn("b", "Worker「查兼容」问：要不要连港股？")))
+        val turns = listOf(
+            // A leader's first turn is its task: a thing of its own.
+            team("1", "你是 Leader。任务：#22 日股题型"), team("2", "Worker「写测试」做完"),
+            turn("3", "进度怎么样"), team("4", "Worker「查兼容」问：要不要连港股？"), turn("5", notice = "task_notification"),
+            turn("6", "先别管港股"),
+        )
+        val things = conversations(turns).single().things
+        assertEquals(listOf(listOf("1", "2"), listOf("3", "4", "5"), listOf("6")), things.map { th -> th.turns.map { it.turn_id } })
+        // Titled by the brief's goal, else what came of its first turn; never the team's words.
+        assertEquals("#22 日股题型", thingTitle(things[0], " #22 日股题型 "))
+        val first = team("1", "你是 Leader。任务：#22", answer = "定了计划，开了 4 个 Worker。\n\n细节略。", digest = "任务 #22 → 拆成 4 件，开了 4 个 Worker")
+        assertEquals("拆成 4 件，开了 4 个 Worker", thingTitle(Thing(listOf(first))))
+        assertEquals("细节略", thingTitle(Thing(listOf(first.copy(digest = "")))))
+        assertEquals("队伍内部", thingTitle(Thing(listOf(team("1", "任务")))))
+        // A thing the user began keeps the user's title.
+        assertEquals("进度怎么样", thingTitle(things[1], "#22 日股题型"))
+    }
+
+    @Test
+    fun theTeamsResultIsWhatCameOfIt() {
+        // The daemon writes it as the user's: the second half, not the words.
+        assertEquals("拿不准，转给你了", turnResult(team("a", "Worker 问港股", digest = "Worker 问港股 → 拿不准，转给你了")))
+        assertEquals("拿不准，转给你了", turnResult(team("a", "Worker 问港股", digest = "你：Worker 问港股 → 拿不准，转给你了")))
+        // No arrow: all of it.
+        assertEquals("转给你了", turnResult(team("a", "Worker 问港股", digest = "转给你了")))
+        // No digest: from the answer, not the prompt.
+        assertEquals("拿不准", turnResult(team("a", "Worker 问港股", answer = "拿不准。转给你了。")))
+        val th = Thing(listOf(turn("1", "进度", answer = "做了一半。"), team("2", "Worker 问", digest = "Worker 问 → 转给你了")))
+        assertEquals(listOf(Cause.YOU, Cause.TEAM), resultLines(th, 0).map { it.cause })
+    }
+
+    @Test
+    fun theTeamsTurnsAreNotNew() {
+        val seen = 10 * min
+        assertTrue(isFresh(turn("a", "x", ended = 20 * min), seen))
+        assertFalse(isFresh(team("b", "Worker 做完", ended = 20 * min), seen))
+        // The turn a leader called done in is new: it ended after done.
+        assertTrue(isFresh(team("c", "Worker 做完", ended = 20 * min), seen, doneAt = 19 * min))
+        assertFalse(isFresh(team("d", "Worker 做完", ended = 15 * min), seen, doneAt = 19 * min))
+    }
+
+    @Test
+    fun theTeamsInterjectionsAndQueue() {
+        val t = turn("a", "改吧").copy(interjections = listOf("先别推", "Worker 做完", "Worker 问"), team_interjections = listOf(1, 2, 7))
+        assertEquals(setOf(1, 2), teamInterjections(t))
+        assertEquals(emptySet<Int>(), teamInterjections(turn("b", "改吧")))
+        // Only the hub's queue: the app's own messages after it are the user's.
+        assertEquals(setOf(0), teamQueued(listOf("Worker 问", "我的", "app 的"), 2, listOf(0, 2)))
+        assertEquals("队伍内部 · 2 条", teamWordsLine(2))
+        assertEquals("队伍内部 · 1 条排队", teamQueuedLine(1))
+    }
 }

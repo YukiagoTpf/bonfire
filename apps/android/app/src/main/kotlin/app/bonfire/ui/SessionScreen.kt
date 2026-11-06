@@ -187,7 +187,8 @@ private sealed interface PageRow {
         override val key get() = "h-" + th.id
     }
 
-    data class Body(val t: Turn, override val inset: Boolean) : PageRow {
+    /** A turn; [teamWords]: those of the team's turns it starts a run of, as one line on top. */
+    data class Body(val t: Turn, override val inset: Boolean, val teamWords: List<String> = emptyList()) : PageRow {
         override val key get() = "t-" + t.turn_id
     }
 
@@ -536,8 +537,8 @@ fun SessionScreen(
                 // worked where the agent allows.
                 hubQueued = summary?.queued.orEmpty().size,
                 // The team's queued words: one faint line, not bubbles (docs/layout.md §11.3).
-                teamQueued = teamQueued(summary?.queued.orEmpty(), summary?.queued.orEmpty().size, summary?.team_queued.orEmpty()),
-                goal = summary?.brief?.goal?.trim().orEmpty(), doneAt = summary?.done_at_ms ?: 0,
+                teamQueued = summary?.team_queued.orEmpty(),
+                team = teamTitle(summary?.role), teamNew = teamNewTurn(summary?.attention, view.turns),
                 queueActions = if (canWrite) actions.filter { it.startsWith("queue.") }.toSet() else emptySet(),
                 onQueue = ::queue,
                 onRewind = if (canRewind) { t, code -> rewind(t, code) } else null,
@@ -617,12 +618,12 @@ private fun TurnList(
     onAnswer: suspend (Interaction, bonfire.v1.Resolution) -> String?,
     /** How many of queued come from the agent's transcript (the hub); the rest are the app's own. */
     hubQueued: Int,
-    /** Which of the hub's queued the team sent: left out, counted in one line, not taken back. */
-    teamQueued: Set<Int> = emptySet(),
-    /** The brief's goal: the title of a thing the team began. */
-    goal: String = "",
-    /** When a leader called done (SessionSummary.done_at_ms); 0: not. */
-    doneAt: Long = 0,
+    /** Which of the hub's queued the team sent (SessionSummary.team_queued): one line, not taken back. */
+    teamQueued: List<Int> = emptyList(),
+    /** The title of a thing the team began (teamTitle). */
+    team: String = "",
+    /** The team's turn the hub counted as new progress (teamNewTurn). */
+    teamNew: String = "",
     queueActions: Set<String>,
     onQueue: (kind: QueueActionKind, index: Int, text: String, local: Boolean) -> Unit,
     onRewind: ((Turn, Boolean) -> Unit)?,
@@ -658,9 +659,9 @@ private fun TurnList(
             if (!moving) follow = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 48
         }
     }
-    // The user's queued messages, by where they are in queued; the team's show as one line over them.
-    val mine = queued.withIndex().filterNot { it.index in teamQueued }
-    val queueRows = mine.size + if (teamQueued.isNotEmpty()) 1 else 0
+    // The user's queued messages, by where they are in queued; the team's as one line where its first one is.
+    val q = remember(queued, hubQueued, teamQueued) { queue(queued, hubQueued, teamQueued) }
+    val queueRows = q.mine.size + if (q.team > 0) 1 else 0
     val bottom = (if (onContinued != null) "continued" else null)
         ?: cards.lastOrNull()?.id ?: queued.lastOrNull()?.let { "q${queued.size}" } ?: turns.lastOrNull()?.turn_id
     LaunchedEffect(bottom) { if (follow) listState.scrollToItem(0) }
@@ -671,7 +672,10 @@ private fun TurnList(
                 if (i > 0) add(PageRow.Rule(th.id, inset))
                 val isOpen = isThingOpen(th.id, conversations, unfolded)
                 add(PageRow.Head(th, isOpen, inset))
-                if (isOpen) th.turns.forEach { add(PageRow.Body(it, inset)) }
+                if (isOpen) {
+                    val words = teamWords(th)
+                    th.turns.forEach { add(PageRow.Body(it, inset, words[it.turn_id].orEmpty())) }
+                }
                 th.turns.flatMap { leaders[it.turn_id].orEmpty() }.forEach { add(PageRow.Leader(it)) }
             }
         }
@@ -729,34 +733,38 @@ private fun TurnList(
             }
         }
         // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
-        items(mine.asReversed(), key = { "q-" + it.index }) { (i, q) ->
+        fun mine(from: Int, to: Int) = items(q.mine.subList(from, to).asReversed(), key = { "q-" + it.index }) { (i, text) ->
             val local = i >= hubQueued
             val index = if (local) i - hubQueued else i
             if (queueActions.isNotEmpty()) {
-                QueuedBubble(q, queueActions, { kind -> onQueue(kind, index, q, local) }, Modifier.animateItem().padding(top = Space.m))
+                QueuedBubble(text, queueActions, { kind -> onQueue(kind, index, text, local) }, Modifier.animateItem().padding(top = Space.m))
             } else {
-                Bubble(q, note = "排队中", modifier = Modifier.animateItem().padding(top = Space.m))
+                Bubble(text, note = "排队中", modifier = Modifier.animateItem().padding(top = Space.m))
             }
         }
-        // The team's queued words, first in the queue: a faint line, nothing to send or take back (docs/layout.md §11.3).
-        if (teamQueued.isNotEmpty()) item(key = "q-team") {
-            TeamQueuedLine(teamQueued.size, Modifier.animateItem().padding(top = Space.m))
+        // Bottom up: the user's after the team's line, the line where the team's first one is in the queue (a
+        // faint line, nothing to send or take back, docs/layout.md §11.3), then the user's before it.
+        mine(q.teamAt, q.mine.size)
+        if (q.team > 0) item(key = "q-team") {
+            TeamQueuedLine(q.team, Modifier.animateItem().padding(top = Space.m))
         }
+        mine(0, q.teamAt)
         items(rows.asReversed(), key = { it.key }) { r ->
             // One level in for an earlier conversation's things (docs/ui-guidelines.md 7.6).
             val m = Modifier.animateItem().padding(start = if (r.inset) Space.l else 0.dp)
             when (r) {
-                is PageRow.Earlier -> ConversationLine(r.c, r.open, { convOpen[r.c.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m, goal)
+                is PageRow.Earlier -> ConversationLine(r.c, r.open, { convOpen[r.c.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m, team)
                 is PageRow.Title -> GroupTitle(conversationTitle(r.c), m.padding(bottom = Space.xs))
                 // Between two things, a thin rule with about 12 above and below (docs/ui-guidelines.md 2.4).
                 is PageRow.Rule -> HorizontalDivider(m.padding(vertical = Space.xs), color = palette.separator)
-                is PageRow.Head -> ThingRow(r.th, r.open, seenAt, { unfolded[r.th.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m, goal, doneAt)
+                is PageRow.Head -> ThingRow(r.th, r.open, seenAt, { unfolded[r.th.id] = !r.open; if (!r.open) reveal = r.key to (reveal?.second ?: 0) + 1 }, m, team, teamNew)
                 is PageRow.Leader -> LeaderInChat(r.l, now, { onLeader(r.l) }, m)
                 is PageRow.Body -> Box(m.padding(top = Space.xs, bottom = Space.s)) {
                     val t = r.t
                     // What it writes now goes with the turn under way.
                     val tail = if (live && t.turn_id == lastTurn) liveTail else ""
-                    TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == lastTurn) onRetry else null) { text, note, files ->
+                    TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == lastTurn) onRetry else null,
+                        teamWords = r.teamWords) { text, note, files ->
                         if (note == null && onRewind != null) PromptBubble(text, files, rewindsCode) { code -> onRewind(t, code) } else Bubble(text, note, files)
                     }
                 }
@@ -866,7 +874,7 @@ private fun TeamQueuedLine(n: Int, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Groups, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
-        Text(teamQueuedLine(n), style = MaterialTheme.typography.labelSmall, color = p.textTertiary, maxLines = 1)
+        Text(teamQueuedLine(n), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
     }
 }
 

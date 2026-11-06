@@ -142,8 +142,8 @@ private sealed interface Segment {
     data class Interjection(val text: String, val seq: Long) : Segment
 
     /**
-     * The team's words (Turn.from_team, team_interjections), those in a row as one faint line that opens in
-     * place (docs/layout.md §11.3). [at]: where the first came, for the line's key.
+     * The team's interjections in the user's turn, those in a row as one faint line that opens in place
+     * (docs/layout.md §11.3). [at]: where the first came, for the line's key.
      */
     data class Team(val texts: List<String>, val at: Long) : Segment {
         val key get() = "team$at"
@@ -164,31 +164,31 @@ private sealed interface Segment {
 private fun placesInterjections(t: Turn) = t.interjections.isNotEmpty() && t.interjection_seqs.size == t.interjections.size
 
 private fun segments(t: Turn): List<Segment> {
-    // The team's words: not the user's bubble, but a line in its place.
-    val opening = listOfNotNull(t.prompt.takeIf { t.from_team && it.isNotBlank() }?.let { Segment.Team(listOf(it), -1) })
     // Folded before turns carried every answer: the work, then the last one.
     if (t.answer.isNotBlank() && t.steps.none { it.kind == StepKind.STEP_KIND_TEXT && it.text.isNotEmpty() }) {
         val work = t.steps.dropLastWhile { it.kind == StepKind.STEP_KIND_TEXT }
-        return opening + listOfNotNull(
+        return listOfNotNull(
             work.takeIf { it.isNotEmpty() }?.let { Segment.Work(it) },
             t.answer.takeIf { it.isNotBlank() }?.let {
                 Segment.Words(Step(kind = StepKind.STEP_KIND_TEXT, text = it, seq_from = t.seq_to, seq_to = t.seq_to))
             },
         )
     }
-    val out = opening.toMutableList<Segment>()
+    val out = mutableListOf<Segment>()
     var work = mutableListOf<Step>()
     // Messages taken in midway go where they came, when the hub says where
     // (docs/ui-polish.md §4, F7).
     val team = teamInterjections(t)
     val said = ArrayDeque(if (placesInterjections(t)) t.interjections.zip(t.interjection_seqs).withIndex().toList() else emptyList())
-    // The team's next to the team's, with nothing between, make one line.
+    // The user's as bubbles; the team's next to the team's, with nothing between, one line; none in the team's
+    // own turn, whose line on top has them (teamWords).
     fun interjection(i: Int, text: String, seq: Long) {
         val last = out.lastOrNull()
-        out += when {
-            i !in team -> Segment.Interjection(text, seq)
-            last is Segment.Team -> { out.removeAt(out.lastIndex); last.copy(texts = last.texts + text) }
-            else -> Segment.Team(listOf(text), seq)
+        when {
+            i !in team -> out += Segment.Interjection(text, seq)
+            t.from_team -> {}
+            last is Segment.Team -> out[out.lastIndex] = last.copy(texts = last.texts + text)
+            else -> out += Segment.Team(listOf(text), seq)
         }
     }
     for (s in t.steps) {
@@ -240,8 +240,10 @@ private fun TeamWords(texts: List<String>, expanded: Boolean, onToggle: () -> Un
                 .padding(vertical = Space.xs, horizontal = Space.xxs),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
+            // As quiet as a work line: the icons in the faintest colour, the words not, as they can be tapped
+            // (docs/ui-guidelines.md 4.4).
             Icon(Icons.Rounded.Groups, null, tint = p.textTertiary, modifier = Modifier.size(14.dp))
-            Text(teamWordsLine(texts.size), style = MaterialTheme.typography.labelSmall, color = p.textTertiary, maxLines = 1)
+            Text(teamWordsLine(texts.size), style = MaterialTheme.typography.labelSmall, color = p.textSecondary, maxLines = 1)
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textTertiary, modifier = Modifier.size(16.dp).rotate(chevron))
         }
         AnimatedVisibility(
@@ -249,7 +251,7 @@ private fun TeamWords(texts: List<String>, expanded: Boolean, onToggle: () -> Un
             enter = expandVertically(Motion.smooth()) + fadeIn(Motion.smooth()),
             exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.snappy()),
         ) {
-            Row(Modifier.height(IntrinsicSize.Min).padding(start = Space.xs, top = Space.s)) {
+            Row(Modifier.height(IntrinsicSize.Min).padding(start = Space.xs, top = Space.s, bottom = Space.xs)) {
                 Box(Modifier.width(2.dp).fillMaxHeight().clip(CircleShape).background(p.separator))
                 SelectionContainer {
                     Column(Modifier.padding(start = Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -313,6 +315,8 @@ fun TurnView(
     live: String = "",
     // Tries the turn again after the agent gave up on a passing error; given for the latest turn only.
     onRetry: (() -> Unit)? = null,
+    // The team's words this turn starts a run of (teamWords): one line on top, in place of its prompt.
+    teamWords: List<String> = emptyList(),
     bubble: @Composable (String, String?, List<bonfire.v1.Attachment>) -> Unit,
 ) {
     if (isCommand(t)) {
@@ -330,21 +334,23 @@ fun TurnView(
         open[t.turn_id + w.key] = now
         if (now) scope.launch { loadItems(w.from, w.to) }
     }
-    // Folded by an older hub, which did not say where they came: the user's as bubbles, the team's as one line.
+    // Folded by an older hub, which did not say where they came: the user's as bubbles, then the team's as one
+    // line (none in the team's own turn: the line on top has them).
     val team = remember(t.turn_id, t.rev) { teamInterjections(t) }
     @Composable
     fun unplacedSaid() {
         for ((j, text) in t.interjections.withIndex()) if (j !in team) bubble(text, "中途补充", emptyList())
-        if (team.isNotEmpty()) {
+        if (team.isNotEmpty() && !t.from_team) {
             val k = t.turn_id + "team-unplaced"
-            TeamWords(team.sorted().map { t.interjections[it] }, open[k] == true) { open[k] = open[k] != true }
+            TeamWords(team.map { t.interjections[it] }, open[k] == true) { open[k] = open[k] != true }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        if (t.from_team) {
-            // The team's words are in the segments; only what came with them shows here.
-            if (t.prompt.isBlank() && t.prompt_attachments.isNotEmpty()) AttachmentList(t.prompt_attachments)
-        } else if (t.prompt.isNotBlank() || t.prompt_attachments.isNotEmpty()) bubble(t.prompt, null, t.prompt_attachments)
+        // The team's prompt is not the user's to see as theirs (docs/layout.md §11.3).
+        if (teamWords.isNotEmpty()) {
+            val k = t.turn_id + "team"
+            TeamWords(teamWords, open[k] == true) { open[k] = open[k] != true }
+        } else if (!t.from_team && (t.prompt.isNotBlank() || t.prompt_attachments.isNotEmpty())) bubble(t.prompt, null, t.prompt_attachments)
         segs.forEachIndexed { i, seg ->
             // Folded by an older hub, which did not say where they came:
             // before the last answer, as far as the transcript lets us tell.
@@ -371,8 +377,6 @@ fun TurnView(
                 is Segment.Team -> {
                     val k = t.turn_id + seg.key
                     TeamWords(seg.texts, open[k] == true) { open[k] = open[k] != true }
-                    // Files the team sent with its words go with the line, not in a bubble.
-                    if (seg.at == -1L && t.prompt_attachments.isNotEmpty()) AttachmentList(t.prompt_attachments)
                 }
             }
         }

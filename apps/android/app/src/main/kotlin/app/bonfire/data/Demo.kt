@@ -179,6 +179,8 @@ object Demo {
         attention = attention, last_text = lastText, escalation = escalation, pending_interactions = pending,
         done_at_ms = if (doneAgo > 0) now - doneAgo * MIN else 0, seen_at_ms = now - 150 * MIN, context_tokens = 76_000, context_window = 200_000,
         queued = queued, team_queued = teamQueued,
+        // The team's sessions start in bypass (docs/architecture.md §5.8): the permission menu lists it, ticked.
+        permission_mode = if (role == SessionRole.SESSION_ROLE_UNSPECIFIED) "" else "bypassPermissions",
     )
 
     private val W = SessionState.SESSION_STATE_WORKING
@@ -199,7 +201,7 @@ object Demo {
             lastText = "#22 要你定一题，#24 照着做。",
             escalation = Escalation(text = "#24 的港股样例和 #22 的版式不一样，要不要等 #22 定了再动？", from = ref("m1", "l-24"),
                 at_ms = now - 3 * MIN, attachments = listOf(HK_PNG), files_from = ref("m1", "l-24")),
-            queued = listOf("Leader「#23 题库去重」：两种去重办法比完了，选按题干哈希"), teamQueued = listOf(0)),
+            queued = listOf("先看 #22 的", "Leader「#23 题库去重」：两种去重办法比完了，选按题干哈希", "#24 也一起看"), teamQueued = listOf(1)),
         session("l-22", "题库插件", "#22 日股题型", now, 4, "🧩", N, WAIT, LEADER, "k-quiz",
             TeamCounts(workers = 4, working = 1, idle = 2, failed = 1),
             brief("#22 日股题型", "解析器写到一半，文档等 Leader 审", ask = "要不要连港股一起支持？"),
@@ -495,19 +497,31 @@ object Demo {
                 Ask("Worker「查兼容」问：要不要连港股一起支持？", "拿不准，转给你了", team = true),
             )
             SessionRole.SESSION_ROLE_KEEPER -> listOf(
-                Ask("把 #22 和 #23 开起来", "开了两个 Leader：#22 日股题型、#23 题库去重"), Ask("#24 照 #22 做", "开了 Leader「#24 港股题型」"),
+                Ask("把 #22 和 #23 开起来", "开了两个 Leader：#22 日股题型、#23 题库去重"),
+                // A leader's word taken in midway in the user's turn: a line where it came.
+                Ask("#24 照 #22 做", "开了 Leader「#24 港股题型」", midway = listOf("Leader「#22 日股题型」：解析器的接口定了")),
+                // Two of the team's in a row: one line on the first.
                 Ask("Leader「#24 港股题型」求助：#24 的港股样例和 #22 的版式不一样，要不要等 #22 定了再动？", "转给你了：等不等 #22 的版式", team = true),
+                Ask("Leader「#23 题库去重」问：重复的题留哪一道？", "让它留最新的那道", team = true),
             )
             else -> listOf(Ask("把 #20 也修了", "改了 4 个文件，测试都过了"), Ask("#21 一起，修完先别发版", "修好 #21，发了 0.10.2"))
         }
         val done = asks.mapIndexed { i, (p, a, team, midway) ->
             val at = now - (asks.size - i + 1) * 40 * MIN
+            val from = (i * 10 + 1).toLong()
             Turn(
                 turn_id = "t$i", prompt = p, answer = "$a。\n\n细节：照着原来的写法，没动别的文件。", state = TurnState.TURN_STATE_DONE,
-                started_at_ms = at, ended_at_ms = at + 6 * MIN, seq_from = (i * 10 + 1).toLong(), seq_to = (i * 10 + 9).toLong(),
+                started_at_ms = at, ended_at_ms = at + 6 * MIN, seq_from = from, seq_to = from + 8,
                 // The daemon writes the team's like the user's: what was asked, then what came of it.
                 digest = if (team) "${p.substringBefore('：')} → $a" else "你：$p → $a", from_team = team,
                 interjections = midway, team_interjections = midway.indices.toList(),
+                // Where the words came, so they show there (the turn's work, then its answer).
+                interjection_seqs = midway.indices.map { from + 2L + it },
+                steps = if (midway.isEmpty()) emptyList() else listOf(
+                    Step(kind = StepKind.STEP_KIND_TOOLS, tools = listOf(ToolTally(ToolKind.TOOL_KIND_READ, 3)), count = 3, seq_from = from + 1, seq_to = from + 1,
+                        started_at_ms = at, ended_at_ms = at + 2 * MIN),
+                    Step(kind = StepKind.STEP_KIND_TEXT, text = "$a。\n\n细节：照着原来的写法，没动别的文件。", seq_from = from + 6, seq_to = from + 6),
+                ),
             )
         }
         val last = Turn(

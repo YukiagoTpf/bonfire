@@ -242,13 +242,13 @@ private val Tabular = TextStyle(fontFeatureSettings = "tnum")
 @Composable
 fun ThingRow(
     th: Thing, open: Boolean, seenAt: Long, onToggle: () -> Unit, modifier: Modifier = Modifier,
-    // The brief's goal, the title of a thing the team began; when a leader called done, its turn is still new.
-    goal: String = "", doneAt: Long = 0,
+    // The title of a thing the team began (teamTitle); the team's turn the hub counted as new (teamNewTurn).
+    team: String = "", teamNew: String = "",
 ) {
     val pal = palette
-    val title = thingTitle(th, goal)
+    val title = thingTitle(th, team)
     val clock = thingClock(th)
-    val lines = resultLines(th, seenAt, doneAt)
+    val lines = resultLines(th, seenAt, teamNew)
     // Large text: the time goes under the title, which may take two lines (docs/ui-guidelines.md 3.5).
     val large = LocalDensity.current.fontScale >= 1.5f
     val label = if (open) "收起这件事" else "展开这件事"
@@ -320,10 +320,10 @@ private fun ResultRow(l: ResultLine) {
  * (docs/ui-guidelines.md 7.6).
  */
 @Composable
-fun ConversationLine(c: Conversation, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, goal: String = "") {
+fun ConversationLine(c: Conversation, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, team: String = "") {
     val pal = palette
     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
-    val first = c.things.firstOrNull()?.let { thingTitle(it, goal) }
+    val first = c.things.firstOrNull()?.let { thingTitle(it, team) }
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(pal.card)
             .clickable(role = Role.Button, onClickLabel = if (open) "收起之前的对话" else "展开之前的对话", onClick = onToggle)

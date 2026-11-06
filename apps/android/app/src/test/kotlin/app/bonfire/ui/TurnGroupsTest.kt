@@ -1,5 +1,7 @@
 package app.bonfire.ui
 
+import bonfire.v1.Attention
+import bonfire.v1.SessionRole
 import bonfire.v1.Step
 import bonfire.v1.StepKind
 import bonfire.v1.ToolKind
@@ -194,14 +196,18 @@ class TurnGroupsTest {
         )
         val things = conversations(turns).single().things
         assertEquals(listOf(listOf("1", "2"), listOf("3", "4", "5"), listOf("6")), things.map { th -> th.turns.map { it.turn_id } })
-        // Titled by the brief's goal, else what came of its first turn; never the team's words.
-        assertEquals("#22 日股题型", thingTitle(things[0], " #22 日股题型 "))
+        // Titled by who passed the task down (the brief above has the goal), else what came of its first turn;
+        // never the team's words.
+        assertEquals("Keeper 派的任务", thingTitle(things[0], teamTitle(SessionRole.SESSION_ROLE_LEADER)))
+        assertEquals("Leader 派的任务", teamTitle(SessionRole.SESSION_ROLE_WORKER))
+        assertEquals("", teamTitle(SessionRole.SESSION_ROLE_KEEPER))
+        assertEquals("", teamTitle(null))
         val first = team("1", "你是 Leader。任务：#22", answer = "定了计划，开了 4 个 Worker。\n\n细节略。", digest = "任务 #22 → 拆成 4 件，开了 4 个 Worker")
         assertEquals("拆成 4 件，开了 4 个 Worker", thingTitle(Thing(listOf(first))))
         assertEquals("细节略", thingTitle(Thing(listOf(first.copy(digest = "")))))
         assertEquals("队伍内部", thingTitle(Thing(listOf(team("1", "任务")))))
         // A thing the user began keeps the user's title.
-        assertEquals("进度怎么样", thingTitle(things[1], "#22 日股题型"))
+        assertEquals("进度怎么样", thingTitle(things[1], "Keeper 派的任务"))
     }
 
     @Test
@@ -222,18 +228,39 @@ class TurnGroupsTest {
         val seen = 10 * min
         assertTrue(isFresh(turn("a", "x", ended = 20 * min), seen))
         assertFalse(isFresh(team("b", "Worker 做完", ended = 20 * min), seen))
-        // The turn a leader called done in is new: it ended after done.
-        assertTrue(isFresh(team("c", "Worker 做完", ended = 20 * min), seen, doneAt = 19 * min))
-        assertFalse(isFresh(team("d", "Worker 做完", ended = 15 * min), seen, doneAt = 19 * min))
+        // The one the hub counted as new progress (a leader's done turn): the last, while the session is 新进展.
+        assertTrue(isFresh(team("c", "Worker 做完", ended = 20 * min), seen, teamNew = "c"))
+        val turns = listOf(turn("a", "x"), team("c", "Worker 做完"))
+        assertEquals("c", teamNewTurn(Attention.ATTENTION_NEW, turns))
+        assertEquals("", teamNewTurn(Attention.ATTENTION_QUIET, turns))
+        assertEquals("", teamNewTurn(Attention.ATTENTION_NEW, turns.reversed()))
+        assertEquals("", teamNewTurn(null, emptyList()))
+    }
+
+    @Test
+    fun aRunOfTheTeamsTurnsGathersItsWords() {
+        val midway = team("2", "Worker 做完").copy(interjections = listOf("我的话", "Worker 又说"), team_interjections = listOf(1))
+        val th = Thing(listOf(
+            turn("1", "改吧"), midway, team("3", "Worker 问"), command("c", "/model opus"), team("4", "Leader 说"),
+            turn("5", notice = "task_notification"), team("6", "Worker 报告"),
+        ))
+        // Under the run's first turn, in order, the team's interjections with them; a command does not end a run,
+        // a background task does.
+        assertEquals(mapOf("2" to listOf("Worker 做完", "Worker 又说", "Worker 问", "Leader 说"), "6" to listOf("Worker 报告")), teamWords(th))
+        assertEquals(emptyMap<String, List<String>>(), teamWords(Thing(listOf(turn("1", "改吧")))))
     }
 
     @Test
     fun theTeamsInterjectionsAndQueue() {
-        val t = turn("a", "改吧").copy(interjections = listOf("先别推", "Worker 做完", "Worker 问"), team_interjections = listOf(1, 2, 7))
-        assertEquals(setOf(1, 2), teamInterjections(t))
-        assertEquals(emptySet<Int>(), teamInterjections(turn("b", "改吧")))
-        // Only the hub's queue: the app's own messages after it are the user's.
-        assertEquals(setOf(0), teamQueued(listOf("Worker 问", "我的", "app 的"), 2, listOf(0, 2)))
+        val t = turn("a", "改吧").copy(interjections = listOf("先别推", "Worker 做完", "Worker 问"), team_interjections = listOf(2, 1, 7))
+        assertEquals(listOf(1, 2), teamInterjections(t))
+        assertEquals(emptyList<Int>(), teamInterjections(turn("b", "改吧")))
+        // The team's line goes where its first is; only the hub's queue (its first 4) can be the team's.
+        val q = queue(listOf("我的 1", "Worker 问", "我的 2", "Worker 做完", "app 的"), 4, listOf(1, 3, 4))
+        assertEquals(listOf(0, 2, 4), q.mine.map { it.index })
+        assertEquals(2, q.team)
+        assertEquals(1, q.teamAt)
+        assertEquals(Queue(listOf(IndexedValue(0, "我的")), 0, 1), queue(listOf("我的"), 1, emptyList()))
         assertEquals("队伍内部 · 2 条", teamWordsLine(2))
         assertEquals("队伍内部 · 1 条排队", teamQueuedLine(1))
     }

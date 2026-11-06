@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.LineBreak
 import app.bonfire.data.SessionModel
 import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.meterColor
@@ -228,7 +229,8 @@ fun ControlBar(
                         )
                     }
                     startOnlyHint(s.agent, s.permission_mode)?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                        // Balanced: in the menu's width, the line otherwise leaves "限）" alone on the last row.
+                        Text(it, style = MaterialTheme.typography.bodySmall.copy(lineBreak = BalancedLines), color = p.textSecondary,
                             modifier = Modifier.widthIn(max = 280.dp).padding(horizontal = Space.l, vertical = Space.s))
                     }
                 }
@@ -703,6 +705,9 @@ fun startOnly(agent: String, mode: String): Boolean =
 /** Under the permission menu while the session runs in such a mode: where it is picked instead; null otherwise. */
 fun startOnlyHint(agent: String, current: String): String? =
     if (startOnly(agent, current)) "${permission(agent, current)!!.name} 只能在开会话时选（新建会话里的权限）" else null
+
+/** Lines of about one length, for a short note in a narrow place. */
+private val BalancedLines = LineBreak(LineBreak.Strategy.Balanced, LineBreak.Strictness.Strict, LineBreak.WordBreak.Default)
 
 /** The efforts each agent offers, as it names them. */
 fun effortLevels(agent: String): List<String> = when (agent) {

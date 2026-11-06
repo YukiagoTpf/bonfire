@@ -1,5 +1,7 @@
 package app.bonfire.ui
 
+import bonfire.v1.Attention
+import bonfire.v1.SessionRole
 import bonfire.v1.StepKind
 import bonfire.v1.ToolKind
 import bonfire.v1.Turn
@@ -143,13 +145,13 @@ private fun digestHalves(t: Turn, cause: Cause): Pair<String, String>? {
 
 /**
  * A thing's title: the first half of its first turn's digest, else the first line of the user's words. One the
- * team began (a leader's or worker's task) takes the brief's [goal], else what came of its first turn: never the
- * team's words.
+ * team began (a leader's or worker's task) says who passed it down ([team], teamTitle), else what came of its
+ * first turn: never the team's words.
  */
-fun thingTitle(th: Thing, goal: String = ""): String {
+fun thingTitle(th: Thing, team: String = ""): String {
     val t = th.shown.first()
     val cause = causeOf(t)
-    if (cause == Cause.TEAM) return goal.trim().ifEmpty { turnResult(t) }.ifEmpty { causeLabel(cause) }
+    if (cause == Cause.TEAM) return team.ifEmpty { turnResult(t) }.ifEmpty { causeLabel(cause) }
     if (cause != Cause.YOU) return causeLabel(cause)
     digestHalves(t, cause)?.first?.takeIf { it.isNotEmpty() }?.let { return it }
     return t.prompt.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().withoutYou()
@@ -198,22 +200,69 @@ data class ResultLine(val turn: Turn, val cause: Cause, val text: String, val fr
 
 /**
  * Ended after [seenAt] (0: not known, so nothing is new). The team's turns are not new progress
- * (docs/protocol.md §11.12), except the one a leader called done in: it ended after [doneAt].
+ * (docs/protocol.md §11.12), except [teamNew], the one the hub counted as such (teamNewTurn).
  */
-fun isFresh(t: Turn, seenAt: Long, doneAt: Long = 0): Boolean =
-    seenAt > 0 && t.state != TurnState.TURN_STATE_RUNNING && t.ended_at_ms > seenAt && (!t.from_team || (doneAt > 0 && t.ended_at_ms >= doneAt))
+fun isFresh(t: Turn, seenAt: Long, teamNew: String = ""): Boolean =
+    seenAt > 0 && t.state != TurnState.TURN_STATE_RUNNING && t.ended_at_ms > seenAt && (!t.from_team || t.turn_id == teamNew)
 
 /** One line per turn of the thing, in order; turns with nothing to say leave none. */
-fun resultLines(th: Thing, seenAt: Long, doneAt: Long = 0): List<ResultLine> = th.shown.mapNotNull { t ->
-    turnResult(t).takeIf { it.isNotEmpty() }?.let { ResultLine(t, causeOf(t), it, isFresh(t, seenAt, doneAt)) }
+fun resultLines(th: Thing, seenAt: Long, teamNew: String = ""): List<ResultLine> = th.shown.mapNotNull { t ->
+    turnResult(t).takeIf { it.isNotEmpty() }?.let { ResultLine(t, causeOf(t), it, isFresh(t, seenAt, teamNew)) }
 }
 
-/** Which of a turn's interjections the team sent, as indexes into them; out of range ones left out. */
-fun teamInterjections(t: Turn): Set<Int> = t.team_interjections.filter { it in t.interjections.indices }.toSet()
+/**
+ * The title of a thing the team began: who passed the task down, as the brief above already says the goal
+ * (docs/layout.md §11.3, ui-guidelines 0.4); empty for other roles, which go by what came of it.
+ */
+fun teamTitle(role: SessionRole?): String = when (role) {
+    SessionRole.SESSION_ROLE_LEADER -> "Keeper 派的任务"
+    SessionRole.SESSION_ROLE_WORKER -> "Leader 派的任务"
+    else -> ""
+}
 
-/** Which of the hub's queue ([queued], its first [hubQueued] messages) the team sent. */
-fun teamQueued(queued: List<String>, hubQueued: Int, team: List<Int>): Set<Int> =
-    team.filter { it in 0 until minOf(hubQueued, queued.size) }.toSet()
+/**
+ * The team's turn the hub counted as new progress (a leader's done turn, docs/protocol.md §11.12): the last,
+ * while the session is 新进展; empty otherwise.
+ */
+fun teamNewTurn(attention: Attention?, turns: List<Turn>): String =
+    turns.lastOrNull()?.takeIf { attention == Attention.ATTENTION_NEW && it.from_team }?.turn_id.orEmpty()
+
+/** Which of a turn's interjections the team sent, in order; indexes the turn does not have are left out. */
+fun teamInterjections(t: Turn): List<Int> = t.team_interjections.filter { it in t.interjections.indices }.distinct().sorted()
+
+/**
+ * The team's words in a thing (docs/layout.md §11.3), by turn id: a run of its turns gathers them, prompts and
+ * the team's interjections in order, under the run's first turn, which draws them as one line; the run's other
+ * turns draw none. Any other turn ends a run.
+ */
+fun teamWords(th: Thing): Map<String, List<String>> {
+    val out = linkedMapOf<String, MutableList<String>>()
+    var run: String? = null
+    for (t in th.shown) {
+        if (!t.from_team) {
+            run = null
+            continue
+        }
+        val words = out.getOrPut(run ?: t.turn_id.also { run = it }) { mutableListOf() }
+        if (t.prompt.isNotBlank()) words += t.prompt
+        words += teamInterjections(t).map { t.interjections[it] }
+    }
+    return out
+}
+
+/**
+ * The queue as the page shows it: the user's messages by their index in [queued], how many the team queued
+ * (SessionSummary.team_queued, only of the hub's first [hubQueued]) as one line, and how many of the user's
+ * come before that line, where the team's first is in the queue.
+ */
+data class Queue(val mine: List<IndexedValue<String>>, val team: Int, val teamAt: Int)
+
+fun queue(queued: List<String>, hubQueued: Int, team: List<Int>): Queue {
+    val ours = team.filter { it in 0 until minOf(hubQueued, queued.size) }.toSet()
+    val mine = queued.withIndex().filterNot { it.index in ours }
+    val first = ours.minOrNull() ?: queued.size
+    return Queue(mine, ours.size, mine.count { it.index < first })
+}
 
 /** The faint line in place of the team's words (docs/layout.md §11.3). */
 fun teamWordsLine(n: Int): String = "队伍内部 · $n 条"

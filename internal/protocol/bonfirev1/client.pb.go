@@ -2940,9 +2940,13 @@ func (x *NewConversation) GetSession() *SessionRef {
 // not_running, and can be resumed with StartSession.resume_agent_session_id.
 // Reply: Ok.
 type EndSession struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	ClosePane     bool                   `protobuf:"varint,2,opt,name=close_pane,json=closePane,proto3" json:"close_pane,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Session   *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	ClosePane bool                   `protobuf:"varint,2,opt,name=close_pane,json=closePane,proto3" json:"close_pane,omitempty"`
+	// Also when the agent is at work, asking or has a draft: then its pane
+	// is closed without asking it to exit. Set by the hub for team members
+	// it ends (StopTeam, bonfire team stop and done).
+	Force         bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2987,6 +2991,13 @@ func (x *EndSession) GetSession() *SessionRef {
 func (x *EndSession) GetClosePane() bool {
 	if x != nil {
 		return x.ClosePane
+	}
+	return false
+}
+
+func (x *EndSession) GetForce() bool {
+	if x != nil {
+		return x.Force
 	}
 	return false
 }
@@ -5137,12 +5148,13 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\"\n" +
 	"\finstructions\x18\x02 \x01(\tR\finstructions\"C\n" +
 	"\x0fNewConversation\x120\n" +
-	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\"]\n" +
+	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\"s\n" +
 	"\n" +
 	"EndSession\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x1d\n" +
 	"\n" +
-	"close_pane\x18\x02 \x01(\bR\tclosePane\"\x90\x01\n" +
+	"close_pane\x18\x02 \x01(\bR\tclosePane\x12\x14\n" +
+	"\x05force\x18\x03 \x01(\bR\x05force\"\x90\x01\n" +
 	"\n" +
 	"ListModels\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x1d\n" +

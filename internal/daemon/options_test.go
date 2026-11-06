@@ -68,6 +68,19 @@ func TestEndSession(t *testing.T) {
 	}
 }
 
+// A team member being ended (EndSession.force) goes even while at work:
+// its pane is closed, nothing is typed.
+func TestEndSessionForce(t *testing.T) {
+	r := newActionRig(t)
+	r.host.setScreen("w1:p1", screenOf(t, "idle_done")) // the rig starts at work
+	if err := r.act.EndSession(r.ctx, &pb.EndSession{Session: s1, ClosePane: true, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.host.sentLog(); len(got) != 1 || got[0] != "close w1:p1" {
+		t.Fatalf("sent %q, want only the pane closed", got)
+	}
+}
+
 func TestSetPermissionMode(t *testing.T) {
 	r := newActionRig(t)
 	next := map[string]string{"mode_manual": "mode_accept", "mode_accept": "mode_plan", "mode_plan": "mode_auto", "mode_auto": "mode_manual"}

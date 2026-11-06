@@ -468,7 +468,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 - 调用者是谁由 daemon 认：Bonfire 启动的进程带 `BONFIRE_LAUNCH`；用户在电脑上自己开的，按调用进程所在的 herdr 窗格（`HERDR_PANE_ID`）认。认不出的不能用 `team`。
 - 只能管自己的后代。Keeper 开 Leader，Leader 开 Worker，Worker 不能再开（本机配置能放开一层）。
-- 本机配置 `[team]`（`internal/daemon/team.go` 的 `TeamConfig`）：`max_workers`（同时最多几个 Worker，默认 6）、`max_workers_per_leader`（默认 4）、`max_spawns_per_day`（一天最多开几个 Leader 和 Worker，默认 40）、`allow_worker_spawn`、`disable = true` 整个关掉。Keeper 只受 `disable` 管。
+- 本机配置 `[team]`（`internal/daemon/team.go` 的 `TeamConfig`）：`max_workers`（同时最多几个 Worker，默认 6）、`max_workers_per_leader`（默认 4）、`max_spawns_per_day`（一天最多开几个 Leader 和 Worker，默认 40）、`allow_worker_spawn`（Worker 能不能再开 Worker，默认不能；hub 放行 Worker 的 `spawn`，由这里决定）、`disable = true` 整个关掉。Keeper 只受 `disable` 管。
+- 角色和上级只由 hub 按队伍关系定：App 发来的 `StartSession` 里的 `role`、`parent_pane_id`、`task_title` hub 清掉再转（`protocol.md` 第 8.3 节）。
   - 队伍开的会话照样走新建会话的检查，所以 `[policy]` 的 `disable_start_session`、`allowed_dirs` 也管它们。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
 
 **Worker 的卡片**（hub 管）：
@@ -487,7 +488,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **简报**（`SessionSummary.brief`，`protocol.md` 第 5.7 节）：目标、现在、结果、要你定的，App 的简报卡就画这几行。Keeper、Leader 自己用 `bonfire team brief` 写；没写的，daemon 每轮结束后让电脑上的 Claude 写（第 5.4 节）。
 
-**跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker；到了本机上限，`spawn` 报错，Leader 自己求助。
+**跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker，忙着的也结束（直接关窗格）；到了本机上限，`spawn` 报错，Leader 自己求助。
 
 ## 6. 数据模型
 

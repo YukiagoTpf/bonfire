@@ -110,12 +110,13 @@ func roleName(r pb.SessionRole) string {
 }
 
 // below is the role a session may spawn: one level down. A session on its
-// own may spawn workers, as a leader of its own work.
+// own may spawn workers, as a leader of its own work. A worker may ask for
+// workers too; its machine says yes only with [team] allow_worker_spawn.
 func below(r pb.SessionRole) pb.SessionRole {
 	switch r {
 	case pb.SessionRole_SESSION_ROLE_KEEPER:
 		return pb.SessionRole_SESSION_ROLE_LEADER
-	case pb.SessionRole_SESSION_ROLE_LEADER, pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
+	case pb.SessionRole_SESSION_ROLE_LEADER, pb.SessionRole_SESSION_ROLE_WORKER, pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
 		return pb.SessionRole_SESSION_ROLE_WORKER
 	}
 	return pb.SessionRole_SESSION_ROLE_UNSPECIFIED

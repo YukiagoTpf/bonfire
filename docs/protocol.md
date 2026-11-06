@@ -1090,9 +1090,9 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个带它支持的强度 `efforts`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库 |
 | `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
-| `EndSession{session, close_pane}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。只有 owner 能发 |
+| `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节）。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 发来的 `StartSession` 里这三个字段 hub 一律清掉再转。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
@@ -1602,17 +1602,17 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
 
-- hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
+- hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。Worker 也能要 Worker（在它自己的窗格里分屏），hub 放行，由那台电脑的 `[team] allow_worker_spawn` 决定，没开回 `forbidden`。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
 - `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, workspace, …}`，记下 `parent`。没给的取调用者的：电脑和环境、目录、启动配置、工作区（项目）。`task_title` 是 `title`，没给时取任务第一行，都截到 12 个字。Worker 的 `parent_pane_id` 是 Leader 的窗格。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
 - `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后从头算）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
-- `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。`stop` 连它的后代一起结束。
+- `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者；`stop` 带 `force`（见下面「结束队伍成员」）。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。`stop` 连它的后代一起结束。
 - `brief`：写进调用者自己的 `brief`，`source = agent`；只盖掉给了的字段。
 - `escalate`：交给上一级。调用者的上级还在运行（Leader 的 Keeper）：带卡片时卡片的 `handled_by` 改成上级，不带时 hub 往上级的输入框送一句「Leader <名字> 求助：…（回答用 bonfire team send <id> …）」。没有上级（Keeper、没有 Keeper 的 Leader）：写调用者的 `escalation`，卡片的 `handled_by` 清掉，出现在首页「等你」。
   - 带文件：`TeamEscalate.attachments`（命令行 `--file`，像 `bonfire share` 那样先拷进 shared），加上调用者当前这一轮（还在跑，或结束不到 1 分钟）`Turn.shared` 里的，按 `blob_id` 去重。写进 `escalation` 时 `files_from` 是调用者。
   - 交给上级时：送的那句后面加「附件：a.png、b.html，转给用户时会自动带上。」，hub 在上级名下记下这一条（只在内存里，同一个调用者只留最新的）。上级下一次求助（不带卡片，或者带的是这个调用者的、它 Worker 的卡片）带上最近一条还在运行的下级的：`attachments` 是那些文件（同一台电脑、同一环境时再合上上级自己的），`files_from` 是那个下级；不带卡片时 `from` 也写成那个下级。上级用 `send` 给那个下级发了话、或 `answer` 了它那边的卡片，这一条就去掉。
   - `escalation` 什么时候去掉：带卡片的，卡片关了；不带的，用户（App 的 `SendMessage`、`AskKeeper`）或上级（`send`）给它发了话。
-- `done`：只有 Leader。结束它的 Worker（关窗格）、写 `done_at_ms` 和 `brief.outcome`、去掉 `escalation`，应答发出后，等 Leader 这一轮结束再结束它、关掉页签（它是在一轮里调的 `done`，daemon 不结束正在工作的 agent；每 2 秒看一次，最多等 10 分钟）。
+- `done`：只有 Leader。结束它的 Worker（关窗格，带 `force`）、写 `done_at_ms` 和 `brief.outcome`、去掉 `escalation`，应答发出后，等 Leader 这一轮结束再结束它、关掉页签（它是在一轮里调的 `done`，daemon 不结束正在工作的 agent；每 2 秒看一次，最多等 10 分钟）。
 - 串联来的会话、串联来的电脑：先不支持队伍（回 `unsupported`）。
 
 **Worker 的卡片**（hub 管）：
@@ -1622,7 +1622,8 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - 交给一级以后超过 `escalate_after_minutes`（默认 10 分钟）没人答，或者那一级结束了，往上一级转：Leader → Keeper → 用户，规则同 `escalate`。
 - `handled_by` 有值的卡片不推送；Worker（没被接管）做完一轮也不推送。
 - `TakeOver`：`taken_over = true`，清掉它开着的卡片的 `handled_by`，往 Leader 的输入框送一句「用户接管了 Worker <名字>…」。
-- `StopTeam`：先结束 Worker，再结束 Leader，都关窗格；不写 `done_at_ms`。
+- `StopTeam`：先结束 Worker，再结束 Leader，都关窗格，带 `force`；不写 `done_at_ms`。
+- 结束队伍成员（`StopTeam`、`stop`、`done` 结束的 Worker）：hub 发 `EndSession{close_pane, force}`。agent 空着时照常让它自己退出；在干活、开着对话框或有草稿时，daemon 直接关它的窗格。`done` 之后结束 Leader 自己不带 `force`（等它这一轮结束）。旧 daemon 不认 `force`，忙着的成员会留下来。
 - `AskKeeper`：项目里有运行着的 Keeper 就发话；没有时，在项目最近用过的会话那台电脑、那个目录、用那个启动配置开（`machine_id`、`env_id`、`cwd` 给了就用给的），话作为第一条消息。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）

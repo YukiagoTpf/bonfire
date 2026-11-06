@@ -189,10 +189,18 @@ func TestTeamSpawnRecordsTheTree(t *testing.T) {
 
 func TestTeamPermissions(t *testing.T) {
 	r := keeperLeaderWorker(t)
-	// A worker spawns nothing; a keeper only leaders.
-	if _, err := r.team(t, "claude:s2", spawn(0, "", "more")); code(err) != protocol.CodeForbidden {
+	// A worker may ask for workers (its machine decides, [team]
+	// allow_worker_spawn), in a split of its own pane; never for a leader.
+	if _, err := r.team(t, "claude:s2", spawn(0, "", "more")); err != nil {
 		t.Fatalf("worker spawn: %v", err)
 	}
+	if st := <-r.starts; st.Role != pb.SessionRole_SESSION_ROLE_WORKER || st.ParentPaneId != "w1:p3" {
+		t.Fatalf("worker's worker start %v", st)
+	}
+	if _, err := r.team(t, "claude:s2", spawn(pb.SessionRole_SESSION_ROLE_LEADER, "", "x")); code(err) != protocol.CodeForbidden {
+		t.Fatalf("worker spawning a leader: %v", err)
+	}
+	// A keeper only leaders.
 	if _, err := r.team(t, "claude:k", spawn(pb.SessionRole_SESSION_ROLE_WORKER, "", "x")); code(err) != protocol.CodeForbidden {
 		t.Fatalf("keeper spawning a worker: %v", err)
 	}
@@ -418,10 +426,11 @@ func TestStopTeamAndTakeOver(t *testing.T) {
 	if err := r.stopTeam(r.sum("claude:s1").Ref); err != nil {
 		t.Fatal(err)
 	}
-	if e := <-r.ends; e.Session.SessionId != "claude:s2" {
+	// The worker is at work: it is ended anyway (force), with the leader.
+	if e := <-r.ends; e.Session.SessionId != "claude:s2" || !e.Force || !e.ClosePane {
 		t.Fatalf("first end %v", e)
 	}
-	if e := <-r.ends; e.Session.SessionId != "claude:s1" {
+	if e := <-r.ends; e.Session.SessionId != "claude:s1" || !e.Force {
 		t.Fatalf("second end %v", e)
 	}
 }
@@ -529,5 +538,22 @@ func TestEscalateCarriesFiles(t *testing.T) {
 	esc("claude:k", "look", shot)
 	if e := r.sum("claude:k").Escalation; len(e.GetAttachments()) != 1 || e.GetFrom().GetSessionId() != "claude:k" || e.GetFilesFrom().GetSessionId() != "claude:k" {
 		t.Fatalf("keeper's files %v", e)
+	}
+}
+
+// An app's StartSession never carries a team role: only the hub's own team
+// requests set it (docs/architecture.md §5.8).
+func TestStartSessionFromAppHasNoRole(t *testing.T) {
+	r := newTeamRig(t)
+	c := r.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	_, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: r.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj",
+		Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: "w1:p9", TaskTitle: "sneaky",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := <-r.starts; st.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || st.ParentPaneId != "" || st.TaskTitle != "" {
+		t.Fatalf("forwarded %v", st)
 	}
 }

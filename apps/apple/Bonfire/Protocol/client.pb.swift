@@ -1229,6 +1229,11 @@ public nonisolated struct Bonfire_V1_EndSession: Sendable {
 
   public var closePane: Bool = false
 
+  /// Also when the agent is at work, asking or has a draft: then its pane
+  /// is closed without asking it to exit. Set by the hub for team members
+  /// it ends (StopTeam, bonfire team stop and done).
+  public var force: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3751,7 +3756,7 @@ nonisolated extension Bonfire_V1_NewConversation: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_EndSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".EndSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{3}close_pane\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{3}close_pane\0\u{1}force\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3761,6 +3766,7 @@ nonisolated extension Bonfire_V1_EndSession: SwiftProtobuf.Message, SwiftProtobu
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.closePane) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.force) }()
       default: break
       }
     }
@@ -3777,12 +3783,16 @@ nonisolated extension Bonfire_V1_EndSession: SwiftProtobuf.Message, SwiftProtobu
     if self.closePane != false {
       try visitor.visitSingularBoolField(value: self.closePane, fieldNumber: 2)
     }
+    if self.force != false {
+      try visitor.visitSingularBoolField(value: self.force, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_EndSession, rhs: Bonfire_V1_EndSession) -> Bool {
     if lhs._session != rhs._session {return false}
     if lhs.closePane != rhs.closePane {return false}
+    if lhs.force != rhs.force {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

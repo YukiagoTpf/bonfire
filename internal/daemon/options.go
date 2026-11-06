@@ -142,6 +142,9 @@ func (a *Actions) EndSession(ctx context.Context, m *pb.EndSession) error {
 	}
 	paneID, done, err := a.ready(ctx, sid)
 	if err != nil {
+		if m.GetForce() && protocol.CodeOf(err) == protocol.CodeRefused {
+			return a.closeAgentPane(ctx, sid)
+		}
 		return err
 	}
 	defer done()
@@ -152,6 +155,18 @@ func (a *Actions) EndSession(ctx context.Context, m *pb.EndSession) error {
 		return a.env.host.PaneClose(ctx, paneID)
 	}
 	return nil
+}
+
+// closeAgentPane closes the pane of a session that cannot be asked to exit
+// (at work, asking, a draft): a team member being ended (EndSession.force).
+func (a *Actions) closeAgentPane(ctx context.Context, sid string) error {
+	defer a.lockTyping(sid)()
+	paneID, _, err := a.pane(ctx, sid)
+	if err != nil {
+		return err
+	}
+	a.log.Info("closing the pane of a busy session", "session", sid, "pane", paneID)
+	return a.env.host.PaneClose(ctx, paneID)
 }
 
 // awaitAgentGone waits for the agent to leave the pane, so its exit finishes

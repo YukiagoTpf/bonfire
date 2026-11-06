@@ -195,6 +195,9 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not start sessions")
 		}
 		m := b.StartSession
+		// Team roles come from the hub's own team requests only
+		// (docs/architecture.md §5.8), never from a device.
+		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
 		reply, err := h.forward(m.MachineId, m.EnvId, req, startTimeout)
 		if s := reply.GetSessionSummary(); s != nil && s.Ref != nil {
 			s.Ref.MachineId = m.MachineId

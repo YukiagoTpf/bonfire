@@ -415,6 +415,10 @@ message NewConversation {
 message EndSession {
   SessionRef session = 1;
   bool close_pane = 2;
+  // Also when the agent is at work, asking or has a draft: then its pane
+  // is closed without asking it to exit. Set by the hub for team members
+  // it ends (StopTeam, bonfire team stop and done).
+  bool force = 3;
 }
 
 // The models the agent offers the session. Reply: ModelList.

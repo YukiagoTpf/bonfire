@@ -339,10 +339,11 @@ func sameEnv(a, b *pb.SessionRef) bool {
 	return a.GetMachineId() == b.GetMachineId() && a.GetEnvId() == b.GetEnvId()
 }
 
-// endSession ends a team member and closes its pane.
-func (h *Hub) endSession(ref *pb.SessionRef) error {
+// endSession ends a team member and closes its pane; with force, also when
+// it is at work (its pane is closed then).
+func (h *Hub) endSession(ref *pb.SessionRef, force bool) error {
 	_, err := h.forward(ref.GetMachineId(), ref.GetEnvId(), &pb.Envelope{Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{
-		Session: ref, ClosePane: true,
+		Session: ref, ClosePane: true, Force: force,
 	}}}, callTimeout)
 	return err
 }
@@ -369,13 +370,13 @@ func (h *Hub) depthLocked(skey string) int {
 	return n
 }
 
-// endAll ends sessions in order; it returns how many ended and the first
-// error.
+// endAll ends sessions in order, busy or not; it returns how many ended
+// and the first error.
 func (h *Hub) endAll(refs []*pb.SessionRef) (int, error) {
 	n := 0
 	var first error
 	for _, r := range refs {
-		if err := h.endSession(r); err != nil {
+		if err := h.endSession(r, true); err != nil {
 			h.log.Info("ending a team member failed", "session", sessionKey(r), "err", err)
 			if first == nil {
 				first = err
@@ -545,7 +546,7 @@ func (h *Hub) endWhenIdle(ref *pb.SessionRef) {
 			return
 		}
 		if !busy {
-			err := h.endSession(ref)
+			err := h.endSession(ref, false)
 			if err == nil {
 				return
 			}

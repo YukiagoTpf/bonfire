@@ -375,6 +375,8 @@ struct BriefHeader: View {
     let onOpen: () -> Void
     /// The red dot, as big as the text's x-height or so (3.1).
     @ScaledMetric(relativeTo: .subheadline) private var dot: CGFloat = 8
+    /// The page's own: its hub, for the files the question came with.
+    @Environment(\.blobSource) private var page
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -408,6 +410,11 @@ struct BriefHeader: View {
                     }
                 }
                 .padding(.top, 2)
+                if let page, let key = item.session.escalationFilesKey {
+                    EscalationFiles(files: item.session.escalation.attachments)
+                        .environment(\.blobSource, BlobSource(link: page.link, session: key))
+                        .padding(.top, 4)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

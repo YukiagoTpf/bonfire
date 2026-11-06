@@ -33,6 +33,7 @@ const usage = `usage:
   firelink kindle device <name> [-limited]         pairing code for a phone, tablet or CLI
   firelink devices                                 list paired machines and devices
   firelink release <dist directory>                publish bonfire builds for machines to update to
+  firelink update [-check]                         install a newer firelink (as root)
   firelink link token|add|list|drop|up ...         chain hubs (firelink link for more)
   firelink revoke <device id>
   firelink version
@@ -77,6 +78,8 @@ func main() {
 		err = releaseCmd(args)
 	case "link":
 		err = linkCmd(args)
+	case "update":
+		err = updateCmd(args)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -232,6 +235,9 @@ func serveCmd(args []string) error {
 		return err
 	}
 	go h.Run(ctx)
+	if err := startUpdateChecks(ctx, cfg, h); err != nil {
+		return err
+	}
 	links := make([]hub.LinkConfig, 0, len(cfg.Links))
 	for _, l := range cfg.Links {
 		links = append(links, l.hub())

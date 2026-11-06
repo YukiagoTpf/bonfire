@@ -45,6 +45,9 @@ type clientConn struct {
 	foreground atomic.Bool
 	// From the hello; set under the hub's lock.
 	platform, app string
+	// An owner's app that takes HubUpdate events (hub_update.go); set
+	// under the hub's lock.
+	hubUpdates bool
 }
 
 // inFront reports whether the app is in the foreground.
@@ -363,6 +366,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	if canAnswer(c.dev.Role) {
 		h.answerers++
 	}
+	update := h.helloUpdateLocked(c, hello.Capabilities)
 	h.mu.Unlock()
 	if err := h.store.TouchDevice(c.dev.ID); err != nil {
 		c.log.Warn("touching device failed", "err", err)
@@ -379,7 +383,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	}
 	return &pb.Envelope{Body: &pb.Envelope_Welcome{Welcome: &pb.Welcome{
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
-		Capabilities: append(caps, h.summaryCaps()...),
+		Capabilities: append(caps, h.summaryCaps()...), Update: update,
 	}}}, nil
 }
 

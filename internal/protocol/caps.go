@@ -33,6 +33,9 @@ const (
 	// The hub makes pairing codes for owners (§9.7): CreateInvite, and the
 	// install scripts over HTTP.
 	CapInvites = "invites"
+	// The app shows a newer firelink to its owner (§3.6): the hub sends
+	// HubUpdate events.
+	CapHubUpdate = "hub_update"
 )
 
 // What clients may do in an environment whose host is not herdr: a

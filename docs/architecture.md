@@ -1136,6 +1136,20 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
 - **同一个端口上收到明文 HTTP 时**，回一个跳转到 https 的 301（`proxy`、`off` 本来就是明文，不跳）。实测有人在浏览器里只输入 `域名:端口`，浏览器会默认用 http。
 - **手机上的代理分流**：手机连 hub 是直连还是走代理，取决于手机上代理软件的分流规则，不同设备可能不一样（实测一台走代理、一台直连）。跨境直连可能不稳，建议给 hub 的域名加一条明确的规则。
 - **资源**：1 核 2 GB 内存的 VPS 就够。
+- **更新**（2026-11-06）：hub 只提示有新版，不自己换。
+  - hub 每天查一次发布地址（默认是项目的 GitHub Release），有签过名、比自己新的 build 时，告诉 owner 设备。App 的「电脑 › 管理」里多一行「Firelink 有新版」（`protocol.md` 第 3.6 节）。
+  - 换由人在服务器上运行 `sudo firelink update`（`deploy.md` 第 1.4 节）：
+    1. 下载这个架构的 firelink 和整个 dist；
+    2. 核对签名和 SHA-256，没签名或对不上就不换；
+    3. 试运行新程序；
+    4. 以 firelink 用户 `firelink release` 发布 dist 里的 bonfire；
+    5. 换掉 `/usr/local/bin/firelink`，旧的留成 `.old`；
+    6. `systemctl restart firelink`。
+  - 为什么不自己换：
+    - hub 一重启，所有手机和电脑都断一下。什么时候换（agent 正在干活、卡片等着答的时候别换）该由人定。
+    - 换坏了起不来，手机上就什么都看不到了，只能登服务器修。人在场时换，坏了马上能退回 `.old`。
+    - 服务用低权限的 firelink 用户跑（`ProtectSystem=strict`、`NoNewPrivileges`）。自己换程序、重启服务要 root，给了服务这个权限，hub 被攻破就能改服务器上的系统文件。
+    - daemon 会自己更新（第 14.2 节），因为电脑多、一台换坏只影响它自己；hub 只有一个，大家都靠它。
 
 ### 14.2 bonfire
 
@@ -1246,7 +1260,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
 proto/bonfire/v1/             协议定义（.proto）
 cmd/bonfire/                  bonfire：daemon、hook、env（WSL 的环境 daemon），kindle、install、uninstall、doctor、update、warp、share、wsl、release、team、version；
                               命令行客户端：fleet、watch、send、answer、keys、interrupt、screen、term、launchers、models、start、keeper
-cmd/firelink/                 firelink：serve（hub），和 init、kindle、devices、revoke、release、link、version 这些管理命令
+cmd/firelink/                 firelink：serve（hub），和 init、kindle、devices、revoke、release、link、update、version 这些管理命令
 internal/protocol/            信封、连接层、能力、错误码；bonfirev1/ 是生成的 Go 代码
 internal/daemon/              daemon：跟着 herdr、报会话、交互、各种操作、终端流、隧道、自动更新、WSL 和插件（含看板）、
                               队伍和它的 herdr 布局、每轮的摘要、任务 emoji、仓库头像、就绪检查（doctor）
@@ -1266,6 +1280,7 @@ internal/certs/               hub 的证书：ACME（DNS-01）、证书文件、
 internal/certpin/             客户端按指纹认自签证书
 internal/secret/              存 token 的文件（Windows 上用 DPAPI）
 internal/dist/                读 `make dist` 的产物，发布到 hub
+internal/hubupdate/           找、下载、核对 firelink 的新版（第 14.1 节）
 internal/sysproc/             子进程不弹黑框（Windows）
 internal/version/             版本号和 build 号
 deploy/firelink/              systemd 单元、配置示例

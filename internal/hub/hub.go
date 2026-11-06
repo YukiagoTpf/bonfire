@@ -116,6 +116,8 @@ type Hub struct {
 	kept  map[string]int64
 	// The hub's address for invites and install scripts (invite.go).
 	inv invites
+	// A newer firelink at the release address (hub_update.go), under mu.
+	hubUpdate *pb.HubUpdate
 }
 
 type quiet struct{ since, until time.Time }

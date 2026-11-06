@@ -63,6 +63,19 @@ message Welcome {
   repeated string capabilities = 4;
   DeviceRole role = 5;
   string device_id = 6;
+  // A newer firelink than this one where the hub checks for releases
+  // (docs/protocol.md §3.6); owner devices only, unset when there is none.
+  HubUpdate update = 7;
+}
+
+// A newer firelink build than the hub's own, found at its release address
+// (docs/protocol.md §3.6). The hub only says so: its owner runs
+// `firelink update` on the server. Also a hub → client event when what the
+// hub knows changes, to owner devices that announced "hub_update"; then
+// build 0 means there is none any more.
+message HubUpdate {
+  string version = 1;
+  int64 build = 2;
 }
 
 // Generic empty success reply.

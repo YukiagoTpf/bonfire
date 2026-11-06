@@ -83,7 +83,7 @@ message Error {
 | 编号 | 用途 |
 | --- | --- |
 | 100–199 | 握手和通用应答（`ClientHello` 100、`Welcome` 101、`DaemonHello` 102、`DaemonWelcome` 103、`Ok` 110） |
-| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290 |
+| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节） |
 | 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（daemon 发给 hub，第 11.12 节） |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
 | 720–739 | hub 串联 720–722 |
@@ -118,6 +118,7 @@ message Error {
 | `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
 | `titles` | hub | 会话名字：接 `SetSessionTitle`（第 5.5 节） |
 | `invites` | hub，配置里写了 `url` 时 | App 里添加电脑和设备：接 `CreateInvite`（第 9.7 节），有一键装的 HTTP 接口（第 3.4 节） |
+| `hub_update` | App（`ClientHello`） | Firelink 有新版时，hub 给它推 `HubUpdate` 事件（第 3.6 节） |
 | `briefs` | hub | 简报和首页：会话摘要带 `brief`、`attention`，轮次带 `digest`；接 `SetSessionMuted`、`ArchiveSession`、`GetAttentionRules`、`AttentionRules`（第 5.7 节） |
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
@@ -139,7 +140,7 @@ message Error {
 | `protocol_version` | 1 |
 | `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`…… |
 | `device_id` | 配对时 hub 分配的 |
-| `capabilities` | App 报 `terminal`，见第 2.3、2.4 节 |
+| `capabilities` | App 报 `terminal`、`hub_update`，见第 2.3、2.4 节 |
 | `drops` | 上次连上以后，这个 App 的连接都是怎么断的，最多 10 条，见第 3.5 节。可以不填 |
 
 - hub 回 `Welcome`：
@@ -150,6 +151,7 @@ message Error {
 | `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
 | `device_id` | 这台设备在 hub 上的 id |
+| `update` | 有比这台 hub 新的 firelink 时：`HubUpdate{version, build}`。只给 owner 设备，没有时不设。见第 3.6 节 |
 
 - 已经握过手再发 `ClientHello` 回 `invalid`；没握手就发别的请求回 `unauthenticated`。
 
@@ -253,6 +255,30 @@ App 在下一次 `ClientHello` 里带上自己看到的（`drops`，`LinkDrop`�
 | `foreground`、`welcomed` | 断的时候在不在前台；这条连接有没有握手成功 |
 
 目前只有 iOS 发 `drops`。文字最长记 200 字节。
+
+### 3.6 Firelink 有新版
+
+hub 不自己换程序，只告诉 owner 设备，由人在服务器上 `sudo firelink update`（`architecture.md` 第 14.1 节，`deploy.md` 第 1.4 节）。
+
+**hub 怎么查**：
+
+- 启动后 3–5 分钟查一次，以后每天一次，再加 0–2 小时的随机数（`internal/hub/hub_update.go`）。
+- 地址是配置里的 `[update] url`，默认是项目的 GitHub Release。`[update] check = false` 就不查。
+- 下载 `SHA256SUMS`、`SHA256SUMS.sig`、`dist.json`（`internal/hubupdate`）：签名要对上编进程序的公钥，`dist.json` 要对上 `SHA256SUMS`，`build` 要比自己的大，才算有新版。
+- 没签名、签名对不上、404（仓库还没公开时就是这样）、连不上，都只记 debug 日志。
+- 本地编译、没有 build 号的 hub 不查。
+- 找到新版时日志记一行 `a newer firelink is out`。结果只在内存里，重启后重新查。
+
+**怎么告诉 App**：
+
+| 消息 | 什么时候 | 给谁 |
+| --- | --- | --- |
+| `Welcome.update` | 握手时已经知道的新版：`HubUpdate{version, build}`；没有时不设 | owner 设备 |
+| `HubUpdate` 事件 | 查的结果变了。`build` 是 0 表示没有了（比如 hub 已经换成这一版） | 已连着、报了 `hub_update` 的 owner 设备 |
+
+- limited 设备都收不到。
+- 没报 `hub_update` 的（老 App、命令行客户端）只在握手时拿到。
+- App 在「电脑 › 管理」里多一行「Firelink 有新版」，点开是要在服务器上运行的命令（`layout.md` 第 3.4 节）。
 
 ## 4. 主题和订阅
 

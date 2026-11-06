@@ -316,6 +316,38 @@ public nonisolated struct Bonfire_V1_Welcome: Sendable {
 
   public var deviceID: String = String()
 
+  /// A newer firelink than this one where the hub checks for releases
+  /// (docs/protocol.md §3.6); owner devices only, unset when there is none.
+  public var update: Bonfire_V1_HubUpdate {
+    get {_update ?? Bonfire_V1_HubUpdate()}
+    set {_update = newValue}
+  }
+  /// Returns true if `update` has been explicitly set.
+  public var hasUpdate: Bool {self._update != nil}
+  /// Clears the value of `update`. Subsequent reads from it will return its default value.
+  public mutating func clearUpdate() {self._update = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _update: Bonfire_V1_HubUpdate? = nil
+}
+
+/// A newer firelink build than the hub's own, found at its release address
+/// (docs/protocol.md §3.6). The hub only says so: its owner runs
+/// `firelink update` on the server. Also a hub → client event when what the
+/// hub knows changes, to owner devices that announced "hub_update"; then
+/// build 0 means there is none any more.
+public nonisolated struct Bonfire_V1_HubUpdate: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var version: String = String()
+
+  public var build: Int64 = 0
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2108,7 +2140,7 @@ nonisolated extension Bonfire_V1_LinkDrop: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Bonfire_V1_Welcome: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Welcome"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}hub_id\0\u{3}hub_name\0\u{3}server_version\0\u{1}capabilities\0\u{1}role\0\u{3}device_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}hub_id\0\u{3}hub_name\0\u{3}server_version\0\u{1}capabilities\0\u{1}role\0\u{3}device_id\0\u{1}update\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2122,12 +2154,17 @@ nonisolated extension Bonfire_V1_Welcome: SwiftProtobuf.Message, SwiftProtobuf._
       case 4: try { try decoder.decodeRepeatedStringField(value: &self.capabilities) }()
       case 5: try { try decoder.decodeSingularEnumField(value: &self.role) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.deviceID) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._update) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.hubID.isEmpty {
       try visitor.visitSingularStringField(value: self.hubID, fieldNumber: 1)
     }
@@ -2146,6 +2183,9 @@ nonisolated extension Bonfire_V1_Welcome: SwiftProtobuf.Message, SwiftProtobuf._
     if !self.deviceID.isEmpty {
       try visitor.visitSingularStringField(value: self.deviceID, fieldNumber: 6)
     }
+    try { if let v = self._update {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2156,6 +2196,42 @@ nonisolated extension Bonfire_V1_Welcome: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.capabilities != rhs.capabilities {return false}
     if lhs.role != rhs.role {return false}
     if lhs.deviceID != rhs.deviceID {return false}
+    if lhs._update != rhs._update {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_HubUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HubUpdate"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}build\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.version) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.build) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.version.isEmpty {
+      try visitor.visitSingularStringField(value: self.version, fieldNumber: 1)
+    }
+    if self.build != 0 {
+      try visitor.visitSingularInt64Field(value: self.build, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_HubUpdate, rhs: Bonfire_V1_HubUpdate) -> Bool {
+    if lhs.version != rhs.version {return false}
+    if lhs.build != rhs.build {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

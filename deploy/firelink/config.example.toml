@@ -66,6 +66,14 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 # so by default only `firelink release` on this machine publishes them.
 #bonfire_uploads = true
 
+[update]
+# Look for a newer firelink a few minutes after start and then daily, and
+# tell the owner devices (in the apps' Machines tab). The hub never replaces
+# itself: `sudo firelink update` on this machine does.
+#check = false
+# Where releases are; the project's GitHub releases by default.
+#url = "https://github.com/YukiagoTpf/bonfire/releases/latest/download"
+
 [push]
 # Android pushes: a Firebase service account key (Project settings ›
 # Service accounts › Generate new private key). Readable by firelink only.

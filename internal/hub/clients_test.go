@@ -53,6 +53,14 @@ func (f *fakeClient) call(t *testing.T, body *pb.Envelope) (*pb.Envelope, error)
 
 func (th *testHub) client(t *testing.T, role pb.DeviceRole) *fakeClient {
 	t.Helper()
+	f, _ := th.clientWith(t, role, nil)
+	return f
+}
+
+// clientWith connects a client whose hello edit changes, and returns its
+// welcome too.
+func (th *testHub) clientWith(t *testing.T, role pb.DeviceRole, edit func(*pb.ClientHello)) (*fakeClient, *pb.Welcome) {
+	t.Helper()
 	code, _ := th.store.CreatePairCode(role, "phone", time.Minute)
 	dev, _, err := th.store.RedeemPairCode(code, "android")
 	if err != nil {
@@ -71,14 +79,19 @@ func (th *testHub) client(t *testing.T, role pb.DeviceRole) *fakeClient {
 		cancel()
 		<-f.gone
 	})
-	reply, err := f.call(t, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{ProtocolVersion: protocol.Version, Platform: "cli"}}})
+	hello := &pb.ClientHello{ProtocolVersion: protocol.Version, Platform: "cli"}
+	if edit != nil {
+		edit(hello)
+	}
+	reply, err := f.call(t, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: hello}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := reply.GetWelcome(); w.HubId != th.ID || w.Role != role || w.DeviceId != dev.ID {
+	w := reply.GetWelcome()
+	if w.HubId != th.ID || w.Role != role || w.DeviceId != dev.ID {
 		t.Fatalf("welcome %v", w)
 	}
-	return f
+	return f, w
 }
 
 func subscribe(topic string, since uint64, history string) *pb.Envelope {

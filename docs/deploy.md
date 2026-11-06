@@ -112,7 +112,27 @@ fl                           # 不带参数：列出全部命令
 
 - owner 设备在 App 的「电脑」页也能「添加电脑」「添加设备」（可选受限），给出同样的码和命令。这要配置里写了 `url`；每台设备 10 分钟内最多要 20 个码。
 - 配对出来的设备默认是 owner。`-limited` 的只能看、回答卡片、发消息；不能新建和结束会话、接管终端、转发端口、「回到电脑」、更新电脑、发版。
-- **升级**：替换 `/usr/local/bin/firelink`，`systemctl restart firelink`。停的时候 hub 先让连接收尾（最多 5 秒），再关数据库。
+- **升级**：`sudo firelink update`（以 root 运行）。
+  - 它下载最新的发布（这个架构的 firelink 和整个 dist），核对签名和 SHA-256，用新的 firelink 发布 dist 里的 bonfire（电脑自己更新，第 2.3 节），换掉 `/usr/local/bin/firelink`（旧的留成 `firelink.old`），再 `systemctl restart firelink`。
+  - 停的时候 hub 先让连接收尾（最多 5 秒），再关数据库。App 和电脑自己重连。
+  - `sudo firelink update -check`：只看有没有新版。
+  - 不换的情况：发布没签名、签名对不上、文件对不上 `SHA256SUMS`；这台 firelink 是本地编译的（没有 build 号，按第 1.2 节手动换）。
+  - 换坏了，退回去：`mv /usr/local/bin/firelink.old /usr/local/bin/firelink && systemctl restart firelink`。
+- **检查新版**：hub 启动几分钟后查一次，以后每天一次。有签过名、更新的 build 时：
+  - 日志里一行 `a newer firelink is out`；
+  - owner 设备的 App 在「电脑 › 管理」里多一行「Firelink 有新版」，点开是上面那条命令。
+  - hub 不会自己换（`architecture.md` 第 14.1 节）。
+
+  ```toml
+  [update]
+  # 不查新版
+  #check = false
+  # 发布地址：默认是项目的 GitHub Release；fork、内网镜像换成自己的
+  #url = "https://github.com/YukiagoTpf/bonfire/releases/latest/download"
+  ```
+
+  - 发布地址 404（仓库还没公开）、没签名、签名对不上时只记 debug 日志，平时看不到；要看就在服务里设 `FIRELINK_LOG=debug`。
+  - fork 编译时可以换掉默认地址：`make dist UPDATE_URL=https://github.com/<你>/bonfire/releases/latest/download`。
 - **数据**都在 `/var/lib/firelink/`：
 
 | 文件 | 是什么 | 要不要备份 |

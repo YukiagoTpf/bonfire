@@ -106,6 +106,7 @@ message Envelope {
     CreateInvite create_invite = 288;
     Invite invite = 289;
     MoveCard move_card = 290;
+    HubUpdate hub_update = 291;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

@@ -13,6 +13,11 @@ RELEASE_PUBKEYS ?=
 ifneq ($(RELEASE_PUBKEYS),)
 LDFLAGS += -X github.com/YukiagoTpf/bonfire/internal/dist.releaseKeys=$(RELEASE_PUBKEYS)
 endif
+# Where firelink looks for newer releases of itself (docs/deploy.md §1.4);
+# a fork builds in its own, e.g. UPDATE_URL=https://github.com/<you>/bonfire/releases/latest/download.
+ifneq ($(UPDATE_URL),)
+LDFLAGS += -X github.com/YukiagoTpf/bonfire/internal/hubupdate.DefaultURL=$(UPDATE_URL)
+endif
 
 all: lint test build
 

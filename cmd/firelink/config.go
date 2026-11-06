@@ -37,6 +37,8 @@ type Config struct {
 	TLS        TLSConfig      `toml:"tls"`
 	Push       PushConfig     `toml:"push"`
 	Releases   ReleasesConfig `toml:"releases"`
+	// Newer firelink releases: the hub only says so (update.go).
+	Update UpdateConfig `toml:"update"`
 	// Remote hubs whose machines this hub shows its clients: hub chaining
 	// (docs/architecture.md §11.2).
 	Links []LinkConfig `toml:"links"`
@@ -180,7 +182,7 @@ type TLSConfig struct {
 }
 
 func loadConfig(path string) (*Config, error) {
-	cfg := &Config{Listen: ":8443", DataDir: "/var/lib/firelink"}
+	cfg := &Config{Listen: ":8443", DataDir: "/var/lib/firelink", Update: UpdateConfig{Check: true}}
 	md, err := toml.DecodeFile(path, cfg)
 	if err != nil {
 		return nil, err

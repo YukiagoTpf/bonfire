@@ -470,6 +470,15 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - 调用者是谁由 daemon 认：Bonfire 启动的进程带 `BONFIRE_LAUNCH`；用户在电脑上自己开的，按调用进程所在的 herdr 窗格（`HERDR_PANE_ID`）认。认不出的不能用 `team`。
 - 只能管自己的后代。Keeper 开 Leader，Leader 开 Worker，Worker 不能再开（本机配置能放开一层）。
 - 本机配置 `[team]`（`internal/daemon/team.go` 的 `TeamConfig`）：`max_workers`（同时最多几个 Worker，默认 6）、`max_workers_per_leader`（默认 4）、`max_spawns_per_day`（一天最多开几个 Leader 和 Worker，默认 40）、`allow_worker_spawn`（Worker 能不能再开 Worker，默认不能；hub 放行 Worker 的 `spawn`，由这里决定）、`disable = true` 整个关掉。Keeper 只受 `disable` 管。
+- 队伍的会话不问权限（2026-11-06，用户：「Leader 读个文件都开权限卡片」）：daemon 开 Keeper、Leader、Worker 时（`StartSession.role` 有值），不管带来的、继承来的是什么权限模式，都换成这个 agent 不问的那种：
+  | agent | 用的模式 |
+  | --- | --- |
+  | Claude | `--permission-mode bypassPermissions` |
+  | Codex | `-a never -s danger-full-access` |
+  | Pi | 本来就不问权限，照旧 |
+  - 理由：卡片要经 Leader、Keeper 一级级往上转，权限卡多了队伍就停着等；Worker 各在自己的 worktree 里干活，合并前 Leader 还要看一遍。
+  - 本机配置 `[team] ask_permissions = true` 改回去：照带来的模式开（继承上级、项目上一个会话的）。
+  - 只管开的那一下。之后在 App 里改模式照常；用户自己开的会话（`role` 空）不受影响。
 - 角色和上级只由 hub 按队伍关系定：App 发来的 `StartSession` 里的 `role`、`parent_pane_id`、`task_title` hub 清掉再转（`protocol.md` 第 8.3 节）。
   - 队伍开的会话照样走新建会话的检查，所以 `[policy]` 的 `disable_start_session`、`allowed_dirs` 也管它们。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
 

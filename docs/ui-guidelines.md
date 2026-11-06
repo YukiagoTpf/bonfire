@@ -65,6 +65,7 @@
 | 定时唤醒（2026-11-06） | `alarm` | `Alarm` |
 | agent 自己接着做（会话页按事分组的结果行） | `arrow.turn.down.right` | `SubdirectoryArrowRight` |
 | 子 agent | `person.2` | `SmartToy` |
+| 队伍内部的话（Keeper、Leader、Worker 之间送的，2026-11-06） | `person.3` | `Groups` |
 | 监视任务 | `dot.radiowaves.left.and.right` | `Sensors` |
 | 只读模式 | `eye` | `Visibility` |
 | 置顶项目、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） |

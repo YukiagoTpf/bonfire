@@ -246,6 +246,7 @@ max_workers = 6                       # 这台电脑上同时最多几个 Worker
 max_workers_per_leader = 4            # 每个 Leader 同时最多几个 Worker
 max_spawns_per_day = 40               # 一天最多开几个 Leader 和 Worker（Keeper 不算）
 allow_worker_spawn = false            # Worker 能不能再开 Worker
+ask_permissions = false               # true：Keeper、Leader、Worker 照常问权限；默认不问（Claude bypassPermissions、Codex never + danger-full-access）
 
 [avatars]
 pick_emoji = false                    # 不用这台电脑上的 Claude 给会话挑任务 emoji
@@ -278,6 +279,7 @@ command = ["/home/me/bin/echo-plugin"]
 - **简报**（`protocol.md` 第 5.7 节）：默认开。每轮结束，daemon 用这台电脑上的 Claude Code（`claude -p`，haiku）写一次会话的简报和这一轮的一行：一次一个，一小时最多 60 次，失败停 10 分钟。发给 Claude 的是这一轮用户的话、最后的回答、改动的文件名和上一版简报（最多 4000 字），Codex、Pi 会话也一样。结果存在 `~/.bonfire/digest.json`。没装 Claude Code 的电脑不写，App 显示标题和最后一句。不想要就写 `[digest] enabled = false`。
 - **仓库头像**（`protocol.md` 第 5.4 节）：默认开。daemon 在会话目录的 git 仓库里找图标，找不到就不带登录地问 GitHub、GitLab、Gitea 要项目或主人的头像，一个目录一天问一次。会把仓库地址（`github.com/owner/name`）报给 hub。不想要就写 `repo_avatars = false`。
 - **Agent 队伍**：`[team]` 由开 agent 的这台电脑查，hub 放宽不了。超了 `spawn` 报错，原因写给 agent 看。目录限制同 `[policy] allowed_dirs`。计数和队伍窗格记在 `~/.bonfire/team.json`，一天按本机时间算。
+  - 队伍的会话默认不问权限（`ask_permissions = false`）：Leader 读个文件都开卡片，卡片又要 Leader、Keeper、用户一级级转，队伍就走不动。代价是这些 agent 能不经确认改文件、跑命令；要它们照常问，改成 `true`。用户自己开的会话不受影响。
 - `herdr_socket`、`herdr_path`：herdr 的 socket 或程序不在默认位置时写。
 
 ## 3. Android App

@@ -2209,6 +2209,8 @@ type SessionSummary struct {
 	// The board column it is in (DaemonSession.board_column); empty: its
 	// environment has no board, or it is in none.
 	BoardColumn string `protobuf:"bytes,61,opt,name=board_column,json=boardColumn,proto3" json:"board_column,omitempty"`
+	// Which of queued the team sent (Turn.from_team), as indexes into it.
+	TeamQueued []uint32 `protobuf:"varint,62,rep,packed,name=team_queued,json=teamQueued,proto3" json:"team_queued,omitempty"`
 	// When the running turn started (Turn.started_at_ms); 0 when none runs
 	// or its start is not known. The apps sort working sessions by it, as it
 	// does not move with every update (docs/architecture.md §6.3); outside
@@ -2667,6 +2669,13 @@ func (x *SessionSummary) GetBoardColumn() string {
 		return x.BoardColumn
 	}
 	return ""
+}
+
+func (x *SessionSummary) GetTeamQueued() []uint32 {
+	if x != nil {
+		return x.TeamQueued
+	}
+	return nil
 }
 
 func (x *SessionSummary) GetTurnStartedAtMs() int64 {
@@ -4261,9 +4270,16 @@ type Turn struct {
 	InterjectionAttachments []*Attachment `protobuf:"bytes,23,rep,name=interjection_attachments,json=interjectionAttachments,proto3" json:"interjection_attachments,omitempty"`
 	// The turn in one line, by a small model when it ended ("你：把 #20 也修了
 	// → 改了 4 个文件，已发 0.10.2"); empty: none yet.
-	Digest        string `protobuf:"bytes,24,opt,name=digest,proto3" json:"digest,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Digest string `protobuf:"bytes,24,opt,name=digest,proto3" json:"digest,omitempty"`
+	// The team put the prompt in, not the user: a member's question or card,
+	// a `bonfire team send`, the task a leader or worker started with
+	// (docs/protocol.md §11.12). The apps keep these words out of the
+	// conversation (docs/layout.md §11.3); no push, not new progress.
+	FromTeam bool `protobuf:"varint,25,opt,name=from_team,json=fromTeam,proto3" json:"from_team,omitempty"`
+	// Which of interjections the team sent, as indexes into it.
+	TeamInterjections []uint32 `protobuf:"varint,26,rep,packed,name=team_interjections,json=teamInterjections,proto3" json:"team_interjections,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Turn) Reset() {
@@ -4462,6 +4478,20 @@ func (x *Turn) GetDigest() string {
 		return x.Digest
 	}
 	return ""
+}
+
+func (x *Turn) GetFromTeam() bool {
+	if x != nil {
+		return x.FromTeam
+	}
+	return false
+}
+
+func (x *Turn) GetTeamInterjections() []uint32 {
+	if x != nil {
+		return x.TeamInterjections
+	}
+	return nil
 }
 
 type QuestionOption struct {
@@ -6188,7 +6218,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xac\x11\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xcd\x11\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -6263,7 +6293,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"escalation\x12\x1d\n" +
 	"\n" +
 	"taken_over\x18< \x01(\bR\ttakenOver\x12!\n" +
-	"\fboard_column\x18= \x01(\tR\vboardColumn\x12+\n" +
+	"\fboard_column\x18= \x01(\tR\vboardColumn\x12\x1f\n" +
+	"\vteam_queued\x18> \x03(\rR\n" +
+	"teamQueued\x12+\n" +
 	"\x12turn_started_at_ms\x18F \x01(\x03R\x0fturnStartedAtMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"\xc9\x01\n" +
 	"\n" +
@@ -6408,7 +6440,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05tools\x18\x01 \x01(\rR\x05tools\x12\x1a\n" +
 	"\bthinking\x18\x02 \x01(\rR\bthinking\x12\x1f\n" +
 	"\vduration_ms\x18\x03 \x01(\x03R\n" +
-	"durationMs\"\xac\a\n" +
+	"durationMs\"\xf8\a\n" +
 	"\x04Turn\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\x04R\x03rev\x12\x19\n" +
@@ -6435,7 +6467,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"sourceFrom\x12\x1c\n" +
 	"\tabandoned\x18\x16 \x01(\bR\tabandoned\x12Q\n" +
 	"\x18interjection_attachments\x18\x17 \x03(\v2\x16.bonfire.v1.AttachmentR\x17interjectionAttachments\x12\x16\n" +
-	"\x06digest\x18\x18 \x01(\tR\x06digest\"b\n" +
+	"\x06digest\x18\x18 \x01(\tR\x06digest\x12\x1b\n" +
+	"\tfrom_team\x18\x19 \x01(\bR\bfromTeam\x12-\n" +
+	"\x12team_interjections\x18\x1a \x03(\rR\x11teamInterjections\"b\n" +
 	"\x0eQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +

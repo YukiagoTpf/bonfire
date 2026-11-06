@@ -1623,6 +1623,14 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `handled_by` 有值的卡片不推送；Worker（没被接管）做完一轮也不推送。
 - `TakeOver`：`taken_over = true`，清掉它开着的卡片的 `handled_by`，往 Leader 的输入框送一句「用户接管了 Worker <名字>…」。
 - `StopTeam`：先结束 Worker，再结束 Leader，都关窗格，带 `force`；不写 `done_at_ms`。
+
+**队伍自己的话**（2026-11-06，用户：「你们内部通信就行了，不要给我看到」）：
+
+- hub 往成员输入框送的话都算：上面的「Worker … 问」「… 求助」「用户接管了…」、`send`、`spawn` 给 Leader、Worker 的任务（第一条消息）。用户经 App、`AskKeeper` 发的不算。
+- hub 送的时候在这个会话名下记下这句话（只在内存里，10 分钟后丢掉）。折轮次时（`internal/hub/fold.go`），提问和记下的某句对上（去掉首尾空白后相等，或者以它开头：Codex、Pi 的首条消息前面带着队伍说明），这一轮 `Turn.from_team = true`，那句就不再记着；插话对上的，下标进 `Turn.team_interjections`；还在排队的进 `SessionSummary.team_queued`。`spawn` 开的会话，第一轮总算。
+- 标记跟着轮次存，hub 重启不丢；重启前送进去、还没折成轮的，算成用户的。
+- `from_team` 的轮：做完不推送，不算新进展（`attention` 不因它变成 `NEW`，`seen` 照旧）。例外：Leader 调了 `done` 的那一轮照常推、算新进展，那是这件事的结果。
+- 用户要定的事还是走 `escalate`，到首页「等你」。
 - 结束队伍成员（`StopTeam`、`stop`、`done` 结束的 Worker）：hub 发 `EndSession{close_pane, force}`。agent 空着时照常让它自己退出；在干活、开着对话框或有草稿时，daemon 直接关它的窗格。`done` 之后结束 Leader 自己不带 `force`（等它这一轮结束）。旧 daemon 不认 `force`，忙着的成员会留下来。
 - `AskKeeper`：项目里有运行着的 Keeper 就发话；没有时，在项目最近用过的会话那台电脑、那个目录、用那个启动配置开（`machine_id`、`env_id`、`cwd` 给了就用给的），话作为第一条消息。
 

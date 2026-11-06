@@ -331,6 +331,8 @@ message SessionSummary {
   // The board column it is in (DaemonSession.board_column); empty: its
   // environment has no board, or it is in none.
   string board_column = 61;
+  // Which of queued the team sent (Turn.from_team), as indexes into it.
+  repeated uint32 team_queued = 62;
   // When the running turn started (Turn.started_at_ms); 0 when none runs
   // or its start is not known. The apps sort working sessions by it, as it
   // does not move with every update (docs/architecture.md §6.3); outside
@@ -754,6 +756,13 @@ message Turn {
   // The turn in one line, by a small model when it ended ("你：把 #20 也修了
   // → 改了 4 个文件，已发 0.10.2"); empty: none yet.
   string digest = 24;
+  // The team put the prompt in, not the user: a member's question or card,
+  // a `bonfire team send`, the task a leader or worker started with
+  // (docs/protocol.md §11.12). The apps keep these words out of the
+  // conversation (docs/layout.md §11.3); no push, not new progress.
+  bool from_team = 25;
+  // Which of interjections the team sent, as indexes into it.
+  repeated uint32 team_interjections = 26;
 }
 
 // ---------------------------------------------------------------------------

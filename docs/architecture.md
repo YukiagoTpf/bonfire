@@ -492,6 +492,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 管它的那一级已经不在运行了，卡片马上往上转（`internal/hub/team_cards.go`）。
   - 转到用户的卡片、用户接管了的 Worker 的卡片照常推送。
 - 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
+- 队伍里的位置不轻易丢（`protocol.md` 第 11.12 节「队伍里的位置」）：刚开的会话等 daemon 报上来，结束的成员不删，`/clear` 后新会话接着当，hub 丢了的从 daemon 记的 `team.json` 补回。hub 还定不了谁管的卡片先等 60 秒再推，免得 Worker 的卡片直接到「等你」。
 
 **教 agent 当 Keeper 和 Leader**：
 

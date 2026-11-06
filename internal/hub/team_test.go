@@ -609,3 +609,288 @@ func TestStartSessionFromAppHasNoRole(t *testing.T) {
 		t.Fatalf("forwarded %v", st)
 	}
 }
+
+// place is a session's role, parent and taken_over, to compare.
+func (r *teamRig) place(id string) string {
+	s := r.sum(id)
+	return fmt.Sprintf("%v/%s/%v", s.GetRole(), s.GetParent().GetSessionId(), s.GetTakenOver())
+}
+
+// A report sent between a spawn and the daemon's first word on the new
+// session does not have it: the session stays, running, with its place.
+func TestTeamSpawnRace(t *testing.T) {
+	r := keeperLeaderWorker(t)
+	if _, err := r.team(t, "claude:s1", spawn(pb.SessionRole_SESSION_ROLE_WORKER, "docs", "write docs")); err != nil {
+		t.Fatal(err)
+	}
+	<-r.starts
+	r.put(t, &pb.DaemonSession{SessionId: "claude:k", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
+		WorkspaceName: "proj", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING})
+	waitFor(t, "keeper working", func() bool { return r.sum("claude:k").HostStatus == pb.HostStatus_HOST_STATUS_WORKING })
+	if s := r.sum("claude:s3"); s == nil || !running(s) {
+		t.Fatalf("spawned worker dropped: %v", s)
+	}
+	r.put(t, &pb.DaemonSession{SessionId: "claude:s3", Agent: "claude", Cwd: "/home/me/proj", Title: "docs",
+		WorkspaceName: "proj", PaneId: "w1:p4", HostStatus: pb.HostStatus_HOST_STATUS_WORKING})
+	waitFor(t, "worker reported", func() bool { return r.sum("claude:s3").GetPaneId() == "w1:p4" })
+	if p := r.place("claude:s3"); p != "SESSION_ROLE_WORKER/claude:s1/false" {
+		t.Fatalf("spawned worker %s", p)
+	}
+
+	// One the daemon never reports ends after the grace, and keeps its
+	// place though it has no items.
+	if _, err := r.team(t, "claude:s1", spawn(pb.SessionRole_SESSION_ROLE_WORKER, "lint", "lint it")); err != nil {
+		t.Fatal(err)
+	}
+	<-r.starts
+	r.clock.add(teamSpawnGrace)
+	r.put(t, &pb.DaemonSession{SessionId: "claude:k", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
+		WorkspaceName: "proj", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
+	waitFor(t, "lost spawn ended", func() bool { return !running(r.sum("claude:s4")) })
+	if p := r.place("claude:s4"); p != "SESSION_ROLE_WORKER/claude:s1/false" {
+		t.Fatalf("ended worker %s", p)
+	}
+}
+
+// Roles live in the hub's store and survive a restart, and a daemon
+// coming back with its full list.
+func TestTeamRolesSurviveRestartAndReconnect(t *testing.T) {
+	r := keeperLeaderWorker(t)
+	want := map[string]string{
+		"claude:k":  "SESSION_ROLE_KEEPER//false",
+		"claude:s1": "SESSION_ROLE_LEADER/claude:k/false",
+		"claude:s2": "SESSION_ROLE_WORKER/claude:s1/false",
+	}
+	h2, err := New(r.store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, w := range want {
+		s := h2.sessions[r.skey(id)].sum
+		if got := fmt.Sprintf("%v/%s/%v", s.Role, s.Parent.GetSessionId(), s.TakenOver); got != w {
+			t.Fatalf("%s after restart: %s", id, got)
+		}
+	}
+
+	d2 := r.connect(t)
+	r.rmu.Lock()
+	var all []*pb.DaemonSession
+	for _, s := range r.report {
+		all = append(all, proto.Clone(s).(*pb.DaemonSession))
+	}
+	r.rmu.Unlock()
+	d2.send(t, sessionsReport(all...))
+	waitFor(t, "machine back", func() bool {
+		r.Hub.mu.Lock()
+		defer r.Hub.mu.Unlock()
+		return r.daemons[r.dev.ID] != nil && r.machines[r.dev.ID].Online
+	})
+	time.Sleep(50 * time.Millisecond)
+	for id, w := range want {
+		if got := r.place(id); got != w {
+			t.Fatalf("%s after reconnect: %s", id, got)
+		}
+	}
+}
+
+// After /clear the pane runs a new session: it takes the old one's place,
+// children and cards; the old one stays, ended.
+func TestTeamClearKeepsThePlace(t *testing.T) {
+	r := keeperLeaderWorker(t)
+	workerCard(r, t, "ix_c")
+	waitFor(t, "card to the leader", func() bool { return r.fleet.ix("ix_c").GetHandledBy().GetSessionId() == "claude:s1" })
+	<-r.d.sends
+
+	// The leader's pane.
+	r.rmu.Lock()
+	delete(r.report, "claude:s1")
+	r.rmu.Unlock()
+	r.put(t, &pb.DaemonSession{SessionId: "claude:s1c", Agent: "claude", Cwd: "/home/me/proj",
+		WorkspaceName: "proj", PaneId: "w1:p2", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
+	waitFor(t, "new leader", func() bool { return r.sum("claude:s1c") != nil })
+	if p := r.place("claude:s1c"); p != "SESSION_ROLE_LEADER/claude:k/false" {
+		t.Fatalf("new leader %s", p)
+	}
+	old := r.sum("claude:s1")
+	if old.ContinuedBy != "claude:s1c" || running(old) || old.Role != pb.SessionRole_SESSION_ROLE_LEADER {
+		t.Fatalf("old leader %v %v %v", old.ContinuedBy, old.HostStatus, old.Role)
+	}
+	if p := r.sum("claude:s2").Parent.GetSessionId(); p != "claude:s1c" {
+		t.Fatalf("worker's parent %s", p)
+	}
+	if hb := r.fleet.ix("ix_c").GetHandledBy().GetSessionId(); hb != "claude:s1c" {
+		t.Fatalf("card handled by %s", hb)
+	}
+
+	// A taken-over worker's pane.
+	r.Hub.mu.Lock()
+	r.sessions[r.skey("claude:s2")].sum.TakenOver = true
+	r.Hub.mu.Unlock()
+	r.rmu.Lock()
+	delete(r.report, "claude:s2")
+	r.rmu.Unlock()
+	r.put(t, &pb.DaemonSession{SessionId: "claude:s2c", Agent: "claude", Cwd: "/home/me/proj",
+		WorkspaceName: "proj", PaneId: "w1:p3", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
+	waitFor(t, "new worker", func() bool { return r.sum("claude:s2c") != nil })
+	if p := r.place("claude:s2c"); p != "SESSION_ROLE_WORKER/claude:s1c/true" {
+		t.Fatalf("new worker %s", p)
+	}
+	if c := r.sum("claude:s2").ContinuedBy; c != "claude:s2c" {
+		t.Fatalf("old worker continued by %q", c)
+	}
+}
+
+// Writing to a team member in the app leaves its place alone.
+func TestAppSendMessageKeepsTeamPlace(t *testing.T) {
+	r := keeperLeaderWorker(t)
+	c := r.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	for _, id := range []string{"claude:s1", "claude:s2"} {
+		before := r.place(id)
+		if _, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+			Session: r.sum(id).Ref, Text: "hello", ClientMsgId: "m-" + id,
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+		if m := <-r.d.sends; m.Session.SessionId != id {
+			t.Fatalf("sent to %v", m.Session)
+		}
+		if got := r.place(id); got != before {
+			t.Fatalf("%s: %s, was %s", id, got, before)
+		}
+	}
+}
+
+// A leader the hub lost the role of gets it back from its daemon, with
+// its project's keeper on that machine; a role the hub holds stays.
+func TestTeamHintRestoresLeader(t *testing.T) {
+	r := keeperLeaderWorker(t)
+	r.put(t, &pb.DaemonSession{SessionId: "claude:k2", Agent: "claude", Cwd: "/home/me/other",
+		WorkspaceName: "other", PaneId: "w2:p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, UpdatedAtMs: 99})
+	waitFor(t, "other keeper", func() bool { return r.sum("claude:k2") != nil })
+	r.setRole(t, "claude:k2", pb.SessionRole_SESSION_ROLE_KEEPER)
+	r.Hub.mu.Lock()
+	l := r.sessions[r.skey("claude:s1")].sum
+	l.Role, l.Parent = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, nil
+	r.Hub.mu.Unlock()
+
+	r.put(t, &pb.DaemonSession{SessionId: "claude:s1", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
+		WorkspaceName: "proj", PaneId: "w1:p2", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, TeamRole: pb.SessionRole_SESSION_ROLE_LEADER})
+	waitFor(t, "leader back", func() bool { return r.place("claude:s1") == "SESSION_ROLE_LEADER/claude:k/false" })
+
+	// Never over the hub's word.
+	r.put(t, &pb.DaemonSession{SessionId: "claude:s2", Agent: "claude", Cwd: "/home/me/proj", Title: "tests",
+		WorkspaceName: "proj", PaneId: "w1:p3", HostStatus: pb.HostStatus_HOST_STATUS_IDLE,
+		TeamRole: pb.SessionRole_SESSION_ROLE_LEADER, TeamParentPane: "w2:p1"})
+	waitFor(t, "worker idle", func() bool { return r.sum("claude:s2").HostStatus == pb.HostStatus_HOST_STATUS_IDLE })
+	if p := r.place("claude:s2"); p != "SESSION_ROLE_WORKER/claude:s1/false" {
+		t.Fatalf("worker %s", p)
+	}
+}
+
+// pushTeam is a push rig with leader claude:l in pane p0.
+func pushTeam(t *testing.T) *pushRig {
+	t.Helper()
+	r := newPushRig(t, nil)
+	r.d.send(t, sessionsReport(
+		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING},
+		&pb.DaemonSession{SessionId: "claude:l", Agent: "claude", Title: "lead", PaneId: "p0", HostStatus: pb.HostStatus_HOST_STATUS_WORKING},
+	))
+	waitFor(t, "leader", func() bool { return r.fleet.session(r.skey("claude:l")) != nil })
+	r.mu.Lock()
+	r.sessions[r.skey("claude:l")].sum.Role = pb.SessionRole_SESSION_ROLE_LEADER
+	r.mu.Unlock()
+	return r
+}
+
+// A worker the hub lost the role of gets it back from its daemon, its
+// leader by pane; its card that went to the user goes to the leader, and
+// the push is taken down.
+func TestTeamHintRestoresWorker(t *testing.T) {
+	r := pushTeam(t)
+	openQuestion(r.d, t, "q1")
+	waitFor(t, "card push", func() bool { return len(r.fs.kinds()) == 1 })
+
+	r.d.send(t, sessionsReport(
+		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
+			TeamRole: pb.SessionRole_SESSION_ROLE_WORKER, TeamParentPane: "p0"},
+		&pb.DaemonSession{SessionId: "claude:l", Agent: "claude", Title: "lead", PaneId: "p0", HostStatus: pb.HostStatus_HOST_STATUS_WORKING},
+	))
+	waitFor(t, "card to the leader", func() bool { return r.fleet.ix("q1").GetHandledBy().GetSessionId() == "claude:l" })
+	s := r.fleet.session(r.skey("claude:a"))
+	if s.Role != pb.SessionRole_SESSION_ROLE_WORKER || s.Parent.GetSessionId() != "claude:l" {
+		t.Fatalf("worker %v %v", s.Role, s.Parent)
+	}
+	waitFor(t, "dismiss", func() bool { return len(r.fs.kinds()) == 2 })
+	if d := r.fs.last().Data; d["kind"] != "dismiss" || d["ix"] != "q1" {
+		t.Fatalf("push %v", d)
+	}
+}
+
+// A card of a session the hub cannot place yet waits before it is pushed:
+// handed to a leader by then, never pushed; else pushed late. Ordinary
+// sessions push at once.
+func TestTeamCardPushWaits(t *testing.T) {
+	old := teamCardWait
+	teamCardWait = 300 * time.Millisecond
+	t.Cleanup(func() { teamCardWait = old })
+	r := newPushRig(t, nil)
+	// A worker whose leader is not reported yet.
+	r.d.send(t, sessionsReport(
+		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
+			TeamRole: pb.SessionRole_SESSION_ROLE_WORKER, TeamParentPane: "p0"},
+	))
+	waitFor(t, "worker role", func() bool { return r.fleet.session(r.skey("claude:a")).GetRole() == pb.SessionRole_SESSION_ROLE_WORKER })
+	openQuestion(r.d, t, "q1")
+	waitFor(t, "card", func() bool { return r.fleet.ix("q1") != nil })
+	time.Sleep(100 * time.Millisecond)
+	r.d.send(t, sessionsReport(
+		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
+			TeamRole: pb.SessionRole_SESSION_ROLE_WORKER, TeamParentPane: "p0"},
+		&pb.DaemonSession{SessionId: "claude:l", Agent: "claude", Title: "lead", PaneId: "p0", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
+			TeamRole: pb.SessionRole_SESSION_ROLE_LEADER},
+	))
+	waitFor(t, "card to the leader", func() bool { return r.fleet.ix("q1").GetHandledBy().GetSessionId() == "claude:l" })
+	time.Sleep(2 * teamCardWait)
+	if k := r.fs.kinds(); len(k) != 0 {
+		t.Fatalf("pushed %v", k)
+	}
+
+	// A card of a session the hub has not heard of: pushed after the wait.
+	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id: "q2", Session: &pb.SessionRef{SessionId: "claude:new"}, Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
+			Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{Question: "Pick a color"}}}},
+		},
+	}}})
+	waitFor(t, "card", func() bool { return r.fleet.ix("q2") != nil })
+	time.Sleep(teamCardWait / 3)
+	if k := r.fs.kinds(); len(k) != 0 {
+		t.Fatalf("pushed at once %v", k)
+	}
+	waitFor(t, "late push", func() bool { return len(r.fs.kinds()) == 1 })
+	if d := r.fs.last().Data; d["kind"] != "needs_you" || d["ix"] != "q2" {
+		t.Fatalf("push %v", d)
+	}
+
+	// An ordinary session: at once.
+	r.d.send(t, sessionsReport(
+		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
+			TeamRole: pb.SessionRole_SESSION_ROLE_WORKER, TeamParentPane: "p0"},
+		&pb.DaemonSession{SessionId: "claude:l", Agent: "claude", Title: "lead", PaneId: "p0", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
+			TeamRole: pb.SessionRole_SESSION_ROLE_LEADER},
+		&pb.DaemonSession{SessionId: "claude:b", Agent: "claude", Title: "solo", PaneId: "p5", HostStatus: pb.HostStatus_HOST_STATUS_WORKING},
+	))
+	waitFor(t, "solo", func() bool { return r.fleet.session(r.skey("claude:b")) != nil })
+	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id: "q3", Session: &pb.SessionRef{SessionId: "claude:b"}, Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
+			Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{Question: "Pick a color"}}}},
+		},
+	}}})
+	waitFor(t, "solo push", func() bool { return len(r.fs.kinds()) == 2 })
+	if d := r.fs.last().Data; d["ix"] != "q3" {
+		t.Fatalf("push %v", d)
+	}
+}

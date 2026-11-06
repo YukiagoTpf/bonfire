@@ -32,6 +32,9 @@ const (
 	// before ending it, checking this often, for at most this long.
 	doneEndPoll = 2 * time.Second
 	doneEndWait = 10 * time.Minute
+	// A session a team request started stays, running, this long for the
+	// daemon to report it: reports sent meanwhile do not have it yet.
+	teamSpawnGrace = 3 * time.Minute
 )
 
 // teamState is what the hub keeps about teams beyond the summaries, in
@@ -288,6 +291,19 @@ func (h *Hub) teamPublishLocked(objs []proto.Message) []proto.Message {
 // id (SessionsReport renamed_from), and points its children and the cards
 // it handles at the new id. It returns what else changed.
 func (h *Hub) teamRenamedLocked(old, sum *pb.SessionSummary) []proto.Message {
+	if sum.DoneAtMs == 0 {
+		sum.DoneAtMs = old.DoneAtMs
+	}
+	if sum.Escalation == nil {
+		sum.Escalation = old.Escalation
+	}
+	return h.teamCarryLocked(old, sum)
+}
+
+// teamCarryLocked gives sum old's role, parent and taken_over where it has
+// none, and points old's children and the cards old handles at sum. It
+// returns what else changed.
+func (h *Hub) teamCarryLocked(old, sum *pb.SessionSummary) []proto.Message {
 	if sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
 		sum.Role = old.Role
 	}
@@ -295,16 +311,10 @@ func (h *Hub) teamRenamedLocked(old, sum *pb.SessionSummary) []proto.Message {
 		sum.Parent = cloneRef(old.Parent)
 	}
 	sum.TakenOver = sum.TakenOver || old.TakenOver
-	if sum.DoneAtMs == 0 {
-		sum.DoneAtMs = old.DoneAtMs
-	}
-	if sum.Escalation == nil {
-		sum.Escalation = old.Escalation
-	}
 	okey := sessionKey(old.Ref)
 	var changed []proto.Message
 	for _, s := range h.sessions {
-		if p := s.sum.GetParent(); p != nil && sessionKey(p) == okey {
+		if p := s.sum.GetParent(); p != nil && sessionKey(p) == okey && s.sum != sum {
 			s.sum.Parent = cloneRef(sum.Ref)
 			changed = append(changed, s.sum)
 		}
@@ -316,6 +326,109 @@ func (h *Hub) teamRenamedLocked(old, sum *pb.SessionSummary) []proto.Message {
 		}
 	}
 	return changed
+}
+
+// teamContinuedLocked hands a team member's place to the session that
+// went on in its pane (continued_by, e.g. after /clear). The old one
+// stays, ended, with its role. It returns what changed.
+func (h *Hub) teamContinuedLocked(okey string, next *pb.SessionRef) []proto.Message {
+	o, n := h.sessions[okey], h.sessions[sessionKey(next)]
+	if o == nil || n == nil || o == n || o.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED ||
+		n.sum.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+		return nil
+	}
+	changed := h.teamCarryLocked(o.sum, n.sum)
+	n.sum.State = h.stateLocked(n.sum)
+	h.log.Info("team member went on under a new id", "session", okey, "next", next.SessionId, "role", roleName(n.sum.Role))
+	return append(changed, n.sum)
+}
+
+// teamHintsLocked puts back the team place of reported sessions the hub
+// lost it for, from what their daemon recorded for the pane
+// (DaemonSession.team_role, team_parent_pane): the role where the hub
+// holds none, the parent where it has none and one is found running. Never
+// over a role the hub holds. Cards that went to the user meanwhile go to
+// the leader now. It returns what changed.
+func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Message {
+	var changed []proto.Message
+	var hinted []*session
+	for skey := range present {
+		s := h.sessions[skey]
+		if s == nil || s.teamHint == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || !running(s.sum) {
+			continue
+		}
+		switch s.sum.Role {
+		case pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
+			s.sum.Role = s.teamHint
+			h.log.Info("team role put back from the daemon", "session", skey, "role", roleName(s.teamHint))
+			changed = append(changed, s.sum)
+		case s.teamHint:
+		default:
+			continue
+		}
+		hinted = append(hinted, s)
+	}
+	// Parents after roles: a leader's keeper may have been put back above.
+	for _, s := range hinted {
+		sum := s.sum
+		if sum.Parent == nil && sum.Role != pb.SessionRole_SESSION_ROLE_KEEPER {
+			if p := h.hintedParentLocked(s); p != nil {
+				sum.Parent = cloneRef(p.sum.Ref)
+				h.log.Info("team parent put back from the daemon", "session", sessionKey(sum.Ref), "parent", p.sum.Ref.SessionId)
+				changed = append(changed, sum)
+			}
+		}
+		sum.State = h.stateLocked(sum)
+		if h.cardHandlerLocked(sessionKey(sum.Ref)) == nil {
+			continue
+		}
+		for _, it := range h.ixs {
+			ix := it.ix
+			if ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && ix.HandledBy == nil &&
+				sessionKey(ix.Session) == sessionKey(sum.Ref) && !h.escalatedLocked(ix.Id) {
+				h.routeCardLocked(ix, now)
+				changed = append(changed, ix)
+			}
+		}
+	}
+	return changed
+}
+
+// hintedParentLocked finds a session's parent from its daemon's word: for
+// a worker, the running session in the pane it names; for a leader, the
+// running keeper of its project on the same machine and env.
+func (h *Hub) hintedParentLocked(s *session) *session {
+	ref := s.sum.Ref
+	var found *session
+	for _, o := range h.sessions {
+		osum := o.sum
+		if o == s || osum.Ref.MachineId != ref.MachineId || osum.Ref.EnvId != ref.EnvId || !running(osum) {
+			continue
+		}
+		switch s.teamHint {
+		case pb.SessionRole_SESSION_ROLE_WORKER:
+			if s.teamParentPane != "" && osum.PaneId == s.teamParentPane {
+				return o
+			}
+		case pb.SessionRole_SESSION_ROLE_LEADER:
+			if osum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && osum.WorkspaceName != "" && osum.WorkspaceName == s.sum.WorkspaceName &&
+				(found == nil || osum.UpdatedAtMs > found.sum.UpdatedAtMs) {
+				found = o
+			}
+		}
+	}
+	return found
+}
+
+// escalatedLocked reports whether a card was passed up to the user: some
+// session shows it as its question for the user.
+func (h *Hub) escalatedLocked(id string) bool {
+	for _, s := range h.sessions {
+		if s.sum.GetEscalation().GetInteractionId() == id {
+			return true
+		}
+	}
+	return false
 }
 
 // clipTitle trims s and cuts it to n characters.

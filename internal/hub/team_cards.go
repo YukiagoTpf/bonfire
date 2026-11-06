@@ -183,3 +183,30 @@ func (h *Hub) takeOver(ref *pb.SessionRef) error {
 	}
 	return nil
 }
+
+// cardWaitsOnTeam reports whether a card's push is to wait for the hub to
+// know who answers it (push_team.go): its session is not known yet, or its
+// daemon says it is in a team but the hub cannot hand it on yet (no role,
+// or a worker whose leader is not found running). A card the hub handed on
+// meanwhile waits too: the fleet update saying so is on its way.
+func (h *Hub) cardWaitsOnTeam(ix *pb.Interaction) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if it := h.ixs[ix.Id]; it != nil && it.ix.HandledBy != nil {
+		return true
+	}
+	s := h.sessions[sessionKey(ix.Session)]
+	if s == nil {
+		return true
+	}
+	if s.teamHint == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+		return false
+	}
+	switch s.sum.Role {
+	case pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
+		return true
+	case pb.SessionRole_SESSION_ROLE_WORKER:
+		return !s.sum.TakenOver && h.liveLocked(s.sum.Parent) == nil
+	}
+	return false
+}

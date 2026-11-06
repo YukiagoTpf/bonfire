@@ -131,6 +131,13 @@ type session struct {
 	// LastTurnEndedAtMs when the turn that ended then was the team's and
 	// news to nobody (quietTurn): no push for it.
 	quietEnd int64
+	// When a team request started it and the daemon has not reported it
+	// yet; zero once reported (team.go teamSpawnGrace).
+	teamStarted time.Time
+	// The team place the daemon gave its pane, from the latest report
+	// (DaemonSession.team_role, team_parent_pane).
+	teamHint       pb.SessionRole
+	teamParentPane string
 }
 
 type interaction struct {

@@ -336,6 +336,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	var dels []*pb.Deleted
 	present := map[string]bool{}
 	byPane := map[string]string{}
+	// Sessions another one went on from (continued_by): old key → new id.
+	var continued [][2]string
 	for _, ds := range r.Sessions {
 		if !validID(ds.SessionId) {
 			continue
@@ -356,6 +358,10 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			}
 		}
 		s := h.sessionLocked(ref)
+		s.teamStarted = time.Time{}
+		if d.link == nil {
+			s.teamHint, s.teamParentPane = ds.TeamRole, ds.TeamParentPane
+		}
 		before := proto.Clone(s.sum)
 		sum := s.sum
 		if renamed != nil && sum.Emoji == "" {
@@ -398,6 +404,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		if ds.ContinuedBy != "" {
 			sum.ContinuedBy = ds.ContinuedBy
+			continued = append(continued, [2]string{skey, ds.ContinuedBy})
 		}
 		if sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED {
 			sum.HostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
@@ -423,10 +430,15 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			forget[sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: id})] = true
 		}
 	}
-	now := h.now().UnixMilli()
+	at := h.now()
+	now := at.UnixMilli()
 	for _, skey := range h.sessionsOfLocked(m + "/" + r.EnvId + "/") {
 		s := h.sessions[skey]
 		if present[skey] {
+			continue
+		}
+		// Started for a team a moment ago: the daemon may not know it yet.
+		if !s.teamStarted.IsZero() && at.Sub(s.teamStarted) < teamSpawnGrace {
 			continue
 		}
 		// Gone for good: no ended row, no transcript (docs/protocol.md §11.11).
@@ -435,8 +447,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			continue
 		}
 		// An ended session without a single item (e.g. one that never got
-		// past its first dialog) has nothing to show.
-		if h.emptyLocked(skey, s) {
+		// past its first dialog) has nothing to show. A team member's place
+		// in its team does: it stays, ended.
+		if s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && h.emptyLocked(skey, s) {
 			delete(h.sessions, skey)
 			dels = append(dels, &pb.Deleted{Kind: kindSession, Key: skey})
 			continue
@@ -451,9 +464,16 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		// The pane now runs another session (e.g. after /clear).
 		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
 			s.sum.ContinuedBy = next
+			continued = append(continued, [2]string{skey, next})
 		}
 		s.sum.State = h.stateLocked(s.sum)
 		changed = append(changed, s.sum)
+	}
+	for _, c := range continued {
+		changed = append(changed, h.teamContinuedLocked(c[0], &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: c[1]})...)
+	}
+	if d.link == nil {
+		changed = append(changed, h.teamHintsLocked(present, at)...)
 	}
 	h.publishLocked(changed, dels)
 }

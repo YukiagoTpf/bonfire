@@ -203,6 +203,8 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 		s = h.sessionLocked(ref)
 		s.sum = proto.Clone(got).(*pb.SessionSummary)
 		s.sum.Ref = ref
+		// Reports that do not have it yet leave it be for a while.
+		s.teamStarted = h.now()
 	}
 	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
 	s.sum.State = h.stateLocked(s.sum)

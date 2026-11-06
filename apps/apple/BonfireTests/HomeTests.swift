@@ -57,6 +57,30 @@ struct HomeTests {
         #expect(home.solo.map(\.session.ref.sessionID) == ["m"])
     }
 
+    @Test func aProjectHasAKeeperAPlace() {
+        func keeper(_ id: String, hub: String = "home", machine: String, env: String = "native", project: String = "tidepool",
+                    at: Int64 = 1, attention: Attention = .quiet) -> HubSession {
+            var s = session(id, .idle, at: at, project: project, role: .keeper, attention: attention)
+            s.ref.machineID = machine
+            s.ref.envID = env
+            return HubSession(hubId: hub, session: s, machine: machine)
+        }
+        let home = HomeSections([
+            keeper("a", machine: "my-mac"),
+            keeper("b", machine: "my-pc"),
+            keeper("c", hub: "work", machine: "mac-mini"),
+            keeper("d", machine: "my-pc", env: "wsl:Ubuntu"),
+            // Two in one place: the one waiting on you.
+            keeper("e", machine: "my-mac", at: 9),
+            keeper("f", machine: "my-mac", at: 2, attention: .waitingOnYou),
+            keeper("g", machine: "my-mac", project: "blog"),
+        ])
+        #expect(home.keepers.map(\.session.ref.sessionID) == ["f", "c", "b", "d", "g"])
+        #expect(home.saysPlace(home.keepers[1]) && !home.saysPlace(home.keepers[4]))
+        #expect(HomeTree.projects(home) == ["tidepool", "blog"])
+        #expect(home.summary.hasPrefix("5 个 Keeper"))
+    }
+
     @Test func keepersAndLeadersByProject() {
         var esc = session("l2", .idle, at: 2, role: .leader, attention: .waitingOnYou, parent: "k")
         esc.escalation = .with { $0.text = "要不要连港股一起支持？" }

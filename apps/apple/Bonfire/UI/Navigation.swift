@@ -9,7 +9,9 @@ enum AppTab: Hashable {
 
 /// A page a tab can show.
 enum Route: Hashable {
-    case project(String)
+    /// A project; opened from a machine or a session, where it runs there:
+    /// "跟 Keeper 说" goes to that machine (docs/layout.md §11.2).
+    case project(String, at: KeeperPlace? = nil)
     case machine(hub: String, machine: String)
     /// "machine/env/session" of a hub.
     case session(hub: String, key: String)
@@ -128,8 +130,8 @@ struct AppActions: Equatable {
     var changeAvatar: (_ hubId: String, _ key: String) -> Void = { _, _ in }
     /// Names a session: a hub's id and "machine/env/session".
     var rename: (_ hubId: String, _ key: String) -> Void = { _, _ in }
-    /// "跟 Keeper 说", about a project or one to pick.
-    var askKeeper: (_ project: String?) -> Void = { _ in }
+    /// "跟 Keeper 说", about a project and where it runs, or one to pick.
+    var askKeeper: (KeeperAsk) -> Void = { _ in }
 
     static func == (a: AppActions, b: AppActions) -> Bool { (a.newSession == nil) == (b.newSession == nil) }
 }
@@ -189,8 +191,8 @@ struct TabPage<Root: View>: View {
 
     @ViewBuilder private func page(_ r: Route) -> some View {
         switch r {
-        case .project(let name):
-            ProjectPage(hubs: hubs, name: name)
+        case .project(let name, let at):
+            ProjectPage(hubs: hubs, name: name, at: at)
         case .machine(let hub, let machine):
             MachinePage(hubs: hubs, hubId: hub, machineId: machine)
         case .session(let hubId, let key):

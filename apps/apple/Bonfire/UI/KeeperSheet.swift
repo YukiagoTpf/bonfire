@@ -1,43 +1,57 @@
 import SwiftUI
 
-/// "跟 Keeper 说" (docs/layout.md §11.2): a project and a line for its
-/// keeper. The hub starts one where the project last ran if it has none,
-/// then the keeper's conversation opens.
+/// "跟 Keeper 说" (docs/layout.md §11.2): a project, where to ask it (a
+/// hub, a machine, an environment) and a line for its keeper there. The
+/// hub starts one there if it has none, then the keeper's conversation
+/// opens.
 struct KeeperSheet: View {
     let hubs: Hubs
-    /// The project to start on; nil: the latest active.
-    let project: String?
+    /// Where the user came from; nothing: the latest active.
+    let ask: KeeperAsk
     let onDone: (_ hubId: String, _ key: String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    /// KeeperTarget.id.
     @State private var picked = ""
     @State private var text = ""
     @State private var busy = false
     @State private var error: String?
     @FocusState private var focused: Bool
 
-    /// Projects of hubs that run teams, the latest active first.
-    private var projects: [Project] {
-        let steering = Set(hubs.hubs.filter(\.canSteer).map(\.id))
-        let listed = hubs.listed().filter { steering.contains($0.hubId) && $0.canStart }
-        return Projects.group(listed).filter { !$0.name.isEmpty }.sorted { $0.lastActiveMs > $1.lastActiveMs }
+    init(hubs: Hubs, ask: KeeperAsk, onDone: @escaping (_ hubId: String, _ key: String) -> Void) {
+        self.hubs = hubs
+        self.ask = ask
+        self.onDone = onDone
+        // Picked from the first frame: the pickers never show no choice.
+        _picked = State(initialValue: KeeperTargets.pick(Self.targets(hubs), ask)?.id ?? "")
     }
 
+    private static func targets(_ hubs: Hubs) -> [KeeperTarget] {
+        KeeperTargets.build(hubs.listed(), steering: Set(hubs.hubs.filter(\.canSteer).map(\.id)))
+    }
+
+    private var targets: [KeeperTarget] { Self.targets(hubs) }
+
     var body: some View {
-        let projects = projects
+        let targets = targets
+        let target = targets.first { $0.id == picked }
         NavigationStack {
             Form {
-                if projects.isEmpty {
+                if targets.isEmpty {
                     Section {
                         NoticeLine(kind: .info, text: "还没有能开 Keeper 的项目。先自己开一个会话，项目就有了").font(.subheadline)
                     }
                 } else {
                     Section {
-                        Picker("项目", selection: $picked) {
-                            ForEach(projects) { p in Text(p.name).tag(p.name) }
+                        Picker("项目", selection: projectBinding(targets)) {
+                            ForEach(KeeperTargets.projects(targets), id: \.self) { Text($0).tag($0) }
                         }
-                        if let p = projects.first(where: { $0.name == picked }) {
-                            Text(whereLine(p)).font(.footnote).foregroundStyle(.secondary)
+                        // Always shown, to see and change where it goes.
+                        Picker("电脑", selection: $picked) {
+                            ForEach(targets.filter { $0.project == target?.project }) { t in Text(place(t)).tag(t.id) }
+                        }
+                        if let target {
+                            Text(target.whereLine).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     Section {
@@ -57,14 +71,15 @@ struct KeeperSheet: View {
                     Button("取消", systemImage: "xmark") { dismiss() }.disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { send(projects) } label: {
+                    Button { send(target) } label: {
                         if busy { ProgressView() } else { Label("发给 Keeper", systemImage: "arrow.up") }
                     }
-                    .disabled(busy || picked.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(busy || target == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .onAppear {
-                if picked.isEmpty { picked = projects.first { $0.name == project }?.name ?? projects.first?.name ?? "" }
+                // Fleets that came after the sheet was made.
+                if !targets.contains(where: { $0.id == picked }) { picked = KeeperTargets.pick(targets, ask)?.id ?? "" }
                 focused = true
             }
         }
@@ -72,31 +87,47 @@ struct KeeperSheet: View {
         .interactiveDismissDisabled(busy)
     }
 
-    /// "my-mac · 已有 Keeper" or where a new one would start.
-    private func whereLine(_ p: Project) -> String {
-        if let k = p.sessions.first(where: { $0.role == .keeper && $0.running }) {
-            return "\(k.machine) 上的 Keeper"
-        }
-        return p.latest.map { "还没有 Keeper，会在 \($0.machine) 上开一个" } ?? ""
+    /// Another project: where the user came from if it is there too, else
+    /// its latest.
+    private func projectBinding(_ targets: [KeeperTarget]) -> Binding<String> {
+        Binding(get: { targets.first { $0.id == picked }?.project ?? "" },
+                set: { p in picked = KeeperTargets.pick(targets, KeeperAsk(project: p, at: ask.at))?.id ?? "" })
     }
 
-    private func send(_ projects: [Project]) {
-        guard let p = projects.first(where: { $0.name == picked }) else { return }
-        // Its keeper's place if it has one, else where it last ran.
-        let at = p.sessions.first { $0.role == .keeper && $0.running } ?? p.latest
-        guard let at else { return }
+    private func place(_ t: KeeperTarget) -> String { hubs.placeName(t.latest) }
+
+    private func send(_ t: KeeperTarget?) {
+        guard let t else { return }
         busy = true
         error = nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The directory the user came from, if that is where it goes.
+        let from = ask.at.flatMap { $0.hubId == t.hubId && $0.machineId == t.machineId && $0.envId == t.envId ? $0.cwd : nil }
+        let cwd = from.flatMap { $0.isEmpty ? nil : $0 } ?? t.cwd
         Task {
-            let r = await hubs.askKeeper(at.hubId, project: p.name, machineId: at.session.ref.machineID,
-                                         envId: at.session.ref.envID, cwd: at.session.cwd, text: words)
+            let r = await hubs.askKeeper(t.hubId, project: t.project, machineId: t.machineId,
+                                         envId: t.envId, cwd: cwd, text: words)
             busy = false
             switch r {
-            case .success(let key): onDone(at.hubId, key)
+            case .success(let key): onDone(t.hubId, key)
             case .failure(let f): error = "没发给 Keeper：\(f.text)"
             }
         }
+    }
+}
+
+extension Hubs {
+    /// Where a session runs, as a keeper's place says it (docs/layout.md
+    /// §11.2): "my-mac", with its environment when not the machine's own
+    /// and its hub when more than one is paired.
+    func placeName(_ s: HubSession) -> String {
+        let hub = hub(s.hubId)
+        let e = s.session.ref.envID
+        let env = e == "native" || e.isEmpty ? nil
+            : hub?.fleet.envs(of: s.session.ref.machineID).first { $0.envID == e }.map(envName)
+                ?? (e.hasPrefix("wsl:") ? "WSL " + e.dropFirst(4) : e)
+        return [s.machine, env, hubs.count > 1 ? hub?.name : nil].compactMap { $0 }.filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 }
 

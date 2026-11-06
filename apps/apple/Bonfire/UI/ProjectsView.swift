@@ -230,6 +230,9 @@ func newSessionSeed(_ p: Project) -> NewSessionSeed? {
 struct ProjectPage: View {
     let hubs: Hubs
     let name: String
+    /// The machine it was opened from: its keeper first, "跟 Keeper 说"
+    /// there (docs/layout.md §11.2).
+    var at: KeeperPlace?
 
     @Environment(PinnedProjects.self) private var pins
     @Environment(\.appActions) private var actions
@@ -248,6 +251,8 @@ struct ProjectPage: View {
         let project = Projects.group(hubs.listed(hold.fleet)).first { $0.name == name } ?? Project(name: name, sessions: [])
         let home = HomeSections(project.sessions)
         let parts = ProjectParts(project)
+        // One a hub and machine, never another hub's for this one's.
+        let keepers = KeeperTargets.keepers(project.sessions, at: at)
         List {
             Section { header(project) }
                 .listRowBackground(Color.clear)
@@ -260,19 +265,25 @@ struct ProjectPage: View {
                     ForEach(boards) { BoardEntryRow(entry: $0) }
                 }
             }
-            // Its keeper first, or the way to one (docs/layout.md §11.4).
-            if let k = home.keepers.first {
+            // Its keepers first, or the way to one (docs/layout.md §11.4):
+            // with none on the machine it was opened from, the way to one there.
+            if !keepers.isEmpty {
                 Section {
-                    Button { open(k) } label: {
-                        KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k), link: hubs.hub(k.hubId)?.link,
-                                  asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) })
+                    ForEach(keepers) { k in
+                        Button { open(k) } label: {
+                            KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k), link: hubs.hub(k.hubId)?.link,
+                                      asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) },
+                                      place: keepers.count > 1 ? hubs.placeName(k) : nil)
+                        }
+                        .buttonStyle(.plain)
+                        .sessionActions(k, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
-                    .buttonStyle(.plain)
-                    .sessionActions(k, hubs: hubs, board: board, onEnd: { ending = $0 })
                 }
-            } else if actions.newSession != nil, project.sessions.contains(where: { hubs.hub($0.hubId)?.canSteer == true }) {
+            }
+            if keepers.isEmpty || at.map({ !KeeperTargets.has(keepers, at: $0) }) == true,
+               actions.newSession != nil, project.sessions.contains(where: { hubs.hub($0.hubId)?.canSteer == true }) {
                 Section {
-                    Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(name) }
+                    Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
                 }
             }
             if let new = actions.newSession, let seed = newSessionSeed(project) {
@@ -286,7 +297,7 @@ struct ProjectPage: View {
             // by itself, until the user folds it.
             ForEach(parts.solo) { g in
                 if g.name.isEmpty {
-                    Section(parts.leaders.isEmpty && home.keepers.isEmpty ? "在跑" : "独行") {
+                    Section(parts.leaders.isEmpty && keepers.isEmpty ? "在跑" : "独行") {
                         ForEach(g.sessions) { item($0) }
                     }
                 } else {

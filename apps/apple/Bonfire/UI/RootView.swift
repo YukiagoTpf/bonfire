@@ -42,7 +42,7 @@ struct RootView: View {
         case update
         case emoji(hubId: String, key: String)
         case rename(hubId: String, key: String)
-        case keeper(project: String?)
+        case keeper(KeeperAsk)
         var id: String {
             switch self {
             case .pair: "pair"
@@ -51,7 +51,7 @@ struct RootView: View {
             case .update: "update"
             case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
             case .rename(let hubId, let key): "rename|\(hubId)|\(key)"
-            case .keeper(let p): "keeper|" + (p ?? "")
+            case .keeper(let a): "keeper|\(a.project ?? "")|\(a.at?.hubId ?? "")|\(a.at?.machineId ?? "")"
             }
         }
     }
@@ -92,7 +92,7 @@ struct RootView: View {
     private func finishFirst(_ hubId: String, _ step: FirstStep) {
         firstMachine = nil
         switch step {
-        case .keeper: sheet = .keeper(project: nil)
+        case .keeper: sheet = .keeper(KeeperAsk())
         case .session(let seed): sheet = .newSession(seed)
         case .later: later = (later.split(separator: ",").map(String.init) + [hubId]).joined(separator: ",")
         }
@@ -136,8 +136,8 @@ struct RootView: View {
                 if let hub = hubs.hub(hubId) { EmojiSheet(hub: hub, key: key) }
             case .rename(let hubId, let key):
                 if let hub = hubs.hub(hubId) { RenameSheet(hub: hub, key: key) }
-            case .keeper(let project):
-                KeeperSheet(hubs: hubs, project: project) { hubId, key in
+            case .keeper(let ask):
+                KeeperSheet(hubs: hubs, ask: ask) { hubId, key in
                     // Under the sheet, which goes down over it (ui-guidelines 9.5).
                     var still = Transaction()
                     still.disablesAnimations = true
@@ -233,7 +233,7 @@ struct RootView: View {
             select: { tab = $0 },
             changeAvatar: { sheet = .emoji(hubId: $0, key: $1) },
             rename: { sheet = .rename(hubId: $0, key: $1) },
-            askKeeper: { sheet = .keeper(project: $0) }
+            askKeeper: { sheet = .keeper($0) }
         )
     }
 

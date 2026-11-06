@@ -326,7 +326,7 @@ struct AddMachineView: View {
     private func finish(_ step: FirstStep) {
         if let onFinish { return onFinish(step) }
         switch step {
-        case .keeper: actions.askKeeper(nil)
+        case .keeper: actions.askKeeper(KeeperAsk())
         case .session(let seed): actions.newSession?(seed)
         case .later: break
         }

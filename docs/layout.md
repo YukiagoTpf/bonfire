@@ -605,6 +605,7 @@
 | 「独行 · N 个会话」 | N 是工作中、新进展、安静的数目；进去的列表也是这三组（新进展首页也有） | 列表里要有首页那几张的去处 |
 | 「+」 | 菜单：「跟 Keeper 说」「自己开一个会话」。没有一个 Firelink 既声明了 `teams`、这台又是 owner 时，还是原来的「新建会话」 | 老 Firelink 开不了 Keeper |
 | 跟 Keeper 说 | 面板：项目和电脑（去处，第 11.2 节；默认是点进来的那个，没有时最近用过的）、一行说明它在哪台电脑（「my-mac 上的 Keeper」/「还没有 Keeper，会在 my-mac 上开一个」）、输入框；发出去以后面板收起，Keeper 的会话页先放在下面（9.5） | |
+| 去处（2026-11-06） | 「电脑」一栏总在，哪怕只有一个去处，写「my-mac」「my-mac · WSL Ubuntu」「my-mac · work」（几个 Firelink 时）。换项目时，点进来的那台电脑上也有这个项目就留在那台，不然选它最近的。去处的列法和默认选中是 `KeeperTargets` 里的纯函数，有单测。Keeper 按去处（Firelink + 电脑 + 环境）认：首页、项目页、iPad 的项目树里每个一行，同一个项目有几个时名字后面加「· my-mac」（几个 Firelink 时再加 Firelink 名，环境不是本机时加环境名），`HomeSections` 和 `KeeperTargets` 都有单测。电脑页里点项目、会话的「打开项目」进项目页时带上那台电脑：只列这台电脑上的 Keeper，这台（这个环境）没有时还有「跟 Keeper 说」。从「项目」标签进的项目页不带电脑，列所有 Keeper，面板默认选最近的 | 看得到、改得了开在哪（第 11.2、11.4 节） |
 | 会话页的简报 | `LazyVStack` 里的第一项：目标 `.headline`、现在次要色、结果、「要你定」一行，没有底色和收起箭头（2026-11-06）。会话页没有简报、也不在队伍里时不画 | 老 Firelink 的独行会话不多一段空白 |
 | 按事分组 | 分组是 `TurnFold` 里的纯函数，有单测。一件事是整行按钮，标题 `.body` medium，时间 `.caption` 等宽；结果行的图标：自己接着做 `arrow.turn.down.right`。辅助功能字号下时间挪到标题下面。建议按钮在 `safeAreaBar` 里，不挡最后一件。打开会话页时停不到最底下是以前就有的问题，没修 | |
 | Leader 的标签 | 「对话 / 队伍 N」分段选择；队伍页：Worker 小卡（目标、现在、状态 · agent），最下面「解散队伍」和一行说明，先确认 | |
@@ -616,7 +617,7 @@
 | 首页规则 | 「电脑」页「管理」里一行，Firelink 声明了 `briefs` 才有；每个 Firelink 一组：安静多久自动归档（不归档 / 6、12 小时 / 1、2、3、7 天）、测试和闲聊结束就归档、Worker 的提问多久没人答就给你（不转给我 / 5–60 分钟；没有 `teams` 时灰着） | |
 | 老 Firelink | 没有角色、简报、attention 时：都算独行；目标用标题，现在用最后一段话；attention 按状态算（需要你 = 等你，完成未看 = 新进展）；静音、归档、接管、解散队伍不显示 | 别崩、别空白 |
 | 状态的字 | 「需要你」「完成未看」全部换成「等你」「新进展」（列表行、小组件、通知卡片的标题） | 11.8 |
-| 调试 | `BONFIRE_DEMO=1` 的假 Firelink 换成两个 Keeper、六个 Leader（一个熄火；带 Worker、求助、权限）、各种 attention 的独行会话，`#22 日股题型` 等有假的轮次；还有插件 plaza 的看板（四列、104 张、五个分区）、两台电脑的就绪情况、假的配对码。`BONFIRE_DEMO=old` 把它当成没有队伍和简报的老 Firelink，`=unpaired` 是没配对的首屏，`=nomachines` 是有 Firelink 没电脑（生成命令 6 秒后连上一台，名字就是填的） | 截图用，装成单独的 bundle id |
+| 调试 | `BONFIRE_DEMO=1` 的假 Firelink 换成两个 Keeper、六个 Leader（一个熄火；带 Worker、求助、权限）、各种 attention 的独行会话，`#22 日股题型` 等有假的轮次；还有插件 plaza 的看板（四列、104 张、五个分区）、两台电脑的就绪情况、假的配对码。`BONFIRE_DEMO=old` 把它当成没有队伍和简报的老 Firelink，`=unpaired` 是没配对的首屏，`=nomachines` 是有 Firelink 没电脑（生成命令 6 秒后连上一台，名字就是填的），`=twohubs` 是 `=1` 再加一个 Firelink「work」，它的 mac-mini 上也有 bonfire、没有 Keeper（看去处），还有第二个 quiz-plugin Keeper（看几个 Keeper 各写在哪）。假 Firelink 的「跟 Keeper 说」照 hub 的规矩：那台电脑上有 Keeper 就发给它，没有就在那台上开一个假的 | 截图用，装成单独的 bundle id |
 | 没配对 | 首屏：篝火图标、「Bonfire」、一句它是干什么的；「扫码配对」（实心）、「粘贴配对链接」，下面「还没有 Firelink？」打开 GitHub 仓库的 `docs/deploy.md`。拿到链接后进原来的配对页确认。设备没有相机扫码时（模拟器）按钮还在，点了说一句改用粘贴 | 粘贴用普通按钮读剪贴板，系统会先问一次 |
 | 第一台电脑 | 所有 Firelink 都没有电脑、有一个声明了 `invites` 而这台是 owner、fleet 已经到了时，标签页之前先出「添加第一台电脑」：选系统（macOS · Linux / Windows）、填名字、「生成命令」；命令（`install_sh` / `install_ps1`）下面复制、分享两个按钮，倒计时「9:58 后失效，只能用一次」，过期了「重新生成命令」；再下面「等电脑连上…」。fleet 里多出一台电脑就换成成功页：就绪清单、「跟 Keeper 说第一件事」（Firelink 声明了 `teams` 才有）、「自己开一个会话」。左上「以后再说」，这个 Firelink 不再问 | 名字是 `CreateInvite` 必填的 |
 | 添加电脑、设备 | 「电脑」页「管理」里，有 `invites`、这台是 owner 的 Firelink 才有；几个都有时先选哪个。添加设备：名字、「受限设备」开关（下面一行说能做什么）、「生成二维码」（CoreImage），复制配对链接、复制命令行客户端的命令，倒计时。空的 Firelink 里：有 `invites` 一行「还没有电脑，添加一台 ›」；没有就还是原来那行说明 | |

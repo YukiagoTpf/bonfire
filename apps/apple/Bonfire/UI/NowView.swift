@@ -140,8 +140,11 @@ struct NowView: View {
             waitingBoards(boards)
             ForEach(HomeTree.projects(home), id: \.self) { p in
                 Section {
-                    if let k = home.keepers.first(where: { $0.project == p }) {
-                        treeRow(k, home, title: "Keeper", face: AnyView(ProjectFace(project: Project(name: p, sessions: [k]), size: 28)))
+                    // A keeper a place, each saying where when there are more.
+                    ForEach(home.keepers.filter { $0.project == p }) { k in
+                        treeRow(k, home, title: home.saysPlace(k) ? "Keeper · \(hubs.placeName(k))" : "Keeper",
+                                lines: home.saysPlace(k) ? 2 : 1,
+                                face: AnyView(ProjectFace(project: Project(name: p, sessions: [k]), size: 28)))
                     }
                     ForEach(home.leaders.first { $0.project == p }?.leaders ?? []) { l in
                         let workers = home.workers(of: l)
@@ -203,13 +206,14 @@ struct NowView: View {
 
     /// A row of the tree: a face, a name, and the state's dot (word for
     /// VoiceOver: StateDot's label).
+    /// `lines`: two for a keeper saying where it runs, wrapped, not cut.
     private func treeRow(_ s: HubSession, _ home: HomeSections, title: String, size: CGFloat = 28,
-                         face: AnyView? = nil) -> some View {
+                         lines: Int = 1, face: AnyView? = nil) -> some View {
         Button { open(s) } label: {
             HStack(spacing: 10) {
                 (face ?? AnyView(SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: size)))
                     .accessibilityHidden(true)
-                Text(title).font(size < 28 ? .subheadline : .body).lineLimit(1)
+                Text(title).font(size < 28 ? .subheadline : .body).lineLimit(lines)
                 Spacer(minLength: 4)
                 if s.role == .keeper {
                     Text(ago(s.session.updatedAtMs)).font(.caption).foregroundStyle(.secondary)
@@ -254,7 +258,8 @@ struct NowView: View {
         let route = Route.session(hub: k.hubId, key: k.session.ref.key)
         return Button { open(k) } label: {
             KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k), link: hubs.hub(k.hubId)?.link,
-                      asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) })
+                      asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) },
+                      place: home.saysPlace(k) ? hubs.placeName(k) : nil)
                 .padding(.vertical, 12)
                 .background { if nav.wide && nav.detail == route { Color.primary.opacity(0.06).padding(.horizontal, -16) } }
         }
@@ -263,7 +268,7 @@ struct NowView: View {
             if let hub = hubs.hub(k.hubId), hub.canRename {
                 Button("改名字", systemImage: "character.cursor.ibeam") { actions.rename(k.hubId, k.session.ref.key) }
             }
-            Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(k.project) }
+            Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(k)) }
         }
     }
 
@@ -394,7 +399,7 @@ struct NowView: View {
         } actions: {
             HStack(spacing: 10) {
                 if actions.newSession != nil, hubs.hubs.contains(where: \.canSteer) {
-                    Button { actions.askKeeper(nil) } label: { Text("跟 Keeper 说").fixedSize() }
+                    Button { actions.askKeeper(KeeperAsk()) } label: { Text("跟 Keeper 说").fixedSize() }
                         .buttonStyle(.borderedProminent).tint(.ink)
                         .foregroundStyle(Color(uiColor: .systemBackground))
                 } else if let new = actions.newSession {
@@ -421,7 +426,7 @@ struct NewWorkMenu: View {
     var body: some View {
         if hubs.hubs.contains(where: \.canSteer) {
             Menu("新建", systemImage: "plus") {
-                Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(nil) }
+                Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk()) }
                 Button("自己开一个会话", systemImage: "plus") { actions.newSession?(NewSessionSeed()) }
             }
         } else if let new = actions.newSession {

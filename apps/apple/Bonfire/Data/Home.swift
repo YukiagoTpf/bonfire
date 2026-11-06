@@ -109,7 +109,8 @@ struct LeaderGroup: Identifiable, Equatable {
 
 /// What the Now tab shows (docs/layout.md §11.2).
 struct HomeSections: Equatable {
-    /// One a project: those waiting on you first, then by project.
+    /// One a project and place (hub, machine, environment; docs/layout.md
+    /// §11.2): those waiting on you first, then by project, then by place.
     var keepers: [HubSession] = []
     /// Leaders not done, by project: the groups with one waiting first,
     /// then the latest active.
@@ -133,7 +134,7 @@ struct HomeSections: Equatable {
         for s in sessions {
             if let p = s.parentID { children[p, default: []].append(s) }
         }
-        var keeperByProject: [String: HubSession] = [:]
+        var keeperByPlace: [String: HubSession] = [:]
         for s in sessions where s.running && !s.stale {
             let a = s.attention
             if s.onBoard {
@@ -142,9 +143,10 @@ struct HomeSections: Equatable {
             }
             switch s.role {
             case .keeper:
-                // One a project; two hubs or machines: the busier, then the latest.
-                if let had = keeperByProject[s.project], keeperRank(had) <= keeperRank(s) { continue }
-                keeperByProject[s.project] = s
+                // One a project and place; two there: the busier, then the latest.
+                let key = keeperPlace(s) + "|" + s.project
+                if let had = keeperByPlace[key], keeperRank(had) <= keeperRank(s) { continue }
+                keeperByPlace[key] = s
             case .leader:
                 if a != .archived && s.session.doneAtMs == 0 { leaderList.append(s) }
             case .worker:
@@ -158,10 +160,14 @@ struct HomeSections: Equatable {
                 }
             }
         }
-        keepers = keeperByProject.values.sorted {
+        keepers = keeperByPlace.values.sorted {
             if $0.waitsOnYou != $1.waitsOnYou { return $0.waitsOnYou }
-            return $0.project.localizedStandardCompare($1.project) == .orderedAscending
+            if $0.project != $1.project { return $0.project.localizedStandardCompare($1.project) == .orderedAscending }
+            if $0.machine != $1.machine { return $0.machine.localizedStandardCompare($1.machine) == .orderedAscending }
+            return $0.id < $1.id
         }
+        let counts = Dictionary(grouping: keepers, by: \.project).mapValues(\.count)
+        sharedProjects = Set(counts.filter { $0.value > 1 }.keys)
         leaders = Dictionary(grouping: leaderList, by: \.project)
             .map { LeaderGroup(project: $0.key, leaders: $0.value.sorted(by: leaderOrder)) }
             .sorted { a, b in
@@ -174,6 +180,12 @@ struct HomeSections: Equatable {
         fresh.sort { (finishedAt($0.session), $0.id) > (finishedAt($1.session), $1.id) }
         solo = listOrder(solo)
     }
+
+    /// Projects with keepers in more than one place: theirs say where.
+    var sharedProjects: Set<String> = []
+
+    /// Whether a keeper's row says where it runs: its project has others.
+    func saysPlace(_ k: HubSession) -> Bool { sharedProjects.contains(k.project) }
 
     func team(_ s: HubSession) -> TeamLine { TeamLine(s, children: children[s.id] ?? []) }
 
@@ -214,6 +226,12 @@ struct HomeSections: Equatable {
     var shape: [String] {
         keepers.map(\.id) + leaders.flatMap { [$0.id] + $0.leaders.map(\.id) } + waiting.map(\.id) + fresh.map(\.id) + ["\(solo.count)"]
     }
+}
+
+/// Where a session runs: hub, machine, environment. A keeper is one a
+/// project there (docs/layout.md §11.2).
+func keeperPlace(_ s: HubSession) -> String {
+    "\(s.hubId)|\(s.session.ref.machineID)/\(s.session.ref.envID)"
 }
 
 private func keeperRank(_ s: HubSession) -> (Int, Int64) {
@@ -293,9 +311,11 @@ enum HomeTree {
         var out = home.leaders.map(\.project)
         let waitingKeepers = home.keepers.filter(\.waitsOnYou).map(\.project).filter { !out.contains($0) }
         out.insert(contentsOf: waitingKeepers, at: 0)
-        out += home.keepers.map(\.project).filter { !out.contains($0) }
+        out += Set(home.keepers.map(\.project)).filter { !out.contains($0) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        return out
+        // A project waiting on you twice over, once.
+        var seen = Set<String>()
+        return out.filter { seen.insert($0).inserted }
     }
 }
 

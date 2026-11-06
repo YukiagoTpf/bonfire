@@ -189,6 +189,9 @@ struct KeeperRow: View {
     var link: HubLink?
     /// Who asked first, when it passes on a leader's question.
     var asker: String?
+    /// Where it runs, after its name, when its project has keepers on more
+    /// than one machine: "my-mac", "my-mac · Firelink" (docs/layout.md §11.2).
+    var place: String?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -199,7 +202,10 @@ struct KeeperRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(projectTitle(item.project)) Keeper").font(.headline).lineLimit(big ? 2 : 1)
+                // Where it runs wraps onto a second line, not cut: it is what
+                // tells two apart.
+                Text(["\(projectTitle(item.project)) Keeper", place].compactMap { $0 }.joined(separator: " · "))
+                    .font(.headline).lineLimit(place == nil ? (big ? 2 : 1) : (big ? 4 : 2))
                 HStack(spacing: 6) {
                     StateDot(state: dotState, size: 7).accessibilityHidden(true)
                     Text(stateLine).lineLimit(big ? 2 : 1)

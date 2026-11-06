@@ -428,7 +428,7 @@ struct MachinePage: View {
             if !projects.isEmpty {
                 Section("项目") {
                     ForEach(projects) { p in
-                        NavigationLink(value: Route.project(p.name)) {
+                        NavigationLink(value: Route.project(p.name, at: KeeperPlace(hubId: hub.id, machineId: m.machineID))) {
                             ProjectRow(project: p, subtitle: p.running.isEmpty ? "已结束 \(p.ended.count) 个" : "\(p.running.count) 个会话")
                         }
                         .contextMenu { ProjectMenu(project: p) }

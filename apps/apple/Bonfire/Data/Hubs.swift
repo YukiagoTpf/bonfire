@@ -246,9 +246,11 @@ final class Hubs {
         // BONFIRE_DEMO=old: the same, as a hub before briefs and teams sends it.
         // BONFIRE_DEMO=unpaired: no hub at all; =nomachines: a hub without a
         // machine, where one joins a few seconds after its command shows.
+        // BONFIRE_DEMO=twohubs: =1 and a second hub with a bonfire of its own
+        // on another machine, without a keeper (docs/layout.md §11.2).
         let mode = ProcessInfo.processInfo.environment["BONFIRE_DEMO"]
         if mode == nil { for a in AccountStore.load() { add(a, connect: false) } }
-        if let mode, ["1", "old", "nomachines"].contains(mode) {
+        if let mode, ["1", "old", "nomachines", "twohubs"].contains(mode) {
             let hub = Hub(account: HubAccount(url: "wss://hub.example.com", hubId: "demo", hubName: "Firelink",
                                               deviceId: "demo", role: "owner", token: ""),
                           fleet: mode == "old" ? DemoFleet.old() : mode == "nomachines" ? Fleet() : DemoFleet.make())
@@ -256,6 +258,14 @@ final class Hubs {
             hub.demoTeams = mode != "old"
             hub.fleetLoaded = true
             hubs.append(hub)
+        }
+        if mode == "twohubs" {
+            let work = Hub(account: HubAccount(url: "wss://work.example.com", hubId: "demo-work", hubName: "work",
+                                               deviceId: "demo", role: "owner", token: ""),
+                           fleet: DemoFleet.work())
+            work.demo = true
+            work.fleetLoaded = true
+            hubs.append(work)
         }
         #else
         for a in AccountStore.load() { add(a, connect: false) }
@@ -547,10 +557,19 @@ extension Hubs {
     func askKeeper(_ hubId: String, project: String, machineId: String, envId: String, cwd: String,
                    text: String) async -> Result<String, KeeperFailure> {
         guard let h = hub(hubId) else { return .failure(KeeperFailure("没连上 Firelink")) }
+        #if DEBUG
         if h.demo {
-            let keeper = h.fleet.sessions.values.first { $0.role == .keeper && projectName($0) == project }
-            return keeper.map { .success($0.ref.key) } ?? .failure(KeeperFailure("演示里这个项目没有 Keeper"))
+            // As the hub does: the machine's keeper, else a new one there.
+            if let k = h.fleet.sessions.values.first(where: {
+                $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == project
+                    && $0.ref.machineID == machineId && $0.ref.envID == envId
+            }) { return .success(k.ref.key) }
+            let k = DemoFleet.keeper(project: project, machineId: machineId, envId: envId, cwd: cwd, text: text)
+            h.fleet.sessions[k.ref.key] = k
+            h.fleet.rev += 1
+            return .success(k.ref.key)
         }
+        #endif
         do {
             let r = try await h.link.call(.with {
                 $0.askKeeper = .with {

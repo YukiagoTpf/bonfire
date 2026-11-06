@@ -265,6 +265,62 @@ enum DemoFleet {
         }
     }
 
+    /// The second hub of BONFIRE_DEMO=twohubs: a bonfire of the same name
+    /// as the first hub's, on mac-mini, without a keeper; a second
+    /// quiz-plugin keeper; and a project of its own with one.
+    static func work(now: Int64 = nowMs()) -> Fleet {
+        let min: Int64 = 60_000
+        var f = Fleet()
+        f.machines["mac-mini"] = .with { $0.machineID = "mac-mini"; $0.name = "mac-mini"; $0.online = true; $0.os = "darwin" }
+        f.envs["mac-mini/native"] = .with { $0.machineID = "mac-mini"; $0.envID = "native"; $0.status = .online }
+        func add(_ id: String, project: String, title: String, role: SessionRole = .unspecified, at: Int64) {
+            let s = SessionSummary.with {
+                $0.ref = .with { $0.machineID = "mac-mini"; $0.envID = "native"; $0.sessionID = "claude:\(id)" }
+                $0.agent = "claude"
+                $0.model = "claude-opus-5-5"
+                $0.title = title
+                $0.cwd = "/home/me/work/\(project)"
+                $0.workspaceName = project
+                $0.state = .idle
+                $0.attention = .quiet
+                $0.role = role
+                $0.hostStatus = .idle
+                $0.updatedAtMs = now - at * min
+                $0.lastTurnEndedAtMs = now - at * min
+                $0.seenAtMs = now - at * min
+            }
+            f.sessions[s.ref.key] = s
+        }
+        add("wb1", project: "bonfire", title: "看一下 release 脚本", at: 1)
+        add("wb2", project: "bonfire", title: "补 hub 的单测", at: 40)
+        add("wk", project: "ledger", title: "ledger keeper", role: .keeper, at: 15)
+        add("wl1", project: "ledger", title: "月底对账", at: 12)
+        // quiz-plugin has a keeper on the first hub's my-mac too: two rows.
+        add("wq", project: "quiz-plugin", title: "quiz-plugin keeper", role: .keeper, at: 25)
+        return f
+    }
+
+    /// A keeper the demo's hub starts for "跟 Keeper 说" (internal/hub
+    /// askKeeper): where it was asked, working on the words.
+    static func keeper(project: String, machineId: String, envId: String, cwd: String, text: String,
+                       now: Int64 = nowMs()) -> SessionSummary {
+        .with {
+            $0.ref = .with { $0.machineID = machineId; $0.envID = envId; $0.sessionID = "claude:keeper-\(now)" }
+            $0.agent = "claude"
+            $0.model = "claude-opus-5-5"
+            $0.title = "Keeper"
+            $0.cwd = cwd
+            $0.workspaceName = project
+            $0.state = .working
+            $0.attention = .running
+            $0.role = .keeper
+            $0.hostStatus = .working
+            $0.updatedAtMs = now
+            $0.turnStartedAtMs = now
+            $0.brief = .with { $0.now = text; $0.source = .digest }
+        }
+    }
+
     /// The hub of BONFIRE_DEMO=nomachines once the first machine's command
     /// ran: the machine, its herdr, and what doctor found.
     static func joined(_ f: Fleet, name: String, now: Int64 = nowMs()) -> Fleet {

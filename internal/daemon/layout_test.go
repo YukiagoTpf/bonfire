@@ -327,6 +327,9 @@ type teamRig struct {
 	act  *Actions
 	cfg  *Config
 	ctx  context.Context
+	// Claude's config directory the environment reads, and the daemon's
+	// state directory.
+	claudeDir, stateDir string
 }
 
 func newTeamRig(t *testing.T) *teamRig {
@@ -339,8 +342,9 @@ func newTeamRig(t *testing.T) *teamRig {
 	go env.Run(ctx)
 	waitFor(t, "session tracked", func() bool { return env.statusOfSession("claude:s1") != "" })
 	cfg := &Config{Launchers: DefaultLaunchers()}
-	act := NewActions(env, cfg, []agent.Adapter{&claude.Adapter{ConfigDir: t.TempDir()}}, t.TempDir(), `'/opt/bonfire' hook`, nil)
-	return &teamRig{host: host, env: env, act: act, cfg: cfg, ctx: ctx}
+	stateDir := t.TempDir()
+	act := NewActions(env, cfg, []agent.Adapter{&claude.Adapter{ConfigDir: t.TempDir()}}, stateDir, `'/opt/bonfire' hook`, nil)
+	return &teamRig{host: host, env: env, act: act, cfg: cfg, ctx: ctx, claudeDir: cfgDir, stateDir: stateDir}
 }
 
 func (r *teamRig) start(t *testing.T, m *pb.StartSession) (*pb.SessionSummary, error) {

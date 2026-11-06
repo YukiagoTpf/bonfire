@@ -94,6 +94,12 @@ type teamState struct {
 	Day      string              `json:"day,omitempty"`
 	Spawns   int                 `json:"spawns,omitempty"`
 	Seq      int                 `json:"seq,omitempty"`
+
+	// When each entry was written, by started's count, so that a snapshot
+	// taken before a spawn does not forget the pane it opened; in memory
+	// only: what is loaded is older than any snapshot to come.
+	writes int
+	wrote  map[string]int // pane -> writes
 }
 
 func loadTeamState(path string) *teamState {
@@ -107,6 +113,7 @@ func loadTeamState(path string) *teamState {
 	if t.Panes == nil {
 		t.Panes = map[string]teamPane{}
 	}
+	t.wrote = map[string]int{}
 	return t
 }
 
@@ -141,6 +148,8 @@ func (t *teamState) pane(id string) (teamPane, bool) {
 func (t *teamState) started(token, paneID string, p *teamPane) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.writes++
+	t.wrote[paneID] = t.writes
 	if token != "" {
 		t.Launches[token] = paneID
 	}
@@ -152,21 +161,46 @@ func (t *teamState) started(token, paneID string, p *teamPane) {
 	t.saveLocked()
 }
 
-// prune forgets panes herdr no longer has.
-func (t *teamState) prune(live func(paneID string) bool) {
+// place is the team place the daemon gave a pane, for its session's
+// report (DaemonSession.team_role, team_parent_pane): the role, and the
+// pane of the session above it; none for a pane the team did not open.
+func (t *teamState) place(paneID string) (pb.SessionRole, string) {
+	p, ok := t.pane(paneID)
+	if !ok {
+		return pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""
+	}
+	return roleOf(p.Role), p.Parent
+}
+
+// mark is a point to prune as of: take it before the snapshot.
+func (t *teamState) mark() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.writes
+}
+
+// prune forgets panes herdr no longer has, of those written by the mark;
+// panes opened since may be missing from the snapshot.
+func (t *teamState) prune(mark int, live func(paneID string) bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	gone := func(paneID string) bool { return t.wrote[paneID] <= mark && !live(paneID) }
 	changed := false
 	for tok, p := range t.Launches {
-		if !live(p) {
+		if gone(p) {
 			delete(t.Launches, tok)
 			changed = true
 		}
 	}
 	for id := range t.Panes {
-		if !live(id) {
+		if gone(id) {
 			delete(t.Panes, id)
 			changed = true
+		}
+	}
+	for id := range t.wrote {
+		if gone(id) {
+			delete(t.wrote, id)
 		}
 	}
 	if changed {
@@ -208,6 +242,19 @@ func roleName(r pb.SessionRole) string {
 		return "worker"
 	}
 	return ""
+}
+
+// roleOf reads a role as team.json writes it.
+func roleOf(name string) pb.SessionRole {
+	switch name {
+	case "keeper":
+		return pb.SessionRole_SESSION_ROLE_KEEPER
+	case "leader":
+		return pb.SessionRole_SESSION_ROLE_LEADER
+	case "worker":
+		return pb.SessionRole_SESSION_ROLE_WORKER
+	}
+	return pb.SessionRole_SESSION_ROLE_UNSPECIFIED
 }
 
 // teamGuide is the extra system prompt for a keeper or leader
@@ -265,6 +312,7 @@ func (a *Actions) checkTeam(ctx context.Context, m *pb.StartSession) error {
 	if role == pb.SessionRole_SESSION_ROLE_KEEPER {
 		return nil
 	}
+	mark := a.team.mark()
 	snap, err := a.env.host.Snapshot(ctx)
 	if err != nil {
 		return err
@@ -273,7 +321,7 @@ func (a *Actions) checkTeam(ctx context.Context, m *pb.StartSession) error {
 	for _, p := range snap.Panes {
 		panes[p.PaneID] = true
 	}
-	a.team.prune(func(id string) bool { return panes[id] })
+	a.team.prune(mark, func(id string) bool { return panes[id] })
 	if role == pb.SessionRole_SESSION_ROLE_WORKER {
 		parent := m.GetParentPaneId()
 		if parent == "" || !panes[parent] {

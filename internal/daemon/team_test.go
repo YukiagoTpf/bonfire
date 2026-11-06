@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,9 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -161,8 +165,105 @@ func TestTeamStateKept(t *testing.T) {
 	if err := s.spawn(now.Add(24*time.Hour), 1); err != nil {
 		t.Fatalf("a new day: %v", err)
 	}
-	s.prune(func(string) bool { return false })
+	s.prune(s.mark(), func(string) bool { return false })
 	if _, ok := s.pane("w1:p2"); ok || s.launchPane("tok") != "" {
 		t.Fatal("gone panes are forgotten")
+	}
+}
+
+// runClaude has Claude session sid run in pane, as the fake process pid.
+func (r *teamRig) runClaude(t *testing.T, pane string, pid int, sid string) {
+	t.Helper()
+	os.WriteFile(filepath.Join(r.claudeDir, "sessions", fmt.Sprintf("%d.json", pid)),
+		[]byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/home/me/proj"}`, pid, sid)), 0o644)
+	r.host.mu.Lock()
+	for i := range r.host.snap.Panes {
+		if r.host.snap.Panes[i].PaneID == pane {
+			r.host.snap.Panes[i].Agent, r.host.snap.Panes[i].AgentStatus, r.host.snap.Panes[i].Cwd = "claude", herdr.StatusIdle, "/home/me/proj"
+		}
+	}
+	r.host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: pid, Argv0: "claude", Argv: []string{"claude"}}}}
+	r.host.mu.Unlock()
+	r.env.Kick()
+}
+
+// reportedIn is the latest report's session in pane, or nil.
+func reportedIn(up *fakeUplink, pane string) *pb.DaemonSession {
+	evs := up.snapshot()
+	for i := len(evs) - 1; i >= 0; i-- {
+		if r := evs[i].GetSessionsReport(); r != nil {
+			for _, ds := range r.Sessions {
+				if ds.PaneId == pane {
+					return ds
+				}
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+func TestTeamPlacesReported(t *testing.T) {
+	r := newTeamRig(t)
+	leader := r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "a"})
+	worker := r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: leader, TaskTitle: "b"})
+	r.runClaude(t, leader, 5001, "s2")
+	r.runClaude(t, worker, 5002, "s3")
+	place := func(up *fakeUplink, pane string, role pb.SessionRole, parent string) func() bool {
+		return func() bool {
+			ds := reportedIn(up, pane)
+			return ds != nil && ds.TeamRole == role && ds.TeamParentPane == parent
+		}
+	}
+	reports := func(up *fakeUplink) {
+		t.Helper()
+		waitFor(t, "the worker's place", place(up, worker, pb.SessionRole_SESSION_ROLE_WORKER, leader))
+		waitFor(t, "the leader's place", place(up, leader, pb.SessionRole_SESSION_ROLE_LEADER, ""))
+		// The user's own session in a pane the team did not open.
+		waitFor(t, "no place for the user's session", place(up, "w1:p1", pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""))
+	}
+	up := &fakeUplink{}
+	if err := r.env.Attach(r.ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	reports(up)
+
+	// A new daemon on the same state directory, over the same herdr.
+	env := NewEnv("native", r.host, []agent.Adapter{&claude.Adapter{ConfigDir: r.claudeDir}}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go env.Run(ctx)
+	r.env, r.ctx = env, ctx
+	r.act = NewActions(env, r.cfg, nil, r.stateDir, "hook", nil)
+	up = &fakeUplink{}
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	reports(up)
+
+	// The worker's pane closes: its place goes with it.
+	r.host.PaneClose(ctx, worker)
+	env.Kick()
+	waitFor(t, "the closed pane forgotten", func() bool { _, ok := r.act.team.pane(worker); return !ok })
+	if _, ok := loadTeamState(filepath.Join(r.stateDir, teamFile)).pane(worker); ok {
+		t.Fatal("the closed pane is still in team.json")
+	}
+	if _, ok := r.act.team.pane(leader); !ok {
+		t.Fatal("the leader's pane is still open")
+	}
+}
+
+func TestTeamPruneSparesNewPanes(t *testing.T) {
+	s := loadTeamState("")
+	s.started("tok1", "w1:p2", &teamPane{Role: "leader"})
+	mark := s.mark() // the snapshot is taken here
+	s.started("tok2", "w1:p3", &teamPane{Role: "worker", Parent: "w1:p2"})
+	// The snapshot has neither: only the pane written before it goes.
+	s.prune(mark, func(string) bool { return false })
+	if _, ok := s.pane("w1:p2"); ok {
+		t.Fatal("a pane gone by the snapshot is forgotten")
+	}
+	if role, parent := s.place("w1:p3"); role != pb.SessionRole_SESSION_ROLE_WORKER || parent != "w1:p2" || s.launchPane("tok2") != "w1:p3" {
+		t.Fatalf("a pane opened after the snapshot is kept: %v %q", role, parent)
 	}
 }

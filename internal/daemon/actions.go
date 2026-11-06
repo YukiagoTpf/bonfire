@@ -73,7 +73,9 @@ func NewActions(env *Env, cfg *Config, adapters []agent.Adapter, stateDir, hookC
 	if stateDir != "" {
 		teamPath = filepath.Join(stateDir, teamFile)
 	}
-	return &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}, typing: map[string]*sync.Mutex{}, team: loadTeamState(teamPath)}
+	a := &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}, typing: map[string]*sync.Mutex{}, team: loadTeamState(teamPath)}
+	env.useTeam(a.team)
+	return a
 }
 
 func refused(r pb.Refusal, msg string) error {

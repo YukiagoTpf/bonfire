@@ -75,6 +75,27 @@ type Env struct {
 	digests *Digests
 	// The latest setup check (doctor.go); native environments only.
 	setup *pb.SetupCheck
+	// The team places the daemon gave panes (~/.bonfire/team.json); nil:
+	// none.
+	team teamPlaces
+}
+
+// teamPlaces is what the environment asks of the daemon's team record: a
+// pane's place, for its session's report, and to forget closed panes. It
+// locks on its own, after the environment.
+type teamPlaces interface {
+	place(paneID string) (pb.SessionRole, string)
+	mark() int
+	prune(mark int, live func(paneID string) bool)
+}
+
+// useTeam has the environment report the team places in t and forget the
+// panes herdr closes.
+func (e *Env) useTeam(t teamPlaces) {
+	e.mu.Lock()
+	e.team = t
+	e.mu.Unlock()
+	e.Kick()
 }
 
 type session struct {
@@ -270,6 +291,13 @@ type paneInfo struct {
 }
 
 func (e *Env) reconcile(ctx context.Context) {
+	e.mu.Lock()
+	team := e.team
+	e.mu.Unlock()
+	mark := 0
+	if team != nil {
+		mark = team.mark()
+	}
 	snap, err := e.host.Snapshot(ctx)
 	if err != nil {
 		e.setHostUp(ctx, false)
@@ -333,6 +361,11 @@ func (e *Env) reconcile(ctx context.Context) {
 	inSnapshot := map[string]bool{}
 	for _, p := range snap.Panes {
 		inSnapshot[p.PaneID] = true
+	}
+	if team != nil {
+		// A closed pane's place goes with it; one whose agent was cleared
+		// or resumed in place keeps it.
+		team.prune(mark, func(id string) bool { return inSnapshot[id] })
 	}
 	for _, f := range found {
 		if f.ident.Provisional {
@@ -482,6 +515,9 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	for _, id := range ids {
 		s := e.sessions[id]
 		ds := s.proto()
+		if e.team != nil {
+			ds.TeamRole, ds.TeamParentPane = e.team.place(s.paneID)
+		}
 		// Only a title of the agent's own says what the task is; and no
 		// hub, no use for a pick.
 		if s.title != "" && e.uplink != nil {

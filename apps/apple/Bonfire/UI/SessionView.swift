@@ -40,9 +40,9 @@ struct SessionView: View {
     /// A changed file whose diff is open.
     @State private var diffFile: ChangedFile?
     @State private var changes = false
-    /// Events opened or folded by hand: the latest is open unless folded
-    /// (§11.3).
-    @State private var flipped: Set<String> = []
+    /// Events opened (true) or folded by hand, by their first turn: the
+    /// last two are open unless folded (§11.3).
+    @State private var manual: [String: Bool] = [:]
     /// Earlier conversations opened, by their clear.
     @State private var openEarlier: Set<String> = []
     /// A card to scroll to, asked by the brief.
@@ -134,16 +134,15 @@ struct SessionView: View {
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
                 // By what the user asked for, earlier conversations a line
-                // each, the latest event open (docs/layout.md §11.3).
+                // each, the last two events open (docs/layout.md §11.3).
                 let talks = TurnFold.conversations(shown)
                 let now = talks[talks.count - 1]
-                let latest = now.events.last?.id
                 ForEach(talks.dropLast()) { c in
                     EarlierConversation(conversation: c, open: openEarlier.contains(c.id)) {
                         withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
                     }
                     if openEarlier.contains(c.id) {
-                        events(c.events, latest: nil, live: false)
+                        events(c.events, current: nil, live: false)
                             .padding(.leading, 12)
                     }
                 }
@@ -151,7 +150,7 @@ struct SessionView: View {
                 ForEach(Array(now.events.enumerated()), id: \.element.id) { i, e in
                     VStack(alignment: .leading, spacing: 12) {
                         if i > 0 { Divider() }
-                        event(e, latest: latest, live: live)
+                        event(e, current: now, live: live)
                     }
                 }
                 // A keeper's leaders, as their briefs (§11.3).
@@ -379,6 +378,15 @@ struct SessionView: View {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
         }
+        #if DEBUG
+        // The demo's reply a little after the page opens: a new event, the
+        // one before it still open (§11.3).
+        .task {
+            guard hub.demo, let reply = DemoFleet.reply(key) else { return }
+            try? await Task.sleep(for: .seconds(8))
+            model.appendDemo(reply)
+        }
+        #endif
         // Seen while it finishes in front of the user (docs/architecture.md §6.4).
         // Back in front on this page: what finished meanwhile is seen now.
         .onChange(of: phase) { _, p in
@@ -430,20 +438,21 @@ struct SessionView: View {
     }
 
     /// Events one under another, a rule between them.
-    private func events(_ list: [TurnFold.Event], latest: String?, live: Bool) -> some View {
+    private func events(_ list: [TurnFold.Event], current: TurnFold.Conversation?, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
                 if i > 0 { Divider() }
-                event(e, latest: latest, live: live)
+                event(e, current: current, live: live)
             }
         }
     }
 
-    /// An event, open when it is the latest unless folded by hand, or
-    /// opened by hand.
-    private func event(_ e: TurnFold.Event, latest: String?, live: Bool) -> some View {
-        EventView(event: e, seenAt: seenAt, open: (e.id == latest) != flipped.contains(e.id),
-                  onToggle: { withAnimation(.snappy) { flipped.formSymmetricDifference([e.id]) } }) { t in
+    /// An event, open as the user left it, else when one of the last two of
+    /// this conversation.
+    private func event(_ e: TurnFold.Event, current: TurnFold.Conversation?, live: Bool) -> some View {
+        let open = TurnFold.isOpen(e, in: current, manual: manual)
+        return EventView(event: e, seenAt: seenAt, open: open,
+                         onToggle: { withAnimation(.snappy) { manual[e.id] = !open } }) { t in
             turnView(t, live: live)
         }
     }

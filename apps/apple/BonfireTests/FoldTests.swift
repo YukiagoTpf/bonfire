@@ -140,6 +140,29 @@ struct FoldTests {
         #expect(TurnFold.spoken(e, seenAt: 10) == "go，went，t1，新，t2，新，还有 2 条")
     }
 
+    @Test func theLastTwoEventsAreOpen() {
+        var turns = [turn("c", "/clear"), turn("a", "one"), turn("t", notice: "task_notification"), turn("b", "two"), turn("d", "three")]
+        func open(_ manual: [String: Bool] = [:]) -> [Bool] {
+            let now = TurnFold.conversations(turns).last!
+            return now.events.map { TurnFold.isOpen($0, in: now, manual: manual) }
+        }
+        #expect(open() == [false, true, true])
+        // The user replies: the event before stays open, the one before that folds.
+        turns.append(turn("e", "four"))
+        #expect(open() == [false, false, true, true])
+        // What the user opened or folded holds as new events come.
+        let manual = ["a": true, "e": false]
+        turns.append(turn("f", "five"))
+        #expect(open(manual) == [true, false, false, false, true])
+        // One event: that one.
+        turns = [turn("a", "one")]
+        #expect(open() == [true])
+        // An earlier conversation's events stay folded.
+        let earlier = TurnFold.conversations([turn("a", "one"), turn("c", "/clear")])[0]
+        #expect(!TurnFold.isOpen(earlier.events[0], in: nil, manual: [:]))
+        #expect(TurnFold.isOpen(earlier.events[0], in: nil, manual: ["a": true]))
+    }
+
     @Test func theDemoSessionHasEveryKind() {
         let talks = TurnFold.conversations(DemoFleet.events(now: 1_000 * min))
         #expect(talks.count == 2)

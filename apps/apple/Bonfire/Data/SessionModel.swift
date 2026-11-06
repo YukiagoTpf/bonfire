@@ -103,6 +103,12 @@ final class SessionModel {
     func showDemo(_ turns: [Turn], suggestion: String = "") {
         self.turns = turns
         self.suggestion = suggestion
+    }
+
+    /// A turn the demo adds later, as if the user had replied.
+    func appendDemo(_ turn: Turn) {
+        turns.append(turn)
+        suggestion = ""
         hasEarlier = false
         loaded = true
     }

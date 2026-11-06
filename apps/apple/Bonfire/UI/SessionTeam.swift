@@ -99,6 +99,14 @@ enum TurnFold {
         return out + [current]
     }
 
+    /// Open unless the user said otherwise: the last two events of this
+    /// conversation, the ones just come in and just answered; an earlier
+    /// conversation's events are folded. What the user opened or folded,
+    /// by the event's first turn, holds as new events come.
+    static func isOpen(_ e: Event, in current: Conversation?, manual: [String: Bool]) -> Bool {
+        manual[e.id] ?? current.map { $0.events.suffix(2).contains { $0.id == e.id } } ?? false
+    }
+
     /// The digest's halves: what was asked, when it says, and what came of
     /// it. The old digests start "你："; the new ones leave out the ask
     /// where nobody asked.

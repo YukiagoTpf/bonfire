@@ -325,6 +325,26 @@ enum DemoFleet {
         ]
     }
 
+    /// The user's reply the session page adds a little after it opens: a
+    /// new event, to see the one before it stay open.
+    static func reply(_ key: String, now: Int64 = nowMs()) -> Turn? {
+        guard key.hasSuffix("claude:csv") else { return nil }
+        return .with {
+            $0.turnID = "e-reply"
+            $0.seqFrom = 5000
+            $0.seqTo = 5099
+            $0.prompt = "推到 main 吧，推完打正式版的 tag"
+            $0.answer = "已推到 main，打了 `v0.10.2`。"
+            $0.steps = [
+                .with { $0.kind = .tools; $0.count = 3; $0.seqFrom = 5001; $0.seqTo = 5010; $0.tools = [.with { $0.kind = .run; $0.count = 3 }] },
+                .with { $0.kind = .text; $0.text = "已推到 main，打了 `v0.10.2`。"; $0.seqFrom = 5011; $0.seqTo = 5011 },
+            ]
+            $0.state = .done
+            $0.startedAtMs = now
+            $0.endedAtMs = now + 30_000
+        }
+    }
+
     /// What the session page suggests sending next, for a session.
     static func suggestion(_ key: String) -> String {
         key.hasSuffix("claude:csv") ? "让 agent 推到 main" : ""

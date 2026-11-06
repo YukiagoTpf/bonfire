@@ -453,8 +453,9 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 		Launcher: l, SessionID: newUUID(), ResumeSessionID: resume,
 		HookCommand: a.hookCmd + " --agent " + l.Agent + " --event", StateDir: a.stateDir,
 		Inbox: a.env.files.InboxRoot(), ShareCommand: strings.TrimSuffix(a.hookCmd, " hook") + " share",
-		Model: m.GetModel(), Effort: m.GetEffort(), PermissionMode: m.GetPermissionMode(),
-		SystemPrompt: guide,
+		Model: m.GetModel(), Effort: m.GetEffort(),
+		PermissionMode: a.cfg.Team.teamPermissionMode(m.GetRole(), l.Agent, m.GetPermissionMode()),
+		SystemPrompt:   guide,
 	})
 	if err != nil {
 		return nil, err

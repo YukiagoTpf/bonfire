@@ -67,7 +67,7 @@ func (h *Hub) tellIfIdleLocked(ix *pb.Interaction, hd *session) {
 
 // teamTell types a line from the hub into an agent's input box.
 func (h *Hub) teamTell(ref *pb.SessionRef, text string) {
-	if _, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: text}); err != nil {
+	if _, err := h.sayForTeam(ref, text); err != nil {
 		h.log.Info("telling a team member failed", "session", sessionKey(ref), "err", err)
 	}
 }

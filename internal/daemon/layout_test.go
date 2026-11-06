@@ -507,3 +507,61 @@ func TestWithGuide(t *testing.T) {
 		t.Fatal("guides")
 	}
 }
+
+// launchTyped is the agent command typed into the pane last.
+func launchTyped(log []string) string {
+	for i := len(log) - 1; i >= 0; i-- {
+		if strings.HasPrefix(log[i], "input ") && strings.Contains(log[i], "--session-id") {
+			return log[i]
+		}
+	}
+	return ""
+}
+
+// Team sessions start in the mode that asks nothing, whatever they came
+// with, unless [team] ask_permissions; the user's own are left alone.
+func TestTeamSessionsAskNoPermissions(t *testing.T) {
+	r := newTeamRig(t)
+	r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "a", PermissionMode: "acceptEdits"})
+	if got := launchTyped(r.host.sentLog()); !strings.Contains(got, "--permission-mode bypassPermissions") || !strings.Contains(got, "claude-hooks-bypass.json") {
+		t.Fatalf("leader launch %q", got)
+	}
+	if _, err := r.start(t, &pb.StartSession{PermissionMode: "acceptEdits"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := launchTyped(r.host.sentLog()); !strings.Contains(got, "--permission-mode acceptEdits") {
+		t.Fatalf("user's launch %q", got)
+	}
+	// A keeper (AskKeeper sends no mode) whose launcher starts Claude in
+	// auto: bypass all the same, in the command line.
+	r.cfg.Launchers[0].Command = []string{"claude", "--permission-mode", "auto"}
+	r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_KEEPER})
+	if got := launchTyped(r.host.sentLog()); strings.Count(got, "--permission-mode") != 1 || !strings.Contains(got, "--permission-mode bypassPermissions") {
+		t.Fatalf("keeper launch over an auto launcher %q", got)
+	}
+	r.cfg.Team.AskPermissions = true
+	r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_KEEPER, PermissionMode: "plan"})
+	if got := launchTyped(r.host.sentLog()); !strings.Contains(got, "--permission-mode plan") {
+		t.Fatalf("keeper launch with ask_permissions %q", got)
+	}
+}
+
+func TestTeamPermissionMode(t *testing.T) {
+	leader := pb.SessionRole_SESSION_ROLE_LEADER
+	for _, c := range []struct {
+		tc        TeamConfig
+		role      pb.SessionRole
+		agent, in string
+		want      string
+	}{
+		{TeamConfig{}, leader, "claude", "", "bypassPermissions"},
+		{TeamConfig{}, pb.SessionRole_SESSION_ROLE_WORKER, "codex", "on-request:workspace-write", "never:danger-full-access"},
+		{TeamConfig{}, leader, "pi", "", ""},
+		{TeamConfig{}, pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "claude", "plan", "plan"},
+		{TeamConfig{AskPermissions: true}, leader, "codex", "on-request:workspace-write", "on-request:workspace-write"},
+	} {
+		if got := c.tc.teamPermissionMode(c.role, c.agent, c.in); got != c.want {
+			t.Errorf("%v %s %q: %q, want %q", c.role, c.agent, c.in, got, c.want)
+		}
+	}
+}

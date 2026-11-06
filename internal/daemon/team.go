@@ -34,6 +34,10 @@ type TeamConfig struct {
 	MaxSpawnsPerDay int `toml:"max_spawns_per_day"`
 	// Let a worker start workers of its own (one more level).
 	AllowWorkerSpawn bool `toml:"allow_worker_spawn"`
+	// Start keepers, leaders and workers in the permission mode they come
+	// with; false: in the one of their agent that asks nothing
+	// (teamPermissionMode).
+	AskPermissions bool `toml:"ask_permissions"`
 }
 
 func (t TeamConfig) maxWorkers() int          { return orDefault(t.MaxWorkers, 6) }
@@ -228,6 +232,23 @@ func withGuide(guide, prompt string) string {
 		return guide
 	}
 	return guide + "\n\n---\n\n" + prompt
+}
+
+// teamPermissionMode is the permission mode a session starts in: for a
+// keeper, leader or worker, the one of its agent that asks nothing, unless
+// [team] ask_permissions (docs/architecture.md §5.8); Pi asks nothing
+// anyway. Cards would hold the team up as they go up it.
+func (t TeamConfig) teamPermissionMode(role pb.SessionRole, agent, mode string) string {
+	if role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || t.AskPermissions {
+		return mode
+	}
+	switch agent {
+	case "claude":
+		return "bypassPermissions"
+	case "codex":
+		return "never:danger-full-access"
+	}
+	return mode
 }
 
 // checkTeam holds a StartSession with a role to the [team] limits; it

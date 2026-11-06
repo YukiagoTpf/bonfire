@@ -55,6 +55,10 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 	if len(argv) == 0 {
 		argv = []string{"codex"}
 	}
+	if req.PermissionMode != "" {
+		// The mode asked for, not the launcher's own.
+		argv = agent.DropFlags(argv, "-a", "--ask-for-approval", "-s", "--sandbox")
+	}
 	if req.ResumeSessionID != "" {
 		argv = append(argv, "resume", req.ResumeSessionID)
 	}

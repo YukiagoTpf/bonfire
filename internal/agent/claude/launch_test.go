@@ -122,3 +122,57 @@ func TestFitWindow(t *testing.T) {
 		t.Fatal("no model, no window")
 	}
 }
+
+// Started in bypassPermissions, Claude does not stop at its dialog about
+// the mode: this process's settings say it was accepted.
+func TestLaunchBypassSkipsTheDialog(t *testing.T) {
+	noGateway(t)
+	a := &Adapter{ConfigDir: t.TempDir()}
+	state := t.TempDir()
+	spec, err := a.Launch(agent.LaunchRequest{StateDir: state, SessionID: "s1", PermissionMode: "bypassPermissions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(state, bypassSettingsFile)
+	argv := strings.Join(spec.Argv, " ")
+	if !strings.Contains(argv, "--permission-mode bypassPermissions") || !strings.HasSuffix(argv, "--settings "+path) {
+		t.Fatalf("argv %q", argv)
+	}
+	var got map[string]any
+	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &got) != nil || got["skipDangerousModePermissionPrompt"] != true || got["hooks"] == nil {
+		t.Fatalf("bypass settings %v %v", got, err)
+	}
+	if !hasOurSettings(spec.Argv) {
+		t.Fatal("hooks attached not seen")
+	}
+
+	// Any other mode: the shared hook settings, without the key.
+	spec, _ = a.Launch(agent.LaunchRequest{StateDir: state, SessionID: "s2", PermissionMode: "acceptEdits"})
+	if !strings.HasSuffix(strings.Join(spec.Argv, " "), "--settings "+filepath.Join(state, settingsFile)) {
+		t.Fatalf("argv %q", spec.Argv)
+	}
+	if b, _ := os.ReadFile(filepath.Join(state, settingsFile)); strings.Contains(string(b), "skipDangerous") {
+		t.Fatalf("shared settings %s", b)
+	}
+}
+
+// A launcher that starts Claude in a mode of its own (auto) is overridden
+// by the mode asked for: one --permission-mode on the command line.
+func TestLaunchModeOverridesTheLaunchers(t *testing.T) {
+	noGateway(t)
+	a := &Adapter{ConfigDir: t.TempDir()}
+	spec, err := a.Launch(agent.LaunchRequest{StateDir: t.TempDir(), SessionID: "s1", PermissionMode: "bypassPermissions",
+		Launcher: agent.Launcher{Command: []string{"claude", "--permission-mode", "auto", "--permission-mode=plan", "--verbose"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := strings.Join(spec.Argv, " ")
+	if strings.Count(argv, "--permission-mode") != 1 || !strings.Contains(argv, "--permission-mode bypassPermissions") || !strings.HasPrefix(argv, "claude --verbose ") {
+		t.Fatalf("argv %q", argv)
+	}
+	// No mode asked for: the launcher's stays.
+	spec, _ = a.Launch(agent.LaunchRequest{StateDir: t.TempDir(), SessionID: "s2", Launcher: agent.Launcher{Command: []string{"claude", "--permission-mode", "auto"}}})
+	if !strings.Contains(strings.Join(spec.Argv, " "), "--permission-mode auto") {
+		t.Fatalf("argv %q", spec.Argv)
+	}
+}

@@ -51,6 +51,11 @@ type teamState struct {
 	// escalate) and has not passed on yet, newest last, by the keeper's
 	// session key: its next escalate carries the newest one's files.
 	relay map[string][]relayed
+	// Lines the hub typed into members' input boxes for the team, by
+	// session key, and the sessions a spawn started whose first turn is
+	// still to come (team_words.go).
+	said    map[string][]saidLine
+	spawned map[string]time.Time
 	// escalateAfter reads AttentionRules.escalate_after_minutes; nil: the
 	// default. Called under Hub.mu.
 	escalateAfter func() time.Duration
@@ -64,6 +69,8 @@ func newTeamState() teamState {
 		seenTurn: map[string]int64{},
 		seenCard: map[string]bool{},
 		relay:    map[string][]relayed{},
+		said:     map[string][]saidLine{},
+		spawned:  map[string]time.Time{},
 	}
 }
 

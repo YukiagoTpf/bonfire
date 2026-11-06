@@ -31,3 +31,16 @@ func TestLaunchApproveForMe(t *testing.T) {
 		t.Fatalf("argv %q", got)
 	}
 }
+
+// A team session's mode replaces the launcher's own approval and sandbox.
+func TestLaunchModeOverridesTheLaunchers(t *testing.T) {
+	a := &Adapter{}
+	spec, err := a.Launch(agent.LaunchRequest{PermissionMode: "never:danger-full-access",
+		Launcher: agent.Launcher{Command: []string{"codex", "-a", "on-request", "--sandbox=workspace-write", "--search"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(spec.Argv, " "); got != "codex --search -a never -s danger-full-access" {
+		t.Fatalf("argv %q", got)
+	}
+}

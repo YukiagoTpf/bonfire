@@ -24,6 +24,8 @@ type teamRig struct {
 	report map[string]*pb.DaemonSession
 	starts chan *pb.StartSession
 	ends   chan *pb.EndSession
+	// The cursor of each session's last items report (feed).
+	cursors map[string]int
 }
 
 func newTeamRig(t *testing.T) *teamRig {

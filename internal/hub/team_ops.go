@@ -249,6 +249,11 @@ func (h *Hub) teamSpawn(caller string, op *pb.TeamSpawn) (*pb.TeamReply, error) 
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Its task is the team's words (docs/protocol.md §11.12).
+	skey := sessionKey(s.sum.Ref)
+	h.spawnedLocked(skey)
+	h.noteSaidLocked(skey, op.Prompt)
+	h.markFirstTurnLocked(skey, s)
 	mem := h.memberLocked(s)
 	return &pb.TeamReply{
 		Members: []*pb.TeamMember{mem},
@@ -278,7 +283,7 @@ func (h *Hub) teamSend(caller string, op *pb.TeamSend) (*pb.TeamReply, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: op.Text}); err != nil {
+	if _, err := h.sayForTeam(ref, op.Text); err != nil {
 		return nil, err
 	}
 	h.answeredEscalation(sessionKey(ref))

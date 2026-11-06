@@ -228,7 +228,7 @@ func (h *Hub) teamEscalate(caller string, op *pb.TeamEscalate) (*pb.TeamReply, e
 		}
 		h.mu.Unlock()
 		msg := fmt.Sprintf("%s %s 求助：%s%s（回答用 bonfire team send %s …）", titleWord(roleName(c.sum.Role)), name, text, with, c.sum.Ref.SessionId)
-		if _, err := h.sendMessage(&pb.SendMessage{Session: uref, Text: msg}); err != nil {
+		if _, err := h.sayForTeam(uref, msg); err != nil {
 			return nil, err
 		}
 		return &pb.TeamReply{Message: "asked " + upName}, nil

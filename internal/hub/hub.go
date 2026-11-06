@@ -128,6 +128,9 @@ type session struct {
 	edits map[string][]*pb.FileEdit
 	// To-do calls whose results are still to come, by tool_use_id.
 	todoCalls map[string]todoCall
+	// LastTurnEndedAtMs when the turn that ended then was the team's and
+	// news to nobody (quietTurn): no push for it.
+	quietEnd int64
 }
 
 type interaction struct {

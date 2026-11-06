@@ -32,7 +32,11 @@ const (
 // HookSettings returns the JSON for `claude --settings`, scoped to one
 // process. hookCmd is the command prefix that runs `bonfire hook`, e.g.
 // `"/usr/local/bin/bonfire" hook --agent claude --event`.
-func HookSettings(hookCmd string) ([]byte, error) {
+func HookSettings(hookCmd string) ([]byte, error) { return hookSettings(hookCmd, false) }
+
+// hookSettings is HookSettings, with bypass also without the dialog before
+// bypassPermissions mode (bypassSettingsFile).
+func hookSettings(hookCmd string, bypass bool) ([]byte, error) {
 	h := func(event string, timeout int) []map[string]any {
 		return []map[string]any{{"type": "command", "command": hookCmd + " " + event, "timeout": timeout}}
 	}
@@ -44,6 +48,9 @@ func HookSettings(hookCmd string) ([]byte, error) {
 		EventStop:              []map[string]any{{"hooks": h(EventStop, reportTimeoutSec)}},
 		EventNotification:      []map[string]any{{"hooks": h(EventNotification, reportTimeoutSec)}},
 	}}
+	if bypass {
+		settings["skipDangerousModePermissionPrompt"] = true
+	}
 	return json.Marshal(settings)
 }
 

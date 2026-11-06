@@ -5,6 +5,8 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -378,4 +380,22 @@ type LaunchSpec struct {
 	AfterStart []string
 	// The command carries LaunchRequest.SystemPrompt.
 	TookSystemPrompt bool
+}
+
+// DropFlags removes flags that take a value ("-a x" or "-a=x") from a
+// launcher's command, keeping the program name.
+func DropFlags(argv []string, flags ...string) []string {
+	out := argv[:0:0]
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if i > 0 && slices.Contains(flags, a) {
+			i++ // and its value
+			continue
+		}
+		if name, _, ok := strings.Cut(a, "="); i > 0 && ok && slices.Contains(flags, name) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }

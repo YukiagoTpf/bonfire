@@ -390,6 +390,9 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 	if sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && !sum.TakenOver {
 		return // its leader looks after it (docs/architecture.md §5.8)
 	}
+	if p.h.quietTurnEnd(key, endedAt) {
+		return // the team put the turn in (docs/protocol.md §11.12)
+	}
 	if !pushesTurnDone(sum, p.h.onBoard(sum.Ref)) {
 		return
 	}

@@ -30,6 +30,14 @@ type folder struct {
 	pending map[string]*pb.FileEdit
 	// Background tasks started in the items of the latest apply.
 	started []*pb.BackgroundTask
+	// team, if set, tells a prompt or interjection the team put in
+	// (team_words.go); set for one apply.
+	team func(text string, prompt bool) bool
+}
+
+// fromTeam asks team about a prompt or interjection.
+func (f *folder) fromTeam(text string, prompt bool) bool {
+	return f.team != nil && f.team(text, prompt)
 }
 
 func (f *folder) clone() *folder {
@@ -85,6 +93,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			if it.TurnStart && it.Kind == pb.ItemKind_ITEM_KIND_TEXT {
 				f.cur.Prompt = it.Text
 				f.cur.PromptAttachments = append(f.cur.PromptAttachments, it.Attachments...)
+				f.cur.FromTeam = f.fromTeam(it.Text, true)
 				f.cur.Rev++
 				mark(f.cur)
 				continue
@@ -124,6 +133,9 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			t.Answer = it.Text
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && it.Queued:
 			// Typed while the agent worked and taken in mid-turn.
+			if f.fromTeam(it.Text, false) {
+				t.TeamInterjections = append(t.TeamInterjections, uint32(len(t.Interjections)))
+			}
 			t.Interjections = append(t.Interjections, it.Text)
 			t.InterjectionSeqs = append(t.InterjectionSeqs, it.Seq)
 			for _, a := range it.Attachments {
@@ -138,6 +150,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			// as its prompt.
 			t.Prompt = it.Text
 			t.PromptAttachments = append(t.PromptAttachments, it.Attachments...)
+			t.FromTeam = f.fromTeam(it.Text, true)
 		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE:
 			t.Stats.Tools++
 		case it.Kind == pb.ItemKind_ITEM_KIND_THINKING:

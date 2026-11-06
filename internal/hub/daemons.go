@@ -404,12 +404,12 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		switch sum.HostStatus {
 		case pb.HostStatus_HOST_STATUS_NOT_RUNNING:
-			sum.Queued = nil // the queue went with the agent
+			sum.Queued, sum.TeamQueued = nil, nil // the queue went with the agent
 		case pb.HostStatus_HOST_STATUS_IDLE, pb.HostStatus_HOST_STATUS_DONE:
 			// An agent that stopped working has taken all it queued; what
 			// the transcript did not say it took is stale (F15).
 			if prevStatus != sum.HostStatus {
-				sum.Queued = nil
+				sum.Queued, sum.TeamQueued = nil, nil
 			}
 		}
 		sum.State = h.stateLocked(sum)
@@ -445,7 +445,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			continue
 		}
 		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
-		s.sum.Queued = nil
+		s.sum.Queued, s.sum.TeamQueued = nil, nil
 		h.clearLiveLocked(s)
 		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs, s.sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		// The pane now runs another session (e.g. after /clear).
@@ -489,7 +489,9 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	fold := s.fold.clone() // s.fold stays as it was until the items are stored
 	if r.Rewritten {
 		st, fold = Stream{NextSeq: 1}, &folder{}
+		h.keepTeamWordsLocked(skey)
 	}
+	fold.team = func(text string, prompt bool) bool { return h.takeSaidLocked(skey, text, prompt) }
 	items := r.Items
 	from := st.NextSeq
 	for _, it := range items {
@@ -497,6 +499,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		st.NextSeq++
 	}
 	turns, ended := fold.apply(items)
+	fold.team = nil
 	if cuts := branchCuts(items); len(cuts) > 0 {
 		gone, err := h.abandonLocked(skey, turns, cuts, !r.Rewritten)
 		if err != nil {
@@ -516,12 +519,13 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	before := proto.Clone(sum)
 	if r.Rewritten {
 		sum.LastText = ""
-		sum.Queued = nil
+		sum.Queued, sum.TeamQueued = nil, nil
 		sum.Background = nil
 		sum.Compactions, sum.CostUsd = 0, 0
 		sum.Todos, sum.Recent, s.todoCalls = nil, nil, nil
 	}
 	sum.Queued = applyQueue(sum.Queued, items)
+	sum.TeamQueued = h.teamQueuedLocked(skey, sum.Queued)
 	sum.Background = applyBackground(sum.Background, fold.started, items)
 	if s.todoCalls == nil {
 		s.todoCalls = map[string]todoCall{}
@@ -552,12 +556,19 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		}
 	}
 	if ended {
+		prevEnd := sum.LastTurnEndedAtMs
 		sum.LastTurnEndedAtMs = h.now().UnixMilli()
 		// Seen as it finishes on a page in front of someone
 		// (docs/architecture.md §6.4). Left to the app, the mark could land
-		// before the turn's end is known here.
-		if s.watchedLocked() {
+		// before the turn's end is known here. A turn the team put in is
+		// no news: seen if what came before was.
+		quiet := quietTurns(sum, turns)
+		if s.watchedLocked() || quiet && sum.SeenAtMs >= prevEnd {
 			sum.SeenAtMs = sum.LastTurnEndedAtMs
+		}
+		s.quietEnd = 0
+		if quiet {
+			s.quietEnd = sum.LastTurnEndedAtMs
 		}
 		for _, t := range turns {
 			if t.State != pb.TurnState_TURN_STATE_RUNNING {
@@ -593,6 +604,22 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		}
 	}
 	return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, NextSeq: st.NextSeq}
+}
+
+// quietTurns tells whether the turns that ended in an items report were
+// all the team's and news to nobody (quietTurn).
+func quietTurns(sum *pb.SessionSummary, turns []*pb.Turn) bool {
+	n := 0
+	for _, t := range turns {
+		if t.State == pb.TurnState_TURN_STATE_RUNNING || t.Abandoned {
+			continue
+		}
+		if !quietTurn(sum, t) {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 // snapshotLocked builds the start of a session subscription: the latest

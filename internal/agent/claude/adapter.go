@@ -15,6 +15,13 @@ import (
 // also tells us later whether a running process has our hooks.
 const settingsFile = "claude-hooks.json"
 
+// bypassSettingsFile is settingsFile for a session started in
+// bypassPermissions: it also skips the dialog Claude Code shows before it
+// starts in that mode, which would hold the agent at its first screen. It
+// counts only for this process (Claude reads the key from --settings), not
+// the user's other sessions.
+const bypassSettingsFile = "claude-hooks-bypass.json"
+
 // Adapter implements agent.Adapter for Claude Code.
 type Adapter struct {
 	// ConfigDir is Claude Code's state directory (see ConfigDir).
@@ -43,14 +50,19 @@ func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Id
 
 func hasOurSettings(argv []string) bool {
 	for i, a := range argv {
-		if a == "--settings" && i+1 < len(argv) && filepath.Base(argv[i+1]) == settingsFile {
+		if a == "--settings" && i+1 < len(argv) && ourSettings(argv[i+1]) {
 			return true
 		}
-		if strings.HasPrefix(a, "--settings=") && filepath.Base(strings.TrimPrefix(a, "--settings=")) == settingsFile {
+		if strings.HasPrefix(a, "--settings=") && ourSettings(strings.TrimPrefix(a, "--settings=")) {
 			return true
 		}
 	}
 	return false
+}
+
+func ourSettings(path string) bool {
+	b := filepath.Base(path)
+	return b == settingsFile || b == bypassSettingsFile
 }
 
 func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
@@ -75,11 +87,15 @@ func (a *Adapter) ImagesInTranscript() bool { return true }
 // Launch writes the hook settings file and returns
 // `<launcher command> --session-id <id> --settings <file>`.
 func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
-	settings, err := HookSettings(req.HookCommand)
+	bypass := req.PermissionMode == "bypassPermissions"
+	settings, err := hookSettings(req.HookCommand, bypass)
 	if err != nil {
 		return nil, err
 	}
 	path := filepath.Join(req.StateDir, settingsFile)
+	if bypass {
+		path = filepath.Join(req.StateDir, bypassSettingsFile)
+	}
 	if err := writeFileAtomic(path, settings); err != nil {
 		return nil, err
 	}
@@ -88,6 +104,11 @@ func (a *Adapter) Launch(req agent.LaunchRequest) (*agent.LaunchSpec, error) {
 		cmd = []string{"claude"}
 	}
 	argv := append([]string(nil), cmd...)
+	if req.PermissionMode != "" {
+		// The mode asked for, not the launcher's own (a team session
+		// starts in bypassPermissions over a launcher's auto).
+		argv = agent.DropFlags(argv, "--permission-mode")
+	}
 	spec := &agent.LaunchSpec{Env: req.Launcher.Env}
 	if req.ResumeSessionID != "" {
 		argv = append(argv, "--resume", req.ResumeSessionID)

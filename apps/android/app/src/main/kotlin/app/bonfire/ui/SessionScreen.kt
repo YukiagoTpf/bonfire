@@ -121,7 +121,9 @@ import app.bonfire.data.SendOutcome
 import app.bonfire.data.SessionModel
 import app.bonfire.data.isImage
 import app.bonfire.data.key
+import app.bonfire.data.leftAfterSend
 import app.bonfire.data.namedFiles
+import app.bonfire.data.sameWords
 import app.bonfire.data.projectName
 import app.bonfire.ui.theme.Mono
 import app.bonfire.ui.theme.Motion
@@ -947,6 +949,9 @@ private fun Composer(
         scope.launch { model.interrupt()?.let { feedback.failed("没中断：$it") } }
     }
     var msgId by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    // The message just sent and when: voice typing still going when send was
+    // tapped writes its final words back after the box was cleared (F26).
+    var lastSent by remember { mutableStateOf<Pair<String, Long>?>(null) }
     // Files to go with the message, uploading or uploaded.
     val files = remember { mutableStateListOf<OutgoingFile>() }
     val inputFocus = remember { FocusRequester() }
@@ -982,8 +987,9 @@ private fun Composer(
                 SendOutcome.Sent -> {
                     // Claude's transcript shows its queue; the others' do not.
                     if (working && session?.agent != "claude") model.notePending(message)
-                    // What was typed meanwhile stays.
-                    onText(currentText.removePrefix(typed))
+                    // What was typed meanwhile stays; the message as voice typing rewrote it goes (F26).
+                    onText(leftAfterSend(currentText, typed))
+                    lastSent = typed to System.currentTimeMillis()
                     files.clear()
                     msgId = UUID.randomUUID().toString()
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -1117,7 +1123,12 @@ private fun Composer(
                         }
                         // Not disabled while sending: that would take the keyboard away mid-send (F5, F6).
                         BasicTextField(
-                            value = field, onValueChange = { field = it; onText(it.text) },
+                            value = field, onValueChange = { v ->
+                                val l = lastSent
+                                val late = l != null && v.text.isNotEmpty() && System.currentTimeMillis() - l.second < 5000 && sameWords(v.text, l.first)
+                                field = if (late) TextFieldValue("") else v
+                                onText(field.text)
+                            },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
                             cursorBrush = SolidColor(p.text), maxLines = 8,
                             modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).focusRequester(inputFocus),

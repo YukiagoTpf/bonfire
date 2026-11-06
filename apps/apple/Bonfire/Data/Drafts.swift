@@ -54,6 +54,29 @@ enum Drafts {
         return Set(texts.keys).union(times.keys).filter { $0.hasPrefix(p) }.map { String($0.dropFirst(p.count)) }
     }
 
+    /// What stays in the box once `sent` went: what was typed after it, or
+    /// nothing when the box holds the message as dictation rewrote it
+    /// (punctuation, filler words) after the send took it (docs/ui-polish.md §4, F26).
+    static func left(_ box: String, after sent: String) -> String {
+        if box.hasPrefix(sent) { return String(box.dropFirst(sent.count)) }
+        return sameWords(box, sent) ? "" : box
+    }
+
+    /// Whether two texts say nearly the same, letters and digits only.
+    static func sameWords(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.lowercased().filter { $0.isLetter || $0.isNumber })
+        let y = Array(b.lowercased().filter { $0.isLetter || $0.isNumber })
+        if x.isEmpty || y.isEmpty { return x.isEmpty && y.isEmpty }
+        if x.count > 5000 || y.count > 5000 || 5 * min(x.count, y.count) < 4 * max(x.count, y.count) { return false }
+        // Longest common subsequence, two rows.
+        var prev = [Int](repeating: 0, count: y.count + 1), row = prev
+        for c in x {
+            for j in 1...y.count { row[j] = c == y[j - 1] ? prev[j - 1] + 1 : max(prev[j], row[j - 1]) }
+            swap(&prev, &row)
+        }
+        return 10 * 2 * prev[y.count] >= 9 * (x.count + y.count)
+    }
+
     /// Drops a hub's drafts (the hub was removed).
     static func forget(hub: String) {
         texts = texts.filter { !$0.key.hasPrefix("\(hub)|") }

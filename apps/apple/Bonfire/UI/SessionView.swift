@@ -847,6 +847,9 @@ private struct Composer: View {
     @State private var draft: (text: String, clearable: String)?
     @State private var msgID = UUID().uuidString
     @State private var sent = 0
+    /// The message just sent and when: dictation still going when send was
+    /// tapped writes its final words back after the box was cleared (F26).
+    @State private var lastSent: (text: String, at: Date)?
     @State private var failed = 0
     @State private var stopped = 0
     @State private var confirmStop = false
@@ -935,6 +938,10 @@ private struct Composer: View {
                                     // Not disabled while sending: that took the
                                     // keyboard away and brought it back (F5, F6).
                                     .focused($focused)
+                                    .onChange(of: text) { _, t in
+                                        guard let l = lastSent, Date.now.timeIntervalSince(l.at) < 5, !t.isEmpty else { return }
+                                        if Drafts.sameWords(t, l.text) { text = "" }
+                                    }
                                     .onAppear {
                                         if focusFirst && !focusedFirst { focusedFirst = true; focused = true }
                                     }
@@ -1089,8 +1096,9 @@ private struct Composer: View {
             case .sent:
                 // Claude's transcript shows its queue; the others' do not.
                 if working && session?.agent != "claude" { model.notePending(message) }
-                // What was typed meanwhile stays.
-                text = text.hasPrefix(message) ? String(text.dropFirst(message.count)) : text
+                // What was typed meanwhile stays; the message as dictation rewrote it goes (F26).
+                text = Drafts.left(text, after: message)
+                lastSent = (message, .now)
                 outgoing.files = []
                 msgID = UUID().uuidString
                 sent += 1

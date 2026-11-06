@@ -36,3 +36,30 @@ class Drafts(context: Context) {
         times.edit { times.all.keys.filter { it.startsWith("$hub|") }.forEach(::remove) }
     }
 }
+
+/**
+ * What stays in the box once [sent] went: what was typed after it, or
+ * nothing when the box holds the message as voice typing rewrote it
+ * (punctuation, filler words) after the send took it (docs/ui-polish.md §4, F26).
+ */
+fun leftAfterSend(box: String, sent: String): String = when {
+    box.startsWith(sent) -> box.removePrefix(sent)
+    sameWords(box, sent) -> ""
+    else -> box
+}
+
+/** Whether two texts say nearly the same, letters and digits only. */
+fun sameWords(a: String, b: String): Boolean {
+    val x = a.lowercase().filter { it.isLetterOrDigit() }
+    val y = b.lowercase().filter { it.isLetterOrDigit() }
+    if (x.isEmpty() || y.isEmpty()) return x.isEmpty() && y.isEmpty()
+    if (x.length > 5000 || y.length > 5000 || 5 * minOf(x.length, y.length) < 4 * maxOf(x.length, y.length)) return false
+    // Longest common subsequence, two rows.
+    var prev = IntArray(y.length + 1)
+    var row = IntArray(y.length + 1)
+    for (c in x) {
+        for (j in 1..y.length) row[j] = if (c == y[j - 1]) prev[j - 1] + 1 else maxOf(prev[j], row[j - 1])
+        prev = row.also { row = prev }
+    }
+    return 10 * 2 * prev[y.length] >= 9 * (x.length + y.length)
+}

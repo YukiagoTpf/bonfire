@@ -439,6 +439,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 每开一个、每结束一个（`EndSession` 带 `close_pane`）都重调一次比例：Leader 占一半，Worker 均分剩下的。
 - 项目工作区按名字找（`StartSession.workspace`，空就用目录名），没有就新建；新建的工作区第 1 个页签直接改名。已经有工作区时，Keeper 新开页签「Keeper」再挪到第 1 个，Leader 的页签挪到 Keeper 和别的 Leader 后面。
 - daemon 记在 `~/.bonfire/team.json`：哪个窗格是谁、`BONFIRE_LAUNCH` 在哪个窗格、今天开了几个。
+  - 每个会话的报告带上它窗格记的角色和上级窗格（`DaemonSession.team_role`、`team_parent_pane`），hub 丢了角色时拿来补（`protocol.md` 第 11.12 节）。
+  - 窗格关了才删；`/clear`、原地恢复的窗格留着。刚开、取快照时还没有的窗格不删。
 - 用户自己在这个工作区开的页签不动，排在 Leader 后面。
 - 用户在电脑上切到那个页签、在窗格里打字就是接手；App 里那个会话显示电脑上有人在用（第 9.1 节）。
 

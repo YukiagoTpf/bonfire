@@ -530,8 +530,8 @@
 
 从上到下：
 
-1. **Keeper**：每个有 Keeper 的项目一行。
-   - 头像（项目头像）、「<项目名> Keeper」。
+1. **Keeper**：每个 Keeper 一行。一个项目每台电脑可以有一个 Keeper（`architecture.md` 第 5.8 节），同一个项目有几个时各占一行。
+   - 头像（项目头像）、「<项目名> Keeper」。同一个项目有几个 Keeper 时，名字后面加在哪：「· my-mac」，连着几个 Firelink 时再加 Firelink 名（「· my-mac · Firelink」）。只有一个时不加。
    - 状态点 + 一句：红「等你 · 2 个 Leader 在干」/ 琥珀「2 个 Leader 在干」/ 灰「空闲」。
    - 第三行：Keeper 最近一句话（`brief.now`，没有时 `last_text` 第一行）；等你时是它的求助（`escalation.text`），最多两行。
    - 转上来的求助（`escalation.from` 是它的 Leader）：状态那句后面「来自 Leader <名字>」（Android 单独一行，带「›」，点了进那个 Leader）。
@@ -554,8 +554,8 @@
   - 每个去处写清楚在哪：「tidepool · my-mac」，连着几个 Firelink 时加 Firelink 名（「my-mac · Firelink」），环境不是本机时加环境名。
   - 从某台电脑、某个项目点进来的（项目页、电脑页里的项目、Keeper 那行的「跟 Keeper 说」）：带上那个 Firelink、那台电脑、环境、目录，默认选中这个去处。
   - 从首页「+」等没有上下文的地方进来的：默认选最近动过的去处，表单里看得到、改得了开在哪个 Firelink、哪台电脑。
-  - 这个去处上（同一个 Firelink、同一台电脑）已经有在跑的 Keeper：话发给它，写「my-mac 上的 Keeper」；别的电脑、别的 Firelink 上的 Keeper 不算。没有：写「还没有 Keeper，会在 my-mac 上开一个」，目录用这个去处最近那个会话的。
-  - `AskKeeper` 总是带 `machine_id`、`env_id`、`cwd`，发给这个去处的 Firelink；hub 只在这台电脑上找 Keeper（`protocol.md` 第 5.7 节）。
+  - 这个去处上（同一个 Firelink、同一台电脑、同一个环境）已经有在跑的 Keeper：话发给它，写「my-mac 上的 Keeper」；别的电脑、别的 Firelink 上的 Keeper 不算。没有：写「还没有 Keeper，会在 my-mac 上开一个」，目录用这个去处最近那个会话的。
+  - `AskKeeper` 总是带 `machine_id`、`env_id`、`cwd`，发给这个去处的 Firelink；hub 只在这台电脑的这个环境上找 Keeper（`protocol.md` 第 5.7 节）。
 - 都没有时：「都在自己跑，没有等你的」。
 
 **视觉**：一张卡最多三行字；颜色只在状态点和左边竖条上；卡片圆角 16、内边距 16、间距 12；分组标题 13pt 次要色。不放实时输出、进度条、上下文占比、彩色徽章。
@@ -578,7 +578,7 @@
 
 ### 11.4 项目页
 
-- 最上面：「<项目名> Keeper」一行，点了进对话；没有 Keeper 时是「跟 Keeper 说」。
+- 最上面：「<项目名> Keeper」一行，点了进对话；几台电脑上各有一个时一台一行，写清楚在哪台电脑（同第 11.2 节）。没有 Keeper 时是「跟 Keeper 说」；从电脑页进来的项目只看这台电脑上的 Keeper。
 - 在跑的 Leader（等你的在前）、独行的会话（按 attention，再按宿主的分组，第 6 节），然后「已完成 N 个」（熄火的 Leader、归档的，原地展开）。
 - Leader 能展开看它的 Worker。
 
@@ -587,7 +587,7 @@
 - 长按 / 左滑：静音、归档、改名字、换头像、结束（Leader 是解散队伍）。
 - 「电脑 › 管理」里的「首页规则」：自动归档时间、测试和闲聊结束就归档、Worker 的提问多久没人答就给你（`AttentionRules`）。
 - 推送照 `protocol.md` 第 5.7 节：给你的卡片都推（Leader 在管的不推）；做完一轮推 Keeper、Leader、独行和接管了的 Worker，静音的、看板上的只在等你时推。没接管的 Worker 做完一轮不推；它的提问转到你这里时照推。没有单独的「Leader 熄火」推送。
-- iPad、展开的折叠屏：列表那一栏换成项目树（项目 → Keeper → 在跑的 Leader），旁边是会话；会话页够宽（iOS 760 点、Android 640 dp）时简报和队伍放在右边一栏，不够宽还是标签。
+- iPad、展开的折叠屏：列表那一栏换成项目树（项目 → Keeper → 在跑的 Leader；几个 Keeper 时每个一行、带电脑名，同第 11.2 节），旁边是会话；会话页够宽（iOS 760 点、Android 640 dp）时简报和队伍放在右边一栏，不够宽还是标签。
 - 第 10 节的东西：墙、看板、瓦片、仪表条去掉；置顶会话、分组、密度这些本机设置不要了。置顶项目（第 3.2 节）还在。
 
 ### 11.6 iOS 的做法（2026-11-05 晚）

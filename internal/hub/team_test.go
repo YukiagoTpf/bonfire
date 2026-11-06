@@ -466,6 +466,56 @@ func TestAskKeeper(t *testing.T) {
 	}
 }
 
+// A project on several machines and envs has a keeper each: an ask goes to
+// the one on its machine and env, or starts one there.
+func TestAskKeeperOnlyThere(t *testing.T) {
+	r := newTeamRig(t)
+	r.put(t, &pb.DaemonSession{SessionId: "claude:k", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
+		WorkspaceName: "proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, UpdatedAtMs: 5})
+	waitFor(t, "keeper", func() bool { return r.sum("claude:k") != nil })
+	r.Hub.mu.Lock()
+	r.sessions[r.skey("claude:k")].sum.Role = pb.SessionRole_SESSION_ROLE_KEEPER
+	r.Hub.mu.Unlock()
+	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: &pb.EnvInfo{
+		EnvId: "wsl:Ubuntu", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "linux", Arch: "amd64"}}}})
+	wsl := sessionsReport(&pb.DaemonSession{SessionId: "claude:w", Agent: "claude", Cwd: "/home/me/wsl/proj",
+		WorkspaceName: "proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, UpdatedAtMs: 9})
+	wsl.GetSessionsReport().EnvId = "wsl:Ubuntu"
+	r.d.send(t, wsl)
+	wkey := r.dev.ID + "/wsl:Ubuntu/claude:w"
+	waitFor(t, "wsl session", func() bool {
+		r.Hub.mu.Lock()
+		defer r.Hub.mu.Unlock()
+		return r.sessions[wkey] != nil
+	})
+
+	// The other env has no keeper: one starts there, in its directory.
+	rep, err := r.askKeeper(&pb.AskKeeper{Project: "proj", MachineId: r.dev.ID, EnvId: "wsl:Ubuntu", Text: "hi"})
+	if err != nil || !rep.Started {
+		t.Fatalf("wsl ask %v %v", rep, err)
+	}
+	if st := <-r.starts; st.EnvId != "wsl:Ubuntu" || st.Cwd != "/home/me/wsl/proj" || st.MachineId != r.dev.ID {
+		t.Fatalf("wsl start %v", st)
+	}
+	select {
+	case m := <-r.d.sends:
+		t.Fatalf("sent to %v", m.Session)
+	default:
+	}
+	// A machine the project never ran on: no keeper elsewhere stands in.
+	if _, err := r.askKeeper(&pb.AskKeeper{Project: "proj", MachineId: "m-other", EnvId: "native", Text: "hi"}); code(err) != protocol.CodeInvalid {
+		t.Fatalf("other machine: %v", err)
+	}
+	// Its own env: the keeper there hears it.
+	rep, err = r.askKeeper(&pb.AskKeeper{Project: "proj", MachineId: r.dev.ID, EnvId: "native", Text: "and you"})
+	if err != nil || rep.Started || rep.Keeper.GetRef().GetSessionId() != "claude:k" {
+		t.Fatalf("native ask %v %v", rep, err)
+	}
+	if m := <-r.d.sends; m.Session.SessionId != "claude:k" || m.Session.EnvId != "native" {
+		t.Fatalf("sent %v", m)
+	}
+}
+
 func TestNoPushForCardsTheLeaderHandles(t *testing.T) {
 	r := newPushRig(t, nil)
 	r.d.send(t, sessionsReport(

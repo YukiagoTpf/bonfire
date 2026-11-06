@@ -467,7 +467,10 @@ func (h *Hub) askKeeper(m *pb.AskKeeper) (*pb.KeeperReply, error) {
 	var keeper, last *session
 	for _, s := range h.sessions {
 		sum := s.sum
-		if sum.WorkspaceName != project || (m.MachineId != "" && sum.Ref.MachineId != m.MachineId) {
+		// One keeper per machine and env: the asked-for place only, never a
+		// same-named project elsewhere.
+		if sum.WorkspaceName != project || (m.MachineId != "" && sum.Ref.MachineId != m.MachineId) ||
+			(m.MachineId != "" && m.EnvId != "" && sum.Ref.EnvId != m.EnvId) {
 			continue
 		}
 		if sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && running(sum) && (keeper == nil || sum.UpdatedAtMs > keeper.sum.UpdatedAtMs) {

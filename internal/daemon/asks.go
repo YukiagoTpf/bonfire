@@ -326,6 +326,11 @@ func (c *AskCards) Resolve(ctx context.Context, id string, res *pb.Resolution) (
 		return true, protocol.Errorf(protocol.CodeInvalid, "no answer to any of the questions")
 	}
 	if err := c.actions.sendAnswer(ctx, sid, s.ad.AnswerMessage(k.questions, answers)); err != nil {
+		if !typedNothing(err) {
+			// It may have gone in: close the card so neither a hub resend
+			// nor a second answer types it again.
+			c.settle(ctx, s, k, ids, true, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED)
+		}
 		return true, err
 	}
 	c.env.noteRemote(sid)

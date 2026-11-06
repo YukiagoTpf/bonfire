@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,5 +246,31 @@ func TestCodexPlanQuestionCard(t *testing.T) {
 	log := r.host.sentLog()
 	if len(log) < 2 || log[len(log)-2] != "keys w1:p1 down,down,tab" || log[len(log)-1] != "input w1:p1 hey enter" {
 		t.Fatalf("sent %q", log)
+	}
+}
+
+// Typing an answer broke midway: it may be in, so the card closes and a
+// second answer (a hub resend, or the card shown again) types nothing.
+func TestAsyncQuestionAnswerUnknown(t *testing.T) {
+	r := newCodexRig(t, false)
+	r.write(1, 5)
+	r.asks.scan(r.ctx)
+	ix := lastOpened(r.up)
+	r.host.mu.Lock()
+	r.host.promptErr = errors.New("connection reset")
+	r.host.mu.Unlock()
+	res := answers(&pb.Answer{Question: "Pick a color", Selected: []string{"blue"}})
+	if _, err := r.asks.Resolve(r.ctx, ix.Id, res); err == nil {
+		t.Fatal("want an in-flight error")
+	}
+	if closeReason(r.up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED {
+		t.Fatal("card must close: the answer may be in")
+	}
+	n := countPrefix(r.host.sentLog(), "prompt w1:p1")
+	if handled, _ := r.asks.Resolve(r.ctx, ix.Id, res); handled {
+		t.Fatal("the closed card must not be answered again")
+	}
+	if countPrefix(r.host.sentLog(), "prompt w1:p1") != n || n != 1 {
+		t.Fatalf("typed %d times, want once", n)
 	}
 }

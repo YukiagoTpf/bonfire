@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -97,6 +98,27 @@ func TestSendMessageRefusals(t *testing.T) {
 	_, err = r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "hi", ClientMsgId: "m2", ClearDraft: "first line"})
 	if pe, _ := err.(*protocol.Error); refusalOf(err) != pb.Refusal_REFUSAL_INPUT_DRAFT || pe.Msg.GetRefusal().GetClearable() != "" {
 		t.Fatalf("multi-line drafts are never cleared remotely: %v", err)
+	}
+}
+
+// Typing broke midway: the message may be in. A resend of the same
+// client_msg_id (say, from the client after the hub restarted and forgot
+// it) gets the same answer and types nothing.
+func TestSendMessageUnknownNotRetyped(t *testing.T) {
+	r := newActionRig(t)
+	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
+	r.host.mu.Lock()
+	r.host.promptErr = errors.New("connection reset")
+	r.host.mu.Unlock()
+	for i := 0; i < 2; i++ {
+		_, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "run the tests", ClientMsgId: "m1"})
+		pe, _ := err.(*protocol.Error)
+		if pe == nil || !pe.Msg.GetInFlight() || pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN {
+			t.Fatalf("attempt %d: %v, want in-flight unknown", i, err)
+		}
+	}
+	if n := countPrefix(r.host.sentLog(), "prompt w1:p1 run the tests"); n != 1 {
+		t.Fatalf("typed %d times, want once", n)
 	}
 }
 

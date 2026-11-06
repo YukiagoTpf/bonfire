@@ -139,11 +139,22 @@ func (a *Actions) SendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 		return prev.result, prev.err
 	}
 	res, err := a.sendMessage(ctx, m)
-	if id != "" && (err == nil || protocol.CodeOf(err) != protocol.CodeRefused) {
-		// Delivered or unknown: remember. Refusals typed nothing; forget them.
+	if id != "" && !typedNothing(err) {
+		// Delivered or unknown: remember, so a resend (say, after the hub
+		// restarted and forgot it) never types it again.
 		a.rememberSent(id, res, err)
 	}
 	return res, err
+}
+
+// typedNothing reports whether a failed send surely left the pane alone: a
+// refusal that is not in flight. Those may be tried again.
+func typedNothing(err error) bool {
+	var pe *protocol.Error
+	if err == nil || !errors.As(err, &pe) || pe.Msg.GetCode() != protocol.CodeRefused {
+		return false
+	}
+	return !pe.Msg.GetInFlight() && pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN
 }
 
 func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {

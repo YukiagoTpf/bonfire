@@ -29,7 +29,9 @@ type fakeHost struct {
 	onPrompt func(pane, text string)
 	// Called (without the lock) after text is typed.
 	onInput func(pane, text string)
-	lastEnv map[string]string
+	// Returned by AgentPrompt after recording the prompt: typing broke midway.
+	promptErr error
+	lastEnv   map[string]string
 }
 
 func newFakeHost() *fakeHost {
@@ -126,6 +128,12 @@ func (h *fakeHost) AgentPrompt(_ context.Context, target, text string) (*herdr.A
 	h.record("prompt " + target + " " + text)
 	if h.onPrompt != nil {
 		h.onPrompt(target, text)
+	}
+	h.mu.Lock()
+	err := h.promptErr
+	h.mu.Unlock()
+	if err != nil {
+		return nil, err
 	}
 	return &herdr.Agent{PaneID: target}, nil
 }

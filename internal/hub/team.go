@@ -352,6 +352,8 @@ func (h *Hub) teamContinuedLocked(okey string, next *pb.SessionRef) []proto.Mess
 func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Message {
 	var changed []proto.Message
 	var hinted []*session
+	// Those put back now: their open cards are handed on below.
+	back := map[*session]bool{}
 	for skey := range present {
 		s := h.sessions[skey]
 		if s == nil || s.teamHint == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || !running(s.sum) {
@@ -362,6 +364,7 @@ func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Me
 			s.sum.Role = s.teamHint
 			h.log.Info("team role put back from the daemon", "session", skey, "role", roleName(s.teamHint))
 			changed = append(changed, s.sum)
+			back[s] = true
 		case s.teamHint:
 		default:
 			continue
@@ -376,10 +379,11 @@ func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Me
 				sum.Parent = cloneRef(p.sum.Ref)
 				h.log.Info("team parent put back from the daemon", "session", sessionKey(sum.Ref), "parent", p.sum.Ref.SessionId)
 				changed = append(changed, sum)
+				back[s] = true
 			}
 		}
 		sum.State = h.stateLocked(sum)
-		if h.cardHandlerLocked(sessionKey(sum.Ref)) == nil {
+		if !back[s] || h.cardHandlerLocked(sessionKey(sum.Ref)) == nil {
 			continue
 		}
 		for _, it := range h.ixs {

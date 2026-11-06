@@ -55,6 +55,24 @@ type release struct {
 	Version string `json:"version"`
 	Size    int64  `json:"size"`
 	SHA256  string `json:"sha256"`
+	// SHA256SUMS of the build's dist directory and its signature
+	// (docs/deploy.md §8); a hub older than signed releases has neither.
+	Sums    []byte `json:"sums"`
+	SumsSig []byte `json:"sums_sig"`
+}
+
+// checkSigned checks that a release key this build trusts signed the
+// SHA256SUMS that lists the build with the hash the hub gives, before
+// anything is downloaded; fetch then checks the download against it.
+func checkSigned(platform string, rel *release) error {
+	if len(rel.Sums) == 0 || len(rel.SumsSig) == 0 {
+		return fmt.Errorf("not updating to build %d: the hub gave it without a signature "+
+			"(update firelink, then publish a signed release; docs/deploy.md §8)", rel.Build)
+	}
+	if err := dist.VerifyFile(rel.Sums, rel.SumsSig, dist.PlatformFile(platform), rel.SHA256); err != nil {
+		return fmt.Errorf("not updating to build %d: %w", rel.Build, err)
+	}
+	return nil
 }
 
 // Updater replaces the installed bonfire with a newer build from the hub.
@@ -138,6 +156,9 @@ func (u *Updater) Start(ctx context.Context) (*pb.UpdateStarted, error) {
 	}
 	if rel == nil || rel.Build <= u.build {
 		return &pb.UpdateStarted{Message: fmt.Sprintf("up to date (build %d)", u.build)}, nil
+	}
+	if err := checkSigned(dist.Platform(u.goos, u.goarch), rel); err != nil {
+		return nil, err
 	}
 	go func() {
 		if msg, err := u.Check(context.Background()); err != nil {
@@ -249,10 +270,14 @@ func (u *Updater) latest(ctx context.Context, platform string) (*release, error)
 	return &rel, nil
 }
 
-// fetch downloads a build to path and checks its size and hash.
+// fetch downloads a build to path and checks its signature, size and
+// hash.
 func (u *Updater) fetch(ctx context.Context, platform string, rel *release, path string) error {
 	if rel.Size <= 0 || rel.Size > maxBuild || len(rel.SHA256) != sha256.Size*2 {
 		return errors.New("the hub's release has no size or hash")
+	}
+	if err := checkSigned(platform, rel); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()

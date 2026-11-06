@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"google.golang.org/protobuf/proto"
@@ -136,7 +137,8 @@ func installServer(t *testing.T, prog []byte) (*appTestServer, string) {
 	}
 	platform := "bonfire-" + runtime.GOOS + "-" + runtime.GOARCH
 	if prog != nil && slices.Contains(DaemonPlatforms, platform) {
-		if _, err := s.hub.releases.Publish(Release{Platform: platform, Build: 300, Version: "abc1234"}, bytes.NewReader(prog)); err != nil {
+		meta := signed(disttest.Key(t), Release{Platform: platform, Build: 300, Version: "abc1234"}, prog)
+		if _, err := s.hub.releases.Publish(meta, bytes.NewReader(prog)); err != nil {
 			t.Fatal(err)
 		}
 	}

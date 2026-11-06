@@ -45,7 +45,7 @@ agent 一直是 herdr 窗格里那个普通的交互式进程：手机上看到�
 
 都在 `docs/deploy.md`：
 
-1. 架 hub：第 1 节「firelink（hub）」。公司内网这类网络单独一个 hub：第 6 节「内网里单独一个 hub」。
+1. 架 hub：Linux 服务器上（root）一行 `curl -fsSL https://github.com/YukiagoTpf/bonfire/releases/latest/download/install.sh | sh`，下载、核对、验签后问几个问题（第 1 节「firelink（hub）」）。公司内网这类网络单独一个 hub：第 6 节「内网里单独一个 hub」。发的程序带签名：第 8 节。
 2. 每台电脑装 bonfire：第 2 节「bonfire（每台机器）」。WSL 见第 2.1 节，更新见第 2.3 节，本机配置和安全开关见第 2.4 节。
 3. 装 App：第 3 节「Android App」、第 4 节「iPhone 和 iPad App」。手机开着代理的，看第 5 节「手机上的代理」。
 4. 在外面看内网 hub 的电脑：第 7 节「hub 串联（传火）」。

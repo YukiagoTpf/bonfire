@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/dist"
 )
 
 // App releases on the hub (docs/architecture.md §14.3), and the builds of
@@ -42,6 +44,10 @@ type Release struct {
 	Size      int64  `json:"size"`
 	SHA256    string `json:"sha256"`
 	Published int64  `json:"published_at_ms"`
+	// A bonfire build's SHA256SUMS as it is and that file's ed25519
+	// signature, which daemons check before running it (docs/deploy.md §8).
+	Sums    []byte `json:"sums,omitempty"`
+	SumsSig []byte `json:"sums_sig,omitempty"`
 }
 
 // ErrStaleBuild is returned for a release that is not newer than the
@@ -53,6 +59,10 @@ var ErrTooLarge = errors.New("package too large")
 
 // ErrBadRelease is returned for a release with missing or invalid fields.
 var ErrBadRelease = errors.New("bad release")
+
+// ErrUnsigned is returned for a bonfire build without a valid signature
+// (docs/deploy.md §8). It wraps ErrBadRelease.
+var ErrUnsigned = fmt.Errorf("%w: no valid signature", ErrBadRelease)
 
 // Releases keeps the last few app releases per platform in a directory:
 // <platform>/<build>.json beside <build>.pkg. The JSON is written last, so
@@ -165,7 +175,22 @@ func (r *Releases) Package(platform string, build int64) (*Release, *os.File, er
 // Publish stores a package read from pkg under meta, which names the
 // platform, build, version, commit and notes. Size, hash and time are
 // the hub's own. Older releases beyond the last few are removed.
+//
+// A bonfire build comes with the SHA256SUMS it is listed in and that
+// file's signature, from a release key this hub trusts; the hub keeps
+// both beside it for the daemons (docs/deploy.md §8).
 func (r *Releases) Publish(meta Release, pkg io.Reader) (*Release, error) {
+	return r.publish(meta, pkg, false)
+}
+
+// PublishUnsigned is Publish for `firelink release -unsigned`: a bonfire
+// build without a valid signature is stored without one, and daemons that
+// check signatures do not take it. For development only.
+func (r *Releases) PublishUnsigned(meta Release, pkg io.Reader) (*Release, error) {
+	return r.publish(meta, pkg, true)
+}
+
+func (r *Releases) publish(meta Release, pkg io.Reader, allowUnsigned bool) (*Release, error) {
 	if !validPlatform(meta.Platform) {
 		return nil, fmt.Errorf("%w: unknown platform %q", ErrBadRelease, meta.Platform)
 	}
@@ -198,6 +223,15 @@ func (r *Releases) Publish(meta Release, pkg io.Reader) (*Release, error) {
 	if n == 0 {
 		return nil, fmt.Errorf("%w: empty package", ErrBadRelease)
 	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if !slices.Contains(DaemonPlatforms, meta.Platform) {
+		meta.Sums, meta.SumsSig = nil, nil
+	} else if err := dist.VerifyFile(meta.Sums, meta.SumsSig, dist.PlatformFile(meta.Platform), sum); err != nil {
+		if !allowUnsigned {
+			return nil, fmt.Errorf("%w: %s: %v", ErrUnsigned, meta.Platform, err)
+		}
+		meta.Sums, meta.SumsSig = nil, nil
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -207,7 +241,7 @@ func (r *Releases) Publish(meta Release, pkg io.Reader) (*Release, error) {
 	}
 	rel := meta
 	rel.Notes = strings.TrimSpace(rel.Notes)
-	rel.Size, rel.SHA256, rel.Published = n, hex.EncodeToString(h.Sum(nil)), r.now().UnixMilli()
+	rel.Size, rel.SHA256, rel.Published = n, sum, r.now().UnixMilli()
 	base := filepath.Join(pd, strconv.FormatInt(rel.Build, 10))
 	if err := os.Rename(tmp.Name(), base+".pkg"); err != nil {
 		return nil, err

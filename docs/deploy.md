@@ -317,14 +317,19 @@ bonfire                 # 不带参数：列出全部命令
 
 发布新版：
 
-```sh
-make dist                                       # 开发机上，得到 dist/<版本>/
-scp -r dist/<版本> server:/tmp/
-sudo -u firelink firelink release /tmp/<版本>   # hub 那台机器上
-```
+- GitHub 上的 Release（CI 出的，签过名）：升 hub 时一起发上去（第 1.4 节，或者重跑一行装）。
+- 自己编的：
 
-- `firelink release` 核对 `SHA256SUMS` 里列的每个文件，整个目录要全。运行着的 hub 不用重启。
-- 也可以用 owner 的命令行客户端经网络发：`bonfire release dist dist/<版本>`。这要 hub 配置里写了 `[releases]` 下的 `bonfire_uploads = true`，默认关着：电脑直接运行 hub 发的程序，开了以后丢一台 owner 手机就等于能给所有电脑换程序（`architecture.md` 第 13.5 节）。
+  ```sh
+  make dist                                       # 开发机上，得到 dist/<版本>/，用本机的钥匙签名（第 8 节）
+  scp -r dist/<版本> server:/tmp/
+  sudo -u firelink firelink release /tmp/<版本>   # hub 那台机器上
+  ```
+
+- `firelink release` 先验 `SHA256SUMS.sig`，没有或不对就拒绝；再按 `SHA256SUMS` 核对文件，bonfire 各平台的和 `dist.json` 要全。运行着的 hub 不用重启。
+  - 没签名的（比如开发时没有钥匙）：`firelink release -unsigned`，打一句警告后发上去。新的 daemon 不会换成它（第 8 节）。
+- 也可以用 owner 的命令行客户端经网络发：`bonfire release dist dist/<版本>`。同样要签名，hub 也验，没有 `-unsigned`。这要 hub 配置里写了 `[releases]` 下的 `bonfire_uploads = true`，默认关着：电脑直接运行 hub 发的程序，开了以后丢一台 owner 手机就等于能给所有电脑换程序（`architecture.md` 第 13.5 节）。
+- daemon 只换签过名的版本：签名对得上编进程序的公钥，下载的程序也和签过名的 `SHA256SUMS` 对得上。不满足就不换，`bonfire update` 会说为什么。hub 是 2026-11-06 以前的 firelink 时给不出签名，新 daemon 不更新：先升 hub，再发版（第 8.4 节）。
 - 新版改了后台服务的配置（plist、unit、计划任务）时，要在电脑上再运行一次 `bonfire install`，先设好环境变量（第 2 节）。
 - 不想自己更新的电脑写 `auto_update = false`（第 2.4 节），这时只能在那台电脑上运行 `bonfire update`。
 
@@ -494,7 +499,10 @@ Android 的推送（FCM）在国内网络下：Google 推送的长连接（`mtal
 
 ### 6.1 拿到程序
 
-在开发机上 `make dist`，得到 `dist/<版本>/`：`firelink-linux-amd64`、`bonfire-darwin-arm64`、`bonfire-windows-amd64.exe` 等，还有 `firelink.service`、`config.example.toml` 和 `SHA256SUMS`。传到那个网络里能下载的地方（比如仓库的 Release），下载后用 `shasum -a 256 -c SHA256SUMS` 核对。
+从 GitHub 上的 Release 下载，或者在开发机上 `make dist`（得到 `dist/<版本>/`）。里面有 `firelink-linux-amd64`、`bonfire-darwin-arm64`、`bonfire-windows-amd64.exe` 等，还有 `firelink.service`、`config.example.toml`、`dist.json`、`SHA256SUMS` 和它的签名 `SHA256SUMS.sig`。
+
+- 传到那个网络里能下载的地方，下载后核对：`sha256sum -c SHA256SUMS`，再验签（第 8.1 节）。
+- hub 能上 GitHub 的话，直接用第 1 节的一行装，它会下载、核对、验签。内网里有放着 dist 目录的 HTTP 服务器的话，一行装可以用 `BONFIRE_DOWNLOAD_URL=http://<那台服务器>/<目录>` 指过去。
 
 ### 6.2 hub
 
@@ -545,20 +553,22 @@ chmod +x bonfire-darwin-arm64
 电脑上的 bonfire 会自己更新（第 2.3 节），只需要更新 hub、再把新的 bonfire 发布到 hub 上：
 
 ```sh
-# 新版的 dist 目录下载到 hub 那台机器上，核对
-sha256sum -c SHA256SUMS
+# 新版的 dist 目录下载到 hub 那台机器上，核对、验签（第 8.1 节）
+sha256sum -c --ignore-missing SHA256SUMS
 # hub 自己
 sudo install -m 755 firelink-linux-amd64 /usr/local/bin/firelink
 sudo systemctl restart firelink
-# 给电脑们的 bonfire，不用重启 hub
+# 给电脑们的 bonfire（firelink 也验签），不用重启 hub
 sudo -u firelink firelink release .
 ```
 
+- 能用一行装的（第 6.1 节），重跑它就做完了上面这些。
 - 30 分钟内，每台电脑会自己下载、换上新版、重启 daemon。想马上更新，就在那台电脑上运行 `bonfire update`。
 - 在 hub 上看每台电脑的版本：`sudo journalctl -u firelink --since "-1h" | grep "machine connected"`。
 - 不想让某台电脑自己更新：在它的 `~/.bonfire/config.toml` 里写 `auto_update = false`，这时只能在那台电脑上手动运行 `bonfire update`。
 - 新版改了后台服务的配置时，发布说明里会写，要在电脑上再运行一次 `bonfire install`。先设好 `NO_PROXY` 这些环境变量（第 2 节）。
-- `firelink release` 会核对 `SHA256SUMS` 里列的每个文件，所以 hub 上要把整个 dist 目录下全，不能只下需要的几个。
+- `firelink release` 先验签，再核对 `SHA256SUMS` 里列的文件：bonfire 各平台的和 `dist.json` 都要下；另一个架构的 firelink 可以不下。
+- 电脑上 2026-11-06 以前的 bonfire 不验签，照样换成签过名的新版；hub 要先升，新版的 bonfire 才拿得到签名（第 8.4 节）。
 - 这个 hub 默认不让手机和别的设备经网络发布 bonfire（`releases.bonfire_uploads` 关着），只能在 hub 本机 `firelink release`，保持这样就好。
 - 2026-11-02 以前装的 bonfire 还没有自动更新：要按第 6.3 节手动装一次新版，以后就不用了。
 
@@ -697,3 +707,77 @@ systemctl edit firelink
 - 链路只能用这些命令管，App 里还没有开关（2026-11-03）。
 - 吊销以后，汇聚 hub 不再拿旧 token 重连（STATE 是 revoked）。要恢复，到远端 hub 重新签一个码，在汇聚 hub 上再 `firelink link add`。
 - 远端 hub 上的电脑开着自动更新时，汇聚 hub 的 owner 设备在「电脑」页也能「更新到 build N」，换成远端 hub 上发布的那个 build。
+
+## 8. 发布签名
+
+发的程序用 ed25519 签名，公钥编进 firelink 和 bonfire，daemon 自己更新只认签过名的（`architecture.md` 第 13.5 节）。
+
+### 8.1 签什么、谁来验
+
+- `SHA256SUMS.sig`：对 `SHA256SUMS` 原样字节的签名，64 字节原始二进制。`SHA256SUMS` 不列它。
+- 谁验：
+
+| 谁 | 什么时候 | 没有或不对时 |
+| --- | --- | --- |
+| hub 的一行装（`install.sh`） | 下载完，要 OpenSSL 3 以上 | 不装。没有 OpenSSL 3 时只核 sha256，打警告，说怎么手动核 |
+| `firelink release` | 发布前 | 拒绝。`-unsigned` 放行（开发用），存成没签名的 |
+| hub 收 `bonfire release dist` | 收到时 | 拒绝（400），没有例外 |
+| daemon 自己更新、`bonfire update` | 下载前、下载后 | 不换，日志里写原因；`bonfire update` 告诉用户 |
+
+- daemon 除了验签，还要下载的程序的 sha256 等于签过名的 `SHA256SUMS` 里这个平台那一行（`bonfire-<系统>-<架构>`，Windows 带 `.exe`）。
+- hub 把 `SHA256SUMS` 原文和签名跟每个 build 存在一起，给 daemon 的「最新 build」里带上（`protocol.md` 第 3.4 节）。
+- 手动验（OpenSSL 3 以上；`<公钥>` 见第 8.2 节）：
+
+  ```sh
+  printf '%s\n' '-----BEGIN PUBLIC KEY-----' 'MCowBQYDK2VwAyEA<公钥>' '-----END PUBLIC KEY-----' > release-key.pem
+  openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+  sha256sum -c --ignore-missing SHA256SUMS
+  ```
+
+- GitHub 上的 Release 每个文件还有 CI 出的证明：`gh attestation verify <文件> -R YukiagoTpf/bonfire`。没有 OpenSSL 3 时用这个。
+
+### 8.2 钥匙
+
+- 项目的公钥（原始 32 字节的 base64）：`hz0TqjXCrUNdDrvNhLVIY2pkzycbLARkskZiL6N5rxM=`。代码里在 `internal/dist/sign.go`，`deploy/firelink/install.sh` 里另写一份。
+- 私钥是 PKCS#8 PEM，只放两个地方：
+  - 发版的人的电脑：默认 `~/.config/bonfire/secrets/release-signing-ed25519.pem`（0600），`BONFIRE_SIGNING_KEY` 可换；
+  - GitHub 仓库的 secret `BONFIRE_RELEASE_SIGNING_KEY`（PEM 原文），给 CI。
+- 不进仓库、不进日志、不贴到聊天里。
+- 换钥匙：程序可以同时认几把（`RELEASE_PUBKEYS` 用逗号隔开）。先用旧钥匙签一版同时认新旧两把的，等电脑都换上，再改用新钥匙签。
+- 私钥丢了：已经装上的程序只认旧公钥，换了钥匙以后每台电脑和 hub 都要手动装一次新版。
+
+### 8.3 怎么签
+
+- 生成钥匙：`go run ./tools/releasekey keygen <路径>`。写 0600，只打印公钥，不覆盖已有的文件。
+- `make dist` 最后签名：`BONFIRE_SIGNING_KEY`（默认第 8.2 节的路径）在就签，不在就警告一句、不签。
+- 签之前检查这把钥匙是编进程序的那把（`RELEASE_PUBKEYS`），不是就报错：签了也没用，程序会拒绝。
+- 单独签、验：`go run ./tools/releasekey sign <私钥> <dist 目录>`、`go run ./tools/releasekey verify <dist 目录>`。
+- CI（`.github/workflows/release.yml`）：
+  - 打 `dist-*` 标签，或者在 Actions 里手动运行（标签自动是 `dist-<build 号>`）；
+  - `make test` → 用 secret 签名的 `make dist` → 给每个文件出证明（`actions/attest`）→ `gh release create`，带 dist 的全部文件和 `install.sh`；
+  - 不标 prerelease：`releases/latest/download` 只认正式版，一行装从那里下载。
+- 平时的检查：`.github/workflows/ci.yml`，push 和 PR 跑 `make lint`、`make test`。
+
+### 8.4 过渡：老 daemon、老 firelink
+
+- 2026-11-06 以前的 daemon 不看签名，只核 sha256：签过名的版本照样装得上，装上以后就验签。第一次发签名版，就是老 daemon 换成会验签的新 daemon 的路。
+- 以前的 firelink 不存、也不给签名：新 daemon 从它那里拿不到签名，就不更新（日志里是 `the hub gave it without a signature`）。
+- 所以顺序是**先升 firelink，再发版**：
+  1. 升 hub：重跑一行装（第 1 节），它换 firelink、发布 Release 里签过名的 bonfire、重启 hub；或者按第 6.5 节手动。
+  2. 老 daemon 30 分钟内换成新版，以后的更新都验签。
+- hub 上以前发的 build 没有签名，新 daemon 不会换成它们。它们本来就更旧，不影响。
+
+### 8.5 fork：换成自己的钥匙
+
+1. `go run ./tools/releasekey keygen ~/.config/bonfire/secrets/release-signing-ed25519.pem`，记下打出来的公钥。
+2. 编译时带上：`make dist RELEASE_PUBKEYS=<公钥>`。或者改 `internal/dist/sign.go` 里的 `releaseKeys`。
+3. GitHub 上：secret `BONFIRE_RELEASE_SIGNING_KEY` 放私钥，仓库变量 `RELEASE_PUBKEYS` 放公钥。
+4. `install.sh` 里的 `REPO_URL`、`RELEASE_PUBKEY` 改成自己的；不改的话，装的时候设 `BONFIRE_DOWNLOAD_URL`、`BONFIRE_RELEASE_PUBKEY`。
+
+### 8.6 信任的是谁
+
+- 签名保证程序是项目发的：hub 被攻破，也不能借自动更新把电脑上的 bonfire 换成别的程序。
+- 挡不住的：
+  - hub 把旧的签名版当新版发：daemon 只看 hub 说的 build 号；
+  - 一键装电脑的脚本（App 里「添加电脑」给的那行，`architecture.md` 第 13.3 节）只核 hub 给的 sha256、不验签：第一次装信任的是 hub，装上以后的更新才验签；
+  - hub 本来就能往 agent 里打字（`architecture.md` 第 13.5 节）。签名防的是借更新换程序，不是 hub 本身。

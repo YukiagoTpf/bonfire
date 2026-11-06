@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -20,14 +21,30 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
+	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
 )
 
-// fakeReleases is a hub with one build per platform.
+// fakeReleases is a hub with one build per platform, signed together.
 type fakeReleases struct {
-	builds   map[string][]byte // platform → program
-	build    int64
-	damaged  bool
+	builds  map[string][]byte // platform → program
+	build   int64
+	damaged bool
+	key     ed25519.PrivateKey
+	// sign changes what the hub says about the signature.
+	sign     func(sums, sig []byte) ([]byte, []byte)
 	requests atomic.Int32
+}
+
+func (f *fakeReleases) sums() (sums, sig []byte) {
+	files := map[string][]byte{"dist.json": []byte("{}")}
+	for p, b := range f.builds {
+		files[dist.PlatformFile(p)] = b
+	}
+	sums, sig = disttest.Signed(f.key, files)
+	if f.sign != nil {
+		return f.sign(sums, sig)
+	}
+	return sums, sig
 }
 
 func (f *fakeReleases) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +60,9 @@ func (f *fakeReleases) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sum := sha256.Sum256(b)
-		json.NewEncoder(w).Encode(map[string]any{"build": f.build, "version": "v" + fmt.Sprint(f.build), "size": len(b), "sha256": hex.EncodeToString(sum[:])})
+		sums, sig := f.sums()
+		json.NewEncoder(w).Encode(map[string]any{"build": f.build, "version": "v" + fmt.Sprint(f.build), "size": len(b), "sha256": hex.EncodeToString(sum[:]),
+			"sums": sums, "sums_sig": sig})
 		return
 	}
 	for p, b := range f.builds {
@@ -68,7 +87,7 @@ type updateRig struct {
 func newUpdateRig(t *testing.T, goos string) *updateRig {
 	t.Helper()
 	t.Cleanup(func() { updated.Store(false) })
-	f := &fakeReleases{build: 11, builds: map[string][]byte{dist.Platform(goos, "amd64"): []byte("new bonfire")}}
+	f := &fakeReleases{build: 11, builds: map[string][]byte{dist.Platform(goos, "amd64"): []byte("new bonfire")}, key: disttest.Key(t)}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
@@ -128,6 +147,49 @@ func TestUpdateRefusesADamagedBuild(t *testing.T) {
 	}
 }
 
+func TestUpdateTakesSignedBuildsOnly(t *testing.T) {
+	_, other, _ := dist.GenerateKey()
+	for name, sign := range map[string]func(sums, sig []byte) ([]byte, []byte){
+		// A hub from before signed releases.
+		"no signature": func(sums, sig []byte) ([]byte, []byte) { return nil, nil },
+		"no sums":      func(sums, sig []byte) ([]byte, []byte) { return nil, sig },
+		"another key": func(sums, sig []byte) ([]byte, []byte) {
+			return sums, ed25519.Sign(other, sums)
+		},
+		"changed sums": func(sums, sig []byte) ([]byte, []byte) {
+			return append(sums, []byte(strings.Repeat("0", 64)+"  extra\n")...), sig
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUpdateRig(t, "linux")
+			r.hub.sign = sign
+			_, err := r.u.Check(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "not updating to build 11") {
+				t.Fatalf("check: %v", err)
+			}
+			if r.program(t) != "old bonfire" || Updated() {
+				t.Fatal("an unsigned build replaced the program")
+			}
+			// Asked by the hub, it says why at once.
+			if _, err := r.u.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "not updating") {
+				t.Fatalf("start: %v", err)
+			}
+		})
+	}
+
+	// Signed sums that list another program than the one the hub gives.
+	r := newUpdateRig(t, "linux")
+	r.hub.sign = func(sums, sig []byte) ([]byte, []byte) {
+		return disttest.Signed(r.hub.key, map[string][]byte{"bonfire-linux-amd64": []byte("the signed one")})
+	}
+	if _, err := r.u.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "not the file the signed SHA256SUMS lists") {
+		t.Fatalf("another program: %v", err)
+	}
+	if r.program(t) != "old bonfire" {
+		t.Fatal("replaced")
+	}
+}
+
 func TestUpdateLeavesAloneWhenItShould(t *testing.T) {
 	r := newUpdateRig(t, "linux")
 	r.u.build = 11
@@ -159,11 +221,24 @@ func TestUpdateOnWindowsBringsTheLinuxBuild(t *testing.T) {
 	if _, err := r.u.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.exe), "bonfire-linux")); string(b) != "new linux bonfire" {
+	linux := filepath.Join(filepath.Dir(r.exe), "bonfire-linux")
+	if b, _ := os.ReadFile(linux); string(b) != "new linux bonfire" {
 		t.Fatalf("Linux build %q", b)
 	}
 	if r.program(t) != "new bonfire" {
 		t.Fatalf("program is %q", r.program(t))
+	}
+
+	// The Linux build is checked the same way.
+	os.WriteFile(linux, []byte("old linux bonfire"), 0o755)
+	r.hub.sign = func(sums, sig []byte) ([]byte, []byte) {
+		return disttest.Signed(r.hub.key, map[string][]byte{"bonfire-linux-amd64": []byte("another linux bonfire")})
+	}
+	if err := r.u.fetchLinux(context.Background(), filepath.Dir(r.exe)); err == nil {
+		t.Fatal("an unsigned Linux build passed")
+	}
+	if b, _ := os.ReadFile(linux); string(b) != "old linux bonfire" {
+		t.Fatalf("Linux build replaced with %q", b)
 	}
 }
 

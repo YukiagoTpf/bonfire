@@ -1,0 +1,80 @@
+# A release on GitHub: `make dist` signed with the release key
+# (docs/deploy.md §8), a provenance attestation for every file, and
+# install.sh for the hub. Runs for a pushed dist-* tag, or by hand, which
+# tags the commit dist-<build>.
+#
+# Needs the secret BONFIRE_RELEASE_SIGNING_KEY: the PEM of the private
+# key whose public key the programs have built in. A fork with its own key
+# sets the repository variable RELEASE_PUBKEYS to that public key.
+name: release
+
+on:
+  push:
+    tags: ["dist-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # the release
+  id-token: write # the attestations
+  attestations: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The build number is the number of commits.
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Name the release
+        id: name
+        run: |
+          build=$(git rev-list --count HEAD)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; else tag=dist-$build; fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "build=$build" >>"$GITHUB_OUTPUT"
+
+      - run: make test
+
+      - name: Build and sign
+        env:
+          SIGNING_KEY: ${{ secrets.BONFIRE_RELEASE_SIGNING_KEY }}
+          RELEASE_PUBKEYS: ${{ vars.RELEASE_PUBKEYS }}
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::the secret BONFIRE_RELEASE_SIGNING_KEY is not set; a release must be signed"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/release-signing.pem"
+          (umask 077 && printf '%s\n' "$SIGNING_KEY" >"$key")
+          # Signing fails unless the programs trust the key.
+          make dist VERSION="$TAG" BONFIRE_SIGNING_KEY="$key"
+          rm -f "$key"
+          test -s "dist/$TAG/SHA256SUMS.sig"
+
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/${{ steps.name.outputs.tag }}/*
+            deploy/firelink/install.sh
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.name.outputs.tag }}
+          BUILD: ${{ steps.name.outputs.build }}
+        run: |
+          # Not a prerelease: releases/latest/download serves the latest
+          # full release only, and install.sh downloads from there.
+          gh release create "$TAG" "dist/$TAG"/* deploy/firelink/install.sh \
+            --target "$GITHUB_SHA" --title "$TAG (build $BUILD)" --latest \
+            --notes "Build $BUILD ($(git rev-parse --short HEAD)). Install or upgrade a hub: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh"

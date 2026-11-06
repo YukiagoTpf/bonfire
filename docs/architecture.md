@@ -1116,8 +1116,12 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
 - **自动更新**（第 14.2 节）：hub 能给它的电脑换程序，被攻破时不用打字也能直接拿到这些电脑，本地策略也拦不住。缓解：
   - 默认只有 hub 那台机器上的 `firelink release` 能发布 bonfire。hub 配置里打开 `releases.bonfire_uploads` 后，owner 设备也能经网络发布（`bonfire release dist`）。手机配对出来默认也是 owner，丢一台手机就等于能给所有电脑换程序，所以这个开关默认关；
   - daemon 只接受比自己新的 build，核对大小和哈希，试运行后才换；
-  - 电脑可以在本机配置里关掉自动更新（`auto_update = false`），hub 改不了。要让本地策略真正防住 hub，必须同时关掉它；
-  - 以后：发布的程序带签名，daemon 只认固定公钥签过的。
+  - **发布签名**（2026-11-06 做了，`deploy.md` 第 8 节）：每次发版的 `SHA256SUMS` 带一个 ed25519 签名（`SHA256SUMS.sig`）。项目的公钥编进 firelink 和 bonfire：
+    - hub 发布 bonfire 时验签，没有或不对就拒绝（`firelink release -unsigned` 例外，开发用；经网络发布的没有例外）；
+    - daemon 自己更新时验签，还要下载的程序和签过名的 `SHA256SUMS` 里这个平台那一行对得上，不然不换。所以 hub 被攻破也只能发项目签过的程序，不能换成自己的；
+    - 挡不住的：把旧的、签过名的版本当新版发（daemon 只看 hub 说的 build 号）；一键装电脑的脚本只核 hub 给的 sha256，信任的是 hub（第 13.3 节）；
+    - 私钥丢了就等于没有签名：要换钥匙、发新版，旧的程序只认旧钥匙；
+  - 电脑可以在本机配置里关掉自动更新（`auto_update = false`），hub 改不了。要让本地策略真正防住 hub，必须同时关掉它。
 
 ## 14. 部署
 
@@ -1176,20 +1180,23 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
   - hub 像存 App 安装包一样，存 bonfire 各平台的程序（平台名 `bonfire-<系统>-<架构>`，每个平台留最近 3 个）。发布有两种办法：
     - 在 hub 那台机器上：`sudo -u firelink firelink release <dist 目录>`，不用重启 hub；
     - 从别处用 owner 的命令行客户端：`bonfire release dist <dist 目录>`。hub 配置里要打开 `releases.bonfire_uploads`，默认关（第 13.5 节）。
-    - 都先按 `SHA256SUMS` 核对每个文件，少一个也不行，所以要把整个 dist 目录下全。`dist` 目录来自 `make dist`。
+    - 都先验 `SHA256SUMS.sig`（第 13.5 节），再按 `SHA256SUMS` 核对文件：bonfire 各平台的和 `dist.json` 少一个也不行；另一个架构的 firelink 这类用不上的可以不下，下了就核。`dist` 目录来自 `make dist`，或 GitHub 上的 Release。
+    - hub 把 `SHA256SUMS` 原文和签名跟每个 build 存在一起，告诉 daemon 最新 build 时一起给（`protocol.md` 第 3.4 节）。
   - daemon 启动 2 分钟后问一次 hub，以后每 30 分钟（再加 0–5 分钟的随机数，`internal/daemon/update.go`）问一次。hub 上这个平台的 build 比自己新，就：
-    1. 下载，核对大小和 SHA-256；
-    2. 试运行一次新程序的 `version`，跑不起来就放弃；
-    3. 把 `~/.bonfire/bin` 里的程序换掉，旧的留成 `.old`，出问题时可以手动换回去；
-    4. 退出，退出码 75，由服务管理器启动新程序。macOS 的 launchd 一直保持运行，Linux 的 systemd 在失败时重启；Windows 的任务计划程序不会自己重启，daemon 退出前安排几秒后再运行一次任务。
+    1. 验签：hub 给的 `SHA256SUMS` 是编进程序的公钥签过的，里面这个平台的那一行就是 hub 说的 SHA-256。不满足就不换，日志里写原因，`bonfire update` 告诉用户；
+    2. 下载，核对大小和 SHA-256；
+    3. 试运行一次新程序的 `version`，跑不起来就放弃；
+    4. 把 `~/.bonfire/bin` 里的程序换掉，旧的留成 `.old`，出问题时可以手动换回去；
+    5. 退出，退出码 75，由服务管理器启动新程序。macOS 的 launchd 一直保持运行，Linux 的 systemd 在失败时重启；Windows 的任务计划程序不会自己重启，daemon 退出前安排几秒后再运行一次任务。
   - 在电脑上运行 `bonfire update` 可以马上检查、马上更新，不用等 30 分钟。
   - 不自己更新的情况：
     - 本地编译、没有 build 号的程序；
     - 不是从 `~/.bonfire/bin` 运行的（比如开发时前台跑的）；
     - 配置里写了 `auto_update = false` 的。这时只是不定时检查，`bonfire update` 照样能用。
-  - Windows：更新时顺便下载 Linux 版，放在 `~/.bonfire/bin/bonfire-linux`。daemon 每次带起一个正在运行的 WSL 发行版之前，比一下里面那份的校验和，不一样就拷进去。不会为了更新去启动没在运行的发行版。
+  - 2026-11-06 以前的 daemon 不验签，只核 sha256，所以签过名的版本照样能装上，装上以后就验签了。以前的 firelink 不给签名，新 daemon 就不更新：**先升 firelink，再发版**（`deploy.md` 第 8.4 节）。
+  - Windows：更新时顺便下载 Linux 版，放在 `~/.bonfire/bin/bonfire-linux`，同样验签。daemon 每次带起一个正在运行的 WSL 发行版之前，比一下里面那份的校验和，不一样就拷进去。不会为了更新去启动没在运行的发行版。
   - 改服务配置（plist、unit、任务）的改动，自动更新带不过去，要在电脑上再运行一次 `bonfire install`。
-  - 信任：hub 能给自己的电脑换程序。这和 hub 本来就能往 agent 里打字是同一级的信任（第 13.5 节）。以后可以给发布的程序加签名，daemon 只认签过名的。
+  - 信任：hub 能给自己的电脑换程序，但只能换成项目签过名的（第 13.5 节）。hub 本来就能往 agent 里打字，所以签名防不住一个被攻破的 hub，防的是它借更新直接换掉电脑上的程序。
 
 ### 14.3 App 的更新
 

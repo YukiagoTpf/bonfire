@@ -6,6 +6,13 @@
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
 LDFLAGS := -X github.com/YukiagoTpf/bonfire/internal/version.Version=$(VERSION) -X github.com/YukiagoTpf/bonfire/internal/version.Build=$(BUILD)
+# Release keys the programs trust (docs/deploy.md §8): base64 ed25519
+# public keys, comma-separated. Empty keeps the project's key; a fork sets
+# its own.
+RELEASE_PUBKEYS ?=
+ifneq ($(RELEASE_PUBKEYS),)
+LDFLAGS += -X github.com/YukiagoTpf/bonfire/internal/dist.releaseKeys=$(RELEASE_PUBKEYS)
+endif
 
 all: lint test build
 
@@ -24,10 +31,13 @@ build-windows:
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/bonfire-linux ./cmd/bonfire
 
 # Everything a new network needs, in dist/<version>/ with SHA256SUMS: the
-# hub for Linux, bonfire for every system (docs/deploy.md §6).
+# hub for Linux, bonfire for every system (docs/deploy.md §6). Signed with
+# the key at BONFIRE_SIGNING_KEY when it is there (docs/deploy.md §8).
 DIST := dist/$(VERSION)
+BONFIRE_SIGNING_KEY ?= $(HOME)/.config/bonfire/secrets/release-signing-ed25519.pem
 dist:
 	mkdir -p $(DIST)
+	rm -f $(DIST)/SHA256SUMS.sig
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-amd64 ./cmd/firelink
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-arm64 ./cmd/firelink
 	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-darwin-arm64 ./cmd/bonfire
@@ -38,6 +48,11 @@ dist:
 	cp deploy/firelink/firelink.service deploy/firelink/config.example.toml $(DIST)/
 	printf '{"version": "%s", "build": %s, "commit": "%s"}\n' "$(VERSION)" "$(BUILD)" "$$(git rev-parse --short HEAD)" > $(DIST)/dist.json
 	cd $(DIST) && shasum -a 256 firelink-* bonfire-* firelink.service config.example.toml dist.json > SHA256SUMS
+	@if [ -f "$(BONFIRE_SIGNING_KEY)" ]; then \
+		go run -ldflags "$(LDFLAGS)" ./tools/releasekey sign "$(BONFIRE_SIGNING_KEY)" $(DIST); \
+	else \
+		echo "warning: no signing key at $(BONFIRE_SIGNING_KEY); $(DIST) is not signed, and hubs and daemons refuse it (docs/deploy.md §8)" >&2; \
+	fi
 
 test:
 	go test -race ./...

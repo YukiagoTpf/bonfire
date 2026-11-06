@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/certs"
-	"github.com/YukiagoTpf/bonfire/internal/dist"
 	"github.com/YukiagoTpf/bonfire/internal/hub"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -349,47 +348,6 @@ func hubAddress(cfg *Config) (hub.Address, error) {
 		a.Pin, a.KeyPin = c.Pin(), c.PublicKeyPin()
 	}
 	return a, nil
-}
-
-// releaseCmd publishes the bonfire builds `make dist` made, checked
-// against SHA256SUMS; the hub's machines update themselves to them
-// (docs/architecture.md §14.2). The running hub needs no restart.
-func releaseCmd(args []string) error {
-	fs := flag.NewFlagSet("firelink", flag.ContinueOnError)
-	pos, path := flags(fs, args)
-	if len(pos) != 1 {
-		return errors.New("usage: firelink release <dist directory>")
-	}
-	cfg, err := loadConfig(*path)
-	if err != nil {
-		return err
-	}
-	m, builds, err := dist.Read(pos[0])
-	if err != nil {
-		return err
-	}
-	rels, err := hub.OpenReleases(filepath.Join(cfg.DataDir, "releases"))
-	if err != nil {
-		return err
-	}
-	for _, b := range builds {
-		f, err := os.Open(b.Path)
-		if err != nil {
-			return err
-		}
-		_, err = rels.Publish(hub.Release{Platform: b.Platform, Build: m.Build, Version: m.Version, Commit: m.Commit}, f)
-		f.Close()
-		switch {
-		case errors.Is(err, hub.ErrStaleBuild):
-			fmt.Printf("  %s: this build or a newer one is there already\n", b.Platform)
-		case err != nil:
-			return fmt.Errorf("%s: %w", b.Platform, err)
-		default:
-			fmt.Printf("  %s: build %d (%s)\n", b.Platform, m.Build, m.Version)
-		}
-	}
-	fmt.Println("Machines update themselves within 30 minutes; `bonfire update` on one does it now.")
-	return nil
 }
 
 func devicesCmd(args []string) error {

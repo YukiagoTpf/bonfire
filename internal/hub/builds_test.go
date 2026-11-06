@@ -1,9 +1,12 @@
 package hub
 
 import (
+	"crypto/ed25519"
 	"strings"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/internal/dist"
+	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"google.golang.org/protobuf/proto"
@@ -15,6 +18,12 @@ func (th *testHub) machine() *pb.Machine {
 	return proto.Clone(th.machines[th.dev.ID]).(*pb.Machine)
 }
 
+// signed is a bonfire release with the signed sums of its package.
+func signed(key ed25519.PrivateKey, meta Release, prog []byte) Release {
+	meta.Sums, meta.SumsSig = disttest.Signed(key, map[string][]byte{dist.PlatformFile(meta.Platform): prog, "dist.json": []byte("{}")})
+	return meta
+}
+
 func TestMachineBuilds(t *testing.T) {
 	th := newTestHub(t)
 	rels, err := OpenReleases(t.TempDir())
@@ -22,9 +31,10 @@ func TestMachineBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	th.SetReleases(rels)
+	key := disttest.Key(t)
 	publish := func(build int64, version string) {
 		t.Helper()
-		if _, err := rels.Publish(Release{Platform: "bonfire-darwin-arm64", Build: build, Version: version}, strings.NewReader("prog")); err != nil {
+		if _, err := rels.Publish(signed(key, Release{Platform: "bonfire-darwin-arm64", Build: build, Version: version}, []byte("prog")), strings.NewReader("prog")); err != nil {
 			t.Fatal(err)
 		}
 	}

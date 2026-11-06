@@ -11,10 +11,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -120,7 +122,7 @@ func TestAppReleases(t *testing.T) {
 		resp, b := s.do(t, "GET", "/v1/app/latest?platform=android", s.tokens[role], nil, nil)
 		var got Release
 		json.Unmarshal(b, &got)
-		if resp.StatusCode != 200 || got != rel {
+		if resp.StatusCode != 200 || !reflect.DeepEqual(got, rel) {
 			t.Fatalf("latest for %v: %d %+v", role, resp.StatusCode, got)
 		}
 	}
@@ -236,24 +238,42 @@ func TestDaemonBuilds(t *testing.T) {
 	owner := s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER]
 	machine := s.tokens[pb.DeviceRole_DEVICE_ROLE_MACHINE]
 	prog := bytes.Repeat([]byte("MZ"), 5_000)
+	linux := []byte("linux bonfire")
+	sums, sig := disttest.Signed(disttest.Key(t), map[string][]byte{
+		"bonfire-windows-amd64.exe": prog, "bonfire-linux-amd64": linux, "dist.json": []byte("{}"),
+	})
+	meta := func(p string, build int64) map[string]any {
+		return map[string]any{"platform": p, "build": build, "version": "abc1234", "sums": sums, "sums_sig": sig}
+	}
 	// Off by default: only firelink release on the hub's machine publishes.
-	if code, b := s.publish(t, owner, map[string]any{"platform": "bonfire-linux-amd64", "build": 140, "version": "abc1234"}, prog); code != http.StatusForbidden {
+	if code, b := s.publish(t, owner, meta("bonfire-linux-amd64", 140), linux); code != http.StatusForbidden {
 		t.Fatalf("published without the switch: %d %s", code, b)
 	}
 	if code, b := s.publish(t, owner, map[string]any{"platform": "android", "build": 140, "version": "abc1234"}, prog); code != http.StatusCreated {
 		t.Fatalf("app releases need no switch: %d %s", code, b)
 	}
 	s.hub.AllowDaemonUploads(true)
-	for _, p := range []string{"bonfire-windows-amd64", "bonfire-linux-amd64"} {
-		if code, b := s.publish(t, owner, map[string]any{"platform": p, "build": 140, "version": "abc1234"}, prog); code != http.StatusCreated {
+	// A build must come signed, and be the file the signed sums list.
+	unsigned := meta("bonfire-linux-amd64", 140)
+	delete(unsigned, "sums_sig")
+	if code, b := s.publish(t, owner, unsigned, linux); code != http.StatusBadRequest || !strings.Contains(string(b), "not signed") {
+		t.Fatalf("unsigned: %d %s", code, b)
+	}
+	if code, b := s.publish(t, owner, meta("bonfire-linux-amd64", 140), prog); code != http.StatusBadRequest {
+		t.Fatalf("another file than the sums list: %d %s", code, b)
+	}
+	for p, pkg := range map[string][]byte{"bonfire-windows-amd64": prog, "bonfire-linux-amd64": linux} {
+		if code, b := s.publish(t, owner, meta(p, 140), pkg); code != http.StatusCreated {
 			t.Fatalf("publish %s: %d %s", p, code, b)
 		}
 	}
-	// A machine asks for its own platform's build and fetches it.
+	// A machine asks for its own platform's build and fetches it; the
+	// signed sums come with it.
 	resp, b := s.do(t, "GET", "/v1/app/latest?platform=bonfire-windows-amd64", machine, nil, nil)
 	var rel Release
 	json.Unmarshal(b, &rel)
-	if resp.StatusCode != http.StatusOK || rel.Build != 140 || rel.Size != int64(len(prog)) {
+	if resp.StatusCode != http.StatusOK || rel.Build != 140 || rel.Size != int64(len(prog)) ||
+		!bytes.Equal(rel.Sums, sums) || !bytes.Equal(rel.SumsSig, sig) {
 		t.Fatalf("latest %d %s", resp.StatusCode, b)
 	}
 	resp, b = s.do(t, "GET", "/v1/app/bonfire-windows-amd64/140/package", machine, nil, nil)
@@ -263,7 +283,12 @@ func TestDaemonBuilds(t *testing.T) {
 	if resp, _ := s.do(t, "GET", "/v1/app/latest?platform=bonfire-darwin-arm64", machine, nil, nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("a platform without builds: %d", resp.StatusCode)
 	}
-	if code, _ := s.publish(t, machine, map[string]any{"platform": "bonfire-linux-amd64", "build": 141, "version": "x"}, prog); code != http.StatusForbidden {
+	if code, _ := s.publish(t, machine, meta("bonfire-linux-amd64", 141), linux); code != http.StatusForbidden {
 		t.Fatalf("a machine published: %d", code)
+	}
+	// App releases carry no sums.
+	resp, b = s.do(t, "GET", "/v1/app/latest?platform=android", machine, nil, nil)
+	if resp.StatusCode != http.StatusOK || bytes.Contains(b, []byte("sums")) {
+		t.Fatalf("android latest %d %s", resp.StatusCode, b)
 	}
 }

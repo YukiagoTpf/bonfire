@@ -1,10 +1,10 @@
 // Package dist reads what `make dist` builds: bonfire for every system,
 // with dist.json and SHA256SUMS, to publish on a hub that machines update
-// themselves from (docs/architecture.md §14.2).
+// themselves from (docs/architecture.md §14.2), and signs and checks it
+// (sign.go).
 package dist
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -35,66 +35,101 @@ type Build struct {
 // Platform is how the hub names bonfire built for an os and arch.
 func Platform(goos, goarch string) string { return "bonfire-" + goos + "-" + goarch }
 
-// Read checks every file SHA256SUMS lists, then returns the manifest and
-// the bonfire builds in dir.
-func Read(dir string) (*Manifest, []Build, error) {
-	sums, err := readSums(filepath.Join(dir, "SHA256SUMS"))
-	if err != nil {
-		return nil, nil, err
-	}
-	for name, want := range sums {
-		got, err := FileSHA256(filepath.Join(dir, name))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, fmt.Errorf("%s is missing; download every file SHA256SUMS lists", name)
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if got != want {
-			return nil, nil, fmt.Errorf("%s does not match SHA256SUMS", name)
-		}
-	}
-	if _, ok := sums["dist.json"]; !ok {
-		return nil, nil, fmt.Errorf("SHA256SUMS does not list dist.json")
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "dist.json"))
-	if err != nil {
-		return nil, nil, err
-	}
-	var m Manifest
-	if err := json.Unmarshal(b, &m); err != nil || m.Build <= 0 || m.Version == "" {
-		return nil, nil, fmt.Errorf("dist.json has no version or build")
-	}
-	var builds []Build
-	for name := range sums {
-		p, ok := strings.CutSuffix(name, ".exe")
-		if strings.HasPrefix(p, "bonfire-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
-			builds = append(builds, Build{Platform: p, Path: filepath.Join(dir, name)})
-		}
-	}
-	if len(builds) == 0 {
-		return nil, nil, fmt.Errorf("no bonfire builds in %s", dir)
-	}
-	return &m, builds, nil
+// Dir is a dist directory, checked.
+type Dir struct {
+	Manifest Manifest
+	Builds   []Build
+	// Sums is SHA256SUMS as it is; Sig its signature, nil when the
+	// directory is unsigned (Open with allowUnsigned).
+	Sums []byte
+	Sig  []byte
 }
 
-func readSums(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+// Read checks a dist directory's signature and files, then returns the
+// manifest and the bonfire builds in it.
+func Read(dir string) (*Manifest, []Build, error) {
+	d, err := Open(dir, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &d.Manifest, d.Builds, nil
+}
+
+// Open checks a dist directory: SHA256SUMS.sig against the release keys
+// this build trusts (docs/deploy.md §8), then the files SHA256SUMS lists.
+// dist.json and every bonfire build it lists must be there; the rest (the
+// hub for each architecture, its unit and config example) are checked
+// when they are. With allowUnsigned, a missing or bad signature leaves
+// Sig nil instead of failing: for development only.
+func Open(dir string, allowUnsigned bool) (*Dir, error) {
+	sums, err := os.ReadFile(filepath.Join(dir, SumsFile))
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	out := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		sum, name, ok := strings.Cut(strings.TrimSpace(sc.Text()), " ")
-		name = strings.TrimPrefix(strings.TrimSpace(name), "*")
-		if !ok || len(sum) != sha256.Size*2 || name == "" || strings.ContainsAny(name, `/\`) {
+	sig, err := os.ReadFile(filepath.Join(dir, SigFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if err := VerifySums(sums, sig); err != nil {
+		if !allowUnsigned {
+			return nil, fmt.Errorf("%s: %w", dir, err)
+		}
+		sig = nil
+	}
+	all, err := checkFiles(dir, sums, false)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := all["dist.json"]; !ok {
+		return nil, fmt.Errorf("SHA256SUMS does not list dist.json")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "dist.json"))
+	if err != nil {
+		return nil, err
+	}
+	d := &Dir{Sums: sums, Sig: sig}
+	if err := json.Unmarshal(b, &d.Manifest); err != nil || d.Manifest.Build <= 0 || d.Manifest.Version == "" {
+		return nil, fmt.Errorf("dist.json has no version or build")
+	}
+	for name := range all {
+		p, ok := strings.CutSuffix(name, ".exe")
+		if strings.HasPrefix(p, "bonfire-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
+			d.Builds = append(d.Builds, Build{Platform: p, Path: filepath.Join(dir, name)})
+		}
+	}
+	if len(d.Builds) == 0 {
+		return nil, fmt.Errorf("no bonfire builds in %s", dir)
+	}
+	return d, nil
+}
+
+// checkFiles parses SHA256SUMS and checks the files it lists against it.
+// Unless every file must be there, only dist.json and the bonfire builds
+// must.
+func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) {
+	all, err := ParseSums(sums)
+	if err != nil {
+		return nil, err
+	}
+	for name, want := range all {
+		got, err := FileSHA256(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			switch {
+			case every:
+				return nil, fmt.Errorf("%s is missing", name)
+			case name == "dist.json" || strings.HasPrefix(name, "bonfire-"):
+				return nil, fmt.Errorf("%s is missing; download every bonfire build SHA256SUMS lists, and dist.json", name)
+			}
 			continue
 		}
-		out[name] = strings.ToLower(sum)
+		if err != nil {
+			return nil, err
+		}
+		if got != want {
+			return nil, fmt.Errorf("%s does not match SHA256SUMS", name)
+		}
 	}
-	return out, sc.Err()
+	return all, nil
 }
 
 // FileSHA256 is a file's SHA-256 in hex.

@@ -32,6 +32,9 @@ type appRelease struct {
 	Notes    string `json:"notes"`
 	Size     int64  `json:"size"`
 	SHA256   string `json:"sha256"`
+	// A bonfire build's signed SHA256SUMS (docs/deploy.md §8).
+	Sums    []byte `json:"sums,omitempty"`
+	SumsSig []byte `json:"sums_sig,omitempty"`
 }
 
 // releaseCmd publishes an app build to the hub the command-line client is
@@ -117,13 +120,15 @@ func releaseCmd(args []string) error {
 }
 
 // releaseDist publishes the bonfire builds `make dist` made, checked
-// against SHA256SUMS; the hub's machines update themselves to them
-// (docs/architecture.md §14.2).
+// against SHA256SUMS and its signature, which go along for the hub and
+// the daemons to check; the hub's machines update themselves to them
+// (docs/architecture.md §14.2, docs/deploy.md §8).
 func releaseDist(dir string) error {
-	m, builds, err := dist.Read(dir)
+	d, err := dist.Open(dir, false)
 	if err != nil {
 		return err
 	}
+	m := &d.Manifest
 	home, err := daemon.Home()
 	if err != nil {
 		return err
@@ -135,12 +140,12 @@ func releaseDist(dir string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fmt.Printf("Publishing bonfire build %d (%s) to %s\n", m.Build, m.Version, creds.HubName)
-	for _, b := range builds {
+	for _, b := range d.Builds {
 		f, err := os.Open(b.Path)
 		if err != nil {
 			return err
 		}
-		_, err = publish(ctx, creds, appRelease{Platform: b.Platform, Build: m.Build, Version: m.Version, Commit: m.Commit}, f)
+		_, err = publish(ctx, creds, appRelease{Platform: b.Platform, Build: m.Build, Version: m.Version, Commit: m.Commit, Sums: d.Sums, SumsSig: d.Sig}, f)
 		f.Close()
 		var he *httpError
 		switch {

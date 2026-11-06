@@ -21,7 +21,7 @@ nonisolated func isHTML(mime: String, name: String) -> Bool {
 }
 
 /// What an HTML file's page may do with a navigation.
-enum PageNavigation: Equatable {
+nonisolated enum PageNavigation: Equatable {
     case allow
     /// Not in the page: the system browser opens it.
     case openInBrowser
@@ -52,6 +52,13 @@ nonisolated func htmlNavigation(to url: URL, page: URL, mainFrame: Bool, tapped:
     return .block
 }
 
+/// A link the page asks to open in a new window (target="_blank",
+/// window.open): the browser opens it when the user tapped a link to the
+/// web; nil leaves it unopened.
+nonisolated func htmlNewWindow(to url: URL, page: URL, tapped: Bool) -> URL? {
+    htmlNavigation(to: url, page: page, mainFrame: true, tapped: tapped) == .openInBrowser ? url : nil
+}
+
 private nonisolated func samePath(_ a: URL, _ b: URL) -> Bool {
     a.standardizedFileURL.resolvingSymlinksInPath().path == b.standardizedFileURL.resolvingSymlinksInPath().path
 }
@@ -68,6 +75,7 @@ struct HTMLPageView: View {
     @State private var loading = false
     @State private var canGoBack = false
     @State private var holder = WebHolder(HTMLPageView.makeWeb)
+    @State private var windows = NewWindows()
 
     private var web: WKWebView { holder.web }
 
@@ -127,6 +135,8 @@ struct HTMLPageView: View {
         do {
             let u = try Files.copyToTemp(file.url, name: file.url.lastPathComponent)
             copy = u
+            windows.page = u
+            web.uiDelegate = windows
             web.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent())
         } catch {
             failed = plainReason(error) ?? "没打开，点重试"
@@ -142,7 +152,11 @@ struct HTMLPageView: View {
     private func decide(_ action: WKNavigationAction, page: URL) -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         let mainFrame = action.targetFrame?.isMainFrame ?? true
-        switch htmlNavigation(to: url, page: page, mainFrame: mainFrame, tapped: action.navigationType == .linkActivated) {
+        let go = htmlNavigation(to: url, page: page, mainFrame: mainFrame, tapped: action.navigationType == .linkActivated)
+        // A new window: let it on to NewWindows only if it goes to the
+        // browser, which opens it there (once).
+        if action.targetFrame == nil { return go == .openInBrowser ? .allow : .cancel }
+        switch go {
         case .allow:
             return .allow
         case .openInBrowser:
@@ -151,5 +165,19 @@ struct HTMLPageView: View {
         case .block:
             return .cancel
         }
+    }
+}
+
+/// The HTML page's UI delegate: new windows open in the browser or not at
+/// all; the page never gets a second web view.
+private final class NewWindows: NSObject, WKUIDelegate {
+    var page: URL?
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let page, let url = navigationAction.request.url,
+           let open = htmlNewWindow(to: url, page: page, tapped: navigationAction.navigationType == .linkActivated) {
+            UIApplication.shared.open(open)
+        }
+        return nil
     }
 }

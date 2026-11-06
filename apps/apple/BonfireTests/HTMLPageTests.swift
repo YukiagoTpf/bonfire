@@ -61,4 +61,17 @@ struct HTMLPageTests {
         #expect(go("javascript:alert(1)", mainFrame: false) == .block)
         #expect(go("sms:123", mainFrame: false) == .block)
     }
+
+    /// target="_blank" and window.open: only a tapped link to the web
+    /// opens, in the browser.
+    @Test func newWindowsOpenOnlyTappedWebLinks() {
+        let web = URL(string: "https://example.com/docs")!
+        #expect(htmlNewWindow(to: web, page: page, tapped: true) == web)
+        #expect(htmlNewWindow(to: URL(string: "http://example.com")!, page: page, tapped: true) != nil)
+        #expect(htmlNewWindow(to: web, page: page, tapped: false) == nil)
+        #expect(htmlNewWindow(to: page, page: page, tapped: true) == nil)
+        #expect(htmlNewWindow(to: URL(string: "file:///tmp/ABC/other.html")!, page: page, tapped: true) == nil)
+        #expect(htmlNewWindow(to: URL(string: "about:blank")!, page: page, tapped: false) == nil)
+        #expect(htmlNewWindow(to: URL(string: "mailto:me@example.com")!, page: page, tapped: true) == nil)
+    }
 }

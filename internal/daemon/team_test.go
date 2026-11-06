@@ -236,9 +236,7 @@ func TestTeamPlacesReported(t *testing.T) {
 
 	// A new daemon on the same state directory, over the same herdr.
 	env := NewEnv("native", r.host, []agent.Adapter{&claude.Adapter{ConfigDir: r.claudeDir}}, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go env.Run(ctx)
+	ctx := runEnv(t, env)
 	r.env, r.ctx = env, ctx
 	r.act = NewActions(env, r.cfg, nil, r.stateDir, "hook", nil)
 	up = &fakeUplink{}

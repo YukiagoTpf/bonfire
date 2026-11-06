@@ -47,9 +47,7 @@ func newPiRig(t *testing.T) *piRig {
 	host.setScreen("w1:p1", piScreen(t, "idle_fresh"))
 	ad := []agent.Adapter{&pi.Adapter{SessionsDir: sessions}}
 	env := NewEnv("native", host, ad, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go env.Run(ctx)
+	ctx := runEnv(t, env)
 	up := &fakeUplink{}
 	if err := env.Attach(ctx, up, nil); err != nil {
 		t.Fatal(err)

@@ -246,10 +246,25 @@ func newTestEnv(t *testing.T, cfg string) (*Env, *fakeHost, context.Context) {
 	}
 	host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 4242, Argv0: "claude", Argv: []string{"claude"}}}}
 	env := NewEnv("native", host, []agent.Adapter{&claude.Adapter{ConfigDir: cfg}}, nil)
+	return env, host, runEnv(t, env)
+}
+
+// runEnv runs env until the test ends, and waits for it to stop before
+// the test's directories are removed: a reconcile under way still writes
+// into them (team.json, the launches file).
+func runEnv(t *testing.T, env *Env) context.Context {
+	t.Helper()
+	// All of a test's directories go in one cleanup, registered by its
+	// first TempDir. Cleanups run last first: register that one before
+	// ours.
+	t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	go env.Run(ctx)
-	return env, host, ctx
+	t.Cleanup(func() {
+		cancel()
+		<-env.stopped
+	})
+	return ctx
 }
 
 func countFixtureItems(t *testing.T, data []byte) int {
@@ -397,9 +412,7 @@ func TestProvisionalSessionIsRenamed(t *testing.T) {
 	}
 	host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 0, Argv0: "codex", Argv: []string{"codex"}}}}
 	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go env.Run(ctx)
+	ctx := runEnv(t, env)
 	up := &fakeUplink{}
 	if err := env.Attach(ctx, up, nil); err != nil {
 		t.Fatal(err)
@@ -447,9 +460,7 @@ func TestSessionInTwoPanesIsNotTracked(t *testing.T) {
 		host.procs[p] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 0, Argv0: "codex"}}}
 	}
 	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go env.Run(ctx)
+	runEnv(t, env)
 	env.Kick()
 	time.Sleep(300 * time.Millisecond)
 	if a, b := env.sessionInPane("w1:p1"), env.sessionInPane("w1:p2"); a != "" || b != "" {

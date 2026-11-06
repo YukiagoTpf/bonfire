@@ -339,9 +339,7 @@ func newTeamRig(t *testing.T) *teamRig {
 	cfgDir, _, _ := claudeSetup(t, 0)
 	host := newLayoutHerdr()
 	env := NewEnv("native", host, []agent.Adapter{&claude.Adapter{ConfigDir: cfgDir}}, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go env.Run(ctx)
+	ctx := runEnv(t, env)
 	waitFor(t, "session tracked", func() bool { return env.statusOfSession("claude:s1") != "" })
 	cfg := &Config{Launchers: DefaultLaunchers()}
 	stateDir := t.TempDir()

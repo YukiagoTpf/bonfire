@@ -71,9 +71,7 @@ func newCodexRig(t *testing.T, blocked bool) *codexRig {
 	}
 	ad := []agent.Adapter{&codex.Adapter{Home: home}}
 	env := NewEnv("native", h, ad, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go env.Run(ctx)
+	ctx := runEnv(t, env)
 	up := &fakeUplink{}
 	if err := env.Attach(ctx, up, nil); err != nil {
 		t.Fatal(err)

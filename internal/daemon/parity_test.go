@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -162,9 +161,7 @@ func TestCodexTranscriptMoves(t *testing.T) {
 	}
 	host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{Name: "codex", Argv0: "codex"}}}
 	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go env.Run(ctx)
+	ctx := runEnv(t, env)
 	up := &fakeUplink{}
 	if err := env.Attach(ctx, up, nil); err != nil {
 		t.Fatal(err)

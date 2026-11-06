@@ -398,9 +398,11 @@ func TestRepoFacesForAndRun(t *testing.T) {
 	rig.remotes[dir] = "git@github.com:me/x.git"
 	kicked := make(chan struct{}, 4)
 	rig.onFace = func() { kicked <- struct{}{} }
+	// A look under way writes into the test's directory: wait for it.
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go rig.Run(ctx)
+	stopped := make(chan struct{})
+	go func() { rig.Run(ctx); close(stopped) }()
+	defer func() { cancel(); <-stopped }()
 
 	if repo, face := rig.For(dir); repo != "" || face != "" {
 		t.Errorf("found before looking: %q %q", repo, face)

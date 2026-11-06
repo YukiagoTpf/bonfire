@@ -138,6 +138,9 @@ type session struct {
 	// (DaemonSession.team_role, team_parent_pane).
 	teamHint       pb.SessionRole
 	teamParentPane string
+	// When the agent was seen to stop working, and when items last came:
+	// for a turn its transcript leaves open (stalled.go).
+	stoppedAt, itemsAt time.Time
 }
 
 type interaction struct {
@@ -279,10 +282,14 @@ func (h *Hub) Run(ctx context.Context) {
 	go h.runLiveActivities(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
+	stall := time.NewTicker(stallEvery)
+	defer stall.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-stall.C:
+			h.closeStalled()
 		case <-t.C:
 			h.sweep()
 			h.teamSweep()

@@ -409,6 +409,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED {
 			sum.HostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
 		}
+		s.noteStoppedLocked(prevStatus, h.now())
 		switch sum.HostStatus {
 		case pb.HostStatus_HOST_STATUS_NOT_RUNNING:
 			sum.Queued, sum.TeamQueued = nil, nil // the queue went with the agent
@@ -532,7 +533,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		h.log.Error("storing items failed", "session", skey, "err", err)
 		return nil // the next report will not follow, and the daemon resyncs
 	}
-	s.stream, s.fold = st, fold
+	s.stream, s.fold, s.itemsAt = st, fold, h.now()
 	h.kickLinksLocked(skey)
 
 	sum := s.sum

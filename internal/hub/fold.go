@@ -33,6 +33,9 @@ type folder struct {
 	// team, if set, tells a prompt or interjection the team put in
 	// (team_words.go); set for one apply.
 	team func(text string, prompt bool) bool
+	// cur was ended by the hub, not by an item (stalled.go): what the
+	// agent writes in it after all opens it again.
+	guessed bool
 }
 
 // fromTeam asks team about a prompt or interjection.
@@ -41,7 +44,7 @@ func (f *folder) fromTeam(text string, prompt bool) bool {
 }
 
 func (f *folder) clone() *folder {
-	c := &folder{open: slices.Clone(f.open), pending: maps.Clone(f.pending)}
+	c := &folder{open: slices.Clone(f.open), pending: maps.Clone(f.pending), guessed: f.guessed}
 	if f.cur != nil {
 		c.cur = proto.Clone(f.cur).(*pb.Turn)
 	}
@@ -69,6 +72,10 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		if it.Kind == pb.ItemKind_ITEM_KIND_MARKER && it.NoticeKind == "branch" {
 			continue // the hub marks the turns left behind (abandon)
 		}
+		if f.guessed && f.cur != nil && !it.TurnStart {
+			f.cur.State, f.cur.EndedAtMs = pb.TurnState_TURN_STATE_RUNNING, 0
+		}
+		f.guessed = false
 		if it.TurnStart || f.cur == nil {
 			if f.cur != nil && f.cur.State == pb.TurnState_TURN_STATE_RUNNING {
 				// Superseded (e.g. a queued prompt): the old turn is over.

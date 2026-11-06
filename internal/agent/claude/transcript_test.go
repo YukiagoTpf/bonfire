@@ -194,3 +194,23 @@ func TestAPIErrorAnswer(t *testing.T) {
 		t.Fatalf("error %v", e)
 	}
 }
+
+// TestInterruptedBeforeAnswer: Esc right after a prompt, before Claude
+// answers, leaves only the prompt in the transcript (recorded with Claude
+// Code 2.1.308): no "[Request interrupted by user]", nothing ends the turn.
+// The hub ends it once herdr says Claude stopped (hub/stalled.go, F27).
+func TestInterruptedBeforeAnswer(t *testing.T) {
+	b, err := OpenTranscript("testdata/interrupted-early.jsonl", "", "").Read(1 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := b.Items[len(b.Items)-1]
+	if !last.TurnStart || last.Role != pb.Role_ROLE_USER || !strings.HasPrefix(last.Text, "Write a 600-word essay") {
+		t.Fatalf("last item %v", last)
+	}
+	for _, it := range b.Items {
+		if it.TurnEnd && it.NoticeKind == "interrupted" {
+			t.Fatalf("an interruption the transcript does not hold: %v", it)
+		}
+	}
+}

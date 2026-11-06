@@ -649,7 +649,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `edits` | 这一轮改过的文件，按第一次改的先后：路径、加减的行数。工具结果说成功了才算（被拒绝的不算），最多 200 个 |
 | `activity_kind`、`activity`、`activity_since_ms` | 这一轮还在跑时，agent 正在做什么：最近一个还没出结果的工具调用；没有的话是在想或在写（`activity_kind` 不设），从上一条条目算起 |
 | `stats` | 工具和思考的次数、总耗时 |
-| `state` | `running`、`done`、`interrupted` |
+| `state` | `running`、`done`、`interrupted`。对话记录没写这一轮结束、agent 却停了的（Claude 还没回答就被 Esc 中断，什么都不写）：herdr 说 agent 空闲或做完 5 秒后，这一轮还开着、也没有新条目，hub 把它记成 `interrupted`；之后 agent 又在这一轮里写东西，就重新打开（`internal/hub/stalled.go`，`ui-polish.md` 的 F27） |
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
 | `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |
 | `interjection_seqs` | 每条 `interjections` 随哪一条条目进来，顺序相同。App 把气泡放在这个位置，它引出的过程和回答接在下面。hub 在这里切开过程：插话前后的工具调用是两段 |

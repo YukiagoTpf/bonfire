@@ -65,7 +65,7 @@ struct ControlBar: View {
                         .accessibilityValue(s.effort)
                     }
                     if let p = permission(s.agent, s.permissionMode) {
-                        let modes = canChange ? permissionModes(s.agent) : []
+                        let modes = canChange ? permissionMenu(s.agent, current: s.permissionMode) : []
                         if modes.isEmpty {
                             Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .warning : nil)
                                 .accessibilityElement(children: .ignore)
@@ -81,6 +81,10 @@ struct ControlBar: View {
                                     }
                                 }
                                 .pickerStyle(.inline)
+                                // Listed only as what it runs in now: no switching to it.
+                                if startOnly(s.agent, s.permissionMode) {
+                                    Text("\(p.name) 只能在开会话时选（新建会话里的权限）")
+                                }
                             } label: {
                                 Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .warning : nil, menu: s.state != .working,
                                      busy: changing == .mode)
@@ -741,6 +745,21 @@ func permissionModes(_ agent: String) -> [String] {
     case "codex": ["on-request:workspace-write", "on-request:workspace-write:auto_review", "on-request:read-only"]
     default: []
     }
+}
+
+/// The permission menu's modes: those switched to, and the mode the session
+/// runs in when it is one that lets everything through, ticked (a team's
+/// sessions start in it, docs/architecture.md §5.8) though not to be
+/// switched back to.
+func permissionMenu(_ agent: String, current: String) -> [String] {
+    let modes = permissionModes(agent)
+    return startOnly(agent, current) ? modes + [current] : modes
+}
+
+/// A mode the session runs in that only starting one picks: it lets
+/// everything through, and the menu does not switch to it.
+func startOnly(_ agent: String, _ mode: String) -> Bool {
+    permission(agent, mode)?.loud == true && !permissionModes(agent).contains(mode)
 }
 
 /// The efforts each agent offers, as it names them.

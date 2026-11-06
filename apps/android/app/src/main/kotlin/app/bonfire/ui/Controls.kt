@@ -216,7 +216,9 @@ fun ControlBar(
                 Chip(pm.icon, pm.name, "换权限模式", tint = if (pm.loud) p.warning else null, menu = canChange && modes.isNotEmpty() && idle,
                     enabled = canChange && modes.isNotEmpty() && idle) { modesOpen = true }
                 DropdownMenu(modesOpen, onDismissRequest = { modesOpen = false }, containerColor = p.card) {
-                    for (mode in modes) {
+                    // The session's own mode is listed and ticked even when it cannot be switched to (bypass, as the
+                    // team's sessions start); a line under the list says where those are picked.
+                    for (mode in menuPermissionModes(s.agent, s.permission_mode)) {
                         val m = permission(s.agent, mode) ?: continue
                         DropdownMenuItem(
                             text = { Text(m.name, fontWeight = if (mode == s.permission_mode) FontWeight.SemiBold else FontWeight.Normal) },
@@ -224,6 +226,10 @@ fun ControlBar(
                             trailingIcon = { if (mode == s.permission_mode) Icon(Icons.Rounded.Check, null, tint = p.ink) },
                             onClick = { changeMode(mode) },
                         )
+                    }
+                    startOnlyHint(s.agent)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
+                            modifier = Modifier.widthIn(max = 280.dp).padding(horizontal = Space.l, vertical = Space.s))
                     }
                 }
             }
@@ -678,6 +684,21 @@ fun permissionModes(agent: String): List<String> = when (agent) {
     "claude" -> listOf("default", "acceptEdits", "plan", "auto")
     "codex" -> listOf("on-request:workspace-write", "on-request:workspace-write:auto_review", "on-request:read-only")
     else -> emptyList()
+}
+
+/**
+ * The permission menu's modes: those the app switches to, then the session's own when it is not one of them
+ * (bypass, which only a start picks and the team's sessions start in), so the menu shows what it is in.
+ */
+fun menuPermissionModes(agent: String, current: String): List<String> {
+    val modes = permissionModes(agent)
+    return if (modes.isNotEmpty() && current.isNotBlank() && current !in modes) modes + current else modes
+}
+
+/** Under the permission menu: the modes it does not switch to are picked when a session starts; null: none such. */
+fun startOnlyHint(agent: String): String? {
+    val names = startPermissionModes(agent).filterNot { it in permissionModes(agent) }.mapNotNull { permission(agent, it)?.name }
+    return names.takeIf { it.isNotEmpty() }?.let { "${it.joinToString("、")} 只能在开会话时选（新建会话里的权限）" }
 }
 
 /** The efforts each agent offers, as it names them. */

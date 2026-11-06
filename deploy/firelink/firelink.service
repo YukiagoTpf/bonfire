@@ -15,7 +15,9 @@ StateDirectory=firelink
 StateDirectoryMode=0700
 UMask=0077
 
-# To listen on a port below 1024 (e.g. 443), uncomment:
+# To listen on a port below 1024 (e.g. 443), or for an IP address
+# certificate (tls.challenge http-01 or tls-alpn-01: port 80 or 443 while
+# issuing), uncomment:
 #AmbientCapabilities=CAP_NET_BIND_SERVICE
 #CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=

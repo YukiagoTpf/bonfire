@@ -68,3 +68,94 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConfigProxy(t *testing.T) {
+	cfg, err := loadConfig(writeConfig(t, `
+url = "https://hub.example.com"
+[tls]
+mode = "proxy"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:8443" || cfg.TLS.ClientIPHeader != "CF-Connecting-IP" || !loopbackOnly(cfg.Listen) {
+		t.Fatalf("defaults: listen %q header %q", cfg.Listen, cfg.TLS.ClientIPHeader)
+	}
+	// Written out, both stay; a listen address beyond loopback is allowed
+	// (with a warning at start).
+	cfg, err = loadConfig(writeConfig(t, `
+listen = "0.0.0.0:9000"
+url = "https://hub.example.com"
+[tls]
+mode = "proxy"
+client_ip_header = "X-Real-IP"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "0.0.0.0:9000" || cfg.TLS.ClientIPHeader != "X-Real-IP" || loopbackOnly(cfg.Listen) {
+		t.Fatalf("set: listen %q header %q", cfg.Listen, cfg.TLS.ClientIPHeader)
+	}
+	// Other modes keep their default listen address.
+	if cfg, err := loadConfig(writeConfig(t, baseConfig)); err != nil || cfg.Listen != ":8443" {
+		t.Fatalf("self: %v %q", err, cfg.Listen)
+	}
+
+	for _, bad := range []string{
+		"url = \"http://hub.example.com\"\n[tls]\nmode = \"proxy\"",
+		"[tls]\nmode = \"proxy\"\nclient_ip_header = \"CF Connecting IP\"",
+		// The header means nothing without a proxy in front.
+		"url = \"https://hub.example.com:8443\"\n[tls]\nmode = \"self\"\nclient_ip_header = \"CF-Connecting-IP\"",
+	} {
+		if _, err := loadConfig(writeConfig(t, bad)); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestConfigACMEChallenges(t *testing.T) {
+	load := func(body string) (*Config, error) {
+		return loadConfig(writeConfig(t, body))
+	}
+	// An IP address in url: http-01, shortlived, no Cloudflare token.
+	cfg, err := load("url = \"https://203.0.113.7:8443\"\n[tls]\nmode = \"acme\"")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tc := cfg.TLS; len(tc.Domains) != 1 || tc.Domains[0] != "203.0.113.7" || tc.Challenge != "http-01" || tc.Profile != "shortlived" {
+		t.Fatalf("ip: %+v", tc)
+	}
+	cfg, err = load("url = \"https://203.0.113.7:8443\"\n[tls]\nchallenge = \"tls-alpn-01\"\ntls_alpn_addr = \"203.0.113.7:443\"")
+	if err != nil || cfg.TLS.Challenge != "tls-alpn-01" {
+		t.Fatalf("tls-alpn-01: %v %+v", err, cfg)
+	}
+	if a, err := acmeCerts(cfg, nil); err != nil || a.ListenAddr() != "203.0.113.7:443" || a.CloudflareToken != "" {
+		t.Fatalf("issuer: %v %+v", err, a)
+	}
+	// A name: dns-01 over Cloudflare, the CA's default profile.
+	cfg, err = load("url = \"https://hub.example.com:8443\"\n[tls]\ncloudflare_token_file = \"/etc/firelink/cloudflare-token\"")
+	if err != nil || cfg.TLS.Challenge != "dns-01" || cfg.TLS.Profile != "" {
+		t.Fatalf("name: %v %+v", err, cfg.TLS)
+	}
+
+	for _, c := range []struct{ body, says string }{
+		{"url = \"https://hub.example.com:8443\"\n[tls]\nmode = \"acme\"", "cloudflare_token_file"},
+		{"url = \"https://203.0.113.7:8443\"\n[tls]\nchallenge = \"dns-01\"\ncloudflare_token_file = \"/etc/firelink/cloudflare-token\"", "can't prove an IP address"},
+		{"url = \"https://hub.example.com:8443\"\n[tls]\ndomains = [\"*.example.com\"]\nchallenge = \"http-01\"", "wildcard"},
+		{"url = \"https://203.0.113.7:8443\"\n[tls]\nchallenge = \"smoke-signal\"", "unknown challenge"},
+		{"url = \"https://203.0.113.7:8443\"\n[tls]\nprofile = \"classic\"", "shortlived"},
+		// The challenge needs its port while the hub keeps serving.
+		{"listen = \":443\"\nurl = \"https://203.0.113.7\"\n[tls]\nchallenge = \"tls-alpn-01\"", `use challenge = "http-01"`},
+		{"listen = \"0.0.0.0:80\"\nurl = \"http://203.0.113.7\"\n[tls]\nmode = \"acme\"", "the hub listens there"},
+		{"listen = \":8443\"\nurl = \"https://203.0.113.7:8443\"\n[tls]\nhttp_addr = \":8443\"", "the hub listens there"},
+	} {
+		_, err := load(c.body)
+		if err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%q: %v, want %q", c.body, err, c.says)
+		}
+	}
+	// Different addresses on the same port don't clash.
+	if _, err := load("listen = \"127.0.0.1:443\"\nurl = \"https://203.0.113.7\"\n[tls]\nchallenge = \"tls-alpn-01\"\ntls_alpn_addr = \"203.0.113.7:443\""); err != nil {
+		t.Fatal(err)
+	}
+}

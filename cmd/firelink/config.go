@@ -24,7 +24,8 @@ const defaultConfigPath = "/etc/firelink/config.toml"
 type Config struct {
 	// Name is shown in apps to tell hubs apart.
 	Name string `toml:"name"`
-	// Listen is the address to serve on, e.g. ":8443".
+	// Listen is the address to serve on, e.g. ":8443"; 127.0.0.1:8443 by
+	// default with tls.mode = "proxy".
 	Listen string `toml:"listen"`
 	// URL is how machines and devices reach the hub, e.g.
 	// "https://hub.example.com:8443". Used in pairing commands.
@@ -148,18 +149,34 @@ type PushConfig struct {
 
 // TLSConfig picks where the certificate comes from.
 type TLSConfig struct {
-	// Mode is "acme" (DNS-01 over Cloudflare), "files", "self" (a
-	// self-signed certificate that clients trust by its pin, for a hub in a
-	// private network) or "off" (local development only).
+	// Mode is "acme" (Let's Encrypt), "files", "self" (a self-signed
+	// certificate that clients trust by its pin, for a hub in a private
+	// network), "proxy" (plain HTTP behind a proxy on this machine that
+	// does TLS, like a Cloudflare Tunnel) or "off" (local development
+	// only). See docs/deploy.md §1.5.
 	Mode     string `toml:"mode"`
 	CertFile string `toml:"cert_file"`
 	KeyFile  string `toml:"key_file"`
 	// ACME settings. Domains default to the host of URL; for "self", the
 	// names and addresses the certificate covers.
-	Domains             []string `toml:"domains"`
-	Email               string   `toml:"email"`
-	CA                  string   `toml:"ca"`
-	CloudflareTokenFile string   `toml:"cloudflare_token_file"`
+	Domains []string `toml:"domains"`
+	Email   string   `toml:"email"`
+	CA      string   `toml:"ca"`
+	// Challenge is "dns-01" (over Cloudflare, the default for names),
+	// "http-01" (port 80, the default for IP addresses) or "tls-alpn-01"
+	// (port 443). Profile is the certificate profile: the CA's default for
+	// names, "shortlived" for IP addresses.
+	Challenge string `toml:"challenge"`
+	Profile   string `toml:"profile"`
+	// Where http-01 and tls-alpn-01 listen while issuing: ":80", ":443".
+	HTTPAddr    string `toml:"http_addr"`
+	TLSALPNAddr string `toml:"tls_alpn_addr"`
+	// The Cloudflare token for dns-01.
+	CloudflareTokenFile string `toml:"cloudflare_token_file"`
+	// ClientIPHeader is where the proxy puts the client's address
+	// ("proxy" only, read from loopback connections only);
+	// CF-Connecting-IP by default.
+	ClientIPHeader string `toml:"client_ip_header"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -177,6 +194,12 @@ func loadConfig(path string) (*Config, error) {
 	if cfg.TLS.Mode == "" {
 		cfg.TLS.Mode = "acme"
 	}
+	if cfg.TLS.Mode == "proxy" && !md.IsDefined("listen") {
+		cfg.Listen = defaultProxyListen
+	}
+	if cfg.TLS.Mode != "proxy" && cfg.TLS.ClientIPHeader != "" {
+		return nil, errors.New(`tls: client_ip_header is for mode = "proxy" only`)
+	}
 	switch cfg.TLS.Mode {
 	case "acme", "self":
 		if len(cfg.TLS.Domains) == 0 {
@@ -189,12 +212,16 @@ func loadConfig(path string) (*Config, error) {
 		if cfg.TLS.Mode == "self" {
 			break
 		}
-		if cfg.TLS.CloudflareTokenFile == "" {
-			return nil, errors.New("tls: acme needs cloudflare_token_file")
+		if err := cfg.checkACME(); err != nil {
+			return nil, err
 		}
 	case "files":
 		if cfg.TLS.CertFile == "" || cfg.TLS.KeyFile == "" {
 			return nil, errors.New("tls: files needs cert_file and key_file")
+		}
+	case "proxy":
+		if err := cfg.checkProxy(); err != nil {
+			return nil, err
 		}
 	case "off":
 	default:

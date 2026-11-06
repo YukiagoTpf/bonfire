@@ -67,7 +67,7 @@ func (t *tickets) check(tok string, build int64, now time.Time) (ticket, bool) {
 
 // withTicket answers the request when its ticket does not let it through.
 func (s *server) withTicket(w http.ResponseWriter, r *http.Request, build int64) (ticket, bool) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.fails.blocked(ip) {
 		jsonError(w, http.StatusTooManyRequests, "too many attempts")
 		return ticket{}, false
@@ -133,11 +133,7 @@ func (s *server) appManifest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	scheme := "https"
-	if r.TLS == nil {
-		scheme = "http"
-	}
-	pkg := fmt.Sprintf("%s://%s/v1/app/ios/%d/package?t=%s", scheme, r.Host, rel.Build, url.QueryEscape(r.URL.Query().Get("t")))
+	pkg := fmt.Sprintf("%s://%s/v1/app/ios/%d/package?t=%s", s.scheme(r), r.Host, rel.Build, url.QueryEscape(r.URL.Query().Get("t")))
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

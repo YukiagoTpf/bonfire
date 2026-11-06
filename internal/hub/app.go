@@ -31,7 +31,7 @@ func (h *Hub) AllowDaemonUploads(on bool) { h.daemonUploads = on }
 // authenticate checks a request's token and answers it when the token is
 // missing or bad.
 func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.fails.blocked(ip) {
 		jsonError(w, http.StatusTooManyRequests, "too many attempts")
 		return nil

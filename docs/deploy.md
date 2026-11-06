@@ -124,6 +124,108 @@ fl                           # 不带参数：列出全部命令
 | `releases/` | 发布的 App 和 bonfire，每个平台留最近 3 个 | 不用，重新发 |
 | `blobs/` | 手机和电脑之间传的图片、文件。7 天没人取就删；总量上限是配置里的 `files_max_mb`，默认 2048，满了先删最久没用的 | 不用 |
 
+### 1.5 入口和证书的几种方式
+
+手机和电脑怎么连到 hub、证书从哪来（`architecture.md` 第 13.1 节）。下面是手动的写法：改 `/etc/firelink/config.toml`，再 `systemctl restart firelink`。
+
+| 方式 | 要什么 | `url` 举例 | `[tls]` |
+| --- | --- | --- | --- |
+| 直连 + DNS-01（有域名时推荐） | 域名在 Cloudflare、一个 API token、服务器开一个端口 | `https://hub.example.com:8443` | `mode = "acme"` |
+| IP 证书（没域名） | 公网 IP；签发时 80 或 443 能用 | `https://203.0.113.7:8443` | `mode = "acme"`，地址是 IP |
+| 自签 + 指纹（兜底） | 不要 | `https://203.0.113.7:8443` 或内网地址 | `mode = "self"` |
+| 代理（Cloudflare Tunnel、反向代理） | 本机上一个做 TLS 的代理 | `https://hub.example.com` | `mode = "proxy"` |
+
+**直连 + DNS-01**：
+
+```toml
+url = "https://hub.example.com:8443"
+[tls]
+mode = "acme"
+cloudflare_token_file = "/etc/firelink/cloudflare-token"
+```
+
+- token 的权限：这个域名所在 zone 的「DNS 编辑」。
+- 不用 80、443；443 被占了也能签。
+- 写 `domains = ["*.example.com"]` 签通配符，公开的签发记录里就看不到 hub 的名字（`architecture.md` 第 13.5 节）。
+
+**IP 证书**：
+
+```toml
+url = "https://203.0.113.7:8443"
+[tls]
+mode = "acme"
+# 下面两项是 IP 时的默认值，可以不写；domains 默认取 url 里的地址
+challenge = "http-01"      # 签发时开 80；"tls-alpn-01" 开 443
+profile = "shortlived"
+```
+
+- 证书 6 天有效，hub 大约 3 天续一次。续期失败日志里有 `certificate renewal failed`，连着失败就拉长间隔，最长 6 小时一次。
+- 签发、续期时才开 80（或 443），一般不到一分钟，签完就关。防火墙和云厂商的安全组要放行这个端口的入站，来源不限：Let's Encrypt 从好几个地方来验。
+- hub 自己听 443 时，只能用 http-01（配置检查会报错）。
+- 80 被别的程序（比如 nginx）占着：可以让它把 `/.well-known/acme-challenge/` 转给 hub，配 `http_addr = "127.0.0.1:8080"`，转的时候带上原来的 `Host`。没实测。都不行就用自签。
+- 1024 以下的端口，firelink 用户默认绑不上。加一个 drop-in（`firelink setup` 选 IP 证书时会自己写）：
+
+```sh
+install -d /etc/systemd/system/firelink.service.d
+cat > /etc/systemd/system/firelink.service.d/bind.conf <<'CONF'
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+CONF
+systemctl daemon-reload && systemctl restart firelink
+```
+
+- 限额：每个 IP（IPv6 是每个 /64）每 7 天 50 张，3 天一张够用。数据目录里的 `acme/` 别反复删：删了就重签。
+- 手机：iPhone 的 App 已经设了 `NSAllowsLocalNetworking`，Apple 的文档说它放行连 IP 地址；Android 用系统信任的根证书。两边都不用改。连公网 IP 没实测。
+
+**自签 + 指纹**：写法见第 6.2 节。
+
+- 80、443 都用不了时用它。
+- 配对的码和命令里带指纹；删了数据目录里的 `tls/` 就要全部重新配对。
+- iPhone 上 App 里的更新可能用不了：系统的安装器不认 App 里的指纹（没实测）。
+
+**代理**：
+
+```toml
+listen = "127.0.0.1:8443"      # proxy 模式的默认值
+url = "https://hub.example.com"
+[tls]
+mode = "proxy"
+#client_ip_header = "CF-Connecting-IP"   # 默认；nginx 用 "X-Real-IP"
+```
+
+- hub 只说明文 HTTP，只听本机。`listen` 改成别的地址，启动时日志里有警告。
+- 客户端的地址（限频、日志用）从 `client_ip_header` 读，只认本机来的连接。
+- `tls` 下别的键（`domains`、`cloudflare_token_file` 等）不用写。
+
+Cloudflare Tunnel，手动配（`firelink setup` 选 Tunnel 时用 API 做这几步，第 1.1 节）：
+
+1. 域名托管在 Cloudflare。后台「Networking › Tunnels」建一个 tunnel，按页面给的命令在服务器上装 cloudflared（`cloudflared service install <token>`）。
+2. 给这个 tunnel 加一条 Published application route：子域名 `hub`、域名 `example.com`、Service `http://127.0.0.1:8443`。写 `127.0.0.1`，别写 `localhost`。
+3. hub 配成上面的 `proxy`，重启。`curl https://hub.example.com/v1/health` 应该回 `{"ok":true}`。
+
+- 服务器不用开入站端口；出站要能连 Cloudflare 的 7844 端口。
+- zone 的「Network」设置里 WebSockets 要开着。
+- Cloudflare 发版时会断开 WebSocket，App 和 daemon 会自己重连。hub 每 15、30 秒 ping 一次，不会因为空闲被断。
+- 免费计划一次请求最大 100 MB：手机发给电脑的大视频会传不上去。
+
+反向代理（比如 nginx，证书由它管）：没实测，要点：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8443;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;     # WebSocket
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;    # 配 client_ip_header = "X-Real-IP"
+    proxy_read_timeout 1h;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    client_max_body_size 0;                     # 文件大小由 hub 自己限
+}
+```
+
 ## 2. bonfire（每台机器）
 
 需要 herdr 0.9.2 或更新的版本，以及要接入的 agent（Claude Code 等）。

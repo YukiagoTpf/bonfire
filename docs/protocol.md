@@ -217,7 +217,7 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - 请求：`{"code": "<一次性码>", "platform": "darwin"}`。
 - 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。
 - 失败：401（码不对、过期或已用过）、400（请求格式不对）、429（失败太多）。错误体是 `{"error": "..."}`。
-- 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。所有地址加起来 10 分钟内失败 100 次，所有地址都回 429。HTTP 接口的 token、iOS 安装票、一键装的码也算在里面；请求格式不对（400）也算一次失败。
+- 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。所有地址加起来 10 分钟内失败 100 次，所有地址都回 429。HTTP 接口的 token、iOS 安装票、一键装的码也算在里面；请求格式不对（400）也算一次失败。
 
 WebSocket 认证失败时，hub 先完成升级，再用关闭码告诉对方原因（第 3.3 节），这样客户端和 daemon 知道不要再重连。hub 怎么 ping 见第 3.2 节。
 
@@ -229,7 +229,7 @@ hub 在每条连接（App 和机器都算）结束时记一行 `link closed`：
 
 | 字段 | 说明 |
 | --- | --- |
-| `kind`、`ip`、`lasted` | 哪种连接、对方地址（App 经代理时是代理出口）、连了多久 |
+| `kind`、`ip`、`lasted` | 哪种连接、对方地址（App 经代理时是代理出口；hub 在 `proxy` 模式时取代理给的客户端地址，第 3.4 节）、连了多久 |
 | `why` | 谁断的、怎么断的：`hub: ` 开头的是 hub 断的，比如 `hub: ping timeout`、`hub: too slow (1013)`、`hub: write failed`、`hub: replaced by a newer connection (1001)`、`hub: no hello (4401)`、`hub: protocol version (4400)`；`peer closed <码> "<原因>"` 是对方正常关的；其它是读的时候出的错（比如连接被重置） |
 | `quiet` | 多久没收到对方的消息（ping、pong 不算） |
 | `pong_ago`、`rtt`、`max_rtt` | hub 的 ping 最后一次收到 pong 是多久前，最近和最慢的往返时间 |

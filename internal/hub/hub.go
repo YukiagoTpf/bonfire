@@ -97,6 +97,10 @@ type Hub struct {
 	// Owner devices may publish bonfire builds over HTTP; otherwise only
 	// `firelink release` on the hub's machine does (docs/architecture.md §14.2).
 	daemonUploads bool
+	// Behind a TLS-terminating proxy on this machine, and the header it
+	// puts the client's address in (proxy.go).
+	proxied     bool
+	proxyHeader string
 
 	// Files between phones and machines; nil turns them off.
 	blobs *Blobs

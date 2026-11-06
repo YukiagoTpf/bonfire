@@ -187,6 +187,9 @@ func serveCmd(args []string) error {
 	}
 	h.SetReleases(rel)
 	h.AllowDaemonUploads(cfg.Releases.BonfireUploads)
+	if cfg.TLS.Mode == "proxy" {
+		h.BehindProxy(cfg.TLS.ClientIPHeader)
+	}
 	blobsMax := int64(hub.DefaultBlobsMax)
 	if cfg.FilesMaxMB > 0 {
 		blobsMax = int64(cfg.FilesMaxMB) << 20
@@ -246,6 +249,9 @@ func tlsConfig(ctx context.Context, cfg *Config, log *slog.Logger) (*tls.Config,
 	case "off":
 		log.Warn("TLS is off; use this for local development only")
 		return nil, nil
+	case "proxy":
+		proxyMode(cfg, log)
+		return nil, nil
 	case "files":
 		f := &certs.Files{CertFile: cfg.TLS.CertFile, KeyFile: cfg.TLS.KeyFile}
 		if _, err := f.GetCertificate(nil); err != nil {
@@ -260,13 +266,9 @@ func tlsConfig(ctx context.Context, cfg *Config, log *slog.Logger) (*tls.Config,
 		log.Info("self-signed certificate; pairing codes carry its pin", "pin", c.Pin())
 		return &tls.Config{GetCertificate: c.GetCertificate}, nil
 	}
-	token, err := readSecret(cfg.TLS.CloudflareTokenFile)
+	a, err := acmeCerts(cfg, log)
 	if err != nil {
 		return nil, err
-	}
-	a := &certs.ACME{
-		Domains: cfg.TLS.Domains, Email: cfg.TLS.Email, CA: cfg.TLS.CA,
-		Dir: filepath.Join(cfg.DataDir, "acme"), CloudflareToken: token, Log: log,
 	}
 	if err := a.Ensure(ctx); err != nil {
 		return nil, fmt.Errorf("certificate: %w", err)

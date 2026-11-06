@@ -49,7 +49,7 @@ func psPinCallback(pin string) string {
 // installCode checks the code in the path: a valid machine code, not used
 // up. Writes the error and returns false otherwise.
 func (s *server) installCode(w http.ResponseWriter, r *http.Request, code string) bool {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.fails.blocked(ip) {
 		jsonError(w, http.StatusTooManyRequests, "too many attempts")
 		return false
@@ -101,7 +101,7 @@ func (s *server) installScript(w http.ResponseWriter, r *http.Request) {
 	if ps {
 		body = InstallScriptPs1(addr, code, builds)
 	}
-	s.hub.log.Info("install script downloaded", "ip", clientIP(r), "powershell", ps)
+	s.hub.log.Info("install script downloaded", "ip", s.clientIP(r), "powershell", ps)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write([]byte(body))

@@ -81,7 +81,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) pair(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.fails.blocked(ip) {
 		jsonError(w, http.StatusTooManyRequests, "too many attempts")
 		return
@@ -141,7 +141,7 @@ func (k connKind) accepts(r pb.DeviceRole) bool {
 // or a hub chaining this one. Rejections are close codes, so that apps
 // and daemons know to stop retrying (docs/protocol.md §3.3).
 func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.fails.blocked(ip) {
 		http.Error(w, "too many attempts", http.StatusTooManyRequests)
 		return
@@ -222,14 +222,6 @@ func keepalive(ctx context.Context, ws *websocket.Conn, m *meter, every, timeout
 			m.pong(time.Since(sent))
 		}
 	}
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // limiter counts failed pairings and logins per address in a fixed window.

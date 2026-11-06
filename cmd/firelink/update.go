@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/YukiagoTpf/bonfire/internal/dist"
 	"github.com/YukiagoTpf/bonfire/internal/hub"
 	"github.com/YukiagoTpf/bonfire/internal/hubupdate"
 	"github.com/YukiagoTpf/bonfire/internal/version"
@@ -136,7 +137,7 @@ func (u *selfUpdate) latest(ctx context.Context) (*hubupdate.Release, error) {
 	switch {
 	case errors.Is(err, hubupdate.ErrNotFound):
 		return nil, fmt.Errorf("no firelink release at %s", u.src.URL)
-	case errors.Is(err, hubupdate.ErrUnsigned):
+	case errors.Is(err, dist.ErrUnsigned):
 		return nil, fmt.Errorf("the release at %s is not signed (no SHA256SUMS.sig); not using it", u.src.URL)
 	case err != nil:
 		return nil, fmt.Errorf("the release at %s: %w", u.src.URL, err)

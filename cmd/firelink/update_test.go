@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,23 +14,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
 	"github.com/YukiagoTpf/bonfire/internal/hubupdate"
 )
 
-// fakeDist serves a release of build 130, signed with a key of its own.
+// fakeDist serves a release of build 130, signed with the test's release
+// key.
 type fakeDist struct {
 	files map[string][]byte
-	pub   ed25519.PublicKey
 	url   string
 }
 
 func newFakeDist(t *testing.T) *fakeDist {
 	t.Helper()
-	pub, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := &fakeDist{files: map[string][]byte{}, pub: pub}
+	d := &fakeDist{files: map[string][]byte{}}
 	bodies := map[string]string{
 		"firelink-linux-amd64":      "new hub amd64",
 		"firelink-linux-arm64":      "new hub arm64",
@@ -42,19 +37,10 @@ func newFakeDist(t *testing.T) *fakeDist {
 		"config.example.toml":       "name = \"home\"",
 		"dist.json":                 `{"version": "v130", "build": 130, "commit": "abc1234"}`,
 	}
-	var names []string
 	for name, body := range bodies {
 		d.files[name] = []byte(body)
-		names = append(names, name)
 	}
-	slices.Sort(names)
-	var sums strings.Builder
-	for _, name := range names {
-		sum := sha256.Sum256([]byte(bodies[name]))
-		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(sum[:]), name)
-	}
-	d.files["SHA256SUMS"] = []byte(sums.String())
-	d.files["SHA256SUMS.sig"] = ed25519.Sign(key, d.files["SHA256SUMS"])
+	d.files["SHA256SUMS"], d.files["SHA256SUMS.sig"] = disttest.Signed(disttest.Key(t), d.files)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := d.files[strings.TrimPrefix(r.URL.Path, "/")]
 		if !ok {
@@ -68,14 +54,7 @@ func newFakeDist(t *testing.T) *fakeDist {
 	return d
 }
 
-func (d *fakeDist) source() *hubupdate.Source {
-	return &hubupdate.Source{URL: d.url, Verify: func(sums, sig []byte) error {
-		if !ed25519.Verify(d.pub, sums, sig) {
-			return errors.New("bad signature")
-		}
-		return nil
-	}}
-}
+func (d *fakeDist) source() *hubupdate.Source { return &hubupdate.Source{URL: d.url} }
 
 // fakeHost is the server firelink update runs on: the installed program
 // and the commands it runs.
@@ -212,8 +191,11 @@ func TestUpdateRefuses(t *testing.T) {
 		{"not signed", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { delete(d.files, "SHA256SUMS.sig") }, "not signed", 0},
 		{"bad signature", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) {
 			d.files["SHA256SUMS.sig"] = bytes.Repeat([]byte{1}, ed25519.SignatureSize)
-		}, "signature does not check out", 0},
-		{"built-in keys", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { u.src.Verify = nil }, "signature does not check out", 0},
+		}, "does not match a release key", 0},
+		{"signed by another key", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) {
+			_, other, _ := ed25519.GenerateKey(nil)
+			d.files["SHA256SUMS.sig"] = ed25519.Sign(other, d.files["SHA256SUMS"])
+		}, "does not match a release key", 0},
 		{"tampered file", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { d.files["bonfire-darwin-arm64"] = []byte("evil") }, "does not match SHA256SUMS", 0},
 		{"no build for this arch", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { u.goarch = "riscv64" }, "no firelink-linux-riscv64", 0},
 		{"does not run", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { h.fail["version"] = errors.New("exec format error") }, "does not run here", 1},

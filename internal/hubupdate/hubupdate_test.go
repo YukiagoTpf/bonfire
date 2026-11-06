@@ -3,36 +3,36 @@ package hubupdate
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/YukiagoTpf/bonfire/internal/dist"
+	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
 )
 
-// fakeRelease serves a release signed with a key of its own.
+const (
+	sumsFile = dist.SumsFile
+	sigFile  = dist.SigFile
+)
+
+// fakeRelease serves a release signed with the test's release key.
 type fakeRelease struct {
 	mu    sync.Mutex
 	files map[string][]byte
-	pub   ed25519.PublicKey
 	key   ed25519.PrivateKey
 	srv   *httptest.Server
 }
 
 func newFakeRelease(t *testing.T, build int64) *fakeRelease {
 	t.Helper()
-	pub, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeRelease{files: map[string][]byte{}, pub: pub, key: key}
+	f := &fakeRelease{files: map[string][]byte{}, key: disttest.Key(t)}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		b, ok := f.files[strings.TrimPrefix(r.URL.Path, "/dl/")]
@@ -48,7 +48,7 @@ func newFakeRelease(t *testing.T, build int64) *fakeRelease {
 		"firelink-linux-amd64": "hub amd64",
 		"bonfire-darwin-arm64": "mac",
 		"firelink.service":     "[Unit]",
-		ManifestFile:           fmt.Sprintf(`{"version": "v%d", "build": %d, "commit": "abc1234"}`, build, build),
+		manifestFile:           fmt.Sprintf(`{"version": "v%d", "build": %d, "commit": "abc1234"}`, build, build),
 	})
 	return f
 }
@@ -58,19 +58,10 @@ func (f *fakeRelease) put(files map[string]string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.files = map[string][]byte{}
-	var names []string
 	for name, body := range files {
 		f.files[name] = []byte(body)
-		names = append(names, name)
 	}
-	slices.Sort(names)
-	var sums strings.Builder
-	for _, name := range names {
-		sum := sha256.Sum256([]byte(files[name]))
-		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(sum[:]), name)
-	}
-	f.files[SumsFile] = []byte(sums.String())
-	f.files[SigFile] = ed25519.Sign(f.key, f.files[SumsFile])
+	f.files[sumsFile], f.files[sigFile] = disttest.Signed(f.key, f.files)
 }
 
 func (f *fakeRelease) set(name string, body []byte) {
@@ -83,14 +74,7 @@ func (f *fakeRelease) set(name string, body []byte) {
 	}
 }
 
-func (f *fakeRelease) source() *Source {
-	return &Source{URL: f.srv.URL + "/dl/", Verify: func(sums, sig []byte) error {
-		if !ed25519.Verify(f.pub, sums, sig) {
-			return errors.New("bad signature")
-		}
-		return nil
-	}}
-}
+func (f *fakeRelease) source() *Source { return &Source{URL: f.srv.URL + "/dl/"} }
 
 func TestLatest(t *testing.T) {
 	f := newFakeRelease(t, 130)
@@ -109,21 +93,21 @@ func TestLatestRefuses(t *testing.T) {
 		edit func(f *fakeRelease)
 		want string
 	}{
-		{"not there", func(f *fakeRelease) { f.set(SumsFile, nil) }, "no release there"},
-		{"not signed", func(f *fakeRelease) { f.set(SigFile, nil) }, "not signed"},
+		{"not there", func(f *fakeRelease) { f.set(sumsFile, nil) }, "no release there"},
+		{"not signed", func(f *fakeRelease) { f.set(sigFile, nil) }, "not signed"},
 		{"signed by another key", func(f *fakeRelease) {
 			_, other, _ := ed25519.GenerateKey(nil)
-			f.set(SigFile, ed25519.Sign(other, f.files[SumsFile]))
-		}, "signature does not check out"},
+			f.set(sigFile, ed25519.Sign(other, f.files[sumsFile]))
+		}, "does not match a release key"},
 		{"sums changed after signing", func(f *fakeRelease) {
-			f.set(SumsFile, append(f.files[SumsFile], "0000000000000000000000000000000000000000000000000000000000000000  evil\n"...))
-		}, "signature does not check out"},
+			f.set(sumsFile, append(f.files[sumsFile], "0000000000000000000000000000000000000000000000000000000000000000  evil\n"...))
+		}, "does not match a release key"},
 		{"dist.json changed", func(f *fakeRelease) {
-			f.set(ManifestFile, []byte(`{"version": "v999", "build": 999}`))
+			f.set(manifestFile, []byte(`{"version": "v999", "build": 999}`))
 		}, "dist.json does not match"},
 		{"no dist.json listed", func(f *fakeRelease) { f.put(map[string]string{"firelink-linux-amd64": "hub"}) }, "does not list dist.json"},
 		{"no build", func(f *fakeRelease) {
-			f.put(map[string]string{ManifestFile: `{"version": "v1"}`})
+			f.put(map[string]string{manifestFile: `{"version": "v1"}`})
 		}, "no version or build"},
 	}
 	for _, c := range cases {
@@ -136,12 +120,12 @@ func TestLatestRefuses(t *testing.T) {
 			}
 		})
 	}
-	// The keys built in did not sign the test's release.
 	f := newFakeRelease(t, 130)
-	if _, err := (&Source{URL: f.srv.URL + "/dl"}).Latest(context.Background()); err == nil || !strings.Contains(err.Error(), "signature does not check out") {
-		t.Fatalf("built-in keys: %v", err)
+	f.set(sigFile, nil)
+	if _, err := f.source().Latest(context.Background()); !errors.Is(err, dist.ErrUnsigned) {
+		t.Fatalf("unsigned: %v", err)
 	}
-	f.set(SumsFile, nil)
+	f.set(sumsFile, nil)
 	if _, err := f.source().Latest(context.Background()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
@@ -158,7 +142,7 @@ func TestFetchAll(t *testing.T) {
 	if err := src.FetchAll(context.Background(), rel, dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"firelink-linux-amd64", "bonfire-darwin-arm64", "firelink.service", ManifestFile, SumsFile, SigFile} {
+	for _, name := range []string{"firelink-linux-amd64", "bonfire-darwin-arm64", "firelink.service", manifestFile, sumsFile, sigFile} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)

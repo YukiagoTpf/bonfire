@@ -113,11 +113,12 @@ fl                           # 不带参数：列出全部命令
 - owner 设备在 App 的「电脑」页也能「添加电脑」「添加设备」（可选受限），给出同样的码和命令。这要配置里写了 `url`；每台设备 10 分钟内最多要 20 个码。
 - 配对出来的设备默认是 owner。`-limited` 的只能看、回答卡片、发消息；不能新建和结束会话、接管终端、转发端口、「回到电脑」、更新电脑、发版。
 - **升级**：`sudo firelink update`（以 root 运行）。
-  - 它下载最新的发布（这个架构的 firelink 和整个 dist），核对签名和 SHA-256，用新的 firelink 发布 dist 里的 bonfire（电脑自己更新，第 2.3 节），换掉 `/usr/local/bin/firelink`（旧的留成 `firelink.old`），再 `systemctl restart firelink`。
+  - 它下载最新的发布（这个架构的 firelink 和整个 dist），核对签名（第 8 节）和 SHA-256，用新的 firelink 发布 dist 里的 bonfire（电脑自己更新，第 2.3 节），换掉 `/usr/local/bin/firelink`（旧的留成 `firelink.old`），再 `systemctl restart firelink`。
   - 停的时候 hub 先让连接收尾（最多 5 秒），再关数据库。App 和电脑自己重连。
   - `sudo firelink update -check`：只看有没有新版。
   - 不换的情况：发布没签名、签名对不上、文件对不上 `SHA256SUMS`；这台 firelink 是本地编译的（没有 build 号，按第 1.2 节手动换）。
   - 换坏了，退回去：`mv /usr/local/bin/firelink.old /usr/local/bin/firelink && systemctl restart firelink`。
+  - 2026-11-06 以前装的 firelink 还没有这个命令：重跑一行装（第 1 节），以后就用它。
 - **检查新版**：hub 启动几分钟后查一次，以后每天一次。有签过名、更新的 build 时：
   - 日志里一行 `a newer firelink is out`；
   - owner 设备的 App 在「电脑 › 管理」里多一行「Firelink 有新版」，点开是上面那条命令。
@@ -793,6 +794,7 @@ systemctl edit firelink
 2. 编译时带上：`make dist RELEASE_PUBKEYS=<公钥>`。或者改 `internal/dist/sign.go` 里的 `releaseKeys`。
 3. GitHub 上：secret `BONFIRE_RELEASE_SIGNING_KEY` 放私钥，仓库变量 `RELEASE_PUBKEYS` 放公钥。
 4. `install.sh` 里的 `REPO_URL`、`RELEASE_PUBKEY` 改成自己的；不改的话，装的时候设 `BONFIRE_DOWNLOAD_URL`、`BONFIRE_RELEASE_PUBKEY`。
+5. hub 查新版的地址：`make dist UPDATE_URL=<自己的下载地址>`，或者 hub 配置里写 `[update] url`（第 1.4 节）。不换的话 hub 查的是项目的 Release，签名对不上，永远看不到新版。
 
 ### 8.6 信任的是谁
 

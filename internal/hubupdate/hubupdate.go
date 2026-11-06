@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,14 +32,8 @@ import (
 //	go build -ldflags "-X github.com/YukiagoTpf/bonfire/internal/hubupdate.DefaultURL=https://..."
 var DefaultURL = "https://github.com/YukiagoTpf/bonfire/releases/latest/download"
 
-// The files every release has besides the programs.
 const (
-	SumsFile     = "SHA256SUMS"
-	SigFile      = "SHA256SUMS.sig"
-	ManifestFile = "dist.json"
-)
-
-const (
+	manifestFile = "dist.json"
 	// SHA256SUMS, its signature and dist.json are small.
 	maxSmall = 1 << 20
 	maxFile  = 512 << 20
@@ -47,13 +42,10 @@ const (
 	fetchTimeout = 15 * time.Minute
 )
 
-var (
-	// ErrNotFound means there is no release at the address: GitHub
-	// answers so while the repository is not public.
-	ErrNotFound = errors.New("no release there")
-	// ErrUnsigned means the release has no SHA256SUMS.sig.
-	ErrUnsigned = errors.New("the release is not signed (no SHA256SUMS.sig)")
-)
+// ErrNotFound means there is no release at the address: GitHub answers
+// so while the repository is not public. A release without
+// SHA256SUMS.sig is dist.ErrUnsigned.
+var ErrNotFound = errors.New("no release there")
 
 // Source is a download address of releases.
 type Source struct {
@@ -61,9 +53,6 @@ type Source struct {
 	URL string
 	// HTTP fetches them; http.DefaultClient when nil.
 	HTTP *http.Client
-	// Verify checks SHA256SUMS against its signature; dist.VerifySums,
-	// with the keys built in, when nil.
-	Verify func(sums, sig []byte) error
 }
 
 // NewSource checks a download address; "" is DefaultURL.
@@ -87,38 +76,32 @@ type Release struct {
 	SumsFile, Sig []byte
 }
 
-// Latest finds the release at the address: SHA256SUMS, its signature and
-// dist.json, checked.
+// Latest finds the release at the address: SHA256SUMS, signed by a
+// release key this build trusts (dist.ErrUnsigned, dist.ErrBadSignature
+// otherwise), and dist.json, checked against it.
 func (s *Source) Latest(ctx context.Context) (*Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	sums, err := s.read(ctx, SumsFile)
+	sums, err := s.read(ctx, dist.SumsFile)
 	if err != nil {
 		return nil, err
 	}
-	sig, err := s.read(ctx, SigFile)
-	if errors.Is(err, ErrNotFound) {
-		return nil, ErrUnsigned
-	}
-	if err != nil {
+	sig, err := s.read(ctx, dist.SigFile)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	verify := s.Verify
-	if verify == nil {
-		verify = dist.VerifySums
-	}
-	if err := verify(sums, sig); err != nil {
-		return nil, fmt.Errorf("the release's signature does not check out: %w", err)
+	if err := dist.VerifySums(sums, sig); err != nil {
+		return nil, err
 	}
 	list, err := dist.ParseSums(sums)
 	if err != nil {
 		return nil, err
 	}
-	want, ok := list[ManifestFile]
+	want, ok := list[manifestFile]
 	if !ok {
 		return nil, errors.New("SHA256SUMS does not list dist.json")
 	}
-	b, err := s.read(ctx, ManifestFile)
+	b, err := s.read(ctx, manifestFile)
 	if err != nil {
 		return nil, err
 	}
@@ -172,20 +155,12 @@ func (s *Source) Fetch(ctx context.Context, rel *Release, name, path string) err
 // FetchAll downloads the whole release into dir as `firelink release`
 // takes it: every file SHA256SUMS lists, SHA256SUMS and its signature.
 func (s *Source) FetchAll(ctx context.Context, rel *Release, dir string) error {
-	names := make([]string, 0, len(rel.Sums))
-	for name := range rel.Sums {
-		if name == "." || name == ".." {
-			return fmt.Errorf("SHA256SUMS lists %q", name)
-		}
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(rel.Sums)) {
 		if err := s.Fetch(ctx, rel, name, filepath.Join(dir, name)); err != nil {
 			return err
 		}
 	}
-	for name, b := range map[string][]byte{SumsFile: rel.SumsFile, SigFile: rel.Sig} {
+	for name, b := range map[string][]byte{dist.SumsFile: rel.SumsFile, dist.SigFile: rel.Sig} {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, b, 0o644); err != nil {
 			return err

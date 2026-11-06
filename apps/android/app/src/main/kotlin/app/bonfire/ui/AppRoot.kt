@@ -42,10 +42,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.BlobSource
 import app.bonfire.data.Demo
 import app.bonfire.data.Hubs
+import app.bonfire.data.KeeperFrom
 import app.bonfire.data.Personas
 import app.bonfire.data.Placed
 import app.bonfire.data.Projects
 import app.bonfire.data.RepoFaces
+import app.bonfire.data.canAskKeeper
 import app.bonfire.data.placed
 import app.bonfire.net.KindleLink
 import app.bonfire.ui.theme.Motion
@@ -72,7 +74,7 @@ fun AppRoot(
     // Debug builds: the made-up hub instead, for screenshots (data/Demo.kt).
     val demo = remember(
         Demo.on.value, Demo.old.value, Demo.seen.value, Demo.ended.value, Demo.muted.value, Demo.archived.value, Demo.taken.value,
-        Demo.unpaired.value, Demo.noComputer.value, Demo.joined.value, Demo.moves.value,
+        Demo.unpaired.value, Demo.noComputer.value, Demo.joined.value, Demo.moves.value, Demo.two.value,
     ) { if (Demo.enabled()) Demo.states(System.currentTimeMillis()) else null }
     val states = demo ?: real
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -95,7 +97,7 @@ fun AppRoot(
     var updates by remember { mutableStateOf(false) }
     if (updates) UpdateDialog(updater) { updates = false }
     val pins = rememberPins()
-    // "+" as 跟 Keeper 说 (docs/layout.md §11.2): open, and the project it starts with ("" none).
+    // "+" as 跟 Keeper 说 (docs/layout.md §11.2): open, and where it was opened from (KeeperFrom.encode; "" nowhere).
     var askKeeper by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -179,7 +181,7 @@ fun AppRoot(
     askKeeper?.let { pr ->
         CompositionLocalProvider(LocalAvatarLook provides look) {
             AskKeeperSheet(
-                hubs, states, pr.ifEmpty { null }, onDismiss = { askKeeper = null },
+                hubs, states, pr.takeIf { it.isNotEmpty() }?.let(KeeperFrom::decode), onDismiss = { askKeeper = null },
                 onAsked = { h, k -> askKeeper = null; openSession(h, k) },
                 onNewSession = startNew?.let { s -> { askKeeper = null; s(NewSessionSeed()) } },
             )
@@ -239,7 +241,8 @@ fun AppRoot(
     BackHandler(enabled = nav.top == null && nav.tab != Tab.NOW) { nav = nav.go(Tab.NOW) }
     BackHandler(enabled = nav.top != null) { nav = nav.pop() }
 
-    val sessionMenu = rememberSessionMenu(hubs, states)
+    // A keeper row's 跟 Keeper 说: on its hub and machine (docs/layout.md §11.2).
+    val sessionMenu = rememberSessionMenu(hubs, states, onAskKeeper = if (anyKeeper) ({ p -> askKeeper = KeeperFrom.of(p).encode() }) else null)
     CompositionLocalProvider(LocalAvatarLook provides look, LocalAvatarActions provides avatarActions, LocalSessionMenu provides sessionMenu) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Through LocalDensity, so a display size change (the activity
@@ -305,13 +308,22 @@ fun AppRoot(
                         page == AVATARS -> AvatarsPage(hubs, states, avatarPrefs, onBack = { nav = nav.pop() })
                         page != null && page.startsWith(PROJECT) -> ProjectPage(
                             hubs, states, page.removePrefix(PROJECT), pins, onBack = { nav = nav.pop() }, onOpen = openSession,
-                            onNewSession = startNew, selected = selected, onAskKeeper = if (anyKeeper) ({ askKeeper = it }) else null,
+                            onNewSession = startNew, selected = selected, onAskKeeper = if (anyKeeper) ({ askKeeper = it.encode() }) else null,
                         )
+                        // A project from a machine's page: 跟 Keeper 说 starts on that machine.
+                        page != null && page.startsWith(PROJECT_AT) -> {
+                            val (hubId, machineId, name) = page.removePrefix(PROJECT_AT).split("|", limit = 3).let { Triple(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
+                            ProjectPage(
+                                hubs, states, name, pins, onBack = { nav = nav.pop() }, onOpen = openSession,
+                                onNewSession = startNew, selected = selected, onAskKeeper = if (anyKeeper) ({ askKeeper = it.encode() }) else null,
+                                from = KeeperFrom(name, hubId, machineId),
+                            )
+                        }
                         page != null && page.startsWith(MACHINE) -> {
                             val (hubId, machineId) = page.removePrefix(MACHINE).split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
                             MachinePage(
                                 hubs, states, hubId, machineId, pins, onBack = { nav = nav.pop() },
-                                onProject = { nav = nav.push(PROJECT + it) }, onNewSession = startNew,
+                                onProject = { nav = nav.push("$PROJECT_AT$hubId|$machineId|$it") }, onNewSession = startNew,
                                 onBoard = { nav = nav.push(BOARD + it) }, onSetup = { nav = nav.push("$SETUP$hubId|$machineId") },
                             )
                         }
@@ -457,6 +469,8 @@ fun AppRoot(
 
 /** A page on the list side: a project ("p:<name>"), a machine ("m:<hubId>|<machineId>"), the avatar settings. */
 private const val PROJECT = "p:"
+/** A project seen from a machine's page: "pm:<hubId>|<machineId>|<name>". */
+private const val PROJECT_AT = "pm:"
 private const val MACHINE = "m:"
 private const val AVATARS = "avatars"
 private const val SOLO = "solo"

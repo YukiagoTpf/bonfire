@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.GroupOff
@@ -53,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -71,6 +73,7 @@ import app.bonfire.data.Placed
 import app.bonfire.data.askLine
 import app.bonfire.data.attention
 import app.bonfire.data.goal
+import app.bonfire.data.isKeeper
 import app.bonfire.data.isLeader
 import app.bonfire.data.isWorker
 import app.bonfire.data.key
@@ -311,18 +314,19 @@ fun AnswerButton(hubs: Hubs, p: Placed, card: Interaction, onOpen: () -> Unit) {
 @Composable
 fun KeeperPanel(
     lines: List<KeeperLine>, now: Long, selected: String?, onOpen: (Placed) -> Unit, modifier: Modifier = Modifier, hubs: Hubs? = null,
+    where: (Placed) -> String? = { null },
 ) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.brief)).background(palette.card)) {
         lines.forEachIndexed { i, k ->
             if (i > 0) Hairline(start = Space.xl + 40.dp + Space.l)
-            KeeperRow(k, hubs, selected = selected == k.keeper.id, onOpenLeader = onOpen) { onOpen(k.keeper) }
+            KeeperRow(k, hubs, where(k.keeper), selected = selected == k.keeper.id, onOpenLeader = onOpen) { onOpen(k.keeper) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun KeeperRow(k: KeeperLine, hubs: Hubs?, selected: Boolean, onOpenLeader: (Placed) -> Unit, onClick: () -> Unit) {
+private fun KeeperRow(k: KeeperLine, hubs: Hubs?, where: String?, selected: Boolean, onOpenLeader: (Placed) -> Unit, onClick: () -> Unit) {
     val pal = palette
     val p = k.keeper
     var menu by remember { mutableStateOf(false) }
@@ -339,6 +343,8 @@ private fun KeeperRow(k: KeeperLine, hubs: Hubs?, selected: Boolean, onOpenLeade
             else -> "空闲"
         },
         if (k.working > 0) "${k.working} 个 Leader 在干" else null,
+        // Which one, where the same project has keepers in more than one place.
+        where,
     ).joinToString(" · ")
     Row(
         Modifier.fillMaxWidth().background(if (selected) pal.pressed else pal.card)
@@ -397,6 +403,8 @@ class SessionMenuActions(
     val end: (Placed) -> Unit,
     val stopTeam: (Placed) -> Unit,
     val canEnd: (Placed) -> Boolean,
+    /** 跟 Keeper 说 on a keeper's own hub and machine; null where no hub has keepers. */
+    val askKeeper: ((Placed) -> Unit)? = null,
 )
 
 val LocalSessionMenu = staticCompositionLocalOf<SessionMenuActions?> { null }
@@ -425,6 +433,10 @@ fun SessionMenu(p: Placed, open: Boolean, actions: SessionMenuActions, onDismiss
         if (avatars != null && p.hubId in look.nameable) DropdownMenuItem(
             text = { Text("改名字") }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) },
             onClick = { onDismiss(); avatars.rename(p.hubId, p.key) },
+        )
+        if (p.isKeeper && !p.ended && actions.askKeeper != null && actions.isOwner(p)) DropdownMenuItem(
+            text = { Text("跟 Keeper 说") }, leadingIcon = { Icon(Icons.Rounded.ChatBubbleOutline, null) },
+            onClick = { onDismiss(); actions.askKeeper(p) },
         )
         if (avatars != null && p.hubId in look.editable) DropdownMenuItem(
             text = { Text("换头像") }, leadingIcon = { Icon(Icons.Rounded.Face, null) },
@@ -457,7 +469,7 @@ fun StopTeamDialog(p: Placed, onStop: () -> Unit, onDismiss: () -> Unit) {
  * says so in a toast.
  */
 @Composable
-fun rememberSessionMenu(hubs: Hubs, states: List<HubState>): SessionMenuActions {
+fun rememberSessionMenu(hubs: Hubs, states: List<HubState>, onAskKeeper: ((Placed) -> Unit)? = null): SessionMenuActions {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var ending by remember { mutableStateOf<Placed?>(null) }
@@ -473,7 +485,9 @@ fun rememberSessionMenu(hubs: Hubs, states: List<HubState>): SessionMenuActions 
         StopTeamDialog(pl, onStop = { stopping = null; scope.launch { failed("队伍没解散", hubs.stopTeam(pl.hubId, pl.key)) } }, onDismiss = { stopping = null })
     }
     val current = states
-    return remember(hubs, current) {
+    val ask by rememberUpdatedState(onAskKeeper)
+    val canAsk = onAskKeeper != null
+    return remember(hubs, current, canAsk) {
         fun role(p: Placed) = current.firstOrNull { it.account.hubId == p.hubId }?.account?.role
         SessionMenuActions(
             canEdit = { p -> !p.stale && role(p).let { it == "owner" || it == "limited" } },
@@ -486,6 +500,7 @@ fun rememberSessionMenu(hubs: Hubs, states: List<HubState>): SessionMenuActions 
                 val h = current.firstOrNull { it.account.hubId == p.hubId }
                 h != null && !p.ended && (h.account.role == "owner" || h.account.role == "limited") && h.fleet.caps(p.s).end
             },
+            askKeeper = if (canAsk) ({ p -> ask?.invoke(p) }) else null,
         )
     }
 }

@@ -119,7 +119,7 @@ class HomeTest {
             session("w", working, Attention.ATTENTION_TEAM, worker, parent = "l1"),
         )
         val p = ProjectHome.of(all)
-        assertEquals("k", p.keeper?.s?.title)
+        assertEquals(listOf("k"), p.keepers.map { it.s.title })
         assertEquals(listOf("l1"), p.leaders.map { it.s.title })
         assertEquals(listOf("s2", "s1"), p.solo.map { it.s.title })
         assertEquals(setOf("l2", "s3"), p.finished.map { it.s.title }.toSet())

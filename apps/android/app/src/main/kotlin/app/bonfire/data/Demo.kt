@@ -70,9 +70,14 @@ import java.io.ByteArrayOutputStream
  * `--ez demo_unpaired true` shows the app before any Firelink;
  * `--ez demo_nocomputer true` a Firelink without computers, where one
  * joins a few seconds after a computer invite.
+ * `--ez demo_two true` pairs a second Firelink, "work", whose computer is
+ * also called my-mac and has a bonfire with its own keeper; bonfire then
+ * runs on dev-box too, without one (跟 Keeper 说's places, docs/layout.md §11.2).
  */
 object Demo {
     const val HUB = "demo"
+    /** The second Firelink of `demo_two`. */
+    const val WORK_HUB = "demo-work"
     val on = mutableStateOf(false)
     /** As a hub before teams and briefs: the new fields left empty. */
     val old = mutableStateOf(false)
@@ -88,6 +93,8 @@ object Demo {
     /** A Firelink without computers, until one joins on an invite. */
     val noComputer = mutableStateOf(false)
     val joined = mutableStateOf(false)
+    /** A second Firelink with a same-named project. */
+    val two = mutableStateOf(false)
     /** Cards moved on the board: key → column. */
     val moves = mutableStateOf(mapOf<String, String>())
     private var link: HubLink? = null
@@ -237,6 +244,16 @@ object Demo {
         session("s-longzh", "bonfire", "一个很长很长的中文会话标题，用来看简报卡上放不下的时候怎么截断", now, 180, "🧶"),
         session("s-chat", "blog", "随便聊聊", now, 300, "💬", attention = Attention.ATTENTION_ARCHIVED,
             brief = brief("闲聊", "", kind = BriefKind.BRIEF_KIND_CHAT)).copy(archived_at_ms = now - 200 * MIN),
+    ) + if (!two.value) emptyList() else listOf(
+        // bonfire on a second computer of this Firelink, without a keeper.
+        session("s-bf-box", "bonfire", "在 dev-box 上跑集成测试", now, 4, "🧪", machine = "m2", brief = brief("集成测试", "跑到第 3 组")),
+    )
+
+    /** The sessions of `demo_two`'s Firelink: a bonfire of its own, keeper and all. */
+    fun workSessions(now: Long): List<SessionSummary> = listOf(
+        session("k-bf-w", "bonfire", "bonfire Keeper", now, 20, "", role = KEEPER, team = TeamCounts(), machine = "w1",
+            brief = brief("看着 work 上的 bonfire", "等你说下一件")),
+        session("s-bf-w", "bonfire", "修 CI 缓存", now, 1, "🧰", W, RUN, machine = "w1", brief = brief("修 CI 缓存", "换了缓存键，在重跑")),
     )
 
     fun states(now: Long): List<HubState> {
@@ -292,7 +309,21 @@ object Demo {
         )
         val account = HubAccount("https://hub.example.com", HUB, "Firelink", "demo", "owner", "")
         val caps = if (old) emptyList() else listOf(BRIEFS_CAP, TEAMS_CAP, "titles", "avatars", INVITES_CAP)
-        return listOf(HubState(account, LinkStatus.Online(Welcome(capabilities = caps)), fleet, now))
+        val first = HubState(account, LinkStatus.Online(Welcome(capabilities = caps)), fleet, now)
+        return if (two.value) listOf(first, work(now, caps)) else listOf(first)
+    }
+
+    /** `demo_two`'s second Firelink: its computer has the same name as the first one's. */
+    private fun work(now: Long, caps: List<String>): HubState {
+        val machines = listOf(Machine(machine_id = "w1", name = "my-mac", online = true, os = "darwin"))
+        val envs = machines.map { Env(machine_id = it.machine_id, env_id = "native", status = EnvStatus.ENV_STATUS_ONLINE, setup = READY.copy(checked_at_ms = now)) }
+        val sessions = workSessions(now).map { s -> edited(s, now) }
+        val fleet = Fleet(
+            rev = 1, machines = machines.associateBy { it.machine_id }, envs = envs.associateBy { it.machine_id + "/" + it.env_id },
+            sessions = sessions.associateBy { it.ref.key() },
+        )
+        val account = HubAccount("https://work.example.com", WORK_HUB, "work", "demo", "owner", "")
+        return HubState(account, LinkStatus.Online(Welcome(capabilities = caps)), fleet, now)
     }
 
     /** What the user did to it here. */

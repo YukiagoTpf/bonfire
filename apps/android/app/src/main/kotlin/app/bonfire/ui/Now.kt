@@ -48,6 +48,7 @@ import app.bonfire.data.Home
 import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
 import app.bonfire.data.Placed
+import app.bonfire.data.keeperPlace
 import app.bonfire.data.escalationFiles
 import app.bonfire.data.isLeader
 import app.bonfire.data.waitsOnYou
@@ -132,7 +133,10 @@ fun NowScreen(
             }
             if (home.keepers.isNotEmpty()) {
                 item("keepers-h") { GroupTitle("Keeper", Modifier.animateItem()) }
-                item("keepers") { KeeperPanel(home.keepers, now, selected, open, Modifier.animateItem(), hubs = hubs) }
+                // Two keepers of the same name (two machines, two Firelinks): each says where it is (docs/layout.md §11.2).
+                val twice = home.keepers.groupingBy { it.keeper.project }.eachCount().filterValues { it > 1 }.keys
+                val where: (Placed) -> String? = { k -> keeperPlace(k, states).takeIf { k.project in twice } }
+                item("keepers") { KeeperPanel(home.keepers, now, selected, open, Modifier.animateItem(), hubs = hubs, where = where) }
             }
             if (home.waiting.isNotEmpty()) {
                 item("waiting-h") { GroupTitle("等你", Modifier.animateItem()) }

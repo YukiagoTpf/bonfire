@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent?) {
         if (BuildConfig.DEBUG && intent?.hasExtra("demo") == true) app.bonfire.data.Demo.on.value = intent.getBooleanExtra("demo", false)
         if (BuildConfig.DEBUG && intent?.hasExtra("demo_old") == true) app.bonfire.data.Demo.old.value = intent.getBooleanExtra("demo_old", false)
+        if (BuildConfig.DEBUG && intent?.hasExtra("demo_two") == true) app.bonfire.data.Demo.two.value = intent.getBooleanExtra("demo_two", false)
         if (BuildConfig.DEBUG && intent?.hasExtra("demo_unpaired") == true) app.bonfire.data.Demo.unpaired.value = intent.getBooleanExtra("demo_unpaired", false)
         if (BuildConfig.DEBUG && intent?.hasExtra("demo_nocomputer") == true) {
             app.bonfire.data.Demo.noComputer.value = intent.getBooleanExtra("demo_nocomputer", false)

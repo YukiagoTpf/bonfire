@@ -479,10 +479,12 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
      * hub starts one if the project had none), else why not.
      */
     suspend fun askKeeper(hubId: String, ask: AskKeeper): Result<String> {
-        if (hubId == Demo.HUB && Demo.enabled()) {
+        if ((hubId == Demo.HUB || hubId == Demo.WORK_HUB) && Demo.enabled()) {
             Demo.told.value += ask.project to ask.text
-            val k = Demo.sessions(System.currentTimeMillis())
-                .firstOrNull { it.workspace_name == ask.project && it.role == SessionRole.SESSION_ROLE_KEEPER }
+            // As a hub does: the keeper on the machine and env asked of, none elsewhere (docs/protocol.md §5.7).
+            val now = System.currentTimeMillis()
+            val k = (if (hubId == Demo.HUB) Demo.sessions(now) else Demo.workSessions(now))
+                .firstOrNull { it.workspace_name == ask.project && it.role == SessionRole.SESSION_ROLE_KEEPER && it.ref?.machine_id == ask.machine_id && it.ref?.env_id == ask.env_id }
             return k?.let { Result.success(it.ref.key()) } ?: Result.failure(IllegalStateException("这个项目没有 Keeper，假 Firelink 不会开新的"))
         }
         val o = open[hubId] ?: return Result.failure(IllegalStateException("这个 Firelink 已经移除了"))

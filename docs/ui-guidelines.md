@@ -75,7 +75,7 @@
 | 静音、取消静音（2026-11-05 晚） | `bell.slash`、`bell` | `NotificationsOff`、`Notifications` |
 | 归档、取消归档 | `archivebox`、`tray.and.arrow.up` | `Archive`、`Unarchive` |
 | 解散队伍 | `person.2.slash` | `GroupOff` |
-| 跟 Keeper 说 | `bubble.left` | （没有图标：写字的按钮；「现在」的「+」直接打开它，用的是 `Add`） |
+| 跟 Keeper 说 | `bubble.left` | 长按菜单里 `ChatBubbleOutline`（2026-11-06）；按钮是写字的，没有图标；「现在」的「+」直接打开它，用的是 `Add` |
 | 首页规则 | `line.3.horizontal.decrease` | `Rule` |
 | 看板（2026-11-06） | `rectangle.split.3x1` | `ViewKanban` |
 | 把卡片移到别的列 | `arrow.right.square` | `AutoMirrored.DriveFileMove` |

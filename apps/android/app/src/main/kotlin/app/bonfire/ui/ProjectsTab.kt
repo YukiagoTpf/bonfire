@@ -46,11 +46,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.items
 import app.bonfire.data.EnvCaps
 import app.bonfire.data.Hubs
+import app.bonfire.data.KeeperFrom
 import app.bonfire.data.KeeperLine
 import app.bonfire.data.ProjectHome
 import app.bonfire.data.groupsOf
+import app.bonfire.data.keeperPlace
+import app.bonfire.data.keeperTargets
 import app.bonfire.data.nowLine
 import app.bonfire.data.parentOf
+import app.bonfire.data.pickTarget
 import app.bonfire.data.teamOf
 import app.bonfire.data.HubState
 import app.bonfire.data.Placed
@@ -213,14 +217,17 @@ fun projectSeed(project: Project, states: List<HubState>, hubId: String? = null,
 }
 
 /**
- * A project's page (docs/layout.md §11.4): where it is, its keeper (or
+ * A project's page (docs/layout.md §11.4): where it is, its keepers (or
  * 跟 Keeper 说), its running leaders with their workers, the solo sessions
  * by attention and, folded, the finished ones (done leaders, archived).
+ * [from]: the machine it was opened from, where 跟 Keeper 说 goes (§11.2);
+ * without one, the project's latest place.
  */
 @Composable
 fun ProjectPage(
     hubs: Hubs, live: List<HubState>, name: String, pins: Pins, onBack: (() -> Unit)?, onOpen: OpenSession,
-    onNewSession: ((NewSessionSeed) -> Unit)?, selected: String?, onAskKeeper: ((String) -> Unit)? = null,
+    onNewSession: ((NewSessionSeed) -> Unit)?, selected: String?, onAskKeeper: ((KeeperFrom) -> Unit)? = null,
+    from: KeeperFrom? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -238,6 +245,14 @@ fun ProjectPage(
     val seed = project?.let { projectSeed(it, states) }
     val home = ProjectHome.of(project?.sessions.orEmpty())
     val all = project?.sessions.orEmpty()
+    // Where 跟 Keeper 说 goes from here: a keeper there is the one; one on another env, machine or hub is not.
+    val askFrom = from ?: KeeperFrom(name)
+    val targets = keeperTargets(states, now).filter { it.project == name }
+    val at = pickTarget(targets, askFrom)
+    val ask = onAskKeeper != null && at?.keeper == null
+    // Where each keeper is, when the project is in more than one place.
+    val spread = all.map { Triple(it.hubId, it.s.ref?.machine_id, it.s.ref?.env_id) }.distinct().size > 1
+    val where: (Placed) -> String? = { k -> keeperPlace(k, states).takeIf { spread } }
     // Leaders whose workers are showing.
     val teams = remember(name) { mutableStateMapOf<String, Boolean>() }
     val open: (Placed) -> Unit = { onOpen(it.hubId, it.key) }
@@ -285,21 +300,21 @@ fun ProjectPage(
                         }
                     }
                 }
-                // Its keeper, or a word to one that starts it (docs/layout.md §11.4).
-                val keeper = home.keeper
-                if (keeper != null) {
+                // Its keepers, or a word to one that starts it (docs/layout.md §11.4).
+                val keepers = home.keepers
+                if (keepers.isNotEmpty()) {
                     item(key = "keeper") {
-                        KeeperPanel(listOf(KeeperLine(keeper, home.leaders.filter { parentOf(all, it)?.id == keeper.id })), now, selected, open,
-                            Modifier.padding(top = Space.m).animateItem())
+                        KeeperPanel(keepers.map { k -> KeeperLine(k, home.leaders.filter { parentOf(all, it)?.id == k.id }) }, now, selected, open,
+                            Modifier.padding(top = Space.m).animateItem(), where = where)
                     }
                 }
-                if ((keeper == null && onAskKeeper != null) || (onNewSession != null && seed != null)) {
+                if (ask || (onNewSession != null && seed != null)) {
                     item(key = "start") {
                         Row(Modifier.padding(top = Space.m, bottom = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            if (keeper == null && onAskKeeper != null) Capsule("跟 Keeper 说", { onAskKeeper(name) }, emphasized = true)
+                            if (ask) Capsule("跟 Keeper 说", { onAskKeeper?.invoke(askFrom) }, emphasized = true)
                             if (onNewSession != null && seed != null) {
-                                Capsule(if (keeper == null && onAskKeeper != null) "自己开一个会话" else "在这个项目里新建会话", { onNewSession(seed) },
-                                    emphasized = keeper != null || onAskKeeper == null)
+                                Capsule(if (ask) "自己开一个会话" else "在这个项目里新建会话", { onNewSession(seed) },
+                                    emphasized = !ask)
                             }
                         }
                     }
@@ -325,7 +340,7 @@ fun ProjectPage(
                     }
                 }
                 if (home.solo.isNotEmpty()) {
-                    item(key = "running") { SectionHeader(if (home.leaders.isEmpty() && keeper == null) "在跑" else "独行", Modifier.animateItem()) }
+                    item(key = "running") { SectionHeader(if (home.leaders.isEmpty() && keepers.isEmpty()) "在跑" else "独行", Modifier.animateItem()) }
                     // Folded by what their host files them under (a plugin's kinds, docs/layout.md §6); a group
                     // with something going opens by itself, until the user folds it.
                     for (g in groupsOf(home.solo) { it.s.group }) {

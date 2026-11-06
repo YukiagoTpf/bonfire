@@ -196,11 +196,12 @@ fun parentOf(sessions: List<Placed>, p: Placed): Placed? =
     p.s.parent?.let { ref -> sessions.firstOrNull { it.hubId == p.hubId && it.key == ref.key() } }
 
 /**
- * The project page (docs/layout.md §11.4): its keeper, running leaders,
+ * The project page (docs/layout.md §11.4): its keepers, running leaders,
  * solo ones by attention, and the finished (done leaders, archived ones).
- * Workers go under their leaders.
+ * Workers go under their leaders. A keeper per hub, machine and env, the
+ * latest first: the same name elsewhere has keepers of its own (§11.2).
  */
-data class ProjectHome(val keeper: Placed?, val leaders: List<Placed>, val solo: List<Placed>, val finished: List<Placed>) {
+data class ProjectHome(val keepers: List<Placed>, val leaders: List<Placed>, val solo: List<Placed>, val finished: List<Placed>) {
     companion object {
         fun of(sessions: List<Placed>): ProjectHome {
             val leaders = sessions.filter { it.leaderRunning }
@@ -209,8 +210,10 @@ data class ProjectHome(val keeper: Placed?, val leaders: List<Placed>, val solo:
                 .sortedWith(compareByDescending<Placed> { maxOf(it.s.done_at_ms, it.s.archived_at_ms, it.s.updated_at_ms) }.thenBy { it.id })
             val solo = sessions.filter { it.isSolo && it.attention != Attention.ATTENTION_ARCHIVED }
                 .sortedWith(compareBy<Placed> { attentionRank(it.attention) }.thenByDescending { orderTime(it) }.thenBy { it.id })
-            val keeper = sessions.filter { it.isKeeper && !it.ended }.maxByOrNull { it.s.updated_at_ms }
-            return ProjectHome(keeper, leaders, solo, finished)
+            val keepers = sessions.filter { it.isKeeper && !it.ended }.groupBy { Triple(it.hubId, it.s.ref?.machine_id, it.s.ref?.env_id) }
+                .map { (_, list) -> list.maxBy { it.s.updated_at_ms } }
+                .sortedWith(compareByDescending<Placed> { it.s.updated_at_ms }.thenBy { it.id })
+            return ProjectHome(keepers, leaders, solo, finished)
         }
     }
 }

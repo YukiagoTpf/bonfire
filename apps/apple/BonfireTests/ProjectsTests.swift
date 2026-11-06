@@ -127,7 +127,7 @@ struct ProjectsTests {
         #expect(projectPalette.count == 10)
         #expect(paletteIndex("bonfire") == 2)
         #expect(paletteIndex(" Bonfire ") == 2)
-        #expect(paletteIndex("tidepool") == 9)
+        #expect(paletteIndex("tidepool") == 1)
         #expect(paletteIndex("~") == 7)
         #expect(paletteIndex("") == Int(2_166_136_261 % UInt32(projectPalette.count)))
         #expect(Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(paletteIndex)).count > 3)

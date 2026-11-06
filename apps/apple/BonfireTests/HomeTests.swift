@@ -58,7 +58,7 @@ struct HomeTests {
     }
 
     @Test func aProjectHasAKeeperAPlace() {
-        func keeper(_ id: String, hub: String = "home", machine: String, env: String = "native", project: String = "tidepool",
+        func keeper(_ id: String, hub: String = "home", machine: String, env: String = "native", project: String = "atlas",
                     at: Int64 = 1, attention: Attention = .quiet) -> HubSession {
             var s = session(id, .idle, at: at, project: project, role: .keeper, attention: attention)
             s.ref.machineID = machine
@@ -77,7 +77,7 @@ struct HomeTests {
         ])
         #expect(home.keepers.map(\.session.ref.sessionID) == ["f", "c", "b", "d", "g"])
         #expect(home.saysPlace(home.keepers[1]) && !home.saysPlace(home.keepers[4]))
-        #expect(HomeTree.projects(home) == ["tidepool", "blog"])
+        #expect(HomeTree.projects(home) == ["atlas", "blog"])
         #expect(home.summary.hasPrefix("5 个 Keeper"))
     }
 

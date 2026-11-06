@@ -560,7 +560,9 @@ func (a *Actions) openTab(ctx context.Context, cwd, workspace string, env map[st
 // types the commands that set what no launch argument could, and sends the
 // first message with its files. Dialogs on the way (folder trust) are
 // answered by the user through their cards. Without a session id up front
-// (Codex), the session is found by its pane.
+// (Codex), the session is found by its pane. It outlives the request, which
+// is answered before the agent is ready, but not the environment: what a
+// stopped one knows of its panes no longer changes.
 func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []string, text string, atts []*pb.Attachment) {
 	ctx, cancel := context.WithTimeout(ctx, firstPromptWait)
 	defer cancel()
@@ -595,6 +597,9 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []
 		select {
 		case <-ctx.Done():
 			a.log.Warn("first prompt dropped: the session never became ready", "session", sid)
+			return
+		case <-a.env.stopped:
+			a.log.Warn("first prompt dropped: the environment stopped", "session", sid)
 			return
 		case <-time.After(time.Second):
 		}

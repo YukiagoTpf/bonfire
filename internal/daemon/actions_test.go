@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
@@ -187,6 +189,26 @@ func TestStartSession(t *testing.T) {
 	r.cfg.Policy.AllowedDirs = []string{"/srv/work"}
 	if _, err := r.act.StartSession(r.ctx, &pb.StartSession{Cwd: "/home/me/proj", Launcher: "claude"}); protocol.CodeOf(err) != protocol.CodeForbidden {
 		t.Fatalf("directory outside policy: %v", err)
+	}
+}
+
+// The first prompt waits for its agent past the request, not past the
+// environment.
+func TestFirstPromptEndsWithTheEnv(t *testing.T) {
+	env := NewEnv("native", newFakeHost(), nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	go env.Run(ctx)
+	act := NewActions(env, &Config{Launchers: DefaultLaunchers()}, nil, "", "hook", nil)
+	done := make(chan struct{})
+	go func() {
+		act.firstPrompt(context.Background(), "claude:s1", "w1:p1", nil, "hi", nil)
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting for an agent after the environment stopped")
 	}
 }
 

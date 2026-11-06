@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -169,6 +170,8 @@ type fakeServer struct {
 	// selfSigned: the hub makes a self-signed certificate when it starts.
 	selfSigned bool
 	clock      time.Time
+	// systemd is the version systemctl reports; 252 by default.
+	systemd string
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -258,6 +261,8 @@ func (f *fakeServer) run(ctx context.Context, c command) (string, error) {
 	switch {
 	case a[0] == "useradd":
 		f.userMade = true
+	case a[0] == "systemctl" && a[1] == "--version":
+		return "systemd " + cmp.Or(f.systemd, "252") + " (252.39-1~deb12u1)\n+PAM +AUDIT +SELINUX\n", nil
 	case a[0] == "systemctl" && a[1] == "is-active":
 		if !f.active {
 			return "", errors.New("exit status 3")
@@ -538,6 +543,25 @@ func TestSetupTunnelNeedsPermission(t *testing.T) {
 	}
 }
 
+func TestSetupTunnelNeedsSystemd248(t *testing.T) {
+	f := newFakeServer(t)
+	f.systemd = "247"
+	_, err := f.setup(setupOptions{yes: true, access: "tunnel"}, "", "cf-secret")
+	if err == nil || !strings.Contains(err.Error(), "needs systemd 248 or newer") || !strings.Contains(err.Error(), "this is systemd 247") {
+		t.Fatalf("%v", err)
+	}
+	if len(f.cf.records) != 0 || len(f.cf.tunnels) != 0 || f.h.exists(defaultConfigPath) {
+		t.Fatal("made things on a systemd too old for the tunnel")
+	}
+	// Direct does not mind.
+	if _, err := f.setup(setupOptions{yes: true, access: "direct"}, "", "cf-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.commands("systemctl --version")) != 0 {
+		t.Error("checked systemd for direct")
+	}
+}
+
 func TestSetupIPFallsBackToSelfSigned(t *testing.T) {
 	f := newFakeServer(t)
 	f.selfSigned = true
@@ -776,7 +800,7 @@ func TestSetupTunnel(t *testing.T) {
 		t.Errorf("tunnel token %o %s", f.mode(tunTokenPath), f.owner(tunTokenPath))
 	}
 	unit := f.read(tunUnitPath)
-	if !strings.Contains(unit, "ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token") ||
+	if !strings.Contains(unit, "ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file %d/tunnel-token") ||
 		!strings.Contains(unit, "LoadCredential=tunnel-token:"+tunTokenPath) || strings.Contains(unit, "tunnel-secret") {
 		t.Errorf("unit:\n%s", unit)
 	}

@@ -21,6 +21,10 @@ import (
 // from a file (--token-file), keeping it off the command line.
 const minCloudflared = "2025.4.0"
 
+// minSystemd is the first systemd with the %d specifier, the directory
+// LoadCredential= puts the tunnel token in (systemd.exec, Credentials).
+const minSystemd = 248
+
 // decideCloudflare asks for the token, the zone and the name, and direct
 // or tunnel when pick says to.
 func (w *wizard) decideCloudflare(ctx context.Context, p *plan, pick bool) error {
@@ -65,7 +69,11 @@ func (w *wizard) decideCloudflare(ctx context.Context, p *plan, pick bool) error
 	}
 
 	if p.access == "tunnel" {
-		// The tunnel permission, before anything is made.
+		// What a tunnel needs, before anything is made: systemd new enough
+		// to hand cloudflared its token, and the token's permission.
+		if err := w.checkSystemd(ctx); err != nil {
+			return err
+		}
 		name := tunnelName(p.host)
 		if p.tunnel, err = c.FindTunnel(ctx, p.zone.Account.ID, name); err != nil {
 			return tunnelPermission(err)
@@ -98,6 +106,25 @@ func (w *wizard) decideCloudflare(ctx context.Context, p *plan, pick bool) error
 	p.bindLow = p.port < 1024
 	return nil
 }
+
+// checkSystemd makes sure systemd can give firelink-tunnel its token
+// as a credential.
+func (w *wizard) checkSystemd(ctx context.Context) error {
+	out, err := w.h.run(ctx, command{args: []string{"systemctl", "--version"}})
+	if err != nil {
+		return err
+	}
+	m := systemdVersionRe.FindStringSubmatch(out)
+	if m == nil {
+		return fmt.Errorf("systemctl --version: no version in %q", strings.TrimSpace(out))
+	}
+	if v, _ := strconv.Atoi(m[1]); v < minSystemd {
+		return fmt.Errorf("Cloudflare Tunnel needs systemd %d or newer to hand cloudflared its token as a credential, and this is systemd %d; reach the hub directly (-access direct), or upgrade the system", minSystemd, v)
+	}
+	return nil
+}
+
+var systemdVersionRe = regexp.MustCompile(`(?m)^systemd (\d+)\b`)
 
 func tunnelPermission(err error) error {
 	if cloudflare.IsForbidden(err) {
@@ -295,7 +322,8 @@ func (w *wizard) provisionTunnel(ctx context.Context, p *plan) error {
 }
 
 // tunnelUnit runs cloudflared for the hub. The token reaches it as a
-// systemd credential, so it is in no command line or unit file.
+// systemd credential, so it is in no command line or unit file; %d is
+// where systemd puts credentials (248 and newer, checkSystemd).
 func tunnelUnit(bin string) string {
 	return `# Cloudflare Tunnel to the Bonfire hub, written by firelink setup
 # (docs/deploy.md §1.2). The tunnel's routes live on Cloudflare; its token
@@ -308,7 +336,7 @@ Wants=network-online.target
 [Service]
 DynamicUser=yes
 LoadCredential=tunnel-token:` + tunTokenPath + `
-ExecStart=` + bin + ` --no-autoupdate tunnel run --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token
+ExecStart=` + bin + ` --no-autoupdate tunnel run --token-file %d/tunnel-token
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

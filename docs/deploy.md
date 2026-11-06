@@ -72,7 +72,10 @@ curl -fsSL https://github.com/YukiagoTpf/bonfire/releases/latest/download/instal
 
 - **IP 证书**：6 天有效，hub 大约 3 天续一次，每次都要用 80（或 443）一小会儿，所以这个端口要一直能从外面连到。`setup` 给 hub 加了绑低端口的权限：`/etc/systemd/system/firelink.service.d/setup-bind.conf`。hub 用 1024 以下的端口时也加这个。详见第 1.5 节。
 - **自签**：配对的码和二维码里带证书指纹，App 只认这张证书。iPhone 上 App 里的更新可能用不了（第 1.5 节），`setup` 会提醒。
-- **cloudflared**：Debian、Ubuntu 用 Cloudflare 的 apt 源（`pkg.cloudflare.com`，跟着 `apt upgrade` 更新）；别的系统从 cloudflared 的 GitHub Release 下载单个程序到 `/usr/local/bin/cloudflared`，不会自己更新，重跑 `setup` 或手动换。要 2025.4.0 以后的版本：tunnel 的 token 存在 `/etc/firelink/tunnel-token`（600，只有 root 能读），经 systemd 的 credential 交给 cloudflared（`--token-file`），不出现在命令行和 unit 文件里。
+- **cloudflared**：Debian、Ubuntu 用 Cloudflare 的 apt 源（`pkg.cloudflare.com`，跟着 `apt upgrade` 更新）；别的系统从 cloudflared 的 GitHub Release 下载单个程序到 `/usr/local/bin/cloudflared`，不会自己更新，重跑 `setup` 或手动换。
+  - GitHub 下载的这个只靠 HTTPS：`setup` 不核校验和、不验签。cloudflared 的 Release 没有单独的校验和文件，各文件的 SHA256 写在 Release 页面的正文里，想核对就手动比 `sha256sum /usr/local/bin/cloudflared`。apt 源的由 apt 用 Cloudflare 的签名钥匙验。
+  - 要 cloudflared 2025.4.0 以后的版本：tunnel 的 token 存在 `/etc/firelink/tunnel-token`（600，只有 root 能读），由 systemd 作为 credential 交给 cloudflared（`LoadCredential=`、`--token-file %d/tunnel-token`），不出现在命令行和 unit 文件里。
+  - 要 systemd 248 以后的版本（`%d` 从 248 起才有）：Debian 12、Ubuntu 22.04 起都够，Debian 11、Ubuntu 20.04 不够。不够时 `setup` 在建任何东西之前报错，直连、IP 证书、局域网照常能用。
 - **DNS 记录冲突**：这个名字上已经有别的记录挡着（比如从直连改成 Tunnel 时原来的 A 记录、反过来的 CNAME），`setup` 先问要不要换掉，默认不换；`-y` 时要加 `-replace-dns` 才换。同一个名字上有两条 A 记录时不动，让你自己删。
 
 问完以后：

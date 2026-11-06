@@ -628,6 +628,13 @@ type DaemonSession struct {
 	// Within the group, what it is filed under in turn: a plugin's second
 	// level ("Helper Bot", "Issue" within a workspace); empty: none.
 	Subgroup string `protobuf:"bytes,22,opt,name=subgroup,proto3" json:"subgroup,omitempty"`
+	// The team place the daemon gave the session's pane when the hub had it
+	// started for a team (StartSession.role, ~/.bonfire/team.json), and the
+	// pane of the session above it (a worker's leader); unset: none. The hub
+	// takes these only to put back a role it lost, never over one it holds
+	// (docs/protocol.md §11.12).
+	TeamRole       SessionRole `protobuf:"varint,23,opt,name=team_role,json=teamRole,proto3,enum=bonfire.v1.SessionRole" json:"team_role,omitempty"`
+	TeamParentPane string      `protobuf:"bytes,24,opt,name=team_parent_pane,json=teamParentPane,proto3" json:"team_parent_pane,omitempty"`
 	// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
 	// the session beyond the host, which a daemon reports otherwise. The
 	// settings as they stand (cost_usd is the total), when it was last seen
@@ -836,6 +843,20 @@ func (x *DaemonSession) GetGroup() string {
 func (x *DaemonSession) GetSubgroup() string {
 	if x != nil {
 		return x.Subgroup
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetTeamRole() SessionRole {
+	if x != nil {
+		return x.TeamRole
+	}
+	return SessionRole_SESSION_ROLE_UNSPECIFIED
+}
+
+func (x *DaemonSession) GetTeamParentPane() string {
+	if x != nil {
+		return x.TeamParentPane
 	}
 	return ""
 }
@@ -3044,7 +3065,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\x8a\b\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xea\b\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -3071,7 +3092,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\vrepo_avatar\x18\x14 \x01(\tR\n" +
 	"repoAvatar\x12\x14\n" +
 	"\x05group\x18\x15 \x01(\tR\x05group\x12\x1a\n" +
-	"\bsubgroup\x18\x16 \x01(\tR\bsubgroup\x123\n" +
+	"\bsubgroup\x18\x16 \x01(\tR\bsubgroup\x124\n" +
+	"\tteam_role\x18\x17 \x01(\x0e2\x17.bonfire.v1.SessionRoleR\bteamRole\x12(\n" +
+	"\x10team_parent_pane\x18\x18 \x01(\tR\x0eteamParentPane\x123\n" +
 	"\bsettings\x182 \x01(\v2\x17.bonfire.v1.SessionMetaR\bsettings\x12\x1c\n" +
 	"\n" +
 	"seen_at_ms\x183 \x01(\x03R\bseenAtMs\x12\x1d\n" +
@@ -3320,16 +3343,16 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*SetupCheck)(nil),          // 42: bonfire.v1.SetupCheck
 	(*Board)(nil),               // 43: bonfire.v1.Board
 	(HostStatus)(0),             // 44: bonfire.v1.HostStatus
-	(*SessionMeta)(nil),         // 45: bonfire.v1.SessionMeta
-	(*Brief)(nil),               // 46: bonfire.v1.Brief
-	(*Item)(nil),                // 47: bonfire.v1.Item
-	(*Interaction)(nil),         // 48: bonfire.v1.Interaction
-	(*ResolvedBy)(nil),          // 49: bonfire.v1.ResolvedBy
-	(*Resolution)(nil),          // 50: bonfire.v1.Resolution
-	(*AgentUsage)(nil),          // 51: bonfire.v1.AgentUsage
-	(*SessionRef)(nil),          // 52: bonfire.v1.SessionRef
-	(*Attachment)(nil),          // 53: bonfire.v1.Attachment
-	(SessionRole)(0),            // 54: bonfire.v1.SessionRole
+	(SessionRole)(0),            // 45: bonfire.v1.SessionRole
+	(*SessionMeta)(nil),         // 46: bonfire.v1.SessionMeta
+	(*Brief)(nil),               // 47: bonfire.v1.Brief
+	(*Item)(nil),                // 48: bonfire.v1.Item
+	(*Interaction)(nil),         // 49: bonfire.v1.Interaction
+	(*ResolvedBy)(nil),          // 50: bonfire.v1.ResolvedBy
+	(*Resolution)(nil),          // 51: bonfire.v1.Resolution
+	(*AgentUsage)(nil),          // 52: bonfire.v1.AgentUsage
+	(*SessionRef)(nil),          // 53: bonfire.v1.SessionRef
+	(*Attachment)(nil),          // 54: bonfire.v1.Attachment
 	(SessionState)(0),           // 55: bonfire.v1.SessionState
 	(*TeamCounts)(nil),          // 56: bonfire.v1.TeamCounts
 }
@@ -3343,50 +3366,51 @@ var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	4,  // 6: bonfire.v1.DaemonWelcome.cursors:type_name -> bonfire.v1.ItemCursor
 	2,  // 7: bonfire.v1.EnvUpdate.env:type_name -> bonfire.v1.EnvInfo
 	44, // 8: bonfire.v1.DaemonSession.host_status:type_name -> bonfire.v1.HostStatus
-	45, // 9: bonfire.v1.DaemonSession.settings:type_name -> bonfire.v1.SessionMeta
-	46, // 10: bonfire.v1.DaemonSession.digest_brief:type_name -> bonfire.v1.Brief
-	7,  // 11: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
-	47, // 12: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
-	45, // 13: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
-	48, // 14: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
-	0,  // 15: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
-	49, // 16: bonfire.v1.InteractionClosed.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	50, // 17: bonfire.v1.InteractionClosed.resolution:type_name -> bonfire.v1.Resolution
-	51, // 18: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
-	38, // 19: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
-	52, // 20: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	47, // 21: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
-	52, // 22: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
-	52, // 23: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
-	53, // 24: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
-	52, // 25: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
-	52, // 26: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
-	52, // 27: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
-	28, // 28: bonfire.v1.TeamRequest.spawn:type_name -> bonfire.v1.TeamSpawn
-	29, // 29: bonfire.v1.TeamRequest.send:type_name -> bonfire.v1.TeamSend
-	30, // 30: bonfire.v1.TeamRequest.status:type_name -> bonfire.v1.TeamStatus
-	31, // 31: bonfire.v1.TeamRequest.wait:type_name -> bonfire.v1.TeamWait
-	32, // 32: bonfire.v1.TeamRequest.answer:type_name -> bonfire.v1.TeamAnswer
-	46, // 33: bonfire.v1.TeamRequest.brief:type_name -> bonfire.v1.Brief
-	33, // 34: bonfire.v1.TeamRequest.escalate:type_name -> bonfire.v1.TeamEscalate
-	34, // 35: bonfire.v1.TeamRequest.done:type_name -> bonfire.v1.TeamDone
-	35, // 36: bonfire.v1.TeamRequest.stop:type_name -> bonfire.v1.TeamStop
-	54, // 37: bonfire.v1.TeamSpawn.role:type_name -> bonfire.v1.SessionRole
-	1,  // 38: bonfire.v1.TeamWait.until:type_name -> bonfire.v1.TeamWaitUntil
-	50, // 39: bonfire.v1.TeamAnswer.resolution:type_name -> bonfire.v1.Resolution
-	53, // 40: bonfire.v1.TeamEscalate.attachments:type_name -> bonfire.v1.Attachment
-	37, // 41: bonfire.v1.TeamReply.members:type_name -> bonfire.v1.TeamMember
-	52, // 42: bonfire.v1.TeamMember.ref:type_name -> bonfire.v1.SessionRef
-	54, // 43: bonfire.v1.TeamMember.role:type_name -> bonfire.v1.SessionRole
-	55, // 44: bonfire.v1.TeamMember.state:type_name -> bonfire.v1.SessionState
-	46, // 45: bonfire.v1.TeamMember.brief:type_name -> bonfire.v1.Brief
-	48, // 46: bonfire.v1.TeamMember.open:type_name -> bonfire.v1.Interaction
-	56, // 47: bonfire.v1.TeamMember.team:type_name -> bonfire.v1.TeamCounts
-	48, // [48:48] is the sub-list for method output_type
-	48, // [48:48] is the sub-list for method input_type
-	48, // [48:48] is the sub-list for extension type_name
-	48, // [48:48] is the sub-list for extension extendee
-	0,  // [0:48] is the sub-list for field type_name
+	45, // 9: bonfire.v1.DaemonSession.team_role:type_name -> bonfire.v1.SessionRole
+	46, // 10: bonfire.v1.DaemonSession.settings:type_name -> bonfire.v1.SessionMeta
+	47, // 11: bonfire.v1.DaemonSession.digest_brief:type_name -> bonfire.v1.Brief
+	7,  // 12: bonfire.v1.SessionsReport.sessions:type_name -> bonfire.v1.DaemonSession
+	48, // 13: bonfire.v1.ItemsReport.items:type_name -> bonfire.v1.Item
+	46, // 14: bonfire.v1.ItemsReport.meta:type_name -> bonfire.v1.SessionMeta
+	49, // 15: bonfire.v1.InteractionOpened.interaction:type_name -> bonfire.v1.Interaction
+	0,  // 16: bonfire.v1.InteractionClosed.reason:type_name -> bonfire.v1.InteractionCloseReason
+	50, // 17: bonfire.v1.InteractionClosed.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	51, // 18: bonfire.v1.InteractionClosed.resolution:type_name -> bonfire.v1.Resolution
+	52, // 19: bonfire.v1.UsageReport.usage:type_name -> bonfire.v1.AgentUsage
+	38, // 20: bonfire.v1.UsageReport.session_accounts:type_name -> bonfire.v1.UsageReport.SessionAccountsEntry
+	53, // 21: bonfire.v1.SourceItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	48, // 22: bonfire.v1.SourceItemsPage.items:type_name -> bonfire.v1.Item
+	53, // 23: bonfire.v1.SourceItemFull.session:type_name -> bonfire.v1.SessionRef
+	53, // 24: bonfire.v1.PutFile.session:type_name -> bonfire.v1.SessionRef
+	54, // 25: bonfire.v1.PutFile.file:type_name -> bonfire.v1.Attachment
+	53, // 26: bonfire.v1.ReadBlob.session:type_name -> bonfire.v1.SessionRef
+	53, // 27: bonfire.v1.WatchLive.session:type_name -> bonfire.v1.SessionRef
+	53, // 28: bonfire.v1.FocusSession.session:type_name -> bonfire.v1.SessionRef
+	28, // 29: bonfire.v1.TeamRequest.spawn:type_name -> bonfire.v1.TeamSpawn
+	29, // 30: bonfire.v1.TeamRequest.send:type_name -> bonfire.v1.TeamSend
+	30, // 31: bonfire.v1.TeamRequest.status:type_name -> bonfire.v1.TeamStatus
+	31, // 32: bonfire.v1.TeamRequest.wait:type_name -> bonfire.v1.TeamWait
+	32, // 33: bonfire.v1.TeamRequest.answer:type_name -> bonfire.v1.TeamAnswer
+	47, // 34: bonfire.v1.TeamRequest.brief:type_name -> bonfire.v1.Brief
+	33, // 35: bonfire.v1.TeamRequest.escalate:type_name -> bonfire.v1.TeamEscalate
+	34, // 36: bonfire.v1.TeamRequest.done:type_name -> bonfire.v1.TeamDone
+	35, // 37: bonfire.v1.TeamRequest.stop:type_name -> bonfire.v1.TeamStop
+	45, // 38: bonfire.v1.TeamSpawn.role:type_name -> bonfire.v1.SessionRole
+	1,  // 39: bonfire.v1.TeamWait.until:type_name -> bonfire.v1.TeamWaitUntil
+	51, // 40: bonfire.v1.TeamAnswer.resolution:type_name -> bonfire.v1.Resolution
+	54, // 41: bonfire.v1.TeamEscalate.attachments:type_name -> bonfire.v1.Attachment
+	37, // 42: bonfire.v1.TeamReply.members:type_name -> bonfire.v1.TeamMember
+	53, // 43: bonfire.v1.TeamMember.ref:type_name -> bonfire.v1.SessionRef
+	45, // 44: bonfire.v1.TeamMember.role:type_name -> bonfire.v1.SessionRole
+	55, // 45: bonfire.v1.TeamMember.state:type_name -> bonfire.v1.SessionState
+	47, // 46: bonfire.v1.TeamMember.brief:type_name -> bonfire.v1.Brief
+	49, // 47: bonfire.v1.TeamMember.open:type_name -> bonfire.v1.Interaction
+	56, // 48: bonfire.v1.TeamMember.team:type_name -> bonfire.v1.TeamCounts
+	49, // [49:49] is the sub-list for method output_type
+	49, // [49:49] is the sub-list for method input_type
+	49, // [49:49] is the sub-list for extension type_name
+	49, // [49:49] is the sub-list for extension extendee
+	0,  // [0:49] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }

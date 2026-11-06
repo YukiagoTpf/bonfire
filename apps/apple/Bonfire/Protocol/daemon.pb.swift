@@ -445,6 +445,21 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
     set {_uniqueStorage()._subgroup = newValue}
   }
 
+  /// The team place the daemon gave the session's pane when the hub had it
+  /// started for a team (StartSession.role, ~/.bonfire/team.json), and the
+  /// pane of the session above it (a worker's leader); unset: none. The hub
+  /// takes these only to put back a role it lost, never over one it holds
+  /// (docs/protocol.md §11.12).
+  public var teamRole: Bonfire_V1_SessionRole {
+    get {_storage._teamRole}
+    set {_uniqueStorage()._teamRole = newValue}
+  }
+
+  public var teamParentPane: String {
+    get {_storage._teamParentPane}
+    set {_uniqueStorage()._teamParentPane = newValue}
+  }
+
   /// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
   /// the session beyond the host, which a daemon reports otherwise. The
   /// settings as they stand (cost_usd is the total), when it was last seen
@@ -1682,7 +1697,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{2}\u{1c}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{4}\u{3}board_column\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{4}\u{3}board_column\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1707,6 +1722,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _repoAvatar: String = String()
     var _group: String = String()
     var _subgroup: String = String()
+    var _teamRole: Bonfire_V1_SessionRole = .unspecified
+    var _teamParentPane: String = String()
     var _settings: Bonfire_V1_SessionMeta? = nil
     var _seenAtMs: Int64 = 0
     var _accountID: String = String()
@@ -1748,6 +1765,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _repoAvatar = source._repoAvatar
       _group = source._group
       _subgroup = source._subgroup
+      _teamRole = source._teamRole
+      _teamParentPane = source._teamParentPane
       _settings = source._settings
       _seenAtMs = source._seenAtMs
       _accountID = source._accountID
@@ -1797,6 +1816,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 20: try { try decoder.decodeSingularStringField(value: &_storage._repoAvatar) }()
         case 21: try { try decoder.decodeSingularStringField(value: &_storage._group) }()
         case 22: try { try decoder.decodeSingularStringField(value: &_storage._subgroup) }()
+        case 23: try { try decoder.decodeSingularEnumField(value: &_storage._teamRole) }()
+        case 24: try { try decoder.decodeSingularStringField(value: &_storage._teamParentPane) }()
         case 50: try { try decoder.decodeSingularMessageField(value: &_storage._settings) }()
         case 51: try { try decoder.decodeSingularInt64Field(value: &_storage._seenAtMs) }()
         case 52: try { try decoder.decodeSingularStringField(value: &_storage._accountID) }()
@@ -1884,6 +1905,12 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       if !_storage._subgroup.isEmpty {
         try visitor.visitSingularStringField(value: _storage._subgroup, fieldNumber: 22)
       }
+      if _storage._teamRole != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._teamRole, fieldNumber: 23)
+      }
+      if !_storage._teamParentPane.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._teamParentPane, fieldNumber: 24)
+      }
       try { if let v = _storage._settings {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 50)
       } }()
@@ -1942,6 +1969,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._repoAvatar != rhs_storage._repoAvatar {return false}
         if _storage._group != rhs_storage._group {return false}
         if _storage._subgroup != rhs_storage._subgroup {return false}
+        if _storage._teamRole != rhs_storage._teamRole {return false}
+        if _storage._teamParentPane != rhs_storage._teamParentPane {return false}
         if _storage._settings != rhs_storage._settings {return false}
         if _storage._seenAtMs != rhs_storage._seenAtMs {return false}
         if _storage._accountID != rhs_storage._accountID {return false}

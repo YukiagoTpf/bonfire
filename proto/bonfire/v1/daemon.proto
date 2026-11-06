@@ -119,6 +119,13 @@ message DaemonSession {
   // Within the group, what it is filed under in turn: a plugin's second
   // level ("Helper Bot", "Issue" within a workspace); empty: none.
   string subgroup = 22;
+  // The team place the daemon gave the session's pane when the hub had it
+  // started for a team (StartSession.role, ~/.bonfire/team.json), and the
+  // pane of the session above it (a worker's leader); unset: none. The hub
+  // takes these only to put back a role it lost, never over one it holds
+  // (docs/protocol.md §11.12).
+  SessionRole team_role = 23;
+  string team_parent_pane = 24;
   // Hub links only (docs/protocol.md §11.7): what the remote hub knows of
   // the session beyond the host, which a daemon reports otherwise. The
   // settings as they stand (cost_usd is the total), when it was last seen

@@ -471,7 +471,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 - 调用者是谁由 daemon 认：Bonfire 启动的进程带 `BONFIRE_LAUNCH`；用户在电脑上自己开的，按调用进程所在的 herdr 窗格（`HERDR_PANE_ID`）认。认不出的不能用 `team`。
 - 只能管自己的后代。Keeper 开 Leader，Leader 开 Worker，Worker 不能再开（本机配置能放开一层）。
-- 本机配置 `[team]`（`internal/daemon/team.go` 的 `TeamConfig`）：`max_workers`（同时最多几个 Worker，默认 6）、`max_workers_per_leader`（默认 4）、`max_spawns_per_day`（一天最多开几个 Leader 和 Worker，默认 40）、`allow_worker_spawn`（Worker 能不能再开 Worker，默认不能；hub 放行 Worker 的 `spawn`，由这里决定）、`disable = true` 整个关掉。Keeper 只受 `disable` 管。
+- 本机配置 `[team]`（`internal/daemon/team.go` 的 `TeamConfig`）：`max_workers`（同时最多几个 Worker，默认 6）、`max_workers_per_leader`（默认 4）、`max_spawns_per_day`（一天最多开几个 Leader 和 Worker；默认 0，不限。用户随开随关，一天开多少都行；防跑飞靠同时在跑的两个上限就够了，2026-11-06 起）、`allow_worker_spawn`（Worker 能不能再开 Worker，默认不能；hub 放行 Worker 的 `spawn`，由这里决定）、`disable = true` 整个关掉。Keeper 只受 `disable` 管。
 - 队伍的会话不问权限（2026-11-06，用户：「Leader 读个文件都开权限卡片」）：daemon 开 Keeper、Leader、Worker 时（`StartSession.role` 有值），不管带来的、继承来的是什么权限模式，都换成这个 agent 不问的那种：
   | agent | 用的模式 |
   | --- | --- |

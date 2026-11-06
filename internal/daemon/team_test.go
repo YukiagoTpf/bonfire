@@ -165,6 +165,12 @@ func TestTeamStateKept(t *testing.T) {
 	if err := s.spawn(now.Add(24*time.Hour), 1); err != nil {
 		t.Fatalf("a new day: %v", err)
 	}
+	// No limit unless one is set: max_spawns_per_day 0 or left out.
+	for range 1000 {
+		if err := s.spawn(now.Add(24*time.Hour), (TeamConfig{}).maxSpawnsPerDay()); err != nil {
+			t.Fatalf("no day's limit by default: %v", err)
+		}
+	}
 	s.prune(s.mark(), func(string) bool { return false })
 	if _, ok := s.pane("w1:p2"); ok || s.launchPane("tok") != "" {
 		t.Fatal("gone panes are forgotten")

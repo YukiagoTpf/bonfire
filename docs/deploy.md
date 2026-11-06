@@ -244,7 +244,7 @@ disable_port_forward = true           # 手机不能经 hub 连这台电脑上�
 disable = false                       # true：不能用 bonfire team，hub 也不能在这里开 Keeper、Leader、Worker
 max_workers = 6                       # 这台电脑上同时最多几个 Worker
 max_workers_per_leader = 4            # 每个 Leader 同时最多几个 Worker
-max_spawns_per_day = 40               # 一天最多开几个 Leader 和 Worker（Keeper 不算）
+max_spawns_per_day = 0                # 一天最多开几个 Leader 和 Worker（Keeper 不算）；0 是不限。随开随关的话一天开多少都行，防跑飞靠上面两个同时在跑的上限
 allow_worker_spawn = false            # Worker 能不能再开 Worker
 ask_permissions = false               # true：Keeper、Leader、Worker 照常问权限；默认不问（Claude bypassPermissions、Codex never + danger-full-access）
 

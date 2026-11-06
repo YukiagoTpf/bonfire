@@ -30,7 +30,8 @@ type TeamConfig struct {
 	MaxWorkers int `toml:"max_workers"`
 	// Workers running at once under one leader; 0: 4.
 	MaxWorkersPerLeader int `toml:"max_workers_per_leader"`
-	// Leaders and workers started here per day; 0: 40.
+	// Leaders and workers started here per day; 0: no limit (max_workers
+	// and max_workers_per_leader keep a team from running away).
 	MaxSpawnsPerDay int `toml:"max_spawns_per_day"`
 	// Let a worker start workers of its own (one more level).
 	AllowWorkerSpawn bool `toml:"allow_worker_spawn"`
@@ -42,7 +43,7 @@ type TeamConfig struct {
 
 func (t TeamConfig) maxWorkers() int          { return orDefault(t.MaxWorkers, 6) }
 func (t TeamConfig) maxWorkersPerLeader() int { return orDefault(t.MaxWorkersPerLeader, 4) }
-func (t TeamConfig) maxSpawnsPerDay() int     { return orDefault(t.MaxSpawnsPerDay, 40) }
+func (t TeamConfig) maxSpawnsPerDay() int     { return max(t.MaxSpawnsPerDay, 0) }
 
 func orDefault(n, def int) int {
 	if n > 0 {
@@ -215,7 +216,8 @@ func (t *teamState) forget(paneID string) {
 	t.saveLocked()
 }
 
-// spawn counts one leader or worker today; it fails past the day's limit.
+// spawn counts one leader or worker today; it fails past the day's limit,
+// if there is one (limit > 0).
 func (t *teamState) spawn(now time.Time, limit int) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -223,7 +225,7 @@ func (t *teamState) spawn(now time.Time, limit int) error {
 	if t.Day != day {
 		t.Day, t.Spawns = day, 0
 	}
-	if t.Spawns >= limit {
+	if limit > 0 && t.Spawns >= limit {
 		return protocol.Errorf(protocol.CodeForbidden, "this machine started %d team agents today, its limit ([team] max_spawns_per_day)", t.Spawns)
 	}
 	t.Spawns++

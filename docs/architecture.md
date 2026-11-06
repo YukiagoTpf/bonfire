@@ -481,9 +481,10 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 理由：卡片要经 Leader、Keeper 一级级往上转，权限卡多了队伍就停着等；Worker 各在自己的 worktree 里干活，合并前 Leader 还要看一遍。
   - 本机配置 `[team] ask_permissions = true` 改回去：照带来的模式开（继承上级、项目上一个会话的）。
   - 只管开的那一下。之后在 App 里改模式照常；用户自己开的会话（`role` 空）不受影响。
+  - 在 App 里结束再恢复的成员也是：hub 照自己记的把角色填回恢复用的 `StartSession`，daemon 照队伍成员开、摆回原位（`protocol.md` 第 11.12 节「队伍里的位置」）。上级 Leader 不在运行的 Worker 开在自己的页签里。
   - 必须写在启动参数里：Claude 只有带 `--permission-mode bypassPermissions`（或 `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions`）启动的，才能进 bypass，开起来以后 `SetPermissionMode` 切不过去。启动配置自己的命令里带了 `--permission-mode`（比如 `auto`），或 Codex 的 `-a`、`-s`，有要的模式时先去掉，命令行上只留一个。
   - Claude 第一次用 bypass 启动会弹「Bypass Permissions mode」确认框，选之前 agent 停在那里（2.1.308 查过：用户设置、本地设置、`--settings`、托管设置里有 `skipDangerousModePermissionPrompt: true` 就不弹）。daemon 给这种会话换一份 hook 设置 `claude-hooks-bypass.json`（hook 一样，多这一个键），经 `--settings` 只给这个进程，不写用户的 `~/.claude`。
-- 角色和上级只由 hub 按队伍关系定：App 发来的 `StartSession` 里的 `role`、`parent_pane_id`、`task_title` hub 清掉再转（`protocol.md` 第 8.3 节）。
+- 角色和上级只由 hub 按队伍关系定：App、串联来的 hub 发来的 `StartSession` 里的 `role`、`parent_pane_id`、`task_title` hub 清掉再转（`protocol.md` 第 8.3 节）；恢复队伍成员时 hub 按自己的记录填回。
   - 队伍开的会话照样走新建会话的检查，所以 `[policy]` 的 `disable_start_session`、`allowed_dirs` 也管它们。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
 
 **Worker 的卡片**（hub 管）：

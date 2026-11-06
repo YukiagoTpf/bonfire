@@ -34,7 +34,7 @@ func TestResumeKeepsTeamPlace(t *testing.T) {
 	r := keeperLeaderWorker(t)
 	c := r.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
 	r.put(t, &pb.DaemonSession{SessionId: "claude:s1", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
-		Title: "tidepool parser rewrite", WorkspaceName: "proj", PaneId: "w1:p2", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
+		Title: "tidepool parser rewrite", WorkspaceName: "proj", TabName: "parser", PaneId: "w1:p2", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
 	waitFor(t, "leader title", func() bool { return r.sum("claude:s1").GetTitle() != "" })
 	for _, id := range []string{"claude:s2", "claude:s1", "claude:k"} {
 		r.ended(t, id)
@@ -53,7 +53,7 @@ func TestResumeKeepsTeamPlace(t *testing.T) {
 		t.Fatalf("worker without its leader %v", st)
 	}
 
-	if st := r.resume(t, c, "claude:s1"); st.Role != pb.SessionRole_SESSION_ROLE_LEADER || st.TaskTitle != "tidepool par" ||
+	if st := r.resume(t, c, "claude:s1"); st.Role != pb.SessionRole_SESSION_ROLE_LEADER || st.TaskTitle != "parser" ||
 		st.ParentPaneId != "" {
 		t.Fatalf("leader %v", st)
 	}

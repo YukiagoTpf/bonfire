@@ -1092,7 +1092,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
 | `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 发来的 `StartSession` 里这三个字段 hub 一律清掉再转。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
@@ -1631,6 +1631,16 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - 同一个窗格换了新会话（`/clear`，旧的 `continued_by` 是新的）：新会话接过旧的角色、上级、`taken_over`；旧的下级、旧的在管的卡片（`handled_by`）改指向新的。旧的留着，已结束，角色不变。
 - daemon 的提示：`DaemonSession.team_role`、`team_parent_pane` 是 daemon 在 `~/.bonfire/team.json` 里给这个窗格记的位置。hub 没有它的角色时照这个补回来；上级没有时也补：Worker 找同一台电脑、同一环境里在 `team_parent_pane` 窗格运行着的会话，Leader 找同一台电脑、同一环境、同一个工作区运行着的 Keeper。hub 自己有角色时不听 daemon 的。补回 Worker 的位置后，它开着、还没人管、也没交给用户的卡片交给 Leader，推出去的通知照常撤掉（`dismiss`）。
 - 推送等一下：卡片所在的会话 hub 还不认识，或者 daemon 说它在队伍里、hub 还定不了谁管（没有角色，或是 Worker、上级找不到或没在运行），「需要你」先等 60 秒再定：那时已经交给 Leader 就不推，否则照推。daemon 没说在队伍里的会话照旧马上推。
+- 恢复（2026-11-06，用户在 App 里结束再恢复 Keeper，权限成了 `auto`）：App 发的 `StartSession` 带 `resume_agent_session_id`，hub 在同一台电脑、同一环境上有这个会话、它有角色，就照 hub 记的填回 `role`、`task_title`、`parent_pane_id`，App 填的照旧不认（`Hub.resumedPlaceLocked`）。daemon 于是照队伍成员开：不问权限的模式、回到它在布局里的位置、`team.json` 记上新窗格。
+  | 角色 | `task_title` | `parent_pane_id` |
+  | --- | --- | --- |
+  | Keeper | `Keeper` | 空 |
+  | Leader | 上次报的页签名，没有就用会话标题，截到 12 个字 | 空；上级 Keeper 不在了也照常，它的卡片照第 5.8 节往上转 |
+  | Worker | 会话标题，截到 12 个字 | 上级 Leader 现在运行的窗格（Leader 恢复过就是新窗格）；Leader 没在运行就空，daemon 把它开在自己的页签里，`team.json` 里没有上级窗格 |
+  - `parent` 照 hub 原来的记录不动。
+  - daemon 那边：恢复不算 `max_spawns_per_day`，也不受 `max_workers`、`max_workers_per_leader` 管（是接回原来的成员）；`[team] disable` 时当普通会话恢复，不报错。Codex、Pi 恢复时不再把队伍说明当首条消息发，Claude 照旧经 `--append-system-prompt` 带。
+  - 旧 daemon 收到上级不在的 Worker（`parent_pane_id` 空）会回 `invalid`，要先发 daemon。
+  - 别的路不丢角色：从某一句重来、`/clear` 都在原来的进程里，权限不变；`/clear` 和会话改 id（`renamed_from`）由 hub 把位置转给新 id；换模型重开走的是上面的恢复。App 的「新对话」开的是新会话，不算队伍成员。
 - 只有 `TakeOver` 改 `taken_over`。用户在 App 里给队伍成员发话（`SendMessage`）不动它的位置。
 
 **队伍自己的话**（2026-11-06，用户：「你们内部通信就行了，不要给我看到」）：

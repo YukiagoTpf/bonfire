@@ -216,10 +216,11 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 // member (resume_agent_session_id) the member's place, from what the hub
 // holds for that session on the same machine and env. The app may not set
 // it (it is cleared before this), but the daemon starts a team member in
-// its place and with the team's permission mode ([team] permission_mode)
-// only when StartSession says its role, so without this a member ended
-// and resumed in the app came back as a plain session. Its task name is a
-// keeper's tab name, else its title now; a worker's parent pane is the
+// its place and in the mode that asks nothing (unless [team]
+// ask_permissions) only when StartSession says its role, so without this a
+// member ended and resumed in the app came back as a plain session. Its
+// task name is a keeper's tab name, a leader's tab name as last reported,
+// else its title now; a worker's parent pane is the
 // one its leader runs in now, none when the leader does not run (the
 // daemon then opens it in a tab of its own). The parent the hub records
 // stays as it is.
@@ -235,6 +236,8 @@ func (h *Hub) resumedPlaceLocked(m *pb.StartSession) {
 	m.Role = s.sum.Role
 	if m.Role == pb.SessionRole_SESSION_ROLE_KEEPER {
 		m.TaskTitle = keeperTitle
+	} else if t := s.sum.TabName; m.Role == pb.SessionRole_SESSION_ROLE_LEADER && t != "" {
+		m.TaskTitle = clipTitle(t, teamTitleMax)
 	} else {
 		m.TaskTitle = clipTitle(sessionTitle(s.sum), teamTitleMax)
 	}

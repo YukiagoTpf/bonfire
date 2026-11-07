@@ -12,6 +12,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
 // Files of a session's directory for "@" in the message box (docs/ui-polish.md U7).
@@ -64,8 +65,10 @@ func (c *fileListCache) get(ctx context.Context, dir string, now time.Time) []st
 func listFiles(ctx context.Context, dir string) []string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "-c", "core.quotepath=off",
-		"ls-files", "--cached", "--others", "--exclude-standard").Output(); err == nil {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "-c", "core.quotepath=off",
+		"ls-files", "--cached", "--others", "--exclude-standard")
+	sysproc.HideWindow(cmd)
+	if out, err := cmd.Output(); err == nil {
 		paths := strings.Split(strings.TrimSpace(string(out)), "\n")
 		if len(paths) > maxListedFiles {
 			paths = paths[:maxListedFiles]

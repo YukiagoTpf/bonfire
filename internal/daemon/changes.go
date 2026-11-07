@@ -12,6 +12,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
 // What a session's directory has changed, as git sees it: the changes
@@ -41,7 +42,9 @@ func gitChanges(ctx context.Context, dir string) (*pb.ChangeList, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	git := func(args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotepath=off"}, args...)...).Output()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotepath=off"}, args...)...)
+		sysproc.HideWindow(cmd)
+		return cmd.Output()
 	}
 	top, err := git("rev-parse", "--show-toplevel")
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
 // The setup check (`bonfire doctor`, docs/protocol.md §5.8): is herdr
@@ -58,7 +59,9 @@ func NewDoctor(socket string, creds *Credentials) *Doctor {
 	return &Doctor{
 		LookPath: findProgram,
 		Output: func(ctx context.Context, path string, args ...string) (string, error) {
-			b, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
+			cmd := exec.CommandContext(ctx, path, args...)
+			sysproc.HideWindow(cmd)
+			b, err := cmd.CombinedOutput()
 			return string(b), err
 		},
 		Ping: func(ctx context.Context) (string, error) {

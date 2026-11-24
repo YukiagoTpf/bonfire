@@ -1,0 +1,171 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+// Option configures an ACP Adapter instance.
+type Option func(*adapterOptions)
+
+type adapterOptions struct {
+	watchdogOverride *time.Duration
+}
+
+// WithWatchdogTimeout overrides the flavor's default silent-turn watchdog duration.
+// Primarily used by tests to exercise the watchdog without waiting tens of minutes.
+func WithWatchdogTimeout(d time.Duration) Option {
+	return func(o *adapterOptions) {
+		o.watchdogOverride = &d
+	}
+}
+
+// Flavor encapsulates all agent-specific differences on top of the shared ACP core.
+type Flavor interface {
+	Kind() runtime.Kind
+	MinVersion() string
+	StaticCaps() runtime.Caps
+	DefaultCommand() []string
+
+	// Process launch & handshake configuration.
+	BuildSpawnSpec(req runtime.OpenReq) runtime.LaunchSpec
+	ClientCapabilities() map[string]any
+	InitMeta() map[string]any
+	SessionMeta(req runtime.OpenReq, initRes initResult) (meta map[string]any, usedAppend bool)
+	CancelMeta() map[string]any
+	RefineCaps(base runtime.Caps, initRes initResult, sessRes sessionSetupResult, usedAppend bool) runtime.Caps
+
+	// Passive discovery (MUST NEVER call Host.Spawn; Host.RunOnce is allowed).
+	PassiveModels(ctx context.Context, host runtime.Host, scope runtime.ProbeScope) ([]runtime.Model, error)
+	PassiveCommands(ctx context.Context, host runtime.Host, scope runtime.ProbeScope) ([]runtime.Command, error)
+	ListSessions(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error)
+	ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error)
+	FilterSessions(sessions []runtime.NativeSession, filter runtime.SessionFilter) []runtime.NativeSession
+
+	// Turn & busy delivery hooks.
+	ValidateTurnInput(in runtime.TurnInput, host runtime.Host, sessionID string) error
+	SendSteer(r *acpRunner, ctx context.Context, in runtime.TurnInput, blocks []any) (*runtime.SendResult, error)
+	SendAfterTurn(r *acpRunner, ctx context.Context, in runtime.TurnInput, blocks []any) (*runtime.SendResult, error)
+
+	// Reconfigure hook: returns (handled, result, err).
+	Reconfigure(r *acpRunner, ctx context.Context, opts runtime.SessionOptions) (bool, *runtime.ReconfigureResult, error)
+
+	// Wire extensions & vendor-specific event normalization.
+	HandleExtRequest(r *acpRunner, id json.RawMessage, method string, params json.RawMessage) bool
+	HandleExtNotification(r *acpRunner, method string, params json.RawMessage) bool
+	HandleToolUpdate(r *acpRunner, sessionID string, u toolCallPayload) bool
+	ExtractPromptUsage(r *acpRunner, res promptResult) *runtime.TurnUsage
+	RespondInteraction(r *acpRunner, ctx context.Context, ix pendingInteraction, res runtime.Resolution) (handled bool, wireBytes []byte, err error)
+	IsKnownNoise(rawType string) bool
+}
+
+// baseFlavor provides shared default implementations for flavors that need no special cases.
+type baseFlavor struct{}
+
+func (baseFlavor) ClientCapabilities() map[string]any {
+	// Never advertise fs or terminal so agents use their own native tools (A-ACP-2).
+	return map[string]any{
+		"elicitation": map[string]any{
+			"form": map[string]any{},
+		},
+	}
+}
+
+func (baseFlavor) InitMeta() map[string]any { return nil }
+
+func (baseFlavor) SessionMeta(_ runtime.OpenReq, _ initResult) (map[string]any, bool) {
+	return nil, false
+}
+
+func (baseFlavor) CancelMeta() map[string]any { return nil }
+
+func (baseFlavor) PassiveModels(_ context.Context, _ runtime.Host, _ runtime.ProbeScope) ([]runtime.Model, error) {
+	return nil, nil
+}
+
+func (baseFlavor) PassiveCommands(_ context.Context, _ runtime.Host, _ runtime.ProbeScope) ([]runtime.Command, error) {
+	return nil, nil
+}
+
+func (baseFlavor) ListSessions(_ context.Context, _ runtime.Host, _ runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	return nil, runtime.ErrUnsupported
+}
+
+func (baseFlavor) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, _, _ string) (*runtime.HistoryBatch, error) {
+	return nil, runtime.ErrUnsupported
+}
+
+func (baseFlavor) FilterSessions(sessions []runtime.NativeSession, filter runtime.SessionFilter) []runtime.NativeSession {
+	if filter.Limit > 0 && len(sessions) > filter.Limit {
+		return sessions[:filter.Limit]
+	}
+	return sessions
+}
+
+func (baseFlavor) ValidateTurnInput(_ runtime.TurnInput, _ runtime.Host, _ string) error {
+	return nil
+}
+
+func (baseFlavor) SendSteer(_ *acpRunner, _ context.Context, _ runtime.TurnInput, _ []any) (*runtime.SendResult, error) {
+	return nil, runtime.ErrUnsupported
+}
+
+func (baseFlavor) SendAfterTurn(_ *acpRunner, _ context.Context, _ runtime.TurnInput, _ []any) (*runtime.SendResult, error) {
+	return nil, runtime.ErrUnsupported
+}
+
+func (baseFlavor) Reconfigure(_ *acpRunner, _ context.Context, _ runtime.SessionOptions) (bool, *runtime.ReconfigureResult, error) {
+	return false, nil, nil
+}
+
+func (baseFlavor) HandleExtRequest(_ *acpRunner, _ json.RawMessage, _ string, _ json.RawMessage) bool {
+	return false
+}
+
+func (baseFlavor) HandleExtNotification(_ *acpRunner, _ string, _ json.RawMessage) bool {
+	return false
+}
+
+func (baseFlavor) HandleToolUpdate(_ *acpRunner, _ string, _ toolCallPayload) bool {
+	return false
+}
+
+func (baseFlavor) ExtractPromptUsage(r *acpRunner, res promptResult) *runtime.TurnUsage {
+	if res.Usage == nil {
+		return nil
+	}
+	u := res.Usage
+	reasoning := u.ThoughtTokens
+	if u.ReasoningTokens > reasoning {
+		reasoning = u.ReasoningTokens
+	}
+	cacheWrite := u.CachedWriteTokens
+	if u.CacheCreation > cacheWrite {
+		cacheWrite = u.CacheCreation
+	}
+	r.mu.Lock()
+	ctxWin := r.contextWindow
+	ctxTok := r.contextTokens
+	r.mu.Unlock()
+	if ctxTok == 0 {
+		ctxTok = u.TotalTokens
+	}
+	return &runtime.TurnUsage{
+		InputTokens:       u.InputTokens,
+		CachedInputTokens: u.CachedReadTokens,
+		CacheWriteTokens:  cacheWrite,
+		OutputTokens:      u.OutputTokens,
+		ReasoningTokens:   reasoning,
+		ContextTokens:     ctxTok,
+		ContextWindow:     ctxWin,
+	}
+}
+
+func (baseFlavor) RespondInteraction(_ *acpRunner, _ context.Context, _ pendingInteraction, _ runtime.Resolution) (bool, []byte, error) {
+	return false, nil, nil
+}
+
+func (baseFlavor) IsKnownNoise(_ string) bool { return false }

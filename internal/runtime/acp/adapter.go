@@ -1,0 +1,389 @@
+package acp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+// Adapter implements runtime.Adapter over the Agent Client Protocol (ACP)
+// parameterized by a Flavor (agy, grok, or generic).
+type Adapter struct {
+	flavor Flavor
+	opts   adapterOptions
+}
+
+func newAdapter(flavor Flavor, opts ...Option) *Adapter {
+	var o adapterOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+	return &Adapter{flavor: flavor, opts: o}
+}
+
+func (a *Adapter) Kind() runtime.Kind { return a.flavor.Kind() }
+func (a *Adapter) MinVersion() string { return a.flavor.MinVersion() }
+
+func (a *Adapter) Caps() runtime.Caps {
+	caps := a.flavor.StaticCaps()
+	if a.opts.watchdogOverride != nil {
+		caps.WatchdogTimeout = *a.opts.watchdogOverride
+	}
+	return caps
+}
+
+// Probe passively checks CLI binary installation and version using Host.RunOnce (never Host.Spawn).
+func (a *Adapter) Probe(ctx context.Context, host runtime.Host, launcher runtime.LauncherConfig) (runtime.ProbeResult, error) {
+	res := runtime.ProbeResult{
+		MinVersion: a.flavor.MinVersion(),
+	}
+	bin := ""
+	if len(launcher.Command) > 0 && launcher.Command[0] != "" {
+		bin = launcher.Command[0]
+	} else if def := a.flavor.DefaultCommand(); len(def) > 0 {
+		bin = def[0]
+	}
+	if bin == "" {
+		res.Notes = []string{"no launcher command configured"}
+		return res, nil
+	}
+	if _, err := host.LookupBinary(bin); err != nil {
+		res.Notes = []string{fmt.Sprintf("binary %q not found on PATH", bin)}
+		return res, nil
+	}
+	res.Found = true
+
+	stdout, stderr, code, err := host.RunOnce(ctx, runtime.LaunchSpec{
+		Argv: []string{bin, "--version"},
+		Env:  maps.Clone(launcher.Env),
+	})
+	if err != nil {
+		res.Notes = []string{fmt.Sprintf("failed to run %s --version: %v", bin, err)}
+		return res, nil
+	}
+	ver := parseSemver(string(stdout))
+	if ver == "" {
+		ver = parseSemver(string(stderr))
+	}
+	res.Version = ver
+	if code != 0 && ver == "" {
+		res.Notes = []string{fmt.Sprintf("%s --version exited with code %d", bin, code)}
+		return res, nil
+	}
+	if res.MinVersion != "" && !versionAtLeast(ver, res.MinVersion) {
+		res.Notes = []string{fmt.Sprintf("version %q is below minimum %s", ver, res.MinVersion)}
+		return res, nil
+	}
+	res.OK = true
+	return res, nil
+}
+
+func (a *Adapter) Models(ctx context.Context, host runtime.Host, scope runtime.ProbeScope) ([]runtime.Model, error) {
+	return a.flavor.PassiveModels(ctx, host, scope)
+}
+
+func (a *Adapter) Commands(ctx context.Context, host runtime.Host, scope runtime.ProbeScope) ([]runtime.Command, error) {
+	return a.flavor.PassiveCommands(ctx, host, scope)
+}
+
+func (a *Adapter) ListSessions(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	if !a.Caps().Import {
+		return nil, runtime.ErrUnsupported
+	}
+	sessions, err := a.flavor.ListSessions(ctx, host, filter)
+	if err != nil {
+		return nil, err
+	}
+	return a.flavor.FilterSessions(sessions, filter), nil
+}
+
+func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+	if !a.Caps().ReadNativeHistory {
+		return nil, runtime.ErrUnsupported
+	}
+	return a.flavor.ReadHistory(ctx, host, ref, historyID, afterCursor)
+}
+
+// FilterSessions exposes the flavor's session filtering rule (e.g. Agy client-side Cwd filtering).
+func (a *Adapter) FilterSessions(sessions []runtime.NativeSession, filter runtime.SessionFilter) []runtime.NativeSession {
+	return a.flavor.FilterSessions(sessions, filter)
+}
+
+// Open starts an ACP agent inside a holder, completes initialize + session/new|resume|load
+// synchronously, and returns a live Runner with effective Caps and Ref populated.
+func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	spec := a.flavor.BuildSpawnSpec(req)
+	if len(spec.Argv) == 0 {
+		return nil, fmt.Errorf("acp(%s): empty launcher command", a.flavor.Kind())
+	}
+
+	spawned, err := host.Spawn(ctx, req.SessionKey, spec)
+	if err != nil {
+		return nil, err
+	}
+	tr := spawned.Transport
+
+	// Track handshake state while reading frames directly from tr.
+	var (
+		lastSeq       uint64
+		lineBuf       []byte
+		stderrLines   []string
+		startupFrames []rpcMessage
+		nextID        int64 = 1
+	)
+
+	failHandshake := func(err error) (runtime.Runner, error) {
+		_ = tr.Terminate(context.Background(), true)
+		if len(stderrLines) > 0 {
+			return nil, fmt.Errorf("%w (stderr: %s)", err, boundString(strings.Join(stderrLines, " | "), 1024))
+		}
+		return nil, err
+	}
+
+	// callSync sends one JSON-RPC request during handshake and waits for its response,
+	// buffering any notifications or incoming messages that arrive in the meantime.
+	callSync := func(method string, params any) (json.RawMessage, error) {
+		id := nextID
+		nextID++
+		idKey := fmt.Sprintf("%d", id)
+		raw, err := marshalRequest(id, method, params)
+		if err != nil {
+			return nil, err
+		}
+		if err := tr.Write(ctx, raw); err != nil {
+			return nil, err
+		}
+		for {
+			// Drain any already-buffered complete lines first.
+			if idx := bytes.IndexByte(lineBuf, '\n'); idx >= 0 {
+				line := bytes.TrimSpace(lineBuf[:idx])
+				lineBuf = lineBuf[idx+1:]
+				if len(line) == 0 {
+					continue
+				}
+				var msg rpcMessage
+				if err := json.Unmarshal(line, &msg); err != nil {
+					continue
+				}
+				if msg.hasID() && msg.Method == "" && msg.idKey() == idKey {
+					if msg.Error != nil {
+						return nil, classifyRPCError(msg.Error)
+					}
+					return msg.Result, nil
+				}
+				startupFrames = append(startupFrames, msg)
+				continue
+			}
+
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case f, ok := <-tr.Frames():
+				if !ok {
+					return nil, fmt.Errorf("acp(%s): transport closed during %s", a.flavor.Kind(), method)
+				}
+				if f.Seq > lastSeq {
+					lastSeq = f.Seq
+				}
+				switch f.Stream {
+				case runtime.StreamStderr:
+					s := strings.TrimSpace(string(f.Data))
+					if s != "" && len(stderrLines) < 32 {
+						stderrLines = append(stderrLines, s)
+					}
+				case runtime.StreamExit:
+					var ep runtime.ExitPayload
+					_ = json.Unmarshal(f.Data, &ep)
+					return nil, fmt.Errorf("acp(%s): process exited during %s (code=%d err=%s)", a.flavor.Kind(), method, ep.ExitCode, ep.Error)
+				case runtime.StreamStdout:
+					lineBuf = append(lineBuf, f.Data...)
+				}
+			}
+		}
+	}
+
+	// 1. initialize
+	initParams := map[string]any{
+		"protocolVersion":    1,
+		"clientCapabilities": a.flavor.ClientCapabilities(),
+		"clientInfo": map[string]any{
+			"name":    "bonfire",
+			"title":   "Bonfire",
+			"version": "0.1.0",
+		},
+	}
+	if meta := a.flavor.InitMeta(); meta != nil {
+		initParams["_meta"] = meta
+	}
+	initRaw, err := callSync("initialize", initParams)
+	if err != nil {
+		return failHandshake(err)
+	}
+	var initRes initResult
+	if err := json.Unmarshal(initRaw, &initRes); err != nil {
+		return failHandshake(fmt.Errorf("acp(%s): decode initialize result: %w", a.flavor.Kind(), err))
+	}
+
+	// Enforce MinVersion when reported in initialize.
+	agentVer := ""
+	if initRes.AgentInfo != nil && initRes.AgentInfo.Version != "" {
+		agentVer = parseSemver(initRes.AgentInfo.Version)
+	} else if v, ok := initRes.Meta["agentVersion"].(string); ok {
+		agentVer = parseSemver(v)
+	}
+	if agentVer != "" && a.flavor.MinVersion() != "" && !versionAtLeast(agentVer, a.flavor.MinVersion()) {
+		return failHandshake(fmt.Errorf("%w: %s version %s < minimum %s", runtime.ErrVersionTooOld, a.flavor.Kind(), agentVer, a.flavor.MinVersion()))
+	}
+
+	// 2. session/new or session/resume / session/load
+	sessMeta, usedAppend := a.flavor.SessionMeta(req, initRes)
+	var sessMethod string
+	sessParams := map[string]any{
+		"cwd":        req.Cwd,
+		"mcpServers": []any{},
+	}
+	if sessMeta != nil {
+		sessParams["_meta"] = sessMeta
+	}
+	if req.ResumeNativeID == "" {
+		sessMethod = "session/new"
+	} else {
+		sc := initRes.AgentCapabilities.sessionCaps()
+		if sc != nil && sc.Resume != nil {
+			sessMethod = "session/resume"
+		} else if initRes.AgentCapabilities.canLoad() {
+			sessMethod = "session/load"
+		} else {
+			return failHandshake(runtime.ErrUnsupported)
+		}
+		sessParams["sessionId"] = req.ResumeNativeID
+	}
+
+	sessRaw, err := callSync(sessMethod, sessParams)
+	if err != nil {
+		return failHandshake(err)
+	}
+	var sessRes sessionSetupResult
+	if len(sessRaw) > 0 {
+		_ = json.Unmarshal(sessRaw, &sessRes)
+	}
+	nativeID := sessRes.SessionID
+	if nativeID == "" {
+		nativeID = req.ResumeNativeID
+	}
+	if nativeID == "" {
+		return failHandshake(fmt.Errorf("acp(%s): %s returned empty sessionId", a.flavor.Kind(), sessMethod))
+	}
+
+	// Ack handshake frames processed so far.
+	if lastSeq > 0 {
+		_ = tr.Ack(lastSeq)
+	}
+
+	effectiveCaps := a.flavor.RefineCaps(a.Caps(), initRes, sessRes, usedAppend)
+	if a.opts.watchdogOverride != nil {
+		effectiveCaps.WatchdogTimeout = *a.opts.watchdogOverride
+	}
+
+	r := newRunner(a.flavor, host, tr, runnerInit{
+		Ref:           runtime.SessionRef{Agent: a.flavor.Kind(), NativeID: nativeID},
+		HolderID:      spawned.HolderID,
+		LastSeq:       lastSeq,
+		NextRPCID:     nextID,
+		Launcher:      req.Launcher,
+		Cwd:           req.Cwd,
+		Caps:          effectiveCaps,
+		InitRes:       initRes,
+		SessRes:       sessRes,
+		StartupFrames: startupFrames,
+		LeftoverBuf:   lineBuf,
+		IsLoadReplay:  sessMethod == "session/load",
+	})
+
+	// Apply requested initial options if they differ from defaults and are supported live.
+	if req.Options.Model != "" || req.Options.Effort != "" || (req.Options.PermissionMode != "" && effectiveCaps.LivePermissionSwitch) {
+		initOpts := runtime.SessionOptions{
+			Model:  req.Options.Model,
+			Effort: req.Options.Effort,
+		}
+		if effectiveCaps.LivePermissionSwitch {
+			initOpts.PermissionMode = req.Options.PermissionMode
+		}
+		if initOpts.Model != "" || initOpts.Effort != "" || initOpts.PermissionMode != "" {
+			if _, err := r.Reconfigure(ctx, initOpts); err != nil && !errors.Is(err, runtime.ErrUnsupported) {
+				_ = r.Close(context.Background(), true)
+				return nil, err
+			}
+		}
+	}
+
+	return r, nil
+}
+
+// Attach reconnects to a surviving holder after daemon restart/update without re-running
+// handshake and without re-emitting events for frames with Seq <= state.LastSeq.
+func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transport, state runtime.RunnerState) (runtime.Runner, error) {
+	if tr == nil {
+		return nil, errors.New("acp: attach requires non-nil transport")
+	}
+	var persisted adapterState
+	if len(state.AdapterState) > 0 {
+		if err := json.Unmarshal(state.AdapterState, &persisted); err != nil {
+			return nil, fmt.Errorf("acp: decode adapter_state: %w", err)
+		}
+	}
+	caps := persisted.EffectiveCaps
+	if !caps.Interrupt && !caps.StreamText && !caps.Approval {
+		caps = a.Caps()
+	}
+	if a.opts.watchdogOverride != nil {
+		caps.WatchdogTimeout = *a.opts.watchdogOverride
+	}
+	nextRPCID := persisted.NextRPCID
+	if nextRPCID < 1 {
+		nextRPCID = 100
+	}
+	r := newAttachedRunner(a.flavor, host, tr, state, persisted, caps, nextRPCID)
+	return r, nil
+}
+
+func classifyRPCError(e *rpcError) error {
+	if e == nil {
+		return nil
+	}
+	lower := strings.ToLower(e.Message)
+	switch {
+	case e.Code == -32000 || strings.Contains(lower, "authentication required") || strings.Contains(lower, "unauthorized"):
+		return fmt.Errorf("%w: %s", runtime.ErrAuthRequired, e.Message)
+	case e.Code == -32002 || strings.Contains(lower, "session not found") || strings.Contains(lower, "path not found"):
+		return fmt.Errorf("%w: %s", runtime.ErrNotFound, e.Message)
+	case e.Code == -32601:
+		return fmt.Errorf("%w: %s", runtime.ErrUnsupported, e.Message)
+	case e.Code == -32602:
+		return fmt.Errorf("%w: %s", runtime.ErrInvalidOption, e.Message)
+	default:
+		return e
+	}
+}
+
+func parseTimeOrZero(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t
+	}
+	return time.Time{}
+}

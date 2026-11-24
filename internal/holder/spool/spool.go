@@ -338,6 +338,26 @@ func (s *Store) Close() error {
 	return errors.Join(syncErr, err)
 }
 
+// OwnsPath reports whether the path still names the file this store opened.
+// Cleanup uses the file identity, not the reusable session path, so an old
+// holder cannot remove a replacement holder's spool.
+func (s *Store) OwnsPath() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return false, errors.New("holder spool is closed")
+	}
+	opened, err := s.file.Stat()
+	if err != nil {
+		return false, err
+	}
+	current, err := os.Stat(s.path)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(opened, current), nil
+}
+
 func (s *Store) Remove() error {
 	if err := s.Close(); err != nil {
 		return err

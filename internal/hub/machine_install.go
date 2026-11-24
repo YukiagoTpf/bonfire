@@ -85,6 +85,7 @@ func (s *server) installScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	builds := map[string]*Release{}
+	holders := map[string]*Release{}
 	if s.hub.releases != nil {
 		for _, p := range DaemonPlatforms {
 			rel, err := s.hub.releases.Latest(p)
@@ -95,11 +96,20 @@ func (s *server) installScript(w http.ResponseWriter, r *http.Request) {
 				builds[p] = rel
 			}
 		}
+		for _, p := range HolderPlatforms {
+			rel, err := s.hub.releases.Latest(p)
+			if err != nil {
+				s.hub.log.Error("reading holder releases failed", "platform", p, "err", err)
+			}
+			if rel != nil {
+				holders[p] = rel
+			}
+		}
 	}
 	addr := *s.hub.address()
-	body := InstallScriptSh(addr, code, builds)
+	body := InstallScriptSh(addr, code, builds, holders)
 	if ps {
-		body = InstallScriptPs1(addr, code, builds)
+		body = InstallScriptPs1(addr, code, builds, holders)
 	}
 	s.hub.log.Info("install script downloaded", "ip", s.clientIP(r), "powershell", ps)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -110,11 +120,19 @@ func (s *server) installScript(w http.ResponseWriter, r *http.Request) {
 // installPackage serves GET /v1/install/{code}/bonfire/{platform}: the
 // newest bonfire for the script to install.
 func (s *server) installPackage(w http.ResponseWriter, r *http.Request) {
+	s.installPackageFrom(w, r, DaemonPlatforms)
+}
+
+func (s *server) installHolderPackage(w http.ResponseWriter, r *http.Request) {
+	s.installPackageFrom(w, r, HolderPlatforms)
+}
+
+func (s *server) installPackageFrom(w http.ResponseWriter, r *http.Request, platforms []string) {
 	if !s.installCode(w, r, r.PathValue("code")) {
 		return
 	}
 	platform := r.PathValue("platform")
-	if !slices.Contains(DaemonPlatforms, platform) || s.hub.releases == nil {
+	if !slices.Contains(platforms, platform) || s.hub.releases == nil {
 		jsonError(w, http.StatusNotFound, "no such build")
 		return
 	}
@@ -149,11 +167,17 @@ func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 
 // InstallScriptSh is the script for macOS and Linux. builds are the newest
 // bonfire releases by platform.
-func InstallScriptSh(a Address, code string, builds map[string]*Release) string {
+func InstallScriptSh(a Address, code string, builds, holders map[string]*Release) string {
 	var cases strings.Builder
 	for _, p := range DaemonPlatforms {
 		if rel := builds[p]; rel != nil && !strings.Contains(p, "windows") {
 			fmt.Fprintf(&cases, "  %s) build=%d; sum=%s ;;\n", p, rel.Build, shQuote(rel.SHA256))
+		}
+	}
+	var holderCases strings.Builder
+	for _, p := range HolderPlatforms {
+		if rel := holders[p]; rel != nil && !strings.Contains(p, "windows") {
+			fmt.Fprintf(&holderCases, "  %s) holder_build=%d; holder_sum=%s ;;\n", p, rel.Build, shQuote(rel.SHA256))
 		}
 	}
 	return fmt.Sprintf(`#!/bin/sh
@@ -189,8 +213,13 @@ case "$(uname -m)" in
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
 platform="bonfire-$os-$arch"
+holder_platform="holder-$os-$arch"
 case "$platform" in
 %s  *) fail "this hub has no bonfire build for $os/$arch; publish one on the hub with firelink release (docs/deploy.md 2.3). The pairing code is not used up." ;;
+esac
+holder_build=
+case "$holder_platform" in
+%s  *) ;;
 esac
 
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t bonfire)
@@ -206,6 +235,17 @@ else
 fi
 [ "$got" = "$sum" ] || fail "checksum mismatch: got $got, want $sum"
 chmod 755 "$tmp/bonfire"
+if [ -n "$holder_build" ]; then
+  say "downloading bonfire-holder build $holder_build for $os/$arch"
+  dl -o "$tmp/$holder_platform" "$HUB/v1/install/$CODE/holder/$holder_platform" || fail "holder download failed"
+  if command -v sha256sum >/dev/null 2>&1; then
+    holder_got=$(sha256sum "$tmp/$holder_platform" | cut -d ' ' -f 1)
+  else
+    holder_got=$(shasum -a 256 "$tmp/$holder_platform" | cut -d ' ' -f 1)
+  fi
+  [ "$holder_got" = "$holder_sum" ] || fail "holder checksum mismatch: got $holder_got, want $holder_sum"
+  chmod 755 "$tmp/$holder_platform"
+fi
 
 if [ -n "$PIN" ]; then
   "$tmp/bonfire" kindle -pin "$PIN" "$HUB" "$CODE"
@@ -214,15 +254,26 @@ else
 fi
 "$tmp/bonfire" install
 "$tmp/bonfire" doctor || say "fix what doctor reports above; the daemon picks it up within the hour, or restart it with bonfire install"
-`, shQuote(a.URL), shQuote(code), shQuote(a.Pin), shQuote(a.KeyPin), cases.String())
+`, shQuote(a.URL), shQuote(code), shQuote(a.Pin), shQuote(a.KeyPin), cases.String(), holderCases.String())
 }
 
 // InstallScriptPs1 is the script for Windows PowerShell.
-func InstallScriptPs1(a Address, code string, builds map[string]*Release) string {
+func InstallScriptPs1(a Address, code string, builds, holders map[string]*Release) string {
 	const p = "bonfire-windows-amd64"
 	build := `throw 'bonfire setup: this hub has no bonfire build for windows/amd64; publish one on the hub with firelink release (docs/deploy.md 2.3). The pairing code is not used up.'`
 	if rel := builds[p]; rel != nil {
 		build = fmt.Sprintf("$Build = %d\n$Sum = %s", rel.Build, psQuote(rel.SHA256))
+	}
+	holder := ""
+	const hp = "holder-windows-amd64"
+	if rel := holders[hp]; rel != nil {
+		holder = fmt.Sprintf(`
+  $Holder = Join-Path $Dir 'holder-windows-amd64.exe'
+  Write-Host "bonfire setup: downloading bonfire-holder build %d for windows/amd64"
+  (New-Object Net.WebClient).DownloadFile("$Hub/v1/install/$Code/holder/%s", $Holder)
+  $HolderGot = (Get-FileHash -Algorithm SHA256 -Path $Holder).Hash.ToLowerInvariant()
+  if ($HolderGot -ne %s) { throw "bonfire setup: holder checksum mismatch: got $HolderGot" }
+`, rel.Build, hp, psQuote(rel.SHA256))
 	}
 	pin := ""
 	if a.Pin != "" {
@@ -248,6 +299,7 @@ try {
   (New-Object Net.WebClient).DownloadFile("$Hub/v1/install/$Code/bonfire/%s", $Exe)
   $Got = (Get-FileHash -Algorithm SHA256 -Path $Exe).Hash.ToLowerInvariant()
   if ($Got -ne $Sum) { throw "bonfire setup: checksum mismatch: got $Got, want $Sum" }
+%s
   if ($Pin) { & $Exe kindle -pin $Pin $Hub $Code } else { & $Exe kindle $Hub $Code }
   if ($LASTEXITCODE -ne 0) { throw 'bonfire setup: pairing failed' }
   & $Exe install
@@ -256,5 +308,5 @@ try {
 } finally {
   Remove-Item -Recurse -Force -Path $Dir -ErrorAction SilentlyContinue
 }
-`, psQuote(a.URL), psQuote(code), psQuote(a.Pin), pin, build, p)
+`, psQuote(a.URL), psQuote(code), psQuote(a.Pin), pin, build, p, holder)
 }

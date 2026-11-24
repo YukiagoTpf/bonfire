@@ -111,6 +111,28 @@ func TestAppendFailureRollsBackBytesAndSequence(t *testing.T) {
 	}
 }
 
+func TestOwnsPathDetectsReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "records.log")
+	store, err := OpenNew(path, DefaultCompactThreshold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if same, err := store.OwnsPath(); err != nil || !same {
+		t.Fatalf("new store owns path = %v, %v", same, err)
+	}
+	replacement := path + ".replacement"
+	if err := os.WriteFile(replacement, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameSpoolFile(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if same, err := store.OwnsPath(); err != nil || same {
+		t.Fatalf("replaced store owns path = %v, %v", same, err)
+	}
+}
+
 func TestAppendDefersSyncUntilAck(t *testing.T) {
 	store, err := OpenNew(filepath.Join(t.TempDir(), "records.log"), DefaultCompactThreshold)
 	if err != nil {

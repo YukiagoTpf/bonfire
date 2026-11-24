@@ -11,7 +11,7 @@
 #     `firelink setup`, which asks a few questions; arguments after
 #     `sh -s --` go to it;
 #   - once set up (/etc/firelink/config.toml is there), it publishes the
-#     release's bonfire builds, replaces the program (the old one stays as
+#     release's bonfire and holder builds, replaces the program (the old one stays as
 #     firelink.old) and restarts the hub.
 #
 # Environment:
@@ -90,8 +90,8 @@ sha256() {
 }
 
 # download fetches the release into DIST and checks every file against
-# SHA256SUMS: the hub for this architecture, every bonfire build (the hub
-# hands them to machines), dist.json, the unit and the config example.
+# SHA256SUMS: the hub for this architecture, every bonfire and holder build
+# (the hub hands them to machines), dist.json, the unit and the config example.
 download() {
 	base=${BONFIRE_DOWNLOAD_URL:-}
 	if [ -z "$base" ] && [ -n "${BONFIRE_VERSION:-}" ]; then
@@ -117,7 +117,7 @@ download() {
 		name=${name#\*}
 		case $name in
 		"" | .* | */* | *[!A-Za-z0-9._-]*) die "SHA256SUMS lists an odd file name: $name" ;;
-		firelink-linux-"$ARCH" | bonfire-* | dist.json | firelink.service | config.example.toml) ;;
+		firelink-linux-"$ARCH" | bonfire-* | holder-* | dist.json | firelink.service | config.example.toml) ;;
 		*) continue ;;
 		esac
 		fetch "$base/$name" "$DIST/$name" || die "could not download $base/$name"
@@ -136,7 +136,7 @@ download() {
 # verify_signature checks SHA256SUMS.sig with OpenSSL 3 or later, the
 # first with ed25519 for raw input. Without it the sha256 check stands
 # alone here; firelink still checks the signature before it publishes
-# the bonfire builds.
+# the bonfire and holder builds.
 verify_signature() {
 	key=${BONFIRE_RELEASE_PUBKEY:-$RELEASE_PUBKEY}
 	v=
@@ -147,7 +147,7 @@ verify_signature() {
 	"OpenSSL "[3-9].* | "OpenSSL "[1-9][0-9].*) ;;
 	*)
 		warn "no OpenSSL 3 or later here, so the downloads were checked against SHA256SUMS only, not its signature."
-		warn "firelink checks the signature before it publishes the bonfire builds. To check firelink itself by hand,"
+		warn "firelink checks the signature before it publishes the bonfire and holder builds. To check firelink itself by hand,"
 		warn "download firelink-linux-$ARCH and run: gh attestation verify firelink-linux-$ARCH -R YukiagoTpf/bonfire"
 		return 0
 		;;
@@ -207,7 +207,7 @@ first_install() {
 upgrade() {
 	say "firelink is set up here ($CONFIG); upgrading."
 	if [ -f "$BIN/firelink" ] && [ "$(sha256 "$BIN/firelink")" = "$(sha256 "$DIST/firelink-linux-$ARCH")" ]; then
-		say "firelink is this release already; publishing its bonfire builds only."
+		say "firelink is this release already; publishing its bonfire and holder builds only."
 		as_firelink "$BIN/firelink" release -config "$CONFIG" "$DIST" ||
 			die "firelink release failed"
 		return 0

@@ -16,7 +16,16 @@ const (
 func Compatible(version int) bool { return version == Version }
 
 func SupportedCapabilities() []string {
-	return []string{"ack", "input", "close_stdin", "terminate"}
+	return []string{"ack", "input", "input_result", "close_stdin", "terminate"}
+}
+
+func HasCapability(capabilities []string, capability string) bool {
+	for _, candidate := range capabilities {
+		if candidate == capability {
+			return true
+		}
+	}
+	return false
 }
 
 type Greeting struct {
@@ -31,13 +40,54 @@ type Greeting struct {
 }
 
 type ClientMessage struct {
-	Type            string `json:"type"`
-	ProtocolVersion int    `json:"protocol_version,omitempty"`
-	LastSeq         uint64 `json:"last_seq,omitempty"`
-	Seq             uint64 `json:"seq,omitempty"`
-	Data            []byte `json:"data,omitempty"`
-	Force           bool   `json:"force,omitempty"`
-	GraceMillis     int64  `json:"grace_ms,omitempty"`
+	Type            string   `json:"type"`
+	ProtocolVersion int      `json:"protocol_version,omitempty"`
+	LastSeq         uint64   `json:"last_seq,omitempty"`
+	Seq             uint64   `json:"seq,omitempty"`
+	Data            []byte   `json:"data,omitempty"`
+	Force           bool     `json:"force,omitempty"`
+	GraceMillis     int64    `json:"grace_ms,omitempty"`
+	WriteID         uint64   `json:"write_id,omitempty"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+}
+
+type WriteAccepted struct {
+	Type    string `json:"type"`
+	WriteID uint64 `json:"write_id"`
+}
+
+// HolderError is the holder's own error, apart from the agent's output. It
+// answers an input the holder refused (WriteID is that input's), or comes
+// on its own: an accepted input that could not be written to the agent's
+// stdin (WriteID is that input's when it came over the same connection,
+// else 0), a refused close_stdin, a message the holder does not know.
+// Those that come on their own reach the attached client, or the next one
+// when none is attached or its connection ends before they are written. A
+// client without input_result gets them as stderr records instead, while
+// the agent runs: nothing follows the exit record.
+type HolderError struct {
+	Type    string `json:"type"`
+	Kind    string `json:"kind"`
+	WriteID uint64 `json:"write_id,omitempty"`
+	Message string `json:"message"`
+}
+
+// HolderError kinds.
+const (
+	// Answers to an input.
+	ErrorInputQueueOverflow = "input_queue_overflow"
+	ErrorStdinClosed        = "stdin_closed"
+	// On their own.
+	ErrorStdinWriteFailed   = "stdin_write_failed"
+	ErrorCloseStdinRejected = "close_stdin_rejected"
+	ErrorUnsupportedMessage = "unsupported_message"
+)
+
+// AnswersInput reports whether a HolderError of this kind is the answer
+// to its input. Only those finish a client's Write; the holder queues an
+// input's write_accepted before any error of another kind about it.
+func AnswersInput(kind string) bool {
+	return kind == ErrorInputQueueOverflow || kind == ErrorStdinClosed
 }
 
 type Record struct {

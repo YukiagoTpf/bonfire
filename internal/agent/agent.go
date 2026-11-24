@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
@@ -46,13 +47,14 @@ type DialogsWhileIdle interface {
 
 // What a phone may ask of an agent's sessions beyond messages and keys,
 // as AgentInfo.actions names it (docs/protocol.md §6.5–6.7).
+// Canonical string values live in internal/protocol/runtimecaps.go.
 const (
-	ActionSendNow           = "queue.send_now"
-	ActionWithdraw          = "queue.withdraw"
-	ActionRewind            = "rewind"
-	ActionRewindCode        = "rewind.code"
-	ActionStopBackground    = "background.stop"
-	ActionStopAllBackground = "background.stop_all"
+	ActionSendNow           = protocol.ActionQueueSendNow
+	ActionWithdraw          = protocol.ActionQueueWithdraw
+	ActionRewind            = protocol.ActionRewind
+	ActionRewindCode        = protocol.ActionRewindCode
+	ActionStopBackground    = protocol.ActionStopBackground
+	ActionStopAllBackground = protocol.ActionStopAllBackground
 )
 
 // Actions lists what a phone may ask of an adapter's sessions.

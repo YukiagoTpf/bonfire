@@ -74,9 +74,13 @@ var (
 type LaunchSpec struct {
 	Argv []string
 	Cwd  string
-	// Env overlays Host's sanitized base environment (which already strips
-	// HERDR_*, CLAUDECODE, CLAUDE_CODE_*, CLAUDE_PID, CLAUDE_EFFORT, PI_SESSION_*
-	// and injects BONFIRE_* identity vars).
+	// Env overlays Host's sanitized base environment, which strips nested-session/terminal
+	// variables (HERDR_*, CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, CLAUDE_CODE_ENTRYPOINT,
+	// CLAUDE_CODE_SESSION_ID, CLAUDE_CODE_CHILD_SESSION, CLAUDE_CODE_MESSAGING_*,
+	// CLAUDE_CODE_SESSION_ATTENDED, CLAUDE_CODE_EXECPATH, CLAUDE_CODE_SSE_PORT, PI_SESSION_*)
+	// while preserving user configuration variables (e.g. CLAUDE_CODE_USE_BEDROCK,
+	// CLAUDE_CODE_GIT_BASH_PATH, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY)
+	// and injects BONFIRE_* identity vars.
 	Env map[string]string
 }
 
@@ -111,7 +115,11 @@ type Transport interface {
 	// CloseStdin signals EOF to the agent's stdin for graceful exit.
 	// Detach must NEVER call CloseStdin.
 	CloseStdin() error
-	// Frames yields sequenced stdout/stderr/exit frames starting after lastAckSeq.
+	// Frames yields sequenced stdout/stderr/exit frames starting after the holder's
+	// last acknowledged sequence number. If the daemon crashed after persisting
+	// RunnerState.LastSeq and before calling Ack, the holder will replay frames
+	// with Seq <= state.LastSeq; Adapter.Attach (or RuntimeEnv) MUST discard those
+	// already-processed frames to avoid emitting duplicate events.
 	// The channel closes once StreamExit is delivered or the transport is detached.
 	Frames() <-chan Frame
 	// Ack tells the holder that frames up to seq have been durably processed,
@@ -214,7 +222,11 @@ type Adapter interface {
 	Open(ctx context.Context, host Host, req OpenReq) (Runner, error)
 
 	// Attach reconnects to a surviving holder after daemon restart/update.
-	// state carries HolderID, LastSeq, and AdapterState; tr replays frames after state.LastSeq.
+	// state carries HolderID, LastSeq, and AdapterState. Because a real holder
+	// only tracks its last Acked sequence number (which may trail state.LastSeq if
+	// the daemon crashed between persisting RunnerState and calling Ack), tr may
+	// replay frames with Seq <= state.LastSeq; the adapter (or RuntimeEnv) MUST
+	// discard frames with Seq <= state.LastSeq without re-emitting duplicate events.
 	Attach(ctx context.Context, host Host, tr Transport, state RunnerState) (Runner, error)
 }
 
@@ -523,11 +535,19 @@ func SanitizeEnv(base, overlay map[string]string) map[string]string {
 }
 
 func strippedEnvVar(k string) bool {
-	if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "CLAUDE_CODE_") || strings.HasPrefix(k, "PI_SESSION_") {
+	if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "CLAUDE_CODE_MESSAGING_") || strings.HasPrefix(k, "PI_SESSION_") {
 		return true
 	}
 	switch k {
-	case "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT":
+	case "CLAUDECODE",
+		"CLAUDE_PID",
+		"CLAUDE_EFFORT",
+		"CLAUDE_CODE_ENTRYPOINT",
+		"CLAUDE_CODE_SESSION_ID",
+		"CLAUDE_CODE_CHILD_SESSION",
+		"CLAUDE_CODE_SESSION_ATTENDED",
+		"CLAUDE_CODE_EXECPATH",
+		"CLAUDE_CODE_SSE_PORT":
 		return true
 	}
 	return false

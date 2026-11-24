@@ -17,7 +17,7 @@ type Event interface {
 
 // EventMeta carries ordering, timing, and subagent attribution common to every Event.
 type EventMeta struct {
-	Seq             uint64    // runner-local monotonic event sequence
+	Seq             uint64 // runner-local monotonic event sequence
 	At              time.Time
 	TurnID          string // native or runner turn id; empty for session-level events
 	ParentToolUseID string // non-empty when emitted by a native subagent
@@ -399,7 +399,7 @@ func (NoticeEvent) runtimeEvent() {}
 // HistoryRewrittenEvent signals either a branch abandon or a full transcript reload.
 type HistoryRewrittenEvent struct {
 	EventMeta
-	FullRewrite bool   // true -> ItemsReport.Rewritten = true (Codex revert); false -> branch cut marker
+	FullRewrite bool // true -> ItemsReport.Rewritten = true (Codex revert); false -> branch cut marker
 	NewHistory  string
 	FromSource  string // for branch cut
 	AtSource    string // for branch cut
@@ -467,7 +467,7 @@ type PermissionOption struct {
 	Kind        PermissionOptionKind // semantic hint for UI styling and legacy proto mapping
 	ScopeNote   string               // human-readable scope explanation
 	Destructive bool
-	NativeData  json.RawMessage      // adapter-private payload preserved across Attach if needed
+	NativeData  json.RawMessage // adapter-private payload preserved across Attach if needed
 }
 
 // PermissionReq asks the user to approve or deny a tool action.
@@ -701,8 +701,9 @@ type RawEvent struct {
 
 func (RawEvent) runtimeEvent() {}
 
-// NewRawEvent constructs a visible RawEvent, truncating oversized payloads to
-// MaxRawPayloadBytes and recording FullSize when truncated.
+// NewRawEvent constructs a visible RawEvent, guaranteeing that the final JSON
+// Payload does not exceed MaxRawPayloadBytes (including any JSON escaping) and
+// recording FullSize whenever the original payload was truncated.
 func NewRawEvent(meta EventMeta, rawType, summary string, payload []byte) RawEvent {
 	ev := RawEvent{
 		EventMeta: meta,
@@ -710,21 +711,54 @@ func NewRawEvent(meta EventMeta, rawType, summary string, payload []byte) RawEve
 		Summary:   summary,
 		Visible:   true,
 	}
-	if len(payload) > MaxRawPayloadBytes {
-		ev.FullSize = uint64(len(payload))
-		cut := MaxRawPayloadBytes
-		for cut > 0 && cut < len(payload) && payload[cut]&0xC0 == 0x80 {
-			cut--
-		}
-		// Keep valid JSON by wrapping the truncated prefix in a string when cutting mid-JSON.
-		wrapped, _ := json.Marshal(string(payload[:cut]))
-		ev.Payload = wrapped
+	if len(payload) == 0 {
 		return ev
 	}
-	if len(payload) > 0 {
+	if len(payload) <= MaxRawPayloadBytes && json.Valid(payload) {
 		cp := make([]byte, len(payload))
 		copy(cp, payload)
 		ev.Payload = cp
+		return ev
+	}
+	wrapped, cut := marshalTruncatedJSONString(payload, MaxRawPayloadBytes)
+	ev.Payload = wrapped
+	if cut < len(payload) {
+		ev.FullSize = uint64(len(payload))
 	}
 	return ev
+}
+
+// marshalTruncatedJSONString marshals the longest valid UTF-8 prefix of raw whose
+// JSON string encoding fits within maxBytes.
+func marshalTruncatedJSONString(raw []byte, maxBytes int) ([]byte, int) {
+	hi := min(len(raw), maxBytes)
+	lo := 0
+	var best []byte
+	bestCut := 0
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		cut := alignUTF8Prefix(raw, mid)
+		b, _ := json.Marshal(string(raw[:cut]))
+		if len(b) <= maxBytes {
+			best = b
+			bestCut = cut
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best == nil {
+		return []byte(`""`), 0
+	}
+	return best, bestCut
+}
+
+func alignUTF8Prefix(b []byte, n int) int {
+	if n >= len(b) {
+		return len(b)
+	}
+	for n > 0 && b[n]&0xC0 == 0x80 {
+		n--
+	}
+	return n
 }

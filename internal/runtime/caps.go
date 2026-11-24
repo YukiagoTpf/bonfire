@@ -31,9 +31,9 @@ type Caps struct {
 	SlashCommands        bool     `json:"slash_commands"`         // advertises/executes protocol slash commands
 
 	// Settings
-	LiveModelSwitch      bool     `json:"live_model_switch"`
-	LiveEffortSwitch     bool     `json:"live_effort_switch"`
-	LivePermissionSwitch bool     `json:"live_permission_switch"`
+	LiveModelSwitch      bool `json:"live_model_switch"`
+	LiveEffortSwitch     bool `json:"live_effort_switch"`
+	LivePermissionSwitch bool `json:"live_permission_switch"`
 	// PermissionModes lists native permission/approval mode names offered by this agent;
 	// empty means no permission mode UI (e.g. Pi).
 	PermissionModes []string `json:"permission_modes,omitempty"`
@@ -55,12 +55,12 @@ type Caps struct {
 	PromptSuggestion bool `json:"prompt_suggestion"`
 
 	// Interactions
-	Approval     bool `json:"approval"`      // PermissionReq with agent-supplied Options
-	Questions    bool `json:"questions"`     // structured AskUserQuestion / requestUserInput
-	Forms        bool `json:"forms"`         // JSON Schema form elicitation (Agy elicitation/create)
-	PlanReview   bool `json:"plan_review"`   // native plan approval gate (Claude ExitPlanMode, Grok _x.ai/exit_plan_mode)
+	Approval     bool `json:"approval"`       // PermissionReq with agent-supplied Options
+	Questions    bool `json:"questions"`      // structured AskUserQuestion / requestUserInput
+	Forms        bool `json:"forms"`          // JSON Schema form elicitation (Agy elicitation/create)
+	PlanReview   bool `json:"plan_review"`    // native plan approval gate (Claude ExitPlanMode, Grok _x.ai/exit_plan_mode)
 	PlanFollowUp bool `json:"plan_follow_up"` // post-plan "Implement this plan?" action button (Codex: switch to default + send)
-	CustomDialog bool `json:"custom_dialog"` // extension-driven select/confirm/input/editor (Pi)
+	CustomDialog bool `json:"custom_dialog"`  // extension-driven select/confirm/input/editor (Pi)
 
 	// Native agent features (redesign §4.5: never hidden or stripped)
 	Subagents       bool `json:"subagents"`        // agent spawns native subagents

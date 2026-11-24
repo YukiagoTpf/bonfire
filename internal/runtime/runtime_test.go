@@ -82,17 +82,27 @@ func TestCapsSupportsWhen(t *testing.T) {
 
 func TestSanitizeEnv(t *testing.T) {
 	base := map[string]string{
-		"PATH":                   "/usr/bin",
-		"ANTHROPIC_BASE_URL":     "https://api.example.com",
-		"OPENAI_API_KEY":         "test-key",
-		"HTTP_PROXY":             "http://127.0.0.1:8080",
-		"HERDR_PANE_ID":          "w1:p1",
-		"HERDR_SOCKET":           "/tmp/herdr.sock",
-		"CLAUDECODE":             "1",
-		"CLAUDE_CODE_ENTRYPOINT": "cli",
-		"CLAUDE_PID":             "1234",
-		"CLAUDE_EFFORT":          "high",
-		"PI_SESSION_ID":          "old",
+		"PATH":                      "/usr/bin",
+		"ANTHROPIC_BASE_URL":        "https://api.example.com",
+		"OPENAI_API_KEY":            "test-key",
+		"HTTP_PROXY":                "http://127.0.0.1:8080",
+		"CLAUDE_CODE_USE_BEDROCK":   "1",
+		"CLAUDE_CODE_GIT_BASH_PATH": "C:\\Program Files\\Git\\bin\\bash.exe",
+		"CLAUDE_CODE_OAUTH_TOKEN":   "tok-example",
+		"CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
+		"HERDR_PANE_ID":                "w1:p1",
+		"HERDR_SOCKET":                 "/tmp/herdr.sock",
+		"CLAUDECODE":                   "1",
+		"CLAUDE_PID":                   "1234",
+		"CLAUDE_EFFORT":                "high",
+		"CLAUDE_CODE_ENTRYPOINT":       "cli",
+		"CLAUDE_CODE_SESSION_ID":       "sess-old",
+		"CLAUDE_CODE_CHILD_SESSION":    "1",
+		"CLAUDE_CODE_MESSAGING_PORT":   "9999",
+		"CLAUDE_CODE_SESSION_ATTENDED": "1",
+		"CLAUDE_CODE_EXECPATH":         "/usr/local/bin/claude",
+		"CLAUDE_CODE_SSE_PORT":         "8888",
+		"PI_SESSION_ID":                "old",
 	}
 	overlay := map[string]string{
 		"BONFIRE_SESSION_ID": "claude:s1",
@@ -100,14 +110,21 @@ func TestSanitizeEnv(t *testing.T) {
 	}
 	got := SanitizeEnv(base, overlay)
 	for _, forbidden := range []string{
-		"HERDR_PANE_ID", "HERDR_SOCKET", "CLAUDECODE",
-		"CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PID", "CLAUDE_EFFORT", "PI_SESSION_ID",
+		"HERDR_PANE_ID", "HERDR_SOCKET", "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT",
+		"CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+		"CLAUDE_CODE_MESSAGING_PORT", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_EXECPATH",
+		"CLAUDE_CODE_SSE_PORT", "PI_SESSION_ID",
 	} {
 		if _, ok := got[forbidden]; ok {
 			t.Errorf("forbidden env %q was not stripped", forbidden)
 		}
 	}
-	for _, kept := range []string{"PATH", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "HTTP_PROXY", "BONFIRE_SESSION_ID", "BONFIRE_ENV_ID"} {
+	for _, kept := range []string{
+		"PATH", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "HTTP_PROXY",
+		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_GIT_BASH_PATH",
+		"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+		"BONFIRE_SESSION_ID", "BONFIRE_ENV_ID",
+	} {
 		if got[kept] == "" {
 			t.Errorf("expected env %q to be preserved", kept)
 		}
@@ -120,13 +137,17 @@ func TestNewRawEventDefaultsVisibleAndTruncates(t *testing.T) {
 		t.Fatalf("unexpected small RawEvent: %+v", small)
 	}
 
-	bigBytes := bytes.Repeat([]byte("a"), MaxRawPayloadBytes+500)
+	// Heavily escaped payload (" and \n double in length when JSON-encoded).
+	bigBytes := bytes.Repeat([]byte("\"\n"), MaxRawPayloadBytes)
 	big := NewRawEvent(EventMeta{Seq: 2}, "acp:huge", "huge", bigBytes)
 	if !big.Visible {
 		t.Fatal("RawEvent must default to Visible=true")
 	}
 	if big.FullSize != uint64(len(bigBytes)) {
 		t.Fatalf("FullSize=%d, want %d", big.FullSize, len(bigBytes))
+	}
+	if len(big.Payload) > MaxRawPayloadBytes {
+		t.Fatalf("escaped Payload len=%d exceeds MaxRawPayloadBytes=%d", len(big.Payload), MaxRawPayloadBytes)
 	}
 	if !json.Valid(big.Payload) {
 		t.Fatal("truncated RawEvent.Payload must still be valid JSON")

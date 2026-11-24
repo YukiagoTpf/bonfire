@@ -203,13 +203,13 @@ func TestEnvOf(t *testing.T) {
 }
 
 type fakeLocalEnv struct {
-	id      string
-	caps    []string
-	ixs     map[string]bool
-	mu      sync.Mutex
-	cursors []*pb.ItemCursor
-	reqs    []*pb.Envelope
-	evs     []*pb.Envelope
+	id       string
+	caps     []string
+	ixs      map[string]bool
+	mu       sync.Mutex
+	cursors  []*pb.ItemCursor
+	reqs     []*pb.Envelope
+	evs      []*pb.Envelope
 	attached bool
 	detached bool
 }
@@ -323,5 +323,17 @@ func TestHubLinkMultiEnvironmentRouting(t *testing.T) {
 	}
 	if got := cursorsForEnv(allCursors, rtEnv, false); len(got) != 1 || got[0].SessionId != "s2" {
 		t.Fatalf("runtime cursors = %v, want [s2]", got)
+	}
+
+	// AddEnv succeeds before Run and fails once Run has started.
+	extra := &fakeLocalEnv{id: "extra"}
+	if err := link.AddEnv(extra); err != nil {
+		t.Fatalf("AddEnv before Run: %v", err)
+	}
+	ctxRun, cancelRun := context.WithCancel(context.Background())
+	cancelRun()
+	_ = link.Run(ctxRun)
+	if err := link.AddEnv(&fakeLocalEnv{id: "late"}); err == nil {
+		t.Fatalf("AddEnv after Run unexpectedly succeeded")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -57,6 +58,8 @@ type interactionOwner interface {
 // served by other processes (WSL, plugins).
 type HubLink struct {
 	creds   *Credentials
+	mu      sync.RWMutex
+	started bool
 	native  Environment
 	extra   []Environment
 	remotes *Remotes
@@ -106,18 +109,27 @@ func newHubLink(creds *Credentials, native Environment, log *slog.Logger) *HubLi
 }
 
 // AddEnv registers an additional in-process environment on this HubLink.
-func (h *HubLink) AddEnv(e Environment) {
+// It must be called before Run; calling it after Run starts returns an error.
+func (h *HubLink) AddEnv(e Environment) error {
 	if e == nil {
-		return
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.started {
+		return errors.New("daemon: AddEnv called after HubLink.Run started")
 	}
 	if h.native == nil {
 		h.native = e
-		return
+		return nil
 	}
 	h.extra = append(h.extra, e)
+	return nil
 }
 
 func (h *HubLink) localEnvs() []Environment {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	out := make([]Environment, 0, 1+len(h.extra))
 	if h.native != nil {
 		out = append(out, h.native)
@@ -135,6 +147,9 @@ var errFatal = errors.New("hub rejected this machine")
 
 // Run connects and reconnects until ctx ends or the hub rejects us.
 func (h *HubLink) Run(ctx context.Context) error {
+	h.mu.Lock()
+	h.started = true
+	h.mu.Unlock()
 	delay := backoffMin
 	for {
 		start := time.Now()
@@ -202,11 +217,11 @@ func (h *HubLink) session(ctx context.Context) error {
 	cursors := welcome.GetCursors()
 	locals := h.localEnvs()
 	attached := make([]Environment, 0, len(locals))
-	for _, env := range locals {
-		if err := env.Attach(ctx, up, cursorsForEnv(cursors, env, env == h.native)); err != nil {
+	for i, env := range locals {
+		if err := env.Attach(ctx, up, cursorsForEnv(cursors, env, i == 0)); err != nil {
 			dctx := context.WithoutCancel(ctx)
-			for i := len(attached) - 1; i >= 0; i-- {
-				attached[i].Detach(dctx)
+			for j := len(attached) - 1; j >= 0; j-- {
+				attached[j].Detach(dctx)
 			}
 			return err
 		}
@@ -327,7 +342,7 @@ func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Enve
 
 // HandleEvent routes the hub's events by environment.
 func (h *HubLink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
-	if ka := ev.GetTerminalKeepalive(); ka != nil && (h.remotes != nil || len(h.extra) > 0) {
+	if ka := ev.GetTerminalKeepalive(); ka != nil && (h.remotes != nil || len(h.localEnvs()) > 1) {
 		// One keepalive lists streams of every environment.
 		byEnv := map[string][]*pb.SessionRef{}
 		for _, ref := range ka.GetSessions() {

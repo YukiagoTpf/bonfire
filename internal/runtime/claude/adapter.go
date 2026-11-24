@@ -262,6 +262,18 @@ func buildArgs(base []string, req runtime.OpenReq, p launchPlan, thinking bool) 
 	return args
 }
 
+// needsLogin recognizes the CLI's sign-in errors on stderr. Wording as printed by Claude
+// Code; the failure itself could not be reproduced through the spike's gateway.
+func needsLogin(stderr string) bool {
+	s := strings.ToLower(stderr)
+	for _, w := range []string{"/login", "invalid api key", "not logged in", "oauth token has expired", "please log in"} {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrHandshake wraps failures before the CLI answered initialize.
 var ErrHandshake = errors.New("claude: handshake failed")
 
@@ -343,6 +355,9 @@ func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.Op
 		tail := strings.TrimSpace(string(r.stderr))
 		r.mu.Unlock()
 		if tail != "" {
+			if needsLogin(tail) {
+				return nil, fmt.Errorf("%w: %w: %v: %s", runtime.ErrAuthRequired, ErrHandshake, err, clip(tail, 2048))
+			}
 			return nil, fmt.Errorf("%w: %v: %s", ErrHandshake, err, clip(tail, 2048))
 		}
 		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)

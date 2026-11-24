@@ -262,7 +262,9 @@ func (r *runner) ensureAutoTurnLocked(at time.Time, prompt, anchor string) []run
 	}
 	id := anchor
 	if id == "" {
-		id = fmt.Sprintf("auto-%d", r.s.AutoSeq)
+		// The holder id makes it unique for the session across processes: a resumed or
+		// reopened session starts counting again, the same holder after Attach does not.
+		id = fmt.Sprintf("auto-%s-%d", r.holderID, r.s.AutoSeq)
 	}
 	r.s.WakeTaskID, r.s.WakeSummary = "", ""
 	t := &turnState{ID: id, Trigger: trig}

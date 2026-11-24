@@ -158,8 +158,10 @@ func TestContractSuite(t *testing.T) {
 			}
 		},
 
+		// A turn whose answer ("红色") arrives after the cut, so restarts are also tested
+		// with a frame split inside a multi-byte character.
 		DaemonRestartAttach: func(t *testing.T) runtimetest.AttachScenario {
-			first, rest := cut(load(t, "basic_turn.jsonl"), func(e runtimetest.RecordingEntry) bool {
+			first, rest := cut(load(t, "image.jsonl"), func(e runtimetest.RecordingEntry) bool {
 				return e.Dir == "in" && strings.Contains(e.Line, `"text_delta"`)
 			})
 			return runtimetest.AttachScenario{

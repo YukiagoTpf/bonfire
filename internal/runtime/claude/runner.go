@@ -560,7 +560,7 @@ func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*
 
 // interruptWait bounds how long Interrupt waits for the turn's result after the CLI
 // acknowledges the interrupt.
-var interruptWait = 10 * time.Second
+var interruptWait = runtime.DefaultInterruptConfirmTimeout
 
 func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
 	if !r.Caps().Interrupt {
@@ -607,6 +607,8 @@ func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	if err != nil {
 		return nil, err
 	}
+	// The turn is now marked as stopped by the user; save that once the CLI has it.
+	r.produce(func() []runtime.Event { return nil })
 	var resp struct {
 		StillQueued []string `json:"still_queued"`
 	}

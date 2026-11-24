@@ -485,3 +485,94 @@ func TestToolResultClosesCard(t *testing.T) {
 		t.Errorf("Respond to a settled card: %v", err)
 	}
 }
+
+// Contract v3.
+
+// Turn ids stay unique within a session across processes: a resumed or reopened session
+// (new holder) and an Attach to the same holder never reuse an earlier id.
+func TestTurnIDsUniqueAcrossProcesses(t *testing.T) {
+	ctx := ctx5(t)
+	ad := newTestAdapter()
+	host := runtimetest.NewFakeHost(t)
+	var trs []*runtimetest.ReplayTransport
+	holders := []string{"holder-a", "holder-b"}
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		sc := manualScenario(nil)
+		trs = append(trs, sc.Transport)
+		return runtime.SpawnResult{Transport: sc.Transport, HolderID: holders[len(trs)-1]}, nil
+	}
+	// The CLI opens a turn by itself with no prompt line (e.g. a scheduled wake-up).
+	selfTurn := func(tr *runtimetest.ReplayTransport, r runtime.Runner) string {
+		tr.PushStdoutLine(initLine)
+		tr.PushStdoutLine(`{"type":"assistant","message":{"id":"msg_` + strings.ReplaceAll(t.Name(), "/", "_") + `","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"tick"}]}}`)
+		tr.PushStdoutLine(resultLine)
+		st := find[runtime.TurnStartedEvent](until[runtime.TurnEndedEvent](t, ctx, r, nil))
+		if len(st) != 1 || !st[0].AgentInitiated {
+			t.Fatalf("self-opened turn %+v", st)
+		}
+		return st[0].TurnID
+	}
+	seen := map[string]bool{}
+	record := func(id string) {
+		if seen[id] {
+			t.Errorf("turn id %q reused", id)
+		}
+		seen[id] = true
+	}
+
+	ra, err := ad.Open(ctx, host, defaultReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(selfTurn(trs[0], ra))
+	cps := find[runtime.CheckpointEvent](until[runtime.CheckpointEvent](t, ctx, ra, nil))
+	st := cps[len(cps)-1].State
+	_ = trs[0].Detach()
+	runtimetest.DrainAll(t, ctx, ra.Events())
+
+	// The daemon restarts and attaches to the same holder.
+	tr1b := trs[0].ResumeFrom(st.LastSeq)
+	t.Cleanup(func() { _ = tr1b.Detach() })
+	rb, err := ad.Attach(ctx, host, tr1b, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(selfTurn(tr1b, rb))
+
+	// The session is resumed in a new process.
+	req := defaultReq()
+	req.ResumeNativeID = fixtureSession
+	rc, err := ad.Open(ctx, host, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = trs[1].Detach() })
+	record(selfTurn(trs[1], rc))
+}
+
+// A sign-in failure during the handshake is reported as ErrAuthRequired.
+func TestHandshakeNeedsLogin(t *testing.T) {
+	ctx := ctx5(t)
+	for _, c := range []struct {
+		stderr string
+		auth   bool
+	}{
+		{"Error: Invalid API key · Please run /login\n", true},
+		{"Not logged in · Please run /login\n", true},
+		{"Error: unknown option '--frobnicate'\n", false},
+	} {
+		tr := runtimetest.NewManualTransport()
+		tr.SetOnWrite(func(_ []byte, tr *runtimetest.ReplayTransport) {
+			tr.PushStderr([]byte(c.stderr))
+			tr.PushExit(1, "")
+		})
+		host := runtimetest.NewFakeHost(t)
+		host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+			return runtime.SpawnResult{Transport: tr, HolderID: "h"}, nil
+		}
+		_, err := newTestAdapter().Open(ctx, host, defaultReq())
+		if !errors.Is(err, ErrHandshake) || errors.Is(err, runtime.ErrAuthRequired) != c.auth {
+			t.Errorf("%q: %v", strings.TrimSpace(c.stderr), err)
+		}
+	}
+}

@@ -46,6 +46,20 @@ func (m rpcMessage) isRequest() bool {
 	return m.Method != "" && len(bytes.TrimSpace(m.ID)) > 0 && string(bytes.TrimSpace(m.ID)) != "null"
 }
 
+func initializeParams() map[string]any {
+	return map[string]any{
+		"clientInfo": map[string]any{
+			"name":    "bonfire",
+			"title":   "Bonfire",
+			"version": "0.0.0",
+		},
+		"capabilities": map[string]any{
+			"experimentalApi":    true,
+			"requestAttestation": false,
+		},
+	}
+}
+
 func marshalLine(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {

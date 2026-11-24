@@ -37,16 +37,29 @@ func (r *runner) loop() {
 }
 
 // frameDone runs only after a frame's bytes have been dispatched or parked in
-// the partial-line buffer. LastSeq advances here, so every event from frames
-// through seq is already on Events(). This is the call site for
-// CheckpointEvent once that type is on this branch (adapter pitfall 13).
+// the partial-line buffer. LastSeq advances here, then a CheckpointEvent is
+// emitted so every event from frames through seq is already on Events().
 // The adapter does not Ack; runtimeenv acks a checkpoint after it is durable.
 func (r *runner) frameDone(seq uint64) {
+	r.emitMu.Lock()
+	if r.eventsClosed {
+		r.emitMu.Unlock()
+		return
+	}
 	r.mu.Lock()
 	if seq > r.lastFrame {
 		r.lastFrame = seq
 	}
+	r.eventSeq++
+	cpSeq := r.eventSeq
+	st := r.snapshotLocked(cpSeq)
 	r.mu.Unlock()
+	ev := runtime.CheckpointEvent{
+		EventMeta: runtime.EventMeta{Seq: cpSeq, At: r.host.Now()},
+		State:     st,
+	}
+	r.events <- ev
+	r.emitMu.Unlock()
 }
 
 func (r *runner) dispatchLines() {
@@ -74,18 +87,18 @@ func (r *runner) detached() {
 	exited := r.exited
 	if !exited {
 		r.exited = true
-		r.closeReason = runtime.CloseCrashed
+		r.closeReason = runtime.CloseDetached
 	}
 	r.mu.Unlock()
 	if exited {
 		return
 	}
-	// Frames closed without StreamExit: the holder connection dropped.
-	r.failPending(fmt.Errorf("%w: holder disconnected", runtime.ErrSessionClosed))
+	// Frames closed without StreamExit. The agent may still be running.
+	// Do not invent tool, interaction, or turn failures.
+	r.failPending(fmt.Errorf("%w: detached", runtime.ErrSessionClosed))
 	r.emit(runtime.SessionClosedEvent{
 		EventMeta: r.meta(""),
-		Reason:    runtime.CloseCrashed,
-		Err:       "holder disconnected",
+		Reason:    runtime.CloseDetached,
 	})
 	r.stop()
 }
@@ -1193,14 +1206,16 @@ func (r *runner) metaEvent(turnID string) runtime.SessionMetaEvent {
 	r.mu.Lock()
 	model, effort := r.model, r.effort
 	perm, sandbox, tier := r.options.PermissionMode, r.options.SandboxMode, r.options.ServiceTier
+	collab := r.explicitCollab
 	r.mu.Unlock()
 	return runtime.SessionMetaEvent{
-		EventMeta:      r.meta(turnID),
-		Model:          model,
-		Effort:         effort,
-		PermissionMode: perm,
-		SandboxMode:    sandbox,
-		ServiceTier:    tier,
+		EventMeta:         r.meta(turnID),
+		Model:             model,
+		Effort:            effort,
+		PermissionMode:    perm,
+		SandboxMode:       sandbox,
+		CollaborationMode: collab,
+		ServiceTier:       tier,
 	}
 }
 
@@ -1277,6 +1292,9 @@ func stampSeq(ev runtime.Event, seq uint64) runtime.Event {
 		e.Seq = seq
 		return e
 	case runtime.QueueEvent:
+		e.Seq = seq
+		return e
+	case runtime.CheckpointEvent:
 		e.Seq = seq
 		return e
 	case runtime.InteractionOpenedEvent:

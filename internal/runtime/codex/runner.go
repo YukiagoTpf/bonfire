@@ -101,7 +101,7 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 	caps := baseCaps()
 	// Questions are only delivered in plan collaboration mode.
 	caps.Questions = false
-	return &runner{
+	r := &runner{
 		host:           host,
 		tr:             tr,
 		holderID:       holderID,
@@ -110,6 +110,7 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		launcher:       req.Launcher,
 		options:        req.Options,
 		effort:         req.Options.Effort,
+		explicitCollab: req.Options.CollaborationMode,
 		nextRPC:        1,
 		userMsgs:       map[string]int{},
 		clientByText:   map[string]string{},
@@ -125,6 +126,11 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		events:         make(chan runtime.Event, 512),
 		done:           make(chan struct{}),
 	}
+	if r.explicitCollab == runtime.CollaborationPlan {
+		r.questionsLive = true
+		r.caps.Questions = true
+	}
+	return r
 }
 
 func (r *runner) Ref() runtime.SessionRef {
@@ -149,8 +155,13 @@ func (r *runner) State() runtime.RunnerState {
 	r.emitMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.snapshotLocked(seq)
+}
+
+// snapshotLocked copies the checkpoint. Caller holds r.mu.
+func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 	st := storedState{
-		NextEventSeq:   seq,
+		NextEventSeq:   eventSeq,
 		NextRPC:        r.nextRPC,
 		PlanPending:    r.planPending,
 		Model:          r.model,
@@ -200,18 +211,11 @@ func (r *runner) State() runtime.RunnerState {
 }
 
 func (r *runner) handshake(ctx context.Context, req runtime.OpenReq) error {
+	if _, err := canonicalCollab(req.Options.CollaborationMode); err != nil {
+		return err
+	}
 	go r.loop()
-	if _, err := r.call(ctx, "initialize", map[string]any{
-		"clientInfo": map[string]any{
-			"name":    "bonfire",
-			"title":   "Bonfire",
-			"version": "0.0.0",
-		},
-		"capabilities": map[string]any{
-			"experimentalApi":    true,
-			"requestAttestation": false,
-		},
-	}); err != nil {
+	if _, err := r.call(ctx, "initialize", initializeParams()); err != nil {
 		return fmt.Errorf("codex initialize: %w%s", err, r.stderrSuffix())
 	}
 	if err := r.notify(ctx, "initialized", nil); err != nil {
@@ -670,11 +674,33 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 	return nil
 }
 
+func canonicalCollab(mode string) (string, error) {
+	switch mode {
+	case "", runtime.CollaborationDefault, runtime.CollaborationPlan:
+		return mode, nil
+	default:
+		return "", fmt.Errorf("%w: collaboration mode %q", runtime.ErrUnsupported, mode)
+	}
+}
+
 func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (*runtime.ReconfigureResult, error) {
+	mode := opts.CollaborationMode
+	if mode != "" {
+		var err error
+		mode, err = canonicalCollab(mode)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if opts.PermissionMode != "" || opts.SandboxMode != "" {
 		if !r.caps.LivePermissionSwitch {
 			return nil, runtime.ErrUnsupported
 		}
+	}
+	if mode != "" {
+		r.mu.Lock()
+		r.applyCollabLocked(mode)
+		r.mu.Unlock()
 	}
 	params := map[string]any{"threadId": r.ref.NativeID}
 	if opts.Model != "" {
@@ -687,7 +713,10 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		params["serviceTier"] = opts.ServiceTier
 	}
 	if len(params) == 1 {
-		return &runtime.ReconfigureResult{Applied: r.options}, nil
+		r.mu.Lock()
+		applied := r.options
+		r.mu.Unlock()
+		return &runtime.ReconfigureResult{Applied: applied, EffectiveNextTurn: opts.CollaborationMode != ""}, nil
 	}
 	// thread/settings/update returns {}. The notification is the applied state.
 	// If it arrives before we record the request, do not overwrite it.
@@ -893,20 +922,21 @@ func (r *runner) replayTurns(ctx context.Context) error {
 	return nil
 }
 
-// SetExplicitCollaboration arms later turn/start calls to send collaborationMode.
-// mode is "plan" or "default". A completed plan item is not this signal:
-// ordinary Send leaves the current mode alone. The runtime contract does not
-// yet carry the mode on SessionOptions; this is the same switch for entering
-// plan mode and for executing a plan.
-func (r *runner) SetExplicitCollaboration(mode string) {
-	switch mode {
-	case "plan", "default", "":
-	default:
-		return
-	}
-	r.mu.Lock()
+// applyCollabLocked stores an explicit plan or default mode. Empty is rejected
+// by the caller. A finished plan item does not call this; ordinary Send leaves
+// the mode alone. SessionOptions.CollaborationMode is the contract switch.
+func (r *runner) applyCollabLocked(mode string) {
 	r.explicitCollab = mode
-	r.mu.Unlock()
+	r.options.CollaborationMode = mode
+	switch mode {
+	case runtime.CollaborationPlan:
+		r.questionsLive = true
+		r.caps.Questions = true
+	case runtime.CollaborationDefault:
+		r.planPending = false
+		r.questionsLive = false
+		r.caps.Questions = false
+	}
 }
 
 func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {

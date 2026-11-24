@@ -325,6 +325,165 @@ func (h *realHost) kill() {
 	_ = proc.Process.Kill()
 }
 
+func (h *realHost) Exec(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(spec.Argv) == 0 {
+		return nil, fmt.Errorf("empty argv")
+	}
+	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
+	cmd.Dir = spec.Cwd
+	cmd.Env = envList(runtime.SanitizeEnv(osEnv(), spec.Env))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	es := &realExec{
+		cmd:    cmd,
+		stdin:  stdin,
+		lines:  make(chan execLine, 64),
+		closed: make(chan struct{}),
+	}
+	go es.drainErr(stderr)
+	go es.readStdout(stdout)
+	go func() { _ = cmd.Wait() }()
+	go func() {
+		select {
+		case <-ctx.Done():
+			es.kill()
+		case <-es.closed:
+		}
+	}()
+	return es, nil
+}
+
+type execLine struct {
+	line []byte
+	err  error
+}
+
+type realExec struct {
+	cmd    *exec.Cmd
+	mu     sync.Mutex
+	stdin  io.WriteCloser
+	lines  chan execLine
+	errBuf bytes.Buffer
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (e *realExec) readStdout(r io.Reader) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	for sc.Scan() {
+		e.emit(execLine{line: append([]byte(nil), sc.Bytes()...)})
+	}
+	err := sc.Err()
+	if err == nil {
+		err = io.EOF
+	}
+	e.emit(execLine{err: err})
+}
+
+func (e *realExec) emit(res execLine) {
+	select {
+	case e.lines <- res:
+	case <-e.closed:
+	}
+}
+
+func (e *realExec) drainErr(r io.Reader) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			e.mu.Lock()
+			if e.errBuf.Len() < 1<<16 {
+				e.errBuf.Write(buf[:n])
+			}
+			e.mu.Unlock()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (e *realExec) Write(ctx context.Context, p []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	w := e.stdin
+	e.mu.Unlock()
+	if w == nil {
+		return fmt.Errorf("stdin closed")
+	}
+	_, err := w.Write(p)
+	return err
+}
+
+func (e *realExec) CloseStdin() error {
+	e.mu.Lock()
+	w := e.stdin
+	e.stdin = nil
+	e.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	return w.Close()
+}
+
+func (e *realExec) ReadLine(ctx context.Context) ([]byte, error) {
+	select {
+	case <-ctx.Done():
+		e.kill()
+		return nil, ctx.Err()
+	case res := <-e.lines:
+		if res.err != nil {
+			return nil, res.err
+		}
+		return res.line, nil
+	}
+}
+
+func (e *realExec) Stderr() []byte {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.errBuf.Len() == 0 {
+		return nil
+	}
+	return append([]byte(nil), e.errBuf.Bytes()...)
+}
+
+func (e *realExec) Close() error {
+	e.kill()
+	return nil
+}
+
+func (e *realExec) kill() {
+	e.once.Do(func() {
+		if e.cmd != nil && e.cmd.Process != nil {
+			_ = syscall.Kill(-e.cmd.Process.Pid, syscall.SIGKILL)
+			_ = e.cmd.Process.Kill()
+		}
+		close(e.closed)
+	})
+}
+
 func (h *realHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byte, []byte, int, error) {
 	if len(spec.Argv) == 0 {
 		return nil, nil, 1, fmt.Errorf("empty argv")

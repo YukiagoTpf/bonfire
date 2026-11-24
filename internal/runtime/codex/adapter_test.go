@@ -277,9 +277,21 @@ func TestPitfalls(t *testing.T) {
 
 	t.Run("explicit collaboration mode is sent", func(t *testing.T) {
 		ctx := context.Background()
-		for _, mode := range []string{"default", "plan"} {
+		for _, mode := range []string{runtime.CollaborationDefault, runtime.CollaborationPlan} {
 			_, r, tr, transport := openScript(t, ctx, nil)
-			r.(*runner).SetExplicitCollaboration(mode)
+			res, err := r.Reconfigure(ctx, runtime.SessionOptions{CollaborationMode: mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res == nil || !res.EffectiveNextTurn || res.Applied.CollaborationMode != mode {
+				t.Fatalf("reconfigure = %+v", res)
+			}
+			if mode == runtime.CollaborationPlan && !r.Caps().Questions {
+				t.Fatal("plan mode did not enable questions")
+			}
+			if mode == runtime.CollaborationDefault && r.Caps().Questions {
+				t.Fatal("default mode left questions enabled")
+			}
 			transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
 				if strings.Contains(string(p), "turn/start") {
 					tr.PushStdoutLine(`{"id":3,"result":{"turn":{"id":"turn-2","status":"completed"}}}`)
@@ -297,6 +309,31 @@ func TestPitfalls(t *testing.T) {
 			if !found {
 				t.Fatalf("mode %s was not sent: %v", mode, tr.WriteLines())
 			}
+		}
+	})
+
+	t.Run("unknown collaboration mode writes nothing", func(t *testing.T) {
+		ctx := context.Background()
+		_, r, tr, _ := openScript(t, ctx, nil)
+		before := len(tr.WriteLines())
+		_, err := r.Reconfigure(ctx, runtime.SessionOptions{CollaborationMode: "execute"})
+		if !errors.Is(err, runtime.ErrUnsupported) {
+			t.Fatalf("err = %v", err)
+		}
+		if len(tr.WriteLines()) != before {
+			t.Fatalf("unsupported mode wrote %v", tr.WriteLines()[before:])
+		}
+		host := runtimetest.NewFakeHost(t)
+		_, err = New().Open(ctx, host, runtime.OpenReq{
+			SessionKey: "s",
+			Cwd:        "/home/me/project",
+			Options:    runtime.SessionOptions{CollaborationMode: "execute"},
+		})
+		if !errors.Is(err, runtime.ErrUnsupported) {
+			t.Fatalf("open err = %v", err)
+		}
+		if host.SpawnCount() != 0 {
+			t.Fatalf("unsupported mode spawned %d", host.SpawnCount())
 		}
 	})
 

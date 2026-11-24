@@ -16,9 +16,9 @@ func baseCaps() runtime.Caps {
 	return runtime.Caps{
 		Resume: true,
 		Import: true,
-		// ReadHistory does not normalize rollout files. Live rewind reloads
-		// items with thread/turns/list. Passive history waits for Host.Exec.
-		ReadNativeHistory: false,
+		// ReadHistory opens a short app-server with Host.Exec and reads
+		// thread/turns/list. It does not normalize rollout files.
+		ReadNativeHistory: true,
 		Fork:              true,
 		IdleRelease:       true,
 

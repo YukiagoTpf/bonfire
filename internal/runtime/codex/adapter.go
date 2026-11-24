@@ -76,9 +76,24 @@ func (a *Adapter) Commands(context.Context, runtime.Host, runtime.ProbeScope) ([
 	return nil, nil
 }
 
-// ListSessions reads persisted rollout filenames under $CODEX_HOME/sessions.
-// It does not start app-server (plugin/list on startup can hang).
-func (a *Adapter) ListSessions(_ context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+// ListSessions asks app-server thread/list over a short Host.Exec.
+// If that process cannot be started, it falls back to rollout filenames
+// under $CODEX_HOME/sessions. It never calls plugin/list.
+func (a *Adapter) ListSessions(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	got, err := listSessionsExec(ctx, host, filter)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return listSessionsFiles(host, filter)
+	}
+	return got, nil
+}
+
+func listSessionsFiles(host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -114,14 +129,24 @@ func (a *Adapter) ListSessions(_ context.Context, host runtime.Host, filter runt
 	return out, nil
 }
 
-// ReadHistory is not implemented. Rollout JSONL is not app-server events, and
-// passive thread/turns/list needs Host.Exec. Live rewind reloads items itself.
-func (a *Adapter) ReadHistory(context.Context, runtime.Host, runtime.SessionRef, string, string) (*runtime.HistoryBatch, error) {
-	return nil, runtime.ErrUnsupported
+// ReadHistory loads one page of thread/turns/list through Host.Exec.
+// An empty thread id returns an empty batch. Rollout files are not a transcript.
+func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+	id := ref.NativeID
+	if id == "" {
+		id = historyID
+	}
+	if id == "" {
+		return &runtime.HistoryBatch{}, nil
+	}
+	return readHistoryExec(ctx, host, id, afterCursor)
 }
 
 // Open starts app-server, completes initialize, and starts or resumes one persistent thread.
 func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	if _, err := canonicalCollab(req.Options.CollaborationMode); err != nil {
+		return nil, err
+	}
 	spawn, err := host.Spawn(ctx, req.SessionKey, runtime.LaunchSpec{
 		Argv: launchArgv(req.Launcher.Command),
 		Cwd:  req.Cwd,

@@ -249,7 +249,7 @@ func TestAgyContractSuite(t *testing.T) {
 					return ok && td.Delta == "part1-"
 				},
 				PushSecondHalf: func(tr *runtimetest.ReplayTransport) {
-					tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"part2"}}}}`)
+					tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"part2 你好"}}}}`)
 					tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 				},
 			}
@@ -523,7 +523,7 @@ func TestGrokContractSuite(t *testing.T) {
 					return ok && td.Delta == "g1-"
 				},
 				PushSecondHalf: func(tr *runtimetest.ReplayTransport) {
-					tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"g2"}}}}`)
+					tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"g2 你好"}}}}`)
 					tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 				},
 			}
@@ -685,7 +685,7 @@ func TestGenericContractSuite(t *testing.T) {
 					return ok && td.Delta == "gen1-"
 				},
 				PushSecondHalf: func(tr *runtimetest.ReplayTransport) {
-					tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"gen2"}}}}`)
+					tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"gen2 你好"}}}}`)
 					tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 				},
 			}

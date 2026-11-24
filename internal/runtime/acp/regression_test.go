@@ -2488,6 +2488,112 @@ func TestRev3HandleExitDiscardsQueuedItems(t *testing.T) {
 	}
 }
 
+func TestContractV3TurnIDUniqueAcrossResumeAndAttach(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ad := NewGrokAdapter()
+	seen := map[string]bool{}
+
+	// Process 1: run Turn 1, then Attach from checkpoint and run Turn 2.
+	tr1 := handshakeEntries(grokInitResp, grokNewResp)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr1, HolderID: "h-same"}, nil
+	}
+	r1, err := ad.Open(ctx, host, runtime.OpenReq{SessionKey: "s-tid", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r1.Send(ctx, runtime.TurnInput{Text: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	tr1.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs1 := runtimetest.CollectUntil(t, ctx, r1.Events(), func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.TurnEndedEvent)
+		return ok
+	})
+	evs1 = append(evs1, collectForWindow(r1.Events(), 50*time.Millisecond)...)
+	for _, ev := range evs1 {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+			if seen[ts.TurnID] {
+				t.Fatalf("duplicate TurnID %q in process 1", ts.TurnID)
+			}
+			seen[ts.TurnID] = true
+		}
+	}
+	st, ok := lastCheckpoint(t, evs1)
+	if !ok {
+		t.Fatal("missing checkpoint after turn 1")
+	}
+	_ = tr1.Detach()
+	for range r1.Events() {
+	}
+
+	// Daemon restart -> Attach to surviving holder -> Turn 2 must have a distinct TurnID.
+	tr1b := tr1.ResumeFrom(st.LastSeq)
+	r1b, err := ad.Attach(ctx, host, tr1b, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r1b.Send(ctx, runtime.TurnInput{Text: "t2"}); err != nil {
+		t.Fatal(err)
+	}
+	tr1b.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`)
+	evs2 := runtimetest.CollectUntil(t, ctx, r1b.Events(), func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.TurnEndedEvent)
+		return ok
+	})
+	for _, ev := range evs2 {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+			if seen[ts.TurnID] {
+				t.Fatalf("duplicate TurnID %q after Attach", ts.TurnID)
+			}
+			seen[ts.TurnID] = true
+		}
+	}
+	_ = tr1b.Detach()
+
+	// Process 2: Open(ResumeNativeID) in a NEW holder process -> Turn 3 must NOT collide.
+	tr2 := runtimetest.NewReplayTransport(
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
+		runtimetest.RecordingEntry{Dir: "in", Line: grokInitResp},
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/resume"}`},
+		runtimetest.RecordingEntry{Dir: "in", Line: grokNewResp},
+	)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr2, HolderID: "h-resumed-2"}, nil
+	}
+	r2, err := ad.Open(ctx, host, runtime.OpenReq{
+		SessionKey:     "s-tid",
+		Cwd:            "/home/me/proj",
+		ResumeNativeID: gsid,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr2.Detach()
+	if _, err := r2.Send(ctx, runtime.TurnInput{Text: "t3"}); err != nil {
+		t.Fatal(err)
+	}
+	tr2.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs3 := runtimetest.CollectUntil(t, ctx, r2.Events(), func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.TurnEndedEvent)
+		return ok
+	})
+	for _, ev := range evs3 {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+			if seen[ts.TurnID] {
+				t.Fatalf("TurnID %q collided across resumed process!", ts.TurnID)
+			}
+			seen[ts.TurnID] = true
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("expected 3 unique TurnIDs across process 1 + attach + resumed process 2, got %d (%v)", len(seen), seen)
+	}
+}
+
 func TestRev2InterjectionMessagesCarryClientMsgID(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

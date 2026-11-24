@@ -3,7 +3,9 @@ package acp
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -130,12 +132,15 @@ type adapterState struct {
 	CurrentMode               string                            `json:"current_mode,omitempty"`
 	ContextWindow             uint64                            `json:"context_window,omitempty"`
 	ContextTokens             uint64                            `json:"context_tokens,omitempty"`
-	Models                    []runtime.Model                   `json:"models,omitempty"`
-	Commands                  []runtime.Command                 `json:"commands,omitempty"`
 	ConfigOptions             []configOption                    `json:"config_options,omitempty"`
 	ToolOutSeen               map[string]string                 `json:"tool_out_seen,omitempty"`
 	LastSubagentToolID        string                            `json:"last_subagent_tool_id,omitempty"`
+	RunID                     string                            `json:"run_id,omitempty"`
 	TurnCounter               uint64                            `json:"turn_counter,omitempty"`
+	Exited                    bool                              `json:"exited,omitempty"`
+	CloseReason               runtime.CloseReason               `json:"close_reason,omitempty"`
+	ExitCode                  int                               `json:"exit_code,omitempty"`
+	ExitErr                   string                            `json:"exit_err,omitempty"`
 }
 
 type runnerInit struct {
@@ -183,6 +188,7 @@ type acpRunner struct {
 	inFrame                   bool
 	committedState            runtime.RunnerState
 	rpcIDSeq                  int64
+	runID                     string
 	turnCounter               uint64
 	inTurn                    bool
 	turnExpectsRPC            bool
@@ -231,8 +237,32 @@ type acpRunner struct {
 	closing                   bool
 	forceClosing              bool
 	closed                    bool
+	exited                    bool
+	closeReason               runtime.CloseReason
+	exitCode                  int
+	exitErr                   string
 	stopClosed                bool
 	watchdogCancel            chan struct{}
+}
+
+func newRunID() string {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("%x", time.Now().UnixNano())
+}
+
+func (r *acpRunner) nextTurnIDLocked() string {
+	r.turnCounter++
+	prefix := r.holderID
+	if prefix == "" {
+		if r.runID == "" {
+			r.runID = newRunID()
+		}
+		prefix = r.runID
+	}
+	return fmt.Sprintf("turn-%s-%d", prefix, r.turnCounter)
 }
 
 func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runnerInit) *acpRunner {
@@ -258,6 +288,7 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 		lineBuf:                append([]byte(nil), init.LeftoverBuf...),
 		inFrame:                startInFrame,
 		rpcIDSeq:               init.NextRPCID - 1,
+		runID:                  newRunID(),
 		completedNativePrompts: map[string]completedNativeOutcome{},
 		completedQueuedRPCs:    map[int64]completedRPCOutcome{},
 		supersededRPCIDs:       map[int64]bool{},
@@ -301,6 +332,10 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 }
 
 func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, state runtime.RunnerState, p adapterState, caps runtime.Caps, nextRPCID int64) *acpRunner {
+	runID := p.RunID
+	if runID == "" {
+		runID = newRunID()
+	}
 	r := &acpRunner{
 		flavor:                    flavor,
 		host:                      host,
@@ -316,7 +351,12 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		lineBuf:                   append([]byte(nil), p.LineBuf...),
 		committedState:            cloneRunnerState(state),
 		rpcIDSeq:                  nextRPCID - 1,
+		runID:                     runID,
 		turnCounter:               p.TurnCounter,
+		exited:                    p.Exited,
+		closeReason:               p.CloseReason,
+		exitCode:                  p.ExitCode,
+		exitErr:                   p.ExitErr,
 		inTurn:                    p.InTurn,
 		turnExpectsRPC:            p.TurnExpectsRPC,
 		activeTurnID:              p.ActiveTurnID,
@@ -356,8 +396,6 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		currentMode:               p.CurrentMode,
 		contextWindow:             p.ContextWindow,
 		contextTokens:             p.ContextTokens,
-		models:                    append([]runtime.Model(nil), p.Models...),
-		commands:                  append([]runtime.Command(nil), p.Commands...),
 		configOptions:             append([]configOption(nil), p.ConfigOptions...),
 		toolOutSeen:               orEmptyStrStrMap(p.ToolOutSeen),
 		lastSubagentToolID:        p.LastSubagentToolID,
@@ -365,6 +403,12 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 	r.eventSeq.Store(p.EventSeq)
 	if r.activeTurnID == "" && state.ActiveTurnID != "" {
 		r.activeTurnID = state.ActiveTurnID
+	}
+	if p.Exited {
+		// Process had already exited and settled before daemon crashed (v3 #3):
+		// emit ONLY SessionClosedEvent with the recorded CloseReason and close Events().
+		go r.emitAlreadyExitedLoop(p.CloseReason, p.ExitCode, p.ExitErr)
+		return r
 	}
 	if r.inTurn && r.caps.WatchdogTimeout > 0 {
 		r.resetWatchdog()
@@ -536,6 +580,19 @@ func (r *acpRunner) State() runtime.RunnerState {
 }
 
 func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
+	// Persist only compact config option routing metadata (ID + Category + CurrentValue),
+	// never static model/command catalogs, so AdapterState stays well below 8 KiB (v3).
+	var compactCfg []configOption
+	if len(r.configOptions) > 0 {
+		compactCfg = make([]configOption, len(r.configOptions))
+		for i, opt := range r.configOptions {
+			compactCfg[i] = configOption{
+				ID:           opt.ID,
+				Category:     opt.Category,
+				CurrentValue: opt.CurrentValue,
+			}
+		}
+	}
 	p := adapterState{
 		EventSeq:                  eventSeq,
 		NextRPCID:                 r.rpcIDSeq + 1,
@@ -578,12 +635,15 @@ func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
 		CurrentMode:               r.currentMode,
 		ContextWindow:             r.contextWindow,
 		ContextTokens:             r.contextTokens,
-		Models:                    append([]runtime.Model(nil), r.models...),
-		Commands:                  append([]runtime.Command(nil), r.commands...),
-		ConfigOptions:             append([]configOption(nil), r.configOptions...),
+		ConfigOptions:             compactCfg,
 		ToolOutSeen:               maps.Clone(r.toolOutSeen),
 		LastSubagentToolID:        r.lastSubagentToolID,
+		RunID:                     r.runID,
 		TurnCounter:               r.turnCounter,
+		Exited:                    r.exited,
+		CloseReason:               r.closeReason,
+		ExitCode:                  r.exitCode,
+		ExitErr:                   r.exitErr,
 	}
 	blob, _ := json.Marshal(p)
 	return runtime.RunnerState{
@@ -666,8 +726,7 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 			r.emitMu.Unlock()
 			return nil, err
 		}
-		r.turnCounter++
-		turnID := fmt.Sprintf("turn-%d", r.turnCounter)
+		turnID := r.nextTurnIDLocked()
 		r.inTurn = true
 		r.turnExpectsRPC = true
 		r.activeTurnID = turnID
@@ -703,6 +762,13 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 		r.emitMu.Unlock()
 
 		if err := r.tr.Write(ctx, raw); err != nil {
+			// Roll back rpcIDSeq if nothing else allocated after us (the write never reached the agent),
+			// then settle the failed turn so the runner is immediately idle for retry (v3 #2).
+			r.mu.Lock()
+			if r.rpcIDSeq == rpcID {
+				r.rpcIDSeq--
+			}
+			r.mu.Unlock()
 			r.settleTurn(runtime.TurnFailed, nil, &runtime.APIError{Kind: "network", Message: err.Error()})
 			r.emitStateCheckpointIfIdleFrame()
 			return nil, err
@@ -1576,8 +1642,7 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 		r.mu.Unlock()
 		return
 	}
-	r.turnCounter++
-	turnID := fmt.Sprintf("turn-%d", r.turnCounter)
+	turnID := r.nextTurnIDLocked()
 	r.inTurn = true
 	r.turnExpectsRPC = rpcID != 0
 	r.activeTurnID = turnID
@@ -2996,6 +3061,34 @@ func (r *acpRunner) handleDetach() {
 	})
 }
 
+func (r *acpRunner) emitAlreadyExitedLoop(reason runtime.CloseReason, exitCode int, exitErr string) {
+	defer func() {
+		r.mu.Lock()
+		r.closed = true
+		if !r.stopClosed {
+			r.stopClosed = true
+			close(r.stopCh)
+		}
+		r.mu.Unlock()
+
+		r.emitMu.Lock()
+		r.eventsClosed = true
+		close(r.events)
+		r.emitMu.Unlock()
+	}()
+	if reason == "" {
+		reason = runtime.CloseCrashed
+	}
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.SessionClosedEvent{
+			EventMeta: m,
+			Reason:    reason,
+			ExitCode:  exitCode,
+			Err:       exitErr,
+		}
+	})
+}
+
 func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 	r.stopWatchdog()
 	r.flushThinking("")
@@ -3122,11 +3215,6 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 		})
 	}
 
-	// Emit the final CheckpointEvent covering the exit frame's Seq AFTER terminal
-	// settlement and IMMEDIATELY BEFORE SessionClosedEvent so RuntimeEnv can Ack
-	// the final frame to release the holder.
-	r.finishFrame(exitSeq, nil, false)
-
 	reason := runtime.CloseCrashed
 	switch {
 	case forceClosing:
@@ -3134,6 +3222,22 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 	case closing && ep.ExitCode == 0 && ep.Error == "":
 		reason = runtime.CloseNormal
 	}
+
+	// Record exited status + CloseReason in AdapterState BEFORE emitting the final
+	// CheckpointEvent so an Attach after a crash between Checkpoint and SessionClosed
+	// reports the true CloseReason instead of CloseDetached (v3 #3).
+	r.mu.Lock()
+	r.exited = true
+	r.closeReason = reason
+	r.exitCode = ep.ExitCode
+	r.exitErr = ep.Error
+	r.mu.Unlock()
+
+	// Emit the final CheckpointEvent covering the exit frame's Seq AFTER terminal
+	// settlement and IMMEDIATELY BEFORE SessionClosedEvent so RuntimeEnv can Ack
+	// the final frame to release the holder.
+	r.finishFrame(exitSeq, nil, false)
+
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.SessionClosedEvent{
 			EventMeta: m,

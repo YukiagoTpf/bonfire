@@ -980,6 +980,13 @@ func TestRev5GuardHandleExitBeginFrameM26(t *testing.T) {
 	r := rev2Open(t, NewAgyAdapter(), tr, "h-m26").(*acpRunner)
 	defer tr.Detach()
 
+	// Wait for readLoop to finish emitting its startup CheckpointEvent so it is
+	// guaranteed to be reading tr.Frames() before we fill r.events below.
+	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		cp, ok := ev.(runtime.CheckpointEvent)
+		return ok && cp.State.ActiveTurnID == ""
+	})
+
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "hi"}); err != nil {
 		t.Fatal(err)
 	}

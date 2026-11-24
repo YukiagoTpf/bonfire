@@ -1,0 +1,730 @@
+package runtime
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// MaxRawPayloadBytes bounds RawEvent.Payload to prevent oversized unknown frames
+// from flooding the event stream. Full bytes remain fetchable by Source.
+const MaxRawPayloadBytes = 16 << 10
+
+// Event is a closed sum type emitted by Runner.Events() in strict causal order.
+type Event interface {
+	runtimeEvent()
+	Meta() EventMeta
+}
+
+// EventMeta carries ordering, timing, and subagent attribution common to every Event.
+type EventMeta struct {
+	Seq             uint64    // runner-local monotonic event sequence
+	At              time.Time
+	TurnID          string // native or runner turn id; empty for session-level events
+	ParentToolUseID string // non-empty when emitted by a native subagent
+	ChildSessionID  string // subagent's own session/thread id when exposed (Grok, Codex)
+	Source          string // opaque locator for SourceItemFull / debugging
+}
+
+// Meta returns the event's metadata.
+func (m EventMeta) Meta() EventMeta { return m }
+
+// --- 1. Session lifecycle & metadata ---
+
+// SessionBoundEvent fires when the native session id is confirmed, renamed, or continued.
+type SessionBoundEvent struct {
+	EventMeta
+	Ref           SessionRef
+	RenamedFrom   string // previous provisional session_id (if renamed)
+	ContinuedFrom string // previous session_id (if forked/rewound/cleared into a new id)
+	HistoryID     string
+}
+
+func (SessionBoundEvent) runtimeEvent() {}
+
+// McpServerStatus reports one user-configured MCP server's connection state.
+type McpServerStatus struct {
+	Name   string `json:"name"`
+	Status string `json:"status"` // connected | connecting | failed | needs_auth | disabled
+	Error  string `json:"error,omitempty"`
+}
+
+// SessionMetaEvent updates session settings, title, usage, quotas, MCP status, or effective Caps.
+type SessionMetaEvent struct {
+	EventMeta
+	Title           string
+	Model           string
+	Effort          string
+	PermissionMode  string
+	SandboxMode     string
+	ServiceTier     string
+	Efforts         []string
+	ContextTokens   uint64
+	ContextWindow   uint64
+	CostUSDDelta    float64 // delta for this report; RuntimeEnv accumulates if needed
+	AccountID       string
+	Quotas          []Quota
+	McpServers      []McpServerStatus // non-nil replaces last known MCP server list
+	Compacting      *bool             // non-nil toggles "compacting" indicator
+	StatusUncertain *bool             // non-nil toggles watchdog uncertain state
+	Caps            *Caps             // non-nil if effective capabilities changed post-handshake
+}
+
+func (SessionMetaEvent) runtimeEvent() {}
+
+// Quota reports one usage limit window of an agent account.
+type Quota struct {
+	Agent         string
+	WindowMinutes uint32
+	UsedPercent   float64
+	ResetsAt      time.Time
+	Plan          string
+	Model         string
+}
+
+// CommandsUpdatedEvent replaces the live session's advertised slash commands and skills.
+type CommandsUpdatedEvent struct {
+	EventMeta
+	Commands []Command
+}
+
+func (CommandsUpdatedEvent) runtimeEvent() {}
+
+// CloseReason explains why a Runner ended.
+type CloseReason string
+
+const (
+	CloseNormal       CloseReason = "normal"
+	CloseCrashed      CloseReason = "crashed"
+	CloseKilled       CloseReason = "killed"
+	CloseIdleReleased CloseReason = "idle_released"
+)
+
+// SessionClosedEvent is ALWAYS the final event before Runner.Events() closes.
+type SessionClosedEvent struct {
+	EventMeta
+	Reason    CloseReason
+	ExitCode  int
+	Err       string
+	LostTasks []BackgroundTask // background work or scheduled wakes lost on exit
+}
+
+func (SessionClosedEvent) runtimeEvent() {}
+
+// --- 2. Turn lifecycle ---
+
+// TurnTrigger identifies what caused a turn to start.
+type TurnTrigger string
+
+const (
+	TriggerUser           TurnTrigger = "user"            // direct client Send(WhenNowIfIdle)
+	TriggerQueuedMessage  TurnTrigger = "queued_message"  // agent opened turn from queued after_turn message
+	TriggerBackgroundWake TurnTrigger = "background_wake" // agent opened turn when background task/subagent finished
+	TriggerScheduled      TurnTrigger = "scheduled"       // /loop, /schedule, monitor wakeup
+	TriggerCompaction     TurnTrigger = "compaction"      // Codex thread/compact/start turn
+	TriggerContinuation   TurnTrigger = "continuation"    // autonomous post-settle continuation
+)
+
+// TurnStartedEvent fires whenever a turn begins, whether user-sent or agent-initiated.
+type TurnStartedEvent struct {
+	EventMeta
+	Trigger          TurnTrigger
+	AgentInitiated   bool   // true when opened by agent without a direct client Send(WhenNowIfIdle)
+	TriggerMessageID string // native queued message id that triggered this turn
+	TriggerTaskID    string // task/subagent/schedule id that triggered this turn
+	ClientMsgID      string
+	Prompt           string
+	Attachments      []Attachment
+	FromTeam         bool
+	NativeAnchor     string // native turn/message/entry UUID usable by Rewind/Fork
+}
+
+func (TurnStartedEvent) runtimeEvent() {}
+
+// TurnStatus is the terminal state of a turn.
+type TurnStatus string
+
+const (
+	TurnCompleted   TurnStatus = "completed"
+	TurnInterrupted TurnStatus = "interrupted"
+	TurnFailed      TurnStatus = "failed"
+	TurnCancelled   TurnStatus = "cancelled"
+)
+
+// TurnUsage uses one uniform accounting convention across all adapters:
+//   - InputTokens: non-cached prompt input tokens billed in this turn
+//   - CachedInputTokens: cache-read input tokens
+//   - CacheWriteTokens: cache-creation input tokens
+//   - OutputTokens: total output tokens (including ReasoningTokens when combined)
+//   - ReasoningTokens: reasoning subset when reported separately
+//   - ContextTokens: context window occupancy as of the turn's final model call
+type TurnUsage struct {
+	InputTokens       uint64
+	CachedInputTokens uint64
+	CacheWriteTokens  uint64
+	OutputTokens      uint64
+	ReasoningTokens   uint64
+	ContextTokens     uint64
+	ContextWindow     uint64
+	CostUSD           float64
+	CostFromProvider  bool // true if provider reported spend; false if rate-estimated
+}
+
+// TurnEndedEvent settles a turn using the agent's authoritative terminal signal:
+//   - Claude: `result` (inspect is_error & terminal_reason, NOT subtype)
+//   - Pi: `agent_settled` (NOT `agent_end`)
+//   - Codex: `turn/completed`
+//   - ACP: `session/prompt` response (Grok also watches `_x.ai/session/prompt_complete`)
+//
+// Adapters MUST emit any retained partial items (e.g. Pi aborted thinking) and settle open
+// tools and non-retained interactions before emitting TurnEndedEvent.
+type TurnEndedEvent struct {
+	EventMeta
+	Status                 TurnStatus
+	Error                  *APIError
+	Usage                  *TurnUsage
+	PromptDropped          bool
+	RetainedInteractionIDs []string // interactions kept open past turn end
+}
+
+func (TurnEndedEvent) runtimeEvent() {}
+
+// --- 3. Ephemeral streaming deltas (never persisted as Items) ---
+
+// TextDeltaEvent carries an incremental chunk of assistant text.
+type TextDeltaEvent struct {
+	EventMeta
+	ItemID string
+	Delta  string
+	Reset  bool // true if Delta replaces buffered text instead of appending
+}
+
+func (TextDeltaEvent) runtimeEvent() {}
+
+// ThinkingDeltaEvent carries an incremental chunk of reasoning/thinking text.
+type ThinkingDeltaEvent struct {
+	EventMeta
+	ItemID string
+	Delta  string
+}
+
+func (ThinkingDeltaEvent) runtimeEvent() {}
+
+// ToolOutputDeltaEvent carries an incremental chunk of running command/tool output.
+type ToolOutputDeltaEvent struct {
+	EventMeta
+	ToolUseID string
+	Stream    StreamID // stdout | stderr
+	Delta     string
+}
+
+func (ToolOutputDeltaEvent) runtimeEvent() {}
+
+// PromptSuggestionEvent carries a predicted next user prompt while idle; empty clears it.
+type PromptSuggestionEvent struct {
+	EventMeta
+	Text string
+}
+
+func (PromptSuggestionEvent) runtimeEvent() {}
+
+// --- 4. Persisted canonical items ---
+
+// Role identifies the speaker of a MessageEvent or ImageEvent.
+type Role string
+
+const (
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+	RoleSystem    Role = "system"
+)
+
+// MessageEvent is a finalized text block (user prompt/interjection or assistant message).
+// Adapters MUST NOT emit internal system prompt snapshots (e.g. Pi role=system) as MessageEvent.
+type MessageEvent struct {
+	EventMeta
+	ItemID       string
+	Role         Role
+	Text         string
+	Attachments  []Attachment
+	ClientMsgID  string
+	Interjection bool   // true when user message was injected mid-turn into the running turn
+	Phase        string // "" | "commentary" | "plan" | "final"
+}
+
+func (MessageEvent) runtimeEvent() {}
+
+// ThinkingEvent is a finalized reasoning/thinking block.
+type ThinkingEvent struct {
+	EventMeta
+	ItemID string
+	Text   string
+}
+
+func (ThinkingEvent) runtimeEvent() {}
+
+// ImageEvent is an image produced or read during the conversation.
+type ImageEvent struct {
+	EventMeta
+	Role      Role
+	ToolUseID string
+	Mime      string
+	BlobID    string // stored via Host.StoreBlob
+	Width     uint32
+	Height    uint32
+	Size      uint64
+}
+
+func (ImageEvent) runtimeEvent() {}
+
+// ToolKind categorizes a tool call for grouping and summaries.
+type ToolKind string
+
+const (
+	ToolRead   ToolKind = "read"
+	ToolEdit   ToolKind = "edit"
+	ToolRun    ToolKind = "run"
+	ToolSearch ToolKind = "search"
+	ToolWeb    ToolKind = "web"
+	ToolAgent  ToolKind = "agent"
+	ToolTasks  ToolKind = "tasks"
+	ToolOther  ToolKind = "other"
+)
+
+// ToolStartedEvent starts a tool call. Diff/LinesAdded/LinesRemoved may remain empty
+// for agents that do not report diffs; clients still render the tool entry.
+type ToolStartedEvent struct {
+	EventMeta
+	ToolUseID    string
+	ToolName     string
+	ToolKind     ToolKind
+	Summary      string
+	InputJSON    string
+	FilePath     string
+	LinesAdded   uint32
+	LinesRemoved uint32
+	Diff         string
+}
+
+func (ToolStartedEvent) runtimeEvent() {}
+
+// ToolUpdatedEvent enriches an in-flight tool call (e.g. ACP tool_call_update, Pi partialResult).
+type ToolUpdatedEvent struct {
+	EventMeta
+	ToolUseID    string
+	ToolKind     ToolKind
+	Summary      string
+	FilePath     string
+	LinesAdded   uint32
+	LinesRemoved uint32
+	Diff         string
+}
+
+func (ToolUpdatedEvent) runtimeEvent() {}
+
+// ToolCompletedEvent finalizes a tool call with its result.
+type ToolCompletedEvent struct {
+	EventMeta
+	ToolUseID               string
+	Output                  string
+	IsError                 bool
+	ExitCode                *int
+	Attachments             []Attachment // e.g. files shared via `bonfire share`
+	FilePath                string       // populated if path/diff only arrived on completion
+	LinesAdded              uint32
+	LinesRemoved            uint32
+	Diff                    string
+	StartedBackgroundTaskID string
+}
+
+func (ToolCompletedEvent) runtimeEvent() {}
+
+// TodoStatus is one item's state in the agent's to-do/plan list.
+type TodoStatus string
+
+const (
+	TodoPending    TodoStatus = "pending"
+	TodoInProgress TodoStatus = "in_progress"
+	TodoDone       TodoStatus = "done"
+)
+
+// TodoItem is one entry in TodoUpdatedEvent.
+type TodoItem struct {
+	ID     string
+	Text   string
+	Status TodoStatus
+}
+
+// TodoUpdatedEvent reports the agent's full current to-do/plan checklist.
+type TodoUpdatedEvent struct {
+	EventMeta
+	Items []TodoItem
+}
+
+func (TodoUpdatedEvent) runtimeEvent() {}
+
+// Compaction describes a context compaction event.
+type Compaction struct {
+	Manual       bool
+	TokensBefore uint64
+	TokensAfter  uint64
+	DurationMs   int64
+	Error        string // non-empty when compaction failed
+}
+
+// APIError is a classified model API or transport error.
+type APIError struct {
+	Kind      string // auth|billing|rate_limit|overloaded|server|network|context|request|other
+	Status    uint32
+	Temporary bool
+	GaveUp    bool
+	ResetAt   *time.Time
+	Message   string
+}
+
+// NoticeEvent carries a system notice rendered in the conversation timeline.
+type NoticeEvent struct {
+	EventMeta
+	// NoticeKind: interrupted|compacted|api_error|local_command|unchanged|away_summary|
+	// wakeup|branch|extension|task_notification|warning|stalled_uncertain
+	NoticeKind string
+	Text       string
+	IsError    bool
+	Compaction *Compaction
+	APIError   *APIError
+	ToolUseID  string // set for task_notification
+}
+
+func (NoticeEvent) runtimeEvent() {}
+
+// HistoryRewrittenEvent signals either a branch abandon or a full transcript reload.
+type HistoryRewrittenEvent struct {
+	EventMeta
+	FullRewrite bool   // true -> ItemsReport.Rewritten = true (Codex revert); false -> branch cut marker
+	NewHistory  string
+	FromSource  string // for branch cut
+	AtSource    string // for branch cut
+}
+
+func (HistoryRewrittenEvent) runtimeEvent() {}
+
+// --- 5. Mid-turn queue lifecycle ---
+
+// QueueState tracks a queued message's lifecycle.
+type QueueState string
+
+const (
+	QueueQueued    QueueState = "queued"
+	QueueStarted   QueueState = "started"
+	QueueCompleted QueueState = "completed"
+	QueueCancelled QueueState = "cancelled"
+	QueueDiscarded QueueState = "discarded"
+	QueueRefused   QueueState = "refused"
+)
+
+// QueueEvent reports a change to the agent's pending input queue.
+type QueueEvent struct {
+	EventMeta
+	MessageID   string
+	ClientMsgID string
+	When        TurnWhen // steer | after_turn
+	State       QueueState
+	Text        string
+	Attachments []Attachment
+	Reason      string
+}
+
+func (QueueEvent) runtimeEvent() {}
+
+// --- 6. Interactions ---
+
+// InteractionKind identifies the payload shape of an interaction request/resolution.
+type InteractionKind string
+
+const (
+	InteractionPermission InteractionKind = "permission"
+	InteractionQuestion   InteractionKind = "question"
+	InteractionForm       InteractionKind = "form"   // JSON Schema form (Agy elicitation/create, MCP elicitation)
+	InteractionPlan       InteractionKind = "plan"   // native plan approval gate (Claude, Grok)
+	InteractionDialog     InteractionKind = "dialog" // Pi extension_ui_request (select/confirm/input/editor)
+)
+
+// PermissionOptionKind categorizes a dynamic agent-supplied permission choice.
+type PermissionOptionKind string
+
+const (
+	PermAllowOnce    PermissionOptionKind = "allow_once"
+	PermAllowSession PermissionOptionKind = "allow_session"
+	PermAllowAlways  PermissionOptionKind = "allow_always"
+	PermDenyOnce     PermissionOptionKind = "deny_once"
+	PermDenyAlways   PermissionOptionKind = "deny_always"
+	PermCancel       PermissionOptionKind = "cancel"
+)
+
+// PermissionOption is one choice offered verbatim by the agent.
+type PermissionOption struct {
+	ID          string               // opaque native id echoed back in PermissionDecision.OptionID
+	Label       string               // human-readable option label
+	Kind        PermissionOptionKind // semantic hint for UI styling and legacy proto mapping
+	ScopeNote   string               // human-readable scope explanation
+	Destructive bool
+	NativeData  json.RawMessage      // adapter-private payload preserved across Attach if needed
+}
+
+// PermissionReq asks the user to approve or deny a tool action.
+type PermissionReq struct {
+	ToolName           string
+	Summary            string
+	Input              string // JSON or command text
+	Reason             string
+	Options            []PermissionOption
+	AllowRejectMessage bool // true for Claude/Codex; false for ACP
+}
+
+// QuestionOption is one selectable option in a structured Question.
+type QuestionOption struct {
+	Value       string // stable value returned in QuestionAnswer.Selected (defaults to Label if empty)
+	Label       string
+	Description string
+	Preview     string // monospace ASCII/code preview
+}
+
+// Question is one prompt in an InteractionQuestion card.
+type Question struct {
+	ID          string
+	Header      string
+	Question    string
+	MultiSelect bool
+	AllowCustom bool
+	IsSecret    bool
+	Options     []QuestionOption
+}
+
+// FormReq carries a JSON Schema form request (Agy elicitation/create, MCP elicitation).
+type FormReq struct {
+	Title           string
+	Message         string
+	RequestedSchema json.RawMessage // JSON Schema object
+}
+
+// PlanReview presents a proposed plan for approval.
+type PlanReview struct {
+	Markdown        string
+	PlanFilePath    string
+	AllowModeSwitch bool     // true for Claude; false for Grok
+	AllowedModes    []string // modes selectable on approval when AllowModeSwitch is true
+}
+
+// DialogOption is one option in a custom extension dialog.
+type DialogOption struct {
+	Key    string
+	Label  string
+	Detail string
+	Kind   string // "" | "type_something"
+}
+
+// DialogReq carries a Pi extension_ui_request dialog (select/confirm/input/editor).
+type DialogReq struct {
+	DialogKind  string // "select" | "confirm" | "input" | "editor"
+	Header      string
+	Question    string
+	Detail      string
+	Prefill     string
+	Placeholder string
+	Options     []DialogOption
+	Rev         string
+	Secret      bool
+}
+
+// InteractionOpenedEvent opens an interactive card awaiting human decision.
+type InteractionOpenedEvent struct {
+	EventMeta
+	// ID must be deterministic and scoped by HolderID via InteractionID(sessionID, holderID, nativeKey).
+	ID              string
+	NativeRequestID string // stable per-request id (Codex uses itemId, NOT JSON-RPC int id)
+	ToolUseID       string
+	Kind            InteractionKind
+	Title           string
+	ExpiresAt       *time.Time // nil unless the agent explicitly advertises a timeout
+	SurvivesTurnEnd bool       // true for turn-independent interactions (e.g. Pi extension dialogs)
+	Permission      *PermissionReq
+	Questions       []Question
+	Form            *FormReq
+	Plan            *PlanReview
+	Dialog          *DialogReq
+}
+
+func (InteractionOpenedEvent) runtimeEvent() {}
+
+// InteractionCloseReason explains why an open interaction closed.
+type InteractionCloseReason string
+
+const (
+	IxResolved        InteractionCloseReason = "resolved"
+	IxAnsweredLocally InteractionCloseReason = "answered_locally"
+	IxExpired         InteractionCloseReason = "expired"
+	IxCancelled       InteractionCloseReason = "cancelled"
+	IxSessionGone     InteractionCloseReason = "session_gone"
+)
+
+// InteractionClosedEvent notifies that an interaction is no longer pending.
+type InteractionClosedEvent struct {
+	EventMeta
+	ID     string
+	Reason InteractionCloseReason
+}
+
+func (InteractionClosedEvent) runtimeEvent() {}
+
+// Resolution is the user's answer passed to Runner.Respond.
+type Resolution struct {
+	Kind       InteractionKind
+	Permission *PermissionDecision
+	Answers    []QuestionAnswer
+	Form       *FormDecision
+	Plan       *PlanDecision
+	Dialog     *DialogDecision
+}
+
+// PermissionDecision selects one of PermissionReq.Options by ID.
+type PermissionDecision struct {
+	OptionID string
+	Message  string // optional note when PermissionReq.AllowRejectMessage is true
+}
+
+// QuestionAnswer answers one Question.
+type QuestionAnswer struct {
+	QuestionID string
+	Question   string   // original question text (Claude keys answers by this)
+	Selected   []string // selected QuestionOption.Value (or Label when Value is empty)
+	Text       string
+}
+
+// FormAction is the disposition of a JSON Schema form interaction.
+type FormAction string
+
+const (
+	FormAccept  FormAction = "accept"
+	FormDecline FormAction = "decline"
+	FormCancel  FormAction = "cancel"
+)
+
+// FormDecision answers a FormReq.
+type FormDecision struct {
+	Action  FormAction
+	Content map[string]any // field name -> value when Action == FormAccept
+}
+
+// PlanAction is the three-state disposition of a PlanReview interaction.
+type PlanAction string
+
+const (
+	PlanApprove PlanAction = "approve" // approve and proceed
+	PlanRevise  PlanAction = "revise"  // reject with feedback for revision
+	PlanAbandon PlanAction = "abandon" // abandon plan gate
+)
+
+// PlanDecision answers a PlanReview.
+type PlanDecision struct {
+	Action   PlanAction
+	Mode     string // optional permission mode when PlanReview.AllowModeSwitch is true
+	Feedback string
+}
+
+// DialogDecision answers a DialogReq.
+type DialogDecision struct {
+	OptionKey string
+	Confirmed *bool // for DialogKind == "confirm"
+	Text      string
+	Cancelled bool
+	Rev       string
+}
+
+// --- 7. Background tasks, subagents, workflows, schedules ---
+
+// BackgroundKind categorizes work that outlives or runs alongside a turn.
+type BackgroundKind string
+
+const (
+	BgShell    BackgroundKind = "shell"
+	BgAgent    BackgroundKind = "agent"
+	BgWorkflow BackgroundKind = "workflow"
+	BgMonitor  BackgroundKind = "monitor"
+	BgSchedule BackgroundKind = "schedule"
+)
+
+// WorkflowStep is one stage/agent entry inside a native workflow's progress.
+type WorkflowStep struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"` // pending|running|completed|failed|skipped
+	Detail string `json:"detail,omitempty"`
+}
+
+// BackgroundTask describes one background command, subagent, workflow, monitor, or schedule.
+type BackgroundTask struct {
+	TaskID           string
+	ToolUseID        string
+	ParentTaskID     string
+	Kind             BackgroundKind
+	State            string // running|completed|failed|stopped
+	Description      string
+	Summary          string
+	IsError          bool
+	StartedAt        time.Time
+	EndedAt          *time.Time
+	ChildSessionID   string
+	WorkflowProgress []WorkflowStep
+}
+
+// BackgroundTaskEvent reports a lifecycle or progress update on a BackgroundTask.
+type BackgroundTaskEvent struct {
+	EventMeta
+	Task                 BackgroundTask
+	NotifyInConversation bool // true -> visible ITEM_KIND_NOTICE; false -> ITEM_KIND_MARKER
+}
+
+func (BackgroundTaskEvent) runtimeEvent() {}
+
+// --- 8. Unrecognized / passthrough event ---
+
+// RawEvent carries any unrecognized agent event, item, or extension update verbatim.
+// Visible defaults to true; only entries on the adapter's explicit known-noise table
+// may set Visible = false.
+type RawEvent struct {
+	EventMeta
+	RawType  string          // e.g. "claude:system/rate_limit_event", "codex:account/updated", "acp:x_custom"
+	Summary  string          // optional short one-line description
+	Payload  json.RawMessage // bounded to MaxRawPayloadBytes; full bytes fetchable via Source
+	FullSize uint64          // >0 when Payload was truncated
+	Visible  bool            // default true; false only for explicit known-noise entries
+}
+
+func (RawEvent) runtimeEvent() {}
+
+// NewRawEvent constructs a visible RawEvent, truncating oversized payloads to
+// MaxRawPayloadBytes and recording FullSize when truncated.
+func NewRawEvent(meta EventMeta, rawType, summary string, payload []byte) RawEvent {
+	ev := RawEvent{
+		EventMeta: meta,
+		RawType:   rawType,
+		Summary:   summary,
+		Visible:   true,
+	}
+	if len(payload) > MaxRawPayloadBytes {
+		ev.FullSize = uint64(len(payload))
+		cut := MaxRawPayloadBytes
+		for cut > 0 && cut < len(payload) && payload[cut]&0xC0 == 0x80 {
+			cut--
+		}
+		// Keep valid JSON by wrapping the truncated prefix in a string when cutting mid-JSON.
+		wrapped, _ := json.Marshal(string(payload[:cut]))
+		ev.Payload = wrapped
+		return ev
+	}
+	if len(payload) > 0 {
+		cp := make([]byte, len(payload))
+		copy(cp, payload)
+		ev.Payload = cp
+	}
+	return ev
+}

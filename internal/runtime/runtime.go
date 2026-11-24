@@ -1,0 +1,534 @@
+// Package runtime defines the headless agent runtime contract implemented by
+// built-in agent adapters and consumed by the daemon's runtime environment.
+//
+// This package depends only on the Go standard library so adapters, holder
+// clients, and protocol mappers can share it without circular dependencies.
+package runtime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"maps"
+	"strings"
+	"time"
+)
+
+// Kind identifies a coding agent backend ("claude", "codex", "pi", "grok", "agy", ...).
+type Kind string
+
+const (
+	KindClaude Kind = "claude"
+	KindCodex  Kind = "codex"
+	KindPi     Kind = "pi"
+	KindGrok   Kind = "grok"
+	KindAgy    Kind = "agy"
+)
+
+// SessionRef identifies a session within one environment.
+// SessionID always formats as "<agent>:<native_id>".
+type SessionRef struct {
+	Agent    Kind   `json:"agent"`
+	NativeID string `json:"native_id"`
+}
+
+// SessionID returns "<agent>:<native_id>", or "" when NativeID is unset.
+func (r SessionRef) SessionID() string {
+	if r.NativeID == "" {
+		return ""
+	}
+	return string(r.Agent) + ":" + r.NativeID
+}
+
+// TurnWhen specifies how Send places a user message relative to a running turn.
+type TurnWhen string
+
+const (
+	// WhenNowIfIdle starts a new turn when idle; returns ErrTurnBusy if a turn is running.
+	WhenNowIfIdle TurnWhen = "now_if_idle"
+	// WhenSteer injects the message into the running turn at the next tool or model boundary.
+	WhenSteer TurnWhen = "steer"
+	// WhenAfterTurn queues the message to open a new turn automatically after the current turn settles.
+	WhenAfterTurn TurnWhen = "after_turn"
+)
+
+// Sentinel errors shared by adapters, RuntimeEnv, and contract tests.
+var (
+	ErrUnsupported        = errors.New("runtime: operation unsupported")
+	ErrSessionClosed      = errors.New("runtime: session closed")
+	ErrSessionInUse       = errors.New("runtime: native session is open in another process")
+	ErrTurnBusy           = errors.New("runtime: turn already running")
+	ErrNoActiveTurn       = errors.New("runtime: no active turn")
+	ErrNotFound           = errors.New("runtime: target not found")
+	ErrInteractionExpired = errors.New("runtime: interaction expired or already resolved")
+	ErrInvalidOption      = errors.New("runtime: invalid option value")
+	ErrPinnedOption       = errors.New("runtime: option is pinned by environment")
+	ErrVersionTooOld      = errors.New("runtime: agent CLI version below minimum")
+	ErrAuthRequired       = errors.New("runtime: agent requires sign-in")
+	ErrInvalidAttachment  = errors.New("runtime: attachment rejected by agent constraints")
+)
+
+// LaunchSpec describes a process an adapter asks Host to run (either inside a holder or once).
+type LaunchSpec struct {
+	Argv []string
+	Cwd  string
+	// Env overlays Host's sanitized base environment (which already strips
+	// HERDR_*, CLAUDECODE, CLAUDE_CODE_*, CLAUDE_PID, CLAUDE_EFFORT, PI_SESSION_*
+	// and injects BONFIRE_* identity vars).
+	Env map[string]string
+}
+
+// StreamID identifies the source stream of a holder Frame.
+type StreamID string
+
+const (
+	StreamStdout StreamID = "stdout"
+	StreamStderr StreamID = "stderr"
+	StreamExit   StreamID = "exit"
+)
+
+// Frame is one sequenced record read from a holder (or replay fixture).
+type Frame struct {
+	Seq    uint64    // strictly monotonic per holder_id, starts at 1
+	Stream StreamID  // stdout | stderr | exit
+	At     time.Time // capture timestamp
+	Data   []byte    // raw bytes; for StreamExit, JSON ExitPayload
+}
+
+// ExitPayload is the JSON payload encoded in Frame.Data when Frame.Stream == StreamExit.
+type ExitPayload struct {
+	ExitCode int    `json:"exit_code"`
+	Error    string `json:"error,omitempty"`
+}
+
+// Transport is the sequenced bidirectional channel between a Runner and a holder
+// (or a runtimetest ReplayTransport).
+type Transport interface {
+	// Write writes raw protocol bytes (typically one JSON line) to the agent's stdin.
+	Write(ctx context.Context, p []byte) error
+	// CloseStdin signals EOF to the agent's stdin for graceful exit.
+	// Detach must NEVER call CloseStdin.
+	CloseStdin() error
+	// Frames yields sequenced stdout/stderr/exit frames starting after lastAckSeq.
+	// The channel closes once StreamExit is delivered or the transport is detached.
+	Frames() <-chan Frame
+	// Ack tells the holder that frames up to seq have been durably processed,
+	// allowing it to reclaim buffered output. Call only after persisting RunnerState + seq.
+	Ack(seq uint64) error
+	// HolderVersion returns the holder protocol/binary version.
+	HolderVersion() string
+	// Detach disconnects from the holder WITHOUT closing stdin or killing the agent process.
+	Detach() error
+	// Terminate asks the holder to stop the agent process (graceful unless force is true).
+	Terminate(ctx context.Context, force bool) error
+}
+
+// SpawnResult pairs a live Transport with the holder's random 128-bit identity.
+type SpawnResult struct {
+	Transport Transport
+	HolderID  string // from holder greeting / holder.json; keys LastSeq and scopes interaction IDs
+}
+
+// Host provides daemon-owned capabilities to adapters so adapters never touch
+// ambient process state, os/exec, or global directories directly.
+type Host interface {
+	// Spawn launches a long-lived agent inside a holder process and returns its Transport and HolderID.
+	Spawn(ctx context.Context, sessionKey string, spec LaunchSpec) (SpawnResult, error)
+	// RunOnce executes a short-lived auxiliary command without a holder (e.g. --version,
+	// passive model/session listing, or one-shot CLI query). Must hide console windows on Windows.
+	RunOnce(ctx context.Context, spec LaunchSpec) (stdout, stderr []byte, exitCode int, err error)
+	// LookupBinary resolves a binary name using the launcher's PATH.
+	LookupBinary(name string) (string, error)
+	// BaseEnv returns the sanitized environment for child processes (read-only copy).
+	BaseEnv() map[string]string
+	// StateDir returns a writable directory for adapter-private files (outside user's repo).
+	StateDir() string
+	// InboxDir returns the directory where user-uploaded attachments for this session live.
+	InboxDir(sessionID string) string
+	// StoreBlob persists image/file bytes and returns its 32-hex SHA-256 blob_id.
+	StoreBlob(mime string, data []byte) (blobID string, err error)
+	// ReadBlob loads bytes of an uploaded attachment by blob_id (for base64 image blocks).
+	ReadBlob(sessionID, blobID string) (mime string, data []byte, err error)
+	// Now returns the current clock (injectable for deterministic tests).
+	Now() time.Time
+}
+
+// LauncherConfig is the user's configured way to invoke an agent (from bonfire config).
+type LauncherConfig struct {
+	Name        string            `json:"name"`
+	Agent       Kind              `json:"agent"`
+	Command     []string          `json:"command"`
+	Env         map[string]string `json:"env,omitempty"`
+	Description string            `json:"description,omitempty"`
+}
+
+// ProbeScope scopes passive discovery (models/commands/sessions) to a launcher and optional cwd.
+type ProbeScope struct {
+	Launcher LauncherConfig
+	Cwd      string // empty for machine-global discovery
+}
+
+// ProbeResult is a passive health/version check (for `bonfire doctor` and SetupCheck).
+// Probe MUST NOT call Host.Spawn, start MCP servers, run hooks, or trigger interactive sign-in.
+type ProbeResult struct {
+	Found      bool
+	Version    string
+	MinVersion string
+	OK         bool
+	Notes      []string // actionable English notes when !OK
+}
+
+// Adapter integrates one coding agent family (or one ACP flavor).
+// Implementations must be safe for concurrent use across sessions.
+type Adapter interface {
+	Kind() Kind
+	// MinVersion returns the oldest supported CLI version, or "" if none is enforced.
+	MinVersion() string
+	// Caps returns static baseline capabilities known before opening a session.
+	Caps() Caps
+
+	// Probe passively checks installation and version (Host.RunOnce allowed; Host.Spawn forbidden).
+	// For protocols that never report version on the wire (Pi), Probe is the version gate.
+	Probe(ctx context.Context, host Host, launcher LauncherConfig) (ProbeResult, error)
+	// Models returns models selectable for a new session (passive/cached read; no Host.Spawn).
+	Models(ctx context.Context, host Host, scope ProbeScope) ([]Model, error)
+	// Commands returns statically discoverable slash commands/skills for scope (no Host.Spawn).
+	Commands(ctx context.Context, host Host, scope ProbeScope) ([]Command, error)
+
+	// ListSessions lists existing sessions from the agent's native store for import (no Host.Spawn).
+	// Adapters whose server ignores filter.Cwd (Agy) MUST filter by Cwd themselves.
+	// Returns ErrUnsupported when Caps().Import is false.
+	ListSessions(ctx context.Context, host Host, filter SessionFilter) ([]NativeSession, error)
+	// ReadHistory reads normalized events from the agent's native store for import or catch-up
+	// after external terminal resume. Cursor scope is one HistoryID. If the file does not exist
+	// yet (lazy-created fork in Pi), returns an empty HistoryBatch with nil error.
+	// Returns ErrUnsupported when Caps().ReadNativeHistory is false.
+	ReadHistory(ctx context.Context, host Host, ref SessionRef, historyID, afterCursor string) (*HistoryBatch, error)
+
+	// Open starts a new session or resumes an existing one inside a new holder.
+	// MUST complete the protocol handshake before returning (Pi synthesizes it with get_state)
+	// so Runner.Caps() and (when provided by handshake) Runner.Ref() are populated.
+	// If the process exits before the first valid handshake reply, returns an error containing stderr.
+	Open(ctx context.Context, host Host, req OpenReq) (Runner, error)
+
+	// Attach reconnects to a surviving holder after daemon restart/update.
+	// state carries HolderID, LastSeq, and AdapterState; tr replays frames after state.LastSeq.
+	Attach(ctx context.Context, host Host, tr Transport, state RunnerState) (Runner, error)
+}
+
+// Runner controls one live agent session bound to one holder Transport.
+// Methods corresponding to a false capability in Caps() MUST return ErrUnsupported
+// without writing anything to Transport.
+type Runner interface {
+	Ref() SessionRef
+	// HolderID returns the random 128-bit identity of the holder currently backing this Runner.
+	HolderID() string
+	// Caps returns the live session's effective capabilities after handshake.
+	Caps() Caps
+	// State returns a serializable checkpoint sufficient for Adapter.Attach after daemon restart.
+	State() RunnerState
+	// Events returns the single ordered canonical event stream.
+	// It closes only after a terminal SessionClosedEvent is sent.
+	Events() <-chan Event
+
+	// Turn execution and busy-time delivery.
+	Send(ctx context.Context, in TurnInput) (*SendResult, error)
+	QueueAction(ctx context.Context, req QueueActionReq) (*QueueActionResult, error)
+	Interrupt(ctx context.Context) (*InterruptResult, error)
+
+	// Human-in-the-loop interactions.
+	Respond(ctx context.Context, interactionID string, res Resolution) error
+
+	// Session settings and live discovery.
+	Reconfigure(ctx context.Context, opts SessionOptions) (*ReconfigureResult, error)
+	Models(ctx context.Context) ([]Model, error)
+	Commands(ctx context.Context) ([]Command, error)
+
+	// Context and history operations.
+	Compact(ctx context.Context, instructions string) error
+	Rewind(ctx context.Context, req RewindReq) (*RewindResult, error)
+	Fork(ctx context.Context, at TurnRef) (SessionRef, error)
+	SideQuestion(ctx context.Context, req SideQuestionReq) (*SideQuestionResult, error)
+
+	// Background work and idle lifecycle.
+	BackgroundTasks(ctx context.Context) ([]BackgroundTask, error)
+	StopTask(ctx context.Context, req StopTaskReq) error
+	// CanIdleRelease reports whether the underlying process can be shut down while idle
+	// without losing active turns, pending interactions, background work, or scheduled wakes.
+	CanIdleRelease() (ok bool, reason string)
+
+	// Close ends the session and its holder. When force is false, asks the agent to exit cleanly
+	// (for Pi, aborts any running turn and waits for agent_settled before closing stdin).
+	// Does NOT detach; daemon shutdown/update calls Transport.Detach().
+	Close(ctx context.Context, force bool) error
+}
+
+// OpenReq configures Adapter.Open.
+type OpenReq struct {
+	SessionKey     string // daemon-assigned unique key for session metadata dir
+	Launcher       LauncherConfig
+	Cwd            string
+	ResumeNativeID string // empty for a new session
+	ForkFrom       *TurnRef
+	Options        SessionOptions
+	// AppendSystemPrompt is appended to the agent's own system prompt (team role, project brief,
+	// share hint). Adapters NEVER replace the agent's system prompt. After Open returns, if
+	// !runner.Caps().AppendSystemPrompt, RuntimeEnv prepends it to the first user Send.
+	// Note for Codex: verify whether thread/start's developerInstructions or baseInstructions
+	// appends rather than replaces (see exported app-server types); use it and declare
+	// AppendSystemPrompt=true if append-only, otherwise leave false for first-message fallback.
+	AppendSystemPrompt string
+	// ExtraReadDirs lists directories outside Cwd the agent may read without extra friction (e.g. inbox).
+	ExtraReadDirs []string
+	// AllowBypassPermissions opts into bypass-permission launch flags (Claude
+	// --allow-dangerously-skip-permissions). Only set when the user explicitly chose bypass.
+	AllowBypassPermissions bool
+	// ProjectTrusted enables project-level extensions/prompts for agents that gate them (Pi --approve).
+	ProjectTrusted bool
+	// EnableFileCheckpointing enables native file rewind tracking from process start
+	// (Claude CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true).
+	EnableFileCheckpointing bool
+}
+
+// SessionOptions names per-session settings in the agent's own vocabulary.
+type SessionOptions struct {
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// SandboxMode is the second permission axis for agents that separate approval policy from
+	// filesystem/network sandbox (Codex: "read-only", "workspace-write", "danger-full-access").
+	SandboxMode string `json:"sandbox_mode,omitempty"`
+	// ServiceTier is an optional provider tier override (Codex). Empty preserves user config.
+	ServiceTier string `json:"service_tier,omitempty"`
+}
+
+// ReconfigureResult describes the outcome of Runner.Reconfigure.
+type ReconfigureResult struct {
+	Applied SessionOptions
+	// RequiresRestart is true when the agent cannot switch one of the requested fields live.
+	// RuntimeEnv handles closing and resuming the session with the new options.
+	RequiresRestart bool
+	// EffectiveNextTurn is true when the live switch takes effect on the next turn rather than mid-turn.
+	EffectiveNextTurn bool
+	PinnedBy          string // non-empty with ErrPinnedOption, e.g. "CLAUDE_CODE_EFFORT_LEVEL=high"
+}
+
+// RunnerState is the serializable checkpoint persisted by RuntimeEnv alongside LastSeq before Ack.
+type RunnerState struct {
+	Version      int             `json:"version"`
+	Ref          SessionRef      `json:"ref"`
+	HolderID     string          `json:"holder_id"` // keys LastSeq and scopes interaction IDs
+	LastSeq      uint64          `json:"last_seq"`  // last frame seq durably processed for HolderID
+	Launcher     LauncherConfig  `json:"launcher"`
+	Cwd          string          `json:"cwd"`
+	Options      SessionOptions  `json:"options"`
+	HistoryID    string          `json:"history_id"`
+	ActiveTurnID string          `json:"active_turn_id,omitempty"`
+	AdapterState json.RawMessage `json:"adapter_state,omitempty"`
+}
+
+// Attachment describes a file or image sent with a user turn or shared by a tool.
+type Attachment struct {
+	BlobID string
+	Name   string
+	Mime   string
+	Path   string // resolved path in session inbox (outside user repo)
+	Size   uint64
+	Width  uint32
+	Height uint32
+}
+
+// TurnInput is one user message passed to Runner.Send.
+type TurnInput struct {
+	ClientMsgID string   // idempotency key from SendMessage; passed end-to-end
+	When        TurnWhen // now_if_idle | steer | after_turn; empty defaults to WhenNowIfIdle
+	Text        string
+	Attachments []Attachment
+	FromTeam    bool
+}
+
+// EffectiveWhen normalizes an empty When to WhenNowIfIdle.
+func (in TurnInput) EffectiveWhen() TurnWhen {
+	if in.When == "" {
+		return WhenNowIfIdle
+	}
+	return in.When
+}
+
+// SendDisposition reports how the agent accepted a Runner.Send call.
+type SendDisposition string
+
+const (
+	DispositionStarted     SendDisposition = "started"       // opened a new turn immediately
+	DispositionSteered     SendDisposition = "steered"       // accepted for mid-turn injection
+	DispositionQueued      SendDisposition = "queued"        // queued for after-turn execution
+	DispositionHandled     SendDisposition = "handled"       // handled locally (e.g. extension command), no model turn
+	DispositionNotThisTurn SendDisposition = "not_this_turn" // turn ended before steer landed; caller may retry as now_if_idle
+	DispositionUndecided   SendDisposition = "undecided"     // outcome deferred to event stream
+)
+
+// SendResult is returned by Runner.Send.
+type SendResult struct {
+	MessageID   string // native message or queue item UUID when assigned by agent
+	Disposition SendDisposition
+}
+
+// QueueActionKind selects an operation on the agent's queued messages.
+type QueueActionKind string
+
+const (
+	QueueSendNow  QueueActionKind = "send_now"
+	QueueWithdraw QueueActionKind = "withdraw"
+	QueueClear    QueueActionKind = "clear"
+)
+
+// QueueActionReq is the input to Runner.QueueAction.
+type QueueActionReq struct {
+	Kind      QueueActionKind
+	MessageID string // preferred for QueueWithdraw
+	Index     uint32 // fallback for older clients
+	Text      string // verification text for older clients
+}
+
+// QueueActionResult is returned by Runner.QueueAction.
+type QueueActionResult struct {
+	WithdrawnText  string   // single message for QueueWithdraw
+	WithdrawnTexts []string // all cleared messages for QueueClear
+}
+
+// InterruptResult is returned by Runner.Interrupt.
+type InterruptResult struct {
+	// Unconfirmed is true when the agent did not confirm turn end within the adapter's timeout.
+	// RuntimeEnv marks the runner stale and recycles the process before the next turn.
+	Unconfirmed bool
+	StillQueued []string // message IDs still waiting after interrupt
+}
+
+// TurnRef names a turn for Rewind or Fork.
+type TurnRef struct {
+	TurnID string // hub turn_id or native turn_id (Codex beforeTurnId)
+	Anchor string // native message/entry UUID (Claude assistant/user uuid, Pi entryId)
+	Prompt string // fallback for older clients
+	Skip   uint32 // fallback for older clients
+}
+
+// RewindReq configures Runner.Rewind.
+type RewindReq struct {
+	Target      TurnRef
+	RestoreCode bool
+	DryRun      bool // preview file changes without modifying disk (Claude rewind_files dry_run)
+}
+
+// RewindResult is returned by Runner.Rewind.
+type RewindResult struct {
+	CodeRestored bool
+	// NewRef is set when conversation rewind forked into a new native session id (Claude, Pi).
+	// Nil when rewind keeps the same session id (Codex thread/revert).
+	NewRef *SessionRef
+	// Rewritten is true when the existing session's transcript was rewritten in place (Codex).
+	Rewritten    bool
+	FilesChanged []string
+	Insertions   uint32
+	Deletions    uint32
+}
+
+// SideQA is one prior Q&A pair carried in SideQuestionReq.History.
+type SideQA struct {
+	Question string
+	Response string
+}
+
+// SideQuestionReq is the input to Runner.SideQuestion (/btw).
+type SideQuestionReq struct {
+	Question string
+	History  []SideQA
+}
+
+// SideQuestionResult is returned by Runner.SideQuestion.
+type SideQuestionResult struct {
+	Answer    string
+	Synthetic bool
+}
+
+// StopTaskReq configures Runner.StopTask.
+type StopTaskReq struct {
+	TaskID    string // preferred: native task id
+	ToolUseID string // fallback for older clients naming background task by tool_use_id
+	All       bool   // stop all background tasks when Caps.StopAllTasks && !Caps.StopSingleTask
+}
+
+// Model describes one selectable model reported by an agent.
+type Model struct {
+	ID            string // unique id; Pi uses "<provider>/<id>"
+	Label         string
+	Description   string
+	Current       bool
+	Efforts       []string
+	ContextWindow uint64
+	SupportsImage bool
+	Relaunch      bool // selecting requires restart/relaunch
+}
+
+// Command describes one slash command, skill, or plugin command advertised by an agent.
+type Command struct {
+	Name        string // without leading "/"
+	Description string
+	Kind        string // "builtin" | "custom" | "skill" | "plugin"
+}
+
+// SessionFilter filters Adapter.ListSessions.
+type SessionFilter struct {
+	Cwd   string
+	Limit int
+}
+
+// NativeSession summarizes one session found in an agent's native store for import.
+type NativeSession struct {
+	Ref       SessionRef
+	Title     string
+	Cwd       string
+	UpdatedAt time.Time
+	Model     string
+}
+
+// HistoryBatch holds normalized historical events read from an agent's native store.
+type HistoryBatch struct {
+	HistoryID string
+	Cursor    string
+	Reset     bool
+	Events    []Event
+}
+
+// InteractionID computes a deterministic interaction card ID scoped by session and holder_id
+// so re-announced cards deduplicate while new processes after resume cannot collide on reset IDs.
+func InteractionID(sessionID, holderID, nativeKey string) string {
+	sum := sha256.Sum256([]byte(sessionID + "|" + holderID + "|" + nativeKey))
+	return "ix_" + hex.EncodeToString(sum[:12])
+}
+
+// SanitizeEnv copies base, strips ambient terminal/nested-agent variables that would
+// pollute headless child processes, and merges overlay on top.
+func SanitizeEnv(base, overlay map[string]string) map[string]string {
+	out := make(map[string]string, len(base)+len(overlay))
+	for k, v := range base {
+		if strippedEnvVar(k) {
+			continue
+		}
+		out[k] = v
+	}
+	maps.Copy(out, overlay)
+	return out
+}
+
+func strippedEnvVar(k string) bool {
+	if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "CLAUDE_CODE_") || strings.HasPrefix(k, "PI_SESSION_") {
+		return true
+	}
+	switch k {
+	case "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT":
+		return true
+	}
+	return false
+}

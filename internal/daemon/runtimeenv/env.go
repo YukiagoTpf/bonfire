@@ -21,6 +21,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
+	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -34,9 +36,12 @@ const (
 	defaultPersistInterval   = time.Second
 	defaultImportTimeout     = 30 * time.Second
 	defaultCloseGraceTimeout = 5 * time.Second
-	msgIDTTL                 = 10 * time.Minute
-	closedIxKeep             = 10 * time.Minute
-	maxMentionedItems        = 256
+	// defaultMaxSendWireBytes leaves headroom below holder's 8 MiB InputQueueBytes
+	// so oversized user prompts/images are rejected before poisoning the holder.
+	defaultMaxSendWireBytes = 6 << 20
+	msgIDTTL                = 10 * time.Minute
+	closedIxKeep            = 10 * time.Minute
+	maxMentionedItems       = 256
 )
 
 var defaultReconnectBackoff = []time.Duration{
@@ -101,6 +106,7 @@ type Config struct {
 	PersistInterval   time.Duration
 	ImportTimeout     time.Duration
 	CloseGraceTimeout time.Duration
+	MaxSendBytes      int64
 	ReconnectBackoff  []time.Duration
 	ListChanges       func(ctx context.Context, cwd string) (*pb.ChangeList, error)
 	ListFiles         func(ctx context.Context, cwd, query string) (*pb.FileList, error)
@@ -215,6 +221,7 @@ type Env struct {
 	persistInterval   time.Duration
 	importTimeout     time.Duration
 	closeGraceTimeout time.Duration
+	maxSendBytes      int64
 	reconnectBackoff  []time.Duration
 	listChanges       func(ctx context.Context, cwd string) (*pb.ChangeList, error)
 	listFiles         func(ctx context.Context, cwd, query string) (*pb.FileList, error)
@@ -293,6 +300,9 @@ func New(cfg Config) (*Env, error) {
 	if cfg.CloseGraceTimeout <= 0 {
 		cfg.CloseGraceTimeout = defaultCloseGraceTimeout
 	}
+	if cfg.MaxSendBytes <= 0 {
+		cfg.MaxSendBytes = defaultMaxSendWireBytes
+	}
 	reconnectBackoff := slices.Clone(cfg.ReconnectBackoff)
 	if len(reconnectBackoff) == 0 {
 		reconnectBackoff = slices.Clone(defaultReconnectBackoff)
@@ -353,6 +363,7 @@ func New(cfg Config) (*Env, error) {
 		persistInterval:   cfg.PersistInterval,
 		importTimeout:     cfg.ImportTimeout,
 		closeGraceTimeout: cfg.CloseGraceTimeout,
+		maxSendBytes:      cfg.MaxSendBytes,
 		reconnectBackoff:  reconnectBackoff,
 		listChanges:       cfg.ListChanges,
 		listFiles:         cfg.ListFiles,
@@ -2105,6 +2116,15 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		}
 	}
 
+	// Review #16: reject messages whose estimated encoded wire size exceeds
+	// maxSendBytes (default 6 MiB, below holder's 8 MiB InputQueueBytes) BEFORE
+	// writing so the holder never permanently trips input_queue_overflow.
+	if est := e.estimateSendWireBytes(sessionKey, text, atts); est > e.maxSendBytes {
+		return nil, protocol.Errorf(protocol.CodeInvalid,
+			"message is too large to send (%d bytes estimated; limit %d bytes): reduce or compress images/attachments",
+			est, e.maxSendBytes)
+	}
+
 	input := runtime.TurnInput{
 		ClientMsgID: msgID,
 		When:        when,
@@ -2119,6 +2139,19 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		_, sendErr = runner.Send(ctx, input)
 	}
 	if sendErr != nil {
+		if isInputQueueOverflow(sendErr) {
+			// Review #16: once a holder's input queue overflows it permanently
+			// rejects all subsequent writes. Retire the poisoned holder now so
+			// the next SendMessage resumes cleanly in a fresh holder.
+			e.log.Warn("holder input queue overflowed; retiring stale holder for resume", "session", sid, "err", sendErr)
+			canResume := e.retireOverflowedHolderLocked(ctx, s, runner)
+			if canResume {
+				return nil, protocol.Errorf(protocol.CodeInvalid,
+					"message was not sent because it exceeded the session input limit; the session will reopen on your next message (reduce or compress images/attachments)")
+			}
+			return nil, protocol.Errorf(protocol.CodeInvalid,
+				"message was not sent because it exceeded the session input limit and this session cannot auto-resume (reduce or compress images/attachments)")
+		}
 		mapped := mapRuntimeError(sendErr)
 		// Rule 6: NEVER cache refusals that never wrote to transport.
 		if msgID != "" && !isUnwrittenRefusal(mapped) {
@@ -2166,6 +2199,120 @@ func (e *Env) resolveAttachments(sessionID string, pbAtts []*pb.Attachment) ([]r
 		})
 	}
 	return out, nil
+}
+
+// estimateSendWireBytes estimates the serialized JSONL payload size an adapter
+// will write to holder stdin for text + attachments (counting base64 4/3
+// expansion for binary attachments plus JSON framing overhead).
+func (e *Env) estimateSendWireBytes(sessionKey, text string, atts []runtime.Attachment) int64 {
+	const jsonFramingOverhead = 4096
+	est := int64(len(text)) + jsonFramingOverhead
+	for _, att := range atts {
+		raw := int64(att.Size)
+		if raw <= 0 && att.Path != "" {
+			if info, err := os.Stat(att.Path); err == nil {
+				raw = info.Size()
+			}
+		}
+		if raw <= 0 && att.BlobID != "" {
+			if _, data, err := e.host.ReadBlob(sessionKey, att.BlobID); err == nil {
+				raw = int64(len(data))
+			}
+		}
+		if raw > 0 {
+			// Base64 expands 3 bytes -> 4 bytes, plus per-attachment JSON fields.
+			est += ((raw + 2) / 3) * 4
+		}
+		est += 512
+	}
+	return est
+}
+
+func isInputQueueOverflow(err error) bool {
+	if err == nil {
+		return false
+	}
+	var we *holderclient.WriteError
+	if errors.As(err, &we) && we.Kind == holderproto.ErrorInputQueueOverflow {
+		return true
+	}
+	return strings.Contains(err.Error(), holderproto.ErrorInputQueueOverflow)
+}
+
+// retireOverflowedHolderLocked shuts down a holder poisoned by
+// input_queue_overflow and marks a resumable session sleeping so the next
+// SendMessage transparently resumes in a fresh holder. Caller holds s.sendMu.
+func (e *Env) retireOverflowedHolderLocked(ctx context.Context, s *rtSession, runner runtime.Runner) bool {
+	opCtx := context.WithoutCancel(ctx)
+
+	e.mu.Lock()
+	if s.runner != runner {
+		canResume := s.sleeping
+		e.mu.Unlock()
+		return canResume
+	}
+	dt := s.transport
+	loopDone := s.loopDone
+	oldHolderID := s.holderID
+	canResume := s.caps.Resume && s.ref.NativeID != "" && !isProvisionalID(s.ref.NativeID)
+
+	// Detach the stale runner immediately so consumeEvents treats its exit as a
+	// stale runner (Ack + Detach only, never deleting the session or record).
+	s.runner = nil
+	s.transport = nil
+	s.turnActive = false
+	s.activeTurnID = ""
+	s.updatedAt = e.now()
+	if canonical := s.ref.SessionID(); e.activeNative[canonical] == s.key {
+		delete(e.activeNative, canonical)
+	}
+	if canResume {
+		s.sleeping = true
+		s.holderID = ""
+		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
+	} else {
+		s.sleeping = false
+		s.faulted = true
+		s.faultErr = "holder input queue overflow"
+		s.hostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
+	}
+	st := e.buildDurableStateLocked(s)
+	if canResume {
+		st.HolderID = ""
+	}
+	e.mu.Unlock()
+
+	// Persist retired state before tearing down the old holder.
+	e.persistSessionState(s, st)
+
+	// Force-close the poisoned holder and wait boundedly for its event loop to
+	// exit before returning, so the next SendMessage won't race on the native session.
+	closeCtx, cancel := context.WithTimeout(opCtx, e.closeGraceTimeout)
+	_ = runner.Close(closeCtx, true)
+	cancel()
+
+	if loopDone != nil {
+		timer := time.NewTimer(e.closeGraceTimeout)
+		select {
+		case <-loopDone:
+			timer.Stop()
+		case <-timer.C:
+			if dt != nil {
+				_ = dt.Detach()
+			}
+			select {
+			case <-loopDone:
+			case <-time.After(time.Second):
+			}
+		}
+	}
+	if oldHolderID != "" {
+		cleanCtx, cleanCancel := context.WithTimeout(opCtx, min(e.closeGraceTimeout, 2*time.Second))
+		_ = e.holders.Cleanup(cleanCtx, oldHolderID)
+		cleanCancel()
+	}
+	e.reportSessions(opCtx)
+	return canResume
 }
 
 func (e *Env) lookupSent(id string) (sentEntry, bool) {
@@ -4505,12 +4652,19 @@ func (e *Env) handleConsumePanic(s *rtSession, runner runtime.Runner, dt *durabl
 
 // abortUnregisteredRunner terminates, drains, Acks, detaches, and cleans up a
 // newly opened runner that was rejected (e.g. Rule 3 collision) before any
-// event consumer was started for it.
+// event consumer was started for it. Close runs in a separate goroutine while
+// this goroutine drains Events() concurrently so adapters whose Close acquires
+// their event-emission lock cannot deadlock on a full Events() buffer (review #14).
 func (e *Env) abortUnregisteredRunner(ctx context.Context, runner runtime.Runner, dt *durableTransport, holderID string) {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(e.closeGraceTimeout, 2*time.Second))
 	defer cancel()
 	if runner != nil {
-		_ = runner.Close(cctx, true)
+		closeDone := make(chan struct{})
+		go func(r runtime.Runner) {
+			defer close(closeDone)
+			_ = r.Close(cctx, true)
+		}(runner)
+
 		evCh := runner.Events()
 		var maxCP uint64
 		timedOut := false
@@ -4537,6 +4691,10 @@ func (e *Env) abortUnregisteredRunner(ctx context.Context, runner runtime.Runner
 				for range ch {
 				}
 			}(evCh)
+		}
+		select {
+		case <-closeDone:
+		case <-cctx.Done():
 		}
 		if dt != nil {
 			finalSeq := max(maxCP, dt.SeenSeq())

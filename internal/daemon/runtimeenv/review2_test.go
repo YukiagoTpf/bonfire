@@ -1,6 +1,7 @@
 package runtimeenv_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,9 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
+	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
+	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -1421,4 +1425,546 @@ func TestReview2ShutdownSinglePersistPerSession(t *testing.T) {
 		t.Fatalf("unexpected files after Shutdown: %v", names)
 	}
 	_ = slices.Clone(names)
+}
+
+// --- Review #2 (High): ProcessHolderManager Resolves Versioned InstalledPath, Never Unversioned PATH ---
+
+func TestReview2ResolveHolderBinaryPriorityAndError(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	// Put a decoy unversioned "bonfire-holder" on PATH to prove resolveBinary
+	// NEVER falls back to an unversioned PATH binary!
+	decoyDir := filepath.Join(tmp, "pathbin")
+	if err := os.MkdirAll(decoyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	decoyName := "bonfire-holder"
+	if goruntime.GOOS == "windows" {
+		decoyName += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(decoyDir, decoyName), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", decoyDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// With no installed versioned binary and nothing beside the test executable,
+	// Spawn MUST fail with an actionable error mentioning `bonfire update` and `bonfire install`.
+	homeEmpty := filepath.Join(tmp, "home-empty")
+	mgrMissing := runtimeenv.NewProcessHolderManager(homeEmpty, "")
+	_, err := mgrMissing.Spawn(ctx, "s_missing", runtime.LaunchSpec{
+		Argv: helperArgv(t),
+		Cwd:  tmp,
+	})
+	if err == nil {
+		t.Fatal("review #2 violated: expected Spawn to fail when versioned holder is missing (must not use unversioned PATH)")
+	}
+	if !strings.Contains(err.Error(), "bonfire update") || !strings.Contains(err.Error(), "bonfire install") {
+		t.Fatalf("review #2 violated: missing-holder error should mention `bonfire update` and `bonfire install`, got: %v", err)
+	}
+}
+
+// --- Review #14 (Appended): Never Call Runner.Close/Interrupt Synchronously From Events() Consumer ---
+
+// lockHoldingEventsAdapter reproduces the Claude adapter locking pattern: its
+// readLoop holds emitMu while sending into a tiny Events() channel, and Close()
+// acquires that same emitMu. Calling Close() synchronously from the Events()
+// consumer (or before draining Events()) deadlocks whenever Events() is full.
+type lockHoldingEventsAdapter struct {
+	*fakeAdapter
+	mu             sync.Mutex
+	fillOnOpen     bool
+	lockHoldingRun *lockHoldingEventsRunner
+}
+
+type lockHoldingEventsRunner struct {
+	*fakeRunner
+	emitMu     sync.Mutex
+	smallCh    chan runtime.Event
+	closeCalls int
+	closedDone chan struct{}
+}
+
+func (a *lockHoldingEventsAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	base, err := a.fakeAdapter.Open(ctx, host, req)
+	if err != nil {
+		return nil, err
+	}
+	fr := base.(*fakeRunner)
+	a.mu.Lock()
+	fill := a.fillOnOpen
+	a.mu.Unlock()
+	if !fill {
+		return fr, nil
+	}
+	r := &lockHoldingEventsRunner{
+		fakeRunner: fr,
+		smallCh:    make(chan runtime.Event, 2),
+		closedDone: make(chan struct{}),
+	}
+	// Pre-fill smallCh to capacity and start a goroutine holding emitMu blocked
+	// trying to send one more event — simulating a full 256-event buffer!
+	r.smallCh <- runtime.SessionMetaEvent{EventMeta: runtime.EventMeta{Seq: 1}, Title: "buf-1"}
+	r.smallCh <- runtime.SessionMetaEvent{EventMeta: runtime.EventMeta{Seq: 2}, Title: "buf-2"}
+	go func() {
+		r.emitMu.Lock()
+		r.smallCh <- runtime.SessionMetaEvent{EventMeta: runtime.EventMeta{Seq: 3}, Title: "buf-3-blocked"}
+		r.emitMu.Unlock()
+	}()
+	// Wait briefly until goroutine has acquired emitMu and is blocked on smallCh.
+	time.Sleep(30 * time.Millisecond)
+	a.mu.Lock()
+	a.lockHoldingRun = r
+	a.mu.Unlock()
+	return r, nil
+}
+
+func (r *lockHoldingEventsRunner) Events() <-chan runtime.Event { return r.smallCh }
+
+func (r *lockHoldingEventsRunner) Close(ctx context.Context, force bool) error {
+	// Acquire the SAME lock held by the blocked event sender!
+	r.emitMu.Lock()
+	r.closeCalls++
+	r.emitMu.Unlock()
+	_ = r.fakeRunner.Close(ctx, force)
+	select {
+	case <-r.closedDone:
+	default:
+		close(r.closedDone)
+		close(r.smallCh)
+	}
+	return nil
+}
+
+func TestReview2NeverDeadlocksWhenCloseNeedsEventLockAndBufferFull(t *testing.T) {
+	ctx := context.Background()
+
+	// Case A: openNewSession Rule 3 collision (abortUnregisteredRunner) with full
+	// Events() buffer and Close() needing the event-emitting mutex -> MUST NOT deadlock!
+	t.Run("abort_unregistered_runner_full_buffer", func(t *testing.T) {
+		tmp := t.TempDir()
+		holders := newFakeHolderManager()
+		baseAd := newFakeAdapter(runtime.KindClaude)
+		sameRef := runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "same-lock-1"}
+		baseAd.overrideOpenRef = &sameRef
+		ad := &lockHoldingEventsAdapter{fakeAdapter: baseAd}
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:           tmp,
+			Holders:           holders,
+			Adapters:          []runtime.Adapter{ad},
+			CloseGraceTimeout: 2 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		ad.mu.Lock()
+		ad.fillOnOpen = true
+		ad.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			_, rerr := env.HandleRequest(ctx, &pb.Envelope{
+				Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+			})
+			done <- rerr
+		}()
+		select {
+		case err := <-done:
+			if protocol.CodeOf(err) != protocol.CodeRefused {
+				t.Fatalf("expected Rule 3 CodeRefused, got %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("review #14 violated: abortUnregisteredRunner deadlocked calling Close() before draining full Events()")
+		}
+		ad.mu.Lock()
+		lr := ad.lockHoldingRun
+		ad.mu.Unlock()
+		if lr == nil {
+			t.Fatal("expected lock-holding runner to be created")
+		}
+		lr.emitMu.Lock()
+		calls := lr.closeCalls
+		lr.emitMu.Unlock()
+		if calls == 0 {
+			t.Fatal("expected Close() to complete on lock-holding runner")
+		}
+	})
+
+	// Case B: handleSessionBound Rule 3 collision inside consumeEvents while the
+	// adapter holds emitMu blocked sending into a full Events() buffer -> MUST NOT deadlock!
+	t.Run("handle_session_bound_collision_full_buffer", func(t *testing.T) {
+		tmp := t.TempDir()
+		holders := newFakeHolderManager()
+		baseAd := newFakeAdapter(runtime.KindClaude)
+		ad := &lockHoldingEventsAdapter{fakeAdapter: baseAd}
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:           tmp,
+			Holders:           holders,
+			Adapters:          []runtime.Adapter{ad},
+			CloseGraceTimeout: 2 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		// Open owner session claude:sess-1.
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Open second session with lock-holding runner whose buffer fills immediately
+		// right behind a colliding SessionBoundEvent targeting claude:sess-1!
+		ad.mu.Lock()
+		ad.fillOnOpen = true
+		ad.mu.Unlock()
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ad.mu.Lock()
+		lr := ad.lockHoldingRun
+		ad.mu.Unlock()
+
+		// Hold emitMu while stuffing a colliding SessionBoundEvent + overflow events into smallCh.
+		go func() {
+			lr.emitMu.Lock()
+			defer lr.emitMu.Unlock()
+			lr.smallCh <- runtime.SessionBoundEvent{
+				EventMeta: runtime.EventMeta{Seq: 10},
+				Ref:       runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "sess-1"},
+			}
+			for i := 11; i <= 15; i++ {
+				select {
+				case lr.smallCh <- runtime.SessionMetaEvent{EventMeta: runtime.EventMeta{Seq: uint64(i)}, Title: "flood"}:
+				case <-lr.closedDone:
+					return
+				}
+			}
+		}()
+
+		select {
+		case <-lr.closedDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("review #14 violated: handleSessionBound deadlocked calling Close() on Events() consumer goroutine")
+		}
+	})
+}
+
+// --- Review #2 + #15 (End-to-End): Installed Versioned Holder & >8 MiB Write Rejection Verbatim ---
+
+func TestReview2InstalledHolderAndWriteRejectionPropagatesVerbatim(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	// Use short /tmp home dir on Unix to stay under macOS 104-byte sun_path limit.
+	baseTmp := ""
+	if goruntime.GOOS != "windows" {
+		baseTmp = "/tmp"
+	}
+	homeDir, err := os.MkdirTemp(baseTmp, "bfh2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(homeDir) })
+
+	// Build real cmd/bonfire-holder directly into holderbin.InstalledPath(homeDir, Version, GOOS)
+	// so ProcessHolderManager(homeDir, "") resolves it via InstalledPath (verifies Review #2 too!).
+	installedBin := holderbin.InstalledPath(homeDir, holderproto.Version, goruntime.GOOS)
+	if err := os.MkdirAll(filepath.Dir(installedBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", installedBin, "./cmd/bonfire-holder")
+	buildCmd.Dir = repoRoot
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build versioned bonfire-holder at %s: %v\n%s", installedBin, err, string(out))
+	}
+
+	// Empty holderBinary override forces ProcessHolderManager.resolveBinary() to find
+	// holderbin.InstalledPath(homeDir, protocol.Version, GOOS)!
+	mgr := runtimeenv.NewProcessHolderManager(homeDir, "")
+	host := runtimeenv.NewDaemonHost(runtimeenv.HostOptions{
+		EnvID:   "runtime",
+		HomeDir: homeDir,
+		Holders: mgr,
+	})
+
+	spawnRes, err := host.Spawn(ctx, "s_write_rej", runtime.LaunchSpec{
+		Argv: helperArgv(t),
+		Cwd:  tmp,
+		Env: map[string]string{
+			"PATH":                     os.Getenv("PATH"),
+			"BONFIRE_TEST_HELPER_MODE": "holder-agent",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Spawn via InstalledPath(%s) failed: %v", installedBin, err)
+	}
+	defer func() {
+		_ = spawnRes.Transport.Terminate(ctx, true)
+		_ = spawnRes.Transport.Detach()
+		_ = mgr.Cleanup(ctx, spawnRes.HolderID)
+	}()
+
+	// Write a payload exceeding holder's 8 MiB input queue limit through durableTransport ->
+	// holderClientTransport -> holderclient.Client.Write: MUST synchronously return
+	// *holderclient.WriteError{Kind: input_queue_overflow} verbatim (NEVER nil / swallowed)!
+	oversized := append(bytes.Repeat([]byte("A"), (8<<20)+1024), '\n')
+	writeErr := spawnRes.Transport.Write(ctx, oversized)
+	if writeErr == nil {
+		t.Fatal("review #15 violated: >8 MiB Write returned nil instead of holder input_queue_overflow error")
+	}
+	var holderErr *holderclient.WriteError
+	if !errors.As(writeErr, &holderErr) {
+		t.Fatalf("review #15 violated: expected *holderclient.WriteError verbatim, got %T (%v)", writeErr, writeErr)
+	}
+	if holderErr.Kind != holderproto.ErrorInputQueueOverflow {
+		t.Fatalf("review #15 violated: WriteError.Kind = %q, want %q (msg=%q)",
+			holderErr.Kind, holderproto.ErrorInputQueueOverflow, holderErr.Message)
+	}
+}
+
+// --- Review #16 (Appended): Pre-Send Size Guard & Overflow Holder Retirement + Resume ---
+
+func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
+	ctx := context.Background()
+
+	// Path A: Pre-send size estimation rejects oversized text or attachments BEFORE
+	// writing to holder, keeping the live holder healthy for subsequent messages.
+	t.Run("pre_send_size_guard_keeps_holder_healthy", func(t *testing.T) {
+		tmp := t.TempDir()
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:  tmp,
+			Holders:  holders,
+			Adapters: []runtime.Adapter{ad},
+			// Default MaxSendBytes is 6 MiB.
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := rep.GetSessionSummary().GetRef()
+		h1 := holders.latest()
+
+		// 1. Oversized text (> 6 MiB) rejected pre-send without touching adapter/holder.
+		_, err = env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session: ref,
+				Text:    strings.Repeat("x", (6<<20)+1024),
+			}},
+		})
+		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "too large") {
+			t.Fatalf("review #16 violated: expected CodeInvalid 'too large' for >6 MiB text, got %v", err)
+		}
+
+		// 2. Oversized image attachments (5 MiB raw -> ~6.67 MiB base64 > 6 MiB) also rejected pre-send.
+		_, err = env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session: ref,
+				Text:    "check this image",
+				Attachments: []*pb.Attachment{{
+					BlobId: "blob-big",
+					Name:   "huge.png",
+					Mime:   "image/png",
+					Size:   5 << 20, // base64 expands to ~6.67 MiB > 6 MiB limit
+				}},
+			}},
+		})
+		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "too large") {
+			t.Fatalf("review #16 violated: expected CodeInvalid 'too large' for oversized attachment, got %v", err)
+		}
+
+		// Adapter MUST NOT have been called for either rejected message.
+		ad.mu.Lock()
+		sendsBefore := ad.sendCount
+		ad.mu.Unlock()
+		if sendsBefore != 0 {
+			t.Fatalf("review #16 violated: pre-send guard let %d oversized sends reach adapter", sendsBefore)
+		}
+
+		// Normal follow-up message works immediately on the SAME live holder!
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session: ref,
+				Text:    "normal message works",
+			}},
+		}); err != nil {
+			t.Fatalf("follow-up normal SendMessage failed: %v", err)
+		}
+		if holders.latest().holderID != h1.holderID {
+			t.Fatalf("expected same healthy holder %s after pre-send rejection, got %s", h1.holderID, holders.latest().holderID)
+		}
+	})
+
+	// Path B: When a real bonfire-holder still returns input_queue_overflow (e.g.
+	// adapter expansion exceeded 8 MiB), runtimeenv retires the poisoned holder,
+	// informs the user the message was not sent, and transparently resumes in a
+	// fresh real bonfire-holder on the next message!
+	t.Run("real_holder_input_queue_overflow_retires_and_resumes_fresh_holder", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+
+		baseTmp := ""
+		if goruntime.GOOS != "windows" {
+			baseTmp = "/tmp"
+		}
+		homeDir, err := os.MkdirTemp(baseTmp, "bf16")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(homeDir) })
+
+		installedBin := holderbin.InstalledPath(homeDir, holderproto.Version, goruntime.GOOS)
+		if err := os.MkdirAll(filepath.Dir(installedBin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		buildCmd := exec.CommandContext(ctx, "go", "build", "-o", installedBin, "./cmd/bonfire-holder")
+		buildCmd.Dir = repoRoot
+		if out, err := buildCmd.CombinedOutput(); err != nil {
+			t.Fatalf("build bonfire-holder: %v\n%s", err, string(out))
+		}
+
+		realMgr := runtimeenv.NewProcessHolderManager(homeDir, "")
+		launcher := runtime.LauncherConfig{
+			Name:    "claude",
+			Agent:   runtime.KindClaude,
+			Command: helperArgv(t),
+			Env: map[string]string{
+				"PATH":                     os.Getenv("PATH"),
+				"BONFIRE_TEST_HELPER_MODE": "holder-agent",
+			},
+		}
+		ad := newFakeAdapter(runtime.KindClaude)
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:      homeDir,
+			StateDir:     stateDir,
+			Holders:      realMgr,
+			Adapters:     []runtime.Adapter{ad},
+			Launchers:    []runtime.LauncherConfig{launcher},
+			MaxSendBytes: 16 << 20, // raise pre-send cap above holder's 8 MiB to exercise overflow recovery
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatalf("StartSession: %v", err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
+
+		ad.mu.Lock()
+		firstHolderID := ad.activeRunner.HolderID()
+		ad.mu.Unlock()
+		if firstHolderID == "" {
+			t.Fatal("missing initial real holder ID")
+		}
+
+		// Send >8 MiB payload so real bonfire-holder rejects with input_queue_overflow!
+		_, err = env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session: ref,
+				Text:    strings.Repeat("B", (8<<20)+1024),
+			}},
+		})
+		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "was not sent") {
+			t.Fatalf("review #16 violated: expected CodeInvalid 'was not sent' on input_queue_overflow, got %v", err)
+		}
+
+		// Session MUST transition to sleeping + IDLE and poisoned first holder MUST be cleaned up!
+		up.waitFor(t, "sleeping after overflow retirement", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.Sleeping && ds.HostStatus == pb.HostStatus_HOST_STATUS_IDLE {
+						return true
+					}
+				}
+			}
+			return false
+		})
+		survivingAfterRetire, err := realMgr.Scan(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range survivingAfterRetire {
+			if h.HolderID == firstHolderID {
+				t.Fatalf("review #16 violated: poisoned holder %s still present after overflow retirement", firstHolderID)
+			}
+		}
+
+		// Next normal SendMessage MUST resume cleanly in a brand-new real bonfire-holder!
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session: ref,
+				Text:    "recovered in fresh holder",
+			}},
+		}); err != nil {
+			t.Fatalf("review #16 violated: follow-up SendMessage failed to resume fresh holder: %v", err)
+		}
+
+		ad.mu.Lock()
+		secondHolderID := ad.activeRunner.HolderID()
+		ad.mu.Unlock()
+		if secondHolderID == "" || secondHolderID == firstHolderID {
+			t.Fatalf("review #16 violated: expected fresh holder ID != %s, got %s", firstHolderID, secondHolderID)
+		}
+
+		// Cleanly end the recovered session so no background holder leaks.
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, Force: true}},
+		}); err != nil {
+			t.Fatalf("EndSession: %v", err)
+		}
+	})
 }

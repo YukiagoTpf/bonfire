@@ -18,6 +18,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/holder"
 	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
+	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
 	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
@@ -35,7 +36,8 @@ type ProcessHolderManager struct {
 
 // NewProcessHolderManager constructs a production HolderManager rooted at homeDir.
 // holderBinary optionally overrides the bonfire-holder executable path; when empty,
-// Spawn looks next to the current executable first and then on PATH.
+// Spawn looks first at holderbin.InstalledPath(homeDir, protocol.Version, GOOS)
+// and then beside the running executable via holderbin.FindBeside.
 func NewProcessHolderManager(homeDir, holderBinary string) *ProcessHolderManager {
 	return &ProcessHolderManager{
 		homeDir:     homeDir,
@@ -50,21 +52,30 @@ func (m *ProcessHolderManager) resolveBinary() (string, error) {
 	if m.binary != "" {
 		return m.binary, nil
 	}
-	name := "bonfire-holder"
-	if goruntime.GOOS == "windows" {
-		name += ".exe"
-	}
-	if exe, err := os.Executable(); err == nil {
-		sibling := filepath.Join(filepath.Dir(exe), name)
-		if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
-			return sibling, nil
+	major := holderproto.Version
+	goos := goruntime.GOOS
+	goarch := goruntime.GOARCH
+
+	// 1. Installed protocol-major versioned holder under <home>/bin/bonfire-holder-<major>[.exe].
+	var installed string
+	if m.homeDir != "" {
+		installed = holderbin.InstalledPath(m.homeDir, major, goos)
+		if info, err := os.Stat(installed); err == nil && info.Mode().IsRegular() {
+			return installed, nil
 		}
 	}
-	p, err := exec.LookPath(name)
-	if err != nil {
-		return "", fmt.Errorf("runtimeenv: locate %s: %w", name, err)
+	// 2. Development/dist holder shipped beside the running executable (e.g. bin/).
+	if exe, err := os.Executable(); err == nil {
+		if found := holderbin.FindBeside(exe, major, goos, goarch); found != "" {
+			return found, nil
+		}
 	}
-	return p, nil
+	// Never fall back to an unversioned bonfire-holder on PATH.
+	name := holderbin.InstalledName(major, goos)
+	if installed != "" {
+		return "", fmt.Errorf("runtimeenv: %s not found at %s or beside bonfire executable; run `bonfire update` or `bonfire install`", name, installed)
+	}
+	return "", fmt.Errorf("runtimeenv: %s not found beside bonfire executable; run `bonfire update` or `bonfire install`", name)
 }
 
 // Spawn launches a detached bonfire-holder for sessionKey, waits for it to become
@@ -252,6 +263,9 @@ func (t *holderClientTransport) forward() {
 	}
 }
 
+// Write forwards input synchronously to the holder client and returns any
+// input_result rejection error (e.g. input_queue_overflow, stdin_closed)
+// verbatim to the adapter without swallowing it (review #15).
 func (t *holderClientTransport) Write(ctx context.Context, p []byte) error {
 	return t.client.Write(ctx, p)
 }

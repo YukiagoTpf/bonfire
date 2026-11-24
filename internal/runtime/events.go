@@ -36,7 +36,10 @@ type SessionBoundEvent struct {
 	Ref           SessionRef
 	RenamedFrom   string // previous provisional session_id (if renamed)
 	ContinuedFrom string // previous session_id (if forked/rewound/cleared into a new id)
-	HistoryID     string
+	// HistoryID is an opaque adapter-chosen identifier for one linear transcript
+	// and cursor namespace (e.g. session id, branch id, or native session file path
+	// for file-backed agents such as Pi).
+	HistoryID string
 }
 
 func (SessionBoundEvent) runtimeEvent() {}
@@ -48,25 +51,31 @@ type McpServerStatus struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// SessionMetaEvent updates session settings, title, usage, quotas, MCP status, or effective Caps.
+// SessionMetaEvent partially updates session settings, title, usage, quotas, MCP status,
+// or effective Caps.
+//
+// Partial-update semantics: empty strings, zero numeric values, nil slices, and nil pointers
+// mean "unchanged". A non-nil empty slice (e.g. McpServers: []McpServerStatus{}) explicitly
+// clears/replaces the list; agents without MCP support MUST always leave McpServers nil.
 type SessionMetaEvent struct {
 	EventMeta
-	Title           string
-	Model           string
-	Effort          string
-	PermissionMode  string
-	SandboxMode     string
-	ServiceTier     string
-	Efforts         []string
-	ContextTokens   uint64
-	ContextWindow   uint64
-	CostUSDDelta    float64 // delta for this report; RuntimeEnv accumulates if needed
-	AccountID       string
-	Quotas          []Quota
-	McpServers      []McpServerStatus // non-nil replaces last known MCP server list
-	Compacting      *bool             // non-nil toggles "compacting" indicator
-	StatusUncertain *bool             // non-nil toggles watchdog uncertain state
-	Caps            *Caps             // non-nil if effective capabilities changed post-handshake
+	Title             string
+	Model             string
+	Effort            string
+	PermissionMode    string
+	SandboxMode       string
+	CollaborationMode string // "" = unchanged | CollaborationDefault | CollaborationPlan
+	ServiceTier       string
+	Efforts           []string
+	ContextTokens     uint64
+	ContextWindow     uint64
+	CostUSDDelta      float64 // delta for this report; RuntimeEnv accumulates if needed
+	AccountID         string
+	Quotas            []Quota
+	McpServers        []McpServerStatus // nil = unchanged (always nil if unsupported); non-nil replaces list
+	Compacting        *bool             // non-nil toggles "compacting" indicator
+	StatusUncertain   *bool             // non-nil toggles watchdog uncertain state
+	Caps              *Caps             // non-nil if effective capabilities changed post-handshake
 }
 
 func (SessionMetaEvent) runtimeEvent() {}
@@ -89,6 +98,32 @@ type CommandsUpdatedEvent struct {
 
 func (CommandsUpdatedEvent) runtimeEvent() {}
 
+// CheckpointEvent marks a causal durability boundary in Runner.Events().
+//
+// An adapter MUST emit CheckpointEvent AFTER emitting every event produced by
+// frames up through State.LastSeq (either after each frame or after draining a
+// contiguous burst of ready frames, including known-noise and partial-line
+// frames, and once at startup after Open completes handshake). State MUST be an
+// immutable snapshot sufficient for Adapter.Attach, including HolderID, LastSeq,
+// active turn state, pending interactions with native response handles, and any
+// incomplete trailing line fragment in AdapterState. On StreamExit, adapters
+// MUST emit a final CheckpointEvent covering the exit frame's Seq immediately
+// BEFORE emitting SessionClosedEvent so RuntimeEnv can Ack the final frame to
+// release the holder.
+//
+// RuntimeEnv persists checkpoints in-order as they are consumed from Events()
+// and calls Transport.Ack(State.LastSeq) ONLY after atomically persisting that
+// checkpoint to disk (H4). RuntimeEnv MUST NOT persist Runner.State()
+// out-of-band ahead of Events(), because Events() is buffered and reading
+// Runner.State() directly would advance LastSeq past unread events still in the
+// channel.
+type CheckpointEvent struct {
+	EventMeta
+	State RunnerState
+}
+
+func (CheckpointEvent) runtimeEvent() {}
+
 // CloseReason explains why a Runner ended.
 type CloseReason string
 
@@ -97,9 +132,22 @@ const (
 	CloseCrashed      CloseReason = "crashed"
 	CloseKilled       CloseReason = "killed"
 	CloseIdleReleased CloseReason = "idle_released"
+	// CloseDetached means Transport.Frames() closed without StreamExit (e.g. daemon
+	// shutdown/update called Transport.Detach() or the holder connection dropped).
+	// The underlying agent process may still be alive inside its holder; adapters
+	// MUST NOT close stdin, kill the agent, or emit synthetic crash/turn-failure
+	// settlements before CloseDetached.
+	CloseDetached CloseReason = "detached"
 )
 
 // SessionClosedEvent is ALWAYS the final event before Runner.Events() closes.
+//   - On StreamExit: adapters settle open tools, non-surviving/open interactions,
+//     and any active turn, emit a final CheckpointEvent covering StreamExit.Seq,
+//     emit SessionClosedEvent (CloseNormal / CloseCrashed / CloseKilled /
+//     CloseIdleReleased), and close Events().
+//   - On Transport.Frames() close without StreamExit (Detach / pipe drop):
+//     adapters emit NO synthetic tool/interaction/turn failure settlements, emit
+//     SessionClosedEvent{Reason: CloseDetached}, and close Events().
 type SessionClosedEvent struct {
 	EventMeta
 	Reason    CloseReason
@@ -124,7 +172,15 @@ const (
 	TriggerContinuation   TurnTrigger = "continuation"    // autonomous post-settle continuation
 )
 
-// TurnStartedEvent fires whenever a turn begins, whether user-sent or agent-initiated.
+// TurnStartedEvent fires whenever a Bonfire turn begins, whether user-sent or agent-initiated.
+//
+// Turn boundary invariant: every TurnStartedEvent pairs 1-to-1 with exactly one
+// TurnEndedEvent (no nested turns, no unclosed turns on normal completion, no
+// orphan TurnEndedEvent). One Bonfire turn spans one complete user prompt (or
+// one autonomous agent wakeup) until the agent reaches its authoritative settled
+// state. Internal per-LLM-call sub-turns or tool loops (such as Pi's internal
+// turn_start/turn_end) are NOT Bonfire turns and MUST NOT emit TurnStartedEvent
+// or TurnEndedEvent.
 type TurnStartedEvent struct {
 	EventMeta
 	Trigger          TurnTrigger
@@ -169,9 +225,10 @@ type TurnUsage struct {
 	CostFromProvider  bool // true if provider reported spend; false if rate-estimated
 }
 
-// TurnEndedEvent settles a turn using the agent's authoritative terminal signal:
+// TurnEndedEvent settles a Bonfire turn (pairing 1-to-1 with TurnStartedEvent)
+// using the agent's authoritative terminal signal:
 //   - Claude: `result` (inspect is_error & terminal_reason, NOT subtype)
-//   - Pi: `agent_settled` (NOT `agent_end`)
+//   - Pi: `agent_settled` (NOT `agent_end` and NOT internal sub-turn `turn_end`)
 //   - Codex: `turn/completed`
 //   - ACP: `session/prompt` response (Grok also watches `_x.ai/session/prompt_complete`)
 //
@@ -544,8 +601,13 @@ type InteractionOpenedEvent struct {
 	ToolUseID       string
 	Kind            InteractionKind
 	Title           string
-	ExpiresAt       *time.Time // nil unless the agent explicitly advertises a timeout
-	SurvivesTurnEnd bool       // true for turn-independent interactions (e.g. Pi extension dialogs)
+	// ExpiresAt is set ONLY when the agent explicitly advertises a deadline/timeout
+	// on the wire (e.g. Pi extension_ui_request.timeout); otherwise nil.
+	// When the agent enforces the timeout internally without emitting a close event,
+	// RuntimeEnv and clients dismiss the card at ExpiresAt. Adapters MUST NOT run
+	// wall-clock timers to fabricate InteractionClosedEvent{Reason: IxExpired}.
+	ExpiresAt       *time.Time
+	SurvivesTurnEnd bool // true for turn-independent interactions (e.g. Pi extension dialogs)
 	Permission      *PermissionReq
 	Questions       []Question
 	Form            *FormReq

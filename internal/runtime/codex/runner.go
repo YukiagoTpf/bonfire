@@ -498,6 +498,9 @@ func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.Send
 	raw, err := r.call(ctx, "turn/steer", params)
 	if err != nil {
 		r.mu.Lock()
+		if in.ClientMsgID != "" && r.clientByText[in.Text] == in.ClientMsgID {
+			delete(r.clientByText, in.Text)
+		}
 		gone := r.activeTurn != turnID
 		r.mu.Unlock()
 		if gone {
@@ -731,11 +734,6 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 			return nil, runtime.ErrUnsupported
 		}
 	}
-	if mode != "" {
-		r.mu.Lock()
-		r.applyCollabLocked(mode)
-		r.mu.Unlock()
-	}
 	params := map[string]any{"threadId": r.ref.NativeID}
 	if opts.Model != "" {
 		params["model"] = opts.Model
@@ -747,13 +745,16 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		params["serviceTier"] = opts.ServiceTier
 	}
 	if len(params) == 1 {
+		if mode != "" {
+			r.mu.Lock()
+			r.applyCollabLocked(mode)
+			r.mu.Unlock()
+			r.checkpoint()
+		}
 		r.mu.Lock()
 		applied := r.options
 		r.mu.Unlock()
-		if mode != "" {
-			r.checkpoint()
-		}
-		return &runtime.ReconfigureResult{Applied: applied, EffectiveNextTurn: opts.CollaborationMode != ""}, nil
+		return &runtime.ReconfigureResult{Applied: applied, EffectiveNextTurn: mode != ""}, nil
 	}
 	// thread/settings/update returns {}. The notification is the applied state.
 	// If it arrives before we record the request, do not overwrite it.
@@ -762,6 +763,11 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 	r.mu.Unlock()
 	if _, err := r.call(ctx, "thread/settings/update", params); err != nil {
 		return nil, err
+	}
+	if mode != "" {
+		r.mu.Lock()
+		r.applyCollabLocked(mode)
+		r.mu.Unlock()
 	}
 	r.mu.Lock()
 	if r.settingsRev == seen {

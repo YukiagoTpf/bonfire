@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -334,6 +336,62 @@ func TestPitfalls(t *testing.T) {
 		}
 		if host.SpawnCount() != 0 {
 			t.Fatalf("unsupported mode spawned %d", host.SpawnCount())
+		}
+	})
+
+	t.Run("a rejected write is one whole message and leaves no registration", func(t *testing.T) {
+		ctx := context.Background()
+		_, r, tr, transport := openScript(t, ctx, append(handshakeLines(), attachLines()...))
+		for _, w := range tr.Writes() {
+			if !bytes.HasSuffix(w, []byte("\n")) || bytes.Count(w, []byte("\n")) != 1 || !json.Valid(bytes.TrimRight(w, "\n")) {
+				t.Fatalf("write is not one complete JSON message: %q", w)
+			}
+		}
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "run"}); err != nil {
+			t.Fatal(err)
+		}
+		waitEvent(t, r, func(ev runtime.Event) bool {
+			ts, ok := ev.(runtime.TurnStartedEvent)
+			return ok && ts.TurnID == "turn-1"
+		})
+		tr.FailNextWrite(errors.New("input_queue_overflow"))
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "same words", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err == nil {
+			t.Fatal("steer write was accepted")
+		}
+		transport.PushStdoutLine(`{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"userMessage","id":"u9","content":[{"type":"text","text":"same words"}]}}}`)
+		msg := waitEvent(t, r, func(ev runtime.Event) bool {
+			m, ok := ev.(runtime.MessageEvent)
+			return ok && m.Text == "same words"
+		}).(runtime.MessageEvent)
+		if msg.ClientMsgID != "" {
+			t.Fatalf("rejected steer kept client id %q", msg.ClientMsgID)
+		}
+		if r.State().ActiveTurnID != "turn-1" {
+			t.Fatalf("active turn = %q", r.State().ActiveTurnID)
+		}
+
+		beforeModel := r.State().Options.Model
+		tr.FailNextWrite(errors.New("input_queue_overflow"))
+		_, err := r.Reconfigure(ctx, runtime.SessionOptions{
+			Model:             "gpt-other",
+			CollaborationMode: runtime.CollaborationPlan,
+		})
+		if err == nil {
+			t.Fatal("settings write was accepted")
+		}
+		if r.Caps().Questions {
+			t.Fatal("rejected settings write enabled plan mode")
+		}
+		if got := r.State().Options.CollaborationMode; got != "" {
+			t.Fatalf("collaboration mode = %q", got)
+		}
+		if got := r.State().Options.Model; got != beforeModel {
+			t.Fatalf("model = %q, want %q", got, beforeModel)
+		}
+		for _, w := range tr.Writes() {
+			if !bytes.HasSuffix(w, []byte("\n")) || bytes.Count(w, []byte("\n")) != 1 || !json.Valid(bytes.TrimRight(w, "\n")) {
+				t.Fatalf("write is not one complete JSON message: %q", w)
+			}
 		}
 	})
 

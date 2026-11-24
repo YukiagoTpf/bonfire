@@ -60,6 +60,9 @@ func initializeParams() map[string]any {
 	}
 }
 
+// marshalLine is one complete JSON-RPC message, including the trailing newline.
+// Transport.Write must send that buffer in one call. The holder accepts or
+// rejects the whole write, so a second write must not carry the rest of it.
 func marshalLine(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {

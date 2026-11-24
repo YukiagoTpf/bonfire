@@ -272,17 +272,13 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 		Params json.RawMessage `json:"params"`
 	}{id, method, rawParams})
 	if err != nil {
+		r.abandonCall(id, key)
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, body); err != nil {
-		// The write never reached the agent, so this id must stay unused.
-		// A later retry has to send the same id the recorded server answers.
-		r.mu.Lock()
-		delete(r.pending, key)
-		if r.nextRPC == id+1 {
-			r.nextRPC = id
-		}
-		r.mu.Unlock()
+		// Synchronous holder rejection (queue full, stdin closed). The bytes
+		// were not accepted, so the id and the waiter must not stick.
+		r.abandonCall(id, key)
 		return nil, err
 	}
 	select {
@@ -296,6 +292,16 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 	case <-r.done:
 		return nil, runtime.ErrSessionClosed
 	}
+}
+
+// abandonCall drops a request whose Write never reached the agent.
+func (r *runner) abandonCall(id int, key string) {
+	r.mu.Lock()
+	delete(r.pending, key)
+	if r.nextRPC == id+1 {
+		r.nextRPC = id
+	}
+	r.mu.Unlock()
 }
 
 func (r *runner) notify(ctx context.Context, method string, params any) error {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1747,7 +1748,7 @@ func TestReview2InstalledHolderAndWriteRejectionPropagatesVerbatim(t *testing.T)
 	}
 }
 
-// --- Review #16 (Appended): Pre-Send Size Guard & Overflow Holder Retirement + Resume ---
+// --- Review #16 & Holder3: Pre-Send Size Guard, Non-Fatal Overflow, & ErrAnswerBehindOutput ---
 
 func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 	ctx := context.Background()
@@ -1832,11 +1833,12 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 		}
 	})
 
-	// Path B: When a real bonfire-holder still returns input_queue_overflow (e.g.
-	// adapter expansion exceeded 8 MiB), runtimeenv retires the poisoned holder,
-	// informs the user the message was not sent, and transparently resumes in a
-	// fresh real bonfire-holder on the next message!
-	t.Run("real_holder_input_queue_overflow_retires_and_resumes_fresh_holder", func(t *testing.T) {
+	// Path B (holder3): When a real bonfire-holder rejects an oversized Write
+	// with input_queue_overflow, it rejects ONLY that Write and leaves the queue
+	// healthy. RuntimeEnv MUST NOT retire/replace the holder; it reports that
+	// this message was not sent (and does not cache client_msg_id), and the next
+	// message round-trips cleanly through the EXACT SAME real bonfire-holder.
+	t.Run("real_holder_input_queue_overflow_keeps_same_holder_usable", func(t *testing.T) {
 		tmp := t.TempDir()
 		stateDir := filepath.Join(tmp, "runtime")
 
@@ -1871,7 +1873,7 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 			Command: helperArgv(t),
 			Env: map[string]string{
 				"PATH":                     os.Getenv("PATH"),
-				"BONFIRE_TEST_HELPER_MODE": "holder-agent",
+				"BONFIRE_TEST_HELPER_MODE": "holder-wire-crash",
 			},
 		}
 		ad := newFakeAdapter(runtime.KindClaude)
@@ -1881,7 +1883,7 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 			Holders:      realMgr,
 			Adapters:     []runtime.Adapter{ad},
 			Launchers:    []runtime.LauncherConfig{launcher},
-			MaxSendBytes: 16 << 20, // raise pre-send cap above holder's 8 MiB to exercise overflow recovery
+			MaxSendBytes: 16 << 20, // raise pre-send cap above holder's 8 MiB to reach real holder overflow
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -1906,6 +1908,7 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 
 		ad.mu.Lock()
 		firstHolderID := ad.activeRunner.HolderID()
+		firstOpenCount := ad.openCount
 		ad.mu.Unlock()
 		if firstHolderID == "" {
 			t.Fatal("missing initial real holder ID")
@@ -1914,57 +1917,217 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 		// Send >8 MiB payload so real bonfire-holder rejects with input_queue_overflow!
 		_, err = env.HandleRequest(ctx, &pb.Envelope{
 			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
-				Session: ref,
-				Text:    strings.Repeat("B", (8<<20)+1024),
+				Session:     ref,
+				ClientMsgId: "oversized-1",
+				Text:        strings.Repeat("B", (8<<20)+1024),
 			}},
 		})
-		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "was not sent") {
-			t.Fatalf("review #16 violated: expected CodeInvalid 'was not sent' on input_queue_overflow, got %v", err)
+		var pe *protocol.Error
+		if !errors.As(err, &pe) || pe.Code() != protocol.CodeInvalid || !strings.Contains(pe.Msg.GetMessage(), "was not sent") {
+			t.Fatalf("holder3 overflow violated: expected CodeInvalid 'was not sent', got %v", err)
+		}
+		if pe.Msg.GetInFlight() || pe.Msg.GetRefusal().GetDelivery() == pb.Delivery_DELIVERY_UNKNOWN {
+			t.Fatalf("holder3 overflow must report definite non-delivery, got in_flight=%v refusal=%+v",
+				pe.Msg.GetInFlight(), pe.Msg.GetRefusal())
 		}
 
-		// Session MUST transition to sleeping + IDLE and poisoned first holder MUST be cleaned up!
-		up.waitFor(t, "sleeping after overflow retirement", func(evs []*pb.Envelope) bool {
+		// The EXACT SAME real bonfire-holder MUST remain alive (NOT retired or cleaned up)!
+		surviving, err := realMgr.Scan(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundFirst := false
+		for _, h := range surviving {
+			if h.HolderID == firstHolderID && h.Alive {
+				foundFirst = true
+			}
+		}
+		if !foundFirst {
+			t.Fatalf("holder3 overflow violated: holder %s should remain alive, got scan=%+v", firstHolderID, surviving)
+		}
+
+		// Follow-up normal message (even reusing ClientMsgId after trimming) MUST
+		// succeed immediately and round-trip through the EXACT SAME real bonfire-holder!
+		sendRep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session:     ref,
+				ClientMsgId: "oversized-1",
+				Text:        "START_TURN",
+			}},
+		})
+		if err != nil {
+			t.Fatalf("holder3 overflow violated: follow-up SendMessage failed on same holder: %v", err)
+		}
+		if sendRep.GetSendResult().GetDelivery() != pb.Delivery_DELIVERY_YES {
+			t.Fatalf("follow-up delivery = %v, want DELIVERY_YES", sendRep.GetSendResult().GetDelivery())
+		}
+
+		// Verify the child process inside the SAME holder received "START_TURN" and
+		// emitted its turn back through the SAME holder!
+		up.waitFor(t, "turn from same holder after overflow", func(evs []*pb.Envelope) bool {
 			for _, ev := range evs {
-				for _, ds := range ev.GetSessionsReport().GetSessions() {
-					if ds.SessionId == sid && ds.Sleeping && ds.HostStatus == pb.HostStatus_HOST_STATUS_IDLE {
-						return true
+				if ir := ev.GetItemsReport(); ir != nil && ir.SessionId == sid {
+					for _, it := range ir.Items {
+						if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && it.Text == "run task" {
+							return true
+						}
 					}
 				}
 			}
 			return false
 		})
-		survivingAfterRetire, err := realMgr.Scan(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, h := range survivingAfterRetire {
-			if h.HolderID == firstHolderID {
-				t.Fatalf("review #16 violated: poisoned holder %s still present after overflow retirement", firstHolderID)
-			}
-		}
-
-		// Next normal SendMessage MUST resume cleanly in a brand-new real bonfire-holder!
-		if _, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
-				Session: ref,
-				Text:    "recovered in fresh holder",
-			}},
-		}); err != nil {
-			t.Fatalf("review #16 violated: follow-up SendMessage failed to resume fresh holder: %v", err)
-		}
 
 		ad.mu.Lock()
 		secondHolderID := ad.activeRunner.HolderID()
+		secondOpenCount := ad.openCount
 		ad.mu.Unlock()
-		if secondHolderID == "" || secondHolderID == firstHolderID {
-			t.Fatalf("review #16 violated: expected fresh holder ID != %s, got %s", firstHolderID, secondHolderID)
+		if secondHolderID != firstHolderID {
+			t.Fatalf("holder3 overflow violated: expected SAME holder %s, got %s", firstHolderID, secondHolderID)
+		}
+		if secondOpenCount != firstOpenCount {
+			t.Fatalf("holder3 overflow violated: unexpected session reopen (%d -> %d)", firstOpenCount, secondOpenCount)
+		}
+		for _, ev := range up.snapshot() {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.SessionId == sid && ds.Sleeping {
+					t.Fatalf("holder3 overflow violated: session transitioned to sleeping")
+				}
+			}
 		}
 
-		// Cleanly end the recovered session so no background holder leaks.
+		// Cleanly end the live session so no background holder leaks.
 		if _, err := env.HandleRequest(ctx, &pb.Envelope{
 			Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, Force: true}},
 		}); err != nil {
 			t.Fatalf("EndSession: %v", err)
+		}
+	})
+
+	// Path C (holder3): When Write returns holderclient.ErrAnswerBehindOutput
+	// (outcome unknown after 64 MiB of unread frames), RuntimeEnv tells the user
+	// the message may not have been sent (DELIVERY_UNKNOWN + InFlight), does NOT
+	// auto-retry, does NOT retire the holder, and caches under client_msg_id so
+	// a resend with the same ID does not duplicate the prompt.
+	t.Run("answer_behind_output_reports_uncertain_without_auto_retry", func(t *testing.T) {
+		tmp := t.TempDir()
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:  tmp,
+			Holders:  holders,
+			Adapters: []runtime.Adapter{ad},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := rep.GetSessionSummary().GetRef()
+		h1 := holders.latest()
+
+		ad.mu.Lock()
+		ad.sendErr = fmt.Errorf("adapter write: %w", holderclient.ErrAnswerBehindOutput)
+		ad.mu.Unlock()
+
+		// 1. SendMessage gets ErrAnswerBehindOutput -> DELIVERY_UNKNOWN + InFlight,
+		//    clear "may not have been sent" text, zero auto-retry, holder untouched.
+		_, err = env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session:     ref,
+				ClientMsgId: "uncertain-1",
+				Text:        "did this land?",
+				Delivery:    string(runtime.WhenSteer),
+			}},
+		})
+		var pe *protocol.Error
+		if !errors.As(err, &pe) {
+			t.Fatalf("expected *protocol.Error on ErrAnswerBehindOutput, got %T (%v)", err, err)
+		}
+		if pe.Code() != protocol.CodeRefused {
+			t.Fatalf("code = %q, want %q (err=%v)", pe.Code(), protocol.CodeRefused, err)
+		}
+		if !pe.Msg.GetInFlight() {
+			t.Fatalf("expected InFlight=true on ErrAnswerBehindOutput, got false")
+		}
+		if pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN {
+			t.Fatalf("refusal delivery = %v, want DELIVERY_UNKNOWN", pe.Msg.GetRefusal().GetDelivery())
+		}
+		if !strings.Contains(strings.ToLower(pe.Msg.GetMessage()), "may not have been sent") {
+			t.Fatalf("message = %q, expected 'may not have been sent'", pe.Msg.GetMessage())
+		}
+
+		ad.mu.Lock()
+		attemptsAfterFirst := ad.sendAttempts
+		opensAfterFirst := ad.openCount
+		ad.mu.Unlock()
+		if attemptsAfterFirst != 1 {
+			t.Fatalf("holder3 violated: expected exactly 1 Send attempt (no auto-retry), got %d", attemptsAfterFirst)
+		}
+		if opensAfterFirst != 1 || holders.latest().holderID != h1.holderID || holders.wasCleaned(h1.holderID) {
+			t.Fatalf("holder3 violated: holder was unexpectedly retired/replaced (opens=%d latest=%s cleaned=%v)",
+				opensAfterFirst, holders.latest().holderID, holders.wasCleaned(h1.holderID))
+		}
+		if term, _ := h1.tr.Terminated(); term {
+			t.Fatalf("holder3 violated: holder was unexpectedly terminated on ErrAnswerBehindOutput")
+		}
+
+		// 2. Retrying with the SAME client_msg_id (even after sendErr clears) MUST
+		//    return the cached uncertain-delivery error WITHOUT re-invoking runner.Send!
+		ad.mu.Lock()
+		ad.sendErr = nil
+		ad.mu.Unlock()
+
+		_, retryErr := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session:     ref,
+				ClientMsgId: "uncertain-1",
+				Text:        "did this land?",
+			}},
+		})
+		var retryPE *protocol.Error
+		if !errors.As(retryErr, &retryPE) || !retryPE.Msg.GetInFlight() ||
+			retryPE.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN {
+			t.Fatalf("same client_msg_id retry should return cached DELIVERY_UNKNOWN error, got %v", retryErr)
+		}
+		ad.mu.Lock()
+		attemptsAfterRetry := ad.sendAttempts
+		ad.mu.Unlock()
+		if attemptsAfterRetry != 1 {
+			t.Fatalf("holder3 violated: same client_msg_id retry re-sent to adapter (%d attempts, want 1)", attemptsAfterRetry)
+		}
+
+		// 3. A brand-new message with a new client_msg_id succeeds on the SAME holder!
+		res, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+				Session:     ref,
+				ClientMsgId: "fresh-2",
+				Text:        "next message works",
+			}},
+		})
+		if err != nil {
+			t.Fatalf("new message after ErrAnswerBehindOutput failed: %v", err)
+		}
+		if res.GetSendResult().GetDelivery() != pb.Delivery_DELIVERY_YES {
+			t.Fatalf("delivery = %v, want DELIVERY_YES", res.GetSendResult().GetDelivery())
+		}
+		ad.mu.Lock()
+		attemptsAfterNew := ad.sendAttempts
+		ad.mu.Unlock()
+		if attemptsAfterNew != 2 {
+			t.Fatalf("sendAttempts = %d, want 2", attemptsAfterNew)
+		}
+		if holders.latest().holderID != h1.holderID {
+			t.Fatalf("expected same holder %s, got %s", h1.holderID, holders.latest().holderID)
 		}
 	})
 }

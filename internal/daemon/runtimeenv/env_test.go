@@ -319,6 +319,7 @@ type fakeAdapter struct {
 	openCount            int
 	attachCount          int
 	sendCount            int
+	sendAttempts         int
 	rewindCount          int
 	forkCount            int
 	sendInputs           []runtime.TurnInput
@@ -906,6 +907,7 @@ func (r *fakeRunner) Events() <-chan runtime.Event { return r.events }
 
 func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
 	r.ad.mu.Lock()
+	r.ad.sendAttempts++
 	err := r.ad.sendErr
 	firstDisp := r.ad.firstSendDisposition
 	if firstDisp != "" {

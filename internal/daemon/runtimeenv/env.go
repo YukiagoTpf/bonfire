@@ -37,7 +37,7 @@ const (
 	defaultImportTimeout     = 30 * time.Second
 	defaultCloseGraceTimeout = 5 * time.Second
 	// defaultMaxSendWireBytes leaves headroom below holder's 8 MiB InputQueueBytes
-	// so oversized user prompts/images are rejected before poisoning the holder.
+	// so oversized user prompts/images fail fast before writing to the holder.
 	defaultMaxSendWireBytes = 6 << 20
 	msgIDTTL                = 10 * time.Minute
 	closedIxKeep            = 10 * time.Minute
@@ -2118,7 +2118,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 
 	// Review #16: reject messages whose estimated encoded wire size exceeds
 	// maxSendBytes (default 6 MiB, below holder's 8 MiB InputQueueBytes) BEFORE
-	// writing so the holder never permanently trips input_queue_overflow.
+	// writing so oversized prompts/attachments fail fast with a clear error.
 	if est := e.estimateSendWireBytes(sessionKey, text, atts); est > e.maxSendBytes {
 		return nil, protocol.Errorf(protocol.CodeInvalid,
 			"message is too large to send (%d bytes estimated; limit %d bytes): reduce or compress images/attachments",
@@ -2140,17 +2140,26 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	}
 	if sendErr != nil {
 		if isInputQueueOverflow(sendErr) {
-			// Review #16: once a holder's input queue overflows it permanently
-			// rejects all subsequent writes. Retire the poisoned holder now so
-			// the next SendMessage resumes cleanly in a fresh holder.
-			e.log.Warn("holder input queue overflowed; retiring stale holder for resume", "session", sid, "err", sendErr)
-			canResume := e.retireOverflowedHolderLocked(ctx, s, runner)
-			if canResume {
-				return nil, protocol.Errorf(protocol.CodeInvalid,
-					"message was not sent because it exceeded the session input limit; the session will reopen on your next message (reduce or compress images/attachments)")
-			}
+			// The holder refuses only the overflowing Write and keeps accepting
+			// subsequent Writes cleanly. Do NOT retire the holder or cache in
+			// e.sent; tell the user this message was not sent and the session
+			// remains usable.
+			e.log.Warn("holder rejected oversized input; session remains usable", "session", sid, "err", sendErr)
 			return nil, protocol.Errorf(protocol.CodeInvalid,
-				"message was not sent because it exceeded the session input limit and this session cannot auto-resume (reduce or compress images/attachments)")
+				"message was not sent because it exceeded the session input limit; the session remains usable (reduce or compress images/attachments)")
+		}
+		if isAnswerBehindOutput(sendErr) {
+			// Delivery outcome is unknown: the holder may have accepted the input
+			// before 64 MiB of unread output prevented reading input_result.
+			// Do NOT auto-retry or retire the holder; return DELIVERY_UNKNOWN +
+			// InFlight and cache under client_msg_id so retries never duplicate it.
+			e.log.Warn("holder write confirmation blocked behind output backlog; delivery unknown", "session", sid, "err", sendErr)
+			mapped := deliveryUnknownError(
+				"message may not have been sent (waiting for delivery confirmation exceeded the output backlog; check the conversation before retrying)")
+			if msgID != "" {
+				e.rememberSent(msgID, nil, mapped)
+			}
+			return nil, mapped
 		}
 		mapped := mapRuntimeError(sendErr)
 		// Rule 6: NEVER cache refusals that never wrote to transport.
@@ -2239,80 +2248,8 @@ func isInputQueueOverflow(err error) bool {
 	return strings.Contains(err.Error(), holderproto.ErrorInputQueueOverflow)
 }
 
-// retireOverflowedHolderLocked shuts down a holder poisoned by
-// input_queue_overflow and marks a resumable session sleeping so the next
-// SendMessage transparently resumes in a fresh holder. Caller holds s.sendMu.
-func (e *Env) retireOverflowedHolderLocked(ctx context.Context, s *rtSession, runner runtime.Runner) bool {
-	opCtx := context.WithoutCancel(ctx)
-
-	e.mu.Lock()
-	if s.runner != runner {
-		canResume := s.sleeping
-		e.mu.Unlock()
-		return canResume
-	}
-	dt := s.transport
-	loopDone := s.loopDone
-	oldHolderID := s.holderID
-	canResume := s.caps.Resume && s.ref.NativeID != "" && !isProvisionalID(s.ref.NativeID)
-
-	// Detach the stale runner immediately so consumeEvents treats its exit as a
-	// stale runner (Ack + Detach only, never deleting the session or record).
-	s.runner = nil
-	s.transport = nil
-	s.turnActive = false
-	s.activeTurnID = ""
-	s.updatedAt = e.now()
-	if canonical := s.ref.SessionID(); e.activeNative[canonical] == s.key {
-		delete(e.activeNative, canonical)
-	}
-	if canResume {
-		s.sleeping = true
-		s.holderID = ""
-		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
-	} else {
-		s.sleeping = false
-		s.faulted = true
-		s.faultErr = "holder input queue overflow"
-		s.hostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
-	}
-	st := e.buildDurableStateLocked(s)
-	if canResume {
-		st.HolderID = ""
-	}
-	e.mu.Unlock()
-
-	// Persist retired state before tearing down the old holder.
-	e.persistSessionState(s, st)
-
-	// Force-close the poisoned holder and wait boundedly for its event loop to
-	// exit before returning, so the next SendMessage won't race on the native session.
-	closeCtx, cancel := context.WithTimeout(opCtx, e.closeGraceTimeout)
-	_ = runner.Close(closeCtx, true)
-	cancel()
-
-	if loopDone != nil {
-		timer := time.NewTimer(e.closeGraceTimeout)
-		select {
-		case <-loopDone:
-			timer.Stop()
-		case <-timer.C:
-			if dt != nil {
-				_ = dt.Detach()
-			}
-			select {
-			case <-loopDone:
-			case <-time.After(time.Second):
-			}
-		}
-	}
-	if oldHolderID != "" {
-		cleanCtx, cleanCancel := context.WithTimeout(opCtx, min(e.closeGraceTimeout, 2*time.Second))
-		_ = e.holders.Cleanup(cleanCtx, oldHolderID)
-		cleanCancel()
-	}
-	e.reportSessions(opCtx)
-	return canResume
+func isAnswerBehindOutput(err error) bool {
+	return err != nil && errors.Is(err, holderclient.ErrAnswerBehindOutput)
 }
 
 func (e *Env) lookupSent(id string) (sentEntry, bool) {

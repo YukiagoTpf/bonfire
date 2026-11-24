@@ -1018,6 +1018,20 @@ func refused(r pb.Refusal, msg string) error {
 	}}
 }
 
+// deliveryUnknownError builds the protocol §8.1 uncertain-delivery refusal
+// (InFlight + DELIVERY_UNKNOWN) so both hub and daemon cache it under
+// client_msg_id and clients warn the user without auto-retrying.
+func deliveryUnknownError(msg string) error {
+	return &protocol.Error{Msg: &pb.Error{
+		Code:     protocol.CodeRefused,
+		Message:  msg,
+		InFlight: true,
+		Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{
+			Delivery: pb.Delivery_DELIVERY_UNKNOWN,
+		}},
+	}}
+}
+
 // mapRuntimeError converts runtime sentinel errors into protocol wire errors.
 func mapRuntimeError(err error) error {
 	if err == nil {

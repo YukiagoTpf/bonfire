@@ -818,12 +818,25 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 
 	// Determine whether RunningPromptID belongs to an autonomous turn (background wake,
 	// scheduled loop, monitor, etc.) that was already running when our user Send raced it
-	// (X5 / rev4 #12), without relying solely on the "task-completed-" prefix.
-	// When RunningKind is explicitly "prompt", Grok tells us it is a user prompt (whose
-	// RunningText may be truncated), so only fall back to text comparison when RunningKind is empty.
-	runningIsForeign := p.RunningPromptID != "" && r.inTurn && r.turnExpectsRPC && r.activeNativePromptID == "" && ((p.RunningKind != "" && p.RunningKind != "prompt") ||
+	// (X5 / rev5 #3). Real Grok reports runningKind="prompt" for autonomous wakes too
+	// (see testdata/grok/12-bg-cmd.jsonl:78), so we recognize our own prompt in p.Entries
+	// by matching activePromptText; if our prompt is sitting in entries, whatever is
+	// currently in RunningPromptID is foreign. task-completed- prefix is secondary.
+	ownPromptInEntries := false
+	if r.inTurn && r.turnExpectsRPC && r.activeNativePromptID == "" && r.activePromptText != "" {
+		for _, e := range p.Entries {
+			if e.ID != "" && e.Text == r.activePromptText {
+				if _, already := r.trackedQueue[e.ID]; !already && !r.isRecentlySettledNativePromptLocked(e.ID) {
+					ownPromptInEntries = true
+					break
+				}
+			}
+		}
+	}
+	runningIsForeign := p.RunningPromptID != "" && r.inTurn && r.turnExpectsRPC && r.activeNativePromptID == "" && (ownPromptInEntries ||
 		strings.HasPrefix(p.RunningPromptID, "task-completed-") ||
-		(p.RunningKind == "" && p.RunningText != "" && r.activePromptText != "" && p.RunningText != r.activePromptText) ||
+		(p.RunningKind != "" && p.RunningKind != "prompt") ||
+		(p.RunningText != "" && r.activePromptText != "" && !matchesRunningPromptText(r.activePromptText, p.RunningText)) ||
 		(r.ignoredPreTurnWakeID != "" && p.RunningPromptID == r.ignoredPreTurnWakeID))
 
 	// 1. Inspect entries currently in Grok's queue.
@@ -898,15 +911,25 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	// 3. Handle runningPromptId transitions (queued follow-up or background wake).
 	if p.RunningPromptID != "" {
 		switch {
-		case !r.inTurn && r.isRecentlySettledNativePromptLocked(p.RunningPromptID):
-			// Stale queue/changed for a prompt that was already settled (e.g. local Interrupt).
+		case p.RunningPromptID != r.activeNativePromptID && r.isRecentlySettledNativePromptLocked(p.RunningPromptID):
+			// Stale queue/changed for a prompt that was already settled (whether currently
+			// idle or in a newer turn, rev5 #2 / R16). Never reopen it as pendingNext.
+			if startedFromQueue != nil {
+				discardedEvents = append(discardedEvents, runtime.QueueEvent{
+					MessageID:   startedFromQueue.ID,
+					ClientMsgID: startedFromQueue.ClientMsgID,
+					When:        runtime.WhenAfterTurn,
+					State:       runtime.QueueDiscarded,
+					Text:        startedFromQueue.Text,
+				})
+			}
 
 		case r.inTurn && r.ignoredPreTurnWakeID != "" && p.RunningPromptID == r.ignoredPreTurnWakeID:
 			// Pre-existing wake that was already running when user Send raced it (X5);
 			// do not bind it to the user turn and do not queue it as pendingNext.
 
 		case runningIsForeign && startedFromQueue == nil:
-			// User Send won the race while Grok had already started an autonomous wake (X5 / rev4 #12).
+			// User Send won the race while Grok had already started an autonomous wake (X5 / rev5 #3).
 			// Never bind a foreign autonomous promptId to the user's RPC-backed turn.
 			// Own queued items (startedFromQueue != nil) fall through to default so they become pendingNext.
 			r.ignoredPreTurnWakeID = p.RunningPromptID
@@ -941,14 +964,20 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 				next.TaskID = strings.TrimPrefix(p.RunningPromptID, "task-completed-")
 			} else if p.RunningKind != "" && p.RunningKind != "prompt" {
 				next.Trigger = runtime.TriggerScheduled
-			} else if len(r.pendingQueuedSends) > 0 && (p.RunningText == "" || p.RunningText == r.pendingQueuedSends[0].Text) {
+			} else if len(r.pendingQueuedSends) > 0 && (p.RunningText == "" || matchesRunningPromptText(r.pendingQueuedSends[0].Text, p.RunningText)) {
+				// SendAfterTurn jumped straight to running without appearing in entries (rev5 #12 / R15):
+				// mark FromQueue=true so it still emits QueueStarted/QueueCompleted or QueueDiscarded.
 				ps := r.pendingQueuedSends[0]
 				r.pendingQueuedSends = r.pendingQueuedSends[1:]
+				next.FromQueue = true
 				next.ClientMsgID = ps.ClientMsgID
 				next.RPCID = ps.RPCID
 				if next.Text == "" {
 					next.Text = ps.Text
 				}
+			} else {
+				// Autonomous wake without task-completed- prefix and with runningKind="prompt".
+				next.Trigger = runtime.TriggerScheduled
 			}
 			if r.inTurn {
 				// Current turn hasn't settled its RPC response yet; defer opening the
@@ -987,6 +1016,23 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	if startNow != nil {
 		r.startPendingTurn(startNow)
 	}
+}
+
+// matchesRunningPromptText reports whether Grok's runningText matches a prompt we sent,
+// tolerating truncation suffixes ("..." / "…") on long prompts.
+func matchesRunningPromptText(sentText, runningText string) bool {
+	if sentText == runningText {
+		return true
+	}
+	if runningText == "" || sentText == "" {
+		return false
+	}
+	for _, suffix := range []string{"...", "…"} {
+		if trimmed, ok := strings.CutSuffix(runningText, suffix); ok && len(trimmed) >= 16 && strings.HasPrefix(sentText, trimmed) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *grokFlavor) handleTaskLifecycle(r *acpRunner, method string, params json.RawMessage) {

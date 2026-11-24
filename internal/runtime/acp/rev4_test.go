@@ -292,7 +292,7 @@ func TestRev4GrokReplayTimestampsIgnored(t *testing.T) {
 			nFallback++
 		}
 		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
-			if ts.NativeAnchor == "11732357-2d36-49fb-a593-9524c05f4646" && ts.TurnID == "turn-11732357-2d36-49fb-a593-9524c05f4646" {
+			if ts.NativeAnchor == "11732357-2d36-49fb-a593-9524c05f4646" && ts.TurnID == "turn-01a20d41-18f4-7460-9381-4f5f97365f03-1" {
 				sawPromptAnchor = true
 			}
 		}
@@ -400,8 +400,8 @@ func TestRev4HistoryCursorNotAppendStable(t *testing.T) {
 	if !sawT1Done || !sawA2 {
 		t.Errorf("catch-up from cursor %d missed real events: sawT1Done=%v sawA2=%v", cursor, sawT1Done, sawA2)
 	}
-	if endCount != 2 {
-		t.Errorf("expected exactly 2 TurnEndedEvent in tail (turn 1 + turn 2), got %d", endCount)
+	if endCount != 1 {
+		t.Errorf("expected exactly 1 TurnEndedEvent in tail (turn 1 closed by u2; trailing turn 2 stays open without turn_completed), got %d", endCount)
 	}
 }
 
@@ -500,8 +500,8 @@ func TestRev4ReadHistoryEncodedCwdAndCachedPaginationAndUnifiedTurnID(t *testing
 	if sid, cwd := decodeHistoryID(boundHistID, ""); sid != "agy-sess-1" || cwd != "/home/me/proj" {
 		t.Fatalf("encoded HistoryID %q decoded to (%q, %q), want (agy-sess-1, /home/me/proj)", boundHistID, sid, cwd)
 	}
-	if liveTurnID != "turn-agy-sess-1-1" || liveAnchor != "1" {
-		t.Fatalf("live Agy TurnStarted = (TurnID=%q, Anchor=%q), want (turn-agy-sess-1-1, 1)", liveTurnID, liveAnchor)
+	if liveTurnID != "turn-agy-sess-1-1" || liveAnchor != "" {
+		t.Fatalf("live Agy TurnStarted = (TurnID=%q, Anchor=%q), want (turn-agy-sess-1-1, \"\")", liveTurnID, liveAnchor)
 	}
 
 	// 2. ReadHistory with boundHistID skips session/list completely (id:2 is session/load!)
@@ -556,8 +556,8 @@ func TestRev4GrokNonPrefixAutonomousWakeRace(t *testing.T) {
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "my question", ClientMsgID: "c-u1"}); err != nil {
 		t.Fatal(err)
 	}
-	// Grok reports a non-prefix scheduled loop wake running while user prompt sits in entries.
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","runningPromptId":"loop-tick-99","runningKind":"loop","runningText":"check status","entries":[{"id":"p-u1","text":"my question"}]}}`)
+	// Grok reports a non-prefix autonomous wake (with real runningKind="prompt") while user prompt sits in entries.
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","runningPromptId":"loop-tick-99","runningKind":"prompt","runningText":"check status","entries":[{"id":"p-u1","text":"my question"}]}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"loop-tick-99","stop_reason":"end_turn"}}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","runningPromptId":"p-u1","runningKind":"prompt","runningText":"my question","entries":[]}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
@@ -811,7 +811,17 @@ func TestRev4GrokL9CancelFixturesReplay(t *testing.T) {
 // Invariants asserted on every iteration:
 //  1. Every TurnStartedEvent pairs 1-to-1 with a TurnEndedEvent (same TurnID, no nesting).
 //  2. Once all RPC replies & wake completions have arrived, CanIdleRelease() is true.
-//  3. Every QueueEvent{State: QueueQueued} reaches a terminal state (never left queued).
+//  3. Every QueueEvent{State: QueueQueued} and DispositionQueued Send reaches a terminal state.
+//  4. All TurnIDs within a session are unique.
+func TestRev5GrokRandomInterleavingMoreSeeds(t *testing.T) {
+	for seed := int64(1); seed <= 12; seed++ {
+		rng := mathrand.New(mathrand.NewSource(seed))
+		for iter := range 300 {
+			runGrokRandomInterleavingIter(t, rng, int(seed)*1000+iter)
+		}
+	}
+}
+
 func TestRev4GrokRandomInterleavingInvariants(t *testing.T) {
 	const (
 		seed       = 42
@@ -828,7 +838,7 @@ type simGrokItem struct {
 	rpcID       int64  // 0 for autonomous wakes
 	promptID    string // server-assigned native promptId
 	text        string
-	runningKind string // "prompt" or "loop"
+	runningKind string // real Grok always emits "prompt"
 	clientMsgID string
 	isQueued    bool
 	isWake      bool
@@ -849,18 +859,19 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
 		return runtime.SpawnResult{Transport: tr, HolderID: fmt.Sprintf("h-rand-%d", iter)}, nil
 	}
-	ad := NewGrokAdapter(WithInterruptConfirmTimeout(15 * time.Millisecond))
+	ad := NewGrokAdapter(WithInterruptConfirmTimeout(5 * time.Millisecond))
 	r, err := ad.Open(ctx, host, runtime.OpenReq{SessionKey: fmt.Sprintf("s-rand-%d", iter), Cwd: "/home/me/proj"})
 	if err != nil {
 		t.Fatalf("iter %d Open: %v", iter, err)
 	}
 
 	var (
-		evMu        sync.Mutex
-		events      []runtime.Event
-		evDone      = make(chan struct{})
-		quiesceCh   = make(chan struct{})
-		quiesceOnce sync.Once
+		evMu       sync.Mutex
+		events     []runtime.Event
+		evDone     = make(chan struct{})
+		syncMu     sync.Mutex
+		syncWaiter = map[string]chan struct{}{}
+		syncSeq    int
 	)
 	go func() {
 		defer close(evDone)
@@ -868,11 +879,36 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
-			if sm, ok := ev.(runtime.SessionMetaEvent); ok && sm.Title == "__quiesce_done__" {
-				quiesceOnce.Do(func() { close(quiesceCh) })
+			if sm, ok := ev.(runtime.SessionMetaEvent); ok && strings.HasPrefix(sm.Title, "__sync_") {
+				syncMu.Lock()
+				if ch, exists := syncWaiter[sm.Title]; exists {
+					delete(syncWaiter, sm.Title)
+					close(ch)
+				}
+				syncMu.Unlock()
 			}
 		}
 	}()
+
+	// syncReadLoop pushes a deterministic barrier frame and waits until readLoop has
+	// processed every stdout frame pushed before it, eliminating OS scheduler flakiness (rev5 #2).
+	syncReadLoop := func() {
+		syncSeq++
+		tag := fmt.Sprintf("__sync_%d__", syncSeq)
+		ch := make(chan struct{})
+		syncMu.Lock()
+		syncWaiter[tag] = ch
+		syncMu.Unlock()
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"session_info_update","title":"` + tag + `"}}}`)
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Fatalf("iter %d: timed out waiting for sync barrier %s", iter, tag)
+		}
+	}
+
+	// Ensure startup checkpoint has finished before driving steps.
+	syncReadLoop()
 
 	var (
 		nextRPC      int64 = 3
@@ -884,6 +920,7 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		settledPIDs  []string
 		trace        []string
 		simWG        sync.WaitGroup
+		queuedCIDs   = map[string]bool{}
 	)
 	logStep := func(s string) {
 		trace = append(trace, s)
@@ -981,7 +1018,10 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		action := rng.Intn(10)
 		switch {
 		case action < 2:
-			// User Send (WhenNowIfIdle) — may race a finishing autonomous wake (X5) or fail ErrTurnBusy.
+			// User Send (WhenNowIfIdle). Synchronize readLoop first so Send outcome is
+			// seed-deterministic; with 1/3 probability when idle, deterministically inject
+			// an X5 race (a pre-existing autonomous wake on the wire right after Send!).
+			syncReadLoop()
 			promptSeq++
 			text := fmt.Sprintf("user-%d", promptSeq)
 			cid := fmt.Sprintf("c-u-%d", promptSeq)
@@ -998,7 +1038,28 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 				}
 				allItems = append(allItems, it)
 				logStep(fmt.Sprintf("Send(%s rpc=%d)", it.promptID, rpcID))
-				if running == nil {
+				if running == nil && rng.Intn(3) == 0 {
+					// Deterministic X5 race: server had already started an autonomous wake
+					// (with real runningKind="prompt") when user Send arrived!
+					promptSeq++
+					pid := fmt.Sprintf("loop-wake-%d", promptSeq)
+					if rng.Intn(2) == 0 {
+						pid = fmt.Sprintf("task-completed-W%d", promptSeq)
+					}
+					wake := &simGrokItem{
+						promptID:    pid,
+						text:        fmt.Sprintf("wake-%d", promptSeq),
+						runningKind: "prompt",
+						isWake:      true,
+						started:     true,
+					}
+					running = wake
+					allItems = append(allItems, wake)
+					it.inQueue = true
+					queued = append(queued, it)
+					logStep(fmt.Sprintf("X5WakeRace(%s)", pid))
+					pushQueueChanged()
+				} else if running == nil {
 					running = it
 					it.started = true
 					if rng.Intn(2) == 0 {
@@ -1011,19 +1072,24 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 					}
 					pushQueueChanged()
 				} else {
-					// Raced with a running autonomous wake (X5): show user prompt in entries while wake runs.
+					// Raced with an existing running wake (e.g. after unconfirmed Interrupt):
+					// mark inQueue=true so simulator stays consistent with real Grok (rev5 #2).
+					it.inQueue = true
 					queued = append(queued, it)
 					pushQueueChanged()
 				}
+				syncReadLoop()
 			}
 
 		case action == 2:
 			// SendAfterTurn when busy.
+			syncReadLoop()
 			promptSeq++
 			text := fmt.Sprintf("queued-%d", promptSeq)
 			cid := fmt.Sprintf("c-q-%d", promptSeq)
 			res, serr := r.Send(ctx, runtime.TurnInput{Text: text, When: runtime.WhenAfterTurn, ClientMsgID: cid})
 			if serr == nil && res.Disposition == runtime.DispositionQueued {
+				queuedCIDs[cid] = true
 				rpcID := nextRPC
 				nextRPC++
 				it := &simGrokItem{
@@ -1040,10 +1106,12 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 				allItems = append(allItems, it)
 				logStep(fmt.Sprintf("SendAfterTurn(%s rpc=%d err=%v)", it.promptID, rpcID, it.rpcWillErr))
 				pushQueueChanged()
+				syncReadLoop()
 			}
 
 		case action == 3:
 			// SendSteer when busy.
+			syncReadLoop()
 			cid := fmt.Sprintf("c-st-%d", step)
 			res, serr := r.Send(ctx, runtime.TurnInput{Text: "nudge", When: runtime.WhenSteer, ClientMsgID: cid})
 			if serr == nil && res.Disposition == runtime.DispositionSteered {
@@ -1054,21 +1122,18 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 			}
 
 		case action == 4:
-			// Start an autonomous wake (50% task-completed-*, 50% non-prefix loop wake).
+			// Start an autonomous wake (50% task-completed-*, 50% non-prefix; real runningKind="prompt").
+			syncReadLoop()
 			if running == nil {
 				promptSeq++
-				var pid, kind string
+				pid := fmt.Sprintf("loop-wake-%d", promptSeq)
 				if rng.Intn(2) == 0 {
 					pid = fmt.Sprintf("task-completed-W%d", promptSeq)
-					kind = "background_task"
-				} else {
-					pid = fmt.Sprintf("loop-wake-%d", promptSeq)
-					kind = "loop"
 				}
 				it := &simGrokItem{
 					promptID:    pid,
 					text:        fmt.Sprintf("wake-%d", promptSeq),
-					runningKind: kind,
+					runningKind: "prompt",
 					isWake:      true,
 					started:     true,
 				}
@@ -1076,6 +1141,7 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 				allItems = append(allItems, it)
 				logStep(fmt.Sprintf("WakeStart(%s)", pid))
 				pushQueueChanged()
+				syncReadLoop()
 			}
 
 		case action == 5:
@@ -1156,6 +1222,7 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 
 		case action == 8:
 			// Interrupt: 50% confirmed by server, 50% hits local timeout (Y4/Y5).
+			syncReadLoop()
 			confirm := rng.Intn(2) == 0
 			logStep(fmt.Sprintf("Interrupt(confirm=%v)", confirm))
 			if confirm && running != nil {
@@ -1181,6 +1248,8 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 				}()
 			}
 			_, _ = r.Interrupt(ctx)
+			simWG.Wait()
+			syncReadLoop()
 			// If unconfirmed on a wake, server still had cur running -> emit late trailing chunk + cancel later.
 			if !confirm && running != nil && running.isWake {
 				settledPIDs = append(settledPIDs, running.promptID)
@@ -1242,14 +1311,8 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		}
 	}
 
-	// Push a deterministic barrier frame and wait for readLoop to emit its event
-	// so every single frame pushed above has been processed before checking invariants.
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"session_info_update","title":"__quiesce_done__"}}}`)
-	select {
-	case <-quiesceCh:
-	case <-ctx.Done():
-		t.Fatalf("iter %d: timed out waiting for quiesce barrier\ntrace=%v", iter, trace)
-	}
+	// Wait for readLoop to finish every single frame pushed above via deterministic barrier.
+	syncReadLoop()
 	idleOK, idleWhy := r.CanIdleRelease()
 
 	_ = tr.Detach()
@@ -1290,21 +1353,52 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		t.Fatalf("iter %d: CanIdleRelease() = false (%s) after all RPCs & wakes settled\ntrace=%v", iter, idleWhy, trace)
 	}
 
-	// Assert Invariant 3: every QueueQueued item reached QueueStarted/QueueCompleted/QueueCancelled/QueueDiscarded/QueueRefused.
+	// Assert Invariant 3 & Rev5 strengthened invariants:
+	// - every QueueQueued item reaches a terminal state;
+	// - every DispositionQueued Send reaches a terminal QueueEvent (by ClientMsgID) or opened a turn;
+	// - no QueueStarted left dangling;
+	// - all TurnIDs are unique.
 	queueState := map[string]runtime.QueueState{}
+	lastByCID := map[string]runtime.QueueState{}
+	turnCIDs := map[string]bool{}
+	seenTID := map[string]bool{}
 	for _, ev := range snapshot {
-		if qe, ok := ev.(runtime.QueueEvent); ok {
-			key := qe.MessageID
+		switch e := ev.(type) {
+		case runtime.QueueEvent:
+			key := e.MessageID
 			if key == "" {
-				key = qe.ClientMsgID
+				key = e.ClientMsgID
 			}
-			queueState[key] = qe.State
+			queueState[key] = e.State
+			if e.ClientMsgID != "" {
+				lastByCID[e.ClientMsgID] = e.State
+			}
+		case runtime.TurnStartedEvent:
+			if e.ClientMsgID != "" {
+				turnCIDs[e.ClientMsgID] = true
+			}
+			if seenTID[e.TurnID] {
+				rev2Dump(t, snapshot)
+				t.Fatalf("iter %d: duplicate TurnID %q\ntrace=%v", iter, e.TurnID, trace)
+			}
+			seenTID[e.TurnID] = true
+		}
+	}
+	for cid := range queuedCIDs {
+		st, has := lastByCID[cid]
+		if has && (st == runtime.QueueQueued || st == runtime.QueueStarted) {
+			rev2Dump(t, snapshot)
+			t.Fatalf("iter %d: queued Send %s last QueueEvent state=%s (not terminal)\ntrace=%v", iter, cid, st, trace)
+		}
+		if !has && !turnCIDs[cid] {
+			rev2Dump(t, snapshot)
+			t.Fatalf("iter %d: queued Send %s got no QueueEvent and no TurnStarted\ntrace=%v", iter, cid, trace)
 		}
 	}
 	for k, st := range queueState {
-		if st == runtime.QueueQueued {
+		if st == runtime.QueueQueued || st == runtime.QueueStarted {
 			rev2Dump(t, snapshot)
-			t.Fatalf("iter %d: queue item %q stuck in QueueQueued\ntrace=%v", iter, k, trace)
+			t.Fatalf("iter %d: queue item %q stuck in %s\ntrace=%v", iter, k, st, trace)
 		}
 	}
 }

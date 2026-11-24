@@ -932,23 +932,16 @@ func TestSessionLoadLargeReplayNoDeadlockAndCoalesced(t *testing.T) {
 	}
 	defer tr.Detach()
 
+	// Replayed session/load chunks must NOT deadlock Open AND must NOT be emitted as new live
+	// MessageEvents (rev5 #1: replay is counted for TurnID alignment; history belongs to ReadHistory).
 	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
-		m, ok := ev.(runtime.MessageEvent)
-		return ok && m.Role == runtime.RoleAssistant
+		_, ok := ev.(runtime.CheckpointEvent)
+		return ok
 	})
-	var msgCount int
-	var gotText string
 	for _, ev := range evs {
-		if m, ok := ev.(runtime.MessageEvent); ok && m.Role == runtime.RoleAssistant {
-			msgCount++
-			gotText = m.Text
+		if m, ok := ev.(runtime.MessageEvent); ok {
+			t.Fatalf("session/load replay unexpectedly emitted live MessageEvent: %+v", m)
 		}
-	}
-	if msgCount != 1 {
-		t.Fatalf("expected 300 contiguous replay chunks coalesced into 1 MessageEvent, got %d", msgCount)
-	}
-	if !strings.HasPrefix(gotText, "w0 w1 ") || !strings.Contains(gotText, "w299") {
-		t.Errorf("coalesced replay text missing bounds: len=%d", len(gotText))
 	}
 }
 
@@ -1227,10 +1220,11 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		if !loadStream.Closed() {
 			t.Errorf("Agy ReadHistory did not close ExecStream")
 		}
-		// Expect: TurnStarted, Message(user), Thinking, Message(assistant), TurnEnded (5 events).
+		// Expect: TurnStarted, Message(user), Thinking, Message(assistant) (4 events;
+		// no synthetic trailing TurnEnded so incremental cursors stay append-stable, rev5 #4).
 		gotSID, gotCwd := decodeHistoryID(batch.HistoryID, "")
-		if gotSID != "a1" || gotCwd != "/home/me/proj" || batch.Cursor != "5" || len(batch.Events) != 5 {
-			t.Fatalf("Agy ReadHistory batch = %+v (decoded sid=%q cwd=%q), want sid=a1 cwd=/home/me/proj 5 events cursor=5", batch, gotSID, gotCwd)
+		if gotSID != "a1" || gotCwd != "/home/me/proj" || batch.Cursor != "4" || len(batch.Events) != 4 {
+			t.Fatalf("Agy ReadHistory batch = %+v (decoded sid=%q cwd=%q), want sid=a1 cwd=/home/me/proj 4 events cursor=4", batch, gotSID, gotCwd)
 		}
 		if _, ok := batch.Events[0].(runtime.TurnStartedEvent); !ok {
 			t.Errorf("event[0] = %#v, want TurnStartedEvent", batch.Events[0])
@@ -1243,9 +1237,6 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		}
 		if m, ok := batch.Events[3].(runtime.MessageEvent); !ok || m.Role != runtime.RoleAssistant || m.Text != "hi!" {
 			t.Errorf("event[3] = %#v, want assistant message", batch.Events[3])
-		}
-		if _, ok := batch.Events[4].(runtime.TurnEndedEvent); !ok {
-			t.Errorf("event[4] = %#v, want TurnEndedEvent", batch.Events[4])
 		}
 	})
 
@@ -1274,7 +1265,7 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 			t.Errorf("Grok Exec spec missing --no-leader or GROK_DISABLE_AUTOUPDATER: %+v", ec.Spec)
 		}
 
-		// Cursor catch-up returns only new events after cursor=2 (assistant + TurnEnded).
+		// Cursor catch-up returns only new events after cursor=2 (assistant reply; no synthetic trailing TurnEnded).
 		loadStream := host.QueueExec(
 			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: grokInitResp},
@@ -1289,8 +1280,8 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Grok ReadHistory(cursor=2): %v", err)
 		}
-		if batch.Reset || batch.Cursor != "4" || len(batch.Events) != 2 {
-			t.Fatalf("Grok ReadHistory(cursor=2) = %+v, want 2 events cursor=4", batch)
+		if batch.Reset || batch.Cursor != "3" || len(batch.Events) != 1 {
+			t.Fatalf("Grok ReadHistory(cursor=2) = %+v, want 1 event cursor=3", batch)
 		}
 		// Verify session/load received the original cwd discovered by session/list.
 		joined := strings.Join(loadStream.WriteLines(), "\n")
@@ -2450,8 +2441,10 @@ func TestRev3ReadHistoryToolsTimestampsAndPagination(t *testing.T) {
 	}
 	all := append(append([]runtime.Event(nil), b1.Events...), b2.Events...)
 	s, e := countTurns(all)
-	if s != 71 || e != 71 {
-		t.Errorf("paired turns across paginated history = starts:%d ends:%d, want 71/71", s, e)
+	// Turns 1..70 are closed by the following user_message_chunk; trailing turn 71 has no
+	// explicit turn_completed so no synthetic TurnEnded is emitted (rev5 #4).
+	if s != 71 || e != 70 {
+		t.Errorf("turns across paginated history = starts:%d ends:%d, want 71/70", s, e)
 	}
 }
 

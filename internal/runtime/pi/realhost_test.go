@@ -2,6 +2,7 @@ package pi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -101,6 +102,22 @@ loop:
 	}
 	t.Logf("reply %q, %d in / %d out tokens, $%.6f", text, ended.Usage.InputTokens, ended.Usage.OutputTokens, ended.Usage.CostUSD)
 
+	// Fork runs a throwaway Pi on the same session file and must hand back a
+	// session whose file already exists (Pi writes session files lazily).
+	forkCtx, cancelFork := context.WithTimeout(ctx, 60*time.Second)
+	defer cancelFork()
+	forked, err := r.Fork(forkCtx, runtime.TurnRef{})
+	if err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+	if forked.NativeID == "" || forked.NativeID == r.Ref().NativeID {
+		t.Fatalf("Fork returned %+v (current %v)", forked, r.Ref())
+	}
+	if r.Ref().NativeID != r.State().Ref.NativeID {
+		t.Fatalf("Fork moved the running session")
+	}
+	t.Logf("forked session %s", forked.NativeID)
+
 	// The session file must exist so Bonfire can resume or import it.
 	if _, err := os.Stat(r.State().HistoryID); err != nil {
 		t.Fatalf("session file %q: %v", r.State().HistoryID, err)
@@ -134,6 +151,7 @@ type localHost struct {
 	stateDir string
 	inboxDir string
 	blobDir  string
+	extraEnv map[string]string
 
 	mu   sync.Mutex
 	proc []*localProc
@@ -151,7 +169,14 @@ type localProc struct {
 func newLocalHost(t *testing.T) *localHost {
 	t.Helper()
 	root := t.TempDir()
-	h := &localHost{t: t, stateDir: filepath.Join(root, "state"), inboxDir: filepath.Join(root, "inbox"), blobDir: filepath.Join(root, "blobs")}
+	h := &localHost{
+		t:        t,
+		stateDir: filepath.Join(root, "state"),
+		inboxDir: filepath.Join(root, "inbox"),
+		blobDir:  filepath.Join(root, "blobs"),
+		// Keep the real agent's sessions out of the user's own store.
+		extraEnv: map[string]string{"PI_CODING_AGENT_SESSION_DIR": filepath.Join(root, "sessions")},
+	}
 	for _, d := range []string{h.stateDir, h.inboxDir, h.blobDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", d, err)
@@ -167,6 +192,9 @@ func (h *localHost) Spawn(ctx context.Context, _ string, spec runtime.LaunchSpec
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir = spec.Cwd
 	env := runtime.SanitizeEnv(envMap(), spec.Env)
+	for k, v := range h.extraEnv {
+		env[k] = v
+	}
 	cmd.Env = make([]string, 0, len(env))
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -205,6 +233,9 @@ func (h *localHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byt
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir = spec.Cwd
 	env := runtime.SanitizeEnv(envMap(), spec.Env)
+	for k, v := range h.extraEnv {
+		env[k] = v
+	}
 	cmd.Env = make([]string, 0, len(env))
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -220,10 +251,33 @@ func (h *localHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byt
 	return []byte(stdout.String()), []byte(stderr.String()), code, err
 }
 
-// Exec runs a short-lived interactive child (unused by the Pi adapter, which
-// answers passive queries from the session store and --version).
+// Exec runs a short-lived interactive child; the adapter uses it to run fork/clone
+// in a throwaway Pi process.
 func (h *localHost) Exec(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error) {
-	return nil, fmt.Errorf("pi: Exec is not used by this adapter")
+	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
+	cmd.Dir = spec.Cwd
+	env := runtime.SanitizeEnv(envMap(), spec.Env)
+	for k, v := range h.extraEnv {
+		env[k] = v
+	}
+	cmd.Env = make([]string, 0, len(env))
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &localExec{cmd: cmd, stdin: stdin, out: bufio.NewReaderSize(stdout, 64<<10), stderr: &stderr}, nil
 }
 
 func (h *localHost) LookupBinary(name string) (string, error) { return exec.LookPath(name) }
@@ -308,6 +362,66 @@ func (t *localTransport) Terminate(_ context.Context, force bool) error {
 		return t.p.cmd.Process.Kill()
 	}
 	return t.p.cmd.Process.Signal(os.Interrupt)
+}
+
+// localExec is a runtime.ExecStream over a plain child process.
+type localExec struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	out    *bufio.Reader
+	stderr *bytes.Buffer
+
+	mu     sync.Mutex
+	closed bool
+}
+
+func (e *localExec) Write(_ context.Context, p []byte) error {
+	_, err := e.stdin.Write(p)
+	return err
+}
+
+func (e *localExec) CloseStdin() error { return e.stdin.Close() }
+
+func (e *localExec) ReadLine(ctx context.Context) ([]byte, error) {
+	type res struct {
+		line []byte
+		err  error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		line, err := e.out.ReadBytes('\n')
+		ch <- res{line: bytes.TrimRight(line, "\r\n"), err: err}
+	}()
+	select {
+	case r := <-ch:
+		if len(r.line) == 0 && r.err != nil {
+			return nil, r.err
+		}
+		return r.line, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (e *localExec) Stderr() []byte {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return bytes.Clone(e.stderr.Bytes())
+}
+
+func (e *localExec) Close() error {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	e.closed = true
+	e.mu.Unlock()
+	_ = e.stdin.Close()
+	if e.cmd.Process != nil {
+		_ = e.cmd.Process.Kill()
+	}
+	return e.cmd.Wait()
 }
 
 func envMap() map[string]string {

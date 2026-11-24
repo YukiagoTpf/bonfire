@@ -83,6 +83,30 @@ func TestHelperProcess(t *testing.T) {
 				os.Exit(0)
 			}
 		}
+
+	case "holder-wire-crash":
+		// Speaks fakeAdapter wireMsg JSON lines and crashes with exit code 2 on
+		// receiving a "send" with text "CRASH".
+		br := bufio.NewReader(os.Stdin)
+		for {
+			line, err := br.ReadString('\n')
+			if len(line) > 0 {
+				var msg map[string]any
+				if json.Unmarshal([]byte(strings.TrimSpace(line)), &msg) == nil {
+					text, _ := msg["text"].(string)
+					if text == "START_TURN" {
+						fmt.Fprintln(os.Stdout, `{"type":"turn_start","turn_id":"t-crash-1","prompt":"run task"}`)
+						fmt.Fprintln(os.Stdout, `{"type":"tool_start","turn_id":"t-crash-1","id":"tool-1","name":"Bash","kind":"command","summary":"ls"}`)
+						fmt.Fprintln(os.Stdout, `{"type":"perm_req","turn_id":"t-crash-1","native_key":"perm-1","tool":"Bash","summary":"Run rm?"}`)
+					} else if text == "CRASH" {
+						os.Exit(2)
+					}
+				}
+			}
+			if err != nil {
+				os.Exit(0)
+			}
+		}
 	}
 }
 

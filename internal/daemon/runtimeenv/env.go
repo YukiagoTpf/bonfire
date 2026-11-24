@@ -147,6 +147,7 @@ type rtSession struct {
 	activeTurnID  string
 	sleeping      bool
 	closed        bool
+	removed       bool
 	importing     bool
 	releasingIdle bool
 	restarting    bool
@@ -165,6 +166,10 @@ type rtSession struct {
 	mentionedItems []string // in-memory ring for FetchFile path checks after ItemsAck pruning
 	bgTasks        map[string]runtime.BackgroundTask
 	live           liveTailState
+
+	// Observed turns for TurnID/Anchor -> Prompt+Skip resolution (Rewind/Fork).
+	turns    []recordedTurn
+	turnByID map[string]int // TurnID -> first index in turns (never overwritten on duplicate)
 
 	// Checkpoint-driven durability state (B1/B3).
 	lastCheckpoint *runtime.RunnerState
@@ -644,6 +649,15 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 	for _, bi := range rec.BufferedItems[start:] {
 		mentioned = append(mentioned, string(bi.Item))
 	}
+	turns := slices.Clone(rec.Turns)
+	turnByID := make(map[string]int, len(turns))
+	for i, t := range turns {
+		if t.TurnID != "" {
+			if _, exists := turnByID[t.TurnID]; !exists {
+				turnByID[t.TurnID] = i
+			}
+		}
+	}
 	return &rtSession{
 		key:            rec.SessionKey,
 		id:             sid,
@@ -674,6 +688,8 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		items:          slices.Clone(rec.BufferedItems),
 		mentionedItems: mentioned,
 		bgTasks:        map[string]runtime.BackgroundTask{},
+		turns:          turns,
+		turnByID:       turnByID,
 		lastCheckpoint: cloneRunnerState(&rec.State),
 	}
 }
@@ -816,24 +832,29 @@ func (e *Env) importCompletedSpool(ctx context.Context, ad runtime.Adapter, rec 
 	hasBuffered := len(s.items) > 0
 	e.mu.Unlock()
 
-	if hasBuffered {
-		e.persistSessionState(s, st)
-	} else {
+	// H4: persist final LastSeq BEFORE calling CommitAck so Ack(seq) never
+	// exceeds disk LastSeq even for completed_unacked spool imports.
+	persistErr := e.persistSessionStateErr(s, st)
+	if persistErr != nil {
+		e.log.Warn("failed to persist completed spool checkpoint", "session", s.id, "seq", finalSeq, "err", persistErr)
+	}
+
+	if !timedOut {
+		if persistErr == nil && finalSeq > 0 {
+			_ = dt.CommitAck(finalSeq)
+		}
+		_ = dt.Detach()
+		_ = e.holders.Cleanup(ctx, h.HolderID)
+	}
+
+	if !hasBuffered {
 		e.mu.Lock()
 		e.removeSessionLocked(s)
 		e.mu.Unlock()
 		e.host.unbindSessionKey(s.id)
 		if !timedOut {
-			_ = removeSessionRecord(e.stateDir, s.key)
+			e.removeSessionRecordFor(s)
 		}
-	}
-
-	if !timedOut {
-		if finalSeq > 0 {
-			_ = dt.CommitAck(finalSeq)
-		}
-		_ = dt.Detach()
-		_ = e.holders.Cleanup(ctx, h.HolderID)
 	}
 	return nil
 }
@@ -971,7 +992,7 @@ func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) e
 		e.mu.Unlock()
 		for _, s := range importedDone {
 			e.host.unbindSessionKey(s.id)
-			_ = removeSessionRecord(e.stateDir, s.key)
+			e.removeSessionRecordFor(s)
 		}
 	}
 
@@ -1581,6 +1602,7 @@ func (e *Env) openNewSession(
 		transport:      capturedDT,
 		holderID:       holderID,
 		bgTasks:        map[string]runtime.BackgroundTask{},
+		turnByID:       map[string]int{},
 		loopDone:       loopDone,
 	}
 
@@ -2323,18 +2345,34 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 	if m.GetRestoreCode() && !caps.RewindFiles {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "file rewind is not supported")
 	}
+	target := runtime.TurnRef{
+		TurnID: m.GetTurnId(),
+		Anchor: m.GetAnchor(),
+		Prompt: m.GetPrompt(),
+		Skip:   m.GetSkip(),
+	}
+	e.mu.Lock()
+	resolved, matchedIdx, resolveErr := e.resolveTurnRefLocked(s, target)
+	e.mu.Unlock()
+	if resolveErr != nil {
+		return nil, resolveErr
+	}
 	res, err := runner.Rewind(ctx, runtime.RewindReq{
-		Target: runtime.TurnRef{
-			TurnID: m.GetTurnId(),
-			Anchor: m.GetAnchor(),
-			Prompt: m.GetPrompt(),
-			Skip:   m.GetSkip(),
-		},
+		Target:      resolved,
 		RestoreCode: m.GetRestoreCode(),
 		DryRun:      m.GetDryRun(),
 	})
 	if err != nil {
 		return nil, mapRuntimeError(err)
+	}
+	if !m.GetDryRun() && res != nil && res.Rewritten && res.NewRef == nil && matchedIdx >= 0 {
+		e.mu.Lock()
+		if matchedIdx <= len(s.turns) {
+			s.turns = slices.Clone(s.turns[:matchedIdx])
+			rebuildTurnIndexLocked(s)
+			s.urgentPersist = true
+		}
+		e.mu.Unlock()
 	}
 	out := &pb.Rewound{}
 	if res != nil {
@@ -2385,7 +2423,7 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 		e.removeSessionLocked(s)
 		e.mu.Unlock()
 		e.host.unbindSessionKey(sid)
-		_ = removeSessionRecord(e.stateDir, s.key)
+		e.removeSessionRecordFor(s)
 		e.reportSessions(ctx)
 		return nil
 	}
@@ -2655,6 +2693,25 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "fork is not supported")
 	}
 
+	var inheritedTurns []recordedTurn
+	e.mu.Lock()
+	if at.TurnID != "" || at.Anchor != "" {
+		var matchedIdx int
+		var resolveErr error
+		at, matchedIdx, resolveErr = e.resolveTurnRefLocked(s, at)
+		if resolveErr != nil {
+			e.mu.Unlock()
+			return nil, resolveErr
+		}
+		if matchedIdx >= 0 && matchedIdx < len(s.turns) {
+			// Fork(at) includes up through turn `at` completion.
+			inheritedTurns = slices.Clone(s.turns[:matchedIdx+1])
+		}
+	} else {
+		inheritedTurns = slices.Clone(s.turns)
+	}
+	e.mu.Unlock()
+
 	newRef, err := runner.Fork(ctx, at)
 	if err != nil {
 		return nil, mapRuntimeError(err)
@@ -2666,6 +2723,14 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 	forked, err := e.openNewSession(ctx, ad, l, key, cwd, newRef.NativeID, nil, opts, nil)
 	if err != nil {
 		return nil, err
+	}
+	if len(inheritedTurns) > 0 {
+		e.mu.Lock()
+		forked.turns = append(inheritedTurns, forked.turns...)
+		rebuildTurnIndexLocked(forked)
+		st := e.buildDurableStateLocked(forked)
+		e.mu.Unlock()
+		e.persistSessionState(forked, st)
 	}
 	return e.sessionSummary(forked), nil
 }
@@ -3064,8 +3129,17 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		s.turnActive = true
 		s.activeTurnID = ev.TurnID
 		s.live = liveTailState{turnID: ev.TurnID}
+		dupTurnID, existingPromptLen := e.recordTurnLocked(s, ev)
+		sid := s.id
 		s.urgentPersist = true
 		e.mu.Unlock()
+		if dupTurnID {
+			e.log.Warn("duplicate turn_id in session; keeping earlier turn entry",
+				"session", sid,
+				"turn_id", ev.TurnID,
+				"existing_prompt_len", existingPromptLen,
+				"new_prompt_len", len(ev.Prompt))
+		}
 		// Emit ItemsReport before transitioning SessionsReport to WORKING.
 		e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
 		e.mu.Lock()
@@ -3141,6 +3215,8 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			s.itemCursor = 0
 			s.hubCursor = 0
 			s.items = nil
+			s.turns = nil
+			clear(s.turnByID)
 			s.urgentPersist = true
 			e.mu.Unlock()
 			e.emitItems(ctx, s, nil, nil, nil, false, true)
@@ -3261,6 +3337,8 @@ func (e *Env) handleSessionBound(ctx context.Context, s *rtSession, ev runtime.S
 			s.itemCursor = 0
 			s.hubCursor = 0
 			s.items = nil
+			s.turns = nil
+			clear(s.turnByID)
 		} else if ev.RenamedFrom != "" {
 			s.renamedFrom = ev.RenamedFrom
 		} else if isProvisionalID(strings.TrimPrefix(oldID, string(newRef.Agent)+":")) {
@@ -3449,16 +3527,21 @@ func (e *Env) handleInteractionClosed(ctx context.Context, s *rtSession, ev runt
 
 func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.SessionClosedEvent, now time.Time) {
 	e.mu.Lock()
-	if e.shuttingDown {
-		// B1: Daemon is shutting down and detaching from surviving holders.
-		// Flush the last CheckpointEvent and preserve the SessionRecord on disk.
+	idleRelease := ev.Reason == runtime.CloseIdleReleased || s.releasingIdle
+	restarting := s.restarting
+	importing := s.importing
+	if e.shuttingDown || (ev.Reason == runtime.CloseDetached && !restarting && !idleRelease && !importing) {
+		// B1 / v3: Daemon is shutting down or holder transport detached without
+		// StreamExit. Flush the last CheckpointEvent and preserve SessionRecord
+		// on disk without Acking or deleting the session.
+		if !e.shuttingDown && s.runner == runner {
+			s.runner = nil
+			s.transport = nil
+		}
 		e.mu.Unlock()
 		e.flushPendingCheckpoint(s, nil, true)
 		return
 	}
-	idleRelease := ev.Reason == runtime.CloseIdleReleased || s.releasingIdle
-	restarting := s.restarting
-	importing := s.importing
 	var lastCPSeq uint64
 	if s.lastCheckpoint != nil {
 		lastCPSeq = s.lastCheckpoint.LastSeq
@@ -3484,11 +3567,16 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 	}
 
 	if restarting {
-		// Reconfigure or recycle restart in progress; ack old holder so it
-		// exits cleanly, without dropping the session record or reporting NOT_RUNNING.
+		// Reconfigure or recycle restart in progress; persist finalSeq before
+		// Acking old holder so Ack never exceeds persisted LastSeq.
+		st := e.buildDurableStateLocked(s)
+		if finalSeq > st.LastSeq {
+			st.LastSeq = finalSeq
+		}
 		e.mu.Unlock()
+		persistErr := e.persistSessionStateErr(s, st)
 		if dt != nil {
-			if finalSeq > 0 {
+			if persistErr == nil && finalSeq > 0 {
 				_ = dt.CommitAck(finalSeq)
 			}
 			_ = dt.Detach()
@@ -3513,9 +3601,12 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		}
 		e.mu.Unlock()
 
-		e.persistSessionState(s, st)
+		persistErr := e.persistSessionStateErr(s, st)
+		if persistErr != nil {
+			e.log.Warn("failed to persist idle-release final checkpoint", "session", s.id, "seq", finalSeq, "err", persistErr)
+		}
 		if dt != nil {
-			if finalSeq > 0 {
+			if persistErr == nil && finalSeq > 0 {
 				_ = dt.CommitAck(finalSeq)
 			}
 			_ = dt.Detach()
@@ -3569,25 +3660,54 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		e.emitItems(ctx, s, []*pb.Item{notice}, nil, nil, false, false)
 	}
 
-	// B2: Ack the final sequence and Detach BEFORE removing the session record
-	// so the holder deletes its spool and exits cleanly instead of lingering 24h.
+	// H4 / B2 / v3: Always persist the final checkpoint covering finalSeq BEFORE
+	// calling CommitAck so Ack(seq) never exceeds disk LastSeq even under
+	// coalesced delta checkpoints. If hub uplink is currently offline and
+	// buffered items remain (e.g. already-exited Attach during daemon Start),
+	// keep the closed record until Attach replays un-acked items and cleans up.
+	e.mu.Lock()
+	st := e.buildDurableStateLocked(s)
+	if finalSeq > st.LastSeq {
+		st.LastSeq = finalSeq
+	}
+	offlineWithBuffered := e.uplink == nil && len(s.items) > 0
+	if offlineWithBuffered {
+		s.closed = true
+		s.importing = true
+		s.sleeping = false
+		if s.token != "" {
+			delete(e.tokens, s.token)
+		}
+	}
+	e.mu.Unlock()
+
+	persistErr := e.persistSessionStateErr(s, st)
+	if persistErr != nil {
+		e.log.Warn("failed to persist final session checkpoint", "session", s.id, "seq", finalSeq, "err", persistErr)
+	}
+
 	if dt != nil {
-		if finalSeq > 0 {
+		if persistErr == nil && finalSeq > 0 {
 			_ = dt.CommitAck(finalSeq)
 		}
 		_ = dt.Detach()
+	}
+
+	if offlineWithBuffered {
+		return
 	}
 
 	e.mu.Lock()
 	e.removeSessionLocked(s)
 	e.mu.Unlock()
 	e.host.unbindSessionKey(sid)
-	_ = removeSessionRecord(e.stateDir, s.key)
+	e.removeSessionRecordFor(s)
 	e.reportSessions(ctx)
 }
 
 func (e *Env) removeSessionLocked(s *rtSession) {
 	s.closed = true
+	s.removed = true
 	s.sleeping = false
 	if canonical := s.ref.SessionID(); e.activeNative[canonical] == s.key {
 		delete(e.activeNative, canonical)
@@ -3598,6 +3718,12 @@ func (e *Env) removeSessionLocked(s *rtSession) {
 	delete(e.sessions, s.id)
 	delete(e.byKey, s.key)
 	delete(e.watched, s.id)
+}
+
+func (e *Env) removeSessionRecordFor(s *rtSession) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	_ = removeSessionRecord(e.stateDir, s.key)
 }
 
 func (e *Env) notifyEnvelope(ctx context.Context, env *pb.Envelope) {
@@ -3947,6 +4073,10 @@ func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error
 	defer s.persistMu.Unlock()
 
 	e.mu.Lock()
+	if s.removed {
+		e.mu.Unlock()
+		return nil
+	}
 	if st.HolderID == "" {
 		st.HolderID = s.holderID
 	}
@@ -3985,6 +4115,7 @@ func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error
 		LastActivityAt:      s.lastActivityAt,
 		BufferedItems:       slices.Clone(s.items),
 		PendingInteractions: e.pendingInteractionsForLocked(s.id),
+		Turns:               slices.Clone(s.turns),
 		Role:                int32(s.role),
 		ParentSessionID:     s.parentSession,
 	}
@@ -3997,6 +4128,94 @@ func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error
 		s.persistedSeq = st.LastSeq
 	}
 	return nil
+}
+
+// --- Turn history tracking & TurnRef resolution ---
+
+// recordTurnLocked appends one observed TurnStartedEvent to the session's turn
+// log. If TurnID collides with an earlier turn in the same session, it preserves
+// the earlier turn mapping (never silently overwriting) and reports duplicate=true
+// so the caller logs a warning.
+func (e *Env) recordTurnLocked(s *rtSession, ev runtime.TurnStartedEvent) (duplicate bool, existingPromptLen int) {
+	if s.turnByID == nil {
+		s.turnByID = map[string]int{}
+	}
+	idx := len(s.turns)
+	s.turns = append(s.turns, recordedTurn{
+		TurnID: ev.TurnID,
+		Anchor: ev.NativeAnchor,
+		Prompt: ev.Prompt,
+	})
+	if ev.TurnID != "" {
+		if prevIdx, exists := s.turnByID[ev.TurnID]; exists {
+			return true, len(s.turns[prevIdx].Prompt)
+		}
+		s.turnByID[ev.TurnID] = idx
+	}
+	return false, 0
+}
+
+func rebuildTurnIndexLocked(s *rtSession) {
+	s.turnByID = make(map[string]int, len(s.turns))
+	for i, t := range s.turns {
+		if t.TurnID != "" {
+			if _, exists := s.turnByID[t.TurnID]; !exists {
+				s.turnByID[t.TurnID] = i
+			}
+		}
+	}
+}
+
+// resolveTurnRefLocked resolves a client-supplied TurnRef (TurnID and/or Anchor)
+// against the session's recorded turns, populating Prompt and 0-based Skip (for
+// adapters whose NativeAnchor is empty). Returns CodeNotFound when TurnID or
+// Anchor was supplied and no matching recorded turn exists.
+func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.TurnRef, int, error) {
+	if ref.TurnID == "" && ref.Anchor == "" {
+		return ref, -1, nil
+	}
+	idx := -1
+	if ref.TurnID != "" {
+		i, ok := s.turnByID[ref.TurnID]
+		if !ok || i < 0 || i >= len(s.turns) {
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "turn %q not found", ref.TurnID)
+		}
+		if ref.Anchor != "" && s.turns[i].Anchor != "" && s.turns[i].Anchor != ref.Anchor {
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "turn %q anchor mismatch", ref.TurnID)
+		}
+		idx = i
+	} else {
+		for i, t := range s.turns {
+			if t.Anchor == ref.Anchor {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "turn anchor %q not found", ref.Anchor)
+		}
+	}
+
+	t := s.turns[idx]
+	if ref.TurnID == "" && t.TurnID != "" {
+		ref.TurnID = t.TurnID
+	}
+	if ref.Anchor == "" && t.Anchor != "" {
+		ref.Anchor = t.Anchor
+	}
+	if ref.Prompt == "" {
+		ref.Prompt = t.Prompt
+		var skip uint32
+		if t.Prompt != "" {
+			for i := 0; i < idx; i++ {
+				if s.turns[i].Prompt == t.Prompt {
+					skip++
+				}
+			}
+		}
+		ref.Skip = skip
+	}
+	return ref, idx, nil
 }
 
 // --- Helpers ---

@@ -29,6 +29,14 @@ type bufferedItem struct {
 	Item   json.RawMessage `json:"item"`
 }
 
+// recordedTurn stores one observed TurnStartedEvent so RuntimeEnv can resolve
+// TurnID/Anchor to Prompt + Skip for Rewind/Fork across restarts and wakeups.
+type recordedTurn struct {
+	TurnID string `json:"turn_id,omitempty"`
+	Anchor string `json:"anchor,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+}
+
 // SessionRecord is the durable checkpoint stored per runtime session under
 // <stateDir>/sessions/<sessionKey>.json. It is written atomically (write temp,
 // fsync, rename, 0600) strictly from CheckpointEvent before Transport.Ack is
@@ -53,6 +61,7 @@ type SessionRecord struct {
 	LastActivityAt      time.Time                        `json:"last_activity_at"`
 	BufferedItems       []bufferedItem                   `json:"buffered_items,omitempty"`
 	PendingInteractions []runtime.InteractionOpenedEvent `json:"pending_interactions,omitempty"`
+	Turns               []recordedTurn                   `json:"turns,omitempty"`
 	Role                int32                            `json:"role,omitempty"`
 	ParentSessionID     string                           `json:"parent_session_id,omitempty"`
 }

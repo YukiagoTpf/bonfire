@@ -96,10 +96,13 @@ type durableTransport struct {
 
 func newDurableTransport(inner runtime.Transport, minSeq uint64) *durableTransport {
 	dt := &durableTransport{
-		inner:    inner,
-		minSeq:   minSeq,
+		inner:  inner,
+		minSeq: minSeq,
+		// seenSeq starts at minSeq so CommitAck knows the persisted floor, while
+		// ackedSeq starts at 0 because the holder may still be awaiting Ack(minSeq)
+		// after a crash between disk persist and Ack (e.g. already-exited Attach).
 		seenSeq:  minSeq,
-		ackedSeq: minSeq,
+		ackedSeq: 0,
 		frames:   make(chan runtime.Frame, 256),
 		closed:   make(chan struct{}),
 	}

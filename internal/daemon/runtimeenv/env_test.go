@@ -102,6 +102,7 @@ type fakeHolderEntry struct {
 	sessionKey       string
 	spec             runtime.LaunchSpec
 	tr               *runtimetest.ReplayTransport
+	liveTr           *runtimetest.ReplayTransport // most recently connected/spawned transport
 	alive            bool
 	completedUnacked bool
 	connectFromSeq   *uint64 // optional override to force replay of Seq <= LastSeq
@@ -134,8 +135,9 @@ func (m *fakeHolderManager) Spawn(_ context.Context, sessionKey string, spec run
 			Cwd:  spec.Cwd,
 			Env:  maps.Clone(spec.Env),
 		},
-		tr:    rt,
-		alive: true,
+		tr:     rt,
+		liveTr: rt,
+		alive:  true,
 	}
 	m.holders[id] = entry
 	cb := m.onSpawn
@@ -163,10 +165,27 @@ func (m *fakeHolderManager) Connect(_ context.Context, holderID string, lastAckS
 		from = *entry.connectFromSeq
 	}
 	resumed := entry.tr.ResumeFrom(from)
+	m.mu.Lock()
+	entry.liveTr = resumed
+	m.mu.Unlock()
 	if entry.onAck != nil {
 		return &ackSpyTransport{Transport: resumed, onAck: entry.onAck}, nil
 	}
 	return resumed, nil
+}
+
+func (m *fakeHolderManager) detachLive(holderID string) error {
+	m.mu.Lock()
+	entry := m.holders[holderID]
+	var live *runtimetest.ReplayTransport
+	if entry != nil {
+		live = entry.liveTr
+	}
+	m.mu.Unlock()
+	if live == nil {
+		return fmt.Errorf("holder %q has no live transport", holderID)
+	}
+	return live.Detach()
 }
 
 func (m *fakeHolderManager) Scan(_ context.Context) ([]runtimeenv.SurvivingHolder, error) {
@@ -251,35 +270,36 @@ func (s *ackSpyTransport) Ack(seq uint64) error {
 //   {"type":"queue","state":"queued|started","text":"..."}
 
 type wireMsg struct {
-	Type        string             `json:"type"`
-	TurnID      string             `json:"turn_id,omitempty"`
-	Prompt      string             `json:"prompt,omitempty"`
-	ClientMsgID string             `json:"client_msg_id,omitempty"`
-	Delta       string             `json:"delta,omitempty"`
-	ID          string             `json:"id,omitempty"`
-	Name        string             `json:"name,omitempty"`
-	Kind        string             `json:"kind,omitempty"`
-	Summary     string             `json:"summary,omitempty"`
-	Output      string             `json:"output,omitempty"`
-	Role        string             `json:"role,omitempty"`
-	Text        string             `json:"text,omitempty"`
-	NativeKey   string             `json:"native_key,omitempty"`
-	Tool        string             `json:"tool,omitempty"`
-	Reason      string             `json:"reason,omitempty"`
-	Status      string             `json:"status,omitempty"`
-	Cost        float64            `json:"cost,omitempty"`
-	CtxTokens   uint64             `json:"ctx_tokens,omitempty"`
-	CtxWindow   uint64             `json:"ctx_window,omitempty"`
-	Title       string             `json:"title,omitempty"`
-	Model       string             `json:"model,omitempty"`
-	Perm        string             `json:"perm,omitempty"`
-	Sandbox     string             `json:"sandbox,omitempty"`
-	RawType     string             `json:"raw_type,omitempty"`
-	Visible     *bool              `json:"visible,omitempty"`
-	TaskID      string             `json:"task_id,omitempty"`
-	State       string             `json:"state,omitempty"`
-	Desc        string             `json:"desc,omitempty"`
-	Todos       []runtime.TodoItem `json:"todos,omitempty"`
+	Type         string             `json:"type"`
+	TurnID       string             `json:"turn_id,omitempty"`
+	NativeAnchor string             `json:"native_anchor,omitempty"`
+	Prompt       string             `json:"prompt,omitempty"`
+	ClientMsgID  string             `json:"client_msg_id,omitempty"`
+	Delta        string             `json:"delta,omitempty"`
+	ID           string             `json:"id,omitempty"`
+	Name         string             `json:"name,omitempty"`
+	Kind         string             `json:"kind,omitempty"`
+	Summary      string             `json:"summary,omitempty"`
+	Output       string             `json:"output,omitempty"`
+	Role         string             `json:"role,omitempty"`
+	Text         string             `json:"text,omitempty"`
+	NativeKey    string             `json:"native_key,omitempty"`
+	Tool         string             `json:"tool,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
+	Status       string             `json:"status,omitempty"`
+	Cost         float64            `json:"cost,omitempty"`
+	CtxTokens    uint64             `json:"ctx_tokens,omitempty"`
+	CtxWindow    uint64             `json:"ctx_window,omitempty"`
+	Title        string             `json:"title,omitempty"`
+	Model        string             `json:"model,omitempty"`
+	Perm         string             `json:"perm,omitempty"`
+	Sandbox      string             `json:"sandbox,omitempty"`
+	RawType      string             `json:"raw_type,omitempty"`
+	Visible      *bool              `json:"visible,omitempty"`
+	TaskID       string             `json:"task_id,omitempty"`
+	State        string             `json:"state,omitempty"`
+	Desc         string             `json:"desc,omitempty"`
+	Todos        []runtime.TodoItem `json:"todos,omitempty"`
 }
 
 type fakeAdapter struct {
@@ -292,7 +312,12 @@ type fakeAdapter struct {
 	openCount            int
 	attachCount          int
 	sendCount            int
+	rewindCount          int
+	forkCount            int
 	sendInputs           []runtime.TurnInput
+	rewindReqs           []runtime.RewindReq
+	forkRefs             []runtime.TurnRef
+	attachEmitted        []runtime.Event
 	lastOpenReq          runtime.OpenReq
 	lastSendInput        runtime.TurnInput
 	lastResolution       runtime.Resolution
@@ -437,7 +462,12 @@ func (a *fakeAdapter) Attach(_ context.Context, host runtime.Host, tr runtime.Tr
 }
 
 type fakeAdapterState struct {
-	OpenIx map[string]runtime.InteractionOpenedEvent `json:"open_ix,omitempty"`
+	OpenIx     map[string]runtime.InteractionOpenedEvent `json:"open_ix,omitempty"`
+	OpenTools  map[string]bool                           `json:"open_tools,omitempty"`
+	Exited     bool                                      `json:"exited,omitempty"`
+	ExitReason runtime.CloseReason                       `json:"exit_reason,omitempty"`
+	ExitCode   int                                       `json:"exit_code,omitempty"`
+	ExitErr    string                                    `json:"exit_err,omitempty"`
 }
 
 type fakeRunner struct {
@@ -451,17 +481,26 @@ type fakeRunner struct {
 	evSeq       uint64
 	closingIdle bool
 	closed      bool
+	exited      bool
+	exitReason  runtime.CloseReason
+	exitCode    int
+	exitErr     string
 	attached    bool
 	hangForever bool
 	openIx      map[string]runtime.InteractionOpenedEvent
+	openTools   map[string]bool
 }
 
 func newFakeRunner(ad *fakeAdapter, host runtime.Host, tr runtime.Transport, state runtime.RunnerState, attached, hangForever bool) *fakeRunner {
 	openIx := map[string]runtime.InteractionOpenedEvent{}
-	if len(state.AdapterState) > 0 {
-		var as fakeAdapterState
-		if json.Unmarshal(state.AdapterState, &as) == nil && len(as.OpenIx) > 0 {
+	openTools := map[string]bool{}
+	var as fakeAdapterState
+	if len(state.AdapterState) > 0 && json.Unmarshal(state.AdapterState, &as) == nil {
+		if len(as.OpenIx) > 0 {
 			openIx = as.OpenIx
+		}
+		if len(as.OpenTools) > 0 {
+			openTools = as.OpenTools
 		}
 	}
 	r := &fakeRunner{
@@ -470,22 +509,39 @@ func newFakeRunner(ad *fakeAdapter, host runtime.Host, tr runtime.Transport, sta
 		tr:          tr,
 		events:      make(chan runtime.Event, 256),
 		state:       state,
+		exited:      as.Exited,
+		exitReason:  as.ExitReason,
+		exitCode:    as.ExitCode,
+		exitErr:     as.ExitErr,
 		attached:    attached,
 		hangForever: hangForever,
 		openIx:      openIx,
+		openTools:   openTools,
 	}
 	go r.readLoop()
 	return r
 }
 
 func (r *fakeRunner) emit(ev runtime.Event) {
+	if r.attached {
+		r.ad.mu.Lock()
+		r.ad.attachEmitted = append(r.ad.attachEmitted, ev)
+		r.ad.mu.Unlock()
+	}
 	r.events <- ev
 }
 
 func (r *fakeRunner) snapshotStateLocked() runtime.RunnerState {
 	st := r.state
-	if len(r.openIx) > 0 {
-		b, _ := json.Marshal(fakeAdapterState{OpenIx: r.openIx})
+	if len(r.openIx) > 0 || len(r.openTools) > 0 || r.exited {
+		b, _ := json.Marshal(fakeAdapterState{
+			OpenIx:     r.openIx,
+			OpenTools:  r.openTools,
+			Exited:     r.exited,
+			ExitReason: r.exitReason,
+			ExitCode:   r.exitCode,
+			ExitErr:    r.exitErr,
+		})
 		st.AdapterState = b
 	} else {
 		st.AdapterState = nil
@@ -511,10 +567,16 @@ func (r *fakeRunner) nextMeta(turnID string) runtime.EventMeta {
 func (r *fakeRunner) readLoop() {
 	defer close(r.events)
 
-	// Per A2: on Attach, re-emit persisted pending interactions with the same deterministic ID.
+	// Per A2 & v3 #3: on Attach from an already-exited checkpoint, emit ONLY
+	// SessionClosedEvent with the original CloseReason (no re-settlement, not
+	// CloseDetached) and close Events(). Otherwise re-emit pending interactions.
 	if r.attached {
 		r.mu.Lock()
 		hang := r.hangForever
+		exited := r.exited
+		exitReason := r.exitReason
+		exitCode := r.exitCode
+		exitErr := r.exitErr
 		pending := make([]runtime.InteractionOpenedEvent, 0, len(r.openIx))
 		for _, ev := range r.openIx {
 			pending = append(pending, ev)
@@ -526,6 +588,21 @@ func (r *fakeRunner) readLoop() {
 			}
 			// Remain hung briefly until caller stops waiting, then exit cleanly.
 			time.Sleep(250 * time.Millisecond)
+			return
+		}
+		if exited {
+			if exitReason == "" {
+				exitReason = runtime.CloseNormal
+			}
+			r.mu.Lock()
+			r.closed = true
+			r.mu.Unlock()
+			r.emit(runtime.SessionClosedEvent{
+				EventMeta: r.nextMeta(""),
+				Reason:    exitReason,
+				ExitCode:  exitCode,
+				Err:       exitErr,
+			})
 			return
 		}
 		for _, ev := range pending {
@@ -545,18 +622,70 @@ func (r *fakeRunner) readLoop() {
 		r.mu.Unlock()
 
 		if frame.Stream == runtime.StreamExit {
+			var ep runtime.ExitPayload
+			_ = json.Unmarshal(frame.Data, &ep)
 			r.mu.Lock()
-			r.state.LastSeq = frame.Seq
 			idle := r.closingIdle
-			r.closed = true
-			r.mu.Unlock()
-			// Per A1: emit final checkpoint covering StreamExit BEFORE SessionClosedEvent.
-			r.emitCheckpoint()
-			reason := runtime.CloseNormal
-			if idle {
-				reason = runtime.CloseIdleReleased
+			wasTurn := r.state.ActiveTurnID
+			r.state.ActiveTurnID = ""
+			tools := make([]string, 0, len(r.openTools))
+			for tid := range r.openTools {
+				tools = append(tools, tid)
 			}
-			r.emit(runtime.SessionClosedEvent{EventMeta: r.nextMeta(""), Reason: reason})
+			clear(r.openTools)
+			ixIDs := make([]string, 0, len(r.openIx))
+			for iid := range r.openIx {
+				ixIDs = append(ixIDs, iid)
+			}
+			clear(r.openIx)
+			reason := runtime.CloseNormal
+			switch {
+			case idle:
+				reason = runtime.CloseIdleReleased
+			case ep.ExitCode != 0 || ep.Error != "":
+				reason = runtime.CloseCrashed
+			}
+			r.state.LastSeq = frame.Seq
+			r.closed = true
+			r.exited = true
+			r.exitReason = reason
+			r.exitCode = ep.ExitCode
+			r.exitErr = ep.Error
+			r.mu.Unlock()
+
+			// Settle open tools, interactions, and active turn BEFORE final checkpoint.
+			slices.Sort(tools)
+			for _, tid := range tools {
+				r.emit(runtime.ToolCompletedEvent{
+					EventMeta: r.nextMeta(wasTurn),
+					ToolUseID: tid,
+					IsError:   true,
+					Output:    "session crashed",
+				})
+			}
+			slices.Sort(ixIDs)
+			for _, iid := range ixIDs {
+				r.emit(runtime.InteractionClosedEvent{
+					EventMeta: r.nextMeta(wasTurn),
+					ID:        iid,
+					Reason:    runtime.IxSessionGone,
+				})
+			}
+			if wasTurn != "" {
+				r.emit(runtime.TurnEndedEvent{
+					EventMeta: r.nextMeta(wasTurn),
+					Status:    runtime.TurnFailed,
+				})
+			}
+			// Per A1 & v3 #3: emit final checkpoint covering StreamExit (with exited
+			// status and CloseReason) immediately BEFORE SessionClosedEvent.
+			r.emitCheckpoint()
+			r.emit(runtime.SessionClosedEvent{
+				EventMeta: r.nextMeta(""),
+				Reason:    reason,
+				ExitCode:  ep.ExitCode,
+				Err:       ep.Error,
+			})
 			return
 		}
 		if frame.Stream != runtime.StreamStdout {
@@ -606,14 +735,18 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 		r.state.ActiveTurnID = m.TurnID
 		r.mu.Unlock()
 		r.emit(runtime.TurnStartedEvent{
-			EventMeta:   meta,
-			Trigger:     runtime.TriggerUser,
-			Prompt:      m.Prompt,
-			ClientMsgID: m.ClientMsgID,
+			EventMeta:    meta,
+			Trigger:      runtime.TriggerUser,
+			Prompt:       m.Prompt,
+			ClientMsgID:  m.ClientMsgID,
+			NativeAnchor: m.NativeAnchor,
 		})
 	case "text_delta":
 		r.emit(runtime.TextDeltaEvent{EventMeta: meta, Delta: m.Delta})
 	case "tool_start":
+		r.mu.Lock()
+		r.openTools[m.ID] = true
+		r.mu.Unlock()
 		r.emit(runtime.ToolStartedEvent{
 			EventMeta: meta,
 			ToolUseID: m.ID,
@@ -622,6 +755,9 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 			Summary:   m.Summary,
 		})
 	case "tool_done":
+		r.mu.Lock()
+		delete(r.openTools, m.ID)
+		r.mu.Unlock()
 		r.emit(runtime.ToolCompletedEvent{
 			EventMeta: meta,
 			ToolUseID: m.ID,
@@ -823,11 +959,20 @@ func (r *fakeRunner) Commands(_ context.Context) ([]runtime.Command, error) {
 }
 
 func (r *fakeRunner) Compact(_ context.Context, _ string) error { return nil }
-func (r *fakeRunner) Rewind(_ context.Context, _ runtime.RewindReq) (*runtime.RewindResult, error) {
-	return &runtime.RewindResult{Rewritten: true}, nil
+func (r *fakeRunner) Rewind(_ context.Context, req runtime.RewindReq) (*runtime.RewindResult, error) {
+	r.ad.mu.Lock()
+	r.ad.rewindCount++
+	r.ad.rewindReqs = append(r.ad.rewindReqs, req)
+	r.ad.mu.Unlock()
+	return &runtime.RewindResult{Rewritten: !req.DryRun}, nil
 }
-func (r *fakeRunner) Fork(_ context.Context, _ runtime.TurnRef) (runtime.SessionRef, error) {
-	return runtime.SessionRef{Agent: r.ad.kind, NativeID: "fork-1"}, nil
+func (r *fakeRunner) Fork(_ context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
+	r.ad.mu.Lock()
+	r.ad.forkCount++
+	r.ad.forkRefs = append(r.ad.forkRefs, at)
+	idx := r.ad.forkCount
+	r.ad.mu.Unlock()
+	return runtime.SessionRef{Agent: r.ad.kind, NativeID: fmt.Sprintf("fork-%d", idx)}, nil
 }
 func (r *fakeRunner) SideQuestion(_ context.Context, req runtime.SideQuestionReq) (*runtime.SideQuestionResult, error) {
 	return &runtime.SideQuestionResult{Answer: "side: " + req.Question}, nil

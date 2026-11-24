@@ -528,6 +528,18 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
     set {_uniqueStorage()._boardColumn = newValue}
   }
 
+  /// Idle runtime session whose process has been released and resumes on send.
+  public var sleeping: Bool {
+    get {_storage._sleeping}
+    set {_uniqueStorage()._sleeping = newValue}
+  }
+
+  /// Default mid-turn delivery mode ("steer", "after_turn", or "").
+  public var busyDefault: String {
+    get {_storage._busyDefault}
+    set {_uniqueStorage()._busyDefault = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -559,45 +571,80 @@ public nonisolated struct Bonfire_V1_SessionsReport: Sendable {
   public init() {}
 }
 
-public nonisolated struct Bonfire_V1_ItemsReport: Sendable {
+public nonisolated struct Bonfire_V1_ItemsReport: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  public var envID: String = String()
+  public var envID: String {
+    get {_storage._envID}
+    set {_uniqueStorage()._envID = newValue}
+  }
 
-  public var sessionID: String = String()
+  public var sessionID: String {
+    get {_storage._sessionID}
+    set {_uniqueStorage()._sessionID = newValue}
+  }
 
-  public var history: String = String()
+  public var history: String {
+    get {_storage._history}
+    set {_uniqueStorage()._history = newValue}
+  }
 
   /// The hub appends only if prev_cursor equals the cursor it holds.
-  public var prevCursor: String = String()
+  public var prevCursor: String {
+    get {_storage._prevCursor}
+    set {_uniqueStorage()._prevCursor = newValue}
+  }
 
-  public var cursor: String = String()
+  public var cursor: String {
+    get {_storage._cursor}
+    set {_uniqueStorage()._cursor = newValue}
+  }
 
-  public var items: [Bonfire_V1_Item] = []
+  public var items: [Bonfire_V1_Item] {
+    get {_storage._items}
+    set {_uniqueStorage()._items = newValue}
+  }
 
   /// The transcript was rewritten; the hub drops its copy and starts over.
-  public var rewritten: Bool = false
+  public var rewritten: Bool {
+    get {_storage._rewritten}
+    set {_uniqueStorage()._rewritten = newValue}
+  }
 
   /// What these lines say about the session's settings and use.
   public var meta: Bonfire_V1_SessionMeta {
-    get {_meta ?? Bonfire_V1_SessionMeta()}
-    set {_meta = newValue}
+    get {_storage._meta ?? Bonfire_V1_SessionMeta()}
+    set {_uniqueStorage()._meta = newValue}
   }
   /// Returns true if `meta` has been explicitly set.
-  public var hasMeta: Bool {self._meta != nil}
+  public var hasMeta: Bool {_storage._meta != nil}
   /// Clears the value of `meta`. Subsequent reads from it will return its default value.
-  public mutating func clearMeta() {self._meta = nil}
+  public mutating func clearMeta() {_uniqueStorage()._meta = nil}
+
+  /// Structured to-do list replacing the session's current list when todos_set is true.
+  public var todos: [Bonfire_V1_TodoItem] {
+    get {_storage._todos}
+    set {_uniqueStorage()._todos = newValue}
+  }
+
+  public var todosSet: Bool {
+    get {_storage._todosSet}
+    set {_uniqueStorage()._todosSet = newValue}
+  }
 
   /// Hub links only.
-  public var machineID: String = String()
+  public var machineID: String {
+    get {_storage._machineID}
+    set {_uniqueStorage()._machineID = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _meta: Bonfire_V1_SessionMeta? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 /// Hub → daemon event. With resync, the daemon restarts reporting from `cursor`.
@@ -1697,7 +1744,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{4}\u{3}board_column\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{4}\u{3}board_column\0\u{1}sleeping\0\u{3}busy_default\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1733,6 +1780,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _turnDigest: String = String()
     var _turnDigestSeq: UInt64 = 0
     var _boardColumn: String = String()
+    var _sleeping: Bool = false
+    var _busyDefault: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1776,6 +1825,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _turnDigest = source._turnDigest
       _turnDigestSeq = source._turnDigestSeq
       _boardColumn = source._boardColumn
+      _sleeping = source._sleeping
+      _busyDefault = source._busyDefault
     }
   }
 
@@ -1827,6 +1878,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 56: try { try decoder.decodeSingularStringField(value: &_storage._turnDigest) }()
         case 57: try { try decoder.decodeSingularUInt64Field(value: &_storage._turnDigestSeq) }()
         case 60: try { try decoder.decodeSingularStringField(value: &_storage._boardColumn) }()
+        case 61: try { try decoder.decodeSingularBoolField(value: &_storage._sleeping) }()
+        case 62: try { try decoder.decodeSingularStringField(value: &_storage._busyDefault) }()
         default: break
         }
       }
@@ -1938,6 +1991,12 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       if !_storage._boardColumn.isEmpty {
         try visitor.visitSingularStringField(value: _storage._boardColumn, fieldNumber: 60)
       }
+      if _storage._sleeping != false {
+        try visitor.visitSingularBoolField(value: _storage._sleeping, fieldNumber: 61)
+      }
+      if !_storage._busyDefault.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._busyDefault, fieldNumber: 62)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1980,6 +2039,8 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._turnDigest != rhs_storage._turnDigest {return false}
         if _storage._turnDigestSeq != rhs_storage._turnDigestSeq {return false}
         if _storage._boardColumn != rhs_storage._boardColumn {return false}
+        if _storage._sleeping != rhs_storage._sleeping {return false}
+        if _storage._busyDefault != rhs_storage._busyDefault {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -2036,73 +2097,139 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Bonfire_V1_ItemsReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ItemsReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{3}prev_cursor\0\u{1}cursor\0\u{1}items\0\u{1}rewritten\0\u{1}meta\0\u{4}*machine_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{1}history\0\u{3}prev_cursor\0\u{1}cursor\0\u{1}items\0\u{1}rewritten\0\u{1}meta\0\u{1}todos\0\u{3}todos_set\0\u{4}(machine_id\0")
+
+  fileprivate class _StorageClass {
+    var _envID: String = String()
+    var _sessionID: String = String()
+    var _history: String = String()
+    var _prevCursor: String = String()
+    var _cursor: String = String()
+    var _items: [Bonfire_V1_Item] = []
+    var _rewritten: Bool = false
+    var _meta: Bonfire_V1_SessionMeta? = nil
+    var _todos: [Bonfire_V1_TodoItem] = []
+    var _todosSet: Bool = false
+    var _machineID: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _envID = source._envID
+      _sessionID = source._sessionID
+      _history = source._history
+      _prevCursor = source._prevCursor
+      _cursor = source._cursor
+      _items = source._items
+      _rewritten = source._rewritten
+      _meta = source._meta
+      _todos = source._todos
+      _todosSet = source._todosSet
+      _machineID = source._machineID
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.sessionID) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self.history) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self.prevCursor) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.cursor) }()
-      case 6: try { try decoder.decodeRepeatedMessageField(value: &self.items) }()
-      case 7: try { try decoder.decodeSingularBoolField(value: &self.rewritten) }()
-      case 8: try { try decoder.decodeSingularMessageField(value: &self._meta) }()
-      case 50: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._envID) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._sessionID) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._history) }()
+        case 4: try { try decoder.decodeSingularStringField(value: &_storage._prevCursor) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._cursor) }()
+        case 6: try { try decoder.decodeRepeatedMessageField(value: &_storage._items) }()
+        case 7: try { try decoder.decodeSingularBoolField(value: &_storage._rewritten) }()
+        case 8: try { try decoder.decodeSingularMessageField(value: &_storage._meta) }()
+        case 9: try { try decoder.decodeRepeatedMessageField(value: &_storage._todos) }()
+        case 10: try { try decoder.decodeSingularBoolField(value: &_storage._todosSet) }()
+        case 50: try { try decoder.decodeSingularStringField(value: &_storage._machineID) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    if !self.envID.isEmpty {
-      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 1)
-    }
-    if !self.sessionID.isEmpty {
-      try visitor.visitSingularStringField(value: self.sessionID, fieldNumber: 2)
-    }
-    if !self.history.isEmpty {
-      try visitor.visitSingularStringField(value: self.history, fieldNumber: 3)
-    }
-    if !self.prevCursor.isEmpty {
-      try visitor.visitSingularStringField(value: self.prevCursor, fieldNumber: 4)
-    }
-    if !self.cursor.isEmpty {
-      try visitor.visitSingularStringField(value: self.cursor, fieldNumber: 5)
-    }
-    if !self.items.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.items, fieldNumber: 6)
-    }
-    if self.rewritten != false {
-      try visitor.visitSingularBoolField(value: self.rewritten, fieldNumber: 7)
-    }
-    try { if let v = self._meta {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
-    } }()
-    if !self.machineID.isEmpty {
-      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 50)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if !_storage._envID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._envID, fieldNumber: 1)
+      }
+      if !_storage._sessionID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._sessionID, fieldNumber: 2)
+      }
+      if !_storage._history.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._history, fieldNumber: 3)
+      }
+      if !_storage._prevCursor.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._prevCursor, fieldNumber: 4)
+      }
+      if !_storage._cursor.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._cursor, fieldNumber: 5)
+      }
+      if !_storage._items.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._items, fieldNumber: 6)
+      }
+      if _storage._rewritten != false {
+        try visitor.visitSingularBoolField(value: _storage._rewritten, fieldNumber: 7)
+      }
+      try { if let v = _storage._meta {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+      } }()
+      if !_storage._todos.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._todos, fieldNumber: 9)
+      }
+      if _storage._todosSet != false {
+        try visitor.visitSingularBoolField(value: _storage._todosSet, fieldNumber: 10)
+      }
+      if !_storage._machineID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._machineID, fieldNumber: 50)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_ItemsReport, rhs: Bonfire_V1_ItemsReport) -> Bool {
-    if lhs.envID != rhs.envID {return false}
-    if lhs.sessionID != rhs.sessionID {return false}
-    if lhs.history != rhs.history {return false}
-    if lhs.prevCursor != rhs.prevCursor {return false}
-    if lhs.cursor != rhs.cursor {return false}
-    if lhs.items != rhs.items {return false}
-    if lhs.rewritten != rhs.rewritten {return false}
-    if lhs._meta != rhs._meta {return false}
-    if lhs.machineID != rhs.machineID {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._envID != rhs_storage._envID {return false}
+        if _storage._sessionID != rhs_storage._sessionID {return false}
+        if _storage._history != rhs_storage._history {return false}
+        if _storage._prevCursor != rhs_storage._prevCursor {return false}
+        if _storage._cursor != rhs_storage._cursor {return false}
+        if _storage._items != rhs_storage._items {return false}
+        if _storage._rewritten != rhs_storage._rewritten {return false}
+        if _storage._meta != rhs_storage._meta {return false}
+        if _storage._todos != rhs_storage._todos {return false}
+        if _storage._todosSet != rhs_storage._todosSet {return false}
+        if _storage._machineID != rhs_storage._machineID {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

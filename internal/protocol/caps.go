@@ -36,6 +36,9 @@ const (
 	// The app shows a newer firelink to its owner (§3.6): the hub sends
 	// HubUpdate events.
 	CapHubUpdate = "hub_update"
+	// Headless runtime environment support (§2.4): structured AgentCaps,
+	// INTERACTION_VIA_RUNTIME, FormRequest, and 800–849 runtime requests.
+	CapRuntime = "runtime"
 )
 
 // What clients may do in an environment whose host is not herdr: a

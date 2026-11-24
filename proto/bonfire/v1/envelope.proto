@@ -26,6 +26,9 @@ option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;b
 //   740–749 iPhone Live Activity
 //   760–779 presence (input idle)
 //   780–799 agent actions (background tasks)
+//   800–849 headless runtime
+//   850–899 reserved for projects, tasks and ledger
+//   900–949 reserved for mailbox and agent teams v2
 message Envelope {
   // Protocol major version; bumped only for incompatible changes.
   uint32 v = 1;
@@ -155,5 +158,14 @@ message Envelope {
     InputIdleRequest input_idle_request = 760;
     InputIdle input_idle = 761;
     StopBackgroundTask stop_background_task = 780;
+
+    // Headless runtime (capability "runtime").
+    // 800 ForkSession -> SessionSummary (241); 806 ReleaseSession -> Ok (110).
+    ForkSession fork_session = 800;
+    ListImportableSessions list_importable_sessions = 802;
+    ImportableSessionList importable_session_list = 803;
+    SideQuestion side_question = 804;
+    SideQuestionReply side_question_reply = 805;
+    ReleaseSession release_session = 806;
   }
 }

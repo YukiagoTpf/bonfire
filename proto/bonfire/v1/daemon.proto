@@ -150,6 +150,10 @@ message DaemonSession {
   // The board column the session is in (BoardColumn.id), when its
   // environment has a board (docs/protocol.md §11.11); empty: none.
   string board_column = 60;
+  // Idle runtime session whose process has been released and resumes on send.
+  bool sleeping = 61;
+  // Default mid-turn delivery mode ("steer", "after_turn", or "").
+  string busy_default = 62;
 }
 
 // Full list of live sessions in one environment.
@@ -177,6 +181,9 @@ message ItemsReport {
   bool rewritten = 7;
   // What these lines say about the session's settings and use.
   SessionMeta meta = 8;
+  // Structured to-do list replacing the session's current list when todos_set is true.
+  repeated TodoItem todos = 9;
+  bool todos_set = 10;
   // Hub links only.
   string machine_id = 50;
 }

@@ -179,6 +179,11 @@ message LiveTail {
   // While the agent waits: the next message it suggests in its empty
   // prompt box (Claude), which the app offers to send.
   string suggestion = 5;
+  // Ephemeral streaming thinking/reasoning text.
+  string thinking = 6;
+  // Running tool output tail (tool_use_id identifies the active tool call).
+  string tool_use_id = 7;
+  string tool_output = 8;
 }
 
 // ---------------------------------------------------------------------------
@@ -252,6 +257,8 @@ message StartSession {
   SessionRole role = 12;
   string parent_pane_id = 13;
   string task_title = 14;
+  // Separate sandbox mode axis for agents that expose one (Codex).
+  string sandbox_mode = 15;
 }
 
 // Not used: files go up with POST /v1/uploads and are sent as attachments.
@@ -272,6 +279,8 @@ message SendMessage {
   // Files uploaded with POST /v1/uploads for this session; the hub has
   // already put them on the machine.
   repeated Attachment attachments = 6;
+  // When to deliver relative to a running turn: "", "now_if_idle", "steer", "after_turn".
+  string when = 7;
 }
 
 // A file an answer names (an image, a video, a PDF), fetched from the
@@ -297,6 +306,8 @@ message QueueAction {
   // app's own queued messages, and text is the message as sent.
   uint32 index = 3;
   string text = 4;
+  // Native queued message id for exact single-item withdrawal.
+  string message_id = 5;
 }
 
 enum QueueActionKind {
@@ -305,11 +316,15 @@ enum QueueActionKind {
   QUEUE_ACTION_KIND_SEND_NOW = 1;
   // Take one message out of the queue; the others stay, in order.
   QUEUE_ACTION_KIND_WITHDRAW = 2;
+  // Clear all queued messages at once (Pi).
+  QUEUE_ACTION_KIND_CLEAR = 3;
 }
 
 message QueueActionResult {
   // QUEUE_ACTION_KIND_WITHDRAW: the message taken back, in full.
   string text = 1;
+  // QUEUE_ACTION_KIND_CLEAR: all removed messages, in order.
+  repeated string texts = 2;
 }
 
 // Client → hub → daemon: go back to before one of the user's messages
@@ -327,10 +342,20 @@ message Rewind {
   // it and the ones after abandoned rather than wait for the agent's next
   // record.
   string turn_id = 5;
+  // Target item seq / native anchor for exact rewind.
+  uint64 target_seq = 6;
+  string anchor = 7;
+  // Preview file changes without modifying disk.
+  bool dry_run = 8;
 }
 
 message Rewound {
   bool code_restored = 1;
+  // New session id when conversation rewind forked into a new session.
+  string continued_by = 2;
+  repeated string files_changed = 3;
+  uint32 insertions = 4;
+  uint32 deletions = 5;
 }
 
 // Client → hub → daemon: stop something the agent runs in the background
@@ -405,6 +430,8 @@ message SetSessionOptions {
   // The agent's own name for it, as in SessionSummary.permission_mode
   // (Claude: "default", "acceptEdits", "plan", "auto").
   string permission_mode = 4;
+  // Separate sandbox mode axis for agents that expose one (Codex).
+  string sandbox_mode = 5;
 }
 
 // Asks the agent to compact its context. Reply: Ok.
@@ -458,6 +485,8 @@ message ModelOption {
   // started without seeing): picking it means ending the session and
   // resuming it with this model (docs/features.md §3.9).
   bool relaunch = 5;
+  bool supports_image = 6;
+  uint64 context_window = 7;
 }
 
 // The slash commands to offer for a session: the agent's common ones, its
@@ -737,4 +766,63 @@ message Invite {
   // The bonfire kindle command, for a machine that has bonfire already
   // (or, for devices, the command-line client).
   string cli = 6;
+}
+
+// ---------------------------------------------------------------------------
+// Headless runtime actions (capability "runtime", docs/protocol.md)
+
+// Fork an existing session from its latest state or a specific turn.
+// Reply: SessionSummary.
+message ForkSession {
+  SessionRef session = 1;
+  string turn_id = 2;
+  string anchor = 3;
+}
+
+// List sessions found in an agent's native store on a machine for import.
+// Reply: ImportableSessionList.
+message ListImportableSessions {
+  string machine_id = 1;
+  string env_id = 2;
+  string agent = 3;
+  string cwd = 4;
+  uint32 limit = 5;
+}
+
+message ImportableSession {
+  string agent = 1;
+  string native_id = 2;
+  string title = 3;
+  string cwd = 4;
+  int64 updated_at_ms = 5;
+  string model = 6;
+}
+
+message ImportableSessionList {
+  repeated ImportableSession sessions = 1;
+}
+
+message SideQA {
+  string question = 1;
+  string response = 2;
+}
+
+// Ask an ephemeral side question (/btw) without polluting the main session.
+// Reply: SideQuestionReply.
+message SideQuestion {
+  SessionRef session = 1;
+  string question = 2;
+  repeated SideQA history = 3;
+}
+
+message SideQuestionReply {
+  string answer = 1;
+  bool synthetic = 2;
+}
+
+// Explicitly release an idle session's agent process (keeping it IDLE + sleeping)
+// so another client or terminal can take over without contending on native locks.
+// Reply: Ok.
+message ReleaseSession {
+  SessionRef session = 1;
 }

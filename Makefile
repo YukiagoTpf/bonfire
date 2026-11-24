@@ -29,10 +29,11 @@ build-linux:
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/linux-amd64/ ./cmd/...
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/linux-arm64/ ./cmd/...
 
-# Windows: bin/windows-amd64/bonfire.exe (the hub does not run there), and
-# bonfire-linux beside it for `bonfire wsl install`.
+# Windows: bonfire.exe and bonfire-holder.exe (the hub does not run there),
+# and bonfire-linux beside them for `bonfire wsl install`.
 build-windows:
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/ ./cmd/bonfire
+	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/ ./cmd/bonfire-holder
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/bonfire-linux ./cmd/bonfire
 
 # Everything a new network needs, in dist/<version>/ with SHA256SUMS: the
@@ -43,6 +44,7 @@ BONFIRE_SIGNING_KEY ?= $(HOME)/.config/bonfire/secrets/release-signing-ed25519.p
 dist:
 	mkdir -p $(DIST)
 	rm -f $(DIST)/SHA256SUMS.sig
+	rm -f $(DIST)/bonfire-holder-*
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-amd64 ./cmd/firelink
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-arm64 ./cmd/firelink
 	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-darwin-arm64 ./cmd/bonfire

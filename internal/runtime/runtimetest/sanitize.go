@@ -28,35 +28,53 @@ type sanitizeRule struct {
 var sanitizeRules = []sanitizeRule{
 	{
 		name: "macos_user_path",
-		re:   regexp.MustCompile(`/Users/([A-Za-z0-9._-]+)`),
+		re:   regexp.MustCompile(`/Users/([\p{L}\p{N}._-]+)`),
 		allow: func(m string) bool {
-			user := strings.TrimPrefix(m, "/Users/")
-			return isPlaceholderUser(user)
+			return isPlaceholderUser(strings.TrimPrefix(m, "/Users/"))
 		},
 	},
 	{
 		name: "linux_home_path",
-		re:   regexp.MustCompile(`/home/([A-Za-z0-9._-]+)`),
+		re:   regexp.MustCompile(`/home/([\p{L}\p{N}._-]+)`),
 		allow: func(m string) bool {
-			user := strings.TrimPrefix(m, "/home/")
-			return isPlaceholderUser(user)
+			return isPlaceholderUser(strings.TrimPrefix(m, "/home/"))
 		},
 	},
 	{
 		name: "windows_user_path",
-		re:   regexp.MustCompile(`(?i)[A-Z]:\\+Users\\+([A-Za-z0-9._-]+)`),
+		re:   regexp.MustCompile(`(?i)[A-Z]:\\+Users\\+([\p{L}\p{N}._-]+)`),
 		allow: func(m string) bool {
 			parts := strings.Split(strings.ReplaceAll(m, "\\\\", "\\"), "\\")
 			return len(parts) > 0 && isPlaceholderUser(parts[len(parts)-1])
 		},
 	},
 	{
+		name: "claude_encoded_user_path",
+		re:   regexp.MustCompile(`(?:^|[^A-Za-z0-9])-(?:Users|home)-([\p{L}\p{N}._]+)-`),
+		allow: func(m string) bool {
+			s := m
+			if idx := strings.Index(s, "-Users-"); idx >= 0 {
+				s = s[idx+len("-Users-"):]
+			} else if idx := strings.Index(s, "-home-"); idx >= 0 {
+				s = s[idx+len("-home-"):]
+			}
+			user := strings.TrimSuffix(s, "-")
+			return isPlaceholderUser(user)
+		},
+	},
+	{
 		name: "email_address",
 		re:   regexp.MustCompile(`[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})`),
 		allow: func(m string) bool {
-			_, domain, ok := strings.Cut(strings.ToLower(m), "@")
+			local, domain, ok := strings.Cut(strings.ToLower(m), "@")
 			if !ok {
 				return false
+			}
+			if local == "git" && (domain == "github.com" || domain == "gitlab.com" || domain == "bitbucket.org") {
+				return true
+			}
+			if strings.Contains(local, "noreply") || strings.Contains(domain, "noreply") {
+				return true
 			}
 			switch domain {
 			case "example.com", "example.org", "example.net", "test.invalid", "localhost.localdomain":
@@ -95,9 +113,36 @@ func isPlaceholderUser(user string) bool {
 	return false
 }
 
-// ScanBytes checks fixture content for leaked usernames, personal paths, emails,
-// tokens, private keys, and private/Tailscale IP addresses.
+func extraDenyTerms() []string {
+	raw := os.Getenv("BONFIRE_SANITIZE_DENY")
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if t := strings.TrimSpace(part); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func isBinaryData(data []byte) bool {
+	sample := data
+	if len(sample) > 8192 {
+		sample = sample[:8192]
+	}
+	return bytes.IndexByte(sample, 0) >= 0
+}
+
+// ScanBytes checks fixture content for leaked usernames, personal paths, encoded
+// Claude project directory paths, emails, tokens, private keys, private/Tailscale
+// IP addresses, and any extra comma-separated terms in BONFIRE_SANITIZE_DENY.
 func ScanBytes(name string, data []byte) []Finding {
+	if isBinaryData(data) {
+		return nil
+	}
+	denyTerms := extraDenyTerms()
 	var findings []Finding
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
@@ -120,6 +165,19 @@ func ScanBytes(name string, data []byte) []Finding {
 				})
 			}
 		}
+		if len(denyTerms) > 0 {
+			lower := strings.ToLower(line)
+			for _, term := range denyTerms {
+				if strings.Contains(lower, strings.ToLower(term)) {
+					findings = append(findings, Finding{
+						File:    name,
+						Line:    lineNo,
+						Rule:    "env_deny_term",
+						Snippet: truncateSnippet(term, 80),
+					})
+				}
+			}
+		}
 	}
 	return findings
 }
@@ -131,8 +189,8 @@ func truncateSnippet(s string, max int) string {
 	return s[:max] + "..."
 }
 
-// CheckFixturesSanitized walks dir and fails t if any fixture file contains
-// unsanitized personal paths, emails, credentials, or private IP addresses.
+// CheckFixturesSanitized walks dir (scanning all non-binary files regardless of
+// extension) and fails t if any file contains unsanitized personal info or secrets.
 func CheckFixturesSanitized(t testing.TB, dir string) {
 	t.Helper()
 	info, err := os.Stat(dir)
@@ -149,14 +207,12 @@ func CheckFixturesSanitized(t testing.TB, dir string) {
 		if d.IsDir() {
 			return nil
 		}
-		switch strings.ToLower(filepath.Ext(path)) {
-		case ".jsonl", ".json", ".txt", ".log", ".md":
-		default:
-			return nil
-		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
+		}
+		if isBinaryData(data) {
+			return nil
 		}
 		rel, _ := filepath.Rel(dir, path)
 		for _, f := range ScanBytes(rel, data) {

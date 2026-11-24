@@ -35,8 +35,13 @@ type InteractionScenario struct {
 // UnknownNoiseScenario drives Contract Test #8 (unknown frame passthrough + known-noise table).
 type UnknownNoiseScenario struct {
 	Scenario
-	InjectUnknown  func(tr *ReplayTransport)
+	InjectUnknown func(tr *ReplayTransport)
+	// UnknownRawType optionally asserts the exact RawEvent.RawType produced for InjectUnknown.
+	UnknownRawType string
 	InjectNoise    func(tr *ReplayTransport)
+	// NoiseRawTypes lists the RawType(s) for InjectNoise that MUST NOT surface with Visible=true.
+	// Required whenever InjectNoise is set.
+	NoiseRawTypes  []string
 	InjectFollowUp func(tr *ReplayTransport)
 }
 
@@ -428,8 +433,21 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				if err := r1.Respond(ctx, opened1.ID, res); err != nil {
 					t.Fatalf("Respond: %v", err)
 				}
-				if isc.VerifyWrite != nil {
-					isc.VerifyWrite(t, tr1.WriteLines(), opened1)
+				writes := tr1.WriteLines()
+				if isc.Kind == runtime.InteractionPermission {
+					if res.Permission == nil || res.Permission.OptionID == "" {
+						t.Fatalf("permission Resolution must select a non-empty PermissionDecision.OptionID")
+					}
+					if len(writes) == 0 {
+						t.Fatalf("Respond(permission) wrote nothing to transport")
+					}
+					if isc.VerifyWrite != nil {
+						isc.VerifyWrite(t, writes, opened1)
+					} else if !strings.Contains(strings.Join(writes, "\n"), res.Permission.OptionID) {
+						t.Errorf("permission response writes %v did not include selected OptionID %q (provide VerifyWrite if wire format transforms OptionID)", writes, res.Permission.OptionID)
+					}
+				} else if isc.VerifyWrite != nil {
+					isc.VerifyWrite(t, writes, opened1)
 				}
 				closedEvs := CollectUntil(t, ctx, r1.Events(), func(ev runtime.Event) bool {
 					cl, ok := ev.(runtime.InteractionClosedEvent)
@@ -699,6 +717,9 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		_, _, tr, r := cfg.openScenario(t, ctx, un.Scenario)
 
 		if un.InjectNoise != nil {
+			if len(un.NoiseRawTypes) == 0 {
+				t.Fatalf("UnknownNoiseScenario.NoiseRawTypes must be set when InjectNoise is provided")
+			}
 			un.InjectNoise(tr)
 		}
 		if un.InjectUnknown != nil {
@@ -716,17 +737,26 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			raw, ok := ev.(runtime.RawEvent)
 			return ok && raw.Visible
 		})
-		var sawVisibleRaw bool
+		var sawVisibleUnknown bool
 		for _, ev := range evs {
-			if raw, ok := ev.(runtime.RawEvent); ok && raw.Visible {
+			raw, ok := ev.(runtime.RawEvent)
+			if !ok {
+				continue
+			}
+			if raw.Visible && slices.Contains(un.NoiseRawTypes, raw.RawType) {
+				t.Errorf("known noise frame %q surfaced with Visible=true", raw.RawType)
+			}
+			if raw.Visible {
 				if raw.RawType == "" {
 					t.Errorf("visible RawEvent missing RawType")
 				}
-				sawVisibleRaw = true
+				if un.UnknownRawType == "" || raw.RawType == un.UnknownRawType {
+					sawVisibleUnknown = true
+				}
 			}
 		}
-		if !sawVisibleRaw {
-			t.Fatalf("unknown frame did not produce RawEvent{Visible: true}; events=%v", eventTypes(evs))
+		if !sawVisibleUnknown {
+			t.Fatalf("unknown frame (want RawType %q) did not produce RawEvent{Visible: true}; events=%v", un.UnknownRawType, eventTypes(evs))
 		}
 	})
 
@@ -843,7 +873,13 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Fatalf("ReplayTransport.Detached() = false after Detach")
 		}
 
-		tr2 := tr1.ResumeFrom(state.LastSeq)
+		// Simulate crash after persisting RunnerState.LastSeq and before Ack reached
+		// the holder: resume from an earlier sequence so the holder replays <= LastSeq.
+		resumeSeq := tr1.AckedSeq()
+		if resumeSeq >= state.LastSeq && state.LastSeq > 0 {
+			resumeSeq = state.LastSeq - 1
+		}
+		tr2 := tr1.ResumeFrom(resumeSeq)
 		t.Cleanup(func() { _ = tr2.Detach() })
 		r2, err := ad.Attach(ctx, host, tr2, state)
 		if err != nil {
@@ -857,6 +893,30 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			return ok
 		})
 		assertMonotonicSeq(t, secondHalf, seqAfterFirst)
+
+		// Verify replayed frames with Seq <= state.LastSeq did not duplicate first-half events.
+		var sawFirstTurnStart bool
+		var firstDeltas []string
+		for _, ev := range firstHalf {
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				sawFirstTurnStart = true
+			case runtime.TextDeltaEvent:
+				firstDeltas = append(firstDeltas, e.Delta)
+			}
+		}
+		for _, ev := range secondHalf {
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				if sawFirstTurnStart {
+					t.Errorf("Attach re-emitted duplicate TurnStartedEvent from replayed frame")
+				}
+			case runtime.TextDeltaEvent:
+				if slices.Contains(firstDeltas, e.Delta) {
+					t.Errorf("Attach re-emitted duplicate TextDeltaEvent %q from replayed frame", e.Delta)
+				}
+			}
+		}
 	})
 
 	t.Run("11_IdleReleaseAndWatchdog", func(t *testing.T) {
@@ -942,13 +1002,20 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Fatalf("Open did not call Host.Spawn")
 		}
 		for k := range call.MergedEnv {
-			if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "CLAUDE_CODE_") || strings.HasPrefix(k, "PI_SESSION_") ||
-				k == "CLAUDECODE" || k == "CLAUDE_PID" || k == "CLAUDE_EFFORT" {
-				t.Errorf("Spawn merged env leaked forbidden variable %q", k)
+			if _, explicitlySet := call.Spec.Env[k]; explicitlySet {
+				continue
+			}
+			if isForbiddenAmbientEnv(k) {
+				t.Errorf("Spawn merged env leaked forbidden ambient variable %q", k)
 			}
 		}
-		if call.MergedEnv["ANTHROPIC_BASE_URL"] != "https://api.example.com" {
-			t.Errorf("Spawn merged env dropped ANTHROPIC_BASE_URL: %q", call.MergedEnv["ANTHROPIC_BASE_URL"])
+		for k, want := range spawnHost.BaseEnv() {
+			if _, overridden := call.Spec.Env[k]; overridden {
+				continue
+			}
+			if got := call.MergedEnv[k]; got != want {
+				t.Errorf("Spawn merged env altered base variable %q: got %q, want %q", k, got, want)
+			}
 		}
 	})
 
@@ -1001,4 +1068,23 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Errorf("CapsToActions mismatch for StopAllTasks")
 		}
 	})
+}
+
+func isForbiddenAmbientEnv(k string) bool {
+	if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "CLAUDE_CODE_MESSAGING_") || strings.HasPrefix(k, "PI_SESSION_") {
+		return true
+	}
+	switch k {
+	case "CLAUDECODE",
+		"CLAUDE_PID",
+		"CLAUDE_EFFORT",
+		"CLAUDE_CODE_ENTRYPOINT",
+		"CLAUDE_CODE_SESSION_ID",
+		"CLAUDE_CODE_CHILD_SESSION",
+		"CLAUDE_CODE_SESSION_ATTENDED",
+		"CLAUDE_CODE_EXECPATH",
+		"CLAUDE_CODE_SSE_PORT":
+		return true
+	}
+	return false
 }

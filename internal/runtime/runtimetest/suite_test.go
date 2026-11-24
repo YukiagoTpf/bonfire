@@ -83,8 +83,43 @@ func TestReplayTransportRecordingAndResume(t *testing.T) {
 	}
 }
 
+func TestReplayTransportStrictMode(t *testing.T) {
+	rt := NewReplayTransport(
+		RecordingEntry{T: 1, Dir: "out", Line: `{"a":1,"b":"two"}`},
+		RecordingEntry{T: 2, Dir: "in", Line: `{"ok":true}`},
+	)
+	rt.SetStrict(true)
+	defer rt.Detach()
+
+	ctx := context.Background()
+	// Key-order and whitespace differences pass canonical JSON comparison.
+	if err := rt.Write(ctx, []byte("  { \"b\": \"two\", \"a\": 1 } \n")); err != nil {
+		t.Fatalf("canonical JSON write rejected: %v", err)
+	}
+	f := <-rt.Frames()
+	if !strings.Contains(string(f.Data), `"ok":true`) {
+		t.Fatalf("unexpected frame: %+v", f)
+	}
+	// Unexpected extra write fails in strict mode.
+	if err := rt.Write(ctx, []byte(`{"extra":true}`+"\n")); err == nil {
+		t.Fatalf("strict mode allowed unexpected extra write")
+	}
+
+	rtBad := NewReplayTransport(
+		RecordingEntry{T: 1, Dir: "out", Line: `{"method":"initialize","id":1}`},
+	)
+	rtBad.SetStrict(true)
+	defer rtBad.Detach()
+	if err := rtBad.Write(ctx, []byte(`{"method":"wrong","id":1}`+"\n")); err == nil {
+		t.Fatalf("strict mode allowed mismatched write")
+	}
+}
+
 func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
-	clean := `{"t":1,"dir":"in","line":"cwd=/home/me/work email=user@example.com ip=192.0.2.10 token=Bearer REDACTED_TOKEN_1234567890"}`
+	clean := strings.Join([]string{
+		`{"t":1,"dir":"in","line":"cwd=/home/me/work email=user@example.com ip=192.0.2.10 token=Bearer REDACTED_TOKEN_1234567890"}`,
+		`{"git":"git@github.com:org/repo.git","bot":"12345+bot@users.noreply.github.com","claude":"-Users-me-proj -home-example-repo"}`,
+	}, "\n")
 	if findings := ScanBytes("clean.jsonl", []byte(clean)); len(findings) != 0 {
 		t.Fatalf("clean fixture triggered false positives: %+v", findings)
 	}
@@ -95,8 +130,12 @@ func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
 		rule string
 	}{
 		{"macos_path", `{"cwd":"/Users/jdoe/repo"}`, "macos_user_path"},
+		{"macos_unicode", `{"cwd":"/Users/张三/repo"}`, "macos_user_path"},
 		{"linux_path", `{"cwd":"/home/jdoe/repo"}`, "linux_home_path"},
 		{"win_path", `{"cwd":"C:\\Users\\jdoe\\repo"}`, "windows_user_path"},
+		{"win_unicode", `{"cwd":"C:\\Users\\张三\\repo"}`, "windows_user_path"},
+		{"claude_encoded_macos", `{"proj":"-Users-jdoe-code-repo"}`, "claude_encoded_user_path"},
+		{"claude_encoded_linux", `{"proj":"-home-jdoe-code-repo"}`, "claude_encoded_user_path"},
 		{"email", `{"email":"jdoe@acme-corp.io"}`, "email_address"},
 		{"anthropic_key", `{"key":"sk-` + `ant-fake00-0000000000000000"}`, "api_key_or_token"},
 		{"bonfire_token", `{"token":"bf_` + `0000000000000000000000"}`, "api_key_or_token"},
@@ -113,6 +152,32 @@ func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
 		if findings[0].Rule != tc.rule {
 			t.Errorf("leak %s matched rule %q, want %q", tc.name, findings[0].Rule, tc.rule)
 		}
+	}
+
+	// Extra deny terms from BONFIRE_SANITIZE_DENY.
+	t.Setenv("BONFIRE_SANITIZE_DENY", "secret-host-99, customacct ")
+	if findings := ScanBytes("deny.golden", []byte("connected to SECRET-HOST-99")); len(findings) == 0 || findings[0].Rule != "env_deny_term" {
+		t.Fatalf("BONFIRE_SANITIZE_DENY did not catch custom term: %+v", findings)
+	}
+
+	// Non-extension-allowlisted .golden text files are scanned; binary files are skipped.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ok.golden"), []byte("cwd=/home/me/repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "img.png"), []byte{0x89, 'P', 'N', 'G', 0x00, '/', 'U', 's', 'e', 'r', 's', '/', 'j', 'd', 'o', 'e'}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	CheckFixturesSanitized(t, dir)
+}
+
+func TestExistingAgentTestdataSanitized(t *testing.T) {
+	for _, rel := range []string{
+		"../../agent/claude/testdata",
+		"../../agent/codex/testdata",
+		"../../agent/pi/testdata",
+	} {
+		CheckFixturesSanitized(t, rel)
 	}
 }
 
@@ -298,6 +363,10 @@ func (r *fakeRunner) readLoop() {
 	}()
 	for f := range r.tr.Frames() {
 		r.mu.Lock()
+		if f.Seq <= r.lastSeq {
+			r.mu.Unlock()
+			continue
+		}
 		r.lastSeq = f.Seq
 		r.mu.Unlock()
 		if f.Stream == runtime.StreamExit {
@@ -708,7 +777,7 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 	}
 
 	return SuiteConfig{
-		NewAdapter: func(_ *testing.T) runtime.Adapter { return ad },
+		NewAdapter:  func(_ *testing.T) runtime.Adapter { return ad },
 		FixturesDir: fixturesDir,
 		HandshakeFail: func(_ *testing.T) Scenario {
 			rt := NewManualTransport()
@@ -770,7 +839,9 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 		},
 		UnknownAndNoise: func(_ *testing.T) UnknownNoiseScenario {
 			return UnknownNoiseScenario{
-				Scenario: Scenario{Transport: readyEntries()},
+				Scenario:       Scenario{Transport: readyEntries()},
+				NoiseRawTypes:  []string{"fake:heartbeat"},
+				UnknownRawType: "fake:brand_new_future_event",
 				InjectNoise: func(tr *ReplayTransport) {
 					tr.PushStdoutLine(`{"type":"heartbeat"}`)
 				},

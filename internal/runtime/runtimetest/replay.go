@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"sync"
 	"time"
 
@@ -81,6 +82,7 @@ type replayLog struct {
 	ackedSeq      uint64
 	holderVersion string
 	baseTime      time.Time
+	strict        bool
 	onWrite       func(p []byte, rt *ReplayTransport)
 	notify        chan struct{}
 }
@@ -235,6 +237,26 @@ func (rt *ReplayTransport) SetHolderVersion(v string) {
 	rt.log.mu.Unlock()
 }
 
+// SetStrict enables or disables strict write verification against recorded "out"
+// entries. When enabled, each Write must match the next recorded "out" entry
+// (canonical JSON equality when both parse as JSON, trimmed string equality
+// otherwise) and unexpected extra writes return an error.
+func (rt *ReplayTransport) SetStrict(on bool) {
+	rt.log.mu.Lock()
+	rt.log.strict = on
+	rt.log.mu.Unlock()
+}
+
+func canonicalWriteEqual(got, want []byte) bool {
+	g := bytes.TrimSpace(got)
+	w := bytes.TrimSpace(want)
+	var gj, wj any
+	if json.Unmarshal(g, &gj) == nil && json.Unmarshal(w, &wj) == nil {
+		return reflect.DeepEqual(gj, wj)
+	}
+	return bytes.Equal(g, w)
+}
+
 // Write records bytes written by the Runner and advances the recording past the
 // next "out" barrier (if any).
 func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
@@ -259,6 +281,19 @@ func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
 	if rt.log.exited {
 		rt.log.mu.Unlock()
 		return runtime.ErrSessionClosed
+	}
+	if rt.log.strict {
+		if rt.log.entryIdx >= len(rt.log.entries) || rt.log.entries[rt.log.entryIdx].Dir != "out" {
+			idx := rt.log.entryIdx
+			rt.log.mu.Unlock()
+			return fmt.Errorf("runtimetest: strict mode unexpected write at entry %d: %s", idx, bytes.TrimSpace(cp))
+		}
+		want := rt.log.entries[rt.log.entryIdx].Line
+		if !canonicalWriteEqual(cp, []byte(want)) {
+			idx := rt.log.entryIdx
+			rt.log.mu.Unlock()
+			return fmt.Errorf("runtimetest: strict write mismatch at entry %d:\ngot:  %s\nwant: %s", idx, bytes.TrimSpace(cp), want)
+		}
 	}
 	rt.log.writes = append(rt.log.writes, cp)
 	if rt.log.entryIdx < len(rt.log.entries) && rt.log.entries[rt.log.entryIdx].Dir == "out" {

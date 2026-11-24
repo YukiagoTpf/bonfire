@@ -107,6 +107,48 @@ type connectedClient struct {
 	highestSent atomic.Uint64
 	attached    bool
 	inputResult bool
+
+	// control holds answers (write_accepted, holder_error) for serveClient
+	// to write between records: readClient never writes the socket, so a
+	// daemon slow to read cannot keep it from acks and terminate.
+	controlMu   sync.Mutex
+	control     []any
+	controlWake chan struct{}
+}
+
+// maxQueuedControl bounds the answers waiting for serveClient. A client
+// only has as many as it has Write calls waiting, so going past it means
+// the client does not read; it is dropped.
+const maxQueuedControl = 4096
+
+// queueControl queues an answer for serveClient; false if too many wait.
+func (client *connectedClient) queueControl(message any) bool {
+	client.controlMu.Lock()
+	if len(client.control) >= maxQueuedControl {
+		client.controlMu.Unlock()
+		return false
+	}
+	client.control = append(client.control, message)
+	client.controlMu.Unlock()
+	select {
+	case client.controlWake <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// flushControl writes the queued answers.
+func (client *connectedClient) flushControl(encoder *json.Encoder) error {
+	client.controlMu.Lock()
+	queued := client.control
+	client.control = nil
+	client.controlMu.Unlock()
+	for _, message := range queued {
+		if err := client.encode(encoder, message); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type agentProcessController interface {
@@ -578,10 +620,18 @@ func (s *server) serveClient(client *connectedClient) {
 	readerDone = make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		s.readClient(client, decoder, encoder)
+		s.readClient(client, decoder)
+		// Whatever ended the reading ends the connection, also for a
+		// serveClient blocked writing to it.
+		_ = client.conn.Close()
 	}()
+	// This goroutine is the only one writing the socket from here on:
+	// records, and between them the answers readClient queued.
 	cursor := hello.LastSeq
 	for s.clients.isCurrent(client.id) {
+		if err := client.flushControl(encoder); err != nil {
+			return
+		}
 		records, err := s.store.ReadAfter(cursor, s.config.ReplayBatchBytes)
 		if err != nil {
 			s.setFatal(err)
@@ -591,6 +641,7 @@ func (s *server) serveClient(client *connectedClient) {
 		if len(records) == 0 {
 			select {
 			case <-s.store.Notify():
+			case <-client.controlWake:
 			case <-readerDone:
 				return
 			case <-time.After(100 * time.Millisecond):
@@ -599,6 +650,9 @@ func (s *server) serveClient(client *connectedClient) {
 		}
 		for _, record := range records {
 			if !s.clients.isCurrent(client.id) {
+				return
+			}
+			if err := client.flushControl(encoder); err != nil {
 				return
 			}
 			if err := encodeRecord(client, encoder, record); err != nil {
@@ -622,7 +676,10 @@ func (client *connectedClient) encode(encoder *json.Encoder, value any) error {
 	return encoder.Encode(value)
 }
 
-func (s *server) readClient(client *connectedClient, decoder *json.Decoder, encoder *json.Encoder) {
+// readClient handles what the client sends. It must not write the socket:
+// answers go through queueControl, so it keeps reading acks and terminate
+// while serveClient waits on a daemon that is slow to read.
+func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 	for s.clients.isCurrent(client.id) {
 		var message protocol.ClientMessage
 		if err := decoder.Decode(&message); err != nil {
@@ -649,13 +706,13 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder, enco
 					s.logger.Warn("input rejected for a client without input_result", "err", err)
 					return
 				}
-				if err := client.encode(encoder, protocol.HolderError{
+				if !client.queueControl(protocol.HolderError{
 					Type: "holder_error", Kind: inputErrorKind(err), WriteID: message.WriteID, Message: err.Error(),
-				}); err != nil {
+				}) {
 					return
 				}
 			} else if client.inputResult && message.WriteID != 0 {
-				if err := client.encode(encoder, protocol.WriteAccepted{Type: "write_accepted", WriteID: message.WriteID}); err != nil {
+				if !client.queueControl(protocol.WriteAccepted{Type: "write_accepted", WriteID: message.WriteID}) {
 					return
 				}
 			}
@@ -780,7 +837,7 @@ func (m *clientManager) candidate(conn net.Conn) *connectedClient {
 		m.candidates = make(map[uint64]net.Conn)
 	}
 	m.candidates[m.nextID] = conn
-	return &connectedClient{id: m.nextID, conn: conn}
+	return &connectedClient{id: m.nextID, conn: conn, controlWake: make(chan struct{}, 1)}
 }
 
 // replace promotes a client only after it completed the hello handshake. A

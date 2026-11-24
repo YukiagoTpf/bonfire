@@ -83,6 +83,13 @@ func TestHolderHelperAgent(t *testing.T) {
 	case "echo":
 		data, _ := io.ReadAll(os.Stdin)
 		fmt.Fprintf(os.Stdout, "echo:%s", data)
+	case "bulk-then-echo":
+		writeBytes(os.Stdout, helperInt("GO_WANT_BONFIRE_HOLDER_STDOUT", 1<<20), 'o')
+		data, _ := io.ReadAll(os.Stdin)
+		fmt.Fprintf(os.Stdout, "echo:%s", data)
+	case "bulk-then-wait":
+		writeBytes(os.Stdout, helperInt("GO_WANT_BONFIRE_HOLDER_STDOUT", 1<<20), 'o')
+		time.Sleep(30 * time.Second)
 	case "delayed-echo":
 		time.Sleep(time.Duration(helperInt("GO_WANT_BONFIRE_HOLDER_DELAY_MS", 500)) * time.Millisecond)
 		data, _ := io.ReadAll(os.Stdin)
@@ -431,6 +438,142 @@ func TestBlockedInputDoesNotStarveTerminate(t *testing.T) {
 	}
 	assertExitLast(t, frames)
 	waitHolder(t, h)
+}
+
+// A consumer that calls Write without reading Frames in between (the one
+// goroutine doing both) still gets the answer: it is not stuck behind
+// records nobody takes yet.
+func TestWriteReturnsWhileFramesAreNotRead(t *testing.T) {
+	const outputSize = 8 << 20 // well past the 64-frame channel and the socket buffers
+	h := startHolder(t, holderOptions{mode: "bulk-then-echo", environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STDOUT": strconv.Itoa(outputSize),
+	}})
+	waitForSpool(t, h, outputSize)
+	transport := connect(t, h, 0, "")
+	time.Sleep(300 * time.Millisecond) // let the frames pile up unread
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := transport.Write(ctx, []byte("hello")); err != nil {
+		t.Fatalf("write with frames unread: %v", err)
+	}
+	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+	}
+	if stdout.Len() != outputSize+len("echo:hello") || !bytes.HasSuffix(stdout.Bytes(), []byte("echo:hello")) {
+		t.Fatalf("stdout has %d bytes, ends %q", stdout.Len(), stdout.Bytes()[max(0, stdout.Len()-16):])
+	}
+	assertExitLast(t, frames)
+	waitHolder(t, h)
+}
+
+// A daemon that does not read the socket fills it; the holder keeps reading
+// what the daemon sends, so terminate still works at once.
+func TestTerminateWorksWhileTheDaemonIsSlowToRead(t *testing.T) {
+	const outputSize = 8 << 20
+	h := startHolder(t, holderOptions{mode: "bulk-then-wait", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STDOUT": strconv.Itoa(outputSize),
+	}})
+	waitForSpool(t, h, outputSize)
+	conn, decoder := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	defer conn.Close()
+	time.Sleep(300 * time.Millisecond) // the holder blocks writing records nobody reads
+	encoder := json.NewEncoder(conn)
+	for id := uint64(1); id <= 3; id++ {
+		if err := encoder.Encode(protocol.ClientMessage{Type: "input", Data: []byte("x"), WriteID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	agent := h.metadata.AgentPID
+	deadline := time.Now().Add(3 * time.Second)
+	for processExists(agent) {
+		if time.Now().After(deadline) {
+			t.Fatal("terminate waited for the daemon to read its output")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Read it all now; the three inputs were answered among the records.
+	accepted := 0
+	for {
+		var message struct {
+			Type    string `json:"type"`
+			Seq     uint64 `json:"seq"`
+			Stream  string `json:"stream"`
+			WriteID uint64 `json:"write_id"`
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if err := decoder.Decode(&message); err != nil {
+			t.Fatal(err)
+		}
+		switch message.Type {
+		case "write_accepted", "holder_error":
+			accepted++
+			continue
+		}
+		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: message.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		if message.Stream == "exit" {
+			break
+		}
+	}
+	if accepted != 3 {
+		t.Fatalf("%d of 3 inputs answered", accepted)
+	}
+	waitHolder(t, h)
+}
+
+// After the last frame nothing reads the holder's answers; a Write then
+// fails at once instead of waiting for an answer that cannot come.
+func TestWriteAfterTheStreamEndedFailsAtOnce(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "echo"})
+	transport := connect(t, h, 0, "")
+	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	for frame := range transport.Frames() {
+		// The exit frame stays unacknowledged: the holder keeps the
+		// connection open and would accept the input.
+		if frame.Stream != client.StreamExit {
+			if err := transport.Ack(frame.Seq); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- transport.Write(context.Background(), []byte("late")) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("write after the stream ended: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("write after the stream ended waited for an answer")
+	}
+	if err := transport.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	second := connect(t, h, 0, "")
+	receiveAllAndAck(t, second)
+	waitHolder(t, h)
+}
+
+func waitForSpool(t *testing.T, h *runningHolder, size int) {
+	t.Helper()
+	waitFor(t, 30*time.Second, func() bool {
+		info, err := os.Stat(filepath.Join(h.sessionDir, "records.log"))
+		return err == nil && info.Size() >= int64(size)
+	})
 }
 
 func TestCloseStdinFollowsQueuedInput(t *testing.T) {
@@ -960,6 +1103,11 @@ func connect(t *testing.T, h *runningHolder, lastAck uint64, requiredVersion str
 
 func rawConnect(t *testing.T, metadata discovery.Metadata, lastAck uint64) (net.Conn, *json.Decoder) {
 	t.Helper()
+	return rawConnectWith(t, metadata, lastAck, nil)
+}
+
+func rawConnectWith(t *testing.T, metadata discovery.Metadata, lastAck uint64, capabilities []string) (net.Conn, *json.Decoder) {
+	t.Helper()
 	conn, err := net.DialTimeout("unix", metadata.Socket, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -970,7 +1118,7 @@ func rawConnect(t *testing.T, metadata discovery.Metadata, lastAck uint64) (net.
 		conn.Close()
 		t.Fatal(err)
 	}
-	if err := json.NewEncoder(conn).Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: lastAck}); err != nil {
+	if err := json.NewEncoder(conn).Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: lastAck, Capabilities: capabilities}); err != nil {
 		conn.Close()
 		t.Fatal(err)
 	}

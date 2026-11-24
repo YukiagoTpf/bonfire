@@ -59,6 +59,15 @@ type Options struct {
 	RequiredHolderVersion string
 }
 
+// maxQueuedFrameBytes bounds the frames read off the socket that the
+// consumer has not taken from Frames yet. The reader keeps reading below
+// it, so the holder's answers to Write get through while the consumer is
+// busy (for example in that Write); only past it does the socket push back.
+const maxQueuedFrameBytes = 16 << 20
+
+// queuedFrameOverhead is counted for every queued frame besides its data.
+const queuedFrameOverhead = 64
+
 type Client struct {
 	conn          net.Conn
 	encoder       *json.Encoder
@@ -69,11 +78,24 @@ type Client struct {
 	holderVersion string
 	capabilities  []string
 	nextWriteID   atomic.Uint64
+
+	// readDone is closed when the reader stops: no answer comes after it.
+	readDone      chan struct{}
 	pendingMu     sync.Mutex
 	pendingWrites map[uint64]chan error
-	detachOnce    sync.Once
-	errMu         sync.Mutex
-	err           error
+	readClosed    bool // under pendingMu; set before readDone closes
+
+	// queue holds frames between the reader and forwardFrames.
+	queueMu    sync.Mutex
+	queue      []Frame
+	queueBytes int
+	queueEnded bool
+	queueWake  chan struct{}
+	spaceWake  chan struct{}
+
+	detachOnce sync.Once
+	errMu      sync.Mutex
+	err        error
 }
 
 type WriteError struct {
@@ -131,11 +153,15 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 		decoder:       decoder,
 		frames:        make(chan Frame, 64),
 		done:          make(chan struct{}),
+		readDone:      make(chan struct{}),
 		holderVersion: greeting.HolderVersion,
 		capabilities:  append([]string(nil), greeting.Capabilities...),
 		pendingWrites: make(map[uint64]chan error),
+		queueWake:     make(chan struct{}, 1),
+		spaceWake:     make(chan struct{}, 1),
 	}
-	go client.readFrames(options.LastAckSeq)
+	go client.readMessages(options.LastAckSeq)
+	go client.forwardFrames()
 	return client, nil
 }
 
@@ -185,6 +211,11 @@ func (c *Client) Write(ctx context.Context, p []byte) error {
 	message.WriteID = c.nextWriteID.Add(1)
 	result := make(chan error, 1)
 	c.pendingMu.Lock()
+	if c.readClosed {
+		// Nothing reads the holder's answer any more.
+		c.pendingMu.Unlock()
+		return net.ErrClosed
+	}
 	c.pendingWrites[message.WriteID] = result
 	c.pendingMu.Unlock()
 	if err := c.write(ctx, message); err != nil {
@@ -197,6 +228,16 @@ func (c *Client) Write(ctx context.Context, p []byte) error {
 	case <-ctx.Done():
 		c.removePending(message.WriteID)
 		return ctx.Err()
+	case <-c.readDone:
+		// failPending answers before readDone closes; an answer that came
+		// first wins over the closed connection.
+		select {
+		case err := <-result:
+			return err
+		default:
+		}
+		c.removePending(message.WriteID)
+		return net.ErrClosed
 	case <-c.done:
 		c.removePending(message.WriteID)
 		return net.ErrClosed
@@ -250,10 +291,14 @@ func (c *Client) Err() error {
 	return c.err
 }
 
-func (c *Client) readFrames(lastSeq uint64) {
+// readMessages reads the socket: answers to Write go to the waiting call
+// at once, records to the queue forwardFrames hands to Frames. It never
+// waits on the consumer below maxQueuedFrameBytes, so an answer is not
+// stuck behind records nobody takes yet.
+func (c *Client) readMessages(lastSeq uint64) {
 	defer func() {
 		c.failPending(net.ErrClosed)
-		close(c.frames)
+		c.endQueue()
 	}()
 	expected := lastSeq + 1
 	for {
@@ -300,9 +345,7 @@ func (c *Client) readFrames(lastSeq uint64) {
 		}
 		expected++
 		frame := Frame{Seq: record.Seq, Stream: StreamID(record.Stream), At: record.At, Data: append([]byte(nil), record.Data...)}
-		select {
-		case c.frames <- frame:
-		case <-c.done:
+		if !c.enqueue(frame) {
 			return
 		}
 		if frame.Stream == StreamExit {
@@ -311,14 +354,89 @@ func (c *Client) readFrames(lastSeq uint64) {
 	}
 }
 
-func (c *Client) completeWrite(id uint64, err error) {
+// enqueue queues a frame for Frames, waiting only while the queue is over
+// maxQueuedFrameBytes. It is false once the client is detached.
+func (c *Client) enqueue(frame Frame) bool {
+	cost := len(frame.Data) + queuedFrameOverhead
+	for {
+		c.queueMu.Lock()
+		if c.queueBytes == 0 || c.queueBytes+cost <= maxQueuedFrameBytes {
+			c.queue = append(c.queue, frame)
+			c.queueBytes += cost
+			c.queueMu.Unlock()
+			wake(c.queueWake)
+			return true
+		}
+		c.queueMu.Unlock()
+		select {
+		case <-c.spaceWake:
+		case <-c.done:
+			return false
+		}
+	}
+}
+
+// endQueue tells forwardFrames that no frame follows the queued ones.
+func (c *Client) endQueue() {
+	c.queueMu.Lock()
+	c.queueEnded = true
+	c.queueMu.Unlock()
+	wake(c.queueWake)
+}
+
+// forwardFrames hands queued frames to Frames in order and closes it after
+// the last one, or when the client is detached.
+func (c *Client) forwardFrames() {
+	defer close(c.frames)
+	for {
+		c.queueMu.Lock()
+		if len(c.queue) == 0 {
+			ended := c.queueEnded
+			c.queueMu.Unlock()
+			if ended {
+				return
+			}
+			select {
+			case <-c.queueWake:
+			case <-c.done:
+				return
+			}
+			continue
+		}
+		frame := c.queue[0]
+		c.queue[0] = Frame{}
+		c.queue = c.queue[1:]
+		c.queueMu.Unlock()
+		select {
+		case c.frames <- frame:
+		case <-c.done:
+			return
+		}
+		c.queueMu.Lock()
+		c.queueBytes -= len(frame.Data) + queuedFrameOverhead
+		c.queueMu.Unlock()
+		wake(c.spaceWake)
+	}
+}
+
+func wake(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// completeWrite answers a pending Write; false if no Write waits for id.
+func (c *Client) completeWrite(id uint64, err error) bool {
 	c.pendingMu.Lock()
 	result := c.pendingWrites[id]
 	delete(c.pendingWrites, id)
 	c.pendingMu.Unlock()
 	if result != nil {
 		result <- err
+		return true
 	}
+	return false
 }
 
 func (c *Client) removePending(id uint64) {
@@ -327,14 +445,18 @@ func (c *Client) removePending(id uint64) {
 	c.pendingMu.Unlock()
 }
 
+// failPending answers every pending Write with err, refuses later ones and
+// closes readDone: the reader has stopped.
 func (c *Client) failPending(err error) {
 	c.pendingMu.Lock()
 	pending := c.pendingWrites
 	c.pendingWrites = make(map[uint64]chan error)
+	c.readClosed = true
 	c.pendingMu.Unlock()
 	for _, result := range pending {
 		result <- err
 	}
+	close(c.readDone)
 }
 
 func (c *Client) write(ctx context.Context, message protocol.ClientMessage) error {

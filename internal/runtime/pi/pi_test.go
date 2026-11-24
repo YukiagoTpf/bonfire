@@ -1346,6 +1346,108 @@ func TestTransportCloseWithoutExitEmitsSessionClosed(t *testing.T) {
 	}
 }
 
+// TestFrameCursorAdvancesAfterDispatch is the invariant the upcoming
+// CheckpointEvent relies on: LastSeq never runs ahead of the events, and it
+// reaches the last frame once everything is dispatched.
+func TestFrameCursorAdvancesAfterDispatch(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep())
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if got := r.State().LastSeq; got != 1 {
+		t.Fatalf("LastSeq after handshake = %d, want the handshake frame (1)", got)
+	}
+
+	f1 := tr.PushStdoutLine(frameAgentStart)
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+	if got := r.State().LastSeq; got != f1 {
+		t.Fatalf("LastSeq = %d after the agent_start frame %d", got, f1)
+	}
+
+	// A frame carrying half a line dispatches its bytes but produces no event;
+	// the completed line then yields the assistant message.
+	full := assistantEnd("snap", "stop")
+	half := tr.PushStdout([]byte(full[:len(full)/2]))
+	deadline := time.Now().Add(2 * time.Second)
+	for r.State().LastSeq != half {
+		if time.Now().After(deadline) {
+			t.Fatalf("half-line frame %d never dispatched (LastSeq=%d)", half, r.State().LastSeq)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	var st adapterState
+	if err := json.Unmarshal(r.State().AdapterState, &st); err != nil || st.PendingLine == "" {
+		t.Fatalf("half line not in the checkpoint: %v (%q)", err, st.PendingLine)
+	}
+
+	f3 := tr.PushStdout([]byte(full[len(full)/2:] + "\n"))
+	waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		msg, ok := ev.(runtime.MessageEvent)
+		return ok && msg.Role == runtime.RoleAssistant
+	})
+	_ = f3
+	if got, want := r.State().LastSeq, tr.LastSeq(); got != want {
+		t.Fatalf("LastSeq = %d, transport delivered %d", got, want)
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestAttachReannouncesPendingDialog covers the restart case: the native handle
+// lives in AdapterState and Attach re-publishes the card under the same
+// deterministic id so the user can still answer it.
+func TestAttachReannouncesPendingDialog(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep(confirmFrame))
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	ad := New()
+	r, err := ad.Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	before := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+	state := r.State()
+	if !strings.Contains(string(state.AdapterState), "uuid-confirm-1") {
+		t.Fatalf("interaction handle missing from the checkpoint: %s", state.AdapterState)
+	}
+	if err := tr.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	tr2 := tr.ResumeFrom(state.LastSeq)
+	r2, err := ad.Attach(ctx, host, tr2, state)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	after := waitFor(t, r2.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+	if after.ID != before.ID || after.Dialog == nil || after.Dialog.DialogKind != "confirm" || !after.SurvivesTurnEnd {
+		t.Fatalf("re-announced card differs: before %+v after %+v", before, after)
+	}
+	tr2.ResetWrites()
+	confirmed := true
+	if err := r2.Respond(ctx, after.ID, runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{Confirmed: &confirmed}}); err != nil {
+		t.Fatalf("Respond after Attach: %v", err)
+	}
+	writes := strings.Join(tr2.WriteLines(), "\n")
+	if !strings.Contains(writes, "uuid-confirm-1") {
+		t.Fatalf("answer did not reuse the native request id: %v", tr2.WriteLines())
+	}
+	closed := waitFor(t, r2.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionClosedEvent); return ok }).(runtime.InteractionClosedEvent)
+	if closed.ID != before.ID || closed.Reason != runtime.IxResolved {
+		t.Fatalf("unexpected close after Attach: %+v", closed)
+	}
+	_ = r2.Close(ctx, true)
+}
+
 // ---------------------------------------------------------------- helpers
 
 func waitFor(t *testing.T, ch <-chan runtime.Event, pred func(runtime.Event) bool) runtime.Event {

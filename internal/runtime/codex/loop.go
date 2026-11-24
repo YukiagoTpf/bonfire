@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -13,17 +12,10 @@ import (
 
 func (r *runner) loop() {
 	defer r.detached()
-	var buf []byte
 	for frame := range r.tr.Frames() {
 		if frame.Seq <= r.skipSeq {
 			continue
 		}
-		r.mu.Lock()
-		if frame.Seq > r.lastFrame {
-			r.lastFrame = frame.Seq
-		}
-		r.mu.Unlock()
-		_ = r.tr.Ack(frame.Seq)
 		switch frame.Stream {
 		case runtime.StreamStderr:
 			r.mu.Lock()
@@ -32,34 +24,69 @@ func (r *runner) loop() {
 			}
 			r.mu.Unlock()
 		case runtime.StreamExit:
+			r.noteFrame(frame.Seq)
 			r.onExit(frame.Data)
 			return
 		case runtime.StreamStdout:
-			buf = append(buf, frame.Data...)
-			for {
-				i := bytes.IndexByte(buf, '\n')
-				if i < 0 {
-					break
-				}
-				line := bytes.TrimSpace(buf[:i])
-				buf = buf[i+1:]
-				if len(line) == 0 {
-					continue
-				}
-				r.onLine(line)
-			}
+			r.mu.Lock()
+			r.partial = append(r.partial, frame.Data...)
+			r.mu.Unlock()
+			r.dispatchLines()
 		}
+		// LastSeq advances only after this frame's bytes are dispatched or
+		// parked in the partial-line buffer. The adapter does not Ack;
+		// runtimeenv acks after it persists RunnerState.
+		r.noteFrame(frame.Seq)
+	}
+}
+
+func (r *runner) noteFrame(seq uint64) {
+	r.mu.Lock()
+	if seq > r.lastFrame {
+		r.lastFrame = seq
+	}
+	r.mu.Unlock()
+}
+
+func (r *runner) dispatchLines() {
+	for {
+		r.mu.Lock()
+		buf := r.partial
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			r.mu.Unlock()
+			return
+		}
+		line := append([]byte(nil), buf[:i]...)
+		r.partial = append([]byte(nil), buf[i+1:]...)
+		r.mu.Unlock()
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		r.onLine(line)
 	}
 }
 
 func (r *runner) detached() {
 	r.mu.Lock()
 	exited := r.exited
+	if !exited {
+		r.exited = true
+		r.closeReason = runtime.CloseCrashed
+	}
 	r.mu.Unlock()
 	if exited {
 		return
 	}
-	// Transport closed without StreamExit: daemon detached. Do not end the session.
+	// Frames closed without StreamExit: the holder connection dropped.
+	r.failPending(fmt.Errorf("%w: holder disconnected", runtime.ErrSessionClosed))
+	r.emit(runtime.SessionClosedEvent{
+		EventMeta: r.meta(""),
+		Reason:    runtime.CloseCrashed,
+		Err:       "holder disconnected",
+	})
+	r.stop()
 }
 
 func (r *runner) onExit(data []byte) {
@@ -120,14 +147,17 @@ func (r *runner) stop() {
 	})
 }
 
-// emit publishes one canonical event. It is safe to call from the read loop
-// and from request goroutines. After stop, further events are dropped.
+// emit publishes one canonical event. Seq is assigned under the same lock as
+// the send, so the channel order matches EventMeta.Seq. After stop, further
+// events are dropped instead of sending on a closed channel.
 func (r *runner) emit(ev runtime.Event) {
 	r.emitMu.Lock()
 	defer r.emitMu.Unlock()
 	if r.eventsClosed {
 		return
 	}
+	r.eventSeq++
+	ev = stampSeq(ev, r.eventSeq)
 	r.events <- ev
 }
 
@@ -259,31 +289,72 @@ func (r *runner) reply(ctx context.Context, id json.RawMessage, result any) erro
 	return r.tr.Write(ctx, body)
 }
 
+func (r *runner) replyError(ctx context.Context, id json.RawMessage, code int, message string) error {
+	body, err := marshalLine(struct {
+		ID    json.RawMessage `json:"id"`
+		Error rpcError        `json:"error"`
+	}{id, rpcError{Code: code, Message: message}})
+	if err != nil {
+		return err
+	}
+	return r.tr.Write(ctx, body)
+}
+
 func (r *runner) onServerRequest(msg rpcMessage) {
 	switch msg.Method {
-	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "execCommandApproval", "applyPatchApproval":
-		r.openPermission(msg)
+	case "item/commandExecution/requestApproval", "execCommandApproval", "applyPatchApproval":
+		r.openPermission(msg, "command")
+	case "item/fileChange/requestApproval":
+		r.openPermission(msg, "file")
+	case "item/permissions/requestApproval":
+		r.openPermission(msg, "permissions")
 	case "item/tool/requestUserInput":
 		r.openQuestion(msg)
+	case "mcpServer/elicitation/request":
+		r.openElicitation(msg)
 	default:
 		r.emit(r.rawEvent(msg.Method, msg.Params, true))
+		_ = r.replyError(context.Background(), msg.ID, -32601, "method not found")
 	}
 }
 
-func (r *runner) openPermission(msg rpcMessage) {
+func (r *runner) openPermission(msg rpcMessage, detail string) {
 	var p approvalParams
 	_ = json.Unmarshal(msg.Params, &p)
+	native := approvalNativeKey(p.ItemID, p.ApprovalID, idKey(msg.ID))
 	opts := permissionOptions(p.AvailableDecisions)
-	native := p.ItemID
-	if native == "" {
-		native = idKey(msg.ID)
+	toolName := "commandExecution"
+	summary := p.Command
+	input := p.Command
+	switch detail {
+	case "file":
+		toolName = "fileChange"
+		opts = fileChangeOptions()
+		summary = fileChangeSummary(p, r.noteFor(p.ItemID))
+		input = summary
+	case "permissions":
+		toolName = "permissions"
+		opts = []runtime.PermissionOption{
+			{ID: "turn", Label: "Allow for this turn", Kind: runtime.PermAllowOnce},
+			{ID: "session", Label: "Allow for this session", Kind: runtime.PermAllowSession},
+			{ID: "decline", Label: "Decline", Kind: runtime.PermDenyOnce},
+		}
+		summary = strings.TrimSpace(p.Reason + " " + p.Cwd)
+		input = string(p.Permissions)
+	}
+	if len(opts) == 0 && detail == "command" {
+		// Do not invent decisions the server did not offer.
+		opts = nil
 	}
 	ix := &openIx{
-		id:     runtime.InteractionID(r.ref.SessionID(), r.holderID, native),
-		rpcID:  append(json.RawMessage(nil), msg.ID...),
-		itemID: native,
-		kind:   runtime.InteractionPermission,
-		turnID: p.TurnID,
+		id:         runtime.InteractionID(r.sessionID(), r.holderID, native),
+		rpcID:      append(json.RawMessage(nil), msg.ID...),
+		itemID:     p.ItemID,
+		approvalID: p.ApprovalID,
+		kind:       runtime.InteractionPermission,
+		detail:     detail,
+		turnID:     p.TurnID,
+		payload:    append(json.RawMessage(nil), p.Permissions...),
 	}
 	r.trackIx(ix)
 	r.emit(runtime.InteractionOpenedEvent{
@@ -294,14 +365,95 @@ func (r *runner) openPermission(msg rpcMessage) {
 		Kind:            runtime.InteractionPermission,
 		Title:           "Permission",
 		Permission: &runtime.PermissionReq{
-			ToolName:           "commandExecution",
-			Summary:            p.Command,
-			Input:              p.Command,
+			ToolName:           toolName,
+			Summary:            summary,
+			Input:              input,
 			Reason:             p.Reason,
 			Options:            opts,
 			AllowRejectMessage: true,
 		},
 	})
+}
+
+func (r *runner) openElicitation(msg rpcMessage) {
+	var p struct {
+		ThreadID        string          `json:"threadId"`
+		TurnID          string          `json:"turnId"`
+		ServerName      string          `json:"serverName"`
+		Mode            string          `json:"mode"`
+		Message         string          `json:"message"`
+		Title           string          `json:"title"`
+		RequestedSchema json.RawMessage `json:"requestedSchema"`
+	}
+	_ = json.Unmarshal(msg.Params, &p)
+	switch p.Mode {
+	case "form", "openai/form", "openaiForm":
+	default:
+		r.emit(r.rawEvent(msg.Method, msg.Params, true))
+		_ = r.reply(context.Background(), msg.ID, map[string]any{"action": "cancel", "content": nil, "_meta": nil})
+		return
+	}
+	native := idKey(msg.ID)
+	ix := &openIx{
+		id:     runtime.InteractionID(r.sessionID(), r.holderID, "form/"+native),
+		rpcID:  append(json.RawMessage(nil), msg.ID...),
+		kind:   runtime.InteractionForm,
+		detail: "form",
+		turnID: p.TurnID,
+	}
+	r.trackIx(ix)
+	r.mu.Lock()
+	caps := r.caps
+	r.mu.Unlock()
+	ev := r.metaEvent("")
+	ev.Caps = &caps
+	r.emit(ev)
+	title := p.Title
+	if title == "" {
+		title = p.ServerName
+	}
+	r.emit(runtime.InteractionOpenedEvent{
+		EventMeta:       r.meta(p.TurnID),
+		ID:              ix.id,
+		NativeRequestID: native,
+		Kind:            runtime.InteractionForm,
+		Title:           title,
+		Form: &runtime.FormReq{
+			Title:           title,
+			Message:         p.Message,
+			RequestedSchema: p.RequestedSchema,
+		},
+	})
+}
+
+func approvalNativeKey(itemID, approvalID, rpc string) string {
+	if itemID == "" {
+		return rpc
+	}
+	if approvalID != "" {
+		return itemID + "/" + approvalID
+	}
+	return itemID
+}
+
+func (r *runner) noteFor(itemID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fileNotes[itemID]
+}
+
+func fileChangeSummary(p approvalParams, changes string) string {
+	var parts []string
+	if p.Reason != "" {
+		parts = append(parts, p.Reason)
+	}
+	if p.GrantRoot != "" {
+		parts = append(parts, "grant "+p.GrantRoot)
+	}
+	if changes != "" {
+		parts = append(parts, changes)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func (r *runner) openQuestion(msg rpcMessage) {
@@ -312,17 +464,22 @@ func (r *runner) openQuestion(msg rpcMessage) {
 		native = idKey(msg.ID)
 	}
 	ix := &openIx{
-		id:     runtime.InteractionID(r.ref.SessionID(), r.holderID, native),
+		id:     runtime.InteractionID(r.sessionID(), r.holderID, native),
 		rpcID:  append(json.RawMessage(nil), msg.ID...),
-		itemID: native,
+		itemID: p.ItemID,
 		kind:   runtime.InteractionQuestion,
+		detail: "question",
 		turnID: p.TurnID,
 	}
 	r.trackIx(ix)
 	r.mu.Lock()
 	r.questionsLive = true
 	r.caps.Questions = true
+	caps := r.caps
 	r.mu.Unlock()
+	meta := r.metaEvent("")
+	meta.Caps = &caps
+	r.emit(meta)
 	r.emit(runtime.InteractionOpenedEvent{
 		EventMeta:       r.meta(p.TurnID),
 		ID:              ix.id,
@@ -344,23 +501,57 @@ func (r *runner) finishIx(id string, reason runtime.InteractionCloseReason) {
 	r.mu.Lock()
 	ix := r.openIxs[id]
 	if ix == nil {
-		if _, ok := r.closedIx[id]; ok {
-			r.mu.Unlock()
-			return
-		}
 		r.mu.Unlock()
 		return
 	}
 	delete(r.openIxs, id)
-	r.closedIx[id] = struct{}{}
 	turnID := ix.turnID
 	r.mu.Unlock()
 	r.emit(runtime.InteractionClosedEvent{EventMeta: r.meta(turnID), ID: id, Reason: reason})
 }
 
+// cancelOpen answers pending interactions for turnID with a protocol cancel
+// so an interrupt does not leave the server waiting.
+func (r *runner) cancelOpen(ctx context.Context, turnID string) {
+	r.mu.Lock()
+	var ixs []*openIx
+	for _, ix := range r.openIxs {
+		if ix.turnID != turnID || ix.answering {
+			continue
+		}
+		ix.answering = true
+		ixs = append(ixs, ix)
+	}
+	r.mu.Unlock()
+	for _, ix := range ixs {
+		var err error
+		switch ix.detail {
+		case "form":
+			err = r.reply(ctx, ix.rpcID, map[string]any{"action": "cancel", "content": nil, "_meta": nil})
+		case "permissions", "question":
+			err = r.replyError(ctx, ix.rpcID, -32000, "cancelled")
+		default:
+			err = r.reply(ctx, ix.rpcID, map[string]any{"decision": "cancel"})
+		}
+		if err != nil {
+			r.mu.Lock()
+			if cur := r.openIxs[ix.id]; cur != nil {
+				cur.answering = false
+			}
+			r.mu.Unlock()
+			continue
+		}
+		r.finishIx(ix.id, runtime.IxCancelled)
+	}
+}
+
 func (r *runner) onNotify(method string, params json.RawMessage) {
 	if _, noise := noiseMethods[method]; noise {
 		r.emit(r.rawEvent(method, params, false))
+		return
+	}
+	if !r.acceptThread(params) {
+		r.emit(r.rawEvent(method, params, true))
 		return
 	}
 	switch method {
@@ -419,6 +610,39 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 	}
 }
 
+// noteActiveTurn records the live turn. Caller holds r.mu.
+func (r *runner) noteActiveTurn(id string) {
+	if id == "" {
+		return
+	}
+	if _, done := r.turnDone[id]; done {
+		return
+	}
+	r.activeTurn = id
+}
+
+func (r *runner) sessionID() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ref.SessionID()
+}
+
+func (r *runner) acceptThread(params json.RawMessage) bool {
+	id := threadIDOf(params)
+	r.mu.Lock()
+	mine := r.ref.NativeID
+	r.mu.Unlock()
+	return mine == "" || id == "" || id == mine
+}
+
+func threadIDOf(params json.RawMessage) string {
+	var body struct {
+		ThreadID string `json:"threadId"`
+	}
+	_ = json.Unmarshal(params, &body)
+	return body.ThreadID
+}
+
 func (r *runner) onTurnStarted(params json.RawMessage) {
 	var body struct {
 		ThreadID string `json:"threadId"`
@@ -429,18 +653,18 @@ func (r *runner) onTurnStarted(params json.RawMessage) {
 	}
 	_ = json.Unmarshal(params, &body)
 	r.mu.Lock()
-	user := r.expectUser
-	compact := r.expectCompact
-	if user {
-		r.expectUser = false
+	if r.announcedUser {
+		r.announcedUser = false
+		r.noteActiveTurn(body.Turn.ID)
+		r.mu.Unlock()
+		return
 	}
+	compact := r.expectCompact
 	if compact {
 		r.expectCompact = false
 	}
 	queued := len(r.queued) > 0
-	if body.Turn.ID != "" {
-		r.activeTurn = body.Turn.ID
-	}
+	r.noteActiveTurn(body.Turn.ID)
 	r.mu.Unlock()
 	trigger := runtime.TriggerUser
 	agent := false
@@ -448,8 +672,6 @@ func (r *runner) onTurnStarted(params json.RawMessage) {
 	case compact:
 		agent = true
 		trigger = runtime.TriggerCompaction
-	case user:
-		trigger = runtime.TriggerUser
 	default:
 		agent = true
 		trigger = runtime.TriggerContinuation
@@ -495,24 +717,60 @@ func (r *runner) onTurnCompleted(params json.RawMessage) {
 		}
 	}
 	r.mu.Lock()
-	if r.activeTurn == body.Turn.ID {
+	if body.Turn.ID != "" && r.activeTurn == body.Turn.ID {
 		r.activeTurn = ""
 	}
+	if body.Turn.ID != "" {
+		r.turnDone[body.Turn.ID] = struct{}{}
+		if len(r.turnDone) > 256 {
+			r.turnDone = map[string]struct{}{body.Turn.ID: {}}
+		}
+	}
 	delete(r.userMsgs, body.Turn.ID)
+	var toolIDs []string
+	for id, turnID := range r.openTools {
+		if turnID == body.Turn.ID {
+			toolIDs = append(toolIDs, id)
+		}
+	}
 	var retained []string
 	for id, ix := range r.openIxs {
 		if ix.turnID == body.Turn.ID {
 			retained = append(retained, id)
 		}
 	}
+	var doneQ []queuedMsg
+	for id, q := range r.queued {
+		if q.started && q.turnID == body.Turn.ID {
+			doneQ = append(doneQ, q)
+			delete(r.queued, id)
+			if q.clientID != "" {
+				delete(r.queuedByClient, q.clientID)
+			}
+		}
+	}
+	usage := r.turnUsage[body.Turn.ID]
 	r.mu.Unlock()
+	for _, id := range toolIDs {
+		r.settleTool(id, "turn ended")
+	}
 	for _, id := range retained {
 		r.finishIx(id, runtime.IxExpired)
+	}
+	for _, q := range doneQ {
+		r.emit(runtime.QueueEvent{
+			EventMeta:   r.meta(body.Turn.ID),
+			MessageID:   q.id,
+			ClientMsgID: q.clientID,
+			State:       runtime.QueueCompleted,
+			Text:        q.text,
+		})
 	}
 	r.emit(runtime.TurnEndedEvent{
 		EventMeta: r.meta(body.Turn.ID),
 		Status:    status,
 		Error:     apiErr,
+		Usage:     usage,
 	})
 }
 
@@ -534,8 +792,32 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 		r.mu.Lock()
 		n := r.userMsgs[turnID]
 		r.userMsgs[turnID] = n + 1
-		clientID := r.clientByText[text]
+		clientID := item.ClientID
+		if clientID == "" {
+			clientID = r.clientByText[text]
+		}
+		var started *queuedMsg
+		if clientID != "" {
+			if qid, ok := r.queuedByClient[clientID]; ok {
+				q := r.queued[qid]
+				if !q.started {
+					q.started = true
+					q.turnID = turnID
+					r.queued[qid] = q
+					started = &q
+				}
+			}
+		}
 		r.mu.Unlock()
+		if started != nil {
+			r.emit(runtime.QueueEvent{
+				EventMeta:   r.meta(turnID),
+				MessageID:   started.id,
+				ClientMsgID: started.clientID,
+				State:       runtime.QueueStarted,
+				Text:        started.text,
+			})
+		}
 		r.emit(runtime.MessageEvent{
 			EventMeta:    r.meta(turnID),
 			ItemID:       item.ID,
@@ -563,7 +845,11 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 		r.planPending = true
 		r.questionsLive = true
 		r.caps.Questions = true
+		caps := r.caps
 		r.mu.Unlock()
+		meta := r.metaEvent("")
+		meta.Caps = &caps
+		r.emit(meta)
 		r.emit(runtime.MessageEvent{
 			EventMeta: r.meta(turnID),
 			ItemID:    item.ID,
@@ -631,9 +917,14 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 		path = ""
 	}
 	added, removed := diffStats(diff)
+	if item.Type == "fileChange" {
+		r.mu.Lock()
+		r.fileNotes[item.ID] = strings.TrimSpace(path + " " + item.Command)
+		r.mu.Unlock()
+	}
 	if !done {
 		r.mu.Lock()
-		r.openTools[item.ID] = struct{}{}
+		r.openTools[item.ID] = turnID
 		if kind == runtime.ToolEdit {
 			r.lastEditTool = item.ID
 		}
@@ -798,6 +1089,20 @@ func (r *runner) onUsage(params json.RawMessage) {
 	if err := json.Unmarshal(params, &body); err != nil {
 		return
 	}
+	usage := &runtime.TurnUsage{
+		InputTokens:       body.Usage.Last.InputTokens,
+		CachedInputTokens: body.Usage.Last.CachedInputTokens,
+		CacheWriteTokens:  body.Usage.Last.CacheWriteInputTokens,
+		OutputTokens:      body.Usage.Last.OutputTokens,
+		ReasoningTokens:   body.Usage.Last.ReasoningOutputTokens,
+		ContextTokens:     body.Usage.Last.TotalTokens,
+		ContextWindow:     body.Usage.ModelContextWindow,
+	}
+	r.mu.Lock()
+	if body.TurnID != "" {
+		r.turnUsage[body.TurnID] = usage
+	}
+	r.mu.Unlock()
 	r.emit(runtime.SessionMetaEvent{
 		EventMeta:     r.meta(body.TurnID),
 		ContextTokens: body.Usage.Last.TotalTokens,
@@ -856,11 +1161,7 @@ func (r *runner) rawEvent(method string, params json.RawMessage, visible bool) r
 }
 
 func (r *runner) meta(turnID string) runtime.EventMeta {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.eventSeq++
-	at := r.host.Now()
-	return runtime.EventMeta{Seq: r.eventSeq, At: at, TurnID: turnID}
+	return runtime.EventMeta{At: r.host.Now(), TurnID: turnID}
 }
 
 func (r *runner) metaChild(turnID, toolID, child string) runtime.EventMeta {
@@ -907,6 +1208,72 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func writeFile(path string, data []byte) error {
-	return os.WriteFile(path, data, 0o644)
+func stampSeq(ev runtime.Event, seq uint64) runtime.Event {
+	switch e := ev.(type) {
+	case runtime.SessionBoundEvent:
+		e.Seq = seq
+		return e
+	case runtime.SessionMetaEvent:
+		e.Seq = seq
+		return e
+	case runtime.CommandsUpdatedEvent:
+		e.Seq = seq
+		return e
+	case runtime.SessionClosedEvent:
+		e.Seq = seq
+		return e
+	case runtime.TurnStartedEvent:
+		e.Seq = seq
+		return e
+	case runtime.TurnEndedEvent:
+		e.Seq = seq
+		return e
+	case runtime.TextDeltaEvent:
+		e.Seq = seq
+		return e
+	case runtime.ThinkingDeltaEvent:
+		e.Seq = seq
+		return e
+	case runtime.ToolOutputDeltaEvent:
+		e.Seq = seq
+		return e
+	case runtime.MessageEvent:
+		e.Seq = seq
+		return e
+	case runtime.ThinkingEvent:
+		e.Seq = seq
+		return e
+	case runtime.ToolStartedEvent:
+		e.Seq = seq
+		return e
+	case runtime.ToolUpdatedEvent:
+		e.Seq = seq
+		return e
+	case runtime.ToolCompletedEvent:
+		e.Seq = seq
+		return e
+	case runtime.NoticeEvent:
+		e.Seq = seq
+		return e
+	case runtime.HistoryRewrittenEvent:
+		e.Seq = seq
+		return e
+	case runtime.QueueEvent:
+		e.Seq = seq
+		return e
+	case runtime.InteractionOpenedEvent:
+		e.Seq = seq
+		return e
+	case runtime.InteractionClosedEvent:
+		e.Seq = seq
+		return e
+	case runtime.BackgroundTaskEvent:
+		e.Seq = seq
+		return e
+	case runtime.RawEvent:
+		e.Seq = seq
+		return e
+	default:
+		return ev
+	}
 }

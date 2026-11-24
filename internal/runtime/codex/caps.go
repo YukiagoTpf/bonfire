@@ -14,9 +14,11 @@ const MinVersion = "0.172.0"
 // user message instead.
 func baseCaps() runtime.Caps {
 	return runtime.Caps{
-		Resume:            true,
-		Import:            true,
-		ReadNativeHistory: true,
+		Resume: true,
+		Import: true,
+		// ReadHistory does not normalize rollout files. Live rewind reloads
+		// items with thread/turns/list. Passive history waits for Host.Exec.
+		ReadNativeHistory: false,
 		Fork:              true,
 		IdleRelease:       true,
 
@@ -40,6 +42,7 @@ func baseCaps() runtime.Caps {
 
 		Approval:     true,
 		Questions:    true,
+		Forms:        true,
 		PlanFollowUp: true,
 
 		Subagents: true,

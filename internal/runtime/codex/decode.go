@@ -30,6 +30,7 @@ type threadItem struct {
 	Changes          []fileChange    `json:"changes"`
 	Summary          []string        `json:"summary"`
 	Content          json.RawMessage `json:"content"`
+	ClientID         string          `json:"clientId"`
 	Kind             string          `json:"kind"`
 	AgentThreadID    string          `json:"agentThreadId"`
 	AgentPath        string          `json:"agentPath"`
@@ -184,8 +185,8 @@ func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
 		if len(el) == 0 || !json.Valid(el) {
 			continue
 		}
-		kind := runtime.PermAllowOnce
-		label := "Allow"
+		kind := runtime.PermissionOptionKind("")
+		label := "Choose"
 		if bytes.Contains(el, []byte("acceptWithExecpolicyAmendment")) {
 			kind = runtime.PermAllowAlways
 			label = "Always allow this command"
@@ -195,6 +196,12 @@ func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
 		} else if bytes.Contains(el, []byte("cancel")) {
 			kind = runtime.PermCancel
 			label = "Cancel"
+		} else if bytes.Contains(el, []byte("acceptForSession")) {
+			kind = runtime.PermAllowSession
+			label = "Allow for this session"
+		} else if bytes.Contains(el, []byte("accept")) {
+			kind = runtime.PermAllowOnce
+			label = "Allow once"
 		}
 		out = append(out, runtime.PermissionOption{
 			ID:         string(el),
@@ -217,7 +224,19 @@ func optionFromName(name string) runtime.PermissionOption {
 	case "cancel":
 		return runtime.PermissionOption{ID: name, Label: "Cancel", Kind: runtime.PermCancel}
 	default:
-		return runtime.PermissionOption{ID: name, Label: name, Kind: runtime.PermAllowOnce}
+		// Unknown decisions stay unclassified. They must not look like allow-once.
+		return runtime.PermissionOption{ID: name, Label: name}
+	}
+}
+
+// fileChangeOptions is the fixed FileChangeApprovalDecision enum.
+// The request params do not carry availableDecisions.
+func fileChangeOptions() []runtime.PermissionOption {
+	return []runtime.PermissionOption{
+		optionFromName("accept"),
+		optionFromName("acceptForSession"),
+		optionFromName("decline"),
+		optionFromName("cancel"),
 	}
 }
 
@@ -225,8 +244,12 @@ type approvalParams struct {
 	ThreadID           string          `json:"threadId"`
 	TurnID             string          `json:"turnId"`
 	ItemID             string          `json:"itemId"`
+	ApprovalID         string          `json:"approvalId"`
 	Command            string          `json:"command"`
 	Reason             string          `json:"reason"`
+	GrantRoot          string          `json:"grantRoot"`
+	Cwd                string          `json:"cwd"`
+	Permissions        json.RawMessage `json:"permissions"`
 	AvailableDecisions json.RawMessage `json:"availableDecisions"`
 }
 

@@ -43,6 +43,26 @@ func TestContractSuite(t *testing.T) {
 				},
 			},
 			{
+				Name: "elicitation",
+				Kind: runtime.InteractionForm,
+				Build: func(t *testing.T, holderID string) runtimetest.Scenario {
+					tr := runtimetest.NewReplayTransport(script(handshakeLines()...)...)
+					return runtimetest.Scenario{
+						HolderID:  holderID,
+						Transport: tr,
+						Drive: func(ctx context.Context, tr *runtimetest.ReplayTransport) {
+							tr.PushStdoutLine(`{"id":7,"method":"mcpServer/elicitation/request","params":{"threadId":"thr-1","turnId":"t1","serverName":"docs","mode":"form","message":"need a name","requestedSchema":{"type":"object"}}}`)
+						},
+					}
+				},
+				Resolution: func(runtime.InteractionOpenedEvent) runtime.Resolution {
+					return runtime.Resolution{
+						Kind: runtime.InteractionForm,
+						Form: &runtime.FormDecision{Action: runtime.FormAccept, Content: map[string]any{"name": "a"}},
+					}
+				},
+			},
+			{
 				Name: "request_user_input",
 				Kind: runtime.InteractionQuestion,
 				Build: func(t *testing.T, holderID string) runtimetest.Scenario {
@@ -197,6 +217,8 @@ func TestPitfalls(t *testing.T) {
 		lines := append(handshakeLines(),
 			`OUT {"id":3,"method":"thread/revert"}`,
 			`{"id":3,"result":{"thread":{"id":"thr-1"}}}`,
+			`OUT {"id":4,"method":"thread/turns/list"}`,
+			`{"id":4,"result":{"data":[{"id":"turn-1","status":"completed","items":[{"type":"agentMessage","id":"m1","text":"kept","phase":"final_answer"}]}],"nextCursor":null}}`,
 		)
 		_, r, tr, _ := openScript(t, ctx, lines)
 		res, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{TurnID: "turn-9"}})
@@ -230,7 +252,7 @@ func TestPitfalls(t *testing.T) {
 		}
 	})
 
-	t.Run("plan follow-up switches to default", func(t *testing.T) {
+	t.Run("plan follow-up does not switch mode", func(t *testing.T) {
 		ctx := context.Background()
 		_, r, tr, transport := openScript(t, ctx, nil)
 		transport.PushStdoutLine(`{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"plan","id":"p1","text":"create c.txt"}}}`)
@@ -243,17 +265,38 @@ func TestPitfalls(t *testing.T) {
 				tr.PushStdoutLine(`{"id":3,"result":{"turn":{"id":"turn-2","status":"completed"}}}`)
 			}
 		})
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "执行刚才的计划。"}); err != nil {
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "把第 2 步改一下"}); err != nil {
 			t.Fatal(err)
 		}
-		var found bool
 		for _, line := range tr.WriteLines() {
-			if strings.Contains(line, "collaborationMode") && strings.Contains(line, `"mode":"default"`) && strings.Contains(line, `"settings"`) {
-				found = true
+			if strings.Contains(line, "collaborationMode") {
+				t.Fatalf("ordinary text switched collaboration mode: %s", line)
 			}
 		}
-		if !found {
-			t.Fatalf("plan follow-up did not set collaborationMode default: %v", tr.WriteLines())
+	})
+
+	t.Run("explicit collaboration mode is sent", func(t *testing.T) {
+		ctx := context.Background()
+		for _, mode := range []string{"default", "plan"} {
+			_, r, tr, transport := openScript(t, ctx, nil)
+			r.(*runner).SetExplicitCollaboration(mode)
+			transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+				if strings.Contains(string(p), "turn/start") {
+					tr.PushStdoutLine(`{"id":3,"result":{"turn":{"id":"turn-2","status":"completed"}}}`)
+				}
+			})
+			if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, line := range tr.WriteLines() {
+				if strings.Contains(line, "collaborationMode") && strings.Contains(line, `"mode":"`+mode+`"`) && strings.Contains(line, `"settings"`) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("mode %s was not sent: %v", mode, tr.WriteLines())
+			}
 		}
 	})
 

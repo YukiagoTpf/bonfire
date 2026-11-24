@@ -1,5 +1,5 @@
 {"t":1795519313565,"dir":"out","line":"{\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{\"experimentalApi\":true,\"requestAttestation\":false},\"clientInfo\":{\"name\":\"bonfire-spike\",\"title\":\"bonfire spike\",\"version\":\"0.0.0\"}}}"}
-{"t":1795519313604,"dir":"in","line":"{\"id\":1,\"result\":{\"userAgent\":\"bonfire-spike/0.172.0 (Mac OS 27.0.1; arm64) herdr/0.9.5 (bonfire-spike; 0.0.0)\",\"codexHome\":\"/home/me/.codex\",\"platformFamily\":\"unix\",\"platformOs\":\"macos\"}}"}
+{"t":1795519313604,"dir":"in","line":"{\"id\":1,\"result\":{\"userAgent\":\"codex/0.172.0\",\"codexHome\":\"/home/me/.codex\",\"platformFamily\":\"unix\",\"platformOs\":\"macos\"}}"}
 {"t":1795519313604,"dir":"in","line":"{\"method\":\"remoteControl/status/changed\",\"params\":{\"status\":\"disabled\",\"serverName\":\"my-mac\",\"installationId\":\"install-EXAMPLE\",\"environmentId\":null},\"emittedAtMs\":1795519313604}"}
 {"t":1795519313604,"dir":"out","line":"{\"method\":\"initialized\"}"}
 {"t":1795519313604,"dir":"out","line":"{\"id\":2,\"method\":\"thread/start\",\"params\":{\"approvalPolicy\":\"never\",\"cwd\":\"/home/me/scratch/2026-11-24-bonfire-dev/spike/codex/proj\",\"ephemeral\":true,\"sandbox\":\"danger-full-access\",\"serviceTier\":\"default\"}}"}

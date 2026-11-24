@@ -1,13 +1,16 @@
 package codex
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +36,7 @@ func (a *Adapter) Probe(ctx context.Context, host runtime.Host, launcher runtime
 	bin := commandBin(launcher.Command)
 	stdout, stderr, code, err := host.RunOnce(ctx, runtime.LaunchSpec{
 		Argv: []string{bin, "--version"},
+		Env:  launcher.Env,
 	})
 	if err != nil {
 		res.Notes = []string{err.Error()}
@@ -79,8 +83,9 @@ func (a *Adapter) ListSessions(_ context.Context, host runtime.Host, filter runt
 	if limit <= 0 {
 		limit = 50
 	}
-	paths := listRollouts(sessionsDir(host), limit)
-	out := make([]runtime.NativeSession, 0, len(paths))
+	paths := listRollouts(sessionsDir(hostEnv(host, nil)))
+	sort.Sort(sort.Reverse(sort.StringSlice(paths)))
+	out := make([]runtime.NativeSession, 0, limit)
 	for _, p := range paths {
 		id := rolloutID(p)
 		if id == "" {
@@ -91,12 +96,13 @@ func (a *Adapter) ListSessions(_ context.Context, host runtime.Host, filter runt
 		if err == nil {
 			updated = info.ModTime()
 		}
-		cwd, model := sniffRollout(p)
+		cwd, model, title := sniffRollout(p)
 		if filter.Cwd != "" && cwd != "" && filepath.Clean(cwd) != filepath.Clean(filter.Cwd) {
 			continue
 		}
 		out = append(out, runtime.NativeSession{
 			Ref:       runtime.SessionRef{Agent: runtime.KindCodex, NativeID: id},
+			Title:     title,
 			Cwd:       cwd,
 			UpdatedAt: updated,
 			Model:     model,
@@ -108,21 +114,10 @@ func (a *Adapter) ListSessions(_ context.Context, host runtime.Host, filter runt
 	return out, nil
 }
 
-// ReadHistory locates the rollout file for ref. The file is Codex's internal
-// transcript, not app-server events, so the batch carries the path as HistoryID
-// and no normalized events. Catch-up of app-server items uses a live thread/resume.
-func (a *Adapter) ReadHistory(_ context.Context, host runtime.Host, ref runtime.SessionRef, historyID, _ string) (*runtime.HistoryBatch, error) {
-	if ref.NativeID == "" && historyID == "" {
-		return &runtime.HistoryBatch{}, nil
-	}
-	path := historyID
-	if path == "" || !fileExists(path) {
-		path = findRollout(sessionsDir(host), ref.NativeID)
-	}
-	if path == "" {
-		return &runtime.HistoryBatch{HistoryID: ref.NativeID}, nil
-	}
-	return &runtime.HistoryBatch{HistoryID: path}, nil
+// ReadHistory is not implemented. Rollout JSONL is not app-server events, and
+// passive thread/turns/list needs Host.Exec. Live rewind reloads items itself.
+func (a *Adapter) ReadHistory(context.Context, runtime.Host, runtime.SessionRef, string, string) (*runtime.HistoryBatch, error) {
+	return nil, runtime.ErrUnsupported
 }
 
 // Open starts app-server, completes initialize, and starts or resumes one persistent thread.
@@ -161,19 +156,7 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 	if len(state.AdapterState) > 0 {
 		var st storedState
 		if err := json.Unmarshal(state.AdapterState, &st); err == nil {
-			if st.NextEventSeq > 0 {
-				r.eventSeq = st.NextEventSeq
-			}
-			if st.NextRPC > 0 {
-				r.nextRPC = st.NextRPC
-			}
-			r.planPending = st.PlanPending
-			r.model = st.Model
-			r.effort = st.Effort
-			r.questionsLive = st.QuestionsLive
-			for _, id := range st.ClosedIDs {
-				r.closedIx[id] = struct{}{}
-			}
+			r.restore(st)
 		}
 	}
 	if !r.questionsLive {
@@ -185,14 +168,69 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 	return r, nil
 }
 
+func (r *runner) restore(st storedState) {
+	if st.NextEventSeq > 0 {
+		r.eventSeq = st.NextEventSeq
+	}
+	if st.NextRPC > 0 {
+		r.nextRPC = st.NextRPC
+	}
+	r.planPending = st.PlanPending
+	r.model = st.Model
+	r.effort = st.Effort
+	r.questionsLive = st.QuestionsLive
+	r.explicitCollab = st.ExplicitCollab
+	if st.PartialB64 != "" {
+		if raw, err := base64.StdEncoding.DecodeString(st.PartialB64); err == nil {
+			r.partial = raw
+		}
+	}
+	for _, ix := range st.Interactions {
+		if ix.ID == "" {
+			continue
+		}
+		r.openIxs[ix.ID] = &openIx{
+			id:         ix.ID,
+			rpcID:      json.RawMessage(ix.RPCID),
+			itemID:     ix.ItemID,
+			approvalID: ix.ApprovalID,
+			kind:       runtime.InteractionKind(ix.Kind),
+			detail:     ix.Detail,
+			turnID:     ix.TurnID,
+		}
+	}
+	for _, q := range st.Queued {
+		if q.ID == "" {
+			continue
+		}
+		r.queued[q.ID] = queuedMsg{id: q.ID, clientID: q.ClientID, text: q.Text, turnID: q.TurnID, started: q.Started}
+		if q.ClientID != "" {
+			r.queuedByClient[q.ClientID] = q.ID
+		}
+	}
+	for _, tool := range st.Tools {
+		if tool.ID != "" {
+			r.openTools[tool.ID] = tool.TurnID
+		}
+	}
+	for _, task := range st.Tasks {
+		if task.TaskID != "" {
+			r.bgTasks[task.TaskID] = task
+		}
+	}
+}
+
 func launchArgv(command []string) []string {
 	if len(command) == 0 {
-		return []string{"codex", "app-server", "--listen", "stdio://"}
+		command = []string{"codex"}
 	}
-	if len(command) == 1 {
-		return append([]string{command[0]}, "app-server", "--listen", "stdio://")
+	for _, a := range command {
+		if a == "app-server" {
+			return append([]string{}, command...)
+		}
 	}
-	return command
+	out := append([]string{}, command...)
+	return append(out, "app-server", "--listen", "stdio://")
 }
 
 func commandBin(command []string) string {
@@ -265,8 +303,19 @@ func versionParts(v string) []int {
 	return out
 }
 
-func sessionsDir(host runtime.Host) string {
-	env := host.BaseEnv()
+func hostEnv(host runtime.Host, overlay map[string]string) map[string]string {
+	base := host.BaseEnv()
+	out := make(map[string]string, len(base)+len(overlay))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range overlay {
+		out[k] = v
+	}
+	return out
+}
+
+func sessionsDir(env map[string]string) string {
 	root := env["CODEX_HOME"]
 	if root == "" {
 		if home := env["HOME"]; home != "" {
@@ -279,7 +328,7 @@ func sessionsDir(host runtime.Host) string {
 	return filepath.Join(root, "sessions")
 }
 
-func listRollouts(root string, limit int) []string {
+func listRollouts(root string) []string {
 	if root == "" {
 		return nil
 	}
@@ -290,34 +339,10 @@ func listRollouts(root string, limit int) []string {
 		}
 		if strings.Contains(d.Name(), "rollout-") && strings.HasSuffix(d.Name(), ".jsonl") {
 			paths = append(paths, path)
-			if len(paths) >= limit*4 && limit > 0 {
-				return fs.SkipAll
-			}
 		}
 		return nil
 	})
-	if limit > 0 && len(paths) > limit {
-		paths = paths[len(paths)-limit:]
-	}
 	return paths
-}
-
-func findRollout(root, id string) string {
-	if root == "" || id == "" {
-		return ""
-	}
-	var found string
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		if strings.Contains(d.Name(), id) && strings.HasSuffix(d.Name(), ".jsonl") {
-			found = path
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found
 }
 
 // rollout files look like rollout-<timestamp>-<uuid>.jsonl. The timestamp also
@@ -332,46 +357,90 @@ func rolloutID(path string) string {
 	return matches[len(matches)-1]
 }
 
-func sniffRollout(path string) (cwd, model string) {
+func sniffRollout(path string) (cwd, model, title string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	defer f.Close()
-	buf := make([]byte, 4096)
-	n, _ := f.Read(buf)
-	text := string(buf[:n])
-	cwd = jsonStringField(text, "cwd")
-	model = jsonStringField(text, "model")
-	return cwd, model
-}
-
-func jsonStringField(text, key string) string {
-	needle := `"` + key + `":"`
-	i := strings.Index(text, needle)
-	if i < 0 {
-		return ""
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	found := map[string]string{"cwd": "", "model": "", "preview": "", "title": ""}
+	for sc.Scan() && (found["cwd"] == "" || found["model"] == "" || (found["preview"] == "" && found["title"] == "")) {
+		var v any
+		if json.Unmarshal(sc.Bytes(), &v) != nil {
+			continue
+		}
+		walkJSON(v, found)
+		if found["cwd"] != "" && found["model"] != "" && (found["preview"] != "" || found["title"] != "") {
+			break
+		}
+		// One session_meta line is enough when it parsed.
+		if found["cwd"] != "" || found["model"] != "" {
+			break
+		}
 	}
-	rest := text[i+len(needle):]
-	j := strings.IndexByte(rest, '"')
-	if j < 0 {
-		return ""
+	title = found["title"]
+	if title == "" {
+		title = found["preview"]
 	}
-	return rest[:j]
+	return found["cwd"], found["model"], title
 }
 
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
+func walkJSON(v any, found map[string]string) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			if s, ok := val.(string); ok {
+				if _, want := found[k]; want && found[k] == "" {
+					found[k] = s
+				}
+			} else {
+				walkJSON(val, found)
+			}
+		}
+	case []any:
+		for _, el := range t {
+			walkJSON(el, found)
+		}
+	}
 }
 
-// storedState is the AdapterState blob required to resume event numbering.
+// storedState is everything Attach needs besides RunnerState's own fields.
 type storedState struct {
-	NextEventSeq  uint64   `json:"next_event_seq"`
-	NextRPC       int      `json:"next_rpc"`
-	PlanPending   bool     `json:"plan_pending"`
-	Model         string   `json:"model,omitempty"`
-	Effort        string   `json:"effort,omitempty"`
-	QuestionsLive bool     `json:"questions_live"`
-	ClosedIDs     []string `json:"closed_ids,omitempty"`
+	NextEventSeq   uint64                   `json:"next_event_seq"`
+	NextRPC        int                      `json:"next_rpc"`
+	PlanPending    bool                     `json:"plan_pending"`
+	Model          string                   `json:"model,omitempty"`
+	Effort         string                   `json:"effort,omitempty"`
+	QuestionsLive  bool                     `json:"questions_live"`
+	ExplicitCollab string                   `json:"explicit_collab,omitempty"`
+	PartialB64     string                   `json:"partial_b64,omitempty"`
+	Interactions   []storedIx               `json:"interactions,omitempty"`
+	Queued         []storedQueue            `json:"queued,omitempty"`
+	Tools          []storedTool             `json:"tools,omitempty"`
+	Tasks          []runtime.BackgroundTask `json:"tasks,omitempty"`
+}
+
+type storedIx struct {
+	ID         string `json:"id"`
+	RPCID      string `json:"rpc_id"`
+	ItemID     string `json:"item_id"`
+	ApprovalID string `json:"approval_id,omitempty"`
+	Kind       string `json:"kind"`
+	Detail     string `json:"detail"`
+	TurnID     string `json:"turn_id"`
+}
+
+type storedQueue struct {
+	ID       string `json:"id"`
+	ClientID string `json:"client_id,omitempty"`
+	Text     string `json:"text,omitempty"`
+	TurnID   string `json:"turn_id,omitempty"`
+	Started  bool   `json:"started,omitempty"`
+}
+
+type storedTool struct {
+	ID     string `json:"id"`
+	TurnID string `json:"turn_id,omitempty"`
 }

@@ -48,6 +48,18 @@ func TestSessionRefID(t *testing.T) {
 	}
 }
 
+func TestResolutionCancelIsExplicit(t *testing.T) {
+	// An unanswered question and a dismissed card must stay distinguishable.
+	empty := Resolution{Kind: InteractionQuestion, Answers: []QuestionAnswer{}}
+	dismissed := Resolution{Kind: InteractionQuestion, Cancel: true}
+	if empty.Cancel {
+		t.Fatal("empty answers must not imply Cancel")
+	}
+	if !dismissed.Cancel || len(dismissed.Answers) != 0 {
+		t.Fatalf("dismissed card = %+v", dismissed)
+	}
+}
+
 func TestInteractionIDDeterministicAndHolderScoped(t *testing.T) {
 	a := InteractionID("codex:t1", "holder-1", "item-0")
 	b := InteractionID("codex:t1", "holder-1", "item-0")

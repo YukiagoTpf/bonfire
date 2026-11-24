@@ -685,6 +685,12 @@ type Resolution struct {
 	Form       *FormDecision
 	Plan       *PlanDecision
 	Dialog     *DialogDecision
+	// Cancel means the user closed the card without answering (questions, dialogs).
+	// Adapters map it to the agent's native cancel; an agent with no native cancel
+	// returns ErrUnsupported instead of sending an empty answer. Empty Answers never
+	// mean cancel. Forms and plans carry their own action (FormCancel, PlanAbandon)
+	// and do not use this field.
+	Cancel bool
 }
 
 // PermissionDecision selects one of PermissionReq.Options by ID.

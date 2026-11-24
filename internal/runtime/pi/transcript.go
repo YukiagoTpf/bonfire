@@ -261,8 +261,13 @@ func samePath(a, b string) bool {
 	return ca == cb
 }
 
-// ReadHistory converts a stored session transcript into canonical events. Pi
-// creates fork/clone files lazily, so a missing file yields an empty batch.
+// ReadHistory converts a stored session transcript into canonical events.
+//
+// A Pi session file is a tree (every entry carries a parentId): switching back to
+// an earlier message leaves the abandoned branch in the file. Reading linearly
+// would replay work the user gave up on, so the branch is rebuilt from the last
+// entry back to its root and only that chain is emitted. Pi creates fork/clone
+// files lazily, so a missing file yields an empty batch.
 func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
 	path := historyID
 	if path == "" || !looksLikePath(path) {
@@ -276,20 +281,49 @@ func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtim
 	if path == "" {
 		return batch, nil
 	}
-	f, err := os.Open(path)
+	entries, err := readSessionEntries(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return batch, nil
 		}
 		return nil, fmt.Errorf("pi: read history: %w", err)
 	}
-	defer f.Close()
+	branch := activeBranch(entries)
+	if len(branch) == 0 {
+		return batch, nil
+	}
+	if afterCursor != "" {
+		idx := -1
+		for i, e := range branch {
+			if e.ID == afterCursor {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			// The cursor belongs to a branch that is no longer active.
+			batch.Reset = true
+			return batch, nil
+		}
+		branch = branch[idx+1:]
+	}
+	seq := uint64(0)
+	batch.Events = historyEvents(branch, &seq)
+	batch.Cursor = lastEntryID(branch)
+	return batch, nil
+}
 
+// readSessionEntries loads every entry of a session file (header excluded).
+func readSessionEntries(path string) ([]sessionEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
 	first := true
-	skipping := afterCursor != ""
-	seq := uint64(0)
+	var out []sessionEntry
 	for sc.Scan() {
 		if first {
 			first = false
@@ -299,78 +333,155 @@ func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtim
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
 			continue
 		}
-		if skipping {
-			if e.ID == afterCursor {
-				skipping = false
-			}
-			continue
-		}
-		at := parseTimestamp(e.Timestamp)
-		for _, ev := range historyEventsFor(e, at, &seq) {
-			batch.Events = append(batch.Events, ev)
-		}
-		if e.ID != "" {
-			batch.Cursor = e.ID
-		}
+		out = append(out, e)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("pi: read history: %w", err)
+		return nil, err
 	}
-	if skipping {
-		// The cursor was not found: this transcript was rewritten under us.
-		batch.Reset = true
-	}
-	return batch, nil
+	return out, nil
 }
 
-// historyEventsFor converts one stored entry into canonical events.
-func historyEventsFor(e sessionEntry, at time.Time, seq *uint64) []runtime.Event {
-	next := func() runtime.EventMeta {
-		*seq++
-		return runtime.EventMeta{Seq: *seq, At: at, Source: "pi:" + e.ID}
-	}
-	switch e.Type {
-	case "session_info":
-		if e.Name == "" {
-			return nil
-		}
-		return []runtime.Event{runtime.SessionMetaEvent{EventMeta: next(), Title: e.Name}}
-	case "model_change":
-		return []runtime.Event{runtime.SessionMetaEvent{EventMeta: next(), Model: e.Provider + "/" + e.ModelID}}
-	case "thinking_level_change":
-		return []runtime.Event{runtime.SessionMetaEvent{EventMeta: next(), Effort: e.ThinkingLevel}}
-	case "compaction":
-		// Pi's stored compaction entry does not record whether the threshold or
-		// the user triggered it, so the imported card is not marked manual.
-		return []runtime.Event{runtime.NoticeEvent{
-			EventMeta:  next(),
-			NoticeKind: "compacted",
-			Compaction: &runtime.Compaction{TokensBefore: e.TokensBefore},
-		}}
-	case "message":
-		var msg piMessage
-		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
-			return nil
-		}
-		return messageHistoryEvents(e.ID, &msg, next)
-	default:
+// activeBranch walks from the newest entry back to its root and returns the chain
+// in append order, dropping abandoned branches.
+func activeBranch(entries []sessionEntry) []sessionEntry {
+	if len(entries) == 0 {
 		return nil
 	}
+	byID := make(map[string]sessionEntry, len(entries))
+	for _, e := range entries {
+		if e.ID != "" {
+			byID[e.ID] = e
+		}
+	}
+	// Without ids there is nothing to walk; keep the file order.
+	if len(byID) == 0 {
+		return entries
+	}
+	leaf := entries[len(entries)-1]
+	chain := map[string]bool{}
+	for id := leaf.ID; id != ""; {
+		if chain[id] {
+			break // corrupt cycle
+		}
+		chain[id] = true
+		next, ok := byID[id]
+		if !ok {
+			break
+		}
+		id = next.ParentID
+	}
+	out := make([]sessionEntry, 0, len(chain))
+	for _, e := range entries {
+		if chain[e.ID] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func lastEntryID(entries []sessionEntry) string {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].ID != "" {
+			return entries[i].ID
+		}
+	}
+	return ""
+}
+
+// historyEvents turns one active branch into canonical events with paired turns.
+func historyEvents(branch []sessionEntry, seq *uint64) []runtime.Event {
+	next := func(at time.Time, source string) runtime.EventMeta {
+		*seq++
+		return runtime.EventMeta{Seq: *seq, At: at, Source: source}
+	}
+	var out []runtime.Event
+	var open *turnState
+	closeTurn := func(status runtime.TurnStatus, apiErr *runtime.APIError, lastStop string) {
+		if open == nil {
+			return
+		}
+		if lastStop == "aborted" {
+			status = runtime.TurnInterrupted
+		} else if lastStop == "error" {
+			status = runtime.TurnFailed
+			if apiErr == nil {
+				apiErr = classifyAPIError(open.ErrMessage)
+			}
+		}
+		out = append(out, runtime.TurnEndedEvent{
+			EventMeta: next(time.Time{}, "pi:history"),
+			Status:    status,
+			Error:     apiErr,
+		})
+		open = nil
+	}
+	lastStop := ""
+	for _, e := range branch {
+		at := parseTimestamp(e.Timestamp)
+		switch e.Type {
+		case "session_info":
+			if e.Name != "" {
+				out = append(out, runtime.SessionMetaEvent{EventMeta: next(at, "pi:"+e.ID), Title: e.Name})
+			}
+		case "model_change":
+			if e.Provider != "" && e.ModelID != "" {
+				out = append(out, runtime.SessionMetaEvent{EventMeta: next(at, "pi:"+e.ID), Model: e.Provider + "/" + e.ModelID})
+			}
+		case "thinking_level_change":
+			out = append(out, runtime.SessionMetaEvent{EventMeta: next(at, "pi:"+e.ID), Effort: e.ThinkingLevel})
+		case "compaction":
+			out = append(out, runtime.NoticeEvent{
+				EventMeta:  next(at, "pi:"+e.ID),
+				NoticeKind: "compacted",
+				Compaction: &runtime.Compaction{TokensBefore: e.TokensBefore},
+			})
+		case "message":
+			var msg piMessage
+			if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
+				continue
+			}
+			if msg.Role == "user" {
+				closeTurn(runtime.TurnCompleted, nil, lastStop)
+				lastStop = ""
+				open = &turnState{ID: e.ID, Trigger: runtime.TriggerUser, Prompt: msg.text()}
+				out = append(out, runtime.TurnStartedEvent{
+					EventMeta:    next(at, "pi:"+e.ID),
+					Trigger:      runtime.TriggerUser,
+					Prompt:       msg.text(),
+					NativeAnchor: e.ID,
+				})
+			}
+			evs, stop := messageHistoryEvents(e.ID, &msg, func() runtime.EventMeta {
+				return next(at, "pi:"+e.ID)
+			})
+			out = append(out, evs...)
+			if stop != "" {
+				lastStop = stop
+				if open != nil {
+					open.StopReason = stop
+					open.ErrMessage = msg.ErrorMessage
+				}
+			}
+		}
+	}
+	closeTurn(runtime.TurnCompleted, nil, lastStop)
+	return out
 }
 
 // messageHistoryEvents converts one persisted message into items and tool events.
-func messageHistoryEvents(entryID string, msg *piMessage, next func() runtime.EventMeta) []runtime.Event {
+// The returned stop reason is non-empty for assistant messages.
+func messageHistoryEvents(entryID string, msg *piMessage, next func() runtime.EventMeta) ([]runtime.Event, string) {
 	switch msg.Role {
 	case "system":
 		// Internal system prompt snapshot: never a conversation item.
-		return nil
+		return nil, ""
 	case "user":
 		return []runtime.Event{runtime.MessageEvent{
 			EventMeta: next(),
 			ItemID:    entryID,
 			Role:      runtime.RoleUser,
 			Text:      msg.text(),
-		}}
+		}}, ""
 	case "assistant":
 		var out []runtime.Event
 		if think := msg.thinking(); think != "" {
@@ -389,7 +500,7 @@ func messageHistoryEvents(entryID string, msg *piMessage, next func() runtime.Ev
 				continue
 			}
 			tool := toolStarted(blk.Name, blk.Arguments)
-			ev := runtime.ToolStartedEvent{
+			out = append(out, runtime.ToolStartedEvent{
 				EventMeta: next(),
 				ToolUseID: blk.ID,
 				ToolName:  blk.Name,
@@ -397,36 +508,36 @@ func messageHistoryEvents(entryID string, msg *piMessage, next func() runtime.Ev
 				Summary:   tool.summary,
 				FilePath:  tool.path,
 				InputJSON: toolInputJSON(blk.Arguments),
-			}
-			out = append(out, ev)
+			})
 		}
-		return out
+		return out, msg.StopReason
 	case "toolResult":
 		return []runtime.Event{runtime.ToolCompletedEvent{
 			EventMeta: next(),
 			ToolUseID: msg.ToolCallID,
 			Output:    msg.text(),
 			IsError:   msg.IsError,
-		}}
+		}}, ""
 	case "bashExecution":
 		id := "bash-" + entryID
-		tool := runtime.ToolStartedEvent{
-			EventMeta: next(),
-			ToolUseID: id,
-			ToolName:  "bash",
-			ToolKind:  runtime.ToolRun,
-			Summary:   msg.Command,
-			InputJSON: msg.Command,
-		}
-		done := runtime.ToolCompletedEvent{
-			EventMeta: next(),
-			ToolUseID: id,
-			Output:    msg.Output,
-			ExitCode:  msg.ExitCode,
-		}
-		return []runtime.Event{tool, done}
+		return []runtime.Event{
+			runtime.ToolStartedEvent{
+				EventMeta: next(),
+				ToolUseID: id,
+				ToolName:  "bash",
+				ToolKind:  runtime.ToolRun,
+				Summary:   msg.Command,
+				InputJSON: msg.Command,
+			},
+			runtime.ToolCompletedEvent{
+				EventMeta: next(),
+				ToolUseID: id,
+				Output:    msg.Output,
+				ExitCode:  msg.ExitCode,
+			},
+		}, ""
 	default:
-		return nil
+		return nil, ""
 	}
 }
 

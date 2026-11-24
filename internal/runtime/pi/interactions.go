@@ -161,6 +161,10 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 }
 
 // dialogResponse renders the extension_ui_response record for one answer.
+//
+// Answers are validated against the card: an unknown option is rejected instead
+// of being coerced into the most permissive value, because a Pi extension can
+// treat any unexpected value as consent.
 func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]byte, error) {
 	if decision == nil {
 		return nil, fmt.Errorf("pi: dialog answer missing: %w", runtime.ErrInvalidOption)
@@ -169,35 +173,96 @@ func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]by
 		"type": evtExtensionUIResp,
 		"id":   ix.NativeID,
 	}
-	if decision.Cancelled {
+	if decision.Cancelled || decision.OptionKey == "cancel" {
 		body["cancelled"] = true
 		return marshalLine(body)
 	}
 	switch ix.Kind {
 	case "confirm":
-		confirmed := false
-		switch {
-		case decision.Confirmed != nil:
-			confirmed = *decision.Confirmed
-		case decision.OptionKey == "confirm":
-			confirmed = true
+		switch decision.OptionKey {
+		case "", "confirm":
+			confirmed := true
+			if decision.Confirmed != nil {
+				confirmed = *decision.Confirmed
+			}
+			body["confirmed"] = confirmed
+		default:
+			return nil, fmt.Errorf("pi: confirm option %q: %w", decision.OptionKey, runtime.ErrInvalidOption)
 		}
-		body["confirmed"] = confirmed
 	case "select":
 		value := decision.Text
 		if value == "" {
 			value = decision.OptionKey
 		}
-		if value == "" {
-			return nil, fmt.Errorf("pi: select needs an option: %w", runtime.ErrInvalidOption)
+		if !dialogHasOption(ix.Dialog, value) {
+			return nil, fmt.Errorf("pi: select option %q is not on the card: %w", value, runtime.ErrInvalidOption)
 		}
 		body["value"] = value
 	case "input", "editor":
-		body["value"] = decision.Text
+		switch decision.OptionKey {
+		case "", "submit":
+			body["value"] = decision.Text
+		default:
+			return nil, fmt.Errorf("pi: %s option %q: %w", ix.Kind, decision.OptionKey, runtime.ErrInvalidOption)
+		}
 	default:
 		return nil, fmt.Errorf("pi: dialog kind %q: %w", ix.Kind, runtime.ErrUnsupported)
 	}
 	return marshalLine(body)
+}
+
+// dialogHasOption reports whether value is one of the card's option keys/labels.
+func dialogHasOption(req runtime.DialogReq, value string) bool {
+	for _, opt := range req.Options {
+		if opt.Key == value || opt.Label == value {
+			return true
+		}
+	}
+	return false
+}
+
+// expiryLoop closes dialogs whose agent-side timeout has passed. Pi resolves such
+// a dialog with a default value without telling the client, so the card must be
+// retired at the advertised ExpiresAt; this is the agent's own timeout, not a
+// guessed turn state.
+func (r *Runner) expiryLoop() {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.readDone:
+			return
+		case now := <-ticker.C:
+			r.expireDialogs(now)
+		}
+	}
+}
+
+func (r *Runner) expireDialogs(now time.Time) {
+	r.mu.Lock()
+	var expired []string
+	for _, id := range r.ixOrder {
+		ix := r.interactions[id]
+		if ix == nil || ix.Resolving || ix.ExpiresAt == nil || now.Before(*ix.ExpiresAt) {
+			continue
+		}
+		expired = append(expired, id)
+	}
+	for _, id := range expired {
+		delete(r.interactions, id)
+		for i, other := range r.ixOrder {
+			if other == id {
+				r.ixOrder = append(r.ixOrder[:i], r.ixOrder[i+1:]...)
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	for _, id := range expired {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.InteractionClosedEvent{EventMeta: m, ID: id, Reason: runtime.IxExpired}
+		})
+	}
 }
 
 // writeRaw writes one pre-encoded protocol record.
@@ -215,9 +280,7 @@ func (r *Runner) writeRaw(ctx context.Context, payload []byte) error {
 func (r *Runner) closeInteractions(reason runtime.InteractionCloseReason) {
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.ixOrder))
-	for _, id := range r.ixOrder {
-		ids = append(ids, id)
-	}
+	ids = append(ids, r.ixOrder...)
 	r.interactions = map[string]*openInteraction{}
 	r.ixOrder = nil
 	r.mu.Unlock()

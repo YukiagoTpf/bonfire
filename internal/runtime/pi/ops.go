@@ -21,19 +21,23 @@ func timeAfter(d time.Duration) <-chan time.Time { return time.After(d) }
 
 // ---------------------------------------------------------------- Send
 
+// busyLocked reports whether a turn is running or queued to start. Callers hold r.mu.
+func (r *Runner) busyLocked() bool {
+	return r.runActive || r.awaitingStart || r.turn != nil
+}
+
 // busy reports whether Pi is running a turn or has one queued to start.
 func (r *Runner) busy() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.runActive || r.awaitingStart || r.turn != nil
+	return r.busyLocked()
 }
 
 // Send delivers one user message. WhenNowIfIdle starts a turn, WhenSteer injects
 // into the running turn, WhenAfterTurn queues for the next turn.
 func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
 	when := in.EffectiveWhen()
-	caps := r.Caps()
-	if !caps.SupportsWhen(when) {
+	if !r.Caps().SupportsWhen(when) {
 		return nil, fmt.Errorf("pi: send %q: %w", when, runtime.ErrUnsupported)
 	}
 	images, err := r.imagesFor(in.Attachments)
@@ -45,16 +49,29 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 		return nil, fmt.Errorf("pi: file attachments: %w", runtime.ErrUnsupported)
 	}
 
-	busy := r.busy()
-	if when == runtime.WhenNowIfIdle && busy {
+	// Decide and register under one lock: a turn that settles between the two
+	// steps must not let a between-turns message through, and vice versa.
+	r.mu.Lock()
+	if when == runtime.WhenNowIfIdle && r.busyLocked() {
+		r.mu.Unlock()
 		return nil, runtime.ErrTurnBusy
 	}
-	if when != runtime.WhenNowIfIdle && !busy {
-		// Between-turns delivery needs a running turn. Pi would park the message
-		// in a queue that only drains once something else starts a turn, so the
-		// caller is told to retry as a fresh turn instead of writing anything.
+	if when != runtime.WhenNowIfIdle && !r.busyLocked() {
+		// Between-turns delivery needs a running turn. Pi parks such a message in
+		// a queue that only drains once something else starts a turn, so tell the
+		// caller to retry as a fresh turn instead of writing anything.
+		r.mu.Unlock()
 		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 	}
+	r.nextLocalID++
+	msgID := fmt.Sprintf("m%d", r.nextLocalID)
+	// Registered before the write so the queue_update Pi sends first can claim
+	// this id instead of inventing a second one for the same text.
+	r.pending = append(r.pending, pendingPrompt{ID: msgID, ClientMsgID: in.ClientMsgID, Text: in.Text, When: when})
+	if when == runtime.WhenNowIfIdle {
+		r.awaitingStart = true
+	}
+	r.mu.Unlock()
 
 	args := map[string]any{"message": in.Text}
 	if len(images) > 0 {
@@ -66,27 +83,10 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	case runtime.WhenAfterTurn:
 		args["streamingBehavior"] = "followUp"
 	}
-
-	msgID := fmt.Sprintf("m%d", r.bumpPendingID())
-	r.mu.Lock()
-	if when != runtime.WhenSteer {
-		// Steer lands inside the running turn, so it never opens a turn later.
-		r.pending = append(r.pending, pendingPrompt{ID: msgID, ClientMsgID: in.ClientMsgID, Text: in.Text, When: when})
-	}
-	if when == runtime.WhenNowIfIdle {
-		r.awaitingStart = true
-	}
-	r.mu.Unlock()
-
 	data, err := r.call(ctx, cmdPrompt, args, callTimeout)
 	if err != nil {
 		r.mu.Lock()
-		for i, p := range r.pending {
-			if p.ID == msgID {
-				r.pending = append(r.pending[:i], r.pending[i+1:]...)
-				break
-			}
-		}
+		r.dropPendingLocked(msgID)
 		if when == runtime.WhenNowIfIdle {
 			r.awaitingStart = false
 		}
@@ -99,37 +99,130 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	_ = json.Unmarshal(data, &out)
 
 	res := &runtime.SendResult{MessageID: msgID}
-	switch out.Disposition {
-	case "started":
-		res.Disposition = runtime.DispositionStarted
-	case "queued":
-		res.Disposition = runtime.DispositionQueued
-	case "handled":
+	switch {
+	case out.Disposition == "handled":
+		// An extension command ran to completion without opening a turn: forget
+		// the registration so the session is idle again.
 		res.Disposition = runtime.DispositionHandled
-		r.dropPending(msgID)
+		r.mu.Lock()
+		r.dropPendingLocked(msgID)
+		if when == runtime.WhenNowIfIdle {
+			r.awaitingStart = false
+		}
+		r.mu.Unlock()
+	case when == runtime.WhenSteer:
+		// Pi answers "queued" for a steer; it is injected at the next boundary of
+		// the running turn, which is what Steered means.
+		res.Disposition = runtime.DispositionSteered
+	case out.Disposition == "started":
+		res.Disposition = runtime.DispositionStarted
+	case out.Disposition == "queued":
+		res.Disposition = runtime.DispositionQueued
 	default:
 		res.Disposition = runtime.DispositionUndecided
-	}
-	if res.Disposition == runtime.DispositionQueued {
-		r.enqueueLocal(msgID, in.Text, when)
 	}
 	return res, nil
 }
 
-func (r *Runner) bumpPendingID() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.nextLocalID++
-	return r.nextLocalID
-}
-
-func (r *Runner) dropPending(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+// dropPendingLocked forgets a registered message that never reached Pi.
+func (r *Runner) dropPendingLocked(id string) {
 	for i, p := range r.pending {
 		if p.ID == id {
 			r.pending = append(r.pending[:i], r.pending[i+1:]...)
 			return
+		}
+	}
+}
+
+// emitQueueEvent publishes one queue lifecycle event.
+func (r *Runner) emitQueueEvent(id string, when runtime.TurnWhen, state runtime.QueueState, text string) {
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.QueueEvent{EventMeta: m, MessageID: id, When: when, State: state, Text: text}
+	})
+}
+
+// queueChanged mirrors Pi's queue snapshot into lifecycle events.
+//
+// Pi sends queue_update before the command response, so the pending entry
+// registered by Send is what gives each item its id: the first snapshot claims
+// it instead of inventing one. A steering item disappearing means it was injected
+// into the running turn; a follow-up item disappearing means Pi read it in and
+// started a new turn.
+func (r *Runner) queueChanged(steering, followUp []string) {
+	type removal struct {
+		item queuedItem
+	}
+	r.mu.Lock()
+	prev := append([]queuedItem(nil), r.queue...)
+	var next []queuedItem
+	claim := func(when runtime.TurnWhen, text string) string {
+		for _, p := range prev {
+			if p.When == when && p.Text == text {
+				return p.ID
+			}
+		}
+		for i, p := range r.pending {
+			if p.When != when || p.Text != text {
+				continue
+			}
+			r.pending = append(r.pending[:i], r.pending[i+1:]...)
+			return p.ID
+		}
+		r.nextLocalID++
+		return fmt.Sprintf("q%d", r.nextLocalID)
+	}
+	for _, text := range steering {
+		next = append(next, queuedItem{ID: claim(runtime.WhenSteer, text), When: runtime.WhenSteer, Text: text})
+	}
+	for _, text := range followUp {
+		next = append(next, queuedItem{ID: claim(runtime.WhenAfterTurn, text), When: runtime.WhenAfterTurn, Text: text})
+	}
+	clearing := r.awaitingClear
+	var removed []removal
+	for _, p := range prev {
+		kept := false
+		for _, n := range next {
+			if n.ID == p.ID {
+				kept = true
+				break
+			}
+		}
+		if !kept {
+			removed = append(removed, removal{item: p})
+		}
+	}
+	existing := map[string]bool{}
+	for _, p := range prev {
+		existing[p.ID] = true
+	}
+	var added []queuedItem
+	for _, item := range next {
+		if !existing[item.ID] {
+			added = append(added, item)
+		}
+	}
+	if clearing && len(next) == 0 {
+		r.awaitingClear = false
+	}
+	r.queue = next
+	r.mu.Unlock()
+
+	for _, item := range added {
+		r.emitQueueEvent(item.ID, item.When, runtime.QueueQueued, item.Text)
+	}
+	for _, rm := range removed {
+		if clearing {
+			r.emitQueueEvent(rm.item.ID, rm.item.When, runtime.QueueCancelled, rm.item.Text)
+			continue
+		}
+		r.emitQueueEvent(rm.item.ID, rm.item.When, runtime.QueueStarted, rm.item.Text)
+		switch rm.item.When {
+		case runtime.WhenSteer:
+			r.mu.Lock()
+			r.steerTaken = append(r.steerTaken, pendingPrompt{ID: rm.item.ID, Text: rm.item.Text})
+			r.mu.Unlock()
+		case runtime.WhenAfterTurn:
+			r.boundaryForQueuedFollowUp(rm.item)
 		}
 	}
 }
@@ -165,85 +258,6 @@ func (r *Runner) imagesFor(items []runtime.Attachment) ([]map[string]any, error)
 }
 
 // ---------------------------------------------------------------- queue
-
-// enqueueLocal records a locally queued message so QueueClear can report it.
-func (r *Runner) enqueueLocal(id, text string, when runtime.TurnWhen) {
-	r.mu.Lock()
-	r.queue = append(r.queue, queuedItem{ID: id, When: when, Text: text})
-	r.mu.Unlock()
-	r.emit(func(m runtime.EventMeta) runtime.Event {
-		return runtime.QueueEvent{EventMeta: m, MessageID: id, When: when, State: runtime.QueueQueued, Text: text}
-	})
-}
-
-// queueChanged diffs Pi's queue snapshot into lifecycle events.
-func (r *Runner) queueChanged(steering, followUp []string) {
-	r.mu.Lock()
-	prev := append([]queuedItem(nil), r.queue...)
-	var next []queuedItem
-	add := func(when runtime.TurnWhen, texts []string) {
-		for _, text := range texts {
-			found := false
-			for _, p := range prev {
-				if p.When == when && p.Text == text {
-					next = append(next, p)
-					found = true
-					break
-				}
-			}
-			if found {
-				continue
-			}
-			r.nextLocalID++
-			next = append(next, queuedItem{ID: fmt.Sprintf("q%d", r.nextLocalID), When: when, Text: text})
-		}
-	}
-	add(runtime.WhenSteer, steering)
-	add(runtime.WhenAfterTurn, followUp)
-	clearing := r.awaitingClear
-	r.queue = next
-	removed := make([]queuedItem, 0, len(prev))
-	for _, p := range prev {
-		keep := false
-		for _, n := range next {
-			if n.ID == p.ID {
-				keep = true
-				break
-			}
-		}
-		if !keep {
-			removed = append(removed, p)
-		}
-	}
-	if clearing && len(next) == 0 {
-		r.awaitingClear = false
-	}
-	r.mu.Unlock()
-
-	existing := map[string]bool{}
-	for _, p := range prev {
-		existing[p.ID] = true
-	}
-	for _, item := range next {
-		if existing[item.ID] {
-			continue
-		}
-		it := item
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.QueueEvent{EventMeta: m, MessageID: it.ID, When: it.When, State: runtime.QueueQueued, Text: it.Text}
-		})
-	}
-	for _, item := range removed {
-		it := item
-		state := runtime.QueueStarted
-		if clearing {
-			state = runtime.QueueCancelled
-		}
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.QueueEvent{EventMeta: m, MessageID: it.ID, When: it.When, State: state, Text: it.Text}
-		})
-	}
-}
 
 // QueueAction implements clear-all for Pi. Single withdrawal and promotion are
 // not available (Caps.WithdrawQueued / QueueSendNow are false).
@@ -296,8 +310,13 @@ func (r *Runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*
 
 // ---------------------------------------------------------------- interrupt
 
-// Interrupt aborts the running turn. Pi answers `abort` only once the session is
-// idle again, so a timeout means the agent never confirmed.
+// Interrupt aborts the running turn.
+//
+// Pi's abort does not touch the steering/follow-up queues: leftover messages
+// would be fed into the next run and keep the session non-releasable. The
+// terminal's Esc sends clear_queue before abort for the same reason, so this does
+// too and reports each dropped message as QueueCancelled. InterruptResult's
+// StillQueued stays empty: those messages are gone, not waiting.
 func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
 	if !r.Caps().Interrupt {
 		return nil, fmt.Errorf("pi: interrupt: %w", runtime.ErrUnsupported)
@@ -305,6 +324,7 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	if !r.busy() {
 		return nil, runtime.ErrNoActiveTurn
 	}
+	r.clearQueueBeforeAbort(ctx)
 	if _, err := r.call(ctx, cmdAbort, nil, abortTimeout); err != nil {
 		if strings.Contains(err.Error(), "timed out") {
 			return &runtime.InterruptResult{Unconfirmed: true}, nil
@@ -314,7 +334,31 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	return &runtime.InterruptResult{}, nil
 }
 
-// ---------------------------------------------------------------- settings
+// clearQueueBeforeAbort drops queued messages and reports them as cancelled.
+func (r *Runner) clearQueueBeforeAbort(ctx context.Context) {
+	r.mu.Lock()
+	hasQueue := len(r.queue) > 0
+	r.awaitingClear = hasQueue
+	r.mu.Unlock()
+	if !hasQueue {
+		return
+	}
+	if _, err := r.call(ctx, cmdClearQueue, nil, callTimeout); err != nil {
+		r.mu.Lock()
+		r.awaitingClear = false
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Lock()
+	pending := append([]queuedItem(nil), r.queue...)
+	r.queue = nil
+	r.steerTaken = nil
+	r.awaitingClear = false
+	r.mu.Unlock()
+	for _, item := range pending {
+		r.emitQueueEvent(item.ID, item.When, runtime.QueueCancelled, item.Text)
+	}
+}
 
 // Reconfigure switches model and thinking level. Pi applies both from the next
 // turn; there is no permission mode to switch.
@@ -498,49 +542,53 @@ func (r *Runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	return &runtime.RewindResult{NewRef: &ref}, nil
 }
 
-// Fork creates a new session branched at the given turn (latest when empty).
+// Fork creates a new session branched at a user message.
+//
+// Pi forking needs one of its own entry ids. The wire never exposes them during a
+// turn (an assistant/user message carries no entry id), so TurnStartedEvent.
+// NativeAnchor stays empty rather than inventing a local counter, and the anchor
+// is resolved here: a caller that already has an entry id passes it in Anchor,
+// everyone else is matched by Prompt/Skip against get_fork_messages.
 func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
-	if at == (runtime.TurnRef{}) {
-		if !r.Caps().Fork {
-			return runtime.SessionRef{}, fmt.Errorf("pi: fork: %w", runtime.ErrUnsupported)
-		}
-	} else if !r.Caps().ForkFromTurn {
+	latest := at == (runtime.TurnRef{})
+	if latest && !r.Caps().Fork {
+		return runtime.SessionRef{}, fmt.Errorf("pi: fork: %w", runtime.ErrUnsupported)
+	}
+	if !latest && !r.Caps().ForkFromTurn {
 		return runtime.SessionRef{}, fmt.Errorf("pi: fork from turn: %w", runtime.ErrUnsupported)
 	}
-	entryID := at.Anchor
-	if entryID == "" {
-		data, err := r.call(ctx, cmdGetForkMessages, nil, callTimeout)
-		if err != nil {
-			return runtime.SessionRef{}, err
-		}
-		var out struct {
-			Messages []struct {
-				EntryID string `json:"entryId"`
-				Text    string `json:"text"`
-			} `json:"messages"`
-		}
-		if err := json.Unmarshal(data, &out); err != nil {
-			return runtime.SessionRef{}, fmt.Errorf("pi: decode fork messages: %w", err)
-		}
-		if len(out.Messages) == 0 {
-			return runtime.SessionRef{}, fmt.Errorf("pi: no user message to fork from: %w", runtime.ErrNotFound)
-		}
-		entryID = out.Messages[len(out.Messages)-1].EntryID
-	}
-	if _, err := r.call(ctx, cmdFork, map[string]any{"entryId": entryID}, callTimeout); err != nil {
+	entryID, err := r.resolveEntryID(ctx, at)
+	if err != nil {
 		return runtime.SessionRef{}, err
 	}
+	data, err := r.call(ctx, cmdFork, map[string]any{"entryId": entryID}, callTimeout)
+	if err != nil {
+		return runtime.SessionRef{}, err
+	}
+	var forkResp struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	if err := json.Unmarshal(data, &forkResp); err == nil && forkResp.Cancelled {
+		// An extension vetoed the fork; the active session is unchanged.
+		return runtime.SessionRef{}, fmt.Errorf("pi: fork was cancelled by an extension: %w", runtime.ErrUnsupported)
+	}
+
 	// Pi switches the running process to the forked session.
-	data, err := r.call(ctx, cmdGetState, nil, callTimeout)
+	rawState, err := r.call(ctx, cmdGetState, nil, callTimeout)
 	if err != nil {
 		return runtime.SessionRef{}, err
 	}
 	var st stateData
-	if err := json.Unmarshal(data, &st); err != nil {
+	if err := json.Unmarshal(rawState, &st); err != nil {
 		return runtime.SessionRef{}, fmt.Errorf("pi: decode get_state: %w", err)
 	}
 	prev := r.Ref().SessionID()
 	r.applyState(st)
+	r.mu.Lock()
+	// A fresh fork file only appears on the next append; until then a restart
+	// could not resume it, so idle release stays closed.
+	r.forkFileLate = true
+	r.mu.Unlock()
 	ref := r.Ref()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.SessionBoundEvent{EventMeta: m, Ref: ref, ContinuedFrom: prev, HistoryID: r.historyID}
@@ -548,7 +596,56 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	return ref, nil
 }
 
-// BackgroundTasks reports no background work; Pi has none.
+// resolveEntryID finds the Pi entry id to fork at. Empty TurnRef means "latest
+// user message"; an explicit Anchor is used as-is; otherwise Prompt (and Skip)
+// pick among the recorded user messages.
+func (r *Runner) resolveEntryID(ctx context.Context, at runtime.TurnRef) (string, error) {
+	if at.Anchor != "" && at.Prompt == "" {
+		return at.Anchor, nil
+	}
+	data, err := r.call(ctx, cmdGetForkMessages, nil, callTimeout)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Messages []struct {
+			EntryID string `json:"entryId"`
+			Text    string `json:"text"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return "", fmt.Errorf("pi: decode fork messages: %w", err)
+	}
+	if len(out.Messages) == 0 {
+		return "", fmt.Errorf("pi: no user message to fork from: %w", runtime.ErrNotFound)
+	}
+	if at.Anchor == "" && at.Prompt == "" {
+		return out.Messages[len(out.Messages)-1].EntryID, nil
+	}
+	if at.Anchor != "" {
+		for _, m := range out.Messages {
+			if m.EntryID == at.Anchor {
+				return at.Anchor, nil
+			}
+		}
+	}
+	want := strings.TrimSpace(at.Prompt)
+	matches := make([]string, 0, 2)
+	for _, m := range out.Messages {
+		if want != "" && strings.TrimSpace(m.Text) == want {
+			matches = append(matches, m.EntryID)
+		}
+	}
+	if len(matches) == 0 {
+		return "", fmt.Errorf("pi: no forked message matching the turn prompt: %w", runtime.ErrNotFound)
+	}
+	// Skip counts back from the most recent match.
+	idx := len(matches) - 1 - int(at.Skip)
+	if idx < 0 {
+		idx = 0
+	}
+	return matches[idx], nil
+}
 func (r *Runner) BackgroundTasks(ctx context.Context) ([]runtime.BackgroundTask, error) {
 	return nil, nil
 }
@@ -578,6 +675,11 @@ func (r *Runner) CanIdleRelease() (bool, string) {
 	}
 	if len(r.queue) > 0 || len(r.pending) > 0 {
 		return false, "messages are still queued"
+	}
+	if r.forkFileLate {
+		// The forked session file only exists after the next append; releasing
+		// now would resume into an empty session.
+		return false, "the forked session file has not been written yet"
 	}
 	return true, ""
 }

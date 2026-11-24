@@ -33,8 +33,8 @@ func (f *agyFlavor) DefaultCommand() []string {
 func (f *agyFlavor) StaticCaps() runtime.Caps {
 	return runtime.Caps{
 		Resume:               true,
-		Import:               true,
-		ReadNativeHistory:    true,
+		Import:               false, // pending Host.Exec for one-shot session/list
+		ReadNativeHistory:    false, // pending Host.Exec for one-shot session/load
 		Fork:                 false,
 		ForkFromTurn:         false,
 		IdleRelease:          true,
@@ -71,11 +71,11 @@ func (f *agyFlavor) StaticCaps() runtime.Caps {
 		CustomDialog:         false,
 		Subagents:            true,
 		SubagentEvents:       false, // agy invoke_subagent is opaque on wire (A-ACP-7)
-		BackgroundTasks:      true,
+		BackgroundTasks:      false, // agy exposes no structured background task list on wire
 		StopSingleTask:       false,
 		StopAllTasks:         false,
 		Workflows:            false,
-		ScheduledWake:        true,
+		ScheduledWake:        false, // agy ACP has no out-of-band wake turn-end signal
 		SideQuestion:         false,
 		WatchdogTimeout:      agyDefaultWatchdog,
 	}
@@ -140,11 +140,13 @@ func (f *agyFlavor) RefineCaps(base runtime.Caps, initRes initResult, sessRes se
 	}
 	sc := initRes.AgentCapabilities.sessionCaps()
 	if sc != nil {
-		caps.Import = sc.List != nil
 		caps.Resume = sc.Resume != nil || initRes.AgentCapabilities.canLoad()
-		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
 	}
+	caps.Import = false
+	caps.ReadNativeHistory = false
 	caps.Fork = false
+	caps.BackgroundTasks = false
+	caps.ScheduledWake = false
 	if sessRes.Modes != nil && len(sessRes.Modes.AvailableModes) > 0 {
 		modes := make([]string, 0, len(sessRes.Modes.AvailableModes))
 		for _, m := range sessRes.Modes.AvailableModes {
@@ -195,16 +197,6 @@ func (f *agyFlavor) PassiveModels(ctx context.Context, host runtime.Host, scope 
 	return models, nil
 }
 
-func (f *agyFlavor) ListSessions(_ context.Context, _ runtime.Host, _ runtime.SessionFilter) ([]runtime.NativeSession, error) {
-	// Passive ListSessions without spawning a holder returns empty unless wired to
-	// a one-shot query; FilterSessions enforces client-side Cwd filtering (A-ACP-8).
-	return nil, nil
-}
-
-func (f *agyFlavor) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, _ string) (*runtime.HistoryBatch, error) {
-	return &runtime.HistoryBatch{HistoryID: historyID}, nil
-}
-
 // FilterSessions filters sessions by Cwd client-side because agy 1.5.16 ignores
 // the cwd parameter in session/list (A-ACP-8).
 func (f *agyFlavor) FilterSessions(sessions []runtime.NativeSession, filter runtime.SessionFilter) []runtime.NativeSession {
@@ -228,18 +220,33 @@ func (f *agyFlavor) FilterSessions(sessions []runtime.NativeSession, filter runt
 func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.TurnInput, blocks []any) (*runtime.SendResult, error) {
 	// Agy 1.5.16 steers by sending another session/prompt mid-turn WITHOUT cancelling
 	// (sending session/cancel would kill running commands/subagents, A-ACP-6).
-	rpcID := r.nextRPCID()
 	r.mu.Lock()
-	r.steerPromptRPCIDs[rpcID] = true
+	if r.closed {
+		r.mu.Unlock()
+		return nil, runtime.ErrSessionClosed
+	}
+	if !r.inTurn {
+		r.mu.Unlock()
+		return &runtime.SendResult{
+			MessageID:   in.ClientMsgID,
+			Disposition: runtime.DispositionNotThisTurn,
+		}, nil
+	}
+	r.rpcIDSeq++
+	rpcID := r.rpcIDSeq
+	r.steerPromptRPCIDs = append(r.steerPromptRPCIDs, rpcID)
 	r.mu.Unlock()
+
 	raw, err := marshalRequest(rpcID, "session/prompt", map[string]any{
 		"sessionId": r.nativeSessionID(),
 		"prompt":    blocks,
 	})
 	if err != nil {
+		r.removeSteerRPCID(rpcID)
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, raw); err != nil {
+		r.removeSteerRPCID(rpcID)
 		return nil, err
 	}
 	return &runtime.SendResult{
@@ -288,9 +295,11 @@ func (f *agyFlavor) HandleToolUpdate(r *acpRunner, _ string, u toolCallPayload) 
 					Status: mapTodoStatus(st.Status),
 				}
 			}
-			r.emit(runtime.TodoUpdatedEvent{
-				EventMeta: r.nextMeta(),
-				Items:     items,
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.TodoUpdatedEvent{
+					EventMeta: m,
+					Items:     items,
+				}
 			})
 		}
 	}

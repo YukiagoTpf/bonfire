@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -608,13 +609,22 @@ func TestGrokFixtureReplayToolsDiffAndNoSpuriousExit(t *testing.T) {
 		return ok
 	})
 
-	var completedCount, diffCount, deltaCount int
+	var completedCount, diffCount, deltaCount, exitZeroCount int
 	for _, ev := range evs {
 		switch e := ev.(type) {
 		case runtime.ToolCompletedEvent:
 			completedCount++
+			if e.IsError {
+				t.Errorf("unexpected IsError on ToolCompletedEvent %s: %+v", e.ToolUseID, e)
+			}
 			if e.Diff != "" {
 				diffCount++
+			}
+			if e.ExitCode != nil {
+				if *e.ExitCode != 0 {
+					t.Errorf("ToolCompletedEvent %s ExitCode = %d, want 0", e.ToolUseID, *e.ExitCode)
+				}
+				exitZeroCount++
 			}
 		case runtime.ToolOutputDeltaEvent:
 			deltaCount++
@@ -626,7 +636,856 @@ func TestGrokFixtureReplayToolsDiffAndNoSpuriousExit(t *testing.T) {
 	if diffCount < 2 {
 		t.Errorf("expected at least 2 diff ToolCompletedEvents, got %d", diffCount)
 	}
+	if exitZeroCount != 1 {
+		t.Errorf("expected exactly 1 completed bash tool with ExitCode=0, got %d", exitZeroCount)
+	}
 	if deltaCount == 0 {
 		t.Errorf("expected streaming ToolOutputDeltaEvent from Grok Bash tool")
+	}
+}
+
+// --- Review fix regressions (items 1-14) ---
+
+func collectForWindow(ch <-chan runtime.Event, d time.Duration) []runtime.Event {
+	var out []runtime.Event
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				return out
+			}
+			out = append(out, ev)
+		case <-timer.C:
+			return out
+		}
+	}
+}
+
+func TestNoSelfAckAndAttachSplitLine(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-split"}, nil
+	}
+	ad := NewGrokAdapter()
+	r, err := ad.Open(ctx, host, runtime.OpenReq{SessionKey: "s-split", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if tr.AckedSeq() != 0 {
+		t.Fatalf("adapter called Transport.Ack during Open (acked=%d), want 0", tr.AckedSeq())
+	}
+
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "hi"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	// Split a session/request_permission JSON line across two holder frames with Detach/Attach in between.
+	line := `{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"grok-sess-1","toolCall":{"toolCallId":"tc-split","title":"rm"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}` + "\n"
+	half := len(line) / 2
+	seq := tr.PushStdout([]byte(line[:half]))
+
+	deadline := time.Now().Add(2 * time.Second)
+	for r.State().LastSeq < seq && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	st := r.State()
+	if st.LastSeq < seq {
+		t.Fatalf("LastSeq = %d, want >= %d", st.LastSeq, seq)
+	}
+	if tr.AckedSeq() != 0 {
+		t.Fatalf("adapter called Transport.Ack during readLoop (acked=%d), want 0", tr.AckedSeq())
+	}
+
+	_ = tr.Detach()
+	tr2 := tr.ResumeFrom(st.LastSeq)
+	tr2.PushStdout([]byte(line[half:]))
+
+	r2, err := ad.Attach(ctx, host, tr2, st)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer tr2.Detach()
+
+	evs := runtimetest.CollectUntil(t, ctx, r2.Events(), func(ev runtime.Event) bool {
+		ix, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok && ix.Kind == runtime.InteractionPermission
+	})
+	var openedCount int
+	for _, ev := range evs {
+		if ix, ok := ev.(runtime.InteractionOpenedEvent); ok && ix.Kind == runtime.InteractionPermission {
+			openedCount++
+			if ix.ToolUseID != "tc-split" {
+				t.Errorf("unexpected ToolUseID = %q, want tc-split", ix.ToolUseID)
+			}
+		}
+	}
+	if openedCount != 1 {
+		t.Fatalf("expected exactly 1 InteractionOpenedEvent after split-line Attach, got %d", openedCount)
+	}
+	if tr2.AckedSeq() != 0 {
+		t.Fatalf("attached runner called Transport.Ack (acked=%d), want 0", tr2.AckedSeq())
+	}
+}
+
+func TestAgySteerReplaySingleTurnAndErrorIsolation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Replay sanitized Agy 08-busy-steer.jsonl: must stay ONE single turn.
+	t.Run("replay_08_busy_steer", func(t *testing.T) {
+		tr := loadFixtureTransport(t, "agy/08-busy-steer.jsonl")
+		host := runtimetest.NewFakeHost(t)
+		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+			return runtime.SpawnResult{Transport: tr, HolderID: "h-agy-steer-replay"}, nil
+		}
+		r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{
+			SessionKey: "s-steer",
+			Cwd:        "/home/me/proj",
+			Options:    runtime.SessionOptions{Model: "gemini-3.8-flash"},
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer tr.Detach()
+
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "first", ClientMsgID: "c1"}); err != nil {
+			t.Fatalf("Send(first): %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		res, err := r.Send(ctx, runtime.TurnInput{Text: "steer", When: runtime.WhenSteer, ClientMsgID: "c2"})
+		if err != nil || res.Disposition != runtime.DispositionSteered {
+			t.Fatalf("Send(steer) = (%+v, %v)", res, err)
+		}
+
+		evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.TurnEndedEvent)
+			return ok
+		})
+		// Drain briefly to ensure no spurious follow-up turns appear.
+		evs = append(evs, collectForWindow(r.Events(), 150*time.Millisecond)...)
+
+		var starts, ends, tools int
+		var sawSteerOK bool
+		for _, ev := range evs {
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				starts++
+				if e.AgentInitiated {
+					t.Errorf("unexpected agent-initiated TurnStartedEvent during steer: %+v", e)
+				}
+			case runtime.TurnEndedEvent:
+				ends++
+				if e.Status != runtime.TurnCompleted {
+					t.Errorf("TurnEndedEvent status = %q, want completed", e.Status)
+				}
+			case runtime.ToolCompletedEvent:
+				tools++
+			case runtime.MessageEvent:
+				if strings.Contains(e.Text, "DONE1") && strings.Contains(e.Text, "STEER_OK") {
+					sawSteerOK = true
+				}
+			}
+		}
+		if starts != 1 || ends != 1 {
+			t.Fatalf("expected exactly 1 turn (starts=%d ends=%d)", starts, ends)
+		}
+		if tools != 1 || !sawSteerOK {
+			t.Errorf("expected 1 completed tool and DONE1+STEER_OK message (tools=%d sawSteerOK=%v)", tools, sawSteerOK)
+		}
+	})
+
+	// 2. Steer RPC error must NOT fail the running main turn; idle WhenSteer/WhenAfterTurn -> DispositionNotThisTurn.
+	t.Run("steer_error_isolation_and_idle_not_this_turn", func(t *testing.T) {
+		tr := handshakeEntries(agyInitResp, agyNewResp)
+		host := runtimetest.NewFakeHost(t)
+		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+			return runtime.SpawnResult{Transport: tr, HolderID: "h-agy-iso"}, nil
+		}
+		r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-iso", Cwd: "/home/me/proj"})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer tr.Detach()
+
+		// Idle steer must return DispositionNotThisTurn without writing anything.
+		tr.ResetWrites()
+		idleRes, err := r.Send(ctx, runtime.TurnInput{Text: "late steer", When: runtime.WhenSteer, ClientMsgID: "c-idle"})
+		if err != nil || idleRes.Disposition != runtime.DispositionNotThisTurn {
+			t.Fatalf("idle WhenSteer = (%+v, %v), want DispositionNotThisTurn", idleRes, err)
+		}
+		if len(tr.Writes()) != 0 {
+			t.Fatalf("idle WhenSteer wrote %d frames, want 0", len(tr.Writes()))
+		}
+
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
+			t.Fatalf("Send(main): %v", err)
+		}
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "bad steer", When: runtime.WhenSteer, ClientMsgID: "c2"}); err != nil {
+			t.Fatalf("Send(steer): %v", err)
+		}
+		// Steer RPC (id=4) fails, while primary prompt (id=3) succeeds later.
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"steer rejected"}}`)
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"main ok"}}}}`)
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"usage_update","used":500,"size":1048576}}}`)
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+
+		evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.TurnEndedEvent)
+			return ok
+		})
+		var sawNotice bool
+		var endStatus runtime.TurnStatus
+		for _, ev := range evs {
+			switch e := ev.(type) {
+			case runtime.NoticeEvent:
+				if e.IsError && strings.Contains(e.Text, "steer rejected") {
+					sawNotice = true
+				}
+			case runtime.TurnEndedEvent:
+				endStatus = e.Status
+			}
+		}
+		if !sawNotice {
+			t.Errorf("expected error NoticeEvent for failed steer RPC")
+		}
+		if endStatus != runtime.TurnCompleted {
+			t.Errorf("main turn ended with %q after steer error, want completed", endStatus)
+		}
+	})
+}
+
+func TestEmitAfterCloseNoPanicAndWatchdogNoRace(t *testing.T) {
+	for i := 0; i < 40; i++ {
+		func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			tr := handshakeEntries(grokInitResp, grokNewResp)
+			host := runtimetest.NewFakeHost(t)
+			host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+				return runtime.SpawnResult{Transport: tr, HolderID: fmt.Sprintf("h-close-%d", i)}, nil
+			}
+			r, err := NewGrokAdapter(WithWatchdogTimeout(10*time.Millisecond)).Open(ctx, host, runtime.OpenReq{
+				SessionKey: "s-close",
+				Cwd:        "/home/me/proj",
+			})
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			closed := make(chan struct{})
+			go func() {
+				for range r.Events() {
+				}
+				close(closed)
+			}()
+			tr.SetOnWrite(func(p []byte, rt *runtimetest.ReplayTransport) {
+				if strings.Contains(string(p), `"session/prompt"`) {
+					rt.PushExit(1, "crash")
+					<-closed
+				}
+			})
+			_, _ = r.Send(ctx, runtime.TurnInput{Text: "hi"})
+			<-closed
+		}()
+	}
+}
+
+func TestSessionLoadLargeReplayNoDeadlockAndCoalesced(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	initResp := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}`
+	entries := []runtimetest.RecordingEntry{
+		{Dir: "out", Line: `{"method":"initialize"}`},
+		{Dir: "in", Line: initResp},
+		{Dir: "out", Line: `{"method":"session/load"}`},
+	}
+	for i := 0; i < 300; i++ {
+		entries = append(entries, runtimetest.RecordingEntry{
+			Dir:  "in",
+			Line: fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"w%d "}}}}`, i),
+		})
+	}
+	entries = append(entries, runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{}}`})
+
+	tr := runtimetest.NewReplayTransport(entries...)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-load-big"}, nil
+	}
+
+	r, err := NewGenericAdapter("").Open(ctx, host, runtime.OpenReq{
+		SessionKey:     "s-load",
+		Cwd:            "/home/me/proj",
+		ResumeNativeID: "old",
+		Launcher:       runtime.LauncherConfig{Command: []string{"my-acp"}},
+	})
+	if err != nil {
+		t.Fatalf("Open(session/load 300 chunks): %v", err)
+	}
+	defer tr.Detach()
+
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		m, ok := ev.(runtime.MessageEvent)
+		return ok && m.Role == runtime.RoleAssistant
+	})
+	var msgCount int
+	var gotText string
+	for _, ev := range evs {
+		if m, ok := ev.(runtime.MessageEvent); ok && m.Role == runtime.RoleAssistant {
+			msgCount++
+			gotText = m.Text
+		}
+	}
+	if msgCount != 1 {
+		t.Fatalf("expected 300 contiguous replay chunks coalesced into 1 MessageEvent, got %d", msgCount)
+	}
+	if !strings.HasPrefix(gotText, "w0 w1 ") || !strings.Contains(gotText, "w299") {
+		t.Errorf("coalesced replay text missing bounds: len=%d", len(gotText))
+	}
+}
+
+func TestGrokQueueAndInterjectReplaysNoGhostQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Replay grok/09-busy-queue.jsonl: no ghost queue for Turn 1; Turn 2 opens with TriggerQueuedMessage + Prompt.
+	t.Run("replay_09_busy_queue", func(t *testing.T) {
+		tr := loadFixtureTransport(t, "grok/09-busy-queue.jsonl")
+		host := runtimetest.NewFakeHost(t)
+		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+			return runtime.SpawnResult{Transport: tr, HolderID: "h-gq"}, nil
+		}
+		r, err := NewGrokAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-gq", Cwd: "/home/me/proj"})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer tr.Detach()
+
+		// Idle WhenAfterTurn must return DispositionNotThisTurn without writing.
+		tr.ResetWrites()
+		if idleRes, err := r.Send(ctx, runtime.TurnInput{Text: "idle q", When: runtime.WhenAfterTurn}); err != nil || idleRes.Disposition != runtime.DispositionNotThisTurn {
+			t.Fatalf("idle WhenAfterTurn = (%+v, %v), want DispositionNotThisTurn", idleRes, err)
+		}
+		if len(tr.Writes()) != 0 {
+			t.Fatalf("idle WhenAfterTurn wrote bytes")
+		}
+
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "first", ClientMsgID: "c1"}); err != nil {
+			t.Fatalf("Send(first): %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		qRes, err := r.Send(ctx, runtime.TurnInput{Text: "second", When: runtime.WhenAfterTurn, ClientMsgID: "c2"})
+		if err != nil || qRes.Disposition != runtime.DispositionQueued || qRes.MessageID != "c2" {
+			t.Fatalf("Send(WhenAfterTurn) = (%+v, %v)", qRes, err)
+		}
+
+		var evs []runtime.Event
+		var endCount int
+		for endCount < 2 {
+			chunk := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+				_, ok := ev.(runtime.TurnEndedEvent)
+				return ok
+			})
+			evs = append(evs, chunk...)
+			endCount++
+		}
+		evs = append(evs, collectForWindow(r.Events(), 150*time.Millisecond)...)
+
+		var starts []runtime.TurnStartedEvent
+		var queues []runtime.QueueEvent
+		for _, ev := range evs {
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				starts = append(starts, e)
+			case runtime.QueueEvent:
+				queues = append(queues, e)
+			}
+		}
+		if len(starts) != 2 {
+			t.Fatalf("expected 2 TurnStartedEvents, got %d: %+v", len(starts), starts)
+		}
+		if starts[0].Trigger != runtime.TriggerUser || starts[0].AgentInitiated {
+			t.Errorf("turn 1 start = %+v, want user non-agent-initiated", starts[0])
+		}
+		if starts[1].Trigger != runtime.TriggerQueuedMessage || !starts[1].AgentInitiated || starts[1].Prompt == "" {
+			t.Errorf("turn 2 start = %+v, want TriggerQueuedMessage agentInitiated with prompt", starts[1])
+		}
+		// Expect exact lifecycle for queued item c2: queued -> started -> completed (NO ghost for turn 1!).
+		if len(queues) != 3 {
+			t.Fatalf("expected 3 QueueEvents (queued, started, completed), got %d: %+v", len(queues), queues)
+		}
+		if queues[0].State != runtime.QueueQueued || queues[1].State != runtime.QueueStarted || queues[2].State != runtime.QueueCompleted {
+			t.Errorf("unexpected QueueEvent state sequence: %+v", queues)
+		}
+		for i, qe := range queues {
+			if qe.ClientMsgID != qRes.MessageID {
+				t.Errorf("QueueEvent[%d].ClientMsgID = %q, want %q", i, qe.ClientMsgID, qRes.MessageID)
+			}
+		}
+	})
+
+	// 2. Replay grok/10-busy-interject.jsonl: single turn, zero ghost QueueEvents, interjection message preserved.
+	t.Run("replay_10_busy_interject", func(t *testing.T) {
+		tr := loadFixtureTransport(t, "grok/10-busy-interject.jsonl")
+		host := runtimetest.NewFakeHost(t)
+		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+			return runtime.SpawnResult{Transport: tr, HolderID: "h-gi"}, nil
+		}
+		r, err := NewGrokAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-gi", Cwd: "/home/me/proj"})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer tr.Detach()
+
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "first", ClientMsgID: "c1"}); err != nil {
+			t.Fatalf("Send(first): %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "steer", When: runtime.WhenSteer, ClientMsgID: "c2"}); err != nil {
+			t.Fatalf("Send(WhenSteer): %v", err)
+		}
+		evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.TurnEndedEvent)
+			return ok
+		})
+		evs = append(evs, collectForWindow(r.Events(), 100*time.Millisecond)...)
+
+		var starts, ends, queueCount int
+		var sawInterjection bool
+		for _, ev := range evs {
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				starts++
+			case runtime.TurnEndedEvent:
+				ends++
+			case runtime.QueueEvent:
+				queueCount++
+			case runtime.MessageEvent:
+				if e.Role == runtime.RoleUser && e.Interjection {
+					sawInterjection = true
+				}
+			}
+		}
+		if starts != 1 || ends != 1 || queueCount != 0 || !sawInterjection {
+			t.Fatalf("10-busy-interject mismatch: starts=%d ends=%d queues=%d interjection=%v", starts, ends, queueCount, sawInterjection)
+		}
+	})
+}
+
+func TestTurnStartedPrecedesTurnEndedOnFastError(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-order"}, nil
+	}
+	r, err := NewGrokAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-ord", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer tr.Detach()
+
+	tr.SetOnWrite(func(p []byte, rt *runtimetest.ReplayTransport) {
+		if strings.Contains(string(p), `"session/prompt"`) {
+			rt.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"boom"}}`)
+			time.Sleep(40 * time.Millisecond)
+		}
+	})
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "hi"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.TurnEndedEvent)
+		return ok
+	})
+
+	var startIdx, endIdx = -1, -1
+	var prevSeq uint64
+	for i, ev := range evs {
+		seq := ev.Meta().Seq
+		if seq <= prevSeq {
+			t.Fatalf("non-monotonic Seq at index %d: %d <= %d", i, seq, prevSeq)
+		}
+		prevSeq = seq
+		switch ev.(type) {
+		case runtime.TurnStartedEvent:
+			startIdx = i
+		case runtime.TurnEndedEvent:
+			endIdx = i
+		}
+	}
+	if startIdx < 0 || endIdx < 0 || startIdx >= endIdx {
+		t.Fatalf("TurnStarted (%d) must strictly precede TurnEnded (%d)", startIdx, endIdx)
+	}
+}
+
+func TestHonestCapsAndGenericListSessionsParity(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	host := runtimetest.NewFakeHost(t)
+	// Even if a generic agent advertises list/loadSession, Runner.Caps().Import and
+	// ReadNativeHistory must remain false to match Adapter.ListSessions/ReadHistory returning ErrUnsupported.
+	initWithList := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"load":{},"resume":{},"fork":{}}}}}`
+	tr := handshakeEntries(initWithList, genNewResp)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-honest"}, nil
+	}
+	ad := NewGenericAdapter("acp")
+	r, err := ad.Open(ctx, host, runtime.OpenReq{
+		SessionKey: "s-honest",
+		Cwd:        "/home/me/proj",
+		Launcher:   runtime.LauncherConfig{Command: []string{"my-acp"}},
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer tr.Detach()
+
+	if r.Caps().Import || r.Caps().ReadNativeHistory || r.Caps().Fork {
+		t.Fatalf("generic Runner.Caps() dishonest: Import=%v ReadNativeHistory=%v Fork=%v", r.Caps().Import, r.Caps().ReadNativeHistory, r.Caps().Fork)
+	}
+	if _, err := ad.ListSessions(ctx, host, runtime.SessionFilter{}); !errors.Is(err, runtime.ErrUnsupported) {
+		t.Errorf("generic ListSessions err = %v, want ErrUnsupported", err)
+	}
+	if _, err := NewAgyAdapter().ListSessions(ctx, host, runtime.SessionFilter{}); !errors.Is(err, runtime.ErrUnsupported) {
+		t.Errorf("agy ListSessions err = %v, want ErrUnsupported", err)
+	}
+	if _, err := NewGrokAdapter().ListSessions(ctx, host, runtime.SessionFilter{}); !errors.Is(err, runtime.ErrUnsupported) {
+		t.Errorf("grok ListSessions err = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestGrokBgCmdReplayNoReopenAndWakeTurn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tr := loadFixtureTransport(t, "grok/12-bg-cmd.jsonl")
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-gbg"}, nil
+	}
+	r, err := NewGrokAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-gbg", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer tr.Detach()
+
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "bg", ClientMsgID: "c1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	var evs []runtime.Event
+	for ends := 0; ends < 2; {
+		chunk := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.TurnEndedEvent)
+			return ok
+		})
+		evs = append(evs, chunk...)
+		ends++
+	}
+	evs = append(evs, collectForWindow(r.Events(), 150*time.Millisecond)...)
+
+	bgToolID := "call-78e4feea-4726-41d3-906d-d7d9c315b63e-0"
+	var bgStarts, bgCompletes int
+	var sawBgWakeTurn, sawBgSummary bool
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.ToolStartedEvent:
+			if e.ToolUseID == bgToolID {
+				bgStarts++
+			}
+		case runtime.ToolCompletedEvent:
+			if e.ToolUseID == bgToolID {
+				bgCompletes++
+				if e.IsError {
+					t.Errorf("background launch tool %s misreported as error: %+v", bgToolID, e)
+				}
+				if e.StartedBackgroundTaskID == "" {
+					t.Errorf("expected StartedBackgroundTaskID on %s ToolCompletedEvent", bgToolID)
+				}
+			}
+		case runtime.TurnStartedEvent:
+			if e.AgentInitiated && e.Trigger == runtime.TriggerBackgroundWake {
+				sawBgWakeTurn = true
+			}
+		case runtime.BackgroundTaskEvent:
+			if strings.Contains(e.Task.Summary, "GROK_BG_DONE") {
+				sawBgSummary = true
+			}
+		}
+	}
+	if bgStarts != 1 || bgCompletes != 1 {
+		t.Fatalf("background tool %s should start once and complete once, got starts=%d completes=%d", bgToolID, bgStarts, bgCompletes)
+	}
+	if !sawBgWakeTurn {
+		t.Errorf("expected second turn with TriggerBackgroundWake")
+	}
+	if !sawBgSummary {
+		t.Errorf("expected late tool_call_update output routed to BackgroundTask.Summary")
+	}
+}
+
+type failFirstWriteTransport struct {
+	runtime.Transport
+	failNext bool
+}
+
+func (f *failFirstWriteTransport) Write(ctx context.Context, p []byte) error {
+	if f.failNext {
+		f.failNext = false
+		return errors.New("injected write failure")
+	}
+	return f.Transport.Write(ctx, p)
+}
+
+func TestRespondWriteFailureRollbackAndInterruptCancelsPermission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Respond write failure rolls back so caller can retry cleanly.
+	t.Run("respond_rollback_on_write_error", func(t *testing.T) {
+		base := handshakeEntries(agyInitResp, agyNewResp,
+			runtimetest.RecordingEntry{T: 10, Dir: "in", Line: `{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"agy-sess-1","toolCall":{"toolCallId":"call-rb","name":"run_command","title":"echo hi"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}`},
+		)
+		ft := &failFirstWriteTransport{Transport: base}
+		host := runtimetest.NewFakeHost(t)
+		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+			return runtime.SpawnResult{Transport: ft, HolderID: "h-rb"}, nil
+		}
+		r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-rb", Cwd: "/home/me/proj"})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer base.Detach()
+
+		evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.InteractionOpenedEvent)
+			return ok
+		})
+		ix := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+
+		ft.failNext = true
+		if err := r.Respond(ctx, ix.ID, runtime.Resolution{
+			Kind:       runtime.InteractionPermission,
+			Permission: &runtime.PermissionDecision{OptionID: "allow"},
+		}); err == nil {
+			t.Fatalf("expected error on injected write failure")
+		}
+		// Retry must succeed because state was rolled back.
+		if err := r.Respond(ctx, ix.ID, runtime.Resolution{
+			Kind:       runtime.InteractionPermission,
+			Permission: &runtime.PermissionDecision{OptionID: "allow"},
+		}); err != nil {
+			t.Fatalf("retry Respond after rollback failed: %v", err)
+		}
+		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			ic, ok := ev.(runtime.InteractionClosedEvent)
+			return ok && ic.ID == ix.ID && ic.Reason == runtime.IxResolved
+		})
+	})
+
+	// 2. Interrupt cancels pending request_permission with {"outcome":"cancelled"} before session/cancel.
+	t.Run("interrupt_cancels_pending_permission", func(t *testing.T) {
+		tr := handshakeEntries(agyInitResp, agyNewResp,
+			runtimetest.RecordingEntry{T: 10, Dir: "out", Line: `{"method":"session/prompt"}`},
+			runtimetest.RecordingEntry{T: 11, Dir: "in", Line: `{"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"sessionId":"agy-sess-1","toolCall":{"toolCallId":"call-ic","name":"run_command","title":"sleep 9"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}`},
+		)
+		host := runtimetest.NewFakeHost(t)
+		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+			return runtime.SpawnResult{Transport: tr, HolderID: "h-ic"}, nil
+		}
+		r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-ic", Cwd: "/home/me/proj"})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer tr.Detach()
+
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "run"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.InteractionOpenedEvent)
+			return ok
+		})
+		ix := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+
+		tr.ResetWrites()
+		if _, err := r.Interrupt(ctx); err != nil {
+			t.Fatalf("Interrupt: %v", err)
+		}
+		writes := tr.WriteLines()
+		joined := strings.Join(writes, "\n")
+		if !strings.Contains(joined, `"outcome":"cancelled"`) {
+			t.Fatalf("Interrupt must reply cancelled to pending permission, got writes: %v", writes)
+		}
+		if !strings.Contains(joined, `"method":"session/cancel"`) {
+			t.Fatalf("Interrupt missing session/cancel notification, got writes: %v", writes)
+		}
+		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			ic, ok := ev.(runtime.InteractionClosedEvent)
+			return ok && ic.ID == ix.ID && ic.Reason == runtime.IxCancelled
+		})
+	})
+}
+
+func TestFramesClosedWithoutStreamExitStillEmitsSessionClosed(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tr := handshakeEntries(agyInitResp, agyNewResp)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-eof"}, nil
+	}
+	r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-eof", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	// Detach closes Frames() without sending StreamExit.
+	_ = tr.Detach()
+
+	var lastEv runtime.Event
+	for ev := range r.Events() {
+		lastEv = ev
+	}
+	if _, ok := lastEv.(runtime.SessionClosedEvent); !ok {
+		t.Fatalf("final event before Events() close = %T, want SessionClosedEvent", lastEv)
+	}
+}
+
+func TestGrokQuestionByIDAndCombinedTextAndSubagentAttribution(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-qsub"}, nil
+	}
+	r, err := NewGrokAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-qsub", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer tr.Detach()
+
+	// Register subagent child session -> parent tool mapping.
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"grok-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"call-sub1","title":"spawn_subagent","_meta":{"x.ai/tool":{"name":"spawn_subagent","kind":"other"}}}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"grok-sess-1","update":{"sessionUpdate":"subagent_spawned","subagent_id":"child-sess-9","tool_call_id":"call-sub1"}}}`)
+	// Child subagent asks a question.
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":11,"method":"_x.ai/ask_user_question","params":{"sessionId":"child-sess-9","toolCallId":"call-ask9","questions":[{"id":"q-lang","question":"Which language?","options":[{"label":"Go"},{"label":"Rust"}]}]}}`)
+
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		ix, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok && ix.Kind == runtime.InteractionQuestion
+	})
+	opened := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+	if opened.ChildSessionID != "child-sess-9" || opened.ParentToolUseID != "call-sub1" {
+		t.Fatalf("question lost subagent attribution: child=%q parent=%q", opened.ChildSessionID, opened.ParentToolUseID)
+	}
+
+	// Answer using ONLY QuestionID (empty Question) AND both Selected + Text.
+	tr.ResetWrites()
+	if err := r.Respond(ctx, opened.ID, runtime.Resolution{
+		Kind: runtime.InteractionQuestion,
+		Answers: []runtime.QuestionAnswer{{
+			QuestionID: "q-lang",
+			Selected:   []string{"Go"},
+			Text:       "prefer 1.27",
+		}},
+	}); err != nil {
+		t.Fatalf("Respond(Question): %v", err)
+	}
+	writes := tr.WriteLines()
+	if len(writes) != 1 || !strings.Contains(writes[0], `"Which language?":"Go: prefer 1.27"`) {
+		t.Fatalf("expected QuestionID mapped to question text with Selected+Text preserved, got: %v", writes)
+	}
+}
+
+func TestBoundedHistoryMapsAndUnknownPermissionKind(t *testing.T) {
+	if got := mapPermissionOptionKind("unknown_future_kind"); got == runtime.PermAllowOnce {
+		t.Fatalf("unknown permission kind must NOT default to PermAllowOnce")
+	}
+
+	r := &acpRunner{
+		resolvedIxs: map[string]bool{},
+		closedTools: map[string]bool{},
+	}
+	for i := 0; i < maxBoundedHistory+100; i++ {
+		r.markIxResolvedLocked(fmt.Sprintf("ix-%d", i))
+		r.markToolClosedLocked(fmt.Sprintf("tool-%d", i))
+	}
+	if len(r.resolvedIxs) > maxBoundedHistory || len(r.closedTools) > maxBoundedHistory {
+		t.Fatalf("history maps grew unbounded: resolvedIxs=%d closedTools=%d (max=%d)", len(r.resolvedIxs), len(r.closedTools), maxBoundedHistory)
+	}
+}
+
+func TestPendingInteractionSurvivesAttachAndReemits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ad := NewGrokAdapter()
+	tr := handshakeEntries(grokInitResp, grokNewResp,
+		runtimetest.RecordingEntry{T: 10, Dir: "in", Line: `{"jsonrpc":"2.0","id":42,"method":"_x.ai/ask_user_question","params":{"sessionId":"grok-sess-1","toolCallId":"call-survive","questions":[{"id":"q1","question":"Keep going?","options":[{"label":"Yes"},{"label":"No"}]}]}}`},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-survive"}, nil
+	}
+	r1, err := ad.Open(ctx, host, runtime.OpenReq{SessionKey: "s-survive", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	evs1 := runtimetest.CollectUntil(t, ctx, r1.Events(), func(ev runtime.Event) bool {
+		ix, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok && ix.Kind == runtime.InteractionQuestion
+	})
+	opened1 := evs1[len(evs1)-1].(runtime.InteractionOpenedEvent)
+
+	// Snapshot state, detach, and attach without answering yet.
+	st := r1.State()
+	_ = tr.Detach()
+	tr2 := tr.ResumeFrom(st.LastSeq)
+
+	r2, err := ad.Attach(ctx, host, tr2, st)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer tr2.Detach()
+
+	// Attached runner must re-emit InteractionOpenedEvent with the exact same deterministic ID.
+	evs2 := runtimetest.CollectUntil(t, ctx, r2.Events(), func(ev runtime.Event) bool {
+		ix, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok && ix.Kind == runtime.InteractionQuestion
+	})
+	opened2 := evs2[len(evs2)-1].(runtime.InteractionOpenedEvent)
+	if opened2.ID != opened1.ID {
+		t.Fatalf("re-emitted Interaction ID = %q, want %q", opened2.ID, opened1.ID)
+	}
+	if len(opened2.Questions) != 1 || opened2.Questions[0].Question != "Keep going?" {
+		t.Fatalf("re-emitted Questions lost payload: %+v", opened2.Questions)
+	}
+
+	// Answering via r2 using only QuestionID must succeed and write RPC id=42 with mapped question text.
+	tr2.ResetWrites()
+	if err := r2.Respond(ctx, opened2.ID, runtime.Resolution{
+		Kind:    runtime.InteractionQuestion,
+		Answers: []runtime.QuestionAnswer{{QuestionID: "q1", Selected: []string{"Yes"}}},
+	}); err != nil {
+		t.Fatalf("Respond after Attach failed: %v", err)
+	}
+	writes := tr2.WriteLines()
+	if len(writes) != 1 || !strings.Contains(writes[0], `"id":42`) || !strings.Contains(writes[0], `"Keep going?":"Yes"`) {
+		t.Fatalf("unexpected Respond write after Attach: %v", writes)
 	}
 }

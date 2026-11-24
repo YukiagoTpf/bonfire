@@ -41,8 +41,8 @@ func (f *grokFlavor) DefaultCommand() []string {
 func (f *grokFlavor) StaticCaps() runtime.Caps {
 	return runtime.Caps{
 		Resume:               true,
-		Import:               true,
-		ReadNativeHistory:    true,
+		Import:               false, // pending Host.Exec for one-shot session/list
+		ReadNativeHistory:    false, // pending Host.Exec for one-shot session/load
 		Fork:                 false,
 		ForkFromTurn:         false,
 		IdleRelease:          true,
@@ -170,10 +170,10 @@ func (f *grokFlavor) RefineCaps(base runtime.Caps, initRes initResult, _ session
 	}
 	sc := initRes.AgentCapabilities.sessionCaps()
 	if sc != nil {
-		caps.Import = sc.List != nil
 		caps.Resume = sc.Resume != nil || initRes.AgentCapabilities.canLoad()
-		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
 	}
+	caps.Import = false
+	caps.ReadNativeHistory = false
 	caps.Fork = false
 	caps.AppendSystemPrompt = false
 	return caps
@@ -259,14 +259,6 @@ func (f *grokFlavor) PassiveCommands(ctx context.Context, host runtime.Host, sco
 	return cmds, nil
 }
 
-func (f *grokFlavor) ListSessions(_ context.Context, _ runtime.Host, _ runtime.SessionFilter) ([]runtime.NativeSession, error) {
-	return nil, nil
-}
-
-func (f *grokFlavor) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, _ string) (*runtime.HistoryBatch, error) {
-	return &runtime.HistoryBatch{HistoryID: historyID}, nil
-}
-
 // ValidateTurnInput enforces Grok's image size minimum (>= 8x8 and >= 512 total pixels)
 // before sending so small images are never silently dropped (A-ACP-8).
 func (f *grokFlavor) ValidateTurnInput(in runtime.TurnInput, host runtime.Host, sessionID string) error {
@@ -296,18 +288,33 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 	if len(in.Attachments) > 0 {
 		return nil, runtime.ErrUnsupported
 	}
-	rpcID := r.nextRPCID()
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, runtime.ErrSessionClosed
+	}
+	if !r.inTurn {
+		r.mu.Unlock()
+		return &runtime.SendResult{
+			MessageID:   in.ClientMsgID,
+			Disposition: runtime.DispositionNotThisTurn,
+		}, nil
+	}
+	r.rpcIDSeq++
+	rpcID := r.rpcIDSeq
 	r.ignoredRPCIDs[rpcID] = true
 	r.mu.Unlock()
+
 	raw, err := marshalRequest(rpcID, "_x.ai/interject", map[string]any{
 		"sessionId": r.nativeSessionID(),
 		"text":      in.Text,
 	})
 	if err != nil {
+		r.removeIgnoredRPCID(rpcID)
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, raw); err != nil {
+		r.removeIgnoredRPCID(rpcID)
 		return nil, err
 	}
 	return &runtime.SendResult{
@@ -318,22 +325,46 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 
 func (f *grokFlavor) SendAfterTurn(r *acpRunner, ctx context.Context, in runtime.TurnInput, blocks []any) (*runtime.SendResult, error) {
 	// Sending another session/prompt while busy queues it in Grok (A-ACP-6).
-	rpcID := r.nextRPCID()
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, runtime.ErrSessionClosed
+	}
+	if !r.inTurn {
+		r.mu.Unlock()
+		return &runtime.SendResult{
+			MessageID:   in.ClientMsgID,
+			Disposition: runtime.DispositionNotThisTurn,
+		}, nil
+	}
+	r.rpcIDSeq++
+	rpcID := r.rpcIDSeq
+	clientID := in.ClientMsgID
+	if clientID == "" {
+		clientID = fmt.Sprintf("q-%d", rpcID)
+	}
+	r.pendingQueuedSends = append(r.pendingQueuedSends, pendingQueuedSend{
+		RPCID:       rpcID,
+		ClientMsgID: clientID,
+		Text:        in.Text,
+	})
 	r.queuedPromptRPCIDs[rpcID] = true
 	r.mu.Unlock()
+
 	raw, err := marshalRequest(rpcID, "session/prompt", map[string]any{
 		"sessionId": r.nativeSessionID(),
 		"prompt":    blocks,
 	})
 	if err != nil {
+		r.removePendingQueuedSend(rpcID)
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, raw); err != nil {
+		r.removePendingQueuedSend(rpcID)
 		return nil, err
 	}
 	return &runtime.SendResult{
-		MessageID:   in.ClientMsgID,
+		MessageID:   clientID,
 		Disposition: runtime.DispositionQueued,
 	}, nil
 }
@@ -369,11 +400,13 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 			return false
 		}
 		qs := make([]runtime.Question, len(p.Questions))
+		qTexts := make(map[string]string, len(p.Questions))
 		for i, q := range p.Questions {
 			qid := q.ID
 			if qid == "" {
 				qid = fmt.Sprintf("q%d", i+1)
 			}
+			qTexts[qid] = q.Question
 			opts := make([]runtime.QuestionOption, len(q.Options))
 			for j, o := range q.Options {
 				opts[j] = runtime.QuestionOption{
@@ -398,25 +431,32 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 			nativeKey = "ask:" + nativeKey
 		}
 		ixID := runtime.InteractionID(r.ref.SessionID(), r.holderID, nativeKey)
-		r.registerInteraction(pendingInteraction{
-			ID:        ixID,
-			RPCID:     json.RawMessage(bytes.TrimSpace(id)),
-			Kind:      runtime.InteractionQuestion,
-			ToolUseID: p.ToolCallID,
-			NativeKey: nativeKey,
-		})
 		title := "Question"
 		if len(qs) > 0 && qs[0].Question != "" {
 			title = qs[0].Question
 		}
-		r.emit(runtime.InteractionOpenedEvent{
-			EventMeta:       r.nextMeta(),
+		opened := runtime.InteractionOpenedEvent{
 			ID:              ixID,
 			NativeRequestID: nativeKey,
 			ToolUseID:       p.ToolCallID,
 			Kind:            runtime.InteractionQuestion,
 			Title:           title,
 			Questions:       qs,
+		}
+		r.registerInteraction(pendingInteraction{
+			ID:            ixID,
+			RPCID:         json.RawMessage(bytes.TrimSpace(id)),
+			Kind:          runtime.InteractionQuestion,
+			ToolUseID:     p.ToolCallID,
+			NativeKey:     nativeKey,
+			SessionID:     p.SessionID,
+			QuestionTexts: qTexts,
+			Opened:        opened,
+		})
+		r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+			ev := opened
+			ev.EventMeta = m
+			return ev
 		})
 		return true
 
@@ -436,15 +476,7 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 			nativeKey = "plan:" + nativeKey
 		}
 		ixID := runtime.InteractionID(r.ref.SessionID(), r.holderID, nativeKey)
-		r.registerInteraction(pendingInteraction{
-			ID:        ixID,
-			RPCID:     json.RawMessage(bytes.TrimSpace(id)),
-			Kind:      runtime.InteractionPlan,
-			ToolUseID: p.ToolCallID,
-			NativeKey: nativeKey,
-		})
-		r.emit(runtime.InteractionOpenedEvent{
-			EventMeta:       r.nextMeta(),
+		opened := runtime.InteractionOpenedEvent{
 			ID:              ixID,
 			NativeRequestID: nativeKey,
 			ToolUseID:       p.ToolCallID,
@@ -454,6 +486,20 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 				Markdown:        p.PlanContent,
 				AllowModeSwitch: false,
 			},
+		}
+		r.registerInteraction(pendingInteraction{
+			ID:        ixID,
+			RPCID:     json.RawMessage(bytes.TrimSpace(id)),
+			Kind:      runtime.InteractionPlan,
+			ToolUseID: p.ToolCallID,
+			NativeKey: nativeKey,
+			SessionID: p.SessionID,
+			Opened:    opened,
+		})
+		r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+			ev := opened
+			ev.EventMeta = m
+			return ev
 		})
 		return true
 	}
@@ -466,14 +512,20 @@ func (f *grokFlavor) RespondInteraction(_ *acpRunner, _ context.Context, ix pend
 		answers := make(map[string]string, len(res.Answers))
 		for _, a := range res.Answers {
 			key := a.Question
+			if key == "" && ix.QuestionTexts != nil {
+				key = ix.QuestionTexts[a.QuestionID]
+			}
 			if key == "" {
 				key = a.QuestionID
 			}
-			val := a.Text
+			var parts []string
 			if len(a.Selected) > 0 {
-				val = strings.Join(a.Selected, ", ")
+				parts = append(parts, strings.Join(a.Selected, ", "))
 			}
-			answers[key] = val
+			if strings.TrimSpace(a.Text) != "" {
+				parts = append(parts, a.Text)
+			}
+			answers[key] = strings.Join(parts, ": ")
 		}
 		raw, err := marshalResponse(ix.RPCID, map[string]any{
 			"outcome": "accepted",
@@ -504,6 +556,19 @@ func (f *grokFlavor) RespondInteraction(_ *acpRunner, _ context.Context, ix pend
 		return true, raw, err
 	}
 	return false, nil, nil
+}
+
+func (f *grokFlavor) CancelInteraction(ix pendingInteraction) ([]byte, bool) {
+	switch ix.Kind {
+	case runtime.InteractionPlan:
+		b, err := marshalResponse(ix.RPCID, map[string]any{"outcome": "abandoned"}, nil)
+		return b, err == nil
+	case runtime.InteractionQuestion:
+		b, err := marshalResponse(ix.RPCID, map[string]any{"outcome": "cancelled"}, nil)
+		return b, err == nil
+	default:
+		return f.baseFlavor.CancelInteraction(ix)
+	}
 }
 
 // Explicit known-noise tables for Grok (Rule 1, R6).
@@ -563,9 +628,11 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 				}
 				servers[i] = runtime.McpServerStatus{Name: s.Name, Status: st, Error: s.Error}
 			}
-			r.emit(runtime.SessionMetaEvent{
-				EventMeta:  r.nextMeta(),
-				McpServers: servers,
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.SessionMetaEvent{
+					EventMeta:  m,
+					McpServers: servers,
+				}
 			})
 		}
 		return true
@@ -606,12 +673,15 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 				}
 				r.mu.Unlock()
 				if changed {
-					r.emit(runtime.SessionMetaEvent{
-						EventMeta:      r.nextMeta(),
-						Title:          s.Title,
-						Model:          s.ModelID,
-						Effort:         s.ReasoningEffort,
-						PermissionMode: mode,
+					title, model, effort, permMode := s.Title, s.ModelID, s.ReasoningEffort, mode
+					r.emit(func(m runtime.EventMeta) runtime.Event {
+						return runtime.SessionMetaEvent{
+							EventMeta:      m,
+							Title:          title,
+							Model:          model,
+							Effort:         effort,
+							PermissionMode: permMode,
+						}
 					})
 				}
 			}
@@ -628,11 +698,13 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 			Text      string `json:"text"`
 		}
 		if json.Unmarshal(params, &p) == nil && p.Text != "" {
-			r.emit(runtime.MessageEvent{
-				EventMeta:    r.nextMetaForSession(p.SessionID),
-				Role:         runtime.RoleUser,
-				Text:         p.Text,
-				Interjection: true,
+			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+				return runtime.MessageEvent{
+					EventMeta:    m,
+					Role:         runtime.RoleUser,
+					Text:         p.Text,
+					Interjection: true,
+				}
 			})
 		}
 		return true
@@ -646,12 +718,12 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		if json.Unmarshal(params, &p) == nil {
 			// Only settle main session turns (never child subagent sessions).
 			if p.SessionID == "" || p.SessionID == r.nativeSessionID() {
-				// If an agent-initiated wake turn is active (no matching client RPC response expected),
-				// settle it here. User RPC turns settle on the session/prompt RPC response.
+				// Only settle turns that do NOT expect a client session/prompt RPC response
+				// (e.g. background task wakes). RPC-backed turns settle on their JSON-RPC reply.
 				r.mu.Lock()
-				agentInit := r.inTurn && r.agentInitiatedTurn
+				noRPCTurn := r.inTurn && !r.turnExpectsRPC
 				r.mu.Unlock()
-				if agentInit {
+				if noRPCTurn {
 					r.settleTurn(mapStopReason(p.StopReason), nil, nil)
 				}
 			}
@@ -685,43 +757,138 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		return
 	}
 
-	// Detect agent-initiated background wake or queued follow-up turn start.
-	if p.RunningPromptID != "" {
-		r.mu.Lock()
-		inTurn := r.inTurn
-		r.mu.Unlock()
-		if !inTurn {
-			trig := runtime.TriggerQueuedMessage
-			taskID := ""
-			if strings.HasPrefix(p.RunningPromptID, "task-completed-") {
-				trig = runtime.TriggerBackgroundWake
-				taskID = strings.TrimPrefix(p.RunningPromptID, "task-completed-")
-			}
-			r.openAgentInitiatedTurn(trig, p.RunningPromptID, taskID, p.RunningText)
+	presentIDs := make(map[string]bool, len(p.Entries))
+	for _, e := range p.Entries {
+		if e.ID != "" {
+			presentIDs[e.ID] = true
 		}
 	}
 
-	// Emit QueueEvent for newly queued entries.
+	var (
+		queuedEvents    []runtime.QueueEvent
+		discardedEvents []runtime.QueueEvent
+		startNow        *pendingNextTurn
+	)
+
 	r.mu.Lock()
-	if r.seenQueueIDs == nil {
-		r.seenQueueIDs = map[string]bool{}
+	if r.trackedQueue == nil {
+		r.trackedQueue = map[string]trackedQueueItem{}
 	}
-	var newEntries []struct{ id, text string }
+
+	// 1. Inspect entries currently in Grok's queue.
+	// Grok briefly emits the just-submitted normal prompt in `entries` with
+	// runningPromptId=="" before moving it to runningPromptId. Skip it so we
+	// never emit a ghost "queued" event for the active turn's own prompt.
 	for _, e := range p.Entries {
-		if e.ID != "" && !r.seenQueueIDs[e.ID] {
-			r.seenQueueIDs[e.ID] = true
-			newEntries = append(newEntries, struct{ id, text string }{e.ID, e.Text})
+		if e.ID == "" {
+			continue
+		}
+		if e.ID == r.activeNativePromptID {
+			continue
+		}
+		if r.inTurn && r.activeNativePromptID == "" && p.RunningPromptID == "" && len(r.pendingQueuedSends) == 0 && len(p.Entries) == 1 {
+			r.activeNativePromptID = e.ID
+			continue
+		}
+		if _, already := r.trackedQueue[e.ID]; already {
+			continue
+		}
+		item := trackedQueueItem{
+			ID:   e.ID,
+			Text: e.Text,
+		}
+		if len(r.pendingQueuedSends) > 0 {
+			ps := r.pendingQueuedSends[0]
+			r.pendingQueuedSends = r.pendingQueuedSends[1:]
+			item.ClientMsgID = ps.ClientMsgID
+			item.RPCID = ps.RPCID
+		}
+		r.trackedQueue[e.ID] = item
+		queuedEvents = append(queuedEvents, runtime.QueueEvent{
+			MessageID:   item.ID,
+			ClientMsgID: item.ClientMsgID,
+			When:        runtime.WhenAfterTurn,
+			State:       runtime.QueueQueued,
+			Text:        item.Text,
+		})
+	}
+
+	// 2. Detect entries that left `entries`.
+	var startedFromQueue *trackedQueueItem
+	for id, item := range r.trackedQueue {
+		if presentIDs[id] {
+			continue
+		}
+		delete(r.trackedQueue, id)
+		if p.RunningPromptID != "" && id == p.RunningPromptID {
+			cp := item
+			startedFromQueue = &cp
+		} else {
+			discardedEvents = append(discardedEvents, runtime.QueueEvent{
+				MessageID:   item.ID,
+				ClientMsgID: item.ClientMsgID,
+				When:        runtime.WhenAfterTurn,
+				State:       runtime.QueueDiscarded,
+				Text:        item.Text,
+			})
+		}
+	}
+
+	// 3. Handle runningPromptId transitions (queued follow-up or background wake).
+	if p.RunningPromptID != "" {
+		switch {
+		case r.inTurn && r.activeNativePromptID == "":
+			// First prompt ID observed for the currently running user turn.
+			r.activeNativePromptID = p.RunningPromptID
+
+		case r.inTurn && p.RunningPromptID == r.activeNativePromptID:
+			// Still running the current turn; nothing to transition.
+
+		default:
+			// New prompt started (either while previous turn is still settling, or while idle).
+			next := &pendingNextTurn{
+				Trigger:  runtime.TriggerQueuedMessage,
+				PromptID: p.RunningPromptID,
+				Text:     p.RunningText,
+			}
+			if startedFromQueue != nil {
+				next.FromQueue = true
+				next.ClientMsgID = startedFromQueue.ClientMsgID
+				next.RPCID = startedFromQueue.RPCID
+				if next.Text == "" {
+					next.Text = startedFromQueue.Text
+				}
+			} else if strings.HasPrefix(p.RunningPromptID, "task-completed-") {
+				next.Trigger = runtime.TriggerBackgroundWake
+				next.TaskID = strings.TrimPrefix(p.RunningPromptID, "task-completed-")
+			}
+			if r.inTurn {
+				// Current turn hasn't settled its RPC response yet; defer opening the
+				// next turn until settleTurn completes so TurnEnded precedes TurnStarted.
+				r.pendingNext = next
+			} else {
+				startNow = next
+			}
 		}
 	}
 	r.mu.Unlock()
-	for _, e := range newEntries {
-		r.emit(runtime.QueueEvent{
-			EventMeta: r.nextMeta(),
-			MessageID: e.id,
-			When:      runtime.WhenAfterTurn,
-			State:     runtime.QueueQueued,
-			Text:      e.text,
+
+	for _, qe := range queuedEvents {
+		ev := qe
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			ev.EventMeta = m
+			return ev
 		})
+	}
+	for _, de := range discardedEvents {
+		ev := de
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			ev.EventMeta = m
+			return ev
+		})
+	}
+	if startNow != nil {
+		r.startPendingTurn(startNow)
 	}
 }
 
@@ -944,14 +1111,16 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 			TokensAfter  uint64 `json:"tokens_after"`
 		}
 		if json.Unmarshal(env.Update, &u) == nil {
-			r.emit(runtime.NoticeEvent{
-				EventMeta:  r.nextMeta(),
-				NoticeKind: "compacted",
-				Text:       fmt.Sprintf("Compacted context (%d -> %d tokens)", u.TokensBefore, u.TokensAfter),
-				Compaction: &runtime.Compaction{
-					TokensBefore: u.TokensBefore,
-					TokensAfter:  u.TokensAfter,
-				},
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.NoticeEvent{
+					EventMeta:  m,
+					NoticeKind: "compacted",
+					Text:       fmt.Sprintf("Compacted context (%d -> %d tokens)", u.TokensBefore, u.TokensAfter),
+					Compaction: &runtime.Compaction{
+						TokensBefore: u.TokensBefore,
+						TokensAfter:  u.TokensAfter,
+					},
+				}
 			})
 		}
 		return true
@@ -961,11 +1130,14 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 			Notes []string `json:"notes"`
 		}
 		if json.Unmarshal(env.Update, &u) == nil {
-			r.emit(runtime.NoticeEvent{
-				EventMeta:  r.nextMeta(),
-				NoticeKind: "warning",
-				IsError:    true,
-				Text:       strings.Join(u.Notes, "; "),
+			text := strings.Join(u.Notes, "; ")
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.NoticeEvent{
+					EventMeta:  m,
+					NoticeKind: "warning",
+					IsError:    true,
+					Text:       text,
+				}
 			})
 		}
 		return true
@@ -984,10 +1156,12 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 				r.currentEffort = u.ReasoningEffort
 			}
 			r.mu.Unlock()
-			r.emit(runtime.SessionMetaEvent{
-				EventMeta: r.nextMeta(),
-				Model:     u.ModelID,
-				Effort:    u.ReasoningEffort,
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.SessionMetaEvent{
+					EventMeta: m,
+					Model:     u.ModelID,
+					Effort:    u.ReasoningEffort,
+				}
 			})
 		}
 		return true
@@ -1004,9 +1178,9 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 				return true
 			}
 			r.mu.Lock()
-			agentInit := r.inTurn && r.agentInitiatedTurn
+			noRPCTurn := r.inTurn && !r.turnExpectsRPC
 			r.mu.Unlock()
-			if agentInit {
+			if noRPCTurn {
 				var usage *runtime.TurnUsage
 				if u.Usage != nil {
 					usage = f.convertGrokUsage(r, *u.Usage, 0)
@@ -1018,7 +1192,11 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 	}
 
 	// Unrecognized _x.ai/session_notification subtype: emit visible RawEvent (Rule 1).
-	r.emit(runtime.NewRawEvent(r.nextMetaForSession(env.SessionID), "acp:x.ai/session_notification/"+hdr.SessionUpdate, "", env.Update))
+	rawType := "acp:x.ai/session_notification/" + hdr.SessionUpdate
+	payload := append([]byte(nil), env.Update...)
+	r.emitForSession(env.SessionID, func(m runtime.EventMeta) runtime.Event {
+		return runtime.NewRawEvent(m, rawType, "", payload)
+	})
 	return true
 }
 
@@ -1029,21 +1207,7 @@ func (f *grokFlavor) HandleToolUpdate(r *acpRunner, sessionID string, u toolCall
 		return false
 	}
 	// Stream incremental command output as ToolOutputDeltaEvent without completing the tool.
-	var text string
-	if len(u.RawOutput) > 0 {
-		var ro struct {
-			Type   string `json:"type"`
-			Output []byte `json:"output"`
-		}
-		if json.Unmarshal(u.RawOutput, &ro) == nil && ro.Type == "Bash" {
-			if len(ro.Output) > 0 {
-				text = string(ro.Output)
-			}
-		}
-	}
-	if text == "" {
-		text = extractContentText(u.Content)
-	}
+	text, _ := extractToolOutput(u)
 	if text != "" {
 		r.mu.Lock()
 		prev := r.toolOutSeen[u.ToolCallID]
@@ -1054,11 +1218,13 @@ func (f *grokFlavor) HandleToolUpdate(r *acpRunner, sessionID string, u toolCall
 		r.toolOutSeen[u.ToolCallID] = text
 		r.mu.Unlock()
 		if delta != "" {
-			r.emit(runtime.ToolOutputDeltaEvent{
-				EventMeta: r.nextMetaForSession(sessionID),
-				ToolUseID: u.ToolCallID,
-				Stream:    runtime.StreamStdout,
-				Delta:     delta,
+			r.emitForSession(sessionID, func(m runtime.EventMeta) runtime.Event {
+				return runtime.ToolOutputDeltaEvent{
+					EventMeta: m,
+					ToolUseID: u.ToolCallID,
+					Stream:    runtime.StreamStdout,
+					Delta:     delta,
+				}
 			})
 		}
 	}

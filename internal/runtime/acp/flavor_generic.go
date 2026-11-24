@@ -93,12 +93,12 @@ func (f *genericFlavor) RefineCaps(base runtime.Caps, initRes initResult, sessRe
 	sc := initRes.AgentCapabilities.sessionCaps()
 	if sc != nil {
 		caps.Resume = sc.Resume != nil || initRes.AgentCapabilities.canLoad()
-		caps.Import = sc.List != nil
-		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
 	} else {
 		caps.Resume = initRes.AgentCapabilities.canLoad()
-		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
 	}
+	// Keep Import/ReadNativeHistory/Fork honest with Adapter.ListSessions/ReadHistory/Fork.
+	caps.Import = false
+	caps.ReadNativeHistory = false
 	caps.Fork = false
 	for _, opt := range sessRes.ConfigOptions {
 		switch opt.Category {

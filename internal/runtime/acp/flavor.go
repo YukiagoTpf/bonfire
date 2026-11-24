@@ -59,6 +59,7 @@ type Flavor interface {
 	HandleToolUpdate(r *acpRunner, sessionID string, u toolCallPayload) bool
 	ExtractPromptUsage(r *acpRunner, res promptResult) *runtime.TurnUsage
 	RespondInteraction(r *acpRunner, ctx context.Context, ix pendingInteraction, res runtime.Resolution) (handled bool, wireBytes []byte, err error)
+	CancelInteraction(ix pendingInteraction) (wireBytes []byte, ok bool)
 	IsKnownNoise(rawType string) bool
 }
 
@@ -166,6 +167,21 @@ func (baseFlavor) ExtractPromptUsage(r *acpRunner, res promptResult) *runtime.Tu
 
 func (baseFlavor) RespondInteraction(_ *acpRunner, _ context.Context, _ pendingInteraction, _ runtime.Resolution) (bool, []byte, error) {
 	return false, nil, nil
+}
+
+func (baseFlavor) CancelInteraction(ix pendingInteraction) ([]byte, bool) {
+	switch ix.Kind {
+	case runtime.InteractionPermission:
+		b, err := marshalResponse(ix.RPCID, map[string]any{
+			"outcome": map[string]any{"outcome": "cancelled"},
+		}, nil)
+		return b, err == nil
+	case runtime.InteractionForm:
+		b, err := marshalResponse(ix.RPCID, map[string]any{"action": "cancel"}, nil)
+		return b, err == nil
+	default:
+		return nil, false
+	}
 }
 
 func (baseFlavor) IsKnownNoise(_ string) bool { return false }

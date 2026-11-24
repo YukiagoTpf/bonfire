@@ -284,10 +284,8 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		return failHandshake(fmt.Errorf("acp(%s): %s returned empty sessionId", a.flavor.Kind(), sessMethod))
 	}
 
-	// Ack handshake frames processed so far.
-	if lastSeq > 0 {
-		_ = tr.Ack(lastSeq)
-	}
+	// Do NOT call tr.Ack here: Ack is owned exclusively by RuntimeEnv after
+	// persisting RunnerState and LastSeq (decision H4).
 
 	effectiveCaps := a.flavor.RefineCaps(a.Caps(), initRes, sessRes, usedAppend)
 	if a.opts.watchdogOverride != nil {

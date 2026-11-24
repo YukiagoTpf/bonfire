@@ -71,14 +71,6 @@ func TestAgyContractSuite(t *testing.T) {
 				),
 			}
 		},
-		AgentInitiatedTurn: func(_ *testing.T) runtimetest.Scenario {
-			return runtimetest.Scenario{
-				Transport: handshakeEntries(agyInitResp, agyNewResp,
-					runtimetest.RecordingEntry{T: 10, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"scheduled wake done"}}}}`},
-					runtimetest.RecordingEntry{T: 11, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"usage_update","used":200,"size":1048576}}}`},
-				),
-			}
-		},
 		ToolCall: func(_ *testing.T) runtimetest.Scenario {
 			return runtimetest.Scenario{
 				Transport: handshakeEntries(agyInitResp, agyNewResp,

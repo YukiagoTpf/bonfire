@@ -415,7 +415,8 @@ func mapPermissionOptionKind(kind string) runtime.PermissionOptionKind {
 	case "cancel", "cancelled":
 		return runtime.PermCancel
 	default:
-		return runtime.PermAllowOnce
+		// Never default unknown permission kinds to the most permissive option.
+		return ""
 	}
 }
 

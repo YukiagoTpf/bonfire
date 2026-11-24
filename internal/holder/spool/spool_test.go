@@ -2,6 +2,8 @@ package spool
 
 import (
 	"bytes"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -74,5 +76,109 @@ func TestRejectsFutureAck(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	if err := store.Ack(1); err == nil {
 		t.Fatal("future ack passed")
+	}
+}
+
+func TestAppendFailureRollsBackBytesAndSequence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "records.log")
+	store, err := OpenNew(path, DefaultCompactThreshold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	store.writeRecord = func(file *os.File, data []byte) (int, error) {
+		n, _ := file.Write(data[:len(data)/2])
+		return n, errors.New("disk full")
+	}
+	if _, err := store.Append(protocol.Record{Stream: "stdout", Data: []byte("lost")}); err == nil {
+		t.Fatal("partial write passed")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("spool after rollback: size=%d", info.Size())
+	}
+	store.writeRecord = func(file *os.File, data []byte) (int, error) { return file.Write(data) }
+	record, err := store.Append(protocol.Record{Stream: "stdout", Data: []byte("kept")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Seq != 1 {
+		t.Fatalf("sequence after failed write is %d, want 1", record.Seq)
+	}
+}
+
+func TestAckSurvivesCompactionFailureAndRetries(t *testing.T) {
+	store, err := OpenNew(filepath.Join(t.TempDir(), "records.log"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for _, data := range []string{"one", "two", "three"} {
+		if _, err := store.Append(protocol.Record{Stream: "stdout", Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.renameFile = func(string, string) error { return errors.New("rename failed") }
+	if err := store.Ack(1); err != nil {
+		t.Fatalf("ack failed with compaction: %v", err)
+	}
+	if _, _, acked := store.Bounds(); acked != 1 {
+		t.Fatalf("ack point is %d, want 1", acked)
+	}
+	if records, err := store.ReadAfter(1, 1024); err != nil || len(records) != 2 {
+		t.Fatalf("active spool after failed compaction: %d records, %v", len(records), err)
+	}
+	store.renameFile = renameSpoolFile
+	if err := store.Ack(2); err != nil {
+		t.Fatal(err)
+	}
+	oldest, newest, acked := store.Bounds()
+	if oldest != 3 || newest != 3 || acked != 2 {
+		t.Fatalf("bounds after retry: oldest=%d newest=%d acked=%d", oldest, newest, acked)
+	}
+}
+
+func TestOpenExistingReplaysCompleteRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "records.log")
+	store, err := OpenNew(path, DefaultCompactThreshold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{"one", "two"} {
+		if _, err := store.Append(protocol.Record{Stream: "stdout", Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(`{"type":"record","seq":3`); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	existing, err := OpenExisting(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = existing.Close() })
+	records, err := existing.ReadAfter(0, 1024)
+	if err != nil || len(records) != 2 || records[1].Seq != 2 {
+		t.Fatalf("offline records: %+v, %v", records, err)
+	}
+	if _, err := existing.Append(protocol.Record{}); err == nil {
+		t.Fatal("read-only spool accepted append")
+	}
+	if err := existing.Ack(1); err == nil {
+		t.Fatal("read-only spool accepted ack")
 	}
 }

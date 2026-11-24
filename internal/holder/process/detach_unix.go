@@ -7,6 +7,8 @@ import (
 	"syscall"
 )
 
-func configureDetached(cmd *exec.Cmd) {
+func configureDetached(cmd *exec.Cmd, _ bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
+
+func shouldRetryWithoutBreakaway(error) bool { return false }

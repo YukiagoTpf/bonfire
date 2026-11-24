@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 	"github.com/YukiagoTpf/bonfire/internal/holder/protocol"
+	"github.com/YukiagoTpf/bonfire/internal/holder/spool"
 )
 
 type StreamID string
@@ -49,7 +51,9 @@ var (
 )
 
 type Options struct {
-	LastAckSeq            uint64
+	LastAckSeq uint64
+	// Deprecated: holder binary versions are reported, not used as an
+	// attachment compatibility gate. ProtocolVersion carries compatibility.
 	RequiredHolderVersion string
 }
 
@@ -88,15 +92,8 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 	if err := decoder.Decode(&greeting); err != nil {
 		return fail(err)
 	}
-	if greeting.Type != "greeting" || greeting.ProtocolVersion != protocol.Version {
+	if greeting.Type != "greeting" || !protocol.Compatible(greeting.ProtocolVersion) {
 		return fail(fmt.Errorf("%w: protocol %d", ErrVersionMismatch, greeting.ProtocolVersion))
-	}
-	required := options.RequiredHolderVersion
-	if required == "" {
-		required = protocol.HolderVersion
-	}
-	if greeting.HolderVersion != required {
-		return fail(fmt.Errorf("%w: holder %s, need %s", ErrVersionMismatch, greeting.HolderVersion, required))
 	}
 	if greeting.HolderID != metadata.HolderID {
 		return fail(fmt.Errorf("holder identity changed: metadata %s, greeting %s", metadata.HolderID, greeting.HolderID))
@@ -118,6 +115,38 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 	}
 	go client.readFrames(options.LastAckSeq)
 	return client, nil
+}
+
+// ReadCompleted replays a retained completed_unacked spool without a live
+// holder process. The caller persists its own checkpoint before deleting the
+// retained session through its normal lifecycle management.
+func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
+	if entry.Metadata.Status != discovery.StatusCompletedUnacked {
+		return nil, fmt.Errorf("holder %s is not completed_unacked", entry.Metadata.HolderID)
+	}
+	store, err := spool.OpenExisting(filepath.Join(entry.SessionDir, "records.log"))
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	var frames []Frame
+	cursor := after
+	for {
+		records, err := store.ReadAfter(cursor, 256<<10)
+		if err != nil {
+			return nil, err
+		}
+		if len(records) == 0 {
+			return frames, nil
+		}
+		for _, record := range records {
+			frames = append(frames, Frame{
+				Seq: record.Seq, Stream: StreamID(record.Stream), At: record.At,
+				Data: append([]byte(nil), record.Data...),
+			})
+			cursor = record.Seq
+		}
+	}
 }
 
 func (c *Client) Write(ctx context.Context, p []byte) error {

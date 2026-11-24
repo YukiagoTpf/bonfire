@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +30,7 @@ const (
 	defaultReplayBatch    = 256 << 10
 	defaultOrphanTimeout  = 24 * time.Hour
 	defaultTerminateGrace = 5 * time.Second
+	defaultPipeDrain      = 2 * time.Second
 )
 
 type Config struct {
@@ -42,8 +42,10 @@ type Config struct {
 	Env              []string
 	OrphanTimeout    time.Duration
 	TerminateGrace   time.Duration
+	PipeDrainTimeout time.Duration
 	CompactThreshold int64
 	ReplayBatchBytes int
+	LogPath          string
 	Logger           *slog.Logger
 }
 
@@ -53,28 +55,38 @@ type shutdown struct {
 }
 
 type server struct {
-	config        Config
-	logger        *slog.Logger
-	metadata      discovery.Metadata
-	metadataPath  string
-	socketPath    string
-	listener      net.Listener
-	store         *spool.Store
-	agent         *exec.Cmd
-	agentInput    io.WriteCloser
-	inputMu       sync.Mutex
-	inputClosed   bool
-	clients       clientManager
-	acceptWG      sync.WaitGroup
-	clientWG      sync.WaitGroup
-	captureWG     sync.WaitGroup
-	agentDone     chan struct{}
-	finalSeq      atomic.Uint64
-	terminateOnce sync.Once
-	fatalMu       sync.Mutex
-	fatalErr      error
-	stopOnce      sync.Once
-	stop          chan shutdown
+	config          Config
+	logger          *slog.Logger
+	metadata        discovery.Metadata
+	metadataPath    string
+	socketPath      string
+	listener        net.Listener
+	store           *spool.Store
+	agent           *exec.Cmd
+	agentInput      *os.File
+	agentOutputs    []*os.File
+	agentProcess    agentProcessController
+	inputStateMu    sync.Mutex
+	inputWriteMu    sync.Mutex
+	inputClosed     bool
+	outputMu        sync.Mutex
+	clients         clientManager
+	acceptWG        sync.WaitGroup
+	clientWG        sync.WaitGroup
+	inputWG         sync.WaitGroup
+	captureWG       sync.WaitGroup
+	captureDone     chan struct{}
+	agentDone       chan struct{}
+	finalSeq        atomic.Uint64
+	terminateOnce   sync.Once
+	fatalMu         sync.Mutex
+	fatalErr        error
+	stopOnce        sync.Once
+	stop            chan shutdown
+	orphanMu        sync.Mutex
+	orphanTimer     *time.Timer
+	agentExited     bool
+	daemonConnected bool
 }
 
 type clientManager struct {
@@ -87,6 +99,13 @@ type connectedClient struct {
 	id          uint64
 	conn        net.Conn
 	highestSent atomic.Uint64
+	input       inputQueue
+	attached    bool
+}
+
+type agentProcessController interface {
+	ForceKill() error
+	Close() error
 }
 
 func NewID() (string, error) {
@@ -113,6 +132,7 @@ func Run(ctx context.Context, config Config) error {
 		logger:       config.Logger,
 		metadataPath: discovery.Path(config.SessionDir),
 		socketPath:   filepath.Join(config.RunDir, config.HolderID+".sock"),
+		captureDone:  make(chan struct{}),
 		agentDone:    make(chan struct{}),
 		stop:         make(chan shutdown, 1),
 	}
@@ -156,9 +176,7 @@ func Run(ctx context.Context, config Config) error {
 		},
 	}
 	if err := discovery.Write(s.metadataPath, s.metadata); err != nil {
-		_ = s.agent.Process.Kill()
-		s.captureWG.Wait()
-		_ = s.agent.Wait()
+		s.stopAgentAfterStartupFailure()
 		_ = s.store.Remove()
 		_ = os.Remove(s.socketPath)
 		return err
@@ -171,15 +189,22 @@ func Run(ctx context.Context, config Config) error {
 	go func() {
 		<-ctx.Done()
 		s.setFatal(ctx.Err())
-		s.forceTerminate()
+		select {
+		case <-s.agentDone:
+			s.finish(shutdown{reason: "fatal", err: ctx.Err()})
+		default:
+			s.forceTerminate()
+		}
 	}()
 
 	result := <-s.stop
+	s.stopOrphanTimer()
 	_ = s.listener.Close()
 	s.acceptWG.Wait()
 	s.clients.closeCurrent()
 	s.clientWG.Wait()
 	s.closeInput()
+	s.inputWG.Wait()
 
 	switch result.reason {
 	case "acked":
@@ -188,13 +213,14 @@ func Run(ctx context.Context, config Config) error {
 		}
 		_ = os.Remove(s.socketPath)
 		_ = os.Remove(s.metadataPath)
-		s.logger.Info("final holder frame acknowledged")
+		s.cleanupAcknowledgedFiles()
 	case "orphan-timeout":
 		_ = s.store.Close()
 		_ = os.Remove(s.socketPath)
 		s.metadata.PID = 0
 		s.metadata.AgentPID = 0
 		s.metadata.Status = discovery.StatusCompletedUnacked
+		s.metadata.EndedAt = time.Now().UTC()
 		if err := discovery.Write(s.metadataPath, s.metadata); err != nil {
 			return err
 		}
@@ -202,6 +228,16 @@ func Run(ctx context.Context, config Config) error {
 	default:
 		_ = s.store.Close()
 		_ = os.Remove(s.socketPath)
+		s.metadata.PID = 0
+		s.metadata.AgentPID = 0
+		s.metadata.Status = discovery.StatusTerminated
+		s.metadata.EndedAt = time.Now().UTC()
+		if result.err != nil {
+			s.metadata.Error = result.err.Error()
+		}
+		if err := discovery.Write(s.metadataPath, s.metadata); err != nil {
+			return errors.Join(result.err, err)
+		}
 		s.logger.Error("holder stopped", "err", result.err)
 	}
 	return result.err
@@ -230,11 +266,19 @@ func normalizeConfig(config *Config) error {
 	if config.WorkingDir, err = filepath.Abs(config.WorkingDir); err != nil {
 		return err
 	}
+	if config.LogPath != "" {
+		if config.LogPath, err = filepath.Abs(config.LogPath); err != nil {
+			return err
+		}
+	}
 	if config.OrphanTimeout <= 0 {
 		config.OrphanTimeout = defaultOrphanTimeout
 	}
 	if config.TerminateGrace <= 0 {
 		config.TerminateGrace = defaultTerminateGrace
+	}
+	if config.PipeDrainTimeout <= 0 {
+		config.PipeDrainTimeout = defaultPipeDrain
 	}
 	if config.ReplayBatchBytes <= 0 {
 		config.ReplayBatchBytes = defaultReplayBatch
@@ -274,32 +318,68 @@ func listenLocal(socketPath string) (net.Listener, error) {
 }
 
 func (s *server) startAgent() error {
+	stdinReader, stdinWriter, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	stdoutReader, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		stdinReader.Close()
+		stdinWriter.Close()
+		return err
+	}
+	stderrReader, stderrWriter, err := os.Pipe()
+	if err != nil {
+		stdinReader.Close()
+		stdinWriter.Close()
+		stdoutReader.Close()
+		stdoutWriter.Close()
+		return err
+	}
+	closeAll := func() {
+		stdinReader.Close()
+		stdinWriter.Close()
+		stdoutReader.Close()
+		stdoutWriter.Close()
+		stderrReader.Close()
+		stderrWriter.Close()
+	}
+
 	s.agent = exec.Command(s.config.Command[0], s.config.Command[1:]...)
 	sysproc.HideWindow(s.agent)
+	configureAgentProcess(s.agent)
 	s.agent.Dir = s.config.WorkingDir
 	environment := s.config.Env
 	if environment == nil {
 		environment = os.Environ()
 	}
-	s.agent.Env = cleanAgentEnv(environment)
-	stdout, err := s.agent.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	stderr, err := s.agent.StderrPipe()
-	if err != nil {
-		return err
-	}
-	s.agentInput, err = s.agent.StdinPipe()
-	if err != nil {
-		return err
-	}
+	s.agent.Env = append([]string(nil), environment...)
+	s.agent.Stdin = stdinReader
+	s.agent.Stdout = stdoutWriter
+	s.agent.Stderr = stderrWriter
 	if err := s.agent.Start(); err != nil {
+		closeAll()
 		return err
+	}
+	stdinReader.Close()
+	stdoutWriter.Close()
+	stderrWriter.Close()
+	s.agentInput = stdinWriter
+	s.agentOutputs = []*os.File{stdoutReader, stderrReader}
+	s.agentProcess, err = attachAgentProcess(s.agent)
+	if err != nil {
+		_ = s.agent.Process.Kill()
+		closeAll()
+		_ = s.agent.Wait()
+		return fmt.Errorf("contain agent process tree: %w", err)
 	}
 	s.captureWG.Add(2)
-	go s.capture("stdout", stdout)
-	go s.capture("stderr", stderr)
+	go s.capture("stdout", stdoutReader)
+	go s.capture("stderr", stderrReader)
+	go func() {
+		s.captureWG.Wait()
+		close(s.captureDone)
+	}()
 	return nil
 }
 
@@ -325,12 +405,16 @@ func (s *server) capture(stream string, reader io.Reader) {
 	}
 }
 
-// waitAgent deliberately waits for both pipe readers before Cmd.Wait. Wait
-// closes StdoutPipe and StderrPipe; reversing this order can lose the last pipe
-// buffers when the agent exits.
+// waitAgent reaps the direct process while pipe readers run concurrently. A
+// descendant may inherit an output pipe, so process-tree cleanup and a bounded
+// drain prevent it from delaying the final exit record forever.
 func (s *server) waitAgent() {
-	s.captureWG.Wait()
 	err := s.agent.Wait()
+	if s.agentProcess != nil {
+		_ = s.agentProcess.Close()
+	}
+	s.closeInput()
+	s.waitForCapture()
 	code := 0
 	errText := ""
 	if err != nil {
@@ -347,12 +431,15 @@ func (s *server) waitAgent() {
 		s.finish(shutdown{reason: "fatal", err: marshalErr})
 		return
 	}
+	s.outputMu.Lock()
 	record, appendErr := s.store.Append(protocol.Record{Stream: "exit", Data: payload})
 	if appendErr != nil {
+		s.outputMu.Unlock()
 		s.finish(shutdown{reason: "fatal", err: appendErr})
 		return
 	}
 	s.finalSeq.Store(record.Seq)
+	s.outputMu.Unlock()
 	close(s.agentDone)
 	if fatal := s.fatal(); fatal != nil {
 		s.finish(shutdown{reason: "fatal", err: fatal})
@@ -364,9 +451,31 @@ func (s *server) waitAgent() {
 		return
 	}
 	s.logger.Info("agent exited", "code", code, "final_seq", record.Seq)
-	time.AfterFunc(s.config.OrphanTimeout, func() {
-		s.finish(shutdown{reason: "orphan-timeout"})
-	})
+	s.markAgentExited()
+}
+
+func (s *server) waitForCapture() {
+	timer := time.NewTimer(s.config.PipeDrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-s.captureDone:
+		return
+	case <-timer.C:
+		for _, output := range s.agentOutputs {
+			_ = output.Close()
+		}
+		<-s.captureDone
+	}
+}
+
+func (s *server) stopAgentAfterStartupFailure() {
+	s.forceTerminate()
+	_ = s.agent.Wait()
+	if s.agentProcess != nil {
+		_ = s.agentProcess.Close()
+	}
+	s.closeInput()
+	s.waitForCapture()
 }
 
 func (s *server) acceptConnections() {
@@ -376,7 +485,10 @@ func (s *server) acceptConnections() {
 		if err != nil {
 			return
 		}
-		client := s.clients.replace(conn)
+		client, replacedAttached := s.clients.replace(conn)
+		if replacedAttached {
+			s.clientDisconnected()
+		}
 		s.clientWG.Add(1)
 		go s.serveClient(client)
 	}
@@ -385,11 +497,14 @@ func (s *server) acceptConnections() {
 func (s *server) serveClient(client *connectedClient) {
 	var readerDone chan struct{}
 	defer func() {
+		client.input.Close()
 		_ = client.conn.Close()
 		if readerDone != nil {
 			<-readerDone
 		}
-		s.clients.remove(client.id)
+		if s.clients.remove(client.id) {
+			s.clientDisconnected()
+		}
 		s.clientWG.Done()
 	}()
 	oldest, newest, _ := s.store.Bounds()
@@ -411,7 +526,7 @@ func (s *server) serveClient(client *connectedClient) {
 	if err := decoder.Decode(&hello); err != nil {
 		return
 	}
-	if hello.Type != "hello" || hello.ProtocolVersion != protocol.Version {
+	if hello.Type != "hello" || !protocol.Compatible(hello.ProtocolVersion) {
 		return
 	}
 	if hello.LastSeq > newest || hello.LastSeq+1 < oldest {
@@ -422,6 +537,9 @@ func (s *server) serveClient(client *connectedClient) {
 		return
 	}
 	client.highestSent.Store(hello.LastSeq)
+	if s.clients.attach(client.id) {
+		s.clientConnected()
+	}
 	if final := s.finalSeq.Load(); final > 0 && hello.LastSeq >= final {
 		s.finish(shutdown{reason: "acked"})
 		return
@@ -429,6 +547,11 @@ func (s *server) serveClient(client *connectedClient) {
 	_ = client.conn.SetReadDeadline(time.Time{})
 
 	readerDone = make(chan struct{})
+	s.inputWG.Add(1)
+	go func() {
+		defer s.inputWG.Done()
+		s.writeClientInput(client)
+	}()
 	go func() {
 		defer close(readerDone)
 		s.readClient(client, decoder)
@@ -454,13 +577,20 @@ func (s *server) serveClient(client *connectedClient) {
 			if !s.clients.isCurrent(client.id) {
 				return
 			}
-			if err := encoder.Encode(record); err != nil {
+			if err := encodeRecord(client, encoder, record); err != nil {
 				return
 			}
 			cursor = record.Seq
-			client.highestSent.Store(cursor)
 		}
 	}
+}
+
+func encodeRecord(client *connectedClient, encoder *json.Encoder, record protocol.Record) error {
+	if err := encoder.Encode(record); err != nil {
+		return err
+	}
+	client.highestSent.Store(record.Seq)
+	return nil
 }
 
 func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
@@ -485,9 +615,7 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 				return
 			}
 		case "input":
-			if err := s.writeInput(message.Data); err != nil {
-				return
-			}
+			client.input.Push(message.Data)
 		case "close_stdin":
 			s.closeInput()
 		case "terminate":
@@ -506,24 +634,53 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 	}
 }
 
+func (s *server) writeClientInput(client *connectedClient) {
+	for {
+		data, ok := client.input.Pop()
+		if !ok {
+			return
+		}
+		if err := s.writeInput(data); err != nil {
+			s.appendInputError(err)
+		}
+	}
+}
+
 func (s *server) writeInput(data []byte) error {
-	s.inputMu.Lock()
-	defer s.inputMu.Unlock()
+	s.inputWriteMu.Lock()
+	defer s.inputWriteMu.Unlock()
+	s.inputStateMu.Lock()
 	if s.inputClosed {
+		s.inputStateMu.Unlock()
 		return errors.New("agent stdin is closed")
 	}
-	_, err := s.agentInput.Write(data)
+	input := s.agentInput
+	s.inputStateMu.Unlock()
+	_, err := input.Write(data)
 	return err
 }
 
 func (s *server) closeInput() {
-	s.inputMu.Lock()
-	defer s.inputMu.Unlock()
+	s.inputStateMu.Lock()
+	defer s.inputStateMu.Unlock()
 	if s.inputClosed || s.agentInput == nil {
 		return
 	}
 	s.inputClosed = true
 	_ = s.agentInput.Close()
+}
+
+func (s *server) appendInputError(cause error) {
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	if s.finalSeq.Load() != 0 {
+		return
+	}
+	message := []byte("holder: agent stdin is closed: " + cause.Error() + "\n")
+	if _, err := s.store.Append(protocol.Record{Stream: "stderr", Data: message}); err != nil {
+		s.setFatal(err)
+		s.forceTerminate()
+	}
 }
 
 func (s *server) gracefulTerminate(grace time.Duration) {
@@ -542,7 +699,9 @@ func (s *server) gracefulTerminate(grace time.Duration) {
 }
 
 func (s *server) forceTerminate() {
-	if s.agent != nil && s.agent.Process != nil {
+	if s.agentProcess != nil {
+		_ = s.agentProcess.ForceKill()
+	} else if s.agent != nil && s.agent.Process != nil {
 		_ = s.agent.Process.Kill()
 	}
 }
@@ -568,15 +727,18 @@ func (s *server) finish(result shutdown) {
 	s.stopOnce.Do(func() { s.stop <- result })
 }
 
-func (m *clientManager) replace(conn net.Conn) *connectedClient {
+func (m *clientManager) replace(conn net.Conn) (*connectedClient, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	replacedAttached := false
 	if m.current != nil {
+		replacedAttached = m.current.attached
 		_ = m.current.conn.Close()
+		m.current.input.Close()
 	}
 	m.nextID++
 	m.current = &connectedClient{id: m.nextID, conn: conn}
-	return m.current
+	return m.current, replacedAttached
 }
 
 func (m *clientManager) isCurrent(id uint64) bool {
@@ -585,31 +747,157 @@ func (m *clientManager) isCurrent(id uint64) bool {
 	return m.current != nil && m.current.id == id
 }
 
-func (m *clientManager) remove(id uint64) {
+func (m *clientManager) attach(id uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.current == nil || m.current.id != id || m.current.attached {
+		return false
+	}
+	m.current.attached = true
+	return true
+}
+
+func (m *clientManager) remove(id uint64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.current != nil && m.current.id == id {
+		attached := m.current.attached
 		m.current = nil
+		return attached
 	}
+	return false
 }
 
 func (m *clientManager) closeCurrent() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.current != nil {
+		m.current.input.Close()
 		_ = m.current.conn.Close()
 		m.current = nil
 	}
 }
 
-func cleanAgentEnv(environment []string) []string {
-	clean := make([]string, 0, len(environment))
-	for _, item := range environment {
-		name, _, _ := strings.Cut(item, "=")
-		if name == "CLAUDECODE" || strings.HasPrefix(name, "CLAUDE_CODE_") || strings.HasPrefix(name, "HERDR_") || strings.HasPrefix(name, "BONFIRE_HOLDER_") {
-			continue
-		}
-		clean = append(clean, item)
+func (s *server) clientConnected() {
+	s.orphanMu.Lock()
+	defer s.orphanMu.Unlock()
+	s.daemonConnected = true
+	if s.orphanTimer != nil {
+		s.orphanTimer.Stop()
+		s.orphanTimer = nil
 	}
-	return clean
+}
+
+func (s *server) clientDisconnected() {
+	s.orphanMu.Lock()
+	defer s.orphanMu.Unlock()
+	s.daemonConnected = false
+	if s.agentExited {
+		s.startOrphanTimerLocked()
+	}
+}
+
+func (s *server) markAgentExited() {
+	s.orphanMu.Lock()
+	defer s.orphanMu.Unlock()
+	s.agentExited = true
+	if !s.daemonConnected {
+		s.startOrphanTimerLocked()
+	}
+}
+
+func (s *server) startOrphanTimerLocked() {
+	if s.orphanTimer != nil {
+		s.orphanTimer.Stop()
+	}
+	s.orphanTimer = time.AfterFunc(s.config.OrphanTimeout, func() {
+		s.finish(shutdown{reason: "orphan-timeout"})
+	})
+}
+
+func (s *server) stopOrphanTimer() {
+	s.orphanMu.Lock()
+	defer s.orphanMu.Unlock()
+	if s.orphanTimer != nil {
+		s.orphanTimer.Stop()
+		s.orphanTimer = nil
+	}
+}
+
+func (s *server) cleanupAcknowledgedFiles() {
+	if s.config.LogPath != "" {
+		target, err := os.Stat(s.config.LogPath)
+		if err == nil {
+			for _, output := range []*os.File{os.Stdout, os.Stderr} {
+				if info, statErr := output.Stat(); statErr == nil && os.SameFile(info, target) {
+					_ = output.Close()
+				}
+			}
+		}
+		_ = os.Remove(s.config.LogPath)
+	}
+	_ = os.Remove(s.config.SessionDir)
+}
+
+type inputQueue struct {
+	mu      sync.Mutex
+	pending [][]byte
+	wake    chan struct{}
+	closed  bool
+}
+
+func (queue *inputQueue) Push(data []byte) {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	if queue.closed {
+		return
+	}
+	queue.pending = append(queue.pending, append([]byte(nil), data...))
+	if queue.wake == nil {
+		queue.wake = make(chan struct{}, 1)
+	}
+	select {
+	case queue.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (queue *inputQueue) Pop() ([]byte, bool) {
+	for {
+		queue.mu.Lock()
+		if len(queue.pending) > 0 {
+			data := queue.pending[0]
+			queue.pending[0] = nil
+			queue.pending = queue.pending[1:]
+			queue.mu.Unlock()
+			return data, true
+		}
+		if queue.closed {
+			queue.mu.Unlock()
+			return nil, false
+		}
+		if queue.wake == nil {
+			queue.wake = make(chan struct{}, 1)
+		}
+		wake := queue.wake
+		queue.mu.Unlock()
+		<-wake
+	}
+}
+
+func (queue *inputQueue) Close() {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	if queue.closed {
+		return
+	}
+	queue.closed = true
+	queue.pending = nil
+	if queue.wake == nil {
+		queue.wake = make(chan struct{}, 1)
+	}
+	select {
+	case queue.wake <- struct{}{}:
+	default:
+	}
 }

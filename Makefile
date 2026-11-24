@@ -44,6 +44,7 @@ BONFIRE_SIGNING_KEY ?= $(HOME)/.config/bonfire/secrets/release-signing-ed25519.p
 dist:
 	mkdir -p $(DIST)
 	rm -f $(DIST)/SHA256SUMS.sig
+	rm -f $(DIST)/bonfire-holder-*
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-amd64 ./cmd/firelink
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-arm64 ./cmd/firelink
 	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-darwin-arm64 ./cmd/bonfire
@@ -51,11 +52,6 @@ dist:
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-linux-amd64 ./cmd/bonfire
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-linux-arm64 ./cmd/bonfire
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-windows-amd64.exe ./cmd/bonfire
-	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-holder-darwin-arm64 ./cmd/bonfire-holder
-	GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-holder-darwin-amd64 ./cmd/bonfire-holder
-	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-holder-linux-amd64 ./cmd/bonfire-holder
-	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-holder-linux-arm64 ./cmd/bonfire-holder
-	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-holder-windows-amd64.exe ./cmd/bonfire-holder
 	cp deploy/firelink/firelink.service deploy/firelink/config.example.toml $(DIST)/
 	printf '{"version": "%s", "build": %s, "commit": "%s"}\n' "$(VERSION)" "$(BUILD)" "$$(git rev-parse --short HEAD)" > $(DIST)/dist.json
 	cd $(DIST) && shasum -a 256 firelink-* bonfire-* firelink.service config.example.toml dist.json > SHA256SUMS

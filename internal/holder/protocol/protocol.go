@@ -5,13 +5,15 @@ package protocol
 import "time"
 
 const (
-	// Version is the local wire protocol version.
+	// Version is the local wire protocol major version. Peers with the same
+	// major version remain compatible across holder binary upgrades.
 	Version = 1
-	// HolderVersion is the holder implementation version. Running holders keep
-	// this version until their agent exits; new daemon builds must remain able to
-	// attach to supported older versions.
+	// HolderVersion is reported for diagnostics and selecting the binary used by
+	// new sessions. It is not an attachment compatibility gate.
 	HolderVersion = "1.0.0"
 )
+
+func Compatible(version int) bool { return version == Version }
 
 type Greeting struct {
 	Type            string `json:"type"`

@@ -57,6 +57,7 @@ func main() {
 
 func run(ctx context.Context, options options) error {
 	sessionDir := filepath.Join(options.sessionsDir, options.sessionKey)
+	logPath := filepath.Join(sessionDir, "holder.log")
 	config := holder.Config{
 		HolderID:       options.holderID,
 		SessionDir:     sessionDir,
@@ -65,6 +66,7 @@ func run(ctx context.Context, options options) error {
 		Command:        options.command,
 		OrphanTimeout:  options.orphanTimeout,
 		TerminateGrace: options.terminateGrace,
+		LogPath:        logPath,
 		Logger:         slog.Default(),
 	}
 	if options.worker {
@@ -80,7 +82,7 @@ func run(ctx context.Context, options options) error {
 		ScopeArgs:      childArgs(options, "scope-launcher"),
 		HolderID:       options.holderID,
 		MetadataPath:   discovery.Path(sessionDir),
-		LogPath:        filepath.Join(sessionDir, "holder.log"),
+		LogPath:        logPath,
 		StartupTimeout: 10 * time.Second,
 		Logger:         slog.Default(),
 	}

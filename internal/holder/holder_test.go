@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -44,6 +45,7 @@ type holderOptions struct {
 	terminateGrace   time.Duration
 	compactThreshold int64
 	replayBatchBytes int
+	pipeDrainTimeout time.Duration
 }
 
 func TestHolderHelperAgent(t *testing.T) {
@@ -81,11 +83,55 @@ func TestHolderHelperAgent(t *testing.T) {
 		fmt.Fprintf(os.Stdout, "echo:%s", data)
 	case "ignore-stdin":
 		time.Sleep(30 * time.Second)
+	case "spawn-grandchild-exit":
+		time.Sleep(100 * time.Millisecond)
+		startHelperGrandchild("child-sleep")
+		fmt.Fprintln(os.Stdout, "parent-exit")
+		os.Exit(3)
+	case "spawn-grandchild-wait":
+		time.Sleep(100 * time.Millisecond)
+		child := startHelperGrandchild("child-sleep")
+		fmt.Fprintln(os.Stdout, "child-started")
+		_ = child.Wait()
+	case "child-sleep":
+		time.Sleep(30 * time.Second)
+	case "close-stdin":
+		_ = os.Stdin.Close()
+		fmt.Fprintln(os.Stdout, "stdin-closed")
+		time.Sleep(300 * time.Millisecond)
+	case "environment":
+		for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_GIT_BASH_PATH", "HERDR_SESSION", "BONFIRE_HOLDER_TEST_VALUE"} {
+			fmt.Fprintf(os.Stdout, "%s=%s\n", name, os.Getenv(name))
+		}
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper mode", mode)
 		os.Exit(2)
 	}
 	os.Exit(0)
+}
+
+func startHelperGrandchild(mode string) *exec.Cmd {
+	command := exec.Command(os.Args[0], "-test.run=^TestHolderHelperAgent$")
+	environment := os.Environ()
+	found := false
+	for index, item := range environment {
+		if strings.HasPrefix(item, helperAgentEnv+"=") {
+			environment[index] = helperAgentEnv + "=" + mode
+			found = true
+			break
+		}
+	}
+	if !found {
+		environment = append(environment, helperAgentEnv+"="+mode)
+	}
+	command.Env = environment
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	if err := command.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "start helper grandchild:", err)
+		os.Exit(2)
+	}
+	return command
 }
 
 func TestDisconnectReconnectContinuesWithoutLossOrDuplicates(t *testing.T) {
@@ -230,19 +276,165 @@ func TestExitRecordFollowsExactPipeBuffer(t *testing.T) {
 	waitHolder(t, h)
 }
 
-func TestVersionMismatchIsRejected(t *testing.T) {
+func TestGrandchildHoldingPipeDoesNotDelayExit(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "spawn-grandchild-exit", pipeDrainTimeout: 200 * time.Millisecond})
+	transport := connect(t, h, 0, "")
+	started := time.Now()
+	frames := receiveAllAndAck(t, transport)
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("exit frame was delayed by inherited pipe for %v", time.Since(started))
+	}
+	assertExitLast(t, frames)
+	var payload protocol.ExitPayload
+	if err := json.Unmarshal(frames[len(frames)-1].Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Code != 3 {
+		t.Fatalf("exit code %d, want 3", payload.Code)
+	}
+	waitHolder(t, h)
+}
+
+func TestForceTerminateKillsAgentProcessTree(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "spawn-grandchild-wait", pipeDrainTimeout: 200 * time.Millisecond})
+	transport := connect(t, h, 0, "")
+	frame := receiveFrame(t, transport, 5*time.Second)
+	if frame.Stream != client.StreamStdout || !bytes.Contains(frame.Data, []byte("child-started")) {
+		t.Fatalf("startup frame: %+v", frame)
+	}
+	if err := transport.Ack(frame.Seq); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if err := transport.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("process tree survived force terminate for %v", time.Since(started))
+	}
+	assertExitLast(t, frames)
+	waitHolder(t, h)
+}
+
+func TestBlockedInputDoesNotStarveTerminate(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	transport := connect(t, h, 0, "")
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- transport.Write(context.Background(), make([]byte, 1<<20)) }()
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("large input did not reach holder queue")
+	}
+	started := time.Now()
+	if err := transport.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("terminate was starved by stdin write for %v", time.Since(started))
+	}
+	assertExitLast(t, frames)
+	waitHolder(t, h)
+}
+
+func TestInputErrorDoesNotHideExitFrame(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "close-stdin"})
+	transport := connect(t, h, 0, "")
+	ready := receiveFrame(t, transport, 5*time.Second)
+	if err := transport.Ack(ready.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.Write(context.Background(), []byte("after close")); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	assertExitLast(t, frames)
+	var reported bool
+	for _, frame := range frames[:len(frames)-1] {
+		if frame.Stream == client.StreamStderr && bytes.Contains(frame.Data, []byte("agent stdin is closed")) {
+			reported = true
+		}
+	}
+	if !reported {
+		t.Fatalf("input error frame missing: %+v", frames)
+	}
+	waitHolder(t, h)
+}
+
+func TestAgentEnvironmentIsPreserved(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "environment", environment: map[string]string{
+		"CLAUDECODE":                "nested",
+		"CLAUDE_CODE_GIT_BASH_PATH": "/bin/bash",
+		"HERDR_SESSION":             "pane",
+		"BONFIRE_HOLDER_TEST_VALUE": "identity",
+	}})
+	transport := connect(t, h, 0, "")
+	frames := receiveAllAndAck(t, transport)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+	}
+	for _, want := range []string{
+		"CLAUDECODE=nested", "CLAUDE_CODE_GIT_BASH_PATH=/bin/bash",
+		"HERDR_SESSION=pane", "BONFIRE_HOLDER_TEST_VALUE=identity",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("environment does not contain %q: %q", want, stdout.String())
+		}
+	}
+	waitHolder(t, h)
+}
+
+func TestHolderVersionDoesNotGateAttachment(t *testing.T) {
 	h := startHolder(t, holderOptions{mode: "echo"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := client.Connect(ctx, h.metadata, client.Options{RequiredHolderVersion: "incompatible"})
-	if !errors.Is(err, client.ErrVersionMismatch) {
-		t.Fatalf("version mismatch: %v", err)
+	transport, err := client.Connect(ctx, h.metadata, client.Options{RequiredHolderVersion: "incompatible"})
+	if err != nil {
+		t.Fatalf("holder binary version gated attachment: %v", err)
 	}
-	transport := connect(t, h, 0, "")
+	if transport.HolderVersion() != protocol.HolderVersion {
+		t.Fatalf("reported holder version %q", transport.HolderVersion())
+	}
 	if err := transport.Write(ctx, []byte("ok")); err != nil {
 		t.Fatal(err)
 	}
 	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	receiveAllAndAck(t, transport)
+	waitHolder(t, h)
+}
+
+func TestProtocolMajorMismatchIsRejected(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "echo"})
+	conn, err := net.DialTimeout("unix", h.metadata.Socket, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	decoder := json.NewDecoder(conn)
+	var greeting protocol.Greeting
+	if err := decoder.Decode(&greeting); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(conn).Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version + 1}); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	var record protocol.Record
+	if err := decoder.Decode(&record); err == nil {
+		t.Fatalf("incompatible protocol remained connected: %+v", record)
+	}
+	transport := connect(t, h, 0, "")
+	if err := transport.Terminate(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	receiveAllAndAck(t, transport)
@@ -314,6 +506,9 @@ func TestReconnectHelloAcknowledgesFinalFrame(t *testing.T) {
 	if last == 0 {
 		t.Fatal("no final frame")
 	}
+	if err := os.WriteFile(filepath.Join(h.sessionDir, "holder.log"), []byte("finished\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := first.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
 		t.Fatal(err)
 	}
@@ -342,6 +537,54 @@ func TestUnclaimedExitTimesOutAndKeepsSpool(t *testing.T) {
 	}
 	if _, err := os.Stat(metadata.Socket); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("socket still exists: %v", err)
+	}
+	frames, err := client.ReadCompleted(discovery.Entry{SessionDir: h.sessionDir, Metadata: metadata}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExitLast(t, frames)
+}
+
+func TestOrphanTimeoutPausesWhileDaemonIsConnected(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "bulk", orphanTimeout: 100 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STDOUT": "1024",
+	}})
+	transport := connect(t, h, 0, "")
+	for range transport.Frames() {
+	}
+	time.Sleep(250 * time.Millisecond)
+	select {
+	case <-h.done:
+		t.Fatalf("holder timed out while daemon was connected: %v", h.runErr)
+	default:
+	}
+	if err := transport.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	waitHolder(t, h)
+	metadata, err := discovery.Load(discovery.Path(h.sessionDir))
+	if err != nil || metadata.Status != discovery.StatusCompletedUnacked {
+		t.Fatalf("metadata after disconnected timeout: %+v, %v", metadata, err)
+	}
+}
+
+func TestAbnormalShutdownWritesTerminatedMetadata(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	h.cancel()
+	select {
+	case <-h.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not stop after context cancellation")
+	}
+	if !errors.Is(h.runErr, context.Canceled) {
+		t.Fatalf("shutdown error %v", h.runErr)
+	}
+	metadata, err := discovery.Load(discovery.Path(h.sessionDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.Status != discovery.StatusTerminated || metadata.PID != 0 || metadata.AgentPID != 0 || metadata.EndedAt.IsZero() {
+		t.Fatalf("terminated metadata: %+v", metadata)
 	}
 }
 
@@ -381,8 +624,10 @@ func startHolder(t *testing.T, options holderOptions) *runningHolder {
 		Env:              environment,
 		OrphanTimeout:    options.orphanTimeout,
 		TerminateGrace:   options.terminateGrace,
+		PipeDrainTimeout: options.pipeDrainTimeout,
 		CompactThreshold: options.compactThreshold,
 		ReplayBatchBytes: options.replayBatchBytes,
+		LogPath:          filepath.Join(h.sessionDir, "holder.log"),
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	go func() {
@@ -516,7 +761,10 @@ func waitHolder(t *testing.T, h *runningHolder) {
 
 func assertCleaned(t *testing.T, h *runningHolder) {
 	t.Helper()
-	for _, path := range []string{discovery.Path(h.sessionDir), filepath.Join(h.sessionDir, "records.log"), h.metadata.Socket} {
+	for _, path := range []string{
+		discovery.Path(h.sessionDir), filepath.Join(h.sessionDir, "records.log"),
+		filepath.Join(h.sessionDir, "holder.log"), h.metadata.Socket, h.sessionDir,
+	} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s was not removed: %v", path, err)
 		}

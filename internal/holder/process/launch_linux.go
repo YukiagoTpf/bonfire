@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
@@ -19,11 +21,22 @@ func launchPlatform(ctx context.Context, config Config) error {
 		logger(config).Warn("systemd user scope is unavailable; falling back to setsid")
 		return startDetached(ctx, config)
 	}
+	recordsPath := filepath.Join(filepath.Dir(config.MetadataPath), "records.log")
+	_, recordsErr := os.Stat(recordsPath)
+	recordsExisted := recordsErr == nil
 	if err := launchScope(ctx, config); err != nil {
 		logger(config).Warn("cannot put holder in a systemd user scope; falling back to setsid", "err", err)
+		stopScope(config)
+		cleanupScopeArtifacts(config, recordsExisted)
 		return startDetached(ctx, config)
 	}
-	return waitReady(ctx, config, make(chan error))
+	if err := waitReady(ctx, config, make(chan error)); err != nil {
+		logger(config).Warn("holder in systemd user scope did not become ready; falling back to setsid", "err", err)
+		stopScope(config)
+		cleanupScopeArtifacts(config, recordsExisted)
+		return startDetached(ctx, config)
+	}
+	return nil
 }
 
 func systemdUserAvailable() bool {
@@ -39,7 +52,7 @@ func systemdUserAvailable() bool {
 }
 
 func launchScope(ctx context.Context, config Config) error {
-	unit := "bonfire-holder-" + strings.ToLower(config.HolderID)
+	unit := scopeUnit(config)
 	args := []string{"--user", "--scope", "--collect", "--quiet", "--unit", unit, config.Executable}
 	args = append(args, config.ScopeArgs...)
 	cmd := exec.CommandContext(ctx, "systemd-run", args...)
@@ -49,4 +62,30 @@ func launchScope(ctx context.Context, config Config) error {
 		return fmt.Errorf("systemd-run: %w: %s", err, bytes.TrimSpace(out))
 	}
 	return nil
+}
+
+func scopeUnit(config Config) string {
+	return "bonfire-holder-" + strings.ToLower(config.HolderID)
+}
+
+func stopScope(config Config) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "systemctl", "--user", "stop", scopeUnit(config)+".scope")
+	sysproc.HideWindow(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		logger(config).Warn("cannot stop failed holder systemd scope", "err", err, "output", string(bytes.TrimSpace(out)))
+	}
+}
+
+func cleanupScopeArtifacts(config Config, recordsExisted bool) {
+	sessionDir := filepath.Dir(config.MetadataPath)
+	metadata, err := discovery.Load(config.MetadataPath)
+	if err == nil && metadata.HolderID == config.HolderID {
+		_ = os.Remove(metadata.Socket)
+		_ = os.Remove(config.MetadataPath)
+	}
+	if !recordsExisted {
+		_ = os.Remove(filepath.Join(sessionDir, "records.log"))
+	}
 }

@@ -73,13 +73,23 @@ func startDetached(ctx context.Context, config Config) error {
 		return err
 	}
 
-	cmd := exec.Command(config.Executable, config.WorkerArgs...)
-	sysproc.HideWindow(cmd)
-	configureDetached(cmd)
-	cmd.Stdin = nil
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	if err := cmd.Start(); err != nil {
+	newCommand := func(breakaway bool) *exec.Cmd {
+		cmd := exec.Command(config.Executable, config.WorkerArgs...)
+		sysproc.HideWindow(cmd)
+		configureDetached(cmd, breakaway)
+		cmd.Stdin = nil
+		cmd.Stdout = logFile
+		cmd.Stderr = logFile
+		return cmd
+	}
+	cmd := newCommand(true)
+	err = cmd.Start()
+	if shouldRetryWithoutBreakaway(err) {
+		logger(config).Warn("holder breakaway from the parent job was denied; retrying without breakaway", "err", err)
+		cmd = newCommand(false)
+		err = cmd.Start()
+	}
+	if err != nil {
 		return err
 	}
 	waitCh := make(chan error, 1)

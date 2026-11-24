@@ -3,11 +3,13 @@
 package spool
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sort"
 	"sync"
@@ -35,13 +37,16 @@ type Store struct {
 	ackedBytes       int64
 	compactThreshold int64
 	notify           chan struct{}
+	readOnly         bool
+	writeRecord      func(*os.File, []byte) (int, error)
+	renameFile       func(string, string) error
 }
 
 func OpenNew(path string, compactThreshold int64) (*Store, error) {
 	if compactThreshold <= 0 {
 		compactThreshold = DefaultCompactThreshold
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	file, err := openSpoolFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +60,68 @@ func OpenNew(path string, compactThreshold int64) (*Store, error) {
 		file:             file,
 		compactThreshold: compactThreshold,
 		notify:           make(chan struct{}, 1),
+		writeRecord:      func(file *os.File, data []byte) (int, error) { return file.Write(data) },
+		renameFile:       renameSpoolFile,
 	}, nil
+}
+
+// OpenExisting opens a retained spool for offline replay. It never modifies
+// the file; a partial final record left by a process or power failure is
+// ignored because only newline-terminated records were complete writes.
+func OpenExisting(path string) (*Store, error) {
+	file, err := openSpoolFile(path, os.O_RDONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	entries, nextSeq, err := indexExisting(file)
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	ackedSeq := uint64(0)
+	if len(entries) > 0 {
+		ackedSeq = entries[0].seq - 1
+	}
+	return &Store{
+		path:     path,
+		file:     file,
+		entries:  entries,
+		nextSeq:  nextSeq,
+		ackedSeq: ackedSeq,
+		notify:   make(chan struct{}),
+		readOnly: true,
+		writeRecord: func(*os.File, []byte) (int, error) {
+			return 0, errors.New("holder spool is read-only")
+		},
+		renameFile: renameSpoolFile,
+	}, nil
+}
+
+func indexExisting(file *os.File) ([]entry, uint64, error) {
+	reader := bufio.NewReader(file)
+	var entries []entry
+	var offset int64
+	var lastSeq uint64
+	for {
+		line, err := reader.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		var record protocol.Record
+		if unmarshalErr := json.Unmarshal(bytes.TrimSpace(line), &record); unmarshalErr != nil {
+			return nil, 0, fmt.Errorf("record at offset %d: %w", offset, unmarshalErr)
+		}
+		if record.Type != "record" || record.Seq == 0 || (lastSeq > 0 && record.Seq != lastSeq+1) {
+			return nil, 0, fmt.Errorf("record at offset %d has invalid sequence %d", offset, record.Seq)
+		}
+		entries = append(entries, entry{seq: record.Seq, offset: offset, length: len(line)})
+		lastSeq = record.Seq
+		offset += int64(len(line))
+	}
+	return entries, lastSeq, nil
 }
 
 func (s *Store) Append(record protocol.Record) (protocol.Record, error) {
@@ -65,9 +131,11 @@ func (s *Store) Append(record protocol.Record) (protocol.Record, error) {
 	if s.file == nil {
 		return protocol.Record{}, errors.New("holder spool is closed")
 	}
-	s.nextSeq++
+	if s.readOnly {
+		return protocol.Record{}, errors.New("holder spool is read-only")
+	}
 	record.Type = "record"
-	record.Seq = s.nextSeq
+	record.Seq = s.nextSeq + 1
 	if record.At.IsZero() {
 		record.At = time.Now().UTC()
 	}
@@ -80,12 +148,19 @@ func (s *Store) Append(record protocol.Record) (protocol.Record, error) {
 	if err != nil {
 		return protocol.Record{}, err
 	}
-	if _, err := s.file.Write(encoded); err != nil {
-		return protocol.Record{}, err
+	n, writeErr := s.writeRecord(s.file, encoded)
+	if writeErr != nil || n != len(encoded) {
+		if writeErr == nil {
+			writeErr = io.ErrShortWrite
+		}
+		if truncateErr := s.file.Truncate(offset); truncateErr != nil {
+			return protocol.Record{}, errors.Join(writeErr, truncateErr)
+		}
+		return protocol.Record{}, writeErr
 	}
-	if err := s.file.Sync(); err != nil {
-		return protocol.Record{}, err
-	}
+	// The OS page cache is sufficient while the agent is alive. Ack and Close
+	// sync batches so output throughput is not serialized on every chunk.
+	s.nextSeq = record.Seq
 	s.entries = append(s.entries, entry{seq: record.Seq, offset: offset, length: len(encoded)})
 	select {
 	case s.notify <- struct{}{}:
@@ -133,11 +208,21 @@ func (s *Store) ReadAfter(seq uint64, maxBytes int) ([]protocol.Record, error) {
 func (s *Store) Ack(seq uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if seq <= s.ackedSeq {
-		return nil
+	if s.readOnly {
+		return errors.New("holder spool is read-only")
+	}
+	if s.file == nil {
+		return errors.New("holder spool is closed")
 	}
 	if seq > s.nextSeq {
 		return fmt.Errorf("ack %d is ahead of newest sequence %d", seq, s.nextSeq)
+	}
+	if seq <= s.ackedSeq {
+		s.retryCompactionLocked()
+		return nil
+	}
+	if err := s.file.Sync(); err != nil {
+		return err
 	}
 	previousAck := s.ackedSeq
 	s.ackedSeq = seq
@@ -149,10 +234,17 @@ func (s *Store) Ack(seq uint64) error {
 			s.ackedBytes += int64(item.length)
 		}
 	}
+	s.retryCompactionLocked()
+	return nil
+}
+
+func (s *Store) retryCompactionLocked() {
 	if s.ackedBytes < s.compactThreshold {
-		return nil
+		return
 	}
-	return s.compactLocked(seq)
+	if err := s.compactLocked(s.ackedSeq); err != nil {
+		slog.Warn("cannot compact holder spool; will retry after another acknowledgement", "path", s.path, "err", err)
+	}
 }
 
 func (s *Store) compactLocked(seq uint64) error {
@@ -161,7 +253,7 @@ func (s *Store) compactLocked(seq uint64) error {
 		return nil
 	}
 	tmpPath := s.path + ".compact"
-	tmp, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp, err := openSpoolFile(tmpPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
@@ -189,24 +281,14 @@ func (s *Store) compactLocked(seq uint64) error {
 	if err := tmp.Sync(); err != nil {
 		return cleanup(err)
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
+	if err := s.renameFile(tmpPath, s.path); err != nil {
+		return cleanup(err)
 	}
-	if err := s.file.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, s.path); err != nil {
-		return err
-	}
-	s.file, err = os.OpenFile(s.path, os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
+	old := s.file
+	s.file = tmp
 	s.entries = remaining
 	s.ackedBytes = 0
-	return nil
+	return old.Close()
 }
 
 func (s *Store) Bounds() (oldest, newest, acked uint64) {
@@ -230,9 +312,13 @@ func (s *Store) Close() error {
 	if s.file == nil {
 		return nil
 	}
+	var syncErr error
+	if !s.readOnly {
+		syncErr = s.file.Sync()
+	}
 	err := s.file.Close()
 	s.file = nil
-	return err
+	return errors.Join(syncErr, err)
 }
 
 func (s *Store) Remove() error {

@@ -22,6 +22,7 @@ type Status string
 const (
 	StatusRunning           Status = "running"
 	StatusCompletedUnacked  Status = "completed_unacked"
+	StatusTerminated        Status = "terminated"
 	defaultMetadataFilePerm        = 0o600
 )
 
@@ -39,13 +40,20 @@ type Metadata struct {
 	HolderVersion   string      `json:"holder_version"`
 	ProtocolVersion int         `json:"protocol_version"`
 	StartedAt       time.Time   `json:"started_at"`
+	EndedAt         time.Time   `json:"ended_at,omitempty"`
 	Status          Status      `json:"status"`
+	Error           string      `json:"error,omitempty"`
 	Config          StartConfig `json:"config"`
 }
 
 type Entry struct {
 	SessionDir string
 	Metadata   Metadata
+}
+
+type ScanIssue struct {
+	SessionDir string
+	Err        error
 }
 
 func Path(sessionDir string) string {
@@ -91,17 +99,25 @@ func Write(path string, metadata Metadata) error {
 	return security.RestrictFile(path)
 }
 
-// Scan lists both running and completed_unacked holder metadata from the
-// immediate session directories below sessionsRoot.
+// Scan lists usable holder metadata and skips malformed entries. Call
+// ScanWithIssues when the caller needs per-session diagnostics.
 func Scan(sessionsRoot string) ([]Entry, error) {
+	entries, _, err := ScanWithIssues(sessionsRoot)
+	return entries, err
+}
+
+// ScanWithIssues lists holder metadata and reports malformed or stale entries
+// independently so one bad session cannot hide all other holders.
+func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 	dirs, err := os.ReadDir(sessionsRoot)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	entries := make([]Entry, 0, len(dirs))
+	var issues []ScanIssue
 	for _, dir := range dirs {
 		if !dir.IsDir() {
 			continue
@@ -112,9 +128,20 @@ func Scan(sessionsRoot string) ([]Entry, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			issues = append(issues, ScanIssue{SessionDir: sessionDir, Err: err})
+			continue
 		}
-		if metadata.Status != StatusRunning && metadata.Status != StatusCompletedUnacked {
+		if metadata.Status == StatusRunning && !processAlive(metadata.PID) {
+			metadata.Status = StatusTerminated
+			metadata.PID = 0
+			metadata.AgentPID = 0
+			metadata.EndedAt = time.Now().UTC()
+			metadata.Error = "holder process is not running"
+			if err := Write(Path(sessionDir), metadata); err != nil {
+				issues = append(issues, ScanIssue{SessionDir: sessionDir, Err: fmt.Errorf("mark dead holder terminated: %w", err)})
+			}
+		}
+		if metadata.Status != StatusRunning && metadata.Status != StatusCompletedUnacked && metadata.Status != StatusTerminated {
 			continue
 		}
 		entries = append(entries, Entry{SessionDir: sessionDir, Metadata: metadata})
@@ -122,5 +149,5 @@ func Scan(sessionsRoot string) ([]Entry, error) {
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].Metadata.HolderID < entries[j].Metadata.HolderID
 	})
-	return entries, nil
+	return entries, issues, nil
 }

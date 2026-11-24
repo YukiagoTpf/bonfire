@@ -58,6 +58,7 @@ agent 一直是 herdr 窗格里那个普通的交互式进程：手机上看到�
 | 文档 | 写什么 |
 | --- | --- |
 | [architecture.md](docs/architecture.md) | 整体设计：分层、数据模型、交接规则、推送、多 hub、安全、部署形态、里程碑、已定的决定 |
+| [redesign.md](docs/redesign.md) | 重设计（2026-11-24 定方向，还没实现）：agent 不经过终端，常驻的运行时，项目、任务和账本，桌面端和 Web |
 | [protocol.md](docs/protocol.md) | 协议：客户端、机器、hub 之间的消息，和兼容规则 |
 | [deploy.md](docs/deploy.md) | 部署：hub、每台电脑、两个 App、内网 hub、hub 串联 |
 | [features.md](docs/features.md) | herdr 和各 agent 的操作逐项对照：手机上做哪些、怎么做、先后顺序 |

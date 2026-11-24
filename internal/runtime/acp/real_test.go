@@ -1,0 +1,343 @@
+package acp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+// TestRealAgents runs minimal end-to-end smoke tests against real installed agy
+// and/or grok binaries when BONFIRE_REAL_AGENTS includes "agy", "grok", or "all".
+func TestRealAgents(t *testing.T) {
+	raw := strings.TrimSpace(os.Getenv("BONFIRE_REAL_AGENTS"))
+	if raw == "" {
+		t.Skip("set BONFIRE_REAL_AGENTS=agy,grok|all to run real agent smoke tests")
+	}
+	want := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		p := strings.ToLower(strings.TrimSpace(part))
+		if p != "" {
+			want[p] = true
+		}
+	}
+
+	if want["all"] || want["agy"] {
+		t.Run("agy", func(t *testing.T) {
+			runRealSmoke(t, NewAgyAdapter(), runtime.LauncherConfig{
+				Name:    "agy",
+				Agent:   runtime.KindAgy,
+				Command: []string{"agy", "acp"},
+			}, runtime.SessionOptions{Model: "gemini-3.8-flash"})
+		})
+	}
+	if want["all"] || want["grok"] {
+		t.Run("grok", func(t *testing.T) {
+			runRealSmoke(t, NewGrokAdapter(), runtime.LauncherConfig{
+				Name:    "grok",
+				Agent:   runtime.KindGrok,
+				Command: []string{"grok", "agent", "stdio"},
+			}, runtime.SessionOptions{})
+		})
+	}
+}
+
+func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, opts runtime.SessionOptions) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	// Create an isolated empty git repo in t.TempDir().
+	projDir := t.TempDir()
+	initCmd := exec.CommandContext(ctx, "git", "-C", projDir, "init", "-q")
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, out)
+	}
+
+	host := newRealTestHost(t)
+
+	// 1. Passive Probe must succeed and satisfy MinVersion without spawning a holder.
+	pr, err := ad.Probe(ctx, host, launcher)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if !pr.Found || !pr.OK {
+		t.Fatalf("Probe not OK: %+v", pr)
+	}
+	t.Logf("[%s] Probe OK: version=%s (min=%s)", ad.Kind(), pr.Version, pr.MinVersion)
+
+	// 2. Open live session.
+	r, err := ad.Open(ctx, host, runtime.OpenReq{
+		SessionKey: "real-smoke-" + string(ad.Kind()),
+		Launcher:   launcher,
+		Cwd:        projDir,
+		Options:    opts,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer closeCancel()
+		_ = r.Close(closeCtx, false)
+	}()
+
+	if r.Ref().NativeID == "" {
+		t.Fatalf("Open returned empty NativeID")
+	}
+	t.Logf("[%s] Open OK: ref=%s caps.Images=%v caps.Steer=%v", ad.Kind(), r.Ref().SessionID(), r.Caps().Images, r.Caps().Steer)
+
+	// 3. Minimal shortest turn.
+	res, err := r.Send(ctx, runtime.TurnInput{
+		ClientMsgID: "smoke-1",
+		When:        runtime.WhenNowIfIdle,
+		Text:        "Reply with only: ok",
+	})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if res.Disposition != runtime.DispositionStarted {
+		t.Fatalf("Send disposition = %q, want started", res.Disposition)
+	}
+
+	var (
+		sawStart bool
+		sawEnd   bool
+		reply    strings.Builder
+	)
+	for !sawEnd {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for TurnEndedEvent (sawStart=%v reply=%q)", sawStart, reply.String())
+		case ev, ok := <-r.Events():
+			if !ok {
+				t.Fatalf("events closed before TurnEndedEvent")
+			}
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				sawStart = true
+			case runtime.MessageEvent:
+				if e.Role == runtime.RoleAssistant {
+					reply.WriteString(e.Text)
+				}
+			case runtime.TurnEndedEvent:
+				if e.Status != runtime.TurnCompleted {
+					t.Fatalf("TurnEndedEvent status=%q err=%+v", e.Status, e.Error)
+				}
+				sawEnd = true
+			}
+		}
+	}
+	if !sawStart || strings.TrimSpace(reply.String()) == "" {
+		t.Fatalf("incomplete smoke turn: sawStart=%v reply=%q", sawStart, reply.String())
+	}
+	t.Logf("[%s] Turn completed: reply=%q", ad.Kind(), strings.TrimSpace(reply.String()))
+}
+
+// realTestHost is a minimal test-only runtime.Host backed by os/exec for BONFIRE_REAL_AGENTS.
+type realTestHost struct {
+	stateDir string
+	inboxDir string
+	seq      atomic.Int64
+}
+
+func newRealTestHost(t *testing.T) *realTestHost {
+	t.Helper()
+	root := t.TempDir()
+	s := filepath.Join(root, "state")
+	i := filepath.Join(root, "inbox")
+	_ = os.MkdirAll(s, 0o755)
+	_ = os.MkdirAll(i, 0o755)
+	return &realTestHost{stateDir: s, inboxDir: i}
+}
+
+func (h *realTestHost) BaseEnv() map[string]string {
+	ambient := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			ambient[k] = v
+		}
+	}
+	return runtime.SanitizeEnv(ambient, nil)
+}
+
+func mapToEnvSlice(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+m[k])
+	}
+	return out
+}
+
+func (h *realTestHost) Spawn(_ context.Context, _ string, spec runtime.LaunchSpec) (runtime.SpawnResult, error) {
+	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
+	cmd.Dir = spec.Cwd
+	cmd.Env = mapToEnvSlice(runtime.SanitizeEnv(h.BaseEnv(), spec.Env))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return runtime.SpawnResult{}, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return runtime.SpawnResult{}, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return runtime.SpawnResult{}, err
+	}
+	if err := cmd.Start(); err != nil {
+		return runtime.SpawnResult{}, err
+	}
+	tr := newStdioTransport(cmd, stdin, stdout, stderr)
+	id := fmt.Sprintf("real-holder-%d", h.seq.Add(1))
+	return runtime.SpawnResult{Transport: tr, HolderID: id}, nil
+}
+
+func (h *realTestHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byte, []byte, int, error) {
+	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
+	cmd.Dir = spec.Cwd
+	cmd.Env = mapToEnvSlice(runtime.SanitizeEnv(h.BaseEnv(), spec.Env))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			code = exitErr.ExitCode()
+			err = nil
+		}
+	}
+	return stdout.Bytes(), stderr.Bytes(), code, err
+}
+
+func (h *realTestHost) LookupBinary(name string) (string, error) { return exec.LookPath(name) }
+func (h *realTestHost) StateDir() string                         { return h.stateDir }
+func (h *realTestHost) InboxDir(string) string                   { return h.inboxDir }
+func (h *realTestHost) StoreBlob(string, []byte) (string, error) { return "", runtime.ErrUnsupported }
+func (h *realTestHost) ReadBlob(string, string) (string, []byte, error) {
+	return "", nil, runtime.ErrUnsupported
+}
+func (h *realTestHost) Now() time.Time { return time.Now().UTC() }
+
+type stdioTransport struct {
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	writeMu sync.Mutex
+	frames  chan runtime.Frame
+	seq     atomic.Uint64
+	done    chan struct{}
+}
+
+func newStdioTransport(cmd *exec.Cmd, stdin io.WriteCloser, stdout, stderr io.ReadCloser) *stdioTransport {
+	st := &stdioTransport{
+		cmd:    cmd,
+		stdin:  stdin,
+		frames: make(chan runtime.Frame, 256),
+		done:   make(chan struct{}),
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	pump := func(r io.Reader, stream runtime.StreamID) {
+		defer wg.Done()
+		br := bufio.NewReaderSize(r, 256<<10)
+		for {
+			line, err := br.ReadBytes('\n')
+			if len(line) > 0 {
+				st.frames <- runtime.Frame{
+					Seq:    st.seq.Add(1),
+					Stream: stream,
+					At:     time.Now().UTC(),
+					Data:   line,
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+	go pump(stdout, runtime.StreamStdout)
+	go pump(stderr, runtime.StreamStderr)
+	go func() {
+		defer close(st.done)
+		defer close(st.frames)
+		err := cmd.Wait()
+		wg.Wait()
+		ep := runtime.ExitPayload{}
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				ep.ExitCode = exitErr.ExitCode()
+			} else {
+				ep.ExitCode = -1
+			}
+			ep.Error = err.Error()
+		}
+		b, _ := json.Marshal(ep)
+		st.frames <- runtime.Frame{
+			Seq:    st.seq.Add(1),
+			Stream: runtime.StreamExit,
+			At:     time.Now().UTC(),
+			Data:   b,
+		}
+	}()
+	return st
+}
+
+func (t *stdioTransport) Write(_ context.Context, p []byte) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	_, err := t.stdin.Write(p)
+	return err
+}
+
+func (t *stdioTransport) CloseStdin() error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.stdin.Close()
+}
+
+func (t *stdioTransport) Frames() <-chan runtime.Frame { return t.frames }
+func (t *stdioTransport) Ack(uint64) error             { return nil }
+func (t *stdioTransport) HolderVersion() string        { return "real-test-1" }
+func (t *stdioTransport) Detach() error                { return nil }
+
+func (t *stdioTransport) Terminate(ctx context.Context, force bool) error {
+	_ = t.CloseStdin()
+	if !force {
+		select {
+		case <-t.done:
+			return nil
+		case <-time.After(1500 * time.Millisecond):
+		case <-ctx.Done():
+		}
+	}
+	if t.cmd.Process != nil {
+		_ = t.cmd.Process.Kill()
+	}
+	select {
+	case <-t.done:
+	case <-time.After(2 * time.Second):
+	}
+	return nil
+}

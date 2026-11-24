@@ -1973,8 +1973,8 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 				Text:    strings.Repeat("x", (6<<20)+1024),
 			}},
 		})
-		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "太大") || strings.Contains(err.Error(), "bytes") {
-			t.Fatalf("review #16 / R3 #5 violated: expected concise Chinese CodeInvalid without byte counts for >6 MiB text, got %v", err)
+		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "太长") || strings.Contains(err.Error(), "图片") || strings.Contains(err.Error(), "bytes") {
+			t.Fatalf("review #16 / R4 violated: expected concise pure-text Chinese CodeInvalid without images or byte counts for >6 MiB text, got %v", err)
 		}
 
 		// 2. Oversized image attachments (5 MiB raw -> ~6.67 MiB base64 > 6 MiB) also rejected pre-send.
@@ -2124,8 +2124,8 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 			}},
 		})
 		var pe *protocol.Error
-		if !errors.As(err, &pe) || pe.Code() != protocol.CodeInvalid || !strings.Contains(pe.Msg.GetMessage(), "发不出去") {
-			t.Fatalf("holder3 overflow violated: expected Chinese CodeInvalid '发不出去', got %v", err)
+		if !errors.As(err, &pe) || pe.Code() != protocol.CodeInvalid || !strings.Contains(pe.Msg.GetMessage(), "没发出去") {
+			t.Fatalf("holder3 overflow violated: expected Chinese CodeInvalid '没发出去', got %v", err)
 		}
 		if pe.Msg.GetInFlight() || pe.Msg.GetRefusal().GetDelivery() == pb.Delivery_DELIVERY_UNKNOWN {
 			t.Fatalf("holder3 overflow must report definite non-delivery, got in_flight=%v refusal=%+v",

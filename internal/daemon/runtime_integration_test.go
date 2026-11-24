@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -160,12 +161,16 @@ type probeStubAdapter struct {
 	kind runtime.Kind
 	min  string
 	res  runtime.ProbeResult
+	err  error
 }
 
 func (p *probeStubAdapter) Kind() runtime.Kind { return p.kind }
 func (p *probeStubAdapter) MinVersion() string { return p.min }
 func (p *probeStubAdapter) Caps() runtime.Caps { return runtime.Caps{} }
 func (p *probeStubAdapter) Probe(context.Context, runtime.Host, runtime.LauncherConfig) (runtime.ProbeResult, error) {
+	if p.err != nil {
+		return runtime.ProbeResult{}, p.err
+	}
 	return p.res, nil
 }
 func (p *probeStubAdapter) Models(context.Context, runtime.Host, runtime.ProbeScope) ([]runtime.Model, error) {
@@ -331,5 +336,81 @@ func TestHubLinkCoexistenceHerdrAndRuntime(t *testing.T) {
 	}
 	if len(native.reqs) != 0 {
 		t.Fatalf("native should not have seen runtime request: %d", len(native.reqs))
+	}
+}
+
+func TestDoctorProbeErrorRedactsRawDetailsAndPaths(t *testing.T) {
+	d := fakeDoctor(
+		map[string]string{"herdr": "/bin/herdr"},
+		map[string]string{"/bin/herdr integration status": integrations},
+		"0.9.5",
+	)
+	d.Client = func(string) *http.Client { return http.DefaultClient }
+	d.RuntimeAdapters = []runtime.Adapter{
+		&probeStubAdapter{
+			kind: runtime.KindClaude,
+			min:  "2.1.325",
+			err:  errors.New("exec /Users/alice/.local/bin/claude failed: ANTHROPIC_API_KEY=sk-secret-token"),
+		},
+		&probeStubAdapter{
+			kind: runtime.KindCodex,
+			min:  "0.172.0",
+			res:  runtime.ProbeResult{Found: true, Version: "0.160.0", MinVersion: "0.172.0", OK: false, Notes: []string{"raw English note /Users/alice/secret"}},
+		},
+	}
+
+	r := d.Check(context.Background())
+	if it := item(r, "runtime:claude"); it.State != "fail" || strings.Contains(it.Detail, "alice") || strings.Contains(it.Detail, "sk-secret") {
+		t.Fatalf("doctor item leaked raw probe error: %+v", it)
+	}
+	if it := item(r, "runtime:codex"); it.State != "fail" || strings.Contains(it.Detail, "alice") || strings.Contains(it.Detail, "raw English") {
+		t.Fatalf("doctor item leaked raw probe notes: %+v", it)
+	}
+	for _, note := range r.RuntimeSetup.GetNotes() {
+		if strings.Contains(note, "alice") || strings.Contains(note, "sk-secret") || strings.Contains(note, "probe failed") || strings.Contains(note, "raw English") {
+			t.Fatalf("RuntimeSetup note leaked raw English/path/secret: %q", note)
+		}
+	}
+}
+
+type recordingRuntimeUplink struct {
+	got []*pb.Envelope
+}
+
+func (r *recordingRuntimeUplink) Notify(_ context.Context, ev *pb.Envelope) error {
+	r.got = append(r.got, ev)
+	return nil
+}
+
+func TestRuntimeEnvAttachBeforeBackgroundStartSyncsSessions(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := LoadConfig(filepath.Join(home, "missing.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Runtime.Enabled = true
+	ad := &probeStubAdapter{kind: runtime.KindClaude, min: "2.1.325"}
+	rtEnv, err := BuildRuntimeEnv(home, cfg, NewFiles(home), []runtime.Adapter{ad}, noopHolderMgr{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	defer rtEnv.Shutdown(ctx)
+
+	// Simulate daemon.go starting HubLink / Attach while rtEnv.Start runs concurrently.
+	up := &recordingRuntimeUplink{}
+	if err := rtEnv.Attach(ctx, up, nil); err != nil {
+		t.Fatalf("Attach before Start: %v", err)
+	}
+	beforeStart := len(up.got)
+	if beforeStart == 0 {
+		t.Fatal("expected initial uplink notifications on Attach")
+	}
+	if err := rtEnv.Start(ctx); err != nil {
+		t.Fatalf("Start after Attach: %v", err)
+	}
+	// Start must resync EnvUpdate/SessionsReport to the already-attached uplink.
+	if len(up.got) <= beforeStart {
+		t.Fatalf("expected Start to resync uplink after background recovery (before=%d after=%d)", beforeStart, len(up.got))
 	}
 }

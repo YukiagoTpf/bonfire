@@ -1403,8 +1403,8 @@ func TestB13InteractionExpiryAndNoImportZombie(t *testing.T) {
 			Resolution:    &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: "allow"}}},
 		}},
 	})
-	if errAlready == nil || !strings.Contains(errAlready.Error(), "already closed") {
-		t.Fatalf("expected closedIx 'already closed' before prune, got %v", errAlready)
+	if errAlready == nil || !strings.Contains(errAlready.Error(), "已经处理过了") {
+		t.Fatalf("expected closedIx Chinese already-closed error before prune, got %v", errAlready)
 	}
 	clk.Advance(11 * time.Minute)
 	env.CheckIdleOnce(ctx)
@@ -1414,7 +1414,7 @@ func TestB13InteractionExpiryAndNoImportZombie(t *testing.T) {
 			Resolution:    &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: "allow"}}},
 		}},
 	})
-	if errPruned == nil || !strings.Contains(errPruned.Error(), "not found") {
+	if errPruned == nil || !strings.Contains(errPruned.Error(), "找不到这个请求") {
 		t.Fatalf("B13 violated (M25): closedIx entry was not pruned after >10m; got %v", errPruned)
 	}
 

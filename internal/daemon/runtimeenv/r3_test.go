@@ -410,7 +410,9 @@ func TestR3TurnLogAppendOnlyAnd4KiBHashCap(t *testing.T) {
 		}
 	}
 
-	// Restart env2 -> Rewind(t1) MUST match t3 (same hash) and NOT t2 (different hash despite identical 4 KiB prefix) => Skip=1!
+	// Restart env2 -> Rewind(t1) MUST NOT hand a truncated 4 KiB prefix as Prompt (R4 #8),
+	// and legacy full Prompt+Skip Rewind(Prompt: pA, Skip: 1) MUST match t1 via SHA-256 hash
+	// (matching t3 and excluding t2 despite identical 4 KiB prefix) and trim s.turns!
 	env2, err := runtimeenv.New(runtimeenv.Config{
 		HomeDir:  tmp,
 		StateDir: stateDir,
@@ -432,8 +434,19 @@ func TestR3TurnLogAppendOnlyAnd4KiBHashCap(t *testing.T) {
 	piAd.mu.Lock()
 	got := piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
 	piAd.mu.Unlock()
-	if got.Skip != 1 {
-		t.Fatalf("R3 #10 violated: hash-capped Rewind(t1) Skip = %d, want 1 (must match t3 and exclude t2)", got.Skip)
+	if got.TurnID != "t1" || got.Prompt != "" {
+		t.Fatalf("R4 #8 violated: truncated turn must leave Prompt empty and pass TurnID/Anchor only, got %+v", got)
+	}
+	// Legacy full Prompt+Skip rewind uses stored SHA-256 hash to distinguish pA vs pB and trims turns.
+	if _, err := env2.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, Prompt: pA, Skip: 1, DryRun: false}},
+	}); err != nil {
+		t.Fatalf("Rewind(Prompt=pA, Skip=1) after restart: %v", err)
+	}
+	if _, err := env2.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, TurnId: "t2", DryRun: true}},
+	}); protocol.CodeOf(err) != protocol.CodeNotFound {
+		t.Fatalf("R3 #10 violated: hash-matched Rewind(pA, Skip=1) should have trimmed t1..t3 (t2 gone), got %v", err)
 	}
 }
 
@@ -545,8 +558,8 @@ func TestR3SizeGuardRejectsNonImageFilesSentByPath(t *testing.T) {
 			Text:    strings.Repeat("<", (3<<20)/2),
 		}},
 	})
-	if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "太大") {
-		t.Fatalf("R3 #5 violated: 1.5 MiB of '<' (9 MiB JSON-escaped) should be rejected with Chinese CodeInvalid, got %v", err)
+	if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "太长") || strings.Contains(err.Error(), "图片") {
+		t.Fatalf("R3 #5 / R4 text message violated: 1.5 MiB of '<' should be rejected as pure-text too long without mentioning images, got %v", err)
 	}
 
 	// 4. Real 5 MiB Inbox PNG with client-lied Size=10 MUST be stat'd and rejected (~6.67 MiB base64 > 6 MiB)!
@@ -891,8 +904,8 @@ func TestR3BusySteerOverflowKeepsRunningTurnCompletingRealHolder(t *testing.T) {
 			Delivery: string(runtime.WhenSteer),
 		}},
 	})
-	if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "发不出去") {
-		t.Fatalf("R3 #6 violated: expected Chinese overflow error while busy, got %v", err)
+	if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "没发出去") {
+		t.Fatalf("R3 #6 / R4 violated: expected Chinese overflow error while busy, got %v", err)
 	}
 
 	// 3. Tell the SAME running turn inside the SAME real holder to finish -> MUST complete cleanly!

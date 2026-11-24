@@ -56,12 +56,30 @@ type WriteAccepted struct {
 	WriteID uint64 `json:"write_id"`
 }
 
+// HolderError is the holder's own error, apart from the agent's output. It
+// answers an input the holder refused (WriteID is that input's), or comes
+// on its own: an accepted input that could not be written to the agent's
+// stdin (WriteID is that input's when it came over the same connection,
+// else 0), a refused close_stdin, a message the holder does not know. A
+// client without input_result gets the ones that come on their own as a
+// stderr record instead.
 type HolderError struct {
 	Type    string `json:"type"`
 	Kind    string `json:"kind"`
 	WriteID uint64 `json:"write_id,omitempty"`
 	Message string `json:"message"`
 }
+
+// HolderError kinds.
+const (
+	// Answers to an input.
+	ErrorInputQueueOverflow = "input_queue_overflow"
+	ErrorStdinClosed        = "stdin_closed"
+	// On their own.
+	ErrorStdinWriteFailed   = "stdin_write_failed"
+	ErrorCloseStdinRejected = "close_stdin_rejected"
+	ErrorUnsupportedMessage = "unsupported_message"
+)
 
 type Record struct {
 	Type   string    `json:"type"`

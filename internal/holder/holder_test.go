@@ -137,6 +137,16 @@ func TestHolderHelperAgent(t *testing.T) {
 		_ = os.Stdin.Close()
 		fmt.Fprintln(os.Stdout, "stdin-closed")
 		time.Sleep(300 * time.Millisecond)
+	case "close-stdin-on-file":
+		stopFile := os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE")
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(stopFile); err == nil {
+				break
+			}
+		}
+		_ = os.Stdin.Close()
+		fmt.Fprintln(os.Stdout, "stdin-closed")
+		time.Sleep(300 * time.Millisecond)
 	case "environment":
 		for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_GIT_BASH_PATH", "HERDR_SESSION", "BONFIRE_HOLDER_TEST_VALUE"} {
 			fmt.Fprintf(os.Stdout, "%s=%s\n", name, os.Getenv(name))
@@ -708,9 +718,12 @@ func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
 	waitHolder(t, h)
 }
 
+// An accepted input that cannot reach the agent's stdin is the holder's
+// error, apart from the agent's stderr, and the exit frame still comes.
 func TestInputErrorDoesNotHideExitFrame(t *testing.T) {
 	h := startHolder(t, holderOptions{mode: "close-stdin"})
-	transport := connect(t, h, 0, "")
+	holderErrors := make(chan client.HolderError, 8)
+	transport := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
 	ready := receiveFrame(t, transport, 5*time.Second)
 	if err := transport.Ack(ready.Seq); err != nil {
 		t.Fatal(err)
@@ -720,16 +733,126 @@ func TestInputErrorDoesNotHideExitFrame(t *testing.T) {
 	}
 	frames := receiveAllAndAck(t, transport)
 	assertExitLast(t, frames)
-	var reported bool
-	for _, frame := range frames[:len(frames)-1] {
-		if frame.Stream == client.StreamStderr && bytes.Contains(frame.Data, []byte("agent stdin is closed")) {
-			reported = true
+	assertNoHolderTextInStderr(t, frames)
+	select {
+	case e := <-holderErrors:
+		if e.Kind != protocol.ErrorStdinWriteFailed || e.WriteID != 1 || !strings.Contains(e.Message, "agent stdin is closed") {
+			t.Fatalf("holder error %+v", e)
 		}
-	}
-	if !reported {
-		t.Fatalf("input error frame missing: %+v", frames)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed input was not reported")
 	}
 	waitHolder(t, h)
+}
+
+// An input that fails while no daemon is attached is told to the next one.
+func TestStdinFailureWhileDetachedReachesTheNextClient(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "close-stdin-on-file", environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STOP_FILE": "close-stdin",
+	}})
+	first := connect(t, h, 0, "")
+	// More than the pipe holds, so the write is still under way when the
+	// agent closes its stdin.
+	if err := first.Write(context.Background(), make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.root, "close-stdin"), []byte("close"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the agent to have closed stdin and exited, still detached.
+	waitFor(t, 10*time.Second, func() bool { return !processExists(h.metadata.AgentPID) })
+	holderErrors := make(chan client.HolderError, 8)
+	second := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
+	frames := receiveAllAndAck(t, second)
+	assertExitLast(t, frames)
+	assertNoHolderTextInStderr(t, frames)
+	select {
+	case e := <-holderErrors:
+		// The write id was the first connection's; it means nothing here.
+		if e.Kind != protocol.ErrorStdinWriteFailed || e.WriteID != 0 {
+			t.Fatalf("holder error %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed input was not reported to the next client")
+	}
+	waitHolder(t, h)
+}
+
+func TestRejectedCloseStdinIsAHolderError(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	holderErrors := make(chan client.HolderError, 8)
+	transport := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
+	for range 2 {
+		if err := transport.CloseStdin(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case e := <-holderErrors:
+		if e.Kind != protocol.ErrorCloseStdinRejected || !strings.Contains(e.Message, "close_stdin rejected") {
+			t.Fatalf("holder error %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second close_stdin was not reported")
+	}
+	if err := transport.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	assertExitLast(t, frames)
+	assertNoHolderTextInStderr(t, frames)
+	waitHolder(t, h)
+}
+
+// A client with input_result gets an unknown message reported as the
+// holder's error; one without still gets the stderr record
+// (TestUnknownMessageReportsErrorWithoutDisconnecting).
+func TestUnknownMessageIsAHolderErrorWithInputResult(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	conn, decoder := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	defer conn.Close()
+	encoder := json.NewEncoder(conn)
+	if err := encoder.Encode(protocol.ClientMessage{Type: "future_message"}); err != nil {
+		t.Fatal(err)
+	}
+	var holderErr protocol.HolderError
+	if err := decoder.Decode(&holderErr); err != nil {
+		t.Fatal(err)
+	}
+	if holderErr.Type != "holder_error" || holderErr.Kind != protocol.ErrorUnsupportedMessage || !strings.Contains(holderErr.Message, "future_message") {
+		t.Fatalf("unknown message response: %+v", holderErr)
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var record protocol.Record
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Stream == "stderr" {
+			t.Fatalf("holder text in the agent's stderr: %q", record.Data)
+		}
+		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: record.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		if record.Stream == "exit" {
+			break
+		}
+	}
+	waitHolder(t, h)
+}
+
+func assertNoHolderTextInStderr(t *testing.T, frames []client.Frame) {
+	t.Helper()
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStderr && bytes.Contains(frame.Data, []byte("holder:")) {
+			t.Fatalf("holder text in the agent's stderr: %q", frame.Data)
+		}
+	}
 }
 
 func TestAgentEnvironmentIsPreserved(t *testing.T) {
@@ -1092,9 +1215,14 @@ func startHolder(t *testing.T, options holderOptions) *runningHolder {
 
 func connect(t *testing.T, h *runningHolder, lastAck uint64, requiredVersion string) *client.Client {
 	t.Helper()
+	return connectWith(t, h, client.Options{LastAckSeq: lastAck, RequiredHolderVersion: requiredVersion})
+}
+
+func connectWith(t *testing.T, h *runningHolder, options client.Options) *client.Client {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	transport, err := client.Connect(ctx, h.metadata, client.Options{LastAckSeq: lastAck, RequiredHolderVersion: requiredVersion})
+	transport, err := client.Connect(ctx, h.metadata, options)
 	if err != nil {
 		t.Fatal(err)
 	}

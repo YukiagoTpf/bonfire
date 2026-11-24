@@ -98,7 +98,13 @@ type clientManager struct {
 	nextID     uint64
 	current    *connectedClient
 	candidates map[uint64]net.Conn
+	// undelivered are holder errors from while no client was attached,
+	// for the next one that takes them (input_result).
+	undelivered []protocol.HolderError
 }
+
+// maxUndeliveredErrors bounds undelivered; the oldest go first.
+const maxUndeliveredErrors = 32
 
 type connectedClient struct {
 	id          uint64
@@ -701,7 +707,7 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 				return
 			}
 		case "input":
-			if err := s.input.PushData(message.Data); err != nil {
+			if err := s.input.PushData(message.Data, client.id, message.WriteID); err != nil {
 				if !client.inputResult || message.WriteID == 0 {
 					s.logger.Warn("input rejected for a client without input_result", "err", err)
 					return
@@ -718,7 +724,9 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 			}
 		case "close_stdin":
 			if err := s.input.PushClose(); err != nil {
-				s.appendErrorFrame("holder: close_stdin rejected: " + err.Error() + "\n")
+				s.reportHolderError(protocol.HolderError{
+					Kind: protocol.ErrorCloseStdinRejected, Message: "close_stdin rejected: " + err.Error(),
+				}, client.id)
 			}
 		case "terminate":
 			if message.Force {
@@ -731,7 +739,9 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 				s.gracefulTerminate(grace)
 			}
 		default:
-			s.appendErrorFrame("holder: unsupported client message: " + message.Type + "\n")
+			s.reportHolderError(protocol.HolderError{
+				Kind: protocol.ErrorUnsupportedMessage, Message: "unsupported client message: " + message.Type,
+			}, client.id)
 		}
 	}
 }
@@ -745,9 +755,26 @@ func (s *server) writeInputQueue() {
 		if item.close {
 			s.closeInput()
 		} else if err := s.writeInput(item.data); err != nil {
-			s.appendErrorFrame("holder: agent stdin is closed: " + err.Error() + "\n")
+			// The input was accepted already; say so apart from the
+			// agent's own stderr.
+			s.reportHolderError(protocol.HolderError{
+				Kind: protocol.ErrorStdinWriteFailed, WriteID: item.writeID, Message: "agent stdin is closed: " + err.Error(),
+			}, item.clientID)
 		}
 		s.input.Done(item)
+	}
+}
+
+// reportHolderError tells the attached client about a holder error that
+// answers no pending input: as holder_error to a client with input_result,
+// as a stderr record to one without (its only way to see it). With none
+// attached it waits for the next client with input_result. from is the
+// connection the error concerns; its WriteID is kept only for that one.
+func (s *server) reportHolderError(e protocol.HolderError, from uint64) {
+	e.Type = "holder_error"
+	s.logger.Warn("holder error", "kind", e.Kind, "write_id", e.WriteID, "err", e.Message)
+	if s.clients.deliverError(e, from) {
+		s.appendErrorFrame("holder: " + e.Message + "\n")
 	}
 }
 
@@ -869,7 +896,41 @@ func (m *clientManager) attach(id uint64) bool {
 		return false
 	}
 	m.current.attached = true
+	if m.current.inputResult {
+		for _, e := range m.undelivered {
+			if !m.current.queueControl(e) {
+				break
+			}
+		}
+		m.undelivered = nil
+	}
 	return true
+}
+
+// deliverError queues a holder error for the attached client, or keeps it
+// for the next one while none is attached. It is true when the attached
+// client does not take holder_error and should get a stderr record.
+func (m *clientManager) deliverError(e protocol.HolderError, from uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if current := m.current; current != nil && current.attached {
+		if !current.inputResult {
+			return true
+		}
+		if current.id != from {
+			e.WriteID = 0 // another connection's write ids mean nothing here
+		}
+		if !current.queueControl(e) {
+			_ = current.conn.Close()
+		}
+		return false
+	}
+	e.WriteID = 0
+	if len(m.undelivered) == maxUndeliveredErrors {
+		m.undelivered = append(m.undelivered[:0], m.undelivered[1:]...)
+	}
+	m.undelivered = append(m.undelivered, e)
+	return false
 }
 
 func (m *clientManager) remove(id uint64) bool {
@@ -998,6 +1059,10 @@ type inputItem struct {
 	data  []byte
 	close bool
 	cost  int
+	// The connection and write id the input came with, to report a
+	// failed write to stdin against (reportHolderError).
+	clientID uint64
+	writeID  uint64
 }
 
 type inputQueue struct {
@@ -1015,7 +1080,7 @@ func newInputQueue(maxBytes int) *inputQueue {
 	return &inputQueue{maxBytes: maxBytes, wake: make(chan struct{}, 1)}
 }
 
-func (queue *inputQueue) PushData(data []byte) error {
+func (queue *inputQueue) PushData(data []byte, clientID, writeID uint64) error {
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
 	if queue.stopped || queue.stdinClosing {
@@ -1030,7 +1095,7 @@ func (queue *inputQueue) PushData(data []byte) error {
 		return errInputQueueFull
 	}
 	copyData := append([]byte(nil), data...)
-	queue.pending = append(queue.pending, inputItem{data: copyData, cost: cost})
+	queue.pending = append(queue.pending, inputItem{data: copyData, cost: cost, clientID: clientID, writeID: writeID})
 	queue.queuedBytes += cost
 	queue.notify()
 	return nil
@@ -1086,9 +1151,9 @@ func (queue *inputQueue) Done(item inputItem) {
 
 func inputErrorKind(err error) string {
 	if errors.Is(err, errInputQueueFull) || errors.Is(err, errInputQueueFailed) {
-		return "input_queue_overflow"
+		return protocol.ErrorInputQueueOverflow
 	}
-	return "stdin_closed"
+	return protocol.ErrorStdinClosed
 }
 
 func (queue *inputQueue) Stop() {

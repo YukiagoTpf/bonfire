@@ -57,6 +57,25 @@ type Options struct {
 	// Deprecated: holder binary versions are reported, not used as an
 	// attachment compatibility gate. ProtocolVersion carries compatibility.
 	RequiredHolderVersion string
+	// OnHolderError is told the holder's errors that answer no pending
+	// Write (HolderError). It runs on the goroutine reading the socket and
+	// must return quickly. Nil drops them.
+	OnHolderError func(HolderError)
+}
+
+// HolderError is an error the holder reports on its own, apart from the
+// agent's output (protocol.HolderError): an input it accepted but could
+// not write to the agent's stdin (Kind protocol.ErrorStdinWriteFailed;
+// WriteID is that Write's when it was made on this Client, else 0), a
+// close_stdin it refused, or a message it does not know.
+type HolderError struct {
+	Kind    string
+	WriteID uint64
+	Message string
+}
+
+func (e HolderError) Error() string {
+	return fmt.Sprintf("holder: %s: %s", e.Kind, e.Message)
 }
 
 // maxQueuedFrameBytes bounds the frames read off the socket that the
@@ -78,6 +97,7 @@ type Client struct {
 	holderVersion string
 	capabilities  []string
 	nextWriteID   atomic.Uint64
+	onHolderError func(HolderError)
 
 	// readDone is closed when the reader stops: no answer comes after it.
 	readDone      chan struct{}
@@ -156,6 +176,7 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 		readDone:      make(chan struct{}),
 		holderVersion: greeting.HolderVersion,
 		capabilities:  append([]string(nil), greeting.Capabilities...),
+		onHolderError: options.OnHolderError,
 		pendingWrites: make(map[uint64]chan error),
 		queueWake:     make(chan struct{}, 1),
 		spaceWake:     make(chan struct{}, 1),
@@ -331,7 +352,9 @@ func (c *Client) readMessages(lastSeq uint64) {
 				c.setErr(err)
 				return
 			}
-			c.completeWrite(holderErr.WriteID, &WriteError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message})
+			if !c.completeWrite(holderErr.WriteID, &WriteError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message}) && c.onHolderError != nil {
+				c.onHolderError(HolderError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message})
+			}
 			continue
 		}
 		var record protocol.Record

@@ -37,6 +37,7 @@ type threadItem struct {
 	Server           string          `json:"server"`
 	Tool             string          `json:"tool"`
 	Query            string          `json:"query"`
+	Result           json.RawMessage `json:"result"`
 }
 
 type fileChange struct {
@@ -187,7 +188,15 @@ func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
 		}
 		kind := runtime.PermissionOptionKind("")
 		label := "Choose"
-		if bytes.Contains(el, []byte("acceptWithExecpolicyAmendment")) {
+		if host, action, ok := networkAmendment(el); ok {
+			if action == "allow" {
+				kind = runtime.PermAllowAlways
+				label = "Allow " + host + " and save the network rule"
+			} else {
+				kind = runtime.PermDenyOnce
+				label = "Deny " + host + " and save the network rule"
+			}
+		} else if bytes.Contains(el, []byte("acceptWithExecpolicyAmendment")) {
 			kind = runtime.PermAllowAlways
 			label = "Always allow this command"
 		} else if bytes.Contains(el, []byte("decline")) || bytes.Contains(el, []byte("denied")) {
@@ -211,6 +220,72 @@ func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
 		})
 	}
 	return out
+}
+
+func approvalModeName(raw json.RawMessage) string {
+	if s := asString(raw); s != "" {
+		switch s {
+		case "untrusted", "on-request", "granular", "never":
+			return s
+		default:
+			return ""
+		}
+	}
+	if bytes.Contains(raw, []byte(`"granular"`)) {
+		return "granular"
+	}
+	return ""
+}
+
+func mcpResultText(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var body struct {
+		Output  string `json:"output"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(raw, &body) == nil {
+		if body.Output != "" {
+			return body.Output
+		}
+		var b strings.Builder
+		for _, c := range body.Content {
+			if c.Text == "" {
+				continue
+			}
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(c.Text)
+		}
+		if b.Len() > 0 {
+			return b.String()
+		}
+	}
+	return string(raw)
+}
+
+func networkAmendment(el []byte) (host, action string, ok bool) {
+	var body struct {
+		Apply struct {
+			Amendment struct {
+				Host   string `json:"host"`
+				Action string `json:"action"`
+			} `json:"network_policy_amendment"`
+		} `json:"applyNetworkPolicyAmendment"`
+	}
+	if json.Unmarshal(el, &body) != nil || body.Apply.Amendment.Action == "" {
+		return "", "", false
+	}
+	return body.Apply.Amendment.Host, body.Apply.Amendment.Action, true
 }
 
 func optionFromName(name string) runtime.PermissionOption {

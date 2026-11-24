@@ -79,11 +79,14 @@ func TestSameItemTwoApprovals(t *testing.T) {
 		return ok
 	})
 	o1 := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+	if o1.Permission == nil || o1.Permission.AllowRejectMessage {
+		t.Fatalf("AllowRejectMessage = %v", o1.Permission)
+	}
 	if err := r.Respond(ctx, o1.ID, runtime.Resolution{Kind: runtime.InteractionPermission, Permission: &runtime.PermissionDecision{OptionID: "accept", Message: "because"}}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(tr.WriteLines(), "\n"), "because") {
-		t.Fatal("reject message was not written")
+	if strings.Contains(strings.Join(tr.WriteLines(), "\n"), "because") {
+		t.Fatal("reject message was written; the approval schema has only decision")
 	}
 	tr.PushStdoutLine(`{"method":"item/commandExecution/requestApproval","id":8,"params":{"threadId":"thr","turnId":"t1","itemId":"exec-1","approvalId":"a2","command":"b","availableDecisions":["accept","cancel"]}}`)
 	evs = drainUntil(t, r, func(ev runtime.Event) bool {
@@ -108,7 +111,11 @@ func TestAttachKeepsPendingInteraction(t *testing.T) {
 		return ok
 	})
 	o := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
-	st := r.State()
+	evs = drainUntil(t, r, func(ev runtime.Event) bool {
+		cp, ok := ev.(runtime.CheckpointEvent)
+		return ok && cp.State.LastSeq > 0
+	})
+	st := evs[len(evs)-1].(runtime.CheckpointEvent).State
 	if err := tr.Detach(); err != nil {
 		t.Fatal(err)
 	}
@@ -147,16 +154,21 @@ func TestSplitLineSurvivesAttach(t *testing.T) {
 	payload := `{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-z","item":{"type":"agentMessage","id":"m-split","text":"SPLITOK","phase":"final_answer"}}}`
 	mid := len(payload) / 2
 	seq := tr.PushStdout([]byte(payload[:mid]))
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if r.State().LastSeq >= seq {
-			break
+	var st runtime.RunnerState
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for st.LastSeq < seq {
+		select {
+		case ev, ok := <-r.Events():
+			if !ok {
+				t.Fatal("event stream closed")
+			}
+			if cp, ok := ev.(runtime.CheckpointEvent); ok && cp.State.LastSeq >= seq {
+				st = cp.State
+			}
+		case <-timer.C:
+			t.Fatal("partial frame was not absorbed into a checkpoint")
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	st := r.State()
-	if st.LastSeq < seq {
-		t.Fatal("partial frame was not absorbed into LastSeq")
 	}
 	if err := tr.Detach(); err != nil {
 		t.Fatal(err)
@@ -644,6 +656,146 @@ func TestUnsupportedServerRequest(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("unsupported server request was not declined: %v", tr.WriteLines())
+}
+
+func TestTurnEndSettlesOpenTool(t *testing.T) {
+	_, r, _, transport := openScript(t, context.Background(), nil)
+	transport.PushStdoutLine(`{"method":"item/started","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"commandExecution","id":"tool-1","command":"sleep 30","status":"inProgress"}}}`)
+	waitEvent(t, r, func(ev runtime.Event) bool {
+		s, ok := ev.(runtime.ToolStartedEvent)
+		return ok && s.ToolUseID == "tool-1"
+	})
+	transport.PushStdoutLine(`{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"completed","error":null}}}`)
+	saw := false
+	waitEvent(t, r, func(ev runtime.Event) bool {
+		if c, ok := ev.(runtime.ToolCompletedEvent); ok && c.ToolUseID == "tool-1" {
+			saw = true
+		}
+		_, done := ev.(runtime.TurnEndedEvent)
+		return done
+	})
+	if !saw {
+		t.Fatal("turn end left the tool open")
+	}
+}
+
+func TestExitSettlesOpenInteraction(t *testing.T) {
+	_, r, _, transport := openScript(t, context.Background(), nil)
+	transport.PushStdoutLine(`{"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"thr-1","turnId":"t1","itemId":"exec-1","command":"curl","availableDecisions":["accept","cancel"]}}`)
+	waitEvent(t, r, func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok
+	})
+	transport.PushExit(1, "killed")
+	evs := drainClosed(t, r, 2*time.Second)
+	for _, ev := range evs {
+		if c, ok := ev.(runtime.InteractionClosedEvent); ok {
+			_ = c
+			return
+		}
+	}
+	t.Fatalf("exit left the interaction open: %s", eventBrief(evs))
+}
+
+func TestAttachRestoresLastFrame(t *testing.T) {
+	_, r, tr, _ := openScript(t, context.Background(), nil)
+	seq := tr.PushStdoutLine(`{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-z","item":{"type":"agentMessage","id":"m","text":"x","phase":"final_answer"}}}`)
+	cp := waitEvent(t, r, func(ev runtime.Event) bool {
+		c, ok := ev.(runtime.CheckpointEvent)
+		return ok && c.State.LastSeq >= seq
+	}).(runtime.CheckpointEvent)
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	tr2 := tr.ResumeFrom(cp.State.LastSeq)
+	r2, err := New().Attach(context.Background(), runtimetest.NewFakeHost(t), tr2, cp.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r2.Reconfigure(context.Background(), runtime.SessionOptions{CollaborationMode: runtime.CollaborationPlan}); err != nil {
+		t.Fatal(err)
+	}
+	next := waitEvent(t, r2, func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.CheckpointEvent)
+		return ok
+	}).(runtime.CheckpointEvent)
+	if next.State.LastSeq < cp.State.LastSeq {
+		t.Fatalf("off-frame checkpoint LastSeq = %d, previous = %d", next.State.LastSeq, cp.State.LastSeq)
+	}
+}
+
+func TestUnknownModelIsRejected(t *testing.T) {
+	ctx := context.Background()
+	lines := append(handshakeLines(),
+		`OUT {"id":3,"method":"model/list"}`,
+		`{"id":3,"result":{"data":[{"id":"gpt-a","displayName":"A","isDefault":true}]}}`,
+	)
+	_, r, tr, _ := openScript(t, ctx, lines)
+	tr.ResetWrites()
+	_, err := r.Reconfigure(ctx, runtime.SessionOptions{Model: "no-such-model"})
+	if !errors.Is(err, runtime.ErrInvalidOption) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(strings.Join(tr.WriteLines(), "\n"), "thread/settings/update") {
+		t.Fatal("unknown model wrote settings")
+	}
+}
+
+func TestRewindMissingTurnIsNotFound(t *testing.T) {
+	ctx := context.Background()
+	lines := append(handshakeLines(),
+		`OUT {"id":3,"method":"thread/revert"}`,
+		`{"id":3,"error":{"code":-32602,"message":"turn not found"}}`,
+	)
+	_, r, _, _ := openScript(t, ctx, lines)
+	_, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{TurnID: "missing"}})
+	if !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStreamingCapsAndDeltas(t *testing.T) {
+	_, r, _, transport := openScript(t, context.Background(), nil)
+	caps := r.Caps()
+	if !caps.StreamThinking || !caps.StreamToolOutput || !caps.SteerWithAttachments {
+		t.Fatalf("caps = %+v", caps)
+	}
+	transport.PushStdoutLine(`{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"r1","delta":"think"}}`)
+	transport.PushStdoutLine(`{"method":"item/commandExecution/outputDelta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"c1","delta":"hi"}}`)
+	sawThink, sawTool := false, false
+	deadline := time.Now().Add(2 * time.Second)
+	for !sawThink || !sawTool {
+		select {
+		case ev := <-r.Events():
+			switch ev.(type) {
+			case runtime.ThinkingDeltaEvent:
+				sawThink = true
+			case runtime.ToolOutputDeltaEvent:
+				sawTool = true
+			}
+		case <-time.After(time.Until(deadline)):
+			t.Fatalf("thinking=%v tool=%v", sawThink, sawTool)
+		}
+	}
+}
+
+func TestPermissionsDeclineIsEmptyGrant(t *testing.T) {
+	_, r, tr, transport := openScript(t, context.Background(), nil)
+	transport.PushStdoutLine(`{"id":7,"method":"item/permissions/requestApproval","params":{"threadId":"thr-1","turnId":"t1","itemId":"p1","reason":"net"}}`)
+	o := waitEvent(t, r, func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok
+	}).(runtime.InteractionOpenedEvent)
+	tr.ResetWrites()
+	if err := r.Respond(context.Background(), o.ID, runtime.Resolution{
+		Kind: runtime.InteractionPermission, Permission: &runtime.PermissionDecision{OptionID: "decline"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wrote := strings.Join(tr.WriteLines(), "\n")
+	if strings.Contains(wrote, `"error"`) || !strings.Contains(wrote, `"permissions"`) {
+		t.Fatalf("decline write = %s", wrote)
+	}
 }
 
 func TestUnknownDecisionIsNotAllow(t *testing.T) {

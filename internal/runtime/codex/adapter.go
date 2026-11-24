@@ -186,11 +186,9 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 			r.restore(st)
 		}
 	}
-	if !r.questionsLive {
-		caps := r.caps
-		caps.Questions = false
-		r.caps = caps
-	}
+	caps := r.caps
+	caps.Questions = r.questionsLive
+	r.caps = caps
 	// The final checkpoint already covered StreamExit. Replaying that frame
 	// would be skipped, and a fresh read loop would report CloseDetached.
 	if r.exited {

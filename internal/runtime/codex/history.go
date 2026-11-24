@@ -113,7 +113,16 @@ type listedThread struct {
 	UpdatedAt float64 `json:"updatedAt"`
 }
 
+func passiveCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, 20*time.Second)
+}
+
 func listSessionsExec(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	ctx, cancel := passiveCtx(ctx)
+	defer cancel()
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -125,6 +134,7 @@ func listSessionsExec(ctx context.Context, host runtime.Host, filter runtime.Ses
 	defer c.Close()
 	params := map[string]any{
 		"limit":         limit,
+		"sortKey":       "updated_at",
 		"sortDirection": "desc",
 	}
 	if filter.Cwd != "" {
@@ -177,6 +187,8 @@ func listSessionsExec(ctx context.Context, host runtime.Host, filter runtime.Ses
 }
 
 func readHistoryExec(ctx context.Context, host runtime.Host, threadID, afterCursor string) (*runtime.HistoryBatch, error) {
+	ctx, cancel := passiveCtx(ctx)
+	defer cancel()
 	c, err := openAppServer(ctx, host)
 	if err != nil {
 		return nil, err
@@ -217,8 +229,12 @@ func readHistoryExec(ctx context.Context, host runtime.Host, threadID, afterCurs
 		events = append(events, historyEvents(turn.ID, turn.Items, now)...)
 	}
 	batch := &runtime.HistoryBatch{HistoryID: threadID, Events: events}
-	if body.NextCursor != nil {
+	if body.NextCursor != nil && *body.NextCursor != "" {
 		batch.Cursor = *body.NextCursor
+	} else if n := len(body.Data); n > 0 {
+		batch.Cursor = body.Data[n-1].ID
+	} else {
+		batch.Cursor = afterCursor
 	}
 	return batch, nil
 }

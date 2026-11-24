@@ -112,7 +112,14 @@ func TestContractSuite(t *testing.T) {
 			}
 		},
 		CrashSettlement: func(t *testing.T) runtimetest.Scenario {
-			sc := scenario(t, trimmedName(t, "turn.jsonl"), "holder-crash")
+			entries, err := runtimetest.LoadRecording(filepath.Join("testdata", "turn.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sc := runtimetest.Scenario{
+				HolderID:  "holder-crash",
+				Transport: runtimetest.NewReplayTransport(trimAfterThreadStart(entries)...),
+			}
 			sc.Drive = func(ctx context.Context, tr *runtimetest.ReplayTransport) {
 				tr.PushStdoutLine(`{"method":"item/started","params":{"threadId":"thr","turnId":"turn-x","item":{"type":"commandExecution","id":"tool-1","command":"sleep 30","status":"inProgress"}}}`)
 				tr.PushExit(1, "killed")
@@ -242,15 +249,28 @@ func TestPitfalls(t *testing.T) {
 		}
 	})
 
-	t.Run("fork from a turn is unsupported", func(t *testing.T) {
+	t.Run("fork from a turn uses lastTurnId", func(t *testing.T) {
 		ctx := context.Background()
-		_, r, tr, _ := openScript(t, ctx, nil)
-		tr.ResetWrites()
-		if _, err := r.Fork(ctx, runtime.TurnRef{TurnID: "turn-1"}); err == nil {
-			t.Fatal("ForkFromTurn is not declared")
+		lines := append(handshakeLines(),
+			`OUT {"id":3,"method":"thread/fork"}`,
+			`{"id":3,"result":{"thread":{"id":"thr-fork","forkedFromId":"thr-1"}}}`,
+			`OUT {"id":4,"method":"thread/unsubscribe"}`,
+			`{"id":4,"result":{"status":"unsubscribed"}}`,
+		)
+		_, r, tr, _ := openScript(t, ctx, lines)
+		child, err := r.Fork(ctx, runtime.TurnRef{TurnID: "turn-1"})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if len(tr.Writes()) != 0 {
-			t.Fatal("unsupported fork wrote to the transport")
+		if child.NativeID != "thr-fork" {
+			t.Fatalf("child = %+v", child)
+		}
+		joined := strings.Join(tr.WriteLines(), "\n")
+		if !strings.Contains(joined, `"lastTurnId":"turn-1"`) || !strings.Contains(joined, "thread/unsubscribe") {
+			t.Fatalf("fork write = %s", joined)
+		}
+		if r.Ref().NativeID != "thr-1" {
+			t.Fatalf("fork switched the live thread to %s", r.Ref().NativeID)
 		}
 	})
 
@@ -400,6 +420,8 @@ func TestPitfalls(t *testing.T) {
 		lines := append(handshakeLines(),
 			`OUT {"id":3,"method":"thread/fork"}`,
 			`{"id":3,"result":{"thread":{"id":"thr-fork","forkedFromId":"thr-1"}}}`,
+			`OUT {"id":4,"method":"thread/unsubscribe"}`,
+			`{"id":4,"result":{"status":"unsubscribed"}}`,
 		)
 		_, r, tr, _ := openScript(t, ctx, lines)
 		child, err := r.Fork(ctx, runtime.TurnRef{})
@@ -476,24 +498,27 @@ func TestPitfalls(t *testing.T) {
 		ctx := context.Background()
 		_, r, tr, transport := openScript(t, ctx, nil)
 		tr.ResetWrites()
-		if _, err := r.Reconfigure(ctx, runtime.SessionOptions{PermissionMode: "never"}); !errors.Is(err, runtime.ErrUnsupported) {
-			t.Fatalf("permission reconfigure: %v", err)
-		}
-		if len(tr.Writes()) != 0 {
-			t.Fatal("unsupported permission reconfigure wrote to the transport")
-		}
 		transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
 			s := string(p)
+			id := itoa(rpcIDOf(p))
 			switch {
 			case strings.Contains(s, "thread/settings/update"):
-				tr.PushStdoutLine(`{"id":3,"result":{}}`)
+				tr.PushStdoutLine(`{"id":` + id + `,"result":{}}`)
 				tr.PushStdoutLine(`{"method":"thread/settings/updated","params":{"threadId":"thr-1","threadSettings":{"model":"gpt-6-luna","effort":"minimal","approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"}}}}`)
 			case strings.Contains(s, "turn/start"):
-				tr.PushStdoutLine(`{"id":4,"result":{"turn":{"id":"turn-bad","status":"inProgress"}}}`)
+				tr.PushStdoutLine(`{"id":` + id + `,"result":{"turn":{"id":"turn-bad","status":"inProgress"}}}`)
 				tr.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-bad","status":"inProgress"}}}`)
 				tr.PushStdoutLine(`{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-bad","status":"failed","error":{"message":"unsupported reasoning effort: minimal"}}}}`)
 			}
 		})
+		if _, err := r.Reconfigure(ctx, runtime.SessionOptions{PermissionMode: "never", SandboxMode: "read-only"}); err != nil {
+			t.Fatalf("permission reconfigure: %v", err)
+		}
+		joined := strings.Join(tr.WriteLines(), "\n")
+		if !strings.Contains(joined, `"approvalPolicy":"never"`) || !strings.Contains(joined, "sandboxPolicy") {
+			t.Fatalf("settings write = %s", joined)
+		}
+		tr.ResetWrites()
 		res, err := r.Reconfigure(ctx, runtime.SessionOptions{Effort: "minimal"})
 		if err != nil {
 			t.Fatal(err)
@@ -656,13 +681,6 @@ func scenario(t *testing.T, name, holder string) runtimetest.Scenario {
 		HolderID:  holder,
 		Transport: runtimetest.NewReplayTransport(entries...),
 	}
-}
-
-func trimmedName(t *testing.T, name string) string {
-	t.Helper()
-	// Crash settlement only needs a finished handshake. Reuse the real fixture;
-	// Drive pushes the tool and the exit after Open returns.
-	return name
 }
 
 func pushAfterOpen(t *testing.T, name, holder, method string) runtimetest.Scenario {

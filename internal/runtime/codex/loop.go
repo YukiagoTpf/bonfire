@@ -109,17 +109,15 @@ func (r *runner) dispatchLines() {
 
 func (r *runner) detached() {
 	r.mu.Lock()
-	exited := r.exited
-	if !exited {
-		r.exited = true
-		r.closeReason = runtime.CloseDetached
-	}
-	r.mu.Unlock()
-	if exited {
+	if r.exited || r.holderDetached {
+		r.mu.Unlock()
 		return
 	}
-	// Frames closed without StreamExit. The agent may still be running.
-	// Do not invent tool, interaction, or turn failures.
+	// Detach is not a process exit. Do not store exited or close_reason;
+	// a checkpoint racing this must not make Attach close a live session.
+	r.holderDetached = true
+	r.signalTurnWaitLocked()
+	r.mu.Unlock()
 	r.failPending(fmt.Errorf("%w: detached", runtime.ErrSessionClosed))
 	r.emit(runtime.SessionClosedEvent{
 		EventMeta: r.meta(""),
@@ -144,6 +142,12 @@ func (r *runner) onExit(seq uint64, data []byte) {
 	r.closeReason = reason
 	r.exitCode = payload.ExitCode
 	r.exitErr = payload.Error
+	turnID := r.activeTurn
+	r.activeTurn = ""
+	if turnID != "" {
+		r.turnDone[turnID] = struct{}{}
+	}
+	r.signalTurnWaitLocked()
 	tools := make([]string, 0, len(r.openTools))
 	for id := range r.openTools {
 		tools = append(tools, id)
@@ -164,6 +168,13 @@ func (r *runner) onExit(seq uint64, data []byte) {
 	}
 	for _, id := range ixs {
 		r.finishIx(id, runtime.IxSessionGone)
+	}
+	if turnID != "" {
+		status := runtime.TurnFailed
+		if reason == runtime.CloseKilled {
+			status = runtime.TurnInterrupted
+		}
+		r.emit(runtime.TurnEndedEvent{EventMeta: r.meta(turnID), Status: status})
 	}
 	r.failPending(fmt.Errorf("%w%s", runtime.ErrSessionClosed, r.stderrSuffix()))
 	// Settlements are already on the stream. The exit frame becomes durable
@@ -233,6 +244,21 @@ func (r *runner) deliver(msg rpcMessage) {
 	if !ok {
 		return
 	}
+	if p.method == "turn/start" && msg.Error == nil {
+		var body struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		_ = json.Unmarshal(msg.Result, &body)
+		if body.Turn.ID != "" {
+			r.mu.Lock()
+			if r.userStartID == "" || r.userStartID == body.Turn.ID {
+				r.userStartID = body.Turn.ID
+			}
+			r.mu.Unlock()
+		}
+	}
 	res := rpcResult{raw: msg.Result}
 	if msg.Error != nil {
 		res.err = msg.Error
@@ -264,7 +290,7 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 	r.nextRPC++
 	key := fmt.Sprintf("%d", id)
 	ch := make(chan rpcResult, 1)
-	r.pending[key] = pendingCall{ch: ch}
+	r.pending[key] = pendingCall{ch: ch, method: method}
 	r.mu.Unlock()
 	body, err := marshalLine(struct {
 		ID     int             `json:"id"`
@@ -272,13 +298,13 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 		Params json.RawMessage `json:"params"`
 	}{id, method, rawParams})
 	if err != nil {
-		r.abandonCall(id, key)
+		r.abandonCall(id, key, false)
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, body); err != nil {
-		// Synchronous holder rejection (queue full, stdin closed). The bytes
-		// were not accepted, so the id and the waiter must not stick.
-		r.abandonCall(id, key)
+		// A definite rejection never reached the agent, so the id can be reused.
+		// ErrAnswerBehindOutput means the holder may already have accepted it.
+		r.abandonCall(id, key, writeMayHaveLanded(err))
 		return nil, err
 	}
 	select {
@@ -294,14 +320,26 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 	}
 }
 
-// abandonCall drops a request whose Write never reached the agent.
-func (r *runner) abandonCall(id int, key string) {
+// abandonCall drops a waiter. keepID is set when the holder may already have
+// accepted the bytes: the next call must not reuse that id.
+func (r *runner) abandonCall(id int, key string, keepID bool) {
 	r.mu.Lock()
 	delete(r.pending, key)
-	if r.nextRPC == id+1 {
+	if !keepID && r.nextRPC == id+1 {
 		r.nextRPC = id
 	}
 	r.mu.Unlock()
+}
+
+func writeMayHaveLanded(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "answer behind output") {
+		return true
+	}
+	return strings.Contains(msg, "no answer to the write within") && strings.Contains(msg, "may have been accepted")
 }
 
 func (r *runner) notify(ctx context.Context, method string, params any) error {
@@ -423,7 +461,7 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 			Input:              input,
 			Reason:             p.Reason,
 			Options:            opts,
-			AllowRejectMessage: true,
+			AllowRejectMessage: false,
 		},
 	}
 	r.rememberCard(ix.id, card)
@@ -669,7 +707,7 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 		r.emit(runtime.NoticeEvent{EventMeta: r.meta(""), NoticeKind: "warning", Text: body.Message})
 	case "mcpServer/startupStatus/updated":
 		if st, ok := mcpFrom(params); ok {
-			r.emit(runtime.SessionMetaEvent{EventMeta: r.meta(""), McpServers: []runtime.McpServerStatus{st}})
+			r.noteMCP(st)
 			return
 		}
 		r.emit(r.rawEvent(method, params, true))
@@ -684,6 +722,15 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 	default:
 		r.emit(r.rawEvent(method, params, true))
 	}
+}
+
+// signalTurnWaitLocked wakes Interrupt. Caller holds r.mu.
+func (r *runner) signalTurnWaitLocked() {
+	if r.turnWait == nil {
+		return
+	}
+	close(r.turnWait)
+	r.turnWait = nil
 }
 
 // noteActiveTurn records the live turn. Caller holds r.mu.
@@ -802,15 +849,23 @@ func (r *runner) onTurnCompleted(params json.RawMessage) {
 		}
 	}
 	r.mu.Lock()
-	if body.Turn.ID != "" && r.activeTurn == body.Turn.ID {
-		r.activeTurn = ""
-	}
 	if body.Turn.ID != "" {
+		if _, done := r.turnDone[body.Turn.ID]; done {
+			r.mu.Unlock()
+			return
+		}
 		r.turnDone[body.Turn.ID] = struct{}{}
 		if len(r.turnDone) > 256 {
 			r.turnDone = map[string]struct{}{body.Turn.ID: {}}
 		}
 	}
+	if body.Turn.ID != "" && r.activeTurn == body.Turn.ID {
+		r.activeTurn = ""
+		if r.userStartID == body.Turn.ID {
+			r.userStartID = ""
+		}
+	}
+	r.signalTurnWaitLocked()
 	delete(r.userMsgs, body.Turn.ID)
 	var toolIDs []string
 	for id, turnID := range r.openTools {
@@ -975,7 +1030,11 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 			task.TaskID = item.ID
 		}
 		r.mu.Lock()
-		r.bgTasks[task.TaskID] = task
+		if state == "completed" {
+			delete(r.bgTasks, task.TaskID)
+		} else {
+			r.bgTasks[task.TaskID] = task
+		}
 		r.mu.Unlock()
 		r.emit(runtime.BackgroundTaskEvent{
 			EventMeta:            r.metaChild(turnID, item.ID, item.AgentThreadID),
@@ -1035,10 +1094,14 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 	if item.ExitCode != nil && *item.ExitCode != 0 {
 		isErr = true
 	}
+	output := item.AggregatedOutput
+	if output == "" {
+		output = mcpResultText(item.Result)
+	}
 	r.emit(runtime.ToolCompletedEvent{
 		EventMeta:    r.meta(turnID),
 		ToolUseID:    item.ID,
-		Output:       item.AggregatedOutput,
+		Output:       output,
 		IsError:      isErr,
 		ExitCode:     item.ExitCode,
 		FilePath:     path,
@@ -1105,21 +1168,32 @@ func (r *runner) onToolDelta(params json.RawMessage) {
 func (r *runner) onDiff(params json.RawMessage) {
 	var env itemEnvelope
 	_ = json.Unmarshal(params, &env)
-	r.mu.Lock()
-	id := r.lastEditTool
-	r.mu.Unlock()
-	if id == "" || env.Diff == "" {
+	if env.Diff == "" {
 		return
 	}
-	added, removed := diffStats(env.Diff)
-	r.emit(runtime.ToolUpdatedEvent{
-		EventMeta:    r.meta(env.TurnID),
-		ToolUseID:    id,
-		ToolKind:     runtime.ToolEdit,
-		Diff:         env.Diff,
-		LinesAdded:   added,
-		LinesRemoved: removed,
+	// turn/diff/updated is the whole turn, not the last edit tool.
+	r.emit(runtime.NoticeEvent{
+		EventMeta:  r.meta(env.TurnID),
+		NoticeKind: "turn_diff",
+		Text:       env.Diff,
 	})
+}
+
+func (r *runner) noteMCP(st runtime.McpServerStatus) {
+	r.mu.Lock()
+	if r.mcpStatus == nil {
+		r.mcpStatus = map[string]runtime.McpServerStatus{}
+	}
+	if _, ok := r.mcpStatus[st.Name]; !ok {
+		r.mcpOrder = append(r.mcpOrder, st.Name)
+	}
+	r.mcpStatus[st.Name] = st
+	list := make([]runtime.McpServerStatus, 0, len(r.mcpOrder))
+	for _, name := range r.mcpOrder {
+		list = append(list, r.mcpStatus[name])
+	}
+	r.mu.Unlock()
+	r.emit(runtime.SessionMetaEvent{EventMeta: r.meta(""), McpServers: list})
 }
 
 func (r *runner) onSettings(params json.RawMessage) {
@@ -1143,7 +1217,7 @@ func (r *runner) onSettings(params json.RawMessage) {
 		r.effort = body.ThreadSettings.Effort
 		r.options.Effort = body.ThreadSettings.Effort
 	}
-	if mode := asString(body.ThreadSettings.Approval); mode != "" {
+	if mode := approvalModeName(body.ThreadSettings.Approval); mode != "" {
 		r.options.PermissionMode = mode
 	}
 	if mode := asString(body.ThreadSettings.Sandbox); mode != "" {

@@ -396,8 +396,8 @@ func (a *Actions) Team(ctx context.Context, req TeamLocalRequest) TeamLocalRespo
 	}
 	envID, sid := "", ""
 	if req.SessionToken != "" {
-		if a.runtimeCaller != nil {
-			if re, rs, ok := a.runtimeCaller(req.SessionToken); ok {
+		if caller := a.getRuntimeCaller(); caller != nil {
+			if re, rs, ok := caller(req.SessionToken); ok {
 				envID, sid = re, rs
 			}
 		}

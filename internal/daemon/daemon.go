@@ -22,9 +22,11 @@ import (
 // Adapter packages hook in here as they land; empty until registered.
 var DefaultRuntimeAdapters = func() []agentrt.Adapter { return nil }
 
-// DefaultHolderManager constructs the HolderManager for homeDir.
-// Replaced with the real internal/holder/client manager once wt/holder lands.
-var DefaultHolderManager = func(homeDir string) runtimeenv.HolderManager { return runtimeenv.StubHolderManager{} }
+// DefaultHolderManager constructs the production HolderManager rooted at homeDir,
+// backed by internal/holder/client and the bonfire-holder helper binary.
+var DefaultHolderManager = func(homeDir string) runtimeenv.HolderManager {
+	return runtimeenv.NewProcessHolderManager(homeDir, "")
+}
 
 // BuildRuntimeEnv constructs the headless runtime environment from daemon
 // config, reusing the daemon's file store, git diff/file listing, and team
@@ -84,24 +86,29 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	st.run(ctx)
 
+	// Initialize headless runtime before st.run so st.actions.SetRuntimeCaller
+	// is registered before the local socket accepts team requests (B14).
+	// Runtime failures are logged and isolated so the herdr environment keeps running (B6d).
 	var rtEnv *runtimeenv.Env
 	if cfg.Runtime.Enabled {
-		rtEnv, err = BuildRuntimeEnv(home, cfg, st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
-		if err != nil {
-			return err
+		candidate, rerr := BuildRuntimeEnv(home, cfg, st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
+		if rerr != nil {
+			log.Error("headless runtime env init failed; continuing with herdr only", "err", rerr)
+		} else if serr := candidate.Start(ctx); serr != nil {
+			log.Error("headless runtime env start failed; continuing with herdr only", "err", serr)
+		} else {
+			rtEnv = candidate
+			st.actions.SetRuntimeCaller(rtEnv.ResolveCaller)
+			defer func() {
+				sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer scancel()
+				rtEnv.Shutdown(sctx)
+			}()
 		}
-		if err := rtEnv.Start(ctx); err != nil {
-			return err
-		}
-		st.actions.runtimeCaller = rtEnv.ResolveCaller
-		defer func() {
-			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer scancel()
-			rtEnv.Shutdown(sctx)
-		}()
 	}
+
+	st.run(ctx)
 
 	if creds == nil {
 		log.Warn("not paired with a hub (run `bonfire kindle`); hooks pass through to the terminal")
@@ -110,19 +117,20 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
 	// The setup check for the app's checklist (docs/protocol.md §5.8).
+	// Keep herdr's Doctor free of runtime adapters; rtEnv refreshes its own SetupCheck & AgentInfo versions (B10).
 	doc := NewDoctor(cfg.HerdrSocket, nil)
-	if rtEnv != nil {
-		doc.RuntimeAdapters = DefaultRuntimeAdapters()
-		doc.RuntimeLaunchers = cfg.Runtime.EffectiveLaunchers()
-		doc.RuntimeHost = rtEnv.Host()
-	}
-	go runDoctor(ctx, doc, st.env, log)
+	go runDoctor(ctx, doc, st.env, rtEnv, log)
 	upd := NewUpdater(creds, home, cancel, log)
 	st.local.update = upd.Check
 	link := newHubLink(creds, st, log)
 	if rtEnv != nil {
 		if err := link.AddEnv(rtEnv); err != nil {
-			return err
+			log.Error("failed to register headless runtime env on hub link; continuing with herdr only", "err", err)
+			st.actions.SetRuntimeCaller(nil)
+			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+			rtEnv.Shutdown(sctx)
+			scancel()
+			rtEnv = nil
 		}
 	}
 	// With auto_update off, only `bonfire update` on the machine updates it.

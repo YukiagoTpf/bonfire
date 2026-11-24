@@ -3,7 +3,10 @@ package runtimeenv
 import (
 	"context"
 	"slices"
+	"strings"
+	"time"
 
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -106,4 +109,51 @@ func cloneLauncher(l runtime.LauncherConfig) runtime.LauncherConfig {
 		Env:         cloneMap(l.Env),
 		Description: l.Description,
 	}
+}
+
+// BuildSetupCheck builds a runtime-environment-specific SetupCheck from
+// passive Adapter.Probe results without mixing into the herdr environment's
+// SetupCheck.
+func BuildSetupCheck(probes []AgentProbeSummary, now time.Time) *pb.SetupCheck {
+	sc := &pb.SetupCheck{
+		CheckedAtMs: now.UnixMilli(),
+		HerdrOk:     true, // headless runtime does not depend on herdr
+	}
+	for _, p := range probes {
+		name := p.Launcher.Name
+		if name == "" {
+			name = string(p.Launcher.Agent)
+		}
+		if p.Err != nil {
+			sc.Agents = append(sc.Agents, &pb.AgentSetup{
+				Name: string(p.Launcher.Agent),
+			})
+			sc.Notes = append(sc.Notes, "runtime:"+name+": probe failed: "+p.Err.Error())
+			continue
+		}
+		res := p.Result
+		sc.Agents = append(sc.Agents, &pb.AgentSetup{
+			Name:    string(p.Launcher.Agent),
+			Found:   res.Found,
+			Version: res.Version,
+			HooksOk: res.OK,
+		})
+		if res.Found && !res.OK {
+			detail := strings.TrimSpace(res.Version)
+			if res.MinVersion != "" && detail != "" {
+				detail += " (requires >= " + res.MinVersion + ")"
+			} else if detail == "" {
+				detail = "version check failed"
+			}
+			if len(res.Notes) > 0 {
+				detail += "; " + strings.Join(res.Notes, "; ")
+			}
+			line := "runtime:" + name + ": " + detail
+			if res.MinVersion != "" {
+				line += "; fix: upgrade " + string(p.Launcher.Agent) + " to " + res.MinVersion + " or newer"
+			}
+			sc.Notes = append(sc.Notes, line)
+		}
+	}
+	return sc
 }

@@ -30,8 +30,12 @@ const (
 	defaultIdleTimeout       = 30 * time.Minute
 	defaultIdleCheckInterval = time.Minute
 	defaultLiveTailInterval  = 75 * time.Millisecond
+	defaultPersistInterval   = time.Second
+	defaultImportTimeout     = 30 * time.Second
+	defaultCloseGraceTimeout = 5 * time.Second
 	msgIDTTL                 = 10 * time.Minute
 	closedIxKeep             = 10 * time.Minute
+	maxMentionedItems        = 256
 )
 
 // runtimeEnvCaps lists the EnvInfo.caps advertised for the headless runtime
@@ -86,6 +90,9 @@ type Config struct {
 	IdleTimeout       time.Duration
 	IdleCheckInterval time.Duration
 	LiveTailInterval  time.Duration
+	PersistInterval   time.Duration
+	ImportTimeout     time.Duration
+	CloseGraceTimeout time.Duration
 	ListChanges       func(ctx context.Context, cwd string) (*pb.ChangeList, error)
 	ListFiles         func(ctx context.Context, cwd, query string) (*pb.FileList, error)
 	ResolveWorkspace  func(ctx context.Context, cwd string) (workspaceName, repo string)
@@ -152,11 +159,18 @@ type rtSession struct {
 	holderID  string
 
 	// Item stream state for hub cursor continuity.
-	itemCursor uint64
-	hubCursor  uint64
-	items      []bufferedItem
-	bgTasks    map[string]runtime.BackgroundTask
-	live       liveTailState
+	itemCursor     uint64
+	hubCursor      uint64
+	items          []bufferedItem
+	mentionedItems []string // in-memory ring for FetchFile path checks after ItemsAck pruning
+	bgTasks        map[string]runtime.BackgroundTask
+	live           liveTailState
+
+	// Checkpoint-driven durability state (B1/B3).
+	lastCheckpoint *runtime.RunnerState
+	pendingPersist bool
+	urgentPersist  bool
+	lastPersistAt  time.Time
 
 	// Per-session serialization for SendMessage/reconfigure/wake and durable disk writes.
 	sendMu          sync.Mutex
@@ -180,6 +194,9 @@ type Env struct {
 	idleTimeout       time.Duration
 	idleCheckInterval time.Duration
 	liveTailInterval  time.Duration
+	persistInterval   time.Duration
+	importTimeout     time.Duration
+	closeGraceTimeout time.Duration
 	listChanges       func(ctx context.Context, cwd string) (*pb.ChangeList, error)
 	listFiles         func(ctx context.Context, cwd, query string) (*pb.FileList, error)
 	resolveWorkspace  func(ctx context.Context, cwd string) (string, string)
@@ -190,20 +207,27 @@ type Env struct {
 	adapters  map[runtime.Kind]runtime.Adapter
 	launchers []runtime.LauncherConfig
 
-	mu           sync.Mutex
-	uplink       Uplink
-	reported     []byte
-	sessions     map[string]*rtSession // by current SessionID
-	byKey        map[string]*rtSession // by SessionKey
-	activeNative map[string]string     // "<agent>:<native_id>" -> sessionKey (Rule 3 mutex)
-	tokens       map[string]*rtSession // session token -> session
-	interactions map[string]*pendingInteraction
-	closedIx     map[string]time.Time    // recently closed interaction IDs
-	sent         map[string]sentEntry    // client_msg_id -> cached outcome (Rule 6)
-	watched      map[string]bool         // sessionID -> WatchLive on
-	versions     map[runtime.Kind]string // probed versions for AgentInfo
-	setup        *pb.SetupCheck
-	shuttingDown bool
+	// Lock ordering: notifyMu -> mu (never mu -> notifyMu).
+	// notifyMu serializes uplink notifications so Attach delivers EnvUpdate ->
+	// replay ItemsReports -> SessionsReport -> InteractionOpened without live
+	// interleaving (B15).
+	notifyMu sync.Mutex
+
+	mu               sync.Mutex
+	uplink           Uplink
+	reported         []byte
+	pendingContinued []*pb.DaemonSession
+	sessions         map[string]*rtSession // by current SessionID
+	byKey            map[string]*rtSession // by SessionKey
+	activeNative     map[string]string     // "<agent>:<native_id>" -> sessionKey (Rule 3 mutex)
+	tokens           map[string]*rtSession // session token -> session
+	interactions     map[string]*pendingInteraction
+	closedIx         map[string]time.Time    // recently closed interaction IDs
+	sent             map[string]sentEntry    // client_msg_id -> cached outcome (Rule 6)
+	watched          map[string]bool         // sessionID -> WatchLive on
+	versions         map[runtime.Kind]string // probed versions for AgentInfo
+	setup            *pb.SetupCheck
+	shuttingDown     bool
 
 	reaperCancel context.CancelFunc
 	reaperDone   chan struct{}
@@ -238,6 +262,15 @@ func New(cfg Config) (*Env, error) {
 	}
 	if cfg.LiveTailInterval <= 0 {
 		cfg.LiveTailInterval = defaultLiveTailInterval
+	}
+	if cfg.PersistInterval <= 0 {
+		cfg.PersistInterval = defaultPersistInterval
+	}
+	if cfg.ImportTimeout <= 0 {
+		cfg.ImportTimeout = defaultImportTimeout
+	}
+	if cfg.CloseGraceTimeout <= 0 {
+		cfg.CloseGraceTimeout = defaultCloseGraceTimeout
 	}
 	if cfg.Holders == nil {
 		cfg.Holders = StubHolderManager{}
@@ -292,6 +325,9 @@ func New(cfg Config) (*Env, error) {
 		idleTimeout:       cfg.IdleTimeout,
 		idleCheckInterval: cfg.IdleCheckInterval,
 		liveTailInterval:  cfg.LiveTailInterval,
+		persistInterval:   cfg.PersistInterval,
+		importTimeout:     cfg.ImportTimeout,
+		closeGraceTimeout: cfg.CloseGraceTimeout,
 		listChanges:       cfg.ListChanges,
 		listFiles:         cfg.ListFiles,
 		resolveWorkspace:  resolveWS,
@@ -325,6 +361,10 @@ func (e *Env) Capabilities() []string { return []string{protocol.CapRuntime} }
 func (e *Env) Info() *pb.EnvInfo {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.infoLocked()
+}
+
+func (e *Env) infoLocked() *pb.EnvInfo {
 	info := &pb.EnvInfo{
 		EnvId:    e.id,
 		Name:     e.name,
@@ -351,6 +391,8 @@ func (e *Env) Info() *pb.EnvInfo {
 
 // SetSetup updates EnvInfo.setup and pushes an EnvUpdate if attached.
 func (e *Env) SetSetup(ctx context.Context, sc *pb.SetupCheck) {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
 	e.mu.Lock()
 	e.setup = sc
 	up := e.uplink
@@ -376,6 +418,16 @@ func (e *Env) ProbeAgents(ctx context.Context) []AgentProbeSummary {
 	}
 	e.mu.Unlock()
 	return res
+}
+
+// RefreshSetup runs passive Adapter.Probe across configured launchers, updates
+// AgentInfo.version, constructs this environment's own SetupCheck (separate
+// from herdr's SetupCheck), and reports EnvUpdate when attached (B10).
+func (e *Env) RefreshSetup(ctx context.Context) *pb.SetupCheck {
+	probes := e.ProbeAgents(ctx)
+	sc := BuildSetupCheck(probes, e.now())
+	e.SetSetup(ctx, sc)
+	return sc
 }
 
 // OwnsInteraction reports whether id belongs to a pending or recently closed
@@ -414,8 +466,8 @@ func (e *Env) ResolveCaller(token string) (envID, sessionID string, ok bool) {
 }
 
 // Start loads persisted sessions, reattaches surviving live holders,
-// auto-imports completed_unacked spools (H5), restores sleeping sessions, and
-// launches the idle-release reaper (R7).
+// auto-imports completed_unacked spools (H5), cleans up untracked holders (B2),
+// restores sleeping sessions, and launches the idle-release reaper (R7).
 func (e *Env) Start(ctx context.Context) error {
 	records, err := loadSessionRecords(e.stateDir)
 	if err != nil {
@@ -432,9 +484,11 @@ func (e *Env) Start(ctx context.Context) error {
 		}
 	}
 
-	surviving, err := e.holders.Scan(ctx)
-	if err != nil {
-		e.log.Warn("holder scan failed", "err", err)
+	surviving, scanErr := e.holders.Scan(ctx)
+	if scanErr != nil {
+		// B6b: when Scan fails we do not know which holders are still alive;
+		// preserve existing session records instead of deleting them.
+		e.log.Warn("holder scan failed; preserving existing session records", "err", scanErr)
 	}
 	matchedKeys := map[string]bool{}
 
@@ -444,7 +498,9 @@ func (e *Env) Start(ctx context.Context) error {
 			rec = byKey[h.SessionKey]
 		}
 		if rec == nil {
-			e.log.Warn("found untracked holder; skipping", "holder", h.HolderID, "session_key", h.SessionKey)
+			// B2: clean up untracked live/completed holders so they do not
+			// linger for OrphanTimeout or leave orphaned spool directories.
+			e.cleanupUntrackedHolder(ctx, h)
 			continue
 		}
 		matchedKeys[rec.SessionKey] = true
@@ -461,6 +517,8 @@ func (e *Env) Start(ctx context.Context) error {
 			if err := e.importCompletedSpool(ctx, ad, rec, h); err != nil {
 				e.log.Warn("import completed_unacked spool failed", "holder", h.HolderID, "session", rec.SessionID, "err", err)
 			}
+		} else {
+			_ = e.holders.Cleanup(ctx, h.HolderID)
 		}
 	}
 
@@ -478,6 +536,7 @@ func (e *Env) Start(ctx context.Context) error {
 			s := e.sessionFromRecord(ad, rec)
 			s.sleeping = true
 			s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
+			e.host.bindSessionKey(s.id, s.key)
 			e.mu.Lock()
 			e.sessions[s.id] = s
 			e.byKey[s.key] = s
@@ -486,6 +545,8 @@ func (e *Env) Start(ctx context.Context) error {
 			}
 			e.mu.Unlock()
 		} else if rec.Closed && len(rec.BufferedItems) > 0 {
+			// B6a: adapter may be nil (e.g. removed from config); sessionFromRecord
+			// tolerates a nil adapter so buffered items can still flush to hub.
 			ad := e.adapters[rec.State.Ref.Agent]
 			s := e.sessionFromRecord(ad, rec)
 			s.closed = true
@@ -494,7 +555,7 @@ func (e *Env) Start(ctx context.Context) error {
 			e.sessions[s.id] = s
 			e.byKey[s.key] = s
 			e.mu.Unlock()
-		} else if !rec.Closed {
+		} else if !rec.Closed && scanErr == nil {
 			// Holder vanished (e.g. machine reboot); clean up stale record.
 			_ = removeSessionRecord(e.stateDir, rec.SessionKey)
 		}
@@ -509,6 +570,52 @@ func (e *Env) Start(ctx context.Context) error {
 	return nil
 }
 
+// cleanupUntrackedHolder terminates/acknowledges or deletes a holder discovered
+// on disk that has no corresponding SessionRecord (B2).
+func (e *Env) cleanupUntrackedHolder(ctx context.Context, h SurvivingHolder) {
+	cctx, cancel := context.WithTimeout(ctx, e.closeGraceTimeout)
+	defer cancel()
+
+	if h.Alive {
+		e.log.Warn("terminating untracked live holder", "holder", h.HolderID, "session_key", h.SessionKey)
+		if tr, err := e.holders.Connect(cctx, h.HolderID, 0); err == nil {
+			_ = tr.Terminate(cctx, true)
+			var maxSeq uint64
+			drainTimer := time.NewTimer(min(e.closeGraceTimeout, 2*time.Second))
+			frames := tr.Frames()
+		drainLoop:
+			for {
+				select {
+				case f, ok := <-frames:
+					if !ok {
+						break drainLoop
+					}
+					if f.Seq > maxSeq {
+						maxSeq = f.Seq
+					}
+					if f.Stream == runtime.StreamExit {
+						break drainLoop
+					}
+				case <-drainTimer.C:
+					break drainLoop
+				case <-cctx.Done():
+					break drainLoop
+				}
+			}
+			drainTimer.Stop()
+			if maxSeq > 0 {
+				_ = tr.Ack(maxSeq)
+			}
+			_ = tr.Detach()
+		}
+	} else {
+		e.log.Warn("cleaning up untracked completed holder spool", "holder", h.HolderID, "session_key", h.SessionKey)
+	}
+	if err := e.holders.Cleanup(cctx, h.HolderID); err != nil {
+		e.log.Warn("cleanup untracked holder failed", "holder", h.HolderID, "err", err)
+	}
+}
+
 func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSession {
 	sid := rec.SessionID
 	if sid == "" {
@@ -518,9 +625,24 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 	if wsName == "" && rec.State.Cwd != "" {
 		wsName = filepath.Base(rec.State.Cwd)
 	}
-	hist := rec.State.HistoryID
+	hist := rec.HistoryID
+	if hist == "" {
+		hist = rec.State.HistoryID
+	}
 	if hist == "" {
 		hist = rec.SessionKey
+	}
+	var caps runtime.Caps
+	if ad != nil {
+		caps = ad.Caps()
+	}
+	mentioned := make([]string, 0, min(len(rec.BufferedItems), maxMentionedItems))
+	start := 0
+	if len(rec.BufferedItems) > maxMentionedItems {
+		start = len(rec.BufferedItems) - maxMentionedItems
+	}
+	for _, bi := range rec.BufferedItems[start:] {
+		mentioned = append(mentioned, string(bi.Item))
 	}
 	return &rtSession{
 		key:            rec.SessionKey,
@@ -533,7 +655,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		repo:           rec.Repo,
 		title:          rec.Title,
 		options:        rec.State.Options,
-		caps:           ad.Caps(),
+		caps:           caps,
 		historyID:      hist,
 		token:          rec.SessionToken,
 		role:           pb.SessionRole(rec.Role),
@@ -548,8 +670,11 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		sleeping:       rec.Sleeping,
 		holderID:       rec.State.HolderID,
 		itemCursor:     rec.ItemCursor,
+		hubCursor:      rec.HubCursor,
 		items:          slices.Clone(rec.BufferedItems),
+		mentionedItems: mentioned,
 		bgTasks:        map[string]runtime.BackgroundTask{},
+		lastCheckpoint: cloneRunnerState(&rec.State),
 	}
 }
 
@@ -584,8 +709,11 @@ func (e *Env) attachLiveHolder(ctx context.Context, ad runtime.Adapter, rec *Ses
 		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 	}
 	s.sleeping = false
-	s.loopDone = make(chan struct{})
+	loopDone := make(chan struct{})
+	s.loopDone = loopDone
+	e.host.bindSessionKey(s.id, s.key)
 
+	now := e.now()
 	e.mu.Lock()
 	e.sessions[s.id] = s
 	e.byKey[s.key] = s
@@ -595,25 +723,44 @@ func (e *Env) attachLiveHolder(ctx context.Context, ad runtime.Adapter, rec *Ses
 	if s.token != "" {
 		e.tokens[s.token] = s
 	}
+	// B4: re-register persisted pending interactions before event consumption so
+	// Attach reports BLOCKED + open cards even before the adapter re-emits them.
+	for _, ev := range rec.PendingInteractions {
+		if ev.ID == "" {
+			continue
+		}
+		if ev.ExpiresAt != nil && !now.Before(*ev.ExpiresAt) {
+			continue
+		}
+		pi := buildPendingInteraction(e.id, s.id, ev, now)
+		e.interactions[pi.id] = pi
+	}
+	if e.hasOpenInteractionLocked(s.id) {
+		s.hostStatus = pb.HostStatus_HOST_STATUS_BLOCKED
+	}
 	e.mu.Unlock()
 
 	e.wg.Add(1)
-	go e.consumeEvents(s, runner, dt)
+	go e.consumeEvents(s, runner, dt, loopDone)
 	return nil
 }
 
 // importCompletedSpool drains unacknowledged frames from an exited holder's
-// spool (H5) so finished turns are preserved for the hub.
+// spool (H5) with a bounded timeout (B6c) so finished turns are preserved for
+// the hub and the completed spool is acknowledged and cleaned up (B2).
 func (e *Env) importCompletedSpool(ctx context.Context, ad runtime.Adapter, rec *SessionRecord, h SurvivingHolder) error {
-	rawTr, err := e.holders.Connect(ctx, h.HolderID, rec.State.LastSeq)
+	ictx, cancel := context.WithTimeout(ctx, e.importTimeout)
+	defer cancel()
+
+	rawTr, err := e.holders.Connect(ictx, h.HolderID, rec.State.LastSeq)
 	if err != nil {
-		return e.fallbackImportHistory(ctx, ad, rec)
+		return e.fallbackImportHistory(ictx, ad, rec)
 	}
 	dt := newDurableTransport(rawTr, rec.State.LastSeq)
-	runner, err := ad.Attach(ctx, e.host, dt, rec.State)
+	runner, err := ad.Attach(ictx, e.host, dt, rec.State)
 	if err != nil {
 		_ = dt.Detach()
-		return e.fallbackImportHistory(ctx, ad, rec)
+		return e.fallbackImportHistory(ictx, ad, rec)
 	}
 
 	s := e.sessionFromRecord(ad, rec)
@@ -623,34 +770,71 @@ func (e *Env) importCompletedSpool(ctx context.Context, ad runtime.Adapter, rec 
 	s.caps = runner.Caps()
 	s.sleeping = false
 	s.importing = true
+	e.host.bindSessionKey(s.id, s.key)
 
 	e.mu.Lock()
 	e.sessions[s.id] = s
 	e.byKey[s.key] = s
 	e.mu.Unlock()
 
-	// Drain synchronously so all recovered items are buffered before returning.
-	for ev := range runner.Events() {
-		e.handleEvent(ctx, s, runner, dt, ev)
+	// Drain synchronously with a bounded timeout (B6c) so a wedged adapter cannot
+	// hang daemon startup (including herdr).
+	var lastCP *runtime.RunnerState
+	evCh := runner.Events()
+	timedOut := false
+	for evCh != nil {
+		select {
+		case ev, ok := <-evCh:
+			if !ok {
+				evCh = nil
+				continue
+			}
+			if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
+				lastCP = cloneRunnerState(&cp.State)
+				continue
+			}
+			e.handleEvent(ictx, s, runner, dt, ev)
+		case <-ictx.Done():
+			timedOut = true
+			e.log.Warn("completed_unacked spool import timed out; detaching", "holder", h.HolderID, "session", s.id)
+			_ = dt.Detach()
+			evCh = nil
+		}
 	}
-	st := runner.State()
-	lastSeq := max(st.LastSeq, dt.SeenSeq())
-	st.LastSeq = lastSeq
+
+	st := rec.State
+	if lastCP != nil {
+		st = *lastCP
+	}
+	finalSeq := max(st.LastSeq, dt.SeenSeq())
+	st.LastSeq = finalSeq
+
 	e.mu.Lock()
 	s.closed = true
 	s.runner = nil
 	s.transport = nil
 	hasBuffered := len(s.items) > 0
 	e.mu.Unlock()
+
 	if hasBuffered {
 		e.persistSessionState(s, st)
 	} else {
 		e.mu.Lock()
 		e.removeSessionLocked(s)
 		e.mu.Unlock()
-		_ = removeSessionRecord(e.stateDir, s.key)
+		e.host.unbindSessionKey(s.id)
+		if !timedOut {
+			_ = removeSessionRecord(e.stateDir, s.key)
+		}
 	}
-	_ = dt.CommitAck(lastSeq)
+
+	if !timedOut {
+		if finalSeq > 0 {
+			_ = dt.CommitAck(finalSeq)
+		}
+		_ = dt.Detach()
+		_ = e.holders.Cleanup(ctx, h.HolderID)
+	}
 	return nil
 }
 
@@ -677,22 +861,19 @@ func (e *Env) fallbackImportHistory(ctx context.Context, ad runtime.Adapter, rec
 }
 
 // Shutdown detaches from all live holders cleanly without closing stdin or
-// killing any running agent processes (Rule 5 / H4). Persists every session's
-// RunnerState before detaching.
+// killing any running agent processes (Rule 5 / H4). Per A1/B1, it detaches
+// FIRST so adapters stop reading frames, lets consumeEvents drain all buffered
+// events up through CloseDetached, and persists each session's final
+// CheckpointEvent.
 func (e *Env) Shutdown(ctx context.Context) {
 	e.mu.Lock()
 	e.shuttingDown = true
 	cancel := e.reaperCancel
 	reaperDone := e.reaperDone
-	type livePair struct {
-		s  *rtSession
-		r  runtime.Runner
-		dt *durableTransport
-	}
-	var pairs []livePair
+	var transports []*durableTransport
 	for _, s := range e.byKey {
-		if s.runner != nil && s.transport != nil {
-			pairs = append(pairs, livePair{s: s, r: s.runner, dt: s.transport})
+		if s.transport != nil {
+			transports = append(transports, s.transport)
 		}
 	}
 	e.mu.Unlock()
@@ -700,15 +881,17 @@ func (e *Env) Shutdown(ctx context.Context) {
 	if cancel != nil {
 		cancel()
 		if reaperDone != nil {
-			<-reaperDone
+			select {
+			case <-reaperDone:
+			case <-ctx.Done():
+			}
 		}
 	}
 
-	for _, p := range pairs {
-		st := p.r.State()
-		e.persistSessionState(p.s, st)
-		// Detach ONLY: never CloseStdin or Close on daemon shutdown/update!
-		_ = p.dt.Detach()
+	// B1: Detach ONLY and Detach FIRST; never call runner.State() out of band,
+	// never CloseStdin or Close on daemon shutdown/update!
+	for _, dt := range transports {
+		_ = dt.Detach()
 	}
 
 	done := make(chan struct{})
@@ -723,8 +906,12 @@ func (e *Env) Shutdown(ctx context.Context) {
 }
 
 // Attach connects this environment to the hub uplink, syncing buffered items
-// from the hub's cursors before reporting live/sleeping sessions and open cards.
+// from the hub's cursors strictly before exposing the live uplink and reporting
+// live/sleeping sessions and open cards (B15).
 func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
+
 	byID := map[string]*pb.ItemCursor{}
 	for _, c := range cursors {
 		if c.GetEnvId() == e.id || c.GetEnvId() == "" {
@@ -732,39 +919,41 @@ func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) e
 		}
 	}
 
-	e.mu.Lock()
-	e.uplink = up
-	e.reported = nil
-	var replayReports []*pb.Envelope
-	var openCards []*pb.Envelope
+	type replayTarget struct {
+		s      *rtSession
+		hubCur uint64
+	}
+	var targets []replayTarget
 	var importedDone []*rtSession
+
+	e.mu.Lock()
+	// B15: keep e.uplink == nil until EnvUpdate and replay ItemsReports have
+	// been sent so concurrent session updates cannot overtake replayed items.
+	e.uplink = nil
+	e.reported = nil
+	info := e.infoLocked()
 	for _, s := range e.sessions {
 		var hubCur uint64
 		if c := byID[s.id]; c != nil && (c.GetHistory() == "" || c.GetHistory() == s.historyID) {
 			hubCur = parseCursor(c.GetCursor())
 		}
 		s.hubCursor = hubCur
-		if rep := e.buildReplayReportLocked(s, hubCur); rep != nil {
-			replayReports = append(replayReports, rep)
-		}
+		pruneSessionItemsLocked(s)
+		targets = append(targets, replayTarget{s: s, hubCur: hubCur})
 		if s.closed && s.importing {
 			importedDone = append(importedDone, s)
 		}
 	}
-	for _, ix := range e.interactions {
-		if ix.state != ixClosed && ix.proto != nil {
-			openCards = append(openCards, &pb.Envelope{
-				Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
-					EnvId:       e.id,
-					Interaction: proto.Clone(ix.proto).(*pb.Interaction),
-				}},
-			})
-		}
-	}
-	sessionsRep := e.sessionsReportLocked()
 	e.mu.Unlock()
 
-	if err := up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: e.Info()}}}); err != nil {
+	var replayReports []*pb.Envelope
+	for _, t := range targets {
+		if rep := e.buildReplayReport(ctx, t.s, t.hubCur); rep != nil {
+			replayReports = append(replayReports, rep)
+		}
+	}
+
+	if err := up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: info}}}); err != nil {
 		return err
 	}
 	// Always deliver ItemsReports BEFORE SessionsReport so hub folds turns first.
@@ -781,9 +970,33 @@ func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) e
 		}
 		e.mu.Unlock()
 		for _, s := range importedDone {
+			e.host.unbindSessionKey(s.id)
 			_ = removeSessionRecord(e.stateDir, s.key)
 		}
 	}
+
+	// Now expose uplink and snapshot SessionsReport + open interaction cards.
+	now := e.now()
+	e.mu.Lock()
+	e.uplink = up
+	sessionsRep := e.sessionsReportLocked()
+	var openCards []*pb.Envelope
+	for _, ix := range e.interactions {
+		if ix.state == ixClosed || ix.proto == nil {
+			continue
+		}
+		if ix.expiresAt != nil && !now.Before(*ix.expiresAt) {
+			continue
+		}
+		openCards = append(openCards, &pb.Envelope{
+			Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+				EnvId:       e.id,
+				Interaction: proto.Clone(ix.proto).(*pb.Interaction),
+			}},
+		})
+	}
+	e.mu.Unlock()
+
 	if sessionsRep != nil {
 		if err := up.Notify(ctx, sessionsRep); err != nil {
 			return err
@@ -799,6 +1012,8 @@ func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) e
 
 // Detach stops reporting to the hub.
 func (e *Env) Detach(_ context.Context) {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
 	e.mu.Lock()
 	e.uplink = nil
 	e.reported = nil
@@ -806,11 +1021,45 @@ func (e *Env) Detach(_ context.Context) {
 	e.mu.Unlock()
 }
 
-func (e *Env) buildReplayReportLocked(s *rtSession, afterCursor uint64) *pb.Envelope {
-	if len(s.items) == 0 || afterCursor >= s.itemCursor {
+// pruneSessionItemsLocked discards buffered items already acknowledged by hub (B3).
+func pruneSessionItemsLocked(s *rtSession) {
+	if s.hubCursor == 0 || len(s.items) == 0 {
+		return
+	}
+	keep := 0
+	for keep < len(s.items) && s.items[keep].Cursor <= s.hubCursor {
+		keep++
+	}
+	if keep == 0 {
+		return
+	}
+	if keep >= len(s.items) {
+		s.items = nil
+		return
+	}
+	rem := make([]bufferedItem, len(s.items)-keep)
+	copy(rem, s.items[keep:])
+	s.items = rem
+}
+
+// buildReplayReport constructs an ItemsReport for items after afterCursor.
+// When buffer eviction at maxBufferedItems created a gap between afterCursor
+// and the oldest retained item, it falls back to Adapter.ReadHistory or emits
+// Rewritten: true with empty PrevCursor so hub never accepts a silent gap (B12).
+func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor uint64) *pb.Envelope {
+	e.mu.Lock()
+	if afterCursor >= s.itemCursor {
+		e.mu.Unlock()
 		return nil
 	}
-	var items []*pb.Item
+	hasGap := len(s.items) == 0 || s.items[0].Cursor > afterCursor+1
+	sid := s.id
+	hist := s.historyID
+	cur := s.itemCursor
+	ad := s.adapter
+	ref := s.ref
+
+	var buffered []*pb.Item
 	var lastCur uint64
 	for _, bi := range s.items {
 		if bi.Cursor <= afterCursor {
@@ -820,20 +1069,65 @@ func (e *Env) buildReplayReportLocked(s *rtSession, afterCursor uint64) *pb.Enve
 		if err != nil {
 			continue
 		}
-		items = append(items, it)
+		buffered = append(buffered, it)
 		lastCur = bi.Cursor
 	}
-	if len(items) == 0 {
-		return nil
+	e.mu.Unlock()
+
+	if !hasGap {
+		if len(buffered) == 0 {
+			return nil
+		}
+		return &pb.Envelope{
+			Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+				EnvId:      e.id,
+				SessionId:  sid,
+				History:    hist,
+				PrevCursor: formatCursor(afterCursor),
+				Cursor:     formatCursor(lastCur),
+				Items:      buffered,
+			}},
+		}
+	}
+
+	// B12: gap detected — try full native history first, otherwise rewrite with
+	// surviving buffered items so hub replaces cleanly instead of silently gapping.
+	if ad != nil && ad.Caps().ReadNativeHistory && ref.NativeID != "" {
+		if batch, err := ad.ReadHistory(ctx, e.host, ref, hist, ""); err == nil && batch != nil && len(batch.Events) > 0 {
+			now := e.now()
+			var full []*pb.Item
+			for _, ev := range batch.Events {
+				if it := translateCanonicalItem(ev, e.files, now); it != nil {
+					full = append(full, it)
+				}
+			}
+			if len(full) > 0 {
+				if batch.HistoryID != "" {
+					hist = batch.HistoryID
+				}
+				return &pb.Envelope{
+					Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+						EnvId:      e.id,
+						SessionId:  sid,
+						History:    hist,
+						PrevCursor: "",
+						Cursor:     formatCursor(max(cur, uint64(len(full)))),
+						Rewritten:  true,
+						Items:      full,
+					}},
+				}
+			}
+		}
 	}
 	return &pb.Envelope{
 		Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
 			EnvId:      e.id,
-			SessionId:  s.id,
-			History:    s.historyID,
-			PrevCursor: formatCursor(afterCursor),
-			Cursor:     formatCursor(lastCur),
-			Items:      items,
+			SessionId:  sid,
+			History:    hist,
+			PrevCursor: "",
+			Cursor:     formatCursor(cur),
+			Rewritten:  true,
+			Items:      buffered,
 		}},
 	}
 }
@@ -864,22 +1158,34 @@ func (e *Env) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 
 func (e *Env) handleItemsAck(ctx context.Context, ack *pb.ItemsAck) {
 	sid := ack.GetSessionId()
+	cur := parseCursor(ack.GetCursor())
+
 	e.mu.Lock()
 	s := e.sessions[sid]
-	up := e.uplink
 	if s == nil {
 		e.mu.Unlock()
 		return
 	}
-	cur := parseCursor(ack.GetCursor())
-	s.hubCursor = cur
-	if !ack.GetResync() || up == nil {
-		e.mu.Unlock()
+	// B3: prune buffered items <= acknowledged hub cursor.
+	if ack.GetResync() || cur > s.hubCursor {
+		s.hubCursor = cur
+		pruneSessionItemsLocked(s)
+	}
+	resync := ack.GetResync()
+	e.mu.Unlock()
+
+	if !resync {
 		return
 	}
-	rep := e.buildReplayReportLocked(s, cur)
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
+	e.mu.Lock()
+	up := e.uplink
 	e.mu.Unlock()
-	if rep != nil {
+	if up == nil {
+		return
+	}
+	if rep := e.buildReplayReport(ctx, s, cur); rep != nil {
 		_ = up.Notify(ctx, rep)
 	}
 }
@@ -935,7 +1241,20 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 		if e.files == nil {
 			return nil, protocol.Errorf(protocol.CodeUnsupported, "files are not configured")
 		}
-		have, err := e.files.Put(b.PutFile)
+		// B9: store uploaded attachments under the session's immutable key so
+		// provisional -> canonical SessionBound renames keep them inside ExtraReadDirs.
+		put := b.PutFile
+		if sid := put.GetSession().GetSessionId(); sid != "" {
+			e.mu.Lock()
+			s := e.sessions[sid]
+			e.mu.Unlock()
+			if s != nil {
+				cloned := proto.Clone(put).(*pb.PutFile)
+				cloned.Session.SessionId = s.key
+				put = cloned
+			}
+		}
+		have, err := e.files.Put(put)
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_FileState{FileState: &pb.FileState{Have: have}}}, err)
 	case *pb.Envelope_ReadBlob:
 		if e.files == nil {
@@ -1104,6 +1423,15 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 			e.mu.Unlock()
 			return nil, err
 		}
+		// B8a: if Open returned a different native SessionID than requested,
+		// release the stale reservation on canonical.
+		if s.ref.SessionID() != canonical {
+			e.mu.Lock()
+			if e.activeNative[canonical] == key {
+				delete(e.activeNative, canonical)
+			}
+			e.mu.Unlock()
+		}
 		return e.sessionSummary(s), nil
 	}
 
@@ -1137,9 +1465,11 @@ func (e *Env) openNewSession(
 		guide = e.teamGuide(m.GetRole())
 	}
 
+	// B9: key the attachment inbox by the immutable sessionKey so ExtraReadDirs
+	// stays valid across provisional -> canonical SessionBound renames.
 	var extraDirs []string
 	if e.files != nil {
-		if dir := e.files.InboxDir(initialID); dir != "" {
+		if dir := e.files.InboxDir(sessionKey); dir != "" {
 			extraDirs = append(extraDirs, dir)
 		}
 	}
@@ -1208,11 +1538,7 @@ func (e *Env) openNewSession(
 	if holderID == "" {
 		holderID = capturedHolderID
 	}
-	st := runner.State()
-	histID := st.HistoryID
-	if histID == "" {
-		histID = sessionKey
-	}
+	histID := sessionKey
 	caps := runner.Caps()
 	pendingPrompt := ""
 	if guide != "" && !caps.AppendSystemPrompt {
@@ -1229,6 +1555,7 @@ func (e *Env) openNewSession(
 		parent = m.GetParentPaneId()
 	}
 
+	loopDone := make(chan struct{})
 	s := &rtSession{
 		key:            sessionKey,
 		id:             sid,
@@ -1254,45 +1581,40 @@ func (e *Env) openNewSession(
 		transport:      capturedDT,
 		holderID:       holderID,
 		bgTasks:        map[string]runtime.BackgroundTask{},
-		loopDone:       make(chan struct{}),
+		loopDone:       loopDone,
 	}
 
+	e.host.bindSessionKey(s.id, s.key)
 	e.mu.Lock()
 	e.sessions[s.id] = s
 	e.byKey[s.key] = s
 	e.tokens[s.token] = s
 	e.mu.Unlock()
 
-	// H4: persist initial RunnerState atomically BEFORE acknowledging handshake frames.
-	if st.HolderID == "" {
-		st.HolderID = holderID
+	// B1: persist initial session metadata at LastSeq 0 without calling
+	// runner.State() or Acking out-of-band. LastSeq and Ack advance strictly
+	// from CheckpointEvents processed in-order by consumeEvents.
+	initState := runtime.RunnerState{
+		Version:   sessionStateVersion,
+		Ref:       ref,
+		HolderID:  holderID,
+		Launcher:  cloneLauncher(l),
+		Cwd:       cwd,
+		Options:   opts,
+		HistoryID: histID,
+		LastSeq:   0,
 	}
-	if st.Ref.NativeID == "" {
-		st.Ref = ref
-	}
-	if st.Cwd == "" {
-		st.Cwd = cwd
-	}
-	if st.HistoryID == "" {
-		st.HistoryID = histID
-	}
-	if st.Launcher.Name == "" {
-		st.Launcher = l
-	}
-	e.persistSessionState(s, st)
-	if capturedDT != nil && st.LastSeq > 0 {
-		_ = capturedDT.CommitAck(st.LastSeq)
-	}
+	e.persistSessionState(s, initState)
 
 	e.wg.Add(1)
-	go e.consumeEvents(s, runner, capturedDT)
+	go e.consumeEvents(s, runner, capturedDT, loopDone)
 
 	e.reportSessions(ctx)
 
 	// Send optional initial prompt + adopted attachments.
 	if m != nil && (strings.TrimSpace(m.GetPrompt()) != "" || len(m.GetAttachments()) > 0) {
 		if e.files != nil && len(m.GetAttachments()) > 0 {
-			e.files.Adopt(s.id, m.GetAttachments())
+			e.files.Adopt(s.key, m.GetAttachments())
 		}
 		_, err := e.sendMessage(ctx, &pb.SendMessage{
 			Session:     &pb.SessionRef{EnvId: e.id, SessionId: s.id},
@@ -1322,21 +1644,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	}
 	e.activeNative[canonical] = s.key
 	opts := s.options
-	if overrideOpts.Model != "" {
-		opts.Model = overrideOpts.Model
-	}
-	if overrideOpts.Effort != "" {
-		opts.Effort = overrideOpts.Effort
-	}
-	if overrideOpts.PermissionMode != "" {
-		opts.PermissionMode = overrideOpts.PermissionMode
-	}
-	if overrideOpts.SandboxMode != "" {
-		opts.SandboxMode = overrideOpts.SandboxMode
-	}
-	if overrideOpts.ServiceTier != "" {
-		opts.ServiceTier = overrideOpts.ServiceTier
-	}
+	mergeSessionOptions(&opts, overrideOpts)
 	ad := s.adapter
 	l := s.launcher
 	cwd := s.cwd
@@ -1352,7 +1660,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 
 	var extraDirs []string
 	if e.files != nil {
-		if dir := e.files.InboxDir(sid); dir != "" {
+		if dir := e.files.InboxDir(key); dir != "" {
 			extraDirs = append(extraDirs, dir)
 		}
 	}
@@ -1391,8 +1699,8 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	if holderID == "" {
 		holderID = capturedHolderID
 	}
-	st := runner.State()
 	now := e.now()
+	loopDone := make(chan struct{})
 
 	e.mu.Lock()
 	s.runner = runner
@@ -1405,23 +1713,41 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 	s.updatedAt = now
 	s.lastActivityAt = now
-	s.loopDone = make(chan struct{})
+	s.loopDone = loopDone
+	s.lastCheckpoint = nil
+	s.pendingPersist = false
+	s.urgentPersist = false
+	s.lastPersistAt = time.Time{}
+	initState := runtime.RunnerState{
+		Version:   sessionStateVersion,
+		Ref:       s.ref,
+		HolderID:  holderID,
+		Launcher:  cloneLauncher(l),
+		Cwd:       cwd,
+		Options:   opts,
+		HistoryID: s.historyID,
+		LastSeq:   0,
+	}
 	e.mu.Unlock()
 
-	e.persistSessionState(s, st)
-	if capturedDT != nil && st.LastSeq > 0 {
-		_ = capturedDT.CommitAck(st.LastSeq)
-	}
+	e.host.bindSessionKey(s.id, s.key)
+	// Reset persisted holder tracking for the fresh holder sequence space.
+	s.persistMu.Lock()
+	s.persistedHolder = ""
+	s.persistedSeq = 0
+	s.persistMu.Unlock()
+	e.persistSessionState(s, initState)
 
 	e.wg.Add(1)
-	go e.consumeEvents(s, runner, capturedDT)
+	go e.consumeEvents(s, runner, capturedDT, loopDone)
 	e.reportSessions(ctx)
 	return nil
 }
 
 // sendMessage sends a user prompt to a live or sleeping session, honoring
 // Rule 2 (Caps honesty), Rule 6 (10m client_msg_id idempotency, never caching
-// unwritten refusals), and R7 (transparent auto-resume from sleeping).
+// unwritten refusals), A3 (one-shot retry on DispositionNotThisTurn), and
+// R7 (transparent auto-resume from sleeping).
 func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {
 	if e.policy.DisableSend {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
@@ -1471,6 +1797,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	caps := s.caps
 	busy := s.turnActive
 	pendingPrompt := s.pendingPrompt
+	sessionKey := s.key
 	e.mu.Unlock()
 	if runner == nil {
 		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "session is not running")
@@ -1489,7 +1816,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "delivery %q is not supported by this session", when)
 	}
 
-	atts, err := e.resolveAttachments(sid, m.GetAttachments())
+	atts, err := e.resolveAttachments(sessionKey, m.GetAttachments())
 	if err != nil {
 		return nil, err
 	}
@@ -1506,12 +1833,19 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		}
 	}
 
-	_, sendErr := runner.Send(ctx, runtime.TurnInput{
+	input := runtime.TurnInput{
 		ClientMsgID: msgID,
 		When:        when,
 		Text:        text,
 		Attachments: atts,
-	})
+	}
+	sendRes, sendErr := runner.Send(ctx, input)
+	if sendErr == nil && sendRes != nil && sendRes.Disposition == runtime.DispositionNotThisTurn && when != runtime.WhenNowIfIdle {
+		// A3: turn completed before mid-turn steer/queue landed; automatically
+		// retry once as a fresh idle turn.
+		input.When = runtime.WhenNowIfIdle
+		_, sendErr = runner.Send(ctx, input)
+	}
 	if sendErr != nil {
 		mapped := mapRuntimeError(sendErr)
 		// Rule 6: NEVER cache refusals that never wrote to transport.
@@ -1582,14 +1916,17 @@ func (e *Env) rememberSent(id string, res *pb.SendResult, err error) {
 }
 
 // resolveInteraction executes the Rule 4 pending -> resolving -> closed state
-// machine and rejects HandBack with CodeUnsupported.
+// machine, enforces ExpiresAt (A3), cleans up expired/closed entries and
+// notifies hub on expiry (B13), and rejects HandBack with CodeUnsupported.
 func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction) error {
 	id := req.GetInteractionId()
 	if req.GetResolution().GetHandBack() != nil {
 		return protocol.Errorf(protocol.CodeUnsupported, "headless runtime interactions cannot be handed back to a terminal")
 	}
 
+	now := e.now()
 	e.mu.Lock()
+	e.pruneClosedIxLocked(now)
 	ix := e.interactions[id]
 	if ix == nil {
 		_, wasClosed := e.closedIx[id]
@@ -1598,6 +1935,23 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 			return protocol.Errorf(protocol.CodeExpired, "interaction %s is already closed", id)
 		}
 		return protocol.Errorf(protocol.CodeExpired, "interaction %s not found", id)
+	}
+	if ix.expiresAt != nil && !now.Before(*ix.expiresAt) {
+		ix.state = ixClosed
+		delete(e.interactions, id)
+		e.closedIx[id] = now
+		if s := e.sessions[ix.sessionID]; s != nil {
+			e.restoreHostStatusAfterIxLocked(s, now)
+			s.urgentPersist = true
+		}
+		e.mu.Unlock()
+		e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+			EnvId:         e.id,
+			InteractionId: id,
+			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED,
+		}}})
+		e.reportSessions(ctx)
+		return protocol.Errorf(protocol.CodeExpired, "interaction %s has expired", id)
 	}
 	switch ix.state {
 	case ixResolving:
@@ -1623,17 +1977,38 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 
 	err = runner.Respond(ctx, id, res)
 
+	notifyExpired := false
+	now = e.now()
 	e.mu.Lock()
 	if err == nil {
 		ix.state = ixClosed
-		s.lastActivityAt = e.now()
+		delete(e.interactions, id)
+		e.closedIx[id] = now
+		e.pruneClosedIxLocked(now)
+		s.lastActivityAt = now
+		s.urgentPersist = true
+		e.restoreHostStatusAfterIxLocked(s, now)
 	} else if errors.Is(err, runtime.ErrInteractionExpired) {
 		ix.state = ixClosed
+		delete(e.interactions, id)
+		e.closedIx[id] = now
+		e.pruneClosedIxLocked(now)
+		s.urgentPersist = true
+		e.restoreHostStatusAfterIxLocked(s, now)
+		notifyExpired = true
 	} else if ix.state == ixResolving {
 		ix.state = ixPending
 	}
 	e.mu.Unlock()
 
+	if notifyExpired {
+		e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+			EnvId:         e.id,
+			InteractionId: id,
+			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED,
+		}}})
+		e.reportSessions(ctx)
+	}
 	return mapRuntimeError(err)
 }
 
@@ -1659,27 +2034,74 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 	return nil
 }
 
+// recycleSession kills an unresponsive runner after an unconfirmed interrupt,
+// waits for its event consumer (loopDone) to exit (B5), and resumes the session
+// cleanly. If wake fails, the session transitions to sleeping + IDLE.
 func (e *Env) recycleSession(ctx context.Context, s *rtSession) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
+
 	e.mu.Lock()
-	runner := s.runner
-	canResume := s.caps.Resume
-	e.mu.Unlock()
-	if runner == nil {
+	if s.closed || s.sleeping || s.runner == nil || !s.caps.Resume {
+		e.mu.Unlock()
 		return
 	}
-	if canResume {
-		e.mu.Lock()
-		s.restarting = true
-		e.mu.Unlock()
-		_ = runner.Close(ctx, true)
-		if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
-			e.log.Warn("recycle resume failed", "session", s.id, "err", err)
-		}
+	runner := s.runner
+	dt := s.transport
+	loopDone := s.loopDone
+	s.restarting = true
+	e.mu.Unlock()
+
+	defer func() {
 		e.mu.Lock()
 		s.restarting = false
 		e.mu.Unlock()
+	}()
+
+	closeCtx, cancel := context.WithTimeout(ctx, e.closeGraceTimeout)
+	_ = runner.Close(closeCtx, true)
+	cancel()
+
+	if loopDone != nil {
+		timer := time.NewTimer(e.closeGraceTimeout)
+		select {
+		case <-loopDone:
+			timer.Stop()
+		case <-timer.C:
+			e.log.Warn("recycle close timed out waiting for event loop; detaching transport", "session", s.id)
+			if dt != nil {
+				_ = dt.Detach()
+			}
+			select {
+			case <-loopDone:
+			case <-time.After(time.Second):
+			}
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		}
+	}
+
+	e.mu.Lock()
+	if s.runner == runner {
+		s.runner = nil
+		s.transport = nil
+	}
+	s.sleeping = true
+	s.turnActive = false
+	s.activeTurnID = ""
+	e.mu.Unlock()
+
+	if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
+		e.log.Warn("recycle resume failed; leaving session sleeping", "session", s.id, "err", err)
+		e.mu.Lock()
+		s.sleeping = true
+		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
+		s.updatedAt = e.now()
+		st := e.buildDurableStateLocked(s)
+		e.mu.Unlock()
+		e.persistSessionState(s, st)
+		e.reportSessions(ctx)
 	}
 }
 
@@ -1759,8 +2181,9 @@ func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) er
 	if sleeping || runner == nil {
 		e.mu.Lock()
 		mergeSessionOptions(&s.options, reqOpts)
+		st := e.buildDurableStateLocked(s)
 		e.mu.Unlock()
-		e.persistSessionState(s, e.buildSnapshotState(s))
+		e.persistSessionState(s, st)
 		return nil
 	}
 
@@ -1771,29 +2194,70 @@ func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) er
 	if res != nil && res.RequiresRestart {
 		e.mu.Lock()
 		canResume := s.caps.Resume
-		e.mu.Unlock()
+		dt := s.transport
+		loopDone := s.loopDone
 		if !canResume {
+			e.mu.Unlock()
 			return protocol.Errorf(protocol.CodeUnsupported, "reconfiguring this option requires restart, which this session cannot resume from")
 		}
-		e.mu.Lock()
 		s.restarting = true
-		loopDone := s.loopDone
 		e.mu.Unlock()
 
-		_ = runner.Close(ctx, false)
+		defer func() {
+			e.mu.Lock()
+			s.restarting = false
+			e.mu.Unlock()
+		}()
+
+		graceCtx, gcancel := context.WithTimeout(ctx, e.closeGraceTimeout)
+		_ = runner.Close(graceCtx, false)
+		gcancel()
+
 		if loopDone != nil {
+			timer := time.NewTimer(e.closeGraceTimeout)
 			select {
 			case <-loopDone:
+				timer.Stop()
+			case <-timer.C:
+				fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), e.closeGraceTimeout)
+				_ = runner.Close(fctx, true)
+				fcancel()
+				if dt != nil {
+					_ = dt.Detach()
+				}
+				select {
+				case <-loopDone:
+				case <-time.After(time.Second):
+				}
 			case <-ctx.Done():
+				timer.Stop()
 				return ctx.Err()
 			}
 		}
 
-		err := e.wakeSessionLocked(ctx, s, reqOpts)
 		e.mu.Lock()
-		s.restarting = false
+		if s.runner == runner {
+			s.runner = nil
+			s.transport = nil
+		}
+		s.sleeping = true
+		s.turnActive = false
+		s.activeTurnID = ""
 		e.mu.Unlock()
-		return mapRuntimeError(err)
+
+		if err := e.wakeSessionLocked(ctx, s, reqOpts); err != nil {
+			e.mu.Lock()
+			s.sleeping = true
+			s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
+			s.updatedAt = e.now()
+			mergeSessionOptions(&s.options, reqOpts)
+			st := e.buildDurableStateLocked(s)
+			e.mu.Unlock()
+			e.persistSessionState(s, st)
+			e.reportSessions(ctx)
+			return mapRuntimeError(err)
+		}
+		return nil
 	}
 
 	e.mu.Lock()
@@ -1802,8 +2266,11 @@ func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) er
 	} else {
 		mergeSessionOptions(&s.options, reqOpts)
 	}
+	s.urgentPersist = true
+	// B1: persist updated options atop the last CheckpointEvent (never out-of-band runner.State()).
+	st := e.buildDurableStateLocked(s)
 	e.mu.Unlock()
-	e.persistSessionState(s, runner.State())
+	e.persistSessionState(s, st)
 	return nil
 }
 
@@ -1822,6 +2289,9 @@ func mergeSessionOptions(dst *runtime.SessionOptions, src runtime.SessionOptions
 	}
 	if src.ServiceTier != "" {
 		dst.ServiceTier = src.ServiceTier
+	}
+	if src.CollaborationMode != "" {
+		dst.CollaborationMode = src.CollaborationMode
 	}
 }
 
@@ -1914,6 +2384,7 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 	if s.sleeping || s.runner == nil {
 		e.removeSessionLocked(s)
 		e.mu.Unlock()
+		e.host.unbindSessionKey(sid)
 		_ = removeSessionRecord(e.stateDir, s.key)
 		e.reportSessions(ctx)
 		return nil
@@ -2077,9 +2548,15 @@ func (e *Env) sessionMentionsPath(sessionID, p string) bool {
 		return false
 	}
 	items := slices.Clone(s.items)
+	mentioned := slices.Clone(s.mentionedItems)
 	e.mu.Unlock()
 	for _, bi := range items {
 		if strings.Contains(string(bi.Item), p) {
+			return true
+		}
+	}
+	for _, raw := range mentioned {
+		if strings.Contains(raw, p) {
 			return true
 		}
 	}
@@ -2279,14 +2756,33 @@ func (e *Env) runIdleReaper(ctx context.Context) {
 	}
 }
 
-// CheckIdleOnce evaluates every live session against the R7 idle-release gate
-// (idle >= IdleTimeout && Caps.IdleRelease && Runner.CanIdleRelease()) and
-// gracefully releases eligible sessions while keeping them reported as IDLE +
-// sleeping: true.
+// CheckIdleOnce expires any past-due interactions (A3/B13), prunes closedIx,
+// and evaluates every live session against the R7 idle-release gate
+// (idle >= IdleTimeout && Caps.IdleRelease && Runner.CanIdleRelease()).
 func (e *Env) CheckIdleOnce(ctx context.Context) {
 	now := e.now()
-	e.mu.Lock()
+	var expiredEnvs []*pb.Envelope
 	var candidates []*rtSession
+
+	e.mu.Lock()
+	e.pruneClosedIxLocked(now)
+	for id, ix := range e.interactions {
+		if ix.state == ixClosed || ix.expiresAt == nil || now.Before(*ix.expiresAt) {
+			continue
+		}
+		ix.state = ixClosed
+		delete(e.interactions, id)
+		e.closedIx[id] = now
+		if s := e.sessions[ix.sessionID]; s != nil {
+			e.restoreHostStatusAfterIxLocked(s, now)
+			s.urgentPersist = true
+		}
+		expiredEnvs = append(expiredEnvs, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+			EnvId:         e.id,
+			InteractionId: id,
+			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED,
+		}}})
+	}
 	for _, s := range e.sessions {
 		if s.runner == nil || s.sleeping || s.closed || s.turnActive || s.releasingIdle || s.restarting {
 			continue
@@ -2304,6 +2800,13 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 	}
 	e.mu.Unlock()
 
+	for _, ce := range expiredEnvs {
+		e.notifyEnvelope(ctx, ce)
+	}
+	if len(expiredEnvs) > 0 {
+		e.reportSessions(ctx)
+	}
+
 	for _, s := range candidates {
 		_ = e.releaseSessionIdle(ctx, s, false)
 	}
@@ -2319,6 +2822,7 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 		return nil
 	}
 	runner := s.runner
+	dt := s.transport
 	caps := s.caps
 	busy := s.turnActive
 	hasIx := e.hasOpenInteractionLocked(s.id)
@@ -2352,39 +2856,96 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 	loopDone := s.loopDone
 	e.mu.Unlock()
 
-	err := runner.Close(ctx, false)
-	if err != nil {
+	// B7: bound graceful Close(false) and loopDone wait so a hung agent cannot
+	// block s.sendMu or the idle reaper indefinitely.
+	graceCtx, gcancel := context.WithTimeout(ctx, e.closeGraceTimeout)
+	err := runner.Close(graceCtx, false)
+	gcancel()
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		e.mu.Lock()
 		s.releasingIdle = false
 		e.mu.Unlock()
 		return mapRuntimeError(err)
 	}
+
 	if loopDone != nil {
+		timer := time.NewTimer(e.closeGraceTimeout)
 		select {
 		case <-loopDone:
+			timer.Stop()
+			return nil
+		case <-timer.C:
+			e.log.Warn("idle release grace period expired; force-closing runner", "session", s.id)
 		case <-ctx.Done():
+			timer.Stop()
+			e.mu.Lock()
+			s.releasingIdle = false
+			e.mu.Unlock()
 			return ctx.Err()
 		}
+
+		// Force-close fallback.
+		forceCtx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), e.closeGraceTimeout)
+		_ = runner.Close(forceCtx, true)
+		fcancel()
+
+		ftimer := time.NewTimer(e.closeGraceTimeout)
+		select {
+		case <-loopDone:
+			ftimer.Stop()
+		case <-ftimer.C:
+			e.log.Warn("force-close timed out during idle release; detaching transport", "session", s.id)
+			if dt != nil {
+				_ = dt.Detach()
+			}
+			select {
+			case <-loopDone:
+			case <-time.After(time.Second):
+			}
+		}
+	}
+
+	e.mu.Lock()
+	if !s.sleeping && !s.closed {
+		if canonical := s.ref.SessionID(); e.activeNative[canonical] == s.key {
+			delete(e.activeNative, canonical)
+		}
+		if s.runner == runner {
+			s.runner = nil
+			s.transport = nil
+		}
+		s.sleeping = true
+		s.releasingIdle = false
+		s.turnActive = false
+		s.activeTurnID = ""
+		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
+		s.updatedAt = e.now()
+		st := e.buildDurableStateLocked(s)
+		e.mu.Unlock()
+		e.persistSessionState(s, st)
+		e.reportSessions(ctx)
+	} else {
+		s.releasingIdle = false
+		e.mu.Unlock()
 	}
 	return nil
 }
 
-// --- Event consumption loop & H4 durability ---
+// --- Event consumption loop & CheckpointEvent durability (A1 / B1 / B3 / B5) ---
 
-func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTransport) {
+func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTransport, loopDone chan struct{}) {
 	defer e.wg.Done()
 	defer func() {
-		if s.loopDone != nil {
-			close(s.loopDone)
+		// B5: close the goroutine's own loopDone parameter, never s.loopDone.
+		if loopDone != nil {
+			close(loopDone)
 		}
 	}()
 
-	var ackCh <-chan struct{}
-	if dt != nil {
-		ackCh = dt.AckRequested()
-	}
 	tailTick := time.NewTicker(e.liveTailInterval)
 	defer tailTick.Stop()
+	persistTick := time.NewTicker(e.persistInterval)
+	defer persistTick.Stop()
 
 	evCh := runner.Events()
 	ctx := context.Background()
@@ -2394,46 +2955,90 @@ func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTran
 		case ev, ok := <-evCh:
 			if !ok {
 				e.flushLiveTail(ctx, s, true)
+				// B1: on detach/shutdown, persist the final CheckpointEvent
+				// without Acking the already-detached transport.
+				e.flushPendingCheckpoint(s, nil, true)
 				return
 			}
+			if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
+				e.handleCheckpoint(s, dt, cp)
+				continue
+			}
 			e.handleEvent(ctx, s, runner, dt, ev)
-			// H4: atomically persist RunnerState + LastSeq BEFORE committing Ack.
-			if dt != nil {
-				e.mu.Lock()
-				closed := s.closed
-				shuttingDown := e.shuttingDown
-				e.mu.Unlock()
-				if !closed && !shuttingDown {
-					st := runner.State()
-					if st.LastSeq > 0 {
-						if err := e.persistSessionStateErr(s, st); err == nil {
-							_ = dt.CommitAck(st.LastSeq)
-						}
-					}
-				}
-			}
 
-		case <-ackCh:
-			// Adapter called Transport.Ack for a frame (possibly silent noise):
-			// persist RunnerState atomically FIRST, then commit Ack to holder (H4).
-			if dt != nil {
-				e.mu.Lock()
-				closed := s.closed
-				shuttingDown := e.shuttingDown
-				e.mu.Unlock()
-				if !closed && !shuttingDown {
-					st := runner.State()
-					if st.LastSeq > 0 {
-						if err := e.persistSessionStateErr(s, st); err == nil {
-							_ = dt.CommitAck(st.LastSeq)
-						}
-					}
-				}
-			}
+		case <-persistTick.C:
+			e.flushPendingCheckpoint(s, dt, false)
 
 		case <-tailTick.C:
 			e.flushLiveTail(ctx, s, false)
 		}
+	}
+}
+
+// handleCheckpoint records the latest in-stream CheckpointEvent and persists +
+// Acks immediately at boundaries (first checkpoint, urgent transitions, or
+// once PersistInterval has elapsed), avoiding per-delta fsync storms (B1/B3).
+func (e *Env) handleCheckpoint(s *rtSession, dt *durableTransport, cp runtime.CheckpointEvent) {
+	st := cloneRunnerState(&cp.State)
+	e.mu.Lock()
+	if st.HistoryID != "" && s.itemCursor == 0 && s.historyID == s.key {
+		s.historyID = st.HistoryID
+	}
+	s.lastCheckpoint = st
+	s.pendingPersist = true
+	closed := s.closed
+	shuttingDown := e.shuttingDown
+	urgent := s.urgentPersist
+	first := s.lastPersistAt.IsZero()
+	due := !first && e.now().Sub(s.lastPersistAt) >= e.persistInterval
+	e.mu.Unlock()
+
+	if closed || shuttingDown {
+		// During Shutdown, wait for CloseDetached / evCh close so we do one
+		// clean final flush covering the very last CheckpointEvent.
+		return
+	}
+	if urgent || first || due {
+		e.flushPendingCheckpoint(s, dt, true)
+	}
+}
+
+func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force bool) {
+	e.mu.Lock()
+	shuttingDown := e.shuttingDown
+	closed := s.closed
+	if closed && !shuttingDown {
+		e.mu.Unlock()
+		return
+	}
+	cp := cloneRunnerState(s.lastCheckpoint)
+	pending := s.pendingPersist || s.urgentPersist
+	e.mu.Unlock()
+
+	if cp == nil {
+		return
+	}
+	if !force && !pending {
+		return
+	}
+	if err := e.persistSessionStateErr(s, *cp); err != nil {
+		e.log.Warn("failed to persist checkpoint state", "session", s.id, "seq", cp.LastSeq, "err", err)
+		return
+	}
+	now := e.now()
+	e.mu.Lock()
+	if s.lastCheckpoint == nil || s.lastCheckpoint.LastSeq <= cp.LastSeq {
+		s.pendingPersist = false
+		s.urgentPersist = false
+	}
+	s.lastPersistAt = now
+	shuttingDownNow := e.shuttingDown
+	e.mu.Unlock()
+
+	// H4 / B1: ONLY Ack after atomic disk persistence succeeds, and ONLY up to
+	// the persisted CheckpointEvent.State.LastSeq.
+	if dt != nil && !shuttingDownNow && cp.LastSeq > 0 {
+		_ = dt.CommitAck(cp.LastSeq)
 	}
 }
 
@@ -2459,6 +3064,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		s.turnActive = true
 		s.activeTurnID = ev.TurnID
 		s.live = liveTailState{turnID: ev.TurnID}
+		s.urgentPersist = true
 		e.mu.Unlock()
 		// Emit ItemsReport before transitioning SessionsReport to WORKING.
 		e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
@@ -2511,12 +3117,11 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 	case runtime.PromptSuggestionEvent:
 		e.mu.Lock()
 		s.live.suggestion = ev.Text
-		up := e.uplink
 		watched := e.watched[s.id]
 		sid := s.id
 		e.mu.Unlock()
-		if up != nil && watched {
-			_ = up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: &pb.LiveTail{
+		if watched {
+			e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: &pb.LiveTail{
 				Session:    &pb.SessionRef{EnvId: e.id, SessionId: sid},
 				Suggestion: ev.Text,
 				TsMs:       tsMillis(ev.At, now),
@@ -2536,6 +3141,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			s.itemCursor = 0
 			s.hubCursor = 0
 			s.items = nil
+			s.urgentPersist = true
 			e.mu.Unlock()
 			e.emitItems(ctx, s, nil, nil, nil, false, true)
 		} else {
@@ -2545,6 +3151,9 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 				Text:       strings.TrimSpace(ev.FromSource + " " + ev.AtSource),
 			}
 			applyEventMeta(it, ev.EventMeta, now)
+			e.mu.Lock()
+			s.urgentPersist = true
+			e.mu.Unlock()
 			e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
 		}
 
@@ -2565,6 +3174,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		} else {
 			delete(s.bgTasks, id)
 		}
+		s.urgentPersist = true
 		e.mu.Unlock()
 		if it := translateCanonicalItem(ev, e.files, now); it != nil {
 			e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
@@ -2594,7 +3204,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 
 func (e *Env) handleSessionBound(ctx context.Context, s *rtSession, ev runtime.SessionBoundEvent, now time.Time) {
 	newRef := ev.Ref
-	if newRef.Agent == "" {
+	if newRef.Agent == "" && s.adapter != nil {
 		newRef.Agent = s.adapter.Kind()
 	}
 	newID := newRef.SessionID()
@@ -2604,13 +3214,54 @@ func (e *Env) handleSessionBound(ctx context.Context, s *rtSession, ev runtime.S
 	e.mu.Lock()
 	oldID := s.id
 	if oldID != newID {
+		// B8b: enforce Rule 3 ownership before overwriting activeNative[newID].
+		if !isProvisionalID(newRef.NativeID) {
+			if owner, taken := e.activeNative[newID]; taken && owner != s.key {
+				e.mu.Unlock()
+				e.log.Warn("ignoring session_bound targeting native session owned by another session",
+					"session", oldID, "target", newID, "owner", owner)
+				return
+			}
+		}
+
+		// B8c: handle ContinuedFrom (e.g. /clear or rewind creating a successor
+		// session) by reporting a one-shot NOT_RUNNING entry with ContinuedBy
+		// for the previous session so hub links old -> new instead of dropping old.
+		if ev.ContinuedFrom != "" {
+			prevID := ev.ContinuedFrom
+			if !strings.Contains(prevID, ":") && newRef.Agent != "" {
+				prevID = string(newRef.Agent) + ":" + prevID
+			}
+			oldDS := e.daemonSessionLocked(s)
+			oldDS.SessionId = prevID
+			_, prevNative, _ := strings.Cut(prevID, ":")
+			oldDS.AgentSessionId = prevNative
+			oldDS.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+			oldDS.RenamedFrom = ""
+			oldDS.ContinuedBy = newID
+			oldDS.Sleeping = false
+			oldDS.Waiting = false
+			oldDS.UpdatedAtMs = now.UnixMilli()
+			e.pendingContinued = append(e.pendingContinued, oldDS)
+		}
+
 		delete(e.sessions, oldID)
 		if owner := e.activeNative[oldID]; owner == s.key {
 			delete(e.activeNative, oldID)
 		}
+		if e.watched[oldID] {
+			delete(e.watched, oldID)
+			e.watched[newID] = true
+		}
 		s.id = newID
 		s.ref = newRef
-		if ev.RenamedFrom != "" {
+		if ev.ContinuedFrom != "" {
+			// Continuation starts a new hub session stream, not a provisional rename.
+			s.renamedFrom = ""
+			s.itemCursor = 0
+			s.hubCursor = 0
+			s.items = nil
+		} else if ev.RenamedFrom != "" {
 			s.renamedFrom = ev.RenamedFrom
 		} else if isProvisionalID(strings.TrimPrefix(oldID, string(newRef.Agent)+":")) {
 			s.renamedFrom = oldID
@@ -2632,7 +3283,10 @@ func (e *Env) handleSessionBound(ctx context.Context, s *rtSession, ev runtime.S
 		s.historyID = ev.HistoryID
 	}
 	s.updatedAt = now
+	s.urgentPersist = true
 	e.mu.Unlock()
+
+	e.host.bindSessionKey(newID, s.key)
 	e.reportSessions(ctx)
 }
 
@@ -2659,19 +3313,21 @@ func (e *Env) handleSessionMeta(ctx context.Context, s *rtSession, ev runtime.Se
 	if ev.ServiceTier != "" {
 		s.options.ServiceTier = ev.ServiceTier
 	}
+	if ev.CollaborationMode != "" {
+		s.options.CollaborationMode = ev.CollaborationMode
+	}
 	if ev.Caps != nil {
 		s.caps = *ev.Caps
 		capsChanged = true
 	}
-	up := e.uplink
 	sid := s.id
 	e.mu.Unlock()
 
 	if meta := buildSessionMeta(ev, now); meta != nil {
 		e.emitItems(ctx, s, nil, meta, nil, false, false)
 	}
-	if ev.AccountID != "" && up != nil {
-		_ = up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_UsageReport{UsageReport: &pb.UsageReport{
+	if ev.AccountID != "" {
+		e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_UsageReport{UsageReport: &pb.UsageReport{
 			EnvId:           e.id,
 			SessionAccounts: map[string]string{sid: ev.AccountID},
 		}}})
@@ -2705,12 +3361,10 @@ func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.Turn
 			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED,
 		}}})
 	}
-	up := e.uplink
+	e.pruneClosedIxLocked(now)
 	e.mu.Unlock()
 	for _, ce := range closeEnvs {
-		if up != nil {
-			_ = up.Notify(ctx, ce)
-		}
+		e.notifyEnvelope(ctx, ce)
 	}
 
 	// 3. Emit ItemsReport (turn-end item + usage meta) STRICTLY BEFORE SessionsReport!
@@ -2724,6 +3378,7 @@ func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.Turn
 	s.activeTurnID = ""
 	s.lastActivityAt = now
 	s.updatedAt = now
+	s.urgentPersist = true
 	switch {
 	case e.hasOpenInteractionLocked(s.id):
 		s.hostStatus = pb.HostStatus_HOST_STATUS_BLOCKED
@@ -2738,21 +3393,36 @@ func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.Turn
 
 func (e *Env) handleInteractionOpened(ctx context.Context, s *rtSession, ev runtime.InteractionOpenedEvent, now time.Time) {
 	e.mu.Lock()
+	// B13d: never register zombie cards from an exited spool import.
+	if s.importing || s.closed {
+		e.mu.Unlock()
+		return
+	}
+	if ev.ExpiresAt != nil && !now.Before(*ev.ExpiresAt) {
+		e.mu.Unlock()
+		return
+	}
 	pi := buildPendingInteraction(e.id, s.id, ev, now)
+	// B4: deduplicate adapter re-emission after Attach without clobbering ixResolving.
+	if existing, exists := e.interactions[pi.id]; exists && existing.sessionID == s.id {
+		pi.state = existing.state
+		e.interactions[pi.id] = pi
+		s.urgentPersist = true
+		e.mu.Unlock()
+		return
+	}
 	e.interactions[pi.id] = pi
 	s.hostStatus = pb.HostStatus_HOST_STATUS_BLOCKED
 	s.updatedAt = now
 	s.lastActivityAt = now
-	up := e.uplink
+	s.urgentPersist = true
 	card := proto.Clone(pi.proto).(*pb.Interaction)
 	e.mu.Unlock()
 
-	if up != nil {
-		_ = up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
-			EnvId:       e.id,
-			Interaction: card,
-		}}})
-	}
+	e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId:       e.id,
+		Interaction: card,
+	}}})
 	e.reportSessions(ctx)
 }
 
@@ -2764,39 +3434,35 @@ func (e *Env) handleInteractionClosed(ctx context.Context, s *rtSession, ev runt
 		delete(e.interactions, ev.ID)
 	}
 	e.closedIx[ev.ID] = now
-	if !e.hasOpenInteractionLocked(s.id) && !s.sleeping && !s.closed {
-		if s.turnActive {
-			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
-		} else {
-			s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
-		}
-	}
-	s.updatedAt = now
-	up := e.uplink
+	e.pruneClosedIxLocked(now)
+	e.restoreHostStatusAfterIxLocked(s, now)
+	s.urgentPersist = true
 	e.mu.Unlock()
 
-	if up != nil {
-		_ = up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
-			EnvId:         e.id,
-			InteractionId: ev.ID,
-			Reason:        toProtoCloseReason(ev.Reason),
-		}}})
-	}
+	e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+		EnvId:         e.id,
+		InteractionId: ev.ID,
+		Reason:        toProtoCloseReason(ev.Reason),
+	}}})
 	e.reportSessions(ctx)
 }
 
 func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.SessionClosedEvent, now time.Time) {
 	e.mu.Lock()
 	if e.shuttingDown {
-		// Daemon is shutting down and detaching from surviving holders:
-		// preserve the persisted SessionRecord on disk for next Attach!
+		// B1: Daemon is shutting down and detaching from surviving holders.
+		// Flush the last CheckpointEvent and preserve the SessionRecord on disk.
 		e.mu.Unlock()
+		e.flushPendingCheckpoint(s, nil, true)
 		return
 	}
 	idleRelease := ev.Reason == runtime.CloseIdleReleased || s.releasingIdle
 	restarting := s.restarting
 	importing := s.importing
-	up := e.uplink
+	var lastCPSeq uint64
+	if s.lastCheckpoint != nil {
+		lastCPSeq = s.lastCheckpoint.LastSeq
+	}
 
 	// Release active native-session writer lock for this process.
 	if canonical := s.ref.SessionID(); e.activeNative[canonical] == s.key {
@@ -2810,14 +3476,28 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 	s.activeTurnID = ""
 	s.updatedAt = now
 
+	var finalSeq uint64
+	if dt != nil {
+		finalSeq = max(lastCPSeq, dt.SeenSeq())
+	} else {
+		finalSeq = lastCPSeq
+	}
+
 	if restarting {
-		// Reconfigure restart in progress; do not drop session or report NOT_RUNNING.
+		// Reconfigure or recycle restart in progress; ack old holder so it
+		// exits cleanly, without dropping the session record or reporting NOT_RUNNING.
 		e.mu.Unlock()
+		if dt != nil {
+			if finalSeq > 0 {
+				_ = dt.CommitAck(finalSeq)
+			}
+			_ = dt.Detach()
+		}
 		return
 	}
 
 	if importing {
-		// H5 completed_unacked import: keep buffered items so Attach delivers them.
+		// H5 completed_unacked import: importCompletedSpool persists, acks, and cleans up.
 		s.closed = true
 		e.mu.Unlock()
 		return
@@ -2827,23 +3507,25 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		s.sleeping = true
 		s.releasingIdle = false
 		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
-		var st runtime.RunnerState
-		if runner != nil {
-			st = runner.State()
-		} else {
-			st = e.buildSnapshotStateLocked(s)
+		st := e.buildDurableStateLocked(s)
+		if finalSeq > st.LastSeq {
+			st.LastSeq = finalSeq
 		}
 		e.mu.Unlock()
 
 		e.persistSessionState(s, st)
-		if dt != nil && st.LastSeq > 0 {
-			_ = dt.CommitAck(st.LastSeq)
+		if dt != nil {
+			if finalSeq > 0 {
+				_ = dt.CommitAck(finalSeq)
+			}
+			_ = dt.Detach()
 		}
 		e.reportSessions(ctx)
 		return
 	}
 
-	// Non-idle close: close any remaining interactions with SESSION_GONE.
+	// Non-idle close (EndSession, crash, agent exit): close remaining cards
+	// with SESSION_GONE.
 	var closeEnvs []*pb.Envelope
 	for id, ix := range e.interactions {
 		if ix.sessionID != s.id {
@@ -2858,12 +3540,12 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_SESSION_GONE,
 		}}})
 	}
+	e.pruneClosedIxLocked(now)
+	sid := s.id
 	e.mu.Unlock()
 
 	for _, ce := range closeEnvs {
-		if up != nil {
-			_ = up.Notify(ctx, ce)
-		}
+		e.notifyEnvelope(ctx, ce)
 	}
 
 	// Report lost background tasks/schedules clearly before removing session (Rule 5).
@@ -2887,9 +3569,19 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		e.emitItems(ctx, s, []*pb.Item{notice}, nil, nil, false, false)
 	}
 
+	// B2: Ack the final sequence and Detach BEFORE removing the session record
+	// so the holder deletes its spool and exits cleanly instead of lingering 24h.
+	if dt != nil {
+		if finalSeq > 0 {
+			_ = dt.CommitAck(finalSeq)
+		}
+		_ = dt.Detach()
+	}
+
 	e.mu.Lock()
 	e.removeSessionLocked(s)
 	e.mu.Unlock()
+	e.host.unbindSessionKey(sid)
 	_ = removeSessionRecord(e.stateDir, s.key)
 	e.reportSessions(ctx)
 }
@@ -2908,8 +3600,21 @@ func (e *Env) removeSessionLocked(s *rtSession) {
 	delete(e.watched, s.id)
 }
 
+func (e *Env) notifyEnvelope(ctx context.Context, env *pb.Envelope) {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
+	e.mu.Lock()
+	up := e.uplink
+	e.mu.Unlock()
+	if up != nil {
+		_ = up.Notify(ctx, env)
+	}
+}
+
 func (e *Env) flushLiveTail(ctx context.Context, s *rtSession, force bool) {
 	now := e.now()
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
 	e.mu.Lock()
 	if !s.live.dirty || (!force && now.Sub(s.live.lastSent) < e.liveTailInterval) {
 		e.mu.Unlock()
@@ -2940,6 +3645,8 @@ func (e *Env) flushLiveTail(ctx context.Context, s *rtSession, force bool) {
 }
 
 func (e *Env) clearLiveTail(ctx context.Context, s *rtSession, now time.Time) {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
 	e.mu.Lock()
 	had := s.live.hadOutput || s.live.dirty
 	up := e.uplink
@@ -2970,6 +3677,9 @@ func (e *Env) emitItems(
 	if len(items) == 0 && meta == nil && !todosSet && !rewritten {
 		return
 	}
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
+
 	e.mu.Lock()
 	prevCur := s.itemCursor
 	for _, it := range items {
@@ -2978,6 +3688,10 @@ func (e *Env) emitItems(
 			s.items = append(s.items, bi)
 			if len(s.items) > maxBufferedItems {
 				s.items = s.items[len(s.items)-maxBufferedItems:]
+			}
+			s.mentionedItems = append(s.mentionedItems, string(bi.Item))
+			if len(s.mentionedItems) > maxMentionedItems {
+				s.mentionedItems = s.mentionedItems[len(s.mentionedItems)-maxMentionedItems:]
 			}
 		}
 	}
@@ -3009,6 +3723,9 @@ func (e *Env) emitItems(
 }
 
 func (e *Env) reportSessions(ctx context.Context) {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
+
 	e.mu.Lock()
 	up := e.uplink
 	if up == nil {
@@ -3034,6 +3751,14 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	for _, id := range ids {
 		s := e.sessions[id]
 		r.Sessions = append(r.Sessions, e.daemonSessionLocked(s))
+	}
+	// B8c: include one-shot NOT_RUNNING + ContinuedBy entries for sessions that
+	// transitioned via ContinuedFrom, then clear them once included in a report.
+	if len(e.pendingContinued) > 0 {
+		for _, oldDS := range e.pendingContinued {
+			r.Sessions = append(r.Sessions, proto.Clone(oldDS).(*pb.DaemonSession))
+		}
+		e.pendingContinued = nil
 	}
 	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(r)
 	if string(b) == string(e.reported) {
@@ -3108,6 +3833,38 @@ func (e *Env) hasOpenInteractionLocked(sessionID string) bool {
 	return false
 }
 
+func (e *Env) pendingInteractionsForLocked(sessionID string) []runtime.InteractionOpenedEvent {
+	var out []runtime.InteractionOpenedEvent
+	for _, ix := range e.interactions {
+		if ix.sessionID == sessionID && ix.state != ixClosed && ix.sourceEvent.ID != "" {
+			out = append(out, ix.sourceEvent)
+		}
+	}
+	slices.SortFunc(out, func(a, b runtime.InteractionOpenedEvent) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+func (e *Env) pruneClosedIxLocked(now time.Time) {
+	for id, at := range e.closedIx {
+		if now.Sub(at) > closedIxKeep {
+			delete(e.closedIx, id)
+		}
+	}
+}
+
+func (e *Env) restoreHostStatusAfterIxLocked(s *rtSession, now time.Time) {
+	if !e.hasOpenInteractionLocked(s.id) && !s.sleeping && !s.closed {
+		if s.turnActive {
+			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
+		} else {
+			s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
+		}
+	}
+	s.updatedAt = now
+}
+
 func (e *Env) liveRunner(sessionID string) (*rtSession, runtime.Runner, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -3131,9 +3888,28 @@ func (e *Env) sessionCwd(sessionID string) (string, error) {
 	return s.cwd, nil
 }
 
-func (e *Env) buildSnapshotState(s *rtSession) runtime.RunnerState {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *Env) buildDurableStateLocked(s *rtSession) runtime.RunnerState {
+	if s.lastCheckpoint != nil {
+		st := *cloneRunnerState(s.lastCheckpoint)
+		if st.Version == 0 {
+			st.Version = sessionStateVersion
+		}
+		if s.ref.NativeID != "" {
+			st.Ref = s.ref
+		}
+		if s.holderID != "" {
+			st.HolderID = s.holderID
+		}
+		if s.cwd != "" {
+			st.Cwd = s.cwd
+		}
+		st.Options = s.options
+		if s.historyID != "" {
+			st.HistoryID = s.historyID
+		}
+		st.ActiveTurnID = s.activeTurnID
+		return st
+	}
 	return e.buildSnapshotStateLocked(s)
 }
 
@@ -3148,6 +3924,16 @@ func (e *Env) buildSnapshotStateLocked(s *rtSession) runtime.RunnerState {
 		HistoryID:    s.historyID,
 		ActiveTurnID: s.activeTurnID,
 	}
+}
+
+func cloneRunnerState(st *runtime.RunnerState) *runtime.RunnerState {
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	cp.Launcher = cloneLauncher(st.Launcher)
+	cp.AdapterState = slices.Clone(st.AdapterState)
+	return &cp
 }
 
 func (e *Env) persistSessionState(s *rtSession, st runtime.RunnerState) {
@@ -3181,23 +3967,26 @@ func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error
 		st.LastSeq = s.persistedSeq
 	}
 	rec := &SessionRecord{
-		SessionKey:      s.key,
-		SessionID:       s.id,
-		State:           st,
-		Title:           s.title,
-		WorkspaceName:   s.workspaceName,
-		Repo:            s.repo,
-		Sleeping:        s.sleeping,
-		Closed:          s.closed,
-		PendingPrompt:   s.pendingPrompt,
-		SessionToken:    s.token,
-		ItemCursor:      s.itemCursor,
-		CreatedAt:       s.createdAt,
-		UpdatedAt:       s.updatedAt,
-		LastActivityAt:  s.lastActivityAt,
-		BufferedItems:   slices.Clone(s.items),
-		Role:            int32(s.role),
-		ParentSessionID: s.parentSession,
+		SessionKey:          s.key,
+		SessionID:           s.id,
+		HistoryID:           s.historyID,
+		State:               st,
+		Title:               s.title,
+		WorkspaceName:       s.workspaceName,
+		Repo:                s.repo,
+		Sleeping:            s.sleeping,
+		Closed:              s.closed,
+		PendingPrompt:       s.pendingPrompt,
+		SessionToken:        s.token,
+		ItemCursor:          s.itemCursor,
+		HubCursor:           s.hubCursor,
+		CreatedAt:           s.createdAt,
+		UpdatedAt:           s.updatedAt,
+		LastActivityAt:      s.lastActivityAt,
+		BufferedItems:       slices.Clone(s.items),
+		PendingInteractions: e.pendingInteractionsForLocked(s.id),
+		Role:                int32(s.role),
+		ParentSessionID:     s.parentSession,
 	}
 	e.mu.Unlock()
 	if err := saveSessionRecord(e.stateDir, rec); err != nil {

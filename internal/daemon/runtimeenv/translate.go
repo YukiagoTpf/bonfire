@@ -32,14 +32,17 @@ const (
 )
 
 // pendingInteraction tracks one open interaction card for state-machine
-// enforcement (Rule 4) and legacy PermissionScope <-> OptionID translation.
+// enforcement (Rule 4), ExpiresAt enforcement (A3), persistence across daemon
+// restarts (B4), and legacy PermissionScope <-> OptionID translation.
 type pendingInteraction struct {
 	id              string
 	sessionID       string
 	kind            runtime.InteractionKind
 	survivesTurnEnd bool
+	expiresAt       *time.Time
 	state           ixState
 	proto           *pb.Interaction
+	sourceEvent     runtime.InteractionOpenedEvent
 
 	// Permission compatibility maps (populated for InteractionPermission).
 	optionIDs    map[string]bool
@@ -650,6 +653,11 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 		survivesTurnEnd: ev.SurvivesTurnEnd,
 		state:           ixPending,
 		proto:           ix,
+		sourceEvent:     ev,
+	}
+	if ev.ExpiresAt != nil && !ev.ExpiresAt.IsZero() {
+		t := *ev.ExpiresAt
+		pi.expiresAt = &t
 	}
 
 	switch ev.Kind {

@@ -31,26 +31,30 @@ type bufferedItem struct {
 
 // SessionRecord is the durable checkpoint stored per runtime session under
 // <stateDir>/sessions/<sessionKey>.json. It is written atomically (write temp,
-// fsync, rename, 0600) before Transport.Ack is ever invoked (H4).
+// fsync, rename, 0600) strictly from CheckpointEvent before Transport.Ack is
+// ever invoked (H4).
 type SessionRecord struct {
-	Version         int                 `json:"version"`
-	SessionKey      string              `json:"session_key"`
-	SessionID       string              `json:"session_id"`
-	State           runtime.RunnerState `json:"state"`
-	Title           string              `json:"title,omitempty"`
-	WorkspaceName   string              `json:"workspace_name,omitempty"`
-	Repo            string              `json:"repo,omitempty"`
-	Sleeping        bool                `json:"sleeping,omitempty"`
-	Closed          bool                `json:"closed,omitempty"`
-	PendingPrompt   string              `json:"pending_system_prompt,omitempty"`
-	SessionToken    string              `json:"session_token,omitempty"`
-	ItemCursor      uint64              `json:"item_cursor,omitempty"`
-	CreatedAt       time.Time           `json:"created_at"`
-	UpdatedAt       time.Time           `json:"updated_at"`
-	LastActivityAt  time.Time           `json:"last_activity_at"`
-	BufferedItems   []bufferedItem      `json:"buffered_items,omitempty"`
-	Role            int32               `json:"role,omitempty"`
-	ParentSessionID string              `json:"parent_session_id,omitempty"`
+	Version             int                              `json:"version"`
+	SessionKey          string                           `json:"session_key"`
+	SessionID           string                           `json:"session_id"`
+	HistoryID           string                           `json:"history_id,omitempty"`
+	State               runtime.RunnerState              `json:"state"`
+	Title               string                           `json:"title,omitempty"`
+	WorkspaceName       string                           `json:"workspace_name,omitempty"`
+	Repo                string                           `json:"repo,omitempty"`
+	Sleeping            bool                             `json:"sleeping,omitempty"`
+	Closed              bool                             `json:"closed,omitempty"`
+	PendingPrompt       string                           `json:"pending_system_prompt,omitempty"`
+	SessionToken        string                           `json:"session_token,omitempty"`
+	ItemCursor          uint64                           `json:"item_cursor,omitempty"`
+	HubCursor           uint64                           `json:"hub_cursor,omitempty"`
+	CreatedAt           time.Time                        `json:"created_at"`
+	UpdatedAt           time.Time                        `json:"updated_at"`
+	LastActivityAt      time.Time                        `json:"last_activity_at"`
+	BufferedItems       []bufferedItem                   `json:"buffered_items,omitempty"`
+	PendingInteractions []runtime.InteractionOpenedEvent `json:"pending_interactions,omitempty"`
+	Role                int32                            `json:"role,omitempty"`
+	ParentSessionID     string                           `json:"parent_session_id,omitempty"`
 }
 
 func sessionsDir(stateDir string) string {

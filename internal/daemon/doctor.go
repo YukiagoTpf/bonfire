@@ -111,8 +111,9 @@ type CheckItem struct {
 
 // CheckReport is the whole check.
 type CheckReport struct {
-	Items []CheckItem
-	Setup *pb.SetupCheck
+	Items        []CheckItem
+	Setup        *pb.SetupCheck
+	RuntimeSetup *pb.SetupCheck
 }
 
 // Failed says whether anything needs fixing.
@@ -252,6 +253,8 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 	}
 
 	// Headless runtime agents via Adapter.Probe (when configured).
+	// Keep results in RuntimeSetup (and CLI Items) without mixing into the
+	// herdr environment's Setup.Agents so herdr does not report duplicate agents.
 	if len(d.RuntimeAdapters) > 0 {
 		host := d.RuntimeHost
 		if host == nil {
@@ -262,29 +265,23 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 		pctx, cancel := context.WithTimeout(ctx, doctorTimeout)
 		probes := runtimeenv.ProbeAll(pctx, host, d.RuntimeAdapters, d.RuntimeLaunchers)
 		cancel()
+		r.RuntimeSetup = runtimeenv.BuildSetupCheck(probes, time.Now())
 		for _, p := range probes {
 			name := "runtime:" + p.Launcher.Name
 			if p.Err != nil {
-				add(CheckItem{State: "fail", Name: name, Detail: "probe failed: " + p.Err.Error()})
+				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: "probe failed: " + p.Err.Error()})
 				continue
 			}
 			res := p.Result
-			a := &pb.AgentSetup{
-				Name:    string(p.Launcher.Agent),
-				Found:   res.Found,
-				Version: res.Version,
-				HooksOk: res.OK,
-			}
-			r.Setup.Agents = append(r.Setup.Agents, a)
 			switch {
 			case !res.Found:
-				add(CheckItem{State: "info", Name: name, Detail: "not installed (not on PATH)"})
+				r.Items = append(r.Items, CheckItem{State: "info", Name: name, Detail: "not installed (not on PATH)"})
 			case res.OK:
 				detail := strings.TrimSpace(res.Version)
 				if detail == "" {
 					detail = "installed"
 				}
-				add(CheckItem{State: "ok", Name: name, Detail: detail})
+				r.Items = append(r.Items, CheckItem{State: "ok", Name: name, Detail: detail})
 			default:
 				detail := strings.TrimSpace(res.Version)
 				if res.MinVersion != "" && detail != "" {
@@ -299,7 +296,7 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 				if res.MinVersion != "" {
 					fix = "upgrade " + string(p.Launcher.Agent) + " to " + res.MinVersion + " or newer"
 				}
-				add(CheckItem{State: "fail", Name: name, Detail: detail, Fix: fix})
+				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: detail, Fix: fix})
 			}
 		}
 	}
@@ -394,8 +391,10 @@ func (e *Env) SetSetup(ctx context.Context, sc *pb.SetupCheck) {
 	}
 }
 
-// runDoctor checks now and every hour, for the hub.
-func runDoctor(ctx context.Context, d *Doctor, e *Env, log *slog.Logger) {
+// runDoctor checks now and every hour, for the hub. When rtEnv is non-nil,
+// runtime agents are probed separately and reported on rtEnv's own SetupCheck
+// and AgentInfo.version without mixing into herdr's SetupCheck.
+func runDoctor(ctx context.Context, d *Doctor, e *Env, rtEnv *runtimeenv.Env, log *slog.Logger) {
 	t := time.NewTicker(doctorEvery)
 	defer t.Stop()
 	for {
@@ -407,6 +406,16 @@ func runDoctor(ctx context.Context, d *Doctor, e *Env, log *slog.Logger) {
 			log.Warn("setup check", "problem", n)
 		}
 		e.SetSetup(ctx, r.Setup)
+		if rtEnv != nil {
+			pctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+			rtSetup := rtEnv.RefreshSetup(pctx)
+			cancel()
+			if rtSetup != nil {
+				for _, n := range rtSetup.Notes {
+					log.Warn("runtime setup check", "problem", n)
+				}
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return

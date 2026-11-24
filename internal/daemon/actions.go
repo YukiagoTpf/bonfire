@@ -52,8 +52,23 @@ type Actions struct {
 	typedTexts map[string][]typedText
 	// Launch tokens and agent teams' panes (team.go).
 	team *teamState
-	// Optional authenticator for headless runtime session tokens (BONFIRE_SESSION_TOKEN).
+	// Optional authenticator for headless runtime session tokens (BONFIRE_SESSION_TOKEN),
+	// guarded by mu so daemon startup never races with incoming local socket calls.
 	runtimeCaller func(token string) (envID, sessionID string, ok bool)
+}
+
+// SetRuntimeCaller registers or clears the authenticator for runtime session tokens.
+func (a *Actions) SetRuntimeCaller(fn func(token string) (envID, sessionID string, ok bool)) {
+	a.mu.Lock()
+	a.runtimeCaller = fn
+	a.mu.Unlock()
+}
+
+func (a *Actions) getRuntimeCaller() func(token string) (envID, sessionID string, ok bool) {
+	a.mu.Lock()
+	fn := a.runtimeCaller
+	a.mu.Unlock()
+	return fn
 }
 
 type sentMsg struct {

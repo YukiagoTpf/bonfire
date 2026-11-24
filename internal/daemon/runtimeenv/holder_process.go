@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/holder"
 	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
@@ -72,10 +73,8 @@ func (m *ProcessHolderManager) resolveBinary() (string, error) {
 	}
 	// Never fall back to an unversioned bonfire-holder on PATH.
 	name := holderbin.InstalledName(major, goos)
-	if installed != "" {
-		return "", fmt.Errorf("runtimeenv: %s not found at %s or beside bonfire executable; run `bonfire update` or `bonfire install`", name, installed)
-	}
-	return "", fmt.Errorf("runtimeenv: %s not found beside bonfire executable; run `bonfire update` or `bonfire install`", name)
+	m.log.Error("bonfire-holder binary not found", "expected_name", name, "installed_path", installed)
+	return "", errors.New("这台电脑上缺少 bonfire 的组件，请在电脑上运行 bonfire update")
 }
 
 // Spawn launches a detached bonfire-holder for sessionKey, waits for it to become
@@ -200,7 +199,8 @@ func (m *ProcessHolderManager) Scan(_ context.Context) ([]SurvivingHolder, error
 	return out, nil
 }
 
-// Cleanup deletes retained spool/metadata/socket files for holderID.
+// Cleanup deletes retained spool/metadata/socket files for holderID after
+// confirming the holder process is no longer running.
 func (m *ProcessHolderManager) Cleanup(_ context.Context, holderID string) error {
 	entry, err := m.findEntry(holderID)
 	if err != nil {
@@ -209,8 +209,95 @@ func (m *ProcessHolderManager) Cleanup(_ context.Context, holderID string) error
 		}
 		return err
 	}
+	if entry.Metadata.Status == discovery.StatusRunning &&
+		(discovery.HolderAlive(entry.Metadata) || discovery.ProcessMatches(entry.Metadata)) {
+		return fmt.Errorf("runtimeenv: holder %s (pid %d) is still running; refusing to delete its directory", holderID, entry.Metadata.PID)
+	}
 	if entry.Metadata.Socket != "" {
 		_ = os.Remove(entry.Metadata.Socket)
+	}
+	return os.RemoveAll(entry.SessionDir)
+}
+
+// StopHolder terminates a live holder (connecting at greeting.NewestSeq so
+// spool compaction never causes ErrReplayGap), waits for it to exit with a
+// verified PID/ProcessStartID fallback, and deletes its directory and socket
+// ONLY after confirming the holder process has exited.
+func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, force bool) error {
+	entry, err := m.findEntry(holderID)
+	if err != nil {
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	meta := entry.Metadata
+	if meta.Status == discovery.StatusRunning {
+		// 1. Preferred path: connect without replay (FromNewest) so Terminate +
+		//    final Ack cleanly shuts down both the agent process group and holder.
+		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		c, connErr := holderclient.Connect(cctx, meta, holderclient.Options{FromNewest: true})
+		if connErr == nil {
+			_ = c.Terminate(cctx, force)
+			var maxSeq uint64
+			drainTimer := time.NewTimer(2500 * time.Millisecond)
+			frames := c.Frames()
+		drainLoop:
+			for {
+				select {
+				case f, ok := <-frames:
+					if !ok {
+						break drainLoop
+					}
+					if f.Seq > maxSeq {
+						maxSeq = f.Seq
+					}
+					if f.Stream == holderclient.StreamExit {
+						break drainLoop
+					}
+				case <-drainTimer.C:
+					break drainLoop
+				case <-cctx.Done():
+					break drainLoop
+				}
+			}
+			drainTimer.Stop()
+			if maxSeq > 0 {
+				_ = c.Ack(maxSeq)
+			}
+			_ = c.Detach()
+		}
+		cancel()
+
+		// 2. Wait boundedly for holder process exit.
+		waitHolderGone := func(limit time.Duration) bool {
+			deadline := time.Now().Add(limit)
+			for {
+				if !discovery.HolderAlive(meta) && !discovery.ProcessMatches(meta) {
+					return true
+				}
+				if time.Now().After(deadline) {
+					return false
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+		if !waitHolderGone(2500 * time.Millisecond) {
+			// 3. Fallback: signal verified holder PID (checking ProcessStartID /
+			//    ProcessStartedAt so a recycled PID is never signaled).
+			_ = terminateVerifiedHolderProcess(meta)
+			if !waitHolderGone(1500 * time.Millisecond) {
+				return fmt.Errorf("runtimeenv: holder %s (pid %d) did not exit; keeping session directory", holderID, meta.PID)
+			}
+		}
+	}
+
+	// Never remove socket or sessionDir unless the holder process is confirmed gone.
+	if meta.Status == discovery.StatusRunning && (discovery.HolderAlive(meta) || discovery.ProcessMatches(meta)) {
+		return fmt.Errorf("runtimeenv: holder %s (pid %d) is still alive; keeping session directory", holderID, meta.PID)
+	}
+	if meta.Socket != "" {
+		_ = os.Remove(meta.Socket)
 	}
 	return os.RemoveAll(entry.SessionDir)
 }
@@ -386,5 +473,9 @@ func (t *completedSpoolTransport) HolderVersion() string {
 }
 
 func (t *completedSpoolTransport) Detach() error { return nil }
+
+func (t *completedSpoolTransport) isCompletedSpool() (terminated bool) {
+	return t.entry.Metadata.Status == discovery.StatusTerminated
+}
 
 func (t *completedSpoolTransport) Terminate(context.Context, bool) error { return nil }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -42,8 +43,9 @@ type osExecStream struct {
 	stderr   *os.File
 	procCtrl execProcessController
 
-	writeMu     sync.Mutex
-	stdinClosed bool
+	writeMu        sync.Mutex
+	stdinClosed    atomic.Bool
+	stdinCloseOnce sync.Once
 
 	pipeCloseOnce sync.Once
 
@@ -247,9 +249,12 @@ func (s *osExecStream) Write(ctx context.Context, p []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if s.stdinClosed.Load() {
+		return errors.New("runtimeenv: exec stdin closed")
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if s.stdinClosed {
+	if s.stdinClosed.Load() {
 		return errors.New("runtimeenv: exec stdin closed")
 	}
 	_, err := s.stdin.Write(p)
@@ -257,13 +262,12 @@ func (s *osExecStream) Write(ctx context.Context, p []byte) error {
 }
 
 func (s *osExecStream) CloseStdin() error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.stdinClosed {
-		return nil
-	}
-	s.stdinClosed = true
-	return s.stdin.Close()
+	s.stdinClosed.Store(true)
+	var err error
+	s.stdinCloseOnce.Do(func() {
+		err = s.stdin.Close()
+	})
+	return err
 }
 
 func (s *osExecStream) ReadLine(ctx context.Context) ([]byte, error) {
@@ -305,12 +309,14 @@ func (s *osExecStream) Stderr() []byte {
 func (s *osExecStream) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.closeDone)
-		_ = s.CloseStdin()
+		// Kill the child process group BEFORE closing stdin so a concurrent
+		// Write blocked on a full stdin pipe can never deadlock Close or ctx cancel.
 		if s.procCtrl != nil {
 			_ = s.procCtrl.KillGroup()
 		} else if s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}
+		_ = s.CloseStdin()
 	})
 	select {
 	case <-s.waitDone:

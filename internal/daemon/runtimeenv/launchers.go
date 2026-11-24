@@ -92,8 +92,10 @@ func ProbeAll(ctx context.Context, host runtime.Host, adapters []runtime.Adapter
 		if res.MinVersion == "" {
 			res.MinVersion = ad.MinVersion()
 		}
+		redacted := cloneLauncher(l)
+		redacted.Env = nil
 		out = append(out, AgentProbeSummary{
-			Launcher: cloneLauncher(l),
+			Launcher: redacted,
 			Result:   res,
 			Err:      err,
 		})

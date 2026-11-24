@@ -291,6 +291,57 @@ func TestB2EndSessionFinalAckAndUntrackedHolderCleanup(t *testing.T) {
 		t.Fatalf("expected session record deleted after EndSession, found %v", matches)
 	}
 
+	// Part 1b of B2 (kills M26): idle release MUST also Ack the final StreamExit frame!
+	repIdle, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidIdle := repIdle.GetSessionSummary().GetRef().GetSessionId()
+	hIdle := holders.latest()
+	pushWire(hIdle.tr, wireMsg{Type: "turn_start", TurnID: "ti1", Prompt: "sleepy"})
+	seqIdleTurnEnd := pushWire(hIdle.tr, wireMsg{Type: "turn_end", TurnID: "ti1", Status: "completed"})
+	up.waitFor(t, "idle session turn done", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.SessionId == sidIdle && ds.HostStatus == pb.HostStatus_HOST_STATUS_DONE {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{
+			Session: &pb.SessionRef{EnvId: "runtime", SessionId: sidIdle},
+		}},
+	}); err != nil {
+		t.Fatalf("ReleaseSession: %v", err)
+	}
+	up.waitFor(t, "idle session sleeping", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.SessionId == sidIdle && ds.Sleeping {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	if hIdle.tr.AckedSeq() <= seqIdleTurnEnd {
+		t.Fatalf("B2 violated (M26): idle release did not Ack final StreamExit frame (> %d), got AckedSeq=%d",
+			seqIdleTurnEnd, hIdle.tr.AckedSeq())
+	}
+	// Clean up sleeping session before testing Start untracked holder cleanup.
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{
+			Session: &pb.SessionRef{EnvId: "runtime", SessionId: sidIdle},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Part 2 of B2: Start cleans up untracked dead spool AND untracked live holder.
 	untrackedDead := runtimetest.NewManualTransport()
 	untrackedDead.PushExit(0, "")
@@ -627,12 +678,31 @@ func TestB5UnconfirmedInterruptRecycleAndWakeFailure(t *testing.T) {
 	ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
 	h1 := holders.latest()
 
-	// 1. Unconfirmed interrupt recycles runner cleanly without dropping session or panicking.
+	// 1. Unconfirmed interrupt recycles runner cleanly AND strictly waits for the old
+	// runner's loopDone before spawning the replacement runner (kills M10).
+	closeGate := make(chan struct{})
+	ad.mu.Lock()
+	ad.delayCloseGate = closeGate
+	ad.mu.Unlock()
+
 	if _, err := env.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: ref}},
 	}); err != nil {
 		t.Fatalf("Interrupt: %v", err)
 	}
+
+	// While old runner has NOT exited yet (closeGate still open), recycleSession
+	// MUST wait on loopDone and MUST NOT spawn the replacement runner early!
+	time.Sleep(120 * time.Millisecond)
+	ad.mu.Lock()
+	opensWhileOldAlive := ad.openCount
+	ad.delayCloseGate = nil
+	ad.mu.Unlock()
+	if opensWhileOldAlive != 1 {
+		close(closeGate)
+		t.Fatalf("B5 violated (M10): recycleSession spawned replacement runner (openCount=%d) before old loopDone closed", opensWhileOldAlive)
+	}
+	close(closeGate)
 
 	deadline := time.After(3 * time.Second)
 	for {
@@ -947,7 +1017,10 @@ func TestB8Rule3ReservationCollisionAndContinuedFrom(t *testing.T) {
 		t.Fatalf("B8a violated: stale reservation blocked resume of claude:orig-1: (%+v, %v)", rep2, err)
 	}
 
-	// B8b: SessionBound targeting another session's active native ID ("claude:forked-1") MUST be ignored!
+	// B8b / review #11b: SessionBound targeting another session's active native ID
+	// ("claude:forked-1") MUST be rejected AND forcibly close the colliding runner
+	// so two concurrent writers on the same native session never coexist!
+	h2 := holders.latest()
 	ad.mu.Lock()
 	r2 := ad.activeRunner
 	ad.mu.Unlock()
@@ -955,30 +1028,40 @@ func TestB8Rule3ReservationCollisionAndContinuedFrom(t *testing.T) {
 		EventMeta: r2.nextMeta(""),
 		Ref:       runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "forked-1"},
 	})
-	// Emit a safe event after so we know the colliding SessionBound was processed.
-	r2.emit(runtime.SessionMetaEvent{EventMeta: r2.nextMeta(""), Title: "still-orig"})
-	up.waitFor(t, "still-orig title", func(evs []*pb.Envelope) bool {
-		for _, ev := range evs {
-			for _, ds := range ev.GetSessionsReport().GetSessions() {
-				if ds.SessionId == "claude:orig-1" && ds.Title == "still-orig" {
-					return true
-				}
-			}
+	// Wait until colliding runner r2 is closed and removed while "claude:forked-1" stays alive.
+	up.waitFor(t, "colliding runner closed while owner remains", func(evs []*pb.Envelope) bool {
+		last := evs[len(evs)-1].GetSessionsReport()
+		if last == nil || len(last.Sessions) != 1 {
+			return false
 		}
-		return false
+		return last.Sessions[0].SessionId == "claude:forked-1"
 	})
+	if term, force := h2.tr.Terminated(); !term || !force {
+		t.Fatalf("review #11b violated: colliding runner was not forcibly closed (term=%v force=%v)", term, force)
+	}
 
 	// B8c: SessionBound with ContinuedFrom emits one-shot NOT_RUNNING + ContinuedBy for old session
 	// and does NOT set RenamedFrom on the new session!
-	r2.emit(runtime.SessionBoundEvent{
-		EventMeta:     r2.nextMeta(""),
+	rep3, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+			EnvId: "runtime", Cwd: tmp, Launcher: "claude", ResumeAgentSessionId: "claude:orig-2",
+		}},
+	})
+	if err != nil || rep3.GetSessionSummary().GetRef().GetSessionId() != "claude:orig-2" {
+		t.Fatalf("rep3 = (%+v, %v)", rep3, err)
+	}
+	ad.mu.Lock()
+	r3 := ad.activeRunner
+	ad.mu.Unlock()
+	r3.emit(runtime.SessionBoundEvent{
+		EventMeta:     r3.nextMeta(""),
 		Ref:           runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "cleared-2"},
-		ContinuedFrom: "claude:orig-1",
+		ContinuedFrom: "claude:orig-2",
 	})
 	evs := up.waitFor(t, "ContinuedBy report", func(evs []*pb.Envelope) bool {
 		for _, ev := range evs {
 			for _, ds := range ev.GetSessionsReport().GetSessions() {
-				if ds.SessionId == "claude:orig-1" && ds.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING && ds.ContinuedBy == "claude:cleared-2" {
+				if ds.SessionId == "claude:orig-2" && ds.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING && ds.ContinuedBy == "claude:cleared-2" {
 					return true
 				}
 			}
@@ -993,7 +1076,7 @@ func TestB8Rule3ReservationCollisionAndContinuedFrom(t *testing.T) {
 		}
 	}
 	// Subsequent report must NOT repeat the one-shot NOT_RUNNING entry.
-	r2.emit(runtime.SessionMetaEvent{EventMeta: r2.nextMeta(""), Title: "after-clear"})
+	r3.emit(runtime.SessionMetaEvent{EventMeta: r3.nextMeta(""), Title: "after-clear"})
 	evs2 := up.waitFor(t, "after-clear report", func(evs []*pb.Envelope) bool {
 		for _, ev := range evs {
 			for _, ds := range ev.GetSessionsReport().GetSessions() {
@@ -1006,7 +1089,7 @@ func TestB8Rule3ReservationCollisionAndContinuedFrom(t *testing.T) {
 	})
 	lastSR := evs2[len(evs2)-1].GetSessionsReport()
 	for _, ds := range lastSR.GetSessions() {
-		if ds.SessionId == "claude:orig-1" {
+		if ds.SessionId == "claude:orig-2" {
 			t.Fatalf("one-shot ContinuedBy entry should not repeat on later SessionsReport: %+v", ds)
 		}
 	}
@@ -1284,6 +1367,30 @@ func TestB13InteractionExpiryAndNoImportZombie(t *testing.T) {
 		}
 		return false
 	})
+
+	// 1b. B13 closedIx pruning (kills M25): within closedIxKeep (10m), resolving
+	// exp-1 reports "already closed"; after >10m + CheckIdleOnce it is pruned
+	// from closedIx and reports "not found".
+	_, errAlready := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+			InteractionId: ixExpID,
+			Resolution:    &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: "allow"}}},
+		}},
+	})
+	if errAlready == nil || !strings.Contains(errAlready.Error(), "already closed") {
+		t.Fatalf("expected closedIx 'already closed' before prune, got %v", errAlready)
+	}
+	clk.Advance(11 * time.Minute)
+	env.CheckIdleOnce(ctx)
+	_, errPruned := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+			InteractionId: ixExpID,
+			Resolution:    &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: "allow"}}},
+		}},
+	})
+	if errPruned == nil || !strings.Contains(errPruned.Error(), "not found") {
+		t.Fatalf("B13 violated (M25): closedIx entry was not pruned after >10m; got %v", errPruned)
+	}
 
 	// 2. Respond returning ErrInteractionExpired cleans up card and notifies hub EXPIRED.
 	ixGoneID := runtime.InteractionID(sid, r.HolderID(), "gone-1")

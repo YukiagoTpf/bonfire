@@ -116,10 +116,6 @@ func Run(ctx context.Context, log *slog.Logger) error {
 		return nil
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
-	// The setup check for the app's checklist (docs/protocol.md §5.8).
-	// Keep herdr's Doctor free of runtime adapters; rtEnv refreshes its own SetupCheck & AgentInfo versions (B10).
-	doc := NewDoctor(cfg.HerdrSocket, nil)
-	go runDoctor(ctx, doc, st.env, rtEnv, log)
 	upd := NewUpdater(creds, home, cancel, log)
 	st.local.update = upd.Check
 	link := newHubLink(creds, st, log)
@@ -133,6 +129,11 @@ func Run(ctx context.Context, log *slog.Logger) error {
 			rtEnv = nil
 		}
 	}
+	// The setup check for the app's checklist (docs/protocol.md §5.8).
+	// Keep herdr's Doctor free of runtime adapters; rtEnv refreshes its own SetupCheck & AgentInfo versions (B10).
+	// Start after AddEnv so a failed/shut-down rtEnv is never passed to runDoctor.
+	doc := NewDoctor(cfg.HerdrSocket, nil)
+	go runDoctor(ctx, doc, st.env, rtEnv, log)
 	// With auto_update off, only `bonfire update` on the machine updates it.
 	if cfg.AutoUpdate == nil || *cfg.AutoUpdate {
 		go upd.Run(ctx)

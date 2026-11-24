@@ -105,17 +105,19 @@ type fakeHolderEntry struct {
 	liveTr           *runtimetest.ReplayTransport // most recently connected/spawned transport
 	alive            bool
 	completedUnacked bool
+	terminated       bool
 	connectFromSeq   *uint64 // optional override to force replay of Seq <= LastSeq
 	onAck            func(seq uint64)
 }
 
 type fakeHolderManager struct {
-	mu      sync.Mutex
-	seq     int
-	holders map[string]*fakeHolderEntry
-	cleaned []string
-	scanErr error
-	onSpawn func(entry *fakeHolderEntry)
+	mu         sync.Mutex
+	seq        int
+	holders    map[string]*fakeHolderEntry
+	cleaned    []string
+	scanErr    error
+	connectErr error
+	onSpawn    func(entry *fakeHolderEntry)
 }
 
 func newFakeHolderManager() *fakeHolderManager {
@@ -156,7 +158,11 @@ func (m *fakeHolderManager) Spawn(_ context.Context, sessionKey string, spec run
 func (m *fakeHolderManager) Connect(_ context.Context, holderID string, lastAckSeq uint64) (runtime.Transport, error) {
 	m.mu.Lock()
 	entry := m.holders[holderID]
+	connErr := m.connectErr
 	m.mu.Unlock()
+	if connErr != nil {
+		return nil, connErr
+	}
 	if entry == nil {
 		return nil, fmt.Errorf("holder %q not found", holderID)
 	}
@@ -202,6 +208,7 @@ func (m *fakeHolderManager) Scan(_ context.Context) ([]runtimeenv.SurvivingHolde
 				SessionKey:       h.sessionKey,
 				Alive:            h.alive,
 				CompletedUnacked: h.completedUnacked,
+				Terminated:       h.terminated,
 			})
 		}
 	}
@@ -327,6 +334,11 @@ type fakeAdapter struct {
 	sendErr              error
 	firstSendDisposition runtime.SendDisposition
 	openErr              error
+	attachErr            error
+	attachPanic          bool
+	panicOnWireType      string
+	hangAfterFirstFrame  bool
+	delayCloseGate       chan struct{} // when non-nil, Close waits on gate before terminating
 	overrideOpenRef      *runtime.SessionRef
 	interruptUnconfirmed bool
 	hangGracefulClose    bool
@@ -454,7 +466,17 @@ func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.O
 func (a *fakeAdapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transport, state runtime.RunnerState) (runtime.Runner, error) {
 	a.mu.Lock()
 	a.attachCount++
+	shouldPanic := a.attachPanic
+	attachErr := a.attachErr
 	hang := a.hangImportAttach
+	a.mu.Unlock()
+	if shouldPanic {
+		panic("injected adapter Attach panic")
+	}
+	if attachErr != nil {
+		return nil, attachErr
+	}
+	a.mu.Lock()
 	r := newFakeRunner(a, host, tr, state, true, hang)
 	a.activeRunner = r
 	a.mu.Unlock()
@@ -713,6 +735,17 @@ func (r *fakeRunner) readLoop() {
 		r.state.LastSeq = frame.Seq
 		r.mu.Unlock()
 		r.emitCheckpoint()
+
+		r.ad.mu.Lock()
+		hangAfterFirst := r.ad.hangAfterFirstFrame
+		r.ad.mu.Unlock()
+		if hangAfterFirst && r.attached {
+			// Simulate adapter hanging mid-spool import after processing 1 frame
+			// while additional frames remain buffered in transport (review #7/#10b).
+			for range r.tr.Frames() {
+			}
+			return
+		}
 	}
 	// Detached (Frames closed without StreamExit): per A1 emit CloseDetached
 	// without synthetic failure settlements.
@@ -991,9 +1024,22 @@ func (r *fakeRunner) CanIdleRelease() (bool, string) {
 func (r *fakeRunner) Close(ctx context.Context, force bool) error {
 	r.ad.mu.Lock()
 	hangGrace := r.ad.hangGracefulClose
+	gate := r.ad.delayCloseGate
 	r.ad.mu.Unlock()
 	if !force && hangGrace {
 		// Simulate an agent that ignores graceful Close(false) and never exits.
+		return nil
+	}
+	if gate != nil {
+		// Delay emitting StreamExit asynchronously until test releases gate
+		// (verifies caller waits on loopDone before spawning replacement runner).
+		go func() {
+			<-gate
+			r.mu.Lock()
+			r.closingIdle = !force
+			r.mu.Unlock()
+			_ = r.tr.Terminate(context.Background(), force)
+		}()
 		return nil
 	}
 	r.mu.Lock()
@@ -1423,15 +1469,28 @@ func (g *gatingUplink) Notify(ctx context.Context, ev *pb.Envelope) error {
 	}
 	g.gateMu.Lock()
 	fn := g.gateMatch
+	hit := g.hit
+	rel := g.release
 	g.gateMu.Unlock()
 	if fn != nil && fn(ev) {
 		g.gateMu.Lock()
 		g.gateMatch = nil
 		g.gateMu.Unlock()
-		close(g.hit)
-		<-g.release
+		close(hit)
+		<-rel
 	}
 	return nil
+}
+
+func (g *gatingUplink) armGate(match func(*pb.Envelope) bool) (hit <-chan struct{}, release chan struct{}) {
+	h := make(chan struct{})
+	r := make(chan struct{})
+	g.gateMu.Lock()
+	g.gateMatch = match
+	g.hit = h
+	g.release = r
+	g.gateMu.Unlock()
+	return h, r
 }
 
 func readSingleSessionRecord(t *testing.T, stateDir string) runtimeenv.SessionRecord {
@@ -1558,7 +1617,7 @@ func TestH4PersistBeforeAck(t *testing.T) {
 		}
 	}
 
-	// B1 assertion: even though runner.State().LastSeq == seq4, disk LastSeq and AckedSeq
+	// B1 assertion #1: even though runner.State().LastSeq == seq4, disk LastSeq and AckedSeq
 	// MUST still be < seq1 (0) because CheckpointEvent(seq1) hasn't been processed yet!
 	recPaused := readSingleSessionRecord(t, stateDir)
 	if recPaused.State.LastSeq >= seq1 || h.tr.AckedSeq() >= seq1 {
@@ -1566,8 +1625,38 @@ func TestH4PersistBeforeAck(t *testing.T) {
 			seq4, recPaused.State.LastSeq, h.tr.AckedSeq(), seq1)
 	}
 
-	// Release gate -> Shutdown (Detach first -> drain remaining buffered events -> persist final CheckpointEvent).
-	close(up.release)
+	// B1 assertion #2 (kills M3 & M1): arm a second gate on frame 2 ("buffered-msg-1")
+	// BEFORE releasing gate 1 so CheckpointEvent(seq1) persists & Acks while dt.SeenSeq()
+	// is ALREADY seq4! Persisted LastSeq and AckedSeq MUST equal seq1, NEVER seq4!
+	release1 := up.release
+	hit2, release2 := up.armGate(func(ev *pb.Envelope) bool {
+		for _, it := range ev.GetItemsReport().GetItems() {
+			if it.Text == "buffered-msg-1" {
+				return true
+			}
+		}
+		return false
+	})
+	close(release1)
+	select {
+	case <-hit2:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for consumeEvents to hit gate 2 on buffered-msg-1")
+	}
+	recAfterCP1 := readSingleSessionRecord(t, stateDir)
+	if recAfterCP1.State.LastSeq != seq1 {
+		close(release2)
+		t.Fatalf("B1 violated (M3): CheckpointEvent(%d) persisted LastSeq=%d (jumped ahead toward SeenSeq=%d)",
+			seq1, recAfterCP1.State.LastSeq, seq4)
+	}
+	if h.tr.AckedSeq() != seq1 {
+		close(release2)
+		t.Fatalf("B1 violated (M1): CheckpointEvent(%d) AckedSeq=%d (jumped ahead toward SeenSeq=%d)",
+			seq1, h.tr.AckedSeq(), seq4)
+	}
+
+	// Release gate 2 -> drain remaining buffered events -> persist final CheckpointEvent.
+	close(release2)
 	up.waitFor(t, "turn done", func(evs []*pb.Envelope) bool {
 		for _, ev := range evs {
 			for _, it := range ev.GetItemsReport().GetItems() {

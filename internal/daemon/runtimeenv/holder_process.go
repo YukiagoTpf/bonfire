@@ -182,6 +182,7 @@ func (m *ProcessHolderManager) Scan(_ context.Context) ([]SurvivingHolder, error
 			Command:          slices.Clone(meta.Config.Command),
 			Alive:            meta.Status == discovery.StatusRunning,
 			CompletedUnacked: meta.Status == discovery.StatusCompletedUnacked || meta.Status == discovery.StatusTerminated,
+			Terminated:       meta.Status == discovery.StatusTerminated,
 			ExitError:        meta.Error,
 		})
 	}
@@ -220,15 +221,18 @@ func (m *ProcessHolderManager) findEntry(holderID string) (discovery.Entry, erro
 // normalizing holder's wire ExitPayload ({"code", "error"}) to runtime.ExitPayload
 // ({"exit_code", "error"}).
 type holderClientTransport struct {
-	client *holderclient.Client
-	frames chan runtime.Frame
-	done   chan struct{}
+	client   *holderclient.Client
+	frames   chan runtime.Frame
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	done     chan struct{}
 }
 
 func newHolderClientTransport(c *holderclient.Client) *holderClientTransport {
 	t := &holderClientTransport{
 		client: c,
 		frames: make(chan runtime.Frame, 64),
+		stopCh: make(chan struct{}),
 		done:   make(chan struct{}),
 	}
 	go t.forward()
@@ -240,7 +244,11 @@ func (t *holderClientTransport) forward() {
 	defer close(t.frames)
 	for f := range t.client.Frames() {
 		rf := translateHolderFrame(f)
-		t.frames <- rf
+		select {
+		case t.frames <- rf:
+		case <-t.stopCh:
+			return
+		}
 	}
 }
 
@@ -265,6 +273,7 @@ func (t *holderClientTransport) HolderVersion() string {
 }
 
 func (t *holderClientTransport) Detach() error {
+	t.stopOnce.Do(func() { close(t.stopCh) })
 	return t.client.Detach()
 }
 

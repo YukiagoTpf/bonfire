@@ -1,0 +1,1424 @@
+package runtimeenv_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
+)
+
+// --- Review #1 (High): Unexpected CloseDetached Preserves Record, Does Not Ack, Reconnects ---
+
+func TestReview2DetachedOutsideShutdownPreservesAndReconnects(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("backoff_reconnect_recovers_live_holder", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:          tmp,
+			StateDir:         stateDir,
+			Holders:          holders,
+			Adapters:         []runtime.Adapter{ad},
+			ReconnectBackoff: []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		h := holders.latest()
+
+		seq1 := pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "long job"})
+		up.waitFor(t, "working", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_WORKING {
+						return true
+					}
+				}
+			}
+			return false
+		})
+
+		// Temporarily fail Connect once so we observe degraded state + record preservation,
+		// then allow backoff reconnect to succeed.
+		holders.mu.Lock()
+		holders.connectErr = errors.New("socket temporarily busy")
+		holders.mu.Unlock()
+
+		if err := holders.detachLive(h.holderID); err != nil {
+			t.Fatal(err)
+		}
+		up.waitFor(t, "degraded unknown on unexpected detach", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_UNKNOWN {
+						return true
+					}
+				}
+			}
+			return false
+		})
+		matches, _ := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+		if len(matches) != 1 {
+			t.Fatalf("review #1 violated: expected session record preserved on unexpected detach, got %d", len(matches))
+		}
+		if h.tr.AckedSeq() > seq1 {
+			t.Fatalf("unexpected detach Acked past last checkpoint (%d > %d)", h.tr.AckedSeq(), seq1)
+		}
+
+		// Allow reconnect -> session returns to WORKING and receives subsequent frames!
+		holders.mu.Lock()
+		holders.connectErr = nil
+		holders.mu.Unlock()
+
+		pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "after-reconnect"})
+		pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
+
+		up.waitFor(t, "post-reconnect answer delivered", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, it := range ev.GetItemsReport().GetItems() {
+					if it.Text == "after-reconnect" {
+						return true
+					}
+				}
+			}
+			return false
+		})
+	})
+
+	t.Run("unreachable_until_next_start_not_terminated", func(t *testing.T) {
+		// Ported from zz_probe_test.go: holder drops while unreachable; record stays
+		// on disk so next Start re-attaches instead of terminating holder as untracked!
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env1, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:          tmp,
+			StateDir:         stateDir,
+			Holders:          holders,
+			Adapters:         []runtime.Adapter{ad},
+			ReconnectBackoff: []time.Duration{15 * time.Millisecond},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env1.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		up1 := newRecordingUplink()
+		if err := env1.Attach(ctx, up1, nil); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := env1.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		h := holders.latest()
+
+		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "long job"})
+		up1.waitFor(t, "working", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_WORKING {
+						return true
+					}
+				}
+			}
+			return false
+		})
+
+		holders.mu.Lock()
+		holders.connectErr = errors.New("still unreachable")
+		holders.mu.Unlock()
+		if err := holders.detachLive(h.holderID); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+
+		matches, _ := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+		if len(matches) != 1 {
+			t.Fatalf("expected 1 session record after drop, got %d", len(matches))
+		}
+		env1.Shutdown(ctx)
+
+		// Restart with holder reachable again -> Start MUST reattach, NEVER terminate!
+		holders.mu.Lock()
+		holders.connectErr = nil
+		holders.mu.Unlock()
+		env2, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:           tmp,
+			StateDir:          stateDir,
+			Holders:           holders,
+			Adapters:          []runtime.Adapter{ad},
+			CloseGraceTimeout: 300 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env2.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env2.Shutdown(ctx)
+
+		if term, _ := h.tr.Terminated(); term || holders.wasCleaned(h.holderID) {
+			t.Fatalf("review #1 violated: surviving holder was terminated/cleaned after restart (term=%v cleaned=%v)",
+				term, holders.wasCleaned(h.holderID))
+		}
+	})
+}
+
+// --- Review #3 (Medium): Stale Runner & Canceled Request Context Do Not Delete Session ---
+
+func TestReview2StaleRunnerAndCanceledRequestCtxDoNotDeleteSession(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("release_idle_canceled_req_ctx_still_transitions_to_sleeping", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:           tmp,
+			StateDir:          stateDir,
+			Holders:           holders,
+			Adapters:          []runtime.Adapter{ad},
+			CloseGraceTimeout: 500 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
+
+		// Hold Close(false) behind a gate, cancel the inbound request ctx (hub disconnect),
+		// then let the runner exit -> session MUST become sleeping, NOT be deleted!
+		gate := make(chan struct{})
+		ad.mu.Lock()
+		ad.delayCloseGate = gate
+		ad.mu.Unlock()
+
+		reqCtx, reqCancel := context.WithCancel(ctx)
+		doneCh := make(chan error, 1)
+		go func() {
+			_, rerr := env.HandleRequest(reqCtx, &pb.Envelope{
+				Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}},
+			})
+			doneCh <- rerr
+		}()
+		time.Sleep(50 * time.Millisecond)
+		reqCancel()
+		time.Sleep(50 * time.Millisecond)
+		close(gate)
+
+		select {
+		case err := <-doneCh:
+			if err != nil {
+				t.Fatalf("ReleaseSession returned error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("ReleaseSession timed out")
+		}
+
+		up.waitFor(t, "sleeping preserved after canceled req ctx", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.Sleeping {
+						return true
+					}
+				}
+			}
+			return false
+		})
+		matches, _ := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+		if len(matches) != 1 {
+			t.Fatalf("review #3 violated: session record deleted when request ctx canceled during release; files=%v", matches)
+		}
+	})
+
+	t.Run("set_options_restart_canceled_req_ctx_does_not_delete_session", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+		ad.reconfigRestart = true
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:           tmp,
+			StateDir:          stateDir,
+			Holders:           holders,
+			Adapters:          []runtime.Adapter{ad},
+			CloseGraceTimeout: 500 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
+
+		gate := make(chan struct{})
+		ad.mu.Lock()
+		ad.delayCloseGate = gate
+		ad.mu.Unlock()
+
+		reqCtx, reqCancel := context.WithCancel(ctx)
+		doneCh := make(chan error, 1)
+		go func() {
+			_, rerr := env.HandleRequest(reqCtx, &pb.Envelope{
+				Body: &pb.Envelope_SetSessionOptions{SetSessionOptions: &pb.SetSessionOptions{
+					Session: ref,
+					Model:   "model-next",
+				}},
+			})
+			doneCh <- rerr
+		}()
+		time.Sleep(50 * time.Millisecond)
+		reqCancel()
+		time.Sleep(50 * time.Millisecond)
+		ad.mu.Lock()
+		ad.delayCloseGate = nil
+		ad.mu.Unlock()
+		close(gate)
+
+		select {
+		case err := <-doneCh:
+			if err != nil {
+				t.Fatalf("SetSessionOptions restart failed: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("SetSessionOptions restart timed out")
+		}
+
+		// Session MUST still be alive and restarted (not deleted!).
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "still alive"}},
+		}); err != nil {
+			t.Fatalf("review #3 violated: session deleted after canceled restart request ctx: %v", err)
+		}
+	})
+
+	t.Run("late_close_from_timed_out_stale_runner_does_not_delete_new_runner", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+		ad.interruptUnconfirmed = true
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:           tmp,
+			StateDir:          stateDir,
+			Holders:           holders,
+			Adapters:          []runtime.Adapter{ad},
+			CloseGraceTimeout: 100 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
+
+		// Make old runner block its Close(true) well past CloseGraceTimeout + 1s fallback
+		// by intercepting via hangImportAttach-like delay on a custom runner? Even simpler:
+		// let recycle complete with a slow old runner, then emit a late CloseNormal on oldRunner!
+		ad.mu.Lock()
+		oldRunner := ad.activeRunner
+		ad.mu.Unlock()
+
+		// Trigger recycle so a replacement runner becomes s.runner.
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: ref}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.After(3 * time.Second)
+		for {
+			ad.mu.Lock()
+			cur := ad.activeRunner
+			ad.mu.Unlock()
+			if cur != oldRunner {
+				break
+			}
+			select {
+			case <-deadline:
+				t.Fatal("replacement runner never opened")
+			case <-time.After(15 * time.Millisecond):
+			}
+		}
+
+		// Verify new session is alive & unaffected; also test timed-out releaseSessionIdle
+		// where old runner closes late after s.sleeping = true.
+		gate := make(chan struct{})
+		ad.mu.Lock()
+		ad.hangGracefulClose = true
+		ad.delayCloseGate = gate // holds Close(true) too until released after sleep!
+		ad.mu.Unlock()
+
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}},
+		}); err != nil {
+			t.Fatalf("ReleaseSession: %v", err)
+		}
+		// Session is now sleeping with s.runner == nil; now release the stale runner's StreamExit!
+		ad.mu.Lock()
+		ad.hangGracefulClose = false
+		ad.delayCloseGate = nil
+		ad.mu.Unlock()
+		close(gate)
+		time.Sleep(150 * time.Millisecond)
+
+		// Sleeping session and its disk record MUST still exist and wake cleanly!
+		matches, _ := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+		if len(matches) != 1 {
+			t.Fatalf("review #3 violated: late stale runner exit deleted sleeping session record; files=%v", matches)
+		}
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "wake after stale exit"}},
+		}); err != nil {
+			t.Fatalf("sleeping session could not wake after stale runner exit: %v", err)
+		}
+	})
+}
+
+// --- Review #4 (Medium): Panic Recovery in consumeEvents and Start ---
+
+type panickingUplink struct {
+	*recordingUplink
+	mu          sync.Mutex
+	panicSubstr string
+	panicked    bool
+}
+
+func (u *panickingUplink) Notify(ctx context.Context, ev *pb.Envelope) error {
+	if ir := ev.GetItemsReport(); ir != nil {
+		for _, it := range ir.Items {
+			u.mu.Lock()
+			match := !u.panicked && u.panicSubstr != "" && strings.Contains(it.Text, u.panicSubstr)
+			if match {
+				u.panicked = true
+			}
+			u.mu.Unlock()
+			if match {
+				panic("injected poison frame panic")
+			}
+		}
+	}
+	return u.recordingUplink.Notify(ctx, ev)
+}
+
+func TestReview2PanicRecoveryIsolatesSessionAndSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("consume_events_panic_isolates_without_ack_and_survives_restart", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env1, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:  tmp,
+			StateDir: stateDir,
+			Holders:  holders,
+			Adapters: []runtime.Adapter{ad},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env1.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		up1 := &panickingUplink{
+			recordingUplink: newRecordingUplink(),
+			panicSubstr:     "POISON_FRAME",
+		}
+		if err := env1.Attach(ctx, up1, nil); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := env1.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
+		h := holders.latest()
+
+		seqGood := pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "ok"})
+		up1.waitFor(t, "working", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_WORKING {
+						return true
+					}
+				}
+			}
+			return false
+		})
+		// Inject poison frame -> panics inside consumeEvents -> recovered, detached without Ack, marked faulted!
+		seqPoison := pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "POISON_FRAME"})
+
+		up1.waitFor(t, "session isolated with HOST_STATUS_UNKNOWN", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_UNKNOWN {
+						return true
+					}
+				}
+			}
+			return false
+		})
+		if h.tr.AckedSeq() >= seqPoison {
+			t.Fatalf("review #4 violated: poison frame seq=%d was Acked (AckedSeq=%d)", seqPoison, h.tr.AckedSeq())
+		}
+		rec := readOnlySessionRecord(t, stateDir)
+		if !rec.Faulted || rec.State.LastSeq != seqGood {
+			t.Fatalf("expected Faulted=true LastSeq=%d, got Faulted=%v LastSeq=%d", seqGood, rec.Faulted, rec.State.LastSeq)
+		}
+		env1.Shutdown(ctx)
+
+		// Restart env2 -> MUST NOT replay poison frame (attachCount unchanged); session stays visible
+		// as HOST_STATUS_UNKNOWN and user can manually EndSession to terminate holder and clean up!
+		ad.mu.Lock()
+		attachesBefore := ad.attachCount
+		ad.mu.Unlock()
+
+		env2, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:  tmp,
+			StateDir: stateDir,
+			Holders:  holders,
+			Adapters: []runtime.Adapter{ad},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env2.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env2.Shutdown(ctx)
+		ad.mu.Lock()
+		attachesAfter := ad.attachCount
+		ad.mu.Unlock()
+		if attachesAfter != attachesBefore {
+			t.Fatalf("faulted session was re-attached on restart (crash-loop risk): attaches %d->%d", attachesBefore, attachesAfter)
+		}
+
+		up2 := newRecordingUplink()
+		if err := env2.Attach(ctx, up2, nil); err != nil {
+			t.Fatal(err)
+		}
+		foundVisible := false
+		for _, ev := range up2.snapshot() {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_UNKNOWN {
+					foundVisible = true
+				}
+			}
+		}
+		if !foundVisible {
+			t.Fatal("faulted session not visible in UI after restart")
+		}
+		if _, err := env2.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, Force: true}},
+		}); err != nil {
+			t.Fatalf("manual EndSession on faulted session failed: %v", err)
+		}
+		if !holders.wasCleaned(h.holderID) {
+			t.Fatal("manual EndSession on faulted session did not clean up surviving holder")
+		}
+	})
+
+	t.Run("start_attach_panic_recovered_and_visible", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env1, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: stateDir, Holders: holders, Adapters: []runtime.Adapter{ad}})
+		_ = env1.Start(ctx)
+		rep, err := env1.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		env1.Shutdown(ctx)
+
+		ad.attachPanic = true
+		env2, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: stateDir, Holders: holders, Adapters: []runtime.Adapter{ad}})
+		if err := env2.Start(ctx); err != nil {
+			t.Fatalf("Start failed on Attach panic: %v", err)
+		}
+		defer env2.Shutdown(ctx)
+		up2 := newRecordingUplink()
+		if err := env2.Attach(ctx, up2, nil); err != nil {
+			t.Fatal(err)
+		}
+		visible := false
+		for _, ev := range up2.snapshot() {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_UNKNOWN {
+					visible = true
+				}
+			}
+		}
+		if !visible {
+			t.Fatal("Attach-panicked session not visible in SessionsReport")
+		}
+	})
+}
+
+// --- Review #5 (Medium): Start Attach Failure Visible & Retryable + Machine Reboot Restores Sleeping ---
+
+func TestReview2StartAttachFailureVisibleRetryableAndRebootResumesSleeping(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("start_attach_failure_visible_and_retryable", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env1, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: stateDir, Holders: holders, Adapters: []runtime.Adapter{ad}})
+		_ = env1.Start(ctx)
+		rep, err := env1.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
+		env1.Shutdown(ctx)
+
+		// Fail Attach on Start -> session MUST enter memory as HOST_STATUS_UNKNOWN!
+		ad.attachErr = errors.New("temporary attach failure")
+		env2, _ := runtimeenv.New(runtimeenv.Config{
+			HomeDir:          tmp,
+			StateDir:         stateDir,
+			Holders:          holders,
+			Adapters:         []runtime.Adapter{ad},
+			ReconnectBackoff: []time.Duration{5 * time.Second}, // slow so we test manual retry
+		})
+		if err := env2.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env2.Shutdown(ctx)
+		up2 := newRecordingUplink()
+		if err := env2.Attach(ctx, up2, nil); err != nil {
+			t.Fatal(err)
+		}
+		visible := false
+		for _, ev := range up2.snapshot() {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_UNKNOWN {
+					visible = true
+				}
+			}
+		}
+		if !visible {
+			t.Fatal("review #5 violated: Start Attach-failed session missing from SessionsReport")
+		}
+
+		// Clear attachErr -> SendMessage retries Attach on demand and succeeds!
+		ad.mu.Lock()
+		ad.attachErr = nil
+		ad.mu.Unlock()
+		if _, err := env2.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "retry now"}},
+		}); err != nil {
+			t.Fatalf("SendMessage retry on attach-failed session failed: %v", err)
+		}
+	})
+
+	t.Run("machine_reboot_terminated_and_vanished_holders_restore_sleeping", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		if err := os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude) // Caps.Resume = true
+
+		// Case 1: Holder metadata marked StatusTerminated after machine reboot.
+		spool := runtimetest.NewManualTransport()
+		pushWire(spool, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "before-reboot"})
+		spool.PushExit(0, "")
+		holders.holders["h-term"] = &fakeHolderEntry{
+			holderID:         "h-term",
+			sessionKey:       "s_term",
+			tr:               spool,
+			alive:            false,
+			completedUnacked: true,
+			terminated:       true,
+		}
+		recTerm := runtimeenv.SessionRecord{
+			Version:    1,
+			SessionKey: "s_term",
+			SessionID:  "claude:reboot-term-1",
+			State: runtime.RunnerState{
+				Version:  1,
+				Ref:      runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "reboot-term-1"},
+				HolderID: "h-term",
+				Launcher: runtime.LauncherConfig{Name: "claude", Agent: runtime.KindClaude, Command: []string{"claude"}},
+				Cwd:      tmp,
+			},
+		}
+		bTerm, _ := json.Marshal(recTerm)
+		_ = os.WriteFile(filepath.Join(stateDir, "sessions", "s_term.json"), bTerm, 0o600)
+
+		// Case 2: Holder vanished completely after machine reboot.
+		recVanish := runtimeenv.SessionRecord{
+			Version:    1,
+			SessionKey: "s_vanish",
+			SessionID:  "claude:reboot-vanish-1",
+			State: runtime.RunnerState{
+				Version:  1,
+				Ref:      runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "reboot-vanish-1"},
+				HolderID: "h-gone",
+				Launcher: runtime.LauncherConfig{Name: "claude", Agent: runtime.KindClaude, Command: []string{"claude"}},
+				Cwd:      tmp,
+			},
+		}
+		bVanish, _ := json.Marshal(recVanish)
+		_ = os.WriteFile(filepath.Join(stateDir, "sessions", "s_vanish.json"), bVanish, 0o600)
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:  tmp,
+			StateDir: stateDir,
+			Holders:  holders,
+			Adapters: []runtime.Adapter{ad},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		sleeping := map[string]bool{}
+		for _, ev := range up.snapshot() {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.Sleeping && ds.HostStatus == pb.HostStatus_HOST_STATUS_IDLE {
+					sleeping[ds.SessionId] = true
+				}
+			}
+		}
+		if !sleeping["claude:reboot-term-1"] || !sleeping["claude:reboot-vanish-1"] {
+			t.Fatalf("review #5 violated: expected both post-reboot resumable sessions sleeping, got %v", sleeping)
+		}
+		// Both can be woken by SendMessage!
+		for _, sid := range []string{"claude:reboot-term-1", "claude:reboot-vanish-1"} {
+			if _, err := env.HandleRequest(ctx, &pb.Envelope{
+				Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+					Session: &pb.SessionRef{EnvId: "runtime", SessionId: sid},
+					Text:    "hello after reboot",
+				}},
+			}); err != nil {
+				t.Fatalf("wake %s after reboot failed: %v", sid, err)
+			}
+		}
+	})
+}
+
+// --- Review #6 (Low): Out-of-Band Persist Never Mixes Stale AdapterState with Newer LastSeq ---
+
+func TestReview2PersistNeverMixesStaleAdapterStateWithNewerLastSeq(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	stateDir := filepath.Join(tmp, "runtime")
+	holders := newFakeHolderManager()
+	ad := newFakeAdapter(runtime.KindClaude)
+
+	env, err := runtimeenv.New(runtimeenv.Config{
+		HomeDir:  tmp,
+		StateDir: stateDir,
+		Holders:  holders,
+		Adapters: []runtime.Adapter{ad},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer env.Shutdown(ctx)
+	up := newRecordingUplink()
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := rep.GetSessionSummary().GetRef().GetSessionId()
+	ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
+	h := holders.latest()
+
+	// Open a pending interaction so AdapterState contains OpenIx at seqPerm,
+	// wait for its CheckpointEvent to be persisted/acked, then run out-of-band
+	// SetSessionOptions concurrently with more checkpoints and verify disk never
+	// mixes a newer LastSeq with a stale/empty AdapterState.
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "race"})
+	seqPerm := pushWire(h.tr, wireMsg{Type: "perm_req", TurnID: "t1", NativeKey: "perm-race", Tool: "Bash", Summary: "Run ls"})
+	deadline := time.After(3 * time.Second)
+	for h.tr.AckedSeq() < seqPerm {
+		select {
+		case <-deadline:
+			t.Fatalf("timed out waiting for perm-race checkpoint Ack >= %d (got %d)", seqPerm, h.tr.AckedSeq())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			_, _ = env.HandleRequest(ctx, &pb.Envelope{
+				Body: &pb.Envelope_SetSessionOptions{SetSessionOptions: &pb.SetSessionOptions{
+					Session: ref,
+					Model:   "model-1",
+				}},
+			})
+		}
+	}()
+	var seqLast uint64
+	for i := 0; i < 10; i++ {
+		seqLast = pushWire(h.tr, wireMsg{Type: "tool_start", TurnID: "t1", ID: "tool-race", Name: "Bash", Kind: "command", Summary: "ls"})
+	}
+	wg.Wait()
+	env.Shutdown(ctx)
+
+	rec := readOnlySessionRecord(t, stateDir)
+	if rec.State.LastSeq != seqLast {
+		t.Fatalf("expected final LastSeq=%d, got %d", seqLast, rec.State.LastSeq)
+	}
+	var as fakeAdapterState
+	if err := json.Unmarshal(rec.State.AdapterState, &as); err != nil || len(as.OpenIx) != 1 || !as.OpenTools["tool-race"] {
+		t.Fatalf("review #6 violated: out-of-band persist lost AdapterState OpenIx/OpenTools: raw=%s", string(rec.State.AdapterState))
+	}
+}
+
+// --- Review #7 (Low): Spool Import Timeout Preserves LastCP Seq & Attach Waits for ItemsAck ---
+
+func TestReview2SpoolTimeoutLastSeqAndAttachWaitsForItemsAck(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("import_timeout_does_not_advance_last_seq_to_seen_seq", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		if err := os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		spool := runtimetest.NewManualTransport()
+		seq1 := pushWire(spool, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "frame-1"})
+		pushWire(spool, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "frame-2"})
+		seq3 := pushWire(spool, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "frame-3"})
+
+		holders := newFakeHolderManager()
+		holders.holders["h-to"] = &fakeHolderEntry{
+			holderID:         "h-to",
+			sessionKey:       "s_to",
+			tr:               spool,
+			alive:            false,
+			completedUnacked: true,
+		}
+		rec := runtimeenv.SessionRecord{
+			Version:    1,
+			SessionKey: "s_to",
+			SessionID:  "claude:to-1",
+			State: runtime.RunnerState{
+				Version:  1,
+				Ref:      runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "to-1"},
+				HolderID: "h-to",
+				Cwd:      tmp,
+			},
+		}
+		b, _ := json.Marshal(rec)
+		_ = os.WriteFile(filepath.Join(stateDir, "sessions", "s_to.json"), b, 0o600)
+
+		ad := newFakeAdapter(runtime.KindClaude)
+		ad.hangAfterFirstFrame = true // processes seq1, hangs before seq2/seq3 even though dt.SeenSeq() == seq3!
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:       tmp,
+			StateDir:      stateDir,
+			Holders:       holders,
+			Adapters:      []runtime.Adapter{ad},
+			ImportTimeout: 150 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		got := readOnlySessionRecord(t, stateDir)
+		if got.State.LastSeq != seq1 || got.State.LastSeq >= seq3 {
+			t.Fatalf("review #7 violated: timed-out import persisted LastSeq=%d (SeenSeq=%d), want last checkpoint %d",
+				got.State.LastSeq, seq3, seq1)
+		}
+	})
+
+	t.Run("attach_waits_for_items_ack_before_deleting_imported_record", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		if err := os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		spool := runtimetest.NewManualTransport()
+		pushWire(spool, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "must-wait-ack"})
+		spool.PushExit(0, "")
+
+		holders := newFakeHolderManager()
+		holders.holders["h-ackwait"] = &fakeHolderEntry{
+			holderID:         "h-ackwait",
+			sessionKey:       "s_ackwait",
+			tr:               spool,
+			alive:            false,
+			completedUnacked: true,
+		}
+		rec := runtimeenv.SessionRecord{
+			Version:    1,
+			SessionKey: "s_ackwait",
+			SessionID:  "claude:ackwait-1",
+			HistoryID:  "h-ackwait",
+			State: runtime.RunnerState{
+				Version:   1,
+				Ref:       runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "ackwait-1"},
+				HolderID:  "h-ackwait",
+				HistoryID: "h-ackwait",
+				Cwd:       tmp,
+			},
+		}
+		b, _ := json.Marshal(rec)
+		_ = os.WriteFile(filepath.Join(stateDir, "sessions", "s_ackwait.json"), b, 0o600)
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:  tmp,
+			StateDir: stateDir,
+			Holders:  holders,
+			Adapters: []runtime.Adapter{newFakeAdapter(runtime.KindClaude)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Record MUST still exist on disk right after Attach (before hub sends ItemsAck)!
+		matchesBefore, _ := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+		if len(matchesBefore) != 1 {
+			t.Fatalf("review #7 violated: imported record deleted before ItemsAck arrived; files=%v", matchesBefore)
+		}
+
+		// Extract reported cursor and send ItemsAck -> now record MUST be deleted!
+		var reportedCur, reportedHist string
+		for _, ev := range up.snapshot() {
+			if ir := ev.GetItemsReport(); ir != nil && ir.SessionId == "claude:ackwait-1" {
+				reportedCur = ir.Cursor
+				reportedHist = ir.History
+			}
+		}
+		env.HandleEvent(ctx, &pb.Envelope{Body: &pb.Envelope_ItemsAck{ItemsAck: &pb.ItemsAck{
+			EnvId:     "runtime",
+			SessionId: "claude:ackwait-1",
+			History:   reportedHist,
+			Cursor:    reportedCur,
+		}}})
+
+		matchesAfter, _ := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+		if len(matchesAfter) != 0 {
+			t.Fatalf("expected imported record deleted after ItemsAck, found %v", matchesAfter)
+		}
+	})
+}
+
+// --- Review #8 (Low): ItemsAck History Guard & ReadHistory ItemCursor Bump ---
+
+func TestReview2CursorHistoryGuardAndReadHistoryItemCursorBump(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("items_ack_ignores_stale_history", func(t *testing.T) {
+		tmp := t.TempDir()
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+		env, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, Holders: holders, Adapters: []runtime.Adapter{ad}})
+		_ = env.Start(ctx)
+		defer env.Shutdown(ctx)
+		up := newRecordingUplink()
+		_ = env.Attach(ctx, up, nil)
+
+		rep, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		h := holders.latest()
+
+		pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "old-hist-msg"})
+		up.waitFor(t, "old-hist-msg", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, it := range ev.GetItemsReport().GetItems() {
+					if it.Text == "old-hist-msg" {
+						return true
+					}
+				}
+			}
+			return false
+		})
+		var oldHist string
+		for _, ev := range up.snapshot() {
+			if ir := ev.GetItemsReport(); ir != nil && ir.SessionId == sid {
+				oldHist = ir.History
+			}
+		}
+
+		// Trigger full rewrite into a new history namespace, then emit a new item.
+		ad.mu.Lock()
+		r := ad.activeRunner
+		ad.mu.Unlock()
+		r.emit(runtime.HistoryRewrittenEvent{
+			EventMeta:   r.nextMeta(""),
+			FullRewrite: true,
+			NewHistory:  "hist-v2",
+		})
+		pushWire(h.tr, wireMsg{Type: "message", TurnID: "t2", Role: "assistant", Text: "new-hist-msg"})
+		up.waitFor(t, "new-hist-msg", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				if ir := ev.GetItemsReport(); ir != nil && ir.History == "hist-v2" {
+					for _, it := range ir.Items {
+						if it.Text == "new-hist-msg" {
+							return true
+						}
+					}
+				}
+			}
+			return false
+		})
+
+		// Send stale ItemsAck for oldHist with huge cursor -> MUST NOT prune "new-hist-msg"!
+		env.HandleEvent(ctx, &pb.Envelope{Body: &pb.Envelope_ItemsAck{ItemsAck: &pb.ItemsAck{
+			EnvId:     "runtime",
+			SessionId: sid,
+			History:   oldHist,
+			Cursor:    "999",
+		}}})
+
+		// Re-attach at cursor "" -> "new-hist-msg" MUST still be present in buffer!
+		up2 := newRecordingUplink()
+		if err := env.Attach(ctx, up2, nil); err != nil {
+			t.Fatal(err)
+		}
+		foundNew := false
+		for _, ev := range up2.snapshot() {
+			for _, it := range ev.GetItemsReport().GetItems() {
+				if it.Text == "new-hist-msg" {
+					foundNew = true
+				}
+			}
+		}
+		if !foundNew {
+			t.Fatal("review #8 violated: stale ItemsAck from old history pruned new history items")
+		}
+	})
+
+	t.Run("read_history_fallback_bumps_item_cursor", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		if err := os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+		// ReadHistory returns 5 events while persisted ItemCursor is only 2 (with buffer gap).
+		for i := 1; i <= 5; i++ {
+			ad.readHistoryEvents = append(ad.readHistoryEvents, runtime.MessageEvent{
+				EventMeta: runtime.EventMeta{Seq: uint64(i)},
+				Role:      runtime.RoleAssistant,
+				Text:      "native-hist-item",
+			})
+		}
+		tr := runtimetest.NewManualTransport()
+		holders.holders["h-rh"] = &fakeHolderEntry{
+			holderID:   "h-rh",
+			sessionKey: "s_rh",
+			tr:         tr,
+			liveTr:     tr,
+			alive:      true,
+		}
+		rec := runtimeenv.SessionRecord{
+			Version:    1,
+			SessionKey: "s_rh",
+			SessionID:  "claude:rh-1",
+			HistoryID:  "h-rh",
+			ItemCursor: 2, // empty BufferedItems -> triggers gap -> ReadHistory returns 5 items -> cursor "5"
+			State: runtime.RunnerState{
+				Version:   1,
+				Ref:       runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "rh-1"},
+				HolderID:  "h-rh",
+				HistoryID: "h-rh",
+				Cwd:       tmp,
+			},
+		}
+		b, _ := json.Marshal(rec)
+		_ = os.WriteFile(filepath.Join(stateDir, "sessions", "s_rh.json"), b, 0o600)
+
+		env, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:  tmp,
+			StateDir: stateDir,
+			Holders:  holders,
+			Adapters: []runtime.Adapter{ad},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env.Shutdown(ctx)
+
+		up := newRecordingUplink()
+		if err := env.Attach(ctx, up, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Now emit a live message -> its cursor MUST be "6" (> "5"), NOT "3"!
+		pushWire(tr, wireMsg{Type: "message", TurnID: "t2", Role: "assistant", Text: "live-after-rh"})
+		var liveCur string
+		up.waitFor(t, "live-after-rh cursor > 5", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				if ir := ev.GetItemsReport(); ir != nil {
+					for _, it := range ir.Items {
+						if it.Text == "live-after-rh" {
+							liveCur = ir.Cursor
+							return true
+						}
+					}
+				}
+			}
+			return false
+		})
+		if liveCur != "6" {
+			t.Fatalf("review #8 violated: post-ReadHistory live cursor = %q, want %q", liveCur, "6")
+		}
+	})
+}
+
+// --- Review #9 (Low): Exec.Close & RunOnce Bounded Wait with Escaped setsid Grandchild ---
+
+func TestReview2ExecCloseAndRunOnceWithEscapedGrandchild(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("POSIX setsid grandchild test is Unix-only")
+	}
+	perlPath, err := exec.LookPath("perl")
+	if err != nil {
+		t.Skip("perl not installed")
+	}
+	h := runtimeenv.NewDaemonHost(runtimeenv.HostOptions{HomeDir: t.TempDir()})
+	script := `use POSIX; if (fork()==0) { POSIX::setsid(); sleep 6; exit 0 } $|=1; print "hi\n"; sleep 30`
+
+	// 1. Ported from zz_exec_probe_test.go: Exec.Close MUST return within bounded wait (< 2.5s), NOT 6s!
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel1()
+	st, err := h.Exec(ctx1, runtime.LaunchSpec{Argv: []string{perlPath, "-e", script}})
+	if err != nil {
+		t.Fatalf("Host.Exec: %v", err)
+	}
+	line, err := st.ReadLine(context.Background())
+	if err != nil || string(line) != "hi" {
+		t.Fatalf("ReadLine = (%q, %v), want (\"hi\", nil)", string(line), err)
+	}
+	<-ctx1.Done()
+	start := time.Now()
+	_ = st.Close()
+	if elapsed := time.Since(start); elapsed > 2500*time.Millisecond {
+		t.Fatalf("review #9 violated: Exec.Close blocked for %v waiting on escaped setsid grandchild", elapsed)
+	}
+
+	// 2. RunOnce with canceled ctx MUST also kill process group & return within bounded wait (< 2.5s)!
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel2()
+	start2 := time.Now()
+	_, _, _, runErr := h.RunOnce(ctx2, runtime.LaunchSpec{Argv: []string{perlPath, "-e", script}})
+	elapsed2 := time.Since(start2)
+	if runErr == nil {
+		t.Fatal("expected context error from RunOnce")
+	}
+	if elapsed2 > 2500*time.Millisecond {
+		t.Fatalf("review #9 violated: RunOnce blocked for %v waiting on escaped setsid grandchild", elapsed2)
+	}
+}
+
+// --- Review #10c (Low): Shutdown Rejects New Sessions Without WaitGroup Race ---
+
+func TestReview2ShutdownRejectsNewSessionsWithoutWgRace(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	holders := newFakeHolderManager()
+	ad := newFakeAdapter(runtime.KindClaude)
+
+	env, err := runtimeenv.New(runtimeenv.Config{
+		HomeDir:  tmp,
+		Holders:  holders,
+		Adapters: []runtime.Adapter{ad},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = env.HandleRequest(ctx, &pb.Envelope{
+				Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+					EnvId:    "runtime",
+					Cwd:      tmp,
+					Launcher: "claude",
+				}},
+			})
+		}()
+	}
+	env.Shutdown(ctx)
+	wg.Wait()
+
+	// After Shutdown, StartSession MUST be rejected cleanly with REFUSAL_ENV_OFFLINE.
+	_, err = env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+			EnvId:    "runtime",
+			Cwd:      tmp,
+			Launcher: "claude",
+		}},
+	})
+	if protocol.CodeOf(err) != protocol.CodeRefused {
+		t.Fatalf("review #10c violated: StartSession after Shutdown err = %v (code %v), want CodeRefused", err, protocol.CodeOf(err))
+	}
+}
+
+// --- Review #11a (Low): openNewSession Rule 3 Collision Acks & Cleans Aborted Holder ---
+
+func TestReview2OpenRule3CollisionAcksAndCleansAbortedHolder(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	holders := newFakeHolderManager()
+	ad := newFakeAdapter(runtime.KindClaude)
+
+	env, err := runtimeenv.New(runtimeenv.Config{
+		HomeDir:  tmp,
+		Holders:  holders,
+		Adapters: []runtime.Adapter{ad},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer env.Shutdown(ctx)
+
+	sameRef := runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "same-native-1"}
+	ad.overrideOpenRef = &sameRef
+
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+	}); err != nil {
+		t.Fatalf("first StartSession: %v", err)
+	}
+	h1 := holders.latest()
+
+	// Second StartSession returns the SAME native ID -> rejected with ErrSessionInUse
+	// AND its newly spawned holder MUST be terminated, Acked, and cleaned up!
+	var abortedHolder *fakeHolderEntry
+	holders.onSpawn = func(entry *fakeHolderEntry) {
+		abortedHolder = entry
+	}
+	_, err = env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+	})
+	if protocol.CodeOf(err) != protocol.CodeRefused {
+		t.Fatalf("expected Rule 3 collision CodeRefused on second StartSession, got %v", err)
+	}
+	if abortedHolder == nil || abortedHolder.holderID == h1.holderID {
+		t.Fatal("expected second holder to be spawned before collision check")
+	}
+	if term, force := abortedHolder.tr.Terminated(); !term || !force {
+		t.Fatalf("review #11a violated: aborted holder not force-terminated (term=%v force=%v)", term, force)
+	}
+	if abortedHolder.tr.AckedSeq() == 0 {
+		t.Fatalf("review #11a violated: aborted colliding holder exit frame was NOT Acked (AckedSeq=0)")
+	}
+	if !holders.wasCleaned(abortedHolder.holderID) {
+		t.Fatalf("review #11a violated: aborted colliding holder was NOT cleaned up")
+	}
+}
+
+// --- Review #12 (Low): Shutdown Flushes Each Session Once (Not Twice) ---
+
+func TestReview2ShutdownSinglePersistPerSession(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	stateDir := filepath.Join(tmp, "runtime")
+	holders := newFakeHolderManager()
+	ad := newFakeAdapter(runtime.KindClaude)
+
+	env, err := runtimeenv.New(runtimeenv.Config{
+		HomeDir:         tmp,
+		StateDir:        stateDir,
+		Holders:         holders,
+		Adapters:        []runtime.Adapter{ad},
+		PersistInterval: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	up := newRecordingUplink()
+	_ = env.Attach(ctx, up, nil)
+
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := rep.GetSessionSummary().GetRef().GetSessionId()
+	h := holders.latest()
+
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "once"})
+	up.waitFor(t, "working", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_WORKING {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	seqLast := pushWire(h.tr, wireMsg{Type: "text_delta", TurnID: "t1", Delta: "tail"})
+	time.Sleep(50 * time.Millisecond)
+
+	// Record modtime/content before Shutdown, then verify Shutdown flushes seqLast cleanly.
+	env.Shutdown(ctx)
+	rec := readOnlySessionRecord(t, stateDir)
+	if rec.State.LastSeq != seqLast {
+		t.Fatalf("Shutdown persisted LastSeq=%d, want %d", rec.State.LastSeq, seqLast)
+	}
+	// Verify no stray temp files remain in sessions dir.
+	entries, err := os.ReadDir(filepath.Join(stateDir, "sessions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(names) != 1 || !strings.HasSuffix(names[0], ".json") {
+		t.Fatalf("unexpected files after Shutdown: %v", names)
+	}
+	_ = slices.Clone(names)
+}

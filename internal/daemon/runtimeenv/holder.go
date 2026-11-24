@@ -29,8 +29,11 @@ type SurvivingHolder struct {
 	// CompletedUnacked is true when the agent exited while the daemon was away
 	// and unacknowledged output remains spooled on disk (H5).
 	CompletedUnacked bool
-	ExitCode         int
-	ExitError        string
+	// Terminated is true when the holder itself was killed/reaped (e.g. machine
+	// reboot) rather than the agent exiting cleanly.
+	Terminated bool
+	ExitCode   int
+	ExitError  string
 }
 
 // HolderManager abstracts out-of-process holder management (ProcessHolderManager
@@ -184,6 +187,13 @@ func (dt *durableTransport) AckedSeq() uint64 {
 	dt.mu.Lock()
 	defer dt.mu.Unlock()
 	return dt.ackedSeq
+}
+
+// WasDetached reports whether Detach() was explicitly called on this transport.
+func (dt *durableTransport) WasDetached() bool {
+	dt.mu.Lock()
+	defer dt.mu.Unlock()
+	return dt.detached
 }
 
 func (dt *durableTransport) HolderVersion() string {

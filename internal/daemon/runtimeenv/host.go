@@ -1,11 +1,9 @@
 package runtimeenv
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -17,7 +15,6 @@ import (
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
-	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
 // FileStore is the subset of *daemon.Files used by runtimeenv so inbox, blob
@@ -221,31 +218,11 @@ func (h *DaemonHost) Spawn(ctx context.Context, sessionKey string, spec runtime.
 }
 
 // RunOnce executes a short-lived auxiliary command without a holder, using R8
-// sanitized env and sysproc.HideWindow on Windows.
+// sanitized env, process-group / Windows Job Object containment, bounded pipe
+// drain, and sysproc.HideWindow on Windows.
 func (h *DaemonHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byte, []byte, int, error) {
-	if len(spec.Argv) == 0 {
-		return nil, nil, 0, errors.New("runtimeenv: RunOnce requires non-empty argv")
-	}
-	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
-	sysproc.HideWindow(cmd)
-	if spec.Cwd != "" {
-		cmd.Dir = spec.Cwd
-	}
 	merged := runtime.SanitizeEnv(h.ambientEnvMap(), spec.Env)
-	cmd.Env = mapToEnviron(merged)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return stdout.Bytes(), stderr.Bytes(), exitErr.ExitCode(), nil
-		}
-		return stdout.Bytes(), stderr.Bytes(), -1, err
-	}
-	return stdout.Bytes(), stderr.Bytes(), 0, nil
+	return runOSOnce(ctx, spec, merged)
 }
 
 // Exec starts a short-lived interactive child process without a holder for

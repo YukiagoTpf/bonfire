@@ -6,14 +6,22 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
-const maxExecStderrBytes = 1 << 20
+const (
+	maxExecStderrBytes = 1 << 20
+	// execCloseWaitDelay bounds how long Exec.Close and RunOnce wait for
+	// stdout/stderr pipes to reach EOF after the child process group is killed
+	// (e.g. if an escaped setsid grandchild kept a pipe descriptor open).
+	execCloseWaitDelay = 500 * time.Millisecond
+)
 
 type execLineResult struct {
 	line []byte
@@ -29,13 +37,15 @@ type execProcessController interface {
 // processes started by DaemonHost.Exec without a holder.
 type osExecStream struct {
 	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	stdout   io.ReadCloser
-	stderr   io.ReadCloser
+	stdin    *os.File
+	stdout   *os.File
+	stderr   *os.File
 	procCtrl execProcessController
 
 	writeMu     sync.Mutex
 	stdinClosed bool
+
+	pipeCloseOnce sync.Once
 
 	stderrMu  sync.Mutex
 	stderrBuf bytes.Buffer
@@ -43,6 +53,7 @@ type osExecStream struct {
 	lines      chan execLineResult
 	readerDone chan struct{}
 	stderrDone chan struct{}
+	cmdDone    chan struct{}
 	waitDone   chan struct{}
 	closeDone  chan struct{}
 	closeOnce  sync.Once
@@ -56,6 +67,33 @@ func startOSExecStream(ctx context.Context, spec runtime.LaunchSpec, mergedEnv m
 		return nil, errors.New("runtimeenv: Exec requires non-empty argv")
 	}
 
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		return nil, err
+	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		return nil, err
+	}
+	closeAllPipes := func() {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
+	}
+
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	sysproc.HideWindow(cmd)
 	configureExecProcess(cmd)
@@ -63,47 +101,39 @@ func startOSExecStream(ctx context.Context, spec runtime.LaunchSpec, mergedEnv m
 		cmd.Dir = spec.Cwd
 	}
 	cmd.Env = mapToEnviron(mergedEnv)
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		return nil, err
-	}
 	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
+		closeAllPipes()
 		return nil, err
 	}
+	// Close child-side pipe ends in parent immediately so EOF reflects child exit.
+	_ = stdinR.Close()
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+
 	ctrl, err := attachExecProcess(cmd)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stderrR.Close()
 		_ = cmd.Wait()
 		return nil, err
 	}
 
 	s := &osExecStream{
 		cmd:        cmd,
-		stdin:      stdin,
-		stdout:     stdout,
-		stderr:     stderr,
+		stdin:      stdinW,
+		stdout:     stdoutR,
+		stderr:     stderrR,
 		procCtrl:   ctrl,
 		lines:      make(chan execLineResult, 64),
 		readerDone: make(chan struct{}),
 		stderrDone: make(chan struct{}),
+		cmdDone:    make(chan struct{}),
 		waitDone:   make(chan struct{}),
 		closeDone:  make(chan struct{}),
 	}
@@ -111,10 +141,22 @@ func startOSExecStream(ctx context.Context, spec runtime.LaunchSpec, mergedEnv m
 	go s.drainStderr()
 	go s.readStdoutLines()
 	go func() {
-		defer close(s.waitDone)
-		<-s.readerDone
-		<-s.stderrDone
+		defer close(s.cmdDone)
 		_ = s.cmd.Wait()
+	}()
+	go func() {
+		defer close(s.waitDone)
+		<-s.cmdDone
+		// Give pipe readers a bounded window to drain remaining output; if an
+		// escaped grandchild keeps stdout/stderr open, force-close read ends.
+		select {
+		case <-s.allPipesDone():
+		case <-time.After(execCloseWaitDelay):
+			s.closeReadPipes()
+			<-s.readerDone
+			<-s.stderrDone
+		}
+		s.closeReadPipes()
 		if s.procCtrl != nil {
 			_ = s.procCtrl.Close()
 		}
@@ -131,6 +173,23 @@ func startOSExecStream(ctx context.Context, spec runtime.LaunchSpec, mergedEnv m
 	}
 
 	return s, nil
+}
+
+func (s *osExecStream) allPipesDone() <-chan struct{} {
+	ch := make(chan struct{})
+	go func() {
+		<-s.readerDone
+		<-s.stderrDone
+		close(ch)
+	}()
+	return ch
+}
+
+func (s *osExecStream) closeReadPipes() {
+	s.pipeCloseOnce.Do(func() {
+		_ = s.stdout.Close()
+		_ = s.stderr.Close()
+	})
 }
 
 func (s *osExecStream) drainStderr() {
@@ -253,8 +312,138 @@ func (s *osExecStream) Close() error {
 			_ = s.cmd.Process.Kill()
 		}
 	})
-	<-s.waitDone
+	select {
+	case <-s.waitDone:
+	case <-time.After(execCloseWaitDelay):
+		s.closeReadPipes()
+		select {
+		case <-s.waitDone:
+		case <-time.After(execCloseWaitDelay):
+		}
+	}
 	return nil
+}
+
+// runOSOnce executes a short-lived auxiliary command with process-group / Windows
+// Job Object containment and bounded pipe drain after exit or ctx cancellation so
+// neither Windows .cmd wrappers nor escaped setsid grandchildren can hang RunOnce.
+func runOSOnce(ctx context.Context, spec runtime.LaunchSpec, mergedEnv map[string]string) ([]byte, []byte, int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, -1, err
+	}
+	if len(spec.Argv) == 0 {
+		return nil, nil, 0, errors.New("runtimeenv: RunOnce requires non-empty argv")
+	}
+
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		return nil, nil, -1, err
+	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		return nil, nil, -1, err
+	}
+	closeAll := func() {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
+	}
+
+	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
+	sysproc.HideWindow(cmd)
+	configureExecProcess(cmd)
+	if spec.Cwd != "" {
+		cmd.Dir = spec.Cwd
+	}
+	cmd.Env = mapToEnviron(mergedEnv)
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+
+	if err := cmd.Start(); err != nil {
+		closeAll()
+		return nil, nil, -1, err
+	}
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+
+	ctrl, err := attachExecProcess(cmd)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = stdoutR.Close()
+		_ = stderrR.Close()
+		_ = cmd.Wait()
+		return nil, nil, -1, err
+	}
+	defer func() { _ = ctrl.Close() }()
+
+	var closePipesOnce sync.Once
+	closeReadPipes := func() {
+		closePipesOnce.Do(func() {
+			_ = stdoutR.Close()
+			_ = stderrR.Close()
+		})
+	}
+	defer closeReadPipes()
+
+	var stdoutBuf, stderrBuf bytes.Buffer
+	var pipeWG sync.WaitGroup
+	pipeWG.Add(2)
+	go func() {
+		defer pipeWG.Done()
+		_, _ = io.Copy(&stdoutBuf, stdoutR)
+	}()
+	go func() {
+		defer pipeWG.Done()
+		_, _ = io.Copy(&stderrBuf, stderrR)
+	}()
+	pipesDone := make(chan struct{})
+	go func() {
+		pipeWG.Wait()
+		close(pipesDone)
+	}()
+
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- cmd.Wait()
+	}()
+
+	var waitErr error
+	var canceled bool
+	select {
+	case waitErr = <-waitCh:
+	case <-ctx.Done():
+		canceled = true
+		_ = ctrl.KillGroup()
+		select {
+		case waitErr = <-waitCh:
+		case <-time.After(execCloseWaitDelay):
+		}
+	}
+
+	select {
+	case <-pipesDone:
+	case <-time.After(execCloseWaitDelay):
+		closeReadPipes()
+		select {
+		case <-pipesDone:
+		case <-time.After(execCloseWaitDelay):
+		}
+	}
+
+	if canceled {
+		return stdoutBuf.Bytes(), stderrBuf.Bytes(), -1, ctx.Err()
+	}
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			return stdoutBuf.Bytes(), stderrBuf.Bytes(), exitErr.ExitCode(), nil
+		}
+		return stdoutBuf.Bytes(), stderrBuf.Bytes(), -1, waitErr
+	}
+	return stdoutBuf.Bytes(), stderrBuf.Bytes(), 0, nil
 }
 
 var _ runtime.ExecStream = (*osExecStream)(nil)

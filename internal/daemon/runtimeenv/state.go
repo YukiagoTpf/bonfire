@@ -52,6 +52,8 @@ type SessionRecord struct {
 	Repo                string                           `json:"repo,omitempty"`
 	Sleeping            bool                             `json:"sleeping,omitempty"`
 	Closed              bool                             `json:"closed,omitempty"`
+	Faulted             bool                             `json:"faulted,omitempty"`
+	FaultErr            string                           `json:"fault_err,omitempty"`
 	PendingPrompt       string                           `json:"pending_system_prompt,omitempty"`
 	SessionToken        string                           `json:"session_token,omitempty"`
 	ItemCursor          uint64                           `json:"item_cursor,omitempty"`

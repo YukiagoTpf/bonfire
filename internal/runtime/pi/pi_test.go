@@ -3,6 +3,7 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -166,9 +167,13 @@ func toolCall(t *testing.T) runtimetest.Scenario {
 				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
 				frameAgentStart, frameTurnStart,
 				userStart("run tool"), userEnd("run tool"),
-				assistantStart(), thinkingDelta("plan"), textDelta("thinking"),
+				assistantStart(), thinkingDelta("plan"),
 				assistantEnd("", "toolUse"),
 				toolStartFrame, toolEndFrame,
+				`{"type":"message_end","message":{"role":"toolResult","toolCallId":"call_a1","toolName":"write","content":[{"type":"text","text":"Successfully wrote to a.txt"}],"isError":false}}`,
+				// Pi closes its own turn around the tool batch and opens the next
+				// one; the hub turn must stay open across both.
+				turnEnd("toolUse"), frameTurnStart,
 				assistantStart(), textDelta("done"),
 				assistantEnd("done", "stop"),
 				turnEnd("stop"), frameAgentEnd, frameSettled,
@@ -301,18 +306,19 @@ func busyDelivery(t *testing.T) runtimetest.Scenario {
 				assistantStart(), textDelta("work"),
 			},
 		},
+		// Pi announces the queued message before it answers the command.
 		step{
 			cmd: `{"type":"prompt","id":"bonfire-3","message":"steer msg","streamingBehavior":"steer"}`,
 			in: []string{
-				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
 				`{"type":"queue_update","steering":["steer msg"],"followUp":[]}`,
+				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
 			},
 		},
 		step{
 			cmd: `{"type":"prompt","id":"bonfire-4","message":"follow up","streamingBehavior":"followUp"}`,
 			in: []string{
-				resp(cmdPrompt, "bonfire-4", `{"disposition":"queued"}`),
 				`{"type":"queue_update","steering":["steer msg"],"followUp":["follow up"]}`,
+				resp(cmdPrompt, "bonfire-4", `{"disposition":"queued"}`),
 			},
 		},
 		step{
@@ -709,10 +715,19 @@ func TestExtensionCommandIsHandledNotStarted(t *testing.T) {
 	if res.Disposition != runtime.DispositionHandled {
 		t.Fatalf("disposition = %q, want handled", res.Disposition)
 	}
-	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok })
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "next", When: runtime.WhenNowIfIdle}); err == nil {
-		// Busy is not set by a handled command, so a follow-up send must be written.
-		_ = err
+	opened := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+	if opened.Dialog == nil || !opened.SurvivesTurnEnd {
+		t.Fatalf("extension dialog card = %+v", opened)
+	}
+	// A handled command never opens a turn, so the runner must not be waiting for
+	// one: otherwise every later prompt would be rejected as busy. (The dialog
+	// above still blocks idle release, which is a different state.)
+	var st adapterState
+	if err := json.Unmarshal(r.State().AdapterState, &st); err != nil {
+		t.Fatalf("decode checkpoint: %v", err)
+	}
+	if st.Turn != nil || st.AwaitingTurn {
+		t.Fatalf("runner still waits for a turn after a handled command: turn=%+v awaiting=%v", st.Turn, st.AwaitingTurn)
 	}
 	_ = r.Close(ctx, true)
 }
@@ -912,40 +927,95 @@ func TestReadHistoryToleratesMissingFile(t *testing.T) {
 	}
 }
 
-// TestReadHistoryCursorReset: entry ids repeat across clones, so a cursor from a
-// different HistoryID cannot be trusted.
+// TestReadHistoryBuildsTurnsAndCursor: history is normalized into paired turns,
+// and entry ids repeat across clones so a cursor only makes sense per file.
 func TestReadHistoryCursorReset(t *testing.T) {
 	ctx := context.Background()
 	host := runtimetest.NewFakeHost(t)
-	dir := t.TempDir()
-	path := dir + "/session.jsonl"
+	path := filepath.Join(t.TempDir(), "session.jsonl")
 	writeSessionFile(t, path, sessionID, testCwd, []string{
 		`{"type":"message","id":"aaaa1111","parentId":null,"timestamp":"2026-11-24T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`,
 		`{"type":"message","id":"bbbb2222","parentId":"aaaa1111","timestamp":"2026-11-24T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}],"stopReason":"stop"}}`,
 	})
-	batch, err := New().ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindPi, NativeID: sessionID}, path, "")
+	ref := runtime.SessionRef{Agent: runtime.KindPi, NativeID: sessionID}
+
+	batch, err := New().ReadHistory(ctx, host, ref, path, "")
 	if err != nil {
 		t.Fatalf("ReadHistory: %v", err)
 	}
-	if len(batch.Events) != 2 || batch.Cursor != "bbbb2222" {
+	if len(batch.Events) != 4 || batch.Cursor != "bbbb2222" {
 		t.Fatalf("unexpected batch: %d events, cursor %q", len(batch.Events), batch.Cursor)
 	}
-	if msg, ok := batch.Events[1].(runtime.MessageEvent); !ok || msg.Text != "ok" || msg.Role != runtime.RoleAssistant {
-		t.Fatalf("second event = %#v, want an assistant message", batch.Events[1])
+	start, ok := batch.Events[0].(runtime.TurnStartedEvent)
+	if !ok || start.Trigger != runtime.TriggerUser || start.NativeAnchor != "aaaa1111" {
+		t.Fatalf("first event = %#v, want a user TurnStarted anchored on the entry", batch.Events[0])
 	}
-	batch, err = New().ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindPi, NativeID: sessionID}, path, "ffffffff")
+	if msg, ok := batch.Events[2].(runtime.MessageEvent); !ok || msg.Text != "ok" || msg.Role != runtime.RoleAssistant {
+		t.Fatalf("third event = %#v, want the assistant message", batch.Events[2])
+	}
+	if end, ok := batch.Events[3].(runtime.TurnEndedEvent); !ok || end.Status != runtime.TurnCompleted {
+		t.Fatalf("last event = %#v, want a completed TurnEnded", batch.Events[3])
+	}
+
+	batch, err = New().ReadHistory(ctx, host, ref, path, "ffffffff")
 	if err != nil {
 		t.Fatalf("ReadHistory with unknown cursor: %v", err)
 	}
 	if !batch.Reset || len(batch.Events) != 0 {
 		t.Fatalf("unknown cursor must request a reset, got %+v", batch)
 	}
-	batch, err = New().ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindPi, NativeID: sessionID}, path, "aaaa1111")
+	batch, err = New().ReadHistory(ctx, host, ref, path, "aaaa1111")
 	if err != nil {
 		t.Fatalf("ReadHistory with cursor: %v", err)
 	}
-	if len(batch.Events) != 1 {
-		t.Fatalf("cursor must skip earlier entries, got %d events", len(batch.Events))
+	if batch.Reset {
+		t.Fatalf("known cursor must not reset")
+	}
+	for _, ev := range batch.Events {
+		if _, ok := ev.(runtime.MessageEvent); ok {
+			continue
+		}
+		if _, ok := ev.(runtime.TurnEndedEvent); !ok {
+			t.Fatalf("unexpected event after cursor: %#v", ev)
+		}
+	}
+}
+
+// TestReadHistoryDropsAbandonedBranch: the file keeps the branch the user left,
+// but only the active one (walked back through parentId) is reported.
+func TestReadHistoryDropsAbandonedBranch(t *testing.T) {
+	ctx := context.Background()
+	host := runtimetest.NewFakeHost(t)
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	writeSessionFile(t, path, sessionID, testCwd, []string{
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-11-24T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"first ask"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-11-24T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"abandoned answer"}],"stopReason":"stop"}}`,
+		`{"type":"message","id":"u2","parentId":"u1","timestamp":"2026-11-24T11:00:03.000Z","message":{"role":"user","content":[{"type":"text","text":"better ask"}]}}`,
+		`{"type":"message","id":"a2","parentId":"u2","timestamp":"2026-11-24T11:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"kept answer"}],"stopReason":"stop"}}`,
+	})
+	batch, err := New().ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindPi, NativeID: sessionID}, path, "")
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	for _, ev := range batch.Events {
+		if msg, ok := ev.(runtime.MessageEvent); ok && strings.Contains(msg.Text, "abandoned") {
+			t.Fatalf("abandoned branch leaked into history: %+v", msg)
+		}
+	}
+	starts, ends := 0, 0
+	for _, ev := range batch.Events {
+		switch ev.(type) {
+		case runtime.TurnStartedEvent:
+			starts++
+		case runtime.TurnEndedEvent:
+			ends++
+		}
+	}
+	if starts != 2 || ends != 2 {
+		t.Fatalf("turns = %d/%d, want 2/2 (events: %d)", starts, ends, len(batch.Events))
+	}
+	if batch.Cursor != "a2" {
+		t.Fatalf("cursor = %q, want the active leaf", batch.Cursor)
 	}
 }
 
@@ -1062,57 +1132,67 @@ func TestImagesRequireModelSupport(t *testing.T) {
 	_ = r.Close(ctx, true)
 }
 
-// TestRecordedTurnReplay drives a copied recording (frames only, no barriers) and
-// checks the canonical result: one assistant message and a completed turn.
+// TestRecordedTurnReplay drives a copied recording through a real Send and checks
+// the canonical result: one assistant message and a completed turn.
 func TestRecordedTurnReplay(t *testing.T) {
-	ctx := context.Background()
-	entries, err := runtimetest.LoadRecording("testdata/02_prompt.jsonl")
-	if err != nil {
-		t.Fatalf("load recording: %v", err)
+	r, _, _ := replayRecording(t, "testdata/02_prompt.jsonl", "reply ok")
+	seq := collectTurns(t, r.Events())
+	if len(seq.starts) != 1 || len(seq.ends) != 1 {
+		t.Fatalf("turns = %d/%d, want 1/1", len(seq.starts), len(seq.ends))
 	}
-	tr := runtimetest.NewManualTransport()
-	tr.PushStdoutLine(resp(cmdGetState, "bonfire-1", stateJSON))
-	host := runtimetest.NewFakeHost(t)
-	host.SetBinary("pi", "/usr/local/bin/pi")
-	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	if seq.ends[0].Status != runtime.TurnCompleted || seq.ends[0].Usage == nil || seq.ends[0].Usage.CostUSD == 0 {
+		t.Fatalf("unexpected settlement: %+v", seq.ends[0])
 	}
-	r, err := New().Open(ctx, host, openReq(t))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	for _, e := range entries {
-		switch e.Dir {
-		case "in":
-			tr.PushStdoutLine(e.Line)
-		case "err":
-			tr.PushStderr([]byte(e.Line + "\n"))
-		}
-	}
-	evs := collectUntil(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
 	var text string
-	var ended runtime.TurnEndedEvent
-	for _, ev := range evs {
-		switch e := ev.(type) {
-		case runtime.MessageEvent:
-			if e.Role == runtime.RoleAssistant {
-				text = e.Text
-			}
-		case runtime.TurnEndedEvent:
-			ended = e
+	for _, ev := range seq.other {
+		if msg, ok := ev.(runtime.MessageEvent); ok && msg.Role == runtime.RoleAssistant {
+			text = msg.Text
 		}
 	}
 	if text != "ok" {
 		t.Fatalf("assistant text = %q, want %q", text, "ok")
 	}
-	if ended.Status != runtime.TurnCompleted || ended.Usage == nil || ended.Usage.InputTokens == 0 || ended.Usage.CostUSD == 0 {
-		t.Fatalf("unexpected turn settlement: %+v", ended)
-	}
 }
 
-// TestAllFixturesDecode feeds every copied recording through the parser: no
-// panics, unknown records become visible RawEvents, known noise stays hidden.
+// TestAllFixturesDecode replays every copied recording and checks a canonical
+// shape per file: recordings are the only evidence that real Pi frames map right.
 func TestAllFixturesDecode(t *testing.T) {
+	cases := map[string]func(t *testing.T, evs []runtime.Event){
+		"02_prompt.jsonl": func(t *testing.T, evs []runtime.Event) {
+			requireAssistantText(t, evs, "ok")
+		},
+		"03_tools.jsonl": func(t *testing.T, evs []runtime.Event) {
+			requireToolPair(t, evs, "write")
+		},
+		"04_steer_followup.jsonl": func(t *testing.T, evs []runtime.Event) {
+			requireAssistantText(t, evs, "FOLLOWED")
+			requireInterjection(t, evs)
+		},
+		"05_abort.jsonl": func(t *testing.T, evs []runtime.Event) {
+			if countTurnEnds(evs) == 0 {
+				t.Fatal("abort recording produced no settled turn")
+			}
+		},
+		"06_extension_ui.jsonl": func(t *testing.T, evs []runtime.Event) {
+			dialogs := 0
+			for _, ev := range evs {
+				if opened, ok := ev.(runtime.InteractionOpenedEvent); ok && opened.Kind == runtime.InteractionDialog {
+					dialogs++
+				}
+			}
+			if dialogs < 4 {
+				t.Fatalf("dialogs = %d, want the four extension dialogs", dialogs)
+			}
+		},
+		"16_network_error.jsonl": func(t *testing.T, evs []runtime.Event) {
+			for _, ev := range evs {
+				if end, ok := ev.(runtime.TurnEndedEvent); ok && end.Status == runtime.TurnFailed {
+					return
+				}
+			}
+			t.Fatalf("retry recording did not end with a failed turn: %v", eventKinds(evs))
+		},
+	}
 	files, err := filepath.Glob("testdata/*.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -1122,29 +1202,88 @@ func TestAllFixturesDecode(t *testing.T) {
 	}
 	for _, file := range files {
 		file := file
-		t.Run(filepath.Base(file), func(t *testing.T) {
-			ctx := context.Background()
-			entries, err := runtimetest.LoadRecording(file)
-			if err != nil {
-				t.Fatalf("load: %v", err)
+		name := filepath.Base(file)
+		t.Run(name, func(t *testing.T) {
+			r, _, _ := replayRecording(t, file, "replay")
+			seq := collectTurns(t, r.Events())
+			all := append(append([]runtime.Event{}, seq.other...), turnEvents(seq)...)
+			if len(all) == 0 {
+				t.Fatalf("%s produced no events", name)
 			}
-			tr := runtimetest.NewManualTransport()
-			for _, e := range entries {
-				if e.Dir == "in" && strings.HasPrefix(strings.TrimSpace(e.Line), "{") {
-					tr.PushStdoutLine(e.Line)
-				}
+			if check := cases[name]; check != nil {
+				check(t, all)
 			}
-			tr.PushExit(0, "")
-			host := runtimetest.NewFakeHost(t)
-			host.SetBinary("pi", "/usr/local/bin/pi")
-			host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-				return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
-			}
-			// The recording's first frame may not answer get_state; tolerate an
-			// open failure but never a panic.
-			_, _ = New().Open(ctx, host, openReq(t))
 		})
 	}
+}
+
+func turnEvents(seq turnSequence) []runtime.Event {
+	out := make([]runtime.Event, 0, len(seq.starts)+len(seq.ends))
+	for _, e := range seq.starts {
+		out = append(out, e)
+	}
+	for _, e := range seq.ends {
+		out = append(out, e)
+	}
+	return out
+}
+
+func countTurnEnds(evs []runtime.Event) int {
+	n := 0
+	for _, ev := range evs {
+		if _, ok := ev.(runtime.TurnEndedEvent); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func requireAssistantText(t *testing.T, evs []runtime.Event, want string) {
+	t.Helper()
+	for _, ev := range evs {
+		if msg, ok := ev.(runtime.MessageEvent); ok && msg.Role == runtime.RoleAssistant && msg.Text == want {
+			return
+		}
+	}
+	t.Fatalf("no assistant message %q in %v", want, eventKinds(evs))
+}
+
+func requireToolPair(t *testing.T, evs []runtime.Event, name string) {
+	t.Helper()
+	started := map[string]bool{}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.ToolStartedEvent:
+			if e.ToolName == name {
+				started[e.ToolUseID] = true
+			}
+		case runtime.ToolCompletedEvent:
+			if started[e.ToolUseID] {
+				delete(started, e.ToolUseID)
+			}
+		}
+	}
+	if len(started) != 0 {
+		t.Fatalf("tool %q left open: %v", name, started)
+	}
+}
+
+func requireInterjection(t *testing.T, evs []runtime.Event) {
+	t.Helper()
+	for _, ev := range evs {
+		if msg, ok := ev.(runtime.MessageEvent); ok && msg.Interjection {
+			return
+		}
+	}
+	t.Fatal("no interjection message in the steer recording")
+}
+
+func eventKinds(evs []runtime.Event) []string {
+	out := make([]string, 0, len(evs))
+	for _, ev := range evs {
+		out = append(out, fmt.Sprintf("%T", ev))
+	}
+	return out
 }
 
 // TestSplitFrameAcrossAttach covers the "frame cut mid-line" hazard: the half
@@ -1448,7 +1587,515 @@ func TestAttachReannouncesPendingDialog(t *testing.T) {
 	_ = r2.Close(ctx, true)
 }
 
-// ---------------------------------------------------------------- helpers
+// replayRecording drives a copied recording through the adapter: the handshake
+// answers first, then every recorded agent frame is pushed in order. Client
+// writes from the recording are ignored (they were the probe driver's), so the
+// frames run in real Pi order without relying on barriers.
+func replayRecording(t *testing.T, path, prompt string) (runtime.Runner, *runtimetest.FakeHost, *runtimetest.ReplayTransport) {
+	t.Helper()
+	ctx := context.Background()
+	entries, err := runtimetest.LoadRecording(path)
+	if err != nil {
+		t.Fatalf("load %s: %v", path, err)
+	}
+	// The handshake is barrier-driven, so its answer cannot race the reader.
+	tr := script(handshakeStep())
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Answer our own Send when it is written (the recording's answer belongs to
+	// the probe driver's request id).
+	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+		if strings.Contains(string(p), `"type":"prompt"`) {
+			tr.PushStdoutLine(resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`))
+		}
+	})
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: prompt, When: runtime.WhenNowIfIdle, ClientMsgID: "msg-1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	for _, e := range entries {
+		switch e.Dir {
+		case "in":
+			if strings.HasPrefix(strings.TrimSpace(e.Line), "{") {
+				tr.PushStdoutLine(e.Line)
+			}
+		case "err":
+			tr.PushStderr([]byte(e.Line + "\n"))
+		}
+	}
+	// The recording ends when the driver closed the process; mirror that so the
+	// event stream terminates like a real session.
+	tr.PushExit(0, "")
+	return r, host, tr
+}
+
+// turnSequence abstracts the turn events of one replay.
+type turnSequence struct {
+	starts []runtime.TurnStartedEvent
+	ends   []runtime.TurnEndedEvent
+	other  []runtime.Event
+}
+
+func collectTurns(t *testing.T, ch <-chan runtime.Event) turnSequence {
+	t.Helper()
+	var out turnSequence
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				return out
+			}
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				out.starts = append(out.starts, e)
+			case runtime.TurnEndedEvent:
+				out.ends = append(out.ends, e)
+			default:
+				out.other = append(out.other, ev)
+			}
+		case <-deadline:
+			t.Fatalf("timed out collecting events (starts=%d ends=%d)", len(out.starts), len(out.ends))
+			return out
+		}
+	}
+}
+
+// TestRecordedToolTurnIsOneTurn replays the real 03_tools recording: Pi closes
+// its own turn around the tool batch and opens another for the final answer, but
+// the user asked one question, so the hub must see exactly one turn.
+func TestRecordedToolTurnIsOneTurn(t *testing.T) {
+	r, _, _ := replayRecording(t, "testdata/03_tools.jsonl", "create a.txt with hi")
+	seq := collectTurns(t, r.Events())
+	if len(seq.starts) != 1 || len(seq.ends) != 1 {
+		t.Fatalf("turns = %d started / %d ended, want 1/1", len(seq.starts), len(seq.ends))
+	}
+	if seq.starts[0].AgentInitiated || seq.starts[0].Trigger != runtime.TriggerUser {
+		t.Fatalf("unexpected first turn: %+v", seq.starts[0])
+	}
+	if seq.ends[0].Status != runtime.TurnCompleted {
+		t.Fatalf("turn status = %q", seq.ends[0].Status)
+	}
+	tools := 0
+	for _, ev := range seq.other {
+		if _, ok := ev.(runtime.ToolCompletedEvent); ok {
+			tools++
+		}
+	}
+	if tools == 0 {
+		t.Fatal("no tool result in the replayed turn")
+	}
+	if seq.ends[0].Usage == nil || seq.ends[0].Usage.OutputTokens == 0 {
+		t.Fatalf("usage not accumulated across the tool batch: %+v", seq.ends[0].Usage)
+	}
+}
+
+// TestRecordedSteerFollowUpTurns replays the real 04 recording: the steer stays
+// inside the first turn as an interjection, the follow-up opens a second turn.
+func TestRecordedSteerFollowUpTurns(t *testing.T) {
+	r, _, _ := replayRecording(t, "testdata/04_steer_followup.jsonl", "count from 1 to 30")
+	seq := collectTurns(t, r.Events())
+	if len(seq.starts) != 2 || len(seq.ends) != 2 {
+		t.Fatalf("turns = %d started / %d ended, want 2/2", len(seq.starts), len(seq.ends))
+	}
+	if seq.starts[0].Trigger != runtime.TriggerUser || seq.starts[0].AgentInitiated {
+		t.Fatalf("first turn = %+v", seq.starts[0])
+	}
+	if seq.starts[1].Trigger != runtime.TriggerQueuedMessage || !seq.starts[1].AgentInitiated {
+		t.Fatalf("follow-up turn = %+v", seq.starts[1])
+	}
+	if seq.starts[1].TriggerMessageID == "" {
+		t.Fatal("follow-up turn is missing the queued message id")
+	}
+	for _, end := range seq.ends {
+		if end.Status != runtime.TurnCompleted {
+			t.Fatalf("turn status = %q", end.Status)
+		}
+	}
+	var interjections int
+	for _, ev := range seq.other {
+		if msg, ok := ev.(runtime.MessageEvent); ok && msg.Interjection {
+			interjections++
+		}
+	}
+	if interjections != 1 {
+		t.Fatalf("interjections = %d, want 1 (the steered message)", interjections)
+	}
+}
+
+// TestRecordedRetryFailsOnce replays the real 16 recording: Pi retries internally,
+// so the failure is reported once, after the retry gave up.
+func TestRecordedRetryFailsOnce(t *testing.T) {
+	r, _, _ := replayRecording(t, "testdata/16_network_error.jsonl", "say ok")
+	seq := collectTurns(t, r.Events())
+	if len(seq.starts) != 1 || len(seq.ends) != 1 {
+		t.Fatalf("turns = %d started / %d ended, want 1/1", len(seq.starts), len(seq.ends))
+	}
+	if seq.ends[0].Status != runtime.TurnFailed || seq.ends[0].Error == nil {
+		t.Fatalf("turn end = %+v, want one failure carrying the error", seq.ends[0])
+	}
+	retryNotices := 0
+	for _, ev := range seq.other {
+		if n, ok := ev.(runtime.NoticeEvent); ok && n.NoticeKind == "api_error" {
+			retryNotices++
+		}
+	}
+	if retryNotices == 0 {
+		t.Fatal("no retry notice for the automatic retry")
+	}
+}
+
+// TestRecordedAbortInterrupts turn 05: abort settles the turn as interrupted.
+func TestRecordedAbortInterrupts(t *testing.T) {
+	r, _, _ := replayRecording(t, "testdata/05_abort.jsonl", "count from 1 to 200")
+	seq := collectTurns(t, r.Events())
+	if len(seq.starts) == 0 || len(seq.ends) == 0 {
+		t.Fatalf("no turns: %d/%d", len(seq.starts), len(seq.ends))
+	}
+	if seq.ends[0].Status != runtime.TurnInterrupted {
+		t.Fatalf("first turn status = %q, want interrupted", seq.ends[0].Status)
+	}
+}
+
+// TestQueueIDsFollowSend: Pi sends queue_update before the command response, so
+// the queued item must reuse the id Send returned instead of inventing a second
+// one, and a steer reports Steered.
+func TestQueueIDsFollowSend(t *testing.T) {
+	ctx := context.Background()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-2","message":"turn 1"}`,
+			in: []string{
+				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+				frameAgentStart, frameTurnStart, userStart("turn 1"), userEnd("turn 1"), assistantStart(),
+			},
+		},
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-3","message":"steer msg","streamingBehavior":"steer"}`,
+			in: []string{
+				`{"type":"queue_update","steering":["steer msg"],"followUp":[]}`,
+				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
+			},
+		},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "turn 1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+	res, err := r.Send(ctx, runtime.TurnInput{Text: "steer msg", When: runtime.WhenSteer})
+	if err != nil {
+		t.Fatalf("Send(steer): %v", err)
+	}
+	if res.Disposition != runtime.DispositionSteered {
+		t.Fatalf("steer disposition = %q, want steered", res.Disposition)
+	}
+	var queued []runtime.QueueEvent
+	for {
+		select {
+		case ev := <-r.Events():
+			if q, ok := ev.(runtime.QueueEvent); ok && q.State == runtime.QueueQueued {
+				queued = append(queued, q)
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if len(queued) != 1 {
+		t.Fatalf("queued events = %d, want exactly 1: %+v", len(queued), queued)
+	}
+	if queued[0].MessageID != res.MessageID {
+		t.Fatalf("queue id = %q, want the Send id %q", queued[0].MessageID, res.MessageID)
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestForkResolvesEntryByPrompt: Pi turn ids are local counters, so the anchor is
+// resolved from get_fork_messages instead of being sent straight to Pi.
+func TestForkResolvesEntryByPrompt(t *testing.T) {
+	ctx := context.Background()
+	const forkedID = "01a20d48-0000-7000-8000-0000000000f1"
+	forkedState := strings.ReplaceAll(stateJSON, sessionID, forkedID)
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"get_fork_messages","id":"bonfire-2"}`,
+			in:  []string{resp(cmdGetForkMessages, "bonfire-2", `{"messages":[{"entryId":"aaaa0001","text":"first ask"},{"entryId":"aaaa0002","text":"second ask"}]}`)},
+		},
+		step{
+			cmd: `{"type":"fork","id":"bonfire-3","entryId":"aaaa0002"}`,
+			in:  []string{resp(cmdFork, "bonfire-3", `{"text":"second ask","cancelled":false}`)},
+		},
+		step{
+			cmd: `{"type":"get_state","id":"bonfire-4"}`,
+			in:  []string{resp(cmdGetState, "bonfire-4", forkedState)},
+		},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	ref, err := r.Fork(ctx, runtime.TurnRef{TurnID: "t2", Prompt: "second ask"})
+	if err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+	if ref.NativeID != forkedID {
+		t.Fatalf("forked ref = %+v", ref)
+	}
+	if ok, reason := r.CanIdleRelease(); ok {
+		t.Fatalf("CanIdleRelease right after a fork = true (%s); the file is not written yet", reason)
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestForkUnknownPromptFails: a turn the agent never recorded cannot be forked.
+func TestForkUnknownPromptFails(t *testing.T) {
+	ctx := context.Background()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"get_fork_messages","id":"bonfire-2"}`,
+			in:  []string{resp(cmdGetForkMessages, "bonfire-2", `{"messages":[{"entryId":"aaaa0001","text":"first ask"}]}`)},
+		},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.Fork(ctx, runtime.TurnRef{Prompt: "no such message"}); err == nil {
+		t.Fatal("Fork with an unknown prompt succeeded")
+	}
+	if len(tr.Writes()) != 2 {
+		t.Fatalf("a failed anchor lookup must not fork: %v", tr.WriteLines())
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestForkCancelledFails: an extension can veto a fork; the session must not be
+// reported as the forked one.
+func TestForkCancelledFails(t *testing.T) {
+	ctx := context.Background()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"get_fork_messages","id":"bonfire-2"}`,
+			in:  []string{resp(cmdGetForkMessages, "bonfire-2", `{"messages":[{"entryId":"aaaa0001","text":"ask"}]}`)},
+		},
+		step{
+			cmd: `{"type":"fork","id":"bonfire-3","entryId":"aaaa0001"}`,
+			in:  []string{resp(cmdFork, "bonfire-3", `{"text":"ask","cancelled":true}`)},
+		},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	before := r.Ref()
+	if _, err := r.Fork(ctx, runtime.TurnRef{}); err == nil {
+		t.Fatal("Fork reported success although the extension cancelled it")
+	}
+	if r.Ref() != before {
+		t.Fatalf("session changed after a cancelled fork: %v -> %v", before, r.Ref())
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestDialogTimeoutClosesCard: Pi resolves a timed dialog with a default without
+// telling the client, so the card is retired at ExpiresAt.
+func TestDialogTimeoutClosesCard(t *testing.T) {
+	ctx := context.Background()
+	timed := `{"type":"extension_ui_request","id":"uuid-timed","method":"confirm","title":"t","message":"m","timeout":60}`
+	tr := script(handshakeStep(timed))
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	opened := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+	if opened.ExpiresAt == nil {
+		t.Fatal("dialog timeout was not carried as ExpiresAt")
+	}
+	closed := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionClosedEvent); return ok }).(runtime.InteractionClosedEvent)
+	if closed.ID != opened.ID || closed.Reason != runtime.IxExpired {
+		t.Fatalf("close = %+v, want expired %q", closed, opened.ID)
+	}
+	if err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{}}); !errors.Is(err, runtime.ErrInteractionExpired) {
+		t.Fatalf("Respond after expiry = %v", err)
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestDialogAnswersAreValidated: an unknown option must not be forwarded to Pi,
+// because an extension can read any unexpected value as consent.
+func TestDialogAnswersAreValidated(t *testing.T) {
+	ctx := context.Background()
+	selectFrame := `{"type":"extension_ui_request","id":"uuid-select","method":"select","title":"Pick","options":["alpha","beta"]}`
+	inputFrame := `{"type":"extension_ui_request","id":"uuid-input","method":"input","title":"Type","placeholder":"x"}`
+	tr := script(handshakeStep(selectFrame, inputFrame))
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	var selectID, inputID string
+	deadline := time.Now().Add(2 * time.Second)
+	for selectID == "" || inputID == "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("dialogs not announced (select=%q input=%q)", selectID, inputID)
+		}
+		select {
+		case ev := <-r.Events():
+			if opened, ok := ev.(runtime.InteractionOpenedEvent); ok && opened.Dialog != nil {
+				if opened.Dialog.DialogKind == "select" {
+					selectID = opened.ID
+				} else {
+					inputID = opened.ID
+				}
+			}
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	tr.ResetWrites()
+	err = r.Respond(ctx, selectID, runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{Text: "gamma"}})
+	if !errors.Is(err, runtime.ErrInvalidOption) {
+		t.Fatalf("select with an option that is not on the card = %v, want ErrInvalidOption", err)
+	}
+	if len(tr.Writes()) != 0 {
+		t.Fatalf("rejected answer was written to Pi: %v", tr.WriteLines())
+	}
+	if err := r.Respond(ctx, inputID, runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{Cancelled: true}}); err != nil {
+		t.Fatalf("cancel input: %v", err)
+	}
+	if got := strings.Join(tr.WriteLines(), "\n"); !strings.Contains(got, `"cancelled":true`) {
+		t.Fatalf("cancelled input wrote %q, want cancelled:true", got)
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestInterruptClearsQueue: Pi's abort leaves the queue alone, so Interrupt clears
+// it and reports the dropped messages.
+func TestInterruptClearsQueue(t *testing.T) {
+	ctx := context.Background()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-2","message":"turn 1"}`,
+			in: []string{
+				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+				frameAgentStart, frameTurnStart, userStart("turn 1"), userEnd("turn 1"), assistantStart(),
+			},
+		},
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-3","message":"queued","streamingBehavior":"followUp"}`,
+			in: []string{
+				`{"type":"queue_update","steering":[],"followUp":["queued"]}`,
+				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
+			},
+		},
+		step{
+			cmd: `{"type":"clear_queue","id":"bonfire-4"}`,
+			in: []string{
+				resp(cmdClearQueue, "bonfire-4", `{"steering":[],"followUp":["queued"]}`),
+				`{"type":"queue_update","steering":[],"followUp":[]}`,
+			},
+		},
+		step{
+			cmd: `{"type":"abort","id":"bonfire-5"}`,
+			in: []string{
+				resp(cmdAbort, "bonfire-5", ""),
+				assistantEnd("", "aborted"), turnEnd("aborted"), frameAgentEnd, frameSettledAbort,
+			},
+		},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "turn 1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "queued", When: runtime.WhenAfterTurn}); err != nil {
+		t.Fatalf("Send(after turn): %v", err)
+	}
+	if _, err := r.Interrupt(ctx); err != nil {
+		t.Fatalf("Interrupt: %v", err)
+	}
+	var cancelled int
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev, ok := <-r.Events():
+			if !ok {
+				goto done
+			}
+			if q, ok := ev.(runtime.QueueEvent); ok && q.State == runtime.QueueCancelled && q.Text == "queued" {
+				cancelled++
+			}
+			if _, ok := ev.(runtime.TurnEndedEvent); ok {
+				goto drained
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for the turn end")
+		}
+	}
+drained:
+done:
+	if cancelled != 1 {
+		t.Fatalf("cancelled queue events = %d, want 1", cancelled)
+	}
+	if !strings.Contains(strings.Join(tr.WriteLines(), "\n"), `"clear_queue"`) {
+		t.Fatalf("Interrupt did not clear Pi's queue: %v", tr.WriteLines())
+	}
+	if ok, reason := r.CanIdleRelease(); !ok {
+		t.Fatalf("still not releasable after interrupt: %s", reason)
+	}
+	_ = r.Close(ctx, true)
+}
 
 func waitFor(t *testing.T, ch <-chan runtime.Event, pred func(runtime.Event) bool) runtime.Event {
 	t.Helper()
@@ -1522,5 +2169,60 @@ func writeSessionFile(t *testing.T, path, id, cwd string, entries []string) {
 	}
 	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// TestOpenToolsSurviveAttach: a tool call that is running when the daemon
+// restarts must still be settled afterwards, so the id belongs in the checkpoint.
+func TestOpenToolsSurviveAttach(t *testing.T) {
+	ctx := context.Background()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-2","message":"run tool"}`,
+			in: []string{
+				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+				frameAgentStart, frameTurnStart, userStart("run tool"), userEnd("run tool"),
+				assistantStart(), assistantEnd("", "toolUse"),
+				toolStartFrame,
+			},
+		},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	ad := New()
+	r, err := ad.Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "run tool"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.ToolStartedEvent); return ok })
+	state := r.State()
+	if !strings.Contains(string(state.AdapterState), "call_a1") {
+		t.Fatalf("open tool missing from the checkpoint: %s", state.AdapterState)
+	}
+	if err := tr.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	tr2 := tr.ResumeFrom(state.LastSeq)
+	r2, err := ad.Attach(ctx, host, tr2, state)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	tr2.PushExit(1, "")
+	evs := drain(t, r2.Events())
+	settled := false
+	for _, ev := range evs {
+		if c, ok := ev.(runtime.ToolCompletedEvent); ok && c.ToolUseID == "call_a1" && c.IsError {
+			settled = true
+		}
+	}
+	if !settled {
+		t.Fatalf("tool left open after Attach + crash: %v", evs)
 	}
 }

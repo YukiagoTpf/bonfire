@@ -230,3 +230,122 @@ func (c *Client) queuedBytes() int {
 	defer c.queueMu.Unlock()
 	return c.queueBytes
 }
+
+func TestConnectFromNewestTerminatesCompactedHolder(t *testing.T) {
+	root, err := os.MkdirTemp(shortTempBase(), "bc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := holder.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	sessionDir := filepath.Join(root, "session")
+	go func() {
+		done <- holder.Run(ctx, holder.Config{
+			HolderID:         id,
+			SessionDir:       sessionDir,
+			RunDir:           filepath.Join(root, "run"),
+			WorkingDir:       root,
+			Command:          []string{os.Args[0], "-test.run=^TestFloodAgent$"},
+			Env:              append(os.Environ(), floodAgentEnv+"="+strconv.Itoa(32<<10)),
+			CompactThreshold: 4 << 10,
+			PipeDrainTimeout: 200 * time.Millisecond,
+			LogPath:          filepath.Join(sessionDir, "holder.log"),
+			Logger:           slog.New(slog.DiscardHandler),
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		_ = os.RemoveAll(root)
+	})
+
+	var meta discovery.Metadata
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if m, err := discovery.Load(discovery.Path(sessionDir)); err == nil && m.Status == discovery.StatusRunning {
+			if info, err := os.Stat(filepath.Join(sessionDir, discovery.SpoolName)); err == nil && info.Size() >= 32<<10 {
+				meta = m
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for holder spool output")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Read and Ack all output so spool compacts past seq 1 while agent stays running.
+	c1, err := Connect(ctx, meta, Options{LastAckSeq: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lastSeq uint64
+	readBytes := 0
+	readDeadline := time.After(10 * time.Second)
+	for readBytes < 32<<10 {
+		select {
+		case f := <-c1.Frames():
+			lastSeq = f.Seq
+			readBytes += len(f.Data)
+		case <-readDeadline:
+			t.Fatalf("timed out reading 32 KiB (got %d)", readBytes)
+		}
+	}
+	if err := c1.Ack(lastSeq); err != nil {
+		t.Fatal(err)
+	}
+	// Give holder a moment to process Ack and compact spool, then Detach.
+	time.Sleep(150 * time.Millisecond)
+	_ = c1.Detach()
+
+	// Connect(LastAckSeq: 0) MUST fail with ErrReplayGap after compaction.
+	if _, err := Connect(ctx, meta, Options{LastAckSeq: 0}); !errors.Is(err, ErrReplayGap) {
+		t.Fatalf("expected ErrReplayGap for LastAckSeq=0 after compaction, got %v", err)
+	}
+
+	// Connect(FromNewest: true) succeeds without replay, terminates agent, Acks exit, and holder exits cleanly!
+	c2, err := Connect(ctx, meta, Options{FromNewest: true})
+	if err != nil {
+		t.Fatalf("Connect(FromNewest: true): %v", err)
+	}
+	if err := c2.Terminate(ctx, true); err != nil {
+		t.Fatalf("Terminate: %v", err)
+	}
+	var exitSeq uint64
+	exitDeadline := time.After(5 * time.Second)
+	for {
+		select {
+		case f, ok := <-c2.Frames():
+			if !ok {
+				t.Fatal("Frames closed before StreamExit")
+			}
+			if f.Stream == StreamExit {
+				exitSeq = f.Seq
+				goto gotExit
+			}
+		case <-exitDeadline:
+			t.Fatal("timed out waiting for StreamExit")
+		}
+	}
+gotExit:
+	if err := c2.Ack(exitSeq); err != nil {
+		t.Fatalf("Ack(exitSeq): %v", err)
+	}
+	_ = c2.Detach()
+
+	select {
+	case runErr := <-done:
+		if runErr != nil {
+			t.Fatalf("holder.Run returned error: %v", runErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not exit after FromNewest Terminate + Ack")
+	}
+}

@@ -223,3 +223,25 @@ func TestLoadRejectsIncompleteMetadata(t *testing.T) {
 		t.Fatal("incomplete metadata passed")
 	}
 }
+
+func TestProcessMatchesChecksIdentity(t *testing.T) {
+	pid := os.Getpid()
+	good := Metadata{
+		PID:              pid,
+		ProcessStartedAt: ProcessStartedAt(pid),
+		ProcessStartID:   ProcessStartID(pid),
+	}
+	if !ProcessMatches(good) {
+		t.Fatalf("expected ProcessMatches=true for current process %+v", good)
+	}
+	if ProcessMatches(Metadata{PID: 1 << 30}) {
+		t.Fatal("expected ProcessMatches=false for bogus PID")
+	}
+	wrongTime := Metadata{
+		PID:              pid,
+		ProcessStartedAt: good.ProcessStartedAt.Add(-time.Hour),
+	}
+	if ProcessMatches(wrongTime) {
+		t.Fatal("expected ProcessMatches=false for mismatched start time")
+	}
+}

@@ -175,11 +175,18 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 	return entries, issues, nil
 }
 
+// ProcessMatches verifies whether metadata.PID still refers to the same holder
+// process recorded in metadata (matching ProcessStartID / ProcessStartedAt so a
+// recycled PID is never misidentified as the holder).
+func ProcessMatches(metadata Metadata) bool {
+	return processMatches(metadata.PID, metadata.ProcessStartedAt, metadata.ProcessStartID)
+}
+
 // HolderAlive verifies the process identity and the local socket. Checking
 // both prevents a recycled PID from hiding a dead holder whose spool can be
 // replayed offline.
 func HolderAlive(metadata Metadata) bool {
-	if metadata.Status != StatusRunning || !processMatches(metadata.PID, metadata.ProcessStartedAt, metadata.ProcessStartID) {
+	if metadata.Status != StatusRunning || !ProcessMatches(metadata) {
 		return false
 	}
 	conn, err := net.DialTimeout("unix", metadata.Socket, 200*time.Millisecond)

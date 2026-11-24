@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +13,11 @@ import (
 func TestReleaseChecksTheSignature(t *testing.T) {
 	data := t.TempDir()
 	cfg := writeConfig(t, strings.Replace(baseConfig, `data_dir = "/var/lib/firelink"`, `data_dir = "`+data+`"`, 1))
-	files := map[string][]byte{"bonfire-linux-amd64": []byte("linux"), "firelink-linux-amd64": []byte("hub")}
+	files := map[string][]byte{
+		"bonfire-linux-amd64":  []byte("linux"),
+		"holder-linux-amd64":   []byte("holder"),
+		"firelink-linux-amd64": []byte("hub"),
+	}
 	latest := func() *hub.Release {
 		t.Helper()
 		rels, err := hub.OpenReleases(filepath.Join(data, "releases"))
@@ -20,6 +25,15 @@ func TestReleaseChecksTheSignature(t *testing.T) {
 			t.Fatal(err)
 		}
 		rel, _ := rels.Latest("bonfire-linux-amd64")
+		return rel
+	}
+	latestHolder := func() *hub.Release {
+		t.Helper()
+		rels, err := hub.OpenReleases(filepath.Join(data, "releases"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := rels.Latest("holder-linux-amd64")
 		return rel
 	}
 
@@ -46,5 +60,25 @@ func TestReleaseChecksTheSignature(t *testing.T) {
 	}
 	if rel := latest(); rel == nil || rel.Build != 21 || rel.SumsSig == nil || rel.Sums == nil {
 		t.Fatalf("published %+v", rel)
+	}
+	if rel := latestHolder(); rel == nil || rel.Build != 21 || rel.SumsSig == nil {
+		t.Fatalf("published holder %+v", rel)
+	}
+
+	// An install.sh from before holder distribution downloads only the
+	// bonfire builds: they are published, the holder stays where it was.
+	withoutHolder := t.TempDir()
+	disttest.WriteDist(t, withoutHolder, disttest.Key(t), 22, files)
+	if err := os.Remove(filepath.Join(withoutHolder, "holder-linux-amd64")); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseCmd([]string{"-config", cfg, withoutHolder}); err != nil {
+		t.Fatalf("a dist without its holder: %v", err)
+	}
+	if rel := latest(); rel == nil || rel.Build != 22 {
+		t.Fatalf("published %+v", rel)
+	}
+	if rel := latestHolder(); rel == nil || rel.Build != 21 {
+		t.Fatalf("holder %+v", rel)
 	}
 }

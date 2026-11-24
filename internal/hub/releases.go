@@ -34,6 +34,12 @@ var DaemonPlatforms = []string{
 	"bonfire-darwin-arm64", "bonfire-darwin-amd64", "bonfire-linux-amd64", "bonfire-linux-arm64", "bonfire-windows-amd64",
 }
 
+// HolderPlatforms are bonfire-holder builds. The holder prefix stays distinct
+// from bonfire so firelink versions from before holder distribution ignore it.
+var HolderPlatforms = []string{
+	"holder-darwin-arm64", "holder-darwin-amd64", "holder-linux-amd64", "holder-linux-arm64", "holder-windows-amd64",
+}
+
 // Release is a build published to the hub.
 type Release struct {
 	Platform  string `json:"platform"`
@@ -44,7 +50,7 @@ type Release struct {
 	Size      int64  `json:"size"`
 	SHA256    string `json:"sha256"`
 	Published int64  `json:"published_at_ms"`
-	// A bonfire build's SHA256SUMS as it is and that file's ed25519
+	// A bonfire or holder build's SHA256SUMS as it is and that file's ed25519
 	// signature, which daemons check before running it (docs/deploy.md §8).
 	Sums    []byte `json:"sums,omitempty"`
 	SumsSig []byte `json:"sums_sig,omitempty"`
@@ -60,7 +66,7 @@ var ErrTooLarge = errors.New("package too large")
 // ErrBadRelease is returned for a release with missing or invalid fields.
 var ErrBadRelease = errors.New("bad release")
 
-// ErrUnsigned is returned for a bonfire build without a valid signature
+// ErrUnsigned is returned for a bonfire or holder build without a valid signature
 // (docs/deploy.md §8). It wraps ErrBadRelease.
 var ErrUnsigned = fmt.Errorf("%w: no valid signature", ErrBadRelease)
 
@@ -76,7 +82,9 @@ type Releases struct {
 // OpenReleases opens (and creates) the releases directory, removing
 // uploads a crash left behind.
 func OpenReleases(dir string) (*Releases, error) {
-	for _, p := range append(slices.Clone(AppPlatforms), DaemonPlatforms...) {
+	platforms := append(slices.Clone(AppPlatforms), DaemonPlatforms...)
+	platforms = append(platforms, HolderPlatforms...)
+	for _, p := range platforms {
 		pd := filepath.Join(dir, p)
 		if err := os.MkdirAll(pd, 0o700); err != nil {
 			return nil, err
@@ -90,7 +98,11 @@ func OpenReleases(dir string) (*Releases, error) {
 }
 
 func validPlatform(p string) bool {
-	return slices.Contains(AppPlatforms, p) || slices.Contains(DaemonPlatforms, p)
+	return slices.Contains(AppPlatforms, p) || isSignedPlatform(p)
+}
+
+func isSignedPlatform(p string) bool {
+	return slices.Contains(DaemonPlatforms, p) || slices.Contains(HolderPlatforms, p)
 }
 
 // list returns a platform's releases, newest first.
@@ -176,7 +188,7 @@ func (r *Releases) Package(platform string, build int64) (*Release, *os.File, er
 // platform, build, version, commit and notes. Size, hash and time are
 // the hub's own. Older releases beyond the last few are removed.
 //
-// A bonfire build comes with the SHA256SUMS it is listed in and that
+// A bonfire or holder build comes with the SHA256SUMS it is listed in and that
 // file's signature, from a release key this hub trusts; the hub keeps
 // both beside it for the daemons (docs/deploy.md §8).
 func (r *Releases) Publish(meta Release, pkg io.Reader) (*Release, error) {
@@ -224,7 +236,7 @@ func (r *Releases) publish(meta Release, pkg io.Reader, allowUnsigned bool) (*Re
 		return nil, fmt.Errorf("%w: empty package", ErrBadRelease)
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
-	if !slices.Contains(DaemonPlatforms, meta.Platform) {
+	if !isSignedPlatform(meta.Platform) {
 		meta.Sums, meta.SumsSig = nil, nil
 	} else if err := dist.VerifyFile(meta.Sums, meta.SumsSig, dist.PlatformFile(meta.Platform), sum); err != nil {
 		if !allowUnsigned {

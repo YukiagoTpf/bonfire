@@ -1,6 +1,11 @@
 package runtimetest
 
-import "testing"
+import (
+	"encoding/json"
+	"net/url"
+	"strings"
+	"testing"
+)
 
 func TestScanBytesEncodedAndEscapedPaths(t *testing.T) {
 	cases := []struct {
@@ -66,5 +71,26 @@ func TestScanBytesEncodedAndEscapedPaths(t *testing.T) {
 			}
 			t.Fatalf("expected finding with rule %q, got %+v", tc.wantRule, findings)
 		})
+	}
+}
+
+// Escaping and encoding are undone until nothing changes, not a fixed number of
+// rounds: a path wrapped in JSON six levels deep, then percent-encoded twice, is
+// still caught.
+func TestScanBytesDecodesToFixpoint(t *testing.T) {
+	line := `/Users/realperson/proj`
+	for range 6 {
+		b, err := json.Marshal(map[string]string{"line": line})
+		if err != nil {
+			t.Fatal(err)
+		}
+		line = strings.ReplaceAll(string(b), `/`, `\/`)
+	}
+	line = url.QueryEscape(url.QueryEscape(line))
+	if f := ScanBytes("deep.jsonl", []byte(line+"\n")); len(f) == 0 {
+		t.Fatalf("deeply nested path not flagged: %.120s...", line)
+	}
+	if f := ScanBytes("ok.jsonl", []byte(strings.ReplaceAll(line, "realperson", "me")+"\n")); len(f) != 0 {
+		t.Fatalf("placeholder path flagged: %+v", f)
 	}
 }

@@ -232,6 +232,8 @@ func (p *linkPeer) notify(ctx context.Context, ev *pb.Envelope) {
 }
 
 // handle turns what the hub pushed into what a daemon would report.
+func (p *linkPeer) supportsRuntime() bool { return false }
+
 func (p *linkPeer) handle(ctx context.Context, ev *pb.Envelope) {
 	switch b := ev.Body.(type) {
 	case *pb.Envelope_FleetUpdate:

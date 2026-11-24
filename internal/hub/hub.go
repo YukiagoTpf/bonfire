@@ -473,9 +473,68 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 	}
 	h.rev = got
 	ev := &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}}
+	var legacyEv *pb.Envelope
 	for s := range h.fleet {
+		if ra, ok := s.(runtimeAwareSink); ok && !ra.supportsRuntime() {
+			if legacyEv == nil {
+				legacyEv = &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: filterFleetForLegacy(upd)}}
+			}
+			s.push(legacyEv)
+			continue
+		}
 		s.push(ev)
 	}
+}
+
+type runtimeAwareSink interface {
+	supportsRuntime() bool
+}
+
+// filterFleetForLegacy removes runtime-only oneof variants (FormRequest /
+// FormDecision) before sending a FleetUpdate to a peer that did not negotiate
+// protocol.CapRuntime, preserving the interaction's Title.
+func filterFleetForLegacy(upd *pb.FleetUpdate) *pb.FleetUpdate {
+	if upd == nil || len(upd.Interactions) == 0 {
+		return upd
+	}
+	needsCopy := false
+	for _, ix := range upd.Interactions {
+		if ix.GetForm() != nil || ix.GetResolution().GetForm() != nil {
+			needsCopy = true
+			break
+		}
+	}
+	if !needsCopy {
+		return upd
+	}
+	cp := &pb.FleetUpdate{
+		Rev:          upd.Rev,
+		Full:         upd.Full,
+		Machines:     upd.Machines,
+		Envs:         upd.Envs,
+		Sessions:     upd.Sessions,
+		Interactions: make([]*pb.Interaction, len(upd.Interactions)),
+		Deleted:      upd.Deleted,
+		Personas:     upd.Personas,
+	}
+	for i, ix := range upd.Interactions {
+		if ix.GetForm() == nil && ix.GetResolution().GetForm() == nil {
+			cp.Interactions[i] = ix
+			continue
+		}
+		cix := proto.Clone(ix).(*pb.Interaction)
+		if f := cix.GetForm(); f != nil {
+			if cix.Title == "" {
+				cix.Title = f.GetTitle()
+			}
+			cix.Content = nil
+		}
+		if cix.GetResolution().GetForm() != nil {
+			cix.Resolution = nil
+		}
+		cp.Interactions[i] = cix
+	}
+	return cp
 }
 
 // subscribeFleet sends a snapshot (full, or the changes since rev) and then
@@ -524,6 +583,9 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 		if err != nil {
 			return err
 		}
+	}
+	if ra, ok := s.(runtimeAwareSink); ok && !ra.supportsRuntime() {
+		upd = filterFleetForLegacy(upd)
 	}
 	s.push(&pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}})
 	h.fleet[s] = true

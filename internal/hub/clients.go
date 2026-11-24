@@ -48,10 +48,14 @@ type clientConn struct {
 	// An owner's app that takes HubUpdate events (hub_update.go); set
 	// under the hub's lock.
 	hubUpdates bool
+	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
+	runtime atomic.Bool
 }
 
 // inFront reports whether the app is in the foreground.
 func (c *clientConn) inFront() bool { return c.foreground.Load() }
+
+func (c *clientConn) supportsRuntime() bool { return c.runtime.Load() }
 
 // ServeClient runs a client's connection until it ends.
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
@@ -344,6 +348,43 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_TerminalControl:
 		st, err := h.terminalControl(c, c.dev, b.TerminalControl)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: st}}, err)
+	case *pb.Envelope_ForkSession:
+		if !c.runtime.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "runtime capability not negotiated")
+		}
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not fork sessions")
+		}
+		ref := b.ForkSession.GetSession()
+		reply, err := h.forwardRuntime(ref.GetMachineId(), ref.GetEnvId(), req, startTimeout)
+		if s := reply.GetSessionSummary(); s != nil && s.Ref != nil {
+			s.Ref.MachineId = ref.GetMachineId()
+		}
+		return reply, err
+	case *pb.Envelope_ListImportableSessions:
+		if !c.runtime.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "runtime capability not negotiated")
+		}
+		m := b.ListImportableSessions
+		return h.forwardRuntime(m.GetMachineId(), m.GetEnvId(), req, callTimeout)
+	case *pb.Envelope_SideQuestion:
+		if !c.runtime.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "runtime capability not negotiated")
+		}
+		if !canAnswer(c.dev.Role) {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not ask side questions")
+		}
+		ref := b.SideQuestion.GetSession()
+		return h.forwardRuntime(ref.GetMachineId(), ref.GetEnvId(), req, callTimeout)
+	case *pb.Envelope_ReleaseSession:
+		if !c.runtime.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "runtime capability not negotiated")
+		}
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not release sessions")
+		}
+		ref := b.ReleaseSession.GetSession()
+		return h.forwardRuntime(ref.GetMachineId(), ref.GetEnvId(), req, callTimeout)
 	}
 	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
 }
@@ -363,6 +404,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	h := c.hub
 	h.mu.Lock()
 	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
+	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
 	if canAnswer(c.dev.Role) {
 		h.answerers++
 	}
@@ -374,7 +416,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
-	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs}
+	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime}
 	if h.address() != nil {
 		caps = append(caps, protocol.CapInvites)
 	}
@@ -671,6 +713,26 @@ func (h *Hub) forward(machineID, envID string, req *pb.Envelope, timeout time.Du
 
 func (h *Hub) forwardSession(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope, error) {
 	return h.forward(ref.GetMachineId(), ref.GetEnvId(), req, callTimeout)
+}
+
+// forwardRuntime forwards a 800-range runtime request only to daemons that
+// announced protocol.CapRuntime in DaemonHello.
+func (h *Hub) forwardRuntime(machineID, envID string, req *pb.Envelope, timeout time.Duration) (*pb.Envelope, error) {
+	h.mu.Lock()
+	d := h.daemons[machineID]
+	online := h.envOnlineLocked(machineID, envID)
+	hasRuntime := d != nil && protocol.HasCap(d.caps, protocol.CapRuntime)
+	h.mu.Unlock()
+	if d == nil || !online {
+		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
+	}
+	if !hasRuntime {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "the machine does not support runtime")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out := &pb.Envelope{Body: req.Body}
+	return d.callCtx(ctx, out)
 }
 
 type sentEntry struct {

@@ -190,6 +190,10 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 		h.mu.Unlock()
 		return protocol.Errorf(protocol.CodeExpired, "the question is no longer open")
 	}
+	if res.GetHandBack() != nil && it.ix.Via == pb.InteractionVia_INTERACTION_VIA_RUNTIME {
+		h.mu.Unlock()
+		return protocol.Errorf(protocol.CodeUnsupported, "runtime interactions cannot be handed back")
+	}
 	d := h.daemons[it.machine]
 	if d == nil {
 		h.mu.Unlock()

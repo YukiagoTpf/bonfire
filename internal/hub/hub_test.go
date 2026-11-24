@@ -629,6 +629,159 @@ func TestRuntimeInteractionDoesNotHandBack(t *testing.T) {
 		t.Fatalf("runtime interaction was unexpectedly resolved/handed back: %v", r)
 	default:
 	}
+
+	// Explicit HandBack against a runtime card is rejected with unsupported
+	// and leaves the card PENDING.
+	err := th.resolve(&Device{ID: "d1", Name: "phone"}, &pb.ResolveInteraction{
+		InteractionId: "ix_rt_1",
+		Resolution:    &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}},
+	})
+	if protocol.CodeOf(err) != protocol.CodeUnsupported {
+		t.Fatalf("HandBack on runtime card err = %v, want unsupported", err)
+	}
+	if ix := th.fleet.ix("ix_rt_1"); ix == nil || ix.State != pb.InteractionState_INTERACTION_STATE_PENDING {
+		t.Fatalf("runtime card state changed after rejected HandBack: %v", ix)
+	}
+}
+
+func TestRuntimeCapabilityGating(t *testing.T) {
+	th := newTestHub(t)
+
+	// Connect a legacy daemon (without CapRuntime).
+	dLegacy := th.connect(t)
+	dLegacy.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+		t.Errorf("legacy daemon without CapRuntime received runtime request: %T", req.Body)
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "should not be called")
+	}
+	dLegacy.send(t, sessionsReport(&pb.DaemonSession{
+		SessionId: "claude:s1", Agent: "claude", HostStatus: pb.HostStatus_HOST_STATUS_IDLE,
+	}))
+	waitFor(t, "session", func() bool { return th.fleet.session(th.skey("claude:s1")) != nil })
+
+	// Connect a legacy client (no CapRuntime) and a runtime-capable client.
+	cLegacy, wLegacy := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)
+	if !protocol.HasCap(wLegacy.GetCapabilities(), protocol.CapRuntime) {
+		t.Fatalf("Welcome missing CapRuntime: %v", wLegacy.GetCapabilities())
+	}
+	cRuntime, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, func(h *pb.ClientHello) {
+		h.Capabilities = []string{protocol.CapRuntime}
+	})
+
+	ref := &pb.SessionRef{MachineId: th.dev.ID, EnvId: "native", SessionId: "claude:s1"}
+	runtimeReqs := []*pb.Envelope{
+		{Body: &pb.Envelope_ForkSession{ForkSession: &pb.ForkSession{Session: ref}}},
+		{Body: &pb.Envelope_ListImportableSessions{ListImportableSessions: &pb.ListImportableSessions{MachineId: th.dev.ID, EnvId: "native"}}},
+		{Body: &pb.Envelope_SideQuestion{SideQuestion: &pb.SideQuestion{Session: ref, Question: "hi?"}}},
+		{Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}}},
+	}
+
+	// 1. Legacy client cannot call 800-range requests.
+	for _, req := range runtimeReqs {
+		if _, err := cLegacy.call(t, req); protocol.CodeOf(err) != protocol.CodeUnsupported {
+			t.Errorf("legacy client %T err = %v, want unsupported", req.Body, err)
+		}
+	}
+
+	// 2. Runtime client targeting daemon without CapRuntime gets unsupported (daemon not called).
+	for _, req := range runtimeReqs {
+		if _, err := cRuntime.call(t, req); protocol.CodeOf(err) != protocol.CodeUnsupported {
+			t.Errorf("runtime client -> legacy daemon %T err = %v, want unsupported", req.Body, err)
+		}
+	}
+
+	// 3. Reconnect daemon WITH CapRuntime and verify all 4 requests succeed.
+	dLegacy.disconnect()
+	dRt := th.connectWith(t, func(h *pb.DaemonHello) {
+		h.Capabilities = append(h.Capabilities, protocol.CapRuntime)
+	})
+	if !protocol.HasCap(dRt.welcome.GetCapabilities(), protocol.CapRuntime) {
+		t.Fatalf("DaemonWelcome missing CapRuntime: %v", dRt.welcome.GetCapabilities())
+	}
+	dRt.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+		switch req.Body.(type) {
+		case *pb.Envelope_ForkSession:
+			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
+				Ref: &pb.SessionRef{EnvId: "native", SessionId: "claude:s2"},
+			}}}, nil
+		case *pb.Envelope_ListImportableSessions:
+			return &pb.Envelope{Body: &pb.Envelope_ImportableSessionList{ImportableSessionList: &pb.ImportableSessionList{
+				Sessions: []*pb.ImportableSession{{Agent: "claude", NativeId: "old-1"}},
+			}}}, nil
+		case *pb.Envelope_SideQuestion:
+			return &pb.Envelope{Body: &pb.Envelope_SideQuestionReply{SideQuestionReply: &pb.SideQuestionReply{Answer: "42"}}}, nil
+		case *pb.Envelope_ReleaseSession:
+			return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
+		}
+		return nil, nil
+	}
+
+	if rep, err := cRuntime.call(t, runtimeReqs[0]); err != nil || rep.GetSessionSummary().GetRef().GetMachineId() != th.dev.ID {
+		t.Fatalf("ForkSession = (%v, %v)", rep, err)
+	}
+	if rep, err := cRuntime.call(t, runtimeReqs[1]); err != nil || len(rep.GetImportableSessionList().GetSessions()) != 1 {
+		t.Fatalf("ListImportableSessions = (%v, %v)", rep, err)
+	}
+	if rep, err := cRuntime.call(t, runtimeReqs[2]); err != nil || rep.GetSideQuestionReply().GetAnswer() != "42" {
+		t.Fatalf("SideQuestion = (%v, %v)", rep, err)
+	}
+	if _, err := cRuntime.call(t, runtimeReqs[3]); err != nil {
+		t.Fatalf("ReleaseSession = %v", err)
+	}
+
+	// 4. Form interaction: runtime client gets Form content; legacy client gets
+	// Title only with Content stripped (both live push and initial snapshot).
+	if _, err := cLegacy.call(t, subscribe("fleet", 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	_ = cLegacy.take(t, 1)
+	if _, err := cRuntime.call(t, subscribe("fleet", 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRuntime.take(t, 1)
+
+	dRt.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id:      "ix_form_1",
+			Session: &pb.SessionRef{SessionId: "claude:s1"},
+			Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+			Title:   "Fill deploy details",
+			Content: &pb.Interaction_Form{Form: &pb.FormRequest{
+				Title:      "Deploy form",
+				Message:    "Pick target",
+				SchemaJson: `{"type":"object"}`,
+			}},
+		},
+	}}})
+
+	legacyUpd := cLegacy.take(t, 1)[0].GetFleetUpdate()
+	if len(legacyUpd.GetInteractions()) != 1 {
+		t.Fatalf("legacy client interactions = %v", legacyUpd.GetInteractions())
+	}
+	if lix := legacyUpd.Interactions[0]; lix.GetContent() != nil || lix.GetTitle() != "Fill deploy details" {
+		t.Fatalf("legacy client form card not stripped cleanly: content=%v title=%q", lix.GetContent(), lix.GetTitle())
+	}
+
+	rtUpd := cRuntime.take(t, 1)[0].GetFleetUpdate()
+	if len(rtUpd.GetInteractions()) != 1 || rtUpd.Interactions[0].GetForm().GetSchemaJson() != `{"type":"object"}` {
+		t.Fatalf("runtime client did not receive full Form interaction: %v", rtUpd.GetInteractions())
+	}
+
+	// Late-subscribing legacy client snapshot also strips Form content.
+	cLegacySnap, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)
+	if _, err := cLegacySnap.call(t, subscribe("fleet", 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	snap := cLegacySnap.take(t, 1)[0].GetFleetUpdate()
+	var found *pb.Interaction
+	for _, ix := range snap.GetInteractions() {
+		if ix.Id == "ix_form_1" {
+			found = ix
+		}
+	}
+	if found == nil || found.GetContent() != nil || found.GetTitle() != "Fill deploy details" {
+		t.Fatalf("legacy snapshot form card not stripped: %v", found)
+	}
 }
 
 func TestAnsweredOnComputer(t *testing.T) {

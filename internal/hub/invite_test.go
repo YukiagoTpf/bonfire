@@ -137,9 +137,17 @@ func installServer(t *testing.T, prog []byte) (*appTestServer, string) {
 	}
 	platform := "bonfire-" + runtime.GOOS + "-" + runtime.GOARCH
 	if prog != nil && slices.Contains(DaemonPlatforms, platform) {
-		meta := signed(disttest.Key(t), Release{Platform: platform, Build: 300, Version: "abc1234"}, prog)
+		key := disttest.Key(t)
+		meta := signed(key, Release{Platform: platform, Build: 300, Version: "abc1234"}, prog)
 		if _, err := s.hub.releases.Publish(meta, bytes.NewReader(prog)); err != nil {
 			t.Fatal(err)
+		}
+		holderPlatform := "holder-" + runtime.GOOS + "-" + runtime.GOARCH
+		if slices.Contains(HolderPlatforms, holderPlatform) {
+			holder := signed(key, Release{Platform: holderPlatform, Build: 300, Version: "abc1234"}, prog)
+			if _, err := s.hub.releases.Publish(holder, bytes.NewReader(prog)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	return s, platform
@@ -168,6 +176,11 @@ func TestInstallScriptDoesNotUseTheCode(t *testing.T) {
 		resp, b = s.do(t, "GET", "/v1/install/"+code+"/bonfire/"+platform, "", nil, nil)
 		if resp.StatusCode != http.StatusOK || !bytes.Equal(b, prog) {
 			t.Fatalf("package %d %s", resp.StatusCode, b)
+		}
+		holderPlatform := "holder-" + runtime.GOOS + "-" + runtime.GOARCH
+		resp, b = s.do(t, "GET", "/v1/install/"+code+"/holder/"+holderPlatform, "", nil, nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(b, prog) {
+			t.Fatalf("holder package %d %s", resp.StatusCode, b)
 		}
 	}
 	if resp, _ := s.do(t, "GET", "/v1/install/"+code+"/bonfire/bonfire-plan9-amd64", "", nil, nil); resp.StatusCode != http.StatusNotFound {
@@ -202,7 +215,7 @@ func TestInstallScriptNoBuild(t *testing.T) {
 	s, _ := installServer(t, nil)
 	code, _ := s.hub.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_MACHINE, "my-mac", InviteTTL)
 	_, sh := s.do(t, "GET", "/v1/install/"+code, "", nil, nil)
-	if strings.Contains(string(sh), "build=") || !strings.Contains(string(sh), "this hub has no bonfire build") {
+	if strings.Contains(string(sh), ") build=") || !strings.Contains(string(sh), "this hub has no bonfire build") {
 		t.Fatalf("sh:\n%s", sh)
 	}
 	_, ps := s.do(t, "GET", "/v1/install/"+code+".ps1", "", nil, nil)

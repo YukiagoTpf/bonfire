@@ -1,0 +1,182 @@
+// Package legacymain is internal/dist/dist.go as main has it, frozen: what
+// a firelink from before holder distribution runs to check a dist
+// directory (firelink release, install.sh). Tests open new dist
+// directories with it to prove such a hub still takes them.
+//
+// Source: internal/dist/dist.go at 433bc1c, unchanged through main at
+// f2002fd. Everything below the package clause is that file as it is;
+// do not edit it. shim.go supplies the names it took from sign.go, which
+// holder distribution did not change.
+package legacymain
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Manifest is dist.json.
+type Manifest struct {
+	Version string `json:"version"`
+	Build   int64  `json:"build"`
+	Commit  string `json:"commit"`
+}
+
+// Build is one platform's bonfire in a dist directory.
+type Build struct {
+	// As the hub names it: "bonfire-<os>-<arch>".
+	Platform string
+	Path     string
+}
+
+// Platform is how the hub names bonfire built for an os and arch.
+func Platform(goos, goarch string) string { return "bonfire-" + goos + "-" + goarch }
+
+// Dir is a dist directory, checked.
+type Dir struct {
+	Manifest Manifest
+	Builds   []Build
+	// Sums is SHA256SUMS as it is; Sig its signature, nil when the
+	// directory is unsigned (Open with allowUnsigned).
+	Sums []byte
+	Sig  []byte
+}
+
+// Read checks a dist directory's signature and files, then returns the
+// manifest and the bonfire builds in it.
+func Read(dir string) (*Manifest, []Build, error) {
+	d, err := Open(dir, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &d.Manifest, d.Builds, nil
+}
+
+// Open checks a dist directory: SHA256SUMS.sig against the release keys
+// this build trusts (docs/deploy.md §8), then the files SHA256SUMS lists.
+// dist.json and every bonfire build it lists must be there; the rest (the
+// hub for each architecture, its unit and config example) are checked
+// when they are. With allowUnsigned, a missing or bad signature leaves
+// Sig nil instead of failing: for development only.
+func Open(dir string, allowUnsigned bool) (*Dir, error) {
+	sums, err := os.ReadFile(filepath.Join(dir, SumsFile))
+	if err != nil {
+		return nil, err
+	}
+	sig, err := os.ReadFile(filepath.Join(dir, SigFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if err := VerifySums(sums, sig); err != nil {
+		if !allowUnsigned {
+			return nil, fmt.Errorf("%s: %w", dir, err)
+		}
+		sig = nil
+	}
+	all, err := checkFiles(dir, sums, false)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := all["dist.json"]; !ok {
+		return nil, fmt.Errorf("SHA256SUMS does not list dist.json")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "dist.json"))
+	if err != nil {
+		return nil, err
+	}
+	d := &Dir{Sums: sums, Sig: sig}
+	if err := json.Unmarshal(b, &d.Manifest); err != nil || d.Manifest.Build <= 0 || d.Manifest.Version == "" {
+		return nil, fmt.Errorf("dist.json has no version or build")
+	}
+	for name := range all {
+		p, ok := strings.CutSuffix(name, ".exe")
+		if strings.HasPrefix(p, "bonfire-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
+			d.Builds = append(d.Builds, Build{Platform: p, Path: filepath.Join(dir, name)})
+		}
+	}
+	if len(d.Builds) == 0 {
+		return nil, fmt.Errorf("no bonfire builds in %s", dir)
+	}
+	return d, nil
+}
+
+// checkFiles parses SHA256SUMS and checks the files it lists against it.
+// Unless every file must be there, only dist.json and the bonfire builds
+// must.
+func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) {
+	all, err := ParseSums(sums)
+	if err != nil {
+		return nil, err
+	}
+	for name, want := range all {
+		got, err := FileSHA256(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			switch {
+			case every:
+				return nil, fmt.Errorf("%s is missing", name)
+			case name == "dist.json" || strings.HasPrefix(name, "bonfire-"):
+				return nil, fmt.Errorf("%s is missing; download every bonfire build SHA256SUMS lists, and dist.json", name)
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if got != want {
+			return nil, fmt.Errorf("%s does not match SHA256SUMS", name)
+		}
+	}
+	return all, nil
+}
+
+// FileSHA256 is a file's SHA-256 in hex.
+func FileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// SetGUISubsystem patches a PE image's subsystem field to
+// IMAGE_SUBSYSTEM_WINDOWS_GUI, for a copy the Windows task starts
+// without a console window. The field is at the same offset in PE32 and
+// PE32+ optional headers.
+func SetGUISubsystem(b []byte) error {
+	const (
+		peOffsetAt    = 0x3c
+		coffSize      = 20
+		subsystemAt   = 68
+		subsystemGUI  = 2
+		subsystemCUI  = 3
+		signatureSize = 4
+	)
+	if len(b) < peOffsetAt+4 || string(b[:2]) != "MZ" {
+		return errors.New("not a Windows executable")
+	}
+	pe := int(binary.LittleEndian.Uint32(b[peOffsetAt:]))
+	at := pe + signatureSize + coffSize + subsystemAt
+	if pe < 0 || at+2 > len(b) || string(b[pe:pe+signatureSize]) != "PE\x00\x00" {
+		return errors.New("not a Windows executable")
+	}
+	switch binary.LittleEndian.Uint16(b[at:]) {
+	case subsystemCUI, subsystemGUI:
+	default:
+		return errors.New("unexpected PE subsystem")
+	}
+	binary.LittleEndian.PutUint16(b[at:], subsystemGUI)
+	return nil
+}

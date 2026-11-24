@@ -19,6 +19,8 @@ import (
 	"syscall"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
+	holderprotocol "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 )
 
 func envCmd(args []string) error {
@@ -38,13 +40,27 @@ func envCmd(args []string) error {
 	// stdout carries the protocol; the log goes to stderr, which the
 	// Windows daemon copies into its own.
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	if home, err := daemon.Home(); err == nil {
+		removeOldHolders(home, log)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return daemon.RunEnv(ctx, *id, os.Stdin, os.Stdout, log)
 }
 
+// removeOldHolders removes holder builds for other protocol majors once no
+// holder runs. Inside WSL nothing else does: the distribution has no
+// updater of its own; the Windows daemon copies new holder builds in
+// (daemon.WSLHolderInstallScript) and starts this environment after.
+func removeOldHolders(home string, log *slog.Logger) {
+	if err := holderbin.Cleanup(home, holderprotocol.Version, runtime.GOOS); err != nil {
+		log.Info("old holder builds stay for now", "err", err)
+	}
+}
+
 const wslUsage = `usage:
-  bonfire wsl install [-bin <linux bonfire>] <distro>   copy bonfire into a WSL distribution and follow it
+  bonfire wsl install [-bin <linux bonfire>] [-holder-bin <linux holder>] <distro>
+                                                        copy bonfire and its holder into WSL and follow it
   bonfire wsl remove <distro>                           stop following it
   bonfire wsl list`
 
@@ -90,6 +106,7 @@ func wslCmd(args []string) error {
 func wslInstall(home string, args []string) error {
 	fs := flag.NewFlagSet("wsl install", flag.ContinueOnError)
 	bin := fs.String("bin", "", "the Linux build of bonfire (default: bonfire-linux or bonfire-linux-amd64 next to this program)")
+	holderBin := fs.String("holder-bin", "", "the Linux bonfire-holder build (default: holder-linux or holder-linux-amd64 next to bonfire)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -119,12 +136,33 @@ func wslInstall(home string, args []string) error {
 	cmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", daemon.WSLInstallScript)
 	cmd.Env = append(os.Environ(), "WSL_UTF8=1") // its own warnings in UTF-8
 	cmd.Stdin = f
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := runWSL(cmd); err != nil {
 		return fmt.Errorf("copy into %s: %v: %s", distro, err, bytes.TrimSpace(out))
 	}
-	check := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-lc", "$HOME/.bonfire/bin/bonfire version; command -v herdr || echo 'no herdr'")
+	if *holderBin == "" {
+		*holderBin = holderbin.FindLinuxBeside(*bin)
+	}
+	// The holder is best effort, as in the updater: without it the
+	// distribution is still followed, and the Windows daemon copies the
+	// holder in when it next starts the environment.
+	holderInstalled := false
+	if *holderBin != "" {
+		if err := copyHolderIntoWSL(distro, *holderBin, cmd.Env); err != nil {
+			fmt.Printf("Note: the holder was not copied into %s (%v); the daemon copies it in when it next starts the environment.\n", distro, err)
+		} else {
+			holderInstalled = true
+		}
+	} else {
+		fmt.Println("Note: no Linux bonfire-holder build was found beside bonfire; a later automatic update can install it.")
+	}
+	checkScript := "$HOME/.bonfire/bin/bonfire version"
+	if holderInstalled {
+		checkScript += fmt.Sprintf("; $HOME/.bonfire/bin/bonfire-holder-%d -version", holderprotocol.Version)
+	}
+	checkScript += "; command -v herdr || echo 'no herdr'"
+	check := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-lc", checkScript)
 	check.Env = cmd.Env
-	out, err := check.CombinedOutput()
+	out, err := runWSL(check)
 	if err != nil {
 		return fmt.Errorf("run bonfire in %s: %v: %s", distro, err, bytes.TrimSpace(out))
 	}
@@ -137,5 +175,25 @@ func wslInstall(home string, args []string) error {
 	}
 	fmt.Printf("Following %s as environment %s: while it runs, the daemon serves it within 30 seconds.\n", distro, daemon.WSLEnvID(distro))
 	fmt.Println("A running WSL environment keeps its old version until the daemon restarts.")
+	return nil
+}
+
+// runWSL runs a wsl.exe command and returns its output; tests replace it.
+var runWSL = func(cmd *exec.Cmd) ([]byte, error) { return cmd.CombinedOutput() }
+
+// copyHolderIntoWSL installs the Linux holder at path in a distribution
+// (daemon.WSLHolderInstallScript, which also checks its protocol).
+func copyHolderIntoWSL(distro, path string, env []string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	cmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", daemon.WSLHolderInstallScript())
+	cmd.Env = env
+	cmd.Stdin = f
+	if out, err := runWSL(cmd); err != nil {
+		return fmt.Errorf("%v: %s", err, bytes.TrimSpace(out))
+	}
 	return nil
 }

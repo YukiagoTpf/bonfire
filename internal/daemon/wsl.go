@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
+	holderprotocol "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
@@ -120,16 +122,38 @@ func parseDistros(out []byte) []string {
 const WSLInstallScript = "mkdir -p $HOME/.bonfire/bin && cat > $HOME/.bonfire/bin/bonfire.new && " +
 	"chmod 755 $HOME/.bonfire/bin/bonfire.new && mv -f $HOME/.bonfire/bin/bonfire.new $HOME/.bonfire/bin/bonfire"
 
+// WSLHolderInstallScript installs the Linux holder on its stdin as this
+// daemon's protocol major, once the holder says it speaks that protocol:
+// the Windows daemon cannot run it to check (Updater.fetchLinuxHolder),
+// and one for another major must not take this major's name.
+//
+// Like WSLInstallScript it has no quotes: wsl.exe gets it as one argument
+// through the Windows command line, where double quotes are escaped. The
+// word of a case is not split, and the pattern escapes its space and ')'.
+func WSLHolderInstallScript() string {
+	name := fmt.Sprintf("bonfire-holder-%d", holderprotocol.Version)
+	next := "$HOME/.bonfire/bin/" + name + ".new"
+	return "mkdir -p $HOME/.bonfire/bin && cat > " + next + " && chmod 755 " + next + " && " +
+		"case $(" + next + " -version 2>/dev/null) in " +
+		fmt.Sprintf(`*protocol\ %d\)) mv -f `, holderprotocol.Version) + next + " $HOME/.bonfire/bin/" + name + " ;; " +
+		"*) rm -f " + next + fmt.Sprintf("; echo this holder build does not speak holder protocol %d >&2; exit 1 ;; esac", holderprotocol.Version)
+}
+
 // syncLinux copies the Linux build kept beside this program into a
 // running distribution when its copy differs: an update brought a new one
 // (docs/architecture.md §14.2).
 func (w *Remotes) syncLinux(ctx context.Context, distro string) {
-	src := filepath.Join(w.home, "bin", "bonfire-linux")
+	w.syncLinuxFile(ctx, distro, filepath.Join(w.home, "bin", "bonfire-linux"), "$HOME/.bonfire/bin/bonfire", WSLInstallScript, "bonfire")
+	name := fmt.Sprintf("bonfire-holder-%d", holderprotocol.Version)
+	w.syncLinuxFile(ctx, distro, filepath.Join(w.home, "bin", "holder-linux"), "$HOME/.bonfire/bin/"+name, WSLHolderInstallScript(), "bonfire-holder")
+}
+
+func (w *Remotes) syncLinuxFile(ctx context.Context, distro, src, destination, script, label string) {
 	want, err := dist.FileSHA256(src)
 	if err != nil {
 		return // none kept
 	}
-	sum := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-c", "sha256sum $HOME/.bonfire/bin/bonfire 2>/dev/null | cut -c1-64")
+	sum := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-c", "sha256sum "+destination+" 2>/dev/null | cut -c1-64")
 	sysproc.HideWindow(sum)
 	if out, err := sum.Output(); err == nil && strings.TrimSpace(string(out)) == want {
 		return
@@ -139,15 +163,15 @@ func (w *Remotes) syncLinux(ctx context.Context, distro string) {
 		return
 	}
 	defer f.Close()
-	cp := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-c", WSLInstallScript)
+	cp := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "-e", "sh", "-c", script)
 	cp.Env = append(os.Environ(), "WSL_UTF8=1")
 	cp.Stdin = f
 	sysproc.HideWindow(cp)
 	if out, err := cp.CombinedOutput(); err != nil {
-		w.log.Warn("copying the new bonfire into WSL failed", "distro", distro, "err", err, "out", strings.TrimSpace(string(out)))
+		w.log.Warn("copying the new program into WSL failed", "program", label, "distro", distro, "err", err, "out", strings.TrimSpace(string(out)))
 		return
 	}
-	w.log.Info("copied the new bonfire into WSL", "distro", distro)
+	w.log.Info("copied the new program into WSL", "program", label, "distro", distro)
 }
 
 // spawnWSL starts `bonfire env --stdio` inside a distribution, through a

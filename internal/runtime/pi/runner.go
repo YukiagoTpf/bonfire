@@ -1,0 +1,1423 @@
+package pi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+const (
+	handshakeTimeout = 30 * time.Second
+	callTimeout      = 60 * time.Second
+	abortTimeout     = 90 * time.Second
+	closeTimeout     = 20 * time.Second
+	closeGrace       = 600 * time.Millisecond
+	eventBuffer      = 512
+)
+
+// turnState tracks one Pi turn (one assistant response plus its tool calls).
+// Fields are exported because the struct is serialized into AdapterState so an
+// Attach in the middle of a turn keeps attribution and usage.
+type turnState struct {
+	ID             string              `json:"id"`
+	Trigger        runtime.TurnTrigger `json:"trigger"`
+	AgentInitiated bool                `json:"agent_initiated"`
+	ClientMsgID    string              `json:"client_msg_id"`
+	Prompt         string              `json:"prompt"`
+	TriggerMsgID   string              `json:"trigger_msg_id"`
+	AssistantItem  string              `json:"assistant_item"`
+	AssistantCount int                 `json:"assistant_count"`
+	UserEmitted    bool                `json:"user_emitted"`
+	InTokens       uint64              `json:"in_tokens"`
+	CachedTokens   uint64              `json:"cached_tokens"`
+	CacheWrite     uint64              `json:"cache_write"`
+	OutTokens      uint64              `json:"out_tokens"`
+	ReasonTokens   uint64              `json:"reason_tokens"`
+	ContextTokens  uint64              `json:"context_tokens"`
+	CostUSD        float64             `json:"cost_usd"`
+	CostFromProv   bool                `json:"cost_from_provider"`
+	StopReason     string              `json:"stop_reason"`
+	ErrMessage     string              `json:"err_message"`
+	ToolSnapshot   map[string]string   `json:"tool_snapshot,omitempty"`
+}
+
+// pendingPrompt is one client message accepted but not yet reflected by a turn.
+type pendingPrompt struct {
+	ID          string           `json:"id"`
+	ClientMsgID string           `json:"client_msg_id"`
+	Text        string           `json:"text"`
+	When        runtime.TurnWhen `json:"when"`
+	StartedTurn bool             `json:"started_turn"`
+}
+
+// openInteraction is one live extension dialog awaiting a user answer.
+type openInteraction struct {
+	id       string
+	nativeID string
+	kind     string // select | confirm | input | editor
+	dialog   runtime.DialogReq
+}
+
+// adapterState is the Attach checkpoint stored in RunnerState.AdapterState.
+type adapterState struct {
+	Version      int                `json:"version"`
+	Ref          runtime.SessionRef `json:"ref"`
+	HistoryID    string             `json:"history_id"`
+	EventSeq     uint64             `json:"event_seq"`
+	CmdID        int                `json:"cmd_id"`
+	LocalID      int                `json:"local_id"`
+	TurnOrdinal  int                `json:"turn_ordinal"`
+	Title        string             `json:"title"`
+	Model        *modelInfo         `json:"model,omitempty"`
+	Effort       string             `json:"effort"`
+	ContextWin   uint64             `json:"context_window"`
+	RunActive    bool               `json:"run_active"`
+	AwaitingTurn bool               `json:"awaiting_turn"`
+	Turn         *turnState         `json:"turn,omitempty"`
+	Pending      []pendingPrompt    `json:"pending,omitempty"`
+	Queue        []queuedItem       `json:"queue,omitempty"`
+	Interactions []openInteraction  `json:"interactions,omitempty"`
+	PendingLine  string             `json:"pending_line,omitempty"`
+}
+
+// queuedItem is one message Pi holds in its steering or follow-up queue.
+type queuedItem struct {
+	ID   string           `json:"id"`
+	When runtime.TurnWhen `json:"when"`
+	Text string           `json:"text"`
+}
+
+// Runner implements runtime.Runner for one Pi process.
+type Runner struct {
+	adapter  *Adapter
+	host     runtime.Host
+	tr       runtime.Transport
+	holderID string
+
+	events   chan runtime.Event
+	readDone chan struct{}
+
+	writeMu  sync.Mutex
+	sendMu   sync.Mutex // serializes event sequence assignment and delivery
+	closeOne sync.Once
+
+	mu           sync.Mutex
+	nextCmdID    int
+	nextLocalID  int
+	pendingCalls map[string]chan responseMsg
+	lineBuf      []byte
+	lastSeq      uint64
+	skipThrough  uint64
+	closed       bool
+	exitForced   bool
+	exitCode     int
+	exitErr      string
+	stderrRing   []string
+
+	ref           runtime.SessionRef
+	historyID     string
+	title         string
+	model         *modelInfo
+	effort        string
+	contextWindow uint64
+
+	runActive     bool
+	awaitingStart bool
+	turn          *turnState
+	turnOrdinal   int
+	pending       []pendingPrompt
+	queue         []queuedItem
+	awaitingClear bool
+	openTools     map[string]bool
+	interactions  map[string]*openInteraction
+	ixOrder       []string
+
+	eventSeq uint64
+}
+
+func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID string, req runtime.OpenReq) *Runner {
+	r := &Runner{
+		adapter:      a,
+		host:         host,
+		tr:           tr,
+		holderID:     holderID,
+		events:       make(chan runtime.Event, eventBuffer),
+		readDone:     make(chan struct{}),
+		pendingCalls: map[string]chan responseMsg{},
+		interactions: map[string]*openInteraction{},
+		openTools:    map[string]bool{},
+	}
+	if req.ResumeNativeID != "" {
+		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
+	}
+	return r
+}
+
+// restoreRunner rebuilds a Runner from a persisted checkpoint (Adapter.Attach).
+func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state runtime.RunnerState) (*Runner, error) {
+	r := &Runner{
+		adapter:      a,
+		host:         host,
+		tr:           tr,
+		holderID:     state.HolderID,
+		events:       make(chan runtime.Event, eventBuffer),
+		readDone:     make(chan struct{}),
+		pendingCalls: map[string]chan responseMsg{},
+		interactions: map[string]*openInteraction{},
+		openTools:    map[string]bool{},
+		ref:          state.Ref,
+		historyID:    state.HistoryID,
+		lastSeq:      state.LastSeq,
+		skipThrough:  state.LastSeq,
+	}
+	if len(state.AdapterState) == 0 {
+		return nil, fmt.Errorf("pi: attach without adapter state: %w", runtime.ErrSessionClosed)
+	}
+	var st adapterState
+	if err := json.Unmarshal(state.AdapterState, &st); err != nil {
+		return nil, fmt.Errorf("pi: decode adapter state: %w", err)
+	}
+	r.eventSeq = st.EventSeq
+	r.nextCmdID = st.CmdID
+	r.nextLocalID = st.LocalID
+	r.turnOrdinal = st.TurnOrdinal
+	r.title = st.Title
+	r.model = st.Model
+	r.effort = st.Effort
+	r.contextWindow = st.ContextWin
+	r.runActive = st.RunActive
+	r.awaitingStart = st.AwaitingTurn
+	r.turn = st.Turn
+	r.pending = st.Pending
+	r.queue = st.Queue
+	if st.Ref.NativeID != "" {
+		r.ref = st.Ref
+	}
+	if st.HistoryID != "" {
+		r.historyID = st.HistoryID
+	}
+	if st.PendingLine != "" {
+		r.lineBuf = []byte(st.PendingLine)
+	}
+	for i := range st.Interactions {
+		ix := st.Interactions[i]
+		r.interactions[ix.id] = &ix
+		r.ixOrder = append(r.ixOrder, ix.id)
+	}
+	go r.readLoop()
+	return r, nil
+}
+
+// ---------------------------------------------------------------- interface
+
+func (r *Runner) Ref() runtime.SessionRef {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ref
+}
+
+func (r *Runner) HolderID() string { return r.holderID }
+
+func (r *Runner) Caps() runtime.Caps { return r.adapter.Caps() }
+
+func (r *Runner) Events() <-chan runtime.Event { return r.events }
+
+// State snapshots everything Attach needs. LastSeq is the highest frame seq
+// whose bytes were turned into events.
+func (r *Runner) State() runtime.RunnerState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := adapterState{
+		Version:      1,
+		Ref:          r.ref,
+		HistoryID:    r.historyID,
+		EventSeq:     r.eventSeq,
+		CmdID:        r.nextCmdID,
+		LocalID:      r.nextLocalID,
+		TurnOrdinal:  r.turnOrdinal,
+		Title:        r.title,
+		Model:        r.model,
+		Effort:       r.effort,
+		ContextWin:   r.contextWindow,
+		RunActive:    r.runActive,
+		AwaitingTurn: r.awaitingStart,
+		Turn:         r.turn,
+		Pending:      append([]pendingPrompt(nil), r.pending...),
+		Queue:        append([]queuedItem(nil), r.queue...),
+		PendingLine:  string(r.lineBuf),
+	}
+	for _, id := range r.ixOrder {
+		if ix, ok := r.interactions[id]; ok {
+			st.Interactions = append(st.Interactions, *ix)
+		}
+	}
+	raw, _ := json.Marshal(st)
+	return runtime.RunnerState{
+		Version:      2,
+		Ref:          r.ref,
+		HolderID:     r.holderID,
+		LastSeq:      r.lastSeq,
+		HistoryID:    r.historyID,
+		AdapterState: raw,
+	}
+}
+
+// ---------------------------------------------------------------- read loop
+
+func (r *Runner) readLoop() {
+	defer close(r.readDone)
+	defer r.closeOne.Do(func() {
+		// Closing under sendMu guarantees no emitter is mid-send.
+		r.sendMu.Lock()
+		r.mu.Lock()
+		r.closed = true
+		r.mu.Unlock()
+		close(r.events)
+		r.sendMu.Unlock()
+	})
+
+	for frame := range r.tr.Frames() {
+		r.handleFrame(frame)
+	}
+}
+
+func (r *Runner) handleFrame(f runtime.Frame) {
+	r.mu.Lock()
+	if f.Seq <= r.skipThrough {
+		r.mu.Unlock()
+		return
+	}
+	if f.Seq > r.lastSeq {
+		r.lastSeq = f.Seq
+	}
+	r.mu.Unlock()
+
+	switch f.Stream {
+	case runtime.StreamStdout:
+		r.consumeStdout(f.Data)
+	case runtime.StreamStderr:
+		r.appendStderr(string(f.Data))
+	case runtime.StreamExit:
+		var payload runtime.ExitPayload
+		if len(f.Data) > 0 {
+			_ = json.Unmarshal(f.Data, &payload)
+		}
+		r.handleExit(payload)
+	}
+}
+
+func (r *Runner) consumeStdout(data []byte) {
+	r.mu.Lock()
+	buf := append(r.lineBuf, data...)
+	r.mu.Unlock()
+
+	for {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := bytes.TrimSuffix(buf[:i], []byte("\r"))
+		buf = buf[i+1:]
+		if len(bytes.TrimSpace(line)) > 0 {
+			r.handleLine(line)
+		}
+	}
+	r.mu.Lock()
+	r.lineBuf = append([]byte(nil), buf...)
+	r.mu.Unlock()
+}
+
+func (r *Runner) appendStderr(s string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		r.stderrRing = append(r.stderrRing, line)
+		if len(r.stderrRing) > 50 {
+			r.stderrRing = r.stderrRing[len(r.stderrRing)-50:]
+		}
+	}
+}
+
+// waitStderr waits briefly for stderr output: a Pi startup failure (for example
+// an extension that fails to load) is reported as plain text, not as a record.
+func (r *Runner) waitStderr(d time.Duration) string {
+	deadline := time.After(d)
+	for {
+		if tail := r.stderrTail(); tail != "" {
+			return tail
+		}
+		select {
+		case <-r.readDone:
+			return r.stderrTail()
+		case <-deadline:
+			return r.stderrTail()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (r *Runner) stderrTail() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.stderrRing, "\n")
+}
+
+// handleLine dispatches one complete stdout record.
+func (r *Runner) handleLine(line []byte) {
+	rec, err := decodeLine(line)
+	if err != nil {
+		r.emitRaw("pi:unparsed", string(line), line)
+		return
+	}
+	if rec.typ() == "response" {
+		if !r.deliverResponse(line) {
+			r.handleStrayResponse(rec)
+		}
+		return
+	}
+	r.handleRecord(rec, line)
+}
+
+// deliverResponse routes a command response to its caller.
+func (r *Runner) deliverResponse(line []byte) bool {
+	var resp responseMsg
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return false
+	}
+	r.mu.Lock()
+	ch, ok := r.pendingCalls[resp.ID]
+	if ok {
+		delete(r.pendingCalls, resp.ID)
+	}
+	r.mu.Unlock()
+	if !ok {
+		return false
+	}
+	ch <- resp
+	return true
+}
+
+// handleStrayResponse surfaces agent-side protocol complaints (a parse failure
+// carries no request id, so it never reaches a pending call).
+func (r *Runner) handleStrayResponse(rec record) {
+	if rec.str("command") == "parse" && !rec.boolean("success") {
+		r.emitNotice("warning", "Pi could not parse a command: "+rec.str("error"), true)
+	}
+}
+
+func (r *Runner) handleExit(payload runtime.ExitPayload) {
+	reason := runtime.CloseCrashed
+	switch {
+	case payload.ExitCode == 0:
+		reason = runtime.CloseNormal
+	case payload.Error == "killed":
+		reason = runtime.CloseKilled
+	}
+	r.mu.Lock()
+	// A Close(true) request marks the exit as intentional.
+	if r.exitForced {
+		reason = runtime.CloseKilled
+	}
+	r.exitCode = payload.ExitCode
+	if payload.Error != "" && r.exitErr == "" {
+		r.exitErr = payload.Error
+	}
+	if tail := strings.Join(r.stderrRing, "\n"); tail != "" && r.exitErr == "" && reason != runtime.CloseNormal {
+		r.exitErr = tail
+	}
+	r.runActive = false
+	r.awaitingStart = false
+	turn := r.turn
+	r.turn = nil
+	r.mu.Unlock()
+
+	if turn != nil {
+		r.settleTurn(turn, runtime.TurnInterrupted, &runtime.APIError{Kind: "network", Message: "pi exited before the turn finished", GaveUp: true})
+	} else {
+		r.settleOpenTools()
+	}
+	r.closeInteractions(runtime.IxSessionGone)
+	r.mu.Lock()
+	errText := r.exitErr
+	r.mu.Unlock()
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.SessionClosedEvent{
+			EventMeta: m,
+			Reason:    reason,
+			ExitCode:  payload.ExitCode,
+			Err:       errText,
+		}
+	})
+}
+
+// ---------------------------------------------------------------- commands
+
+// call writes one command and waits for its response.
+func (r *Runner) call(ctx context.Context, typ string, args map[string]any, timeout time.Duration) (json.RawMessage, error) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, runtime.ErrSessionClosed
+	}
+	r.nextCmdID++
+	id := fmt.Sprintf("bonfire-%d", r.nextCmdID)
+	ch := make(chan responseMsg, 1)
+	r.pendingCalls[id] = ch
+	r.mu.Unlock()
+
+	payload, err := command(id, typ, args)
+	if err != nil {
+		return nil, err
+	}
+	r.writeMu.Lock()
+	err = r.tr.Write(ctx, payload)
+	r.writeMu.Unlock()
+	if err != nil {
+		r.mu.Lock()
+		delete(r.pendingCalls, id)
+		r.mu.Unlock()
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		if r.isClosed() {
+			return nil, runtime.ErrSessionClosed
+		}
+		return nil, fmt.Errorf("pi: write %s: %w", typ, err)
+	}
+	if timeout <= 0 {
+		timeout = callTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case resp := <-ch:
+		if !resp.Success {
+			return nil, fmt.Errorf("pi: %s: %s", typ, resp.Error)
+		}
+		return resp.Data, nil
+	case <-r.readDone:
+		return nil, fmt.Errorf("pi: %s: %w (%s)", typ, runtime.ErrSessionClosed, r.stderrTail())
+	case <-ctx.Done():
+		r.mu.Lock()
+		delete(r.pendingCalls, id)
+		r.mu.Unlock()
+		return nil, ctx.Err()
+	case <-timer.C:
+		r.mu.Lock()
+		delete(r.pendingCalls, id)
+		r.mu.Unlock()
+		return nil, fmt.Errorf("pi: %s timed out after %s", typ, timeout)
+	}
+}
+
+func (r *Runner) isClosed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closed
+}
+
+// handshake performs the synthetic handshake: Pi sends nothing on start, so the
+// first command doubles as the readiness probe.
+func (r *Runner) handshake(ctx context.Context) error {
+	go r.readLoop()
+	data, err := r.call(ctx, cmdGetState, nil, handshakeTimeout)
+	if err != nil {
+		// Startup failures arrive as plain-text stderr, so give the reader a
+		// moment to collect it before reporting.
+		if tail := r.waitStderr(300 * time.Millisecond); tail != "" {
+			return fmt.Errorf("pi: handshake failed: %w; stderr: %s", err, tail)
+		}
+		return fmt.Errorf("pi: handshake failed: %w", err)
+	}
+	var st stateData
+	if err := json.Unmarshal(data, &st); err != nil {
+		return fmt.Errorf("pi: decode get_state: %w", err)
+	}
+	r.applyState(st)
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.SessionBoundEvent{EventMeta: m, Ref: r.Ref(), HistoryID: r.historyID}
+	})
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		meta := r.snapshotMeta()
+		meta.EventMeta = m
+		return meta
+	})
+	return nil
+}
+
+// applyState stores the parts of get_state Bonfire tracks.
+func (r *Runner) applyState(st stateData) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st.SessionID != "" {
+		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: st.SessionID}
+	}
+	if st.SessionFile != "" {
+		r.historyID = st.SessionFile
+	}
+	if st.SessionName != "" {
+		r.title = st.SessionName
+	}
+	if st.Model != nil {
+		r.model = st.Model
+		r.contextWindow = st.Model.ContextWindow
+	}
+	if st.ThinkingLevel != "" {
+		r.effort = st.ThinkingLevel
+	}
+	r.runActive = st.IsStreaming
+	r.awaitingStart = st.IsStreaming
+}
+
+// snapshotMeta builds the current session metadata event payload.
+func (r *Runner) snapshotMeta() runtime.SessionMetaEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ev := runtime.SessionMetaEvent{Title: r.title, Effort: r.effort, ContextWindow: r.contextWindow}
+	if r.model != nil {
+		ev.Model = r.model.qualID()
+		ev.Efforts = r.model.efforts()
+	}
+	return ev
+}
+
+// ---------------------------------------------------------------- emits
+
+func (r *Runner) emit(build func(meta runtime.EventMeta) runtime.Event) {
+	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.eventSeq++
+	meta := runtime.EventMeta{Seq: r.eventSeq, At: r.host.Now()}
+	r.mu.Unlock()
+	r.events <- build(meta)
+}
+
+func isTerminal(ev runtime.Event) bool {
+	_, ok := ev.(runtime.SessionClosedEvent)
+	return ok
+}
+
+// emitMetaPatch emits a SessionMetaEvent that starts from the current session
+// snapshot and applies mutate, so an update to one field never blanks another.
+func (r *Runner) emitMetaPatch(mutate func(*runtime.SessionMetaEvent)) {
+	ev := r.snapshotMeta()
+	mutate(&ev)
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		ev.EventMeta = m
+		return ev
+	})
+}
+
+func (r *Runner) emitNotice(kind, text string, isErr bool) {
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.NoticeEvent{EventMeta: m, NoticeKind: kind, Text: text, IsError: isErr}
+	})
+}
+
+func (r *Runner) emitRaw(rawType, summary string, payload []byte) {
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		ev := runtime.NewRawEvent(m, rawType, summary, payload)
+		return ev
+	})
+}
+
+// emitRawNoise reports an explicitly known-noise record (never visible).
+func (r *Runner) emitRawNoise(rawType string, payload []byte) {
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		ev := runtime.NewRawEvent(m, rawType, "", payload)
+		ev.Visible = false
+		return ev
+	})
+}
+
+// ---------------------------------------------------------------- event mapping
+
+// knownNoise lists wire records that carry no conversation state worth showing:
+// extension UI chrome and Pi-internal bookkeeping.
+var knownNoise = map[string]bool{
+	"pi:entry_appended":  true,
+	"pi:setStatus":       true,
+	"pi:setWidget":       true,
+	"pi:setTitle":        true,
+	"pi:set_editor_text": true,
+	"pi:session_closed":  true,
+}
+
+// handleRecord maps one agent record onto canonical events.
+func (r *Runner) handleRecord(rec record, raw []byte) {
+	switch rec.typ() {
+	case evtAgentStart:
+		r.mu.Lock()
+		r.runActive = true
+		open := r.turn == nil
+		r.mu.Unlock()
+		if open {
+			r.openTurn(runtime.TriggerContinuation)
+		}
+	case evtTurnStart:
+		r.openTurn(runtime.TriggerContinuation)
+	case evtTurnEnd:
+		r.closeTurn(r.recMessage(rec))
+	case evtAgentEnd:
+		// Low-level run boundary; retries and queued turns may still follow.
+	case evtAgentSettled:
+		r.settleAgent(rec.boolean("aborted"))
+	case evtMessageStart:
+		r.startMessage(r.recMessage(rec))
+	case evtMessageUpdate:
+		r.updateMessage(rec)
+	case evtMessageEnd:
+		r.endMessage(r.recMessage(rec))
+	case evtToolStart:
+		r.toolStarted(rec)
+	case evtToolUpdate:
+		r.toolUpdated(rec)
+	case evtToolEnd:
+		r.toolCompleted(rec)
+	case evtQueueUpdate:
+		r.queueChanged(rec.strings("steering"), rec.strings("followUp"))
+	case evtSessionInfo:
+		name := rec.str("name")
+		r.mu.Lock()
+		r.title = name
+		r.mu.Unlock()
+		r.emitMetaPatch(func(ev *runtime.SessionMetaEvent) { ev.Title = name })
+	case evtThinkingLevel:
+		level := rec.str("level")
+		r.mu.Lock()
+		r.effort = level
+		r.mu.Unlock()
+		r.emitMetaPatch(func(ev *runtime.SessionMetaEvent) { ev.Effort = level })
+	case evtCompactionStart:
+		r.compactionStart(rec)
+	case evtCompactionEnd:
+		r.compactionEnd(rec)
+	case evtAutoRetryStart:
+		r.autoRetry(rec, true)
+	case evtAutoRetryEnd:
+		r.autoRetry(rec, false)
+	case evtExtensionError:
+		r.emitNotice("extension", fmt.Sprintf("extension error in %s: %s", rec.str("event"), rec.str("error")), true)
+	case evtExtensionUI:
+		r.extensionUI(rec)
+	case cmdBashUpdate:
+		r.bashUpdate(rec)
+	case evtEntryAppended:
+		r.emitRawNoise("pi:entry_appended", raw)
+	default:
+		if knownNoise["pi:"+rec.typ()] {
+			r.emitRawNoise("pi:"+rec.typ(), raw)
+			return
+		}
+		r.emitRaw("pi:"+rec.typ(), "", raw)
+	}
+}
+
+// recMessage decodes the "message" member of a record.
+func (r *Runner) recMessage(rec record) *piMessage {
+	raw, ok := rec["message"]
+	if !ok {
+		return nil
+	}
+	msg, err := decodeMessage(raw)
+	if err != nil {
+		return nil
+	}
+	return msg
+}
+
+// openTurn starts a turn if none is open, claiming the pending prompt it belongs to.
+func (r *Runner) openTurn(fallback runtime.TurnTrigger) {
+	r.mu.Lock()
+	if r.turn != nil {
+		r.mu.Unlock()
+		return
+	}
+	r.turnOrdinal++
+	t := &turnState{ID: fmt.Sprintf("t%d", r.turnOrdinal)}
+	trigger := fallback
+	var prompt, clientMsgID, msgID string
+	agentInitiated := true
+	switch {
+	case len(r.pending) > 0 && r.pending[0].When == runtime.WhenNowIfIdle && !r.pending[0].StartedTurn:
+		p := r.pending[0]
+		p.StartedTurn = true
+		r.pending[0] = p
+		prompt, clientMsgID, msgID = p.Text, p.ClientMsgID, p.ID
+		trigger = runtime.TriggerUser
+		agentInitiated = false
+		r.pending = r.pending[1:]
+	case len(r.pending) > 0 && r.pending[0].When == runtime.WhenAfterTurn && !r.pending[0].StartedTurn:
+		p := r.pending[0]
+		prompt, clientMsgID, msgID = p.Text, p.ClientMsgID, p.ID
+		trigger = runtime.TriggerQueuedMessage
+		r.pending = r.pending[1:]
+	case len(r.queue) > 0:
+		// A follow-up Pi queued itself (extension or restored session) opens this turn.
+		item := r.queue[0]
+		r.queue = r.queue[1:]
+		prompt, msgID = item.Text, item.ID
+		trigger = runtime.TriggerQueuedMessage
+	}
+	t.Trigger = trigger
+	t.AgentInitiated = agentInitiated
+	t.Prompt = prompt
+	t.ClientMsgID = clientMsgID
+	t.TriggerMsgID = msgID
+	r.turn = t
+	r.awaitingStart = false
+	r.mu.Unlock()
+
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.TurnStartedEvent{
+			EventMeta:        m,
+			Trigger:          t.Trigger,
+			AgentInitiated:   t.AgentInitiated,
+			TriggerMessageID: t.TriggerMsgID,
+			ClientMsgID:      t.ClientMsgID,
+			Prompt:           t.Prompt,
+			NativeAnchor:     t.ID,
+		}
+	})
+}
+
+// closeTurn ends the open turn using its final assistant message.
+func (r *Runner) closeTurn(msg *piMessage) {
+	r.mu.Lock()
+	t := r.turn
+	r.mu.Unlock()
+	if t == nil {
+		return
+	}
+	if msg != nil {
+		t.StopReason = msg.StopReason
+		t.ErrMessage = msg.ErrorMessage
+	}
+	switch t.StopReason {
+	case "aborted":
+		r.settleTurn(t, runtime.TurnInterrupted, nil)
+	case "error":
+		r.settleTurn(t, runtime.TurnFailed, classifyAPIError(t.ErrMessage))
+	default:
+		r.settleTurn(t, runtime.TurnCompleted, nil)
+	}
+}
+
+// settleAgent handles agent_settled: the run is over and nothing automatic follows.
+func (r *Runner) settleAgent(aborted bool) {
+	r.mu.Lock()
+	t := r.turn
+	pendingStart := r.awaitingStart && len(r.pending) > 0
+	r.runActive = false
+	r.awaitingStart = false
+	synthetic := false
+	if t == nil && aborted && pendingStart {
+		// A prompt was accepted but the turn never started before the abort.
+		r.turnOrdinal++
+		p := r.pending[0]
+		r.pending = r.pending[1:]
+		t = &turnState{
+			ID:          fmt.Sprintf("t%d", r.turnOrdinal),
+			Trigger:     runtime.TriggerUser,
+			ClientMsgID: p.ClientMsgID,
+			Prompt:      p.Text,
+		}
+		r.turn = t
+		synthetic = true
+	}
+	r.mu.Unlock()
+
+	if t == nil {
+		return
+	}
+	if synthetic {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.TurnStartedEvent{
+				EventMeta:    m,
+				Trigger:      t.Trigger,
+				ClientMsgID:  t.ClientMsgID,
+				Prompt:       t.Prompt,
+				NativeAnchor: t.ID,
+			}
+		})
+	}
+	status := runtime.TurnCompleted
+	if aborted {
+		status = runtime.TurnInterrupted
+	}
+	r.settleTurn(t, status, nil)
+}
+
+// settleOpenTools closes tools that never reported a result (crash, early exit).
+func (r *Runner) settleOpenTools() {
+	r.mu.Lock()
+	ids := make([]string, 0, len(r.openTools))
+	for id := range r.openTools {
+		ids = append(ids, id)
+		delete(r.openTools, id)
+	}
+	r.mu.Unlock()
+	for _, id := range ids {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.ToolCompletedEvent{
+				EventMeta: m,
+				ToolUseID: id,
+				IsError:   true,
+				Output:    "tool result missing: the session ended first",
+			}
+		})
+	}
+}
+
+// settleTurn emits any remaining items, settles its tools, and ends the turn.
+func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *runtime.APIError) {
+	openTools := map[string]bool{}
+	r.mu.Lock()
+	if r.turn != nil && r.turn.ID == t.ID {
+		r.turn = nil
+	}
+	for id := range r.openTools {
+		openTools[id] = true
+		delete(r.openTools, id)
+	}
+	retained := make([]string, 0, len(r.ixOrder))
+	for _, id := range r.ixOrder {
+		retained = append(retained, id)
+	}
+	ctxTokens := t.ContextTokens
+	ctxWindow := r.contextWindow
+	r.mu.Unlock()
+
+	for id := range openTools {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.ToolCompletedEvent{
+				EventMeta: m,
+				ToolUseID: id,
+				IsError:   true,
+				Output:    "tool result missing: the turn ended first",
+			}
+		})
+	}
+
+	usage := &runtime.TurnUsage{
+		InputTokens:       t.InTokens,
+		CachedInputTokens: t.CachedTokens,
+		CacheWriteTokens:  t.CacheWrite,
+		OutputTokens:      t.OutTokens,
+		ReasoningTokens:   t.ReasonTokens,
+		ContextTokens:     ctxTokens,
+		ContextWindow:     ctxWindow,
+		CostUSD:           t.CostUSD,
+		CostFromProvider:  t.CostFromProv,
+	}
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.TurnEndedEvent{
+			EventMeta:              m,
+			Status:                 status,
+			Error:                  apiErr,
+			Usage:                  usage,
+			RetainedInteractionIDs: retained,
+		}
+	})
+}
+
+// startMessage handles message_start.
+func (r *Runner) startMessage(msg *piMessage) {
+	if msg == nil || msg.Role != "assistant" {
+		return
+	}
+	r.mu.Lock()
+	t := r.turn
+	if t == nil {
+		r.mu.Unlock()
+		return
+	}
+	t.AssistantCount++
+	t.AssistantItem = fmt.Sprintf("%s-a%d", t.ID, t.AssistantCount)
+	r.mu.Unlock()
+}
+
+// updateMessage streams deltas for the running assistant response.
+func (r *Runner) updateMessage(rec record) {
+	inner := rec.sub("assistantMessageEvent")
+	if inner == nil {
+		return
+	}
+	r.mu.Lock()
+	t := r.turn
+	var itemID string
+	if t != nil {
+		itemID = t.AssistantItem
+	}
+	r.mu.Unlock()
+	if t == nil || itemID == "" {
+		return
+	}
+	switch inner.str("type") {
+	case "text_delta":
+		delta := inner.str("delta")
+		if delta == "" {
+			return
+		}
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.TextDeltaEvent{EventMeta: m, ItemID: itemID, Delta: delta}
+		})
+	case "thinking_delta":
+		delta := inner.str("delta")
+		if delta == "" {
+			return
+		}
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.ThinkingDeltaEvent{EventMeta: m, ItemID: itemID + "-think", Delta: delta}
+		})
+	}
+}
+
+// endMessage finalizes one message.
+func (r *Runner) endMessage(msg *piMessage) {
+	if msg == nil {
+		return
+	}
+	switch msg.Role {
+	case "system":
+		// Internal system prompt snapshot; never a conversation item.
+		return
+	case "user":
+		r.userMessage(msg)
+	case "assistant":
+		r.assistantMessage(msg)
+	case "toolResult":
+		// tool_execution_end already reported the result.
+	case "bashExecution":
+		r.bashMessage(msg)
+	}
+}
+
+func (r *Runner) userMessage(msg *piMessage) {
+	text := msg.text()
+	r.mu.Lock()
+	t := r.turn
+	interjection := true
+	clientMsgID := ""
+	if t != nil && !t.UserEmitted && t.Prompt != "" && strings.TrimSpace(text) == strings.TrimSpace(t.Prompt) {
+		interjection = false
+		clientMsgID = t.ClientMsgID
+		t.UserEmitted = true
+	}
+	itemID := ""
+	if t != nil {
+		itemID = fmt.Sprintf("%s-u%d", t.ID, 1)
+	}
+	r.mu.Unlock()
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.MessageEvent{
+			EventMeta:    m,
+			ItemID:       itemID,
+			Role:         runtime.RoleUser,
+			Text:         text,
+			ClientMsgID:  clientMsgID,
+			Interjection: interjection,
+		}
+	})
+}
+
+func (r *Runner) assistantMessage(msg *piMessage) {
+	r.mu.Lock()
+	t := r.turn
+	var itemID string
+	if t != nil {
+		itemID = t.AssistantItem
+		if itemID == "" {
+			t.AssistantCount++
+			t.AssistantItem = fmt.Sprintf("%s-a%d", t.ID, t.AssistantCount)
+			itemID = t.AssistantItem
+		}
+		t.StopReason = msg.StopReason
+		t.ErrMessage = msg.ErrorMessage
+		t.addUsage(msg.Usage)
+	}
+	r.mu.Unlock()
+	if t == nil {
+		return
+	}
+
+	if think := msg.thinking(); think != "" {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.ThinkingEvent{EventMeta: m, ItemID: itemID + "-think", Text: think}
+		})
+	}
+	if text := msg.text(); text != "" {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.MessageEvent{EventMeta: m, ItemID: itemID, Role: runtime.RoleAssistant, Text: text}
+		})
+	}
+}
+
+func (r *Runner) bashMessage(msg *piMessage) {
+	id := fmt.Sprintf("bash-%d", msg.Timestamp)
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.ToolStartedEvent{
+			EventMeta: m,
+			ToolUseID: id,
+			ToolName:  "bash",
+			ToolKind:  runtime.ToolRun,
+			Summary:   msg.Command,
+			InputJSON: msg.Command,
+		}
+	})
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.ToolCompletedEvent{
+			EventMeta: m,
+			ToolUseID: id,
+			Output:    msg.Output,
+			ExitCode:  msg.ExitCode,
+		}
+	})
+}
+
+// addUsage accumulates one assistant message's usage into the turn totals.
+func (t *turnState) addUsage(u *piUsage) {
+	if u == nil {
+		return
+	}
+	t.InTokens += u.Input
+	t.CachedTokens += u.CacheRead
+	t.CacheWrite += u.CacheWrite
+	t.OutTokens += u.Output
+	t.ReasonTokens += u.Reasoning
+	if u.TotalTokens > 0 {
+		t.ContextTokens = u.TotalTokens
+	}
+	if u.Cost != nil {
+		t.CostUSD += u.Cost.Total
+		t.CostFromProv = u.Cost.TotalFromProvider
+	}
+}
+
+// ---------------------------------------------------------------- tools
+
+type toolInfo struct {
+	kind    runtime.ToolKind
+	summary string
+	path    string
+}
+
+// describeTool classifies a Pi tool call from its name and arguments.
+func describeTool(name string, args map[string]any) toolInfo {
+	path := ""
+	for _, key := range []string{"path", "file_path", "filePath", "notebook_path"} {
+		if v, ok := args[key].(string); ok && v != "" {
+			path = v
+			break
+		}
+	}
+	summary := ""
+	if cmd, ok := args["command"].(string); ok && cmd != "" {
+		summary = cmd
+	} else if path != "" {
+		summary = path
+	}
+	var kind runtime.ToolKind
+	switch name {
+	case "read":
+		kind = runtime.ToolRead
+	case "write", "edit":
+		kind = runtime.ToolEdit
+	case "bash":
+		kind = runtime.ToolRun
+	case "grep", "find", "ls":
+		kind = runtime.ToolSearch
+	case "web_search", "web_fetch":
+		kind = runtime.ToolWeb
+	case "task", "agent":
+		kind = runtime.ToolAgent
+	default:
+		kind = runtime.ToolOther
+	}
+	return toolInfo{kind: kind, summary: summary, path: path}
+}
+
+// toolStarted is the argument-map variant used by history conversion.
+func toolStarted(name string, rawArgs json.RawMessage) toolInfo {
+	args := map[string]any{}
+	if len(rawArgs) > 0 {
+		_ = json.Unmarshal(rawArgs, &args)
+	}
+	return describeTool(name, args)
+}
+
+func toolInputJSON(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	return string(raw)
+}
+
+func (r *Runner) toolStarted(rec record) {
+	toolUseID := rec.str("toolCallId")
+	name := rec.str("toolName")
+	args := rec.sub("args")
+	info := describeTool(name, args)
+	argsJSON := ""
+	if len(args) > 0 {
+		if b, err := json.Marshal(map[string]any(args)); err == nil {
+			argsJSON = string(b)
+		}
+	}
+	r.mu.Lock()
+	r.openTools[toolUseID] = true
+	if t := r.turn; t != nil {
+		if t.ToolSnapshot == nil {
+			t.ToolSnapshot = map[string]string{}
+		}
+	}
+	r.mu.Unlock()
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.ToolStartedEvent{
+			EventMeta: m,
+			ToolUseID: toolUseID,
+			ToolName:  name,
+			ToolKind:  info.kind,
+			Summary:   info.summary,
+			InputJSON: argsJSON,
+			FilePath:  info.path,
+		}
+	})
+}
+
+// toolUpdated forwards a partial result. Pi's partialResult is the latest
+// snapshot rather than a delta, so a growing snapshot becomes a tool-output
+// delta and anything else becomes a title/summary update.
+func (r *Runner) toolUpdated(rec record) {
+	toolUseID := rec.str("toolCallId")
+	partial := rec.sub("partialResult")
+	text := toolResultText(partial)
+	if text == "" {
+		return
+	}
+	r.mu.Lock()
+	t := r.turn
+	var prev string
+	if t != nil {
+		if t.ToolSnapshot == nil {
+			t.ToolSnapshot = map[string]string{}
+		}
+		prev = t.ToolSnapshot[toolUseID]
+		t.ToolSnapshot[toolUseID] = text
+	}
+	r.mu.Unlock()
+	if strings.HasPrefix(text, prev) && len(text) > len(prev) {
+		delta := text[len(prev):]
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.ToolOutputDeltaEvent{EventMeta: m, ToolUseID: toolUseID, Stream: runtime.StreamStdout, Delta: delta}
+		})
+		return
+	}
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.ToolUpdatedEvent{EventMeta: m, ToolUseID: toolUseID, Summary: firstLine(text)}
+	})
+}
+
+func (r *Runner) toolCompleted(rec record) {
+	toolUseID := rec.str("toolCallId")
+	result := rec.sub("result")
+	output := toolResultText(result)
+	exitCode := exitCodeOf(result)
+	r.mu.Lock()
+	delete(r.openTools, toolUseID)
+	if t := r.turn; t != nil {
+		delete(t.ToolSnapshot, toolUseID)
+	}
+	r.mu.Unlock()
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.ToolCompletedEvent{
+			EventMeta: m,
+			ToolUseID: toolUseID,
+			Output:    output,
+			IsError:   rec.boolean("isError"),
+			ExitCode:  exitCode,
+		}
+	})
+}
+
+// toolResultText flattens a Pi tool result/partialResult into text.
+func toolResultText(result record) string {
+	if result == nil {
+		return ""
+	}
+	content, ok := result["content"].([]any)
+	if !ok {
+		if s, ok := result["output"].(string); ok {
+			return s
+		}
+		return ""
+	}
+	var b strings.Builder
+	for _, item := range content {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, ok := m["text"].(string); ok {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(t)
+		}
+	}
+	return b.String()
+}
+
+func exitCodeOf(result record) *int {
+	if result == nil {
+		return nil
+	}
+	if v, ok := result["exitCode"]; ok {
+		if f, ok := v.(json.Number); ok {
+			if n, err := f.Int64(); err == nil {
+				code := int(n)
+				return &code
+			}
+		}
+		if f, ok := v.(float64); ok {
+			code := int(f)
+			return &code
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- compaction and retries
+
+func (r *Runner) compactionStart(rec record) {
+	r.emitMetaPatch(func(ev *runtime.SessionMetaEvent) {
+		yes := true
+		ev.Compacting = &yes
+	})
+}
+
+func (r *Runner) compactionEnd(rec record) {
+	r.emitMetaPatch(func(ev *runtime.SessionMetaEvent) {
+		no := false
+		ev.Compacting = &no
+	})
+	result := rec.sub("result")
+	comp := &runtime.Compaction{}
+	if rec.str("reason") == "manual" {
+		comp.Manual = true
+	}
+	if result != nil {
+		if v, ok := result.num("tokensBefore"); ok {
+			comp.TokensBefore = v
+		}
+		if v, ok := result.num("estimatedTokensAfter"); ok {
+			comp.TokensAfter = v
+		}
+	}
+	errMsg := rec.str("errorMessage")
+	if rec.boolean("aborted") {
+		errMsg = "compaction aborted"
+	}
+	comp.Error = errMsg
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.NoticeEvent{
+			EventMeta:  m,
+			NoticeKind: "compacted",
+			Text:       firstLine(errMsg),
+			IsError:    errMsg != "",
+			Compaction: comp,
+		}
+	})
+}
+
+func (r *Runner) autoRetry(rec record, started bool) {
+	msg := rec.str("errorMessage")
+	if !started {
+		msg = rec.str("finalError")
+	}
+	if msg == "" {
+		if started {
+			msg = "retrying the request"
+		} else {
+			msg = "retry finished"
+		}
+	}
+	apiErr := &runtime.APIError{
+		Kind:      classifyErrorKind(msg),
+		Temporary: started || rec.boolean("success"),
+		GaveUp:    !started && !rec.boolean("success"),
+		Message:   msg,
+	}
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.NoticeEvent{
+			EventMeta:  m,
+			NoticeKind: "api_error",
+			Text:       msg,
+			IsError:    true,
+			APIError:   apiErr,
+		}
+	})
+}
+
+var errorKinds = []struct {
+	kind    string
+	needles []string
+}{
+	{"auth", []string{"api key", "unauthorized", "401", "not logged in"}},
+	{"billing", []string{"quota", "billing", "insufficient"}},
+	{"rate_limit", []string{"rate limit", "429"}},
+	{"overloaded", []string{"overloaded", "529"}},
+	{"context", []string{"context length", "too many tokens", "context window"}},
+	{"network", []string{"connection", "network", "econn", "timeout", "bad port", "socket"}},
+	{"server", []string{"500", "502", "503", "server error"}},
+}
+
+func classifyErrorKind(msg string) string {
+	lower := strings.ToLower(msg)
+	for _, k := range errorKinds {
+		for _, needle := range k.needles {
+			if strings.Contains(lower, needle) {
+				return k.kind
+			}
+		}
+	}
+	return "other"
+}
+
+func classifyAPIError(msg string) *runtime.APIError {
+	if msg == "" {
+		msg = "the model request failed"
+	}
+	return &runtime.APIError{Kind: classifyErrorKind(msg), Message: msg, GaveUp: true}
+}
+
+// ---------------------------------------------------------------- bash
+
+func (r *Runner) bashUpdate(rec record) {
+	delta := rec.str("delta")
+	if delta == "" {
+		return
+	}
+	id := rec.str("id")
+	if id == "" {
+		id = "bash"
+	}
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.ToolOutputDeltaEvent{EventMeta: m, ToolUseID: id, Stream: runtime.StreamStdout, Delta: delta}
+	})
+}

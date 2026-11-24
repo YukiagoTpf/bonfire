@@ -112,6 +112,8 @@ type fakeHolderManager struct {
 	mu      sync.Mutex
 	seq     int
 	holders map[string]*fakeHolderEntry
+	cleaned []string
+	scanErr error
 	onSpawn func(entry *fakeHolderEntry)
 }
 
@@ -170,6 +172,9 @@ func (m *fakeHolderManager) Connect(_ context.Context, holderID string, lastAckS
 func (m *fakeHolderManager) Scan(_ context.Context) ([]runtimeenv.SurvivingHolder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.scanErr != nil {
+		return nil, m.scanErr
+	}
 	var out []runtimeenv.SurvivingHolder
 	for _, h := range m.holders {
 		if h.alive || h.completedUnacked {
@@ -182,6 +187,20 @@ func (m *fakeHolderManager) Scan(_ context.Context) ([]runtimeenv.SurvivingHolde
 		}
 	}
 	return out, nil
+}
+
+func (m *fakeHolderManager) Cleanup(_ context.Context, holderID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cleaned = append(m.cleaned, holderID)
+	delete(m.holders, holderID)
+	return nil
+}
+
+func (m *fakeHolderManager) wasCleaned(holderID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Contains(m.cleaned, holderID)
 }
 
 func (m *fakeHolderManager) get(holderID string) *fakeHolderEntry {
@@ -269,18 +288,26 @@ type fakeAdapter struct {
 	caps       runtime.Caps
 	probeRes   runtime.ProbeResult
 
-	mu              sync.Mutex
-	openCount       int
-	attachCount     int
-	sendCount       int
-	lastOpenReq     runtime.OpenReq
-	lastSendInput   runtime.TurnInput
-	lastResolution  runtime.Resolution
-	canIdle         bool
-	canIdleReason   string
-	reconfigRestart bool
-	sendErr         error
-	activeRunner    *fakeRunner
+	mu                   sync.Mutex
+	openCount            int
+	attachCount          int
+	sendCount            int
+	sendInputs           []runtime.TurnInput
+	lastOpenReq          runtime.OpenReq
+	lastSendInput        runtime.TurnInput
+	lastResolution       runtime.Resolution
+	canIdle              bool
+	canIdleReason        string
+	reconfigRestart      bool
+	sendErr              error
+	firstSendDisposition runtime.SendDisposition
+	openErr              error
+	overrideOpenRef      *runtime.SessionRef
+	interruptUnconfirmed bool
+	hangGracefulClose    bool
+	hangImportAttach     bool
+	readHistoryEvents    []runtime.Event
+	activeRunner         *fakeRunner
 }
 
 func newFakeAdapter(kind runtime.Kind) *fakeAdapter {
@@ -354,10 +381,20 @@ func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.S
 	if !a.caps.ReadNativeHistory {
 		return nil, runtime.ErrUnsupported
 	}
-	return &runtime.HistoryBatch{HistoryID: historyID}, nil
+	a.mu.Lock()
+	evs := slices.Clone(a.readHistoryEvents)
+	a.mu.Unlock()
+	return &runtime.HistoryBatch{HistoryID: historyID, Events: evs}, nil
 }
 
 func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	a.mu.Lock()
+	if err := a.openErr; err != nil {
+		a.mu.Unlock()
+		return nil, err
+	}
+	a.mu.Unlock()
+
 	res, err := host.Spawn(ctx, req.SessionKey, runtime.LaunchSpec{
 		Argv: req.Launcher.Command,
 		Cwd:  req.Cwd,
@@ -369,19 +406,21 @@ func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.O
 	a.mu.Lock()
 	a.openCount++
 	a.lastOpenReq = req
-	nativeID := req.ResumeNativeID
-	if nativeID == "" {
-		nativeID = fmt.Sprintf("sess-%d", a.openCount)
+	ref := runtime.SessionRef{Agent: a.kind, NativeID: req.ResumeNativeID}
+	if a.overrideOpenRef != nil {
+		ref = *a.overrideOpenRef
+	} else if ref.NativeID == "" {
+		ref.NativeID = fmt.Sprintf("sess-%d", a.openCount)
 	}
 	r := newFakeRunner(a, host, res.Transport, runtime.RunnerState{
 		Version:   1,
-		Ref:       runtime.SessionRef{Agent: a.kind, NativeID: nativeID},
+		Ref:       ref,
 		HolderID:  res.HolderID,
 		Launcher:  req.Launcher,
 		Cwd:       req.Cwd,
 		Options:   req.Options,
 		HistoryID: "hist-1",
-	})
+	}, false, false)
 	a.activeRunner = r
 	a.mu.Unlock()
 	return r, nil
@@ -390,10 +429,15 @@ func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.O
 func (a *fakeAdapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transport, state runtime.RunnerState) (runtime.Runner, error) {
 	a.mu.Lock()
 	a.attachCount++
-	r := newFakeRunner(a, host, tr, state)
+	hang := a.hangImportAttach
+	r := newFakeRunner(a, host, tr, state, true, hang)
 	a.activeRunner = r
 	a.mu.Unlock()
 	return r, nil
+}
+
+type fakeAdapterState struct {
+	OpenIx map[string]runtime.InteractionOpenedEvent `json:"open_ix,omitempty"`
 }
 
 type fakeRunner struct {
@@ -407,17 +451,28 @@ type fakeRunner struct {
 	evSeq       uint64
 	closingIdle bool
 	closed      bool
-	openIx      map[string]bool
+	attached    bool
+	hangForever bool
+	openIx      map[string]runtime.InteractionOpenedEvent
 }
 
-func newFakeRunner(ad *fakeAdapter, host runtime.Host, tr runtime.Transport, state runtime.RunnerState) *fakeRunner {
+func newFakeRunner(ad *fakeAdapter, host runtime.Host, tr runtime.Transport, state runtime.RunnerState, attached, hangForever bool) *fakeRunner {
+	openIx := map[string]runtime.InteractionOpenedEvent{}
+	if len(state.AdapterState) > 0 {
+		var as fakeAdapterState
+		if json.Unmarshal(state.AdapterState, &as) == nil && len(as.OpenIx) > 0 {
+			openIx = as.OpenIx
+		}
+	}
 	r := &fakeRunner{
-		ad:     ad,
-		host:   host,
-		tr:     tr,
-		events: make(chan runtime.Event, 256),
-		state:  state,
-		openIx: map[string]bool{},
+		ad:          ad,
+		host:        host,
+		tr:          tr,
+		events:      make(chan runtime.Event, 256),
+		state:       state,
+		attached:    attached,
+		hangForever: hangForever,
+		openIx:      openIx,
 	}
 	go r.readLoop()
 	return r
@@ -425,6 +480,24 @@ func newFakeRunner(ad *fakeAdapter, host runtime.Host, tr runtime.Transport, sta
 
 func (r *fakeRunner) emit(ev runtime.Event) {
 	r.events <- ev
+}
+
+func (r *fakeRunner) snapshotStateLocked() runtime.RunnerState {
+	st := r.state
+	if len(r.openIx) > 0 {
+		b, _ := json.Marshal(fakeAdapterState{OpenIx: r.openIx})
+		st.AdapterState = b
+	} else {
+		st.AdapterState = nil
+	}
+	return st
+}
+
+func (r *fakeRunner) emitCheckpoint() {
+	r.mu.Lock()
+	st := r.snapshotStateLocked()
+	r.mu.Unlock()
+	r.emit(runtime.CheckpointEvent{EventMeta: r.nextMeta(st.ActiveTurnID), State: st})
 }
 
 func (r *fakeRunner) nextMeta(turnID string) runtime.EventMeta {
@@ -437,6 +510,32 @@ func (r *fakeRunner) nextMeta(turnID string) runtime.EventMeta {
 
 func (r *fakeRunner) readLoop() {
 	defer close(r.events)
+
+	// Per A2: on Attach, re-emit persisted pending interactions with the same deterministic ID.
+	if r.attached {
+		r.mu.Lock()
+		hang := r.hangForever
+		pending := make([]runtime.InteractionOpenedEvent, 0, len(r.openIx))
+		for _, ev := range r.openIx {
+			pending = append(pending, ev)
+		}
+		r.mu.Unlock()
+		if hang {
+			// Wait only until transport detaches (simulates wedged adapter on import).
+			for range r.tr.Frames() {
+			}
+			// Remain hung briefly until caller stops waiting, then exit cleanly.
+			time.Sleep(250 * time.Millisecond)
+			return
+		}
+		for _, ev := range pending {
+			r.emit(ev)
+		}
+	} else {
+		// Per A1: emit initial checkpoint on Open startup.
+		r.emitCheckpoint()
+	}
+
 	for frame := range r.tr.Frames() {
 		r.mu.Lock()
 		if frame.Seq <= r.state.LastSeq {
@@ -451,6 +550,8 @@ func (r *fakeRunner) readLoop() {
 			idle := r.closingIdle
 			r.closed = true
 			r.mu.Unlock()
+			// Per A1: emit final checkpoint covering StreamExit BEFORE SessionClosedEvent.
+			r.emitCheckpoint()
 			reason := runtime.CloseNormal
 			if idle {
 				reason = runtime.CloseIdleReleased
@@ -459,6 +560,10 @@ func (r *fakeRunner) readLoop() {
 			return
 		}
 		if frame.Stream != runtime.StreamStdout {
+			r.mu.Lock()
+			r.state.LastSeq = frame.Seq
+			r.mu.Unlock()
+			r.emitCheckpoint()
 			continue
 		}
 		sc := bufio.NewScanner(bytes.NewReader(frame.Data))
@@ -473,26 +578,23 @@ func (r *fakeRunner) readLoop() {
 			}
 			r.handleWire(frame.Seq, m)
 		}
+		// Per A1: advance LastSeq after emitting all events for this frame,
+		// emit CheckpointEvent, and NEVER call r.tr.Ack!
 		r.mu.Lock()
 		r.state.LastSeq = frame.Seq
 		r.mu.Unlock()
-		_ = r.tr.Ack(frame.Seq)
+		r.emitCheckpoint()
 	}
-	// Detached (Frames closed without StreamExit).
+	// Detached (Frames closed without StreamExit): per A1 emit CloseDetached
+	// without synthetic failure settlements.
 	r.mu.Lock()
-	idle := r.closingIdle
 	r.closed = true
 	r.mu.Unlock()
-	reason := runtime.CloseNormal
-	if idle {
-		reason = runtime.CloseIdleReleased
-	}
-	r.emit(runtime.SessionClosedEvent{EventMeta: r.nextMeta(""), Reason: reason})
+	r.emit(runtime.SessionClosedEvent{EventMeta: r.nextMeta(""), Reason: runtime.CloseDetached})
 }
 
 func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 	r.mu.Lock()
-	r.state.LastSeq = frameSeq
 	sid := r.state.Ref.SessionID()
 	holderID := r.state.HolderID
 	r.mu.Unlock()
@@ -533,10 +635,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 		r.emit(runtime.MessageEvent{EventMeta: meta, Role: role, Text: m.Text})
 	case "perm_req":
 		ixID := runtime.InteractionID(sid, holderID, m.NativeKey)
-		r.mu.Lock()
-		r.openIx[ixID] = true
-		r.mu.Unlock()
-		r.emit(runtime.InteractionOpenedEvent{
+		ixEv := runtime.InteractionOpenedEvent{
 			EventMeta:       meta,
 			ID:              ixID,
 			NativeRequestID: m.NativeKey,
@@ -553,7 +652,11 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 					{ID: "opt-deny", Label: "Deny", Kind: runtime.PermDenyOnce},
 				},
 			},
-		})
+		}
+		r.mu.Lock()
+		r.openIx[ixID] = ixEv
+		r.mu.Unlock()
+		r.emit(ixEv)
 	case "turn_end":
 		r.mu.Lock()
 		r.state.ActiveTurnID = ""
@@ -627,7 +730,7 @@ func (r *fakeRunner) Caps() runtime.Caps { return r.ad.Caps() }
 func (r *fakeRunner) State() runtime.RunnerState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.state
+	return r.snapshotStateLocked()
 }
 
 func (r *fakeRunner) Events() <-chan runtime.Event { return r.events }
@@ -635,6 +738,10 @@ func (r *fakeRunner) Events() <-chan runtime.Event { return r.events }
 func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
 	r.ad.mu.Lock()
 	err := r.ad.sendErr
+	firstDisp := r.ad.firstSendDisposition
+	if firstDisp != "" {
+		r.ad.firstSendDisposition = ""
+	}
 	r.ad.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -642,12 +749,21 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	if !r.ad.Caps().SupportsWhen(in.EffectiveWhen()) {
 		return nil, runtime.ErrUnsupported
 	}
+	if firstDisp == runtime.DispositionNotThisTurn {
+		r.ad.mu.Lock()
+		r.ad.sendCount++
+		r.ad.sendInputs = append(r.ad.sendInputs, in)
+		r.ad.lastSendInput = in
+		r.ad.mu.Unlock()
+		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
+	}
 	b, _ := json.Marshal(map[string]any{"type": "send", "text": in.Text, "when": in.EffectiveWhen(), "client_msg_id": in.ClientMsgID})
 	if err := r.tr.Write(ctx, append(b, '\n')); err != nil {
 		return nil, err
 	}
 	r.ad.mu.Lock()
 	r.ad.sendCount++
+	r.ad.sendInputs = append(r.ad.sendInputs, in)
 	r.ad.lastSendInput = in
 	r.ad.mu.Unlock()
 	return &runtime.SendResult{MessageID: "msg-1", Disposition: runtime.DispositionStarted}, nil
@@ -658,12 +774,15 @@ func (r *fakeRunner) QueueAction(_ context.Context, _ runtime.QueueActionReq) (*
 }
 
 func (r *fakeRunner) Interrupt(_ context.Context) (*runtime.InterruptResult, error) {
-	return &runtime.InterruptResult{}, nil
+	r.ad.mu.Lock()
+	unconf := r.ad.interruptUnconfirmed
+	r.ad.mu.Unlock()
+	return &runtime.InterruptResult{Unconfirmed: unconf}, nil
 }
 
 func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runtime.Resolution) error {
 	r.mu.Lock()
-	open := r.openIx[interactionID]
+	_, open := r.openIx[interactionID]
 	if !open {
 		r.mu.Unlock()
 		return runtime.ErrInteractionExpired
@@ -684,6 +803,7 @@ func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runt
 		ID:        interactionID,
 		Reason:    runtime.IxResolved,
 	})
+	r.emitCheckpoint()
 	return nil
 }
 
@@ -724,6 +844,13 @@ func (r *fakeRunner) CanIdleRelease() (bool, string) {
 }
 
 func (r *fakeRunner) Close(ctx context.Context, force bool) error {
+	r.ad.mu.Lock()
+	hangGrace := r.ad.hangGracefulClose
+	r.ad.mu.Unlock()
+	if !force && hangGrace {
+		// Simulate an agent that ignores graceful Close(false) and never exits.
+		return nil
+	}
 	r.mu.Lock()
 	r.closingIdle = !force
 	r.mu.Unlock()
@@ -1135,7 +1262,49 @@ func TestEndToEndLifecycle(t *testing.T) {
 	})
 }
 
-// --- 2. H4 Durability: RunnerState + LastSeq MUST be on disk BEFORE Ack(seq) ---
+// --- 2. H4 & B1 Durability: CheckpointEvent-driven Persist BEFORE Ack (incl. buffered-channel race) ---
+
+type gatingUplink struct {
+	*recordingUplink
+	gateMu    sync.Mutex
+	gateMatch func(*pb.Envelope) bool
+	hit       chan struct{}
+	release   chan struct{}
+}
+
+func (g *gatingUplink) Notify(ctx context.Context, ev *pb.Envelope) error {
+	if err := g.recordingUplink.Notify(ctx, ev); err != nil {
+		return err
+	}
+	g.gateMu.Lock()
+	fn := g.gateMatch
+	g.gateMu.Unlock()
+	if fn != nil && fn(ev) {
+		g.gateMu.Lock()
+		g.gateMatch = nil
+		g.gateMu.Unlock()
+		close(g.hit)
+		<-g.release
+	}
+	return nil
+}
+
+func readSingleSessionRecord(t *testing.T, stateDir string) runtimeenv.SessionRecord {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected 1 session record in %s, got %v (err=%v)", stateDir, matches, err)
+	}
+	b, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec runtimeenv.SessionRecord
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
 
 func TestH4PersistBeforeAck(t *testing.T) {
 	ctx := context.Background()
@@ -1176,10 +1345,11 @@ func TestH4PersistBeforeAck(t *testing.T) {
 	}
 
 	env, err := runtimeenv.New(runtimeenv.Config{
-		HomeDir:  tmp,
-		StateDir: stateDir,
-		Holders:  holders,
-		Adapters: []runtime.Adapter{ad},
+		HomeDir:         tmp,
+		StateDir:        stateDir,
+		Holders:         holders,
+		Adapters:        []runtime.Adapter{ad},
+		PersistInterval: 5 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1187,9 +1357,22 @@ func TestH4PersistBeforeAck(t *testing.T) {
 	if err := env.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer env.Shutdown(ctx)
 
-	up := newRecordingUplink()
+	up := &gatingUplink{
+		recordingUplink: newRecordingUplink(),
+		hit:             make(chan struct{}),
+		release:         make(chan struct{}),
+	}
+	// Pause consumeEvents inside Notify right when TurnStarted (frame 1) is delivered,
+	// BEFORE CheckpointEvent(1) or frames 2..4 are consumed.
+	up.gateMatch = func(ev *pb.Envelope) bool {
+		for _, it := range ev.GetItemsReport().GetItems() {
+			if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER {
+				return true
+			}
+		}
+		return false
+	}
 	if err := env.Attach(ctx, up, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1200,10 +1383,46 @@ func TestH4PersistBeforeAck(t *testing.T) {
 	}
 
 	h := holders.latest()
-	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "ping"})
-	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "pong"})
-	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
+	// Push frame 1 (turn_start) and wait until consumeEvents is blocked inside up.Notify.
+	seq1 := pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "ping"})
+	select {
+	case <-up.hit:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for consumeEvents to hit gate on turn_start")
+	}
 
+	// While consumeEvents is paused at frame 1, push frames 2..4 so the adapter reads
+	// them all into the buffered runner.Events() channel and advances runner.State().LastSeq to seq4!
+	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "buffered-msg-1"})
+	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "buffered-msg-2"})
+	seq4 := pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
+
+	// Wait until runner.State().LastSeq has jumped ahead to seq4 while consumeEvents is still gated at seq1.
+	deadlineAhead := time.After(3 * time.Second)
+	for {
+		ad.mu.Lock()
+		r := ad.activeRunner
+		ad.mu.Unlock()
+		if r.State().LastSeq >= seq4 {
+			break
+		}
+		select {
+		case <-deadlineAhead:
+			t.Fatalf("runner.State().LastSeq never reached %d", seq4)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+
+	// B1 assertion: even though runner.State().LastSeq == seq4, disk LastSeq and AckedSeq
+	// MUST still be < seq1 (0) because CheckpointEvent(seq1) hasn't been processed yet!
+	recPaused := readSingleSessionRecord(t, stateDir)
+	if recPaused.State.LastSeq >= seq1 || h.tr.AckedSeq() >= seq1 {
+		t.Fatalf("B1 violated: runner jumped ahead to %d and caused premature persist=%d / ack=%d while consumeEvents paused at %d",
+			seq4, recPaused.State.LastSeq, h.tr.AckedSeq(), seq1)
+	}
+
+	// Release gate -> Shutdown (Detach first -> drain remaining buffered events -> persist final CheckpointEvent).
+	close(up.release)
 	up.waitFor(t, "turn done", func(evs []*pb.Envelope) bool {
 		for _, ev := range evs {
 			for _, it := range ev.GetItemsReport().GetItems() {
@@ -1215,24 +1434,36 @@ func TestH4PersistBeforeAck(t *testing.T) {
 		return false
 	})
 
-	// Wait briefly for post-event CommitAck.
-	deadline := time.After(2 * time.Second)
+	// Wait for TurnEnded CheckpointEvent to persist and Ack seq4.
+	deadline := time.After(3 * time.Second)
 	for {
 		ackMu.Lock()
-		n := len(acksSeen)
 		v := violation
+		var maxAck uint64
+		for _, a := range acksSeen {
+			if a > maxAck {
+				maxAck = a
+			}
+		}
 		ackMu.Unlock()
 		if v != nil {
 			t.Fatal(v)
 		}
-		if n > 0 {
+		if maxAck >= seq4 {
 			break
 		}
 		select {
 		case <-deadline:
-			t.Fatal("expected at least one Ack call after persisting RunnerState")
+			t.Fatalf("expected Ack >= %d after CheckpointEvent persistence, got %d", seq4, maxAck)
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+
+	// Verify adapter never called Transport.Ack directly (only runtimeenv CommitAck via ackSpyTransport).
+	env.Shutdown(ctx)
+	recFinal := readSingleSessionRecord(t, stateDir)
+	if recFinal.State.LastSeq != seq4 {
+		t.Fatalf("final persisted LastSeq = %d, want %d", recFinal.State.LastSeq, seq4)
 	}
 }
 
@@ -1844,16 +2075,17 @@ func TestRuntime800RangeInteractionsAndRunOnce(t *testing.T) {
 
 	// Form interaction.
 	formID := runtime.InteractionID(forkSID, r.HolderID(), "form-1")
-	r.mu.Lock()
-	r.openIx[formID] = true
-	r.mu.Unlock()
-	r.emit(runtime.InteractionOpenedEvent{
+	formEv := runtime.InteractionOpenedEvent{
 		EventMeta: r.nextMeta("t1"),
 		ID:        formID,
 		Kind:      runtime.InteractionForm,
 		Title:     "Config Form",
 		Form:      &runtime.FormReq{Title: "Config", Message: "Fill fields", RequestedSchema: json.RawMessage(`{"type":"object"}`)},
-	})
+	}
+	r.mu.Lock()
+	r.openIx[formID] = formEv
+	r.mu.Unlock()
+	r.emit(formEv)
 	up.waitFor(t, "form opened", func(evs []*pb.Envelope) bool {
 		for _, ev := range evs {
 			if io := ev.GetInteractionOpened(); io != nil && io.GetInteraction().GetId() == formID {
@@ -1881,16 +2113,17 @@ func TestRuntime800RangeInteractionsAndRunOnce(t *testing.T) {
 
 	// Plan 3-state interaction (abandon).
 	planID := runtime.InteractionID(forkSID, r.HolderID(), "plan-1")
-	r.mu.Lock()
-	r.openIx[planID] = true
-	r.mu.Unlock()
-	r.emit(runtime.InteractionOpenedEvent{
+	planEv := runtime.InteractionOpenedEvent{
 		EventMeta: r.nextMeta("t1"),
 		ID:        planID,
 		Kind:      runtime.InteractionPlan,
 		Title:     "Review Plan",
 		Plan:      &runtime.PlanReview{Markdown: "# Plan", AllowModeSwitch: false},
-	})
+	}
+	r.mu.Lock()
+	r.openIx[planID] = planEv
+	r.mu.Unlock()
+	r.emit(planEv)
 	up.waitFor(t, "plan opened", func(evs []*pb.Envelope) bool {
 		for _, ev := range evs {
 			if io := ev.GetInteractionOpened(); io != nil && io.GetInteraction().GetId() == planID {

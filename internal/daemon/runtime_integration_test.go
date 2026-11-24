@@ -82,12 +82,12 @@ description = "Custom Claude"
 
 func TestTeamAuthRuntimeTokenAndSpoofRejection(t *testing.T) {
 	r := newTeamRig(t)
-	r.act.runtimeCaller = func(tok string) (string, string, bool) {
+	r.act.SetRuntimeCaller(func(tok string) (string, string, bool) {
 		if tok == "rt-secret-token" {
 			return "runtime", "claude:rt-sess-1", true
 		}
 		return "", "", false
-	}
+	})
 
 	dir, err := os.MkdirTemp("", "btrt")
 	if err != nil {
@@ -210,6 +210,54 @@ func TestDoctorRuntimeAdapterProbe(t *testing.T) {
 	if it := item(r, "runtime:pi"); it.State != "info" || !strings.Contains(it.Detail, "not installed") {
 		t.Fatalf("runtime:pi = %+v, want info not installed", it)
 	}
+
+	// B10: runtime probe results must NOT mix into herdr's SetupCheck (no duplicate "claude",
+	// and herdr's codex stays found=false instead of picking up runtime's 0.160.0 probe).
+	seenCounts := map[string]int{}
+	for _, ag := range r.Setup.GetAgents() {
+		seenCounts[ag.GetName()]++
+		if ag.GetName() == "codex" && ag.GetFound() {
+			t.Fatalf("herdr SetupCheck leaked runtime codex probe: %+v", ag)
+		}
+	}
+	if seenCounts["claude"] != 1 || seenCounts["codex"] != 1 || seenCounts["pi"] != 1 {
+		t.Fatalf("herdr SetupCheck agent counts = %v, want 1 each (no duplicates from runtime probe)", seenCounts)
+	}
+	if r.RuntimeSetup == nil || len(r.RuntimeSetup.GetAgents()) != 3 {
+		t.Fatalf("RuntimeSetup = %+v, want 3 probed runtime agents", r.RuntimeSetup)
+	}
+	if got := r.RuntimeSetup.GetAgents()[1]; got.GetName() != "codex" || !got.GetFound() || got.GetVersion() != "0.160.0" {
+		t.Fatalf("RuntimeSetup codex = %+v, want found 0.160.0", got)
+	}
+
+	// B10: runtimeenv.RefreshSetup populates rtEnv's own SetupCheck and AgentInfo.Version.
+	home := t.TempDir()
+	cfg, err := LoadConfig(filepath.Join(home, "missing.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Runtime.Enabled = true
+	rtEnv, err := BuildRuntimeEnv(home, cfg, NewFiles(home), d.RuntimeAdapters, noopHolderMgr{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := rtEnv.RefreshSetup(context.Background())
+	if sc == nil || len(sc.GetAgents()) != 3 {
+		t.Fatalf("RefreshSetup = %+v, want 3 agents", sc)
+	}
+	info := rtEnv.Info()
+	if info.GetSetup() == nil || len(info.GetSetup().GetAgents()) != 3 {
+		t.Fatalf("rtEnv.Info().Setup = %+v", info.GetSetup())
+	}
+	foundClaudeVer := ""
+	for _, ag := range info.GetAgents() {
+		if ag.GetKind() == "claude" {
+			foundClaudeVer = ag.GetVersion()
+		}
+	}
+	if foundClaudeVer != "2.1.325" {
+		t.Fatalf("rtEnv AgentInfo(claude).Version = %q, want 2.1.325", foundClaudeVer)
+	}
 }
 
 func TestFilesRuntimeStoreAndReadBlob(t *testing.T) {
@@ -239,6 +287,7 @@ func (noopHolderMgr) Connect(_ context.Context, _ string, _ uint64) (runtime.Tra
 	return nil, runtime.ErrNotFound
 }
 func (noopHolderMgr) Scan(_ context.Context) ([]runtimeenv.SurvivingHolder, error) { return nil, nil }
+func (noopHolderMgr) Cleanup(_ context.Context, _ string) error                    { return nil }
 
 func TestHubLinkCoexistenceHerdrAndRuntime(t *testing.T) {
 	home := t.TempDir()

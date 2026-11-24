@@ -465,6 +465,10 @@ func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.
 	if body.Turn.ID != "" && (r.userStartID == "" || r.userStartID == body.Turn.ID) {
 		r.userStartID = body.Turn.ID
 	}
+	// turn/started may still be queued behind this result. Steer and
+	// WhenAfterTurn run as soon as Send returns, so the turn is busy now.
+	// noteActiveTurn does nothing if this id already completed.
+	r.noteActiveTurn(body.Turn.ID)
 	if mode := r.explicitCollab; mode == runtime.CollaborationDefault {
 		r.planPending = false
 		r.questionsLive = false

@@ -363,8 +363,8 @@ func (r *Runner) clearQueueBeforeAbort(ctx context.Context) {
 // Reconfigure switches model and thinking level. Pi applies both from the next
 // turn; there is no permission mode to switch.
 func (r *Runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (*runtime.ReconfigureResult, error) {
-	if opts.PermissionMode != "" || opts.SandboxMode != "" || opts.ServiceTier != "" {
-		return nil, fmt.Errorf("pi: permission/sandbox/tier options: %w", runtime.ErrUnsupported)
+	if opts.PermissionMode != "" || opts.SandboxMode != "" || opts.ServiceTier != "" || opts.CollaborationMode != "" {
+		return nil, fmt.Errorf("pi: permission/sandbox/tier/collaboration options: %w", runtime.ErrUnsupported)
 	}
 	res := &runtime.ReconfigureResult{EffectiveNextTurn: true}
 	if opts.Model != "" {

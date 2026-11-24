@@ -220,6 +220,12 @@ func (h *localHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byt
 	return []byte(stdout.String()), []byte(stderr.String()), code, err
 }
 
+// Exec runs a short-lived interactive child (unused by the Pi adapter, which
+// answers passive queries from the session store and --version).
+func (h *localHost) Exec(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error) {
+	return nil, fmt.Errorf("pi: Exec is not used by this adapter")
+}
+
 func (h *localHost) LookupBinary(name string) (string, error) { return exec.LookPath(name) }
 
 func (h *localHost) BaseEnv() map[string]string { return runtime.SanitizeEnv(envMap(), nil) }

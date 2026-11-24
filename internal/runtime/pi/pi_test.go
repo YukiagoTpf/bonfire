@@ -1448,9 +1448,11 @@ done:
 	_ = r.Close(ctx, true)
 }
 
-// TestTransportCloseWithoutExitEmitsSessionClosed: a holder disconnect is not an
-// agent exit, but the event stream must still end with SessionClosedEvent.
-func TestTransportCloseWithoutExitEmitsSessionClosed(t *testing.T) {
+// TestTransportCloseWithoutExitIsDetached: when Frames() closes without an exit
+// frame the holder was detached (daemon restart) or the link dropped. Nothing is
+// settled and no failure is invented, but the stream still ends with
+// SessionClosedEvent.
+func TestTransportCloseWithoutExitIsDetached(t *testing.T) {
 	ctx := context.Background()
 	tr := script(handshakeStep(confirmFrame, toolStartFrame))
 	host := runtimetest.NewFakeHost(t)
@@ -1468,21 +1470,68 @@ func TestTransportCloseWithoutExitEmitsSessionClosed(t *testing.T) {
 	}
 	evs := drain(t, r.Events())
 	last, ok := evs[len(evs)-1].(runtime.SessionClosedEvent)
-	if !ok {
-		t.Fatalf("last event = %T, want SessionClosedEvent", evs[len(evs)-1])
+	if !ok || last.Reason != runtime.CloseDetached {
+		t.Fatalf("last event = %#v, want SessionClosedEvent{Reason: detached}", evs[len(evs)-1])
 	}
-	if last.Reason != runtime.CloseCrashed || !strings.Contains(last.Err, "holder") {
-		t.Fatalf("unexpected close: %+v", last)
-	}
-	settled := false
 	for _, ev := range evs {
-		if c, ok := ev.(runtime.ToolCompletedEvent); ok && c.ToolUseID == "call_a1" {
-			settled = true
+		switch ev.(type) {
+		case runtime.ToolCompletedEvent, runtime.InteractionClosedEvent:
+			t.Fatalf("detach must not fabricate settlements: %#v", ev)
 		}
 	}
-	if !settled {
-		t.Fatal("tool left open when the holder connection ended")
+}
+
+// TestCheckpointsFollowEveryFrame: one CheckpointEvent per frame covering the
+// events it produced, plus one after the handshake.
+func TestCheckpointsFollowEveryFrame(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep(), step{
+		cmd: `{"type":"prompt","id":"bonfire-2","message":"hi"}`,
+		in: []string{
+			resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+			frameAgentStart, frameTurnStart, userStart("hi"), userEnd("hi"),
+			assistantStart(), textDelta("ok"), assistantEnd("ok", "stop"),
+			turnEnd("stop"), frameAgentEnd, frameSettled,
+		},
+	})
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
 	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "hi"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	evs := collectUntil(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	lastSeq := uint64(0)
+	checkpoints, turns := 0, 0
+	for _, ev := range evs {
+		if cp, ok := ev.(runtime.CheckpointEvent); ok {
+			checkpoints++
+			if cp.State.LastSeq < lastSeq {
+				t.Fatalf("checkpoint LastSeq regressed: %d after %d", cp.State.LastSeq, lastSeq)
+			}
+			lastSeq = cp.State.LastSeq
+			if cp.State.HolderID == "" {
+				t.Fatal("checkpoint without HolderID")
+			}
+			continue
+		}
+		if _, ok := ev.(runtime.TurnEndedEvent); ok {
+			turns++
+		}
+	}
+	if checkpoints < 2 {
+		t.Fatalf("checkpoints = %d, want the startup one plus one per frame", checkpoints)
+	}
+	if turns != 1 {
+		t.Fatalf("turn endings = %d, want 1", turns)
+	}
+	_ = r.Close(ctx, true)
 }
 
 // TestFrameCursorAdvancesAfterDispatch is the invariant the upcoming

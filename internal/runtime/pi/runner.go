@@ -259,6 +259,11 @@ func (r *Runner) Events() <-chan runtime.Event { return r.events }
 func (r *Runner) State() runtime.RunnerState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.stateLocked()
+}
+
+// stateLocked builds the checkpoint payload; the caller holds r.mu.
+func (r *Runner) stateLocked() runtime.RunnerState {
 	st := adapterState{
 		Version:      1,
 		Ref:          r.ref,
@@ -310,17 +315,11 @@ func (r *Runner) readLoop() {
 		sawExit := r.sawExit
 		r.mu.Unlock()
 		if !sawExit {
-			// The holder connection ended without an exit frame: the agent may
-			// still be running, but this runner cannot continue. The contract
-			// still requires SessionClosedEvent as the final event.
-			r.settleOpenTools()
-			r.closeInteractions(runtime.IxSessionGone)
+			// The holder detached (daemon shutdown/update) or the connection
+			// dropped: the agent may still be running. Nothing is settled and no
+			// failure is invented; RuntimeEnv re-attaches from the last checkpoint.
 			r.emit(func(m runtime.EventMeta) runtime.Event {
-				return runtime.SessionClosedEvent{
-					EventMeta: m,
-					Reason:    runtime.CloseCrashed,
-					Err:       "holder connection closed without an exit frame",
-				}
+				return runtime.SessionClosedEvent{EventMeta: m, Reason: runtime.CloseDetached}
 			})
 		}
 		// Closing events under sendMu guarantees no emitter is mid-send.
@@ -351,14 +350,20 @@ func (r *Runner) handleFrame(f runtime.Frame) {
 	case runtime.StreamStderr:
 		r.appendStderr(string(f.Data))
 	case runtime.StreamExit:
+		// The final checkpoint covers the exit frame itself so RuntimeEnv can Ack
+		// it before the session is reported closed.
 		r.mu.Lock()
 		r.sawExit = true
+		if f.Seq > r.lastSeq {
+			r.lastSeq = f.Seq
+		}
 		r.mu.Unlock()
 		var payload runtime.ExitPayload
 		if len(f.Data) > 0 {
 			_ = json.Unmarshal(f.Data, &payload)
 		}
 		r.handleExit(payload)
+		return
 	}
 
 	r.frameDispatched(f.Stream, f.Seq)
@@ -380,13 +385,31 @@ func (r *Runner) frameDispatched(stream runtime.StreamID, seq uint64) {
 	}
 	r.mu.Unlock()
 	if stream == runtime.StreamExit {
-		// SessionClosedEvent is already the final event; a checkpoint after it
-		// would break that rule, and this frame needs no replay anyway.
+		// handleExit emits this frame's checkpoint right before SessionClosedEvent.
 		return
 	}
-	// CHECKPOINT SEAM: emit CheckpointEvent{State: r.State()} here once the
-	// contract type lands (one per frame; LastSeq then covers exactly the frames
-	// whose events are already on the wire).
+	// Every frame that produced events ends with a checkpoint whose State covers
+	// exactly those events, so RuntimeEnv can persist and Ack it.
+	r.emitCheckpoint()
+}
+
+// emitCheckpoint publishes an immutable snapshot after all events of the frames
+// it covers have been queued. The sequence number is assigned before the snapshot
+// so State.EventSeq includes the checkpoint itself: a runner resumed from it then
+// continues at the next number instead of reusing this one.
+func (r *Runner) emitCheckpoint() {
+	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.eventSeq++
+	meta := runtime.EventMeta{Seq: r.eventSeq, At: r.host.Now()}
+	state := r.stateLocked()
+	r.mu.Unlock()
+	r.events <- runtime.CheckpointEvent{EventMeta: meta, State: state}
 }
 
 func (r *Runner) consumeStdout(data []byte) {
@@ -548,6 +571,7 @@ func (r *Runner) handleExit(payload runtime.ExitPayload) {
 	r.mu.Lock()
 	errText := r.exitErr
 	r.mu.Unlock()
+	r.emitCheckpoint()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.SessionClosedEvent{
 			EventMeta: m,
@@ -651,6 +675,8 @@ func (r *Runner) handshake(ctx context.Context) error {
 		meta.EventMeta = m
 		return meta
 	})
+	// Startup checkpoint: the handshake frame's events are all on the wire.
+	r.emitCheckpoint()
 	return nil
 }
 

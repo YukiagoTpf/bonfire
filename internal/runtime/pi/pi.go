@@ -19,10 +19,13 @@
 //   - Every event is emitted under one mutex that also owns the closed flag, so
 //     no emitter can send on a closed channel and EventMeta.Seq matches the
 //     channel order.
-//   - A holder connection that ends without an exit frame still ends the event
-//     stream with SessionClosedEvent.
-//   - "Frame fully dispatched" is one function (frameDispatched); the contract's
-//     CheckpointEvent is emitted from there once the type is available.
+//   - A holder detach (Frames() closes without an exit frame) emits
+//     SessionClosedEvent{CloseDetached} and settles nothing: the agent keeps
+//     running and RuntimeEnv re-attaches from the last checkpoint.
+//   - "Frame fully dispatched" is one function (frameDispatched); it emits the
+//     contract's CheckpointEvent after each frame's events, plus one after the
+//     handshake and a final one covering the exit frame before SessionClosedEvent.
+//   - Pi has no plan mode, so SessionOptions.CollaborationMode is rejected.
 package pi
 
 import (
@@ -207,6 +210,10 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	}
 	if req.Options.SandboxMode != "" || req.Options.ServiceTier != "" {
 		return nil, fmt.Errorf("pi: sandbox/service tier options: %w", runtime.ErrUnsupported)
+	}
+	if req.Options.CollaborationMode != "" {
+		// Pi has no plan mode; its plan-making is just talk inside a turn.
+		return nil, fmt.Errorf("pi: collaboration mode %q: %w", req.Options.CollaborationMode, runtime.ErrUnsupported)
 	}
 	spec, err := a.launchSpec(ctx, host, req)
 	if err != nil {

@@ -69,40 +69,53 @@
 
 ### 4.2 agent 适配器
 
-每种 agent 一个适配器，在 daemon 里注册。上层只看它声明的能力，不看它是哪家。
+内置覆盖五家 agent，落成四个适配器（其中 `acp` 采用通用 ACP 核心加各家 flavor 扩展），在 daemon 里注册。上层只看它声明的结构化能力 `Caps`，不看它是哪家。
 
-| agent | 怎么驱动 | 状态 |
-| --- | --- | --- |
-| Claude Code | 命令行的无界面模式：标准输入输出上的 JSON 流，带控制请求（审批、换模型、换权限模式、打断、停后台任务）。恢复、分叉用它自己的参数 | 待验证 |
-| Codex | `codex app-server`：标准输入输出上的 JSON-RPC（会话、轮、中途补充、审批） | 待验证 |
-| Pi | `pi --mode rpc` | 待验证 |
-| 别的 | Agent Client Protocol（ACP）；没有的写专门的适配器 | 以后 |
+| agent | 适配器 | 怎么驱动 | 状态 |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | `claude -p` 无界面模式：标准输入输出上的 JSON 流与控制请求（审批、提问、计划、换模型/强度/权限模式、打断、停后台任务、旁路提问）。恢复、分叉用启动参数 | 已验证 |
+| Codex | `codex` | `codex app-server --listen stdio://`：标准输入输出上的 JSON-RPC（线程、轮、中途补充、排队、回退、审批、独立沙箱模式） | 已验证 |
+| Pi | `pi` | `pi --mode rpc`：行分隔 JSON RPC（发话、中途补充/排队、清空队列、4 类扩展弹窗、树状分叉） | 已验证 |
+| Agy | `acp`（Agy flavor） | `agy acp`：ACP 标准协议 + 通用 JSON Schema 表单交互（`elicitation/create`）与追加系统提示扩展 | 已验证 |
+| Grok | `acp`（Grok flavor） | `grok agent --no-leader stdio`：ACP 标准协议 + 提问、三态计划审批、中途补充与同连接子 agent 分流扩展 | 已验证 |
 
-适配器的接口（示意，不是最终代码）：
+适配器的接口（定义在 `internal/runtime`，仅依赖 Go 标准库）：
 
 ```go
 type Adapter interface {
     Kind() Kind
-    Caps() Caps                       // resume, interrupt, approval, steer, rewind, fork, compact, images, background, ...
-    Delivery() Delivery               // how a message sent mid-turn lands: queue | steer | between_turns
-    Models(ctx context.Context) ([]Model, error)
-    Commands(ctx context.Context, s SessionRef) ([]Command, error) // slash commands the agent itself reports
-    Open(ctx context.Context, r OpenReq) (Runner, error)           // new, or resume by the agent's own session id
+    MinVersion() string
+    Caps() Caps // session lifecycle, busy delivery (steer/queue/withdraw/clear), settings, interactions, native features
+    Probe(ctx context.Context, host Host, launcher LauncherConfig) (ProbeResult, error)
+    Models(ctx context.Context, host Host, scope ProbeScope) ([]Model, error)
+    Commands(ctx context.Context, host Host, scope ProbeScope) ([]Command, error)
+    ListSessions(ctx context.Context, host Host, filter SessionFilter) ([]NativeSession, error)
+    ReadHistory(ctx context.Context, host Host, ref SessionRef, historyID, afterCursor string) (*HistoryBatch, error)
+    Open(ctx context.Context, host Host, req OpenReq) (Runner, error)
+    Attach(ctx context.Context, host Host, tr Transport, state RunnerState) (Runner, error)
 }
 
 type Runner interface {
-    StartTurn(ctx context.Context, in Input) error       // text, images, files
-    Steer(ctx context.Context, in Input) error           // only when Delivery allows it
-    Interrupt(ctx context.Context) error
-    Respond(ctx context.Context, id string, r Resolution) error // permission, question, plan
-    Reconfigure(ctx context.Context, o Options) error    // model, effort, permission mode
-    Compact(ctx context.Context) error
-    Rewind(ctx context.Context, to TurnRef) error
+    Ref() SessionRef
+    HolderID() string
+    Caps() Caps
+    State() RunnerState
+    Events() <-chan Event // canonical stream: lifecycle, turns, deltas, items, queue, interactions, tasks, raw passthrough
+    Send(ctx context.Context, in TurnInput) (*SendResult, error) // When: now_if_idle | steer | after_turn
+    QueueAction(ctx context.Context, req QueueActionReq) (*QueueActionResult, error)
+    Interrupt(ctx context.Context) (*InterruptResult, error)
+    Respond(ctx context.Context, interactionID string, res Resolution) error // permission, question, form, plan, dialog
+    Reconfigure(ctx context.Context, opts SessionOptions) (*ReconfigureResult, error)
+    Models(ctx context.Context) ([]Model, error)
+    Commands(ctx context.Context) ([]Command, error)
+    Compact(ctx context.Context, instructions string) error
+    Rewind(ctx context.Context, req RewindReq) (*RewindResult, error)
     Fork(ctx context.Context, at TurnRef) (SessionRef, error)
-    Background(ctx context.Context) ([]Task, error)
-    StopTask(ctx context.Context, id string) error
-    Events() <-chan Event                                // normalized: item, delta, turn, interaction, usage
-    Close(ctx context.Context) error
+    SideQuestion(ctx context.Context, req SideQuestionReq) (*SideQuestionResult, error)
+    BackgroundTasks(ctx context.Context) ([]BackgroundTask, error)
+    StopTask(ctx context.Context, req StopTaskReq) error
+    CanIdleRelease() (ok bool, reason string)
+    Close(ctx context.Context, force bool) error
 }
 ```
 

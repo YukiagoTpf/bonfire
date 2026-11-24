@@ -122,9 +122,10 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 	}
 
 	var (
-		sawStart bool
-		sawEnd   bool
-		reply    strings.Builder
+		sawStart    bool
+		sawEnd      bool
+		boundHistID string
+		reply       strings.Builder
 	)
 	for !sawEnd {
 		select {
@@ -135,6 +136,8 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 				t.Fatalf("events closed before TurnEndedEvent")
 			}
 			switch e := ev.(type) {
+			case runtime.SessionBoundEvent:
+				boundHistID = e.HistoryID
 			case runtime.TurnStartedEvent:
 				sawStart = true
 			case runtime.MessageEvent:
@@ -152,11 +155,68 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 	if !sawStart || strings.TrimSpace(reply.String()) == "" {
 		t.Fatalf("incomplete smoke turn: sawStart=%v reply=%q", sawStart, reply.String())
 	}
-	t.Logf("[%s] Turn completed: reply=%q", ad.Kind(), strings.TrimSpace(reply.String()))
+	t.Logf("[%s] Turn 1 completed: reply=%q historyID=%s", ad.Kind(), strings.TrimSpace(reply.String()), boundHistID)
 
-	// 4. Close the freshly created test session and verify ReadHistory reads it back
-	// via Host.Exec (resolving original cwd via same-process session/list -> session/load).
+	// 4. While the live session is STILL OPEN inside its holder, run ReadHistory in a
+	// separate Host.Exec process using the encoded HistoryID (skipping session/list),
+	// then run a second turn on the still-open holder to prove concurrent load did not
+	// corrupt or lock the live session (rev4 #8).
 	ref := r.Ref()
+	liveBatch, err := ad.ReadHistory(ctx, host, ref, boundHistID, "")
+	if err != nil {
+		t.Fatalf("[%s] live-holder ReadHistory via Host.Exec: %v", ad.Kind(), err)
+	}
+	var liveStarts, liveEnds, liveMsgs int
+	for _, ev := range liveBatch.Events {
+		switch ev.(type) {
+		case runtime.TurnStartedEvent:
+			liveStarts++
+		case runtime.TurnEndedEvent:
+			liveEnds++
+		case runtime.MessageEvent:
+			liveMsgs++
+		}
+	}
+	if liveStarts < 1 || liveStarts != liveEnds || liveMsgs < 2 {
+		t.Fatalf("[%s] live-holder ReadHistory incomplete: starts=%d ends=%d msgs=%d total=%d", ad.Kind(), liveStarts, liveEnds, liveMsgs, len(liveBatch.Events))
+	}
+	t.Logf("[%s] live-holder ReadHistory OK: turns=%d msgs=%d cursor=%s", ad.Kind(), liveStarts, liveMsgs, liveBatch.Cursor)
+
+	// 5. Run Turn 2 on the still-open live session.
+	if _, err := r.Send(ctx, runtime.TurnInput{
+		ClientMsgID: "smoke-2",
+		When:        runtime.WhenNowIfIdle,
+		Text:        "Reply with only: ok2",
+	}); err != nil {
+		t.Fatalf("[%s] Send turn 2 after live ReadHistory: %v", ad.Kind(), err)
+	}
+	var sawEnd2 bool
+	var reply2 strings.Builder
+	for !sawEnd2 {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("[%s] timed out waiting for Turn 2 end", ad.Kind())
+		case ev, ok := <-r.Events():
+			if !ok {
+				t.Fatalf("[%s] events closed before Turn 2 end", ad.Kind())
+			}
+			switch e := ev.(type) {
+			case runtime.MessageEvent:
+				if e.Role == runtime.RoleAssistant {
+					reply2.WriteString(e.Text)
+				}
+			case runtime.TurnEndedEvent:
+				if e.Status != runtime.TurnCompleted {
+					t.Fatalf("[%s] Turn 2 status=%q err=%+v", ad.Kind(), e.Status, e.Error)
+				}
+				sawEnd2 = true
+			}
+		}
+	}
+	t.Logf("[%s] Turn 2 completed after live ReadHistory: reply=%q", ad.Kind(), strings.TrimSpace(reply2.String()))
+
+	// 6. Close the session and verify post-close ReadHistory sees both turns intact
+	// (testing legacy plain ref.NativeID path via same-process session/list -> session/load).
 	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = r.Close(closeCtx, false)
 	closeCancel()
@@ -176,10 +236,10 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 			histMsgs++
 		}
 	}
-	if histStarts == 0 || histStarts != histEnds || histMsgs < 2 {
-		t.Fatalf("[%s] ReadHistory incomplete: starts=%d ends=%d msgs=%d total=%d", ad.Kind(), histStarts, histEnds, histMsgs, len(batch.Events))
+	if histStarts < 2 || histStarts != histEnds || histMsgs < 4 {
+		t.Fatalf("[%s] post-close ReadHistory incomplete: starts=%d ends=%d msgs=%d total=%d", ad.Kind(), histStarts, histEnds, histMsgs, len(batch.Events))
 	}
-	t.Logf("[%s] ReadHistory via Host.Exec OK: turns=%d msgs=%d cursor=%s", ad.Kind(), histStarts, histMsgs, batch.Cursor)
+	t.Logf("[%s] post-close ReadHistory via Host.Exec OK: turns=%d msgs=%d cursor=%s", ad.Kind(), histStarts, histMsgs, batch.Cursor)
 }
 
 // realTestHost is a minimal test-only runtime.Host backed by os/exec for BONFIRE_REAL_AGENTS.

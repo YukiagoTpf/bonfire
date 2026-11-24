@@ -12,8 +12,9 @@ import (
 type Option func(*adapterOptions)
 
 type adapterOptions struct {
-	watchdogOverride    *time.Duration
-	execTimeoutOverride *time.Duration
+	watchdogOverride         *time.Duration
+	execTimeoutOverride      *time.Duration
+	interruptConfirmOverride *time.Duration
 }
 
 // WithWatchdogTimeout overrides the flavor's default silent-turn watchdog duration.
@@ -29,6 +30,14 @@ func WithWatchdogTimeout(d time.Duration) Option {
 func WithExecTimeout(d time.Duration) Option {
 	return func(o *adapterOptions) {
 		o.execTimeoutOverride = &d
+	}
+}
+
+// WithInterruptConfirmTimeout overrides runtime.DefaultInterruptConfirmTimeout
+// for waiting on authoritative turn-end confirmation after sending session/cancel.
+func WithInterruptConfirmTimeout(d time.Duration) Option {
+	return func(o *adapterOptions) {
+		o.interruptConfirmOverride = &d
 	}
 }
 

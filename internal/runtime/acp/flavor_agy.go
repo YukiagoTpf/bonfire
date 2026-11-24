@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,16 +259,20 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 	r.mu.Unlock()
 
 	rollback := func() {
+		r.mu.Lock()
+		if r.rpcIDSeq == rpcID {
+			r.rpcIDSeq--
+		}
 		if adopted {
-			r.mu.Lock()
 			if r.activePromptRPCID == rpcID {
 				r.activePromptRPCID = 0
 				r.turnExpectsRPC = false
 			}
-			r.mu.Unlock()
 		} else {
-			r.removeSteerRPCID(rpcID)
+			r.steerPromptRPCIDs = slices.DeleteFunc(r.steerPromptRPCIDs, func(id int64) bool { return id == rpcID })
 		}
+		r.mu.Unlock()
+		r.emitStateCheckpointIfIdleFrame()
 	}
 
 	raw, err := marshalRequest(rpcID, "session/prompt", map[string]any{

@@ -47,7 +47,7 @@ func TestAgyLaunchCapsAndSystemPromptAppend(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ad := NewAgyAdapter()
+	ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 	host := runtimetest.NewFakeHost(t)
 	tr := handshakeEntries(agyInitResp, agyNewResp)
 	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
@@ -101,7 +101,7 @@ func TestAgyLaunchCapsAndSystemPromptAppend(t *testing.T) {
 }
 
 func TestAgySessionListClientSideCwdFilter(t *testing.T) {
-	ad := NewAgyAdapter()
+	ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 	raw := []runtime.NativeSession{
 		{Ref: runtime.SessionRef{Agent: runtime.KindAgy, NativeID: "s1"}, Cwd: "/home/me/proj", Title: "Mine"},
 		{Ref: runtime.SessionRef{Agent: runtime.KindAgy, NativeID: "s2"}, Cwd: "/home/me/other", Title: "Other"},
@@ -121,7 +121,7 @@ func TestAgyCancelHasNoIDAndSteerNeverCancels(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ad := NewAgyAdapter()
+	ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 	host := runtimetest.NewFakeHost(t)
 	tr := handshakeEntries(agyInitResp, agyNewResp)
 	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
@@ -177,7 +177,7 @@ func TestAgyFixtureReplayElicitationAndDiffAndBgCmd(t *testing.T) {
 	// 1. Replay sanitized Agy elicitation form fixture (05-question-elicit.jsonl).
 	t.Run("elicitation_form_fixture", func(t *testing.T) {
 		tr := loadFixtureTransport(t, "agy/05-question-elicit.jsonl")
-		ad := NewAgyAdapter()
+		ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 		host := runtimetest.NewFakeHost(t)
 		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
 			return runtime.SpawnResult{Transport: tr, HolderID: "h-fix-elicit"}, nil
@@ -227,7 +227,7 @@ func TestAgyFixtureReplayElicitationAndDiffAndBgCmd(t *testing.T) {
 	// 2. Replay sanitized Agy 8s background command fixture (10-bg-cmd.jsonl).
 	t.Run("bg_cmd_long_fixture", func(t *testing.T) {
 		tr := loadFixtureTransport(t, "agy/10-bg-cmd.jsonl")
-		ad := NewAgyAdapter()
+		ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 		host := runtimetest.NewFakeHost(t)
 		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
 			return runtime.SpawnResult{Transport: tr, HolderID: "h-fix-bg"}, nil
@@ -265,7 +265,7 @@ func TestAgyUpdateStepsAndScheduleIdleBlock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ad := NewAgyAdapter()
+	ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 	host := runtimetest.NewFakeHost(t)
 	tr := handshakeEntries(agyInitResp, agyNewResp)
 	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
@@ -309,7 +309,7 @@ func TestAgyVersionGateRejectsOldCLI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ad := NewAgyAdapter()
+	ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 	host := runtimetest.NewFakeHost(t)
 	oldInit := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"agentInfo":{"name":"Antigravity ACP Server","version":"1.4.0"}}}`
 	tr := handshakeEntries(oldInit, agyNewResp)
@@ -1191,7 +1191,7 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/list"}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"a1","cwd":"/home/me/proj","title":"Mine"},{"sessionId":"a2","cwd":"/home/me/other","title":"Other"}]}}`},
 		)
-		ad := NewAgyAdapter()
+		ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 		sessions, err := ad.ListSessions(ctx, host, runtime.SessionFilter{Cwd: "/home/me/proj", Limit: 5})
 		if err != nil {
 			t.Fatalf("Agy ListSessions: %v", err)
@@ -1228,8 +1228,9 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 			t.Errorf("Agy ReadHistory did not close ExecStream")
 		}
 		// Expect: TurnStarted, Message(user), Thinking, Message(assistant), TurnEnded (5 events).
-		if batch.HistoryID != "a1" || batch.Cursor != "5" || len(batch.Events) != 5 {
-			t.Fatalf("Agy ReadHistory batch = %+v, want 5 events cursor=5", batch)
+		gotSID, gotCwd := decodeHistoryID(batch.HistoryID, "")
+		if gotSID != "a1" || gotCwd != "/home/me/proj" || batch.Cursor != "5" || len(batch.Events) != 5 {
+			t.Fatalf("Agy ReadHistory batch = %+v (decoded sid=%q cwd=%q), want sid=a1 cwd=/home/me/proj 5 events cursor=5", batch, gotSID, gotCwd)
 		}
 		if _, ok := batch.Events[0].(runtime.TurnStartedEvent); !ok {
 			t.Errorf("event[0] = %#v, want TurnStartedEvent", batch.Events[0])
@@ -1438,7 +1439,7 @@ func TestRespondWriteFailureRollbackAndInterruptCancelsPermission(t *testing.T) 
 		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
 			return runtime.SpawnResult{Transport: tr, HolderID: "h-ic"}, nil
 		}
-		r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-ic", Cwd: "/home/me/proj"})
+		r, err := NewAgyAdapter(WithInterruptConfirmTimeout(50*time.Millisecond)).Open(ctx, host, runtime.OpenReq{SessionKey: "s-ic", Cwd: "/home/me/proj"})
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -2037,7 +2038,7 @@ func TestRev3AgyCronWakeFixtureEmitsNoticeNoStuckTurn(t *testing.T) {
 		case runtime.TurnEndedEvent:
 			ends++
 		case runtime.NoticeEvent:
-			if strings.Contains(e.Text, "CRON_WAKE_OK") {
+			if e.NoticeKind == "wakeup" && strings.Contains(e.Text, "CRON_WAKE_OK") {
 				sawCronNotice = true
 			}
 		}
@@ -2046,7 +2047,7 @@ func TestRev3AgyCronWakeFixtureEmitsNoticeNoStuckTurn(t *testing.T) {
 		t.Fatalf("cron wake opened an unclosable turn: starts=%d ends=%d", starts, ends)
 	}
 	if !sawCronNotice {
-		t.Errorf("expected NoticeEvent carrying CRON_WAKE_OK from idle cron wake")
+		t.Errorf("expected NoticeEvent{NoticeKind:wakeup} carrying CRON_WAKE_OK from idle cron wake")
 	}
 }
 
@@ -2055,7 +2056,7 @@ func TestRev3GrokWakeInterruptSettlesLocally(t *testing.T) {
 	defer cancel()
 
 	tr := handshakeEntries(grokInitResp, grokNewResp)
-	r := rev2Open(t, NewGrokAdapter(), tr, "h-grok-int")
+	r := rev2Open(t, NewGrokAdapter(WithInterruptConfirmTimeout(50*time.Millisecond)), tr, "h-grok-int")
 	defer tr.Detach()
 
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"task-completed-stuck","runningText":"wake"}}`)

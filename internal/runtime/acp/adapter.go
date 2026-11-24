@@ -3,13 +3,16 @@ package acp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -20,6 +23,70 @@ import (
 type Adapter struct {
 	flavor Flavor
 	opts   adapterOptions
+
+	histMu    sync.Mutex
+	histCache map[string]cachedHistoryEntry
+}
+
+type cachedHistoryEntry struct {
+	historyID string
+	events    []runtime.Event
+	loadedAt  time.Time
+}
+
+const (
+	historyCacheTTL     = 10 * time.Second
+	maxHistoryCacheSize = 8
+	historyIDPrefix     = "acph1:"
+)
+
+type encodedHistoryID struct {
+	SessionID string `json:"s"`
+	Cwd       string `json:"c,omitempty"`
+}
+
+func encodeHistoryID(sessionID, cwd string) string {
+	if sessionID == "" {
+		return ""
+	}
+	if cwd == "" {
+		return sessionID
+	}
+	b, err := json.Marshal(encodedHistoryID{SessionID: sessionID, Cwd: cwd})
+	if err != nil {
+		return sessionID
+	}
+	return historyIDPrefix + base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeHistoryID(historyID, fallbackSessionID string) (sessionID, cwd string) {
+	if strings.HasPrefix(historyID, historyIDPrefix) {
+		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(historyID, historyIDPrefix))
+		if err == nil {
+			var h encodedHistoryID
+			if json.Unmarshal(raw, &h) == nil && h.SessionID != "" {
+				return h.SessionID, h.Cwd
+			}
+		}
+	}
+	if historyID != "" {
+		return historyID, ""
+	}
+	return fallbackSessionID, ""
+}
+
+func (a *Adapter) interruptConfirmTimeout() time.Duration {
+	if a.opts.interruptConfirmOverride != nil && *a.opts.interruptConfirmOverride > 0 {
+		return *a.opts.interruptConfirmOverride
+	}
+	return runtime.DefaultInterruptConfirmTimeout
+}
+
+func (a *Adapter) execStepTimeout() time.Duration {
+	if a.opts.execTimeoutOverride != nil && *a.opts.execTimeoutOverride > 0 {
+		return *a.opts.execTimeoutOverride
+	}
+	return defaultExecTimeout
 }
 
 func newAdapter(flavor Flavor, opts ...Option) *Adapter {
@@ -114,9 +181,8 @@ func (a *Adapter) ListSessions(ctx context.Context, host runtime.Host, filter ru
 	if !a.Caps().Import {
 		return nil, runtime.ErrUnsupported
 	}
-	execCtx, cancel := a.withExecTimeout(ctx)
-	defer cancel()
-	sessions, err := a.flavor.ListSessions(execCtx, host, filter)
+	ctx = withExecStepTimeout(ctx, a.execStepTimeout())
+	sessions, err := a.flavor.ListSessions(ctx, host, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -127,9 +193,106 @@ func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtim
 	if !a.Caps().ReadNativeHistory {
 		return nil, runtime.ErrUnsupported
 	}
-	execCtx, cancel := a.withExecTimeout(ctx)
-	defer cancel()
-	return a.flavor.ReadHistory(execCtx, host, ref, historyID, afterCursor)
+	sessionID, encodedCwd := decodeHistoryID(historyID, ref.NativeID)
+	if sessionID == "" {
+		return &runtime.HistoryBatch{}, nil
+	}
+
+	// Serve subsequent pagination pages from a short-lived cache of the same load
+	// to avoid O(N^2) respawn + full reload on multi-page reads (rev4 #8).
+	if afterCursor != "" {
+		if idx, err := strconv.Atoi(afterCursor); err == nil && idx >= 0 {
+			if batch, ok := a.tryServeCachedHistoryPage(sessionID, encodedCwd, idx, host.Now()); ok {
+				return batch, nil
+			}
+		}
+	}
+
+	stepCtx := withExecStepTimeout(ctx, a.execStepTimeout())
+	allEvents, resolvedHistoryID, err := a.readHistoryFull(stepCtx, host, ref, historyID)
+	if err != nil {
+		return nil, err
+	}
+	a.putCachedHistory(sessionID, encodedCwd, resolvedHistoryID, allEvents, host.Now())
+	return sliceHistoryBatch(resolvedHistoryID, allEvents, afterCursor), nil
+}
+
+func (a *Adapter) readHistoryFull(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID string) ([]runtime.Event, string, error) {
+	return execReadHistoryFull(ctx, host, a.flavor, ref, historyID)
+}
+
+func (a *Adapter) tryServeCachedHistoryPage(sessionID, cwd string, startIdx int, now time.Time) (*runtime.HistoryBatch, bool) {
+	a.histMu.Lock()
+	defer a.histMu.Unlock()
+	if a.histCache == nil {
+		return nil, false
+	}
+	key := sessionID + "|" + cwd
+	entry, ok := a.histCache[key]
+	if !ok {
+		// Also check if cached under resolved cwd when caller passes plain sessionID.
+		for _, cand := range a.histCache {
+			if sid, _ := decodeHistoryID(cand.historyID, ""); sid == sessionID {
+				entry = cand
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok || now.Sub(entry.loadedAt) > historyCacheTTL {
+		return nil, false
+	}
+	// Only serve from cache when strictly more pages remain from the prior load;
+	// if startIdx >= len(entry.events), caller is polling for newly appended turns.
+	if startIdx >= len(entry.events) {
+		return nil, false
+	}
+	return sliceHistoryBatch(entry.historyID, entry.events, strconv.Itoa(startIdx)), true
+}
+
+func (a *Adapter) putCachedHistory(sessionID, cwd, resolvedHistoryID string, events []runtime.Event, now time.Time) {
+	a.histMu.Lock()
+	defer a.histMu.Unlock()
+	if a.histCache == nil {
+		a.histCache = map[string]cachedHistoryEntry{}
+	}
+	if len(a.histCache) >= maxHistoryCacheSize {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, v := range a.histCache {
+			if oldestKey == "" || v.loadedAt.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = v.loadedAt
+			}
+		}
+		delete(a.histCache, oldestKey)
+	}
+	a.histCache[sessionID+"|"+cwd] = cachedHistoryEntry{
+		historyID: resolvedHistoryID,
+		events:    events,
+		loadedAt:  now,
+	}
+}
+
+func sliceHistoryBatch(historyID string, allEvents []runtime.Event, afterCursor string) *runtime.HistoryBatch {
+	var (
+		start int
+		reset bool
+	)
+	if afterCursor != "" {
+		if idx, err := strconv.Atoi(afterCursor); err == nil && idx >= 0 && idx <= len(allEvents) {
+			start = idx
+		} else {
+			reset = true
+		}
+	}
+	end := min(start+maxHistoryBatchEvents, len(allEvents))
+	return &runtime.HistoryBatch{
+		HistoryID: historyID,
+		Cursor:    strconv.Itoa(end),
+		Reset:     reset,
+		Events:    allEvents[start:end],
+	}
 }
 
 // FilterSessions exposes the flavor's session filtering rule (e.g. Agy client-side Cwd filtering).
@@ -328,20 +491,22 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	}
 
 	r := newRunner(a.flavor, host, tr, runnerInit{
-		Ref:               runtime.SessionRef{Agent: a.flavor.Kind(), NativeID: nativeID},
-		HolderID:          spawned.HolderID,
-		LastSeq:           lastSeq,
-		PreStartupLastSeq: preStartupLastSeq,
-		HasPreStartup:     havePreStartup,
-		NextRPCID:         nextID,
-		Launcher:          req.Launcher,
-		Cwd:               req.Cwd,
-		Caps:              effectiveCaps,
-		InitRes:           initRes,
-		SessRes:           sessRes,
-		StartupFrames:     startupFrames,
-		LeftoverBuf:       lineBuf,
-		IsLoadReplay:      sessMethod == "session/load",
+		Ref:                     runtime.SessionRef{Agent: a.flavor.Kind(), NativeID: nativeID},
+		HolderID:                spawned.HolderID,
+		LastSeq:                 lastSeq,
+		PreStartupLastSeq:       preStartupLastSeq,
+		HasPreStartup:           havePreStartup,
+		NextRPCID:               nextID,
+		Launcher:                req.Launcher,
+		Cwd:                     req.Cwd,
+		Caps:                    effectiveCaps,
+		InitRes:                 initRes,
+		SessRes:                 sessRes,
+		StartupFrames:           startupFrames,
+		LeftoverBuf:             lineBuf,
+		IsLoadReplay:            sessMethod == "session/load",
+		IsResume:                req.ResumeNativeID != "",
+		InterruptConfirmTimeout: a.interruptConfirmTimeout(),
 	})
 
 	// Apply requested initial options if they differ from defaults and are supported live.
@@ -387,7 +552,7 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 	if nextRPCID < 1 {
 		nextRPCID = 100
 	}
-	r := newAttachedRunner(a.flavor, host, tr, state, persisted, caps, nextRPCID)
+	r := newAttachedRunner(a.flavor, host, tr, state, persisted, caps, nextRPCID, a.interruptConfirmTimeout())
 	return r, nil
 }
 
@@ -423,19 +588,44 @@ func parseTimeOrZero(s string) time.Time {
 	return time.Time{}
 }
 
+type execStepTimeoutKey struct{}
+
+func withExecStepTimeout(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		d = defaultExecTimeout
+	}
+	return context.WithValue(ctx, execStepTimeoutKey{}, d)
+}
+
+func getExecStepTimeout(ctx context.Context) time.Duration {
+	if v, ok := ctx.Value(execStepTimeoutKey{}).(time.Duration); ok && v > 0 {
+		return v
+	}
+	return defaultExecTimeout
+}
+
 // --- Short-lived bidirectional Host.Exec queries (ListSessions / ReadHistory) ---
 
+// execCallSync sends one JSON-RPC request on stream and reads until its response arrives,
+// resetting a per-step inactivity timeout on every stdout line so large streaming session/load
+// queries are never killed while making progress, whereas hung agents time out cleanly (rev4 #8).
 func execCallSync(ctx context.Context, stream runtime.ExecStream, id int64, method string, params any, onNotif func(rpcMessage)) (json.RawMessage, error) {
+	stepTimeout := getExecStepTimeout(ctx)
 	raw, err := marshalRequest(id, method, params)
 	if err != nil {
 		return nil, err
 	}
-	if err := stream.Write(ctx, raw); err != nil {
+	writeCtx, writeCancel := context.WithTimeout(ctx, stepTimeout)
+	err = stream.Write(writeCtx, raw)
+	writeCancel()
+	if err != nil {
 		return nil, err
 	}
 	idKey := strconv.FormatInt(id, 10)
 	for {
-		line, err := stream.ReadLine(ctx)
+		readCtx, readCancel := context.WithTimeout(ctx, stepTimeout)
+		line, err := stream.ReadLine(readCtx)
+		readCancel()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				if se := strings.TrimSpace(string(stream.Stderr())); se != "" {
@@ -463,7 +653,9 @@ func execCallSync(ctx context.Context, stream runtime.ExecStream, id int64, meth
 			// Reply -32601 to any incoming client request during Exec so the agent
 			// never deadlocks waiting for a response.
 			if errResp, err := marshalResponse(msg.ID, nil, &rpcError{Code: -32601, Message: "client does not implement " + msg.Method}); err == nil {
-				_ = stream.Write(ctx, errResp)
+				wctx, wcancel := context.WithTimeout(ctx, stepTimeout)
+				_ = stream.Write(wctx, errResp)
+				wcancel()
 			}
 			continue
 		}
@@ -500,11 +692,6 @@ func execACPInitialize(ctx context.Context, stream runtime.ExecStream, flavor Fl
 // execSessionList runs a short-lived ACP session/list query via Host.Exec (no holder),
 // paginating through nextCursor until filter.Limit is satisfied or all pages are read.
 func execSessionList(ctx context.Context, host runtime.Host, flavor Flavor, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultExecTimeout)
-		defer cancel()
-	}
 	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: filter.Cwd})
 	if len(spec.Argv) == 0 {
 		return nil, runtime.ErrUnsupported
@@ -613,54 +800,62 @@ func execFindSessionCwd(ctx context.Context, stream runtime.ExecStream, sessionI
 	}
 }
 
-// execReadHistory runs a short-lived ACP session/list (to resolve original cwd) +
-// session/load query via Host.Exec (no holder) and normalizes replayed updates into
-// a bounded, cursor-paginated HistoryBatch with paired turns and tool calls.
+// execReadHistory runs a short-lived ACP session/load query via Host.Exec (no holder).
 func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultExecTimeout)
-		defer cancel()
+	allEvents, resolvedHistoryID, err := execReadHistoryFull(ctx, host, flavor, ref, historyID)
+	if err != nil {
+		return nil, err
 	}
-	sessionID := historyID
+	return sliceHistoryBatch(resolvedHistoryID, allEvents, afterCursor), nil
+}
+
+// execReadHistoryFull loads and normalizes all replayed events for a session.
+// If historyID encodes the original cwd (acph1:...), it skips session/list and goes
+// straight to session/load; legacy plain IDs resolve cwd via same-process session/list.
+func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, ref runtime.SessionRef, historyID string) ([]runtime.Event, string, error) {
+	sessionID, encodedCwd := decodeHistoryID(historyID, ref.NativeID)
 	if sessionID == "" {
-		sessionID = ref.NativeID
-	}
-	if sessionID == "" {
-		return &runtime.HistoryBatch{}, nil
+		return nil, "", nil
 	}
 
 	fallbackCwd := host.StateDir()
 	if fallbackCwd == "" {
 		fallbackCwd = "."
 	}
-	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: fallbackCwd})
+	spawnCwd := encodedCwd
+	if spawnCwd == "" {
+		spawnCwd = fallbackCwd
+	}
+	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: spawnCwd})
 	if len(spec.Argv) == 0 {
-		return nil, runtime.ErrUnsupported
+		return nil, "", runtime.ErrUnsupported
 	}
 	stream, err := host.Exec(ctx, spec)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = stream.Close() }()
 
 	initRes, err := execACPInitialize(ctx, stream, flavor)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !initRes.AgentCapabilities.canLoad() {
-		return nil, runtime.ErrUnsupported
+		return nil, "", runtime.ErrUnsupported
 	}
 
 	nextID := int64(2)
-	loadCwd := fallbackCwd
-	if sc := initRes.AgentCapabilities.sessionCaps(); sc != nil && sc.List != nil {
-		foundCwd, lerr := execFindSessionCwd(ctx, stream, sessionID, &nextID)
-		if lerr != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if foundCwd != "" {
-			loadCwd = foundCwd
+	loadCwd := encodedCwd
+	if loadCwd == "" {
+		loadCwd = fallbackCwd
+		if sc := initRes.AgentCapabilities.sessionCaps(); sc != nil && sc.List != nil {
+			foundCwd, lerr := execFindSessionCwd(ctx, stream, sessionID, &nextID)
+			if lerr != nil && (errors.Is(lerr, context.DeadlineExceeded) || errors.Is(lerr, context.Canceled) || ctx.Err() != nil) {
+				return nil, "", lerr
+			}
+			if foundCwd != "" {
+				loadCwd = foundCwd
+			}
 		}
 	}
 
@@ -671,32 +866,17 @@ func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref 
 		"mcpServers": []any{},
 	}
 	if _, err := execCallSync(ctx, stream, nextID, "session/load", params, func(msg rpcMessage) {
-		if msg.Method == "session/update" {
+		switch msg.Method {
+		case "session/update", "_x.ai/session/update", "_x.ai/session_notification", "x.ai/session_notification":
 			replayFrames = append(replayFrames, msg)
 		}
 	}); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	allEvents := coalesceReplayEvents(replayFrames, host.Now())
-	var (
-		start int
-		reset bool
-	)
-	if afterCursor != "" {
-		if idx, err := strconv.Atoi(afterCursor); err == nil && idx >= 0 && idx <= len(allEvents) {
-			start = idx
-		} else {
-			reset = true
-		}
-	}
-	end := min(start+maxHistoryBatchEvents, len(allEvents))
-	return &runtime.HistoryBatch{
-		HistoryID: sessionID,
-		Cursor:    strconv.Itoa(end),
-		Reset:     reset,
-		Events:    allEvents[start:end],
-	}, nil
+	allEvents := coalesceReplayEventsForSession(replayFrames, host.Now(), sessionID)
+	resolvedHistoryID := encodeHistoryID(sessionID, loadCwd)
+	return allEvents, resolvedHistoryID, nil
 }
 
 func extractReplayTimestamp(env sessionUpdateEnvelope, fallback time.Time) time.Time {
@@ -716,7 +896,7 @@ func extractReplayTimestamp(env sessionUpdateEnvelope, fallback time.Time) time.
 		}
 		return time.Time{}, false
 	}
-	keys := []string{"timestamp", "createdAt", "created_at", "at", "time"}
+	keys := []string{"agentTimestampMs", "timestamp", "createdAt", "created_at", "at", "time", "turnStartMs", "streamStartMs"}
 	if env.Meta != nil {
 		for _, k := range keys {
 			if v, ok := env.Meta[k]; ok {
@@ -748,19 +928,109 @@ func extractReplayTimestamp(env sessionUpdateEnvelope, fallback time.Time) time.
 	return fallback
 }
 
+func extractEnvelopePromptID(env sessionUpdateEnvelope) string {
+	if env.Meta != nil {
+		if pid, ok := env.Meta["promptId"].(string); ok && pid != "" {
+			return pid
+		}
+		if pid, ok := env.Meta["prompt_id"].(string); ok && pid != "" {
+			return pid
+		}
+	}
+	var obj struct {
+		PromptID      string         `json:"promptId"`
+		PromptIDSnake string         `json:"prompt_id"`
+		Meta          map[string]any `json:"_meta"`
+	}
+	if len(env.Update) > 0 && json.Unmarshal(env.Update, &obj) == nil {
+		if obj.PromptID != "" {
+			return obj.PromptID
+		}
+		if obj.PromptIDSnake != "" {
+			return obj.PromptIDSnake
+		}
+		if obj.Meta != nil {
+			if pid, ok := obj.Meta["promptId"].(string); ok && pid != "" {
+				return pid
+			}
+		}
+	}
+	return ""
+}
+
 func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.Event {
+	return coalesceReplayEventsForSession(frames, fallbackNow, "")
+}
+
+// coalesceReplayEventsForSession normalizes replayed session/update frames into
+// canonical TurnStarted/Message/Thinking/Tool/TurnEnded events.
+//
+// Turn identity & append stability (rev4 #9):
+//   - If frames carry a native promptId (Grok), TurnID="turn-"+promptId and NativeAnchor=promptId.
+//   - Otherwise (Agy / generic), TurnID="turn-"+sessionID+"-"+seq (or "hist-turn-"+seq) and
+//     NativeAnchor=strconv.FormatUint(seq, 10), matching live Agy TurnIDs.
+//   - When the final turn is still in progress (open tool call or no assistant output yet and
+//     no explicit turn_completed), NO synthetic ToolCompleted or TurnEnded is appended so the
+//     event slice length stays strictly append-stable across incremental catch-up reads (Y8).
+func coalesceReplayEventsForSession(frames []rpcMessage, fallbackNow time.Time, sessionID string) []runtime.Event {
+	// Pre-scan frames to associate each user-message turn index with any native promptId
+	// reported on adjacent chunks, hook_execution(user_prompt_submit), or turn_completed.
+	turnPromptIDs := map[int]string{}
+	{
+		turnIdx := 0
+		inUserRun := false
+		pendingHookPID := ""
+		for _, msg := range frames {
+			var env sessionUpdateEnvelope
+			if json.Unmarshal(msg.Params, &env) != nil {
+				continue
+			}
+			var hdr sessionUpdateHeader
+			if json.Unmarshal(env.Update, &hdr) != nil {
+				continue
+			}
+			pid := extractEnvelopePromptID(env)
+			switch hdr.SessionUpdate {
+			case "hook_execution":
+				if pid != "" && !inUserRun {
+					pendingHookPID = pid
+				}
+			case "user_message_chunk":
+				if !inUserRun {
+					turnIdx++
+					inUserRun = true
+					if pid != "" {
+						turnPromptIDs[turnIdx] = pid
+					} else if pendingHookPID != "" {
+						turnPromptIDs[turnIdx] = pendingHookPID
+					}
+					pendingHookPID = ""
+				}
+			case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "turn_completed":
+				inUserRun = false
+				if turnIdx == 0 {
+					turnIdx = 1
+				}
+				if pid != "" && turnPromptIDs[turnIdx] == "" {
+					turnPromptIDs[turnIdx] = pid
+				}
+			}
+		}
+	}
+
 	var (
-		events      []runtime.Event
-		seq         uint64
-		turnCounter uint64
-		turnOpen    bool
-		turnID      string
-		curKind     string
-		curText     strings.Builder
-		curAt       time.Time
-		lastAt      = fallbackNow
-		openTools   = map[string]openToolState{}
-		closedTools = map[string]bool{}
+		events       []runtime.Event
+		seq          uint64
+		turnCounter  uint64
+		turnOpen     bool
+		turnHasReply bool
+		turnID       string
+		curKind      string
+		curText      strings.Builder
+		curAt        time.Time
+		lastAt       = fallbackNow
+		openTools    = map[string]openToolState{}
+		closedTools  = map[string]bool{}
 	)
 
 	nextMeta := func(at time.Time) runtime.EventMeta {
@@ -771,23 +1041,16 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 		return runtime.EventMeta{Seq: seq, At: at, TurnID: turnID}
 	}
 
-	closeTurn := func(at time.Time) {
+	closeTurn := func(at time.Time, status runtime.TurnStatus, synthesizeOpenTools bool) {
 		if !turnOpen {
 			return
 		}
-		if len(openTools) > 0 {
+		if synthesizeOpenTools && len(openTools) > 0 {
 			ids := make([]string, 0, len(openTools))
 			for id := range openTools {
 				ids = append(ids, id)
 			}
-			// deterministic order
-			for i := 0; i < len(ids); i++ {
-				for j := i + 1; j < len(ids); j++ {
-					if ids[j] < ids[i] {
-						ids[i], ids[j] = ids[j], ids[i]
-					}
-				}
-			}
+			slices.Sort(ids)
 			for _, id := range ids {
 				t := openTools[id]
 				events = append(events, runtime.ToolCompletedEvent{
@@ -800,11 +1063,15 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 			}
 			clear(openTools)
 		}
+		if status == "" {
+			status = runtime.TurnCompleted
+		}
 		events = append(events, runtime.TurnEndedEvent{
 			EventMeta: nextMeta(at),
-			Status:    runtime.TurnCompleted,
+			Status:    status,
 		})
 		turnOpen = false
+		turnHasReply = false
 		turnID = ""
 	}
 
@@ -813,12 +1080,23 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 			return
 		}
 		turnCounter++
-		turnID = fmt.Sprintf("hist-turn-%d", turnCounter)
+		idx := int(turnCounter)
+		nativeAnchor := strconv.FormatUint(turnCounter, 10)
+		if pid := turnPromptIDs[idx]; pid != "" {
+			turnID = "turn-" + pid
+			nativeAnchor = pid
+		} else if sessionID != "" {
+			turnID = fmt.Sprintf("turn-%s-%d", sessionID, turnCounter)
+		} else {
+			turnID = fmt.Sprintf("hist-turn-%d", turnCounter)
+		}
 		turnOpen = true
+		turnHasReply = false
 		events = append(events, runtime.TurnStartedEvent{
-			EventMeta: nextMeta(at),
-			Trigger:   trigger,
-			Prompt:    prompt,
+			EventMeta:    nextMeta(at),
+			Trigger:      trigger,
+			Prompt:       prompt,
+			NativeAnchor: nativeAnchor,
 		})
 	}
 
@@ -840,7 +1118,7 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 
 		switch kind {
 		case "user":
-			closeTurn(at)
+			closeTurn(at, runtime.TurnCompleted, true)
 			ensureTurn(runtime.TriggerUser, txt, at)
 			events = append(events, runtime.MessageEvent{
 				EventMeta: nextMeta(at),
@@ -849,6 +1127,7 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 			})
 		case "assistant":
 			ensureTurn(runtime.TriggerContinuation, "", at)
+			turnHasReply = true
 			events = append(events, runtime.MessageEvent{
 				EventMeta: nextMeta(at),
 				Role:      runtime.RoleAssistant,
@@ -874,6 +1153,18 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 		}
 		at := extractReplayTimestamp(env, fallbackNow)
 		lastAt = at
+
+		if msg.Method != "session/update" {
+			if hdr.SessionUpdate == "turn_completed" {
+				flush()
+				var tc struct {
+					StopReason string `json:"stop_reason"`
+				}
+				_ = json.Unmarshal(env.Update, &tc)
+				closeTurn(at, mapStopReason(tc.StopReason), true)
+			}
+			continue
+		}
 
 		switch hdr.SessionUpdate {
 		case "user_message_chunk":
@@ -1024,6 +1315,11 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 		}
 	}
 	flush()
-	closeTurn(lastAt)
+	// Close the trailing turn ONLY if it has no open tools and already produced an
+	// assistant reply; if a tool is still open or no reply arrived yet, leave it open
+	// without synthetic ToolCompleted/TurnEnded so the cursor stays append-stable (Y8).
+	if turnOpen && len(openTools) == 0 && turnHasReply {
+		closeTurn(lastAt, runtime.TurnCompleted, false)
+	}
 	return events
 }

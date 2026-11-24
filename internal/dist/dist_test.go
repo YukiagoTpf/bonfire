@@ -13,6 +13,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
 	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
+	"github.com/YukiagoTpf/bonfire/internal/dist/internal/legacymain"
 )
 
 func TestRead(t *testing.T) {
@@ -88,58 +89,52 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// TestNewHolderNamesRemainCompatibleWithMainDistOpen keeps the relevant
-// classification and required-file logic from main's dist.Open. An old
-// firelink must ignore holder files instead of treating them as daemon
-// platforms.
-func TestNewHolderNamesRemainCompatibleWithMainDistOpen(t *testing.T) {
+// A firelink from before holder distribution (legacymain: main's dist.go,
+// frozen) takes a dist with holder builds: it publishes the same bonfire
+// builds as before and does not take a holder for a daemon platform, with
+// the holders downloaded or not (an old install.sh does not).
+func TestNewDistOpensWithMainsDistOpen(t *testing.T) {
+	files := map[string][]byte{"firelink-linux-amd64": []byte("hub")}
+	for _, p := range []string{"darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64"} {
+		files["bonfire-"+p] = []byte("bonfire " + p)
+		files["holder-"+p] = []byte("holder " + p)
+	}
+	files["bonfire-windows-amd64.exe"] = []byte("bonfire windows")
+	files["holder-windows-amd64.exe"] = []byte("holder windows")
 	dir := t.TempDir()
-	disttest.WriteDist(t, dir, disttest.Key(t), 9, map[string][]byte{
-		"bonfire-linux-amd64": []byte("daemon"),
-		"holder-linux-amd64":  []byte("holder"),
-	})
-	if err := legacyMainOpen(dir); err != nil {
-		t.Fatal(err)
-	}
-}
+	disttest.WriteDist(t, dir, disttest.Key(t), 9, files)
 
-func legacyMainOpen(dir string) error {
-	sums, err := os.ReadFile(filepath.Join(dir, dist.SumsFile))
-	if err != nil {
-		return err
-	}
-	sig, err := os.ReadFile(filepath.Join(dir, dist.SigFile))
-	if err != nil {
-		return err
-	}
-	if err := dist.VerifySums(sums, sig); err != nil {
-		return err
-	}
-	all, err := dist.ParseSums(sums)
-	if err != nil {
-		return err
-	}
-	builds := 0
-	for name, want := range all {
-		got, fileErr := dist.FileSHA256(filepath.Join(dir, name))
-		if fileErr != nil {
-			if name == "dist.json" || strings.HasPrefix(name, "bonfire-") {
-				return fileErr
-			}
-			continue
+	want := []string{"bonfire-darwin-amd64", "bonfire-darwin-arm64", "bonfire-linux-amd64", "bonfire-linux-arm64", "bonfire-windows-amd64"}
+	platforms := func(builds []legacymain.Build) []string {
+		var got []string
+		for _, b := range builds {
+			got = append(got, b.Platform)
 		}
-		if got != want {
-			return fmt.Errorf("%s does not match SHA256SUMS", name)
-		}
-		platform, exe := strings.CutSuffix(name, ".exe")
-		if strings.HasPrefix(platform, "bonfire-") && (!exe || strings.HasSuffix(platform, "-windows-amd64")) {
-			builds++
-		}
+		slices.Sort(got)
+		return got
 	}
-	if builds == 0 {
-		return errors.New("no bonfire builds")
+	old, err := legacymain.Open(dir, false)
+	if err != nil {
+		t.Fatalf("main's Open: %v", err)
 	}
-	return nil
+	if got := platforms(old.Builds); !slices.Equal(got, want) {
+		t.Fatalf("main's Open takes %v for bonfire builds", got)
+	}
+	for _, p := range []string{"darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64"} {
+		os.Remove(filepath.Join(dir, "holder-"+p))
+	}
+	os.Remove(filepath.Join(dir, "holder-windows-amd64.exe"))
+	if old, err = legacymain.Open(dir, false); err != nil || !slices.Equal(platforms(old.Builds), want) {
+		t.Fatalf("main's Open without the holders: %+v, %v", old, err)
+	}
+	// The name holder builds do not have: main takes it for bonfire.
+	bad := t.TempDir()
+	disttest.WriteDist(t, bad, disttest.Key(t), 9, map[string][]byte{
+		"bonfire-linux-amd64": []byte("daemon"), "bonfire-holder-linux-amd64": []byte("holder"),
+	})
+	if old, err = legacymain.Open(bad, false); err != nil || len(old.Builds) != 2 {
+		t.Fatalf("main's Open of bonfire-holder-*: %+v, %v", old, err)
+	}
 }
 
 func TestReadChecksTheSignature(t *testing.T) {

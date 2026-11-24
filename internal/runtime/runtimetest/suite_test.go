@@ -322,6 +322,9 @@ func TestFakeHostBlobsAndEnv(t *testing.T) {
 	if env["ANTHROPIC_BASE_URL"] == "" {
 		t.Fatalf("BaseEnv dropped ANTHROPIC_BASE_URL")
 	}
+	if env["HOME"] == "" || env["USERPROFILE"] == "" {
+		t.Fatalf("BaseEnv missing HOME/USERPROFILE: %+v", env)
+	}
 	id, err := h.StoreBlob("image/png", []byte("png-bytes"))
 	if err != nil || len(id) != 32 {
 		t.Fatalf("StoreBlob = (%q, %v)", id, err)
@@ -542,6 +545,10 @@ type fakeAdapterState struct {
 	InTurn     bool                             `json:"in_turn"`
 	LineBuf    []byte                           `json:"line_buf,omitempty"`
 	PendingIxs []runtime.InteractionOpenedEvent `json:"pending_ixs,omitempty"`
+	Exited     bool                             `json:"exited,omitempty"`
+	ExitReason runtime.CloseReason              `json:"exit_reason,omitempty"`
+	ExitCode   int                              `json:"exit_code,omitempty"`
+	ExitErr    string                           `json:"exit_err,omitempty"`
 }
 
 func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
@@ -611,6 +618,10 @@ func (a *fakeAdapter) startRunner(host runtime.Host, tr runtime.Transport, state
 		eventSeq:    extra.EventSeq,
 		inTurn:      extra.InTurn,
 		lineBuf:     append([]byte(nil), extra.LineBuf...),
+		exited:      extra.Exited,
+		exitReason:  extra.ExitReason,
+		exitCode:    extra.ExitCode,
+		exitErr:     extra.ExitErr,
 		events:      make(chan runtime.Event, 256),
 		stopCh:      make(chan struct{}),
 		openTools:   map[string]bool{},
@@ -619,12 +630,14 @@ func (a *fakeAdapter) startRunner(host runtime.Host, tr runtime.Transport, state
 		resolvedIxs: map[string]bool{},
 	}
 	var reopen []runtime.InteractionOpenedEvent
-	for _, ix := range extra.PendingIxs {
-		r.openIxs[ix.ID] = ix
-		if ix.SurvivesTurnEnd {
-			r.surviveIxs[ix.ID] = true
+	if !extra.Exited {
+		for _, ix := range extra.PendingIxs {
+			r.openIxs[ix.ID] = ix
+			if ix.SurvivesTurnEnd {
+				r.surviveIxs[ix.ID] = true
+			}
+			reopen = append(reopen, ix)
 		}
-		reopen = append(reopen, ix)
 	}
 	go r.readLoop(isAttach, reopen)
 	return r
@@ -639,7 +652,12 @@ type fakeRunner struct {
 	stopCh  chan struct{}
 	wg      sync.WaitGroup
 
-	// Lock ordering: emitMu -> mu (never mu -> emitMu).
+	// Lock ordering: frameMu -> emitMu -> mu.
+	// frameMu serializes whole-frame processing + checkpoint emission with
+	// off-frame checkpoint emitters (Respond, Reconfigure, etc.) without ever
+	// being held across blocking Transport.Write or agent RPC waits (v3 #2).
+	frameMu sync.Mutex
+
 	emitMu       sync.Mutex
 	eventsClosed bool
 
@@ -655,6 +673,10 @@ type fakeRunner struct {
 	resolvedIxs map[string]bool
 	queuedCount int
 	closed      bool
+	exited      bool
+	exitReason  runtime.CloseReason
+	exitCode    int
+	exitErr     string
 }
 
 func (r *fakeRunner) emit(build func(meta runtime.EventMeta) runtime.Event) {
@@ -705,6 +727,10 @@ func (r *fakeRunner) snapshotStateLocked() runtime.RunnerState {
 		InTurn:     r.inTurn,
 		LineBuf:    append([]byte(nil), r.lineBuf...),
 		PendingIxs: pending,
+		Exited:     r.exited,
+		ExitReason: r.exitReason,
+		ExitCode:   r.exitCode,
+		ExitErr:    r.exitErr,
 	})
 	return runtime.RunnerState{
 		Ref:          r.ref,
@@ -725,8 +751,27 @@ func (r *fakeRunner) readLoop(isAttach bool, reopenIxs []runtime.InteractionOpen
 	}()
 	if !isAttach {
 		// Emit initial checkpoint covering handshake frames immediately.
+		r.frameMu.Lock()
 		r.emitCheckpoint()
+		r.frameMu.Unlock()
 	} else {
+		// v3 #3: already-exited checkpoint emits SessionClosedEvent with the
+		// original CloseReason directly without re-settling or emitting CloseDetached.
+		r.mu.Lock()
+		alreadyExited := r.exited
+		reason := r.exitReason
+		code := r.exitCode
+		errMsg := r.exitErr
+		if alreadyExited {
+			r.closed = true
+		}
+		r.mu.Unlock()
+		if alreadyExited {
+			r.emit(func(meta runtime.EventMeta) runtime.Event {
+				return runtime.SessionClosedEvent{EventMeta: meta, Reason: reason, ExitCode: code, Err: errMsg}
+			})
+			return
+		}
 		// Re-emit any pending interactions persisted in AdapterState with their
 		// exact deterministic IDs so callers can answer them after daemon restart.
 		for _, ix := range reopenIxs {
@@ -738,9 +783,11 @@ func (r *fakeRunner) readLoop(isAttach bool, reopenIxs []runtime.InteractionOpen
 		}
 	}
 	for f := range r.tr.Frames() {
+		r.frameMu.Lock()
 		r.mu.Lock()
 		if f.Seq <= r.lastSeq {
 			r.mu.Unlock()
+			r.frameMu.Unlock()
 			continue
 		}
 		if f.Stream == runtime.StreamExit {
@@ -748,12 +795,14 @@ func (r *fakeRunner) readLoop(isAttach bool, reopenIxs []runtime.InteractionOpen
 			var ep runtime.ExitPayload
 			_ = json.Unmarshal(f.Data, &ep)
 			r.settleCrash(ep, f.Seq)
+			r.frameMu.Unlock()
 			return
 		}
 		if f.Stream != runtime.StreamStdout {
 			r.lastSeq = f.Seq
 			r.mu.Unlock()
 			r.emitCheckpoint()
+			r.frameMu.Unlock()
 			continue
 		}
 		buf := append(append([]byte(nil), r.lineBuf...), f.Data...)
@@ -780,6 +829,7 @@ func (r *fakeRunner) readLoop(isAttach bool, reopenIxs []runtime.InteractionOpen
 		r.lastSeq = f.Seq
 		r.mu.Unlock()
 		r.emitCheckpoint()
+		r.frameMu.Unlock()
 	}
 
 	// Frames() closed without StreamExit (e.g. daemon shutdown called Detach):
@@ -946,8 +996,17 @@ func (r *fakeRunner) handleStdoutLine(raw []byte) {
 }
 
 func (r *fakeRunner) settleCrash(ep runtime.ExitPayload, exitSeq uint64) {
+	reason := runtime.CloseNormal
+	if ep.ExitCode != 0 || ep.Error != "" {
+		reason = runtime.CloseCrashed
+	}
+
 	r.mu.Lock()
 	r.closed = true
+	r.exited = true
+	r.exitReason = reason
+	r.exitCode = ep.ExitCode
+	r.exitErr = ep.Error
 	wasInTurn := r.inTurn
 	r.inTurn = false
 	tools := make([]string, 0, len(r.openTools))
@@ -981,12 +1040,9 @@ func (r *fakeRunner) settleCrash(ep runtime.ExitPayload, exitSeq uint64) {
 			return runtime.TurnEndedEvent{EventMeta: meta, Status: runtime.TurnFailed}
 		})
 	}
-	// Emit final checkpoint covering StreamExit.Seq immediately BEFORE SessionClosedEvent.
+	// Emit final checkpoint covering StreamExit.Seq (including exited+reason)
+	// immediately BEFORE SessionClosedEvent (v3 #3).
 	r.emitCheckpoint()
-	reason := runtime.CloseNormal
-	if ep.ExitCode != 0 || ep.Error != "" {
-		reason = runtime.CloseCrashed
-	}
 	r.emit(func(meta runtime.EventMeta) runtime.Event {
 		return runtime.SessionClosedEvent{EventMeta: meta, Reason: reason, ExitCode: ep.ExitCode, Err: ep.Error}
 	})
@@ -1119,10 +1175,12 @@ func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runt
 		r.mu.Unlock()
 		return err
 	}
+	r.frameMu.Lock()
 	r.emit(func(meta runtime.EventMeta) runtime.Event {
 		return runtime.InteractionClosedEvent{EventMeta: meta, ID: interactionID, Reason: runtime.IxResolved}
 	})
 	r.emitCheckpoint()
+	r.frameMu.Unlock()
 	return nil
 }
 
@@ -1472,5 +1530,78 @@ func TestRunContractSuiteSelfTest(t *testing.T) {
 			},
 		}
 		RunContractSuite(t, makeFakeSuiteConfig(t, ad))
+	})
+}
+
+func TestV3HelpersMidUTF8SplitFailNextWriteAndSoftCheckpointWarn(t *testing.T) {
+	// 1. findMidUTF8Split locates a byte offset strictly inside a multi-byte UTF-8 rune.
+	line := []byte("{\"type\":\"message\",\"text\":\"ok 你好\"}\n")
+	pos, ok := findMidUTF8Split(line)
+	if !ok {
+		t.Fatal("findMidUTF8Split failed on multi-byte UTF-8 line")
+	}
+	// Splitting at pos produces an incomplete trailing UTF-8 sequence in halfA:
+	// string/JSON round-trip corrupts it to U+FFFD, while []byte/base64 preserves it!
+	halfA := line[:pos]
+	halfB := line[pos:]
+	var asStr struct {
+		Buf string `json:"buf"`
+	}
+	asStr.Buf = string(halfA)
+	badJSON, _ := json.Marshal(asStr)
+	var badBack struct {
+		Buf string `json:"buf"`
+	}
+	_ = json.Unmarshal(badJSON, &badBack)
+	if string(append([]byte(badBack.Buf), halfB...)) == string(line) {
+		t.Fatalf("expected string-encoded split UTF-8 at pos=%d to corrupt line, but it matched", pos)
+	}
+	var asBytes struct {
+		Buf []byte `json:"buf"`
+	}
+	asBytes.Buf = halfA
+	goodJSON, _ := json.Marshal(asBytes)
+	var goodBack struct {
+		Buf []byte `json:"buf"`
+	}
+	_ = json.Unmarshal(goodJSON, &goodBack)
+	if string(append(goodBack.Buf, halfB...)) != string(line) {
+		t.Fatalf("byte-encoded split UTF-8 round-trip failed: got %q", string(append(goodBack.Buf, halfB...)))
+	}
+
+	if _, ok := findMidUTF8Split([]byte("pure ascii line\n")); ok {
+		t.Fatal("findMidUTF8Split returned true for pure ASCII")
+	}
+
+	// 2. ReplayTransport.FailNextWrite fails exactly once without tripping strict mode or advancing barrier.
+	rt := NewReplayTransport(
+		RecordingEntry{T: 1, Dir: "out", Line: `{"cmd":"go"}`},
+		RecordingEntry{T: 2, Dir: "in", Line: `{"ok":true}`},
+	)
+	rt.SetStrict(true)
+	defer rt.Detach()
+	rt.FailNextWrite(errors.New("transient io error"))
+	ctx := context.Background()
+	if err := rt.Write(ctx, []byte(`{"cmd":"go"}`+"\n")); err == nil || !strings.Contains(err.Error(), "transient io error") {
+		t.Fatalf("first Write = %v, want transient io error", err)
+	}
+	if len(rt.StrictErrors()) != 0 || len(rt.Writes()) != 0 {
+		t.Fatalf("failed write mutated strict errors (%v) or writes (%d)", rt.StrictErrors(), len(rt.Writes()))
+	}
+	if err := rt.Write(ctx, []byte(`{"cmd":"go"}`+"\n")); err != nil {
+		t.Fatalf("retry Write after FailNextWrite failed: %v", err)
+	}
+	f := <-rt.Frames()
+	if !strings.Contains(string(f.Data), `"ok":true`) {
+		t.Fatalf("unexpected frame after retry: %+v", f)
+	}
+
+	// 3. Soft checkpoint size warning logs without failing the test.
+	big := make([]byte, CheckpointSizeWarnBytes+64)
+	for i := range big {
+		big[i] = 'a'
+	}
+	warnOversizedCheckpoint(t, runtime.CheckpointEvent{
+		State: runtime.RunnerState{HolderID: "h1", LastSeq: 1, AdapterState: big},
 	})
 }

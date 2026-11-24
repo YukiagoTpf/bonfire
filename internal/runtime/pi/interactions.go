@@ -87,9 +87,17 @@ func (r *Runner) openDialog(rec record, method, nativeID string) {
 		r.ixOrder = append(r.ixOrder, ix.ID)
 	}
 	r.interactions[ix.ID] = ix
+	// Before the handshake has a Ref the card id would be computed from an empty
+	// session, so hold the announcement until Open finishes.
+	ready := r.handshakeDone
+	if !ready {
+		r.deferredAnnounce = append(r.deferredAnnounce, ix.ID)
+	}
 	r.mu.Unlock()
 
-	r.announceInteraction(ix, expires)
+	if ready {
+		r.announceInteraction(ix, expires)
+	}
 }
 
 // announceInteraction publishes (or, after Attach, re-publishes) one dialog
@@ -250,8 +258,11 @@ func (r *Runner) expiryLoop() {
 	}
 }
 
-// expireDialogs closes every card whose deadline has passed.
+// expireDialogs closes every card whose deadline has passed. It shares frameMu with
+// frame processing so a checkpoint never captures a half-updated frame.
 func (r *Runner) expireDialogs(now time.Time) {
+	r.frameMu.Lock()
+	defer r.frameMu.Unlock()
 	r.mu.Lock()
 	var expired []string
 	for _, id := range r.ixOrder {

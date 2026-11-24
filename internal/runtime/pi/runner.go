@@ -3,6 +3,8 @@ package pi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,6 +52,9 @@ type turnState struct {
 	// PromptUserIndex is the 0-based index of this turn's prompt among the user
 	// messages of the session; forks resolve turns to Pi entries by that index.
 	PromptUserIndex int `json:"prompt_user_index"`
+	// Echo is the prompt text Pi stored once the message was persisted (templates
+	// are expanded by then), used to verify the branch before a fork.
+	Echo string `json:"echo,omitempty"`
 }
 
 // turnRecord remembers where a finished turn started so a later Fork/Rewind can
@@ -57,6 +62,10 @@ type turnState struct {
 type turnRecord struct {
 	ID              string `json:"id"`
 	PromptUserIndex int    `json:"prompt_user_index"`
+	// Echo is the user message text Pi stored for the turn's prompt (the expanded
+	// text, which is what the session file holds). A later fork/rewind checks the
+	// branch entry against it instead of trusting a stale index.
+	Echo string `json:"echo,omitempty"`
 }
 
 // maxTurnRecords bounds the turn history kept in AdapterState.
@@ -172,11 +181,15 @@ type Runner struct {
 	awaitingClear bool
 	openTools     map[string]bool
 	userItemSeq   int
+	turnTag       string
 	forkFileLate  bool
 	handshakeDone bool
 	turns         []turnRecord
-	interactions  map[string]*openInteraction
-	ixOrder       []string
+	// deferredAnnounce holds cards that arrived while the handshake was still in
+	// flight; they are announced once the session has a Ref.
+	deferredAnnounce []string
+	interactions     map[string]*openInteraction
+	ixOrder          []string
 
 	eventSeq uint64
 }
@@ -198,6 +211,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
 	}
+	r.turnTag = turnTagFor(holderID)
 	return r
 }
 
@@ -217,6 +231,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		openTools:    map[string]bool{},
 		ref:          state.Ref,
 		historyID:    state.HistoryID,
+		turnTag:      turnTagFor(state.HolderID),
 		lastSeq:      state.LastSeq,
 		skipThrough:  state.LastSeq,
 	}
@@ -256,7 +271,8 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		r.lineBuf = append([]byte(nil), st.PendingLine...)
 	}
 	r.turns = st.Turns
-	r.handshakeDone = st.Handshaken
+	// An Attach only happens after a completed handshake.
+	r.handshakeDone = true
 	for i := range st.Interactions {
 		ix := st.Interactions[i]
 		ix.Resolving = false
@@ -722,6 +738,7 @@ func (r *Runner) handshake(ctx context.Context) error {
 		return fmt.Errorf("pi: decode get_state: %w", err)
 	}
 	r.applyState(st)
+	r.seedUserCounter()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.SessionBoundEvent{EventMeta: m, Ref: r.Ref(), HistoryID: r.historyID}
 	})
@@ -733,11 +750,69 @@ func (r *Runner) handshake(ctx context.Context) error {
 	r.frameMu.Lock()
 	r.mu.Lock()
 	r.handshakeDone = true
+	deferred := r.deferredAnnounce
+	r.deferredAnnounce = nil
 	r.mu.Unlock()
+	for _, id := range deferred {
+		if ix := r.interactionByID(id); ix != nil {
+			r.announceInteraction(ix, ix.ExpiresAt)
+		}
+	}
 	// Startup checkpoint: the handshake frame's events are all on the wire.
 	r.emitCheckpoint()
 	r.frameMu.Unlock()
 	return nil
+}
+
+// verifyRestoredTurn clears a stale "a prompt was accepted" flag. A checkpoint can
+// land between registering a Send and Pi starting the turn, or after a handled
+// command; asking Pi what it is actually doing avoids a session that reports
+// ErrTurnBusy forever.
+func (r *Runner) verifyRestoredTurn(ctx context.Context) {
+	r.mu.Lock()
+	suspect := r.awaitingStart && r.turn == nil
+	r.mu.Unlock()
+	if !suspect {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	raw, err := r.call(probeCtx, cmdGetState, nil, handshakeTimeout)
+	if err != nil {
+		return
+	}
+	var st stateData
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return
+	}
+	if st.IsStreaming {
+		return
+	}
+	r.frameMu.Lock()
+	r.mu.Lock()
+	changed := r.awaitingStart && r.turn == nil
+	if changed {
+		r.awaitingStart = false
+		r.pending = nil
+	}
+	r.mu.Unlock()
+	if changed {
+		r.emitCheckpoint()
+	}
+	r.frameMu.Unlock()
+}
+
+// seedUserCounter aligns the prompt counter with the branch that already exists,
+// so a resumed (or imported) session resolves its turns against the right file
+// positions instead of restarting at zero.
+func (r *Runner) seedUserCounter() {
+	branch, err := r.branch()
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	r.userItemSeq = countUserMessages(branch)
+	r.mu.Unlock()
 }
 
 // applyState stores the parts of get_state Bonfire tracks.
@@ -941,11 +1016,10 @@ func (r *Runner) openTurn() {
 		r.mu.Unlock()
 		return
 	}
-	r.turnOrdinal++
-	t := &turnState{ID: fmt.Sprintf("t%d", r.turnOrdinal)}
+	t := &turnState{ID: r.nextTurnIDLocked()}
 	t.Trigger = runtime.TriggerContinuation
 	t.AgentInitiated = true
-	queuedStarted := ""
+	var queuedStarted *queuedItem
 	switch {
 	case len(r.pending) > 0 && r.pending[0].When == runtime.WhenNowIfIdle:
 		p := r.pending[0]
@@ -963,13 +1037,13 @@ func (r *Runner) openTurn() {
 		item := r.queue[0]
 		r.queue = r.queue[1:]
 		t.Trigger = runtime.TriggerQueuedMessage
-		t.Prompt, t.TriggerMsgID = item.Text, item.ID
-		queuedStarted = item.ID
+		t.Prompt, t.TriggerMsgID, t.ClientMsgID = item.Text, item.ID, item.ClientMsgID
+		queuedStarted = &item
 	}
 	t.PromptUserIndex = r.userItemSeq
 	r.turn = t
 	r.awaitingStart = false
-	r.rememberTurnLocked(t.ID, t.PromptUserIndex)
+	r.rememberTurnLocked(t.ID, t.PromptUserIndex, "")
 	r.mu.Unlock()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -983,23 +1057,26 @@ func (r *Runner) openTurn() {
 			Prompt:           t.Prompt,
 		}
 	})
-	if queuedStarted != "" {
-		r.emitQueueEvent(queuedItem{ID: queuedStarted, When: runtime.WhenAfterTurn, Text: t.Prompt}, runtime.QueueStarted)
+	if queuedStarted != nil {
+		r.emitQueueEvent(*queuedStarted, runtime.QueueStarted)
 	}
 }
 
 // rememberTurnLocked keeps a bounded turn→prompt-index map for Fork/Rewind.
-func (r *Runner) rememberTurnLocked(id string, promptUserIndex int) {
+func (r *Runner) rememberTurnLocked(id string, promptUserIndex int, echo string) {
 	if id == "" {
 		return
 	}
 	for i := range r.turns {
 		if r.turns[i].ID == id {
 			r.turns[i].PromptUserIndex = promptUserIndex
+			if echo != "" {
+				r.turns[i].Echo = echo
+			}
 			return
 		}
 	}
-	r.turns = append(r.turns, turnRecord{ID: id, PromptUserIndex: promptUserIndex})
+	r.turns = append(r.turns, turnRecord{ID: id, PromptUserIndex: promptUserIndex, Echo: echo})
 	if len(r.turns) > maxTurnRecords {
 		r.turns = append([]turnRecord(nil), r.turns[len(r.turns)-maxTurnRecords:]...)
 	}
@@ -1031,11 +1108,10 @@ func (r *Runner) settleAgent(aborted bool) {
 	synthetic := false
 	if t == nil && aborted && pendingStart {
 		// A prompt was accepted but the run never opened a turn before the abort.
-		r.turnOrdinal++
 		p := r.pending[0]
 		r.pending = r.pending[1:]
 		t = &turnState{
-			ID:          fmt.Sprintf("t%d", r.turnOrdinal),
+			ID:          r.nextTurnIDLocked(),
 			Trigger:     runtime.TriggerUser,
 			ClientMsgID: p.ClientMsgID,
 			Prompt:      p.Text,
@@ -1073,6 +1149,43 @@ func (r *Runner) settleAgent(aborted bool) {
 	r.settleTurn(t, status, apiErr)
 }
 
+// historyFile returns the session file backing this runner, if any.
+func (r *Runner) historyFile() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.historyID
+}
+
+// turnTagFor derives the per-holder prefix of turn ids. Turn ids must not repeat
+// within one session across processes (resume, idle release, daemon restart), so a
+// fresh process never reuses "t1" from an earlier one.
+func turnTagFor(holderID string) string {
+	sum := sha256.Sum256([]byte(holderID))
+	return hex.EncodeToString(sum[:3])
+}
+
+// nextTurnIDLocked allocates a turn id; the caller holds r.mu.
+func (r *Runner) nextTurnIDLocked() string {
+	r.turnOrdinal++
+	tag := r.turnTag
+	if tag == "" {
+		tag = "x"
+	}
+	return fmt.Sprintf("%s-t%d", tag, r.turnOrdinal)
+}
+
+// interactionByID returns an open card by its Bonfire id.
+func (r *Runner) interactionByID(id string) *openInteraction {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ix := r.interactions[id]
+	if ix == nil {
+		return nil
+	}
+	cp := *ix
+	return &cp
+}
+
 // currentTurn returns a copy of the open turn, if any.
 func (r *Runner) currentTurn() *turnState {
 	r.mu.Lock()
@@ -1093,9 +1206,8 @@ func (r *Runner) openTurnForQueued(item queuedItem) {
 		r.mu.Unlock()
 		return
 	}
-	r.turnOrdinal++
 	next := &turnState{
-		ID:              fmt.Sprintf("t%d", r.turnOrdinal),
+		ID:              r.nextTurnIDLocked(),
 		Trigger:         runtime.TriggerQueuedMessage,
 		AgentInitiated:  true,
 		Prompt:          item.Text,
@@ -1105,7 +1217,7 @@ func (r *Runner) openTurnForQueued(item queuedItem) {
 	}
 	r.turn = next
 	r.awaitingStart = false
-	r.rememberTurnLocked(next.ID, next.PromptUserIndex)
+	r.rememberTurnLocked(next.ID, next.PromptUserIndex, "")
 	r.mu.Unlock()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -1284,6 +1396,8 @@ func (r *Runner) userMessage(msg *piMessage) {
 		// The first user message of a turn is its prompt, whatever its text:
 		// Pi expands prompt templates and skill commands before echoing them.
 		t.FirstUserSeen = true
+		t.Echo = text
+		r.rememberTurnLocked(t.ID, t.PromptUserIndex, text)
 		clientMsgID := t.ClientMsgID
 		r.userItemSeq++
 		itemID := fmt.Sprintf("u%d", r.userItemSeq)

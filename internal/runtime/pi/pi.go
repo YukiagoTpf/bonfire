@@ -251,6 +251,7 @@ func (a *Adapter) Attach(ctx context.Context, host runtime.Host, tr runtime.Tran
 	if err != nil {
 		return nil, err
 	}
+	r.verifyRestoredTurn(ctx)
 	return r, nil
 }
 

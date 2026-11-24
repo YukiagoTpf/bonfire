@@ -2,7 +2,9 @@ package pi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -549,4 +551,213 @@ func parseTimestamp(s string) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+// turnStart is one turn's opening user message on the active branch.
+type turnStart struct {
+	EntryID   string
+	UserIndex int // index among all user messages on the branch
+	Text      string
+}
+
+// branchTurns lists the user messages that open a turn, in branch order.
+//
+// Pi stores no turn boundaries: a steer injection is also a user message, and it
+// follows a tool result, while a new turn's prompt follows a *final* assistant
+// message (or starts the session). That is what distinguishes them here.
+func branchTurns(branch []sessionEntry) []turnStart {
+	var out []turnStart
+	userIndex := 0
+	lastRole := ""
+	lastStop := ""
+	for _, e := range branch {
+		if e.Type != "message" {
+			continue
+		}
+		var msg piMessage
+		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
+			continue
+		}
+		if msg.Role == "system" {
+			continue
+		}
+		if msg.Role == "user" {
+			startsTurn := lastRole == "" || (lastRole == "assistant" && lastStop != "toolUse")
+			if startsTurn {
+				out = append(out, turnStart{EntryID: e.ID, UserIndex: userIndex, Text: msg.text()})
+			}
+			userIndex++
+			lastRole = msg.Role
+			lastStop = msg.StopReason
+			continue
+		}
+		lastRole = msg.Role
+		lastStop = msg.StopReason
+	}
+	return out
+}
+
+// countUserMessages returns how many user messages the branch holds.
+func countUserMessages(branch []sessionEntry) int {
+	n := 0
+	for _, e := range branch {
+		if e.Type != "message" {
+			continue
+		}
+		var msg piMessage
+		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
+			continue
+		}
+		if msg.Role == "user" {
+			n++
+		}
+	}
+	return n
+}
+
+// writeForkFile writes a new session file holding the active branch up to the cut
+// and returns its path and id.
+//
+// Pi's own `fork`/`clone` would run a whole second Pi against the parent file,
+// which can append to it (thinking-level changes, extension hooks, a trailing
+// newline fix) and corrupt the parent's leaf. Writing the file here keeps the
+// parent byte-identical: a fork is just a new header plus the entries Pi already
+// stores, with the same ids and parent chain, as Pi's own clone does.
+func writeForkFile(parentFile, cutEntryID string, clone bool) (string, string, error) {
+	header, err := readHeader(parentFile)
+	if err != nil {
+		return "", "", fmt.Errorf("pi: read session header: %w", err)
+	}
+	raw, err := readSessionLines(parentFile)
+	if err != nil {
+		return "", "", err
+	}
+	branch := activeBranch(raw.entries)
+
+	keep := branch
+	if !clone && cutEntryID != "" {
+		idx := -1
+		for i, e := range branch {
+			if e.ID == cutEntryID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return "", "", fmt.Errorf("pi: entry %q is not on the active branch: %w", cutEntryID, runtime.ErrNotFound)
+		}
+		keep = branch[:idx]
+	}
+	if len(keep) == 0 {
+		return "", "", fmt.Errorf("pi: the fork would be empty: %w", runtime.ErrNotFound)
+	}
+
+	newID, err := newSessionID()
+	if err != nil {
+		return "", "", err
+	}
+	now := time.Now().UTC()
+	newHeader := sessionHeader{
+		Type:          "session",
+		Version:       header.Version,
+		ID:            newID,
+		Timestamp:     now.Format("2006-01-02T15:04:05.000Z"),
+		Cwd:           header.Cwd,
+		ParentSession: parentFile,
+	}
+	if newHeader.Version == 0 {
+		newHeader.Version = 3
+	}
+	headerLine, err := json.Marshal(newHeader)
+	if err != nil {
+		return "", "", err
+	}
+
+	// Keep Pi's file naming: "<ISO timestamp>_<session id>.jsonl".
+	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(now.Format("2006-01-02T15:04:05.000Z"))
+	newPath := filepath.Join(filepath.Dir(parentFile), stamp+"_"+newID+".jsonl")
+
+	var buf bytes.Buffer
+	buf.Write(headerLine)
+	buf.WriteByte('\n')
+	for _, e := range keep {
+		line, ok := raw.byID[e.ID]
+		if !ok {
+			continue
+		}
+		buf.Write(line)
+		if len(line) == 0 || line[len(line)-1] != '\n' {
+			buf.WriteByte('\n')
+		}
+	}
+	if err := writeFileExclusive(newPath, buf.Bytes()); err != nil {
+		return "", "", fmt.Errorf("pi: write forked session: %w", err)
+	}
+	return newPath, newID, nil
+}
+
+// sessionLines holds the raw JSON lines of one session file.
+type sessionLines struct {
+	entries []sessionEntry
+	byID    map[string][]byte
+}
+
+// readSessionLines parses a session file once, keeping each entry's raw bytes so a
+// fork copies them verbatim.
+func readSessionLines(path string) (*sessionLines, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
+	out := &sessionLines{byID: map[string][]byte{}}
+	first := true
+	for sc.Scan() {
+		line := sc.Bytes()
+		if first {
+			first = false
+			continue
+		}
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var e sessionEntry
+		if err := json.Unmarshal(line, &e); err != nil {
+			continue
+		}
+		out.entries = append(out.entries, e)
+		if e.ID != "" {
+			out.byID[e.ID] = append([]byte(nil), line...)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// newSessionID returns a random id shaped like Pi's session ids.
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40 // version 4
+	b[8] = b[8]&0x3f | 0x80 // RFC 4122 variant
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+// writeFileExclusive creates path; an existing file is never overwritten.
+func writeFileExclusive(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

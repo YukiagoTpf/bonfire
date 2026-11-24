@@ -11,10 +11,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
+
+// CheckpointSizeWarnBytes is the soft size limit for CheckpointEvent.State.AdapterState.
+// Checkpoints exceeding this threshold log a warning via t.Logf (static catalogs such
+// as model lists or command lists should be cached separately, not embedded in AdapterState).
+const CheckpointSizeWarnBytes = 8 << 10
 
 // Scenario pairs a ReplayTransport with optional launch overrides and driver logic.
 type Scenario struct {
@@ -55,6 +61,9 @@ type AttachScenario struct {
 	// ReadyToDetach reports when enough first-half events have arrived to detach.
 	ReadyToDetach func(ev runtime.Event) bool
 	// PushSecondHalf injects remaining frames after Attach succeeds.
+	// MUST include at least one multi-byte UTF-8 character (e.g. "你好") inside a
+	// stdout frame so mid_line_split and checkpoint_cut_utf8 verify lossless []byte
+	// partial-line persistence across mid-rune splits.
 	PushSecondHalf func(tr *ReplayTransport)
 }
 
@@ -338,6 +347,64 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if !sawStart || !sawMsg || !sawEnd {
 			t.Fatalf("basic turn missing expected events (start=%v msg=%v end=%v): %v", sawStart, sawMsg, sawEnd, eventTypes(evs))
 		}
+
+		// Off-frame Send write failure MUST NOT leave the runner stuck busy (v3 #2):
+		// checkpoints and busy state must only commit AFTER writing to Transport succeeds.
+		t.Run("send_write_failure_not_stuck_busy", func(t *testing.T) {
+			subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
+			defer subCancel()
+			_, _, trFail, rFail := cfg.openScenario(t, subCtx, cfg.BasicTurn(t))
+			// Drain initial startup checkpoint before injecting write failure.
+			CollectUntil(t, subCtx, rFail.Events(), func(ev runtime.Event) bool {
+				_, ok := ev.(runtime.CheckpointEvent)
+				return ok
+			})
+
+			trFail.FailNextWrite(errors.New("simulated transport write failure"))
+			if _, err := rFail.Send(subCtx, runtime.TurnInput{Text: "hello", When: runtime.WhenNowIfIdle, ClientMsgID: "fail-1"}); err == nil {
+				t.Fatalf("Send succeeded despite injected Transport.Write failure")
+			}
+
+			if active := rFail.State().ActiveTurnID; active != "" {
+				t.Errorf("failed Send left Runner.State().ActiveTurnID = %q, want empty", active)
+			}
+			if rFail.Caps().IdleRelease {
+				if ok, reason := rFail.CanIdleRelease(); !ok {
+					t.Errorf("failed Send left CanIdleRelease() = (false, %q); runner is stuck busy", reason)
+				}
+			}
+			// Drain any buffered events without blocking and ensure no checkpoint committed a busy turn.
+		drainBuffered:
+			for {
+				select {
+				case ev, ok := <-rFail.Events():
+					if !ok {
+						break drainBuffered
+					}
+					if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
+						warnOversizedCheckpoint(t, cp)
+						if cp.State.ActiveTurnID != "" {
+							t.Errorf("failed Send emitted CheckpointEvent with ActiveTurnID = %q", cp.State.ActiveTurnID)
+						}
+					}
+				default:
+					break drainBuffered
+				}
+			}
+
+			// A subsequent Send on the same idle runner MUST succeed (not return ErrTurnBusy).
+			retryRes, err := rFail.Send(subCtx, runtime.TurnInput{Text: "hello", When: runtime.WhenNowIfIdle, ClientMsgID: "msg-1"})
+			if err != nil {
+				t.Fatalf("Send after failed write returned error %v (runner stuck busy?)", err)
+			}
+			if retryRes == nil {
+				t.Fatalf("Send after failed write returned nil SendResult")
+			}
+			CollectUntil(t, subCtx, rFail.Events(), func(ev runtime.Event) bool {
+				_, ok := ev.(runtime.TurnEndedEvent)
+				return ok
+			})
+		})
 	})
 
 	t.Run("02_AgentInitiatedTurn", func(t *testing.T) {
@@ -1121,24 +1188,138 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			})
 		}
 
-		// Step 3: Mid-line frame split test (Pitfall #2 + A1): split a second-half
-		// JSON line across two frames right in the middle, wait for CheckpointEvent
-		// covering the half-line frame on Events(), Detach, Attach from that
-		// CheckpointEvent.State, and deliver the chunked second half.
+		// Find a stdout frame containing a multi-byte UTF-8 rune before '\n' so
+		// both checkpoint_cut_utf8 and mid_line_split cut strictly inside a UTF-8 sequence.
+		utf8SplitIdx := -1
+		utf8SplitAt := -1
+		for i, f := range staged {
+			if f.Stream != runtime.StreamStdout {
+				continue
+			}
+			if pos, ok := findMidUTF8Split(f.Data); ok {
+				utf8SplitIdx = i
+				utf8SplitAt = pos
+				break
+			}
+		}
+
+		// Step 2b (v3 #5): checkpoint_cut_utf8 splits right inside a multi-byte UTF-8
+		// rune, waits for its CheckpointEvent, pushes remaining chunked frames BEFORE
+		// Detach (buffered-channel race + mid-UTF-8 split), then Attaches with and
+		// without pre-Ack frame replay.
+		t.Run("checkpoint_cut_utf8", func(t *testing.T) {
+			if utf8SplitIdx < 0 {
+				t.Fatalf("DaemonRestartAttach.PushSecondHalf must include at least one multi-byte UTF-8 character in a stdout frame so checkpoint_cut_utf8 and mid_line_split verify mid-rune byte buffering")
+			}
+			runUTF8Cut := func(replayBeforeLast bool) {
+				subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
+				defer subCancel()
+
+				asc := cfg.DaemonRestartAttach(t)
+				ad, host, tr1, r1 := cfg.openScenario(t, subCtx, asc.Scenario)
+				if asc.TriggerStart != nil {
+					if err := asc.TriggerStart(subCtx, r1); err != nil {
+						t.Fatalf("TriggerStart: %v", err)
+					}
+				} else {
+					if _, err := r1.Send(subCtx, runtime.TurnInput{Text: "before restart", When: runtime.WhenNowIfIdle}); err != nil {
+						t.Fatalf("Send: %v", err)
+					}
+				}
+				beforeCP := CollectUntil(t, subCtx, r1.Events(), asc.ReadyToDetach)
+				initTarget := tr1.LastSeq()
+				cpInitEvs := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+					cp, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp.State.LastSeq >= initTarget
+				})
+				beforeCP = append(beforeCP, cpInitEvs...)
+				for i := 0; i < utf8SplitIdx; i++ {
+					seq := pushStagedFrame(tr1, staged[i])
+					evBatch := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+						cp, ok := ev.(runtime.CheckpointEvent)
+						return ok && cp.State.LastSeq >= seq
+					})
+					beforeCP = append(beforeCP, evBatch...)
+				}
+
+				target := staged[utf8SplitIdx].Data
+				halfA := target[:utf8SplitAt]
+				halfB := target[utf8SplitAt:]
+				seqHalfA := tr1.PushStdout(halfA)
+				cpHalfEvs := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+					cp, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp.State.LastSeq >= seqHalfA
+				})
+				beforeCP = append(beforeCP, cpHalfEvs...)
+				seqAtCP := assertMonotonicSeq(t, beforeCP, 0)
+				cp := beforeCP[len(beforeCP)-1].(runtime.CheckpointEvent)
+				warnOversizedCheckpoint(t, cp)
+
+				// Push completing half + remaining frames (chunked across small byte boundaries)
+				// BEFORE Detach so r1's readLoop can run ahead into its buffered Events().
+				tr1.SetMaxFrameBytes(5)
+				tr1.PushStdout(halfB)
+				for _, f := range staged[utf8SplitIdx+1:] {
+					pushStagedFrame(tr1, f)
+				}
+				time.Sleep(2 * time.Millisecond)
+
+				if err := tr1.Detach(); err != nil {
+					t.Fatalf("Detach at UTF-8 checkpoint cut: %v", err)
+				}
+				if tr1.StdinClosed() {
+					t.Fatalf("Detach must NEVER call CloseStdin")
+				}
+
+				resumeSeq := cp.State.LastSeq
+				if replayBeforeLast && resumeSeq > 0 {
+					resumeSeq--
+				}
+				tr2 := tr1.ResumeFrom(resumeSeq)
+				t.Cleanup(func() {
+					_ = tr2.Detach()
+					if calls := tr2.AckCalls(); len(calls) > 0 {
+						t.Errorf("adapter called Transport.Ack(%v) after UTF-8 checkpoint Attach", calls)
+					}
+				})
+				r2, err := ad.Attach(subCtx, host, tr2, cp.State)
+				if err != nil {
+					t.Fatalf("Adapter.Attach at UTF-8 checkpoint cut: %v", err)
+				}
+				afterAttach := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.TurnEndedEvent)
+					return ok
+				})
+				finalSeq := tr2.LastSeq()
+				afterCP := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+					cp2, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp2.State.LastSeq >= finalSeq
+				})
+				afterAttach = append(afterAttach, afterCP...)
+				assertMonotonicSeq(t, afterAttach, seqAtCP)
+				assertCheckpointsCover(t, afterAttach, finalSeq)
+				combined := normalizeSemanticEvents(append(append([]runtime.Event(nil), beforeCP...), afterAttach...))
+				if !reflect.DeepEqual(combined, uninterrupted) {
+					t.Fatalf("Attach across UTF-8 checkpoint cut (replay=%v) diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", replayBeforeLast, combined, uninterrupted)
+				}
+			}
+			runUTF8Cut(false)
+			runUTF8Cut(true)
+		})
+
+		// Step 3: Mid-line frame split test (Pitfall #2 + A1 + v3 #5): split a second-half
+		// JSON line right inside a multi-byte UTF-8 rune across two frames, wait for
+		// CheckpointEvent covering the half-line frame on Events(), Detach, Attach from
+		// that CheckpointEvent.State, and deliver the chunked second half.
 		t.Run("mid_line_split", func(t *testing.T) {
 			subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
 			defer subCancel()
 
-			splitIdx := -1
-			for i, f := range staged {
-				if f.Stream == runtime.StreamStdout && len(f.Data) >= 2 {
-					splitIdx = i
-					break
-				}
+			if utf8SplitIdx < 0 {
+				t.Fatalf("DaemonRestartAttach.PushSecondHalf must include at least one multi-byte UTF-8 character in a stdout frame so mid_line_split verifies mid-rune byte buffering (store partial line as []byte, not string)")
 			}
-			if splitIdx < 0 {
-				t.Skip("PushSecondHalf emitted no splittable stdout frame")
-			}
+			splitIdx := utf8SplitIdx
+			splitAt := utf8SplitAt
 
 			runMidLine := func(replayHalf bool) []runtime.Event {
 				asc := cfg.DaemonRestartAttach(t)
@@ -1163,14 +1344,6 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				}
 
 				target := staged[splitIdx].Data
-				nl := bytes.IndexByte(target, '\n')
-				splitAt := len(target) / 2
-				if nl > 1 {
-					splitAt = nl / 2
-				}
-				if splitAt <= 0 {
-					splitAt = 1
-				}
 				halfA := target[:splitAt]
 				halfB := target[splitAt:]
 				seqHalfA := tr1.PushStdout(halfA)
@@ -1183,6 +1356,7 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				beforeCP = append(beforeCP, cpHalfEvs...)
 				seqAtCP := assertMonotonicSeq(t, beforeCP, 0)
 				cp := beforeCP[len(beforeCP)-1].(runtime.CheckpointEvent)
+				warnOversizedCheckpoint(t, cp)
 
 				if err := tr1.Detach(); err != nil {
 					t.Fatalf("Detach at mid-line split: %v", err)
@@ -1207,8 +1381,8 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 					t.Fatalf("Adapter.Attach at mid-line split: %v", err)
 				}
 				// Deliver the completing half of the split line plus remaining frames
-				// chunked across arbitrary byte boundaries (including mid-UTF-8).
-				tr2.SetMaxFrameBytes(13)
+				// chunked across arbitrary byte boundaries (including additional mid-UTF-8 cuts).
+				tr2.SetMaxFrameBytes(5)
 				tr2.PushStdout(halfB)
 				for _, f := range staged[splitIdx+1:] {
 					pushStagedFrame(tr2, f)
@@ -1230,16 +1404,18 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			}
 
 			if got := runMidLine(false); !reflect.DeepEqual(got, uninterrupted) {
-				t.Fatalf("Attach across mid-line frame split diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", got, uninterrupted)
+				t.Fatalf("Attach across mid-line UTF-8 frame split diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", got, uninterrupted)
 			}
 			if got := runMidLine(true); !reflect.DeepEqual(got, uninterrupted) {
-				t.Fatalf("Attach across mid-line frame split (with replayed half-line frame) diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", got, uninterrupted)
+				t.Fatalf("Attach across mid-line UTF-8 frame split (with replayed half-line frame) diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", got, uninterrupted)
 			}
 		})
 
-		// Step 4 (A2): Pending interactions MUST survive Detach -> Attach (stored
+		// Step 4 (A2 + v3 #2): Pending interactions MUST survive Detach -> Attach (stored
 		// with native response handles in AdapterState, re-emitted on Attach with
-		// the exact same deterministic ID, and answerable via Respond).
+		// the exact same deterministic ID, and answerable via Respond), AND after
+		// Respond succeeds, a post-Respond CheckpointEvent MUST be emitted so a
+		// subsequent Attach does NOT re-emit the resolved card.
 		t.Run("pending_interaction_attach", func(t *testing.T) {
 			if len(cfg.Interactions) == 0 {
 				t.Skip("adapter defines no interaction scenarios")
@@ -1260,6 +1436,7 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 						return ok
 					})
 					cp := cpEvs[len(cpEvs)-1].(runtime.CheckpointEvent)
+					warnOversizedCheckpoint(t, cp)
 					if cp.State.HolderID == "" || cp.State.LastSeq == 0 {
 						t.Fatalf("invalid checkpoint after InteractionOpenedEvent: %+v", cp.State)
 					}
@@ -1328,8 +1505,129 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 					if err := r2.Respond(subCtx, opened2.ID, res); !errors.Is(err, runtime.ErrInteractionExpired) {
 						t.Errorf("duplicate Respond after Attach err = %v, want ErrInteractionExpired", err)
 					}
+
+					// v3 #2: Respond mutated AdapterState off-frame and MUST emit a post-write
+					// CheckpointEvent; Attaching from that checkpoint MUST NOT re-emit the card.
+					postCPs := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+						_, ok := ev.(runtime.CheckpointEvent)
+						return ok
+					})
+					cpResolved := postCPs[len(postCPs)-1].(runtime.CheckpointEvent)
+					warnOversizedCheckpoint(t, cpResolved)
+
+					if err := tr2.Detach(); err != nil {
+						t.Fatalf("Detach after Respond: %v", err)
+					}
+					tr3 := tr2.ResumeFrom(cpResolved.State.LastSeq)
+					t.Cleanup(func() {
+						_ = tr3.Detach()
+						if calls := tr3.AckCalls(); len(calls) > 0 {
+							t.Errorf("adapter called Transport.Ack(%v) after post-Respond Attach", calls)
+						}
+					})
+					r3, err := ad.Attach(subCtx, host, tr3, cpResolved.State)
+					if err != nil {
+						t.Fatalf("Attach from post-Respond checkpoint: %v", err)
+					}
+					tr3.ResetWrites()
+					if err := r3.Respond(subCtx, opened2.ID, res); !errors.Is(err, runtime.ErrInteractionExpired) {
+						t.Errorf("Respond on already-resolved interaction after Attach: err = %v, want ErrInteractionExpired", err)
+					}
+					if ws := tr3.Writes(); len(ws) != 0 {
+						t.Errorf("Respond on already-resolved interaction after Attach wrote %d frames", len(ws))
+					}
+					if err := tr3.Detach(); err != nil {
+						t.Fatalf("Detach r3: %v", err)
+					}
+					rem3 := DrainAll(t, subCtx, r3.Events())
+					for _, ev := range rem3 {
+						if reopened, ok := ev.(runtime.InteractionOpenedEvent); ok && reopened.ID == opened2.ID {
+							t.Errorf("resolved interaction %q was re-emitted after Attach from post-Respond checkpoint", opened2.ID)
+						}
+					}
+					if len(rem3) == 0 {
+						t.Fatalf("Detach on r3 closed Events() without SessionClosedEvent")
+					}
+					if last3, ok := rem3[len(rem3)-1].(runtime.SessionClosedEvent); !ok || last3.Reason != runtime.CloseDetached {
+						t.Errorf("r3 final event = %#v, want SessionClosedEvent{Reason: %q}", rem3[len(rem3)-1], runtime.CloseDetached)
+					}
 				})
 			}
+		})
+
+		// Step 5 (v3 #3): Already-exited Attach. If the daemon crashed after persisting
+		// the final CheckpointEvent covering StreamExit and before calling Ack, the
+		// holder replays StreamExit (<= LastSeq, skipped) and closes Frames(). Attach
+		// MUST emit SessionClosedEvent with the original CloseReason directly (NOT
+		// CloseDetached and WITHOUT re-running tool/interaction/turn settlement).
+		t.Run("already_exited_attach", func(t *testing.T) {
+			if cfg.CrashSettlement == nil {
+				t.Skip("SuiteConfig.CrashSettlement is nil")
+			}
+			runAlreadyExited := func(t *testing.T, replayExitFrame bool) {
+				subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
+				defer subCancel()
+
+				ad, host, tr1, r1 := cfg.openScenario(t, subCtx, cfg.CrashSettlement(t))
+				evs := DrainAll(t, subCtx, r1.Events())
+				if len(evs) < 2 {
+					t.Fatalf("CrashSettlement emitted too few events: %v", eventTypes(evs))
+				}
+				origClosed, ok := evs[len(evs)-1].(runtime.SessionClosedEvent)
+				if !ok {
+					t.Fatalf("CrashSettlement final event was %T, want SessionClosedEvent", evs[len(evs)-1])
+				}
+				var finalCP *runtime.CheckpointEvent
+				for i := len(evs) - 2; i >= 0; i-- {
+					if cp, isCP := evs[i].(runtime.CheckpointEvent); isCP {
+						cpCopy := cp
+						finalCP = &cpCopy
+						break
+					}
+				}
+				if finalCP == nil {
+					t.Fatalf("CrashSettlement emitted no CheckpointEvent before SessionClosedEvent")
+				}
+				warnOversizedCheckpoint(t, *finalCP)
+
+				resumeSeq := finalCP.State.LastSeq
+				if replayExitFrame && resumeSeq > 0 {
+					resumeSeq--
+				}
+				tr2 := tr1.ResumeFrom(resumeSeq)
+				t.Cleanup(func() {
+					_ = tr2.Detach()
+					if calls := tr2.AckCalls(); len(calls) > 0 {
+						t.Errorf("adapter called Transport.Ack(%v) during already-exited Attach", calls)
+					}
+				})
+				r2, err := ad.Attach(subCtx, host, tr2, finalCP.State)
+				if err != nil {
+					t.Fatalf("Attach from already-exited checkpoint: %v", err)
+				}
+				reEvs := DrainAll(t, subCtx, r2.Events())
+				if len(reEvs) == 0 {
+					t.Fatalf("already-exited Attach closed Events() without emitting SessionClosedEvent")
+				}
+				for _, ev := range reEvs {
+					switch ev.(type) {
+					case runtime.ToolStartedEvent, runtime.ToolCompletedEvent,
+						runtime.InteractionOpenedEvent, runtime.InteractionClosedEvent,
+						runtime.TurnStartedEvent, runtime.TurnEndedEvent:
+						t.Errorf("already-exited Attach re-emitted settlement event %T; must emit only SessionClosedEvent directly", ev)
+					}
+				}
+				reClosed, ok := reEvs[len(reEvs)-1].(runtime.SessionClosedEvent)
+				if !ok {
+					t.Fatalf("already-exited Attach final event = %T, want SessionClosedEvent", reEvs[len(reEvs)-1])
+				}
+				if reClosed.Reason != origClosed.Reason {
+					t.Fatalf("already-exited Attach SessionClosedEvent.Reason = %q, want %q (must not report %q)",
+						reClosed.Reason, origClosed.Reason, runtime.CloseDetached)
+				}
+			}
+			t.Run("replay_exit_frame", func(t *testing.T) { runAlreadyExited(t, true) })
+			t.Run("empty_after_exit", func(t *testing.T) { runAlreadyExited(t, false) })
 		})
 	})
 
@@ -1412,6 +1710,9 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		}
 		passiveAmbient := host.AmbientEnvCopy()
 		passiveBase := host.BaseEnv()
+		if passiveBase["HOME"] == "" && passiveBase["USERPROFILE"] == "" {
+			t.Errorf("Host.BaseEnv() must include HOME (or USERPROFILE on Windows) for passive native-store discovery")
+		}
 		for i, execCall := range host.ExecCalls() {
 			checkSpecEnvIsolation(t, fmt.Sprintf("passive Exec[%d]", i), execCall.Spec, execCall.MergedEnv, passiveAmbient, passiveBase)
 			if execCall.Stream != nil {
@@ -1526,6 +1827,36 @@ func assertTurnPairing(t *testing.T, evs []runtime.Event) {
 	}
 }
 
+func warnOversizedCheckpoint(t *testing.T, cp runtime.CheckpointEvent) {
+	t.Helper()
+	if n := len(cp.State.AdapterState); n > CheckpointSizeWarnBytes {
+		t.Logf("WARNING: CheckpointEvent(seq=%d) AdapterState size %d bytes exceeds soft limit %d bytes (avoid embedding static model/command lists in AdapterState)",
+			cp.State.LastSeq, n, CheckpointSizeWarnBytes)
+	}
+}
+
+// findMidUTF8Split locates the first multi-byte UTF-8 rune before '\n' in data
+// and returns an offset strictly inside that rune (offset = start + 1) so
+// slicing data[:offset] ends with an incomplete UTF-8 byte sequence.
+func findMidUTF8Split(data []byte) (int, bool) {
+	limit := bytes.IndexByte(data, '\n')
+	if limit < 0 {
+		limit = len(data)
+	}
+	for i := 0; i < limit; {
+		r, size := utf8.DecodeRune(data[i:limit])
+		if r != utf8.RuneError && size >= 2 && i+1 < limit {
+			return i + 1, true
+		}
+		if size <= 0 {
+			i++
+		} else {
+			i += size
+		}
+	}
+	return -1, false
+}
+
 func assertCheckpointsCover(t *testing.T, evs []runtime.Event, minLastSeq uint64) {
 	t.Helper()
 	var prev uint64
@@ -1536,6 +1867,7 @@ func assertCheckpointsCover(t *testing.T, evs []runtime.Event, minLastSeq uint64
 			continue
 		}
 		count++
+		warnOversizedCheckpoint(t, cp)
 		if cp.State.HolderID == "" {
 			t.Errorf("CheckpointEvent has empty State.HolderID: %+v", cp.State)
 		}

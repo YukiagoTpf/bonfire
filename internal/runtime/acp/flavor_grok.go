@@ -10,6 +10,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -529,8 +530,9 @@ func (f *grokFlavor) RespondInteraction(_ *acpRunner, _ context.Context, ix pend
 	switch ix.Kind {
 	case runtime.InteractionQuestion:
 		if len(res.Answers) == 0 {
-			raw, err := marshalResponse(ix.RPCID, map[string]any{"outcome": "cancelled"}, nil)
-			return true, raw, err
+			// Dismissing the card is Resolution.Cancel (CancelInteraction); an empty
+			// answer list is not an answer.
+			return true, nil, runtime.ErrInvalidOption
 		}
 		answers := make(map[string]string, len(res.Answers))
 		for _, a := range res.Answers {
@@ -722,6 +724,15 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		}
 		if json.Unmarshal(params, &p) == nil && p.Text != "" {
 			clientMsgID := r.popPendingInterjectClientID()
+			// The interjection is now a user message in the transcript: it takes the
+			// next native ordinal (without opening a turn), and the ordinal is recorded
+			// as a steer so ReadHistory merges it into the running turn.
+			var steerSeq uint64
+			if p.SessionID == "" || p.SessionID == r.nativeSessionID() {
+				r.mu.Lock()
+				steerSeq = r.consumeSteerOrdinalLocked()
+				r.mu.Unlock()
+			}
 			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
 				return runtime.MessageEvent{
 					EventMeta:    m,
@@ -731,6 +742,7 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 					Interjection: true,
 				}
 			})
+			r.persistTurnRecord(steerSeq, true, false)
 		}
 		return true
 
@@ -755,7 +767,7 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 					(p.PromptID == "" || !r.isRecentlySettledNativePromptLocked(p.PromptID))
 				// Only record early completion when a pendingNext turn is waiting to open
 				// and promptId is not the currently active turn (prevents checkpoint bloat, Y2).
-				if !matches && p.PromptID != "" && p.PromptID != r.activeNativePromptID {
+				if !matches && p.PromptID != "" && p.PromptID != r.slotPromptIDLocked() {
 					if r.pendingNext != nil && r.pendingNext.PromptID == p.PromptID {
 						r.recordCompletedNativePromptLocked(p.PromptID, status)
 					} else {
@@ -778,6 +790,89 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		return f.handleSessionNotification(r, params)
 	}
 	return false
+}
+
+// grokSlotView is handleQueueChanged's view of the turn slot. A user Send whose
+// Write is still in flight (r.pendingUserTurn) counts as an RPC-backed user turn
+// with no promptId bound yet; what queue/changed reveals about it is recorded on
+// the reservation and applied when it commits, so it never reaches a checkpoint
+// before the turn itself does.
+type grokSlotView struct {
+	r              *acpRunner
+	pending        *pendingUserTurn
+	busy           bool // a turn is active or a user Send holds the slot
+	userRPC        bool // the slot holder is an RPC-backed turn (user Send or queued prompt)
+	promptText     string
+	nativePromptID string
+	ignoredWakeID  string
+}
+
+func (r *acpRunner) grokSlotViewLocked() grokSlotView {
+	if p := r.pendingUserTurn; p != nil {
+		return grokSlotView{r: r, pending: p, busy: true, userRPC: true, promptText: p.input.Text, nativePromptID: p.nativePromptID, ignoredWakeID: p.ignoredWakeID}
+	}
+	return grokSlotView{
+		r:              r,
+		busy:           r.inTurn,
+		userRPC:        r.inTurn && r.turnExpectsRPC,
+		promptText:     r.activePromptText,
+		nativePromptID: r.activeNativePromptID,
+		ignoredWakeID:  r.ignoredPreTurnWakeID,
+	}
+}
+
+func (v *grokSlotView) bindPrompt(id string) {
+	v.nativePromptID = id
+	if v.pending != nil {
+		v.pending.nativePromptID = id
+	} else {
+		v.r.activeNativePromptID = id
+	}
+}
+
+func (v *grokSlotView) ignoreWake(id string) {
+	v.ignoredWakeID = id
+	if v.pending != nil {
+		v.pending.ignoredWakeID = id
+	} else {
+		v.r.ignoredPreTurnWakeID = id
+	}
+}
+
+// unbound reports an RPC-backed turn whose Grok promptId is not known yet.
+func (v grokSlotView) unbound() bool {
+	return v.userRPC && v.nativePromptID == ""
+}
+
+// promptMatches reports whether a Grok queue text (entry text or runningText) can
+// be the slot holder's own prompt. A prompt with text compares by text (tolerating
+// Grok's truncation); an attachment-only prompt compares by its content blocks:
+// it has no text, so Grok shows nothing or only attachment placeholders.
+func (v grokSlotView) promptMatches(text string) bool {
+	if v.promptText != "" {
+		return text != "" && matchesRunningPromptText(v.promptText, text)
+	}
+	return v.userRPC && (text == "" || isAttachmentPlaceholderText(text))
+}
+
+// isAttachmentPlaceholderText reports text made only of bracketed placeholders
+// such as "[Image #1]".
+func isAttachmentPlaceholderText(text string) bool {
+	rest := strings.TrimSpace(text)
+	if rest == "" {
+		return false
+	}
+	for rest != "" {
+		if rest[0] != '[' {
+			return false
+		}
+		end := strings.IndexByte(rest, ']')
+		if end < 0 || strings.ContainsRune(rest[1:end], '[') {
+			return false
+		}
+		rest = strings.TrimSpace(rest[end+1:])
+	}
+	return true
 }
 
 func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
@@ -815,40 +910,44 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	if r.trackedQueue == nil {
 		r.trackedQueue = map[string]trackedQueueItem{}
 	}
+	v := r.grokSlotViewLocked()
 
 	// Determine whether RunningPromptID belongs to an autonomous turn (background wake,
 	// scheduled loop, monitor, etc.) that was already running when our user Send raced it
 	// (X5 / rev5 #3). Real Grok reports runningKind="prompt" for autonomous wakes too
 	// (see testdata/grok/12-bg-cmd.jsonl:78), so we recognize our own prompt in p.Entries
-	// by matching activePromptText; if our prompt is sitting in entries, whatever is
-	// currently in RunningPromptID is foreign. task-completed- prefix is secondary.
+	// (by text, or by content blocks for attachment-only prompts); if our prompt is
+	// sitting in entries, whatever is currently in RunningPromptID is foreign.
+	// task-completed- prefix is secondary.
 	ownPromptInEntries := false
-	if r.inTurn && r.turnExpectsRPC && r.activeNativePromptID == "" && r.activePromptText != "" {
+	if v.unbound() {
+		ambiguous := v.promptText == "" && slices.ContainsFunc(r.pendingQueuedSends, func(ps pendingQueuedSend) bool { return ps.Text == "" })
 		for _, e := range p.Entries {
-			if e.ID != "" && e.Text == r.activePromptText {
-				if _, already := r.trackedQueue[e.ID]; !already && !r.isRecentlySettledNativePromptLocked(e.ID) {
-					ownPromptInEntries = true
-					break
-				}
+			if e.ID == "" || ambiguous || !v.promptMatches(e.Text) {
+				continue
+			}
+			if _, already := r.trackedQueue[e.ID]; !already && !r.isRecentlySettledNativePromptLocked(e.ID) {
+				ownPromptInEntries = true
+				break
 			}
 		}
 	}
-	runningIsForeign := p.RunningPromptID != "" && r.inTurn && r.turnExpectsRPC && r.activeNativePromptID == "" && (ownPromptInEntries ||
+	runningIsForeign := p.RunningPromptID != "" && v.unbound() && (ownPromptInEntries ||
 		strings.HasPrefix(p.RunningPromptID, "task-completed-") ||
 		(p.RunningKind != "" && p.RunningKind != "prompt") ||
-		(p.RunningText != "" && r.activePromptText != "" && !matchesRunningPromptText(r.activePromptText, p.RunningText)) ||
-		(r.ignoredPreTurnWakeID != "" && p.RunningPromptID == r.ignoredPreTurnWakeID))
+		(p.RunningText != "" && !v.promptMatches(p.RunningText)) ||
+		(v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID))
 
 	// 1. Inspect entries currently in Grok's queue.
 	// Grok briefly emits the just-submitted normal prompt in `entries` with
 	// runningPromptId=="" (or while a pre-existing autonomous wake is still finishing,
-	// X5) before moving it to runningPromptId. Bind it to activeNativePromptID so we
-	// never emit a ghost "queued" event for the active turn's own prompt.
+	// X5) before moving it to runningPromptId. Bind it to the slot holder's promptId
+	// so we never emit a ghost "queued" event for the active turn's own prompt.
 	for _, e := range p.Entries {
 		if e.ID == "" {
 			continue
 		}
-		if e.ID == r.activeNativePromptID || r.isRecentlySettledNativePromptLocked(e.ID) {
+		if e.ID == v.nativePromptID || r.isRecentlySettledNativePromptLocked(e.ID) {
 			continue
 		}
 		if _, already := r.trackedQueue[e.ID]; already {
@@ -856,14 +955,13 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		}
 		preTurnWakeRunning := p.RunningPromptID == "" ||
 			runningIsForeign ||
-			(r.ignoredPreTurnWakeID != "" && p.RunningPromptID == r.ignoredPreTurnWakeID) ||
+			(v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID) ||
 			(r.pendingNext != nil && p.RunningPromptID == r.pendingNext.PromptID)
-		matchesActivePrompt := (len(r.pendingQueuedSends) == 0 && len(p.Entries) == 1) ||
-			(r.activePromptText != "" && e.Text != "" && e.Text == r.activePromptText)
-		if r.inTurn && r.activeNativePromptID == "" && preTurnWakeRunning && matchesActivePrompt {
-			r.activeNativePromptID = e.ID
+		matchesActivePrompt := (len(r.pendingQueuedSends) == 0 && len(p.Entries) == 1) || v.promptMatches(e.Text)
+		if v.busy && v.nativePromptID == "" && preTurnWakeRunning && matchesActivePrompt {
+			v.bindPrompt(e.ID)
 			if runningIsForeign {
-				r.ignoredPreTurnWakeID = p.RunningPromptID
+				v.ignoreWake(p.RunningPromptID)
 			}
 			continue
 		}
@@ -887,12 +985,18 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		})
 	}
 
-	// 2. Detect entries that left `entries`.
+	// 2. Detect entries that left `entries` (in id order, so the event stream is
+	// deterministic for a given frame sequence).
 	var startedFromQueue *trackedQueueItem
-	for id, item := range r.trackedQueue {
-		if presentIDs[id] {
-			continue
+	leftIDs := make([]string, 0, len(r.trackedQueue))
+	for id := range r.trackedQueue {
+		if !presentIDs[id] {
+			leftIDs = append(leftIDs, id)
 		}
+	}
+	slices.Sort(leftIDs)
+	for _, id := range leftIDs {
+		item := r.trackedQueue[id]
 		delete(r.trackedQueue, id)
 		if p.RunningPromptID != "" && id == p.RunningPromptID {
 			cp := item
@@ -911,7 +1015,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	// 3. Handle runningPromptId transitions (queued follow-up or background wake).
 	if p.RunningPromptID != "" {
 		switch {
-		case p.RunningPromptID != r.activeNativePromptID && r.isRecentlySettledNativePromptLocked(p.RunningPromptID):
+		case p.RunningPromptID != v.nativePromptID && r.isRecentlySettledNativePromptLocked(p.RunningPromptID):
 			// Stale queue/changed for a prompt that was already settled (whether currently
 			// idle or in a newer turn, rev5 #2 / R16). Never reopen it as pendingNext.
 			if startedFromQueue != nil {
@@ -924,7 +1028,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 				})
 			}
 
-		case r.inTurn && r.ignoredPreTurnWakeID != "" && p.RunningPromptID == r.ignoredPreTurnWakeID:
+		case v.busy && v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID:
 			// Pre-existing wake that was already running when user Send raced it (X5);
 			// do not bind it to the user turn and do not queue it as pendingNext.
 
@@ -932,18 +1036,18 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 			// User Send won the race while Grok had already started an autonomous wake (X5 / rev5 #3).
 			// Never bind a foreign autonomous promptId to the user's RPC-backed turn.
 			// Own queued items (startedFromQueue != nil) fall through to default so they become pendingNext.
-			r.ignoredPreTurnWakeID = p.RunningPromptID
+			v.ignoreWake(p.RunningPromptID)
 
-		case r.inTurn && r.activeNativePromptID == "" && startedFromQueue == nil:
-			// First prompt ID observed for the currently running user turn.
-			r.activeNativePromptID = p.RunningPromptID
+		case v.busy && v.nativePromptID == "" && startedFromQueue == nil:
+			// First prompt ID observed for the currently running (or in-flight) user turn.
+			v.bindPrompt(p.RunningPromptID)
 
-		case r.inTurn && p.RunningPromptID == r.activeNativePromptID:
+		case v.busy && p.RunningPromptID == v.nativePromptID:
 			// Still running the current turn; nothing to transition.
 
 		default:
 			// New prompt started (either while previous turn is still settling, or while idle).
-			if r.inTurn && r.pendingNext != nil && r.pendingNext.PromptID == p.RunningPromptID {
+			if v.busy && r.pendingNext != nil && r.pendingNext.PromptID == p.RunningPromptID {
 				// Already scheduled as pendingNext with its RPCID/FromQueue metadata; keep it intact.
 				break
 			}
@@ -979,19 +1083,12 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 				// Autonomous wake without task-completed- prefix and with runningKind="prompt".
 				next.Trigger = runtime.TriggerScheduled
 			}
-			if r.inTurn {
-				// Current turn hasn't settled its RPC response yet; defer opening the
-				// next turn until settleTurn completes so TurnEnded precedes TurnStarted.
-				if r.pendingNext != nil && r.pendingNext.FromQueue {
-					discardedEvents = append(discardedEvents, runtime.QueueEvent{
-						MessageID:   r.pendingNext.PromptID,
-						ClientMsgID: r.pendingNext.ClientMsgID,
-						When:        runtime.WhenAfterTurn,
-						State:       runtime.QueueDiscarded,
-						Text:        r.pendingNext.Text,
-					})
+			if v.busy {
+				// The slot holder has not settled yet (or its Send is still in flight);
+				// open the next turn when it settles so TurnEnded precedes TurnStarted.
+				if de := r.deferNextLocked(next); de != nil {
+					discardedEvents = append(discardedEvents, *de)
 				}
-				r.pendingNext = next
 			} else {
 				startNow = next
 			}
@@ -1331,7 +1428,7 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 				(u.PromptID == "" || !r.isRecentlySettledNativePromptLocked(u.PromptID))
 			// Only record early completion when a pendingNext turn is waiting to open
 			// and promptId is not the currently active turn (prevents checkpoint bloat, Y2).
-			if !matches && u.PromptID != "" && u.PromptID != r.activeNativePromptID {
+			if !matches && u.PromptID != "" && u.PromptID != r.slotPromptIDLocked() {
 				if r.pendingNext != nil && r.pendingNext.PromptID == u.PromptID {
 					r.recordCompletedNativePromptLocked(u.PromptID, status)
 				} else {

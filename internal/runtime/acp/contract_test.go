@@ -31,6 +31,26 @@ func handshakeEntries(initResp, newResp string, more ...runtimetest.RecordingEnt
 	return runtimetest.NewReplayTransport(all...)
 }
 
+// basicTurnTransport answers each session/prompt with lines(id) for the id the
+// adapter actually sent. RPC ids are never reused after a failed write (pitfall
+// 16), so the retry after an injected write failure carries a fresh id.
+func basicTurnTransport(initResp, newResp string, lines func(id string) []string) *runtimetest.ReplayTransport {
+	tr := handshakeEntries(initResp, newResp)
+	tr.SetOnWrite(func(p []byte, rt *runtimetest.ReplayTransport) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(p, &req) != nil || req.Method != "session/prompt" {
+			return
+		}
+		for _, l := range lines(strings.TrimSpace(string(req.ID))) {
+			rt.PushStdoutLine(l)
+		}
+	})
+	return tr
+}
+
 func makePassiveACPExecStream(initResp, sid string) *runtimetest.ReplayExecStream {
 	s := runtimetest.NewReplayExecStream()
 	s.SetOnWrite(func(p []byte, es *runtimetest.ReplayExecStream) {
@@ -113,11 +133,12 @@ func TestAgyContractSuite(t *testing.T) {
 		},
 		BasicTurn: func(_ *testing.T) runtimetest.Scenario {
 			return runtimetest.Scenario{
-				Transport: handshakeEntries(agyInitResp, agyNewResp,
-					runtimetest.RecordingEntry{T: 10, Dir: "out", Line: `{"method":"session/prompt"}`},
-					runtimetest.RecordingEntry{T: 11, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`},
-					runtimetest.RecordingEntry{T: 12, Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":2,"totalTokens":102}}}`},
-				),
+				Transport: basicTurnTransport(agyInitResp, agyNewResp, func(id string) []string {
+					return []string{
+						`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`,
+						`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":2,"totalTokens":102}}}`,
+					}
+				}),
 			}
 		},
 		ToolCall: func(_ *testing.T) runtimetest.Scenario {
@@ -337,11 +358,12 @@ func TestGrokContractSuite(t *testing.T) {
 		},
 		BasicTurn: func(_ *testing.T) runtimetest.Scenario {
 			return runtimetest.Scenario{
-				Transport: handshakeEntries(grokInitResp, grokNewResp,
-					runtimetest.RecordingEntry{T: 10, Dir: "out", Line: `{"method":"session/prompt"}`},
-					runtimetest.RecordingEntry{T: 11, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`},
-					runtimetest.RecordingEntry{T: 12, Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","_meta":{"inputTokens":18000,"usage":{"inputTokens":18000,"outputTokens":10,"cachedReadTokens":1000,"reasoningTokens":4,"costUsdTicks":50000000}}}}`},
-				),
+				Transport: basicTurnTransport(grokInitResp, grokNewResp, func(id string) []string {
+					return []string{
+						`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`,
+						`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn","_meta":{"inputTokens":18000,"usage":{"inputTokens":18000,"outputTokens":10,"cachedReadTokens":1000,"reasoningTokens":4,"costUsdTicks":50000000}}}}`,
+					}
+				}),
 			}
 		},
 		AgentInitiatedTurn: func(_ *testing.T) runtimetest.Scenario {
@@ -574,11 +596,12 @@ func TestGenericContractSuite(t *testing.T) {
 		},
 		BasicTurn: func(_ *testing.T) runtimetest.Scenario {
 			return runtimetest.Scenario{
-				Transport: handshakeEntries(genInitResp, genNewResp,
-					runtimetest.RecordingEntry{T: 10, Dir: "out", Line: `{"method":"session/prompt"}`},
-					runtimetest.RecordingEntry{T: 11, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"generic ok"}}}}`},
-					runtimetest.RecordingEntry{T: 12, Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`},
-				),
+				Transport: basicTurnTransport(genInitResp, genNewResp, func(id string) []string {
+					return []string{
+						`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"generic ok"}}}}`,
+						`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}`,
+					}
+				}),
 			}
 		},
 		ToolCall: func(_ *testing.T) runtimetest.Scenario {

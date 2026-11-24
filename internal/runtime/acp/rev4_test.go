@@ -695,7 +695,8 @@ func TestRev4GuardGrokSendAfterTurnAndSteerCheckpoints(t *testing.T) {
 		t.Errorf("SendAfterTurn checkpoint state unexpected: NextRPCID=%d PendingQueuedSends=%d", pQ.NextRPCID, len(pQ.PendingQueuedSends))
 	}
 
-	// 3. Failed SendAfterTurn rolls back and emits a checkpoint restoring NextRPCID & PendingQueuedSends.
+	// 3. Failed SendAfterTurn rolls back its registration and emits a checkpoint; its RPC id is
+	// consumed, never reused (rev6 #4, pitfall 16), so NextRPCID moves past it.
 	tr.FailNextWrite(errors.New("broken pipe"))
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "fail-q", When: runtime.WhenAfterTurn, ClientMsgID: "cq-fail"}); err == nil {
 		t.Fatal("expected SendAfterTurn write failure")
@@ -707,9 +708,9 @@ func TestRev4GuardGrokSendAfterTurnAndSteerCheckpoints(t *testing.T) {
 	}
 	var pFail adapterState
 	_ = json.Unmarshal(stFail.AdapterState, &pFail)
-	if pFail.NextRPCID != pQ.NextRPCID || len(pFail.PendingQueuedSends) != 1 {
-		t.Errorf("rollback checkpoint did not restore state: NextRPCID=%d (want %d) PendingQueuedSends=%d",
-			pFail.NextRPCID, pQ.NextRPCID, len(pFail.PendingQueuedSends))
+	if pFail.NextRPCID != pQ.NextRPCID+1 || len(pFail.PendingQueuedSends) != 1 || pFail.QueuedPromptRPCIDs[pQ.NextRPCID] {
+		t.Errorf("rollback checkpoint: NextRPCID=%d (want %d, failed id not reused) PendingQueuedSends=%d failedIDRegistered=%v",
+			pFail.NextRPCID, pQ.NextRPCID+1, len(pFail.PendingQueuedSends), pFail.QueuedPromptRPCIDs[pQ.NextRPCID])
 	}
 
 	// 4. Interrupt that cancels an interaction and then fails writing session/cancel still emits a checkpoint.
@@ -753,9 +754,16 @@ func TestRev4GrokL9CancelFixturesReplay(t *testing.T) {
 		})
 		ix := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
 		tr.ResetWrites()
+		// Empty answers are not a cancel (rev6 #16): rejected without writing anything.
+		if err := r.Respond(ctx, ix.ID, runtime.Resolution{Kind: runtime.InteractionQuestion}); !errors.Is(err, runtime.ErrInvalidOption) {
+			t.Fatalf("Respond with empty answers = %v, want ErrInvalidOption", err)
+		}
+		if w := tr.WriteLines(); len(w) != 0 {
+			t.Fatalf("empty answers wrote %v", w)
+		}
 		if err := r.Respond(ctx, ix.ID, runtime.Resolution{
-			Kind:    runtime.InteractionQuestion,
-			Answers: nil, // empty Answers => cancelled
+			Kind:   runtime.InteractionQuestion,
+			Cancel: true,
 		}); err != nil {
 			t.Fatalf("Respond QuestionCancel: %v", err)
 		}
@@ -1348,6 +1356,20 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		t.Fatalf("iter %d: unpaired turns starts=%d ends=%d open=%q\ntrace=%v", iter, starts, ends, openTurnID, trace)
 	}
 
+	// Invariant 1b (rev6 #9): no event tagged with a TurnID (checkpoint, queue, message,
+	// delta, notice, turn end) precedes that turn's TurnStartedEvent.
+	startedTIDs := map[string]bool{}
+	for _, ev := range snapshot {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+			startedTIDs[ts.TurnID] = true
+			continue
+		}
+		if tid := ev.Meta().TurnID; tid != "" && !startedTIDs[tid] {
+			rev2Dump(t, snapshot)
+			t.Fatalf("iter %d: %T tagged %q precedes its TurnStarted\ntrace=%v", iter, ev, tid, trace)
+		}
+	}
+
 	// Assert Invariant 2: CanIdleRelease() == true once all RPCs & wakes settled.
 	if !idleOK {
 		t.Fatalf("iter %d: CanIdleRelease() = false (%s) after all RPCs & wakes settled\ntrace=%v", iter, idleWhy, trace)
@@ -1394,6 +1416,12 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 			rev2Dump(t, snapshot)
 			t.Fatalf("iter %d: queued Send %s got no QueueEvent and no TurnStarted\ntrace=%v", iter, cid, trace)
 		}
+	}
+	if rev6FPHook != nil {
+		rev6FPHook(iter, rev6Fingerprint(snapshot), trace)
+	}
+	if rev6SnapHook != nil {
+		rev6SnapHook(t, iter, snapshot, trace)
 	}
 	for k, st := range queueState {
 		if st == runtime.QueueQueued || st == runtime.QueueStarted {

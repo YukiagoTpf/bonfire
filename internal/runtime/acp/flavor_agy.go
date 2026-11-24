@@ -260,9 +260,6 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 
 	rollback := func() {
 		r.mu.Lock()
-		if r.rpcIDSeq == rpcID {
-			r.rpcIDSeq--
-		}
 		if adopted {
 			if r.activePromptRPCID == rpcID {
 				r.activePromptRPCID = 0
@@ -287,6 +284,13 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 		rollback()
 		return nil, err
 	}
+	// The steer is a user message in Agy's transcript: it takes the next native
+	// ordinal (without opening a turn). Agy replays it as a plain user message, so
+	// the ordinal is recorded as a steer for ReadHistory to merge it into this turn.
+	r.mu.Lock()
+	steerSeq := r.consumeSteerOrdinalLocked()
+	r.mu.Unlock()
+	r.persistTurnRecord(steerSeq, true, r.replayHidesMessage(in))
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.MessageEvent{
 			EventMeta:    m,
@@ -355,6 +359,11 @@ func (f *agyFlavor) HandleToolUpdate(r *acpRunner, _ string, u toolCallPayload) 
 	}
 	return false // let shared core handle normal tool lifecycle events
 }
+
+// ReplayDropsAttachmentOnly: agy 1.5.16 replays no user_message_chunk at all for a
+// prompt made only of attachments (image or image + empty text), verified on real
+// session/load replays; its reply is folded into the previous turn.
+func (f *agyFlavor) ReplayDropsAttachmentOnly() bool { return true }
 
 var agyNoiseTypes = map[string]bool{
 	"acp:heartbeat": true,

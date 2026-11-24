@@ -79,6 +79,9 @@ type Flavor interface {
 	RespondInteraction(r *acpRunner, ctx context.Context, ix pendingInteraction, res runtime.Resolution) (handled bool, wireBytes []byte, err error)
 	CancelInteraction(ix pendingInteraction) (wireBytes []byte, ok bool)
 	IsKnownNoise(rawType string) bool
+	// ReplayDropsAttachmentOnly reports that session/load replays no user message for
+	// a prompt carrying only attachments (numbering then relies on the local record).
+	ReplayDropsAttachmentOnly() bool
 }
 
 // baseFlavor provides shared default implementations for flavors that need no special cases.
@@ -203,3 +206,5 @@ func (baseFlavor) CancelInteraction(ix pendingInteraction) ([]byte, bool) {
 }
 
 func (baseFlavor) IsKnownNoise(_ string) bool { return false }
+
+func (baseFlavor) ReplayDropsAttachmentOnly() bool { return false }

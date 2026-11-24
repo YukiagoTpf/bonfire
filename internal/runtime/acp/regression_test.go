@@ -1666,7 +1666,26 @@ func rev2Open(t *testing.T, ad *Adapter, tr *runtimetest.ReplayTransport, hid st
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	t.Cleanup(func() { rev6StopRunner(tr, r) })
 	return r
+}
+
+// rev6StopRunner detaches tr and waits until r's readLoop has finished, so a
+// numbering-record write still in flight never races the test's TempDir cleanup
+// (cleanups run last-registered first, so this runs before the host's TempDir goes).
+func rev6StopRunner(tr runtime.Transport, r runtime.Runner) {
+	_ = tr.Detach()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case _, ok := <-r.Events():
+			if !ok {
+				return
+			}
+		case <-timeout:
+			return
+		}
+	}
 }
 
 func rev2Dump(t *testing.T, evs []runtime.Event) {
@@ -2549,10 +2568,19 @@ func TestContractV3TurnIDUniqueAcrossResumeAndAttach(t *testing.T) {
 	_ = tr1b.Detach()
 
 	// Process 2: Open(ResumeNativeID) in a NEW holder process -> Turn 3 must NOT collide.
+	// Grok resumes with session/load, which replays the two user messages first
+	// (rev6 #11: the replay count is where numbering continues).
+	replayed := func(kind, text string) runtimetest.RecordingEntry {
+		return runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"` + kind + `","content":{"type":"text","text":"` + text + `"}},"_meta":{"isReplay":true}}}`}
+	}
 	tr2 := runtimetest.NewReplayTransport(
 		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
 		runtimetest.RecordingEntry{Dir: "in", Line: grokInitResp},
-		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/resume"}`},
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/load"}`},
+		replayed("user_message_chunk", "t1"),
+		replayed("agent_message_chunk", "a1"),
+		replayed("user_message_chunk", "t2"),
+		replayed("agent_message_chunk", "a2"),
 		runtimetest.RecordingEntry{Dir: "in", Line: grokNewResp},
 	)
 	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {

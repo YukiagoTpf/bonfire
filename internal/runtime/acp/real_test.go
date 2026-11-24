@@ -56,9 +56,130 @@ func TestRealAgents(t *testing.T) {
 	}
 }
 
+// realTurn is what one real turn produced on Runner.Events().
+type realTurn struct {
+	turnIDs []string // every TurnStartedEvent seen while waiting (normally one)
+	reply   string
+	status  runtime.TurnStatus
+}
+
+// runRealTurn sends in and consumes events until the turn ends, approving any
+// permission card with its first allow option. When steer is non-nil it is sent
+// once (concurrently, so the event loop keeps draining) after the turn shows a
+// tool or a permission card, or two seconds into the turn.
+func runRealTurn(t *testing.T, ctx context.Context, r runtime.Runner, in runtime.TurnInput, steer *runtime.TurnInput) realTurn {
+	t.Helper()
+	res, err := r.Send(ctx, in)
+	if err != nil {
+		t.Fatalf("Send(%q): %v", in.ClientMsgID, err)
+	}
+	if res.Disposition != runtime.DispositionStarted {
+		t.Fatalf("Send(%q) disposition = %q, want started", in.ClientMsgID, res.Disposition)
+	}
+	var (
+		out       realTurn
+		reply     strings.Builder
+		steerErr  = make(chan error, 1)
+		steerSent bool
+	)
+	sendSteer := func() {
+		if steer == nil || steerSent {
+			return
+		}
+		steerSent = true
+		go func() {
+			sr, err := r.Send(ctx, *steer)
+			if err == nil && sr.Disposition != runtime.DispositionSteered {
+				err = fmt.Errorf("steer disposition %q", sr.Disposition)
+			}
+			steerErr <- err
+		}()
+	}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for out.status == "" {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for turn %q to end (turns=%v reply=%q)", in.ClientMsgID, out.turnIDs, reply.String())
+		case <-timer.C:
+			sendSteer()
+		case ev, ok := <-r.Events():
+			if !ok {
+				t.Fatalf("events closed during turn %q", in.ClientMsgID)
+			}
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				out.turnIDs = append(out.turnIDs, e.TurnID)
+			case runtime.ToolStartedEvent:
+				sendSteer()
+			case runtime.InteractionOpenedEvent:
+				sendSteer()
+				if e.Kind == runtime.InteractionPermission && e.Permission != nil {
+					opt := ""
+					for _, o := range e.Permission.Options {
+						if o.Kind == runtime.PermAllowOnce || o.Kind == runtime.PermAllowSession || o.Kind == runtime.PermAllowAlways {
+							opt = o.ID
+							break
+						}
+					}
+					if opt == "" {
+						t.Fatalf("permission card without an allow option: %+v", e.Permission.Options)
+					}
+					if err := r.Respond(ctx, e.ID, runtime.Resolution{Kind: runtime.InteractionPermission, Permission: &runtime.PermissionDecision{OptionID: opt}}); err != nil {
+						t.Fatalf("Respond permission: %v", err)
+					}
+				}
+			case runtime.MessageEvent:
+				if e.Role == runtime.RoleAssistant {
+					reply.WriteString(e.Text)
+				}
+			case runtime.TurnEndedEvent:
+				if e.Status != runtime.TurnCompleted {
+					t.Fatalf("turn %q ended %q err=%+v", in.ClientMsgID, e.Status, e.Error)
+				}
+				out.status = e.Status
+			}
+		}
+	}
+	if steer != nil {
+		sendSteer()
+		if err := <-steerErr; err != nil {
+			t.Fatalf("steer during %q: %v", in.ClientMsgID, err)
+		}
+	}
+	out.reply = strings.TrimSpace(reply.String())
+	return out
+}
+
+func realHistoryTurnIDs(t *testing.T, ctx context.Context, ad *Adapter, host runtime.Host, ref runtime.SessionRef, historyID string) []string {
+	t.Helper()
+	var ids []string
+	cursor := ""
+	for {
+		b, err := ad.ReadHistory(ctx, host, ref, historyID, cursor)
+		if err != nil {
+			t.Fatalf("ReadHistory: %v", err)
+		}
+		for _, ev := range b.Events {
+			if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+				ids = append(ids, ts.TurnID)
+			}
+		}
+		if len(b.Events) == 0 || b.Cursor == cursor {
+			return ids
+		}
+		cursor = b.Cursor
+		historyID = b.HistoryID
+	}
+}
+
+// runRealSmoke drives one real agent through: two text turns, an attachment-only
+// turn, a turn with one mid-turn steer/interjection, then a resumed session with one
+// more turn. Live TurnIDs and the TurnIDs ReadHistory reads back must match exactly,
+// both before and after resuming.
 func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, opts runtime.SessionOptions) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
 	// Create an isolated empty git repo in t.TempDir().
@@ -102,151 +223,85 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 		defer closeCancel()
 		_ = r.Close(closeCtx, false)
 	}()
-
-	if r.Ref().NativeID == "" {
+	ref := r.Ref()
+	if ref.NativeID == "" {
 		t.Fatalf("Open returned empty NativeID")
 	}
-	t.Logf("[%s] Open OK: ref=%s caps.Images=%v caps.Steer=%v", ad.Kind(), r.Ref().SessionID(), r.Caps().Images, r.Caps().Steer)
-
-	// 3. Minimal shortest turn.
-	res, err := r.Send(ctx, runtime.TurnInput{
-		ClientMsgID: "smoke-1",
-		When:        runtime.WhenNowIfIdle,
-		Text:        "Reply with only: ok",
-	})
-	if err != nil {
-		t.Fatalf("Send: %v", err)
-	}
-	if res.Disposition != runtime.DispositionStarted {
-		t.Fatalf("Send disposition = %q, want started", res.Disposition)
-	}
+	historyID := encodeHistoryID(ref.NativeID, projDir)
+	t.Logf("[%s] Open OK: ref=%s caps.Images=%v caps.Steer=%v", ad.Kind(), ref.SessionID(), r.Caps().Images, r.Caps().Steer)
 
 	var (
-		sawStart    bool
-		sawEnd      bool
-		boundHistID string
-		liveTurn1ID string
-		reply       strings.Builder
+		live       []string
+		unreplayed = map[string]bool{} // turns the agent's own replay cannot show
 	)
-	for !sawEnd {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("timed out waiting for TurnEndedEvent (sawStart=%v reply=%q)", sawStart, reply.String())
-		case ev, ok := <-r.Events():
-			if !ok {
-				t.Fatalf("events closed before TurnEndedEvent")
-			}
-			switch e := ev.(type) {
-			case runtime.SessionBoundEvent:
-				boundHistID = e.HistoryID
-			case runtime.TurnStartedEvent:
-				sawStart = true
-				liveTurn1ID = e.TurnID
-			case runtime.MessageEvent:
-				if e.Role == runtime.RoleAssistant {
-					reply.WriteString(e.Text)
-				}
-			case runtime.TurnEndedEvent:
-				if e.Status != runtime.TurnCompleted {
-					t.Fatalf("TurnEndedEvent status=%q err=%+v", e.Status, e.Error)
-				}
-				sawEnd = true
+	record := func(name string, tr realTurn) {
+		t.Helper()
+		if len(tr.turnIDs) == 0 {
+			t.Fatalf("[%s] %s: no TurnStartedEvent", ad.Kind(), name)
+		}
+		live = append(live, tr.turnIDs...)
+		t.Logf("[%s] %s: turnIDs=%v reply=%q", ad.Kind(), name, tr.turnIDs, tr.reply)
+	}
+	// wantHistory is the live TurnIDs ReadHistory can read back: all of them, except that
+	// agy's session/load replays no user message for an attachment-only prompt (its reply
+	// folds into the previous turn), so that one turn cannot appear in agy's history.
+	wantHistory := func() []string {
+		out := make([]string, 0, len(live))
+		for _, id := range live {
+			if !unreplayed[id] {
+				out = append(out, id)
 			}
 		}
+		return out
 	}
-	if !sawStart || strings.TrimSpace(reply.String()) == "" || liveTurn1ID == "" {
-		t.Fatalf("incomplete smoke turn: sawStart=%v turn1=%q reply=%q", sawStart, liveTurn1ID, reply.String())
-	}
-	t.Logf("[%s] Turn 1 completed: turnID=%q reply=%q historyID=%s", ad.Kind(), liveTurn1ID, strings.TrimSpace(reply.String()), boundHistID)
 
-	// 4. While the live session is STILL OPEN inside its holder, run ReadHistory in a
-	// separate Host.Exec process using the encoded HistoryID (skipping session/list),
-	// then run a second turn on the still-open holder to prove concurrent load did not
-	// corrupt or lock the live session (rev4 #8).
-	ref := r.Ref()
-	liveBatch, err := ad.ReadHistory(ctx, host, ref, boundHistID, "")
-	if err != nil {
-		t.Fatalf("[%s] live-holder ReadHistory via Host.Exec: %v", ad.Kind(), err)
+	// 3. Two plain text turns.
+	t1 := runRealTurn(t, ctx, r, runtime.TurnInput{ClientMsgID: "smoke-1", Text: "Reply with only: ok"}, nil)
+	if t1.reply == "" {
+		t.Fatalf("[%s] turn 1 had no reply", ad.Kind())
 	}
-	var liveStarts, liveMsgs int
-	var liveHistIDs []string
-	for _, ev := range liveBatch.Events {
-		switch e := ev.(type) {
-		case runtime.TurnStartedEvent:
-			liveStarts++
-			liveHistIDs = append(liveHistIDs, e.TurnID)
-		case runtime.MessageEvent:
-			liveMsgs++
+	record("turn 1", t1)
+
+	// 3b. While the live session is STILL OPEN inside its holder, ReadHistory runs in a
+	// separate Host.Exec process (rev4 #8); the next turn proves the holder is unharmed.
+	if got := realHistoryTurnIDs(t, ctx, ad, host, ref, historyID); !slices.Equal(got, wantHistory()) {
+		t.Fatalf("[%s] live-holder ReadHistory TurnIDs = %v, want %v", ad.Kind(), got, wantHistory())
+	}
+	record("turn 2", runRealTurn(t, ctx, r, runtime.TurnInput{ClientMsgID: "smoke-2", Text: "Reply with only: ok2"}, nil))
+
+	// 4. An attachment-only turn (an image and no text).
+	sessionID := ref.SessionID()
+	host.seedBlob(sessionID, "img-1", "image/png", makePNG(64, 64))
+	imgTurn := runRealTurn(t, ctx, r, runtime.TurnInput{
+		ClientMsgID: "smoke-img",
+		Attachments: []runtime.Attachment{{BlobID: "img-1", Name: "red.png", Mime: "image/png", Width: 64, Height: 64}},
+	}, nil)
+	record("attachment-only turn", imgTurn)
+	if ad.flavor.ReplayDropsAttachmentOnly() {
+		for _, id := range imgTurn.turnIDs {
+			unreplayed[id] = true
 		}
 	}
-	if liveStarts < 1 || liveMsgs < 2 || liveHistIDs[0] != liveTurn1ID {
-		t.Fatalf("[%s] live-holder ReadHistory mismatch: starts=%d msgs=%d histIDs=%v want[0]=%q", ad.Kind(), liveStarts, liveMsgs, liveHistIDs, liveTurn1ID)
-	}
-	t.Logf("[%s] live-holder ReadHistory OK: turns=%d msgs=%d turnIDs=%v cursor=%s", ad.Kind(), liveStarts, liveMsgs, liveHistIDs, liveBatch.Cursor)
 
-	// 5. Run Turn 2 on the still-open live session.
-	if _, err := r.Send(ctx, runtime.TurnInput{
-		ClientMsgID: "smoke-2",
-		When:        runtime.WhenNowIfIdle,
-		Text:        "Reply with only: ok2",
-	}); err != nil {
-		t.Fatalf("[%s] Send turn 2 after live ReadHistory: %v", ad.Kind(), err)
-	}
-	var sawEnd2 bool
-	var liveTurn2ID string
-	var reply2 strings.Builder
-	for !sawEnd2 {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("[%s] timed out waiting for Turn 2 end", ad.Kind())
-		case ev, ok := <-r.Events():
-			if !ok {
-				t.Fatalf("[%s] events closed before Turn 2 end", ad.Kind())
-			}
-			switch e := ev.(type) {
-			case runtime.TurnStartedEvent:
-				liveTurn2ID = e.TurnID
-			case runtime.MessageEvent:
-				if e.Role == runtime.RoleAssistant {
-					reply2.WriteString(e.Text)
-				}
-			case runtime.TurnEndedEvent:
-				if e.Status != runtime.TurnCompleted {
-					t.Fatalf("[%s] Turn 2 status=%q err=%+v", ad.Kind(), e.Status, e.Error)
-				}
-				sawEnd2 = true
-			}
-		}
-	}
-	t.Logf("[%s] Turn 2 completed after live ReadHistory: turnID=%q reply=%q", ad.Kind(), liveTurn2ID, strings.TrimSpace(reply2.String()))
+	// 5. A turn with one mid-turn steer (Agy: second session/prompt; Grok: _x.ai/interject).
+	record("steered turn", runRealTurn(t, ctx, r, runtime.TurnInput{
+		ClientMsgID: "smoke-steer",
+		Text:        "Run the shell command `sleep 6` (do not skip it), then reply exactly A_DONE.",
+	}, &runtime.TurnInput{ClientMsgID: "smoke-steer-msg", When: runtime.WhenSteer, Text: "Also say STEER_OK."}))
 
-	// 6. Close the session and verify post-close ReadHistory returns the EXACT same
-	// TurnIDs as live Turns 1 & 2 (rev5 #1).
 	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = r.Close(closeCtx, false)
 	closeCancel()
+	for range r.Events() {
+	}
 
-	batch, err := ad.ReadHistory(ctx, host, ref, ref.NativeID, "")
-	if err != nil {
-		t.Fatalf("ReadHistory via Host.Exec: %v", err)
+	if got := realHistoryTurnIDs(t, ctx, ad, host, ref, historyID); !slices.Equal(got, wantHistory()) {
+		t.Fatalf("[%s] post-close ReadHistory TurnIDs = %v, want %v (live %v)", ad.Kind(), got, wantHistory(), live)
 	}
-	var histIDs []string
-	var histMsgs int
-	for _, ev := range batch.Events {
-		switch e := ev.(type) {
-		case runtime.TurnStartedEvent:
-			histIDs = append(histIDs, e.TurnID)
-		case runtime.MessageEvent:
-			histMsgs++
-		}
-	}
-	if len(histIDs) != 2 || histMsgs < 4 || histIDs[0] != liveTurn1ID || histIDs[1] != liveTurn2ID {
-		t.Fatalf("[%s] post-close ReadHistory TurnID mismatch: histIDs=%v msgs=%d, want [%q %q]", ad.Kind(), histIDs, histMsgs, liveTurn1ID, liveTurn2ID)
-	}
-	t.Logf("[%s] post-close ReadHistory via Host.Exec OK: turnIDs=%v msgs=%d cursor=%s", ad.Kind(), histIDs, histMsgs, batch.Cursor)
+	t.Logf("[%s] post-close ReadHistory TurnIDs = %v (live %v)", ad.Kind(), wantHistory(), live)
 
-	// 7. Resume the session in a fresh process (via session/load) and run Turn 3; verify
-	// resumed Turn 3's TurnID continues cleanly and matches post-close ReadHistory (rev5 #1).
+	// 6. Resume in a fresh process and run one more turn; numbering continues after
+	// every user message (the steer included) and still matches ReadHistory.
 	r2, err := ad.Open(ctx, host, runtime.OpenReq{
 		SessionKey:     "real-smoke-resume-" + string(ad.Kind()),
 		Launcher:       launcher,
@@ -262,58 +317,25 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 		defer ccancel()
 		_ = r2.Close(cc, false)
 	}()
-	if _, err := r2.Send(ctx, runtime.TurnInput{
-		ClientMsgID: "smoke-3",
-		When:        runtime.WhenNowIfIdle,
-		Text:        "Reply with only: ok3",
-	}); err != nil {
-		t.Fatalf("[%s] Send turn 3 on resumed session: %v", ad.Kind(), err)
-	}
-	var sawEnd3 bool
-	var liveTurn3ID string
-	var reply3 strings.Builder
-	for !sawEnd3 {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("[%s] timed out waiting for Turn 3 end", ad.Kind())
-		case ev, ok := <-r2.Events():
-			if !ok {
-				t.Fatalf("[%s] resumed events closed before Turn 3 end", ad.Kind())
-			}
-			switch e := ev.(type) {
-			case runtime.TurnStartedEvent:
-				liveTurn3ID = e.TurnID
-			case runtime.MessageEvent:
-				if e.Role == runtime.RoleAssistant {
-					reply3.WriteString(e.Text)
-				}
-			case runtime.TurnEndedEvent:
-				if e.Status != runtime.TurnCompleted {
-					t.Fatalf("[%s] Turn 3 status=%q err=%+v", ad.Kind(), e.Status, e.Error)
-				}
-				sawEnd3 = true
-			}
-		}
+	resumed := runRealTurn(t, ctx, r2, runtime.TurnInput{ClientMsgID: "smoke-resumed", Text: "Reply with only: ok5"}, nil)
+	record("resumed turn", resumed)
+	// Five user messages were written before (four turns plus the steer).
+	if want := fmt.Sprintf("turn-%s-6", ref.NativeID); len(resumed.turnIDs) != 1 || resumed.turnIDs[0] != want {
+		t.Fatalf("[%s] resumed turn TurnIDs = %v, want [%s]", ad.Kind(), resumed.turnIDs, want)
 	}
 	closeCtx2, closeCancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = r2.Close(closeCtx2, false)
 	closeCancel2()
+	for range r2.Events() {
+	}
 
-	batch3, err := ad.ReadHistory(ctx, host, ref, boundHistID, "")
-	if err != nil {
-		t.Fatalf("[%s] post-resume ReadHistory: %v", ad.Kind(), err)
+	if got := realHistoryTurnIDs(t, ctx, ad, host, ref, historyID); !slices.Equal(got, wantHistory()) {
+		t.Fatalf("[%s] post-resume ReadHistory TurnIDs = %v, want %v (live %v)", ad.Kind(), got, wantHistory(), live)
 	}
-	var hist3IDs []string
-	for _, ev := range batch3.Events {
-		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
-			hist3IDs = append(hist3IDs, ts.TurnID)
-		}
+	if n := len(live); n != 5 {
+		t.Fatalf("[%s] live turns = %v, want 5 (two text, attachment-only, steered, resumed)", ad.Kind(), live)
 	}
-	wantAll := []string{liveTurn1ID, liveTurn2ID, liveTurn3ID}
-	if !slices.Equal(hist3IDs, wantAll) {
-		t.Fatalf("[%s] resumed ReadHistory TurnIDs = %v, want exact live match %v", ad.Kind(), hist3IDs, wantAll)
-	}
-	t.Logf("[%s] Resumed Turn 3 + ReadHistory TurnID exact match OK: %v reply3=%q", ad.Kind(), hist3IDs, strings.TrimSpace(reply3.String()))
+	t.Logf("[%s] resumed ReadHistory TurnIDs = %v (live %v)", ad.Kind(), wantHistory(), live)
 }
 
 // realTestHost is a minimal test-only runtime.Host backed by os/exec for BONFIRE_REAL_AGENTS.
@@ -321,6 +343,22 @@ type realTestHost struct {
 	stateDir string
 	inboxDir string
 	seq      atomic.Int64
+	blobMu   sync.Mutex
+	blobs    map[string]realBlob
+}
+
+type realBlob struct {
+	mime string
+	data []byte
+}
+
+func (h *realTestHost) seedBlob(sessionID, blobID, mime string, data []byte) {
+	h.blobMu.Lock()
+	defer h.blobMu.Unlock()
+	if h.blobs == nil {
+		h.blobs = map[string]realBlob{}
+	}
+	h.blobs[sessionID+"/"+blobID] = realBlob{mime: mime, data: append([]byte(nil), data...)}
 }
 
 func newRealTestHost(t *testing.T) *realTestHost {
@@ -520,8 +558,14 @@ func (h *realTestHost) LookupBinary(name string) (string, error) { return exec.L
 func (h *realTestHost) StateDir() string                         { return h.stateDir }
 func (h *realTestHost) InboxDir(string) string                   { return h.inboxDir }
 func (h *realTestHost) StoreBlob(string, []byte) (string, error) { return "", runtime.ErrUnsupported }
-func (h *realTestHost) ReadBlob(string, string) (string, []byte, error) {
-	return "", nil, runtime.ErrUnsupported
+func (h *realTestHost) ReadBlob(sessionID, blobID string) (string, []byte, error) {
+	h.blobMu.Lock()
+	defer h.blobMu.Unlock()
+	b, ok := h.blobs[sessionID+"/"+blobID]
+	if !ok {
+		return "", nil, runtime.ErrNotFound
+	}
+	return b.mime, append([]byte(nil), b.data...), nil
 }
 func (h *realTestHost) Now() time.Time { return time.Now().UTC() }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -223,7 +224,8 @@ func TestRev5AgyFailedSendShiftsNativeSeq(t *testing.T) {
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "C"}); err != nil {
 		t.Fatal(err)
 	}
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`)
+	// The failed write's RPC id 4 is never reused (pitfall 16): C goes out as id 5.
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}`)
 	grab(runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok }))
 	t.Logf("live TurnIDs: %v", turnIDs)
 	// Native transcript has exactly two user messages (A, C). History therefore names C turn-agy-sess-1-2.
@@ -1126,7 +1128,9 @@ func TestRev5GuardEntryTextMatchWithPendingQueuedM40(t *testing.T) {
 	}
 }
 
-// Kills M41: Agy SendSteer write failure must roll back rpcIDSeq so the retry steer gets the same RPC ID.
+// Agy SendSteer write failure must NOT recycle its RPC id (rev6 #4, pitfall 16): the
+// holder may still have delivered the request, so its late reply must never match the
+// retry. The retry gets a fresh id and the failed steer leaves no registration behind.
 func TestRev5GuardAgySteerRollbackRPCIDM41(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1146,8 +1150,22 @@ func TestRev5GuardAgySteerRollbackRPCIDM41(t *testing.T) {
 		t.Fatalf("retry steer failed: %v", err)
 	}
 	writes := tr.WriteLines()
-	if len(writes) != 1 || !strings.Contains(writes[0], `"id":4`) {
-		t.Errorf("retry Agy steer did not reuse rolled-back RPC id=4: %v (M41)", writes)
+	if len(writes) != 1 || !strings.Contains(writes[0], `"id":5`) {
+		t.Errorf("retry Agy steer must use a fresh RPC id 5 (failed id 4 is never reused): %v", writes)
+	}
+	ar := r.(*acpRunner)
+	ar.mu.Lock()
+	steers := append([]int64(nil), ar.steerPromptRPCIDs...)
+	ar.mu.Unlock()
+	if slices.Contains(steers, 4) {
+		t.Errorf("failed steer id 4 left registered: %v", steers)
+	}
+	// A late reply to the failed id must not touch the running turn.
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`)
+	for _, ev := range collectForWindow(r.Events(), 50*time.Millisecond) {
+		if _, ok := ev.(runtime.TurnEndedEvent); ok {
+			t.Errorf("late reply to the failed steer id settled the running turn")
+		}
 	}
 }
 
@@ -1267,28 +1285,39 @@ func (a *atomicBool) Load() bool   { a.mu.Lock(); defer a.mu.Unlock(); return a.
 func TestRev5GuardCatalogStorePostExitAnd90DayGC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stateDir := t.TempDir()
 
-	// 1. Stale catalog (> 90 days old) must be pruned when a new catalog is saved.
-	oldPath := catalogFilePath(stateDir, "h-abandoned-old")
-	if err := os.MkdirAll(filepath.Dir(oldPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(oldPath, []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// 1. Abandoned store files are pruned once per handshake (rev6 #14), not on every write:
+	// 91-day-old catalogs and numbering records and stale temp files go, fresh ones stay.
+	host := runtimetest.NewFakeHost(t)
+	stateDir := host.StateDir()
 	oldTime := time.Now().Add(-91 * 24 * time.Hour)
-	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
-		t.Fatal(err)
+	writeAged := func(p string, at time.Time) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
 	}
+	oldPath := catalogFilePath(stateDir, "h-abandoned-old")
+	writeAged(oldPath, oldTime)
+	oldSeq := turnSeqFilePath(stateDir, "sess-abandoned-old")
+	writeAged(oldSeq, oldTime)
+	staleTmp := filepath.Join(filepath.Dir(oldSeq), ".acp-123.tmp")
+	writeAged(staleTmp, time.Now().Add(-time.Hour))
+	freshTmp := filepath.Join(filepath.Dir(oldSeq), ".acp-456.tmp")
+	writeAged(freshTmp, time.Now())
 	saveSessionCatalog(stateDir, "h-fresh", sessionCatalog{Models: []runtime.Model{{ID: "m1"}}})
-	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
-		t.Errorf("stale 91-day-old catalog %s was not pruned on save (stat err=%v)", oldPath, err)
+	if _, err := os.Stat(oldPath); err != nil {
+		t.Fatalf("saving a catalog must not scan or prune the directory (hot path): %v", err)
 	}
 
 	// 2. Late persistCatalog() after handleExit must NOT recreate the deleted catalog file.
 	tr := handshakeEntries(grokInitResp, grokNewResp)
-	host := runtimetest.NewFakeHost(t)
 	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
 		return runtime.SpawnResult{Transport: tr, HolderID: "h-cat-exit"}, nil
 	}
@@ -1299,6 +1328,16 @@ func TestRev5GuardCatalogStorePostExitAnd90DayGC(t *testing.T) {
 	catPath := catalogFilePath(host.StateDir(), "h-cat-exit")
 	if _, err := os.Stat(catPath); err != nil {
 		t.Fatalf("expected catalog file %s after Open", catPath)
+	}
+	for _, p := range []string{oldPath, oldSeq, staleTmp} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("abandoned store file %s was not pruned at handshake (stat err=%v)", p, err)
+		}
+	}
+	for _, p := range []string{freshTmp, catalogFilePath(stateDir, "h-fresh")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("fresh store file %s was pruned: %v", p, err)
+		}
 	}
 	tr.PushExit(0, "")
 	for range r.Events() {

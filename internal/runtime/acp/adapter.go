@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -167,6 +166,8 @@ func (a *Adapter) Commands(ctx context.Context, host runtime.Host, scope runtime
 const (
 	defaultExecTimeout    = 30 * time.Second
 	maxHistoryBatchEvents = 200
+	// maxStartupFrames bounds live notifications buffered during the handshake.
+	maxStartupFrames = 1024
 )
 
 func (a *Adapter) withExecTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -338,7 +339,17 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		stderrLines       []string
 		startupFrames     []rpcMessage
 		nextID            int64 = 1
+		replayCounter     *replayGrouper
 	)
+	{
+		// session/load numbering counts replayed user messages plus those the agent's
+		// replay omits, as recorded by earlier Bonfire processes (see sessionTurnRecord).
+		var rec sessionTurnRecord
+		if req.ResumeNativeID != "" {
+			rec, _ = loadSessionTurnRecord(host.StateDir(), req.ResumeNativeID)
+		}
+		replayCounter = newReplayGrouper(time.Time{}, rec, false)
+	}
 
 	failHandshake := func(err error) (runtime.Runner, error) {
 		_ = tr.Terminate(context.Background(), true)
@@ -382,6 +393,17 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 				if !havePreStartup {
 					preStartupLastSeq = prevFrameSeq
 					havePreStartup = true
+				}
+				if method == "session/load" && isReplayTranscriptFrame(msg) {
+					// Count replayed user messages as they stream in instead of buffering
+					// a long session's whole transcript (it belongs to ReadHistory).
+					replayCounter.add(msg)
+					continue
+				}
+				if len(startupFrames) >= maxStartupFrames && msg.Method != "" && !msg.hasID() {
+					// Live notifications are state snapshots; past the bound keep only
+					// agent requests (they need replies).
+					continue
 				}
 				startupFrames = append(startupFrames, msg)
 				continue
@@ -490,6 +512,9 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		return failHandshake(fmt.Errorf("acp(%s): %s returned empty sessionId", a.flavor.Kind(), sessMethod))
 	}
 
+	// Garbage-collect abandoned store files once per handshake (file ages are wall clock).
+	pruneAdapterStore(host.StateDir(), time.Now())
+
 	// Do NOT call tr.Ack here: Ack is owned exclusively by RuntimeEnv after
 	// persisting RunnerState and LastSeq (decision H4).
 
@@ -518,6 +543,7 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		StartupFrames:           startupFrames,
 		LeftoverBuf:             lineBuf,
 		IsLoadReplay:            sessMethod == "session/load",
+		ReplayUserCount:         replayCounter.userCount(),
 		IsResume:                req.ResumeNativeID != "",
 		InterruptConfirmTimeout: a.interruptConfirmTimeout(),
 	})
@@ -887,7 +913,10 @@ func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, 
 		return nil, "", err
 	}
 
-	allEvents := coalesceReplayEventsForSession(replayFrames, host.Now(), sessionID)
+	// The live adapter's numbering record says which replayed user messages were
+	// steers (merged into their running turn) and which messages the replay omits.
+	rec, _ := loadSessionTurnRecord(host.StateDir(), sessionID)
+	allEvents := coalesceReplayEventsWithRecord(replayFrames, host.Now(), sessionID, rec)
 	resolvedHistoryID := encodeHistoryID(sessionID, loadCwd)
 	return allEvents, resolvedHistoryID, nil
 }
@@ -969,439 +998,4 @@ func extractEnvelopePromptID(env sessionUpdateEnvelope) string {
 		}
 	}
 	return ""
-}
-
-func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.Event {
-	return coalesceReplayEventsForSession(frames, fallbackNow, "")
-}
-
-type replayParsedFrame struct {
-	updateKind string
-	env        sessionUpdateEnvelope
-	at         time.Time
-}
-
-type replayTurnGroup struct {
-	isUser      bool
-	promptID    string
-	explicitEnd bool
-	endStatus   runtime.TurnStatus
-	endAt       time.Time
-	frames      []replayParsedFrame
-}
-
-// groupReplayTurns partitions replayed frames into turns using a SINGLE shared rule
-// so promptId association and turn opening can never drift apart (rev5 #11).
-//
-// Turn boundaries:
-//   - First user_message_chunk of a contiguous run closes any open turn (explicitEnd=true)
-//     and opens a new user turn (isUser=true).
-//   - agent_message_chunk / agent_thought_chunk / tool_call / tool_call_update when no turn
-//     is open (e.g. after turn_completed) opens an autonomous turn (isUser=false).
-//   - turn_completed closes the currently open turn (explicitEnd=true) with its stop_reason.
-//   - hook_execution carries a prompt_id for the next turn when no turn is open.
-func groupReplayTurns(frames []rpcMessage, fallbackNow time.Time) []replayTurnGroup {
-	var (
-		groups         []replayTurnGroup
-		curIdx         = -1
-		inUserRun      bool
-		pendingHookPID string
-	)
-	for _, msg := range frames {
-		var env sessionUpdateEnvelope
-		if json.Unmarshal(msg.Params, &env) != nil {
-			continue
-		}
-		var hdr sessionUpdateHeader
-		if json.Unmarshal(env.Update, &hdr) != nil || hdr.SessionUpdate == "" {
-			continue
-		}
-		at := extractReplayTimestamp(env, fallbackNow)
-		pid := extractEnvelopePromptID(env)
-
-		if msg.Method != "session/update" {
-			switch hdr.SessionUpdate {
-			case "hook_execution":
-				if pid != "" {
-					if curIdx < 0 {
-						pendingHookPID = pid
-					} else if groups[curIdx].promptID == "" {
-						groups[curIdx].promptID = pid
-					}
-				}
-			case "turn_completed":
-				if curIdx >= 0 {
-					var tc struct {
-						StopReason string `json:"stop_reason"`
-					}
-					_ = json.Unmarshal(env.Update, &tc)
-					groups[curIdx].explicitEnd = true
-					groups[curIdx].endStatus = mapStopReason(tc.StopReason)
-					groups[curIdx].endAt = at
-					if pid != "" && groups[curIdx].promptID == "" {
-						groups[curIdx].promptID = pid
-					}
-					curIdx = -1
-					inUserRun = false
-				}
-			}
-			continue
-		}
-
-		switch hdr.SessionUpdate {
-		case "user_message_chunk":
-			var u chunkUpdate
-			if json.Unmarshal(env.Update, &u) != nil || u.Content.Text == "" {
-				continue
-			}
-			if !inUserRun {
-				if curIdx >= 0 {
-					groups[curIdx].explicitEnd = true
-					groups[curIdx].endStatus = runtime.TurnCompleted
-					groups[curIdx].endAt = at
-				}
-				g := replayTurnGroup{isUser: true, promptID: pid}
-				if g.promptID == "" {
-					g.promptID = pendingHookPID
-				}
-				pendingHookPID = ""
-				groups = append(groups, g)
-				curIdx = len(groups) - 1
-				inUserRun = true
-			} else if pid != "" && groups[curIdx].promptID == "" {
-				groups[curIdx].promptID = pid
-			}
-			groups[curIdx].frames = append(groups[curIdx].frames, replayParsedFrame{
-				updateKind: hdr.SessionUpdate,
-				env:        env,
-				at:         at,
-			})
-
-		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
-			if hdr.SessionUpdate == "agent_message_chunk" || hdr.SessionUpdate == "agent_thought_chunk" {
-				var u chunkUpdate
-				if json.Unmarshal(env.Update, &u) != nil || u.Content.Text == "" {
-					continue
-				}
-			}
-			inUserRun = false
-			if curIdx < 0 {
-				g := replayTurnGroup{isUser: false, promptID: pid}
-				if g.promptID == "" {
-					g.promptID = pendingHookPID
-				}
-				pendingHookPID = ""
-				groups = append(groups, g)
-				curIdx = len(groups) - 1
-			} else if pid != "" && groups[curIdx].promptID == "" {
-				groups[curIdx].promptID = pid
-			}
-			groups[curIdx].frames = append(groups[curIdx].frames, replayParsedFrame{
-				updateKind: hdr.SessionUpdate,
-				env:        env,
-				at:         at,
-			})
-		}
-	}
-	return groups
-}
-
-// coalesceReplayEventsForSession normalizes replayed session/update frames into
-// canonical TurnStarted/Message/Thinking/Tool/TurnEnded events.
-//
-// Turn identity & append stability (rev5 #1, #4, #11):
-//   - User turns (both Agy and Grok) ALWAYS use TurnID="turn-"+sessionID+"-"+userTurnSeq
-//     (or "hist-turn-"+userTurnSeq when sessionID is empty) so live and history match 1-to-1.
-//     NativeAnchor carries the native promptId when present (empty otherwise).
-//   - Autonomous turns (no user_message_chunk, e.g. Grok background wakes) use
-//     TurnID="turn-"+promptId and NativeAnchor=promptId when promptId is known.
-//   - A TurnEndedEvent is emitted ONLY when the turn was closed by a subsequent user turn
-//     or an explicit turn_completed notification — NEVER synthesized for the trailing turn —
-//     so incremental ReadHistory cursors are strictly append-stable even when a turn prints
-//     text and then starts a tool call (rev5 #4, R5, Y8).
-func coalesceReplayEventsForSession(frames []rpcMessage, fallbackNow time.Time, sessionID string) []runtime.Event {
-	groups := groupReplayTurns(frames, fallbackNow)
-	var (
-		events      []runtime.Event
-		seq         uint64
-		userTurnSeq uint64
-		autoTurnSeq uint64
-	)
-
-	for _, g := range groups {
-		var turnID string
-		nativeAnchor := g.promptID
-		if g.isUser {
-			userTurnSeq++
-			if sessionID != "" {
-				turnID = fmt.Sprintf("turn-%s-%d", sessionID, userTurnSeq)
-			} else {
-				turnID = fmt.Sprintf("hist-turn-%d", userTurnSeq)
-			}
-		} else {
-			autoTurnSeq++
-			if g.promptID != "" {
-				turnID = "turn-" + g.promptID
-			} else if sessionID != "" {
-				turnID = fmt.Sprintf("turn-%s-auto-%d", sessionID, autoTurnSeq)
-			} else {
-				turnID = fmt.Sprintf("hist-auto-%d", autoTurnSeq)
-			}
-		}
-
-		nextMeta := func(at time.Time) runtime.EventMeta {
-			if at.IsZero() {
-				at = fallbackNow
-			}
-			seq++
-			return runtime.EventMeta{Seq: seq, At: at, TurnID: turnID}
-		}
-
-		var (
-			turnStarted bool
-			curKind     string
-			curText     strings.Builder
-			curAt       time.Time
-			lastAt      = fallbackNow
-			openTools   = map[string]openToolState{}
-			closedTools = map[string]bool{}
-		)
-
-		ensureStarted := func(trigger runtime.TurnTrigger, prompt string, at time.Time) {
-			if turnStarted {
-				return
-			}
-			turnStarted = true
-			events = append(events, runtime.TurnStartedEvent{
-				EventMeta:    nextMeta(at),
-				Trigger:      trigger,
-				Prompt:       prompt,
-				NativeAnchor: nativeAnchor,
-			})
-		}
-
-		flush := func() {
-			if curKind == "" || curText.Len() == 0 {
-				curKind = ""
-				curText.Reset()
-				return
-			}
-			txt := boundString(curText.String(), maxTextBytes)
-			kind := curKind
-			at := curAt
-			if at.IsZero() {
-				at = lastAt
-			}
-			curKind = ""
-			curText.Reset()
-			curAt = time.Time{}
-
-			switch kind {
-			case "user":
-				ensureStarted(runtime.TriggerUser, txt, at)
-				events = append(events, runtime.MessageEvent{
-					EventMeta: nextMeta(at),
-					Role:      runtime.RoleUser,
-					Text:      txt,
-				})
-			case "assistant":
-				ensureStarted(runtime.TriggerContinuation, "", at)
-				events = append(events, runtime.MessageEvent{
-					EventMeta: nextMeta(at),
-					Role:      runtime.RoleAssistant,
-					Text:      txt,
-				})
-			case "thought":
-				ensureStarted(runtime.TriggerContinuation, "", at)
-				events = append(events, runtime.ThinkingEvent{
-					EventMeta: nextMeta(at),
-					Text:      txt,
-				})
-			}
-		}
-
-		for _, pf := range g.frames {
-			lastAt = pf.at
-			switch pf.updateKind {
-			case "user_message_chunk":
-				var u chunkUpdate
-				if json.Unmarshal(pf.env.Update, &u) == nil && u.Content.Text != "" {
-					if curKind != "user" {
-						flush()
-						curKind = "user"
-						curAt = pf.at
-					}
-					curText.WriteString(u.Content.Text)
-				}
-			case "agent_message_chunk":
-				var u chunkUpdate
-				if json.Unmarshal(pf.env.Update, &u) == nil && u.Content.Text != "" {
-					if curKind != "assistant" {
-						flush()
-						curKind = "assistant"
-						curAt = pf.at
-					}
-					curText.WriteString(u.Content.Text)
-				}
-			case "agent_thought_chunk":
-				var u chunkUpdate
-				if json.Unmarshal(pf.env.Update, &u) == nil && u.Content.Text != "" {
-					if curKind != "thought" {
-						flush()
-						curKind = "thought"
-						curAt = pf.at
-					}
-					curText.WriteString(u.Content.Text)
-				}
-			case "tool_call":
-				var u toolCallPayload
-				if json.Unmarshal(pf.env.Update, &u) != nil || u.ToolCallID == "" {
-					continue
-				}
-				flush()
-				ensureStarted(runtime.TriggerContinuation, "", pf.at)
-				name := u.Name
-				if name == "" {
-					name = u.Title
-				}
-				kind := mapToolKind(u.Kind, name)
-				fp, added, removed, diff := extractDiff(u.Content)
-				if fp == "" && len(u.Locations) > 0 {
-					fp = u.Locations[0].Path
-				}
-				inputJSON := string(u.RawInput)
-				if inputJSON == "" {
-					inputJSON = string(u.Args)
-				}
-				st := openToolState{
-					ToolUseID: u.ToolCallID,
-					ToolName:  name,
-					ToolKind:  kind,
-					Summary:   u.Title,
-					FilePath:  fp,
-					Diff:      boundString(diff, maxDiffBytes),
-					Added:     added,
-					Removed:   removed,
-				}
-				openTools[u.ToolCallID] = st
-				delete(closedTools, u.ToolCallID)
-				events = append(events, runtime.ToolStartedEvent{
-					EventMeta:    nextMeta(pf.at),
-					ToolUseID:    st.ToolUseID,
-					ToolName:     st.ToolName,
-					ToolKind:     st.ToolKind,
-					Summary:      st.Summary,
-					InputJSON:    boundString(inputJSON, maxToolOutputBytes),
-					FilePath:     st.FilePath,
-					LinesAdded:   st.Added,
-					LinesRemoved: st.Removed,
-					Diff:         st.Diff,
-				})
-			case "tool_call_update":
-				var u toolCallPayload
-				if json.Unmarshal(pf.env.Update, &u) != nil || u.ToolCallID == "" {
-					continue
-				}
-				if _, isOpen := openTools[u.ToolCallID]; !isOpen && closedTools[u.ToolCallID] {
-					continue
-				}
-				flush()
-				ensureStarted(runtime.TriggerContinuation, "", pf.at)
-				fp, added, removed, diff := extractDiff(u.Content)
-				if fp == "" && len(u.Locations) > 0 {
-					fp = u.Locations[0].Path
-				}
-				prev, exists := openTools[u.ToolCallID]
-				if !exists {
-					name := u.Name
-					if name == "" {
-						name = u.Title
-					}
-					prev = openToolState{
-						ToolUseID: u.ToolCallID,
-						ToolName:  name,
-						ToolKind:  mapToolKind(u.Kind, name),
-						Summary:   u.Title,
-					}
-				}
-				if u.Title != "" {
-					prev.Summary = u.Title
-				}
-				if fp != "" {
-					prev.FilePath = fp
-				}
-				if diff != "" {
-					prev.Diff = boundString(diff, maxDiffBytes)
-					prev.Added = added
-					prev.Removed = removed
-				}
-				if !exists {
-					events = append(events, runtime.ToolStartedEvent{
-						EventMeta:    nextMeta(pf.at),
-						ToolUseID:    prev.ToolUseID,
-						ToolName:     prev.ToolName,
-						ToolKind:     prev.ToolKind,
-						Summary:      prev.Summary,
-						FilePath:     prev.FilePath,
-						LinesAdded:   prev.Added,
-						LinesRemoved: prev.Removed,
-						Diff:         prev.Diff,
-					})
-				}
-				if u.Status == "completed" || u.Status == "failed" {
-					delete(openTools, u.ToolCallID)
-					closedTools[u.ToolCallID] = true
-					out, exitCode := extractToolOutput(u)
-					isErr := u.Status == "failed" || (exitCode != nil && *exitCode != 0)
-					events = append(events, runtime.ToolCompletedEvent{
-						EventMeta:               nextMeta(pf.at),
-						ToolUseID:               u.ToolCallID,
-						Output:                  boundString(out, maxToolOutputBytes),
-						IsError:                 isErr,
-						ExitCode:                exitCode,
-						FilePath:                prev.FilePath,
-						LinesAdded:              prev.Added,
-						LinesRemoved:            prev.Removed,
-						Diff:                    prev.Diff,
-						StartedBackgroundTaskID: extractStartedBackgroundTaskID(u.RawOutput),
-					})
-				} else {
-					openTools[u.ToolCallID] = prev
-				}
-			}
-		}
-		flush()
-
-		if turnStarted && g.explicitEnd {
-			endAt := g.endAt
-			if endAt.IsZero() {
-				endAt = lastAt
-			}
-			if len(openTools) > 0 {
-				ids := make([]string, 0, len(openTools))
-				for id := range openTools {
-					ids = append(ids, id)
-				}
-				slices.Sort(ids)
-				for _, id := range ids {
-					t := openTools[id]
-					events = append(events, runtime.ToolCompletedEvent{
-						EventMeta: nextMeta(endAt),
-						ToolUseID: t.ToolUseID,
-						IsError:   true,
-						Output:    "tool incomplete in history",
-					})
-				}
-			}
-			status := g.endStatus
-			if status == "" {
-				status = runtime.TurnCompleted
-			}
-			events = append(events, runtime.TurnEndedEvent{
-				EventMeta: nextMeta(endAt),
-				Status:    status,
-			})
-		}
-	}
-	return events
 }

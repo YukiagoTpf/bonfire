@@ -395,7 +395,7 @@ func daemonRestart(t *testing.T) runtimetest.AttachScenario {
 						resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
 						frameAgentStart, frameTurnStart,
 						userStart("before restart"), userEnd("before restart"),
-						assistantStart(), textDelta("Hel"),
+						assistantStart(), textDelta("你"),
 					},
 				},
 			),
@@ -407,7 +407,7 @@ func daemonRestart(t *testing.T) runtimetest.AttachScenario {
 		},
 		PushSecondHalf: func(tr *runtimetest.ReplayTransport) {
 			for _, f := range []string{
-				textDelta("lo"), assistantEnd("Hello", "stop"),
+				textDelta("好"), assistantEnd("你好", "stop"),
 				turnEnd("stop"), frameAgentEnd, frameSettled,
 			} {
 				tr.PushStdoutLine(f)

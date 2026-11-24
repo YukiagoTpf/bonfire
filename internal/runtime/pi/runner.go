@@ -117,7 +117,13 @@ type adapterState struct {
 	SteerTaken   []pendingPrompt    `json:"steer_taken,omitempty"`
 	Turns        []turnRecord       `json:"turns,omitempty"`
 	Handshaken   bool               `json:"handshaken,omitempty"`
-	ForkFileLate bool               `json:"fork_file_pending,omitempty"`
+	// Ended records that the process already exited, so an Attach from the final
+	// checkpoint reports the original close reason instead of a detach.
+	Ended        bool                `json:"ended,omitempty"`
+	EndReason    runtime.CloseReason `json:"end_reason,omitempty"`
+	EndExit      int                 `json:"end_exit_code,omitempty"`
+	EndErr       string              `json:"end_error,omitempty"`
+	ForkFileLate bool                `json:"fork_file_pending,omitempty"`
 }
 
 // queuedItem is one message Pi holds in its steering or follow-up queue.
@@ -183,6 +189,10 @@ type Runner struct {
 	userItemSeq   int
 	turnTag       string
 	forkFileLate  bool
+	ended         bool
+	endReason     runtime.CloseReason
+	endExit       int
+	endErr        string
 	handshakeDone bool
 	turns         []turnRecord
 	// deferredAnnounce holds cards that arrived while the handshake was still in
@@ -271,6 +281,10 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		r.lineBuf = append([]byte(nil), st.PendingLine...)
 	}
 	r.turns = st.Turns
+	r.ended = st.Ended
+	r.endReason = st.EndReason
+	r.endExit = st.EndExit
+	r.endErr = st.EndErr
 	// An Attach only happens after a completed handshake.
 	r.handshakeDone = true
 	for i := range st.Interactions {
@@ -278,6 +292,16 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		ix.Resolving = false
 		r.interactions[ix.ID] = &ix
 		r.ixOrder = append(r.ixOrder, ix.ID)
+	}
+	if st.Ended {
+		// The agent already exited before this daemon came back: report the original
+		// close directly, without replaying settlements or reading frames.
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.SessionClosedEvent{EventMeta: m, Reason: st.EndReason, ExitCode: st.EndExit, Err: st.EndErr}
+		})
+		close(r.events)
+		close(r.readDone)
+		return r, nil
 	}
 	go r.expiryLoop()
 	for _, id := range r.ixOrder {
@@ -332,6 +356,10 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		PendingLine:  append([]byte(nil), r.lineBuf...),
 		Turns:        append([]turnRecord(nil), r.turns...),
 		Handshaken:   r.handshakeDone,
+		Ended:        r.ended,
+		EndReason:    r.endReason,
+		EndExit:      r.endExit,
+		EndErr:       r.endErr,
 		UserItemSeq:  r.userItemSeq,
 		SteerTaken:   append([]pendingPrompt(nil), r.steerTaken...),
 		ForkFileLate: r.forkFileLate,
@@ -345,11 +373,16 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 			st.Interactions = append(st.Interactions, *ix)
 		}
 	}
+	activeTurn := ""
+	if r.turn != nil {
+		activeTurn = r.turn.ID
+	}
 	raw, _ := json.Marshal(st)
 	return runtime.RunnerState{
 		Version:      2,
 		Ref:          r.ref,
 		HolderID:     r.holderID,
+		ActiveTurnID: activeTurn,
 		LastSeq:      r.lastSeq,
 		HistoryID:    r.historyID,
 		AdapterState: raw,
@@ -393,11 +426,23 @@ func (r *Runner) readLoop() {
 // checkpoint cannot interleave with one.
 func (r *Runner) handleFrame(f runtime.Frame) {
 	r.mu.Lock()
-	if f.Seq <= r.skipThrough {
-		r.mu.Unlock()
+	skip := f.Seq <= r.skipThrough
+	r.mu.Unlock()
+	if skip {
+		if f.Stream == runtime.StreamExit {
+			// Replayed exit frame: the agent did exit, this runner just already
+			// processed it. Report the close instead of falling through to detach.
+			var payload runtime.ExitPayload
+			if len(f.Data) > 0 {
+				_ = json.Unmarshal(f.Data, &payload)
+			}
+			r.mu.Lock()
+			r.sawExit = true
+			r.mu.Unlock()
+			r.emitClosedForReplay(payload)
+		}
 		return
 	}
-	r.mu.Unlock()
 
 	switch f.Stream {
 	case runtime.StreamStdout:
@@ -428,11 +473,9 @@ func (r *Runner) handleFrame(f runtime.Frame) {
 // queued. LastSeq only moves here, so a checkpoint taken concurrently still
 // replays that frame instead of losing its tail.
 //
-// Checkpoint emission belongs here: once the contract's CheckpointEvent lands,
-// this function sends CheckpointEvent{State: r.State()} so RuntimeEnv persists
-// and acks only frames whose events are already on the wire. State() already
-// carries everything Attach needs (LastSeq, half line, open turn, queued
-// messages and pending interaction handles), so the change stays local.
+// Every frame that produced events gets its own CheckpointEvent, which is what
+// RuntimeEnv persists and acks; the exit frame's checkpoint is emitted by
+// handleExit right before SessionClosedEvent.
 func (r *Runner) frameDispatched(stream runtime.StreamID, seq uint64) {
 	r.mu.Lock()
 	if seq > r.lastSeq {
@@ -440,7 +483,6 @@ func (r *Runner) frameDispatched(stream runtime.StreamID, seq uint64) {
 	}
 	r.mu.Unlock()
 	if stream == runtime.StreamExit {
-		// handleExit emits this frame's checkpoint right before SessionClosedEvent.
 		return
 	}
 	r.mu.Lock()
@@ -451,9 +493,29 @@ func (r *Runner) frameDispatched(stream runtime.StreamID, seq uint64) {
 		// checkpoint emitted at the end of handshake(), which already has the Ref.
 		return
 	}
-	// Every frame that produced events ends with a checkpoint whose State covers
-	// exactly those events, so RuntimeEnv can persist and Ack it.
 	r.emitCheckpoint()
+}
+
+// emitClosedForReplay reports a close for an exit frame that was already processed
+// before this runner attached; it never re-runs settlement.
+func (r *Runner) emitClosedForReplay(payload runtime.ExitPayload) {
+	reason := runtime.CloseCrashed
+	switch {
+	case payload.ExitCode == 0:
+		reason = runtime.CloseNormal
+	case payload.Error == "killed":
+		reason = runtime.CloseKilled
+	}
+	r.mu.Lock()
+	r.ended = true
+	r.endReason = reason
+	r.endExit = payload.ExitCode
+	errText := payload.Error
+	r.endErr = errText
+	r.mu.Unlock()
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.SessionClosedEvent{EventMeta: m, Reason: reason, ExitCode: payload.ExitCode, Err: errText}
+	})
 }
 
 // checkpoint serializes with frame processing and publishes a snapshot after an
@@ -641,6 +703,10 @@ func (r *Runner) handleExit(payload runtime.ExitPayload) {
 	r.closeInteractions(runtime.IxSessionGone)
 	r.mu.Lock()
 	errText := r.exitErr
+	r.ended = true
+	r.endReason = reason
+	r.endExit = payload.ExitCode
+	r.endErr = errText
 	r.mu.Unlock()
 	r.emitCheckpoint()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -663,7 +729,8 @@ func (r *Runner) call(ctx context.Context, typ string, args map[string]any, time
 		return nil, runtime.ErrSessionClosed
 	}
 	r.nextCmdID++
-	id := fmt.Sprintf("bonfire-%d", r.nextCmdID)
+	num := r.nextCmdID
+	id := fmt.Sprintf("bonfire-%d", num)
 	ch := make(chan responseMsg, 1)
 	r.pendingCalls[id] = ch
 	r.mu.Unlock()
@@ -678,6 +745,11 @@ func (r *Runner) call(ctx context.Context, typ string, args map[string]any, time
 	if err != nil {
 		r.mu.Lock()
 		delete(r.pendingCalls, id)
+		// A write that never landed must not consume a command id: the next command
+		// reuses it, so a retry looks exactly like the first attempt on the wire.
+		if r.nextCmdID == num {
+			r.nextCmdID--
+		}
 		r.mu.Unlock()
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err

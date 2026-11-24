@@ -118,6 +118,32 @@ loop:
 	}
 	t.Logf("forked session %s", forked.NativeID)
 
+	// Pi must accept the session file this adapter wrote itself: open it and check
+	// that the copied history is there.
+	r2, err := ad.Open(ctx, host, runtime.OpenReq{
+		SessionKey:     "real-pi-fork",
+		Launcher:       launcher(),
+		Cwd:            repo,
+		ResumeNativeID: forked.NativeID,
+	})
+	if err != nil {
+		t.Fatalf("Open(forked session): %v", err)
+	}
+	if r2.Ref().NativeID != forked.NativeID {
+		t.Fatalf("opened %v, want the forked session", r2.Ref())
+	}
+	copied, err := readSessionEntries(r2.State().HistoryID)
+	if err != nil {
+		t.Fatalf("read forked session: %v", err)
+	}
+	if len(copied) == 0 {
+		t.Fatal("the forked session has no copied history")
+	}
+	t.Logf("forked session loads in pi with %d copied entries", len(copied))
+	if err := r2.Close(ctx, true); err != nil {
+		t.Fatalf("Close forked: %v", err)
+	}
+
 	// The session file must exist so Bonfire can resume or import it.
 	if _, err := os.Stat(r.State().HistoryID); err != nil {
 		t.Fatalf("session file %q: %v", r.State().HistoryID, err)

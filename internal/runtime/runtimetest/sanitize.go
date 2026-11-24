@@ -41,10 +41,12 @@ var sanitizeRules = []sanitizeRule{
 		},
 	},
 	{
+		// Drive-letter user paths with either separator and any case
+		// (C:\Users\x, c:\users\x, file:///c:/users/x).
 		name: "windows_user_path",
-		re:   regexp.MustCompile(`(?i)[A-Z]:\\+Users\\+([\p{L}\p{N}._-]+)`),
+		re:   regexp.MustCompile(`(?i)[A-Z]:[\\/]+Users[\\/]+([\p{L}\p{N}._-]+)`),
 		allow: func(m string) bool {
-			parts := strings.Split(strings.ReplaceAll(m, "\\\\", "\\"), "\\")
+			parts := strings.FieldsFunc(m, func(r rune) bool { return r == '\\' || r == '/' })
 			return len(parts) > 0 && isPlaceholderUser(parts[len(parts)-1])
 		},
 	},
@@ -186,53 +188,53 @@ func unhex(c byte) (byte, bool) {
 	}
 }
 
-// unescapeJSONPathSlashes normalizes JSON-escaped slash and backslash sequences
-// (e.g. `\/Users\/`, `\u002fUsers\u002f`, `\\Users\\`) so path leak rules catch
-// serialized JSON strings as well as raw paths.
+// jsonPathSlashUnescaper undoes one level of JSON escaping of slashes and
+// backslashes (`\/`, `\u002f`, `\\`, `\u005c`).
+var jsonPathSlashUnescaper = strings.NewReplacer(
+	`\/`, `/`,
+	`\u002f`, `/`,
+	`\u002F`, `/`,
+	`\u005c`, `\`,
+	`\u005C`, `\`,
+	`\\`, `\`,
+)
+
+// unescapeJSONPathSlashes removes one level of JSON slash/backslash escaping
+// (e.g. `\/Users\/`, `\u002fUsers\u002f`, `\\Users\\`). normalizedScanVariants
+// repeats it until nothing changes, so JSON nested at any depth (a JSONL "line"
+// string holding JSON that holds JSON...) is normalized.
 func unescapeJSONPathSlashes(s string) string {
 	if !strings.ContainsRune(s, '\\') {
 		return s
 	}
-	r := strings.NewReplacer(
-		`\/`, `/`,
-		`\u002f`, `/`,
-		`\u002F`, `/`,
-		`\u005c`, `\`,
-		`\u005C`, `\`,
-		`\\`, `\`,
-	)
-	out := r.Replace(s)
-	// Handle double-escaped JSON strings (JSON inside JSONL "line" string).
-	if strings.Contains(out, `\/`) || strings.Contains(out, `\u002f`) || strings.Contains(out, `\u002F`) {
-		out = r.Replace(out)
-	}
-	return out
+	return jsonPathSlashUnescaper.Replace(s)
 }
 
+// maxNormalizeRounds bounds the decode rounds per line; real nesting stops far
+// earlier because the decoders only shrink a line until it stops changing.
+const maxNormalizeRounds = 32
+
+// normalizedScanVariants returns line plus every distinct form reachable by
+// repeatedly applying JSON slash unescaping and percent-decoding in any order,
+// until no decoder changes anything (or maxNormalizeRounds is reached).
 func normalizedScanVariants(line string) []string {
 	variants := []string{line}
-	add := func(v string) {
-		if v == "" {
-			return
-		}
-		for _, prev := range variants {
-			if prev == v {
-				return
+	seen := map[string]bool{line: true}
+	frontier := []string{line}
+	for round := 0; round < maxNormalizeRounds && len(frontier) > 0; round++ {
+		var next []string
+		for _, v := range frontier {
+			for _, decode := range []func(string) string{unescapeJSONPathSlashes, decodePercentLenient} {
+				w := decode(v)
+				if w == "" || seen[w] {
+					continue
+				}
+				seen[w] = true
+				variants = append(variants, w)
+				next = append(next, w)
 			}
 		}
-		variants = append(variants, v)
-	}
-	unesc := unescapeJSONPathSlashes(line)
-	add(unesc)
-	pct := decodePercentLenient(line)
-	add(pct)
-	add(unescapeJSONPathSlashes(pct))
-	add(decodePercentLenient(unesc))
-	// Handle double percent-encoding (e.g. %252FUsers%252F).
-	if strings.ContainsRune(pct, '%') {
-		pct2 := decodePercentLenient(pct)
-		add(pct2)
-		add(unescapeJSONPathSlashes(pct2))
+		frontier = next
 	}
 	return variants
 }

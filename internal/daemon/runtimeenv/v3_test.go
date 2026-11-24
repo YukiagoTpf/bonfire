@@ -96,7 +96,7 @@ func TestV3TurnRefPromptAndSkipResolution(t *testing.T) {
 		return seen >= 4
 	})
 
-	// 1. Rewind with only TurnID="t3" -> Prompt="fix the flaky test", Skip=1 (DryRun preserves turns).
+	// 1. Rewind with only TurnID="t3" -> Prompt="fix the flaky test", Skip=1 (1 later turn t4 has same prompt; DryRun preserves turns).
 	if _, err := env1.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{
 			Session: ref,
@@ -106,7 +106,7 @@ func TestV3TurnRefPromptAndSkipResolution(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Rewind(t3, dry_run): %v", err)
 	}
-	// 2. Rewind with only TurnID="t1" -> Prompt="fix the flaky test", Skip=0.
+	// 2. Rewind with only TurnID="t1" -> Prompt="fix the flaky test", Skip=2 (2 later turns t3, t4 have same prompt).
 	if _, err := env1.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{
 			Session: ref,
@@ -136,14 +136,14 @@ func TestV3TurnRefPromptAndSkipResolution(t *testing.T) {
 	if rReqs[0].Target.TurnID != "t3" || rReqs[0].Target.Anchor != "" || rReqs[0].Target.Prompt != "fix the flaky test" || rReqs[0].Target.Skip != 1 {
 		t.Fatalf("Rewind(t3) target = %+v, want Prompt=%q Skip=1 Anchor=\"\"", rReqs[0].Target, "fix the flaky test")
 	}
-	if rReqs[1].Target.TurnID != "t1" || rReqs[1].Target.Prompt != "fix the flaky test" || rReqs[1].Target.Skip != 0 {
-		t.Fatalf("Rewind(t1) target = %+v, want Prompt=%q Skip=0", rReqs[1].Target, "fix the flaky test")
+	if rReqs[1].Target.TurnID != "t1" || rReqs[1].Target.Prompt != "fix the flaky test" || rReqs[1].Target.Skip != 2 {
+		t.Fatalf("Rewind(t1) target = %+v, want Prompt=%q Skip=2", rReqs[1].Target, "fix the flaky test")
 	}
 	if rReqs[2].Target.TurnID != "t2" || rReqs[2].Target.Prompt != "run go test" || rReqs[2].Target.Skip != 0 {
 		t.Fatalf("Rewind(t2) target = %+v, want Prompt=%q Skip=0", rReqs[2].Target, "run go test")
 	}
 
-	// 4. ForkSession with only TurnID="t4" -> Prompt="fix the flaky test", Skip=2.
+	// 4. ForkSession with only TurnID="t4" (newest) -> Prompt="fix the flaky test", Skip=0.
 	forkRep, err := env1.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_ForkSession{ForkSession: &pb.ForkSession{
 			Session: ref,
@@ -157,8 +157,8 @@ func TestV3TurnRefPromptAndSkipResolution(t *testing.T) {
 	piAd.mu.Lock()
 	fRefs := slices.Clone(piAd.forkRefs)
 	piAd.mu.Unlock()
-	if len(fRefs) != 1 || fRefs[0].TurnID != "t4" || fRefs[0].Anchor != "" || fRefs[0].Prompt != "fix the flaky test" || fRefs[0].Skip != 2 {
-		t.Fatalf("Fork(t4) ref = %+v, want Prompt=%q Skip=2 Anchor=\"\"", fRefs, "fix the flaky test")
+	if len(fRefs) != 1 || fRefs[0].TurnID != "t4" || fRefs[0].Anchor != "" || fRefs[0].Prompt != "fix the flaky test" || fRefs[0].Skip != 0 {
+		t.Fatalf("Fork(t4) ref = %+v, want Prompt=%q Skip=0 Anchor=\"\"", fRefs, "fix the flaky test")
 	}
 
 	// Forked session inherits turns up through t4 inclusive so Rewind(t3) works on it too.
@@ -235,17 +235,17 @@ func TestV3TurnRefPromptAndSkipResolution(t *testing.T) {
 	if _, err := env1.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{
 			Session: ancRef,
-			Anchor:  "uuid-2",
+			Anchor:  "uuid-1",
 			DryRun:  true,
 		}},
 	}); err != nil {
-		t.Fatalf("Rewind(anchor=uuid-2): %v", err)
+		t.Fatalf("Rewind(anchor=uuid-1): %v", err)
 	}
 	piAd.mu.Lock()
 	ancRewind := piAd.rewindReqs[len(piAd.rewindReqs)-1]
 	piAd.mu.Unlock()
-	if ancRewind.Target.TurnID != "a2" || ancRewind.Target.Anchor != "uuid-2" || ancRewind.Target.Prompt != "refactor" || ancRewind.Target.Skip != 1 {
-		t.Fatalf("Anchor-only Rewind target = %+v, want TurnID=a2 Anchor=uuid-2 Prompt=refactor Skip=1", ancRewind.Target)
+	if ancRewind.Target.TurnID != "a1" || ancRewind.Target.Anchor != "uuid-1" || ancRewind.Target.Prompt != "refactor" || ancRewind.Target.Skip != 1 {
+		t.Fatalf("Anchor-only Rewind target = %+v, want TurnID=a1 Anchor=uuid-1 Prompt=refactor Skip=1", ancRewind.Target)
 	}
 
 	// 7. Turn history survives daemon Shutdown + restart Attach, and real in-place
@@ -289,6 +289,89 @@ func TestV3TurnRefPromptAndSkipResolution(t *testing.T) {
 	piAd.mu.Unlock()
 	if callsAfterTruncCheck != callsBeforeTruncCheck {
 		t.Fatalf("rewound turn t3 unexpectedly called adapter")
+	}
+}
+
+func TestV3TurnRefSkipCountsLaterTurnsFromNewest(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	holders := newFakeHolderManager()
+	piAd := newFakeAdapter(runtime.KindPi)
+	piAd.caps.RewindConversation = true
+
+	env, err := runtimeenv.New(runtimeenv.Config{
+		HomeDir:  tmp,
+		Holders:  holders,
+		Adapters: []runtime.Adapter{piAd},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer env.Shutdown(ctx)
+
+	up := newRecordingUplink()
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+			EnvId:    "runtime",
+			Cwd:      tmp,
+			Launcher: "pi",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := rep.GetSessionSummary().GetRef()
+	h := holders.latest()
+
+	// Three turns with the exact same prompt text.
+	for _, tid := range []string{"m1", "m2", "m3"} {
+		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: tid, Prompt: "same prompt"})
+		pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: tid, Status: "completed"})
+	}
+	up.waitFor(t, "3 identical turns observed", func(evs []*pb.Envelope) bool {
+		seen := 0
+		for _, ev := range evs {
+			for _, it := range ev.GetItemsReport().GetItems() {
+				if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER {
+					seen++
+				}
+			}
+		}
+		return seen >= 3
+	})
+
+	// Counting back from newest: middle turn m2 has 1 later matching turn (m3) -> Skip=1;
+	// oldest turn m1 has 2 later matching turns (m2, m3) -> Skip=2; newest m3 -> Skip=0.
+	cases := []struct {
+		turnID   string
+		wantSkip uint32
+	}{
+		{"m2", 1},
+		{"m1", 2},
+		{"m3", 0},
+	}
+	for _, tc := range cases {
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{
+				Session: ref,
+				TurnId:  tc.turnID,
+				DryRun:  true,
+			}},
+		}); err != nil {
+			t.Fatalf("Rewind(%s): %v", tc.turnID, err)
+		}
+		piAd.mu.Lock()
+		got := piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
+		piAd.mu.Unlock()
+		if got.Prompt != "same prompt" || got.Skip != tc.wantSkip {
+			t.Fatalf("Rewind(%s) target = %+v, want Prompt=%q Skip=%d", tc.turnID, got, "same prompt", tc.wantSkip)
+		}
 	}
 }
 
@@ -381,12 +464,13 @@ func TestV3DuplicateTurnIDLogsWarningAndPreservesEarlierTurn(t *testing.T) {
 
 	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "original first prompt"})
 	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
+	// Distinct turn with "colliding prompt" before a buggy duplicate "t1" repeats it ->
+	// counting later turns from newest gives t3 Skip=1.
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t3", Prompt: "colliding prompt"})
+	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t3", Status: "completed"})
 	// Buggy adapter resets TurnID to "t1" in a subsequent process / turn.
 	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "colliding prompt"})
 	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
-	// Next distinct turn repeats "colliding prompt" -> Skip MUST still be 1.
-	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t3", Prompt: "colliding prompt"})
-	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t3", Status: "completed"})
 
 	up.waitFor(t, "3 turns observed", func(evs []*pb.Envelope) bool {
 		seen := 0

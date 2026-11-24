@@ -4898,9 +4898,10 @@ func rebuildTurnIndexLocked(s *rtSession) {
 }
 
 // resolveTurnRefLocked resolves a client-supplied TurnRef (TurnID and/or Anchor)
-// against the session's recorded turns, populating Prompt and 0-based Skip (for
-// adapters whose NativeAnchor is empty). Returns CodeNotFound when TurnID or
-// Anchor was supplied and no matching recorded turn exists.
+// against the session's recorded turns, populating Prompt and Skip (number of
+// LATER turns with the same prompt text, counting back from the newest, per
+// docs/protocol.md). Returns CodeNotFound when TurnID or Anchor was supplied
+// and no matching recorded turn exists.
 func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.TurnRef, int, error) {
 	if ref.TurnID == "" && ref.Anchor == "" {
 		return ref, -1, nil
@@ -4938,7 +4939,7 @@ func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.T
 		ref.Prompt = t.Prompt
 		var skip uint32
 		if t.Prompt != "" {
-			for i := 0; i < idx; i++ {
+			for i := idx + 1; i < len(s.turns); i++ {
 				if s.turns[i].Prompt == t.Prompt {
 					skip++
 				}

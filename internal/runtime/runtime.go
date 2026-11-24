@@ -571,7 +571,7 @@ type TurnRef struct {
 	TurnID string // hub turn_id or native turn_id (Codex beforeTurnId)
 	Anchor string // native message/entry UUID (Claude assistant/user uuid, Pi entryId)
 	Prompt string // user prompt text for matching (filled by RuntimeEnv when needed, e.g. Pi)
-	Skip   uint32 // disambiguates repeated identical prompts
+	Skip   uint32 // number of LATER turns with the same prompt text, counting back from the newest
 }
 
 // RewindReq configures Runner.Rewind.

@@ -73,6 +73,7 @@ type line struct {
 	ToolUseID        string            `json:"tool_use_id"`
 	OutputFile       string            `json:"output_file"`
 	IsBackgrounded   *bool             `json:"is_backgrounded"`
+	ParentTaskID     string            `json:"parent_task_id"` // task_started: the subagent task that launched it
 	Patch            *taskPatch        `json:"patch"`
 	WorkflowProgress []json.RawMessage `json:"workflow_progress"`
 	Tasks            []taskRef         `json:"tasks"`

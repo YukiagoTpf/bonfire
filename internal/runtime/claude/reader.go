@@ -383,8 +383,8 @@ func (r *runner) survivesLocked(p *pendingIx) bool {
 		return false // the main conversation's own card
 	}
 	// Only a subagent known to belong to this turn ends with it. A background subagent,
-	// one started inside background work, or one this runner does not track (an agent a
-	// workflow started) keeps the CLI waiting for the answer.
+	// one started inside background work, or one whose place is unknown (an agent a
+	// workflow or teammate started) keeps the CLI waiting for the answer.
 	t := r.s.Tasks[p.AgentID]
 	if t == nil || t.Shown {
 		return true
@@ -421,40 +421,76 @@ func (r *runner) backgroundRootsLocked() map[string]bool {
 	return roots
 }
 
-// underLocked reports whether tool call id is, or descends through open tool calls
-// from, one of roots.
-func (r *runner) underLocked(id string, roots map[string]bool) bool {
-	for i := 0; id != "" && i < 16; i++ {
-		if roots[id] {
-			return true
-		}
-		t := r.s.Tools[id]
-		if t == nil {
-			return false
-		}
-		id = t.Parent
+// taskPlaceLocked places a task's own tool call when the task starts: under the call's
+// parent when this runner saw the call, else under the Agent call of the subagent task
+// that launched it (parent_task_id). Claude Code 2.1.325 forwards the messages of
+// top-level subagents only, so calls a nested subagent makes (its own Agent calls and
+// commands) are never seen and are placed through parent_task_id. With neither, the
+// place is unknown: parent_task_id is absent for the main thread, but also for a
+// teammate, an agent inside a workflow, or a launcher no longer tracked, and the main
+// thread's own calls are always seen. spawn_depth and owned_by_subagent add nothing to
+// this (they say whether a subagent launched it, not which one).
+func (r *runner) taskPlaceLocked(l line) (parent string, linked bool) {
+	if tc := r.s.Tools[l.ToolUseID]; tc != nil {
+		return tc.Parent, true
 	}
-	return false
+	if pt := r.s.Tasks[l.ParentTaskID]; l.ParentTaskID != "" && pt != nil && pt.Task.ToolUseID != "" {
+		return pt.Task.ToolUseID, true
+	}
+	return "", false
 }
 
-// ownedByTurnLocked reports whether an open tool call is part of the main turn: its
-// parents, followed through open tool calls, reach the main conversation. A call under
-// background work, or under a parent this runner does not track (an agent a workflow
-// started), goes on after the turn.
+// parentLocked returns the tool call id runs under ("" for the main conversation) and
+// whether that is known: an open call's parent, or for a task's own call that already
+// returned (or was never seen), the place recorded when the task started.
+func (r *runner) parentLocked(id string) (string, bool) {
+	if t := r.s.Tools[id]; t != nil {
+		return t.Parent, true
+	}
+	if task := r.taskByToolLocked(id); task != nil && task.Linked {
+		return task.Parent, true
+	}
+	return "", false
+}
+
+// firstOfLocked follows id and its parents and returns the first of roots it reaches,
+// or "" when it reaches none (the main conversation, or a place not known).
+func (r *runner) firstOfLocked(id string, roots map[string]bool) string {
+	for i := 0; id != "" && i < 16; i++ {
+		if roots[id] {
+			return id
+		}
+		p, ok := r.parentLocked(id)
+		if !ok {
+			return ""
+		}
+		id = p
+	}
+	return ""
+}
+
+// underLocked reports whether tool call id is, or descends from, one of roots.
+func (r *runner) underLocked(id string, roots map[string]bool) bool {
+	return r.firstOfLocked(id, roots) != ""
+}
+
+// ownedByTurnLocked reports whether a tool call is part of the main turn: its parents
+// reach the main conversation, through open calls and through the recorded places of
+// subagent tasks whose calls returned. A call under background work, or under a parent
+// whose place is not known, goes on after the turn.
 func (r *runner) ownedByTurnLocked(id string, bg map[string]bool) bool {
 	for i := 0; id != "" && i < 16; i++ {
 		if bg[id] {
 			return false
 		}
-		var parent string
-		if t := r.s.Tools[id]; t != nil {
-			parent = t.Parent
-		} else if task := r.taskByToolLocked(id); task != nil && !task.Shown {
-			// A foreground subagent whose Agent call already returned (interrupted): its
-			// calls are still this turn's.
-			parent = task.Parent
-		} else {
-			return false // never seen here: started by work this runner does not track
+		if r.s.Tools[id] == nil {
+			if task := r.taskByToolLocked(id); task != nil && task.Shown {
+				return false // background work
+			}
+		}
+		parent, ok := r.parentLocked(id)
+		if !ok {
+			return false // never seen here and no launching task named: kept
 		}
 		if parent == "" {
 			return true
@@ -474,13 +510,15 @@ func (r *runner) taskByToolLocked(toolUseID string) *taskState {
 	return nil
 }
 
-// maxSettled bounds the tool calls remembered as ended by this runner.
+// maxSettled is how many of the calls ended by this runner are kept at least, whatever
+// the turn they ended in.
 const maxSettled = 32
 
-// settledLocked reports a tool call this runner ended itself. Claude Code 2.1.325 fills
-// in results for calls left open when it rebuilds the conversation for its next API
-// call; whether it also writes them out for a stopped subagent's calls is not known (no
-// recording has one), so the runner ends them and drops a result that comes later.
+// settledLocked reports a tool call this runner ended itself and remembers it, so a
+// result the CLI writes later is not a second completion. Claude Code 2.1.325 does
+// write one for a stopped subagent's open calls it forwarded, after the subagent's
+// task_notification (recorded); calls of nested subagents are never forwarded, and
+// it fills in results for calls left open only when it rebuilds the conversation.
 func (r *runner) settledLocked(at time.Time, id, output string) runtime.Event {
 	parent := ""
 	if t := r.s.Tools[id]; t != nil {
@@ -488,24 +526,52 @@ func (r *runner) settledLocked(at time.Time, id, output string) runtime.Event {
 	}
 	delete(r.s.Tools, id)
 	r.s.Settled = append(r.s.Settled, id)
-	if n := len(r.s.Settled); n > maxSettled {
-		r.s.Settled = slices.Clone(r.s.Settled[n-maxSettled:])
-	}
 	return runtime.ToolCompletedEvent{EventMeta: r.meta(at, parent), ToolUseID: id, IsError: true, Output: output}
 }
 
-// settleUnderLocked ends the open tool calls under root (not root itself).
-func (r *runner) settleUnderLocked(at time.Time, root, output string) []runtime.Event {
-	var ids []string
+// settleRotateLocked runs at each turn end: calls ended before the previous turn end are
+// forgotten (a late result comes within a turn), except the last maxSettled.
+func (r *runner) settleRotateLocked() {
+	drop := min(r.s.SettledPrev, max(0, len(r.s.Settled)-maxSettled))
+	if drop > 0 {
+		r.s.Settled = slices.Clone(r.s.Settled[drop:])
+	}
+	r.s.SettledPrev = len(r.s.Settled)
+}
+
+// settleTaskLocked ends what a finished task leaves behind: the open tool calls under
+// its own call, and its foreground descendants (subagents and commands it launched,
+// which cannot outlive it) with their cards. Background work it launched goes on.
+func (r *runner) settleTaskLocked(at time.Time, task *taskState, output string) []runtime.Event {
+	root := task.Task.ToolUseID
+	if root == "" {
+		return nil
+	}
+	stops := r.backgroundRootsLocked()
+	stops[root] = true
+	under := func(id string) bool { return r.firstOfLocked(id, stops) == root }
+	var ids, descendants []string
 	for id := range r.s.Tools {
-		if id != root && r.underLocked(id, map[string]bool{root: true}) {
+		if id != root && under(id) {
 			ids = append(ids, id)
 		}
 	}
+	for id, t := range r.s.Tasks {
+		if t != task && !t.Shown && t.Task.ToolUseID != "" && t.Task.ToolUseID != root && under(t.Task.ToolUseID) {
+			descendants = append(descendants, id)
+		}
+	}
 	sort.Strings(ids)
-	evs := make([]runtime.Event, 0, len(ids))
+	sort.Strings(descendants)
+	var evs []runtime.Event
+	if len(descendants) > 0 {
+		evs = append(evs, r.closeCardsLocked(at, runtime.IxExpired, func(p *pendingIx) bool { return slices.Contains(descendants, p.AgentID) })...)
+	}
 	for _, id := range ids {
 		evs = append(evs, r.settledLocked(at, id, output))
+	}
+	for _, id := range descendants {
+		r.forgetTaskLocked(id)
 	}
 	return evs
 }
@@ -537,7 +603,8 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 	}
 	// A foreground command or subagent ends with the turn unless it is known to run
 	// inside background work. Forgetting one is only bookkeeping (it shows nowhere and
-	// does not hold the process), so an unknown parent does not keep it.
+	// does not hold the process; its cards are decided above, and its notification
+	// names its call), so an unknown place does not keep it.
 	var endTasks []string
 	for _, id := range r.s.TaskOrder {
 		if t := r.s.Tasks[id]; t != nil && !t.Shown && !r.underLocked(t.Task.ToolUseID, bg) {
@@ -561,6 +628,7 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 		evs = append(evs, runtime.InteractionClosedEvent{EventMeta: r.meta(at, ""), ID: id, Reason: runtime.IxExpired})
 		delete(r.s.Pending, id)
 	}
+	r.settleRotateLocked()
 	touchStatic(r.host, r.s.StaticKey) // a live session's static file is never aged out
 	evs = append(evs, runtime.TurnEndedEvent{EventMeta: r.meta(at, ""), Status: status, Error: apiErr, Usage: usage, RetainedInteractionIDs: retained})
 	if r.s.NoLifecycle {
@@ -906,12 +974,9 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 	notify := false
 	switch l.Subtype {
 	case "task_started":
-		// Where the task's own tool call sits: needed once that call has returned.
-		if tc := r.s.Tools[l.ToolUseID]; tc != nil {
-			t.Parent = tc.Parent
-		} else {
-			t.Parent = l.ParentToolUseID
-		}
+		// Where the task's own tool call sits: needed once that call has returned, or
+		// when it was never seen.
+		t.Parent, t.Linked = r.taskPlaceLocked(l)
 		// A foreground command becomes a task after a few seconds; it is part of the turn,
 		// not background work, until it is moved to the background.
 		// A subagent run in the foreground (is_backgrounded false) belongs to its turn too.
@@ -951,13 +1016,15 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 	}
 	var evs []runtime.Event
 	if l.Subtype == "task_notification" {
-		// A subagent that finished no longer waits for any of its cards, and tool calls it
-		// left open end with it, before the task itself is reported as ended: the CLI
-		// does not report them (see settledLocked).
+		// A subagent that finished no longer waits for any of its cards, and what it left
+		// open ends with it, before the task itself is reported as ended (see
+		// settledLocked, settleTaskLocked). Each task gets its own notification in
+		// 2.1.325, nested ones included; this covers one that does not come.
 		evs = append(evs, r.closeCardsLocked(at, runtime.IxExpired, func(p *pendingIx) bool { return p.AgentID == l.TaskID })...)
-		if root := firstNonEmpty(t.Task.ToolUseID, l.ToolUseID); root != "" {
-			evs = append(evs, r.settleUnderLocked(at, root, "stopped: its agent ended before this call reported a result")...)
+		if t.Task.ToolUseID == "" {
+			t.Task.ToolUseID = l.ToolUseID
 		}
+		evs = append(evs, r.settleTaskLocked(at, t, "stopped: its agent ended before this call reported a result")...)
 	}
 	if t.Shown {
 		evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task, NotifyInConversation: notify})

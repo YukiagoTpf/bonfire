@@ -70,8 +70,10 @@ type sessState struct {
 	// process was killed); until then the intent lives on the runner only.
 	Closing bool `json:"closing,omitempty"`
 	Forced  bool `json:"forced,omitempty"`
-	// Settled lists tool calls this runner reported as ended itself (bounded).
-	Settled []string `json:"settled,omitempty"`
+	// Settled lists tool calls this runner reported as ended itself, oldest first; the
+	// first SettledPrev of them were ended before the last turn end (settleRotateLocked).
+	Settled     []string `json:"settled,omitempty"`
+	SettledPrev int      `json:"settled_prev,omitempty"`
 	// Exit records how the process ended, so an Attach from the final checkpoint (the
 	// exit frame already handled) closes the same way instead of as detached.
 	Exit *exitRecord `json:"exit,omitempty"`
@@ -128,7 +130,11 @@ type taskState struct {
 	TaskType string                 `json:"task_type,omitempty"`
 	Shown    bool                   `json:"shown,omitempty"`
 	Running  bool                   `json:"running"`
-	Parent   string                 `json:"parent,omitempty"` // parent of the task's own tool call
+	// Parent is the tool call the task's own call runs under ("" for the main
+	// conversation), known (Linked) when the call was seen or its launching task is
+	// tracked; see taskPlaceLocked.
+	Parent string `json:"parent,omitempty"`
+	Linked bool   `json:"linked,omitempty"`
 }
 
 // runner implements runtime.Runner for one Claude Code process.
@@ -907,6 +913,9 @@ func (r *runner) CanIdleRelease() (bool, string) {
 // closeWait bounds each step of a graceful Close.
 var closeWait = 10 * time.Second
 
+// Close ends the process: a graceful Close stops the turn, closes the input and, if the
+// CLI does not exit, terminates it. ctx bounds the waits only: once it ends, Close
+// returns its error after closing the input, without escalating.
 func (r *runner) Close(ctx context.Context, force bool) error {
 	r.mu.Lock()
 	if r.goneLocked() {
@@ -946,11 +955,12 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 		// The CLI exits on end of input only once idle; stop the turn first.
 		_, _ = r.Interrupt(ctx)
 	}
-	// Each step stops once the runner is gone (a detached runner no longer owns the
-	// process, and must never close its input or stop it) or the caller gave up.
-	if stop, err := r.closeStopped(ctx); stop {
+	// The input is closed even when ctx ended meanwhile (ctx only bounds the waits;
+	// left open, the CLI would idle on after its turn), but never by a runner that is
+	// gone: a detached runner no longer owns the process.
+	if r.gone() {
 		undo()
-		return err
+		return nil
 	}
 	if err := r.tr.CloseStdin(); err != nil {
 		undo()
@@ -980,19 +990,22 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 	return nil
 }
 
-// closeStopped reports that a graceful Close must not go on: the runner exited or was
-// detached (nil error), or the caller's context ended.
+// closeStopped reports that a graceful Close must not escalate: the runner exited or
+// was detached (nil error), or the caller's context ended (its error).
 func (r *runner) closeStopped(ctx context.Context) (bool, error) {
-	r.mu.Lock()
-	gone := r.goneLocked()
-	r.mu.Unlock()
-	if gone {
+	if r.gone() {
 		return true, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
 	return false, nil
+}
+
+func (r *runner) gone() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.goneLocked()
 }
 
 // waitExit waits for the runner to stop reading (exit or detach), checking that first.

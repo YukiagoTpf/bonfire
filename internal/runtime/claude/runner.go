@@ -135,6 +135,8 @@ type taskState struct {
 	// tracked; see taskPlaceLocked.
 	Parent string `json:"parent,omitempty"`
 	Linked bool   `json:"linked,omitempty"`
+	// KeptPast: a foreground task kept past a turn end for its open card.
+	KeptPast bool `json:"kept_past,omitempty"`
 }
 
 // runner implements runtime.Runner for one Claude Code process.
@@ -588,18 +590,25 @@ func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*
 var interruptWait = runtime.DefaultInterruptConfirmTimeout
 
 func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
+	res, _, err := r.interrupt(ctx)
+	return res, err
+}
+
+// interrupt is Interrupt, also reporting whether the request that stops the turn
+// reached the CLI (written), whatever came of waiting for its answer.
+func (r *runner) interrupt(ctx context.Context) (res *runtime.InterruptResult, written bool, err error) {
 	if !r.Caps().Interrupt {
-		return nil, runtime.ErrUnsupported
+		return nil, false, runtime.ErrUnsupported
 	}
 	r.mu.Lock()
 	if r.goneLocked() {
 		r.mu.Unlock()
-		return nil, runtime.ErrSessionClosed
+		return nil, false, runtime.ErrSessionClosed
 	}
 	turn, opener := r.s.Turn, r.s.OpenerPending
 	if turn == nil && opener == "" && !r.s.AutoPending {
 		r.mu.Unlock()
-		return nil, runtime.ErrNoActiveTurn
+		return nil, false, runtime.ErrNoActiveTurn
 	}
 	ended := r.turnEnded
 	r.mu.Unlock()
@@ -607,38 +616,40 @@ func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	// A message the CLI has not begun reading is withdrawn instead: a plain interrupt
 	// would leave it queued and it would run afterwards.
 	if turn == nil && opener != "" {
-		raw, err := r.control(ctx, map[string]any{"subtype": "cancel_async_message", "message_uuid": opener})
+		raw, err := r.controlThen(ctx, map[string]any{"subtype": "cancel_async_message", "message_uuid": opener}, func() { written = true })
 		if err != nil {
-			return nil, err
+			return nil, written, err
 		}
 		var c struct {
 			Cancelled bool `json:"cancelled"`
 		}
 		_ = json.Unmarshal(raw, &c)
 		if c.Cancelled {
-			return &runtime.InterruptResult{Unconfirmed: !r.waitTurnEnd(ctx, ended, interruptWait)}, nil
+			return &runtime.InterruptResult{Unconfirmed: !r.waitTurnEnd(ctx, ended, interruptWait)}, true, nil
 		}
 		// The CLI took it in the meantime: stop the turn it started.
+		written = false
 	}
 	// The turn is marked as stopped by the user only once the CLI has the request, so a
 	// failed write cannot turn a later API error into "interrupted". The CLI's reply
 	// frame brings the checkpoint.
 	mark := func() {
+		written = true
 		if r.s.Turn != nil {
 			r.s.Turn.InterruptRequested = true
 		}
 	}
 	raw, err := r.controlThen(ctx, map[string]any{"subtype": "interrupt"}, mark)
 	if err != nil {
-		return nil, err
+		return nil, written, err
 	}
 	var resp struct {
 		StillQueued []string `json:"still_queued"`
 	}
 	_ = json.Unmarshal(raw, &resp)
-	res := &runtime.InterruptResult{StillQueued: resp.StillQueued}
+	res = &runtime.InterruptResult{StillQueued: resp.StillQueued}
 	res.Unconfirmed = !r.waitTurnEnd(ctx, ended, interruptWait)
-	return res, nil
+	return res, true, nil
 }
 
 // waitTurnEnd waits for the turn to settle, giving up when the session goes away.
@@ -914,9 +925,13 @@ func (r *runner) CanIdleRelease() (bool, string) {
 var closeWait = 10 * time.Second
 
 // Close ends the process: a graceful Close stops the turn, closes the input and, if the
-// CLI does not exit, terminates it. ctx bounds the waits only: once it ends, Close
-// returns its error after closing the input, without escalating.
+// CLI does not exit, terminates it. A ctx already ended does nothing. Otherwise ctx
+// bounds the waits: once it ends, Close returns its error after closing the input
+// (when the turn was stopped), without escalating.
 func (r *runner) Close(ctx context.Context, force bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	if r.goneLocked() {
 		// Exited, or detached: a detached runner no longer owns the process.
@@ -952,8 +967,14 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 		return nil
 	}
 	if running {
-		// The CLI exits on end of input only once idle; stop the turn first.
-		_, _ = r.Interrupt(ctx)
+		// The CLI exits on end of input only once idle; stop the turn first. Its input is
+		// closed only once the CLI has the interrupt: a turn left running with no input
+		// would go on to its end, its permission requests refused.
+		_, written, err := r.interrupt(ctx)
+		if !written && !errors.Is(err, runtime.ErrNoActiveTurn) && !r.gone() {
+			undo()
+			return err
+		}
 	}
 	// The input is closed even when ctx ended meanwhile (ctx only bounds the waits;
 	// left open, the CLI would idle on after its turn), but never by a runner that is

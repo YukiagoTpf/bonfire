@@ -389,7 +389,15 @@ func (r *runner) survivesLocked(p *pendingIx) bool {
 	if t == nil || t.Shown {
 		return true
 	}
-	return !r.ownedByTurnLocked(t.Task.ToolUseID, r.backgroundRootsLocked())
+	bg := r.backgroundRootsLocked()
+	if r.ownedByTurnLocked(t.Task.ToolUseID, bg) {
+		return false
+	}
+	// A foreground subagent outlives a main turn only inside background work. One whose
+	// card was already kept past a turn end, when no background work runs any more,
+	// has no launcher left to wait on it (its notification and the CLI's withdrawal of
+	// the request both missing).
+	return !t.KeptPast || len(bg) > 0
 }
 
 // closeCardsLocked closes the pending cards that match, in opening order.
@@ -605,11 +613,19 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 	// inside background work. Forgetting one is only bookkeeping (it shows nowhere and
 	// does not hold the process; its cards are decided above, and its notification
 	// names its call), so an unknown place does not keep it.
+	// A task whose card is kept is kept with it, so its notification can still end it
+	// (and what it launched) and the card is weighed again at the next turn end.
 	var endTasks []string
 	for _, id := range r.s.TaskOrder {
-		if t := r.s.Tasks[id]; t != nil && !t.Shown && !r.underLocked(t.Task.ToolUseID, bg) {
-			endTasks = append(endTasks, id)
+		t := r.s.Tasks[id]
+		if t == nil || t.Shown || r.underLocked(t.Task.ToolUseID, bg) {
+			continue
 		}
+		if slices.ContainsFunc(retained, func(c string) bool { return r.s.Pending[c].AgentID == id }) {
+			t.KeptPast = true
+			continue
+		}
+		endTasks = append(endTasks, id)
 	}
 	owned := map[string]bool{}
 	for _, id := range ids {
@@ -1019,12 +1035,15 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 		// A subagent that finished no longer waits for any of its cards, and what it left
 		// open ends with it, before the task itself is reported as ended (see
 		// settledLocked, settleTaskLocked). Each task gets its own notification in
-		// 2.1.325, nested ones included; this covers one that does not come.
+		// 2.1.325, nested ones included; this covers one that does not come. For a
+		// stopped subagent's forwarded calls the CLI writes a generic rejection some
+		// 15 ms after the notification (recorded); it is dropped, and the neutral text
+		// below stands for it, with no timer in the reader.
 		evs = append(evs, r.closeCardsLocked(at, runtime.IxExpired, func(p *pendingIx) bool { return p.AgentID == l.TaskID })...)
 		if t.Task.ToolUseID == "" {
 			t.Task.ToolUseID = l.ToolUseID
 		}
-		evs = append(evs, r.settleTaskLocked(at, t, "stopped: its agent ended before this call reported a result")...)
+		evs = append(evs, r.settleTaskLocked(at, t, "stopped with its subagent")...)
 	}
 	if t.Shown {
 		evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task, NotifyInConversation: notify})

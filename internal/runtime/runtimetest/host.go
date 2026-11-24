@@ -66,16 +66,22 @@ func NewFakeHost(t testing.TB) *FakeHost {
 	root := t.TempDir()
 	state := filepath.Join(root, "state")
 	inbox := filepath.Join(root, "inbox")
+	home := filepath.Join(root, "home")
 	if err := os.MkdirAll(state, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(inbox, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return &FakeHost{
 		stateDir: state,
 		inboxDir: inbox,
 		ambientEnv: map[string]string{
+			"HOME":                    home,
+			"USERPROFILE":             home,
 			"PATH":                    "/usr/local/bin:/usr/bin:/bin",
 			"ANTHROPIC_BASE_URL":      "https://api.example.com",
 			"BONFIRE_ENV_ID":          "runtime:test",

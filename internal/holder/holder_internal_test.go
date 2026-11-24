@@ -166,23 +166,31 @@ func TestCleanupMarksMetadataAcknowledgedWhenItCannotBeClaimed(t *testing.T) {
 	}
 }
 
-func TestInputQueueAccountsPerMessageOverheadAndSticksOnOverflow(t *testing.T) {
-	queue := newInputQueue(2 * inputItemOverhead)
+// The queue counts a fixed overhead per input; one that does not fit is
+// refused as a whole and leaves the queue taking later ones.
+func TestInputQueueAccountsPerMessageOverheadAndRefusesOnlyTheOverflow(t *testing.T) {
+	queue := newInputQueue(3 * inputItemOverhead)
 	if err := queue.PushData(nil, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue.PushData(nil, 0, 0, nil); err != nil {
-		t.Fatal(err)
+	if err := queue.PushData(make([]byte, 2*inputItemOverhead), 0, 0, nil); !errors.Is(err, errInputQueueFull) {
+		t.Fatalf("overflow = %v", err)
+	}
+	accepted := false
+	if err := queue.PushData(nil, 0, 0, func() { accepted = true }); err != nil || !accepted {
+		t.Fatalf("an input that fits after an overflow: %v (accepted %v)", err, accepted)
 	}
 	if err := queue.PushData([]byte("x"), 0, 0, nil); !errors.Is(err, errInputQueueFull) {
 		t.Fatalf("one-byte overflow = %v", err)
 	}
-	item, ok := queue.Pop()
-	if !ok {
-		t.Fatal("queued input disappeared")
+	for range 2 {
+		item, ok := queue.Pop()
+		if !ok || len(item.data) != 0 {
+			t.Fatalf("queued %+v, %v", item, ok)
+		}
+		queue.Done(item)
 	}
-	queue.Done(item)
-	if err := queue.PushData(nil, 0, 0, nil); !errors.Is(err, errInputQueueFailed) {
-		t.Fatalf("overflow did not remain sticky after space freed: %v", err)
+	if err := queue.PushData([]byte("x"), 0, 0, nil); err != nil {
+		t.Fatalf("after the queue emptied: %v", err)
 	}
 }

@@ -39,6 +39,10 @@ type Greeting struct {
 	Capabilities    []string `json:"capabilities"`
 }
 
+// ClientMessage is what a client sends. The Data of an "input" is whole
+// messages for the agent, never part of one (runtime.Transport.Write): the
+// holder takes it or refuses it (input_queue_overflow, stdin_closed) as a
+// whole, and a refusal leaves later inputs to be taken as usual.
 type ClientMessage struct {
 	Type            string   `json:"type"`
 	ProtocolVersion int      `json:"protocol_version,omitempty"`

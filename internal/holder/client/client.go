@@ -84,6 +84,20 @@ func (e HolderError) Error() string {
 // busy (for example in that Write); only past it does the socket push back.
 const maxQueuedFrameBytes = 16 << 20
 
+// maxQueuedFrameBytesForAnswer is how far the reader goes past
+// maxQueuedFrameBytes while a Write waits for its answer: a consumer that
+// holds on to the frames while it writes (a replay after a restart, say)
+// still gets the answer, which the holder writes before its next record,
+// so it lies a socket buffer and a record or two further on. If it is not
+// there by this bound the waiting Writes fail with ErrAnswerBehindOutput
+// instead of waiting for frames nobody takes.
+const maxQueuedFrameBytesForAnswer = 64 << 20
+
+// ErrAnswerBehindOutput is a Write whose answer did not come within
+// maxQueuedFrameBytesForAnswer of output the consumer has not taken from
+// Frames. The holder may well have taken the input.
+var ErrAnswerBehindOutput = errors.New("holder: no answer to the write within 64 MiB of output not taken from Frames; the input may have been accepted")
+
 // queuedFrameOverhead is counted for every queued frame besides its data.
 const queuedFrameOverhead = 64
 
@@ -223,7 +237,12 @@ func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
 }
 
 // Write waits for holders that advertise input_result, so queue rejection is
-// returned to the exact call that supplied the rejected input.
+// returned to the exact call that supplied the rejected input. While it
+// waits the reader takes output past the usual bound to reach the answer
+// (maxQueuedFrameBytesForAnswer); a consumer need not read Frames for it.
+//
+// p is one or more whole messages: the holder takes or refuses each Write
+// as a whole (runtime.Transport.Write).
 func (c *Client) Write(ctx context.Context, p []byte) error {
 	message := protocol.ClientMessage{Type: "input", Data: append([]byte(nil), p...)}
 	if !protocol.HasCapability(c.capabilities, "input_result") {
@@ -239,6 +258,8 @@ func (c *Client) Write(ctx context.Context, p []byte) error {
 	}
 	c.pendingWrites[message.WriteID] = result
 	c.pendingMu.Unlock()
+	// A reader stopped at maxQueuedFrameBytes reads on for the answer.
+	wake(c.spaceWake)
 	if err := c.write(ctx, message); err != nil {
 		c.removePending(message.WriteID)
 		return err
@@ -314,7 +335,8 @@ func (c *Client) Err() error {
 
 // readMessages reads the socket: answers to Write go to the waiting call
 // at once, records to the queue forwardFrames hands to Frames. It never
-// waits on the consumer below maxQueuedFrameBytes, so an answer is not
+// waits on the consumer below maxQueuedFrameBytes, or below
+// maxQueuedFrameBytesForAnswer while a Write waits, so an answer is not
 // stuck behind records nobody takes yet.
 func (c *Client) readMessages(lastSeq uint64) {
 	defer func() {
@@ -383,12 +405,18 @@ func (c *Client) readMessages(lastSeq uint64) {
 }
 
 // enqueue queues a frame for Frames, waiting only while the queue is over
-// maxQueuedFrameBytes. It is false once the client is detached.
+// maxQueuedFrameBytes, or over maxQueuedFrameBytesForAnswer while a Write
+// waits for its answer. It is false once the client is detached.
 func (c *Client) enqueue(frame Frame) bool {
 	cost := len(frame.Data) + queuedFrameOverhead
 	for {
+		waiting := c.writesWaiting()
+		limit := maxQueuedFrameBytes
+		if waiting {
+			limit = maxQueuedFrameBytesForAnswer
+		}
 		c.queueMu.Lock()
-		if c.queueBytes == 0 || c.queueBytes+cost <= maxQueuedFrameBytes {
+		if c.queueBytes == 0 || c.queueBytes+cost <= limit {
 			c.queue = append(c.queue, frame)
 			c.queueBytes += cost
 			c.queueMu.Unlock()
@@ -396,11 +424,35 @@ func (c *Client) enqueue(frame Frame) bool {
 			return true
 		}
 		c.queueMu.Unlock()
+		if waiting {
+			// The answer is not within reach; do not read on without end.
+			c.failWaitingWrites(ErrAnswerBehindOutput)
+			continue
+		}
 		select {
 		case <-c.spaceWake:
 		case <-c.done:
 			return false
 		}
+	}
+}
+
+// writesWaiting reports whether a Write waits for its answer.
+func (c *Client) writesWaiting() bool {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	return len(c.pendingWrites) > 0
+}
+
+// failWaitingWrites answers every waiting Write with err; later ones wait
+// as usual.
+func (c *Client) failWaitingWrites(err error) {
+	c.pendingMu.Lock()
+	pending := c.pendingWrites
+	c.pendingWrites = make(map[uint64]chan error)
+	c.pendingMu.Unlock()
+	for _, result := range pending {
+		result <- err
 	}
 }
 

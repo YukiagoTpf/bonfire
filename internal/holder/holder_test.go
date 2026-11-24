@@ -705,8 +705,8 @@ func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
 		t.Fatalf("overflow write error: %v", err)
 	}
 	var second *client.WriteError
-	if err := transport.Write(context.Background(), []byte("must stay rejected")); !errors.As(err, &second) || second.Kind != "input_queue_overflow" {
-		t.Fatalf("sticky overflow write error: %v", err)
+	if err := transport.Write(context.Background(), []byte("still no room")); !errors.As(err, &second) || second.Kind != "input_queue_overflow" {
+		t.Fatalf("second overflow write error: %v", err)
 	}
 	if first.WriteID == 0 || second.WriteID == 0 || first.WriteID == second.WriteID {
 		t.Fatalf("write IDs were not correlated: first=%+v second=%+v", first, second)
@@ -716,6 +716,41 @@ func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
 	}
 	frames := receiveAllAndAck(t, transport)
 	assertExitLast(t, frames)
+	waitHolder(t, h)
+}
+
+// A Write that does not fit is refused as a whole and leaves nothing at the
+// agent; the session keeps taking input: the next Write that fits reaches
+// the agent in order after the ones before.
+func TestInputQueueOverflowRefusesOnlyThatWrite(t *testing.T) {
+	const queueBytes = 1 << 20
+	h := startHolder(t, holderOptions{mode: "delayed-echo", inputQueueBytes: queueBytes})
+	transport := connect(t, h, 0, "")
+	first := bytes.Repeat([]byte("a"), 600<<10)
+	if err := transport.Write(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	var refused *client.WriteError
+	if err := transport.Write(context.Background(), bytes.Repeat([]byte("b"), 600<<10)); !errors.As(err, &refused) || refused.Kind != protocol.ErrorInputQueueOverflow {
+		t.Fatalf("overflow write: %v", err)
+	}
+	if err := transport.Write(context.Background(), []byte("tail")); err != nil {
+		t.Fatalf("a write after an overflow: %v", err)
+	}
+	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+	}
+	want := append(append([]byte("echo:"), first...), "tail"...)
+	if !bytes.Equal(stdout.Bytes(), want) {
+		t.Fatalf("the agent got %d bytes (%d b's), want %d", stdout.Len(), bytes.Count(stdout.Bytes(), []byte("b")), len(want))
+	}
 	waitHolder(t, h)
 }
 

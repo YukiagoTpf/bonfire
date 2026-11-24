@@ -166,6 +166,10 @@ func (h *Hub) closeLocked(it *interaction, st pb.InteractionState, now time.Time
 // resolve accepts the first answer to a card and hands it to the machine
 // (docs/protocol.md §7.2).
 func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
+	return h.resolveFor(dev, req, true)
+}
+
+func (h *Hub) resolveFor(dev *Device, req *pb.ResolveInteraction, runtimeOK bool) error {
 	res := req.GetResolution()
 	if res.GetDecision() == nil {
 		return protocol.Errorf(protocol.CodeInvalid, "missing resolution")
@@ -183,7 +187,7 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 			h.mu.Unlock()
 			return nil // a retry of the answer that won
 		}
-		err := alreadyResolved(it.ix)
+		err := alreadyResolved(it.ix, runtimeOK)
 		h.mu.Unlock()
 		return err
 	default:
@@ -192,7 +196,7 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 	}
 	if res.GetHandBack() != nil && it.ix.Via == pb.InteractionVia_INTERACTION_VIA_RUNTIME {
 		h.mu.Unlock()
-		return protocol.Errorf(protocol.CodeUnsupported, "runtime interactions cannot be handed back")
+		return protocol.Errorf(protocol.CodeUnsupported, "这个问题要在新版 App 里回答")
 	}
 	d := h.daemons[it.machine]
 	if d == nil {
@@ -224,7 +228,7 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 			return nil
 		}
 		if it.ix.State == pb.InteractionState_INTERACTION_STATE_RESOLVED {
-			return alreadyResolved(it.ix)
+			return alreadyResolved(it.ix, runtimeOK)
 		}
 		return protocol.Errorf(protocol.CodeExpired, "the question is no longer open")
 	}
@@ -242,7 +246,7 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 			ar := pe.Msg.GetAlreadyResolved()
 			it.ix.ResolvedBy, it.ix.Resolution = ar.GetResolvedBy(), ar.GetResolution()
 			h.publishIxLocked(it)
-			return alreadyResolved(it.ix)
+			return alreadyResolved(it.ix, runtimeOK)
 		}
 		return nil
 	case protocol.CodeDisconnected, "":
@@ -273,13 +277,17 @@ func (h *Hub) publishIxLocked(it *interaction) {
 	h.publishLocked(changed, nil)
 }
 
-func alreadyResolved(ix *pb.Interaction) error {
+func alreadyResolved(ix *pb.Interaction, runtimeOK bool) error {
+	res := cloneMsg(ix.GetResolution())
+	if !runtimeOK && res.GetForm() != nil {
+		res = nil
+	}
 	return &protocol.Error{Msg: &pb.Error{
 		Code:    protocol.CodeAlreadyResolved,
 		Message: "already answered",
 		Detail: &pb.Error_AlreadyResolved{AlreadyResolved: &pb.AlreadyResolved{
 			ResolvedBy: cloneMsg(ix.GetResolvedBy()),
-			Resolution: cloneMsg(ix.GetResolution()),
+			Resolution: res,
 		}},
 	}}
 }

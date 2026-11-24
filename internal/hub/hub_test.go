@@ -2,9 +2,13 @@ package hub
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -631,13 +635,13 @@ func TestRuntimeInteractionDoesNotHandBack(t *testing.T) {
 	}
 
 	// Explicit HandBack against a runtime card is rejected with unsupported
-	// and leaves the card PENDING.
+	// and a plain Chinese message shown verbatim by older apps, leaving the card PENDING.
 	err := th.resolve(&Device{ID: "d1", Name: "phone"}, &pb.ResolveInteraction{
 		InteractionId: "ix_rt_1",
 		Resolution:    &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}},
 	})
-	if protocol.CodeOf(err) != protocol.CodeUnsupported {
-		t.Fatalf("HandBack on runtime card err = %v, want unsupported", err)
+	if protocol.CodeOf(err) != protocol.CodeUnsupported || !strings.Contains(err.Error(), "这个问题要在新版 App 里回答") {
+		t.Fatalf("HandBack on runtime card err = %v, want unsupported with Chinese message", err)
 	}
 	if ix := th.fleet.ix("ix_rt_1"); ix == nil || ix.State != pb.InteractionState_INTERACTION_STATE_PENDING {
 		t.Fatalf("runtime card state changed after rejected HandBack: %v", ix)
@@ -781,6 +785,150 @@ func TestRuntimeCapabilityGating(t *testing.T) {
 	}
 	if found == nil || found.GetContent() != nil || found.GetTitle() != "Fill deploy details" {
 		t.Fatalf("legacy snapshot form card not stripped: %v", found)
+	}
+
+	// 5. AlreadyResolved detail: runtime client sees FormDecision; legacy client
+	// gets ResolvedBy with FormDecision stripped (no content_json leaked).
+	formRes := &pb.Resolution{Decision: &pb.Resolution_Form{Form: &pb.FormDecision{
+		Action: "accept", ContentJson: `{"env":"prod"}`,
+	}}}
+	if _, err := cRuntime.call(t, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: "ix_form_1", Resolution: formRes, RequestId: "req-win",
+	}}}); err != nil {
+		t.Fatalf("resolve form interaction: %v", err)
+	}
+	_, errRt := cRuntime.call(t, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: "ix_form_1", Resolution: formRes, RequestId: "req-dup-rt",
+	}}})
+	var peRt *protocol.Error
+	if !errors.As(errRt, &peRt) || peRt.Msg.GetAlreadyResolved().GetResolution().GetForm().GetContentJson() != `{"env":"prod"}` {
+		t.Fatalf("runtime client AlreadyResolved = %v, want FormDecision preserved", errRt)
+	}
+	_, errLegacy := cLegacy.call(t, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: "ix_form_1", Resolution: formRes, RequestId: "req-dup-old",
+	}}})
+	var peLegacy *protocol.Error
+	if !errors.As(errLegacy, &peLegacy) || peLegacy.Msg.GetCode() != protocol.CodeAlreadyResolved {
+		t.Fatalf("legacy client AlreadyResolved err = %v", errLegacy)
+	}
+	arLegacy := peLegacy.Msg.GetAlreadyResolved()
+	if arLegacy.GetResolvedBy().GetDeviceId() == "" || arLegacy.GetResolution() != nil {
+		t.Fatalf("legacy AlreadyResolved did not strip FormDecision cleanly: %+v", arLegacy)
+	}
+}
+
+func TestFilterFleetForLegacyCopiesAllFields(t *testing.T) {
+	upd := &pb.FleetUpdate{
+		Rev:      42,
+		Full:     true,
+		Machines: []*pb.Machine{{MachineId: "m1"}},
+		Envs:     []*pb.Env{{MachineId: "m1", EnvId: "runtime"}},
+		Sessions: []*pb.SessionSummary{{Ref: &pb.SessionRef{MachineId: "m1", EnvId: "runtime", SessionId: "claude:1"}}},
+		Interactions: []*pb.Interaction{{
+			Id:      "ix_form",
+			Title:   "Form title",
+			Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+			Content: &pb.Interaction_Form{Form: &pb.FormRequest{Title: "Inner", SchemaJson: `{}`}},
+		}},
+		Deleted:  []*pb.Deleted{{Kind: "session", Key: "m1/runtime/old"}},
+		Personas: []*pb.Persona{{Family: "claude", ImageId: "img1"}},
+	}
+
+	// Ensure our test fixture populates every descriptor field on FleetUpdate so
+	// future additions cannot silently skip coverage.
+	fields := upd.ProtoReflect().Descriptor().Fields()
+	for i := range fields.Len() {
+		fd := fields.Get(i)
+		if !upd.ProtoReflect().Has(fd) {
+			t.Fatalf("test fixture missing FleetUpdate field %q; update TestFilterFleetForLegacyCopiesAllFields", fd.Name())
+		}
+	}
+
+	filtered := filterFleetForLegacy(upd)
+	if len(filtered.Interactions) != 1 || filtered.Interactions[0].GetContent() != nil || filtered.Interactions[0].GetTitle() != "Form title" {
+		t.Fatalf("filtered interaction = %+v", filtered.Interactions)
+	}
+	// Every non-interaction field must match upd verbatim.
+	for i := range fields.Len() {
+		fd := fields.Get(i)
+		if fd.Name() == "interactions" {
+			continue
+		}
+		got := filtered.ProtoReflect().Get(fd)
+		want := upd.ProtoReflect().Get(fd)
+		if fd.IsList() {
+			gl, wl := got.List(), want.List()
+			if gl.Len() != wl.Len() {
+				t.Errorf("field %s len = %d, want %d", fd.Name(), gl.Len(), wl.Len())
+				continue
+			}
+			for j := range wl.Len() {
+				if !proto.Equal(gl.Get(j).Message().Interface(), wl.Get(j).Message().Interface()) {
+					t.Errorf("field %s[%d] mismatch", fd.Name(), j)
+				}
+			}
+		} else if !got.Equal(want) {
+			t.Errorf("field %s = %v, want %v", fd.Name(), got, want)
+		}
+	}
+}
+
+type welcomeOnlyHandler struct {
+	caps []string
+}
+
+func (w *welcomeOnlyHandler) HandleRequest(_ context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if req.GetLinkHello() != nil {
+		return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: &pb.DaemonWelcome{
+			HubId: "up", MachineId: "m1", Capabilities: w.caps,
+		}}}, nil
+	}
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "")
+}
+
+func (w *welcomeOnlyHandler) HandleEvent(_ context.Context, _ *pb.Envelope) {}
+
+func TestLinkPeerSupportsRuntimeFollowsWelcome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps []string
+		want bool
+	}{
+		{"without_runtime", []string{protocol.CapTeams}, false},
+		{"with_runtime", []string{protocol.CapTeams, protocol.CapRuntime}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := newTestHub(t)
+			a, b := protocol.Pipe()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			up := protocol.NewConn(b, &welcomeOnlyHandler{caps: tc.caps}, nil)
+			go up.Run(ctx)
+
+			done := make(chan error, 1)
+			go func() {
+				done <- th.ServeLink(ctx, a, &Device{ID: "link-1", Name: "up", Role: pb.DeviceRole_DEVICE_ROLE_HUBLINK})
+			}()
+
+			var peer *linkPeer
+			waitFor(t, "peer welcomed", func() bool {
+				th.mu.Lock()
+				defer th.mu.Unlock()
+				for p := range th.peers {
+					if p.welcomed.Load() {
+						peer = p
+						return true
+					}
+				}
+				return false
+			})
+			if got := peer.supportsRuntime(); got != tc.want {
+				t.Fatalf("linkPeer.supportsRuntime() = %v, want %v (caps=%v)", got, tc.want, tc.caps)
+			}
+			cancel()
+			<-done
+		})
 	}
 }
 

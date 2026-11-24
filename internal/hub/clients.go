@@ -187,7 +187,7 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		it, err := h.itemFull(b.ItemFullRequest)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_Item{Item: it}}, err)
 	case *pb.Envelope_ResolveInteraction:
-		return nil, h.resolve(c.dev, b.ResolveInteraction)
+		return nil, h.resolveFor(c.dev, b.ResolveInteraction, c.runtime.Load())
 	case *pb.Envelope_MarkSeen:
 		return nil, h.markSeen(b.MarkSeen.GetSession())
 	case *pb.Envelope_SendMessage:

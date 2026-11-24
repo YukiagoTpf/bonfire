@@ -74,6 +74,7 @@ import bonfire.v1.Answers
 import bonfire.v1.DialogChoice
 import bonfire.v1.HandBack
 import bonfire.v1.Interaction
+import bonfire.v1.InteractionVia
 import bonfire.v1.PermissionDecision
 import bonfire.v1.PermissionScope
 import bonfire.v1.PlanDecision
@@ -170,10 +171,12 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                 }
             }
             // A way out, quieter than the answers: a text button in secondary grey (docs/ui-guidelines.md 4.4).
-            TextButton(
-                { answer(Resolution(hand_back = HandBack())) }, enabled = !busy, contentPadding = PaddingValues(horizontal = Space.xs),
-                colors = ButtonDefaults.textButtonColors(contentColor = p.textSecondary),
-            ) { Text("交给电脑处理", style = MaterialTheme.typography.bodySmall) }
+            if (ix.via != InteractionVia.INTERACTION_VIA_RUNTIME) {
+                TextButton(
+                    { answer(Resolution(hand_back = HandBack())) }, enabled = !busy, contentPadding = PaddingValues(horizontal = Space.xs),
+                    colors = ButtonDefaults.textButtonColors(contentColor = p.textSecondary),
+                ) { Text("交给电脑处理", style = MaterialTheme.typography.bodySmall) }
+            }
             // On the card it was for, which stays as it was to answer again (docs/ui-guidelines.md 5.7).
             AnimatedVisibility(error != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
                 NoticeLine(error.orEmpty(), NoticeKind.ERROR, filled = false)

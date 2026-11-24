@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -507,16 +508,32 @@ func filterFleetForLegacy(upd *pb.FleetUpdate) *pb.FleetUpdate {
 	if !needsCopy {
 		return upd
 	}
-	cp := &pb.FleetUpdate{
-		Rev:          upd.Rev,
-		Full:         upd.Full,
-		Machines:     upd.Machines,
-		Envs:         upd.Envs,
-		Sessions:     upd.Sessions,
-		Interactions: make([]*pb.Interaction, len(upd.Interactions)),
-		Deleted:      upd.Deleted,
-		Personas:     upd.Personas,
-	}
+	cp := &pb.FleetUpdate{}
+	src, dst := upd.ProtoReflect(), cp.ProtoReflect()
+	src.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if fd.Name() == "interactions" {
+			return true
+		}
+		switch {
+		case fd.IsList():
+			sl := v.List()
+			dl := dst.Mutable(fd).List()
+			for i := range sl.Len() {
+				dl.Append(sl.Get(i))
+			}
+		case fd.IsMap():
+			sm := v.Map()
+			dm := dst.Mutable(fd).Map()
+			sm.Range(func(k protoreflect.MapKey, mv protoreflect.Value) bool {
+				dm.Set(k, mv)
+				return true
+			})
+		default:
+			dst.Set(fd, v)
+		}
+		return true
+	})
+	cp.Interactions = make([]*pb.Interaction, len(upd.Interactions))
 	for i, ix := range upd.Interactions {
 		if ix.GetForm() == nil && ix.GetResolution().GetForm() == nil {
 			cp.Interactions[i] = ix

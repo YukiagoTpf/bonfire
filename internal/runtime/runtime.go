@@ -123,11 +123,19 @@ type Transport interface {
 	// The channel closes once StreamExit is delivered or the transport is detached.
 	Frames() <-chan Frame
 	// Ack tells the holder that frames up to seq have been durably processed,
-	// allowing it to reclaim buffered output. Call only after persisting RunnerState + seq.
+	// allowing it to reclaim buffered output.
+	//
+	// Ownership (H4): Adapters MUST NEVER call Ack. Ack is called exclusively by
+	// RuntimeEnv AFTER consuming a CheckpointEvent from Runner.Events() and
+	// atomically persisting CheckpointEvent.State to disk; calling Ack before disk
+	// persistence or ahead of Events() would drop frames on crash.
 	Ack(seq uint64) error
 	// HolderVersion returns the holder protocol/binary version.
 	HolderVersion() string
 	// Detach disconnects from the holder WITHOUT closing stdin or killing the agent process.
+	// Closing Frames() without StreamExit causes the Runner to emit a final
+	// SessionClosedEvent{Reason: CloseDetached} (with NO synthetic crash/turn-failure
+	// settlement) and close Runner.Events().
 	Detach() error
 	// Terminate asks the holder to stop the agent process (graceful unless force is true).
 	Terminate(ctx context.Context, force bool) error
@@ -139,6 +147,29 @@ type SpawnResult struct {
 	HolderID  string // from holder greeting / holder.json; keys LastSeq and scopes interaction IDs
 }
 
+// ExecStream is a short-lived bidirectional stdio handle to a child process
+// started by Host.Exec without a holder. It is strictly for passive queries
+// (listing sessions, reading history, probing CLI version or models) and MUST
+// NOT be used to run agent sessions (use Host.Spawn for sessions).
+//
+// Implementations MUST kill the entire child process group when ctx is canceled
+// or Close is called, hide console windows on Windows, and continuously drain
+// stderr internally so child processes cannot block on full stderr pipes.
+type ExecStream interface {
+	// Write writes raw protocol bytes (typically one JSON-RPC line) to stdin.
+	Write(ctx context.Context, p []byte) error
+	// CloseStdin closes stdin to signal EOF without forcibly killing the process.
+	CloseStdin() error
+	// ReadLine reads the next line from stdout (without trailing \r\n), returning
+	// io.EOF once stdout ends or ctx.Err() if ctx is canceled first.
+	ReadLine(ctx context.Context) ([]byte, error)
+	// Stderr returns a snapshot copy of stderr bytes captured so far.
+	Stderr() []byte
+	// Close kills the child process group, releases pipes, and reaps the process.
+	// Safe to call more than once.
+	Close() error
+}
+
 // Host provides daemon-owned capabilities to adapters so adapters never touch
 // ambient process state, os/exec, or global directories directly.
 type Host interface {
@@ -147,6 +178,12 @@ type Host interface {
 	// RunOnce executes a short-lived auxiliary command without a holder (e.g. --version,
 	// passive model/session listing, or one-shot CLI query). Must hide console windows on Windows.
 	RunOnce(ctx context.Context, spec LaunchSpec) (stdout, stderr []byte, exitCode int, err error)
+	// Exec starts a short-lived interactive child process without a holder for passive
+	// bidirectional queries (e.g. JSON-RPC session/list, session/load, thread/list,
+	// thread/turns/list, version/model probing). MUST NOT be used to run sessions.
+	// Canceling ctx or calling ExecStream.Close kills the entire child process group;
+	// console windows MUST be hidden on Windows.
+	Exec(ctx context.Context, spec LaunchSpec) (ExecStream, error)
 	// LookupBinary resolves a binary name using the launcher's PATH.
 	LookupBinary(name string) (string, error)
 	// BaseEnv returns the sanitized environment for child processes (read-only copy).
@@ -197,21 +234,27 @@ type Adapter interface {
 	// Caps returns static baseline capabilities known before opening a session.
 	Caps() Caps
 
-	// Probe passively checks installation and version (Host.RunOnce allowed; Host.Spawn forbidden).
+	// Probe passively checks installation and version (Host.RunOnce / Host.Exec allowed; Host.Spawn forbidden).
 	// For protocols that never report version on the wire (Pi), Probe is the version gate.
 	Probe(ctx context.Context, host Host, launcher LauncherConfig) (ProbeResult, error)
-	// Models returns models selectable for a new session (passive/cached read; no Host.Spawn).
+	// Models returns models selectable for a new session (passive/cached read; Host.RunOnce / Host.Exec allowed; no Host.Spawn).
 	Models(ctx context.Context, host Host, scope ProbeScope) ([]Model, error)
-	// Commands returns statically discoverable slash commands/skills for scope (no Host.Spawn).
+	// Commands returns best-effort statically discoverable slash commands/skills for scope
+	// before a session is opened (Host.RunOnce / Host.Exec allowed; no Host.Spawn).
+	// Runner.Commands (plus CommandsUpdatedEvent) is the authoritative list for a live
+	// session; UI should expect pre-session and live command lists to differ.
 	Commands(ctx context.Context, host Host, scope ProbeScope) ([]Command, error)
 
-	// ListSessions lists existing sessions from the agent's native store for import (no Host.Spawn).
+	// ListSessions lists existing sessions from the agent's native store for import
+	// (Host.RunOnce / Host.Exec allowed; no Host.Spawn).
 	// Adapters whose server ignores filter.Cwd (Agy) MUST filter by Cwd themselves.
 	// Returns ErrUnsupported when Caps().Import is false.
 	ListSessions(ctx context.Context, host Host, filter SessionFilter) ([]NativeSession, error)
 	// ReadHistory reads normalized events from the agent's native store for import or catch-up
-	// after external terminal resume. Cursor scope is one HistoryID. If the file does not exist
-	// yet (lazy-created fork in Pi), returns an empty HistoryBatch with nil error.
+	// after external terminal resume (Host.RunOnce / Host.Exec allowed; no Host.Spawn).
+	// Cursor scope is strictly one HistoryID (opaque adapter-chosen transcript identifier,
+	// e.g. session id or native session file path for file-backed agents like Pi). If the file
+	// does not exist yet (lazy-created fork in Pi), returns an empty HistoryBatch with nil error.
 	// Returns ErrUnsupported when Caps().ReadNativeHistory is false.
 	ReadHistory(ctx context.Context, host Host, ref SessionRef, historyID, afterCursor string) (*HistoryBatch, error)
 
@@ -219,14 +262,24 @@ type Adapter interface {
 	// MUST complete the protocol handshake before returning (Pi synthesizes it with get_state)
 	// so Runner.Caps() and (when provided by handshake) Runner.Ref() are populated.
 	// If the process exits before the first valid handshake reply, returns an error containing stderr.
+	// Once started, Runner.Events() MUST emit an initial CheckpointEvent covering handshake frames.
 	Open(ctx context.Context, host Host, req OpenReq) (Runner, error)
 
-	// Attach reconnects to a surviving holder after daemon restart/update.
-	// state carries HolderID, LastSeq, and AdapterState. Because a real holder
-	// only tracks its last Acked sequence number (which may trail state.LastSeq if
-	// the daemon crashed between persisting RunnerState and calling Ack), tr may
-	// replay frames with Seq <= state.LastSeq; the adapter (or RuntimeEnv) MUST
-	// discard frames with Seq <= state.LastSeq without re-emitting duplicate events.
+	// Attach reconnects to a surviving holder after daemon restart/update using the
+	// last persisted CheckpointEvent.State.
+	//
+	// state carries HolderID, LastSeq, and AdapterState (including any incomplete
+	// trailing partial line bytes buffered from a chunked frame AND any pending
+	// interactions with the native request handles needed for Runner.Respond).
+	// Because Ack is called exclusively by RuntimeEnv after persisting
+	// CheckpointEvent.State (never by adapters), tr may replay frames with
+	// Seq <= state.LastSeq if the daemon crashed between persisting the checkpoint
+	// and calling Ack; Attach MUST discard frames with Seq <= state.LastSeq without
+	// emitting duplicates.
+	//
+	// Pending interactions surviving restart: Attach MUST restore pending interactions
+	// from state.AdapterState and re-emit their InteractionOpenedEvent (with the exact
+	// same deterministic ID) on Runner.Events() so clients can answer them via Respond.
 	Attach(ctx context.Context, host Host, tr Transport, state RunnerState) (Runner, error)
 }
 
@@ -239,10 +292,15 @@ type Runner interface {
 	HolderID() string
 	// Caps returns the live session's effective capabilities after handshake.
 	Caps() Caps
-	// State returns a serializable checkpoint sufficient for Adapter.Attach after daemon restart.
+	// State returns a diagnostic/initial RunnerState snapshot.
+	// Durability rule (H4): RuntimeEnv MUST NOT persist Runner.State() out-of-band
+	// for checkpointing or Ack; durable persistence and Ack are driven strictly by
+	// CheckpointEvent consumed in-order from Events().
 	State() RunnerState
 	// Events returns the single ordered canonical event stream.
-	// It closes only after a terminal SessionClosedEvent is sent.
+	// It ALWAYS emits SessionClosedEvent as its final event before closing
+	// (CloseDetached when Frames() closed without StreamExit; CloseNormal/CloseCrashed/
+	// CloseKilled/CloseIdleReleased on StreamExit).
 	Events() <-chan Event
 
 	// Turn execution and busy-time delivery.
@@ -256,6 +314,7 @@ type Runner interface {
 	// Session settings and live discovery.
 	Reconfigure(ctx context.Context, opts SessionOptions) (*ReconfigureResult, error)
 	Models(ctx context.Context) ([]Model, error)
+	// Commands returns the authoritative live command/skill list for this open session.
 	Commands(ctx context.Context) ([]Command, error)
 
 	// Context and history operations.
@@ -304,6 +363,12 @@ type OpenReq struct {
 	EnableFileCheckpointing bool
 }
 
+// Canonical values for SessionOptions.CollaborationMode and SessionMetaEvent.CollaborationMode.
+const (
+	CollaborationDefault = "default" // normal execution mode
+	CollaborationPlan    = "plan"    // planning / read-only collaboration mode
+)
+
 // SessionOptions names per-session settings in the agent's own vocabulary.
 type SessionOptions struct {
 	Model          string `json:"model,omitempty"`
@@ -312,6 +377,12 @@ type SessionOptions struct {
 	// SandboxMode is the second permission axis for agents that separate approval policy from
 	// filesystem/network sandbox (Codex: "read-only", "workspace-write", "danger-full-access").
 	SandboxMode string `json:"sandbox_mode,omitempty"`
+	// CollaborationMode selects planning vs execution mode for agents whose plan mode is
+	// orthogonal to permission/sandbox settings (e.g. Codex: CollaborationPlan / CollaborationDefault).
+	// Empty means unchanged/agent default. Switching from CollaborationPlan to CollaborationDefault
+	// (followed by Send) is the explicit signal to execute a plan under Caps.PlanFollowUp.
+	// Adapters that do not support a separate collaboration mode return ErrUnsupported when non-empty.
+	CollaborationMode string `json:"collaboration_mode,omitempty"`
 	// ServiceTier is an optional provider tier override (Codex). Empty preserves user config.
 	ServiceTier string `json:"service_tier,omitempty"`
 }
@@ -327,17 +398,29 @@ type ReconfigureResult struct {
 	PinnedBy          string // non-empty with ErrPinnedOption, e.g. "CLAUDE_CODE_EFFORT_LEVEL=high"
 }
 
-// RunnerState is the serializable checkpoint persisted by RuntimeEnv alongside LastSeq before Ack.
+// RunnerState is the serializable checkpoint emitted in CheckpointEvent and persisted
+// by RuntimeEnv before calling Transport.Ack(LastSeq).
+//
+// Holder frames are arbitrary byte chunks (up to 32 KiB) and may split in the
+// middle of a JSON line (or even mid-UTF-8 rune). Adapters MUST persist any
+// incomplete trailing line bytes (losslessly, e.g. []byte/base64) AND all
+// currently pending interactions (with the native handles needed by Respond)
+// inside AdapterState so Attach can reassemble partial lines and re-open
+// pending interactions without loss. LastSeq MUST advance only after all
+// complete lines from that frame have been dispatched and emitted to Events().
 type RunnerState struct {
-	Version      int             `json:"version"`
-	Ref          SessionRef      `json:"ref"`
-	HolderID     string          `json:"holder_id"` // keys LastSeq and scopes interaction IDs
-	LastSeq      uint64          `json:"last_seq"`  // last frame seq durably processed for HolderID
-	Launcher     LauncherConfig  `json:"launcher"`
-	Cwd          string          `json:"cwd"`
-	Options      SessionOptions  `json:"options"`
-	HistoryID    string          `json:"history_id"`
-	ActiveTurnID string          `json:"active_turn_id,omitempty"`
+	Version      int            `json:"version"`
+	Ref          SessionRef     `json:"ref"`
+	HolderID     string         `json:"holder_id"` // keys LastSeq and scopes interaction IDs
+	LastSeq      uint64         `json:"last_seq"`  // advanced only after full frame dispatch
+	Launcher     LauncherConfig `json:"launcher"`
+	Cwd          string         `json:"cwd"`
+	Options      SessionOptions `json:"options"`
+	HistoryID    string         `json:"history_id"` // opaque cursor namespace (e.g. session file path for Pi)
+	ActiveTurnID string         `json:"active_turn_id,omitempty"`
+	// AdapterState holds adapter-private JSON state needed across Attach,
+	// including any incomplete trailing line bytes from a split frame and any
+	// pending interactions with their native response handles.
 	AdapterState json.RawMessage `json:"adapter_state,omitempty"`
 }
 
@@ -377,7 +460,7 @@ const (
 	DispositionSteered     SendDisposition = "steered"       // accepted for mid-turn injection
 	DispositionQueued      SendDisposition = "queued"        // queued for after-turn execution
 	DispositionHandled     SendDisposition = "handled"       // handled locally (e.g. extension command), no model turn
-	DispositionNotThisTurn SendDisposition = "not_this_turn" // turn ended before steer landed; caller may retry as now_if_idle
+	DispositionNotThisTurn SendDisposition = "not_this_turn" // no active turn when steer/after_turn arrived (0 bytes written); RuntimeEnv retries once as WhenNowIfIdle
 	DispositionUndecided   SendDisposition = "undecided"     // outcome deferred to event stream
 )
 
@@ -430,7 +513,10 @@ type TurnRef struct {
 type RewindReq struct {
 	Target      TurnRef
 	RestoreCode bool
-	DryRun      bool // preview file changes without modifying disk (Claude rewind_files dry_run)
+	// DryRun previews file changes without modifying disk (e.g. Claude rewind_files dry_run).
+	// Optional per adapter (no separate Caps flag): adapters that do not support dry-run preview
+	// MUST return ErrUnsupported without modifying disk or writing to Transport.
+	DryRun bool
 }
 
 // RewindResult is returned by Runner.Rewind.
@@ -507,6 +593,9 @@ type NativeSession struct {
 
 // HistoryBatch holds normalized historical events read from an agent's native store.
 type HistoryBatch struct {
+	// HistoryID is an opaque adapter-chosen identifier for one linear transcript
+	// and cursor namespace (e.g. session id, branch id, or native session file path
+	// for file-backed agents such as Pi).
 	HistoryID string
 	Cursor    string
 	Reset     bool

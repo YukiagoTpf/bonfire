@@ -19,10 +19,11 @@ func TestRead(t *testing.T) {
 	key := disttest.Key(t)
 	dir := t.TempDir()
 	disttest.WriteDist(t, dir, key, 140, map[string][]byte{
-		"bonfire-darwin-arm64":      []byte("mac"),
-		"bonfire-windows-amd64.exe": []byte("win"),
-		"firelink-linux-amd64":      []byte("hub"),
-		"firelink-linux-arm64":      []byte("arm hub"),
+		"bonfire-darwin-arm64":        []byte("mac"),
+		"bonfire-holder-darwin-arm64": []byte("holder"),
+		"bonfire-windows-amd64.exe":   []byte("win"),
+		"firelink-linux-amd64":        []byte("hub"),
+		"firelink-linux-arm64":        []byte("arm hub"),
 	})
 
 	m, builds, err := dist.Read(dir)

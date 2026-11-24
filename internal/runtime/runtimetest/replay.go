@@ -80,6 +80,8 @@ type replayLog struct {
 	terminated    bool
 	forceTerm     bool
 	ackedSeq      uint64
+	ackCalls      []uint64
+	maxFrameBytes int
 	holderVersion string
 	baseTime      time.Time
 	strict        bool
@@ -89,10 +91,11 @@ type replayLog struct {
 	notify        chan struct{}
 }
 
-func newReplayLog(entries []RecordingEntry) *replayLog {
+func newReplayLog(entries []RecordingEntry, maxFrameBytes int) *replayLog {
 	l := &replayLog{
 		entries:       append([]RecordingEntry(nil), entries...),
 		nextSeq:       1,
+		maxFrameBytes: maxFrameBytes,
 		holderVersion: "runtimetest-1",
 		baseTime:      time.Unix(1_700_000_000, 0).UTC(),
 		notify:        make(chan struct{}),
@@ -110,6 +113,18 @@ func (l *replayLog) appendFrameLocked(stream runtime.StreamID, at time.Time, dat
 	if l.exited {
 		return l.nextSeq - 1
 	}
+	if stream != runtime.StreamExit && l.maxFrameBytes > 0 && len(data) > l.maxFrameBytes {
+		var lastSeq uint64
+		for off := 0; off < len(data); off += l.maxFrameBytes {
+			end := min(off+l.maxFrameBytes, len(data))
+			lastSeq = l.appendSingleFrameLocked(stream, at, data[off:end])
+		}
+		return lastSeq
+	}
+	return l.appendSingleFrameLocked(stream, at, data)
+}
+
+func (l *replayLog) appendSingleFrameLocked(stream runtime.StreamID, at time.Time, data []byte) uint64 {
 	seq := l.nextSeq
 	l.nextSeq++
 	cp := make([]byte, len(data))
@@ -162,13 +177,28 @@ type ReplayTransport struct {
 // NewReplayTransport constructs a ReplayTransport starting at seq 1 with optional
 // preloaded JSONL recording entries.
 func NewReplayTransport(entries ...RecordingEntry) *ReplayTransport {
-	return attachReplayLog(newReplayLog(entries), 0)
+	return attachReplayLog(newReplayLog(entries, 0), 0)
+}
+
+// NewChunkedReplayTransport constructs a ReplayTransport whose stdout/stderr
+// payloads are split into consecutive frames of at most maxFrameBytes bytes
+// (cutting across arbitrary byte boundaries, including mid-line / mid-JSON).
+func NewChunkedReplayTransport(maxFrameBytes int, entries ...RecordingEntry) *ReplayTransport {
+	return attachReplayLog(newReplayLog(entries, maxFrameBytes), 0)
 }
 
 // NewManualTransport constructs a ReplayTransport with no recording entries for
 // programmatic PushStdout / PushStderr / PushExit control.
 func NewManualTransport() *ReplayTransport {
 	return NewReplayTransport()
+}
+
+// SetMaxFrameBytes splits all subsequent stdout/stderr frames into chunks of
+// at most n bytes (0 disables splitting). Existing frames are untouched.
+func (rt *ReplayTransport) SetMaxFrameBytes(n int) {
+	rt.log.mu.Lock()
+	rt.log.maxFrameBytes = n
+	rt.log.mu.Unlock()
 }
 
 func attachReplayLog(log *replayLog, afterSeq uint64) *ReplayTransport {
@@ -349,9 +379,12 @@ func (rt *ReplayTransport) CloseStdin() error {
 // Frames returns the sequenced frame channel for this transport attachment.
 func (rt *ReplayTransport) Frames() <-chan runtime.Frame { return rt.frames }
 
-// Ack records the highest durably processed frame sequence number.
+// Ack records the acknowledgement call and updates the highest acknowledged seq.
+// Adapters MUST NOT call Ack (owned exclusively by RuntimeEnv); RunContractSuite
+// asserts AckCalls() is empty for every adapter.
 func (rt *ReplayTransport) Ack(seq uint64) error {
 	rt.log.mu.Lock()
+	rt.log.ackCalls = append(rt.log.ackCalls, seq)
 	if seq > rt.log.ackedSeq {
 		rt.log.ackedSeq = seq
 	}
@@ -492,6 +525,29 @@ func (rt *ReplayTransport) AckedSeq() uint64 {
 	rt.log.mu.Lock()
 	defer rt.log.mu.Unlock()
 	return rt.log.ackedSeq
+}
+
+// AckCalls returns a copy of every sequence number passed to Ack in call order.
+func (rt *ReplayTransport) AckCalls() []uint64 {
+	rt.log.mu.Lock()
+	defer rt.log.mu.Unlock()
+	out := make([]uint64, len(rt.log.ackCalls))
+	copy(out, rt.log.ackCalls)
+	return out
+}
+
+// snapshotFrames returns a copy of all emitted frames in this replay log.
+func (rt *ReplayTransport) snapshotFrames() []runtime.Frame {
+	rt.log.mu.Lock()
+	defer rt.log.mu.Unlock()
+	out := make([]runtime.Frame, len(rt.log.frames))
+	for i, f := range rt.log.frames {
+		cp := make([]byte, len(f.Data))
+		copy(cp, f.Data)
+		f.Data = cp
+		out[i] = f
+	}
+	return out
 }
 
 // LastSeq returns the highest emitted frame sequence number (0 if none).

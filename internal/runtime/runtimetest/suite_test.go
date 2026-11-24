@@ -1,11 +1,14 @@
 package runtimetest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -149,9 +152,93 @@ func TestReplayTransportStrictMode(t *testing.T) {
 	}
 }
 
+func TestReplayTransportChunkedFramesAndAckCalls(t *testing.T) {
+	entries := []RecordingEntry{
+		{T: 0, Dir: "in", Line: `{"type":"delta","text":"hello 你好世界"}`},
+		{T: 1, Dir: "err", Line: `warning: chunked stderr line`},
+		{T: 2, Dir: "out", Line: `{"type":"next"}`},
+		{T: 3, Dir: "in", Line: `{"type":"done","ok":true}`},
+	}
+	rt := NewChunkedReplayTransport(7, entries...)
+	defer rt.Detach()
+
+	var stdoutBuf, stderrBuf bytes.Buffer
+	sawMidLine := false
+	for !bytes.Contains(stderrBuf.Bytes(), []byte("\n")) {
+		f := <-rt.Frames()
+		if len(f.Data) > 7 {
+			t.Fatalf("chunked frame len=%d exceeds max 7: %q", len(f.Data), string(f.Data))
+		}
+		if f.Stream == runtime.StreamStdout {
+			if !bytes.Contains(f.Data, []byte("\n")) {
+				sawMidLine = true
+			}
+			stdoutBuf.Write(f.Data)
+		} else if f.Stream == runtime.StreamStderr {
+			stderrBuf.Write(f.Data)
+		}
+	}
+	if !sawMidLine {
+		t.Fatalf("expected at least one mid-line stdout chunk without newline")
+	}
+	if got := stdoutBuf.String(); got != "{\"type\":\"delta\",\"text\":\"hello 你好世界\"}\n" {
+		t.Fatalf("reassembled stdout = %q", got)
+	}
+	if got := stderrBuf.String(); got != "warning: chunked stderr line\n" {
+		t.Fatalf("reassembled stderr = %q", got)
+	}
+
+	// AckCalls tracks every Ack invocation in call order and returns a defensive copy.
+	if err := rt.Ack(2); err != nil {
+		t.Fatalf("Ack(2): %v", err)
+	}
+	if err := rt.Ack(5); err != nil {
+		t.Fatalf("Ack(5): %v", err)
+	}
+	calls := rt.AckCalls()
+	if !reflect.DeepEqual(calls, []uint64{2, 5}) {
+		t.Fatalf("AckCalls = %v, want [2 5]", calls)
+	}
+	calls[0] = 999
+	if !reflect.DeepEqual(rt.AckCalls(), []uint64{2, 5}) {
+		t.Fatalf("AckCalls returned mutable slice")
+	}
+
+	// SetMaxFrameBytes splits subsequent pushed stdout frames while keeping StreamExit intact.
+	rt.SetMaxFrameBytes(5)
+	if err := rt.Write(context.Background(), []byte(`{"type":"next"}`+"\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	rt.PushExit(0, "")
+	var restStdout bytes.Buffer
+	var sawExit bool
+	for f := range rt.Frames() {
+		if f.Stream == runtime.StreamExit {
+			sawExit = true
+			var ep runtime.ExitPayload
+			if err := json.Unmarshal(f.Data, &ep); err != nil {
+				t.Fatalf("StreamExit payload corrupted by chunking: %v (%q)", err, string(f.Data))
+			}
+			continue
+		}
+		if len(f.Data) > 5 {
+			t.Fatalf("post-SetMaxFrameBytes frame len=%d exceeds 5", len(f.Data))
+		}
+		if f.Stream == runtime.StreamStdout {
+			restStdout.Write(f.Data)
+		}
+	}
+	if !sawExit {
+		t.Fatalf("did not receive StreamExit")
+	}
+	if got := restStdout.String(); got != "{\"type\":\"done\",\"ok\":true}\n" {
+		t.Fatalf("reassembled post-write stdout = %q", got)
+	}
+}
+
 func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
 	clean := strings.Join([]string{
-		`{"t":1,"dir":"in","line":"cwd=/home/me/work email=user@example.com ip=192.0.2.10 token=Bearer REDACTED_TOKEN_1234567890"}`,
+		`{"t":1,"dir":"in","line":"cwd=/home/me/work tmp=/private/var/folders/xx/REDACTED_EXAMPLE/T ua=bonfire/1.0 email=user@example.com ip=192.0.2.10 token=Bearer REDACTED_TOKEN_1234567890"}`,
 		`{"git":"git@github.com:org/repo.git","bot":"noreply@anthropic.com","claude":"-Users-me-proj -home-example"}`,
 	}, "\n")
 	if findings := ScanBytes("clean.jsonl", []byte(clean)); len(findings) != 0 {
@@ -176,6 +263,12 @@ func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
 		{"anthropic_key", `{"key":"sk-` + `ant-fake00-0000000000000000"}`, "api_key_or_token"},
 		{"bonfire_token", `{"token":"bf_` + `0000000000000000000000"}`, "api_key_or_token"},
 		{"private_key", `-----BEGIN RSA ` + `PRIVATE KEY-----`, "private_key_header"},
+		{"macos_private_var_folders", `{"tmp":"/private/var/folders/ab/cdef0123456789/T/out.log"}`, "macos_var_folders"},
+		{"macos_var_folders", `{"tmp":"/var/folders/xy/z9876543210abcdef/C/cache"}`, "macos_var_folders"},
+		{"ua_macos", `{"userAgent":"codex/0.172 (Mac OS 27.0.1; arm64)"}`, "os_version_user_agent"},
+		{"ua_herdr", `{"userAgent":"herdr/0.9.5"}`, "os_version_user_agent"},
+		{"ua_darwin", `{"userAgent":"cli/1.0 Darwin/26.0.0"}`, "os_version_user_agent"},
+		{"ua_windows", `{"userAgent":"Mozilla/5.0 (Windows NT 10.0)"}`, "os_version_user_agent"},
 		{"tailscale_ip", `{"host":"100.64.0.1"}`, "tailscale_or_cgnat_ip"},
 		{"lan_ip", `{"host":"192.168.1.42"}`, "private_ipv4"},
 	}
@@ -244,6 +337,131 @@ func TestFakeHostBlobsAndEnv(t *testing.T) {
 	}
 }
 
+func TestReplayExecStreamAndFakeHostExec(t *testing.T) {
+	jsonl := strings.Join([]string{
+		`{"t":0,"dir":"err","line":"booting helper"}`,
+		`{"t":10,"dir":"out","line":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}"}`,
+		`{"t":20,"dir":"in","line":"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}"}`,
+		`{"t":30,"dir":"out","line":"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/list\"}"}`,
+		`{"t":40,"dir":"err","line":"listing sessions"}`,
+		`{"t":50,"dir":"in","line":"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessions\":[{\"id\":\"s1\"}]}}"}`,
+	}, "\n")
+	entries, err := ParseRecording(strings.NewReader(jsonl))
+	if err != nil {
+		t.Fatalf("ParseRecording: %v", err)
+	}
+
+	h := NewFakeHost(t)
+	s := h.QueueExec(entries...)
+	s.SetStrict(true)
+
+	ctx := context.Background()
+	stream, err := h.Exec(ctx, runtime.LaunchSpec{Argv: []string{"fake-agent", "acp"}, Cwd: "/tmp"})
+	if err != nil {
+		t.Fatalf("Host.Exec: %v", err)
+	}
+	if h.ExecCount() != 1 || h.SpawnCount() != 0 {
+		t.Fatalf("ExecCount=%d SpawnCount=%d, want 1/0", h.ExecCount(), h.SpawnCount())
+	}
+	call, ok := h.LastExec()
+	if !ok || call.MergedEnv["HERDR_SOCKET"] != "" || call.MergedEnv["ANTHROPIC_BASE_URL"] == "" {
+		t.Fatalf("Host.Exec env sanitization mismatch: %+v", call)
+	}
+	if !strings.Contains(string(stream.Stderr()), "booting helper") {
+		t.Fatalf("initial stderr missing: %q", string(stream.Stderr()))
+	}
+
+	// Canonical JSON write (different key order) passes strict mode.
+	if err := stream.Write(ctx, []byte("{\"method\":\"initialize\",\"id\":1,\"jsonrpc\":\"2.0\"}\n")); err != nil {
+		t.Fatalf("Write 1: %v", err)
+	}
+	line1, err := stream.ReadLine(ctx)
+	if err != nil || !strings.Contains(string(line1), `"ok":true`) {
+		t.Fatalf("ReadLine 1 = (%q, %v)", string(line1), err)
+	}
+
+	if err := stream.Write(ctx, []byte("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/list\"}\n")); err != nil {
+		t.Fatalf("Write 2: %v", err)
+	}
+	line2, err := stream.ReadLine(ctx)
+	if err != nil || !strings.Contains(string(line2), `"s1"`) {
+		t.Fatalf("ReadLine 2 = (%q, %v)", string(line2), err)
+	}
+	if !strings.Contains(string(stream.Stderr()), "listing sessions") {
+		t.Fatalf("second stderr missing: %q", string(stream.Stderr()))
+	}
+
+	// CloseStdin on exhausted recording yields io.EOF cleanly.
+	if err := stream.CloseStdin(); err != nil {
+		t.Fatalf("CloseStdin: %v", err)
+	}
+	if _, err := stream.ReadLine(ctx); !errors.Is(err, io.EOF) {
+		t.Fatalf("ReadLine after CloseStdin = %v, want io.EOF", err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !s.Closed() || len(s.StrictErrors()) != 0 {
+		t.Fatalf("Closed=%v StrictErrors=%v", s.Closed(), s.StrictErrors())
+	}
+
+	// Strict mode mismatch + canonicalizer + ctx cancellation auto-close.
+	sBad := h.QueueExec(RecordingEntry{T: 1, Dir: "out", Line: `{"id":"req-1","method":"thread/list"}`})
+	sBad.SetStrict(true)
+	cctx, cancel := context.WithCancel(ctx)
+	badStream, err := h.Exec(cctx, runtime.LaunchSpec{Argv: []string{"codex", "app-server"}})
+	if err != nil {
+		t.Fatalf("Exec bad: %v", err)
+	}
+	if err := badStream.Write(cctx, []byte(`{"id":"req-1","method":"wrong"}`+"\n")); err == nil {
+		t.Fatalf("strict exec mode allowed mismatched write")
+	}
+	if len(sBad.StrictErrors()) != 1 {
+		t.Fatalf("StrictErrors len = %d, want 1", len(sBad.StrictErrors()))
+	}
+	cancel()
+	deadline := time.After(2 * time.Second)
+	for !sBad.Closed() {
+		select {
+		case <-deadline:
+			t.Fatal("canceling ctx did not close ReplayExecStream")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+
+	// Canonicalizer ignores dynamic fields in strict mode.
+	sNorm := h.QueueExec(
+		RecordingEntry{T: 1, Dir: "out", Line: `{"id":"old-id","method":"thread/list"}`},
+		RecordingEntry{T: 2, Dir: "in", Line: `{"result":[]}`},
+	)
+	sNorm.SetStrict(true)
+	sNorm.SetCanonicalize(func(v any) any {
+		if m, ok := v.(map[string]any); ok {
+			cp := make(map[string]any, len(m))
+			for k, val := range m {
+				if k == "id" {
+					cp[k] = "<ID>"
+				} else {
+					cp[k] = val
+				}
+			}
+			return cp
+		}
+		return v
+	})
+	normStream, err := h.Exec(ctx, runtime.LaunchSpec{Argv: []string{"codex", "app-server"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer normStream.Close()
+	if err := normStream.Write(ctx, []byte(`{"id":"new-id","method":"thread/list"}`+"\n")); err != nil {
+		t.Fatalf("canonicalized Write failed: %v", err)
+	}
+	if got, err := normStream.ReadLine(ctx); err != nil || string(got) != `{"result":[]}` {
+		t.Fatalf("ReadLine = (%q, %v)", string(got), err)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Minimal fake adapter used to self-test all 13 contract suite tests.
 
@@ -281,11 +499,49 @@ func (a *fakeAdapter) Models(_ context.Context, _ runtime.Host, _ runtime.ProbeS
 func (a *fakeAdapter) Commands(_ context.Context, _ runtime.Host, _ runtime.ProbeScope) ([]runtime.Command, error) {
 	return []runtime.Command{{Name: "compact", Kind: "builtin"}}, nil
 }
-func (a *fakeAdapter) ListSessions(_ context.Context, _ runtime.Host, _ runtime.SessionFilter) ([]runtime.NativeSession, error) {
-	return nil, nil
+func (a *fakeAdapter) ListSessions(ctx context.Context, host runtime.Host, _ runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	if !a.caps.Import {
+		return nil, runtime.ErrUnsupported
+	}
+	stream, err := host.Exec(ctx, runtime.LaunchSpec{Argv: []string{"fake-cli", "list-sessions"}})
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	if err := stream.Write(ctx, []byte(`{"method":"session/list"}`+"\n")); err != nil {
+		return nil, err
+	}
+	line, err := stream.ReadLine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Sessions []struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]runtime.NativeSession, 0, len(resp.Sessions))
+	for _, s := range resp.Sessions {
+		out = append(out, runtime.NativeSession{
+			Ref:   runtime.SessionRef{Agent: a.kind, NativeID: s.ID},
+			Title: s.Title,
+		})
+	}
+	return out, nil
 }
 func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, _, _ string) (*runtime.HistoryBatch, error) {
 	return &runtime.HistoryBatch{}, nil
+}
+
+type fakeAdapterState struct {
+	EventSeq   uint64                           `json:"event_seq"`
+	InTurn     bool                             `json:"in_turn"`
+	LineBuf    []byte                           `json:"line_buf,omitempty"`
+	PendingIxs []runtime.InteractionOpenedEvent `json:"pending_ixs,omitempty"`
 }
 
 func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
@@ -297,47 +553,54 @@ func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.O
 	if err != nil {
 		return nil, err
 	}
-	// Handshake probe: write init and wait for first frame (ready or early exit).
+	// Handshake probe: write init and wait for first complete stdout line (ready or early exit).
 	if err := res.Transport.Write(ctx, []byte(`{"type":"init"}`+"\n")); err != nil {
 		return nil, err
 	}
 	var initSeq uint64
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case f, ok := <-res.Transport.Frames():
-		if !ok {
-			return nil, errors.New("fake: transport closed before ready")
+	var initBuf []byte
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case f, ok := <-res.Transport.Frames():
+			if !ok {
+				return nil, errors.New("fake: transport closed before ready")
+			}
+			if f.Stream == runtime.StreamExit {
+				return nil, errors.New("fake: process exited during handshake")
+			}
+			initSeq = f.Seq
+			if f.Stream != runtime.StreamStdout {
+				continue
+			}
+			initBuf = append(initBuf, f.Data...)
+			if nl := bytes.IndexByte(initBuf, '\n'); nl >= 0 {
+				initBuf = append([]byte(nil), initBuf[nl+1:]...)
+				goto ready
+			}
 		}
-		if f.Stream == runtime.StreamExit {
-			return nil, errors.New("fake: process exited during handshake")
-		}
-		initSeq = f.Seq
 	}
+ready:
+	adState, _ := json.Marshal(fakeAdapterState{LineBuf: initBuf})
 	state := runtime.RunnerState{
-		Ref:      runtime.SessionRef{Agent: a.kind, NativeID: "sess-1"},
-		HolderID: res.HolderID,
-		LastSeq:  initSeq,
+		Ref:          runtime.SessionRef{Agent: a.kind, NativeID: "sess-1"},
+		HolderID:     res.HolderID,
+		LastSeq:      initSeq,
+		AdapterState: adState,
 	}
-	return a.startRunner(host, res.Transport, state, 0), nil
+	return a.startRunner(host, res.Transport, state, fakeAdapterState{LineBuf: initBuf}, false), nil
 }
 
 func (a *fakeAdapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transport, state runtime.RunnerState) (runtime.Runner, error) {
-	var extra struct {
-		EventSeq uint64 `json:"event_seq"`
-		InTurn   bool   `json:"in_turn"`
-	}
+	var extra fakeAdapterState
 	if len(state.AdapterState) > 0 {
 		_ = json.Unmarshal(state.AdapterState, &extra)
 	}
-	r := a.startRunner(host, tr, state, extra.EventSeq)
-	r.mu.Lock()
-	r.inTurn = extra.InTurn
-	r.mu.Unlock()
-	return r, nil
+	return a.startRunner(host, tr, state, extra, true), nil
 }
 
-func (a *fakeAdapter) startRunner(host runtime.Host, tr runtime.Transport, state runtime.RunnerState, startEventSeq uint64) *fakeRunner {
+func (a *fakeAdapter) startRunner(host runtime.Host, tr runtime.Transport, state runtime.RunnerState, extra fakeAdapterState, isAttach bool) *fakeRunner {
 	r := &fakeRunner{
 		adapter:     a,
 		host:        host,
@@ -345,15 +608,25 @@ func (a *fakeAdapter) startRunner(host runtime.Host, tr runtime.Transport, state
 		ref:         state.Ref,
 		holderID:    state.HolderID,
 		lastSeq:     state.LastSeq,
-		eventSeq:    startEventSeq,
+		eventSeq:    extra.EventSeq,
+		inTurn:      extra.InTurn,
+		lineBuf:     append([]byte(nil), extra.LineBuf...),
 		events:      make(chan runtime.Event, 256),
 		stopCh:      make(chan struct{}),
 		openTools:   map[string]bool{},
-		openIxs:     map[string]bool{},
+		openIxs:     map[string]runtime.InteractionOpenedEvent{},
 		surviveIxs:  map[string]bool{},
 		resolvedIxs: map[string]bool{},
 	}
-	go r.readLoop()
+	var reopen []runtime.InteractionOpenedEvent
+	for _, ix := range extra.PendingIxs {
+		r.openIxs[ix.ID] = ix
+		if ix.SurvivesTurnEnd {
+			r.surviveIxs[ix.ID] = true
+		}
+		reopen = append(reopen, ix)
+	}
+	go r.readLoop(isAttach, reopen)
 	return r
 }
 
@@ -366,179 +639,313 @@ type fakeRunner struct {
 	stopCh  chan struct{}
 	wg      sync.WaitGroup
 
+	// Lock ordering: emitMu -> mu (never mu -> emitMu).
+	emitMu       sync.Mutex
+	eventsClosed bool
+
 	mu          sync.Mutex
 	holderID    string
 	lastSeq     uint64
 	eventSeq    uint64
+	lineBuf     []byte
 	inTurn      bool
 	openTools   map[string]bool
-	openIxs     map[string]bool
+	openIxs     map[string]runtime.InteractionOpenedEvent
 	surviveIxs  map[string]bool
 	resolvedIxs map[string]bool
 	queuedCount int
 	closed      bool
 }
 
-func (r *fakeRunner) nextMeta() runtime.EventMeta {
+func (r *fakeRunner) emit(build func(meta runtime.EventMeta) runtime.Event) {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+	if r.eventsClosed {
+		return
+	}
 	r.mu.Lock()
 	r.eventSeq++
 	seq := r.eventSeq
 	r.mu.Unlock()
-	return runtime.EventMeta{Seq: seq, At: r.host.Now()}
-}
-
-func (r *fakeRunner) emit(ev runtime.Event) {
+	ev := build(runtime.EventMeta{Seq: seq, At: r.host.Now()})
 	select {
 	case r.events <- ev:
 	case <-r.stopCh:
 	}
 }
 
-func (r *fakeRunner) readLoop() {
+func (r *fakeRunner) emitCheckpoint() {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+	if r.eventsClosed {
+		return
+	}
+	r.mu.Lock()
+	r.eventSeq++
+	seq := r.eventSeq
+	st := r.snapshotStateLocked()
+	r.mu.Unlock()
+	ev := runtime.CheckpointEvent{
+		EventMeta: runtime.EventMeta{Seq: seq, At: r.host.Now()},
+		State:     st,
+	}
+	select {
+	case r.events <- ev:
+	case <-r.stopCh:
+	}
+}
+
+func (r *fakeRunner) snapshotStateLocked() runtime.RunnerState {
+	pending := make([]runtime.InteractionOpenedEvent, 0, len(r.openIxs))
+	for _, ix := range r.openIxs {
+		pending = append(pending, ix)
+	}
+	adState, _ := json.Marshal(fakeAdapterState{
+		EventSeq:   r.eventSeq,
+		InTurn:     r.inTurn,
+		LineBuf:    append([]byte(nil), r.lineBuf...),
+		PendingIxs: pending,
+	})
+	return runtime.RunnerState{
+		Ref:          r.ref,
+		HolderID:     r.holderID,
+		LastSeq:      r.lastSeq,
+		AdapterState: adState,
+	}
+}
+
+func (r *fakeRunner) readLoop(isAttach bool, reopenIxs []runtime.InteractionOpenedEvent) {
 	defer func() {
 		close(r.stopCh)
 		r.wg.Wait()
+		r.emitMu.Lock()
+		r.eventsClosed = true
 		close(r.events)
+		r.emitMu.Unlock()
 	}()
+	if !isAttach {
+		// Emit initial checkpoint covering handshake frames immediately.
+		r.emitCheckpoint()
+	} else {
+		// Re-emit any pending interactions persisted in AdapterState with their
+		// exact deterministic IDs so callers can answer them after daemon restart.
+		for _, ix := range reopenIxs {
+			cp := ix
+			r.emit(func(meta runtime.EventMeta) runtime.Event {
+				cp.EventMeta = meta
+				return cp
+			})
+		}
+	}
 	for f := range r.tr.Frames() {
 		r.mu.Lock()
 		if f.Seq <= r.lastSeq {
 			r.mu.Unlock()
 			continue
 		}
-		r.lastSeq = f.Seq
-		r.mu.Unlock()
 		if f.Stream == runtime.StreamExit {
+			r.mu.Unlock()
 			var ep runtime.ExitPayload
 			_ = json.Unmarshal(f.Data, &ep)
-			r.settleCrash(ep)
+			r.settleCrash(ep, f.Seq)
 			return
 		}
 		if f.Stream != runtime.StreamStdout {
+			r.lastSeq = f.Seq
+			r.mu.Unlock()
+			r.emitCheckpoint()
 			continue
 		}
-		var m wireMsg
-		if err := json.Unmarshal(f.Data, &m); err != nil {
-			r.emit(runtime.NewRawEvent(r.nextMeta(), "fake:unparsed", "malformed frame", f.Data))
-			continue
+		buf := append(append([]byte(nil), r.lineBuf...), f.Data...)
+		r.mu.Unlock()
+
+		var lines [][]byte
+		for {
+			nl := bytes.IndexByte(buf, '\n')
+			if nl < 0 {
+				break
+			}
+			line := bytes.TrimRight(buf[:nl], "\r")
+			lines = append(lines, append([]byte(nil), line...))
+			buf = buf[nl+1:]
 		}
-		switch m.Type {
-		case "ready", "heartbeat":
-			// Known noise table entry: consumed without emitting visible RawEvent.
-		case "turn_start":
-			r.mu.Lock()
-			r.inTurn = true
-			r.mu.Unlock()
-			trig := runtime.TurnTrigger(m.Trigger)
-			if trig == "" {
-				trig = runtime.TriggerUser
-			}
-			r.emit(runtime.TurnStartedEvent{
-				EventMeta:      r.nextMeta(),
-				Trigger:        trig,
-				AgentInitiated: trig != runtime.TriggerUser,
-				Prompt:         m.Text,
-			})
-			if m.SilentWatchdog && r.adapter.caps.WatchdogTimeout > 0 {
-				r.wg.Add(1)
-				go func(d time.Duration) {
-					defer r.wg.Done()
-					select {
-					case <-time.After(d):
-					case <-r.stopCh:
-						return
-					}
-					r.mu.Lock()
-					stillInTurn := r.inTurn && !r.closed
-					r.mu.Unlock()
-					if stillInTurn {
-						uncertain := true
-						r.emit(runtime.SessionMetaEvent{EventMeta: r.nextMeta(), StatusUncertain: &uncertain})
-						r.emit(runtime.NoticeEvent{EventMeta: r.nextMeta(), NoticeKind: "stalled_uncertain", Text: "silent turn watchdog"})
-					}
-				}(r.adapter.caps.WatchdogTimeout)
-			}
-		case "delta":
-			r.emit(runtime.TextDeltaEvent{EventMeta: r.nextMeta(), Delta: m.Text})
-		case "message":
-			r.emit(runtime.MessageEvent{EventMeta: r.nextMeta(), Role: runtime.RoleAssistant, Text: m.Text})
-		case "tool_start":
-			r.mu.Lock()
-			r.openTools[m.ToolID] = true
-			r.mu.Unlock()
-			r.emit(runtime.ToolStartedEvent{EventMeta: r.nextMeta(), ToolUseID: m.ToolID, ToolName: m.ToolName, ToolKind: runtime.ToolRun})
-		case "tool_end":
-			r.mu.Lock()
-			delete(r.openTools, m.ToolID)
-			r.mu.Unlock()
-			r.emit(runtime.ToolCompletedEvent{EventMeta: r.nextMeta(), ToolUseID: m.ToolID, Output: m.Text})
-		case "ix_open":
-			r.mu.Lock()
-			id := runtime.InteractionID(r.ref.SessionID(), r.holderID, m.NativeKey)
-			r.openIxs[id] = true
-			if m.SurvivesEnd {
-				r.surviveIxs[id] = true
-			}
-			r.mu.Unlock()
-			ev := runtime.InteractionOpenedEvent{
-				EventMeta:       r.nextMeta(),
-				ID:              id,
-				NativeRequestID: m.NativeKey,
-				Kind:            runtime.InteractionKind(m.IxKind),
-				Title:           "fake interaction",
-				SurvivesTurnEnd: m.SurvivesEnd,
-			}
-			switch ev.Kind {
-			case runtime.InteractionPermission:
-				ev.Permission = &runtime.PermissionReq{
-					ToolName:           "Bash",
-					Summary:            "echo hi",
-					AllowRejectMessage: true,
-					Options: []runtime.PermissionOption{
-						{ID: "opt-allow", Label: "Allow once", Kind: runtime.PermAllowOnce},
-						{ID: "opt-deny", Label: "Deny", Kind: runtime.PermDenyOnce},
-					},
-				}
-			case runtime.InteractionQuestion:
-				ev.Questions = []runtime.Question{{ID: "q1", Question: "Proceed?", Options: []runtime.QuestionOption{{Value: "yes", Label: "Yes"}}}}
-			case runtime.InteractionForm:
-				ev.Form = &runtime.FormReq{Title: "Form", RequestedSchema: json.RawMessage(`{"type":"object"}`)}
-			case runtime.InteractionPlan:
-				ev.Plan = &runtime.PlanReview{Markdown: "# Plan", AllowModeSwitch: true, AllowedModes: []string{"default", "acceptEdits"}}
-			case runtime.InteractionDialog:
-				ev.Dialog = &runtime.DialogReq{DialogKind: "confirm", Question: "Continue?"}
-			}
-			r.emit(ev)
-		case "turn_end":
-			st := runtime.TurnStatus(m.Status)
-			if st == "" {
-				st = runtime.TurnCompleted
-			}
-			r.mu.Lock()
-			r.inTurn = false
-			var retained []string
-			var toExpire []string
-			for id := range r.openIxs {
-				if r.surviveIxs[id] {
-					retained = append(retained, id)
-				} else {
-					delete(r.openIxs, id)
-					toExpire = append(toExpire, id)
-				}
-			}
-			r.mu.Unlock()
-			for _, id := range toExpire {
-				r.emit(runtime.InteractionClosedEvent{EventMeta: r.nextMeta(), ID: id, Reason: runtime.IxExpired})
-			}
-			r.emit(runtime.TurnEndedEvent{EventMeta: r.nextMeta(), Status: st, RetainedInteractionIDs: retained})
-		default:
-			r.emit(runtime.NewRawEvent(r.nextMeta(), "fake:"+m.Type, m.Text, f.Data))
+		for _, line := range lines {
+			r.handleStdoutLine(line)
 		}
-		_ = r.tr.Ack(f.Seq)
+
+		// Advance LastSeq and persist trailing partial line only after all
+		// complete lines in this frame have been dispatched, then emit CheckpointEvent.
+		r.mu.Lock()
+		r.lineBuf = append([]byte(nil), buf...)
+		r.lastSeq = f.Seq
+		r.mu.Unlock()
+		r.emitCheckpoint()
+	}
+
+	// Frames() closed without StreamExit (e.g. daemon shutdown called Detach):
+	// emit NO synthetic crash/turn-failure settlement; emit CloseDetached and close Events().
+	r.mu.Lock()
+	alreadyClosed := r.closed
+	r.closed = true
+	r.mu.Unlock()
+	if !alreadyClosed {
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.SessionClosedEvent{EventMeta: meta, Reason: runtime.CloseDetached}
+		})
 	}
 }
 
-func (r *fakeRunner) settleCrash(ep runtime.ExitPayload) {
+func (r *fakeRunner) handleStdoutLine(raw []byte) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return
+	}
+	var m wireMsg
+	if err := json.Unmarshal(raw, &m); err != nil {
+		rawCopy := append([]byte(nil), raw...)
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.NewRawEvent(meta, "fake:unparsed", "malformed frame", rawCopy)
+		})
+		return
+	}
+	switch m.Type {
+	case "ready", "heartbeat":
+		// Known noise table entry: consumed without emitting visible RawEvent.
+	case "turn_start":
+		r.mu.Lock()
+		r.inTurn = true
+		r.mu.Unlock()
+		trig := runtime.TurnTrigger(m.Trigger)
+		if trig == "" {
+			trig = runtime.TriggerUser
+		}
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.TurnStartedEvent{
+				EventMeta:      meta,
+				Trigger:        trig,
+				AgentInitiated: trig != runtime.TriggerUser,
+				Prompt:         m.Text,
+			}
+		})
+		if m.SilentWatchdog && r.adapter.caps.WatchdogTimeout > 0 {
+			r.wg.Add(1)
+			go func(d time.Duration) {
+				defer r.wg.Done()
+				select {
+				case <-time.After(d):
+				case <-r.stopCh:
+					return
+				}
+				r.mu.Lock()
+				stillInTurn := r.inTurn && !r.closed
+				r.mu.Unlock()
+				if stillInTurn {
+					uncertain := true
+					r.emit(func(meta runtime.EventMeta) runtime.Event {
+						return runtime.SessionMetaEvent{EventMeta: meta, StatusUncertain: &uncertain}
+					})
+					r.emit(func(meta runtime.EventMeta) runtime.Event {
+						return runtime.NoticeEvent{EventMeta: meta, NoticeKind: "stalled_uncertain", Text: "silent turn watchdog"}
+					})
+				}
+			}(r.adapter.caps.WatchdogTimeout)
+		}
+	case "delta":
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.TextDeltaEvent{EventMeta: meta, Delta: m.Text}
+		})
+	case "message":
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.MessageEvent{EventMeta: meta, Role: runtime.RoleAssistant, Text: m.Text}
+		})
+	case "tool_start":
+		r.mu.Lock()
+		r.openTools[m.ToolID] = true
+		r.mu.Unlock()
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.ToolStartedEvent{EventMeta: meta, ToolUseID: m.ToolID, ToolName: m.ToolName, ToolKind: runtime.ToolRun}
+		})
+	case "tool_end":
+		r.mu.Lock()
+		delete(r.openTools, m.ToolID)
+		r.mu.Unlock()
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.ToolCompletedEvent{EventMeta: meta, ToolUseID: m.ToolID, Output: m.Text}
+		})
+	case "ix_open":
+		r.mu.Lock()
+		id := runtime.InteractionID(r.ref.SessionID(), r.holderID, m.NativeKey)
+		ev := runtime.InteractionOpenedEvent{
+			ID:              id,
+			NativeRequestID: m.NativeKey,
+			Kind:            runtime.InteractionKind(m.IxKind),
+			Title:           "fake interaction",
+			SurvivesTurnEnd: m.SurvivesEnd,
+		}
+		switch ev.Kind {
+		case runtime.InteractionPermission:
+			ev.Permission = &runtime.PermissionReq{
+				ToolName:           "Bash",
+				Summary:            "echo hi",
+				AllowRejectMessage: true,
+				Options: []runtime.PermissionOption{
+					{ID: "opt-allow", Label: "Allow once", Kind: runtime.PermAllowOnce},
+					{ID: "opt-deny", Label: "Deny", Kind: runtime.PermDenyOnce},
+				},
+			}
+		case runtime.InteractionQuestion:
+			ev.Questions = []runtime.Question{{ID: "q1", Question: "Proceed?", Options: []runtime.QuestionOption{{Value: "yes", Label: "Yes"}}}}
+		case runtime.InteractionForm:
+			ev.Form = &runtime.FormReq{Title: "Form", RequestedSchema: json.RawMessage(`{"type":"object"}`)}
+		case runtime.InteractionPlan:
+			ev.Plan = &runtime.PlanReview{Markdown: "# Plan", AllowModeSwitch: true, AllowedModes: []string{"default", "acceptEdits"}}
+		case runtime.InteractionDialog:
+			ev.Dialog = &runtime.DialogReq{DialogKind: "confirm", Question: "Continue?"}
+		}
+		r.openIxs[id] = ev
+		if m.SurvivesEnd {
+			r.surviveIxs[id] = true
+		}
+		r.mu.Unlock()
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			ev.EventMeta = meta
+			return ev
+		})
+	case "turn_end":
+		st := runtime.TurnStatus(m.Status)
+		if st == "" {
+			st = runtime.TurnCompleted
+		}
+		r.mu.Lock()
+		r.inTurn = false
+		var retained []string
+		var toExpire []string
+		for id := range r.openIxs {
+			if r.surviveIxs[id] {
+				retained = append(retained, id)
+			} else {
+				delete(r.openIxs, id)
+				toExpire = append(toExpire, id)
+			}
+		}
+		r.mu.Unlock()
+		for _, id := range toExpire {
+			ixID := id
+			r.emit(func(meta runtime.EventMeta) runtime.Event {
+				return runtime.InteractionClosedEvent{EventMeta: meta, ID: ixID, Reason: runtime.IxExpired}
+			})
+		}
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.TurnEndedEvent{EventMeta: meta, Status: st, RetainedInteractionIDs: retained}
+		})
+	default:
+		rawCopy := append([]byte(nil), raw...)
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.NewRawEvent(meta, "fake:"+m.Type, m.Text, rawCopy)
+		})
+	}
+}
+
+func (r *fakeRunner) settleCrash(ep runtime.ExitPayload, exitSeq uint64) {
 	r.mu.Lock()
 	r.closed = true
 	wasInTurn := r.inTurn
@@ -553,22 +960,36 @@ func (r *fakeRunner) settleCrash(ep runtime.ExitPayload) {
 		ixs = append(ixs, id)
 	}
 	clear(r.openIxs)
+	clear(r.surviveIxs)
+	r.lastSeq = exitSeq
 	r.mu.Unlock()
 
 	for _, tid := range tools {
-		r.emit(runtime.ToolCompletedEvent{EventMeta: r.nextMeta(), ToolUseID: tid, IsError: true, Output: "session crashed"})
+		toolID := tid
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.ToolCompletedEvent{EventMeta: meta, ToolUseID: toolID, IsError: true, Output: "session crashed"}
+		})
 	}
 	for _, iid := range ixs {
-		r.emit(runtime.InteractionClosedEvent{EventMeta: r.nextMeta(), ID: iid, Reason: runtime.IxSessionGone})
+		ixID := iid
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.InteractionClosedEvent{EventMeta: meta, ID: ixID, Reason: runtime.IxSessionGone}
+		})
 	}
 	if wasInTurn {
-		r.emit(runtime.TurnEndedEvent{EventMeta: r.nextMeta(), Status: runtime.TurnFailed})
+		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			return runtime.TurnEndedEvent{EventMeta: meta, Status: runtime.TurnFailed}
+		})
 	}
+	// Emit final checkpoint covering StreamExit.Seq immediately BEFORE SessionClosedEvent.
+	r.emitCheckpoint()
 	reason := runtime.CloseNormal
 	if ep.ExitCode != 0 || ep.Error != "" {
 		reason = runtime.CloseCrashed
 	}
-	r.emit(runtime.SessionClosedEvent{EventMeta: r.nextMeta(), Reason: reason, ExitCode: ep.ExitCode, Err: ep.Error})
+	r.emit(func(meta runtime.EventMeta) runtime.Event {
+		return runtime.SessionClosedEvent{EventMeta: meta, Reason: reason, ExitCode: ep.ExitCode, Err: ep.Error}
+	})
 }
 
 func (r *fakeRunner) Ref() runtime.SessionRef      { return r.ref }
@@ -599,16 +1020,7 @@ func (r *fakeRunner) CanIdleRelease() (bool, string) {
 func (r *fakeRunner) State() runtime.RunnerState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	adState, _ := json.Marshal(struct {
-		EventSeq uint64 `json:"event_seq"`
-		InTurn   bool   `json:"in_turn"`
-	}{EventSeq: r.eventSeq, InTurn: r.inTurn})
-	return runtime.RunnerState{
-		Ref:          r.ref,
-		HolderID:     r.holderID,
-		LastSeq:      r.lastSeq,
-		AdapterState: adState,
-	}
+	return r.snapshotStateLocked()
 }
 
 func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
@@ -621,6 +1033,9 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	r.mu.Unlock()
 	if when == runtime.WhenNowIfIdle && busy {
 		return nil, runtime.ErrTurnBusy
+	}
+	if (when == runtime.WhenSteer || when == runtime.WhenAfterTurn) && !busy {
+		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 	}
 	line, _ := json.Marshal(wireMsg{Type: "send", Text: in.Text, When: string(when), MsgID: "m1"})
 	if err := r.tr.Write(ctx, append(line, '\n')); err != nil {
@@ -677,10 +1092,13 @@ func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runt
 		return runtime.ErrUnsupported
 	}
 	r.mu.Lock()
-	if r.resolvedIxs[interactionID] || !r.openIxs[interactionID] {
+	_, isOpen := r.openIxs[interactionID]
+	if r.resolvedIxs[interactionID] || !isOpen {
 		r.mu.Unlock()
 		return runtime.ErrInteractionExpired
 	}
+	savedIx := r.openIxs[interactionID]
+	savedSurvive := r.surviveIxs[interactionID]
 	delete(r.openIxs, interactionID)
 	delete(r.surviveIxs, interactionID)
 	r.resolvedIxs[interactionID] = true
@@ -692,14 +1110,29 @@ func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runt
 	}
 	b, _ := json.Marshal(wireMsg{Type: "respond", OptionID: optID, Text: interactionID})
 	if err := r.tr.Write(ctx, append(b, '\n')); err != nil {
+		r.mu.Lock()
+		r.openIxs[interactionID] = savedIx
+		if savedSurvive {
+			r.surviveIxs[interactionID] = true
+		}
+		delete(r.resolvedIxs, interactionID)
+		r.mu.Unlock()
 		return err
 	}
-	r.emit(runtime.InteractionClosedEvent{EventMeta: r.nextMeta(), ID: interactionID, Reason: runtime.IxResolved})
+	r.emit(func(meta runtime.EventMeta) runtime.Event {
+		return runtime.InteractionClosedEvent{EventMeta: meta, ID: interactionID, Reason: runtime.IxResolved}
+	})
+	r.emitCheckpoint()
 	return nil
 }
 
-func (r *fakeRunner) Reconfigure(_ context.Context, _ runtime.SessionOptions) (*runtime.ReconfigureResult, error) {
-	return &runtime.ReconfigureResult{}, nil
+func (r *fakeRunner) Reconfigure(_ context.Context, opts runtime.SessionOptions) (*runtime.ReconfigureResult, error) {
+	switch opts.CollaborationMode {
+	case "", runtime.CollaborationDefault, runtime.CollaborationPlan:
+	default:
+		return nil, runtime.ErrInvalidOption
+	}
+	return &runtime.ReconfigureResult{Applied: opts}, nil
 }
 func (r *fakeRunner) Compact(ctx context.Context, _ string) error {
 	if !r.adapter.caps.Compact {
@@ -818,6 +1251,15 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 	return SuiteConfig{
 		NewAdapter:  func(_ *testing.T) runtime.Adapter { return ad },
 		FixturesDir: fixturesDir,
+		PrepareHost: func(_ *testing.T, host *FakeHost) {
+			if ad.caps.Import {
+				es := host.QueueExec(
+					RecordingEntry{T: 1, Dir: "out", Line: `{"method":"session/list"}`},
+					RecordingEntry{T: 2, Dir: "in", Line: `{"sessions":[{"id":"imp-1","title":"Imported"}]}`},
+				)
+				es.SetStrict(true)
+			}
+		},
 		HandshakeFail: func(_ *testing.T) Scenario {
 			rt := NewManualTransport()
 			rt.SetOnWrite(func(_ []byte, tr *ReplayTransport) {
@@ -927,9 +1369,10 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 					return ok
 				},
 				PushSecondHalf: func(tr *ReplayTransport) {
-					// Legitimate repeated delta text ("half") after restart must not false-positive.
+					// Legitimate repeated delta text ("half") after restart must not false-positive;
+					// include multi-byte UTF-8 text to exercise arbitrary-byte chunking across runes.
 					tr.PushStdoutLine(`{"type":"delta","text":"half"}`)
-					tr.PushStdoutLine(`{"type":"message","text":"half done"}`)
+					tr.PushStdoutLine(`{"type":"message","text":"half done 你好"}`)
 					tr.PushStdoutLine(`{"type":"turn_end","status":"completed"}`)
 				},
 			}

@@ -57,12 +57,16 @@ type pendingPrompt struct {
 	StartedTurn bool             `json:"started_turn"`
 }
 
-// openInteraction is one live extension dialog awaiting a user answer.
+// openInteraction is one live extension dialog awaiting a user answer. It is
+// serialized into AdapterState so the card survives a daemon restart.
 type openInteraction struct {
-	id       string
-	nativeID string
-	kind     string // select | confirm | input | editor
-	dialog   runtime.DialogReq
+	ID       string            `json:"id"`
+	NativeID string            `json:"native_id"`
+	Kind     string            `json:"kind"` // select | confirm | input | editor
+	Dialog   runtime.DialogReq `json:"dialog"`
+	// Resolving marks an answer being written to Pi; duplicates are rejected
+	// while it is set and it is cleared if the write fails.
+	Resolving bool `json:"resolving,omitempty"`
 }
 
 // adapterState is the Attach checkpoint stored in RunnerState.AdapterState.
@@ -116,6 +120,7 @@ type Runner struct {
 	lastSeq      uint64
 	skipThrough  uint64
 	closed       bool
+	sawExit      bool
 	exitForced   bool
 	exitCode     int
 	exitErr      string
@@ -208,8 +213,9 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	}
 	for i := range st.Interactions {
 		ix := st.Interactions[i]
-		r.interactions[ix.id] = &ix
-		r.ixOrder = append(r.ixOrder, ix.id)
+		ix.Resolving = false
+		r.interactions[ix.ID] = &ix
+		r.ixOrder = append(r.ixOrder, ix.ID)
 	}
 	go r.readLoop()
 	return r, nil
@@ -274,7 +280,24 @@ func (r *Runner) State() runtime.RunnerState {
 func (r *Runner) readLoop() {
 	defer close(r.readDone)
 	defer r.closeOne.Do(func() {
-		// Closing under sendMu guarantees no emitter is mid-send.
+		r.mu.Lock()
+		sawExit := r.sawExit
+		r.mu.Unlock()
+		if !sawExit {
+			// The holder connection ended without an exit frame: the agent may
+			// still be running, but this runner cannot continue. The contract
+			// still requires SessionClosedEvent as the final event.
+			r.settleOpenTools()
+			r.closeInteractions(runtime.IxSessionGone)
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.SessionClosedEvent{
+					EventMeta: m,
+					Reason:    runtime.CloseCrashed,
+					Err:       "holder connection closed without an exit frame",
+				}
+			})
+		}
+		// Closing events under sendMu guarantees no emitter is mid-send.
 		r.sendMu.Lock()
 		r.mu.Lock()
 		r.closed = true
@@ -294,9 +317,6 @@ func (r *Runner) handleFrame(f runtime.Frame) {
 		r.mu.Unlock()
 		return
 	}
-	if f.Seq > r.lastSeq {
-		r.lastSeq = f.Seq
-	}
 	r.mu.Unlock()
 
 	switch f.Stream {
@@ -305,12 +325,23 @@ func (r *Runner) handleFrame(f runtime.Frame) {
 	case runtime.StreamStderr:
 		r.appendStderr(string(f.Data))
 	case runtime.StreamExit:
+		r.mu.Lock()
+		r.sawExit = true
+		r.mu.Unlock()
 		var payload runtime.ExitPayload
 		if len(f.Data) > 0 {
 			_ = json.Unmarshal(f.Data, &payload)
 		}
 		r.handleExit(payload)
 	}
+
+	// LastSeq only moves once the frame's bytes are dispatched, so a checkpoint
+	// taken concurrently still replays this frame instead of losing its tail.
+	r.mu.Lock()
+	if f.Seq > r.lastSeq {
+		r.lastSeq = f.Seq
+	}
+	r.mu.Unlock()
 }
 
 func (r *Runner) consumeStdout(data []byte) {
@@ -436,14 +467,36 @@ func (r *Runner) handleExit(payload runtime.ExitPayload) {
 		r.exitErr = tail
 	}
 	r.runActive = false
+	hadPending := r.awaitingStart
 	r.awaitingStart = false
 	turn := r.turn
 	r.turn = nil
+	pendingText, pendingClientMsgID := "", ""
+	if hadPending && turn == nil && len(r.pending) > 0 {
+		pendingText = r.pending[0].Text
+		pendingClientMsgID = r.pending[0].ClientMsgID
+		r.pending = r.pending[1:]
+	}
 	r.mu.Unlock()
 
-	if turn != nil {
+	switch {
+	case turn != nil:
 		r.settleTurn(turn, runtime.TurnInterrupted, &runtime.APIError{Kind: "network", Message: "pi exited before the turn finished", GaveUp: true})
-	} else {
+	case hadPending:
+		// The prompt was accepted but no turn started: report the pair so the
+		// conversation is not left with an unmatched user message.
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.TurnStartedEvent{EventMeta: m, Trigger: runtime.TriggerUser, ClientMsgID: pendingClientMsgID, Prompt: pendingText}
+		})
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.TurnEndedEvent{
+				EventMeta: m,
+				Status:    runtime.TurnFailed,
+				Error:     &runtime.APIError{Kind: "network", Message: "pi exited before the turn started", GaveUp: true},
+			}
+		})
+		r.settleOpenTools()
+	default:
 		r.settleOpenTools()
 	}
 	r.closeInteractions(runtime.IxSessionGone)

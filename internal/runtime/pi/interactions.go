@@ -68,10 +68,10 @@ func (r *Runner) openDialog(rec record, method, nativeID string) {
 
 	sessionID := r.Ref().SessionID()
 	ix := &openInteraction{
-		id:       runtime.InteractionID(sessionID, r.holderID, nativeID),
-		nativeID: nativeID,
-		kind:     method,
-		dialog:   dialog,
+		ID:       runtime.InteractionID(sessionID, r.holderID, nativeID),
+		NativeID: nativeID,
+		Kind:     method,
+		Dialog:   dialog,
 	}
 
 	var expires *time.Time
@@ -81,16 +81,16 @@ func (r *Runner) openDialog(rec record, method, nativeID string) {
 	}
 
 	r.mu.Lock()
-	if _, exists := r.interactions[ix.id]; !exists {
-		r.ixOrder = append(r.ixOrder, ix.id)
+	if _, exists := r.interactions[ix.ID]; !exists {
+		r.ixOrder = append(r.ixOrder, ix.ID)
 	}
-	r.interactions[ix.id] = ix
+	r.interactions[ix.ID] = ix
 	r.mu.Unlock()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.InteractionOpenedEvent{
 			EventMeta:       m,
-			ID:              ix.id,
+			ID:              ix.ID,
 			NativeRequestID: nativeID,
 			Kind:            runtime.InteractionDialog,
 			Title:           dialog.Header,
@@ -101,17 +101,38 @@ func (r *Runner) openDialog(rec record, method, nativeID string) {
 	})
 }
 
-// Respond answers an open interaction and emits its close event.
+// Respond answers an open interaction and emits its close event. The card is
+// marked resolving before anything is written so a duplicate answer cannot send
+// a second response to Pi; if the write fails the mark is cleared so the user can
+// retry.
 func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.Resolution) error {
 	if res.Kind != runtime.InteractionDialog {
 		return fmt.Errorf("pi: interaction kind %q: %w", res.Kind, runtime.ErrUnsupported)
 	}
 	r.mu.Lock()
 	ix := r.interactions[interactionID]
-	if ix == nil {
+	if ix == nil || ix.Resolving {
 		r.mu.Unlock()
 		return runtime.ErrInteractionExpired
 	}
+	ix.Resolving = true
+	snapshot := *ix
+	r.mu.Unlock()
+
+	payload, err := dialogResponse(&snapshot, res.Dialog)
+	if err == nil {
+		err = r.writeRaw(ctx, payload)
+	}
+	if err != nil {
+		r.mu.Lock()
+		if live := r.interactions[interactionID]; live != nil {
+			live.Resolving = false
+		}
+		r.mu.Unlock()
+		return err
+	}
+
+	r.mu.Lock()
 	delete(r.interactions, interactionID)
 	for i, id := range r.ixOrder {
 		if id == interactionID {
@@ -120,19 +141,6 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 		}
 	}
 	r.mu.Unlock()
-
-	payload, err := dialogResponse(ix, res.Dialog)
-	if err != nil {
-		// Put the card back: the answer never left Bonfire.
-		r.mu.Lock()
-		r.interactions[interactionID] = ix
-		r.ixOrder = append(r.ixOrder, interactionID)
-		r.mu.Unlock()
-		return err
-	}
-	if err := r.writeRaw(ctx, payload); err != nil {
-		return err
-	}
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.InteractionClosedEvent{EventMeta: m, ID: interactionID, Reason: runtime.IxResolved}
 	})
@@ -146,13 +154,13 @@ func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]by
 	}
 	body := map[string]any{
 		"type": evtExtensionUIResp,
-		"id":   ix.nativeID,
+		"id":   ix.NativeID,
 	}
 	if decision.Cancelled {
 		body["cancelled"] = true
 		return marshalLine(body)
 	}
-	switch ix.kind {
+	switch ix.Kind {
 	case "confirm":
 		confirmed := false
 		switch {
@@ -174,7 +182,7 @@ func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]by
 	case "input", "editor":
 		body["value"] = decision.Text
 	default:
-		return nil, fmt.Errorf("pi: dialog kind %q: %w", ix.kind, runtime.ErrUnsupported)
+		return nil, fmt.Errorf("pi: dialog kind %q: %w", ix.Kind, runtime.ErrUnsupported)
 	}
 	return marshalLine(body)
 }

@@ -11,6 +11,16 @@
 //   - There is no permission system: approval caps stay false. Extension dialogs
 //     (`extension_ui_request`) are surfaced as InteractionDialog cards.
 //   - Closing stdin while a turn runs discards that turn, so Close aborts first.
+//
+// Adapter invariants (shared with the other adapters):
+//   - Never call Transport.Ack: RuntimeEnv acks after persisting RunnerState.
+//   - Frames may split a JSON line. The unparsed tail lives in AdapterState and
+//     RunnerState.LastSeq only advances once a frame's bytes are dispatched.
+//   - Every event is emitted under one mutex that also owns the closed flag, so
+//     no emitter can send on a closed channel and EventMeta.Seq matches the
+//     channel order.
+//   - A holder connection that ends without an exit frame still ends the event
+//     stream with SessionClosedEvent.
 package pi
 
 import (

@@ -49,6 +49,12 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	if when == runtime.WhenNowIfIdle && busy {
 		return nil, runtime.ErrTurnBusy
 	}
+	if when != runtime.WhenNowIfIdle && !busy {
+		// Between-turns delivery needs a running turn. Pi would park the message
+		// in a queue that only drains once something else starts a turn, so the
+		// caller is told to retry as a fresh turn instead of writing anything.
+		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
+	}
 
 	args := map[string]any{"message": in.Text}
 	if len(images) > 0 {
@@ -56,18 +62,8 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	}
 	switch when {
 	case runtime.WhenSteer:
-		if !busy {
-			// Pi would park the message in its steering queue until some later
-			// turn, which can swallow it; treat this as a fresh turn instead.
-			when = runtime.WhenNowIfIdle
-			break
-		}
 		args["streamingBehavior"] = "steer"
 	case runtime.WhenAfterTurn:
-		if !busy {
-			when = runtime.WhenNowIfIdle
-			break
-		}
 		args["streamingBehavior"] = "followUp"
 	}
 

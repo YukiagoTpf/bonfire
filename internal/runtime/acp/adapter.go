@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,6 +123,9 @@ func (a *Adapter) FilterSessions(sessions []runtime.NativeSession, filter runtim
 // Open starts an ACP agent inside a holder, completes initialize + session/new|resume|load
 // synchronously, and returns a live Runner with effective Caps and Ref populated.
 func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	if req.Options.CollaborationMode != "" {
+		return nil, runtime.ErrUnsupported
+	}
 	spec := a.flavor.BuildSpawnSpec(req)
 	if len(spec.Argv) == 0 {
 		return nil, fmt.Errorf("acp(%s): empty launcher command", a.flavor.Kind())
@@ -134,11 +139,14 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 
 	// Track handshake state while reading frames directly from tr.
 	var (
-		lastSeq       uint64
-		lineBuf       []byte
-		stderrLines   []string
-		startupFrames []rpcMessage
-		nextID        int64 = 1
+		lastSeq           uint64
+		prevFrameSeq      uint64
+		preStartupLastSeq uint64
+		havePreStartup    bool
+		lineBuf           []byte
+		stderrLines       []string
+		startupFrames     []rpcMessage
+		nextID            int64 = 1
 	)
 
 	failHandshake := func(err error) (runtime.Runner, error) {
@@ -180,6 +188,10 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 					}
 					return msg.Result, nil
 				}
+				if !havePreStartup {
+					preStartupLastSeq = prevFrameSeq
+					havePreStartup = true
+				}
 				startupFrames = append(startupFrames, msg)
 				continue
 			}
@@ -192,6 +204,7 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 					return nil, fmt.Errorf("acp(%s): transport closed during %s", a.flavor.Kind(), method)
 				}
 				if f.Seq > lastSeq {
+					prevFrameSeq = lastSeq
 					lastSeq = f.Seq
 				}
 				switch f.Stream {
@@ -292,19 +305,26 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		effectiveCaps.WatchdogTimeout = *a.opts.watchdogOverride
 	}
 
+	if !havePreStartup && bytes.IndexByte(lineBuf, '\n') >= 0 {
+		preStartupLastSeq = prevFrameSeq
+		havePreStartup = true
+	}
+
 	r := newRunner(a.flavor, host, tr, runnerInit{
-		Ref:           runtime.SessionRef{Agent: a.flavor.Kind(), NativeID: nativeID},
-		HolderID:      spawned.HolderID,
-		LastSeq:       lastSeq,
-		NextRPCID:     nextID,
-		Launcher:      req.Launcher,
-		Cwd:           req.Cwd,
-		Caps:          effectiveCaps,
-		InitRes:       initRes,
-		SessRes:       sessRes,
-		StartupFrames: startupFrames,
-		LeftoverBuf:   lineBuf,
-		IsLoadReplay:  sessMethod == "session/load",
+		Ref:               runtime.SessionRef{Agent: a.flavor.Kind(), NativeID: nativeID},
+		HolderID:          spawned.HolderID,
+		LastSeq:           lastSeq,
+		PreStartupLastSeq: preStartupLastSeq,
+		HasPreStartup:     havePreStartup,
+		NextRPCID:         nextID,
+		Launcher:          req.Launcher,
+		Cwd:               req.Cwd,
+		Caps:              effectiveCaps,
+		InitRes:           initRes,
+		SessRes:           sessRes,
+		StartupFrames:     startupFrames,
+		LeftoverBuf:       lineBuf,
+		IsLoadReplay:      sessMethod == "session/load",
 	})
 
 	// Apply requested initial options if they differ from defaults and are supported live.
@@ -384,4 +404,266 @@ func parseTimeOrZero(s string) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+// --- Short-lived bidirectional Host.Exec queries (ListSessions / ReadHistory) ---
+
+func execCallSync(ctx context.Context, stream runtime.ExecStream, id int64, method string, params any, onNotif func(rpcMessage)) (json.RawMessage, error) {
+	raw, err := marshalRequest(id, method, params)
+	if err != nil {
+		return nil, err
+	}
+	if err := stream.Write(ctx, raw); err != nil {
+		return nil, err
+	}
+	idKey := strconv.FormatInt(id, 10)
+	for {
+		line, err := stream.ReadLine(ctx)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				if se := strings.TrimSpace(string(stream.Stderr())); se != "" {
+					return nil, fmt.Errorf("acp exec %s EOF (stderr: %s)", method, boundString(se, 512))
+				}
+				return nil, fmt.Errorf("acp exec %s: unexpected EOF", method)
+			}
+			return nil, err
+		}
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		var msg rpcMessage
+		if json.Unmarshal(trimmed, &msg) != nil {
+			continue
+		}
+		if msg.hasID() && msg.Method == "" && msg.idKey() == idKey {
+			if msg.Error != nil {
+				return nil, classifyRPCError(msg.Error)
+			}
+			return msg.Result, nil
+		}
+		if onNotif != nil && !msg.hasID() && msg.Method != "" {
+			onNotif(msg)
+		}
+	}
+}
+
+func execACPInitialize(ctx context.Context, stream runtime.ExecStream, flavor Flavor) (initResult, error) {
+	initParams := map[string]any{
+		"protocolVersion":    1,
+		"clientCapabilities": flavor.ClientCapabilities(),
+		"clientInfo": map[string]any{
+			"name":    "bonfire",
+			"title":   "Bonfire",
+			"version": "0.1.0",
+		},
+	}
+	if meta := flavor.InitMeta(); meta != nil {
+		initParams["_meta"] = meta
+	}
+	raw, err := execCallSync(ctx, stream, 1, "initialize", initParams, nil)
+	if err != nil {
+		return initResult{}, err
+	}
+	var res initResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return initResult{}, fmt.Errorf("acp(%s) exec decode initialize: %w", flavor.Kind(), err)
+	}
+	return res, nil
+}
+
+// execSessionList runs a short-lived ACP session/list query via Host.Exec (no holder).
+func execSessionList(ctx context.Context, host runtime.Host, flavor Flavor, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: filter.Cwd})
+	if len(spec.Argv) == 0 {
+		return nil, runtime.ErrUnsupported
+	}
+	stream, err := host.Exec(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stream.Close() }()
+
+	initRes, err := execACPInitialize(ctx, stream, flavor)
+	if err != nil {
+		return nil, err
+	}
+	sc := initRes.AgentCapabilities.sessionCaps()
+	if sc == nil || sc.List == nil {
+		return nil, runtime.ErrUnsupported
+	}
+
+	params := map[string]any{}
+	if filter.Cwd != "" {
+		params["cwd"] = filter.Cwd
+	}
+	raw, err := execCallSync(ctx, stream, 2, "session/list", params, nil)
+	if err != nil {
+		return nil, err
+	}
+	var listRes sessionListResult
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &listRes); err != nil {
+			return nil, fmt.Errorf("acp(%s) decode session/list: %w", flavor.Kind(), err)
+		}
+	}
+	sessions := make([]runtime.NativeSession, 0, len(listRes.Sessions))
+	for _, s := range listRes.Sessions {
+		if s.SessionID == "" {
+			continue
+		}
+		ns := runtime.NativeSession{
+			Ref:       runtime.SessionRef{Agent: flavor.Kind(), NativeID: s.SessionID},
+			Title:     s.Title,
+			Cwd:       s.Cwd,
+			UpdatedAt: parseTimeOrZero(s.UpdatedAt),
+		}
+		if s.Meta != nil {
+			if m, ok := s.Meta["modelId"].(string); ok {
+				ns.Model = m
+			}
+		}
+		sessions = append(sessions, ns)
+	}
+	return sessions, nil
+}
+
+// execReadHistory runs a short-lived ACP session/load query via Host.Exec (no holder)
+// and normalizes replayed session/update chunks into a HistoryBatch.
+func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+	sessionID := historyID
+	if sessionID == "" {
+		sessionID = ref.NativeID
+	}
+	if sessionID == "" {
+		return &runtime.HistoryBatch{}, nil
+	}
+
+	cwd := host.StateDir()
+	if cwd == "" {
+		cwd = "."
+	}
+	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: cwd})
+	if len(spec.Argv) == 0 {
+		return nil, runtime.ErrUnsupported
+	}
+	stream, err := host.Exec(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stream.Close() }()
+
+	initRes, err := execACPInitialize(ctx, stream, flavor)
+	if err != nil {
+		return nil, err
+	}
+	if !initRes.AgentCapabilities.canLoad() {
+		return nil, runtime.ErrUnsupported
+	}
+
+	var replayFrames []rpcMessage
+	params := map[string]any{
+		"sessionId":  sessionID,
+		"cwd":        cwd,
+		"mcpServers": []any{},
+	}
+	if _, err := execCallSync(ctx, stream, 2, "session/load", params, func(msg rpcMessage) {
+		if msg.Method == "session/update" {
+			replayFrames = append(replayFrames, msg)
+		}
+	}); err != nil {
+		return nil, err
+	}
+
+	allEvents := coalesceReplayEvents(replayFrames, host.Now())
+	var (
+		out   []runtime.Event
+		reset bool
+	)
+	if afterCursor == "" {
+		out = allEvents
+	} else if idx, err := strconv.Atoi(afterCursor); err == nil && idx >= 0 && idx <= len(allEvents) {
+		out = allEvents[idx:]
+	} else {
+		reset = true
+		out = allEvents
+	}
+	return &runtime.HistoryBatch{
+		HistoryID: sessionID,
+		Cursor:    strconv.Itoa(len(allEvents)),
+		Reset:     reset,
+		Events:    out,
+	}, nil
+}
+
+func coalesceReplayEvents(frames []rpcMessage, now time.Time) []runtime.Event {
+	var (
+		events  []runtime.Event
+		seq     uint64
+		curKind string
+		curText strings.Builder
+	)
+	flush := func() {
+		if curKind == "" || curText.Len() == 0 {
+			curKind = ""
+			curText.Reset()
+			return
+		}
+		seq++
+		meta := runtime.EventMeta{Seq: seq, At: now}
+		txt := boundString(curText.String(), maxTextBytes)
+		kind := curKind
+		curKind = ""
+		curText.Reset()
+		switch kind {
+		case "user":
+			events = append(events, runtime.MessageEvent{EventMeta: meta, Role: runtime.RoleUser, Text: txt})
+		case "assistant":
+			events = append(events, runtime.MessageEvent{EventMeta: meta, Role: runtime.RoleAssistant, Text: txt})
+		case "thought":
+			events = append(events, runtime.ThinkingEvent{EventMeta: meta, Text: txt})
+		}
+	}
+
+	for _, msg := range frames {
+		var env sessionUpdateEnvelope
+		if json.Unmarshal(msg.Params, &env) != nil {
+			continue
+		}
+		var hdr sessionUpdateHeader
+		if json.Unmarshal(env.Update, &hdr) != nil {
+			continue
+		}
+		switch hdr.SessionUpdate {
+		case "user_message_chunk":
+			var u chunkUpdate
+			if json.Unmarshal(env.Update, &u) == nil && u.Content.Text != "" {
+				if curKind != "user" {
+					flush()
+					curKind = "user"
+				}
+				curText.WriteString(u.Content.Text)
+			}
+		case "agent_message_chunk":
+			var u chunkUpdate
+			if json.Unmarshal(env.Update, &u) == nil && u.Content.Text != "" {
+				if curKind != "assistant" {
+					flush()
+					curKind = "assistant"
+				}
+				curText.WriteString(u.Content.Text)
+			}
+		case "agent_thought_chunk":
+			var u chunkUpdate
+			if json.Unmarshal(env.Update, &u) == nil && u.Content.Text != "" {
+				if curKind != "thought" {
+					flush()
+					curKind = "thought"
+				}
+				curText.WriteString(u.Content.Text)
+			}
+		}
+	}
+	flush()
+	return events
 }

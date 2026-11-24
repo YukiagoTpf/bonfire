@@ -80,6 +80,13 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 	}
 	t.Logf("[%s] Probe OK: version=%s (min=%s)", ad.Kind(), pr.Version, pr.MinVersion)
 
+	// 1b. Passive ListSessions via Host.Exec must succeed without spawning a holder.
+	if sessions, err := ad.ListSessions(ctx, host, runtime.SessionFilter{Cwd: projDir, Limit: 5}); err != nil {
+		t.Fatalf("ListSessions via Host.Exec: %v", err)
+	} else {
+		t.Logf("[%s] ListSessions via Host.Exec OK: count=%d", ad.Kind(), len(sessions))
+	}
+
 	// 2. Open live session.
 	r, err := ad.Open(ctx, host, runtime.OpenReq{
 		SessionKey: "real-smoke-" + string(ad.Kind()),
@@ -229,6 +236,123 @@ func (h *realTestHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]
 		}
 	}
 	return stdout.Bytes(), stderr.Bytes(), code, err
+}
+
+func (h *realTestHost) Exec(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error) {
+	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
+	cmd.Dir = spec.Cwd
+	cmd.Env = mapToEnvSlice(runtime.SanitizeEnv(h.BaseEnv(), spec.Env))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	es := &stdioExecStream{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: bufio.NewReaderSize(stdout, 256<<10),
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(es.done)
+		buf := make([]byte, 4096)
+		for {
+			n, rerr := stderr.Read(buf)
+			if n > 0 {
+				es.errMu.Lock()
+				es.stderrBuf.Write(buf[:n])
+				es.errMu.Unlock()
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
+	return es, nil
+}
+
+type stdioExecStream struct {
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	stdout    *bufio.Reader
+	writeMu   sync.Mutex
+	errMu     sync.Mutex
+	stderrBuf bytes.Buffer
+	closeOnce sync.Once
+	done      chan struct{}
+}
+
+func (s *stdioExecStream) Write(_ context.Context, p []byte) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.stdin.Write(p)
+	return err
+}
+
+func (s *stdioExecStream) CloseStdin() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.stdin.Close()
+}
+
+func (s *stdioExecStream) ReadLine(ctx context.Context) ([]byte, error) {
+	type res struct {
+		line []byte
+		err  error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		line, err := s.stdout.ReadBytes('\n')
+		line = bytes.TrimRight(line, "\r\n")
+		if len(line) > 0 && errors.Is(err, io.EOF) {
+			err = nil
+		}
+		ch <- res{line: line, err: err}
+	}()
+	select {
+	case r := <-ch:
+		return r.line, r.err
+	case <-ctx.Done():
+		_ = s.Close()
+		return nil, ctx.Err()
+	}
+}
+
+func (s *stdioExecStream) Stderr() []byte {
+	s.errMu.Lock()
+	defer s.errMu.Unlock()
+	b := s.stderrBuf.Bytes()
+	if len(b) == 0 {
+		return nil
+	}
+	cp := make([]byte, len(b))
+	copy(cp, b)
+	return cp
+}
+
+func (s *stdioExecStream) Close() error {
+	s.closeOnce.Do(func() {
+		_ = s.CloseStdin()
+		if s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+		_ = s.cmd.Wait()
+		select {
+		case <-s.done:
+		case <-time.After(500 * time.Millisecond):
+		}
+	})
+	return nil
 }
 
 func (h *realTestHost) LookupBinary(name string) (string, error) { return exec.LookPath(name) }

@@ -31,6 +31,24 @@ func handshakeEntries(initResp, newResp string, more ...runtimetest.RecordingEnt
 	return runtimetest.NewReplayTransport(all...)
 }
 
+func makePassiveACPExecStream(initResp, sid string) *runtimetest.ReplayExecStream {
+	s := runtimetest.NewReplayExecStream()
+	s.SetOnWrite(func(p []byte, es *runtimetest.ReplayExecStream) {
+		line := string(p)
+		switch {
+		case strings.Contains(line, `"initialize"`):
+			es.PushStdoutLine(initResp)
+		case strings.Contains(line, `"session/list"`):
+			es.PushStdoutLine(`{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"` + sid + `","cwd":"/home/me/proj","title":"Existing"}]}}`)
+		case strings.Contains(line, `"session/load"`):
+			es.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}}}`)
+			es.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}`)
+			es.PushStdoutLine(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"` + sid + `"}}`)
+		}
+	})
+	return s
+}
+
 func TestAgyContractSuite(t *testing.T) {
 	sid := "agy-sess-1"
 	runtimetest.RunContractSuite(t, runtimetest.SuiteConfig{
@@ -52,6 +70,9 @@ func TestAgyContractSuite(t *testing.T) {
 					return []byte("gemini-3.8-flash-high Gemini 3.8 Flash (High)\n"), nil, 0, nil
 				}
 				return nil, nil, 0, nil
+			}
+			h.OnExec = func(_ context.Context, _ runtime.LaunchSpec) (runtime.ExecStream, error) {
+				return makePassiveACPExecStream(agyInitResp, sid), nil
 			}
 		},
 		HandshakeFail: func(_ *testing.T) runtimetest.Scenario {
@@ -266,6 +287,9 @@ func TestGrokContractSuite(t *testing.T) {
 					return []byte(`{"skills":[{"name":"review","description":"Code review"}]}`), nil, 0, nil
 				}
 				return nil, nil, 0, nil
+			}
+			h.OnExec = func(_ context.Context, _ runtime.LaunchSpec) (runtime.ExecStream, error) {
+				return makePassiveACPExecStream(grokInitResp, sid), nil
 			}
 		},
 		HandshakeFail: func(_ *testing.T) runtimetest.Scenario {

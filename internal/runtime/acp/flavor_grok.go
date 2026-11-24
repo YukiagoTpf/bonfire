@@ -41,8 +41,8 @@ func (f *grokFlavor) DefaultCommand() []string {
 func (f *grokFlavor) StaticCaps() runtime.Caps {
 	return runtime.Caps{
 		Resume:               true,
-		Import:               false, // pending Host.Exec for one-shot session/list
-		ReadNativeHistory:    false, // pending Host.Exec for one-shot session/load
+		Import:               true, // Host.Exec session/list
+		ReadNativeHistory:    true, // Host.Exec session/load
 		Fork:                 false,
 		ForkFromTurn:         false,
 		IdleRelease:          true,
@@ -170,10 +170,13 @@ func (f *grokFlavor) RefineCaps(base runtime.Caps, initRes initResult, _ session
 	}
 	sc := initRes.AgentCapabilities.sessionCaps()
 	if sc != nil {
+		caps.Import = sc.List != nil
 		caps.Resume = sc.Resume != nil || initRes.AgentCapabilities.canLoad()
+		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
+	} else {
+		caps.Import = false
+		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
 	}
-	caps.Import = false
-	caps.ReadNativeHistory = false
 	caps.Fork = false
 	caps.AppendSystemPrompt = false
 	return caps
@@ -259,6 +262,14 @@ func (f *grokFlavor) PassiveCommands(ctx context.Context, host runtime.Host, sco
 	return cmds, nil
 }
 
+func (f *grokFlavor) ListSessions(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	return execSessionList(ctx, host, f, filter)
+}
+
+func (f *grokFlavor) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+	return execReadHistory(ctx, host, f, ref, historyID, afterCursor)
+}
+
 // ValidateTurnInput enforces Grok's image size minimum (>= 8x8 and >= 512 total pixels)
 // before sending so small images are never silently dropped (A-ACP-8).
 func (f *grokFlavor) ValidateTurnInput(in runtime.TurnInput, host runtime.Host, sessionID string) error {
@@ -303,6 +314,10 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 	r.rpcIDSeq++
 	rpcID := r.rpcIDSeq
 	r.ignoredRPCIDs[rpcID] = true
+	r.pendingInterjects = append(r.pendingInterjects, pendingInterjectSend{
+		RPCID:       rpcID,
+		ClientMsgID: in.ClientMsgID,
+	})
 	r.mu.Unlock()
 
 	raw, err := marshalRequest(rpcID, "_x.ai/interject", map[string]any{
@@ -310,11 +325,11 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 		"text":      in.Text,
 	})
 	if err != nil {
-		r.removeIgnoredRPCID(rpcID)
+		r.removePendingInterject(rpcID)
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, raw); err != nil {
-		r.removeIgnoredRPCID(rpcID)
+		r.removePendingInterject(rpcID)
 		return nil, err
 	}
 	return &runtime.SendResult{
@@ -443,7 +458,7 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 			Title:           title,
 			Questions:       qs,
 		}
-		r.registerInteraction(pendingInteraction{
+		if r.registerInteraction(pendingInteraction{
 			ID:            ixID,
 			RPCID:         json.RawMessage(bytes.TrimSpace(id)),
 			Kind:          runtime.InteractionQuestion,
@@ -452,12 +467,13 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 			SessionID:     p.SessionID,
 			QuestionTexts: qTexts,
 			Opened:        opened,
-		})
-		r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
-			ev := opened
-			ev.EventMeta = m
-			return ev
-		})
+		}) {
+			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+				ev := opened
+				ev.EventMeta = m
+				return ev
+			})
+		}
 		return true
 
 	case "_x.ai/exit_plan_mode", "x.ai/exit_plan_mode":
@@ -487,7 +503,7 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 				AllowModeSwitch: false,
 			},
 		}
-		r.registerInteraction(pendingInteraction{
+		if r.registerInteraction(pendingInteraction{
 			ID:        ixID,
 			RPCID:     json.RawMessage(bytes.TrimSpace(id)),
 			Kind:      runtime.InteractionPlan,
@@ -495,12 +511,13 @@ func (f *grokFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method s
 			NativeKey: nativeKey,
 			SessionID: p.SessionID,
 			Opened:    opened,
-		})
-		r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
-			ev := opened
-			ev.EventMeta = m
-			return ev
-		})
+		}) {
+			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+				ev := opened
+				ev.EventMeta = m
+				return ev
+			})
+		}
 		return true
 	}
 	return false
@@ -698,11 +715,13 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 			Text      string `json:"text"`
 		}
 		if json.Unmarshal(params, &p) == nil && p.Text != "" {
+			clientMsgID := r.popPendingInterjectClientID()
 			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
 				return runtime.MessageEvent{
 					EventMeta:    m,
 					Role:         runtime.RoleUser,
 					Text:         p.Text,
+					ClientMsgID:  clientMsgID,
 					Interjection: true,
 				}
 			})
@@ -718,12 +737,15 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		if json.Unmarshal(params, &p) == nil {
 			// Only settle main session turns (never child subagent sessions).
 			if p.SessionID == "" || p.SessionID == r.nativeSessionID() {
-				// Only settle turns that do NOT expect a client session/prompt RPC response
-				// (e.g. background task wakes). RPC-backed turns settle on their JSON-RPC reply.
+				// Only settle non-RPC turns (e.g. background wakes) whose native promptId
+				// matches the active turn, so a stale prompt_complete for wake A arriving
+				// after queue/changed(running=B) cannot prematurely settle wake B.
 				r.mu.Lock()
-				noRPCTurn := r.inTurn && !r.turnExpectsRPC
+				matches := r.inTurn && !r.turnExpectsRPC &&
+					(r.activeNativePromptID == "" || p.PromptID == r.activeNativePromptID) &&
+					(p.PromptID == "" || p.PromptID != r.lastSettledNativePromptID)
 				r.mu.Unlock()
-				if noRPCTurn {
+				if matches {
 					r.settleTurn(mapStopReason(p.StopReason), nil, nil)
 				}
 			}
@@ -1178,9 +1200,11 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 				return true
 			}
 			r.mu.Lock()
-			noRPCTurn := r.inTurn && !r.turnExpectsRPC
+			matches := r.inTurn && !r.turnExpectsRPC &&
+				(r.activeNativePromptID == "" || u.PromptID == r.activeNativePromptID) &&
+				(u.PromptID == "" || u.PromptID != r.lastSettledNativePromptID)
 			r.mu.Unlock()
-			if noRPCTurn {
+			if matches {
 				var usage *runtime.TurnUsage
 				if u.Usage != nil {
 					usage = f.convertGrokUsage(r, *u.Usage, 0)

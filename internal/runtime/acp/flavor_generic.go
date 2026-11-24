@@ -43,7 +43,7 @@ func (f *genericFlavor) StaticCaps() runtime.Caps {
 		Images:               true,
 		Files:                true,
 		SlashCommands:        true,
-		LiveModelSwitch:      true,
+		LiveModelSwitch:      false,
 		LiveEffortSwitch:     false,
 		LivePermissionSwitch: false,
 		Compact:              false,
@@ -100,6 +100,7 @@ func (f *genericFlavor) RefineCaps(base runtime.Caps, initRes initResult, sessRe
 	caps.Import = false
 	caps.ReadNativeHistory = false
 	caps.Fork = false
+	caps.LiveModelSwitch = false
 	for _, opt := range sessRes.ConfigOptions {
 		switch opt.Category {
 		case "model":
@@ -116,6 +117,9 @@ func (f *genericFlavor) RefineCaps(base runtime.Caps, initRes initResult, sessRe
 				caps.PermissionModes = modes
 			}
 		}
+	}
+	if sessRes.Models != nil && len(sessRes.Models.AvailableModels) > 0 {
+		caps.LiveModelSwitch = true
 	}
 	if sessRes.Modes != nil && len(sessRes.Modes.AvailableModes) > 0 {
 		caps.LivePermissionSwitch = true

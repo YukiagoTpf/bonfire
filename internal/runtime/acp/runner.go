@@ -55,6 +55,11 @@ type pendingQueuedSend struct {
 	Text        string `json:"text"`
 }
 
+type pendingInterjectSend struct {
+	RPCID       int64  `json:"rpc_id"`
+	ClientMsgID string `json:"client_msg_id"`
+}
+
 type trackedQueueItem struct {
 	ID          string `json:"id"`
 	ClientMsgID string `json:"client_msg_id"`
@@ -73,62 +78,66 @@ type pendingNextTurn struct {
 }
 
 type adapterState struct {
-	EventSeq             uint64                            `json:"event_seq"`
-	NextRPCID            int64                             `json:"next_rpc_id"`
-	EffectiveCaps        runtime.Caps                      `json:"effective_caps"`
-	LineBuf              []byte                            `json:"line_buf,omitempty"`
-	InTurn               bool                              `json:"in_turn"`
-	TurnExpectsRPC       bool                              `json:"turn_expects_rpc,omitempty"`
-	ActiveTurnID         string                            `json:"active_turn_id,omitempty"`
-	ActiveNativePromptID string                            `json:"active_native_prompt_id,omitempty"`
-	ActivePromptRPCID    int64                             `json:"active_prompt_rpc_id,omitempty"`
-	SteerPromptRPCIDs    []int64                           `json:"steer_prompt_rpc_ids,omitempty"`
-	SupersededRPCIDs     map[int64]bool                    `json:"superseded_rpc_ids,omitempty"`
-	QueuedPromptRPCIDs   map[int64]bool                    `json:"queued_prompt_rpc_ids,omitempty"`
-	IgnoredRPCIDs        map[int64]bool                    `json:"ignored_rpc_ids,omitempty"`
-	PendingQueuedSends   []pendingQueuedSend               `json:"pending_queued_sends,omitempty"`
-	TrackedQueue         map[string]trackedQueueItem       `json:"tracked_queue,omitempty"`
-	ActiveQueueItem      *trackedQueueItem                 `json:"active_queue_item,omitempty"`
-	PendingNext          *pendingNextTurn                  `json:"pending_next,omitempty"`
-	OpenTools            map[string]openToolState          `json:"open_tools,omitempty"`
-	ClosedTools          map[string]bool                   `json:"closed_tools,omitempty"`
-	ClosedToolOrder      []string                          `json:"closed_tool_order,omitempty"`
-	OpenIxs              map[string]pendingInteraction     `json:"open_ixs,omitempty"`
-	ResolvedIxs          map[string]bool                   `json:"resolved_ixs,omitempty"`
-	ResolvedIxOrder      []string                          `json:"resolved_ix_order,omitempty"`
-	ChildToParentTool    map[string]string                 `json:"child_to_parent_tool,omitempty"`
-	BgTasks              map[string]runtime.BackgroundTask `json:"bg_tasks,omitempty"`
-	HasUntrackedBg       bool                              `json:"has_untracked_bg,omitempty"`
-	PendingText          string                            `json:"pending_text,omitempty"`
-	PendingThought       string                            `json:"pending_thought,omitempty"`
-	ChildPendingText     map[string]string                 `json:"child_pending_text,omitempty"`
-	ChildPendingThought  map[string]string                 `json:"child_pending_thought,omitempty"`
-	CurrentModel         string                            `json:"current_model,omitempty"`
-	CurrentEffort        string                            `json:"current_effort,omitempty"`
-	CurrentMode          string                            `json:"current_mode,omitempty"`
-	ContextWindow        uint64                            `json:"context_window,omitempty"`
-	ContextTokens        uint64                            `json:"context_tokens,omitempty"`
-	Models               []runtime.Model                   `json:"models,omitempty"`
-	Commands             []runtime.Command                 `json:"commands,omitempty"`
-	ConfigOptions        []configOption                    `json:"config_options,omitempty"`
-	ToolOutSeen          map[string]string                 `json:"tool_out_seen,omitempty"`
-	LastSubagentToolID   string                            `json:"last_subagent_tool_id,omitempty"`
-	TurnCounter          uint64                            `json:"turn_counter,omitempty"`
+	EventSeq                  uint64                            `json:"event_seq"`
+	NextRPCID                 int64                             `json:"next_rpc_id"`
+	EffectiveCaps             runtime.Caps                      `json:"effective_caps"`
+	LineBuf                   []byte                            `json:"line_buf,omitempty"`
+	InTurn                    bool                              `json:"in_turn"`
+	TurnExpectsRPC            bool                              `json:"turn_expects_rpc,omitempty"`
+	ActiveTurnID              string                            `json:"active_turn_id,omitempty"`
+	ActiveNativePromptID      string                            `json:"active_native_prompt_id,omitempty"`
+	LastSettledNativePromptID string                            `json:"last_settled_native_prompt_id,omitempty"`
+	ActivePromptRPCID         int64                             `json:"active_prompt_rpc_id,omitempty"`
+	SteerPromptRPCIDs         []int64                           `json:"steer_prompt_rpc_ids,omitempty"`
+	SupersededRPCIDs          map[int64]bool                    `json:"superseded_rpc_ids,omitempty"`
+	QueuedPromptRPCIDs        map[int64]bool                    `json:"queued_prompt_rpc_ids,omitempty"`
+	IgnoredRPCIDs             map[int64]bool                    `json:"ignored_rpc_ids,omitempty"`
+	PendingQueuedSends        []pendingQueuedSend               `json:"pending_queued_sends,omitempty"`
+	PendingInterjects         []pendingInterjectSend            `json:"pending_interjects,omitempty"`
+	TrackedQueue              map[string]trackedQueueItem       `json:"tracked_queue,omitempty"`
+	ActiveQueueItem           *trackedQueueItem                 `json:"active_queue_item,omitempty"`
+	PendingNext               *pendingNextTurn                  `json:"pending_next,omitempty"`
+	OpenTools                 map[string]openToolState          `json:"open_tools,omitempty"`
+	ClosedTools               map[string]bool                   `json:"closed_tools,omitempty"`
+	ClosedToolOrder           []string                          `json:"closed_tool_order,omitempty"`
+	OpenIxs                   map[string]pendingInteraction     `json:"open_ixs,omitempty"`
+	ResolvedIxs               map[string]bool                   `json:"resolved_ixs,omitempty"`
+	ResolvedIxOrder           []string                          `json:"resolved_ix_order,omitempty"`
+	ChildToParentTool         map[string]string                 `json:"child_to_parent_tool,omitempty"`
+	BgTasks                   map[string]runtime.BackgroundTask `json:"bg_tasks,omitempty"`
+	HasUntrackedBg            bool                              `json:"has_untracked_bg,omitempty"`
+	PendingText               string                            `json:"pending_text,omitempty"`
+	PendingThought            string                            `json:"pending_thought,omitempty"`
+	ChildPendingText          map[string]string                 `json:"child_pending_text,omitempty"`
+	ChildPendingThought       map[string]string                 `json:"child_pending_thought,omitempty"`
+	CurrentModel              string                            `json:"current_model,omitempty"`
+	CurrentEffort             string                            `json:"current_effort,omitempty"`
+	CurrentMode               string                            `json:"current_mode,omitempty"`
+	ContextWindow             uint64                            `json:"context_window,omitempty"`
+	ContextTokens             uint64                            `json:"context_tokens,omitempty"`
+	Models                    []runtime.Model                   `json:"models,omitempty"`
+	Commands                  []runtime.Command                 `json:"commands,omitempty"`
+	ConfigOptions             []configOption                    `json:"config_options,omitempty"`
+	ToolOutSeen               map[string]string                 `json:"tool_out_seen,omitempty"`
+	LastSubagentToolID        string                            `json:"last_subagent_tool_id,omitempty"`
+	TurnCounter               uint64                            `json:"turn_counter,omitempty"`
 }
 
 type runnerInit struct {
-	Ref           runtime.SessionRef
-	HolderID      string
-	LastSeq       uint64
-	NextRPCID     int64
-	Launcher      runtime.LauncherConfig
-	Cwd           string
-	Caps          runtime.Caps
-	InitRes       initResult
-	SessRes       sessionSetupResult
-	StartupFrames []rpcMessage
-	LeftoverBuf   []byte
-	IsLoadReplay  bool
+	Ref               runtime.SessionRef
+	HolderID          string
+	LastSeq           uint64
+	PreStartupLastSeq uint64
+	HasPreStartup     bool
+	NextRPCID         int64
+	Launcher          runtime.LauncherConfig
+	Cwd               string
+	Caps              runtime.Caps
+	InitRes           initResult
+	SessRes           sessionSetupResult
+	StartupFrames     []rpcMessage
+	LeftoverBuf       []byte
+	IsLoadReplay      bool
 }
 
 type acpRunner struct {
@@ -147,63 +156,74 @@ type acpRunner struct {
 	// emitMu serializes event sequence assignment, channel writes, and closing
 	// r.events so Seq order strictly matches channel order and concurrent
 	// emitters can never send on a closed channel.
-	// Lock ordering rule: NEVER acquire mu while holding emitMu or vice versa.
+	// Lock ordering rule: emitMu -> mu (NEVER acquire emitMu while holding mu).
 	emitMu       sync.Mutex
 	eventsClosed bool
 	eventSeq     atomic.Uint64
 
-	mu                   sync.Mutex
-	caps                 runtime.Caps
-	lastSeq              uint64
-	lineBuf              []byte
-	rpcIDSeq             int64
-	turnCounter          uint64
-	inTurn               bool
-	turnExpectsRPC       bool
-	activeTurnID         string
-	activeNativePromptID string
-	activePromptRPCID    int64
-	steerPromptRPCIDs    []int64
-	supersededRPCIDs     map[int64]bool
-	queuedPromptRPCIDs   map[int64]bool
-	ignoredRPCIDs        map[int64]bool
-	pendingQueuedSends   []pendingQueuedSend
-	trackedQueue         map[string]trackedQueueItem
-	activeQueueItem      *trackedQueueItem
-	pendingNext          *pendingNextTurn
-	rpcWaiters           map[string]chan rpcMessage
-	openTools            map[string]openToolState
-	closedTools          map[string]bool
-	closedToolOrder      []string
-	openIxs              map[string]pendingInteraction
-	answeringIxs         map[string]bool
-	resolvedIxs          map[string]bool
-	resolvedIxOrder      []string
-	childToParentTool    map[string]string
-	bgTasks              map[string]runtime.BackgroundTask
-	hasUntrackedBg       bool
-	pendingText          string
-	pendingThought       string
-	childPendingText     map[string]string
-	childPendingThought  map[string]string
-	currentModel         string
-	currentEffort        string
-	currentMode          string
-	contextWindow        uint64
-	contextTokens        uint64
-	models               []runtime.Model
-	commands             []runtime.Command
-	configOptions        []configOption
-	toolOutSeen          map[string]string
-	lastSubagentToolID   string
-	closing              bool
-	forceClosing         bool
-	closed               bool
-	stopClosed           bool
-	watchdogCancel       chan struct{}
+	mu                        sync.Mutex
+	caps                      runtime.Caps
+	lastSeq                   uint64
+	lineBuf                   []byte
+	inFrame                   bool
+	committedState            runtime.RunnerState
+	rpcIDSeq                  int64
+	turnCounter               uint64
+	inTurn                    bool
+	turnExpectsRPC            bool
+	activeTurnID              string
+	activeNativePromptID      string
+	lastSettledNativePromptID string
+	activePromptRPCID         int64
+	steerPromptRPCIDs         []int64
+	supersededRPCIDs          map[int64]bool
+	queuedPromptRPCIDs        map[int64]bool
+	ignoredRPCIDs             map[int64]bool
+	pendingQueuedSends        []pendingQueuedSend
+	pendingInterjects         []pendingInterjectSend
+	trackedQueue              map[string]trackedQueueItem
+	activeQueueItem           *trackedQueueItem
+	pendingNext               *pendingNextTurn
+	rpcWaiters                map[string]chan rpcMessage
+	openTools                 map[string]openToolState
+	closedTools               map[string]bool
+	closedToolOrder           []string
+	openIxs                   map[string]pendingInteraction
+	answeringIxs              map[string]bool
+	resolvedIxs               map[string]bool
+	resolvedIxOrder           []string
+	childToParentTool         map[string]string
+	bgTasks                   map[string]runtime.BackgroundTask
+	hasUntrackedBg            bool
+	pendingText               string
+	pendingThought            string
+	childPendingText          map[string]string
+	childPendingThought       map[string]string
+	currentModel              string
+	currentEffort             string
+	currentMode               string
+	contextWindow             uint64
+	contextTokens             uint64
+	models                    []runtime.Model
+	commands                  []runtime.Command
+	configOptions             []configOption
+	toolOutSeen               map[string]string
+	lastSubagentToolID        string
+	closing                   bool
+	forceClosing              bool
+	closed                    bool
+	stopClosed                bool
+	watchdogCancel            chan struct{}
 }
 
 func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runnerInit) *acpRunner {
+	initialLastSeq := init.LastSeq
+	startInFrame := false
+	if init.HasPreStartup {
+		initialLastSeq = init.PreStartupLastSeq
+		startInFrame = true
+	}
+
 	r := &acpRunner{
 		flavor:              flavor,
 		host:                host,
@@ -215,8 +235,9 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 		events:              make(chan runtime.Event, eventChannelBuf),
 		stopCh:              make(chan struct{}),
 		caps:                init.Caps,
-		lastSeq:             init.LastSeq,
+		lastSeq:             initialLastSeq,
 		lineBuf:             append([]byte(nil), init.LeftoverBuf...),
+		inFrame:             startInFrame,
 		rpcIDSeq:            init.NextRPCID - 1,
 		supersededRPCIDs:    map[int64]bool{},
 		queuedPromptRPCIDs:  map[int64]bool{},
@@ -248,66 +269,73 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 	})
 	r.emitCurrentMeta(true)
 
+	r.mu.Lock()
+	r.committedState = r.snapshotStateLocked(r.eventSeq.Load())
+	r.mu.Unlock()
+
 	// Start readLoop BEFORE feeding startup/replay frames so large session/load
 	// history replays can never block Open on a full events channel.
-	go r.readLoop(init.StartupFrames, init.IsLoadReplay, nil)
+	go r.readLoop(init.StartupFrames, init.IsLoadReplay, init.LastSeq, nil, true)
 	return r
 }
 
 func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, state runtime.RunnerState, p adapterState, caps runtime.Caps, nextRPCID int64) *acpRunner {
 	r := &acpRunner{
-		flavor:               flavor,
-		host:                 host,
-		tr:                   tr,
-		ref:                  state.Ref,
-		holderID:             state.HolderID,
-		launcher:             state.Launcher,
-		cwd:                  state.Cwd,
-		events:               make(chan runtime.Event, eventChannelBuf),
-		stopCh:               make(chan struct{}),
-		caps:                 caps,
-		lastSeq:              state.LastSeq,
-		lineBuf:              append([]byte(nil), p.LineBuf...),
-		rpcIDSeq:             nextRPCID - 1,
-		turnCounter:          p.TurnCounter,
-		inTurn:               p.InTurn,
-		turnExpectsRPC:       p.TurnExpectsRPC,
-		activeTurnID:         p.ActiveTurnID,
-		activeNativePromptID: p.ActiveNativePromptID,
-		activePromptRPCID:    p.ActivePromptRPCID,
-		steerPromptRPCIDs:    append([]int64(nil), p.SteerPromptRPCIDs...),
-		supersededRPCIDs:     orEmptyInt64Map(p.SupersededRPCIDs),
-		queuedPromptRPCIDs:   orEmptyInt64Map(p.QueuedPromptRPCIDs),
-		ignoredRPCIDs:        orEmptyInt64Map(p.IgnoredRPCIDs),
-		pendingQueuedSends:   append([]pendingQueuedSend(nil), p.PendingQueuedSends...),
-		trackedQueue:         orEmptyTrackedQueueMap(p.TrackedQueue),
-		activeQueueItem:      cloneTrackedQueueItem(p.ActiveQueueItem),
-		pendingNext:          clonePendingNextTurn(p.PendingNext),
-		rpcWaiters:           map[string]chan rpcMessage{},
-		openTools:            orEmptyToolsMap(p.OpenTools),
-		closedTools:          orEmptyStrBoolMap(p.ClosedTools),
-		closedToolOrder:      append([]string(nil), p.ClosedToolOrder...),
-		openIxs:              orEmptyIxsMap(p.OpenIxs),
-		answeringIxs:         map[string]bool{},
-		resolvedIxs:          orEmptyStrBoolMap(p.ResolvedIxs),
-		resolvedIxOrder:      append([]string(nil), p.ResolvedIxOrder...),
-		childToParentTool:    orEmptyStrStrMap(p.ChildToParentTool),
-		bgTasks:              orEmptyBgMap(p.BgTasks),
-		hasUntrackedBg:       p.HasUntrackedBg,
-		pendingText:          p.PendingText,
-		pendingThought:       p.PendingThought,
-		childPendingText:     orEmptyStrStrMap(p.ChildPendingText),
-		childPendingThought:  orEmptyStrStrMap(p.ChildPendingThought),
-		currentModel:         p.CurrentModel,
-		currentEffort:        p.CurrentEffort,
-		currentMode:          p.CurrentMode,
-		contextWindow:        p.ContextWindow,
-		contextTokens:        p.ContextTokens,
-		models:               append([]runtime.Model(nil), p.Models...),
-		commands:             append([]runtime.Command(nil), p.Commands...),
-		configOptions:        append([]configOption(nil), p.ConfigOptions...),
-		toolOutSeen:          orEmptyStrStrMap(p.ToolOutSeen),
-		lastSubagentToolID:   p.LastSubagentToolID,
+		flavor:                    flavor,
+		host:                      host,
+		tr:                        tr,
+		ref:                       state.Ref,
+		holderID:                  state.HolderID,
+		launcher:                  state.Launcher,
+		cwd:                       state.Cwd,
+		events:                    make(chan runtime.Event, eventChannelBuf),
+		stopCh:                    make(chan struct{}),
+		caps:                      caps,
+		lastSeq:                   state.LastSeq,
+		lineBuf:                   append([]byte(nil), p.LineBuf...),
+		committedState:            cloneRunnerState(state),
+		rpcIDSeq:                  nextRPCID - 1,
+		turnCounter:               p.TurnCounter,
+		inTurn:                    p.InTurn,
+		turnExpectsRPC:            p.TurnExpectsRPC,
+		activeTurnID:              p.ActiveTurnID,
+		activeNativePromptID:      p.ActiveNativePromptID,
+		lastSettledNativePromptID: p.LastSettledNativePromptID,
+		activePromptRPCID:         p.ActivePromptRPCID,
+		steerPromptRPCIDs:         append([]int64(nil), p.SteerPromptRPCIDs...),
+		supersededRPCIDs:          orEmptyInt64Map(p.SupersededRPCIDs),
+		queuedPromptRPCIDs:        orEmptyInt64Map(p.QueuedPromptRPCIDs),
+		ignoredRPCIDs:             orEmptyInt64Map(p.IgnoredRPCIDs),
+		pendingQueuedSends:        append([]pendingQueuedSend(nil), p.PendingQueuedSends...),
+		pendingInterjects:         append([]pendingInterjectSend(nil), p.PendingInterjects...),
+		trackedQueue:              orEmptyTrackedQueueMap(p.TrackedQueue),
+		activeQueueItem:           cloneTrackedQueueItem(p.ActiveQueueItem),
+		pendingNext:               clonePendingNextTurn(p.PendingNext),
+		rpcWaiters:                map[string]chan rpcMessage{},
+		openTools:                 orEmptyToolsMap(p.OpenTools),
+		closedTools:               orEmptyStrBoolMap(p.ClosedTools),
+		closedToolOrder:           append([]string(nil), p.ClosedToolOrder...),
+		openIxs:                   orEmptyIxsMap(p.OpenIxs),
+		answeringIxs:              map[string]bool{},
+		resolvedIxs:               orEmptyStrBoolMap(p.ResolvedIxs),
+		resolvedIxOrder:           append([]string(nil), p.ResolvedIxOrder...),
+		childToParentTool:         orEmptyStrStrMap(p.ChildToParentTool),
+		bgTasks:                   orEmptyBgMap(p.BgTasks),
+		hasUntrackedBg:            p.HasUntrackedBg,
+		pendingText:               p.PendingText,
+		pendingThought:            p.PendingThought,
+		childPendingText:          orEmptyStrStrMap(p.ChildPendingText),
+		childPendingThought:       orEmptyStrStrMap(p.ChildPendingThought),
+		currentModel:              p.CurrentModel,
+		currentEffort:             p.CurrentEffort,
+		currentMode:               p.CurrentMode,
+		contextWindow:             p.ContextWindow,
+		contextTokens:             p.ContextTokens,
+		models:                    append([]runtime.Model(nil), p.Models...),
+		commands:                  append([]runtime.Command(nil), p.Commands...),
+		configOptions:             append([]configOption(nil), p.ConfigOptions...),
+		toolOutSeen:               orEmptyStrStrMap(p.ToolOutSeen),
+		lastSubagentToolID:        p.LastSubagentToolID,
 	}
 	r.eventSeq.Store(p.EventSeq)
 	if r.activeTurnID == "" && state.ActiveTurnID != "" {
@@ -332,7 +360,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 			}
 		}
 	}
-	go r.readLoop(nil, false, reemitIxs)
+	go r.readLoop(nil, false, state.LastSeq, reemitIxs, false)
 	return r
 }
 
@@ -476,48 +504,57 @@ func (r *acpRunner) currentOptions() runtime.SessionOptions {
 func (r *acpRunner) State() runtime.RunnerState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.inFrame {
+		return cloneRunnerState(r.committedState)
+	}
+	return r.snapshotStateLocked(r.eventSeq.Load())
+}
+
+func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
 	p := adapterState{
-		EventSeq:             r.eventSeq.Load(),
-		NextRPCID:            r.rpcIDSeq + 1,
-		EffectiveCaps:        r.caps,
-		LineBuf:              append([]byte(nil), r.lineBuf...),
-		InTurn:               r.inTurn,
-		TurnExpectsRPC:       r.turnExpectsRPC,
-		ActiveTurnID:         r.activeTurnID,
-		ActiveNativePromptID: r.activeNativePromptID,
-		ActivePromptRPCID:    r.activePromptRPCID,
-		SteerPromptRPCIDs:    append([]int64(nil), r.steerPromptRPCIDs...),
-		SupersededRPCIDs:     maps.Clone(r.supersededRPCIDs),
-		QueuedPromptRPCIDs:   maps.Clone(r.queuedPromptRPCIDs),
-		IgnoredRPCIDs:        maps.Clone(r.ignoredRPCIDs),
-		PendingQueuedSends:   append([]pendingQueuedSend(nil), r.pendingQueuedSends...),
-		TrackedQueue:         maps.Clone(r.trackedQueue),
-		ActiveQueueItem:      cloneTrackedQueueItem(r.activeQueueItem),
-		PendingNext:          clonePendingNextTurn(r.pendingNext),
-		OpenTools:            maps.Clone(r.openTools),
-		ClosedTools:          maps.Clone(r.closedTools),
-		ClosedToolOrder:      append([]string(nil), r.closedToolOrder...),
-		OpenIxs:              maps.Clone(r.openIxs),
-		ResolvedIxs:          maps.Clone(r.resolvedIxs),
-		ResolvedIxOrder:      append([]string(nil), r.resolvedIxOrder...),
-		ChildToParentTool:    maps.Clone(r.childToParentTool),
-		BgTasks:              maps.Clone(r.bgTasks),
-		HasUntrackedBg:       r.hasUntrackedBg,
-		PendingText:          r.pendingText,
-		PendingThought:       r.pendingThought,
-		ChildPendingText:     maps.Clone(r.childPendingText),
-		ChildPendingThought:  maps.Clone(r.childPendingThought),
-		CurrentModel:         r.currentModel,
-		CurrentEffort:        r.currentEffort,
-		CurrentMode:          r.currentMode,
-		ContextWindow:        r.contextWindow,
-		ContextTokens:        r.contextTokens,
-		Models:               append([]runtime.Model(nil), r.models...),
-		Commands:             append([]runtime.Command(nil), r.commands...),
-		ConfigOptions:        append([]configOption(nil), r.configOptions...),
-		ToolOutSeen:          maps.Clone(r.toolOutSeen),
-		LastSubagentToolID:   r.lastSubagentToolID,
-		TurnCounter:          r.turnCounter,
+		EventSeq:                  eventSeq,
+		NextRPCID:                 r.rpcIDSeq + 1,
+		EffectiveCaps:             r.caps,
+		LineBuf:                   append([]byte(nil), r.lineBuf...),
+		InTurn:                    r.inTurn,
+		TurnExpectsRPC:            r.turnExpectsRPC,
+		ActiveTurnID:              r.activeTurnID,
+		ActiveNativePromptID:      r.activeNativePromptID,
+		LastSettledNativePromptID: r.lastSettledNativePromptID,
+		ActivePromptRPCID:         r.activePromptRPCID,
+		SteerPromptRPCIDs:         append([]int64(nil), r.steerPromptRPCIDs...),
+		SupersededRPCIDs:          maps.Clone(r.supersededRPCIDs),
+		QueuedPromptRPCIDs:        maps.Clone(r.queuedPromptRPCIDs),
+		IgnoredRPCIDs:             maps.Clone(r.ignoredRPCIDs),
+		PendingQueuedSends:        append([]pendingQueuedSend(nil), r.pendingQueuedSends...),
+		PendingInterjects:         append([]pendingInterjectSend(nil), r.pendingInterjects...),
+		TrackedQueue:              maps.Clone(r.trackedQueue),
+		ActiveQueueItem:           cloneTrackedQueueItem(r.activeQueueItem),
+		PendingNext:               clonePendingNextTurn(r.pendingNext),
+		OpenTools:                 maps.Clone(r.openTools),
+		ClosedTools:               maps.Clone(r.closedTools),
+		ClosedToolOrder:           append([]string(nil), r.closedToolOrder...),
+		OpenIxs:                   maps.Clone(r.openIxs),
+		ResolvedIxs:               maps.Clone(r.resolvedIxs),
+		ResolvedIxOrder:           append([]string(nil), r.resolvedIxOrder...),
+		ChildToParentTool:         maps.Clone(r.childToParentTool),
+		BgTasks:                   maps.Clone(r.bgTasks),
+		HasUntrackedBg:            r.hasUntrackedBg,
+		PendingText:               r.pendingText,
+		PendingThought:            r.pendingThought,
+		ChildPendingText:          maps.Clone(r.childPendingText),
+		ChildPendingThought:       maps.Clone(r.childPendingThought),
+		CurrentModel:              r.currentModel,
+		CurrentEffort:             r.currentEffort,
+		CurrentMode:               r.currentMode,
+		ContextWindow:             r.contextWindow,
+		ContextTokens:             r.contextTokens,
+		Models:                    append([]runtime.Model(nil), r.models...),
+		Commands:                  append([]runtime.Command(nil), r.commands...),
+		ConfigOptions:             append([]configOption(nil), r.configOptions...),
+		ToolOutSeen:               maps.Clone(r.toolOutSeen),
+		LastSubagentToolID:        r.lastSubagentToolID,
+		TurnCounter:               r.turnCounter,
 	}
 	blob, _ := json.Marshal(p)
 	return runtime.RunnerState{
@@ -532,6 +569,14 @@ func (r *acpRunner) State() runtime.RunnerState {
 		ActiveTurnID: r.activeTurnID,
 		AdapterState: blob,
 	}
+}
+
+func cloneRunnerState(st runtime.RunnerState) runtime.RunnerState {
+	cp := st
+	if len(st.AdapterState) > 0 {
+		cp.AdapterState = append([]byte(nil), st.AdapterState...)
+	}
+	return cp
 }
 
 func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
@@ -566,17 +611,32 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 	case runtime.WhenAfterTurn:
 		return r.flavor.SendAfterTurn(r, ctx, in, blocks)
 	default:
+		// Acquire emitMu before mu so mutating inTurn and emitting TurnStartedEvent
+		// are atomic with respect to any concurrent CheckpointEvent (M5).
+		r.emitMu.Lock()
 		r.mu.Lock()
 		if r.closed {
 			r.mu.Unlock()
+			r.emitMu.Unlock()
 			return nil, runtime.ErrSessionClosed
 		}
 		if r.inTurn {
 			r.mu.Unlock()
+			r.emitMu.Unlock()
 			return nil, runtime.ErrTurnBusy
 		}
 		r.rpcIDSeq++
 		rpcID := r.rpcIDSeq
+		raw, err := marshalRequest(rpcID, "session/prompt", map[string]any{
+			"sessionId": r.nativeSessionID(),
+			"prompt":    blocks,
+		})
+		if err != nil {
+			r.rpcIDSeq--
+			r.mu.Unlock()
+			r.emitMu.Unlock()
+			return nil, err
+		}
 		r.turnCounter++
 		turnID := fmt.Sprintf("turn-%d", r.turnCounter)
 		r.inTurn = true
@@ -588,20 +648,17 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 		r.pendingThought = ""
 		r.mu.Unlock()
 
-		raw, err := marshalRequest(rpcID, "session/prompt", map[string]any{
-			"sessionId": r.nativeSessionID(),
-			"prompt":    blocks,
-		})
-		if err != nil {
-			r.clearFailedSend(rpcID)
-			return nil, err
-		}
-
-		// Emit TurnStartedEvent BEFORE writing the prompt so an immediate error
-		// response or process exit can never deliver TurnEnded before TurnStarted.
-		r.emitWithTurnID(turnID, "", func(m runtime.EventMeta) runtime.Event {
-			return runtime.TurnStartedEvent{
-				EventMeta:      m,
+		// Emit TurnStartedEvent BEFORE releasing emitMu and BEFORE writing the prompt
+		// so no CheckpointEvent can persist inTurn=true prior to TurnStartedEvent and
+		// no immediate error reply can deliver TurnEnded before TurnStarted.
+		if !r.eventsClosed {
+			seq := r.eventSeq.Add(1)
+			ev := runtime.TurnStartedEvent{
+				EventMeta: runtime.EventMeta{
+					Seq:    seq,
+					At:     r.host.Now(),
+					TurnID: turnID,
+				},
 				Trigger:        runtime.TriggerUser,
 				AgentInitiated: false,
 				ClientMsgID:    in.ClientMsgID,
@@ -609,7 +666,12 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 				Attachments:    in.Attachments,
 				FromTeam:       in.FromTeam,
 			}
-		})
+			select {
+			case r.events <- ev:
+			case <-r.stopCh:
+			}
+		}
+		r.emitMu.Unlock()
 
 		if err := r.tr.Write(ctx, raw); err != nil {
 			r.settleTurn(runtime.TurnFailed, nil, &runtime.APIError{Kind: "network", Message: err.Error()})
@@ -623,28 +685,30 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 	}
 }
 
-func (r *acpRunner) clearFailedSend(rpcID int64) {
-	r.mu.Lock()
-	if r.activePromptRPCID == rpcID {
-		r.inTurn = false
-		r.turnExpectsRPC = false
-		r.activeTurnID = ""
-		r.activeNativePromptID = ""
-		r.activePromptRPCID = 0
-	}
-	r.mu.Unlock()
-}
-
 func (r *acpRunner) removeSteerRPCID(rpcID int64) {
 	r.mu.Lock()
 	r.steerPromptRPCIDs = slices.DeleteFunc(r.steerPromptRPCIDs, func(id int64) bool { return id == rpcID })
 	r.mu.Unlock()
 }
 
-func (r *acpRunner) removeIgnoredRPCID(rpcID int64) {
+func (r *acpRunner) removePendingInterject(rpcID int64) {
 	r.mu.Lock()
 	delete(r.ignoredRPCIDs, rpcID)
+	r.pendingInterjects = slices.DeleteFunc(r.pendingInterjects, func(pi pendingInterjectSend) bool {
+		return pi.RPCID == rpcID
+	})
 	r.mu.Unlock()
+}
+
+func (r *acpRunner) popPendingInterjectClientID() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.pendingInterjects) == 0 {
+		return ""
+	}
+	id := r.pendingInterjects[0].ClientMsgID
+	r.pendingInterjects = r.pendingInterjects[1:]
+	return id
 }
 
 func (r *acpRunner) removePendingQueuedSend(rpcID int64) {
@@ -759,19 +823,7 @@ func (r *acpRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, er
 			r.mu.Unlock()
 			continue
 		}
-		r.mu.Lock()
-		delete(r.answeringIxs, ix.ID)
-		delete(r.openIxs, ix.ID)
-		r.markIxResolvedLocked(ix.ID)
-		r.mu.Unlock()
-		ixID := ix.ID
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.InteractionClosedEvent{
-				EventMeta: m,
-				ID:        ixID,
-				Reason:    runtime.IxCancelled,
-			}
-		})
+		r.closeInteractionIfOpen(ix.ID, runtime.IxCancelled)
 	}
 
 	params := map[string]any{
@@ -787,6 +839,15 @@ func (r *acpRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, er
 	}
 	if err := r.tr.Write(ctx, raw); err != nil {
 		return nil, err
+	}
+	// If this flavor has no out-of-band turn-end notification (e.g. Agy) and we are
+	// in an RPC-less turn opened by idle/scheduled output, settle it locally so the
+	// session cannot remain stuck busy after Interrupt (H3).
+	r.mu.Lock()
+	settleLocal := r.inTurn && !r.turnExpectsRPC && r.activePromptRPCID == 0 && !r.caps.ScheduledWake
+	r.mu.Unlock()
+	if settleLocal {
+		r.settleTurn(runtime.TurnCancelled, nil, nil)
 	}
 	return &runtime.InterruptResult{}, nil
 }
@@ -881,23 +942,49 @@ func (r *acpRunner) Respond(ctx context.Context, interactionID string, res runti
 		return err
 	}
 
-	r.mu.Lock()
-	delete(r.answeringIxs, interactionID)
-	delete(r.openIxs, interactionID)
-	r.markIxResolvedLocked(interactionID)
-	r.mu.Unlock()
-
-	r.emit(func(m runtime.EventMeta) runtime.Event {
-		return runtime.InteractionClosedEvent{
-			EventMeta: m,
-			ID:        interactionID,
-			Reason:    runtime.IxResolved,
-		}
-	})
+	r.closeInteractionIfOpen(interactionID, runtime.IxResolved)
 	return nil
 }
 
+// closeInteractionIfOpen atomically checks whether id is still open under emitMu -> mu
+// and emits InteractionClosedEvent ONLY if it was not already expired/closed by readLoop (M4).
+func (r *acpRunner) closeInteractionIfOpen(id string, reason runtime.InteractionCloseReason) {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+
+	r.mu.Lock()
+	delete(r.answeringIxs, id)
+	_, stillOpen := r.openIxs[id]
+	if stillOpen {
+		delete(r.openIxs, id)
+		r.markIxResolvedLocked(id)
+	}
+	turnID := r.activeTurnID
+	r.mu.Unlock()
+
+	if !stillOpen || r.eventsClosed {
+		return
+	}
+	seq := r.eventSeq.Add(1)
+	ev := runtime.InteractionClosedEvent{
+		EventMeta: runtime.EventMeta{
+			Seq:    seq,
+			At:     r.host.Now(),
+			TurnID: turnID,
+		},
+		ID:     id,
+		Reason: reason,
+	}
+	select {
+	case r.events <- ev:
+	case <-r.stopCh:
+	}
+}
+
 func (r *acpRunner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (*runtime.ReconfigureResult, error) {
+	if opts.CollaborationMode != "" {
+		return nil, runtime.ErrUnsupported
+	}
 	if handled, res, err := r.flavor.Reconfigure(r, ctx, opts); handled {
 		return res, err
 	}
@@ -1236,10 +1323,25 @@ func (r *acpRunner) emitLocked(turnID, parentTool, childSID string, build func(r
 	}
 }
 
-func (r *acpRunner) registerInteraction(ix pendingInteraction) {
+// beginFrame captures the current idle/post-Send state as committedState and marks
+// readLoop as mid-frame so concurrent State() calls never observe partial frame mutations (M5).
+func (r *acpRunner) beginFrame() {
+	r.emitMu.Lock()
 	r.mu.Lock()
-	r.openIxs[ix.ID] = ix
+	r.committedState = r.snapshotStateLocked(r.eventSeq.Load())
+	r.inFrame = true
 	r.mu.Unlock()
+	r.emitMu.Unlock()
+}
+
+func (r *acpRunner) registerInteraction(ix pendingInteraction) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.openIxs[ix.ID]; exists {
+		return false
+	}
+	r.openIxs[ix.ID] = ix
+	return true
 }
 
 func (r *acpRunner) markIxResolvedLocked(id string) {
@@ -1376,7 +1478,7 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 	r.resetWatchdog()
 }
 
-func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, reemitIxs []pendingInteraction) {
+func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, startupTargetSeq uint64, reemitIxs []pendingInteraction, emitInitialCheckpoint bool) {
 	defer func() {
 		r.mu.Lock()
 		r.closed = true
@@ -1445,6 +1547,13 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, reem
 	}
 	if len(lineBuf) > 0 {
 		processLines()
+	}
+
+	// Emit startup CheckpointEvent covering handshake & startupFrames AFTER they have
+	// been fully emitted onto r.events, atomically advancing LastSeq and clearing inFrame.
+	if emitInitialCheckpoint {
+		r.finishFrame(startupTargetSeq, lineBuf, true)
+	} else if len(lineBuf) > 0 {
 		r.mu.Lock()
 		r.lineBuf = append([]byte(nil), lineBuf...)
 		r.mu.Unlock()
@@ -1463,10 +1572,9 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, reem
 		switch f.Stream {
 		case runtime.StreamExit:
 			sawExit = true
-			r.finishFrame(f.Seq, nil, false)
 			var ep runtime.ExitPayload
 			_ = json.Unmarshal(f.Data, &ep)
-			r.handleExit(ep)
+			r.handleExit(ep, f.Seq)
 			return
 
 		case runtime.StreamStderr:
@@ -1477,30 +1585,62 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, reem
 			if inTurn {
 				r.resetWatchdog()
 			}
+			r.beginFrame()
 			lineBuf = append(lineBuf, f.Data...)
 			processLines()
 			r.finishFrame(f.Seq, lineBuf, true)
 		}
 	}
 
-	// Contract guarantee: SessionClosedEvent is ALWAYS the final event before Events() closes,
-	// even if the transport closed without delivering StreamExit (e.g. dropped holder socket).
+	// Transport.Frames() closed WITHOUT StreamExit (e.g. daemon shutdown called Detach
+	// or holder socket dropped): emit ONLY SessionClosedEvent{Reason: CloseDetached}
+	// with NO synthetic turn/tool/interaction failure settlement.
 	if !sawExit {
-		r.handleExit(runtime.ExitPayload{ExitCode: -1, Error: "transport closed"})
+		r.handleDetach()
 	}
 }
 
-// finishFrame advances LastSeq and persists any incomplete line buffer strictly
-// AFTER all events produced by the frame have been emitted. Never calls tr.Ack (H4).
-// This is the single checkpoint hook where CheckpointEvent{State} will be emitted
-// once the contract type lands from wt/next (Pitfall #13).
+// finishFrame advances LastSeq, persists any incomplete line buffer, clears inFrame,
+// captures an immutable frame-boundary RunnerState snapshot under emitMu -> mu, and
+// emits CheckpointEvent strictly AFTER all events produced by the frame (M5, H4).
+// Never calls tr.Ack.
 func (r *acpRunner) finishFrame(seq uint64, lineBuf []byte, updateLineBuf bool) {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+
 	r.mu.Lock()
 	if updateLineBuf {
 		r.lineBuf = append([]byte(nil), lineBuf...)
 	}
-	r.lastSeq = seq
+	if seq > r.lastSeq {
+		r.lastSeq = seq
+	}
+	r.inFrame = false
+	var evSeq uint64
+	if !r.eventsClosed {
+		evSeq = r.eventSeq.Add(1)
+	} else {
+		evSeq = r.eventSeq.Load()
+	}
+	st := r.snapshotStateLocked(evSeq)
+	r.committedState = st
 	r.mu.Unlock()
+
+	if r.eventsClosed {
+		return
+	}
+	ev := runtime.CheckpointEvent{
+		EventMeta: runtime.EventMeta{
+			Seq:    evSeq,
+			At:     r.host.Now(),
+			TurnID: st.ActiveTurnID,
+		},
+		State: st,
+	}
+	select {
+	case r.events <- ev:
+	case <-r.stopCh:
+	}
 }
 
 // processLoadReplayFrames coalesces contiguous session/load replay chunks into
@@ -1675,7 +1815,7 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 	// Active prompt response: on Agy, issuing a steer prompt causes Agy to immediately
 	// reply end_turn to the superseded primary prompt while execution continues under
 	// the latest steer prompt ID. Transfer ownership instead of settling prematurely.
-	if numID == r.activePromptRPCID && len(r.steerPromptRPCIDs) > 0 {
+	if numID == r.activePromptRPCID && r.activePromptRPCID != 0 && len(r.steerPromptRPCIDs) > 0 {
 		latest := r.steerPromptRPCIDs[len(r.steerPromptRPCIDs)-1]
 		for _, earlier := range r.steerPromptRPCIDs[:len(r.steerPromptRPCIDs)-1] {
 			r.supersededRPCIDs[earlier] = true
@@ -1683,18 +1823,87 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 		r.steerPromptRPCIDs = nil
 		r.activePromptRPCID = latest
 		r.mu.Unlock()
+		// Surface primary prompt errors as a visible notice instead of swallowing them (L6).
+		if msg.Error != nil {
+			errMsg := msg.Error.Message
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.NoticeEvent{
+					EventMeta:  m,
+					NoticeKind: "api_error",
+					IsError:    true,
+					Text:       errMsg,
+					APIError:   &runtime.APIError{Kind: classifyAPIErrorKind(msg.Error), Message: errMsg},
+				}
+			})
+		}
 		return
 	}
 
-	isActive := numID == r.activePromptRPCID
-	isQueued := r.queuedPromptRPCIDs[numID]
-	if isQueued {
+	// Queued (after_turn) prompt reply arriving before that item became active (H2a):
+	// pop its tracking entry and emit QueueDiscarded / error notice; NEVER fail the
+	// still-running main turn.
+	if r.queuedPromptRPCIDs[numID] && numID != r.activePromptRPCID {
 		delete(r.queuedPromptRPCIDs, numID)
+		var (
+			found       bool
+			msgID       string
+			clientMsgID string
+			text        string
+		)
+		for i, ps := range r.pendingQueuedSends {
+			if ps.RPCID == numID {
+				found = true
+				clientMsgID = ps.ClientMsgID
+				text = ps.Text
+				r.pendingQueuedSends = slices.Delete(r.pendingQueuedSends, i, i+1)
+				break
+			}
+		}
+		if !found {
+			for id, item := range r.trackedQueue {
+				if item.RPCID == numID {
+					found = true
+					msgID = item.ID
+					clientMsgID = item.ClientMsgID
+					text = item.Text
+					delete(r.trackedQueue, id)
+					break
+				}
+			}
+		}
+		r.mu.Unlock()
+		if msg.Error != nil {
+			if found {
+				r.emit(func(m runtime.EventMeta) runtime.Event {
+					return runtime.QueueEvent{
+						EventMeta:   m,
+						MessageID:   msgID,
+						ClientMsgID: clientMsgID,
+						When:        runtime.WhenAfterTurn,
+						State:       runtime.QueueDiscarded,
+						Text:        text,
+					}
+				})
+			}
+			errMsg := msg.Error.Message
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				return runtime.NoticeEvent{
+					EventMeta:  m,
+					NoticeKind: "api_error",
+					IsError:    true,
+					Text:       errMsg,
+					APIError:   &runtime.APIError{Kind: classifyAPIErrorKind(msg.Error), Message: errMsg},
+				}
+			})
+		}
+		return
 	}
-	inTurn := r.inTurn
+
+	// ONLY the active prompt's exact RPC id may settle the running turn (H2b).
+	isActive := numID == r.activePromptRPCID && r.activePromptRPCID != 0
 	r.mu.Unlock()
 
-	if isActive || isQueued || (inTurn && looksLikePromptResult(msg)) {
+	if isActive {
 		if msg.Error != nil {
 			apiErr := &runtime.APIError{Kind: classifyAPIErrorKind(msg.Error), Message: msg.Error.Message}
 			r.settleTurn(runtime.TurnFailed, nil, apiErr)
@@ -1704,17 +1913,23 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 		_ = json.Unmarshal(msg.Result, &pr)
 		usage := r.flavor.ExtractPromptUsage(r, pr)
 		r.settleTurn(mapStopReason(pr.StopReason), usage, nil)
+		return
 	}
-}
 
-func looksLikePromptResult(msg rpcMessage) bool {
+	// Unrecognized RPC replies (e.g. late errors from timed-out Reconfigure or
+	// pre-Attach control RPCs) must NEVER settle an active turn; surface errors as notices.
 	if msg.Error != nil {
-		return true
+		errMsg := msg.Error.Message
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.NoticeEvent{
+				EventMeta:  m,
+				NoticeKind: "api_error",
+				IsError:    true,
+				Text:       errMsg,
+				APIError:   &runtime.APIError{Kind: classifyAPIErrorKind(msg.Error), Message: errMsg},
+			}
+		})
 	}
-	var pr struct {
-		StopReason string `json:"stopReason"`
-	}
-	return json.Unmarshal(msg.Result, &pr) == nil && pr.StopReason != ""
 }
 
 func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
@@ -1783,7 +1998,7 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 				AllowRejectMessage: false,
 			},
 		}
-		r.registerInteraction(pendingInteraction{
+		if r.registerInteraction(pendingInteraction{
 			ID:        ixID,
 			RPCID:     json.RawMessage(bytes.TrimSpace(msg.ID)),
 			Kind:      runtime.InteractionPermission,
@@ -1792,12 +2007,13 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 			SessionID: p.SessionID,
 			OptionIDs: optIDs,
 			Opened:    opened,
-		})
-		r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
-			ev := opened
-			ev.EventMeta = m
-			return ev
-		})
+		}) {
+			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+				ev := opened
+				ev.EventMeta = m
+				return ev
+			})
+		}
 
 	case "elicitation/create", "session/elicitation", "_session/elicitation":
 		var p elicitationCreateParams
@@ -1832,7 +2048,7 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 				RequestedSchema: p.RequestedSchema,
 			},
 		}
-		r.registerInteraction(pendingInteraction{
+		if r.registerInteraction(pendingInteraction{
 			ID:        ixID,
 			RPCID:     json.RawMessage(bytes.TrimSpace(msg.ID)),
 			Kind:      runtime.InteractionForm,
@@ -1840,12 +2056,13 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 			NativeKey: nativeKey,
 			SessionID: p.SessionID,
 			Opened:    opened,
-		})
-		r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
-			ev := opened
-			ev.EventMeta = m
-			return ev
-		})
+		}) {
+			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+				ev := opened
+				ev.EventMeta = m
+				return ev
+			})
+		}
 
 	default:
 		// Reply -32601 to any unsupported client request (e.g. fs/*, terminal/*) and emit RawEvent.
@@ -2450,8 +2667,12 @@ func (r *acpRunner) settleTurn(status runtime.TurnStatus, usage *runtime.TurnUsa
 	r.inTurn = false
 	r.turnExpectsRPC = false
 	r.activePromptRPCID = 0
+	if r.activeNativePromptID != "" {
+		r.lastSettledNativePromptID = r.activeNativePromptID
+	}
 	r.activeNativePromptID = ""
 	r.steerPromptRPCIDs = nil
+	r.pendingInterjects = nil
 
 	completedQueue := r.activeQueueItem
 	r.activeQueueItem = nil
@@ -2532,7 +2753,20 @@ func (r *acpRunner) settleTurn(status runtime.TurnStatus, usage *runtime.TurnUsa
 	}
 }
 
-func (r *acpRunner) handleExit(ep runtime.ExitPayload) {
+func (r *acpRunner) handleDetach() {
+	r.stopWatchdog()
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.SessionClosedEvent{
+			EventMeta: m,
+			Reason:    runtime.CloseDetached,
+		}
+	})
+}
+
+func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 	r.stopWatchdog()
 	r.flushThinking("")
 	r.flushText("")
@@ -2599,6 +2833,11 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload) {
 			}
 		})
 	}
+
+	// Emit the final CheckpointEvent covering the exit frame's Seq AFTER terminal
+	// settlement and IMMEDIATELY BEFORE SessionClosedEvent so RuntimeEnv can Ack
+	// the final frame to release the holder.
+	r.finishFrame(exitSeq, nil, false)
 
 	reason := runtime.CloseCrashed
 	switch {

@@ -33,8 +33,8 @@ func (f *agyFlavor) DefaultCommand() []string {
 func (f *agyFlavor) StaticCaps() runtime.Caps {
 	return runtime.Caps{
 		Resume:               true,
-		Import:               false, // pending Host.Exec for one-shot session/list
-		ReadNativeHistory:    false, // pending Host.Exec for one-shot session/load
+		Import:               true, // Host.Exec session/list + client-side cwd filter (A-ACP-8)
+		ReadNativeHistory:    true, // Host.Exec session/load
 		Fork:                 false,
 		ForkFromTurn:         false,
 		IdleRelease:          true,
@@ -140,10 +140,13 @@ func (f *agyFlavor) RefineCaps(base runtime.Caps, initRes initResult, sessRes se
 	}
 	sc := initRes.AgentCapabilities.sessionCaps()
 	if sc != nil {
+		caps.Import = sc.List != nil
 		caps.Resume = sc.Resume != nil || initRes.AgentCapabilities.canLoad()
+		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
+	} else {
+		caps.Import = false
+		caps.ReadNativeHistory = initRes.AgentCapabilities.canLoad()
 	}
-	caps.Import = false
-	caps.ReadNativeHistory = false
 	caps.Fork = false
 	caps.BackgroundTasks = false
 	caps.ScheduledWake = false
@@ -197,6 +200,14 @@ func (f *agyFlavor) PassiveModels(ctx context.Context, host runtime.Host, scope 
 	return models, nil
 }
 
+func (f *agyFlavor) ListSessions(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	return execSessionList(ctx, host, f, filter)
+}
+
+func (f *agyFlavor) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+	return execReadHistory(ctx, host, f, ref, historyID, afterCursor)
+}
+
 // FilterSessions filters sessions by Cwd client-side because agy 1.5.16 ignores
 // the cwd parameter in session/list (A-ACP-8).
 func (f *agyFlavor) FilterSessions(sessions []runtime.NativeSession, filter runtime.SessionFilter) []runtime.NativeSession {
@@ -234,21 +245,54 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 	}
 	r.rpcIDSeq++
 	rpcID := r.rpcIDSeq
-	r.steerPromptRPCIDs = append(r.steerPromptRPCIDs, rpcID)
+	adopted := false
+	if r.activePromptRPCID == 0 {
+		// Adopt RPC-less turns (e.g. idle output / schedule wake) so the steer prompt's
+		// RPC reply settles the turn cleanly instead of leaving the session stuck busy.
+		r.activePromptRPCID = rpcID
+		r.turnExpectsRPC = true
+		adopted = true
+	} else {
+		r.steerPromptRPCIDs = append(r.steerPromptRPCIDs, rpcID)
+	}
 	r.mu.Unlock()
+
+	rollback := func() {
+		if adopted {
+			r.mu.Lock()
+			if r.activePromptRPCID == rpcID {
+				r.activePromptRPCID = 0
+				r.turnExpectsRPC = false
+			}
+			r.mu.Unlock()
+		} else {
+			r.removeSteerRPCID(rpcID)
+		}
+	}
 
 	raw, err := marshalRequest(rpcID, "session/prompt", map[string]any{
 		"sessionId": r.nativeSessionID(),
 		"prompt":    blocks,
 	})
 	if err != nil {
-		r.removeSteerRPCID(rpcID)
+		rollback()
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, raw); err != nil {
-		r.removeSteerRPCID(rpcID)
+		rollback()
 		return nil, err
 	}
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.MessageEvent{
+			EventMeta:    m,
+			Role:         runtime.RoleUser,
+			Text:         in.Text,
+			Attachments:  in.Attachments,
+			ClientMsgID:  in.ClientMsgID,
+			Interjection: true,
+		}
+	})
+	r.resetWatchdog()
 	return &runtime.SendResult{
 		MessageID:   in.ClientMsgID,
 		Disposition: runtime.DispositionSteered,

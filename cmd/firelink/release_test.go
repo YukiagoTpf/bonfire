@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,5 +63,22 @@ func TestReleaseChecksTheSignature(t *testing.T) {
 	}
 	if rel := latestHolder(); rel == nil || rel.Build != 21 || rel.SumsSig == nil {
 		t.Fatalf("published holder %+v", rel)
+	}
+
+	// An install.sh from before holder distribution downloads only the
+	// bonfire builds: they are published, the holder stays where it was.
+	withoutHolder := t.TempDir()
+	disttest.WriteDist(t, withoutHolder, disttest.Key(t), 22, files)
+	if err := os.Remove(filepath.Join(withoutHolder, "holder-linux-amd64")); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseCmd([]string{"-config", cfg, withoutHolder}); err != nil {
+		t.Fatalf("a dist without its holder: %v", err)
+	}
+	if rel := latest(); rel == nil || rel.Build != 22 {
+		t.Fatalf("published %+v", rel)
+	}
+	if rel := latestHolder(); rel == nil || rel.Build != 21 {
+		t.Fatalf("holder %+v", rel)
 	}
 }

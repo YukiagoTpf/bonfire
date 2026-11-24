@@ -63,9 +63,11 @@ func Read(dir string) (*Manifest, []Build, error) {
 
 // Open checks a dist directory: SHA256SUMS.sig against the release keys
 // this build trusts (docs/deploy.md §8), then the files SHA256SUMS lists.
-// dist.json and every bonfire and holder build it lists must be there; the rest
-// (the hub for each architecture, its unit and config example) are checked
-// when they are. With allowUnsigned, a missing or bad signature leaves
+// dist.json and every bonfire build it lists must be there; the rest (the
+// holder builds, the hub for each architecture, its unit and config
+// example) are checked when they are. Holders lists only the holder builds
+// that are there: an install.sh from before holder distribution does not
+// download them. With allowUnsigned, a missing or bad signature leaves
 // Sig nil instead of failing: for development only.
 func Open(dir string, allowUnsigned bool) (*Dir, error) {
 	sums, err := os.ReadFile(filepath.Join(dir, SumsFile))
@@ -102,7 +104,10 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 		if strings.HasPrefix(p, "bonfire-") && !strings.HasPrefix(p, "bonfire-holder-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
 			d.Builds = append(d.Builds, Build{Platform: p, Path: filepath.Join(dir, name)})
 		} else if strings.HasPrefix(p, "holder-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
-			d.Holders = append(d.Holders, Build{Platform: p, Path: filepath.Join(dir, name)})
+			path := filepath.Join(dir, name)
+			if _, err := os.Stat(path); err == nil {
+				d.Holders = append(d.Holders, Build{Platform: p, Path: path})
+			}
 		}
 	}
 	if len(d.Builds) == 0 {
@@ -112,7 +117,7 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 }
 
 // checkFiles parses SHA256SUMS and checks the files it lists against it.
-// Unless every file must be there, only dist.json, bonfire, and holder builds
+// Unless every file must be there, only dist.json and the bonfire builds
 // must.
 func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) {
 	all, err := ParseSums(sums)
@@ -125,8 +130,8 @@ func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) 
 			switch {
 			case every:
 				return nil, fmt.Errorf("%s is missing", name)
-			case name == "dist.json" || strings.HasPrefix(name, "bonfire-") || strings.HasPrefix(name, "holder-"):
-				return nil, fmt.Errorf("%s is missing; download every bonfire and holder build SHA256SUMS lists, and dist.json", name)
+			case name == "dist.json" || strings.HasPrefix(name, "bonfire-"):
+				return nil, fmt.Errorf("%s is missing; download every bonfire build SHA256SUMS lists, and dist.json", name)
 			}
 			continue
 		}

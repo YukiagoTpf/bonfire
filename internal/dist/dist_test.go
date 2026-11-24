@@ -47,6 +47,24 @@ func TestRead(t *testing.T) {
 		t.Fatalf("holders %+v: %v", d, err)
 	}
 
+	// Holder builds are optional, like the hubs: an install.sh from before
+	// holder distribution does not download them.
+	os.Remove(filepath.Join(dir, "holder-windows-amd64.exe"))
+	d, err = dist.Open(dir, false)
+	if err != nil || len(d.Holders) != 1 || d.Holders[0].Platform != "holder-darwin-arm64" {
+		t.Fatalf("without a holder: %+v, %v", d, err)
+	}
+	os.Remove(filepath.Join(dir, "holder-darwin-arm64"))
+	if d, err = dist.Open(dir, false); err != nil || len(d.Holders) != 0 || len(d.Builds) != 2 {
+		t.Fatalf("without holders: %+v, %v", d, err)
+	}
+	// But one that is there must match.
+	os.WriteFile(filepath.Join(dir, "holder-darwin-arm64"), []byte("tampered"), 0o755)
+	if _, err := dist.Open(dir, false); err == nil || !strings.Contains(err.Error(), "holder-darwin-arm64 does not match") {
+		t.Fatalf("a changed holder: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "holder-darwin-arm64"), []byte("holder"), 0o755)
+
 	// The hub for the other architecture is not needed to publish.
 	os.Remove(filepath.Join(dir, "firelink-linux-arm64"))
 	if _, _, err := dist.Read(dir); err != nil {

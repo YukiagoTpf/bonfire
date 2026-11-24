@@ -405,7 +405,7 @@ bonfire                 # 不带参数：列出全部命令
   sudo -u firelink firelink release /tmp/<版本>   # hub 那台机器上
   ```
 
-- `firelink release` 先验 `SHA256SUMS.sig`，没有或不对就拒绝；再按 `SHA256SUMS` 核对文件，bonfire、holder 各平台的和 `dist.json` 要全。holder 在 dist 里的名字是 `holder-<系统>-<架构>`（Windows 带 `.exe`）。运行着的 hub 不用重启。
+- `firelink release` 先验 `SHA256SUMS.sig`，没有或不对就拒绝；再按 `SHA256SUMS` 核对文件，bonfire 各平台的和 `dist.json` 要全。holder 在 dist 里的名字是 `holder-<系统>-<架构>`（Windows 带 `.exe`），有就核对、发布，缺了不拦（还不认识 holder 的旧 install.sh 不下载它们），这次只是不发 holder。运行着的 hub 不用重启。
   - 没签名的（比如开发时没有钥匙）：`firelink release -unsigned`，打一句警告后发上去。新的 daemon 不会换成它（第 8 节）。
 - 也可以用 owner 的命令行客户端经网络发：`bonfire release dist dist/<版本>`。同样要签名，hub 也验，没有 `-unsigned`。这要 hub 配置里写了 `[releases]` 下的 `bonfire_uploads = true`，默认关着：电脑直接运行 hub 发的程序，开了以后丢一台 owner 手机就等于能给所有电脑换程序（`architecture.md` 第 13.5 节）。
 - daemon 只换签过名的版本：签名对得上编进程序的公钥，下载的程序也和签过名的 `SHA256SUMS` 对得上。不满足就不换，`bonfire update` 会说为什么。hub 是 2026-11-06 以前的 firelink 时给不出签名，新 daemon 不更新：先升 hub，再发版（第 8.4 节）。
@@ -647,7 +647,7 @@ sudo -u firelink firelink release .
 - 在 hub 上看每台电脑的版本：`sudo journalctl -u firelink --since "-1h" | grep "machine connected"`。
 - 不想让某台电脑自己更新：在它的 `~/.bonfire/config.toml` 里写 `auto_update = false`，这时只能在那台电脑上手动运行 `bonfire update`。
 - 新版改了后台服务的配置时，发布说明里会写，要在电脑上再运行一次 `bonfire install`。先设好 `NO_PROXY` 这些环境变量（第 2 节）。
-- `firelink release` 先验签，再核对 `SHA256SUMS` 里列的文件：bonfire、holder 各平台的和 `dist.json` 都要下；另一个架构的 firelink 可以不下。
+- `firelink release` 先验签，再核对 `SHA256SUMS` 里列的文件：bonfire 各平台的和 `dist.json` 都要下；holder 要发就一起下，另一个架构的 firelink 可以不下。
 - 电脑上 2026-11-06 以前的 bonfire 不验签，照样换成签过名的新版；hub 要先升，新版的 bonfire 才拿得到签名（第 8.4 节）。
 - 这个 hub 默认不让手机和别的设备经网络发布 bonfire（`releases.bonfire_uploads` 关着），只能在 hub 本机 `firelink release`，保持这样就好。
 - 2026-11-02 以前装的 bonfire 还没有自动更新：要按第 6.3 节手动装一次新版，以后就不用了。

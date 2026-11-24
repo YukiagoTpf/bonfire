@@ -39,6 +39,7 @@ type Store struct {
 	notify           chan struct{}
 	readOnly         bool
 	writeRecord      func(*os.File, []byte) (int, error)
+	syncFile         func(*os.File) error
 	renameFile       func(string, string) error
 }
 
@@ -61,6 +62,7 @@ func OpenNew(path string, compactThreshold int64) (*Store, error) {
 		compactThreshold: compactThreshold,
 		notify:           make(chan struct{}, 1),
 		writeRecord:      func(file *os.File, data []byte) (int, error) { return file.Write(data) },
+		syncFile:         func(file *os.File) error { return file.Sync() },
 		renameFile:       renameSpoolFile,
 	}, nil
 }
@@ -93,6 +95,7 @@ func OpenExisting(path string) (*Store, error) {
 		writeRecord: func(*os.File, []byte) (int, error) {
 			return 0, errors.New("holder spool is read-only")
 		},
+		syncFile:   func(file *os.File) error { return file.Sync() },
 		renameFile: renameSpoolFile,
 	}, nil
 }
@@ -221,7 +224,7 @@ func (s *Store) Ack(seq uint64) error {
 		s.retryCompactionLocked()
 		return nil
 	}
-	if err := s.file.Sync(); err != nil {
+	if err := s.syncFile(s.file); err != nil {
 		return err
 	}
 	previousAck := s.ackedSeq
@@ -314,7 +317,7 @@ func (s *Store) Close() error {
 	}
 	var syncErr error
 	if !s.readOnly {
-		syncErr = s.file.Sync()
+		syncErr = s.syncFile(s.file)
 	}
 	err := s.file.Close()
 	s.file = nil

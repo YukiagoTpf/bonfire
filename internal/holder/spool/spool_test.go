@@ -110,6 +110,37 @@ func TestAppendFailureRollsBackBytesAndSequence(t *testing.T) {
 	}
 }
 
+func TestAppendDefersSyncUntilAck(t *testing.T) {
+	store, err := OpenNew(filepath.Join(t.TempDir(), "records.log"), DefaultCompactThreshold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var syncs int
+	store.syncFile = func(*os.File) error {
+		syncs++
+		return nil
+	}
+	record, err := store.Append(protocol.Record{Stream: "stdout", Data: []byte("batched")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 0 {
+		t.Fatalf("append issued %d syncs, want 0", syncs)
+	}
+	if err := store.Ack(record.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 1 {
+		t.Fatalf("ack issued %d total syncs, want 1", syncs)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 2 {
+		t.Fatalf("close issued %d total syncs, want 2", syncs)
+	}
+}
+
 func TestAckSurvivesCompactionFailureAndRetries(t *testing.T) {
 	store, err := OpenNew(filepath.Join(t.TempDir(), "records.log"), 1)
 	if err != nil {

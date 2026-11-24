@@ -1,0 +1,806 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+// stateVersion is the schema version of sessState inside RunnerState.AdapterState.
+const stateVersion = 1
+
+// eventBuffer is the size of Runner.Events() (contract rule 6).
+const eventBuffer = 256
+
+// sessState is everything a runner knows about its session. It is serialized whole into
+// RunnerState.AdapterState, so a daemon restart can Attach without losing a turn, an
+// open card, a queued message, or a background task.
+type sessState struct {
+	V        int                `json:"v"`
+	EventSeq uint64             `json:"event_seq"`
+	ReqSeq   uint64             `json:"req_seq"`
+	Ref      runtime.SessionRef `json:"ref"`
+	Caps     runtime.Caps       `json:"caps"`
+	Version  string             `json:"version,omitempty"`
+
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	AllowBypass    bool   `json:"allow_bypass,omitempty"`
+	Checkpointing  bool   `json:"checkpointing,omitempty"`
+	CapsChecked    bool   `json:"caps_checked,omitempty"`
+
+	McpSig      string            `json:"mcp_sig,omitempty"`
+	CommandsSig string            `json:"commands_sig,omitempty"`
+	Models      []runtime.Model   `json:"models,omitempty"`
+	Resolved    []string          `json:"resolved,omitempty"`
+	Commands    []runtime.Command `json:"commands,omitempty"`
+	CommandDesc map[string]string `json:"command_desc,omitempty"`
+
+	Turn        *turnState            `json:"turn,omitempty"`
+	AutoPending bool                  `json:"auto_pending,omitempty"`
+	AutoSeq     uint64                `json:"auto_seq,omitempty"`
+	WakeTaskID  string                `json:"wake_task_id,omitempty"`
+	WakeSummary string                `json:"wake_summary,omitempty"`
+	Sent        map[string]*sentMsg   `json:"sent,omitempty"`
+	SentOrder   []string              `json:"sent_order,omitempty"`
+	Tools       map[string]*openTool  `json:"tools,omitempty"`
+	Pending     map[string]*pendingIx `json:"pending,omitempty"`
+	Tasks       map[string]*taskState `json:"tasks,omitempty"`
+	TaskOrder   []string              `json:"task_order,omitempty"`
+	Blocks      map[string]int        `json:"blocks,omitempty"`
+
+	ContextTokens uint64  `json:"context_tokens,omitempty"`
+	ContextWindow uint64  `json:"context_window,omitempty"`
+	CostTotal     float64 `json:"cost_total,omitempty"`
+	Crons         int     `json:"crons,omitempty"`
+
+	PendingForkFile string `json:"pending_fork_file,omitempty"`
+	StdoutTail      string `json:"stdout_tail,omitempty"`
+}
+
+type turnState struct {
+	ID                 string              `json:"id"`
+	Opener             string              `json:"opener,omitempty"`
+	Started            bool                `json:"started"`
+	Trigger            runtime.TurnTrigger `json:"trigger,omitempty"`
+	InterruptRequested bool                `json:"interrupt_requested,omitempty"`
+	CLISeen            bool                `json:"cli_seen,omitempty"`
+}
+
+// sentMsg is a user message the runner wrote to the CLI and has not seen settle yet.
+type sentMsg struct {
+	UUID        string               `json:"uuid"`
+	ClientMsgID string               `json:"client_msg_id,omitempty"`
+	When        runtime.TurnWhen     `json:"when"`
+	Text        string               `json:"text,omitempty"`
+	Attachments []runtime.Attachment `json:"attachments,omitempty"`
+	FromTeam    bool                 `json:"from_team,omitempty"`
+	Trigger     runtime.TurnTrigger  `json:"trigger,omitempty"`
+	State       string               `json:"state"` // sent | queued | started
+}
+
+type openTool struct {
+	Name   string `json:"name"`
+	Parent string `json:"parent,omitempty"`
+}
+
+type taskState struct {
+	Task     runtime.BackgroundTask `json:"task"`
+	TaskType string                 `json:"task_type,omitempty"`
+	Shown    bool                   `json:"shown,omitempty"`
+	Running  bool                   `json:"running"`
+}
+
+// runner implements runtime.Runner for one Claude Code process.
+type runner struct {
+	ad       *Adapter
+	host     runtime.Host
+	tr       runtime.Transport
+	holderID string
+	launcher runtime.LauncherConfig
+	cwd      string
+	options  runtime.SessionOptions
+
+	events chan runtime.Event
+	exited chan struct{}
+
+	// emitMu serializes event production so channel order equals EventMeta.Seq order.
+	// Lock order: emitMu, then mu.
+	emitMu       sync.Mutex
+	eventsClosed bool
+
+	mu        sync.Mutex
+	s         sessState
+	lastSeq   uint64
+	waiters   map[string]chan controlResponseBody
+	turnEnded chan struct{} // closed when the current turn settles
+	stderr    []byte
+	exitInfo  *runtime.ExitPayload
+	closing   bool
+	forced    bool
+	detached  bool
+}
+
+func newRunner(ad *Adapter, host runtime.Host, tr runtime.Transport, holderID string, st runtime.RunnerState, s sessState) *runner {
+	if s.Sent == nil {
+		s.Sent = map[string]*sentMsg{}
+	}
+	if s.Tools == nil {
+		s.Tools = map[string]*openTool{}
+	}
+	if s.Pending == nil {
+		s.Pending = map[string]*pendingIx{}
+	}
+	if s.Tasks == nil {
+		s.Tasks = map[string]*taskState{}
+	}
+	if s.Blocks == nil {
+		s.Blocks = map[string]int{}
+	}
+	s.V = stateVersion
+	return &runner{
+		ad:        ad,
+		host:      host,
+		tr:        tr,
+		holderID:  holderID,
+		launcher:  st.Launcher,
+		cwd:       st.Cwd,
+		options:   st.Options,
+		events:    make(chan runtime.Event, eventBuffer),
+		exited:    make(chan struct{}),
+		s:         s,
+		lastSeq:   st.LastSeq,
+		waiters:   map[string]chan controlResponseBody{},
+		turnEnded: make(chan struct{}),
+	}
+}
+
+func (r *runner) start() { go r.readLoop() }
+
+// --- runtime.Runner: identity and state ---
+
+func (r *runner) Ref() runtime.SessionRef {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.s.Ref
+}
+
+func (r *runner) HolderID() string { return r.holderID }
+
+func (r *runner) Caps() runtime.Caps {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.s.Caps
+}
+
+func (r *runner) Events() <-chan runtime.Event { return r.events }
+
+func (r *runner) State() runtime.RunnerState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	raw, _ := json.Marshal(r.s)
+	opts := r.options
+	opts.Model = firstNonEmpty(r.s.Model, opts.Model)
+	opts.Effort = firstNonEmpty(r.s.Effort, opts.Effort)
+	opts.PermissionMode = firstNonEmpty(r.s.PermissionMode, opts.PermissionMode)
+	st := runtime.RunnerState{
+		Version:      stateVersion,
+		Ref:          r.s.Ref,
+		HolderID:     r.holderID,
+		LastSeq:      r.lastSeq,
+		Launcher:     r.launcher,
+		Cwd:          r.cwd,
+		Options:      opts,
+		HistoryID:    r.s.Ref.NativeID,
+		AdapterState: raw,
+	}
+	if r.s.Turn != nil {
+		st.ActiveTurnID = r.s.Turn.ID
+	}
+	return st
+}
+
+// --- event production ---
+
+// meta assigns the next event sequence number. Caller holds mu.
+func (r *runner) meta(at time.Time, parent string) runtime.EventMeta {
+	r.s.EventSeq++
+	m := runtime.EventMeta{Seq: r.s.EventSeq, At: at, ParentToolUseID: parent}
+	if r.s.Turn != nil && r.s.Turn.Started {
+		m.TurnID = r.s.Turn.ID
+	}
+	return m
+}
+
+// produce runs fn under both locks and delivers the events it returns in order.
+func (r *runner) produce(fn func() []runtime.Event) {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+	r.mu.Lock()
+	evs := fn()
+	r.mu.Unlock()
+	r.deliver(evs)
+}
+
+// deliver sends events in order. Caller holds emitMu. Streaming deltas are dropped when
+// the consumer has fallen 256 events behind; every other event waits (contract rule 6).
+func (r *runner) deliver(evs []runtime.Event) {
+	if r.eventsClosed {
+		return
+	}
+	for _, ev := range evs {
+		switch ev.(type) {
+		case runtime.TextDeltaEvent, runtime.ThinkingDeltaEvent, runtime.ToolOutputDeltaEvent:
+			select {
+			case r.events <- ev:
+			default:
+			}
+		default:
+			r.events <- ev
+		}
+	}
+}
+
+func (r *runner) closeEvents() {
+	if !r.eventsClosed {
+		r.eventsClosed = true
+		close(r.events)
+	}
+}
+
+// --- control requests (adapter -> CLI) ---
+
+var errExited = errors.New("claude: process exited")
+
+// control sends a control_request and waits for its control_response.
+func (r *runner) control(ctx context.Context, req map[string]any) (json.RawMessage, error) {
+	r.mu.Lock()
+	if r.exitInfo != nil {
+		r.mu.Unlock()
+		return nil, runtime.ErrSessionClosed
+	}
+	r.s.ReqSeq++
+	id := fmt.Sprintf("req-%d", r.s.ReqSeq)
+	ch := make(chan controlResponseBody, 1)
+	r.waiters[id] = ch
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.waiters, id)
+		r.mu.Unlock()
+	}()
+	if err := r.tr.Write(ctx, controlRequestLine(id, req)); err != nil {
+		return nil, err
+	}
+	select {
+	case resp := <-ch:
+		if resp.Subtype == "error" {
+			return nil, &controlError{Subtype: fmt.Sprint(req["subtype"]), Message: resp.Error, Code: resp.ErrorCode}
+		}
+		return resp.Response, nil
+	case <-r.exited:
+		return nil, errExited
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type controlError struct {
+	Subtype string
+	Message string
+	Code    string
+}
+
+func (e *controlError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("claude %s: %s (%s)", e.Subtype, e.Message, e.Code)
+	}
+	return fmt.Sprintf("claude %s: %s", e.Subtype, e.Message)
+}
+
+// write sends one raw line to the CLI.
+func (r *runner) write(ctx context.Context, b []byte) error {
+	r.mu.Lock()
+	gone := r.exitInfo != nil
+	r.mu.Unlock()
+	if gone {
+		return runtime.ErrSessionClosed
+	}
+	return r.tr.Write(ctx, b)
+}
+
+// --- turn input ---
+
+func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
+	when := in.EffectiveWhen()
+	caps := r.Caps()
+	if !caps.SupportsWhen(when) {
+		return nil, runtime.ErrUnsupported
+	}
+	if len(in.Attachments) > 0 && when == runtime.WhenSteer && !caps.SteerWithAttachments {
+		return nil, runtime.ErrUnsupported
+	}
+	content, err := r.content(in)
+	if err != nil {
+		return nil, err
+	}
+	return r.sendContent(ctx, in, when, content, "")
+}
+
+// sendContent registers and writes one user message. trigger overrides the turn trigger
+// for runner-originated turns (compaction).
+func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when runtime.TurnWhen, content any, trigger runtime.TurnTrigger) (*runtime.SendResult, error) {
+	r.mu.Lock()
+	if r.exitInfo != nil {
+		r.mu.Unlock()
+		return nil, runtime.ErrSessionClosed
+	}
+	busy := r.busyLocked()
+	slash := strings.HasPrefix(strings.TrimSpace(in.Text), "/") && len(in.Attachments) == 0
+	disp := runtime.DispositionStarted
+	priority := ""
+	switch {
+	case when == runtime.WhenNowIfIdle && busy:
+		r.mu.Unlock()
+		return nil, runtime.ErrTurnBusy
+	case when == runtime.WhenSteer && !busy:
+		r.mu.Unlock()
+		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
+	case when == runtime.WhenSteer && slash:
+		// A string starting with "/" is never read at a tool boundary: the CLI holds it for
+		// a turn of its own, so it is honestly a queued message.
+		when, disp = runtime.WhenAfterTurn, runtime.DispositionQueued
+	case when == runtime.WhenSteer:
+		disp = runtime.DispositionSteered // no priority: read at the next tool boundary
+	case when == runtime.WhenAfterTurn && !busy:
+		when = runtime.WhenNowIfIdle
+	case when == runtime.WhenAfterTurn:
+		disp, priority = runtime.DispositionQueued, "later"
+	}
+	uuid := r.ad.newID()
+	m := &sentMsg{
+		UUID: uuid, ClientMsgID: in.ClientMsgID, When: when, Text: in.Text,
+		Attachments: in.Attachments, FromTeam: in.FromTeam, Trigger: trigger, State: "sent",
+	}
+	r.s.Sent[uuid] = m
+	r.s.SentOrder = append(r.s.SentOrder, uuid)
+	if when == runtime.WhenNowIfIdle {
+		r.s.Turn = &turnState{ID: uuid, Opener: uuid}
+		r.turnEnded = make(chan struct{})
+	}
+	r.mu.Unlock()
+
+	if err := r.tr.Write(ctx, userLine(uuid, content, priority)); err != nil {
+		r.mu.Lock()
+		delete(r.s.Sent, uuid)
+		r.s.SentOrder = slices.DeleteFunc(r.s.SentOrder, func(s string) bool { return s == uuid })
+		if r.s.Turn != nil && r.s.Turn.Opener == uuid && !r.s.Turn.Started {
+			r.s.Turn = nil
+		}
+		r.mu.Unlock()
+		return nil, err
+	}
+	return &runtime.SendResult{MessageID: uuid, Disposition: disp}, nil
+}
+
+// busyLocked reports whether a new turn cannot start right now: a turn runs or is
+// opening, the CLI is about to open one for queued input, or an autonomous turn began.
+func (r *runner) busyLocked() bool {
+	if r.s.Turn != nil || r.s.AutoPending {
+		return true
+	}
+	for _, m := range r.s.Sent {
+		if m.State == "queued" || m.State == "sent" {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
+	caps := r.Caps()
+	switch req.Kind {
+	case runtime.QueueWithdraw:
+		if !caps.WithdrawQueued {
+			return nil, runtime.ErrUnsupported
+		}
+	case runtime.QueueClear:
+		if !caps.ClearQueue {
+			return nil, runtime.ErrUnsupported
+		}
+	case runtime.QueueSendNow:
+		if !caps.QueueSendNow {
+			return nil, runtime.ErrUnsupported
+		}
+	default:
+		return nil, runtime.ErrUnsupported
+	}
+	r.mu.Lock()
+	var target *sentMsg
+	if m, ok := r.s.Sent[req.MessageID]; ok && req.MessageID != "" {
+		target = m
+	} else {
+		var queued []*sentMsg
+		for _, id := range r.s.SentOrder {
+			if m := r.s.Sent[id]; m != nil && m.When != runtime.WhenNowIfIdle && m.State != "started" {
+				queued = append(queued, m)
+			}
+		}
+		for i, m := range queued {
+			if (req.Text != "" && m.Text == req.Text) || (req.Text == "" && uint32(i) == req.Index) {
+				target = m
+				break
+			}
+		}
+	}
+	if target == nil || target.State == "started" {
+		r.mu.Unlock()
+		return nil, runtime.ErrNotFound
+	}
+	uuid, text := target.UUID, target.Text
+	r.mu.Unlock()
+	raw, err := r.control(ctx, map[string]any{"subtype": "cancel_async_message", "message_uuid": uuid})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	_ = json.Unmarshal(raw, &resp)
+	if !resp.Cancelled {
+		return nil, fmt.Errorf("claude: message already taken by the agent: %w", runtime.ErrNotFound)
+	}
+	return &runtime.QueueActionResult{WithdrawnText: text}, nil
+}
+
+// interruptWait bounds how long Interrupt waits for the turn's result after the CLI
+// acknowledges the interrupt.
+var interruptWait = 10 * time.Second
+
+func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
+	if !r.Caps().Interrupt {
+		return nil, runtime.ErrUnsupported
+	}
+	r.mu.Lock()
+	turn := r.s.Turn
+	if turn == nil && !r.s.AutoPending {
+		r.mu.Unlock()
+		return nil, runtime.ErrNoActiveTurn
+	}
+	opener := ""
+	if turn != nil {
+		turn.InterruptRequested = true
+		if m := r.s.Sent[turn.Opener]; m != nil && m.State != "started" {
+			opener = m.UUID
+		}
+	}
+	ended := r.turnEnded
+	r.mu.Unlock()
+
+	// A turn whose opening message the CLI has not begun reading is withdrawn instead:
+	// a plain interrupt would leave it queued and it would run afterwards.
+	if opener != "" {
+		raw, err := r.control(ctx, map[string]any{"subtype": "cancel_async_message", "message_uuid": opener})
+		if err != nil {
+			return nil, err
+		}
+		var c struct {
+			Cancelled bool `json:"cancelled"`
+		}
+		_ = json.Unmarshal(raw, &c)
+		if c.Cancelled {
+			return &runtime.InterruptResult{Unconfirmed: !waitClosed(ctx, ended, interruptWait)}, nil
+		}
+	}
+	raw, err := r.control(ctx, map[string]any{"subtype": "interrupt"})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		StillQueued []string `json:"still_queued"`
+	}
+	_ = json.Unmarshal(raw, &resp)
+	res := &runtime.InterruptResult{StillQueued: resp.StillQueued}
+	res.Unconfirmed = !waitClosed(ctx, ended, interruptWait)
+	return res, nil
+}
+
+func waitClosed(ctx context.Context, ch <-chan struct{}, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// --- settings ---
+
+var claudeAliases = []string{"default", "best", "sonnet", "opus", "haiku", "fable", "opusplan", "sonnet[1m]", "opus[1m]", "haiku[1m]", "fable[1m]"}
+
+func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (*runtime.ReconfigureResult, error) {
+	caps := r.Caps()
+	if opts.SandboxMode != "" || opts.ServiceTier != "" {
+		return nil, runtime.ErrUnsupported
+	}
+	if (opts.Model != "" && !caps.LiveModelSwitch) || (opts.Effort != "" && !caps.LiveEffortSwitch) || (opts.PermissionMode != "" && !caps.LivePermissionSwitch) {
+		return nil, runtime.ErrUnsupported
+	}
+	r.mu.Lock()
+	models, resolved, current := r.s.Models, r.s.Resolved, r.s.Model
+	allowBypass := r.s.AllowBypass
+	r.mu.Unlock()
+	// The CLI accepts any string for set_model (2.1.325), so the name is checked here.
+	if opts.Model != "" && !knownModel(models, resolved, opts.Model) {
+		return nil, fmt.Errorf("claude: unknown model %q: %w", opts.Model, runtime.ErrInvalidOption)
+	}
+	if opts.Effort != "" && !slices.Contains(effortsFor(models, opts.Model, current), opts.Effort) {
+		return nil, fmt.Errorf("claude: unknown effort %q: %w", opts.Effort, runtime.ErrInvalidOption)
+	}
+	if opts.PermissionMode != "" && !slices.Contains(caps.PermissionModes, opts.PermissionMode) {
+		return nil, fmt.Errorf("claude: unknown permission mode %q: %w", opts.PermissionMode, runtime.ErrInvalidOption)
+	}
+	res := &runtime.ReconfigureResult{}
+	if opts.PermissionMode == "bypassPermissions" && !allowBypass {
+		// bypassPermissions is refused unless the process was launched allowing it.
+		res.RequiresRestart = true
+		res.Applied.PermissionMode = opts.PermissionMode
+		opts.PermissionMode = ""
+	}
+	if opts.Model != "" {
+		raw, err := r.control(ctx, map[string]any{"subtype": "set_model", "model": opts.Model})
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(raw, &resp)
+		res.Applied.Model = firstNonEmpty(resp.Model, opts.Model)
+	}
+	if opts.Effort != "" {
+		if _, err := r.control(ctx, map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"effortLevel": opts.Effort}}); err != nil {
+			return nil, err
+		}
+		res.Applied.Effort = opts.Effort
+	}
+	if opts.PermissionMode != "" {
+		_, err := r.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": opts.PermissionMode})
+		var ce *controlError
+		switch {
+		case errors.As(err, &ce) && ce.Code == "bypass_not_launched":
+			res.RequiresRestart = true
+			res.Applied.PermissionMode = opts.PermissionMode
+		case err != nil:
+			return nil, err
+		default:
+			res.Applied.PermissionMode = opts.PermissionMode
+		}
+	}
+	r.produce(func() []runtime.Event {
+		ev := runtime.SessionMetaEvent{}
+		changed := false
+		if res.Applied.Model != "" && res.Applied.Model != r.s.Model {
+			r.s.Model, ev.Model, changed = res.Applied.Model, res.Applied.Model, true
+		}
+		if res.Applied.Effort != "" && res.Applied.Effort != r.s.Effort {
+			r.s.Effort, ev.Effort, changed = res.Applied.Effort, res.Applied.Effort, true
+		}
+		if !res.RequiresRestart && res.Applied.PermissionMode != "" && res.Applied.PermissionMode != r.s.PermissionMode {
+			r.s.PermissionMode, ev.PermissionMode, changed = res.Applied.PermissionMode, res.Applied.PermissionMode, true
+		}
+		if !changed {
+			return nil
+		}
+		ev.EventMeta = r.meta(r.host.Now(), "")
+		return []runtime.Event{ev}
+	})
+	return res, nil
+}
+
+func knownModel(models []runtime.Model, resolved []string, name string) bool {
+	if slices.Contains(claudeAliases, strings.ToLower(name)) {
+		return true
+	}
+	trim := func(s string) string { return strings.ToLower(strings.TrimSuffix(s, "[1m]")) }
+	for _, m := range models {
+		if trim(m.ID) == trim(name) {
+			return true
+		}
+	}
+	for _, rn := range resolved {
+		if trim(rn) == trim(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// effortsFor lists the effort levels of the named model (or the current one).
+func effortsFor(models []runtime.Model, name, current string) []string {
+	want := strings.ToLower(firstNonEmpty(name, current))
+	for _, m := range models {
+		if strings.ToLower(m.ID) == want && len(m.Efforts) > 0 {
+			return m.Efforts
+		}
+	}
+	for _, m := range models {
+		if m.ID == "default" && len(m.Efforts) > 0 {
+			return m.Efforts
+		}
+	}
+	return []string{"low", "medium", "high", "xhigh", "max"}
+}
+
+func (r *runner) Models(context.Context) ([]runtime.Model, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := slices.Clone(r.s.Models)
+	for i := range out {
+		out[i].Current = r.s.Model != "" && strings.EqualFold(out[i].ID, r.s.Model)
+	}
+	return out, nil
+}
+
+func (r *runner) Commands(context.Context) ([]runtime.Command, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.s.Commands), nil
+}
+
+// --- context and history ---
+
+func (r *runner) Compact(ctx context.Context, instructions string) error {
+	if !r.Caps().Compact {
+		return runtime.ErrUnsupported
+	}
+	text := strings.TrimSpace("/compact " + instructions)
+	_, err := r.sendContent(ctx, runtime.TurnInput{Text: text}, runtime.WhenNowIfIdle, text, runtime.TriggerCompaction)
+	return err
+}
+
+func (r *runner) SideQuestion(ctx context.Context, req runtime.SideQuestionReq) (*runtime.SideQuestionResult, error) {
+	if !r.Caps().SideQuestion {
+		return nil, runtime.ErrUnsupported
+	}
+	body := map[string]any{"subtype": "side_question", "question": req.Question}
+	if len(req.History) > 0 {
+		h := make([]map[string]string, 0, len(req.History))
+		for _, qa := range req.History {
+			h = append(h, map[string]string{"question": qa.Question, "response": qa.Response})
+		}
+		body["history"] = h
+	}
+	raw, err := r.control(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Response  string `json:"response"`
+		Synthetic bool   `json:"synthetic"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("claude side_question: %w", err)
+	}
+	return &runtime.SideQuestionResult{Answer: resp.Response, Synthetic: resp.Synthetic}, nil
+}
+
+// --- background work ---
+
+func (r *runner) BackgroundTasks(context.Context) ([]runtime.BackgroundTask, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []runtime.BackgroundTask
+	for _, id := range r.s.TaskOrder {
+		if t := r.s.Tasks[id]; t != nil && t.Running && t.Shown {
+			out = append(out, t.Task)
+		}
+	}
+	return out, nil
+}
+
+func (r *runner) StopTask(ctx context.Context, req runtime.StopTaskReq) error {
+	caps := r.Caps()
+	if req.All {
+		if !caps.StopAllTasks {
+			return runtime.ErrUnsupported
+		}
+	} else if !caps.StopSingleTask {
+		return runtime.ErrUnsupported
+	}
+	id := req.TaskID
+	if id == "" && req.ToolUseID != "" {
+		r.mu.Lock()
+		for tid, t := range r.s.Tasks {
+			if t.Task.ToolUseID == req.ToolUseID {
+				id = tid
+			}
+		}
+		r.mu.Unlock()
+	}
+	if id == "" {
+		return runtime.ErrNotFound
+	}
+	_, err := r.control(ctx, map[string]any{"subtype": "stop_task", "task_id": id})
+	return err
+}
+
+func (r *runner) CanIdleRelease() (bool, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.exitInfo != nil:
+		return true, ""
+	case r.s.Turn != nil || r.s.AutoPending:
+		return false, "active turn"
+	case len(r.s.Pending) > 0:
+		return false, "pending interaction"
+	case r.s.Crons > 0:
+		return false, "scheduled wake-up"
+	}
+	for _, m := range r.s.Sent {
+		if m.State != "started" {
+			return false, "queued message"
+		}
+	}
+	for _, t := range r.s.Tasks {
+		if t.Running {
+			return false, "background task running"
+		}
+	}
+	return true, ""
+}
+
+// closeWait bounds each step of a graceful Close.
+var closeWait = 10 * time.Second
+
+func (r *runner) Close(ctx context.Context, force bool) error {
+	r.mu.Lock()
+	if r.exitInfo != nil {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closing = true
+	r.forced = r.forced || force
+	running := r.s.Turn != nil
+	r.mu.Unlock()
+	if force {
+		if err := r.tr.Terminate(ctx, true); err != nil {
+			return err
+		}
+		waitClosed(ctx, r.exited, closeWait)
+		return nil
+	}
+	if running {
+		// The CLI exits on end of input only once idle; stop the turn first.
+		_, _ = r.Interrupt(ctx)
+	}
+	if err := r.tr.CloseStdin(); err != nil {
+		return err
+	}
+	if waitClosed(ctx, r.exited, closeWait) {
+		return nil
+	}
+	_ = r.tr.Terminate(ctx, false)
+	if waitClosed(ctx, r.exited, closeWait) {
+		return nil
+	}
+	r.mu.Lock()
+	r.forced = true
+	r.mu.Unlock()
+	_ = r.tr.Terminate(ctx, true)
+	waitClosed(ctx, r.exited, closeWait)
+	return nil
+}

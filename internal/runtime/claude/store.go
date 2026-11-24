@@ -1,0 +1,629 @@
+package claude
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+// Claude Code keeps each session as one JSONL transcript:
+// <config dir>/projects/<encoded cwd>/<session id>.jsonl, where the config dir is
+// $CLAUDE_CONFIG_DIR or ~/.claude and the cwd is encoded by replacing every byte that
+// is not [A-Za-z0-9] with "-" (cut at 200 chars plus a hash suffix for long paths).
+
+var nonAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+func encodeProjectDir(path string) string { return nonAlnum.ReplaceAllString(path, "-") }
+
+var sessionFileRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.jsonl$`)
+
+// configDir resolves Claude's config dir from the launcher env or the host's base env,
+// never from this process's own environment.
+func configDir(host runtime.Host, launcher runtime.LauncherConfig) (string, error) {
+	if d := launcher.Env["CLAUDE_CONFIG_DIR"]; d != "" {
+		return d, nil
+	}
+	env := host.BaseEnv()
+	if d := env["CLAUDE_CONFIG_DIR"]; d != "" {
+		return d, nil
+	}
+	home := firstNonEmpty(env["HOME"], env["USERPROFILE"])
+	if home == "" {
+		return "", errors.New("claude: cannot locate the config dir (no HOME)")
+	}
+	return filepath.Join(home, ".claude"), nil
+}
+
+// findTranscript locates a session's transcript by id across project dirs.
+func findTranscript(host runtime.Host, launcher runtime.LauncherConfig, id string) (string, error) {
+	if !sessionFileRe.MatchString(id + ".jsonl") {
+		return "", fmt.Errorf("claude: not a session id %q: %w", id, runtime.ErrNotFound)
+	}
+	dir, err := configDir(host, launcher)
+	if err != nil {
+		return "", err
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "projects", "*", id+".jsonl"))
+	if len(matches) == 0 {
+		return "", runtime.ErrNotFound
+	}
+	return matches[0], nil
+}
+
+// entry is one transcript line.
+type entry struct {
+	Type            string           `json:"type"`
+	Subtype         string           `json:"subtype"`
+	UUID            string           `json:"uuid"`
+	SessionID       string           `json:"sessionId"`
+	Cwd             string           `json:"cwd"`
+	IsSidechain     bool             `json:"isSidechain"`
+	IsMeta          bool             `json:"isMeta"`
+	IsCompact       bool             `json:"isCompactSummary"`
+	TurnOrigin      string           `json:"turnOrigin"`
+	TurnPosition    *turnPosition    `json:"turnPosition"`
+	Message         *apiMessage      `json:"message"`
+	ToolUseResult   json.RawMessage  `json:"toolUseResult"`
+	APIBlockIndex   *int             `json:"apiBlockIndex"`
+	CustomTitle     string           `json:"customTitle"`
+	AITitle         string           `json:"aiTitle"`
+	Timestamp       string           `json:"timestamp"`
+	CompactMetadata *compactMetadata `json:"compactMetadata"`
+}
+
+type turnPosition struct {
+	PromptIndex int `json:"promptIndex"`
+	TurnIndex   int `json:"turnIndex"`
+}
+
+// isPrompt reports whether a transcript entry opens a turn.
+func (e *entry) isPrompt() bool {
+	return e.Type == "user" && !e.IsSidechain && !e.IsMeta && !e.IsCompact &&
+		e.TurnPosition != nil && e.TurnPosition.PromptIndex == 0
+}
+
+func (e *entry) promptText() string {
+	text, bs := e.Message.blocks()
+	if text != "" {
+		return text
+	}
+	for _, b := range bs {
+		if b.Type == "text" {
+			return b.Text
+		}
+	}
+	return ""
+}
+
+// scanEntries calls fn for each complete transcript line starting at offset; it
+// returns the offset after the last complete line.
+func scanEntries(path string, offset int64, fn func(e *entry, raw []byte) bool) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return offset, err
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return offset, err
+	}
+	br := bufio.NewReaderSize(f, 1<<20)
+	pos := offset
+	for {
+		ln, err := br.ReadBytes('\n')
+		if len(ln) > 0 && ln[len(ln)-1] == '\n' {
+			pos += int64(len(ln))
+			var e entry
+			if json.Unmarshal(bytes.TrimSpace(ln), &e) == nil {
+				if !fn(&e, ln) {
+					return pos, nil
+				}
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return pos, nil
+			}
+			return pos, err
+		}
+	}
+}
+
+// --- import ---
+
+func (ad *Adapter) ListSessions(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	return ad.listSessions(ctx, host, runtime.LauncherConfig{}, filter)
+}
+
+func (ad *Adapter) listSessions(ctx context.Context, host runtime.Host, launcher runtime.LauncherConfig, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	dir, err := configDir(host, launcher)
+	if err != nil {
+		return nil, err
+	}
+	root := filepath.Join(dir, "projects")
+	var dirs []string
+	if filter.Cwd != "" {
+		cands := []string{filter.Cwd}
+		if real, err := filepath.EvalSymlinks(filter.Cwd); err == nil && real != filter.Cwd {
+			cands = append(cands, real)
+		}
+		for _, c := range cands {
+			enc := encodeProjectDir(c)
+			if len(enc) > 200 {
+				m, _ := filepath.Glob(filepath.Join(root, enc[:200]+"-*"))
+				dirs = append(dirs, m...)
+			} else {
+				dirs = append(dirs, filepath.Join(root, enc))
+			}
+		}
+	} else {
+		ents, _ := os.ReadDir(root)
+		for _, e := range ents {
+			if e.IsDir() {
+				dirs = append(dirs, filepath.Join(root, e.Name()))
+			}
+		}
+	}
+	type cand struct {
+		path string
+		mod  time.Time
+	}
+	var files []cand
+	for _, d := range slices.Compact(dirs) {
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if e.IsDir() || !sessionFileRe.MatchString(e.Name()) {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			files = append(files, cand{filepath.Join(d, e.Name()), info.ModTime()})
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
+	var out []runtime.NativeSession
+	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		ns, ok := summarize(f.path)
+		if !ok {
+			continue
+		}
+		ns.UpdatedAt = f.mod
+		out = append(out, ns)
+		if filter.Limit > 0 && len(out) >= filter.Limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// summarize reads one transcript for the import list; sessions without a prompt are skipped.
+func summarize(path string) (runtime.NativeSession, bool) {
+	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	ns := runtime.NativeSession{Ref: runtime.SessionRef{Agent: runtime.KindClaude, NativeID: id}}
+	var firstPrompt, aiTitle, customTitle string
+	_, _ = scanEntries(path, 0, func(e *entry, _ []byte) bool {
+		if ns.Cwd == "" && e.Cwd != "" {
+			ns.Cwd = e.Cwd
+		}
+		switch {
+		case e.Type == "custom-title":
+			customTitle = e.CustomTitle
+		case e.Type == "ai-title":
+			aiTitle = e.AITitle
+		case firstPrompt == "" && e.isPrompt():
+			firstPrompt = e.promptText()
+		case e.Type == "assistant" && !e.IsSidechain && e.Message != nil && e.Message.Model != "" && e.Message.Model != "<synthetic>":
+			ns.Model = e.Message.Model
+		}
+		return true
+	})
+	if firstPrompt == "" {
+		return ns, false
+	}
+	ns.Title = firstNonEmpty(customTitle, aiTitle, clip(firstLine(firstPrompt), 80))
+	return ns, true
+}
+
+// ReadHistory maps a transcript to canonical events. The cursor is the byte offset after
+// the last line read, suffixed with ":open" when the batch ended inside a turn.
+func (ad *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+	id := firstNonEmpty(ref.NativeID, historyID)
+	path, err := findTranscript(host, runtime.LauncherConfig{}, id)
+	if err != nil {
+		return nil, err
+	}
+	var offset int64
+	open := false
+	if afterCursor != "" {
+		num, flag, _ := strings.Cut(afterCursor, ":")
+		offset, _ = strconv.ParseInt(num, 10, 64)
+		open = flag == "open"
+	}
+	batch := &runtime.HistoryBatch{HistoryID: id}
+	if info, err := os.Stat(path); err == nil && offset > info.Size() {
+		batch.Reset, offset, open = true, 0, false
+	}
+	h := &historyMapper{host: host, open: open}
+	end, err := scanEntries(path, offset, func(e *entry, _ []byte) bool {
+		h.add(e)
+		return ctx.Err() == nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.finish()
+	batch.Events = h.evs
+	batch.Cursor = strconv.FormatInt(end, 10)
+	if h.open {
+		batch.Cursor += ":open"
+	}
+	return batch, nil
+}
+
+// historyMapper converts transcript entries to the same events a live runner emits.
+type historyMapper struct {
+	host     runtime.Host
+	evs      []runtime.Event
+	seq      uint64
+	open     bool
+	turnID   string
+	lastStop string
+	tools    map[string]bool
+}
+
+func (h *historyMapper) meta(e *entry) runtime.EventMeta {
+	h.seq++
+	m := runtime.EventMeta{Seq: h.seq, TurnID: h.turnID, Source: "claude:" + e.UUID}
+	if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil {
+		m.At = t
+	}
+	return m
+}
+
+func (h *historyMapper) endTurn(e *entry) {
+	if !h.open {
+		return
+	}
+	for id := range h.tools {
+		h.evs = append(h.evs, runtime.ToolCompletedEvent{EventMeta: h.meta(e), ToolUseID: id, IsError: true, Output: "interrupted"})
+	}
+	h.tools = nil
+	h.evs = append(h.evs, runtime.TurnEndedEvent{EventMeta: h.meta(e), Status: runtime.TurnCompleted})
+	h.open, h.turnID = false, ""
+}
+
+func (h *historyMapper) add(e *entry) {
+	if e.IsSidechain {
+		return
+	}
+	switch e.Type {
+	case "custom-title", "ai-title":
+		h.evs = append(h.evs, runtime.SessionMetaEvent{EventMeta: h.meta(e), Title: firstNonEmpty(e.CustomTitle, e.AITitle)})
+	case "system":
+		switch e.Subtype {
+		case "stop_hook_summary":
+			h.endTurn(e)
+		case "compact_boundary":
+			c := &runtime.Compaction{}
+			if md := e.CompactMetadata; md != nil {
+				c.Manual, c.TokensBefore, c.TokensAfter = md.Trigger == "manual", md.PreTokens, md.PostTokens
+			}
+			h.evs = append(h.evs, runtime.NoticeEvent{EventMeta: h.meta(e), NoticeKind: "compacted", Text: "context compacted", Compaction: c})
+		}
+	case "user":
+		if e.isPrompt() {
+			h.endTurn(e)
+			prompt := e.promptText()
+			ev := runtime.TurnStartedEvent{Trigger: runtime.TriggerUser, Prompt: prompt, NativeAnchor: e.UUID}
+			if e.TurnOrigin == "task_notification" {
+				ev.Trigger, ev.AgentInitiated = runtime.TriggerBackgroundWake, true
+				ev.TriggerTaskID = xmlTag(prompt, "task-id")
+				ev.Prompt = firstNonEmpty(xmlTag(prompt, "summary"), prompt)
+			}
+			h.open, h.turnID = true, e.UUID
+			ev.EventMeta = h.meta(e)
+			h.evs = append(h.evs, ev)
+			return
+		}
+		if e.IsMeta || e.IsCompact {
+			return
+		}
+		if e.TurnPosition != nil {
+			// A later prompt merged into the running turn.
+			h.evs = append(h.evs, runtime.MessageEvent{EventMeta: h.meta(e), ItemID: e.UUID, Role: runtime.RoleUser, Text: e.promptText(), Interjection: true})
+			return
+		}
+		_, bs := e.Message.blocks()
+		for _, b := range bs {
+			if b.Type != "tool_result" {
+				continue
+			}
+			out, _ := contentText(b.Content)
+			ev := runtime.ToolCompletedEvent{EventMeta: h.meta(e), ToolUseID: b.ToolUseID, Output: clip(out, maxToolOutput), IsError: b.IsError}
+			applyToolResult(&ev, e.ToolUseResult)
+			delete(h.tools, b.ToolUseID)
+			h.evs = append(h.evs, ev)
+		}
+	case "assistant":
+		if e.Message == nil || e.Message.Model == "<synthetic>" {
+			return
+		}
+		h.lastStop = e.Message.StopReason
+		_, bs := e.Message.blocks()
+		for i, b := range bs {
+			idx := i
+			if e.APIBlockIndex != nil {
+				idx = *e.APIBlockIndex + i
+			}
+			itemID := fmt.Sprintf("%s:%d", e.Message.ID, idx)
+			switch b.Type {
+			case "text":
+				if strings.TrimSpace(b.Text) != "" {
+					h.evs = append(h.evs, runtime.MessageEvent{EventMeta: h.meta(e), ItemID: itemID, Role: runtime.RoleAssistant, Text: b.Text})
+				}
+			case "thinking":
+				if strings.TrimSpace(b.Thinking) != "" {
+					h.evs = append(h.evs, runtime.ThinkingEvent{EventMeta: h.meta(e), ItemID: itemID, Text: b.Thinking})
+				}
+			case "tool_use":
+				if h.tools == nil {
+					h.tools = map[string]bool{}
+				}
+				h.tools[b.ID] = true
+				h.evs = append(h.evs, toolStarted(h.meta(e), b, ""))
+			}
+		}
+	}
+}
+
+// finish closes a trailing turn whose last answer was final, so an idle session read
+// from disk does not look busy.
+func (h *historyMapper) finish() {
+	if h.open && (h.lastStop == "end_turn" || h.lastStop == "stop_sequence") && len(h.tools) == 0 {
+		h.endTurn(&entry{})
+	}
+}
+
+// --- anchors for rewind and fork ---
+
+// cutPoint returns the assistant uuid the conversation is cut after to drop the turn
+// anchored at target (a user uuid), or empty=true when that turn was the first.
+func cutPoint(path string, target runtime.TurnRef) (resumeAt string, empty bool, err error) {
+	userUUID, err := resolveTurn(path, target)
+	if err != nil {
+		return "", false, err
+	}
+	var last string
+	found := false
+	_, err = scanEntries(path, 0, func(e *entry, _ []byte) bool {
+		if e.UUID == userUUID {
+			found = true
+			return false
+		}
+		if e.Type == "assistant" && !e.IsSidechain {
+			last = e.UUID
+		}
+		return true
+	})
+	if err != nil {
+		return "", false, err
+	}
+	if !found {
+		return "", false, runtime.ErrNotFound
+	}
+	return last, last == "", nil
+}
+
+// turnEnd returns the last main-chain assistant uuid of the turn anchored at target.
+func turnEnd(path string, target runtime.TurnRef) (string, error) {
+	userUUID, err := resolveTurn(path, target)
+	if err != nil {
+		return "", err
+	}
+	in, last := false, ""
+	_, err = scanEntries(path, 0, func(e *entry, _ []byte) bool {
+		switch {
+		case e.UUID == userUUID:
+			in = true
+		case in && e.isPrompt():
+			return false
+		case in && e.Type == "assistant" && !e.IsSidechain:
+			last = e.UUID
+		}
+		return true
+	})
+	if err != nil {
+		return "", err
+	}
+	if last == "" {
+		return "", runtime.ErrNotFound
+	}
+	return last, nil
+}
+
+// resolveTurn finds the prompt uuid a TurnRef names: Anchor or TurnID when they are a
+// prompt in the transcript, else the Skip-th newest prompt whose text equals Prompt.
+func resolveTurn(path string, target runtime.TurnRef) (string, error) {
+	var prompts []*entry
+	byUUID := map[string]bool{}
+	_, err := scanEntries(path, 0, func(e *entry, _ []byte) bool {
+		if e.isPrompt() {
+			cp := *e
+			prompts = append(prompts, &cp)
+			byUUID[e.UUID] = true
+		}
+		return true
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, id := range []string{target.Anchor, target.TurnID} {
+		if id != "" && byUUID[id] {
+			return id, nil
+		}
+	}
+	if target.Prompt != "" {
+		skip := target.Skip
+		for i := len(prompts) - 1; i >= 0; i-- {
+			if strings.TrimSpace(prompts[i].promptText()) == strings.TrimSpace(target.Prompt) {
+				if skip == 0 {
+					return prompts[i].UUID, nil
+				}
+				skip--
+			}
+		}
+	}
+	return "", runtime.ErrNotFound
+}
+
+// --- pending forks ---
+
+// forkRecord describes a fork the CLI will create when the new id is first opened: a
+// forked session only reaches disk with its first message, so Fork and Rewind hand out
+// the new id now and Open resumes from the record.
+type forkRecord struct {
+	Source   string `json:"source"`
+	ResumeAt string `json:"resume_at,omitempty"`
+	Empty    bool   `json:"empty,omitempty"`
+}
+
+func stateDir(host runtime.Host, parts ...string) string {
+	return filepath.Join(append([]string{host.StateDir(), "claude"}, parts...)...)
+}
+
+func (ad *Adapter) writeFork(host runtime.Host, id string, rec forkRecord) error {
+	dir := stateDir(host, "forks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(rec)
+	return os.WriteFile(filepath.Join(dir, id+".json"), b, 0o600)
+}
+
+func (ad *Adapter) readFork(host runtime.Host, id string) (forkRecord, string, bool) {
+	path := stateDir(host, "forks", id+".json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return forkRecord{}, "", false
+	}
+	var rec forkRecord
+	if json.Unmarshal(b, &rec) != nil || rec.Source == "" {
+		return forkRecord{}, "", false
+	}
+	return rec, path, true
+}
+
+func removeFile(path string) { _ = os.Remove(path) }
+
+// forkPoint resolves where a fork of source at the given turn continues from.
+func (ad *Adapter) forkPoint(host runtime.Host, launcher runtime.LauncherConfig, source string, at runtime.TurnRef) (string, bool, error) {
+	path, err := findTranscript(host, launcher, source)
+	if err != nil {
+		return "", false, err
+	}
+	end, err := turnEnd(path, at)
+	return end, false, err
+}
+
+// --- passive discovery caches ---
+
+type cacheFile struct {
+	Models   []runtime.Model   `json:"models,omitempty"`
+	Commands []runtime.Command `json:"commands,omitempty"`
+}
+
+func cwdKey(cwd string) string {
+	sum := sha256.Sum256([]byte(cwd))
+	return hex.EncodeToString(sum[:8])
+}
+
+// saveCache remembers what the last live session reported, for passive Models/Commands.
+func (ad *Adapter) saveCache(host runtime.Host, cwd string, models []runtime.Model, cmds []runtime.Command) {
+	dir := stateDir(host)
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	if b, err := json.Marshal(cacheFile{Models: models}); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "models.json"), b, 0o600)
+	}
+	if b, err := json.Marshal(cacheFile{Commands: cmds}); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "commands-"+cwdKey(cwd)+".json"), b, 0o600)
+	}
+}
+
+func readCache(path string) (cacheFile, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return cacheFile{}, false
+	}
+	var c cacheFile
+	return c, json.Unmarshal(b, &c) == nil
+}
+
+// Models answers from the last session's list, else the CLI's model aliases.
+func (ad *Adapter) Models(_ context.Context, host runtime.Host, _ runtime.ProbeScope) ([]runtime.Model, error) {
+	if c, ok := readCache(stateDir(host, "models.json")); ok && len(c.Models) > 0 {
+		return c.Models, nil
+	}
+	var out []runtime.Model
+	for _, a := range []string{"default", "opus", "sonnet", "haiku"} {
+		out = append(out, runtime.Model{ID: a, Label: a, SupportsImage: true})
+	}
+	return out, nil
+}
+
+// Commands answers from the last session in this cwd, else the command and skill files
+// on disk (project and user scope).
+func (ad *Adapter) Commands(_ context.Context, host runtime.Host, scope runtime.ProbeScope) ([]runtime.Command, error) {
+	if c, ok := readCache(stateDir(host, "commands-"+cwdKey(scope.Cwd)+".json")); ok && len(c.Commands) > 0 {
+		return c.Commands, nil
+	}
+	var roots []string
+	if scope.Cwd != "" {
+		roots = append(roots, filepath.Join(scope.Cwd, ".claude"))
+	}
+	if dir, err := configDir(host, scope.Launcher); err == nil {
+		roots = append(roots, dir)
+	}
+	seen := map[string]bool{}
+	var out []runtime.Command
+	for _, root := range roots {
+		cmds, _ := filepath.Glob(filepath.Join(root, "commands", "*.md"))
+		for _, p := range cmds {
+			name := strings.TrimSuffix(filepath.Base(p), ".md")
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, runtime.Command{Name: name, Kind: "custom"})
+			}
+		}
+		skills, _ := filepath.Glob(filepath.Join(root, "skills", "*", "SKILL.md"))
+		for _, p := range skills {
+			name := filepath.Base(filepath.Dir(p))
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, runtime.Command{Name: name, Kind: "skill"})
+			}
+		}
+	}
+	return out, nil
+}

@@ -122,29 +122,35 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 	if res.Kind != runtime.InteractionDialog {
 		return fmt.Errorf("pi: interaction kind %q: %w", res.Kind, runtime.ErrUnsupported)
 	}
+	r.frameMu.Lock()
 	r.mu.Lock()
 	ix := r.interactions[interactionID]
 	if ix == nil || ix.Resolving {
 		r.mu.Unlock()
+		r.frameMu.Unlock()
 		return runtime.ErrInteractionExpired
 	}
 	ix.Resolving = true
 	snapshot := *ix
 	r.mu.Unlock()
+	r.frameMu.Unlock()
 
 	payload, err := dialogResponse(&snapshot, res.Dialog)
 	if err == nil {
 		err = r.writeRaw(ctx, payload)
 	}
 	if err != nil {
+		r.frameMu.Lock()
 		r.mu.Lock()
 		if live := r.interactions[interactionID]; live != nil {
 			live.Resolving = false
 		}
 		r.mu.Unlock()
+		r.frameMu.Unlock()
 		return err
 	}
 
+	r.frameMu.Lock()
 	r.mu.Lock()
 	delete(r.interactions, interactionID)
 	for i, id := range r.ixOrder {
@@ -157,6 +163,10 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.InteractionClosedEvent{EventMeta: m, ID: interactionID, Reason: runtime.IxResolved}
 	})
+	// The answered card must be gone from the checkpoint, or a daemon restart
+	// would announce it again.
+	r.emitCheckpoint()
+	r.frameMu.Unlock()
 	return nil
 }
 
@@ -179,15 +189,16 @@ func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]by
 	}
 	switch ix.Kind {
 	case "confirm":
-		switch decision.OptionKey {
-		case "", "confirm":
-			confirmed := true
-			if decision.Confirmed != nil {
-				confirmed = *decision.Confirmed
-			}
-			body["confirmed"] = confirmed
+		// An empty answer must never read as consent: either the caller chose the
+		// confirm option or it said so explicitly.
+		switch {
+		case decision.Confirmed != nil:
+			body["confirmed"] = *decision.Confirmed
+		case decision.OptionKey == "confirm":
+			body["confirmed"] = true
 		default:
-			return nil, fmt.Errorf("pi: confirm option %q: %w", decision.OptionKey, runtime.ErrInvalidOption)
+			return nil, fmt.Errorf("pi: confirm needs confirmed=true or the confirm option, got %q: %w",
+				decision.OptionKey, runtime.ErrInvalidOption)
 		}
 	case "select":
 		value := decision.Text
@@ -224,7 +235,8 @@ func dialogHasOption(req runtime.DialogReq, value string) bool {
 // expiryLoop closes dialogs whose agent-side timeout has passed. Pi resolves such
 // a dialog with a default value without telling the client, so the card must be
 // retired at the advertised ExpiresAt; this is the agent's own timeout, not a
-// guessed turn state.
+// guessed turn state. Expiry is measured on the host clock, the same one that
+// produced ExpiresAt.
 func (r *Runner) expiryLoop() {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -232,12 +244,13 @@ func (r *Runner) expiryLoop() {
 		select {
 		case <-r.readDone:
 			return
-		case now := <-ticker.C:
-			r.expireDialogs(now)
+		case <-ticker.C:
+			r.expireDialogs(r.host.Now())
 		}
 	}
 }
 
+// expireDialogs closes every card whose deadline has passed.
 func (r *Runner) expireDialogs(now time.Time) {
 	r.mu.Lock()
 	var expired []string
@@ -258,11 +271,15 @@ func (r *Runner) expireDialogs(now time.Time) {
 		}
 	}
 	r.mu.Unlock()
+	if len(expired) == 0 {
+		return
+	}
 	for _, id := range expired {
 		r.emit(func(m runtime.EventMeta) runtime.Event {
 			return runtime.InteractionClosedEvent{EventMeta: m, ID: id, Reason: runtime.IxExpired}
 		})
 	}
+	r.emitCheckpoint()
 }
 
 // writeRaw writes one pre-encoded protocol record.

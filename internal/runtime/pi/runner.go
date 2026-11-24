@@ -47,7 +47,20 @@ type turnState struct {
 	StopReason     string              `json:"stop_reason"`
 	ErrMessage     string              `json:"err_message"`
 	ToolSnapshot   map[string]string   `json:"tool_snapshot,omitempty"`
+	// PromptUserIndex is the 0-based index of this turn's prompt among the user
+	// messages of the session; forks resolve turns to Pi entries by that index.
+	PromptUserIndex int `json:"prompt_user_index"`
 }
+
+// turnRecord remembers where a finished turn started so a later Fork/Rewind can
+// name its Pi entry. It is bounded by maxTurnRecords.
+type turnRecord struct {
+	ID              string `json:"id"`
+	PromptUserIndex int    `json:"prompt_user_index"`
+}
+
+// maxTurnRecords bounds the turn history kept in AdapterState.
+const maxTurnRecords = 256
 
 // pendingPrompt is one client message accepted but not yet reflected by a turn.
 type pendingPrompt struct {
@@ -89,18 +102,21 @@ type adapterState struct {
 	Pending      []pendingPrompt    `json:"pending,omitempty"`
 	Queue        []queuedItem       `json:"queue,omitempty"`
 	Interactions []openInteraction  `json:"interactions,omitempty"`
-	PendingLine  string             `json:"pending_line,omitempty"`
+	PendingLine  []byte             `json:"pending_line,omitempty"`
 	OpenTools    []string           `json:"open_tools,omitempty"`
 	UserItemSeq  int                `json:"user_item_seq"`
 	SteerTaken   []pendingPrompt    `json:"steer_taken,omitempty"`
+	Turns        []turnRecord       `json:"turns,omitempty"`
+	Handshaken   bool               `json:"handshaken,omitempty"`
 	ForkFileLate bool               `json:"fork_file_pending,omitempty"`
 }
 
 // queuedItem is one message Pi holds in its steering or follow-up queue.
 type queuedItem struct {
-	ID   string           `json:"id"`
-	When runtime.TurnWhen `json:"when"`
-	Text string           `json:"text"`
+	ID          string           `json:"id"`
+	When        runtime.TurnWhen `json:"when"`
+	Text        string           `json:"text"`
+	ClientMsgID string           `json:"client_msg_id,omitempty"`
 }
 
 // Runner implements runtime.Runner for one Pi process.
@@ -109,6 +125,10 @@ type Runner struct {
 	host     runtime.Host
 	tr       runtime.Transport
 	holderID string
+	// launcher and cwd are reused by helper processes (Fork) so they start the
+	// same way this session did.
+	launcher runtime.LauncherConfig
+	cwd      string
 
 	events   chan runtime.Event
 	readDone chan struct{}
@@ -116,6 +136,10 @@ type Runner struct {
 	writeMu  sync.Mutex
 	sendMu   sync.Mutex // serializes event sequence assignment and delivery
 	closeOne sync.Once
+	// frameMu serializes whole-frame processing with out-of-band state changes
+	// (Send, Respond, Reconfigure, Fork) and their checkpoints, so a checkpoint
+	// never captures a half-applied frame.
+	frameMu sync.Mutex
 
 	mu           sync.Mutex
 	nextCmdID    int
@@ -149,6 +173,8 @@ type Runner struct {
 	openTools     map[string]bool
 	userItemSeq   int
 	forkFileLate  bool
+	handshakeDone bool
+	turns         []turnRecord
 	interactions  map[string]*openInteraction
 	ixOrder       []string
 
@@ -161,6 +187,8 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		host:         host,
 		tr:           tr,
 		holderID:     holderID,
+		launcher:     req.Launcher,
+		cwd:          req.Cwd,
 		events:       make(chan runtime.Event, eventBuffer),
 		readDone:     make(chan struct{}),
 		pendingCalls: map[string]chan responseMsg{},
@@ -180,6 +208,8 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		host:         host,
 		tr:           tr,
 		holderID:     state.HolderID,
+		launcher:     state.Launcher,
+		cwd:          state.Cwd,
 		events:       make(chan runtime.Event, eventBuffer),
 		readDone:     make(chan struct{}),
 		pendingCalls: map[string]chan responseMsg{},
@@ -222,9 +252,11 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	if st.HistoryID != "" {
 		r.historyID = st.HistoryID
 	}
-	if st.PendingLine != "" {
-		r.lineBuf = []byte(st.PendingLine)
+	if len(st.PendingLine) > 0 {
+		r.lineBuf = append([]byte(nil), st.PendingLine...)
 	}
+	r.turns = st.Turns
+	r.handshakeDone = st.Handshaken
 	for i := range st.Interactions {
 		ix := st.Interactions[i]
 		ix.Resolving = false
@@ -281,7 +313,9 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		Turn:         r.turn,
 		Pending:      append([]pendingPrompt(nil), r.pending...),
 		Queue:        append([]queuedItem(nil), r.queue...),
-		PendingLine:  string(r.lineBuf),
+		PendingLine:  append([]byte(nil), r.lineBuf...),
+		Turns:        append([]turnRecord(nil), r.turns...),
+		Handshaken:   r.handshakeDone,
 		UserItemSeq:  r.userItemSeq,
 		SteerTaken:   append([]pendingPrompt(nil), r.steerTaken...),
 		ForkFileLate: r.forkFileLate,
@@ -332,10 +366,15 @@ func (r *Runner) readLoop() {
 	})
 
 	for frame := range r.tr.Frames() {
+		r.frameMu.Lock()
 		r.handleFrame(frame)
+		r.frameMu.Unlock()
 	}
 }
 
+// handleFrame dispatches one holder frame. The caller holds frameMu for the whole
+// frame, so a checkpoint emitted here covers a complete frame and an out-of-band
+// checkpoint cannot interleave with one.
 func (r *Runner) handleFrame(f runtime.Frame) {
 	r.mu.Lock()
 	if f.Seq <= r.skipThrough {
@@ -388,9 +427,25 @@ func (r *Runner) frameDispatched(stream runtime.StreamID, seq uint64) {
 		// handleExit emits this frame's checkpoint right before SessionClosedEvent.
 		return
 	}
+	r.mu.Lock()
+	ready := r.handshakeDone
+	r.mu.Unlock()
+	if !ready {
+		// Frames that only feed the handshake are covered by the startup
+		// checkpoint emitted at the end of handshake(), which already has the Ref.
+		return
+	}
 	// Every frame that produced events ends with a checkpoint whose State covers
 	// exactly those events, so RuntimeEnv can persist and Ack it.
 	r.emitCheckpoint()
+}
+
+// checkpoint serializes with frame processing and publishes a snapshot after an
+// out-of-band state change (Send, Respond, Reconfigure, Rewind).
+func (r *Runner) checkpoint() {
+	r.frameMu.Lock()
+	r.emitCheckpoint()
+	r.frameMu.Unlock()
 }
 
 // emitCheckpoint publishes an immutable snapshot after all events of the frames
@@ -675,8 +730,13 @@ func (r *Runner) handshake(ctx context.Context) error {
 		meta.EventMeta = m
 		return meta
 	})
+	r.frameMu.Lock()
+	r.mu.Lock()
+	r.handshakeDone = true
+	r.mu.Unlock()
 	// Startup checkpoint: the handshake frame's events are all on the wire.
 	r.emitCheckpoint()
+	r.frameMu.Unlock()
 	return nil
 }
 
@@ -906,11 +966,14 @@ func (r *Runner) openTurn() {
 		t.Prompt, t.TriggerMsgID = item.Text, item.ID
 		queuedStarted = item.ID
 	}
+	t.PromptUserIndex = r.userItemSeq
 	r.turn = t
 	r.awaitingStart = false
+	r.rememberTurnLocked(t.ID, t.PromptUserIndex)
 	r.mu.Unlock()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
+		m.TurnID = t.ID
 		return runtime.TurnStartedEvent{
 			EventMeta:        m,
 			Trigger:          t.Trigger,
@@ -921,7 +984,24 @@ func (r *Runner) openTurn() {
 		}
 	})
 	if queuedStarted != "" {
-		r.emitQueueEvent(queuedStarted, runtime.WhenAfterTurn, runtime.QueueStarted, t.Prompt)
+		r.emitQueueEvent(queuedItem{ID: queuedStarted, When: runtime.WhenAfterTurn, Text: t.Prompt}, runtime.QueueStarted)
+	}
+}
+
+// rememberTurnLocked keeps a bounded turn→prompt-index map for Fork/Rewind.
+func (r *Runner) rememberTurnLocked(id string, promptUserIndex int) {
+	if id == "" {
+		return
+	}
+	for i := range r.turns {
+		if r.turns[i].ID == id {
+			r.turns[i].PromptUserIndex = promptUserIndex
+			return
+		}
+	}
+	r.turns = append(r.turns, turnRecord{ID: id, PromptUserIndex: promptUserIndex})
+	if len(r.turns) > maxTurnRecords {
+		r.turns = append([]turnRecord(nil), r.turns[len(r.turns)-maxTurnRecords:]...)
 	}
 }
 
@@ -993,27 +1073,21 @@ func (r *Runner) settleAgent(aborted bool) {
 	r.settleTurn(t, status, apiErr)
 }
 
-// boundaryForQueuedFollowUp closes the running turn and opens the next one when a
-// queued follow-up disappears from Pi's queue: that means Pi read it in. The item
-// itself is the new turn's trigger, so the attribution survives even when the
-// message was queued by an extension rather than by Send.
-func (r *Runner) boundaryForQueuedFollowUp(item queuedItem) {
+// currentTurn returns a copy of the open turn, if any.
+func (r *Runner) currentTurn() *turnState {
 	r.mu.Lock()
-	t := r.turn
-	r.mu.Unlock()
-	if t != nil {
-		status := runtime.TurnCompleted
-		var apiErr *runtime.APIError
-		switch t.StopReason {
-		case "aborted":
-			status = runtime.TurnInterrupted
-		case "error":
-			status = runtime.TurnFailed
-			apiErr = classifyAPIError(t.ErrMessage)
-		}
-		r.settleTurn(t, status, apiErr)
+	defer r.mu.Unlock()
+	if r.turn == nil {
+		return nil
 	}
+	cp := *r.turn
+	return &cp
+}
 
+// openTurnForQueued opens the next turn for a follow-up Pi just read in. The item
+// carries the client_msg_id of the Send that queued it, so the new turn stays
+// attributable even when Pi sent the queue update before the command response.
+func (r *Runner) openTurnForQueued(item queuedItem) {
 	r.mu.Lock()
 	if r.turn != nil {
 		r.mu.Unlock()
@@ -1021,25 +1095,21 @@ func (r *Runner) boundaryForQueuedFollowUp(item queuedItem) {
 	}
 	r.turnOrdinal++
 	next := &turnState{
-		ID:             fmt.Sprintf("t%d", r.turnOrdinal),
-		Trigger:        runtime.TriggerQueuedMessage,
-		AgentInitiated: true,
-		Prompt:         item.Text,
-		TriggerMsgID:   item.ID,
-	}
-	// Reuse the ClientMsgID of the Send that queued this text, if it is ours.
-	for i, p := range r.pending {
-		if p.When == runtime.WhenAfterTurn && p.Text == item.Text {
-			next.ClientMsgID = p.ClientMsgID
-			r.pending = append(r.pending[:i], r.pending[i+1:]...)
-			break
-		}
+		ID:              fmt.Sprintf("t%d", r.turnOrdinal),
+		Trigger:         runtime.TriggerQueuedMessage,
+		AgentInitiated:  true,
+		Prompt:          item.Text,
+		TriggerMsgID:    item.ID,
+		ClientMsgID:     item.ClientMsgID,
+		PromptUserIndex: r.userItemSeq,
 	}
 	r.turn = next
 	r.awaitingStart = false
+	r.rememberTurnLocked(next.ID, next.PromptUserIndex)
 	r.mu.Unlock()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
+		m.TurnID = next.ID
 		return runtime.TurnStartedEvent{
 			EventMeta:        m,
 			Trigger:          next.Trigger,
@@ -1113,6 +1183,7 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 		CostFromProvider:  t.CostFromProv,
 	}
 	r.emit(func(m runtime.EventMeta) runtime.Event {
+		m.TurnID = t.ID
 		return runtime.TurnEndedEvent{
 			EventMeta:              m,
 			Status:                 status,
@@ -1147,9 +1218,10 @@ func (r *Runner) updateMessage(rec record) {
 	}
 	r.mu.Lock()
 	t := r.turn
-	var itemID string
+	var itemID, turnID string
 	if t != nil {
 		itemID = t.AssistantItem
+		turnID = t.ID
 	}
 	r.mu.Unlock()
 	if t == nil || itemID == "" {
@@ -1162,6 +1234,7 @@ func (r *Runner) updateMessage(rec record) {
 			return
 		}
 		r.emit(func(m runtime.EventMeta) runtime.Event {
+			m.TurnID = turnID
 			return runtime.TextDeltaEvent{EventMeta: m, ItemID: itemID, Delta: delta}
 		})
 	case "thinking_delta":
@@ -1170,6 +1243,7 @@ func (r *Runner) updateMessage(rec record) {
 			return
 		}
 		r.emit(func(m runtime.EventMeta) runtime.Event {
+			m.TurnID = turnID
 			return runtime.ThinkingDeltaEvent{EventMeta: m, ItemID: itemID + "-think", Delta: delta}
 		})
 	}
@@ -1202,6 +1276,10 @@ func (r *Runner) userMessage(msg *piMessage) {
 	text := msg.text()
 	r.mu.Lock()
 	t := r.turn
+	turnID := ""
+	if t != nil {
+		turnID = t.ID
+	}
 	if t != nil && !t.FirstUserSeen {
 		// The first user message of a turn is its prompt, whatever its text:
 		// Pi expands prompt templates and skill commands before echoing them.
@@ -1211,6 +1289,7 @@ func (r *Runner) userMessage(msg *piMessage) {
 		itemID := fmt.Sprintf("u%d", r.userItemSeq)
 		r.mu.Unlock()
 		r.emit(func(m runtime.EventMeta) runtime.Event {
+			m.TurnID = turnID
 			return runtime.MessageEvent{EventMeta: m, ItemID: itemID, Role: runtime.RoleUser, Text: text, ClientMsgID: clientMsgID}
 		})
 		return
@@ -1225,6 +1304,7 @@ func (r *Runner) userMessage(msg *piMessage) {
 	itemID := fmt.Sprintf("u%d", r.userItemSeq)
 	r.mu.Unlock()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
+		m.TurnID = turnID
 		return runtime.MessageEvent{
 			EventMeta:    m,
 			ItemID:       itemID,
@@ -1256,13 +1336,19 @@ func (r *Runner) assistantMessage(msg *piMessage) {
 		return
 	}
 
+	turnID := ""
+	if t != nil {
+		turnID = t.ID
+	}
 	if think := msg.thinking(); think != "" {
 		r.emit(func(m runtime.EventMeta) runtime.Event {
+			m.TurnID = turnID
 			return runtime.ThinkingEvent{EventMeta: m, ItemID: itemID + "-think", Text: think}
 		})
 	}
 	if text := msg.text(); text != "" {
 		r.emit(func(m runtime.EventMeta) runtime.Event {
+			m.TurnID = turnID
 			return runtime.MessageEvent{EventMeta: m, ItemID: itemID, Role: runtime.RoleAssistant, Text: text}
 		})
 	}

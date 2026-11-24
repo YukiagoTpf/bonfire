@@ -7,7 +7,10 @@
 //   - Pi has no handshake record: Open sends `get_state` itself and treats the
 //     first reply as the handshake. A process that exits before replying is a
 //     startup failure and its stderr is surfaced to the caller.
-//   - A turn ends at `agent_settled`, single assistant turns end at `turn_end`.
+//   - A hub turn opens at `agent_start` and ends at `agent_settled`; Pi's internal
+//     `turn_start`/`turn_end` pairs (one per assistant response, including the
+//     tool-batch hop) never split it. A queued follow-up that Pi reads in closes
+//     the current turn and opens the next one.
 //   - There is no permission system: approval caps stay false. Extension dialogs
 //     (`extension_ui_request`) are surfaced as InteractionDialog cards.
 //   - Closing stdin while a turn runs discards that turn, so Close aborts first.

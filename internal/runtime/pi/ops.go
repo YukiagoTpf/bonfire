@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -51,9 +52,11 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 
 	// Decide and register under one lock: a turn that settles between the two
 	// steps must not let a between-turns message through, and vice versa.
+	r.frameMu.Lock()
 	r.mu.Lock()
 	if when == runtime.WhenNowIfIdle && r.busyLocked() {
 		r.mu.Unlock()
+		r.frameMu.Unlock()
 		return nil, runtime.ErrTurnBusy
 	}
 	if when != runtime.WhenNowIfIdle && !r.busyLocked() {
@@ -61,6 +64,7 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 		// a queue that only drains once something else starts a turn, so tell the
 		// caller to retry as a fresh turn instead of writing anything.
 		r.mu.Unlock()
+		r.frameMu.Unlock()
 		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 	}
 	r.nextLocalID++
@@ -72,6 +76,10 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 		r.awaitingStart = true
 	}
 	r.mu.Unlock()
+	// The registration is state the next checkpoint must cover; emit it before
+	// waiting on Pi so a crash right after the write is recoverable.
+	r.emitCheckpoint()
+	r.frameMu.Unlock()
 
 	args := map[string]any{"message": in.Text}
 	if len(images) > 0 {
@@ -85,12 +93,15 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	}
 	data, err := r.call(ctx, cmdPrompt, args, callTimeout)
 	if err != nil {
+		r.frameMu.Lock()
 		r.mu.Lock()
 		r.dropPendingLocked(msgID)
 		if when == runtime.WhenNowIfIdle {
 			r.awaitingStart = false
 		}
 		r.mu.Unlock()
+		r.emitCheckpoint()
+		r.frameMu.Unlock()
 		return nil, err
 	}
 	var out struct {
@@ -134,61 +145,67 @@ func (r *Runner) dropPendingLocked(id string) {
 	}
 }
 
-// emitQueueEvent publishes one queue lifecycle event.
-func (r *Runner) emitQueueEvent(id string, when runtime.TurnWhen, state runtime.QueueState, text string) {
+// emitQueueEvent publishes one queue lifecycle event, keeping the client_msg_id
+// that Send supplied so the optimistic bubble can be matched.
+func (r *Runner) emitQueueEvent(item queuedItem, state runtime.QueueState) {
 	r.emit(func(m runtime.EventMeta) runtime.Event {
-		return runtime.QueueEvent{EventMeta: m, MessageID: id, When: when, State: state, Text: text}
+		if t := r.currentTurn(); t != nil {
+			m.TurnID = t.ID
+		}
+		return runtime.QueueEvent{
+			EventMeta:   m,
+			MessageID:   item.ID,
+			ClientMsgID: item.ClientMsgID,
+			When:        item.When,
+			State:       state,
+			Text:        item.Text,
+		}
 	})
 }
 
 // queueChanged mirrors Pi's queue snapshot into lifecycle events.
 //
 // Pi sends queue_update before the command response, so the pending entry
-// registered by Send is what gives each item its id: the first snapshot claims
-// it instead of inventing one. A steering item disappearing means it was injected
-// into the running turn; a follow-up item disappearing means Pi read it in and
-// started a new turn.
+// registered by Send supplies the id and client_msg_id of each item: matching is
+// one-to-one and in order, so two messages with the same text keep their own
+// identities. A steering item disappearing means it was injected into the running
+// turn; a follow-up item disappearing means Pi read it in and started a new turn,
+// so the current turn closes (QueueStarted then comes after its TurnEnded) and the
+// next one opens on that item.
 func (r *Runner) queueChanged(steering, followUp []string) {
-	type removal struct {
-		item queuedItem
-	}
 	r.mu.Lock()
 	prev := append([]queuedItem(nil), r.queue...)
-	var next []queuedItem
-	claim := func(when runtime.TurnWhen, text string) string {
-		for _, p := range prev {
-			if p.When == when && p.Text == text {
-				return p.ID
+	used := make([]bool, len(prev))
+	claim := func(when runtime.TurnWhen, text string) queuedItem {
+		for i, p := range prev {
+			if used[i] || p.When != when || p.Text != text {
+				continue
 			}
+			used[i] = true
+			return p
 		}
 		for i, p := range r.pending {
 			if p.When != when || p.Text != text {
 				continue
 			}
 			r.pending = append(r.pending[:i], r.pending[i+1:]...)
-			return p.ID
+			return queuedItem{ID: p.ID, When: when, Text: text, ClientMsgID: p.ClientMsgID}
 		}
 		r.nextLocalID++
-		return fmt.Sprintf("q%d", r.nextLocalID)
+		return queuedItem{ID: fmt.Sprintf("q%d", r.nextLocalID), When: when, Text: text}
 	}
+	var next []queuedItem
 	for _, text := range steering {
-		next = append(next, queuedItem{ID: claim(runtime.WhenSteer, text), When: runtime.WhenSteer, Text: text})
+		next = append(next, claim(runtime.WhenSteer, text))
 	}
 	for _, text := range followUp {
-		next = append(next, queuedItem{ID: claim(runtime.WhenAfterTurn, text), When: runtime.WhenAfterTurn, Text: text})
+		next = append(next, claim(runtime.WhenAfterTurn, text))
 	}
 	clearing := r.awaitingClear
-	var removed []removal
-	for _, p := range prev {
-		kept := false
-		for _, n := range next {
-			if n.ID == p.ID {
-				kept = true
-				break
-			}
-		}
-		if !kept {
-			removed = append(removed, removal{item: p})
+	var removed []queuedItem
+	for i, p := range prev {
+		if !used[i] {
+			removed = append(removed, p)
 		}
 	}
 	existing := map[string]bool{}
@@ -207,24 +224,59 @@ func (r *Runner) queueChanged(steering, followUp []string) {
 	r.queue = next
 	r.mu.Unlock()
 
-	for _, item := range added {
-		r.emitQueueEvent(item.ID, item.When, runtime.QueueQueued, item.Text)
+	// Close the running turn before announcing that its follow-up was taken.
+	if !clearing {
+		for _, item := range removed {
+			if item.When == runtime.WhenAfterTurn {
+				r.settleCurrentTurn()
+				break
+			}
+		}
 	}
-	for _, rm := range removed {
+
+	for _, item := range added {
+		r.emitQueueEvent(item, runtime.QueueQueued)
+	}
+	for _, item := range removed {
 		if clearing {
-			r.emitQueueEvent(rm.item.ID, rm.item.When, runtime.QueueCancelled, rm.item.Text)
+			r.emitQueueEvent(item, runtime.QueueCancelled)
 			continue
 		}
-		r.emitQueueEvent(rm.item.ID, rm.item.When, runtime.QueueStarted, rm.item.Text)
-		switch rm.item.When {
-		case runtime.WhenSteer:
+		r.emitQueueEvent(item, runtime.QueueStarted)
+		if item.When == runtime.WhenSteer {
 			r.mu.Lock()
-			r.steerTaken = append(r.steerTaken, pendingPrompt{ID: rm.item.ID, Text: rm.item.Text})
+			r.steerTaken = append(r.steerTaken, pendingPrompt{ID: item.ID, ClientMsgID: item.ClientMsgID, Text: item.Text})
 			r.mu.Unlock()
-		case runtime.WhenAfterTurn:
-			r.boundaryForQueuedFollowUp(rm.item)
 		}
 	}
+	if clearing {
+		return
+	}
+	for _, item := range removed {
+		if item.When == runtime.WhenAfterTurn {
+			r.openTurnForQueued(item)
+		}
+	}
+}
+
+// settleCurrentTurn ends the open turn using its recorded stop reason.
+func (r *Runner) settleCurrentTurn() {
+	r.mu.Lock()
+	t := r.turn
+	r.mu.Unlock()
+	if t == nil {
+		return
+	}
+	status := runtime.TurnCompleted
+	var apiErr *runtime.APIError
+	switch t.StopReason {
+	case "aborted":
+		status = runtime.TurnInterrupted
+	case "error":
+		status = runtime.TurnFailed
+		apiErr = classifyAPIError(t.ErrMessage)
+	}
+	r.settleTurn(t, status, apiErr)
 }
 
 // imagesFor reads image attachments and renders Pi's inline image blocks.
@@ -256,8 +308,6 @@ func (r *Runner) imagesFor(items []runtime.Attachment) ([]map[string]any, error)
 	}
 	return out, nil
 }
-
-// ---------------------------------------------------------------- queue
 
 // QueueAction implements clear-all for Pi. Single withdrawal and promotion are
 // not available (Caps.WithdrawQueued / QueueSendNow are false).
@@ -356,7 +406,7 @@ func (r *Runner) clearQueueBeforeAbort(ctx context.Context) {
 	r.awaitingClear = false
 	r.mu.Unlock()
 	for _, item := range pending {
-		r.emitQueueEvent(item.ID, item.When, runtime.QueueCancelled, item.Text)
+		r.emitQueueEvent(item, runtime.QueueCancelled)
 	}
 }
 
@@ -417,6 +467,7 @@ func (r *Runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		r.mu.Unlock()
 		res.Applied.Effort = opts.Effort
 	}
+	r.checkpoint()
 	return res, nil
 }
 
@@ -535,20 +586,36 @@ func (r *Runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	if req.DryRun {
 		return nil, fmt.Errorf("pi: rewind preview: %w", runtime.ErrUnsupported)
 	}
-	ref, err := r.Fork(ctx, req.Target)
+	// Rewind(to) means "back to just before turn to", so the cut is that turn's own
+	// prompt entry. The running process moves onto the new session (the
+	// conversation continues there and runtimeenv rebinds via ContinuedFrom).
+	index, err := r.resolveTurnIndex(ctx, req.Target)
 	if err != nil {
 		return nil, err
 	}
+	entries, err := r.branchUserEntries()
+	if err != nil {
+		return nil, err
+	}
+	if index >= len(entries) {
+		return nil, fmt.Errorf("pi: no user message for that turn: %w", runtime.ErrNotFound)
+	}
+	ref, err := r.forkInProcess(ctx, entries[index])
+	if err != nil {
+		return nil, err
+	}
+	r.checkpoint()
 	return &runtime.RewindResult{NewRef: &ref}, nil
 }
 
-// Fork creates a new session branched at a user message.
+// Fork creates a copy of this session without disturbing the running process.
 //
-// Pi forking needs one of its own entry ids. The wire never exposes them during a
-// turn (an assistant/user message carries no entry id), so TurnStartedEvent.
-// NativeAnchor stays empty rather than inventing a local counter, and the anchor
-// is resolved here: a caller that already has an entry id passes it in Anchor,
-// everyone else is matched by Prompt/Skip against get_fork_messages.
+// Shared semantics: Fork(at) is a new session holding the history up to and
+// including turn at; Fork(zero TurnRef) copies the whole session. Pi's own fork
+// cuts *before* a user message, so the target is the next turn's prompt entry, and
+// when at is the last turn the answer is a plain clone. A throwaway
+// `pi --mode rpc` on the same session file does the work and reports the new
+// session; runtimeenv opens it separately, so this process stays on this session.
 func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
 	latest := at == (runtime.TurnRef{})
 	if latest && !r.Caps().Fork {
@@ -557,10 +624,174 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	if !latest && !r.Caps().ForkFromTurn {
 		return runtime.SessionRef{}, fmt.Errorf("pi: fork from turn: %w", runtime.ErrUnsupported)
 	}
-	entryID, err := r.resolveEntryID(ctx, at)
+
+	clone := latest
+	entryID := ""
+	if !latest {
+		index, err := r.resolveTurnIndex(ctx, at)
+		if err != nil {
+			return runtime.SessionRef{}, err
+		}
+		entries, err := r.branchUserEntries()
+		if err != nil {
+			return runtime.SessionRef{}, err
+		}
+		if next, ok := r.nextTurnPromptIndex(index); ok {
+			if next >= len(entries) {
+				return runtime.SessionRef{}, fmt.Errorf("pi: no user message for the next turn: %w", runtime.ErrNotFound)
+			}
+			entryID = entries[next]
+		} else {
+			// at is the last turn: including it means copying the whole session.
+			clone = true
+		}
+	}
+	ref, err := r.forkOutOfProcess(ctx, entryID, clone)
 	if err != nil {
 		return runtime.SessionRef{}, err
 	}
+	// Nothing changed in this session, but publishing a checkpoint keeps the
+	// persisted cursor aligned with the work done off to the side.
+	r.checkpoint()
+	return ref, nil
+}
+
+// resolveTurnIndex maps a TurnRef onto the index of the user message that opened
+// that turn on the active branch.
+//
+// Pi never exposes entry ids during a turn, so the mapping goes through the turn
+// records kept in AdapterState (TurnID), an explicit Anchor, or - as a last resort
+// for callers without either - the prompt text as Pi stored it (expanded, so a
+// template invocation still matches). Nothing is clamped: an unknown turn is
+// ErrNotFound, never "the latest turn".
+func (r *Runner) resolveTurnIndex(ctx context.Context, at runtime.TurnRef) (int, error) {
+	entries, err := r.branchUserEntries()
+	if err != nil {
+		return 0, err
+	}
+	if at.Anchor != "" {
+		for i, id := range entries {
+			if id == at.Anchor {
+				return i, nil
+			}
+		}
+		return 0, fmt.Errorf("pi: entry %q is not on the active branch: %w", at.Anchor, runtime.ErrNotFound)
+	}
+	if at.TurnID != "" {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for _, rec := range r.turns {
+			if rec.ID == at.TurnID {
+				return rec.PromptUserIndex, nil
+			}
+		}
+		return 0, fmt.Errorf("pi: turn %q is unknown: %w", at.TurnID, runtime.ErrNotFound)
+	}
+	if strings.TrimSpace(at.Prompt) != "" {
+		texts, err := r.branchUserTexts()
+		if err != nil {
+			return 0, err
+		}
+		want := strings.TrimSpace(at.Prompt)
+		var matches []int
+		for i, text := range texts {
+			if strings.TrimSpace(text) == want {
+				matches = append(matches, i)
+			}
+		}
+		if len(matches) == 0 {
+			return 0, fmt.Errorf("pi: no turn matching that prompt: %w", runtime.ErrNotFound)
+		}
+		idx := len(matches) - 1 - int(at.Skip)
+		if idx < 0 {
+			return 0, fmt.Errorf("pi: skip %d is past the oldest matching turn: %w", at.Skip, runtime.ErrNotFound)
+		}
+		return matches[idx], nil
+	}
+	return 0, fmt.Errorf("pi: fork target needs a turn id, an anchor or a prompt: %w", runtime.ErrNotFound)
+}
+
+// nextTurnPromptIndex returns the prompt index of the turn after the one at index.
+func (r *Runner) nextTurnPromptIndex(index int) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	best := -1
+	for _, rec := range r.turns {
+		if rec.PromptUserIndex > index && (best < 0 || rec.PromptUserIndex < best) {
+			best = rec.PromptUserIndex
+		}
+	}
+	if best < 0 {
+		return 0, false
+	}
+	return best, true
+}
+
+// branchUserEntries returns the entry ids of the user messages on the active branch.
+func (r *Runner) branchUserEntries() ([]string, error) {
+	entries, err := r.branchUserMessages()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.ID)
+	}
+	return out, nil
+}
+
+// branchUserTexts returns the prompt text of each user message on the branch.
+func (r *Runner) branchUserTexts() ([]string, error) {
+	entries, err := r.branchUserMessages()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		var msg piMessage
+		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
+			out = append(out, "")
+			continue
+		}
+		out = append(out, msg.text())
+	}
+	return out, nil
+}
+
+// branchUserMessages reads the session file and returns its user messages in
+// branch order. Pi stores the expanded prompt, so template invocations match here
+// even though TurnStartedEvent.Prompt keeps the raw text.
+func (r *Runner) branchUserMessages() ([]sessionEntry, error) {
+	file := r.historyFile()
+	if file == "" {
+		return nil, fmt.Errorf("pi: session has no file yet: %w", runtime.ErrUnsupported)
+	}
+	entries, err := readSessionEntries(file)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("pi: session file is not written yet: %w", runtime.ErrNotFound)
+		}
+		return nil, fmt.Errorf("pi: read session: %w", err)
+	}
+	var out []sessionEntry
+	for _, e := range activeBranch(entries) {
+		if e.Type != "message" {
+			continue
+		}
+		var msg piMessage
+		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
+			continue
+		}
+		if msg.Role == "user" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// forkInProcess forks the running Pi onto a new session, used by Rewind where the
+// conversation continues in the new one.
+func (r *Runner) forkInProcess(ctx context.Context, entryID string) (runtime.SessionRef, error) {
 	data, err := r.call(ctx, cmdFork, map[string]any{"entryId": entryID}, callTimeout)
 	if err != nil {
 		return runtime.SessionRef{}, err
@@ -569,11 +800,8 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 		Cancelled bool `json:"cancelled"`
 	}
 	if err := json.Unmarshal(data, &forkResp); err == nil && forkResp.Cancelled {
-		// An extension vetoed the fork; the active session is unchanged.
 		return runtime.SessionRef{}, fmt.Errorf("pi: fork was cancelled by an extension: %w", runtime.ErrUnsupported)
 	}
-
-	// Pi switches the running process to the forked session.
 	rawState, err := r.call(ctx, cmdGetState, nil, callTimeout)
 	if err != nil {
 		return runtime.SessionRef{}, err
@@ -596,56 +824,120 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	return ref, nil
 }
 
-// resolveEntryID finds the Pi entry id to fork at. Empty TurnRef means "latest
-// user message"; an explicit Anchor is used as-is; otherwise Prompt (and Skip)
-// pick among the recorded user messages.
-func (r *Runner) resolveEntryID(ctx context.Context, at runtime.TurnRef) (string, error) {
-	if at.Anchor != "" && at.Prompt == "" {
-		return at.Anchor, nil
+// forkOutOfProcess runs fork/clone in a throwaway `pi --mode rpc` against the same
+// session file, so the running process keeps its session. Naming the new session
+// is what flushes the copied branch to disk (Pi writes session files lazily).
+func (r *Runner) forkOutOfProcess(ctx context.Context, entryID string, clone bool) (runtime.SessionRef, error) {
+	file := r.historyFile()
+	if file == "" {
+		return runtime.SessionRef{}, fmt.Errorf("pi: session has no file to fork: %w", runtime.ErrUnsupported)
 	}
-	data, err := r.call(ctx, cmdGetForkMessages, nil, callTimeout)
+	bin, extra, err := launcherArgv(r.launcher)
 	if err != nil {
-		return "", err
+		return runtime.SessionRef{}, err
 	}
-	var out struct {
-		Messages []struct {
-			EntryID string `json:"entryId"`
-			Text    string `json:"text"`
-		} `json:"messages"`
+	path, err := r.host.LookupBinary(bin)
+	if err != nil {
+		return runtime.SessionRef{}, fmt.Errorf("pi: lookup %q: %w", bin, err)
 	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return "", fmt.Errorf("pi: decode fork messages: %w", err)
+	argv := append([]string{path}, extra...)
+	argv = append(argv, "--mode", "rpc", "--session", file)
+	stream, err := r.host.Exec(ctx, runtime.LaunchSpec{Argv: argv, Cwd: r.cwd, Env: r.launcher.Env})
+	if err != nil {
+		return runtime.SessionRef{}, fmt.Errorf("pi: fork helper: %w", err)
 	}
-	if len(out.Messages) == 0 {
-		return "", fmt.Errorf("pi: no user message to fork from: %w", runtime.ErrNotFound)
+	defer func() { _ = stream.Close() }()
+
+	call := func(id, typ string, args map[string]any) (json.RawMessage, error) {
+		payload, err := command(id, typ, args)
+		if err != nil {
+			return nil, err
+		}
+		if err := stream.Write(ctx, payload); err != nil {
+			return nil, err
+		}
+		return readExecResponse(ctx, stream, id, typ)
 	}
-	if at.Anchor == "" && at.Prompt == "" {
-		return out.Messages[len(out.Messages)-1].EntryID, nil
-	}
-	if at.Anchor != "" {
-		for _, m := range out.Messages {
-			if m.EntryID == at.Anchor {
-				return at.Anchor, nil
-			}
+
+	if clone {
+		if _, err := call("fork-1", cmdClone, nil); err != nil {
+			return runtime.SessionRef{}, err
+		}
+	} else {
+		raw, err := call("fork-1", cmdFork, map[string]any{"entryId": entryID})
+		if err != nil {
+			return runtime.SessionRef{}, err
+		}
+		var forkResp struct {
+			Cancelled bool `json:"cancelled"`
+		}
+		_ = json.Unmarshal(raw, &forkResp)
+		if forkResp.Cancelled {
+			return runtime.SessionRef{}, fmt.Errorf("pi: fork was cancelled by an extension: %w", runtime.ErrUnsupported)
 		}
 	}
-	want := strings.TrimSpace(at.Prompt)
-	matches := make([]string, 0, 2)
-	for _, m := range out.Messages {
-		if want != "" && strings.TrimSpace(m.Text) == want {
-			matches = append(matches, m.EntryID)
+	rawState, err := call("fork-2", cmdGetState, nil)
+	if err != nil {
+		return runtime.SessionRef{}, err
+	}
+	var st stateData
+	if err := json.Unmarshal(rawState, &st); err != nil {
+		return runtime.SessionRef{}, fmt.Errorf("pi: decode fork state: %w", err)
+	}
+	if st.SessionID == "" || st.SessionID == r.Ref().NativeID {
+		return runtime.SessionRef{}, fmt.Errorf("pi: fork did not create a new session")
+	}
+	if _, err := call("fork-3", cmdSetSessionName, map[string]any{"name": r.forkName()}); err != nil {
+		return runtime.SessionRef{}, err
+	}
+	_ = stream.CloseStdin()
+	if st.SessionFile != "" {
+		if _, err := os.Stat(st.SessionFile); err != nil {
+			return runtime.SessionRef{}, fmt.Errorf("pi: forked session file %q was not written: %w", st.SessionFile, err)
 		}
 	}
-	if len(matches) == 0 {
-		return "", fmt.Errorf("pi: no forked message matching the turn prompt: %w", runtime.ErrNotFound)
-	}
-	// Skip counts back from the most recent match.
-	idx := len(matches) - 1 - int(at.Skip)
-	if idx < 0 {
-		idx = 0
-	}
-	return matches[idx], nil
+	return runtime.SessionRef{Agent: runtime.KindPi, NativeID: st.SessionID}, nil
 }
+
+func (r *Runner) forkName() string {
+	r.mu.Lock()
+	name := r.title
+	r.mu.Unlock()
+	if name == "" {
+		name = "forked session"
+	}
+	return name
+}
+
+// historyFile returns the session file backing this runner, if any.
+func (r *Runner) historyFile() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.historyID
+}
+
+// readExecResponse reads lines from a fork helper until the response for id arrives.
+func readExecResponse(ctx context.Context, stream runtime.ExecStream, id, typ string) (json.RawMessage, error) {
+	for {
+		line, err := stream.ReadLine(ctx)
+		if err != nil {
+			if stderr := strings.TrimSpace(string(stream.Stderr())); stderr != "" {
+				return nil, fmt.Errorf("pi: fork helper %s: %w (%s)", typ, err, stderr)
+			}
+			return nil, fmt.Errorf("pi: fork helper %s: %w", typ, err)
+		}
+		rec, err := decodeLine(line)
+		if err != nil || rec.typ() != "response" || rec.str("id") != id {
+			continue
+		}
+		if !rec.boolean("success") {
+			return nil, fmt.Errorf("pi: fork helper %s: %s", typ, rec.str("error"))
+		}
+		raw, _ := json.Marshal(rec["data"])
+		return raw, nil
+	}
+}
+
 func (r *Runner) BackgroundTasks(ctx context.Context) ([]runtime.BackgroundTask, error) {
 	return nil, nil
 }

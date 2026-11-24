@@ -22,6 +22,8 @@ const (
 	cmdGetThinkingLevels = "get_available_thinking_levels"
 	cmdCompact           = "compact"
 	cmdFork              = "fork"
+	cmdClone             = "clone"
+	cmdSetSessionName    = "set_session_name"
 	cmdGetForkMessages   = "get_fork_messages"
 	cmdGetCommands       = "get_commands"
 	cmdBashUpdate        = "bash_execution_update"

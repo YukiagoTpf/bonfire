@@ -21,9 +21,13 @@ const MetadataName = "holder.json"
 type Status string
 
 const (
-	StatusRunning           Status = "running"
-	StatusCompletedUnacked  Status = "completed_unacked"
-	StatusTerminated        Status = "terminated"
+	StatusRunning          Status = "running"
+	StatusCompletedUnacked Status = "completed_unacked"
+	StatusTerminated       Status = "terminated"
+	// StatusAcknowledged is a holder whose output the daemon acknowledged
+	// to the end and whose spool is gone, left only when removing
+	// holder.json failed. Scan skips it; there is nothing to recover.
+	StatusAcknowledged      Status = "acknowledged"
 	defaultMetadataFilePerm        = 0o600
 )
 

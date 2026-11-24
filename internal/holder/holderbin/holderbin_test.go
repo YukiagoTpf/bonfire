@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 )
@@ -81,11 +82,31 @@ func TestCleanupWaitsUntilNoHolderIsRunning(t *testing.T) {
 	if err := discovery.Write(discovery.Path(session), metadata); err != nil {
 		t.Fatal(err)
 	}
+	// An install that crashed (Windows cannot remove the temporary file of
+	// a killed process) left its file behind; one under way is fresh.
+	crashed := filepath.Join(bin, ".holder-new-crashed")
+	writing := filepath.Join(bin, ".holder-new-writing")
+	for _, path := range []string{crashed, writing} {
+		if err := os.WriteFile(path, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(crashed, long, long); err != nil {
+		t.Fatal(err)
+	}
 	if err := Cleanup(home, 1, runtime.GOOS); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(old); err != nil {
 		t.Fatalf("old holder was removed while one was running: %v", err)
+	}
+	// No holder runs from a temporary file: it goes even now.
+	if _, err := os.Stat(crashed); !os.IsNotExist(err) {
+		t.Fatalf("a crashed install's file remains: %v", err)
+	}
+	if _, err := os.Stat(writing); err != nil {
+		t.Fatalf("an install under way lost its file: %v", err)
 	}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)

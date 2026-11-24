@@ -9,10 +9,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 )
+
+// installTempPrefix starts the name of the file Install writes before it
+// renames it into place.
+const installTempPrefix = ".holder-new-"
 
 // InstalledName is the stable path new sessions use for a protocol major.
 func InstalledName(major int, goos string) string {
@@ -69,7 +74,7 @@ func Install(home, source string, major int, goos string) (string, error) {
 		return "", err
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(destination), ".holder-new-*")
+	tmp, err := os.CreateTemp(filepath.Dir(destination), installTempPrefix+"*")
 	if err != nil {
 		return "", err
 	}
@@ -93,10 +98,16 @@ func Install(home, source string, major int, goos string) (string, error) {
 	return destination, nil
 }
 
-// Cleanup removes obsolete protocol majors and Windows replacement files only
-// when no holder is running. This is conservative: one live holder postpones
-// all deletion until a later install or update.
+// staleInstall is how old an Install's temporary file must be before
+// Cleanup takes it for one a crash left behind, not one being written.
+const staleInstall = time.Hour
+
+// Cleanup removes the temporary files of installs that crashed, then
+// obsolete protocol majors and Windows replacement files, those only when
+// no holder is running. This is conservative: one live holder postpones
+// their deletion until a later install or update.
 func Cleanup(home string, keepMajor int, goos string) error {
+	removeStaleInstalls(filepath.Join(home, "bin"))
 	entries, issues, err := discovery.ScanWithIssues(filepath.Join(home, "sessions"))
 	if err != nil {
 		return err
@@ -127,6 +138,24 @@ func Cleanup(home string, keepMajor int, goos string) error {
 		}
 	}
 	return nil
+}
+
+// removeStaleInstalls removes Install's temporary files (.holder-new-*)
+// older than staleInstall. No holder runs from one, so this does not wait
+// for the running holders to end.
+func removeStaleInstalls(dir string) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, file := range files {
+		if file.IsDir() || !strings.HasPrefix(file.Name(), installTempPrefix) {
+			continue
+		}
+		if info, err := file.Info(); err == nil && time.Since(info.ModTime()) > staleInstall {
+			_ = os.Remove(filepath.Join(dir, file.Name()))
+		}
+	}
 }
 
 func executableSuffix(goos string) string {

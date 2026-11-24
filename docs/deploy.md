@@ -367,6 +367,8 @@ bonfire wsl list
 
 - 发行版在运行时，30 秒内出现在 App 里；没运行时显示「休眠」，Bonfire 不会去启动它。
 - 安装命令会把 Linux holder 同时装成发行版里的 `~/.bonfire/bin/bonfire-holder-1`；Windows daemon 更新时也会同步这两份 Linux 程序。
+  - holder 先在发行版里跑一下 `-version`，协议主版本和 Windows daemon 的对不上就不装（Windows 上没法替它检查）。
+  - 发行版里的环境每次启动时清掉旧主版本的 holder；还有 holder 在跑就等下次。
 - 发行版里不要再单独运行 `bonfire install`。
 - 发行版里的环境读它自己的 `~/.bonfire/config.toml`（第 2.4 节），和 Windows 上的分开写。
 

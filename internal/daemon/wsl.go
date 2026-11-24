@@ -122,10 +122,17 @@ func parseDistros(out []byte) []string {
 const WSLInstallScript = "mkdir -p $HOME/.bonfire/bin && cat > $HOME/.bonfire/bin/bonfire.new && " +
 	"chmod 755 $HOME/.bonfire/bin/bonfire.new && mv -f $HOME/.bonfire/bin/bonfire.new $HOME/.bonfire/bin/bonfire"
 
+// WSLHolderInstallScript installs the Linux holder on its stdin as this
+// daemon's protocol major, once the holder says it speaks that protocol:
+// the Windows daemon cannot run it to check (Updater.fetchLinuxHolder),
+// and one for another major must not take this major's name.
 func WSLHolderInstallScript() string {
 	name := fmt.Sprintf("bonfire-holder-%d", holderprotocol.Version)
-	return "mkdir -p $HOME/.bonfire/bin && cat > $HOME/.bonfire/bin/" + name + ".new && " +
-		"chmod 755 $HOME/.bonfire/bin/" + name + ".new && mv -f $HOME/.bonfire/bin/" + name + ".new $HOME/.bonfire/bin/" + name
+	next := "$HOME/.bonfire/bin/" + name + ".new"
+	return "mkdir -p $HOME/.bonfire/bin && cat > " + next + " && chmod 755 " + next + " && " +
+		`case "$(` + next + ` -version 2>/dev/null)" in ` +
+		fmt.Sprintf(`*"protocol %d)") mv -f `, holderprotocol.Version) + next + " $HOME/.bonfire/bin/" + name + " ;; " +
+		"*) rm -f " + next + fmt.Sprintf("; echo 'this holder build does not speak holder protocol %d' >&2; exit 1 ;; esac", holderprotocol.Version)
 }
 
 // syncLinux copies the Linux build kept beside this program into a

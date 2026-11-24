@@ -119,6 +119,53 @@ func TestCleanupDoesNotDeleteReplacementSpool(t *testing.T) {
 	}
 }
 
+// The spool is removed but holder.json cannot be claimed (here a directory
+// is in the way): holder.json must not stay "running" for a spool that is
+// gone.
+func TestCleanupMarksMetadataAcknowledgedWhenItCannotBeClaimed(t *testing.T) {
+	root := t.TempDir()
+	sessionDir := filepath.Join(root, "session")
+	metadataPath := discovery.Path(sessionDir)
+	if err := discovery.Write(metadataPath, discovery.Metadata{
+		HolderID: "holder", PID: os.Getpid(), AgentPID: os.Getpid(),
+		Socket: filepath.Join(sessionDir, "holder.sock"), Status: discovery.StatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	spoolPath := filepath.Join(sessionDir, recordsName)
+	store, err := spool.OpenNew(spoolPath, spool.DefaultCompactThreshold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := metadataPath + ".holder.done"
+	if err := os.MkdirAll(filepath.Join(blocker, "in-the-way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	server := &server{
+		config:       Config{HolderID: "holder", SessionDir: sessionDir},
+		metadataPath: metadataPath,
+		socketPath:   filepath.Join(sessionDir, "holder.sock"),
+		store:        store,
+		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	server.cleanupAcknowledgedFiles()
+
+	if _, err := os.Stat(spoolPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("spool remains: %v", err)
+	}
+	metadata, err := discovery.Load(metadataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.Status != discovery.StatusAcknowledged || metadata.PID != 0 || metadata.AgentPID != 0 || metadata.EndedAt.IsZero() {
+		t.Fatalf("metadata %+v", metadata)
+	}
+	entries, err := discovery.Scan(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("scan lists an acknowledged holder: %+v, %v", entries, err)
+	}
+}
+
 func TestInputQueueAccountsPerMessageOverheadAndSticksOnOverflow(t *testing.T) {
 	queue := newInputQueue(2 * inputItemOverhead)
 	if err := queue.PushData(nil, 0, 0); err != nil {

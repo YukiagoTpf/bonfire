@@ -1024,6 +1024,7 @@ func (s *server) cleanupAcknowledgedFiles() {
 		claimedMetadataPath := s.metadataPath + "." + s.config.HolderID + ".done"
 		if err := claimMetadata(s.metadataPath, claimedMetadataPath); err != nil {
 			s.logger.Warn("claim holder metadata for cleanup", "err", err)
+			s.markAcknowledged()
 		} else if claimed, err := discovery.Load(claimedMetadataPath); err != nil || claimed.HolderID != s.config.HolderID {
 			owned = false
 			if _, statErr := os.Stat(s.metadataPath); errors.Is(statErr, os.ErrNotExist) {
@@ -1034,6 +1035,27 @@ func (s *server) cleanupAcknowledgedFiles() {
 		}
 	}
 	_ = os.Remove(s.socketPath)
+	s.removeLog()
+}
+
+// markAcknowledged rewrites holder.json, which could not be removed after
+// the spool was, so that it does not stay "running" for a spool that is
+// gone. It leaves alone metadata that another holder wrote meanwhile.
+func (s *server) markAcknowledged() {
+	metadata, err := discovery.Load(s.metadataPath)
+	if err != nil || metadata.HolderID != s.config.HolderID {
+		return
+	}
+	metadata.Status = discovery.StatusAcknowledged
+	metadata.PID = 0
+	metadata.AgentPID = 0
+	metadata.EndedAt = time.Now().UTC()
+	if err := discovery.Write(s.metadataPath, metadata); err != nil {
+		s.logger.Error("mark holder metadata acknowledged", "err", err)
+	}
+}
+
+func (s *server) removeLog() {
 	if s.config.LogPath != "" {
 		target, err := os.Stat(s.config.LogPath)
 		if err == nil {

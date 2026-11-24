@@ -40,9 +40,22 @@ func envCmd(args []string) error {
 	// stdout carries the protocol; the log goes to stderr, which the
 	// Windows daemon copies into its own.
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	if home, err := daemon.Home(); err == nil {
+		removeOldHolders(home, log)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return daemon.RunEnv(ctx, *id, os.Stdin, os.Stdout, log)
+}
+
+// removeOldHolders removes holder builds for other protocol majors once no
+// holder runs. Inside WSL nothing else does: the distribution has no
+// updater of its own; the Windows daemon copies new holder builds in
+// (daemon.WSLHolderInstallScript) and starts this environment after.
+func removeOldHolders(home string, log *slog.Logger) {
+	if err := holderbin.Cleanup(home, holderprotocol.Version, runtime.GOOS); err != nil {
+		log.Info("old holder builds stay for now", "err", err)
+	}
 }
 
 const wslUsage = `usage:

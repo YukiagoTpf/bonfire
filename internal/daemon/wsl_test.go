@@ -2,8 +2,13 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -185,5 +190,35 @@ func TestWSLHolderInstallScriptUsesProtocolMajor(t *testing.T) {
 	script := WSLHolderInstallScript()
 	if !strings.Contains(script, "bonfire-holder-1.new") || !strings.Contains(script, "bonfire-holder-1") {
 		t.Fatalf("holder install script: %q", script)
+	}
+}
+
+// The script runs the holder it is given and installs it only when it
+// speaks this daemon's protocol, exactly (10 is not 1).
+func TestWSLHolderInstallScriptChecksTheProtocol(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs the script with sh")
+	}
+	for major, installs := range map[int]bool{1: true, 2: false, 10: false} {
+		t.Run(fmt.Sprint(major), func(t *testing.T) {
+			home := t.TempDir()
+			holder := fmt.Sprintf("#!/bin/sh\necho 'bonfire-holder dist-x (holder %d.0.0, protocol %d)'\n", major, major)
+			cmd := exec.Command("sh", "-c", WSLHolderInstallScript())
+			cmd.Env = append(os.Environ(), "HOME="+home)
+			cmd.Stdin = strings.NewReader(holder)
+			out, err := cmd.CombinedOutput()
+			installed := filepath.Join(home, ".bonfire", "bin", "bonfire-holder-1")
+			b, readErr := os.ReadFile(installed)
+			if installs {
+				if err != nil || readErr != nil || string(b) != holder {
+					t.Fatalf("not installed: %v %s; %q %v", err, out, b, readErr)
+				}
+			} else if err == nil || readErr == nil || !strings.Contains(string(out), "does not speak holder protocol 1") {
+				t.Fatalf("a holder for protocol %d was installed: %v %s", major, err, out)
+			}
+			if _, err := os.Stat(installed + ".new"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the download was left behind: %v", err)
+			}
+		})
 	}
 }

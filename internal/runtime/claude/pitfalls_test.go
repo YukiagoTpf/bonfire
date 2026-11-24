@@ -262,7 +262,7 @@ func TestDetachClosesWithoutSettling(t *testing.T) {
 	_, _, r := openOn(t, tr, defaultReq())
 	_ = tr.Detach()
 	evs := runtimetest.DrainAll(t, ctx, r.Events())
-	if c, ok := evs[len(evs)-1].(runtime.SessionClosedEvent); !ok || c.Reason != closeDetached {
+	if c, ok := evs[len(evs)-1].(runtime.SessionClosedEvent); !ok || c.Reason != runtime.CloseDetached {
 		t.Fatalf("idle detach ended with %+v", evs[len(evs)-1])
 	}
 
@@ -277,7 +277,7 @@ func TestDetachClosesWithoutSettling(t *testing.T) {
 			t.Errorf("mid-turn detach settled %T", ev)
 		}
 	}
-	if c, ok := rest[len(rest)-1].(runtime.SessionClosedEvent); !ok || c.Reason != closeDetached {
+	if c, ok := rest[len(rest)-1].(runtime.SessionClosedEvent); !ok || c.Reason != runtime.CloseDetached {
 		t.Fatalf("mid-turn detach ended with %+v", rest[len(rest)-1])
 	}
 	if tr2.StdinClosed() {

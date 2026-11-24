@@ -17,9 +17,6 @@ import (
 // stderrKeep bounds the stderr tail kept for handshake and crash diagnostics.
 const stderrKeep = 8 << 10
 
-// closeDetached is runtime.CloseDetached in the next contract revision.
-const closeDetached runtime.CloseReason = "detached"
-
 func (r *runner) readLoop() {
 	for f := range r.tr.Frames() {
 		if r.handleFrame(f) {
@@ -33,7 +30,7 @@ func (r *runner) readLoop() {
 	defer r.emitMu.Unlock()
 	r.mu.Lock()
 	r.detached = true
-	closed := runtime.SessionClosedEvent{EventMeta: r.meta(r.host.Now(), ""), Reason: closeDetached}
+	closed := runtime.SessionClosedEvent{EventMeta: r.meta(r.host.Now(), ""), Reason: runtime.CloseDetached}
 	r.mu.Unlock()
 	r.deliver([]runtime.Event{closed})
 	r.closeEvents()

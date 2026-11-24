@@ -87,16 +87,15 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// Initialize headless runtime before st.run so st.actions.SetRuntimeCaller
-	// is registered before the local socket accepts team requests (B14).
-	// Runtime failures are logged and isolated so the herdr environment keeps running (B6d).
+	// Build headless runtime before st.run so st.actions.SetRuntimeCaller is
+	// registered before the local socket accepts team requests (B14).
+	// Do NOT run rtEnv.Start synchronously before st.run: a wedged holder in
+	// runtimeenv must never block herdr startup or hub connection (R4 #4).
 	var rtEnv *runtimeenv.Env
 	if cfg.Runtime.Enabled {
 		candidate, rerr := BuildRuntimeEnv(home, cfg, st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
 		if rerr != nil {
 			log.Error("headless runtime env init failed; continuing with herdr only", "err", rerr)
-		} else if serr := candidate.Start(ctx); serr != nil {
-			log.Error("headless runtime env start failed; continuing with herdr only", "err", serr)
 		} else {
 			rtEnv = candidate
 			st.actions.SetRuntimeCaller(rtEnv.ResolveCaller)
@@ -111,6 +110,13 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	st.run(ctx)
 
 	if creds == nil {
+		if rtEnv != nil {
+			go func(env *runtimeenv.Env) {
+				if serr := env.Start(ctx); serr != nil {
+					log.Error("headless runtime env start failed; continuing with herdr only", "err", serr)
+				}
+			}(rtEnv)
+		}
 		log.Warn("not paired with a hub (run `bonfire kindle`); hooks pass through to the terminal")
 		<-ctx.Done()
 		return nil
@@ -127,6 +133,12 @@ func Run(ctx context.Context, log *slog.Logger) error {
 			rtEnv.Shutdown(sctx)
 			scancel()
 			rtEnv = nil
+		} else {
+			go func(env *runtimeenv.Env) {
+				if serr := env.Start(ctx); serr != nil {
+					log.Error("headless runtime env start failed; continuing with herdr only", "err", serr)
+				}
+			}(rtEnv)
 		}
 	}
 	// The setup check for the app's checklist (docs/protocol.md §5.8).

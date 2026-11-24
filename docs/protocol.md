@@ -363,7 +363,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `latest_build`、`latest_at_ms` | `Machine` | hub 上这台电脑那个平台最新的 bonfire build 和发布时间，没有是 0。`firelink release` 从别的进程加，hub 每 30 秒重读一次 |
 | `updates_itself` | `Machine` | daemon 会自己更新（开着自动更新、跑的是装好的程序），能接 `UpdateMachine`（第 9.5 节） |
 | `account_id` | 会话摘要 | 这个会话正在用哪个账号（`Account.id`），只有网关会说 |
-| `busy_default`、`sleeping` | 会话摘要 | 无界面运行时用：`busy_default` 是干活时默认投递方式（`steer`/`after_turn`）；`sleeping` 为真表示空闲已释放进程，下次发话自动恢复 |
+| `busy_default`、`sleeping` | 会话摘要 | 无界面运行时用：`busy_default` 是干活时默认投递方式（默认 `after_turn`，不支持排队时退回 `steer` 或 `now_if_idle`）；`sleeping` 为真表示空闲已释放进程，下次发话自动恢复 |
 | `sandbox_mode`、`mcp_servers`、`compacting`、`status_uncertain` | 会话摘要、`SessionMeta` | 独立于审批模式的沙箱轴（Codex）、会话里各 MCP 服务器的连接状态（`McpServerStatus`）、是否正在压缩上下文、静默看门狗触发后的不确定态。`SessionMeta` 里用 `has_compacting` / `has_status_uncertain` 区分未报与置假 |
 
 怎么传：
@@ -1059,7 +1059,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 
 请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery}`。
 
-- `delivery`（无界面运行时用）：指定干活时的投递方式——空或 `now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话）、`after_turn`（排到本轮结束后开新轮）。老客户端不填时由运行时按 `busy_default` 决定。
+- `delivery`（无界面运行时用）：指定干活时的投递方式——`now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话/立即发送，仅客户端明确指定时使用）、`after_turn`（排到本轮结束后开新轮）。客户端不填且 agent 正忙时，运行时默认按 `after_turn` 发；该 agent 不支持 `after_turn` 时退回它支持的忙时方式（`steer`，都不支持则 `now_if_idle`）。
 
 - `attachments`：先用 `POST /v1/uploads` 传上去的文件（第 3.4 节），传完它们就已经在那台机器上了。有附件时 `text` 可以为空。daemon 怎么交给 agent 见 `features.md` 第 4.2 节。文件不在机器上（比如过了 7 天被清掉）回 `not_found`，什么都不打。
 - `images[]`（字节直接放在消息里）不再用，daemon 回 `unsupported`。

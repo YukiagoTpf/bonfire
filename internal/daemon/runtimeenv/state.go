@@ -232,6 +232,8 @@ func saveSessionRecord(stateDir string, rec *SessionRecord) error {
 }
 
 // appendSessionTurn appends one observed turn to the session's turns.jsonl file.
+// If a prior crash left a torn trailing line without '\n', it prepends '\n' so
+// the new entry starts on a clean JSONL line and is not swallowed by the torn line (R4 #7).
 func appendSessionTurn(stateDir, sessionKey string, turn recordedTurn) error {
 	if stateDir == "" || sessionKey == "" {
 		return nil
@@ -246,17 +248,42 @@ func appendSessionTurn(stateDir, sessionKey string, turn recordedTurn) error {
 	}
 	line = append(line, '\n')
 	p := sessionTurnsPath(stateDir, sessionKey)
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
 	_ = f.Chmod(0o600)
+	if info, serr := f.Stat(); serr == nil && info.Size() > 0 {
+		var last [1]byte
+		if n, rerr := f.ReadAt(last[:], info.Size()-1); rerr == nil && n == 1 && last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
 	_, werr := f.Write(line)
 	cerr := f.Close()
 	if werr != nil {
 		return werr
 	}
 	return cerr
+}
+
+// migrateLegacyTurns copies legacy embedded SessionRecord.Turns into
+// <sessionKey>.turns.jsonl when that file does not yet exist, clearing
+// rec.Turns ONLY after migration succeeds (R4 #6).
+func migrateLegacyTurns(stateDir string, rec *SessionRecord) {
+	if stateDir == "" || rec == nil || rec.SessionKey == "" || len(rec.Turns) == 0 {
+		return
+	}
+	_, err := os.Stat(sessionTurnsPath(stateDir, rec.SessionKey))
+	if errors.Is(err, fs.ErrNotExist) {
+		if werr := rewriteSessionTurns(stateDir, rec.SessionKey, rec.Turns); werr == nil {
+			rec.Turns = nil
+		}
+		return
+	}
+	if err == nil {
+		rec.Turns = nil
+	}
 }
 
 // rewriteSessionTurns atomically replaces the session's turns.jsonl file (used

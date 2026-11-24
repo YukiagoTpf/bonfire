@@ -1,9 +1,11 @@
 package runtimeenv
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -836,22 +838,22 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 // exact native OptionID.
 func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Resolution, error) {
 	if r == nil {
-		return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "missing resolution")
+		return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "缺少回复内容")
 	}
 	if r.GetHandBack() != nil {
-		return runtime.Resolution{}, protocol.Errorf(protocol.CodeUnsupported, "headless runtime interactions cannot be handed back")
+		return runtime.Resolution{}, protocol.Errorf(protocol.CodeUnsupported, "当前会话没有终端，无法交回终端处理")
 	}
 
 	switch pi.kind {
 	case runtime.InteractionPermission:
 		d := r.GetPermission()
 		if d == nil {
-			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "expected permission decision")
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "缺少权限选择结果")
 		}
 		optID := d.GetOptionId()
 		if optID != "" {
 			if len(pi.optionIDs) > 0 && !pi.optionIDs[optID] {
-				return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "unknown permission option %q", optID)
+				return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "无效的权限选项")
 			}
 		} else {
 			if d.GetAllow() {
@@ -870,7 +872,7 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 				optID = pi.denyOptionID
 			}
 			if optID == "" {
-				return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "no matching permission option for decision")
+				return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "找不到对应的权限选项")
 			}
 		}
 		return runtime.Resolution{
@@ -884,7 +886,7 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 	case runtime.InteractionQuestion:
 		ans := r.GetAnswers()
 		if ans == nil {
-			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "expected question answers")
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "缺少问题回答")
 		}
 		out := make([]runtime.QuestionAnswer, 0, len(ans.GetAnswers()))
 		for _, a := range ans.GetAnswers() {
@@ -918,18 +920,18 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 	case runtime.InteractionForm:
 		fd := r.GetForm()
 		if fd == nil {
-			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "expected form decision")
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "缺少表单提交结果")
 		}
 		action := runtime.FormAction(fd.GetAction())
 		switch action {
 		case runtime.FormAccept, runtime.FormDecline, runtime.FormCancel:
 		default:
-			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "invalid form action %q", fd.GetAction())
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "无效的表单操作")
 		}
 		var content map[string]any
 		if action == runtime.FormAccept && strings.TrimSpace(fd.GetContentJson()) != "" {
 			if err := json.Unmarshal([]byte(fd.GetContentJson()), &content); err != nil {
-				return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "invalid form content_json: %v", err)
+				return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "表单内容格式不正确")
 			}
 		}
 		return runtime.Resolution{
@@ -943,7 +945,7 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 	case runtime.InteractionPlan:
 		pd := r.GetPlan()
 		if pd == nil {
-			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "expected plan decision")
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "缺少计划审批结果")
 		}
 		action := runtime.PlanAction(pd.GetAction())
 		if action == "" {
@@ -956,7 +958,7 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 		switch action {
 		case runtime.PlanApprove, runtime.PlanRevise, runtime.PlanAbandon:
 		default:
-			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "invalid plan action %q", pd.GetAction())
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "无效的计划操作")
 		}
 		return runtime.Resolution{
 			Kind: runtime.InteractionPlan,
@@ -970,7 +972,7 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 	case runtime.InteractionDialog:
 		dc := r.GetDialog()
 		if dc == nil {
-			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "expected dialog choice")
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "缺少对话框选择结果")
 		}
 		dd := &runtime.DialogDecision{
 			OptionKey: dc.GetOptionKey(),
@@ -988,7 +990,7 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 		}, nil
 
 	default:
-		return runtime.Resolution{}, protocol.Errorf(protocol.CodeUnsupported, "unsupported interaction kind %q", pi.kind)
+		return runtime.Resolution{}, protocol.Errorf(protocol.CodeUnsupported, "不支持这种交互类型")
 	}
 }
 
@@ -1032,8 +1034,15 @@ func deliveryUnknownError(msg string) error {
 	}}
 }
 
-// mapRuntimeError converts runtime sentinel errors into protocol wire errors.
+// mapRuntimeError converts runtime sentinel errors into concise Chinese
+// protocol wire errors. Unrecognized errors are logged locally and mapped to a
+// generic Chinese message so adapter prefixes, raw stderr, env values, or local
+// paths never reach the App.
 func mapRuntimeError(err error) error {
+	return mapRuntimeErrorLog(slog.Default(), err)
+}
+
+func mapRuntimeErrorLog(log *slog.Logger, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -1041,31 +1050,45 @@ func mapRuntimeError(err error) error {
 	if errors.As(err, &pe) {
 		return err
 	}
+	if log == nil {
+		log = slog.Default()
+	}
 	switch {
+	case errors.Is(err, ErrHolderBinaryMissing):
+		return protocol.Errorf(protocol.CodeInternal, "%s", ErrHolderBinaryMissing.Error())
+	case errors.Is(err, errHolderSpawnFailed):
+		return protocol.Errorf(protocol.CodeInternal, "启动会话进程失败，请稍后重试")
 	case errors.Is(err, runtime.ErrUnsupported):
-		return protocol.Errorf(protocol.CodeUnsupported, "%v", err)
+		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持这个操作")
 	case errors.Is(err, runtime.ErrNotFound):
-		return protocol.Errorf(protocol.CodeNotFound, "%v", err)
+		return protocol.Errorf(protocol.CodeNotFound, "找不到对应的内容")
 	case errors.Is(err, runtime.ErrInteractionExpired):
-		return protocol.Errorf(protocol.CodeExpired, "%v", err)
-	case errors.Is(err, runtime.ErrInvalidOption), errors.Is(err, runtime.ErrInvalidAttachment):
-		return protocol.Errorf(protocol.CodeInvalid, "%v", err)
+		return protocol.Errorf(protocol.CodeExpired, "这个请求已过期或已处理")
+	case errors.Is(err, runtime.ErrInvalidOption):
+		return protocol.Errorf(protocol.CodeInvalid, "选项参数无效")
+	case errors.Is(err, runtime.ErrInvalidAttachment):
+		return protocol.Errorf(protocol.CodeInvalid, "附件格式或大小不受支持")
 	case errors.Is(err, runtime.ErrSessionInUse):
-		return refused(pb.Refusal_REFUSAL_OPEN_ELSEWHERE, err.Error())
+		return refused(pb.Refusal_REFUSAL_OPEN_ELSEWHERE, "这个会话已在其他地方打开")
 	case errors.Is(err, runtime.ErrTurnBusy):
-		return refused(pb.Refusal_REFUSAL_BUSY, err.Error())
+		return refused(pb.Refusal_REFUSAL_BUSY, "agent 正在工作，请等这一轮做完")
 	case errors.Is(err, runtime.ErrSessionClosed):
-		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, err.Error())
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话已结束")
 	case errors.Is(err, runtime.ErrPinnedOption):
-		return refused(pb.Refusal_REFUSAL_PINNED, err.Error())
+		return refused(pb.Refusal_REFUSAL_PINNED, "这个选项已被电脑配置固定，无法修改")
 	case errors.Is(err, runtime.ErrNoActiveTurn):
-		return protocol.Errorf(protocol.CodeInvalid, "%v", err)
+		return protocol.Errorf(protocol.CodeInvalid, "当前没有正在进行的对话")
 	case errors.Is(err, runtime.ErrAuthRequired):
-		return protocol.Errorf(protocol.CodeUnauthenticated, "%v", err)
+		return protocol.Errorf(protocol.CodeUnauthenticated, "agent 尚未登录，请先在电脑上完成登录")
 	case errors.Is(err, runtime.ErrVersionTooOld):
-		return protocol.Errorf(protocol.CodeUnsupported, "%v", err)
+		return protocol.Errorf(protocol.CodeUnsupported, "电脑上的 agent 版本过低，请先升级")
+	case errors.Is(err, context.Canceled):
+		return protocol.Errorf(protocol.CodeInternal, "操作已取消")
+	case errors.Is(err, context.DeadlineExceeded):
+		return protocol.Errorf(protocol.CodeInternal, "操作超时，请稍后重试")
 	default:
-		return protocol.Errorf(protocol.CodeInternal, "%v", err)
+		log.Warn("runtime operation failed", "err", err)
+		return protocol.Errorf(protocol.CodeInternal, "操作失败，请稍后重试")
 	}
 }
 

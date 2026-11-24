@@ -269,7 +269,8 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 		for _, p := range probes {
 			name := "runtime:" + p.Launcher.Name
 			if p.Err != nil {
-				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: "probe failed: " + p.Err.Error()})
+				slog.Warn("runtime agent probe failed", "launcher", name, "agent", p.Launcher.Agent, "err", p.Err)
+				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: "检测失败，请查看本机日志"})
 				continue
 			}
 			res := p.Result
@@ -283,14 +284,14 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 				}
 				r.Items = append(r.Items, CheckItem{State: "ok", Name: name, Detail: detail})
 			default:
+				if len(res.Notes) > 0 {
+					slog.Warn("runtime agent probe not ready", "launcher", name, "agent", p.Launcher.Agent, "version", res.Version, "notes", res.Notes)
+				}
 				detail := strings.TrimSpace(res.Version)
 				if res.MinVersion != "" && detail != "" {
 					detail += " (requires >= " + res.MinVersion + ")"
 				} else if detail == "" {
-					detail = "version check failed"
-				}
-				if len(res.Notes) > 0 {
-					detail += "; " + strings.Join(res.Notes, "; ")
+					detail = "版本检测未通过"
 				}
 				fix := ""
 				if res.MinVersion != "" {

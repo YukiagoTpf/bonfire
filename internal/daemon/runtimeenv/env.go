@@ -45,6 +45,9 @@ const (
 	maxMentionedItems            = 256
 	maxAttachAttemptsBeforeFault = 2
 	turnIDAmbiguous              = -2
+
+	msgEnvShuttingDown = "这台电脑上的 bonfire 正在重启，请稍后再试"
+	msgSessionNotFound = "找不到这个会话"
 )
 
 type holderStopper interface {
@@ -168,27 +171,28 @@ type rtSession struct {
 	updatedAt      time.Time
 	lastActivityAt time.Time
 
-	hostStatus        pb.HostStatus
-	turnActive        bool
-	activeTurnID      string
-	sleeping          bool
-	closed            bool
-	removed           bool
-	faulted           bool
-	faultErr          string
-	attachAttempts    int
-	attachFailed      bool
-	reconnecting      bool
-	reconnectAttempt  int
-	connectedAt       time.Time
-	connectSeq        uint64
-	attachHadActivity bool
-	importing         bool
-	releasingIdle     bool
-	restarting        bool
-	renamedFrom       string
-	continuedBy       string
-	commands          []runtime.Command
+	hostStatus          pb.HostStatus
+	turnActive          bool
+	activeTurnID        string
+	sleeping            bool
+	closed              bool
+	removed             bool
+	faulted             bool
+	faultErr            string
+	faultedRetryPending bool
+	attachAttempts      int
+	attachFailed        bool
+	reconnecting        bool
+	reconnectAttempt    int
+	connectedAt         time.Time
+	connectSeq          uint64
+	attachHadActivity   bool
+	importing           bool
+	releasingIdle       bool
+	restarting          bool
+	renamedFrom         string
+	continuedBy         string
+	commands            []runtime.Command
 
 	runner    runtime.Runner
 	transport *durableTransport
@@ -212,9 +216,11 @@ type rtSession struct {
 	urgentPersist  bool
 	lastPersistAt  time.Time
 
-	// Per-session serialization for SendMessage/reconfigure/wake and durable disk writes.
+	// Per-session serialization for SendMessage/reconfigure/wake, turns.jsonl, and durable disk writes.
+	// Lock ordering: sendMu -> persistMu -> turnsMu -> mu.
 	sendMu          sync.Mutex
 	persistMu       sync.Mutex
+	turnsMu         sync.Mutex
 	persistedHolder string
 	persistedSeq    uint64
 	// Event consumer lifecycle synchronization.
@@ -257,6 +263,7 @@ type Env struct {
 
 	mu               sync.Mutex
 	uplink           Uplink
+	attachCursors    []*pb.ItemCursor
 	reported         []byte
 	pendingContinued []*pb.DaemonSession
 	sessions         map[string]*rtSession // by current SessionID
@@ -523,6 +530,27 @@ func (e *Env) ResolveCaller(token string) (envID, sessionID string, ok bool) {
 // auto-imports completed_unacked spools (H5), cleans up untracked holders (B2),
 // restores sleeping sessions, and launches the idle-release reaper (R7).
 func (e *Env) Start(ctx context.Context) error {
+	e.mu.Lock()
+	if e.shuttingDown {
+		e.mu.Unlock()
+		return nil
+	}
+	e.wg.Add(1)
+	e.mu.Unlock()
+	defer e.wg.Done()
+
+	startCtx, startCancel := context.WithCancel(ctx)
+	defer startCancel()
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-e.shutdownCh:
+			startCancel()
+		case <-stopWatch:
+		}
+	}()
+
 	records, err := loadSessionRecords(e.stateDir)
 	if err != nil {
 		return fmt.Errorf("runtimeenv: load sessions: %w", err)
@@ -538,23 +566,27 @@ func (e *Env) Start(ctx context.Context) error {
 		}
 	}
 
-	surviving, scanErr := e.holders.Scan(ctx)
+	surviving, scanErr := e.holders.Scan(startCtx)
 	if scanErr != nil {
 		// B6b: when Scan fails we do not know which holders are still alive;
 		// preserve existing session records instead of deleting them.
 		e.log.Warn("holder scan failed; preserving existing session records", "err", scanErr)
 	}
 	matchedKeys := map[string]bool{}
+	var untracked []SurvivingHolder
 
 	for _, h := range surviving {
+		if startCtx.Err() != nil {
+			break
+		}
 		rec := byHolder[h.HolderID]
 		if rec == nil && h.SessionKey != "" {
 			rec = byKey[h.SessionKey]
 		}
 		if rec == nil {
-			// B2: clean up untracked live/completed holders so they do not
-			// linger for OrphanTimeout or leave orphaned spool directories.
-			e.cleanupUntrackedHolder(ctx, h)
+			// B2 / R4 #4: collect untracked holders to clean up concurrently so
+			// a wedged untracked holder never stalls Start.
+			untracked = append(untracked, h)
 			continue
 		}
 		matchedKeys[rec.SessionKey] = true
@@ -568,6 +600,7 @@ func (e *Env) Start(ctx context.Context) error {
 				rec.Faulted = true
 				reason = "repeated crash while attaching session"
 				rec.FaultErr = reason
+				migrateLegacyTurns(e.stateDir, rec)
 				_ = saveSessionRecord(e.stateDir, rec)
 			}
 			e.registerDegradedSession(ad, rec, h.HolderID, reason, true)
@@ -581,7 +614,7 @@ func (e *Env) Start(ctx context.Context) error {
 			continue
 		}
 		if h.Alive {
-			if err, panicked := e.safeAttachLiveHolder(ctx, ad, rec, h); err != nil {
+			if err, panicked := e.safeAttachLiveHolder(startCtx, ad, rec, h); err != nil {
 				e.log.Warn("attach to surviving holder failed", "holder", h.HolderID, "session", rec.SessionID, "err", err, "panicked", panicked)
 				s := e.registerDegradedSession(ad, rec, h.HolderID, err.Error(), panicked)
 				if panicked {
@@ -591,7 +624,7 @@ func (e *Env) Start(ctx context.Context) error {
 				}
 			}
 		} else if h.CompletedUnacked {
-			if err, panicked := e.safeImportCompletedSpool(ctx, ad, rec, h); err != nil {
+			if err, panicked := e.safeImportCompletedSpool(startCtx, ad, rec, h); err != nil {
 				e.log.Warn("import completed_unacked spool failed", "holder", h.HolderID, "session", rec.SessionID, "err", err, "panicked", panicked)
 				if panicked {
 					s := e.registerDegradedSession(ad, rec, h.HolderID, err.Error(), true)
@@ -599,7 +632,54 @@ func (e *Env) Start(ctx context.Context) error {
 				}
 			}
 		} else {
-			_ = e.holders.Cleanup(ctx, h.HolderID)
+			_ = e.holders.Cleanup(startCtx, h.HolderID)
+		}
+	}
+
+	// Run untracked holder cleanups concurrently (R4 #4). Wait briefly for
+	// responsive holders so normal restarts finish cleanup before Start returns,
+	// while any wedged untracked holder continues tearing down in the background.
+	if len(untracked) > 0 {
+		var cleanWG sync.WaitGroup
+		for _, uh := range untracked {
+			e.mu.Lock()
+			if e.shuttingDown {
+				e.mu.Unlock()
+				break
+			}
+			e.wg.Add(1)
+			cleanWG.Add(1)
+			e.mu.Unlock()
+			go func(h SurvivingHolder) {
+				defer e.wg.Done()
+				defer cleanWG.Done()
+				cctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				done := make(chan struct{})
+				defer close(done)
+				go func() {
+					select {
+					case <-e.shutdownCh:
+						cancel()
+					case <-done:
+					}
+				}()
+				_ = e.cleanupUntrackedHolder(cctx, h)
+			}(uh)
+		}
+		cleanDone := make(chan struct{})
+		go func() {
+			cleanWG.Wait()
+			close(cleanDone)
+		}()
+		waitLimit := min(e.closeGraceTimeout, 1*time.Second)
+		if waitLimit <= 0 {
+			waitLimit = time.Second
+		}
+		select {
+		case <-cleanDone:
+		case <-time.After(waitLimit):
+		case <-startCtx.Done():
 		}
 	}
 
@@ -670,10 +750,23 @@ func (e *Env) Start(ctx context.Context) error {
 
 	rctx, cancel := context.WithCancel(ctx)
 	e.mu.Lock()
+	if e.shuttingDown {
+		e.mu.Unlock()
+		cancel()
+		return nil
+	}
 	e.reaperCancel = cancel
 	e.reaperDone = make(chan struct{})
+	up := e.uplink
+	cursors := slices.Clone(e.attachCursors)
 	e.mu.Unlock()
 	go e.runIdleReaper(rctx)
+
+	// If hub already Attached while Start ran in the background (daemon R4 #4),
+	// replay recovered sessions, buffered items, and open cards now.
+	if up != nil {
+		_ = e.Attach(startCtx, up, cursors)
+	}
 	return nil
 }
 
@@ -882,23 +975,36 @@ func (e *Env) registerDegradedSession(ad runtime.Adapter, rec *SessionRecord, ho
 }
 
 func (e *Env) attachLiveHolder(ctx context.Context, ad runtime.Adapter, rec *SessionRecord, h SurvivingHolder) error {
-	rawTr, err := e.holders.Connect(ctx, h.HolderID, rec.State.LastSeq)
+	// R4 #4: bound Connect and Attach so one wedged live holder never hangs Env.Start.
+	connectTimeout := min(e.closeGraceTimeout, 5*time.Second)
+	if connectTimeout <= 0 {
+		connectTimeout = 5 * time.Second
+	}
+	cctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+
+	rawTr, err := e.holders.Connect(cctx, h.HolderID, rec.State.LastSeq)
 	if err != nil {
 		return err
 	}
+	// R4 #6: migrate legacy embedded turns.jsonl BEFORE clearing rec.Turns.
+	migrateLegacyTurns(e.stateDir, rec)
 	// Persist incremented AttachAttempts BEFORE invoking ad.Attach so an
 	// unrecovered panic inside an adapter's own read goroutine trips the
 	// cross-process circuit breaker on restart (#4).
-	rec.AttachAttempts++
-	rec.Turns = nil
+	prevAttempts := rec.AttachAttempts
+	rec.AttachAttempts = prevAttempts + 1
 	_ = saveSessionRecord(e.stateDir, rec)
 
 	// Wrap with minSeq = rec.State.LastSeq so any replayed frame <= LastSeq is
 	// guaranteed discarded before reaching the adapter (H4).
 	dt := newDurableTransport(rawTr, rec.State.LastSeq)
-	runner, err := ad.Attach(ctx, e.host, dt, rec.State)
+	runner, err := ad.Attach(cctx, e.host, dt, rec.State)
 	if err != nil {
 		_ = dt.Detach()
+		// R4 #11: a normal Attach error is not a process crash; restore count.
+		rec.AttachAttempts = prevAttempts
+		_ = saveSessionRecord(e.stateDir, rec)
 		return err
 	}
 	s := e.sessionFromRecord(ad, rec)
@@ -931,7 +1037,9 @@ func (e *Env) attachLiveHolder(ctx context.Context, ad runtime.Adapter, rec *Ses
 	if e.shuttingDown {
 		e.mu.Unlock()
 		_ = dt.Detach()
-		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, "runtime environment is shutting down")
+		rec.AttachAttempts = prevAttempts
+		_ = saveSessionRecord(e.stateDir, rec)
+		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 	}
 	e.sessions[s.id] = s
 	e.byKey[s.key] = s
@@ -974,14 +1082,17 @@ func (e *Env) importCompletedSpool(ctx context.Context, ad runtime.Adapter, rec 
 	if err != nil {
 		return e.fallbackImportHistory(ictx, ad, rec, h)
 	}
-	rec.AttachAttempts++
-	rec.Turns = nil
+	migrateLegacyTurns(e.stateDir, rec)
+	prevAttempts := rec.AttachAttempts
+	rec.AttachAttempts = prevAttempts + 1
 	_ = saveSessionRecord(e.stateDir, rec)
 
 	dt := newDurableTransport(rawTr, rec.State.LastSeq)
 	runner, err := ad.Attach(ictx, e.host, dt, rec.State)
 	if err != nil {
 		_ = dt.Detach()
+		rec.AttachAttempts = prevAttempts
+		_ = saveSessionRecord(e.stateDir, rec)
 		return e.fallbackImportHistory(ictx, ad, rec, h)
 	}
 
@@ -1051,8 +1162,12 @@ func (e *Env) importCompletedSpool(ctx context.Context, ad runtime.Adapter, rec 
 	e.mu.Lock()
 	s.runner = nil
 	s.transport = nil
+	// R4 #11: neither a completed import nor an import timeout crashed the process;
+	// clear attempts on completion and restore prevAttempts on timeout.
 	if !timedOut {
 		s.attachAttempts = 0
+	} else {
+		s.attachAttempts = prevAttempts
 	}
 	if restoreSleeping {
 		// Machine reboot left holder StatusTerminated or idle release crashed
@@ -1242,6 +1357,7 @@ func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) e
 	// B15: keep e.uplink == nil until EnvUpdate and replay ItemsReports have
 	// been sent so concurrent session updates cannot overtake replayed items.
 	e.uplink = nil
+	e.attachCursors = slices.Clone(cursors)
 	e.reported = nil
 	info := e.infoLocked()
 	for _, s := range e.sessions {
@@ -1330,6 +1446,7 @@ func (e *Env) Detach(_ context.Context) {
 	defer e.notifyMu.Unlock()
 	e.mu.Lock()
 	e.uplink = nil
+	e.attachCursors = nil
 	e.reported = nil
 	clear(e.watched)
 	e.mu.Unlock()
@@ -1532,7 +1649,7 @@ func (e *Env) handleItemsAck(ctx context.Context, ack *pb.ItemsAck) {
 // HandleRequest dispatches hub -> daemon requests for the runtime environment.
 func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
 	if req == nil {
-		return nil, protocol.Errorf(protocol.CodeInvalid, "empty request")
+		return nil, protocol.Errorf(protocol.CodeInvalid, "请求内容为空")
 	}
 	switch b := req.Body.(type) {
 	case *pb.Envelope_StartSession:
@@ -1578,7 +1695,7 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_FileList{FileList: fl}}, err)
 	case *pb.Envelope_PutFile:
 		if e.files == nil {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "files are not configured")
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "这台电脑未配置文件服务")
 		}
 		// B9: store uploaded attachments under the session's immutable key so
 		// provisional -> canonical SessionBound renames keep them inside ExtraReadDirs.
@@ -1594,13 +1711,13 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 			}
 		}
 		have, err := e.files.Put(put)
-		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_FileState{FileState: &pb.FileState{Have: have}}}, err)
+		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_FileState{FileState: &pb.FileState{Have: have}}}, mapRuntimeErrorLog(e.log, err))
 	case *pb.Envelope_ReadBlob:
 		if e.files == nil {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "files are not configured")
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "这台电脑未配置文件服务")
 		}
 		p, err := e.files.Read(b.ReadBlob)
-		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_BlobPart{BlobPart: p}}, err)
+		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_BlobPart{BlobPart: p}}, mapRuntimeErrorLog(e.log, err))
 	case *pb.Envelope_FetchFile:
 		att, err := e.fetchFile(b.FetchFile)
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_Attachment{Attachment: att}}, err)
@@ -1629,9 +1746,9 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 
 	// Explicitly unsupported terminal/screen operations in headless runtime.
 	case *pb.Envelope_TerminalOpen, *pb.Envelope_SendKeys, *pb.Envelope_ReadScreen, *pb.Envelope_FocusSession:
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "headless runtime environment has no terminal")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话运行在无终端模式，不支持终端操作")
 	}
-	return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "当前环境不支持这个请求")
 }
 
 func wrapEnv(env *pb.Envelope, err error) (*pb.Envelope, error) {
@@ -1693,7 +1810,10 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	}
 	l, ok := e.findLauncher(m.GetLauncher(), m.GetResumeAgentSessionId(), m.GetRole())
 	if !ok {
-		return nil, protocol.Errorf(protocol.CodeInvalid, "这台电脑上没有启动配置 %q", m.GetLauncher())
+		if m.GetLauncher() == "" {
+			return nil, protocol.Errorf(protocol.CodeInvalid, "这台电脑上没有可用的启动配置")
+		}
+		return nil, protocol.Errorf(protocol.CodeInvalid, "这台电脑上没有启动配置 %s", m.GetLauncher())
 	}
 	ad := e.adapters[l.Agent]
 	if ad == nil {
@@ -1705,12 +1825,12 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	}
 	for _, opt := range []string{m.GetModel(), m.GetEffort(), m.GetPermissionMode(), m.GetSandboxMode()} {
 		if !validOptionToken(opt) {
-			return nil, protocol.Errorf(protocol.CodeInvalid, "bad option %q", opt)
+			return nil, protocol.Errorf(protocol.CodeInvalid, "选项参数无效")
 		}
 	}
 	for _, at := range m.GetAttachments() {
 		if !protocol.ValidBlobID(at.GetBlobId()) {
-			return nil, protocol.Errorf(protocol.CodeInvalid, "bad file id")
+			return nil, protocol.Errorf(protocol.CodeInvalid, "附件编号无效")
 		}
 	}
 
@@ -1719,7 +1839,7 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 		resumeNative = rest
 	}
 	if resumeNative != "" && !ad.Caps().Resume {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "agent %s does not support resume", l.Agent)
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "%s 不支持恢复历史会话", l.Agent)
 	}
 
 	permMode, sandboxMode := splitLegacyPermissionMode(m.GetPermissionMode(), m.GetSandboxMode())
@@ -1740,13 +1860,13 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 			existing.sendMu.Lock()
 			defer existing.sendMu.Unlock()
 			if err := e.wakeSessionLocked(ctx, existing, opts); err != nil {
-				return nil, mapRuntimeError(err)
+				return nil, mapRuntimeErrorLog(e.log, err)
 			}
 			return e.sessionSummary(existing), nil
 		}
 		if _, inUse := e.activeNative[canonical]; inUse {
 			e.mu.Unlock()
-			return nil, mapRuntimeError(runtime.ErrSessionInUse)
+			return nil, mapRuntimeErrorLog(e.log, runtime.ErrSessionInUse)
 		}
 		// Reserve the native session ID while Open is in flight to block races.
 		key := "s_" + randomHex(12)
@@ -1796,7 +1916,7 @@ func (e *Env) openNewSession(
 	e.mu.Lock()
 	if e.shuttingDown {
 		e.mu.Unlock()
-		return nil, refused(pb.Refusal_REFUSAL_ENV_OFFLINE, "runtime environment is shutting down")
+		return nil, refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 	}
 	e.wg.Add(1)
 	e.mu.Unlock()
@@ -1847,7 +1967,7 @@ func (e *Env) openNewSession(
 	}
 	runner, err := ad.Open(ctx, e.host, req)
 	if err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeErrorLog(e.log, err)
 	}
 
 	now := e.now()
@@ -1872,7 +1992,7 @@ func (e *Env) openNewSession(
 		if taken && owner != sessionKey {
 			e.mu.Unlock()
 			e.abortUnregisteredRunner(ctx, runner, capturedDT, holderID)
-			return nil, mapRuntimeError(runtime.ErrSessionInUse)
+			return nil, mapRuntimeErrorLog(e.log, runtime.ErrSessionInUse)
 		}
 		e.activeNative[sid] = sessionKey
 		e.mu.Unlock()
@@ -1944,7 +2064,7 @@ func (e *Env) openNewSession(
 		if capturedDT != nil {
 			_ = capturedDT.Detach()
 		}
-		return nil, refused(pb.Refusal_REFUSAL_ENV_OFFLINE, "runtime environment is shutting down")
+		return nil, refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 	}
 	e.sessions[s.id] = s
 	e.byKey[s.key] = s
@@ -1995,7 +2115,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	e.mu.Lock()
 	if e.shuttingDown {
 		e.mu.Unlock()
-		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, "runtime environment is shutting down")
+		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 	}
 	if !s.sleeping && s.runner != nil {
 		e.mu.Unlock()
@@ -2077,7 +2197,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 		if capturedDT != nil {
 			_ = capturedDT.Detach()
 		}
-		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, "runtime environment is shutting down")
+		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 	}
 	s.runner = runner
 	s.transport = capturedDT
@@ -2169,11 +2289,18 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	}
 	if isSleeping {
 		if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
-			return nil, mapRuntimeError(err)
+			return nil, mapRuntimeErrorLog(e.log, err)
 		}
 	} else if retryAttach {
 		if err := e.reattachSessionLocked(ctx, s, isFaulted); err != nil {
 			e.log.Warn("sendMessage reattach failed", "session", sid, "faulted", isFaulted, "err", err)
+			if errors.Is(err, runtime.ErrSessionClosed) {
+				return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话已结束")
+			}
+			var pe *protocol.Error
+			if errors.As(err, &pe) {
+				return nil, err
+			}
 			return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "暂时连不上这个会话，请稍后再试或结束会话")
 		}
 		// If reattach discovered the holder had died and transitioned the
@@ -2187,7 +2314,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		}
 		if nowSleeping {
 			if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
-				return nil, mapRuntimeError(err)
+				return nil, mapRuntimeErrorLog(e.log, err)
 			}
 		}
 	} else if isFaulted {
@@ -2206,10 +2333,14 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	}
 
 	// Resolve delivery mode and enforce Rule 2 (Caps honesty).
+	// When the client omits delivery while the agent is busy, default to
+	// WhenAfterTurn ("等这轮结束") rather than adapter BusyDefault, falling
+	// back to whatever busy mode the adapter supports if after_turn is absent.
+	// Explicit "steer" is used only when requested by the client.
 	when := runtime.TurnWhen(m.GetDelivery())
 	if when == "" {
-		if busy && caps.BusyDefault != "" {
-			when = caps.BusyDefault
+		if busy {
+			when = defaultBusyWhen(caps)
 		} else {
 			when = runtime.WhenNowIfIdle
 		}
@@ -2240,7 +2371,10 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	// writing so oversized prompts/images fail fast with a clear Chinese message.
 	if est := e.estimateSendWireBytes(sessionKey, text, atts); est > e.maxSendBytes {
 		e.log.Warn("rejected oversized message before write", "session", sid, "estimated_bytes", est, "limit_bytes", e.maxSendBytes)
-		return nil, protocol.Errorf(protocol.CodeInvalid, "这条消息太大，发不出去。图片少放几张或压缩一下再发。")
+		if hasImageAttachment(atts) {
+			return nil, protocol.Errorf(protocol.CodeInvalid, "这条消息太大，发不出去。图片少放几张或压缩一下再发。")
+		}
+		return nil, protocol.Errorf(protocol.CodeInvalid, "这条消息太长，发不出去，请缩短内容或分几条发。")
 	}
 
 	input := runtime.TurnInput{
@@ -2262,8 +2396,8 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 			// subsequent Writes cleanly. Do NOT retire the holder or cache in
 			// e.sent; tell the user this message was not sent and the session
 			// remains usable.
-			e.log.Warn("holder rejected oversized input; session remains usable", "session", sid, "err", sendErr)
-			return nil, protocol.Errorf(protocol.CodeInvalid, "这条消息太大，发不出去，会话还可以继续用。图片少放几张或压缩一下再发。")
+			e.log.Warn("holder rejected input due to queue overflow; session remains usable", "session", sid, "err", sendErr)
+			return nil, protocol.Errorf(protocol.CodeInvalid, "agent 暂时收不下新消息，这条没发出去，请稍后再发。")
 		}
 		if isAnswerBehindOutput(sendErr) {
 			// Delivery outcome is unknown: the holder may have accepted the input
@@ -2277,7 +2411,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 			}
 			return nil, mapped
 		}
-		mapped := mapRuntimeError(sendErr)
+		mapped := mapRuntimeErrorLog(e.log, sendErr)
 		// Rule 6: NEVER cache refusals that never wrote to transport.
 		if msgID != "" && !isUnwrittenRefusal(mapped) {
 			e.rememberSent(msgID, nil, mapped)
@@ -2310,7 +2444,7 @@ func (e *Env) resolveAttachments(sessionID string, pbAtts []*pb.Attachment) ([]r
 			var err error
 			p, err = e.files.Inbox(sessionID, a)
 			if err != nil {
-				return nil, err
+				return nil, mapRuntimeErrorLog(e.log, err)
 			}
 		}
 		out = append(out, runtime.Attachment{
@@ -2324,6 +2458,15 @@ func (e *Env) resolveAttachments(sessionID string, pbAtts []*pb.Attachment) ([]r
 		})
 	}
 	return out, nil
+}
+
+func hasImageAttachment(atts []runtime.Attachment) bool {
+	for _, att := range atts {
+		if isImageAttachment(att) {
+			return true
+		}
+	}
+	return false
 }
 
 func isImageAttachment(att runtime.Attachment) bool {
@@ -2438,7 +2581,7 @@ func (e *Env) rememberSent(id string, res *pb.SendResult, err error) {
 func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction) error {
 	id := req.GetInteractionId()
 	if req.GetResolution().GetHandBack() != nil {
-		return protocol.Errorf(protocol.CodeUnsupported, "headless runtime interactions cannot be handed back to a terminal")
+		return protocol.Errorf(protocol.CodeUnsupported, "当前会话没有终端，无法交回终端处理")
 	}
 
 	now := e.now()
@@ -2449,9 +2592,9 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 		_, wasClosed := e.closedIx[id]
 		e.mu.Unlock()
 		if wasClosed {
-			return protocol.Errorf(protocol.CodeExpired, "interaction %s is already closed", id)
+			return protocol.Errorf(protocol.CodeExpired, "这个请求已经处理过了")
 		}
-		return protocol.Errorf(protocol.CodeExpired, "interaction %s not found", id)
+		return protocol.Errorf(protocol.CodeExpired, "找不到这个请求，可能已过期")
 	}
 	if ix.expiresAt != nil && !now.Before(*ix.expiresAt) {
 		ix.state = ixClosed
@@ -2468,15 +2611,15 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED,
 		}}})
 		e.reportSessions(ctx)
-		return protocol.Errorf(protocol.CodeExpired, "interaction %s has expired", id)
+		return protocol.Errorf(protocol.CodeExpired, "这个请求已过期")
 	}
 	switch ix.state {
 	case ixResolving:
 		e.mu.Unlock()
-		return protocol.Errorf(protocol.CodeAlreadyResolved, "interaction %s is already being resolved", id)
+		return protocol.Errorf(protocol.CodeAlreadyResolved, "这个请求正在处理中，请稍候")
 	case ixClosed:
 		e.mu.Unlock()
-		return protocol.Errorf(protocol.CodeExpired, "interaction %s is already closed", id)
+		return protocol.Errorf(protocol.CodeExpired, "这个请求已经处理过了")
 	}
 	res, err := ix.toRuntimeResolution(req.GetResolution())
 	if err != nil {
@@ -2486,7 +2629,7 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 	s := e.sessions[ix.sessionID]
 	if s == nil || s.runner == nil {
 		e.mu.Unlock()
-		return protocol.Errorf(protocol.CodeExpired, "session for interaction %s is gone", id)
+		return protocol.Errorf(protocol.CodeExpired, "会话已结束，无法处理这个请求")
 	}
 	ix.state = ixResolving
 	runner := s.runner
@@ -2526,7 +2669,7 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 		}}})
 		e.reportSessions(ctx)
 	}
-	return mapRuntimeError(err)
+	return mapRuntimeErrorLog(e.log, err)
 }
 
 func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
@@ -2538,11 +2681,11 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 	caps := s.caps
 	e.mu.Unlock()
 	if !caps.Interrupt {
-		return protocol.Errorf(protocol.CodeUnsupported, "interrupt is not supported")
+		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持中断")
 	}
 	res, err := runner.Interrupt(ctx)
 	if err != nil {
-		return mapRuntimeError(err)
+		return mapRuntimeErrorLog(e.log, err)
 	}
 	if res != nil && res.Unconfirmed {
 		e.log.Warn("interrupt unconfirmed; recycling session process", "session", s.id)
@@ -2635,21 +2778,21 @@ func (e *Env) queueAction(ctx context.Context, m *pb.QueueAction) (*pb.QueueActi
 	switch m.GetAction() {
 	case pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW:
 		if !caps.QueueSendNow {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "queue send_now is not supported")
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持立即发送排队消息")
 		}
 		kind = runtime.QueueSendNow
 	case pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW:
 		if !caps.WithdrawQueued {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "queue withdraw is not supported")
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持撤回排队消息")
 		}
 		kind = runtime.QueueWithdraw
 	case pb.QueueActionKind_QUEUE_ACTION_KIND_CLEAR:
 		if !caps.ClearQueue {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "queue clear is not supported")
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持清空排队消息")
 		}
 		kind = runtime.QueueClear
 	default:
-		return nil, protocol.Errorf(protocol.CodeInvalid, "unknown queue action")
+		return nil, protocol.Errorf(protocol.CodeInvalid, "未知的队列操作")
 	}
 
 	res, err := runner.QueueAction(ctx, runtime.QueueActionReq{
@@ -2659,7 +2802,7 @@ func (e *Env) queueAction(ctx context.Context, m *pb.QueueAction) (*pb.QueueActi
 		Text:      m.GetText(),
 	})
 	if err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeErrorLog(e.log, err)
 	}
 	out := &pb.QueueActionResult{}
 	if res != nil {
@@ -2675,7 +2818,7 @@ func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) er
 	s := e.sessions[sid]
 	e.mu.Unlock()
 	if s == nil {
-		return protocol.Errorf(protocol.CodeNotFound, "no session %s", sid)
+		return protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 
 	s.sendMu.Lock()
@@ -2706,7 +2849,7 @@ func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) er
 
 	res, err := runner.Reconfigure(ctx, reqOpts)
 	if err != nil {
-		return mapRuntimeError(err)
+		return mapRuntimeErrorLog(e.log, err)
 	}
 	if res != nil && res.RequiresRestart {
 		e.mu.Lock()
@@ -2715,7 +2858,7 @@ func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) er
 		loopDone := s.loopDone
 		if !canResume {
 			e.mu.Unlock()
-			return protocol.Errorf(protocol.CodeUnsupported, "reconfiguring this option requires restart, which this session cannot resume from")
+			return protocol.Errorf(protocol.CodeUnsupported, "修改这项设置需要重启会话，当前会话不支持恢复")
 		}
 		s.restarting = true
 		e.mu.Unlock()
@@ -2773,7 +2916,7 @@ func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) er
 			e.mu.Unlock()
 			e.persistSessionState(s, st)
 			e.reportSessions(opCtx)
-			return mapRuntimeError(err)
+			return mapRuntimeErrorLog(e.log, err)
 		}
 		return nil
 	}
@@ -2822,9 +2965,9 @@ func (e *Env) compact(ctx context.Context, m *pb.Compact) error {
 	caps := s.caps
 	e.mu.Unlock()
 	if !caps.Compact {
-		return protocol.Errorf(protocol.CodeUnsupported, "compact is not supported")
+		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持压缩上下文")
 	}
-	return mapRuntimeError(runner.Compact(ctx, m.GetInstructions()))
+	return mapRuntimeErrorLog(e.log, runner.Compact(ctx, m.GetInstructions()))
 }
 
 func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
@@ -2836,10 +2979,10 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 	caps := s.caps
 	e.mu.Unlock()
 	if !caps.RewindConversation && !(m.GetRestoreCode() && caps.RewindFiles) {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "rewind is not supported")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持回退对话")
 	}
 	if m.GetRestoreCode() && !caps.RewindFiles {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "file rewind is not supported")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持回退文件改动")
 	}
 	target := runtime.TurnRef{
 		TurnID: m.GetTurnId(),
@@ -2859,9 +3002,11 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 		DryRun:      m.GetDryRun(),
 	})
 	if err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeErrorLog(e.log, err)
 	}
 	if !m.GetDryRun() && res != nil && res.Rewritten && res.NewRef == nil && matchedIdx >= 0 {
+		// R4 #10: serialize turns.jsonl rewrites against concurrent TurnStartedEvent appends.
+		s.turnsMu.Lock()
 		var trimmed []recordedTurn
 		var skey string
 		e.mu.Lock()
@@ -2878,6 +3023,7 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 				e.log.Warn("failed to rewrite trimmed session turns", "session", s.id, "err", rerr)
 			}
 		}
+		s.turnsMu.Unlock()
 	}
 	out := &pb.Rewound{}
 	if res != nil {
@@ -2902,14 +3048,14 @@ func (e *Env) stopBackgroundTask(ctx context.Context, m *pb.StopBackgroundTask) 
 	e.mu.Unlock()
 	if m.GetAll() {
 		if !caps.StopAllTasks {
-			return protocol.Errorf(protocol.CodeUnsupported, "stopping all background tasks is not supported")
+			return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持停止全部后台任务")
 		}
 	} else {
 		if !caps.StopSingleTask {
-			return protocol.Errorf(protocol.CodeUnsupported, "stopping a single background task is not supported")
+			return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持停止单个后台任务")
 		}
 	}
-	return mapRuntimeError(runner.StopTask(ctx, runtime.StopTaskReq{
+	return mapRuntimeErrorLog(e.log, runner.StopTask(ctx, runtime.StopTaskReq{
 		TaskID:    m.GetToolUseId(),
 		ToolUseID: m.GetToolUseId(),
 		All:       m.GetAll(),
@@ -2922,7 +3068,7 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 	s := e.sessions[sid]
 	if s == nil {
 		e.mu.Unlock()
-		return protocol.Errorf(protocol.CodeNotFound, "no session %s", sid)
+		return protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 	if s.sleeping || s.runner == nil {
 		wasSleeping := s.sleeping
@@ -2933,7 +3079,10 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 			// confirm the surviving holder has exited BEFORE removing the session
 			// record or directory (review R3 #2).
 			if err := e.cleanupHolderByID(ctx, holderID); err != nil {
-				return protocol.Errorf(protocol.CodeInternal, "结束会话失败，后台进程仍在运行，请稍后重试")
+				if errors.Is(err, os.ErrPermission) {
+					return protocol.Errorf(protocol.CodeForbidden, "没有权限停止后台进程，请在电脑上以对应账号或管理员权限手动结束进程。")
+				}
+				return protocol.Errorf(protocol.CodeInternal, "结束会话失败，后台进程仍在运行，请稍后重试。")
 			}
 		}
 		e.mu.Lock()
@@ -2946,7 +3095,7 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 	}
 	runner := s.runner
 	e.mu.Unlock()
-	return mapRuntimeError(runner.Close(ctx, m.GetForce()))
+	return mapRuntimeErrorLog(e.log, runner.Close(ctx, m.GetForce()))
 }
 
 func (e *Env) listModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, error) {
@@ -2955,7 +3104,7 @@ func (e *Env) listModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, 
 		s := e.sessions[sid]
 		e.mu.Unlock()
 		if s == nil {
-			return nil, protocol.Errorf(protocol.CodeNotFound, "no session %s", sid)
+			return nil, protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 		}
 		e.mu.Lock()
 		runner := s.runner
@@ -2971,7 +3120,7 @@ func (e *Env) listModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, 
 			models, err = ad.Models(ctx, e.host, runtime.ProbeScope{Launcher: l, Cwd: cwd})
 		}
 		if err != nil {
-			return nil, mapRuntimeError(err)
+			return nil, mapRuntimeErrorLog(e.log, err)
 		}
 		out := &pb.ModelList{}
 		for _, md := range models {
@@ -2982,15 +3131,18 @@ func (e *Env) listModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, 
 
 	l, ok := e.findLauncher(m.GetLauncher(), "", pb.SessionRole_SESSION_ROLE_UNSPECIFIED)
 	if !ok {
-		return nil, protocol.Errorf(protocol.CodeInvalid, "no launcher %q", m.GetLauncher())
+		if m.GetLauncher() == "" {
+			return nil, protocol.Errorf(protocol.CodeInvalid, "这台电脑上没有可用的启动配置")
+		}
+		return nil, protocol.Errorf(protocol.CodeInvalid, "这台电脑上没有启动配置 %s", m.GetLauncher())
 	}
 	ad := e.adapters[l.Agent]
 	if ad == nil {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "agent %q is not registered", l.Agent)
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "这台电脑未启用 %s", l.Agent)
 	}
 	models, err := ad.Models(ctx, e.host, runtime.ProbeScope{Launcher: l})
 	if err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeErrorLog(e.log, err)
 	}
 	out := &pb.ModelList{}
 	for _, md := range models {
@@ -3005,7 +3157,7 @@ func (e *Env) listCommands(ctx context.Context, m *pb.ListCommands) (*pb.Command
 	s := e.sessions[sid]
 	if s == nil {
 		e.mu.Unlock()
-		return nil, protocol.Errorf(protocol.CodeNotFound, "no session %s", sid)
+		return nil, protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 	cached := slices.Clone(s.commands)
 	runner := s.runner
@@ -3024,7 +3176,7 @@ func (e *Env) listCommands(ctx context.Context, m *pb.ListCommands) (*pb.Command
 		cmds, err = ad.Commands(ctx, e.host, runtime.ProbeScope{Launcher: l, Cwd: cwd})
 	}
 	if err != nil && !errors.Is(err, runtime.ErrUnsupported) {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeErrorLog(e.log, err)
 	}
 	out := &pb.CommandList{}
 	for _, c := range cmds {
@@ -3035,29 +3187,37 @@ func (e *Env) listCommands(ctx context.Context, m *pb.ListCommands) (*pb.Command
 
 func (e *Env) handleListChanges(ctx context.Context, m *pb.ListChanges) (*pb.ChangeList, error) {
 	if e.listChanges == nil {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "change listing is not configured")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "这台电脑未开启代码改动查看")
 	}
 	cwd, err := e.sessionCwd(m.GetSession().GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	return e.listChanges(ctx, cwd)
+	res, err := e.listChanges(ctx, cwd)
+	if err != nil {
+		return nil, mapRuntimeErrorLog(e.log, err)
+	}
+	return res, nil
 }
 
 func (e *Env) handleListFiles(ctx context.Context, m *pb.ListFiles) (*pb.FileList, error) {
 	if e.listFiles == nil {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "file listing is not configured")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "这台电脑未开启文件列表功能")
 	}
 	cwd, err := e.sessionCwd(m.GetSession().GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	return e.listFiles(ctx, cwd, m.GetQuery())
+	res, err := e.listFiles(ctx, cwd, m.GetQuery())
+	if err != nil {
+		return nil, mapRuntimeErrorLog(e.log, err)
+	}
+	return res, nil
 }
 
 func (e *Env) fetchFile(m *pb.FetchFile) (*pb.Attachment, error) {
 	if e.files == nil {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "files are not configured")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "这台电脑未配置文件服务")
 	}
 	cwd, err := e.sessionCwd(m.GetSession().GetSessionId())
 	if err != nil {
@@ -3065,32 +3225,34 @@ func (e *Env) fetchFile(m *pb.FetchFile) (*pb.Attachment, error) {
 	}
 	p := strings.TrimSpace(m.GetPath())
 	if p == "" {
-		return nil, protocol.Errorf(protocol.CodeInvalid, "no path")
+		return nil, protocol.Errorf(protocol.CodeInvalid, "缺少文件路径")
 	}
 	full := p
 	switch {
 	case strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`):
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, err
+			e.log.Warn("resolve user home dir failed", "err", err)
+			return nil, protocol.Errorf(protocol.CodeInternal, "无法读取电脑上的用户目录")
 		}
 		full = filepath.Join(home, p[2:])
 	case !filepath.IsAbs(p):
 		full = filepath.Join(cwd, p)
 	}
 	if !e.files.Fetchable(full) {
-		return nil, protocol.Errorf(protocol.CodeForbidden, "only images, videos and PDFs")
+		return nil, protocol.Errorf(protocol.CodeForbidden, "只支持查看图片、视频和 PDF 文件")
 	}
 	// Verify the conversation actually referenced the requested path.
 	if !e.sessionMentionsPath(m.GetSession().GetSessionId(), p) {
-		return nil, protocol.Errorf(protocol.CodeForbidden, "only files the conversation names")
+		return nil, protocol.Errorf(protocol.CodeForbidden, "只能查看对话里提到的文件")
 	}
 	att, err := e.files.Share(full)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, protocol.Errorf(protocol.CodeNotFound, "%s is not there", p)
+		return nil, protocol.Errorf(protocol.CodeNotFound, "电脑上找不到这个文件")
 	}
 	if err != nil {
-		return nil, protocol.Errorf(protocol.CodeInvalid, "%v", err)
+		e.log.Warn("share fetched file failed", "err", err)
+		return nil, protocol.Errorf(protocol.CodeInvalid, "无法读取这个文件")
 	}
 	return att, nil
 }
@@ -3124,7 +3286,7 @@ func (e *Env) sourceItems(ctx context.Context, m *pb.SourceItemsRequest) (*pb.So
 	s := e.sessions[sid]
 	e.mu.Unlock()
 	if s == nil {
-		return nil, protocol.Errorf(protocol.CodeNotFound, "no session %s", sid)
+		return nil, protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 	limit := int(m.GetLimit())
 	if limit <= 0 || limit > 2000 {
@@ -3174,7 +3336,7 @@ func (e *Env) sourceItemFull(m *pb.SourceItemFull) (*pb.Item, error) {
 	s := e.sessions[sid]
 	if s == nil {
 		e.mu.Unlock()
-		return nil, protocol.Errorf(protocol.CodeNotFound, "no session %s", sid)
+		return nil, protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 	items := slices.Clone(s.items)
 	e.mu.Unlock()
@@ -3183,7 +3345,7 @@ func (e *Env) sourceItemFull(m *pb.SourceItemFull) (*pb.Item, error) {
 			return it, nil
 		}
 	}
-	return nil, protocol.Errorf(protocol.CodeNotFound, "item %q not found", src)
+	return nil, protocol.Errorf(protocol.CodeNotFound, "找不到这条消息记录")
 }
 
 // --- 800-range headless runtime requests ---
@@ -3204,10 +3366,10 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 	at := runtime.TurnRef{TurnID: m.GetTurnId(), Anchor: m.GetAnchor()}
 	if at.TurnID != "" || at.Anchor != "" {
 		if !caps.ForkFromTurn {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "fork from turn is not supported")
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持从指定轮次分叉")
 		}
 	} else if !caps.Fork {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "fork is not supported")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持分叉会话")
 	}
 
 	var inheritedTurns []recordedTurn
@@ -3231,7 +3393,7 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 
 	newRef, err := runner.Fork(ctx, at)
 	if err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeErrorLog(e.log, err)
 	}
 	if newRef.Agent == "" {
 		newRef.Agent = ad.Kind()
@@ -3242,6 +3404,7 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 		return nil, err
 	}
 	if len(inheritedTurns) > 0 {
+		forked.turnsMu.Lock()
 		e.mu.Lock()
 		forked.turns = append(inheritedTurns, forked.turns...)
 		rebuildTurnIndexLocked(forked)
@@ -3251,6 +3414,7 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 		if rerr := rewriteSessionTurns(e.stateDir, forkedKey, allTurns); rerr != nil {
 			e.log.Warn("failed to persist forked session turns", "session", forked.id, "err", rerr)
 		}
+		forked.turnsMu.Unlock()
 	}
 	return e.sessionSummary(forked), nil
 }
@@ -3268,14 +3432,14 @@ func (e *Env) listImportableSessions(ctx context.Context, m *pb.ListImportableSe
 		}
 		if !ad.Caps().Import {
 			if wantAgent != "" {
-				return nil, protocol.Errorf(protocol.CodeUnsupported, "agent %s does not support session import", kind)
+				return nil, protocol.Errorf(protocol.CodeUnsupported, "%s 不支持导入历史会话", kind)
 			}
 			continue
 		}
 		list, err := ad.ListSessions(ctx, e.host, filter)
 		if err != nil {
 			if wantAgent != "" {
-				return nil, mapRuntimeError(err)
+				return nil, mapRuntimeErrorLog(e.log, err)
 			}
 			continue
 		}
@@ -3295,7 +3459,7 @@ func (e *Env) sideQuestion(ctx context.Context, m *pb.SideQuestion) (*pb.SideQue
 	caps := s.caps
 	e.mu.Unlock()
 	if !caps.SideQuestion {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "side question is not supported")
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持旁路提问")
 	}
 	hist := make([]runtime.SideQA, 0, len(m.GetHistory()))
 	for _, h := range m.GetHistory() {
@@ -3306,7 +3470,7 @@ func (e *Env) sideQuestion(ctx context.Context, m *pb.SideQuestion) (*pb.SideQue
 		History:  hist,
 	})
 	if err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeErrorLog(e.log, err)
 	}
 	return &pb.SideQuestionReply{
 		Answer:    res.Answer,
@@ -3320,7 +3484,7 @@ func (e *Env) releaseSession(ctx context.Context, m *pb.ReleaseSession) error {
 	s := e.sessions[sid]
 	e.mu.Unlock()
 	if s == nil {
-		return protocol.Errorf(protocol.CodeNotFound, "no session %s", sid)
+		return protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 	return e.releaseSessionIdle(ctx, s, true)
 }
@@ -3418,20 +3582,21 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 	}
 	if !caps.IdleRelease {
 		if explicit {
-			return protocol.Errorf(protocol.CodeUnsupported, "idle release is not supported by this session")
+			return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持休眠释放")
 		}
 		return nil
 	}
 	if busy || hasIx {
 		if explicit {
-			return refused(pb.Refusal_REFUSAL_BUSY, "session is active or waiting on an interaction")
+			return refused(pb.Refusal_REFUSAL_BUSY, "会话正在工作或等待回复，暂时不能休眠")
 		}
 		return nil
 	}
 	ok, reason := runner.CanIdleRelease()
 	if !ok {
 		if explicit {
-			return refused(pb.Refusal_REFUSAL_BUSY, "session cannot be released now: "+reason)
+			e.log.Info("session refused idle release", "session", s.id, "reason", reason)
+			return refused(pb.Refusal_REFUSAL_BUSY, "会话当前无法休眠，请稍后再试")
 		}
 		return nil
 	}
@@ -3452,7 +3617,7 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 		e.mu.Lock()
 		s.releasingIdle = false
 		e.mu.Unlock()
-		return mapRuntimeError(err)
+		return mapRuntimeErrorLog(e.log, err)
 	}
 
 	if loopDone != nil {
@@ -3593,6 +3758,11 @@ func (e *Env) handleCheckpoint(s *rtSession, dt *durableTransport, cp runtime.Ch
 	if st.LastSeq > s.connectSeq {
 		s.attachHadActivity = true
 		s.reconnectAttempt = 0
+		if s.faultedRetryPending {
+			// R4 #2: disarm the faulted circuit breaker as soon as the first
+			// post-attach checkpoint persists cleanly.
+			s.urgentPersist = true
+		}
 	}
 	s.lastCheckpoint = st
 	s.pendingPersist = true
@@ -3623,10 +3793,28 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 	}
 	cp := cloneRunnerState(s.lastCheckpoint)
 	pending := s.pendingPersist || s.urgentPersist
-	prevAttempts := s.attachAttempts
-	// Reset attachAttempts as soon as a live checkpoint persists cleanly (#4).
-	if prevAttempts > 0 && !s.faulted {
-		s.attachAttempts = 0
+	// R4 #1 & #2: NEVER clear s.attachAttempts or s.faulted in memory before
+	// disk persistence succeeds.
+	// - While retrying a Faulted session, only disarm after a checkpoint with
+	//   cp.LastSeq > s.connectSeq persists cleanly.
+	// - For a normal live session with attachAttempts > 0, treat prevAttempts > 0
+	//   as pending so idle sessions write AttachAttempts=0 to disk on tick or
+	//   clean shutdown rather than false-tripping the breaker across restarts.
+	clearAttempts := false
+	clearFaulted := false
+	if s.faultedRetryPending {
+		if cp != nil && cp.LastSeq > s.connectSeq {
+			clearAttempts = true
+			clearFaulted = true
+			pending = true
+		}
+	} else if !s.faulted && s.attachAttempts > 0 {
+		clearAttempts = true
+		pending = true
+	}
+	if cp == nil && clearAttempts {
+		st := e.buildDurableStateLocked(s)
+		cp = &st
 	}
 	e.mu.Unlock()
 
@@ -3636,14 +3824,7 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 	if !force && !pending {
 		return
 	}
-	if err := e.persistSessionStateErr(s, *cp); err != nil {
-		if prevAttempts > 0 {
-			e.mu.Lock()
-			if s.attachAttempts == 0 {
-				s.attachAttempts = prevAttempts
-			}
-			e.mu.Unlock()
-		}
+	if err := e.persistSessionStateOpts(s, *cp, clearAttempts, clearFaulted); err != nil {
 		e.log.Warn("failed to persist checkpoint state", "session", s.id, "seq", cp.LastSeq, "err", err)
 		return
 	}
@@ -3661,6 +3842,9 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 	// the persisted CheckpointEvent.State.LastSeq.
 	if dt != nil && !shuttingDownNow && cp.LastSeq > 0 {
 		_ = dt.CommitAck(cp.LastSeq)
+	}
+	if clearFaulted {
+		e.reportSessions(context.Background())
 	}
 }
 
@@ -3680,6 +3864,9 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 
 	case runtime.TurnStartedEvent:
 		it := translateTurnStarted(ev, now)
+		// R4 #10: hold turnsMu around recording and appending turns.jsonl so
+		// concurrent Rewind rewrites cannot race with TurnStarted appends.
+		s.turnsMu.Lock()
 		e.mu.Lock()
 		s.lastActivityAt = now
 		s.updatedAt = now
@@ -3694,6 +3881,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		if err := appendSessionTurn(e.stateDir, skey, recTurn); err != nil {
 			e.log.Warn("failed to append turn log", "session", sid, "err", err)
 		}
+		s.turnsMu.Unlock()
 		if dupTurnID {
 			e.log.Warn("duplicate turn_id in session; marking turn_id ambiguous",
 				"session", sid,
@@ -3769,6 +3957,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 
 	case runtime.HistoryRewrittenEvent:
 		if ev.FullRewrite {
+			s.turnsMu.Lock()
 			e.mu.Lock()
 			if ev.NewHistory != "" {
 				s.historyID = ev.NewHistory
@@ -3782,6 +3971,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			s.urgentPersist = true
 			e.mu.Unlock()
 			_ = rewriteSessionTurns(e.stateDir, skey, nil)
+			s.turnsMu.Unlock()
 			e.emitItems(ctx, s, nil, nil, nil, false, true)
 		} else {
 			it := &pb.Item{
@@ -3934,6 +4124,15 @@ func (e *Env) handleSessionBound(ctx context.Context, s *rtSession, runner runti
 	s.updatedAt = now
 	s.urgentPersist = true
 	e.mu.Unlock()
+
+	if ev.ContinuedFrom != "" {
+		s.turnsMu.Lock()
+		e.mu.Lock()
+		skey := s.key
+		e.mu.Unlock()
+		_ = rewriteSessionTurns(e.stateDir, skey, nil)
+		s.turnsMu.Unlock()
+	}
 
 	e.host.bindSessionKey(newID, s.key)
 	e.reportSessions(ctx)
@@ -4118,12 +4317,12 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 	restarting := s.restarting
 	importing := s.importing
 	if e.shuttingDown {
-		// B1 / review #12 / R3 #4: Daemon is shutting down cleanly and detaching
-		// from surviving holders. Clear AttachAttempts on clean shutdown so idle
-		// sessions across clean restarts never false-trip the crash breaker,
-		// flush pending CheckpointEvent ONCE, and preserve SessionRecord.
-		if s.attachAttempts > 0 && !s.faulted {
-			s.attachAttempts = 0
+		// B1 / review #12 / R3 #4 / R4 #1: Daemon is shutting down cleanly and
+		// detaching from surviving holders. Mark pendingPersist when
+		// attachAttempts > 0 (and not faulted / faultedRetryPending) so
+		// flushPendingCheckpoint writes AttachAttempts=0 to disk BEFORE
+		// clearing it in memory, flushing ONCE and preserving SessionRecord.
+		if s.attachAttempts > 0 && !s.faulted && !s.faultedRetryPending {
 			s.pendingPersist = true
 		}
 		e.mu.Unlock()
@@ -4131,12 +4330,12 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		return
 	}
 	if ev.Reason == runtime.CloseDetached && !restarting && !idleRelease && !importing {
-		// Review #1 / R3 #1: Holder transport detached without StreamExit while
-		// daemon is running. Persist the last checkpoint, NEVER Ack, NEVER delete
-		// the SessionRecord. If repeated reconnects all ended immediately in an
-		// empty CloseDetached (dead holder / closed spool) and exhausted the
-		// backoff budget, stop reconnecting and transition resumable sessions to
-		// sleeping (or mark non-resumable sessions faulted).
+		// Review #1 / R3 #1 / R4 #9: Holder transport detached without StreamExit
+		// while daemon is running. Persist the last checkpoint, NEVER Ack, NEVER
+		// delete the SessionRecord. If repeated reconnects all ended immediately
+		// in an empty CloseDetached and exhausted the backoff budget, confirm
+		// the holder has actually exited (StopHolder / cleanupHolderByID == nil)
+		// BEFORE transitioning to sleeping or clearing holderID / activeNative.
 		unexpected := dt == nil || !dt.WasDetached()
 		immediateEmptyDetach := !s.attachHadActivity && s.reconnectAttempt > 0
 		if s.runner == runner {
@@ -4147,13 +4346,24 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		exhausted := s.reconnectAttempt >= len(e.reconnectBackoff)
 		canResume := s.caps.Resume && s.ref.NativeID != "" && !isProvisionalID(s.ref.NativeID) && !s.faulted
 		if unexpected && exhausted && immediateEmptyDetach {
-			if canonical := s.ref.SessionID(); e.activeNative[canonical] == s.key {
-				delete(e.activeNative, canonical)
+			e.mu.Unlock()
+			var stopErr error
+			if holderID != "" {
+				stopErr = e.cleanupHolderByID(ctx, holderID)
+			}
+			e.mu.Lock()
+			if s.closed || s.removed || s.runner != nil {
+				e.mu.Unlock()
+				return
 			}
 			s.turnActive = false
 			s.activeTurnID = ""
 			s.updatedAt = now
-			if canResume {
+			confirmedDead := stopErr == nil
+			if confirmedDead && canResume {
+				if canonical := s.ref.SessionID(); e.activeNative[canonical] == s.key {
+					delete(e.activeNative, canonical)
+				}
 				s.sleeping = true
 				s.attachFailed = false
 				s.holderID = ""
@@ -4161,21 +4371,28 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 				s.attachAttempts = 0
 				s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 			} else {
+				// Holder could not be confirmed dead (or session cannot resume):
+				// mark faulted and keep holderID + activeNative reserved so a
+				// second writer can never be opened on the same native session.
 				s.sleeping = false
 				s.attachFailed = false
 				s.faulted = true
-				s.faultErr = "holder exited unexpectedly"
+				if stopErr != nil {
+					s.faultErr = "holder could not be confirmed exited after reconnect exhaustion"
+				} else {
+					s.faultErr = "holder exited unexpectedly"
+				}
 				s.hostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
+				if s.holderID != "" && s.ref.NativeID != "" && !isProvisionalID(s.ref.NativeID) {
+					e.activeNative[s.ref.SessionID()] = s.key
+				}
 			}
 			st := e.buildDurableStateLocked(s)
-			if canResume {
+			if confirmedDead && canResume {
 				st.HolderID = ""
 			}
 			e.mu.Unlock()
 			e.persistSessionState(s, st)
-			if holderID != "" {
-				_ = e.holders.Cleanup(ctx, holderID)
-			}
 			e.reportSessions(ctx)
 			return
 		}
@@ -4372,6 +4589,8 @@ func (e *Env) removeSessionLocked(s *rtSession) {
 func (e *Env) removeSessionRecordFor(s *rtSession) {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
+	s.turnsMu.Lock()
+	defer s.turnsMu.Unlock()
 	_ = removeSessionRecord(e.stateDir, s.key)
 }
 
@@ -4571,9 +4790,19 @@ func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
 		Repo:              s.repo,
 		TeamRole:          s.role,
 		Sleeping:          s.sleeping,
-		BusyDefault:       string(s.caps.BusyDefault),
+		BusyDefault:       string(defaultBusyWhen(s.caps)),
 	}
 	return ds
+}
+
+func defaultBusyWhen(caps runtime.Caps) runtime.TurnWhen {
+	if caps.SupportsWhen(runtime.WhenAfterTurn) {
+		return runtime.WhenAfterTurn
+	}
+	if caps.SupportsWhen(runtime.WhenSteer) {
+		return runtime.WhenSteer
+	}
+	return runtime.WhenNowIfIdle
 }
 
 func (e *Env) sessionSummary(s *rtSession) *pb.SessionSummary {
@@ -4645,10 +4874,10 @@ func (e *Env) liveRunner(sessionID string) (*rtSession, runtime.Runner, error) {
 	defer e.mu.Unlock()
 	s := e.sessions[sessionID]
 	if s == nil {
-		return nil, nil, protocol.Errorf(protocol.CodeNotFound, "no session %s", sessionID)
+		return nil, nil, protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 	if s.runner == nil || s.closed {
-		return nil, nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "session is not running")
+		return nil, nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话未在运行")
 	}
 	return s, s.runner, nil
 }
@@ -4658,7 +4887,7 @@ func (e *Env) sessionCwd(sessionID string) (string, error) {
 	defer e.mu.Unlock()
 	s := e.sessions[sessionID]
 	if s == nil || s.cwd == "" {
-		return "", protocol.Errorf(protocol.CodeNotFound, "no session %s", sessionID)
+		return "", protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
 	return s.cwd, nil
 }
@@ -4718,6 +4947,10 @@ func (e *Env) persistSessionState(s *rtSession, st runtime.RunnerState) {
 }
 
 func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error {
+	return e.persistSessionStateOpts(s, st, false, false)
+}
+
+func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clearAttempts, clearFaulted bool) error {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 
@@ -4754,6 +4987,16 @@ func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error
 	if st.Launcher.Name == "" {
 		st.Launcher = cloneLauncher(s.launcher)
 	}
+	faulted := s.faulted
+	faultErr := s.faultErr
+	attachAttempts := s.attachAttempts
+	if clearFaulted {
+		faulted = false
+		faultErr = ""
+	}
+	if clearAttempts {
+		attachAttempts = 0
+	}
 	rec := &SessionRecord{
 		SessionKey:          s.key,
 		SessionID:           s.id,
@@ -4764,9 +5007,9 @@ func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error
 		Repo:                s.repo,
 		Sleeping:            s.sleeping,
 		Closed:              s.closed,
-		Faulted:             s.faulted,
-		FaultErr:            s.faultErr,
-		AttachAttempts:      s.attachAttempts,
+		Faulted:             faulted,
+		FaultErr:            faultErr,
+		AttachAttempts:      attachAttempts,
 		PendingPrompt:       s.pendingPrompt,
 		SessionToken:        s.token,
 		ItemCursor:          s.itemCursor,
@@ -4782,6 +5025,19 @@ func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error
 	e.mu.Unlock()
 	if err := saveSessionRecord(e.stateDir, rec); err != nil {
 		return err
+	}
+	if clearAttempts || clearFaulted {
+		// R4 #1 & #2: apply in-memory breaker reset ONLY after disk save succeeds.
+		e.mu.Lock()
+		if clearAttempts {
+			s.attachAttempts = 0
+		}
+		if clearFaulted {
+			s.faulted = false
+			s.faultErr = ""
+			s.faultedRetryPending = false
+		}
+		e.mu.Unlock()
 	}
 	if st.HolderID != "" {
 		s.persistedHolder = st.HolderID
@@ -5137,7 +5393,7 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 	e.mu.Unlock()
 
 	if ad == nil || holderID == "" {
-		return errors.New("runtimeenv: cannot reattach without adapter and holder id")
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话当前不可用")
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, min(e.closeGraceTimeout, 5*time.Second))
@@ -5159,11 +5415,17 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 		return runtime.ErrSessionClosed
 	}
 
-	// Persist incremented AttachAttempts BEFORE invoking ad.Attach (#4).
-	e.mu.Lock()
-	s.attachAttempts++
-	e.mu.Unlock()
-	e.persistSessionState(s, st)
+	// Persist incremented AttachAttempts BEFORE invoking ad.Attach (#4) for
+	// non-faulted sessions. For Faulted retries, keep Faulted=true armed on
+	// disk until the first post-attach checkpoint persists (R4 #2).
+	var prevAttempts int
+	if !wasFaulted {
+		e.mu.Lock()
+		prevAttempts = s.attachAttempts
+		s.attachAttempts = prevAttempts + 1
+		e.mu.Unlock()
+		e.persistSessionState(s, st)
+	}
 
 	dt := newDurableTransport(rawTr, st.LastSeq)
 
@@ -5185,11 +5447,19 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 			e.mu.Lock()
 			s.faulted = true
 			s.faultErr = err.Error()
+			s.faultedRetryPending = false
 			s.attachFailed = false
 			s.hostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
 			e.mu.Unlock()
 			e.persistSessionState(s, st)
 			e.reportSessions(ctx)
+		} else if !wasFaulted {
+			// R4 #11: a non-crash Attach error (e.g. reconnect backoff) must not
+			// accumulate the crash circuit-breaker counter.
+			e.mu.Lock()
+			s.attachAttempts = prevAttempts
+			e.mu.Unlock()
+			e.persistSessionState(s, st)
 		}
 		return err
 	}
@@ -5199,14 +5469,27 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 	if e.shuttingDown || s.closed || s.removed || s.runner != nil {
 		e.mu.Unlock()
 		_ = dt.Detach()
+		if !wasFaulted {
+			e.mu.Lock()
+			s.attachAttempts = prevAttempts
+			e.mu.Unlock()
+			e.persistSessionState(s, st)
+		}
 		return nil
 	}
 	s.runner = runner
 	s.transport = dt
 	s.caps = runner.Caps()
 	s.attachFailed = false
-	s.faulted = false
-	s.faultErr = ""
+	if wasFaulted {
+		// R4 #2: keep s.faulted=true and s.attachAttempts armed on disk until
+		// the first post-attach checkpoint (st.LastSeq > s.connectSeq) persists!
+		s.faultedRetryPending = true
+	} else {
+		s.faulted = false
+		s.faultErr = ""
+		s.faultedRetryPending = false
+	}
 	s.connectedAt = e.now()
 	s.connectSeq = st.LastSeq
 	s.attachHadActivity = false
@@ -5222,17 +5505,10 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 	} else {
 		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 	}
-	if wasFaulted {
-		s.attachAttempts = 0
-		s.urgentPersist = true
-	}
 	s.updatedAt = e.now()
 	e.wg.Add(1)
 	e.mu.Unlock()
 
-	if wasFaulted {
-		e.persistSessionState(s, st)
-	}
 	go e.consumeEvents(s, runner, dt, loopDone)
 	e.reportSessions(ctx)
 	return nil
@@ -5311,10 +5587,10 @@ func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.T
 	if ref.TurnID != "" {
 		i, ok := s.turnByID[ref.TurnID]
 		if !ok || i == turnIDAmbiguous || i < 0 || i >= len(s.turns) {
-			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "turn %q not found", ref.TurnID)
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "找不到要回退的那一轮对话")
 		}
 		if ref.Anchor != "" && s.turns[i].Anchor != "" && s.turns[i].Anchor != ref.Anchor {
-			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "turn %q anchor mismatch", ref.TurnID)
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "要回退的轮次与锚点不匹配")
 		}
 		idx = i
 	} else {
@@ -5326,7 +5602,7 @@ func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.T
 			}
 		}
 		if matches != 1 {
-			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "turn anchor %q not found", ref.Anchor)
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "找不到要回退的对话位置")
 		}
 	}
 
@@ -5337,10 +5613,12 @@ func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.T
 	if ref.Anchor == "" && t.Anchor != "" {
 		ref.Anchor = t.Anchor
 	}
-	if ref.Prompt == "" {
+	// R4 #8: never hand the adapter a truncated 4 KiB prefix as TurnRef.Prompt
+	// (it can never match native full text); leave Prompt empty and pass TurnID/Anchor only.
+	if ref.Prompt == "" && !t.isTruncated() {
 		ref.Prompt = t.Prompt
 		var skip uint32
-		if t.Prompt != "" || t.isTruncated() {
+		if t.Prompt != "" {
 			for i := idx + 1; i < len(s.turns); i++ {
 				if s.turns[i].matchesPrompt(t) {
 					skip++

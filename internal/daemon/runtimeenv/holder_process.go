@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -23,6 +24,25 @@ import (
 	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
+)
+
+// ErrHolderBinaryMissing reports that the versioned bonfire-holder helper binary
+// cannot be found on this computer. mapRuntimeError unwraps it so adapter
+// prefixes (e.g. "pi: spawn: ") are never shown to users.
+var ErrHolderBinaryMissing = errors.New("这台电脑上缺少 bonfire 的组件，请在电脑上运行 bonfire update")
+
+var errHolderSpawnFailed = errors.New("runtimeenv: holder failed to start")
+
+var terminateHolderFunc = terminateVerifiedHolderProcess
+
+type procIdentityState int
+
+const (
+	procDead procIdentityState = iota
+	procMatched
+	procRecycled
+	procUnverifiable
+	procPermDenied
 )
 
 // ProcessHolderManager manages real out-of-process bonfire-holder workers using
@@ -74,7 +94,7 @@ func (m *ProcessHolderManager) resolveBinary() (string, error) {
 	// Never fall back to an unversioned bonfire-holder on PATH.
 	name := holderbin.InstalledName(major, goos)
 	m.log.Error("bonfire-holder binary not found", "expected_name", name, "installed_path", installed)
-	return "", errors.New("这台电脑上缺少 bonfire 的组件，请在电脑上运行 bonfire update")
+	return "", ErrHolderBinaryMissing
 }
 
 // Spawn launches a detached bonfire-holder for sessionKey, waits for it to become
@@ -123,10 +143,9 @@ func (m *ProcessHolderManager) Spawn(ctx context.Context, sessionKey string, spe
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
 		msg := bytes.TrimSpace(out.Bytes())
-		if len(msg) > 0 {
-			return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: start bonfire-holder: %w: %s", err, string(msg))
-		}
-		return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: start bonfire-holder: %w", err)
+		// Log raw holder stderr locally only; never forward stderr or local paths to hub/App.
+		m.log.Error("bonfire-holder failed to start", "holder", holderID, "err", err, "stderr", string(msg))
+		return runtime.SpawnResult{}, fmt.Errorf("%w: %w", errHolderSpawnFailed, err)
 	}
 
 	sessionDir := filepath.Join(m.sessionsDir, dirKey)
@@ -200,31 +219,45 @@ func (m *ProcessHolderManager) Scan(_ context.Context) ([]SurvivingHolder, error
 }
 
 // Cleanup deletes retained spool/metadata/socket files for holderID after
-// confirming the holder process is no longer running.
+// confirming from raw holder.json (never ScanWithIssues rewrites) that neither
+// the holder nor its managed agent process group is still running (R4 #5).
 func (m *ProcessHolderManager) Cleanup(_ context.Context, holderID string) error {
-	entry, err := m.findEntry(holderID)
+	entry, err := m.findRawEntry(holderID)
 	if err != nil {
 		if errors.Is(err, runtime.ErrNotFound) {
 			return nil
 		}
 		return err
 	}
-	if entry.Metadata.Status == discovery.StatusRunning &&
-		(discovery.HolderAlive(entry.Metadata) || discovery.ProcessMatches(entry.Metadata)) {
-		return fmt.Errorf("runtimeenv: holder %s (pid %d) is still running; refusing to delete its directory", holderID, entry.Metadata.PID)
+	meta := entry.Metadata
+	if meta.Status == discovery.StatusRunning {
+		state, checkErr := checkHolderProcess(meta)
+		switch state {
+		case procPermDenied:
+			return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
+		case procMatched, procUnverifiable:
+			return fmt.Errorf("runtimeenv: holder %s (pid %d) is still running or unverifiable; refusing to delete its directory: %v", holderID, meta.PID, checkErr)
+		}
+		if discovery.HolderAlive(meta) {
+			return fmt.Errorf("runtimeenv: holder %s (pid %d) is still running; refusing to delete its directory", holderID, meta.PID)
+		}
+		if agentErr := checkAgentAliveError(meta); agentErr != nil {
+			return fmt.Errorf("runtimeenv: holder %s agent still alive; refusing to delete its directory: %w", holderID, agentErr)
+		}
 	}
-	if entry.Metadata.Socket != "" {
-		_ = os.Remove(entry.Metadata.Socket)
+	if meta.Socket != "" {
+		_ = os.Remove(meta.Socket)
 	}
 	return os.RemoveAll(entry.SessionDir)
 }
 
 // StopHolder terminates a live holder (connecting at greeting.NewestSeq so
 // spool compaction never causes ErrReplayGap), waits for it to exit with a
-// verified PID/ProcessStartID fallback, and deletes its directory and socket
-// ONLY after confirming the holder process has exited.
+// verified PID/ProcessStartID fallback plus agent process-group cleanup on
+// Unix (R4 #3), and deletes its directory and socket ONLY after confirming from
+// raw holder.json (R4 #5) that both holder and agent processes have exited.
 func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, force bool) error {
-	entry, err := m.findEntry(holderID)
+	entry, err := m.findRawEntry(holderID)
 	if err != nil {
 		if errors.Is(err, runtime.ErrNotFound) {
 			return nil
@@ -269,32 +302,67 @@ func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, 
 		}
 		cancel()
 
-		// 2. Wait boundedly for holder process exit.
-		waitHolderGone := func(limit time.Duration) bool {
+		// 2. Wait boundedly for holder process exit using strict raw-metadata verification.
+		waitHolderGone := func(limit time.Duration) (procIdentityState, error) {
 			deadline := time.Now().Add(limit)
 			for {
-				if !discovery.HolderAlive(meta) && !discovery.ProcessMatches(meta) {
-					return true
+				state, checkErr := checkHolderProcess(meta)
+				switch state {
+				case procDead, procRecycled:
+					if !discovery.HolderAlive(meta) {
+						return state, nil
+					}
+				case procPermDenied, procUnverifiable:
+					return state, checkErr
 				}
 				if time.Now().After(deadline) {
-					return false
+					return state, checkErr
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
 		}
-		if !waitHolderGone(2500 * time.Millisecond) {
-			// 3. Fallback: signal verified holder PID (checking ProcessStartID /
-			//    ProcessStartedAt so a recycled PID is never signaled).
-			_ = terminateVerifiedHolderProcess(meta)
-			if !waitHolderGone(1500 * time.Millisecond) {
+		state, waitErr := waitHolderGone(2500 * time.Millisecond)
+		switch state {
+		case procPermDenied:
+			return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
+		case procUnverifiable:
+			return fmt.Errorf("runtimeenv: holder %s (pid %d) cannot be verified; keeping session directory: %v", holderID, meta.PID, waitErr)
+		case procMatched:
+			// 3. Fallback: signal verified holder PID (and Linux systemd scope).
+			if termErr := terminateHolderFunc(meta); termErr != nil {
+				if errors.Is(termErr, os.ErrPermission) {
+					return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
+				}
+				m.log.Warn("terminateVerifiedHolderProcess failed", "holder", holderID, "pid", meta.PID, "err", termErr)
+			}
+			state, waitErr = waitHolderGone(1500 * time.Millisecond)
+			if state != procDead && state != procRecycled {
+				if errors.Is(waitErr, os.ErrPermission) {
+					return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
+				}
 				return fmt.Errorf("runtimeenv: holder %s (pid %d) did not exit; keeping session directory", holderID, meta.PID)
 			}
 		}
+
+		// 4. R4 #3: after holder exits (especially after SIGKILL on a wedged holder),
+		//    verify and tear down any surviving agent process group before cleaning up.
+		if agentErr := ensureAgentStopped(meta); agentErr != nil {
+			return fmt.Errorf("runtimeenv: holder %s agent did not exit; keeping session directory: %w", holderID, agentErr)
+		}
 	}
 
-	// Never remove socket or sessionDir unless the holder process is confirmed gone.
-	if meta.Status == discovery.StatusRunning && (discovery.HolderAlive(meta) || discovery.ProcessMatches(meta)) {
-		return fmt.Errorf("runtimeenv: holder %s (pid %d) is still alive; keeping session directory", holderID, meta.PID)
+	// Never remove socket or sessionDir unless BOTH holder and agent are confirmed gone.
+	if meta.Status == discovery.StatusRunning {
+		state, checkErr := checkHolderProcess(meta)
+		if (state != procDead && state != procRecycled) || discovery.HolderAlive(meta) {
+			if errors.Is(checkErr, os.ErrPermission) {
+				return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
+			}
+			return fmt.Errorf("runtimeenv: holder %s (pid %d) is still alive; keeping session directory", holderID, meta.PID)
+		}
+		if agentErr := checkAgentAliveError(meta); agentErr != nil {
+			return fmt.Errorf("runtimeenv: holder %s agent is still alive; keeping session directory: %w", holderID, agentErr)
+		}
 	}
 	if meta.Socket != "" {
 		_ = os.Remove(meta.Socket)
@@ -310,6 +378,33 @@ func (m *ProcessHolderManager) findEntry(holderID string) (discovery.Entry, erro
 	for _, e := range entries {
 		if e.Metadata.HolderID == holderID {
 			return e, nil
+		}
+	}
+	return discovery.Entry{}, fmt.Errorf("%w: holder %s", runtime.ErrNotFound, holderID)
+}
+
+// findRawEntry locates holderID by calling discovery.Load directly on raw
+// holder.json files without ScanWithIssues rewriting StatusRunning -> StatusTerminated
+// and zeroing PID/AgentPID when process verification fails (R4 #5).
+func (m *ProcessHolderManager) findRawEntry(holderID string) (discovery.Entry, error) {
+	dirs, err := os.ReadDir(m.sessionsDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return discovery.Entry{}, fmt.Errorf("%w: holder %s", runtime.ErrNotFound, holderID)
+	}
+	if err != nil {
+		return discovery.Entry{}, err
+	}
+	for _, dir := range dirs {
+		if !dir.IsDir() {
+			continue
+		}
+		sessionDir := filepath.Join(m.sessionsDir, dir.Name())
+		meta, lerr := discovery.Load(discovery.Path(sessionDir))
+		if lerr != nil {
+			continue
+		}
+		if meta.HolderID == holderID {
+			return discovery.Entry{SessionDir: sessionDir, Metadata: meta}, nil
 		}
 	}
 	return discovery.Entry{}, fmt.Errorf("%w: holder %s", runtime.ErrNotFound, holderID)

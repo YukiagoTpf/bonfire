@@ -2,6 +2,8 @@ package runtimeenv
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -115,7 +117,8 @@ func cloneLauncher(l runtime.LauncherConfig) runtime.LauncherConfig {
 
 // BuildSetupCheck builds a runtime-environment-specific SetupCheck from
 // passive Adapter.Probe results without mixing into the herdr environment's
-// SetupCheck.
+// SetupCheck. User-facing notes contain concise Chinese summaries only; raw
+// probe errors or adapter notes are logged locally and never forwarded to hub.
 func BuildSetupCheck(probes []AgentProbeSummary, now time.Time) *pb.SetupCheck {
 	sc := &pb.SetupCheck{
 		CheckedAtMs: now.UnixMilli(),
@@ -127,10 +130,11 @@ func BuildSetupCheck(probes []AgentProbeSummary, now time.Time) *pb.SetupCheck {
 			name = string(p.Launcher.Agent)
 		}
 		if p.Err != nil {
+			slog.Warn("runtime agent probe failed", "launcher", name, "agent", p.Launcher.Agent, "err", p.Err)
 			sc.Agents = append(sc.Agents, &pb.AgentSetup{
 				Name: string(p.Launcher.Agent),
 			})
-			sc.Notes = append(sc.Notes, "runtime:"+name+": probe failed: "+p.Err.Error())
+			sc.Notes = append(sc.Notes, fmt.Sprintf("%s 检测失败，请在电脑上运行 bonfire doctor 查看详情", name))
 			continue
 		}
 		res := p.Result
@@ -141,18 +145,18 @@ func BuildSetupCheck(probes []AgentProbeSummary, now time.Time) *pb.SetupCheck {
 			HooksOk: res.OK,
 		})
 		if res.Found && !res.OK {
-			detail := strings.TrimSpace(res.Version)
-			if res.MinVersion != "" && detail != "" {
-				detail += " (requires >= " + res.MinVersion + ")"
-			} else if detail == "" {
-				detail = "version check failed"
-			}
 			if len(res.Notes) > 0 {
-				detail += "; " + strings.Join(res.Notes, "; ")
+				slog.Warn("runtime agent probe not ready", "launcher", name, "agent", p.Launcher.Agent, "version", res.Version, "notes", res.Notes)
 			}
-			line := "runtime:" + name + ": " + detail
-			if res.MinVersion != "" {
-				line += "; fix: upgrade " + string(p.Launcher.Agent) + " to " + res.MinVersion + " or newer"
+			ver := strings.TrimSpace(res.Version)
+			var line string
+			switch {
+			case res.MinVersion != "" && ver != "":
+				line = fmt.Sprintf("%s 版本过低（当前 %s，需要 %s 及以上），请在电脑上升级 %s", name, ver, res.MinVersion, string(p.Launcher.Agent))
+			case res.MinVersion != "":
+				line = fmt.Sprintf("%s 版本未就绪（需要 %s 及以上），请在电脑上升级 %s", name, res.MinVersion, string(p.Launcher.Agent))
+			default:
+				line = fmt.Sprintf("%s 环境未就绪，请在电脑上运行 bonfire doctor 查看详情", name)
 			}
 			sc.Notes = append(sc.Notes, line)
 		}

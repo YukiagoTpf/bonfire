@@ -60,9 +60,11 @@ type WriteAccepted struct {
 // answers an input the holder refused (WriteID is that input's), or comes
 // on its own: an accepted input that could not be written to the agent's
 // stdin (WriteID is that input's when it came over the same connection,
-// else 0), a refused close_stdin, a message the holder does not know. A
-// client without input_result gets the ones that come on their own as a
-// stderr record instead.
+// else 0), a refused close_stdin, a message the holder does not know.
+// Those that come on their own reach the attached client, or the next one
+// when none is attached or its connection ends before they are written. A
+// client without input_result gets them as stderr records instead, while
+// the agent runs: nothing follows the exit record.
 type HolderError struct {
 	Type    string `json:"type"`
 	Kind    string `json:"kind"`

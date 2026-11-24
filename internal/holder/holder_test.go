@@ -147,7 +147,7 @@ func TestHolderHelperAgent(t *testing.T) {
 		}
 		_ = os.Stdin.Close()
 		fmt.Fprintln(os.Stdout, "stdin-closed")
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(time.Duration(helperInt("GO_WANT_BONFIRE_HOLDER_AFTER_CLOSE_MS", 300)) * time.Millisecond)
 	case "environment":
 		for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_GIT_BASH_PATH", "HERDR_SESSION", "BONFIRE_HOLDER_TEST_VALUE"} {
 			fmt.Fprintf(os.Stdout, "%s=%s\n", name, os.Getenv(name))
@@ -748,23 +748,7 @@ func TestInputErrorDoesNotHideExitFrame(t *testing.T) {
 
 // An input that fails while no daemon is attached is told to the next one.
 func TestStdinFailureWhileDetachedReachesTheNextClient(t *testing.T) {
-	h := startHolder(t, holderOptions{mode: "close-stdin-on-file", environment: map[string]string{
-		"GO_WANT_BONFIRE_HOLDER_STOP_FILE": "close-stdin",
-	}})
-	first := connect(t, h, 0, "")
-	// More than the pipe holds, so the write is still under way when the
-	// agent closes its stdin.
-	if err := first.Write(context.Background(), make([]byte, 1<<20)); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h.root, "close-stdin"), []byte("close"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Wait for the agent to have closed stdin and exited, still detached.
-	waitFor(t, 10*time.Second, func() bool { return !processExists(h.metadata.AgentPID) })
+	h := failStdinWhileDetached(t, false)
 	holderErrors := make(chan client.HolderError, 8)
 	second := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
 	frames := receiveAllAndAck(t, second)
@@ -779,6 +763,124 @@ func TestStdinFailureWhileDetachedReachesTheNextClient(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the failed input was not reported to the next client")
 	}
+	waitHolder(t, h)
+}
+
+// failStdinWhileDetached has an input fail to reach the agent's stdin
+// while no daemon is attached; then the agent exits, or with keepAgent
+// stays until terminated.
+func failStdinWhileDetached(t *testing.T, keepAgent bool) *runningHolder {
+	t.Helper()
+	afterClose := "300"
+	if keepAgent {
+		afterClose = "30000"
+	}
+	h := startHolder(t, holderOptions{mode: "close-stdin-on-file", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STOP_FILE":      "close-stdin",
+		"GO_WANT_BONFIRE_HOLDER_AFTER_CLOSE_MS": afterClose,
+	}})
+	first := connect(t, h, 0, "")
+	// More than the pipe holds, so the write is still under way when the
+	// agent closes its stdin.
+	if err := first.Write(context.Background(), make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	spoolSize := func() int64 {
+		info, err := os.Stat(filepath.Join(h.sessionDir, "records.log"))
+		if err != nil {
+			return -1
+		}
+		return info.Size()
+	}
+	before := spoolSize()
+	if err := os.WriteFile(filepath.Join(h.root, "close-stdin"), []byte("close"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if keepAgent {
+		// The write fails as the agent closes stdin, just before it prints
+		// its first output.
+		waitFor(t, 10*time.Second, func() bool { return spoolSize() > before })
+		time.Sleep(100 * time.Millisecond)
+		return h
+	}
+	// Wait for the agent to have closed stdin and exited, still detached.
+	waitFor(t, 10*time.Second, func() bool { return !processExists(h.metadata.AgentPID) })
+	return h
+}
+
+// A client without input_result gets what was kept for it as a stderr
+// record while the agent runs, as protocol.HolderError says.
+func TestStdinFailureWhileDetachedReachesAnOldClientAsStderr(t *testing.T) {
+	h := failStdinWhileDetached(t, true)
+	conn, decoder := rawConnect(t, h.metadata, 0)
+	defer conn.Close()
+	encoder := json.NewEncoder(conn)
+	reported := false
+	terminated := false
+	for {
+		var record protocol.Record
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Type != "record" {
+			t.Fatalf("a client without input_result got %+v", record)
+		}
+		if record.Stream == "stderr" && bytes.Contains(record.Data, []byte("holder: agent stdin is closed")) {
+			reported = true
+		}
+		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: record.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		if reported && !terminated {
+			terminated = true
+			if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if record.Stream == "exit" {
+			break
+		}
+	}
+	if !reported {
+		t.Fatal("the kept error did not reach the old client")
+	}
+	waitHolder(t, h)
+}
+
+// An error queued for a connection that ends before it is written (here
+// the daemon reads nothing, then goes) waits for the next client.
+func TestErrorQueuedForAnEndedConnectionReachesTheNextClient(t *testing.T) {
+	const outputSize = 8 << 20
+	h := startHolder(t, holderOptions{mode: "bulk-then-wait", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STDOUT": strconv.Itoa(outputSize),
+	}})
+	waitForSpool(t, h, outputSize)
+	conn, _ := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	time.Sleep(300 * time.Millisecond) // the holder blocks writing records nobody reads
+	if err := json.NewEncoder(conn).Encode(protocol.ClientMessage{Type: "future_message"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // reported, queued behind the blocked write
+	conn.Close()
+
+	holderErrors := make(chan client.HolderError, 8)
+	second := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
+	select {
+	case e := <-holderErrors:
+		if e.Kind != protocol.ErrorUnsupportedMessage || e.WriteID != 0 {
+			t.Fatalf("holder error %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the error queued for the ended connection was lost")
+	}
+	if err := second.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	receiveAllAndAck(t, second)
 	waitHolder(t, h)
 }
 

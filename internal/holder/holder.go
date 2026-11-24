@@ -143,18 +143,31 @@ func (client *connectedClient) queueControl(message any) bool {
 	return true
 }
 
-// flushControl writes the queued answers.
+// flushControl writes the queued answers. Those it could not write stay
+// queued, for clientManager.remove to pass on.
 func (client *connectedClient) flushControl(encoder *json.Encoder) error {
 	client.controlMu.Lock()
 	queued := client.control
 	client.control = nil
 	client.controlMu.Unlock()
-	for _, message := range queued {
+	for i, message := range queued {
 		if err := client.encode(encoder, message); err != nil {
+			client.controlMu.Lock()
+			client.control = append(queued[i:len(queued):len(queued)], client.control...)
+			client.controlMu.Unlock()
 			return err
 		}
 	}
 	return nil
+}
+
+// takeControl empties the queue of a connection that has ended.
+func (client *connectedClient) takeControl() []any {
+	client.controlMu.Lock()
+	defer client.controlMu.Unlock()
+	queued := client.control
+	client.control = nil
+	return queued
 }
 
 type agentProcessController interface {
@@ -574,9 +587,11 @@ func (s *server) serveClient(client *connectedClient) {
 		if readerDone != nil {
 			<-readerDone
 		}
-		if s.clients.remove(client.id) {
+		attached, stderr := s.clients.remove(client)
+		if attached {
 			s.clientDisconnected()
 		}
+		s.writeHolderErrorsToStderr(stderr)
 		s.clientWG.Done()
 	}()
 	oldest, newest, _ := s.store.Bounds()
@@ -614,8 +629,9 @@ func (s *server) serveClient(client *connectedClient) {
 	if s.clients.replace(client) {
 		s.clientDisconnected()
 	}
-	if s.clients.attach(client.id) {
+	if attached, stderr := s.clients.attach(client.id); attached {
 		s.clientConnected()
+		s.writeHolderErrorsToStderr(stderr)
 	}
 	if final := s.finalSeq.Load(); final > 0 && hello.LastSeq >= final {
 		s.finish(shutdown{reason: "acked"})
@@ -781,6 +797,14 @@ func (s *server) reportHolderError(e protocol.HolderError, from uint64) {
 	e.Type = "holder_error"
 	s.logger.Warn("holder error", "kind", e.Kind, "write_id", e.WriteID, "err", e.Message)
 	if s.clients.deliverError(e, from) {
+		s.writeHolderErrorsToStderr([]protocol.HolderError{e})
+	}
+}
+
+// writeHolderErrorsToStderr is how a client without input_result sees
+// holder errors (protocol.HolderError).
+func (s *server) writeHolderErrorsToStderr(errs []protocol.HolderError) {
+	for _, e := range errs {
 		s.appendErrorFrame("holder: " + e.Message + "\n")
 	}
 }
@@ -896,22 +920,27 @@ func (m *clientManager) isCurrent(id uint64) bool {
 	return m.current != nil && m.current.id == id
 }
 
-func (m *clientManager) attach(id uint64) bool {
+// attach marks the current client attached and hands it the holder errors
+// kept while none was: queued as holder_error, or returned for stderr
+// records when it has no input_result.
+func (m *clientManager) attach(id uint64) (bool, []protocol.HolderError) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.current == nil || m.current.id != id || m.current.attached {
-		return false
+		return false, nil
 	}
 	m.current.attached = true
-	if m.current.inputResult {
-		for _, e := range m.undelivered {
-			if !m.current.queueControl(e) {
-				break
-			}
-		}
-		m.undelivered = nil
+	kept := m.undelivered
+	m.undelivered = nil
+	if !m.current.inputResult {
+		return true, kept
 	}
-	return true
+	for _, e := range kept {
+		if !m.current.queueControl(e) {
+			break
+		}
+	}
+	return true, nil
 }
 
 // deliverError queues a holder error for the attached client, or keeps it
@@ -920,6 +949,10 @@ func (m *clientManager) attach(id uint64) bool {
 func (m *clientManager) deliverError(e protocol.HolderError, from uint64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.deliverErrorLocked(e, from)
+}
+
+func (m *clientManager) deliverErrorLocked(e protocol.HolderError, from uint64) bool {
 	if current := m.current; current != nil && current.attached {
 		if !current.inputResult {
 			return true
@@ -940,16 +973,31 @@ func (m *clientManager) deliverError(e protocol.HolderError, from uint64) bool {
 	return false
 }
 
-func (m *clientManager) remove(id uint64) bool {
+// remove forgets a connection that has ended and reports whether it was
+// the attached one. The holder errors still queued for it go to the
+// attached client or wait for the next, like new ones (deliverError); those
+// for an attached client without input_result are returned for stderr.
+// Its answers to inputs go with it.
+func (m *clientManager) remove(client *connectedClient) (bool, []protocol.HolderError) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.candidates, id)
-	if m.current != nil && m.current.id == id {
-		attached := m.current.attached
+	delete(m.candidates, client.id)
+	attached := false
+	if m.current != nil && m.current.id == client.id {
+		attached = m.current.attached
 		m.current = nil
-		return attached
 	}
-	return false
+	var stderr []protocol.HolderError
+	for _, message := range client.takeControl() {
+		e, ok := message.(protocol.HolderError)
+		if !ok || protocol.AnswersInput(e.Kind) {
+			continue
+		}
+		if m.deliverErrorLocked(e, client.id) {
+			stderr = append(stderr, e)
+		}
+	}
+	return attached, stderr
 }
 
 func (m *clientManager) closeCurrent() {

@@ -136,27 +136,22 @@ func wslInstall(home string, args []string) error {
 	cmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", daemon.WSLInstallScript)
 	cmd.Env = append(os.Environ(), "WSL_UTF8=1") // its own warnings in UTF-8
 	cmd.Stdin = f
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := runWSL(cmd); err != nil {
 		return fmt.Errorf("copy into %s: %v: %s", distro, err, bytes.TrimSpace(out))
 	}
 	if *holderBin == "" {
 		*holderBin = holderbin.FindLinuxBeside(*bin)
 	}
+	// The holder is best effort, as in the updater: without it the
+	// distribution is still followed, and the Windows daemon copies the
+	// holder in when it next starts the environment.
 	holderInstalled := false
 	if *holderBin != "" {
-		holderFile, err := os.Open(*holderBin)
-		if err != nil {
-			return err
+		if err := copyHolderIntoWSL(distro, *holderBin, cmd.Env); err != nil {
+			fmt.Printf("Note: the holder was not copied into %s (%v); the daemon copies it in when it next starts the environment.\n", distro, err)
+		} else {
+			holderInstalled = true
 		}
-		holderCmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", daemon.WSLHolderInstallScript())
-		holderCmd.Env = cmd.Env
-		holderCmd.Stdin = holderFile
-		out, copyErr := holderCmd.CombinedOutput()
-		holderFile.Close()
-		if copyErr != nil {
-			return fmt.Errorf("copy holder into %s: %v: %s", distro, copyErr, bytes.TrimSpace(out))
-		}
-		holderInstalled = true
 	} else {
 		fmt.Println("Note: no Linux bonfire-holder build was found beside bonfire; a later automatic update can install it.")
 	}
@@ -167,7 +162,7 @@ func wslInstall(home string, args []string) error {
 	checkScript += "; command -v herdr || echo 'no herdr'"
 	check := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-lc", checkScript)
 	check.Env = cmd.Env
-	out, err := check.CombinedOutput()
+	out, err := runWSL(check)
 	if err != nil {
 		return fmt.Errorf("run bonfire in %s: %v: %s", distro, err, bytes.TrimSpace(out))
 	}
@@ -180,5 +175,25 @@ func wslInstall(home string, args []string) error {
 	}
 	fmt.Printf("Following %s as environment %s: while it runs, the daemon serves it within 30 seconds.\n", distro, daemon.WSLEnvID(distro))
 	fmt.Println("A running WSL environment keeps its old version until the daemon restarts.")
+	return nil
+}
+
+// runWSL runs a wsl.exe command and returns its output; tests replace it.
+var runWSL = func(cmd *exec.Cmd) ([]byte, error) { return cmd.CombinedOutput() }
+
+// copyHolderIntoWSL installs the Linux holder at path in a distribution
+// (daemon.WSLHolderInstallScript, which also checks its protocol).
+func copyHolderIntoWSL(distro, path string, env []string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	cmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", daemon.WSLHolderInstallScript())
+	cmd.Env = env
+	cmd.Stdin = f
+	if out, err := runWSL(cmd); err != nil {
+		return fmt.Errorf("%v: %s", err, bytes.TrimSpace(out))
+	}
 	return nil
 }

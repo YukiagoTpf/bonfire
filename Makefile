@@ -30,21 +30,22 @@ build-linux:
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/linux-arm64/ ./cmd/...
 
 # Windows: bonfire.exe and bonfire-holder.exe (the hub does not run there),
-# and bonfire-linux beside them for `bonfire wsl install`.
+# plus Linux bonfire and holder builds for `bonfire wsl install`.
 build-windows:
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/ ./cmd/bonfire
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/ ./cmd/bonfire-holder
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/bonfire-linux ./cmd/bonfire
+	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/holder-linux ./cmd/bonfire-holder
 
 # Everything a new network needs, in dist/<version>/ with SHA256SUMS: the
-# hub for Linux, bonfire for every system (docs/deploy.md §6). Signed with
+# hub for Linux, bonfire and holder for every system (docs/deploy.md §6). Signed with
 # the key at BONFIRE_SIGNING_KEY when it is there (docs/deploy.md §8).
 DIST := dist/$(VERSION)
 BONFIRE_SIGNING_KEY ?= $(HOME)/.config/bonfire/secrets/release-signing-ed25519.pem
 dist:
 	mkdir -p $(DIST)
 	rm -f $(DIST)/SHA256SUMS.sig
-	rm -f $(DIST)/bonfire-holder-*
+	rm -f $(DIST)/bonfire-holder-* $(DIST)/holder-*
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-amd64 ./cmd/firelink
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-arm64 ./cmd/firelink
 	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-darwin-arm64 ./cmd/bonfire
@@ -52,9 +53,14 @@ dist:
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-linux-amd64 ./cmd/bonfire
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-linux-arm64 ./cmd/bonfire
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-windows-amd64.exe ./cmd/bonfire
+	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/holder-darwin-arm64 ./cmd/bonfire-holder
+	GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/holder-darwin-amd64 ./cmd/bonfire-holder
+	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/holder-linux-amd64 ./cmd/bonfire-holder
+	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/holder-linux-arm64 ./cmd/bonfire-holder
+	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/holder-windows-amd64.exe ./cmd/bonfire-holder
 	cp deploy/firelink/firelink.service deploy/firelink/config.example.toml $(DIST)/
 	printf '{"version": "%s", "build": %s, "commit": "%s"}\n' "$(VERSION)" "$(BUILD)" "$$(git rev-parse --short HEAD)" > $(DIST)/dist.json
-	cd $(DIST) && shasum -a 256 firelink-* bonfire-* firelink.service config.example.toml dist.json > SHA256SUMS
+	cd $(DIST) && shasum -a 256 firelink-* bonfire-* holder-* firelink.service config.example.toml dist.json > SHA256SUMS
 	@if [ -f "$(BONFIRE_SIGNING_KEY)" ]; then \
 		go run -ldflags "$(LDFLAGS)" ./tools/releasekey sign "$(BONFIRE_SIGNING_KEY)" $(DIST); \
 	else \

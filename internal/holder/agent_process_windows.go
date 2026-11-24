@@ -3,6 +3,7 @@
 package holder
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
@@ -29,6 +30,10 @@ func attachAgentProcess(cmd *exec.Cmd) (agentProcessController, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := setJobKillOnClose(job, true); err != nil {
+		windows.CloseHandle(job)
+		return nil, err
+	}
 	failed := true
 	defer func() {
 		if failed {
@@ -52,6 +57,20 @@ func attachAgentProcess(cmd *exec.Cmd) (agentProcessController, error) {
 	}
 	failed = false
 	return &platformAgentProcess{job: job}, nil
+}
+
+func setJobKillOnClose(job windows.Handle, enabled bool) error {
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	if enabled {
+		limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	}
+	_, err := windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)),
+		uint32(unsafe.Sizeof(limits)),
+	)
+	return err
 }
 
 func resumeMainThread(pid uint32) error {
@@ -102,5 +121,9 @@ func (process *platformAgentProcess) Close() error {
 		return nil
 	}
 	process.closed = true
-	return windows.CloseHandle(process.job)
+	// A holder crash closes the job with KILL_ON_JOB_CLOSE still set. The
+	// normal exit path clears it first so background descendants survive.
+	clearErr := setJobKillOnClose(process.job, false)
+	closeErr := windows.CloseHandle(process.job)
+	return errors.Join(clearErr, closeErr)
 }

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,6 +84,13 @@ func TestHolderHelperAgent(t *testing.T) {
 	case "echo":
 		data, _ := io.ReadAll(os.Stdin)
 		fmt.Fprintf(os.Stdout, "echo:%s", data)
+	case "bulk-then-echo":
+		writeBytes(os.Stdout, helperInt("GO_WANT_BONFIRE_HOLDER_STDOUT", 1<<20), 'o')
+		data, _ := io.ReadAll(os.Stdin)
+		fmt.Fprintf(os.Stdout, "echo:%s", data)
+	case "bulk-then-wait":
+		writeBytes(os.Stdout, helperInt("GO_WANT_BONFIRE_HOLDER_STDOUT", 1<<20), 'o')
+		time.Sleep(30 * time.Second)
 	case "delayed-echo":
 		time.Sleep(time.Duration(helperInt("GO_WANT_BONFIRE_HOLDER_DELAY_MS", 500)) * time.Millisecond)
 		data, _ := io.ReadAll(os.Stdin)
@@ -117,16 +125,29 @@ func TestHolderHelperAgent(t *testing.T) {
 		time.Sleep(30 * time.Second)
 	case "child-wait-file":
 		stopFile := os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE")
-		for stopFile != "" {
+		deadline := time.Now().Add(10 * time.Second)
+		for stopFile != "" && time.Now().Before(deadline) {
 			if _, err := os.Stat(stopFile); err == nil {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		fmt.Fprintln(os.Stderr, "timed out waiting for child stop file")
+		os.Exit(2)
 	case "close-stdin":
 		_ = os.Stdin.Close()
 		fmt.Fprintln(os.Stdout, "stdin-closed")
 		time.Sleep(300 * time.Millisecond)
+	case "close-stdin-on-file":
+		stopFile := os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE")
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(stopFile); err == nil {
+				break
+			}
+		}
+		_ = os.Stdin.Close()
+		fmt.Fprintln(os.Stdout, "stdin-closed")
+		time.Sleep(time.Duration(helperInt("GO_WANT_BONFIRE_HOLDER_AFTER_CLOSE_MS", 300)) * time.Millisecond)
 	case "environment":
 		for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_GIT_BASH_PATH", "HERDR_SESSION", "BONFIRE_HOLDER_TEST_VALUE"} {
 			fmt.Fprintf(os.Stdout, "%s=%s\n", name, os.Getenv(name))
@@ -224,6 +245,24 @@ func TestNewConnectionReplacesOldConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiveAllAndAck(t, third)
+	waitHolder(t, h)
+}
+
+func TestLivenessProbeDoesNotReplaceAttachedClient(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	transport := connect(t, h, 0, "")
+	if !discovery.HolderAlive(h.metadata) {
+		t.Fatal("running holder failed its liveness probe")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := transport.Write(ctx, []byte("still attached")); err != nil {
+		t.Fatalf("liveness probe detached the client: %v", err)
+	}
+	if err := transport.Terminate(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	receiveAllAndAck(t, transport)
 	waitHolder(t, h)
 }
 
@@ -412,6 +451,142 @@ func TestBlockedInputDoesNotStarveTerminate(t *testing.T) {
 	waitHolder(t, h)
 }
 
+// A consumer that calls Write without reading Frames in between (the one
+// goroutine doing both) still gets the answer: it is not stuck behind
+// records nobody takes yet.
+func TestWriteReturnsWhileFramesAreNotRead(t *testing.T) {
+	const outputSize = 8 << 20 // well past the 64-frame channel and the socket buffers
+	h := startHolder(t, holderOptions{mode: "bulk-then-echo", environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STDOUT": strconv.Itoa(outputSize),
+	}})
+	waitForSpool(t, h, outputSize)
+	transport := connect(t, h, 0, "")
+	time.Sleep(300 * time.Millisecond) // let the frames pile up unread
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := transport.Write(ctx, []byte("hello")); err != nil {
+		t.Fatalf("write with frames unread: %v", err)
+	}
+	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+	}
+	if stdout.Len() != outputSize+len("echo:hello") || !bytes.HasSuffix(stdout.Bytes(), []byte("echo:hello")) {
+		t.Fatalf("stdout has %d bytes, ends %q", stdout.Len(), stdout.Bytes()[max(0, stdout.Len()-16):])
+	}
+	assertExitLast(t, frames)
+	waitHolder(t, h)
+}
+
+// A daemon that does not read the socket fills it; the holder keeps reading
+// what the daemon sends, so terminate still works at once.
+func TestTerminateWorksWhileTheDaemonIsSlowToRead(t *testing.T) {
+	const outputSize = 8 << 20
+	h := startHolder(t, holderOptions{mode: "bulk-then-wait", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STDOUT": strconv.Itoa(outputSize),
+	}})
+	waitForSpool(t, h, outputSize)
+	conn, decoder := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	defer conn.Close()
+	time.Sleep(300 * time.Millisecond) // the holder blocks writing records nobody reads
+	encoder := json.NewEncoder(conn)
+	for id := uint64(1); id <= 3; id++ {
+		if err := encoder.Encode(protocol.ClientMessage{Type: "input", Data: []byte("x"), WriteID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	agent := h.metadata.AgentPID
+	deadline := time.Now().Add(3 * time.Second)
+	for processExists(agent) {
+		if time.Now().After(deadline) {
+			t.Fatal("terminate waited for the daemon to read its output")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Read it all now; the three inputs were answered among the records.
+	accepted := 0
+	for {
+		var message struct {
+			Type    string `json:"type"`
+			Seq     uint64 `json:"seq"`
+			Stream  string `json:"stream"`
+			WriteID uint64 `json:"write_id"`
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if err := decoder.Decode(&message); err != nil {
+			t.Fatal(err)
+		}
+		switch message.Type {
+		case "write_accepted", "holder_error":
+			accepted++
+			continue
+		}
+		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: message.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		if message.Stream == "exit" {
+			break
+		}
+	}
+	if accepted != 3 {
+		t.Fatalf("%d of 3 inputs answered", accepted)
+	}
+	waitHolder(t, h)
+}
+
+// After the last frame nothing reads the holder's answers; a Write then
+// fails at once instead of waiting for an answer that cannot come.
+func TestWriteAfterTheStreamEndedFailsAtOnce(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "echo"})
+	transport := connect(t, h, 0, "")
+	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	for frame := range transport.Frames() {
+		// The exit frame stays unacknowledged: the holder keeps the
+		// connection open and would accept the input.
+		if frame.Stream != client.StreamExit {
+			if err := transport.Ack(frame.Seq); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- transport.Write(context.Background(), []byte("late")) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("write after the stream ended: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("write after the stream ended waited for an answer")
+	}
+	if err := transport.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	second := connect(t, h, 0, "")
+	receiveAllAndAck(t, second)
+	waitHolder(t, h)
+}
+
+func waitForSpool(t *testing.T, h *runningHolder, size int) {
+	t.Helper()
+	waitFor(t, 30*time.Second, func() bool {
+		info, err := os.Stat(filepath.Join(h.sessionDir, "records.log"))
+		return err == nil && info.Size() >= int64(size)
+	})
+}
+
 func TestCloseStdinFollowsQueuedInput(t *testing.T) {
 	prompt := bytes.Repeat([]byte("p"), 1<<20)
 	h := startHolder(t, holderOptions{mode: "echo"})
@@ -507,15 +682,9 @@ func TestInputAfterCloseStdinReportsError(t *testing.T) {
 	if err := transport.CloseStdin(); err != nil {
 		t.Fatal(err)
 	}
-	if err := transport.Write(context.Background(), []byte("too late")); err != nil {
-		t.Fatal(err)
-	}
-	frame := receiveFrame(t, transport, 5*time.Second)
-	if frame.Stream != client.StreamStderr || !bytes.Contains(frame.Data, []byte("stdin is closing or closed")) {
-		t.Fatalf("closed stdin frame: %+v", frame)
-	}
-	if err := transport.Ack(frame.Seq); err != nil {
-		t.Fatal(err)
+	var writeErr *client.WriteError
+	if err := transport.Write(context.Background(), []byte("too late")); !errors.As(err, &writeErr) || writeErr.Kind != "stdin_closed" {
+		t.Fatalf("closed stdin write error: %v", err)
 	}
 	if err := transport.Terminate(context.Background(), true); err != nil {
 		t.Fatal(err)
@@ -528,18 +697,19 @@ func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
 	const queueBytes = 1 << 20
 	h := startHolder(t, holderOptions{mode: "ignore-stdin", inputQueueBytes: queueBytes, pipeDrainTimeout: 200 * time.Millisecond})
 	transport := connect(t, h, 0, "")
-	if err := transport.Write(context.Background(), make([]byte, queueBytes)); err != nil {
+	if err := transport.Write(context.Background(), make([]byte, queueBytes-64)); err != nil {
 		t.Fatal(err)
 	}
-	if err := transport.Write(context.Background(), []byte("overflow")); err != nil {
-		t.Fatal(err)
+	var first *client.WriteError
+	if err := transport.Write(context.Background(), []byte("overflow")); !errors.As(err, &first) || first.Kind != "input_queue_overflow" {
+		t.Fatalf("overflow write error: %v", err)
 	}
-	frame := receiveFrame(t, transport, 5*time.Second)
-	if frame.Stream != client.StreamStderr || !bytes.Contains(frame.Data, []byte("input queue is full")) {
-		t.Fatalf("overflow frame: %+v", frame)
+	var second *client.WriteError
+	if err := transport.Write(context.Background(), []byte("must stay rejected")); !errors.As(err, &second) || second.Kind != "input_queue_overflow" {
+		t.Fatalf("sticky overflow write error: %v", err)
 	}
-	if err := transport.Ack(frame.Seq); err != nil {
-		t.Fatal(err)
+	if first.WriteID == 0 || second.WriteID == 0 || first.WriteID == second.WriteID {
+		t.Fatalf("write IDs were not correlated: first=%+v second=%+v", first, second)
 	}
 	if err := transport.Terminate(context.Background(), true); err != nil {
 		t.Fatal(err)
@@ -549,9 +719,12 @@ func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
 	waitHolder(t, h)
 }
 
+// An accepted input that cannot reach the agent's stdin is the holder's
+// error, apart from the agent's stderr, and the exit frame still comes.
 func TestInputErrorDoesNotHideExitFrame(t *testing.T) {
 	h := startHolder(t, holderOptions{mode: "close-stdin"})
-	transport := connect(t, h, 0, "")
+	holderErrors := make(chan client.HolderError, 8)
+	transport := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
 	ready := receiveFrame(t, transport, 5*time.Second)
 	if err := transport.Ack(ready.Seq); err != nil {
 		t.Fatal(err)
@@ -561,16 +734,228 @@ func TestInputErrorDoesNotHideExitFrame(t *testing.T) {
 	}
 	frames := receiveAllAndAck(t, transport)
 	assertExitLast(t, frames)
-	var reported bool
-	for _, frame := range frames[:len(frames)-1] {
-		if frame.Stream == client.StreamStderr && bytes.Contains(frame.Data, []byte("agent stdin is closed")) {
+	assertNoHolderTextInStderr(t, frames)
+	select {
+	case e := <-holderErrors:
+		if e.Kind != protocol.ErrorStdinWriteFailed || e.WriteID != 1 || !strings.Contains(e.Message, "agent stdin is closed") {
+			t.Fatalf("holder error %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed input was not reported")
+	}
+	waitHolder(t, h)
+}
+
+// An input that fails while no daemon is attached is told to the next one.
+func TestStdinFailureWhileDetachedReachesTheNextClient(t *testing.T) {
+	h := failStdinWhileDetached(t, false)
+	holderErrors := make(chan client.HolderError, 8)
+	second := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
+	frames := receiveAllAndAck(t, second)
+	assertExitLast(t, frames)
+	assertNoHolderTextInStderr(t, frames)
+	select {
+	case e := <-holderErrors:
+		// The write id was the first connection's; it means nothing here.
+		if e.Kind != protocol.ErrorStdinWriteFailed || e.WriteID != 0 {
+			t.Fatalf("holder error %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed input was not reported to the next client")
+	}
+	waitHolder(t, h)
+}
+
+// failStdinWhileDetached has an input fail to reach the agent's stdin
+// while no daemon is attached; then the agent exits, or with keepAgent
+// stays until terminated.
+func failStdinWhileDetached(t *testing.T, keepAgent bool) *runningHolder {
+	t.Helper()
+	afterClose := "300"
+	if keepAgent {
+		afterClose = "30000"
+	}
+	h := startHolder(t, holderOptions{mode: "close-stdin-on-file", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STOP_FILE":      "close-stdin",
+		"GO_WANT_BONFIRE_HOLDER_AFTER_CLOSE_MS": afterClose,
+	}})
+	first := connect(t, h, 0, "")
+	// More than the pipe holds, so the write is still under way when the
+	// agent closes its stdin.
+	if err := first.Write(context.Background(), make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	spoolSize := func() int64 {
+		info, err := os.Stat(filepath.Join(h.sessionDir, "records.log"))
+		if err != nil {
+			return -1
+		}
+		return info.Size()
+	}
+	before := spoolSize()
+	if err := os.WriteFile(filepath.Join(h.root, "close-stdin"), []byte("close"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if keepAgent {
+		// The write fails as the agent closes stdin, just before it prints
+		// its first output.
+		waitFor(t, 10*time.Second, func() bool { return spoolSize() > before })
+		time.Sleep(100 * time.Millisecond)
+		return h
+	}
+	// Wait for the agent to have closed stdin and exited, still detached.
+	waitFor(t, 10*time.Second, func() bool { return !processExists(h.metadata.AgentPID) })
+	return h
+}
+
+// A client without input_result gets what was kept for it as a stderr
+// record while the agent runs, as protocol.HolderError says.
+func TestStdinFailureWhileDetachedReachesAnOldClientAsStderr(t *testing.T) {
+	h := failStdinWhileDetached(t, true)
+	conn, decoder := rawConnect(t, h.metadata, 0)
+	defer conn.Close()
+	encoder := json.NewEncoder(conn)
+	reported := false
+	terminated := false
+	for {
+		var record protocol.Record
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Type != "record" {
+			t.Fatalf("a client without input_result got %+v", record)
+		}
+		if record.Stream == "stderr" && bytes.Contains(record.Data, []byte("holder: agent stdin is closed")) {
 			reported = true
+		}
+		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: record.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		if reported && !terminated {
+			terminated = true
+			if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if record.Stream == "exit" {
+			break
 		}
 	}
 	if !reported {
-		t.Fatalf("input error frame missing: %+v", frames)
+		t.Fatal("the kept error did not reach the old client")
 	}
 	waitHolder(t, h)
+}
+
+// An error queued for a connection that ends before it is written (here
+// the daemon reads nothing, then goes) waits for the next client.
+func TestErrorQueuedForAnEndedConnectionReachesTheNextClient(t *testing.T) {
+	const outputSize = 8 << 20
+	h := startHolder(t, holderOptions{mode: "bulk-then-wait", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STDOUT": strconv.Itoa(outputSize),
+	}})
+	waitForSpool(t, h, outputSize)
+	conn, _ := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	time.Sleep(300 * time.Millisecond) // the holder blocks writing records nobody reads
+	if err := json.NewEncoder(conn).Encode(protocol.ClientMessage{Type: "future_message"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // reported, queued behind the blocked write
+	conn.Close()
+
+	holderErrors := make(chan client.HolderError, 8)
+	second := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
+	select {
+	case e := <-holderErrors:
+		if e.Kind != protocol.ErrorUnsupportedMessage || e.WriteID != 0 {
+			t.Fatalf("holder error %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the error queued for the ended connection was lost")
+	}
+	if err := second.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	receiveAllAndAck(t, second)
+	waitHolder(t, h)
+}
+
+func TestRejectedCloseStdinIsAHolderError(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	holderErrors := make(chan client.HolderError, 8)
+	transport := connectWith(t, h, client.Options{OnHolderError: func(e client.HolderError) { holderErrors <- e }})
+	for range 2 {
+		if err := transport.CloseStdin(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case e := <-holderErrors:
+		if e.Kind != protocol.ErrorCloseStdinRejected || !strings.Contains(e.Message, "close_stdin rejected") {
+			t.Fatalf("holder error %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second close_stdin was not reported")
+	}
+	if err := transport.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	assertExitLast(t, frames)
+	assertNoHolderTextInStderr(t, frames)
+	waitHolder(t, h)
+}
+
+// A client with input_result gets an unknown message reported as the
+// holder's error; one without still gets the stderr record
+// (TestUnknownMessageReportsErrorWithoutDisconnecting).
+func TestUnknownMessageIsAHolderErrorWithInputResult(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	conn, decoder := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	defer conn.Close()
+	encoder := json.NewEncoder(conn)
+	if err := encoder.Encode(protocol.ClientMessage{Type: "future_message"}); err != nil {
+		t.Fatal(err)
+	}
+	var holderErr protocol.HolderError
+	if err := decoder.Decode(&holderErr); err != nil {
+		t.Fatal(err)
+	}
+	if holderErr.Type != "holder_error" || holderErr.Kind != protocol.ErrorUnsupportedMessage || !strings.Contains(holderErr.Message, "future_message") {
+		t.Fatalf("unknown message response: %+v", holderErr)
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var record protocol.Record
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Stream == "stderr" {
+			t.Fatalf("holder text in the agent's stderr: %q", record.Data)
+		}
+		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: record.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		if record.Stream == "exit" {
+			break
+		}
+	}
+	waitHolder(t, h)
+}
+
+func assertNoHolderTextInStderr(t *testing.T, frames []client.Frame) {
+	t.Helper()
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStderr && bytes.Contains(frame.Data, []byte("holder:")) {
+			t.Fatalf("holder text in the agent's stderr: %q", frame.Data)
+		}
+	}
 }
 
 func TestAgentEnvironmentIsPreserved(t *testing.T) {
@@ -641,7 +1026,7 @@ func TestProtocolMajorMismatchIsRejected(t *testing.T) {
 		t.Fatalf("incompatible protocol remained connected: %+v", record)
 	}
 	transport := connect(t, h, 0, "")
-	for _, want := range []string{"ack", "input", "close_stdin", "terminate"} {
+	for _, want := range []string{"ack", "input", "input_result", "close_stdin", "terminate"} {
 		if !containsString(transport.Capabilities(), want) {
 			t.Fatalf("client capabilities %v do not contain %q", transport.Capabilities(), want)
 		}
@@ -664,7 +1049,7 @@ func TestGreetingAdvertisesCapabilities(t *testing.T) {
 	if err := json.NewDecoder(conn).Decode(&greeting); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ack", "input", "close_stdin", "terminate"} {
+	for _, want := range []string{"ack", "input", "input_result", "close_stdin", "terminate"} {
 		if !containsString(greeting.Capabilities, want) {
 			t.Fatalf("capabilities %v do not contain %q", greeting.Capabilities, want)
 		}
@@ -933,9 +1318,14 @@ func startHolder(t *testing.T, options holderOptions) *runningHolder {
 
 func connect(t *testing.T, h *runningHolder, lastAck uint64, requiredVersion string) *client.Client {
 	t.Helper()
+	return connectWith(t, h, client.Options{LastAckSeq: lastAck, RequiredHolderVersion: requiredVersion})
+}
+
+func connectWith(t *testing.T, h *runningHolder, options client.Options) *client.Client {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	transport, err := client.Connect(ctx, h.metadata, client.Options{LastAckSeq: lastAck, RequiredHolderVersion: requiredVersion})
+	transport, err := client.Connect(ctx, h.metadata, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -943,6 +1333,11 @@ func connect(t *testing.T, h *runningHolder, lastAck uint64, requiredVersion str
 }
 
 func rawConnect(t *testing.T, metadata discovery.Metadata, lastAck uint64) (net.Conn, *json.Decoder) {
+	t.Helper()
+	return rawConnectWith(t, metadata, lastAck, nil)
+}
+
+func rawConnectWith(t *testing.T, metadata discovery.Metadata, lastAck uint64, capabilities []string) (net.Conn, *json.Decoder) {
 	t.Helper()
 	conn, err := net.DialTimeout("unix", metadata.Socket, 5*time.Second)
 	if err != nil {
@@ -954,7 +1349,7 @@ func rawConnect(t *testing.T, metadata discovery.Metadata, lastAck uint64) (net.
 		conn.Close()
 		t.Fatal(err)
 	}
-	if err := json.NewEncoder(conn).Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: lastAck}); err != nil {
+	if err := json.NewEncoder(conn).Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: lastAck, Capabilities: capabilities}); err != nil {
 		conn.Close()
 		t.Fatal(err)
 	}
@@ -1111,4 +1506,85 @@ func writeBytes(writer io.Writer, count int, value byte) {
 		count -= n
 	}
 	_ = buffer.Flush()
+}
+
+// After a graceful terminate closes stdin the holder still takes inputs,
+// and each fails at once in the writer. Every input's write_accepted must
+// come before the stdin_write_failed about it, or the client would take the
+// error for the input's answer.
+func TestWriteAcceptedComesBeforeItsStdinFailure(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", terminateGrace: 10 * time.Second, pipeDrainTimeout: 200 * time.Millisecond})
+	conn, decoder := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	defer conn.Close()
+	encoder := json.NewEncoder(conn)
+	if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", GraceMillis: 8000}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	const n = 1000
+	go func() {
+		for id := uint64(1); id <= n; id++ {
+			if err := encoder.Encode(protocol.ClientMessage{Type: "input", Data: []byte("x"), WriteID: id}); err != nil {
+				return
+			}
+		}
+	}()
+	first := map[uint64]string{}
+	for answers := 0; answers < 2*n; {
+		var message struct {
+			Type    string `json:"type"`
+			Kind    string `json:"kind"`
+			WriteID uint64 `json:"write_id"`
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if err := decoder.Decode(&message); err != nil {
+			t.Fatalf("after %d answers: %v", answers, err)
+		}
+		switch message.Type {
+		case "write_accepted", "holder_error":
+			answers++
+			if _, ok := first[message.WriteID]; !ok {
+				first[message.WriteID] = message.Type + "/" + message.Kind
+			}
+		}
+	}
+	for id, kind := range first {
+		if kind != "write_accepted/" {
+			t.Fatalf("write %d first got %s", id, kind)
+		}
+	}
+	_ = encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true})
+}
+
+// The same through client.Write: every Write is accepted, and the failures
+// go to OnHolderError.
+func TestWriteIsNotAnsweredByItsStdinFailure(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", terminateGrace: 10 * time.Second, pipeDrainTimeout: 200 * time.Millisecond})
+	var reported atomic.Int32
+	transport := connectWith(t, h, client.Options{OnHolderError: func(client.HolderError) { reported.Add(1) }})
+	if err := transport.Terminate(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	const n = 1000
+	errs := make(chan error, n)
+	var wait sync.WaitGroup
+	for range n {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			errs <- transport.Write(ctx, []byte("x"))
+		}()
+	}
+	wait.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	waitFor(t, 5*time.Second, func() bool { return reported.Load() == n })
+	_ = transport.Terminate(context.Background(), true)
 }

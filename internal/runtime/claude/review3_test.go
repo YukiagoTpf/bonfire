@@ -101,11 +101,10 @@ func TestFakeClaudeAgent(t *testing.T) {
 	os.Exit(0)
 }
 
-// A real holder that advertises input_result rejects an input its queue cannot take
-// (here one larger than the queue) in the Write call itself. Send rolls the message
-// back: the session is never stuck busy and no checkpoint records the message.
-func TestR3HolderRejectedInputStuckBusy(t *testing.T) {
-	ctx := ctx5(t)
+// startTestHolder runs a real holder whose agent is this test binary running agentTest
+// (with env=1 set), and connects to it. inputQueue 0 keeps the holder's default.
+func startTestHolder(t *testing.T, ctx context.Context, agentTest, env string, inputQueue int) (*holderTransport, string) {
+	t.Helper()
 	base := ""
 	if goruntime.GOOS != "windows" {
 		base = "/tmp" // unix socket paths must stay short
@@ -124,9 +123,9 @@ func TestR3HolderRejectedInputStuckBusy(t *testing.T) {
 	go func() {
 		done <- holder.Run(hctx, holder.Config{
 			HolderID: id, SessionDir: filepath.Join(root, "session"), RunDir: filepath.Join(root, "run"), WorkingDir: root,
-			Command:          []string{os.Args[0], "-test.run=^TestFakeClaudeAgent$"},
-			Env:              append(os.Environ(), fakeClaudeEnv+"=1"),
-			InputQueueBytes:  256 << 10,
+			Command:          []string{os.Args[0], "-test.run=^" + agentTest + "$"},
+			Env:              append(os.Environ(), env+"=1"),
+			InputQueueBytes:  inputQueue,
 			PipeDrainTimeout: 200 * time.Millisecond,
 			LogPath:          filepath.Join(root, "holder.log"),
 			Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -153,10 +152,19 @@ func TestR3HolderRejectedInputStuckBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(c.Capabilities(), "input_result") {
-		t.Fatalf("holder lacks input_result: %v", c.Capabilities())
+	return newHolderTransport(c), id
+}
+
+// A real holder that advertises input_result rejects an input its queue cannot take
+// (here one larger than the queue) in the Write call itself. Send rolls the message
+// back: the session is never stuck busy and no checkpoint records the message. The
+// holder refuses only that input: a later small message is taken as usual.
+func TestR3HolderRejectedInputStuckBusy(t *testing.T) {
+	ctx := ctx5(t)
+	ht, id := startTestHolder(t, ctx, "TestFakeClaudeAgent", fakeClaudeEnv, 256<<10)
+	if !slices.Contains(ht.Capabilities(), "input_result") {
+		t.Fatalf("holder lacks input_result: %v", ht.Capabilities())
 	}
-	ht := newHolderTransport(c)
 	host := runtimetest.NewFakeHost(t)
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
 		return runtime.SpawnResult{Transport: ht, HolderID: id}, nil
@@ -183,13 +191,16 @@ func TestR3HolderRejectedInputStuckBusy(t *testing.T) {
 	if ok, why := r.CanIdleRelease(); !ok {
 		t.Errorf("CanIdleRelease after a rejected input: false (%s)", why)
 	}
-	// The holder's queue stays failed after an overflow: later input is refused by the
-	// holder too, never as a turn that is still running.
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "again"}); err == nil || errors.Is(err, runtime.ErrTurnBusy) {
-		t.Errorf("next Send after a rejected input: %v", err)
+	// The fake CLI no longer reads, but the holder's queue takes a small message.
+	res, err := r.Send(ctx, runtime.TurnInput{Text: "again"})
+	if err != nil {
+		t.Fatalf("small Send after a rejected input: %v", err)
 	}
-	if ok, why := r.CanIdleRelease(); !ok {
-		t.Errorf("CanIdleRelease after the second rejection: false (%s)", why)
+	if s := adapterState(t, r.State()); s.OpenerPending != res.MessageID || s.Sent[res.MessageID] == nil {
+		t.Errorf("checkpoint after the accepted Send: opener %q, sent %v", s.OpenerPending, s.Sent)
+	}
+	if ok, _ := r.CanIdleRelease(); ok {
+		t.Error("CanIdleRelease while the accepted message waits for the CLI: true")
 	}
 }
 

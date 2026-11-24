@@ -1,0 +1,272 @@
+package runtimetest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+// SpawnCall records one Host.Spawn invocation for assertions.
+type SpawnCall struct {
+	SessionKey string
+	Spec       runtime.LaunchSpec
+	MergedEnv  map[string]string
+	HolderID   string
+}
+
+type storedBlob struct {
+	mime string
+	data []byte
+}
+
+// FakeHost is a deterministic in-memory runtime.Host for adapter tests.
+type FakeHost struct {
+	stateDir string
+	inboxDir string
+
+	mu         sync.Mutex
+	ambientEnv map[string]string
+	binaries   map[string]string
+	blobs      map[string]storedBlob // blobID -> data
+	sessBlobs  map[string]storedBlob // sessionID + "/" + blobID -> data
+	spawns     []SpawnCall
+	runOnces   []runtime.LaunchSpec
+	now        time.Time
+	holderSeq  int
+
+	OnSpawn   func(ctx context.Context, sessionKey string, spec runtime.LaunchSpec) (runtime.SpawnResult, error)
+	OnRunOnce func(ctx context.Context, spec runtime.LaunchSpec) (stdout, stderr []byte, exitCode int, err error)
+}
+
+// NewFakeHost creates a FakeHost backed by t.TempDir() and pre-seeded with dirty
+// ambient variables (HERDR_*, CLAUDECODE, etc.) so BaseEnv / Spawn sanitization is
+// continuously exercised.
+func NewFakeHost(t testing.TB) *FakeHost {
+	t.Helper()
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	inbox := filepath.Join(root, "inbox")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(inbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &FakeHost{
+		stateDir: state,
+		inboxDir: inbox,
+		ambientEnv: map[string]string{
+			"PATH":                   "/usr/local/bin:/usr/bin:/bin",
+			"ANTHROPIC_BASE_URL":     "https://api.example.com",
+			"BONFIRE_ENV_ID":         "runtime:test",
+			"HERDR_SOCKET":           "/tmp/dirty-herdr.sock",
+			"HERDR_PANE":             "w1:p1",
+			"CLAUDECODE":             "1",
+			"CLAUDE_CODE_ENTRYPOINT": "cli",
+			"CLAUDE_PID":             "99999",
+			"CLAUDE_EFFORT":          "high",
+			"PI_SESSION_ID":          "dirty-pi-session",
+		},
+		binaries:  map[string]string{},
+		blobs:     map[string]storedBlob{},
+		sessBlobs: map[string]storedBlob{},
+		now:       time.Unix(1_750_000_000, 0).UTC(),
+	}
+}
+
+// SetAmbientEnv replaces the simulated ambient environment before sanitization.
+func (h *FakeHost) SetAmbientEnv(env map[string]string) {
+	h.mu.Lock()
+	h.ambientEnv = maps.Clone(env)
+	h.mu.Unlock()
+}
+
+// SetBinary maps a binary name for LookupBinary.
+func (h *FakeHost) SetBinary(name, fullPath string) {
+	h.mu.Lock()
+	h.binaries[name] = fullPath
+	h.mu.Unlock()
+}
+
+// SeedBlob pre-populates an attachment readable via ReadBlob(sessionID, blobID).
+func (h *FakeHost) SeedBlob(sessionID, blobID, mime string, data []byte) {
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	h.mu.Lock()
+	h.sessBlobs[sessionID+"/"+blobID] = storedBlob{mime: mime, data: cp}
+	h.mu.Unlock()
+}
+
+// Advance moves the fake clock forward by d.
+func (h *FakeHost) Advance(d time.Duration) {
+	h.mu.Lock()
+	h.now = h.now.Add(d)
+	h.mu.Unlock()
+}
+
+// Spawn records the call, applies runtime.SanitizeEnv, and delegates to OnSpawn.
+func (h *FakeHost) Spawn(ctx context.Context, sessionKey string, spec runtime.LaunchSpec) (runtime.SpawnResult, error) {
+	h.mu.Lock()
+	merged := runtime.SanitizeEnv(h.ambientEnv, spec.Env)
+	onSpawn := h.OnSpawn
+	h.holderSeq++
+	defaultHolderID := fmt.Sprintf("holder-%04d", h.holderSeq)
+	h.mu.Unlock()
+
+	var res runtime.SpawnResult
+	var err error
+	if onSpawn != nil {
+		res, err = onSpawn(ctx, sessionKey, spec)
+	} else {
+		res = runtime.SpawnResult{
+			Transport: NewManualTransport(),
+			HolderID:  defaultHolderID,
+		}
+	}
+	if err == nil && res.HolderID == "" {
+		res.HolderID = defaultHolderID
+	}
+
+	h.mu.Lock()
+	h.spawns = append(h.spawns, SpawnCall{
+		SessionKey: sessionKey,
+		Spec:       spec,
+		MergedEnv:  merged,
+		HolderID:   res.HolderID,
+	})
+	h.mu.Unlock()
+	return res, err
+}
+
+// RunOnce records the call and delegates to OnRunOnce.
+func (h *FakeHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byte, []byte, int, error) {
+	h.mu.Lock()
+	h.runOnces = append(h.runOnces, spec)
+	fn := h.OnRunOnce
+	h.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, spec)
+	}
+	return nil, nil, 0, nil
+}
+
+// LookupBinary resolves a binary from the configured map.
+func (h *FakeHost) LookupBinary(name string) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if p, ok := h.binaries[name]; ok {
+		return p, nil
+	}
+	return "", fmt.Errorf("binary %q not found", name)
+}
+
+// BaseEnv returns a sanitized copy of the host's base environment.
+func (h *FakeHost) BaseEnv() map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return runtime.SanitizeEnv(h.ambientEnv, nil)
+}
+
+// StateDir returns the temporary writable state directory.
+func (h *FakeHost) StateDir() string { return h.stateDir }
+
+// InboxDir returns a writable directory for the session's attachments.
+func (h *FakeHost) InboxDir(sessionID string) string {
+	dir := filepath.Join(h.inboxDir, sanitizeDirName(sessionID))
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
+}
+
+func sanitizeDirName(s string) string {
+	if s == "" {
+		return "default"
+	}
+	out := make([]byte, len(s))
+	for i := range len(s) {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			out[i] = c
+		} else {
+			out[i] = '_'
+		}
+	}
+	return string(out)
+}
+
+// StoreBlob stores bytes in memory keyed by the first 32 hex digits of SHA-256.
+func (h *FakeHost) StoreBlob(mime string, data []byte) (string, error) {
+	sum := sha256.Sum256(data)
+	id := hex.EncodeToString(sum[:16])
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	h.mu.Lock()
+	h.blobs[id] = storedBlob{mime: mime, data: cp}
+	h.mu.Unlock()
+	return id, nil
+}
+
+// ReadBlob retrieves a seeded session attachment or stored blob.
+func (h *FakeHost) ReadBlob(sessionID, blobID string) (string, []byte, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b, ok := h.sessBlobs[sessionID+"/"+blobID]; ok {
+		cp := make([]byte, len(b.data))
+		copy(cp, b.data)
+		return b.mime, cp, nil
+	}
+	if b, ok := h.blobs[blobID]; ok {
+		cp := make([]byte, len(b.data))
+		copy(cp, b.data)
+		return b.mime, cp, nil
+	}
+	return "", nil, errors.New("runtimetest: blob not found")
+}
+
+// Now returns the fake clock time.
+func (h *FakeHost) Now() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.now
+}
+
+// SpawnCount returns the number of Spawn calls recorded so far.
+func (h *FakeHost) SpawnCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.spawns)
+}
+
+// RunOnceCount returns the number of RunOnce calls recorded so far.
+func (h *FakeHost) RunOnceCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.runOnces)
+}
+
+// LastSpawn returns the most recent SpawnCall, if any.
+func (h *FakeHost) LastSpawn() (SpawnCall, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.spawns) == 0 {
+		return SpawnCall{}, false
+	}
+	return h.spawns[len(h.spawns)-1], true
+}
+
+// ResetCalls clears recorded Spawn and RunOnce histories.
+func (h *FakeHost) ResetCalls() {
+	h.mu.Lock()
+	h.spawns = nil
+	h.runOnces = nil
+	h.mu.Unlock()
+}

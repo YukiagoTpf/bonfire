@@ -1,0 +1,170 @@
+package runtimetest
+
+import (
+	"bufio"
+	"bytes"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// Finding describes one suspected personal-info or secret leak in a fixture file.
+type Finding struct {
+	File    string
+	Line    int
+	Rule    string
+	Snippet string
+}
+
+type sanitizeRule struct {
+	name  string
+	re    *regexp.Regexp
+	allow func(match string) bool
+}
+
+var sanitizeRules = []sanitizeRule{
+	{
+		name: "macos_user_path",
+		re:   regexp.MustCompile(`/Users/([A-Za-z0-9._-]+)`),
+		allow: func(m string) bool {
+			user := strings.TrimPrefix(m, "/Users/")
+			return isPlaceholderUser(user)
+		},
+	},
+	{
+		name: "linux_home_path",
+		re:   regexp.MustCompile(`/home/([A-Za-z0-9._-]+)`),
+		allow: func(m string) bool {
+			user := strings.TrimPrefix(m, "/home/")
+			return isPlaceholderUser(user)
+		},
+	},
+	{
+		name: "windows_user_path",
+		re:   regexp.MustCompile(`(?i)[A-Z]:\\+Users\\+([A-Za-z0-9._-]+)`),
+		allow: func(m string) bool {
+			parts := strings.Split(strings.ReplaceAll(m, "\\\\", "\\"), "\\")
+			return len(parts) > 0 && isPlaceholderUser(parts[len(parts)-1])
+		},
+	},
+	{
+		name: "email_address",
+		re:   regexp.MustCompile(`[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})`),
+		allow: func(m string) bool {
+			_, domain, ok := strings.Cut(strings.ToLower(m), "@")
+			if !ok {
+				return false
+			}
+			switch domain {
+			case "example.com", "example.org", "example.net", "test.invalid", "localhost.localdomain":
+				return true
+			}
+			return strings.HasSuffix(domain, ".example.com") || strings.HasSuffix(domain, ".example")
+		},
+	},
+	{
+		name: "api_key_or_token",
+		re:   regexp.MustCompile(`(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{20,}|xai-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|bf_[A-Za-z0-9_-]{16,}|Bearer [A-Za-z0-9._-]{20,})`),
+		allow: func(m string) bool {
+			up := strings.ToUpper(m)
+			return strings.Contains(up, "REDACTED") || strings.Contains(up, "EXAMPLE") || strings.Contains(up, "PLACEHOLDER")
+		},
+	},
+	{
+		name: "private_key_header",
+		re:   regexp.MustCompile(`-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----`),
+	},
+	{
+		name: "tailscale_or_cgnat_ip",
+		re:   regexp.MustCompile(`(?:^|[^0-9.])(100\.(?:6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.\d{1,3}\.\d{1,3})(?:[^0-9.]|$)`),
+	},
+	{
+		name: "private_ipv4",
+		re:   regexp.MustCompile(`(?:^|[^0-9.])((?:192\.168\.\d{1,3}\.\d{1,3})|(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3})|(?:172\.(?:1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3}))(?:[^0-9.]|$)`),
+	},
+}
+
+func isPlaceholderUser(user string) bool {
+	switch strings.ToLower(user) {
+	case "me", "user", "example", "placeholder", "test", "alice", "bob", "dev":
+		return true
+	}
+	return false
+}
+
+// ScanBytes checks fixture content for leaked usernames, personal paths, emails,
+// tokens, private keys, and private/Tailscale IP addresses.
+func ScanBytes(name string, data []byte) []Finding {
+	var findings []Finding
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		line := sc.Text()
+		for _, r := range sanitizeRules {
+			matches := r.re.FindAllString(line, -1)
+			for _, m := range matches {
+				trimmed := strings.TrimSpace(m)
+				if r.allow != nil && r.allow(trimmed) {
+					continue
+				}
+				findings = append(findings, Finding{
+					File:    name,
+					Line:    lineNo,
+					Rule:    r.name,
+					Snippet: truncateSnippet(trimmed, 80),
+				})
+			}
+		}
+	}
+	return findings
+}
+
+func truncateSnippet(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}
+
+// CheckFixturesSanitized walks dir and fails t if any fixture file contains
+// unsanitized personal paths, emails, credentials, or private IP addresses.
+func CheckFixturesSanitized(t testing.TB, dir string) {
+	t.Helper()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("fixtures dir %q: %v", dir, err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("fixtures path %q is not a directory", dir)
+	}
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".jsonl", ".json", ".txt", ".log", ".md":
+		default:
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		for _, f := range ScanBytes(rel, data) {
+			t.Errorf("unsanitized fixture %s:%d [%s]: %q", f.File, f.Line, f.Rule, f.Snippet)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk fixtures %q: %v", dir, err)
+	}
+}

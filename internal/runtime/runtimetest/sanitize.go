@@ -50,7 +50,7 @@ var sanitizeRules = []sanitizeRule{
 	},
 	{
 		name: "claude_encoded_user_path",
-		re:   regexp.MustCompile(`(?:^|[^A-Za-z0-9])-(?:Users|home)-([\p{L}\p{N}._]+)-`),
+		re:   regexp.MustCompile(`(?:^|[^A-Za-z0-9])-(?:Users|home)-([\p{L}\p{N}._]+)`),
 		allow: func(m string) bool {
 			s := m
 			if idx := strings.Index(s, "-Users-"); idx >= 0 {
@@ -58,8 +58,7 @@ var sanitizeRules = []sanitizeRule{
 			} else if idx := strings.Index(s, "-home-"); idx >= 0 {
 				s = s[idx+len("-home-"):]
 			}
-			user := strings.TrimSuffix(s, "-")
-			return isPlaceholderUser(user)
+			return isPlaceholderUser(s)
 		},
 	},
 	{
@@ -73,7 +72,7 @@ var sanitizeRules = []sanitizeRule{
 			if local == "git" && (domain == "github.com" || domain == "gitlab.com" || domain == "bitbucket.org") {
 				return true
 			}
-			if strings.Contains(local, "noreply") || strings.Contains(domain, "noreply") {
+			if local == "noreply" || local == "no-reply" {
 				return true
 			}
 			switch domain {

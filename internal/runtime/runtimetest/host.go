@@ -99,6 +99,13 @@ func (h *FakeHost) SetAmbientEnv(env map[string]string) {
 	h.mu.Unlock()
 }
 
+// AmbientEnvCopy returns a copy of the unsanitized ambient environment for assertions.
+func (h *FakeHost) AmbientEnvCopy() map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return maps.Clone(h.ambientEnv)
+}
+
 // SetBinary maps a binary name for LookupBinary.
 func (h *FakeHost) SetBinary(name, fullPath string) {
 	h.mu.Lock()

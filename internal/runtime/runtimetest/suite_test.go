@@ -100,9 +100,12 @@ func TestReplayTransportStrictMode(t *testing.T) {
 	if !strings.Contains(string(f.Data), `"ok":true`) {
 		t.Fatalf("unexpected frame: %+v", f)
 	}
-	// Unexpected extra write fails in strict mode.
+	// Unexpected extra write fails in strict mode and records the error.
 	if err := rt.Write(ctx, []byte(`{"extra":true}`+"\n")); err == nil {
 		t.Fatalf("strict mode allowed unexpected extra write")
+	}
+	if len(rt.StrictErrors()) != 1 {
+		t.Fatalf("StrictErrors len = %d, want 1", len(rt.StrictErrors()))
 	}
 
 	rtBad := NewReplayTransport(
@@ -113,12 +116,43 @@ func TestReplayTransportStrictMode(t *testing.T) {
 	if err := rtBad.Write(ctx, []byte(`{"method":"wrong","id":1}`+"\n")); err == nil {
 		t.Fatalf("strict mode allowed mismatched write")
 	}
+	if len(rtBad.StrictErrors()) != 1 {
+		t.Fatalf("rtBad StrictErrors len = %d, want 1", len(rtBad.StrictErrors()))
+	}
+
+	// Canonicalizer lets tests ignore dynamic uuid/request_id values.
+	rtNorm := NewReplayTransport(
+		RecordingEntry{T: 1, Dir: "out", Line: `{"type":"control_request","request_id":"req-old","uuid":"u-1"}`},
+		RecordingEntry{T: 2, Dir: "in", Line: `{"ok":true}`},
+	)
+	rtNorm.SetStrict(true)
+	rtNorm.SetCanonicalize(func(v any) any {
+		if m, ok := v.(map[string]any); ok {
+			cp := make(map[string]any, len(m))
+			for k, val := range m {
+				if k == "request_id" || k == "uuid" {
+					cp[k] = "<DYNAMIC>"
+				} else {
+					cp[k] = val
+				}
+			}
+			return cp
+		}
+		return v
+	})
+	defer rtNorm.Detach()
+	if err := rtNorm.Write(ctx, []byte(`{"type":"control_request","request_id":"req-new","uuid":"u-999"}`+"\n")); err != nil {
+		t.Fatalf("canonicalized write failed: %v", err)
+	}
+	if len(rtNorm.StrictErrors()) != 0 {
+		t.Fatalf("unexpected StrictErrors: %v", rtNorm.StrictErrors())
+	}
 }
 
 func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
 	clean := strings.Join([]string{
 		`{"t":1,"dir":"in","line":"cwd=/home/me/work email=user@example.com ip=192.0.2.10 token=Bearer REDACTED_TOKEN_1234567890"}`,
-		`{"git":"git@github.com:org/repo.git","bot":"12345+bot@users.noreply.github.com","claude":"-Users-me-proj -home-example-repo"}`,
+		`{"git":"git@github.com:org/repo.git","bot":"noreply@anthropic.com","claude":"-Users-me-proj -home-example"}`,
 	}, "\n")
 	if findings := ScanBytes("clean.jsonl", []byte(clean)); len(findings) != 0 {
 		t.Fatalf("clean fixture triggered false positives: %+v", findings)
@@ -135,8 +169,10 @@ func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
 		{"win_path", `{"cwd":"C:\\Users\\jdoe\\repo"}`, "windows_user_path"},
 		{"win_unicode", `{"cwd":"C:\\Users\\张三\\repo"}`, "windows_user_path"},
 		{"claude_encoded_macos", `{"proj":"-Users-jdoe-code-repo"}`, "claude_encoded_user_path"},
+		{"claude_encoded_no_trailing_dash", `{"proj":"-Users-jdoe"}`, "claude_encoded_user_path"},
 		{"claude_encoded_linux", `{"proj":"-home-jdoe-code-repo"}`, "claude_encoded_user_path"},
 		{"email", `{"email":"jdoe@acme-corp.io"}`, "email_address"},
+		{"github_noreply_with_login", `{"email":"12345+jdoe@users.noreply.github.com"}`, "email_address"},
 		{"anthropic_key", `{"key":"sk-` + `ant-fake00-0000000000000000"}`, "api_key_or_token"},
 		{"bonfire_token", `{"token":"bf_` + `0000000000000000000000"}`, "api_key_or_token"},
 		{"private_key", `-----BEGIN RSA ` + `PRIVATE KEY-----`, "private_key_header"},
@@ -172,12 +208,15 @@ func TestSanitizeScannerCatchesLeaksAndAllowsPlaceholders(t *testing.T) {
 }
 
 func TestExistingAgentTestdataSanitized(t *testing.T) {
-	for _, rel := range []string{
-		"../../agent/claude/testdata",
-		"../../agent/codex/testdata",
-		"../../agent/pi/testdata",
-	} {
-		CheckFixturesSanitized(t, rel)
+	dirs, err := filepath.Glob("../../agent/*/testdata")
+	if err != nil {
+		t.Fatalf("glob agent testdata: %v", err)
+	}
+	if len(dirs) == 0 {
+		t.Fatalf("no internal/agent/*/testdata directories found")
+	}
+	for _, dir := range dirs {
+		CheckFixturesSanitized(t, dir)
 	}
 }
 
@@ -888,6 +927,8 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 					return ok
 				},
 				PushSecondHalf: func(tr *ReplayTransport) {
+					// Legitimate repeated delta text ("half") after restart must not false-positive.
+					tr.PushStdoutLine(`{"type":"delta","text":"half"}`)
 					tr.PushStdoutLine(`{"type":"message","text":"half done"}`)
 					tr.PushStdoutLine(`{"type":"turn_end","status":"completed"}`)
 				},

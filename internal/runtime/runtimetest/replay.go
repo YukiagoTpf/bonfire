@@ -83,6 +83,8 @@ type replayLog struct {
 	holderVersion string
 	baseTime      time.Time
 	strict        bool
+	canonicalize  func(any) any
+	strictErrors  []error
 	onWrite       func(p []byte, rt *ReplayTransport)
 	notify        chan struct{}
 }
@@ -240,18 +242,43 @@ func (rt *ReplayTransport) SetHolderVersion(v string) {
 // SetStrict enables or disables strict write verification against recorded "out"
 // entries. When enabled, each Write must match the next recorded "out" entry
 // (canonical JSON equality when both parse as JSON, trimmed string equality
-// otherwise) and unexpected extra writes return an error.
+// otherwise) and unexpected extra writes return an error. Every mismatch is also
+// recorded in StrictErrors() so callers and RunContractSuite catch violations
+// even if an adapter ignores a Write error.
 func (rt *ReplayTransport) SetStrict(on bool) {
 	rt.log.mu.Lock()
 	rt.log.strict = on
 	rt.log.mu.Unlock()
 }
 
-func canonicalWriteEqual(got, want []byte) bool {
+// SetCanonicalize registers an optional JSON normalizer applied to both the
+// actual and expected decoded JSON values in strict mode (for stripping or
+// normalizing random fields like uuid or request_id before comparison).
+func (rt *ReplayTransport) SetCanonicalize(fn func(any) any) {
+	rt.log.mu.Lock()
+	rt.log.canonicalize = fn
+	rt.log.mu.Unlock()
+}
+
+// StrictErrors returns a copy of all strict-mode mismatches recorded on this
+// transport log.
+func (rt *ReplayTransport) StrictErrors() []error {
+	rt.log.mu.Lock()
+	defer rt.log.mu.Unlock()
+	out := make([]error, len(rt.log.strictErrors))
+	copy(out, rt.log.strictErrors)
+	return out
+}
+
+func canonicalWriteEqual(got, want []byte, canonicalize func(any) any) bool {
 	g := bytes.TrimSpace(got)
 	w := bytes.TrimSpace(want)
 	var gj, wj any
 	if json.Unmarshal(g, &gj) == nil && json.Unmarshal(w, &wj) == nil {
+		if canonicalize != nil {
+			gj = canonicalize(gj)
+			wj = canonicalize(wj)
+		}
 		return reflect.DeepEqual(gj, wj)
 	}
 	return bytes.Equal(g, w)
@@ -284,15 +311,17 @@ func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
 	}
 	if rt.log.strict {
 		if rt.log.entryIdx >= len(rt.log.entries) || rt.log.entries[rt.log.entryIdx].Dir != "out" {
-			idx := rt.log.entryIdx
+			err := fmt.Errorf("runtimetest: strict mode unexpected write at entry %d: %s", rt.log.entryIdx, bytes.TrimSpace(cp))
+			rt.log.strictErrors = append(rt.log.strictErrors, err)
 			rt.log.mu.Unlock()
-			return fmt.Errorf("runtimetest: strict mode unexpected write at entry %d: %s", idx, bytes.TrimSpace(cp))
+			return err
 		}
 		want := rt.log.entries[rt.log.entryIdx].Line
-		if !canonicalWriteEqual(cp, []byte(want)) {
-			idx := rt.log.entryIdx
+		if !canonicalWriteEqual(cp, []byte(want), rt.log.canonicalize) {
+			err := fmt.Errorf("runtimetest: strict write mismatch at entry %d:\ngot:  %s\nwant: %s", rt.log.entryIdx, bytes.TrimSpace(cp), want)
+			rt.log.strictErrors = append(rt.log.strictErrors, err)
 			rt.log.mu.Unlock()
-			return fmt.Errorf("runtimetest: strict write mismatch at entry %d:\ngot:  %s\nwant: %s", idx, bytes.TrimSpace(cp), want)
+			return err
 		}
 	}
 	rt.log.writes = append(rt.log.writes, cp)

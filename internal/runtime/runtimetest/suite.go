@@ -177,6 +177,11 @@ func (c *SuiteConfig) openScenario(t *testing.T, ctx context.Context, sc Scenari
 	}
 	t.Cleanup(func() {
 		_ = tr.Detach()
+		if errs := tr.StrictErrors(); len(errs) > 0 {
+			for _, e := range errs {
+				t.Errorf("strict replay violation: %v", e)
+			}
+		}
 	})
 	if sc.Drive != nil {
 		go sc.Drive(ctx, tr)
@@ -841,81 +846,74 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if cfg.DaemonRestartAttach == nil {
 			t.Fatal("SuiteConfig.DaemonRestartAttach is required")
 		}
-		asc := cfg.DaemonRestartAttach(t)
-		ad, host, tr1, r1 := cfg.openScenario(t, ctx, asc.Scenario)
-		if asc.TriggerStart != nil {
-			if err := asc.TriggerStart(ctx, r1); err != nil {
-				t.Fatalf("TriggerStart: %v", err)
-			}
-		} else {
-			if _, err := r1.Send(ctx, runtime.TurnInput{Text: "before restart", When: runtime.WhenNowIfIdle}); err != nil {
-				t.Fatalf("Send: %v", err)
-			}
-		}
 
-		firstHalf := CollectUntil(t, ctx, r1.Events(), asc.ReadyToDetach)
-		seqAfterFirst := assertMonotonicSeq(t, firstHalf, 0)
-		state := r1.State()
-		if state.HolderID == "" {
-			t.Fatalf("RunnerState.HolderID is empty before Detach")
-		}
-		if state.LastSeq == 0 {
-			t.Fatalf("RunnerState.LastSeq is 0 before Detach")
-		}
-
-		if err := tr1.Detach(); err != nil {
-			t.Fatalf("Detach: %v", err)
-		}
-		if tr1.StdinClosed() {
-			t.Fatalf("Detach must NEVER call CloseStdin")
-		}
-		if !tr1.Detached() {
-			t.Fatalf("ReplayTransport.Detached() = false after Detach")
-		}
-
-		// Simulate crash after persisting RunnerState.LastSeq and before Ack reached
-		// the holder: resume from an earlier sequence so the holder replays <= LastSeq.
-		resumeSeq := tr1.AckedSeq()
-		if resumeSeq >= state.LastSeq && state.LastSeq > 0 {
-			resumeSeq = state.LastSeq - 1
-		}
-		tr2 := tr1.ResumeFrom(resumeSeq)
-		t.Cleanup(func() { _ = tr2.Detach() })
-		r2, err := ad.Attach(ctx, host, tr2, state)
-		if err != nil {
-			t.Fatalf("Adapter.Attach: %v", err)
-		}
-		if asc.PushSecondHalf != nil {
-			asc.PushSecondHalf(tr2)
-		}
-		secondHalf := CollectUntil(t, ctx, r2.Events(), func(ev runtime.Event) bool {
-			_, ok := ev.(runtime.TurnEndedEvent)
-			return ok
-		})
-		assertMonotonicSeq(t, secondHalf, seqAfterFirst)
-
-		// Verify replayed frames with Seq <= state.LastSeq did not duplicate first-half events.
-		var sawFirstTurnStart bool
-		var firstDeltas []string
-		for _, ev := range firstHalf {
-			switch e := ev.(type) {
-			case runtime.TurnStartedEvent:
-				sawFirstTurnStart = true
-			case runtime.TextDeltaEvent:
-				firstDeltas = append(firstDeltas, e.Delta)
-			}
-		}
-		for _, ev := range secondHalf {
-			switch e := ev.(type) {
-			case runtime.TurnStartedEvent:
-				if sawFirstTurnStart {
-					t.Errorf("Attach re-emitted duplicate TurnStartedEvent from replayed frame")
+		// Run the same scenario twice:
+		//   1. baseline: ResumeFrom(state.LastSeq) (no replayed <= LastSeq frames)
+		//   2. overlap:  ResumeFrom(min(AckedSeq, state.LastSeq-1)) (simulates crash
+		//      between persisting RunnerState and calling Ack, so holder replays <= LastSeq)
+		// Comparing both post-Attach event streams catches any duplicate emission without
+		// false-positives on legitimate repeated delta text (such as "\n" or " the").
+		runAttach := func(replayBeforeLast bool) []runtime.Event {
+			asc := cfg.DaemonRestartAttach(t)
+			ad, host, tr1, r1 := cfg.openScenario(t, ctx, asc.Scenario)
+			if asc.TriggerStart != nil {
+				if err := asc.TriggerStart(ctx, r1); err != nil {
+					t.Fatalf("TriggerStart: %v", err)
 				}
-			case runtime.TextDeltaEvent:
-				if slices.Contains(firstDeltas, e.Delta) {
-					t.Errorf("Attach re-emitted duplicate TextDeltaEvent %q from replayed frame", e.Delta)
+			} else {
+				if _, err := r1.Send(ctx, runtime.TurnInput{Text: "before restart", When: runtime.WhenNowIfIdle}); err != nil {
+					t.Fatalf("Send: %v", err)
 				}
 			}
+
+			firstHalf := CollectUntil(t, ctx, r1.Events(), asc.ReadyToDetach)
+			seqAfterFirst := assertMonotonicSeq(t, firstHalf, 0)
+			state := r1.State()
+			if state.HolderID == "" {
+				t.Fatalf("RunnerState.HolderID is empty before Detach")
+			}
+			if state.LastSeq == 0 {
+				t.Fatalf("RunnerState.LastSeq is 0 before Detach")
+			}
+
+			if err := tr1.Detach(); err != nil {
+				t.Fatalf("Detach: %v", err)
+			}
+			if tr1.StdinClosed() {
+				t.Fatalf("Detach must NEVER call CloseStdin")
+			}
+			if !tr1.Detached() {
+				t.Fatalf("ReplayTransport.Detached() = false after Detach")
+			}
+
+			resumeSeq := state.LastSeq
+			if replayBeforeLast {
+				resumeSeq = tr1.AckedSeq()
+				if resumeSeq >= state.LastSeq && state.LastSeq > 0 {
+					resumeSeq = state.LastSeq - 1
+				}
+			}
+			tr2 := tr1.ResumeFrom(resumeSeq)
+			t.Cleanup(func() { _ = tr2.Detach() })
+			r2, err := ad.Attach(ctx, host, tr2, state)
+			if err != nil {
+				t.Fatalf("Adapter.Attach: %v", err)
+			}
+			if asc.PushSecondHalf != nil {
+				asc.PushSecondHalf(tr2)
+			}
+			secondHalf := CollectUntil(t, ctx, r2.Events(), func(ev runtime.Event) bool {
+				_, ok := ev.(runtime.TurnEndedEvent)
+				return ok
+			})
+			assertMonotonicSeq(t, secondHalf, seqAfterFirst)
+			return secondHalf
+		}
+
+		baseline := normalizeEventTimes(runAttach(false))
+		replayed := normalizeEventTimes(runAttach(true))
+		if !reflect.DeepEqual(replayed, baseline) {
+			t.Fatalf("Attach with replayed frames (Seq <= state.LastSeq) diverged from baseline:\nreplayed: %#v\nbaseline: %#v", replayed, baseline)
 		}
 	})
 
@@ -1000,6 +998,14 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		call, ok := spawnHost.LastSpawn()
 		if !ok {
 			t.Fatalf("Open did not call Host.Spawn")
+		}
+		ambient := spawnHost.AmbientEnvCopy()
+		for k, v := range call.Spec.Env {
+			if isForbiddenAmbientEnv(k) {
+				if orig, existed := ambient[k]; existed && orig == v {
+					t.Errorf("adapter re-injected forbidden ambient variable %q into LaunchSpec.Env", k)
+				}
+			}
 		}
 		for k := range call.MergedEnv {
 			if _, explicitlySet := call.Spec.Env[k]; explicitlySet {
@@ -1087,4 +1093,27 @@ func isForbiddenAmbientEnv(k string) bool {
 		return true
 	}
 	return false
+}
+
+// normalizeEventTimes returns shallow copies of events with EventMeta.At zeroed
+// so baseline vs replayed Attach streams can be compared deterministically.
+func normalizeEventTimes(evs []runtime.Event) []runtime.Event {
+	out := make([]runtime.Event, len(evs))
+	for i, ev := range evs {
+		rv := reflect.ValueOf(ev)
+		if rv.Kind() != reflect.Struct {
+			out[i] = ev
+			continue
+		}
+		cp := reflect.New(rv.Type()).Elem()
+		cp.Set(rv)
+		if metaField := cp.FieldByName("EventMeta"); metaField.IsValid() && metaField.CanSet() {
+			if m, ok := metaField.Interface().(runtime.EventMeta); ok {
+				m.At = time.Time{}
+				metaField.Set(reflect.ValueOf(m))
+			}
+		}
+		out[i] = cp.Interface().(runtime.Event)
+	}
+	return out
 }

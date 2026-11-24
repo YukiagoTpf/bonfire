@@ -207,28 +207,7 @@ func installLaunchd(home, exe string) error {
 	}
 	logFile := filepath.Join(home, "daemon.log")
 	senv := serviceEnv()
-	var env strings.Builder
-	for _, kv := range senv {
-		fmt.Fprintf(&env, "\t\t<key>%s</key><string>%s</string>\n", html.EscapeString(kv[0]), html.EscapeString(kv[1]))
-	}
-	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key><string>%s</string>
-	<key>ProgramArguments</key>
-	<array><string>%s</string><string>daemon</string></array>
-	<key>EnvironmentVariables</key>
-	<dict>
-%s	</dict>
-	<key>RunAtLoad</key><true/>
-	<key>KeepAlive</key><true/>
-	<key>ThrottleInterval</key><integer>10</integer>
-	<key>StandardOutPath</key><string>%s</string>
-	<key>StandardErrorPath</key><string>%s</string>
-</dict>
-</plist>
-`, launchdLabel, html.EscapeString(exe), env.String(), html.EscapeString(logFile), html.EscapeString(logFile))
+	body := launchdPlist(exe, logFile, senv)
 	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
 		return err
 	}
@@ -255,6 +234,32 @@ func installLaunchd(home, exe string) error {
 	fmt.Printf("Installed %s; the daemon runs now and at login. Log: %s\n", plist, logFile)
 	envNote(senv)
 	return nil
+}
+
+func launchdPlist(exe, logFile string, senv [][2]string) string {
+	var env strings.Builder
+	for _, kv := range senv {
+		fmt.Fprintf(&env, "\t\t<key>%s</key><string>%s</string>\n", html.EscapeString(kv[0]), html.EscapeString(kv[1]))
+	}
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>%s</string>
+	<key>ProgramArguments</key>
+	<array><string>%s</string><string>daemon</string></array>
+	<key>EnvironmentVariables</key>
+	<dict>
+%s	</dict>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>AbandonProcessGroup</key><true/>
+	<key>ThrottleInterval</key><integer>10</integer>
+	<key>StandardOutPath</key><string>%s</string>
+	<key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+`, launchdLabel, html.EscapeString(exe), env.String(), html.EscapeString(logFile), html.EscapeString(logFile))
 }
 
 // --- Linux

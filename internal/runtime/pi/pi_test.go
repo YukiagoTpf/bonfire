@@ -1253,13 +1253,21 @@ func TestRewindForksAtTurnPrompt(t *testing.T) {
 	if continued != "pi:"+sessionID {
 		t.Fatalf("SessionBoundEvent.ContinuedFrom = %q, want the previous session", continued)
 	}
-	// The cut dropped every turn record past it, and the prompt counter is back at
-	// the cut, so the old turn id no longer resolves.
+	// The cut dropped every turn record past it and re-based the prompt counter.
 	if got := turnIDsOf(t, r); len(got) != 0 {
 		t.Fatalf("turn records after rewind = %v, want none", got)
 	}
 	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[0]}); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("Fork of a rewound-away turn = %v, want ErrNotFound", err)
+	}
+	// A turn run after the rewind starts at file position 0 again.
+	runTurns(t, r, "after rewind")
+	var st adapterState
+	if err := json.Unmarshal(r.State().AdapterState, &st); err != nil {
+		t.Fatalf("decode checkpoint: %v", err)
+	}
+	if len(st.Turns) != 1 || st.Turns[0].PromptUserIndex != 0 {
+		t.Fatalf("turn records after rewind = %+v, want one turn at prompt index 0", st.Turns)
 	}
 }
 
@@ -2329,23 +2337,35 @@ func TestHandledCommandLeavesCleanCheckpoint(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 	var cp runtime.CheckpointEvent
-	for deadline := time.After(2 * time.Second); ; {
+	sawRegistered := false
+	for {
 		select {
 		case ev := <-r.Events():
-			if c, ok := ev.(runtime.CheckpointEvent); ok {
-				cp = c
-			} else {
+			c, ok := ev.(runtime.CheckpointEvent)
+			if !ok {
 				continue
 			}
+			cp = c
 			var st adapterState
 			if err := json.Unmarshal(cp.State.AdapterState, &st); err != nil {
 				t.Fatalf("decode checkpoint: %v", err)
 			}
-			if !st.AwaitingTurn && len(st.Pending) == 0 {
-				goto clean
+			if st.AwaitingTurn || len(st.Pending) > 0 {
+				sawRegistered = true
 			}
-		case <-deadline:
-			t.Fatalf("no clean checkpoint after a handled command: %+v", cp.State.AdapterState)
+		case <-time.After(60 * time.Millisecond):
+			// Everything the handled command produced is on the wire by now.
+			var st adapterState
+			if err := json.Unmarshal(cp.State.AdapterState, &st); err != nil {
+				t.Fatalf("decode checkpoint: %v", err)
+			}
+			if st.AwaitingTurn || len(st.Pending) > 0 {
+				t.Fatalf("last checkpoint still holds the registration: %+v", st)
+			}
+			if !sawRegistered {
+				t.Fatal("no checkpoint ever recorded the accepted prompt; the cleanup checkpoint is untested")
+			}
+			goto clean
 		}
 	}
 clean:
@@ -2457,5 +2477,268 @@ func TestTurnIDsAreUniqueAcrossProcesses(t *testing.T) {
 		}
 		seen[ids[0]] = true
 		_ = r.Close(context.Background(), true)
+	}
+}
+
+// TestForkTurnIDVerifiesBranchText: a turn id whose branch entry no longer says
+// the same thing is refused instead of cutting at a stale position.
+func TestForkTurnIDVerifiesBranchText(t *testing.T) {
+	file := newSessionFile(t)
+	r, _, _ := openWithFile(t, file)
+	runTurns(t, r, "first ask")
+	ids := turnIDsOf(t, r)
+	// Rewrite the stored prompt behind the adapter's back.
+	lines, err := readSessionEntries(file)
+	if err != nil {
+		t.Fatalf("read session: %v", err)
+	}
+	var rebuilt []string
+	for _, e := range lines {
+		raw, err := json.Marshal(map[string]any{
+			"type": e.Type, "id": e.ID, "parentId": e.ParentID, "timestamp": e.Timestamp,
+			"message": map[string]any{
+				"role": "user", "content": []map[string]any{{"type": "text", "text": "something else"}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == "message" {
+			rebuilt = append(rebuilt, string(raw))
+		}
+	}
+	writeSessionFile(t, file, sessionID, testCwd, rebuilt)
+
+	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[0]}); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("Fork with a stale turn record = %v, want ErrNotFound", err)
+	}
+}
+
+// TestVerifyRestoredTurnClearsStaleAwaiting: a checkpoint taken right after a
+// prompt was accepted must not leave an attached runner permanently busy.
+func TestVerifyRestoredTurnClearsStaleAwaiting(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep())
+	host := p3Host(t, tr)
+	ad := New()
+	r, err := ad.Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	state := r.State()
+	var st adapterState
+	if err := json.Unmarshal(state.AdapterState, &st); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	st.AwaitingTurn = true
+	st.Pending = []pendingPrompt{{ID: "m9", ClientMsgID: "c9", Text: "stale", When: runtime.WhenNowIfIdle}}
+	raw, _ := json.Marshal(st)
+	state.AdapterState = raw
+
+	tr2 := tr.ResumeFrom(state.LastSeq)
+	tr2.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+		var cmd map[string]any
+		if json.Unmarshal(p, &cmd) != nil {
+			return
+		}
+		if cmd["type"] == cmdGetState {
+			id, _ := cmd["id"].(string)
+			tr.PushStdoutLine(resp(cmdGetState, id, strings.ReplaceAll(stateJSON, `"isStreaming":false`, `"isStreaming":false`)))
+		}
+	})
+	r2, err := ad.Attach(ctx, host, tr2, state)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	if ok, reason := r2.CanIdleRelease(); !ok {
+		t.Fatalf("stale awaiting turn not cleared: %s", reason)
+	}
+	// The scoped ctx keeps the unanswered prompt from waiting out callTimeout; what
+	// matters is that Send gets past the busy check.
+	sendCtx, cancelSend := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancelSend()
+	if _, err := r2.Send(sendCtx, runtime.TurnInput{Text: "hello"}); errors.Is(err, runtime.ErrTurnBusy) {
+		t.Fatal("Send after Attach reported a busy turn")
+	}
+	_ = r2.Close(ctx, true)
+}
+
+// TestBranchTurnsRecognisesSteer: a user message straight after a tool result is a
+// new turn (the run may have ended inside the tool); consecutive user messages are
+// a steer and stay in the running turn.
+func TestBranchTurnsRecognisesSteer(t *testing.T) {
+	parse := func(lines ...string) []sessionEntry {
+		var out []sessionEntry
+		for _, l := range lines {
+			var e sessionEntry
+			if err := json.Unmarshal([]byte(l), &e); err != nil {
+				t.Fatalf("parse %s: %v", l, err)
+			}
+			out = append(out, e)
+		}
+		return out
+	}
+	user := func(id, parent, text string) string {
+		return fmt.Sprintf(`{"type":"message","id":%q,"parentId":%q,"timestamp":"2026-11-24T12:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":%q}]}}`, id, parent, text)
+	}
+	starts := branchTurns(parse(
+		user("u1", "", "one"),
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-11-24T12:00:01.000Z","message":{"role":"assistant","content":[],"stopReason":"toolUse"}}`,
+		`{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-11-24T12:00:02.000Z","message":{"role":"toolResult","toolCallId":"c1","content":[]}}`,
+		user("u2", "r1", "two"),
+		user("u3", "u2", "steer"),
+	))
+	if len(starts) != 2 || starts[0].EntryID != "u1" || starts[1].EntryID != "u2" {
+		t.Fatalf("turn starts = %+v, want u1 and u2 (u3 is a steer)", starts)
+	}
+}
+
+// TestFollowUpTurnKeepsClientMsgID: the turn a queued follow-up opens must carry
+// the client id of the Send that queued it.
+func TestFollowUpTurnKeepsClientMsgID(t *testing.T) {
+	ctx := context.Background()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-2","message":"turn 1"}`,
+			in: []string{
+				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+				frameAgentStart, frameTurnStart, userStart("turn 1"), userEnd("turn 1"), assistantStart(),
+			},
+		},
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-3","message":"next please","streamingBehavior":"followUp"}`,
+			in: []string{
+				`{"type":"queue_update","steering":[],"followUp":["next please"]}`,
+				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
+			},
+		},
+	)
+	host := p3Host(t, tr)
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "turn 1", ClientMsgID: "c-1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "next please", When: runtime.WhenAfterTurn, ClientMsgID: "c-next"}); err != nil {
+		t.Fatalf("Send(follow up): %v", err)
+	}
+	// Pi takes the follow-up, opens the next turn and answers it.
+	for _, f := range []string{
+		assistantEnd("done", "stop"), turnEnd("stop"),
+		`{"type":"queue_update","steering":[],"followUp":[]}`,
+		frameTurnStart, userStart("next please"), userEnd("next please"),
+		assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled,
+	} {
+		tr.PushStdoutLine(f)
+	}
+	var followUpTurn *runtime.TurnStartedEvent
+	for _, ev := range drainEvents(r.Events(), 300*time.Millisecond) {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok && ts.Trigger == runtime.TriggerQueuedMessage {
+			copied := ts
+			followUpTurn = &copied
+		}
+	}
+	if followUpTurn == nil {
+		t.Fatal("no queued-message turn")
+	}
+	if followUpTurn.ClientMsgID != "c-next" {
+		t.Fatalf("queued turn client id = %q, want c-next", followUpTurn.ClientMsgID)
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestReplayedExitFrameClosesAsCrashed: attaching with the exit frame still in the
+// replay window reports the real reason instead of a detach.
+func TestReplayedExitFrameClosesAsCrashed(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep())
+	host := p3Host(t, tr)
+	ad := New()
+	r, err := ad.Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	tr.PushExit(1, "boom")
+	var last runtime.CheckpointEvent
+	for ev := range r.Events() {
+		if cp, ok := ev.(runtime.CheckpointEvent); ok {
+			last = cp
+		}
+	}
+	if last.State.LastSeq == 0 {
+		t.Fatal("no final checkpoint")
+	}
+	tr2 := tr.ResumeFrom(last.State.LastSeq - 1) // the exit frame replays
+	r2, err := ad.Attach(ctx, host, tr2, last.State)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	evs := drain(t, r2.Events())
+	closed, ok := evs[len(evs)-1].(runtime.SessionClosedEvent)
+	if !ok {
+		t.Fatalf("last event = %T", evs[len(evs)-1])
+	}
+	if closed.Reason != runtime.CloseCrashed {
+		t.Fatalf("replayed exit reported %q, want crashed", closed.Reason)
+	}
+	for _, ev := range evs {
+		switch ev.(type) {
+		case runtime.TurnStartedEvent, runtime.TurnEndedEvent, runtime.ToolStartedEvent:
+			t.Fatalf("replayed exit re-emitted settlement: %#v", ev)
+		}
+	}
+}
+
+// TestForkCopiesLabelsAndUnknownEntries: labels move to the end of the new file
+// (like Pi's createBranchedSession) and an entry with an unexpected field is
+// copied anyway.
+func TestForkCopiesLabelsAndUnknownEntries(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "s.jsonl")
+	writeSessionFile(t, file, sessionID, testCwd, []string{
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-11-24T12:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":"one"}]}}`,
+		`{"type":"label","id":"l1","parentId":"u1","timestamp":"2026-11-24T12:00:00.500Z","targetId":"u1","label":"checkpoint"}`,
+		`{"type":"message","id":"a1","parentId":"l1","timestamp":"2026-11-24T12:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}],"stopReason":"stop"}}`,
+		`{"type":"compaction","id":"c1","parentId":"a1","timestamp":"2026-11-24T12:00:02.000Z","summary":"s","firstKeptEntryId":"l1","tokensBefore":1234.5}`,
+		`{"type":"message","id":"u2","parentId":"c1","timestamp":"2026-11-24T12:00:03.000Z","message":{"role":"user","content":[{"type":"text","text":"two"}]}}`,
+	})
+	path, _, err := writeForkFile(file, "", true)
+	if err != nil {
+		t.Fatalf("writeForkFile: %v", err)
+	}
+	lines, err := readSessionLines(path)
+	if err != nil {
+		t.Fatalf("read fork: %v", err)
+	}
+	var ids []string
+	for _, m := range lines.entries {
+		ids = append(ids, m.Type+":"+m.ID)
+	}
+	// The label is pulled out of the chain and appended after the last entry.
+	if len(ids) != 5 {
+		t.Fatalf("fork kept %v, want the four chain entries plus the moved label", ids)
+	}
+	if ids[0] != "message:u1" || ids[1] != "message:a1" || ids[2] != "compaction:c1" || ids[3] != "message:u2" {
+		t.Fatalf("chain = %v", ids)
+	}
+	if !strings.HasPrefix(ids[4], "label:") {
+		t.Fatalf("last entry = %q, want the moved label", ids[4])
+	}
+	// The compaction entry's firstKeptEntryId pointed at the label; it must now
+	// resolve to the entry the label preceded.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read fork file: %v", err)
+	}
+	// Pi remaps a label reference to the entry that followed the label.
+	if !strings.Contains(string(raw), `"firstKeptEntryId":"a1"`) {
+		t.Fatalf("firstKeptEntryId was not remapped: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"tokensBefore":1234.5`) {
+		t.Fatalf("a field we cannot model was dropped: %s", raw)
 	}
 }

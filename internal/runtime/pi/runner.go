@@ -340,7 +340,7 @@ func (r *Runner) handleFrame(f runtime.Frame) {
 		r.handleExit(payload)
 	}
 
-	r.frameDispatched(f.Seq)
+	r.frameDispatched(f.Stream, f.Seq)
 }
 
 // frameDispatched closes out one frame after every event it produced has been
@@ -352,12 +352,20 @@ func (r *Runner) handleFrame(f runtime.Frame) {
 // and acks only frames whose events are already on the wire. State() already
 // carries everything Attach needs (LastSeq, half line, open turn, queued
 // messages and pending interaction handles), so the change stays local.
-func (r *Runner) frameDispatched(seq uint64) {
+func (r *Runner) frameDispatched(stream runtime.StreamID, seq uint64) {
 	r.mu.Lock()
 	if seq > r.lastSeq {
 		r.lastSeq = seq
 	}
 	r.mu.Unlock()
+	if stream == runtime.StreamExit {
+		// SessionClosedEvent is already the final event; a checkpoint after it
+		// would break that rule, and this frame needs no replay anyway.
+		return
+	}
+	// CHECKPOINT SEAM: emit CheckpointEvent{State: r.State()} here once the
+	// contract type lands (one per frame; LastSeq then covers exactly the frames
+	// whose events are already on the wire).
 }
 
 func (r *Runner) consumeStdout(data []byte) {

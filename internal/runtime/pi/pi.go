@@ -21,6 +21,8 @@
 //     channel order.
 //   - A holder connection that ends without an exit frame still ends the event
 //     stream with SessionClosedEvent.
+//   - "Frame fully dispatched" is one function (frameDispatched); the contract's
+//     CheckpointEvent is emitted from there once the type is available.
 package pi
 
 import (

@@ -75,6 +75,9 @@ type Flavor interface {
 	HandleExtRequest(r *acpRunner, id json.RawMessage, method string, params json.RawMessage) bool
 	HandleExtNotification(r *acpRunner, method string, params json.RawMessage) bool
 	HandleToolUpdate(r *acpRunner, sessionID string, u toolCallPayload) bool
+	// ScheduleFromTool recognizes a tool call that creates an agent-side schedule
+	// (which lives in the agent process; see schedule.go).
+	ScheduleFromTool(u toolCallPayload) (scheduleSpec, bool)
 	ExtractPromptUsage(r *acpRunner, res promptResult) *runtime.TurnUsage
 	RespondInteraction(r *acpRunner, ctx context.Context, ix pendingInteraction, res runtime.Resolution) (handled bool, wireBytes []byte, err error)
 	CancelInteraction(ix pendingInteraction) (wireBytes []byte, ok bool)
@@ -153,6 +156,10 @@ func (baseFlavor) HandleExtNotification(_ *acpRunner, _ string, _ json.RawMessag
 
 func (baseFlavor) HandleToolUpdate(_ *acpRunner, _ string, _ toolCallPayload) bool {
 	return false
+}
+
+func (baseFlavor) ScheduleFromTool(_ toolCallPayload) (scheduleSpec, bool) {
+	return scheduleSpec{}, false
 }
 
 func (baseFlavor) ExtractPromptUsage(r *acpRunner, res promptResult) *runtime.TurnUsage {

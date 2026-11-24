@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
 
 // TestMain turns store fsync off for the package tests: every committed user
@@ -16,6 +18,12 @@ func TestMain(m *testing.M) {
 	noSync := func(*os.File) error { return nil }
 	storeSync.Store(&noSync)
 	os.Exit(m.Run())
+}
+
+// Recorded fixtures must carry no host names, accounts or user paths (extra terms
+// come from BONFIRE_SANITIZE_DENY).
+func TestFixturesSanitized(t *testing.T) {
+	runtimetest.CheckFixturesSanitized(t, "testdata")
 }
 
 // The numbering record (and the catalog) must reach stable storage: the temp

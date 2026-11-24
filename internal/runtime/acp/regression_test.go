@@ -282,8 +282,9 @@ func TestAgyUpdateStepsAndScheduleIdleBlock(t *testing.T) {
 	}
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-steps","name":"update_steps","kind":"other","status":"in_progress","rawInput":{"steps":[{"title":"Step A","status":"done"},{"title":"Step B","status":"in_progress"}]}}}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-steps","status":"completed"}}}`)
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-sched","name":"schedule","kind":"other","status":"in_progress","title":"Run schedule"}}}`)
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-sched","status":"completed"}}}`)
+	// A daemon cron schedule stays in_progress after its turn (agy 1.5.16 recordings); a
+	// completed status inside the creating turn would mean it already ended (acp-fix6).
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-sched","name":"schedule","kind":"other","status":"in_progress","title":"Run schedule","rawInput":{"CronExpression":"0 9 * * *","IsDaemon":true,"Prompt":"daily check"}}}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 
 	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {

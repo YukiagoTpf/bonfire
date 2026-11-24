@@ -164,6 +164,7 @@ type adapterState struct {
 	ResolvedIxOrder           []string                          `json:"resolved_ix_order,omitempty"`
 	ChildToParentTool         map[string]string                 `json:"child_to_parent_tool,omitempty"`
 	BgTasks                   map[string]runtime.BackgroundTask `json:"bg_tasks,omitempty"`
+	Schedules                 map[string]scheduleState          `json:"schedules,omitempty"`
 	HasUntrackedBg            bool                              `json:"has_untracked_bg,omitempty"`
 	PendingText               string                            `json:"pending_text,omitempty"`
 	PendingThought            string                            `json:"pending_thought,omitempty"`
@@ -275,6 +276,7 @@ type acpRunner struct {
 	resolvedIxOrder           []string
 	childToParentTool         map[string]string
 	bgTasks                   map[string]runtime.BackgroundTask
+	schedules                 map[string]scheduleState
 	hasUntrackedBg            bool
 	pendingText               string
 	pendingThought            string
@@ -624,6 +626,7 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 		resolvedIxs:             map[string]bool{},
 		childToParentTool:       map[string]string{},
 		bgTasks:                 map[string]runtime.BackgroundTask{},
+		schedules:               map[string]scheduleState{},
 		childPendingText:        map[string]string{},
 		childPendingThought:     map[string]string{},
 		toolOutSeen:             map[string]string{},
@@ -722,6 +725,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		resolvedIxOrder:           append([]string(nil), p.ResolvedIxOrder...),
 		childToParentTool:         orEmptyStrStrMap(p.ChildToParentTool),
 		bgTasks:                   orEmptyBgMap(p.BgTasks),
+		schedules:                 orEmptyScheduleMap(p.Schedules),
 		hasUntrackedBg:            p.HasUntrackedBg,
 		pendingText:               p.PendingText,
 		pendingThought:            p.PendingThought,
@@ -1048,6 +1052,7 @@ func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
 		ResolvedIxOrder:           append([]string(nil), r.resolvedIxOrder...),
 		ChildToParentTool:         maps.Clone(r.childToParentTool),
 		BgTasks:                   maps.Clone(r.bgTasks),
+		Schedules:                 maps.Clone(r.schedules),
 		HasUntrackedBg:            r.hasUntrackedBg,
 		PendingText:               r.pendingText,
 		PendingThought:            r.pendingThought,
@@ -1772,6 +1777,11 @@ func (r *acpRunner) CanIdleRelease() (bool, string) {
 	}
 	if len(r.openTools) > 0 {
 		return false, "open tool"
+	}
+	if n := r.pendingSchedulesLocked(); n > 0 {
+		// Schedules fire only in a live agent process: Agy loses them on release,
+		// Grok keeps them but they stop firing until the session is reopened.
+		return false, fmt.Sprintf("scheduled task pending (%d)", n)
 	}
 	for _, t := range r.bgTasks {
 		if t.State == "running" {
@@ -3405,7 +3415,8 @@ func (r *acpRunner) handleToolCallStart(sessionID string, u toolCallPayload) {
 		}
 	})
 
-	// Allow flavor hook (e.g. Agy update_steps / schedule detection).
+	r.observeScheduleTool(sessionID, u)
+	// Allow flavor hook (e.g. Agy update_steps / daemon command detection).
 	r.flavor.HandleToolUpdate(r, sessionID, u)
 }
 
@@ -3413,6 +3424,9 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 	if u.ToolCallID == "" {
 		return
 	}
+	// A schedule's status keeps changing after its tool closed with the turn that
+	// created it (Agy marks it completed when the last run starts).
+	r.observeScheduleTool(sessionID, u)
 
 	// Never re-open a tool that already completed (e.g. Grok's late background-command
 	// tool_call_update carrying final output without a status field). Route trailing
@@ -3691,6 +3705,7 @@ func (r *acpRunner) flushIdleText() {
 				Text:       bounded,
 			}
 		})
+		r.noteIdleWake()
 	}
 }
 
@@ -3895,6 +3910,7 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	}
 	r.emitMu.Unlock()
 
+	r.finishSchedulesEndedInTurn(turnID)
 	if ps != nil {
 		r.finishPendingTurnStart(ps)
 	}
@@ -4274,6 +4290,13 @@ func orEmptyStrStrMap(m map[string]string) map[string]string {
 func orEmptyBgMap(m map[string]runtime.BackgroundTask) map[string]runtime.BackgroundTask {
 	if m == nil {
 		return map[string]runtime.BackgroundTask{}
+	}
+	return maps.Clone(m)
+}
+
+func orEmptyScheduleMap(m map[string]scheduleState) map[string]scheduleState {
+	if m == nil {
+		return map[string]scheduleState{}
 	}
 	return maps.Clone(m)
 }

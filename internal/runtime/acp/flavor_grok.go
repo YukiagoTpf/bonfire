@@ -786,6 +786,14 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		f.handleTaskLifecycle(r, method, params)
 		return true
 
+	case "_x.ai/scheduled_task_created", "x.ai/scheduled_task_created":
+		f.handleScheduledTaskCreated(r, params)
+		return false // keep the raw passthrough these notifications always had
+
+	case "_x.ai/scheduled_task_deleted", "x.ai/scheduled_task_deleted":
+		f.handleScheduledTaskDeleted(r, params)
+		return false
+
 	case "_x.ai/session_notification", "x.ai/session_notification":
 		return f.handleSessionNotification(r, params)
 	}
@@ -1132,6 +1140,65 @@ func matchesRunningPromptText(sentText, runningText string) bool {
 	return false
 }
 
+// handleScheduledTaskCreated tracks a Grok scheduler task (/loop, scheduler_create).
+// Grok 1.0.77 keeps these on disk and re-announces them when a new process loads
+// or resumes the session (recorded: re-announced, one catch-up fire, then every
+// interval), but they only fire while a grok process runs the session: released,
+// a 1-minute loop stops ticking until someone reopens it. So a scheduled task
+// keeps the process like an Agy schedule does, until scheduled_task_deleted.
+// Recorded frame: {sessionId, update:{sessionUpdate:"scheduled_task_created",
+// task_id, prompt, human_schedule:"every 1 minute", next_fire_at}}.
+func (f *grokFlavor) handleScheduledTaskCreated(r *acpRunner, params json.RawMessage) {
+	var p struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
+			TaskID        string `json:"task_id"`
+			Prompt        string `json:"prompt"`
+			HumanSchedule string `json:"human_schedule"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.Update.TaskID == "" {
+		return
+	}
+	if p.SessionID != "" && p.SessionID != r.ref.NativeID {
+		return
+	}
+	var parts []string
+	if s := strings.TrimSpace(p.Update.HumanSchedule); s != "" {
+		parts = append(parts, s)
+	}
+	if line, _, _ := strings.Cut(strings.TrimSpace(p.Update.Prompt), "\n"); line != "" {
+		parts = append(parts, line)
+	}
+	r.trackSchedule(p.Update.TaskID, "", 0, boundString(strings.Join(parts, ": "), maxToolOutputBytes))
+}
+
+// handleScheduledTaskDeleted ends a scheduler task. Recorded (grok 1.0.77) after
+// scheduler_delete: {sessionId, update:{sessionUpdate:"scheduled_task_deleted",
+// task_id, reason:"deleted"}}; no ticks follow and a reopened process does not
+// re-announce it. Grok also expires tasks 7 days after creation (reason not
+// recorded; any reason ends tracking).
+func (f *grokFlavor) handleScheduledTaskDeleted(r *acpRunner, params json.RawMessage) {
+	var p struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
+			TaskID string `json:"task_id"`
+			Reason string `json:"reason"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.Update.TaskID == "" {
+		return
+	}
+	if p.SessionID != "" && p.SessionID != r.ref.NativeID {
+		return
+	}
+	state := "stopped"
+	if p.Update.Reason == "expired" {
+		state = "completed"
+	}
+	r.finishSchedule(p.Update.TaskID, state)
+}
+
 func (f *grokFlavor) handleTaskLifecycle(r *acpRunner, method string, params json.RawMessage) {
 	var p struct {
 		SessionID string `json:"sessionId"`
@@ -1146,6 +1213,9 @@ func (f *grokFlavor) handleTaskLifecycle(r *acpRunner, method string, params jso
 				Description string `json:"description"`
 				ExitCode    *int   `json:"exit_code"`
 				Kind        string `json:"kind"`
+				// Signal names what ended the task early; "session_restart" when the
+				// grok process that ran it went away (reported by the next process).
+				Signal string `json:"signal"`
 			} `json:"task_snapshot"`
 		} `json:"update"`
 	}
@@ -1175,10 +1245,18 @@ func (f *grokFlavor) handleTaskLifecycle(r *acpRunner, method string, params jso
 			isErr = true
 		}
 	}
+	summary := ""
 	if isCompleted {
-		if isErr {
+		switch {
+		case p.Update.Snapshot != nil && p.Update.Snapshot.Signal != "":
+			// Killed, not finished: e.g. a background command whose grok process
+			// went away (grok 1.0.77 reports signal "session_restart" on reopen).
+			state = "stopped"
+			isErr = true
+			summary = "ended by " + p.Update.Snapshot.Signal
+		case isErr:
 			state = "failed"
-		} else {
+		default:
 			state = "completed"
 		}
 	}
@@ -1192,6 +1270,7 @@ func (f *grokFlavor) handleTaskLifecycle(r *acpRunner, method string, params jso
 		Kind:        kind,
 		State:       state,
 		Description: desc,
+		Summary:     summary,
 		IsError:     isErr,
 		StartedAt:   now,
 	}

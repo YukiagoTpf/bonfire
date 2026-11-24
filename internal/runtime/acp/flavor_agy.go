@@ -309,14 +309,48 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 	}, nil
 }
 
-func (f *agyFlavor) HandleToolUpdate(r *acpRunner, _ string, u toolCallPayload) bool {
-	// Track untracked background daemons / scheduled wakes for CanIdleRelease.
-	lowerName := strings.ToLower(u.Name)
-	if lowerName == "schedule" || strings.Contains(strings.ToLower(u.Title), "schedule") {
-		r.mu.Lock()
-		r.hasUntrackedBg = true
-		r.mu.Unlock()
+// ScheduleFromTool recognizes Agy's schedule tool creating a schedule. Recorded
+// (agy 1.5.16): name "schedule", title "Run schedule", args/rawInput with
+// CronExpression, ExactTiming, IsDaemon, MaxIterations, Prompt. A schedule call
+// whose input cannot be read is still tracked: keeping a process is cheaper than
+// losing the user's schedule.
+func (f *agyFlavor) ScheduleFromTool(u toolCallPayload) (scheduleSpec, bool) {
+	name := strings.ToLower(u.Name)
+	if name != "schedule" && (name != "" || !strings.Contains(strings.ToLower(u.Title), "schedule")) {
+		return scheduleSpec{}, false
 	}
+	raw := u.RawInput
+	if len(raw) == 0 {
+		raw = u.Args
+	}
+	var args struct {
+		CronExpression  string      `json:"CronExpression"`
+		DurationSeconds json.Number `json:"DurationSeconds"`
+		IsDaemon        bool        `json:"IsDaemon"`
+		MaxIterations   json.Number `json:"MaxIterations"`
+		Prompt          string      `json:"Prompt"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil {
+		return scheduleSpec{}, true
+	}
+	spec := scheduleSpec{
+		Cron:   strings.TrimSpace(args.CronExpression),
+		Daemon: args.IsDaemon,
+		Prompt: args.Prompt,
+	}
+	if d, err := args.DurationSeconds.Float64(); err == nil && d > 0 {
+		spec.DurationSeconds = int64(d)
+	}
+	if n, err := args.MaxIterations.Int64(); err == nil && n > 0 {
+		spec.MaxIterations = int(n)
+	}
+	return spec, true
+}
+
+func (f *agyFlavor) HandleToolUpdate(r *acpRunner, _ string, u toolCallPayload) bool {
+	// Track untracked background daemons for CanIdleRelease (schedules are tracked
+	// one by one through ScheduleFromTool).
+	lowerName := strings.ToLower(u.Name)
 	if lowerName == "run_command" && len(u.Args) > 0 {
 		var args struct {
 			IsDaemon bool `json:"IsDaemon"`

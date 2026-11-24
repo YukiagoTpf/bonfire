@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,12 +31,34 @@ const (
 	callTimeout   = 15 * time.Second
 )
 
+// Environment is one in-process environment served by a daemon (such as the
+// legacy herdr stack or a headless runtime environment). Multiple in-process
+// environments can coexist on one HubLink alongside remote environments (WSL,
+// plugins).
+type Environment interface {
+	ID() string
+	Info() *pb.EnvInfo
+	Capabilities() []string
+	Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error
+	Detach(ctx context.Context)
+	HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error)
+	HandleEvent(ctx context.Context, ev *pb.Envelope)
+}
+
+// interactionOwner is optionally implemented by an Environment so HubLink can
+// route ResolveInteraction (which carries only interaction_id, not env_id)
+// across coexisting in-process environments.
+type interactionOwner interface {
+	OwnsInteraction(id string) bool
+}
+
 // HubLink keeps the machine connected to its hub and routes the hub's
-// requests to the environments: the one in this process and any served by
-// other processes (WSL, plugins).
+// requests to the environments: the in-process ones (native + extra) and any
+// served by other processes (WSL, plugins).
 type HubLink struct {
 	creds   *Credentials
-	native  *stack
+	native  Environment
+	extra   []Environment
 	remotes *Remotes
 	log     *slog.Logger
 	// update answers UpdateDaemon; nil when this daemon does not update
@@ -45,20 +68,66 @@ type HubLink struct {
 	httpClient *http.Client
 }
 
-// NewHubLink creates the hub connection manager for one environment.
+// NewHubLink creates the hub connection manager for one herdr environment.
 func NewHubLink(creds *Credentials, env *Env, ix *Interactions, dialogs *ScreenDialogs, actions *Actions, terms *Terminals, log *slog.Logger) *HubLink {
 	return newHubLink(creds, &stack{env: env, ix: ix, dialogs: dialogs, actions: actions, terms: terms, live: NewLiveTails(env, log)}, log)
 }
 
-func newHubLink(creds *Credentials, native *stack, log *slog.Logger) *HubLink {
+// NewHubLinkWithEnvs creates a hub connection manager serving one or more
+// in-process environments (the first becomes the default fallback when a
+// request omits env_id).
+func NewHubLinkWithEnvs(creds *Credentials, log *slog.Logger, envs ...Environment) *HubLink {
+	var primary Environment
+	var extra []Environment
+	for _, e := range envs {
+		if e == nil {
+			continue
+		}
+		if primary == nil {
+			primary = e
+		} else {
+			extra = append(extra, e)
+		}
+	}
+	h := newHubLink(creds, primary, log)
+	h.extra = extra
+	return h
+}
+
+func newHubLink(creds *Credentials, native Environment, log *slog.Logger) *HubLink {
 	if log == nil {
 		log = slog.Default()
 	}
 	h := &HubLink{creds: creds, native: native, log: log}
-	if creds.Pin != "" {
+	if creds != nil && creds.Pin != "" {
 		h.httpClient = certpin.Client(creds.Pin)
 	}
 	return h
+}
+
+// AddEnv registers an additional in-process environment on this HubLink.
+func (h *HubLink) AddEnv(e Environment) {
+	if e == nil {
+		return
+	}
+	if h.native == nil {
+		h.native = e
+		return
+	}
+	h.extra = append(h.extra, e)
+}
+
+func (h *HubLink) localEnvs() []Environment {
+	out := make([]Environment, 0, 1+len(h.extra))
+	if h.native != nil {
+		out = append(out, h.native)
+	}
+	for _, e := range h.extra {
+		if e != nil {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // errFatal ends reconnecting: the hub rejected this machine for good.
@@ -131,14 +200,25 @@ func (h *HubLink) session(ctx context.Context) error {
 
 	up := &connUplink{conn: conn}
 	cursors := welcome.GetCursors()
-	if err := h.native.attach(ctx, up, cursors); err != nil {
-		return err
+	locals := h.localEnvs()
+	attached := make([]Environment, 0, len(locals))
+	for _, env := range locals {
+		if err := env.Attach(ctx, up, cursorsForEnv(cursors, env, env == h.native)); err != nil {
+			dctx := context.WithoutCancel(ctx)
+			for i := len(attached) - 1; i >= 0; i-- {
+				attached[i].Detach(dctx)
+			}
+			return err
+		}
+		attached = append(attached, env)
 	}
 	h.remotes.attach(ctx, up, cursors)
 	defer func() {
 		dctx := context.WithoutCancel(ctx)
 		h.remotes.detach(dctx)
-		h.native.detach(dctx)
+		for i := len(attached) - 1; i >= 0; i-- {
+			attached[i].Detach(dctx)
+		}
 	}()
 
 	select {
@@ -147,6 +227,21 @@ func (h *HubLink) session(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func cursorsForEnv(all []*pb.ItemCursor, env Environment, isPrimary bool) []*pb.ItemCursor {
+	if len(all) == 0 {
+		return nil
+	}
+	id := env.ID()
+	var out []*pb.ItemCursor
+	for _, c := range all {
+		cid := c.GetEnvId()
+		if cid == id || (cid == "" && isPrimary) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // classify turns close codes that mean "do not come back" into errFatal.
@@ -173,23 +268,34 @@ func (h *HubLink) classify(err error, runErr chan error) error {
 
 func (h *HubLink) hello() *pb.DaemonHello {
 	host, _ := os.Hostname()
-	hello := &pb.DaemonHello{
+	locals := h.localEnvs()
+	envs := make([]*pb.EnvInfo, 0, len(locals))
+	var caps []string
+	addCap := func(c string) {
+		if c != "" && !slices.Contains(caps, c) {
+			caps = append(caps, c)
+		}
+	}
+	for _, env := range locals {
+		if info := env.Info(); info != nil {
+			envs = append(envs, info)
+		}
+		for _, c := range env.Capabilities() {
+			addCap(c)
+		}
+	}
+	if h.update != nil {
+		addCap(protocol.CapUpdate)
+	}
+	envs = append(envs, h.remotes.infos()...)
+	return &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,
 		DaemonVersion:   version.Version,
 		DaemonBuild:     version.BuildNumber(),
 		Hostname:        host,
-		Envs:            append([]*pb.EnvInfo{h.native.info()}, h.remotes.infos()...),
+		Capabilities:    caps,
+		Envs:            envs,
 	}
-	if h.native.terms != nil {
-		hello.Capabilities = append(hello.Capabilities, protocol.CapTerminal)
-	}
-	if h.update != nil {
-		hello.Capabilities = append(hello.Capabilities, protocol.CapUpdate)
-	}
-	if h.native.tunnels != nil {
-		hello.Capabilities = append(hello.Capabilities, protocol.CapTunnel)
-	}
-	return hello
 }
 
 // HandleRequest routes the hub's requests by environment
@@ -213,12 +319,15 @@ func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Enve
 	if r := h.remoteFor(req); r != nil {
 		return r.call(ctx, req)
 	}
-	return h.native.HandleRequest(ctx, req)
+	if env := h.localFor(req); env != nil {
+		return env.HandleRequest(ctx, req)
+	}
+	return nil, protocol.Errorf(protocol.CodeEnvOffline, "environment %q is not registered", envOf(req))
 }
 
 // HandleEvent routes the hub's events by environment.
 func (h *HubLink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
-	if ka := ev.GetTerminalKeepalive(); ka != nil && h.remotes != nil {
+	if ka := ev.GetTerminalKeepalive(); ka != nil && (h.remotes != nil || len(h.extra) > 0) {
 		// One keepalive lists streams of every environment.
 		byEnv := map[string][]*pb.SessionRef{}
 		for _, ref := range ka.GetSessions() {
@@ -228,8 +337,8 @@ func (h *HubLink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 			part := &pb.Envelope{Body: &pb.Envelope_TerminalKeepalive{TerminalKeepalive: &pb.TerminalKeepalive{Sessions: refs}}}
 			if r := h.remotes.route(envID); r != nil {
 				r.notify(ctx, part)
-			} else {
-				h.native.HandleEvent(ctx, part)
+			} else if env := h.localByID(envID); env != nil {
+				env.HandleEvent(ctx, part)
 			}
 		}
 		return
@@ -238,7 +347,9 @@ func (h *HubLink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		r.notify(ctx, ev)
 		return
 	}
-	h.native.HandleEvent(ctx, ev)
+	if env := h.localFor(ev); env != nil {
+		env.HandleEvent(ctx, ev)
+	}
 }
 
 // remoteFor is the remote environment a message is for, or nil.
@@ -250,6 +361,43 @@ func (h *HubLink) remoteFor(env *pb.Envelope) *remoteEnv {
 		return h.remotes.owner(r.GetInteractionId())
 	}
 	return h.remotes.route(envOf(env))
+}
+
+func (h *HubLink) localFor(env *pb.Envelope) Environment {
+	locals := h.localEnvs()
+	if len(locals) == 0 {
+		return nil
+	}
+	if r := env.GetResolveInteraction(); r != nil {
+		id := r.GetInteractionId()
+		for _, e := range locals {
+			if owner, ok := e.(interactionOwner); ok && owner.OwnsInteraction(id) {
+				return e
+			}
+		}
+		return locals[0]
+	}
+	return h.localByID(envOf(env))
+}
+
+func (h *HubLink) localByID(envID string) Environment {
+	locals := h.localEnvs()
+	if len(locals) == 0 {
+		return nil
+	}
+	if envID == "" {
+		return locals[0]
+	}
+	for _, e := range locals {
+		if e.ID() == envID {
+			return e
+		}
+	}
+	// Preserve legacy single-environment fallback when no extra local env is registered.
+	if len(locals) == 1 {
+		return locals[0]
+	}
+	return nil
 }
 
 // envOf is the environment a message names: its env_id, or its session's.

@@ -75,6 +75,18 @@ func NewScreenDialogs(env *Env, ix *Interactions, actions *Actions, log *slog.Lo
 	return &ScreenDialogs{env: env, ix: ix, actions: actions, log: log, open: map[string]*screenIx{}, forms: map[string]*formWatch{}}
 }
 
+// Pending reports whether an open screen dialog has this interaction id.
+func (d *ScreenDialogs) Pending(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, o := range d.open {
+		if o.ix.GetId() == id {
+			return true
+		}
+	}
+	return false
+}
+
 // SetUplink switches the hub connection and re-announces open cards.
 func (d *ScreenDialogs) SetUplink(ctx context.Context, up Uplink) {
 	d.mu.Lock()

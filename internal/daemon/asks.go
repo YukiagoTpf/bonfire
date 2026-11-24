@@ -58,6 +58,18 @@ func NewAskCards(env *Env, actions *Actions, log *slog.Logger) *AskCards {
 	return &AskCards{env: env, actions: actions, log: log, sessions: map[string]*askSession{}}
 }
 
+// Pending reports whether an open async-question card has this interaction id.
+func (c *AskCards) Pending(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.sessions {
+		if s.open[id] != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // SetUplink switches the hub connection and re-announces open cards.
 func (c *AskCards) SetUplink(ctx context.Context, up Uplink) {
 	c.mu.Lock()

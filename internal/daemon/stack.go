@@ -168,16 +168,50 @@ func (s *stack) run(ctx context.Context) {
 	}
 }
 
-// info describes the environment for the hello.
-func (s *stack) info() *pb.EnvInfo {
+// ID returns this stack's environment id.
+func (s *stack) ID() string {
+	if s.env == nil {
+		return ""
+	}
+	return s.env.ID
+}
+
+// Info describes the environment for the hello.
+func (s *stack) Info() *pb.EnvInfo {
 	info := s.env.Info()
 	info.Launchers = s.actions.ListLaunchers().GetLaunchers()
 	return info
 }
 
-// attach starts reporting to the hub (or the parent daemon), from the
+// Capabilities reports handshake capabilities provided by this stack.
+func (s *stack) Capabilities() []string {
+	var caps []string
+	if s.terms != nil {
+		caps = append(caps, protocol.CapTerminal)
+	}
+	if s.tunnels != nil {
+		caps = append(caps, protocol.CapTunnel)
+	}
+	return caps
+}
+
+// OwnsInteraction reports whether any pending card in this stack matches id.
+func (s *stack) OwnsInteraction(id string) bool {
+	if s.ix != nil && s.ix.Pending(id) {
+		return true
+	}
+	if s.dialogs != nil && s.dialogs.Pending(id) {
+		return true
+	}
+	if s.asks != nil && s.asks.Pending(id) {
+		return true
+	}
+	return false
+}
+
+// Attach starts reporting to the hub (or the parent daemon), from the
 // hub's cursors.
-func (s *stack) attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
+func (s *stack) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
 	if err := s.env.Attach(ctx, up, cursors); err != nil {
 		return err
 	}
@@ -199,7 +233,8 @@ func (s *stack) attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor)
 	return nil
 }
 
-func (s *stack) detach(ctx context.Context) {
+// Detach stops reporting to the hub.
+func (s *stack) Detach(ctx context.Context) {
 	if s.terms != nil {
 		s.terms.SetUplink(nil)
 	}

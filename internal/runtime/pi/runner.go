@@ -58,6 +58,10 @@ type turnState struct {
 	// persisted (templates are expanded by then); forks verify the branch against it.
 	EchoHash string `json:"echo_hash,omitempty"`
 	EchoLen  int    `json:"echo_len,omitempty"`
+	// EndUserIndex is how many user messages the branch held when the turn
+	// settled. Fork(that turn) copies everything before this position, so a steer
+	// injected after the final answer stays inside the turn.
+	EndUserIndex int `json:"end_user_index,omitempty"`
 }
 
 // turnRecord remembers where a finished turn started so a later Fork/Rewind can
@@ -70,10 +74,18 @@ type turnRecord struct {
 	// trusting a stale index; only the fingerprint is kept so checkpoints stay small.
 	EchoHash string `json:"echo_hash,omitempty"`
 	EchoLen  int    `json:"echo_len,omitempty"`
+	// EndUserIndex is how many user messages the branch held when the turn
+	// settled: Fork(that turn) copies everything before it, so a steer Pi injected
+	// after the final answer stays inside the turn.
+	EndUserIndex int `json:"end_user_index,omitempty"`
 }
 
-// maxTurnRecords bounds the turn history kept in AdapterState.
-const maxTurnRecords = 256
+// maxTurnRecords bounds the turn history kept in AdapterState; the per-session
+// sidecar keeps the full map for other holders.
+const (
+	maxTurnRecords       = 256
+	maxInlineTurnRecords = 16
+)
 
 // pendingPrompt is one client message accepted but not yet reflected by a turn.
 type pendingPrompt struct {
@@ -288,6 +300,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		r.lineBuf = append([]byte(nil), st.PendingLine...)
 	}
 	r.turns = st.Turns
+	r.loadTurnSidecar()
 	r.ended = st.Ended
 	r.endReason = st.EndReason
 	r.endExit = st.EndExit
@@ -366,7 +379,7 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		Pending:      append([]pendingPrompt(nil), r.pending...),
 		Queue:        append([]queuedItem(nil), r.queue...),
 		PendingLine:  append([]byte(nil), r.lineBuf...),
-		Turns:        append([]turnRecord(nil), r.turns...),
+		Turns:        append([]turnRecord(nil), tailTurns(r.turns, maxInlineTurnRecords)...),
 		Handshaken:   r.handshakeDone,
 		Ended:        r.ended,
 		EndReason:    r.endReason,
@@ -897,7 +910,12 @@ func (r *Runner) seedUserCounter() {
 		return
 	}
 	r.mu.Lock()
-	r.userItemSeq = countUserMessages(branch)
+	n := countUserMessages(branch)
+	r.userItemSeq = n
+	// Item ids must not restart at u1 in a resumed session.
+	if r.itemSeq < n {
+		r.itemSeq = n
+	}
 	r.mu.Unlock()
 }
 
@@ -1107,7 +1125,10 @@ func (r *Runner) openTurn() {
 	t.AgentInitiated = true
 	var queuedStarted *queuedItem
 	switch {
-	case len(r.pending) > 0 && r.pending[0].When == runtime.WhenNowIfIdle:
+	case len(r.pending) > 0 && (r.pending[0].When == runtime.WhenNowIfIdle || r.pending[0].When == runtime.WhenSteer):
+		// A steer that Pi queued is taken by its queue_update before the command
+		// response, so a steer still pending here is one Pi turned into a new run
+		// (it arrives during agent_settled and is deferred). It is a user turn.
 		p := r.pending[0]
 		r.pending = r.pending[1:]
 		t.Trigger = runtime.TriggerUser
@@ -1131,7 +1152,6 @@ func (r *Runner) openTurn() {
 	r.awaitingStart = false
 	r.rememberTurnLocked(t.ID, t.PromptUserIndex, "")
 	r.mu.Unlock()
-	r.persistTurns()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = t.ID
@@ -1264,6 +1284,11 @@ func (r *Runner) sidecarPath() string {
 	if file == "" {
 		return ""
 	}
+	if r.host.StateDir() == "" {
+		// No private directory: writing next to the process cwd would be worse than
+		// losing the turn map.
+		return ""
+	}
 	sum := sha256.Sum256([]byte(file))
 	return filepath.Join(r.host.StateDir(), "pi-turns-"+hex.EncodeToString(sum[:8])+".json")
 }
@@ -1315,6 +1340,14 @@ func (r *Runner) loadTurnSidecar() {
 	r.mu.Unlock()
 }
 
+// tailTurns returns the last n records.
+func tailTurns(turns []turnRecord, n int) []turnRecord {
+	if len(turns) <= n {
+		return turns
+	}
+	return turns[len(turns)-n:]
+}
+
 // persistTurns writes the turn map for other holders; it is best effort (a missing
 // sidecar only costs the ability to name old turns).
 func (r *Runner) persistTurns() {
@@ -1332,7 +1365,36 @@ func (r *Runner) persistTurns() {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	_ = writeFileAtomic(path, data)
+	if err := writeFileAtomic(path, data); err != nil {
+		return
+	}
+	r.pruneOldSidecars()
+}
+
+// sidecarTTL is how long an untouched turn map is kept.
+const sidecarTTL = 90 * 24 * time.Hour
+
+// pruneOldSidecars removes turn maps for sessions nobody has touched in a while.
+func (r *Runner) pruneOldSidecars() {
+	dir := r.host.StateDir()
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-sidecarTTL)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "pi-turns-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, e.Name()))
+	}
 }
 
 // echoFingerprint hashes a prompt so turn records stay small in every checkpoint.
@@ -1407,7 +1469,6 @@ func (r *Runner) openTurnForQueued(item queuedItem) {
 	r.awaitingStart = false
 	r.rememberTurnLocked(next.ID, next.PromptUserIndex, "")
 	r.mu.Unlock()
-	r.persistTurns()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = next.ID
@@ -1453,6 +1514,14 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 		openTools[id] = true
 		delete(r.openTools, id)
 	}
+	// Remember where the turn ended on the branch: a later fork/rewind can then cut
+	// by position instead of guessing from the file structure.
+	for i := range r.turns {
+		if r.turns[i].ID == t.ID {
+			r.turns[i].EndUserIndex = r.userItemSeq
+			break
+		}
+	}
 	retained := make([]string, 0, len(r.ixOrder))
 	for _, id := range r.ixOrder {
 		retained = append(retained, id)
@@ -1483,6 +1552,7 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 		CostUSD:           t.CostUSD,
 		CostFromProvider:  t.CostFromProv,
 	}
+	r.persistTurns()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = t.ID
 		return runtime.TurnEndedEvent{
@@ -1593,7 +1663,6 @@ func (r *Runner) userMessage(msg *piMessage) {
 		r.itemSeq++
 		itemID := fmt.Sprintf("u%d", r.itemSeq)
 		r.mu.Unlock()
-		r.persistTurns()
 		r.emit(func(m runtime.EventMeta) runtime.Event {
 			m.TurnID = turnID
 			return runtime.MessageEvent{EventMeta: m, ItemID: itemID, Role: runtime.RoleUser, Text: text, ClientMsgID: clientMsgID}

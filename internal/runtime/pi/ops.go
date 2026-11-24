@@ -114,19 +114,11 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	res := &runtime.SendResult{MessageID: msgID}
 	switch {
 	case out.Disposition == "started" && when == runtime.WhenSteer:
-		// Pi had already settled the run when the steer arrived, so it opened a new
-		// turn instead of injecting: report a started turn and let that turn claim the
-		// message, otherwise it stays pending forever.
+		// Pi had already settled the run, so it ran the steer as a new turn. Only the
+		// reported disposition changes: openTurn claims the pending entry whenever
+		// agent_start arrives, and Send must not set awaitingStart afterwards (a fast
+		// run would have cleared it already, leaving the session busy forever).
 		res.Disposition = runtime.DispositionStarted
-		r.mu.Lock()
-		for i := range r.pending {
-			if r.pending[i].ID == msgID {
-				r.pending[i].When = runtime.WhenNowIfIdle
-				break
-			}
-		}
-		r.awaitingStart = true
-		r.mu.Unlock()
 	case out.Disposition == "handled":
 		// An extension command ran to completion without opening a turn: forget the
 		// registration so the session is idle again, and checkpoint that (otherwise
@@ -703,6 +695,7 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 		cutIndex = idx
 	}
 
+	endIndex, hasEnd := r.turnEndIndex(at.TurnID, cutIndex)
 	cutEntry := ""
 	clone := cutIndex < 0
 	if cutBeforePrompt {
@@ -714,20 +707,26 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 			cutEntry = users[cutIndex].ID
 		}
 	} else if !clone {
-		// A recorded turn knows exactly where the next turn begins (a steer that Pi
-		// delivered after the final answer belongs to the same turn, which the file
-		// alone cannot tell). Only unrecorded turns fall back to the structure.
-		if next, ok := r.nextRecordedTurnIndex(cutIndex); ok {
-			users := userMessagesOf(branch)
-			if next >= len(users) {
-				return runtime.SessionRef{}, fmt.Errorf("pi: no user message for the next turn: %w", runtime.ErrNotFound)
-			}
-			cutEntry = users[next].ID
-		} else if next, ok := nextTurnStart(turns, cutIndex); ok {
-			cutEntry = next.EntryID
-		} else {
-			// The cut is after the last turn: the whole branch is the answer.
+		users := userMessagesOf(branch)
+		switch {
+		case hasEnd && endIndex >= len(users):
+			// The recorded turn ran to the end of the branch: copy all of it.
 			clone = true
+		case hasEnd:
+			// Everything up to the turn's recorded end belongs to it (including a
+			// steer Pi injected after the final answer); the next message is the next
+			// turn.
+			cutEntry = users[endIndex].ID
+		default:
+			// No record for this turn (imported session): fall back to the file
+			// structure, which cannot tell a steer from a new prompt. A user message
+			// right after a tool result is treated as a new turn (the run may have
+			// ended inside the tool).
+			if next, ok := nextTurnStart(turns, cutIndex); ok {
+				cutEntry = next.EntryID
+			} else {
+				clone = true
+			}
 		}
 	}
 	file := r.historyFile()
@@ -740,6 +739,26 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	}
 	r.checkpoint()
 	return runtime.SessionRef{Agent: runtime.KindPi, NativeID: newID}, nil
+}
+
+// turnEndIndex returns the recorded end position of a turn. When the turn is not
+// recorded it reports ok=false and the caller falls back to the file structure.
+func (r *Runner) turnEndIndex(turnID string, promptIndex int) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, rec := range r.turns {
+		if rec.ID == turnID && rec.EndUserIndex > 0 {
+			return rec.EndUserIndex, true
+		}
+	}
+	// A caller that identified the turn only by anchor/prompt still wants the end
+	// position of that turn when it is recorded.
+	for _, rec := range r.turns {
+		if rec.PromptUserIndex == promptIndex && rec.EndUserIndex > 0 {
+			return rec.EndUserIndex, true
+		}
+	}
+	return 0, false
 }
 
 // nextRecordedTurnIndex returns the prompt index of the recorded turn that follows
@@ -827,17 +846,21 @@ func (r *Runner) resolveTurnIndexWithBranch(ctx context.Context, at runtime.Turn
 			return rec.PromptUserIndex, nil
 		}
 		// An unknown or stale TurnID is fine when the caller also names the turn:
-		// runtimeenv always sends the original prompt with it. Without one, refuse.
+		// runtimeenv always sends the prompt it recorded, which is the *original*
+		// text - a template invocation only matches an imported session (there the
+		// file holds the expanded text). Without a prompt, refuse.
 		if at.Anchor == "" && strings.TrimSpace(at.Prompt) == "" {
 			return 0, fmt.Errorf("pi: turn %q is not resolvable on this branch: %w", at.TurnID, runtime.ErrNotFound)
 		}
 	}
 	if strings.TrimSpace(at.Prompt) != "" {
+		// Only prompts that open a turn are candidates: a steer with the same text is
+		// not a turn runtimeenv could be counting.
 		want := strings.TrimSpace(at.Prompt)
 		var matches []int
-		for i, text := range texts {
-			if strings.TrimSpace(text) == want {
-				matches = append(matches, i)
+		for _, turn := range promptTurns(branch) {
+			if strings.TrimSpace(turn.Text) == want {
+				matches = append(matches, turn.UserIndex)
 			}
 		}
 		if len(matches) == 0 {

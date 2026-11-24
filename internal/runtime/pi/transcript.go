@@ -553,6 +553,39 @@ func parseTimestamp(s string) time.Time {
 	return time.Time{}
 }
 
+// promptTurns lists user messages that follow a finished assistant turn (or start
+// the session). Unlike branchTurns it does not treat a message after a tool result
+// as a new turn: Pi injects steers exactly there, and a caller that can only name a
+// turn by its prompt (an imported session) counts turns the way the hub does.
+func promptTurns(branch []sessionEntry) []turnStart {
+	var out []turnStart
+	userIndex := 0
+	lastRole := ""
+	lastStop := ""
+	for _, e := range branch {
+		if e.Type != "message" {
+			continue
+		}
+		var msg piMessage
+		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
+			continue
+		}
+		if msg.Role == "system" {
+			continue
+		}
+		if msg.Role == "user" {
+			if lastRole == "" || (lastRole == "assistant" && lastStop != "toolUse") {
+				out = append(out, turnStart{EntryID: e.ID, UserIndex: userIndex, Text: msg.text()})
+			}
+			userIndex++
+			lastRole, lastStop = msg.Role, msg.StopReason
+			continue
+		}
+		lastRole, lastStop = msg.Role, msg.StopReason
+	}
+	return out
+}
+
 // turnStart is one turn's opening user message on the active branch.
 type turnStart struct {
 	EntryID   string
@@ -678,7 +711,7 @@ func writeForkFile(parentFile, cutEntryID string, clone bool) (string, string, e
 		return "", "", err
 	}
 
-	body, err := branchedEntries(keep, raw.byID)
+	body, err := branchedLines(keep, raw)
 	if err != nil {
 		return "", "", err
 	}
@@ -700,32 +733,30 @@ func writeForkFile(parentFile, cutEntryID string, clone bool) (string, string, e
 	return newPath, newID, nil
 }
 
-// branchedEntries rewrites the kept branch the way Pi's createBranchedSession
-// does: labels are pulled out of the chain (their ids remembered so
-// firstKeptEntryId still resolves), every entry's parentId is re-based on the
-// previous kept entry, and labels whose target survived are appended at the end.
-func branchedEntries(keep []entryMeta, byID map[string][]byte) ([][]byte, error) {
-	var out [][]byte
+// branchedLines rewrites the kept branch the way Pi's createBranchedSession does:
+// label entries are pulled out of the chain, each kept entry's parentId is re-based
+// on the previous kept entry, and the labels Pi would still report (resolved over
+// the whole file, so a label added after the cut survives and one cleared after the
+// cut does not) are appended at the end.
+//
+// Entries are patched in place instead of being decoded and re-encoded: a session
+// file can contain things Go would rewrite (lone surrogates JS wrote, <>& escaping,
+// key order), and Pi's own copy keeps them.
+func branchedLines(keep []entryMeta, raw *sessionLines) ([][]byte, error) {
 	labelReplacement := map[string]string{}
 	var pendingLabels []string
+	var out [][]byte
 	inPath := map[string]bool{}
-	var labelsToWrite [][]byte
 	parentID := ""
+	var pathOrder []string
 
 	for _, meta := range keep {
-		line, ok := byID[meta.ID]
+		line, ok := raw.byID[meta.ID]
 		if !ok {
 			continue
 		}
-		var entry map[string]any
-		if err := json.Unmarshal(line, &entry); err != nil {
-			return nil, fmt.Errorf("pi: decode entry %q: %w", meta.ID, err)
-		}
-		if typ, _ := entry["type"].(string); typ == "label" {
+		if meta.Type == "label" {
 			pendingLabels = append(pendingLabels, meta.ID)
-			if target, _ := entry["targetId"].(string); target != "" {
-				labelsToWrite = append(labelsToWrite, line)
-			}
 			continue
 		}
 		for _, labelID := range pendingLabels {
@@ -733,64 +764,183 @@ func branchedEntries(keep []entryMeta, byID map[string][]byte) ([][]byte, error)
 		}
 		pendingLabels = nil
 
-		nativeParent, _ := entry["parentId"].(string)
-		_ = nativeParent
-		entry["parentId"] = nil
-		if parentID != "" {
-			entry["parentId"] = parentID
-		}
-		if kept, ok := entry["firstKeptEntryId"].(string); ok && kept != meta.ID {
+		patched := line
+		if kept, ok := rawFieldString(line, "firstKeptEntryId"); ok && kept != meta.ID {
 			if replacement, ok := labelReplacement[kept]; ok {
-				entry["firstKeptEntryId"] = replacement
+				patched = setFieldString(patched, "firstKeptEntryId", replacement)
 			}
 		}
-		rebuilt, err := json.Marshal(entry)
-		if err != nil {
-			return nil, err
+		if parentID == "" {
+			patched = setFieldString(patched, "parentId", "")
+		} else {
+			patched = setFieldString(patched, "parentId", parentID)
 		}
-		out = append(out, rebuilt)
+		out = append(out, patched)
 		inPath[meta.ID] = true
+		pathOrder = append(pathOrder, meta.ID)
 		parentID = meta.ID
 	}
 
-	// Re-attach the labels whose target made it into the branch.
-	for _, line := range labelsToWrite {
-		var entry map[string]any
-		if err := json.Unmarshal(line, &entry); err != nil {
-			continue
-		}
-		target, _ := entry["targetId"].(string)
-		if !inPath[target] {
+	// Labels the file still reports for entries that made it into the branch.
+	labels := fileLabels(raw)
+	for _, target := range pathOrder {
+		label, ok := labels[target]
+		if !ok || label.label == "" {
 			continue
 		}
 		id, err := newSessionID()
 		if err != nil {
 			return nil, err
 		}
-		short := strings.ReplaceAll(id, "-", "")[:8]
-		labelEntry := map[string]any{
+		entry := map[string]any{
 			"type":      "label",
-			"id":        short,
-			"parentId":  nil,
-			"timestamp": entry["timestamp"],
+			"id":        strings.ReplaceAll(id, "-", "")[:8],
+			"parentId":  parentID,
+			"timestamp": label.timestamp,
 			"targetId":  target,
-			"label":     entry["label"],
+			"label":     label.label,
 		}
-		if parentID != "" {
-			labelEntry["parentId"] = parentID
-		}
-		if entry["labelTimestamp"] != nil {
-			labelEntry["timestamp"] = entry["labelTimestamp"]
-		}
-		rebuilt, err := json.Marshal(labelEntry)
+		line, err := json.Marshal(entry)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, rebuilt)
-		parentID = short
-		inPath[short] = true
+		if parentID == "" {
+			entry["parentId"] = nil
+			line, _ = json.Marshal(entry)
+		}
+		out = append(out, line)
+		parentID = entry["id"].(string)
+		inPath[parentID] = true
 	}
 	return out, nil
+}
+
+// fileLabel is the label Pi would report for one target.
+type fileLabel struct {
+	label     string
+	timestamp string
+}
+
+// fileLabels resolves labels the way Pi does: over the whole file, in order, where a
+// label entry without a label clears the target.
+func fileLabels(raw *sessionLines) map[string]fileLabel {
+	out := map[string]fileLabel{}
+	for _, meta := range raw.entries {
+		if meta.Type != "label" {
+			continue
+		}
+		line, ok := raw.byID[meta.ID]
+		if !ok {
+			continue
+		}
+		target, _ := rawFieldString(line, "targetId")
+		if target == "" {
+			continue
+		}
+		label, hasLabel := rawFieldString(line, "label")
+		if !hasLabel {
+			delete(out, target)
+			continue
+		}
+		ts, _ := rawFieldString(line, "timestamp")
+		out[target] = fileLabel{label: label, timestamp: ts}
+	}
+	return out
+}
+
+// rawFieldString reads a top-level string field without decoding the whole line.
+func rawFieldString(line []byte, field string) (string, bool) {
+	value, ok := rawFieldValue(line, field)
+	if !ok || len(value) == 0 || value[0] != '"' {
+		return "", false
+	}
+	var s string
+	if err := json.Unmarshal(value, &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// rawFieldValue returns the raw JSON value of a top-level field.
+func rawFieldValue(line []byte, field string) ([]byte, bool) {
+	key := []byte(`"` + field + `"`)
+	// A value can spell the field name ({"type":"label"}), so find the occurrence
+	// that is actually a key: immediately followed by a colon.
+	idx := -1
+	for from := 0; ; {
+		next := bytes.Index(line[from:], key)
+		if next < 0 {
+			return nil, false
+		}
+		idx = from + next
+		after := idx + len(key)
+		for after < len(line) && (line[after] == ' ' || line[after] == '\t') {
+			after++
+		}
+		if after < len(line) && line[after] == ':' {
+			break
+		}
+		from = idx + len(key)
+	}
+	i := idx + len(key)
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if i >= len(line) || line[i] != ':' {
+		return nil, false
+	}
+	i++
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	start := i
+	if i < len(line) && line[i] == '"' {
+		i++
+		for i < len(line) {
+			if line[i] == '\\' {
+				i += 2
+				continue
+			}
+			if line[i] == '"' {
+				i++
+				break
+			}
+			i++
+		}
+		return line[start:i], true
+	}
+	for i < len(line) && line[i] != ',' && line[i] != '}' && line[i] != '\n' {
+		i++
+	}
+	return bytes.TrimSpace(line[start:i]), true
+}
+
+// setFieldString replaces a top-level string field, leaving the rest of the line
+// byte-identical. An empty value writes JSON null.
+func setFieldString(line []byte, field, value string) []byte {
+	old, ok := rawFieldValue(line, field)
+	if !ok {
+		return line
+	}
+	idx := bytes.Index(line, old)
+	if idx < 0 {
+		return line
+	}
+	var replacement []byte
+	if value == "" {
+		replacement = []byte("null")
+	} else {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return line
+		}
+		replacement = encoded
+	}
+	out := make([]byte, 0, len(line)+len(replacement))
+	out = append(out, line[:idx]...)
+	out = append(out, replacement...)
+	out = append(out, line[idx+len(old):]...)
+	return out
 }
 
 // activeBranchMeta is activeBranch over the lenient entry shape.
@@ -914,6 +1064,11 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	// Pi writes its session files 0644 (umask applies); CreateTemp uses 0600.
+	if err := tmp.Chmod(0o644); err != nil {
 		tmp.Close()
 		return err
 	}

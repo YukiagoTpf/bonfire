@@ -52,6 +52,9 @@ func TestRealAgent(t *testing.T) {
 		Launcher:   launcher(),
 		Cwd:        repo,
 		Options:    runtime.SessionOptions{Effort: "off"},
+		// Proves Pi accepts the appended-system-prompt file we write, which is
+		// what Caps.AppendSystemPrompt promises.
+		AppendSystemPrompt: "Answer with lowercase words only.",
 	})
 	if err != nil {
 		t.Fatalf("Open: %v", err)

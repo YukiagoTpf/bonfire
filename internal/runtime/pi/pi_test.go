@@ -1147,6 +1147,205 @@ func TestAllFixturesDecode(t *testing.T) {
 	}
 }
 
+// TestSplitFrameAcrossAttach covers the "frame cut mid-line" hazard: the half
+// line must ride in the checkpoint and be completed after Attach without losing
+// or duplicating events.
+func TestSplitFrameAcrossAttach(t *testing.T) {
+	ctx := context.Background()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-2","message":"say hi"}`,
+			in: []string{
+				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+				frameAgentStart, frameTurnStart,
+				userStart("say hi"), userEnd("say hi"),
+				assistantStart(), textDelta("h"),
+			},
+		},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	ad := New()
+	r, err := ad.Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "say hi"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TextDeltaEvent); return ok })
+
+	// A long message split in the middle of its JSON line.
+	full := assistantEnd("hi there", "stop")
+	split := len(full) / 2
+	tr.PushStdout([]byte(full[:split]))
+	waitForStateLine(t, r, full[:split])
+
+	state := r.State()
+	if err := tr.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	tr2 := tr.ResumeFrom(state.LastSeq)
+	r2, err := ad.Attach(ctx, host, tr2, state)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	tr2.PushStdout([]byte(full[split:] + "\n"))
+	for _, f := range []string{turnEnd("stop"), frameAgentEnd, frameSettled} {
+		tr2.PushStdoutLine(f)
+	}
+	evs := collectUntil(t, r2.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+
+	var texts []string
+	for _, ev := range evs {
+		if msg, ok := ev.(runtime.MessageEvent); ok && msg.Role == runtime.RoleAssistant {
+			texts = append(texts, msg.Text)
+		}
+	}
+	if len(texts) != 1 || texts[0] != "hi there" {
+		t.Fatalf("assistant messages after split-frame Attach = %q", texts)
+	}
+}
+
+// waitForStateLine waits until the checkpoint carries the unparsed tail.
+func waitForStateLine(t *testing.T, r runtime.Runner, want string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		var st adapterState
+		if err := json.Unmarshal(r.State().AdapterState, &st); err == nil && st.PendingLine == want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	var st adapterState
+	_ = json.Unmarshal(r.State().AdapterState, &st)
+	t.Fatalf("checkpoint pending line = %q, want %q", st.PendingLine, want)
+}
+
+// TestBusySendWhenIdleIsNotThisTurn covers the between-turns guard: without a
+// running turn nothing may be written and the caller is told to retry.
+func TestBusySendWhenIdleIsNotThisTurn(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep())
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	for _, when := range []runtime.TurnWhen{runtime.WhenSteer, runtime.WhenAfterTurn} {
+		before := len(tr.Writes())
+		res, err := r.Send(ctx, runtime.TurnInput{Text: "x", When: when})
+		if err != nil {
+			t.Fatalf("Send(%s) while idle: %v", when, err)
+		}
+		if res.Disposition != runtime.DispositionNotThisTurn {
+			t.Fatalf("Send(%s) while idle disposition = %q, want not_this_turn", when, res.Disposition)
+		}
+		if len(tr.Writes()) != before {
+			t.Fatalf("Send(%s) while idle wrote to the transport", when)
+		}
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestRespondRollsBackOnWriteFailure: a failed answer must leave the card open
+// so the user can retry.
+func TestRespondRollsBackOnWriteFailure(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep(confirmFrame))
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	opened := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+
+	// Closing stdin makes every further write fail.
+	if err := tr.CloseStdin(); err != nil {
+		t.Fatalf("CloseStdin: %v", err)
+	}
+	confirmed := true
+	res := runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{Confirmed: &confirmed}}
+	if err := r.Respond(ctx, opened.ID, res); err == nil {
+		t.Fatal("Respond wrote to a closed stdin without reporting an error")
+	}
+	closed := 0
+	for {
+		select {
+		case ev, ok := <-r.Events():
+			if !ok {
+				goto done
+			}
+			if _, ok := ev.(runtime.InteractionClosedEvent); ok {
+				closed++
+			}
+			continue
+		default:
+			goto done
+		}
+	}
+done:
+	if closed != 0 {
+		t.Fatalf("failed Respond still emitted InteractionClosed")
+	}
+	// The card is still there: the second attempt fails on the write, not on an
+	// expired interaction.
+	if err := r.Respond(ctx, opened.ID, res); err == nil || strings.Contains(err.Error(), "expired") {
+		t.Fatalf("retry after a failed write = %v, want another write error", err)
+	}
+	_ = r.Close(ctx, true)
+}
+
+// TestTransportCloseWithoutExitEmitsSessionClosed: a holder disconnect is not an
+// agent exit, but the event stream must still end with SessionClosedEvent.
+func TestTransportCloseWithoutExitEmitsSessionClosed(t *testing.T) {
+	ctx := context.Background()
+	tr := script(handshakeStep(confirmFrame, toolStartFrame))
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+	}
+	r, err := New().Open(ctx, host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.ToolStartedEvent); return ok })
+	if err := tr.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	evs := drain(t, r.Events())
+	last, ok := evs[len(evs)-1].(runtime.SessionClosedEvent)
+	if !ok {
+		t.Fatalf("last event = %T, want SessionClosedEvent", evs[len(evs)-1])
+	}
+	if last.Reason != runtime.CloseCrashed || !strings.Contains(last.Err, "holder") {
+		t.Fatalf("unexpected close: %+v", last)
+	}
+	settled := false
+	for _, ev := range evs {
+		if c, ok := ev.(runtime.ToolCompletedEvent); ok && c.ToolUseID == "call_a1" {
+			settled = true
+		}
+	}
+	if !settled {
+		t.Fatal("tool left open when the holder connection ended")
+	}
+}
+
 // ---------------------------------------------------------------- helpers
 
 func waitFor(t *testing.T, ch <-chan runtime.Event, pred func(runtime.Event) bool) runtime.Event {
@@ -1164,6 +1363,24 @@ func waitFor(t *testing.T, ch <-chan runtime.Event, pred func(runtime.Event) boo
 		case <-deadline:
 			t.Fatal("timed out waiting for an event")
 			return nil
+		}
+	}
+}
+
+func drain(t *testing.T, ch <-chan runtime.Event) []runtime.Event {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	var out []runtime.Event
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				return out
+			}
+			out = append(out, ev)
+		case <-deadline:
+			t.Fatalf("timed out draining events (got %d)", len(out))
+			return out
 		}
 	}
 }

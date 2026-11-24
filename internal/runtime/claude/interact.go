@@ -24,11 +24,12 @@ type pendingIx struct {
 	Description string                  `json:"description,omitempty"`
 	Reason      string                  `json:"reason,omitempty"`
 	ToolUseID   string                  `json:"tool_use_id,omitempty"`
+	AgentID     string                  `json:"agent_id,omitempty"` // subagent (= its task id) that asked
 	Input       json.RawMessage         `json:"input,omitempty"`
 	Suggestions json.RawMessage         `json:"suggestions,omitempty"`
 	Questions   []string                `json:"questions,omitempty"`
 	Modes       []string                `json:"modes,omitempty"`
-	Survives    bool                    `json:"survives,omitempty"`
+	Survives    bool                    `json:"survives,omitempty"` // opened outside any turn
 
 	// resolving is set while Respond writes the answer; a failed write clears it.
 	resolving bool
@@ -82,9 +83,10 @@ func (r *runner) openInteractionLocked(l line, req canUseTool, at time.Time) run
 		ID:        runtime.InteractionID(r.s.Ref.SessionID(), r.holderID, nativeKey),
 		RequestID: l.RequestID, ToolName: req.ToolName, DisplayName: req.DisplayName,
 		Description: req.Description, Reason: req.DecisionReason, ToolUseID: req.ToolUseID, Input: req.Input,
-		// A subagent's request (agent_id set) or one outside any turn belongs to work
-		// that goes on after the main turn ends: the CLI keeps waiting for the answer.
-		Survives: req.AgentID != "" || r.s.Turn == nil,
+		AgentID: req.AgentID,
+		// A request outside any turn belongs to work that goes on without one; a
+		// background subagent's requests also outlive the turn (survivesLocked).
+		Survives: r.s.Turn == nil,
 	}
 	switch req.ToolName {
 	case "AskUserQuestion":
@@ -114,7 +116,7 @@ func (r *runner) openedEventLocked(p *pendingIx, at time.Time) runtime.Interacti
 		NativeRequestID: p.RequestID,
 		ToolUseID:       p.ToolUseID,
 		Kind:            p.Kind,
-		SurvivesTurnEnd: p.Survives,
+		SurvivesTurnEnd: r.survivesLocked(p),
 	}
 	switch p.Kind {
 	case runtime.InteractionQuestion:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -113,7 +114,7 @@ func TestBackgroundAgentOutlivesTurn(t *testing.T) {
 	res := send(t, ctx, r, runtime.TurnInput{Text: "go"})
 	tr.PushStdoutLine(lifecycle(res.MessageID, "started"))
 	tr.PushStdoutLine(initLine)
-	tr.PushStdoutLine(`{"type":"system","subtype":"task_started","task_id":"a1","task_type":"local_agent","tool_use_id":"toolu_agent","description":"look around"}`)
+	tr.PushStdoutLine(`{"type":"system","subtype":"task_started","task_id":"a1","task_type":"local_agent","is_backgrounded":true,"tool_use_id":"toolu_agent","description":"look around"}`)
 	tr.PushStdoutLine(`{"type":"assistant","parent_tool_use_id":"toolu_agent","message":{"id":"msg_s","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"toolu_sub","name":"Bash","input":{"command":"rm -r build"}}]}}`)
 	tr.PushStdoutLine(`{"type":"control_request","request_id":"cr-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -r build"},"tool_use_id":"toolu_sub","agent_id":"a1"}}`)
 	op := find[runtime.InteractionOpenedEvent](until[runtime.InteractionOpenedEvent](t, ctx, r, nil))[0]
@@ -308,5 +309,179 @@ func TestThinkingFallbackFollowsVersion(t *testing.T) {
 	}
 	if r := open(); !r.Caps().StreamThinking {
 		t.Error("the flag was not tried again after the upgrade")
+	}
+}
+
+// Round 2 of the review.
+
+// A message whose write failed leaves no trace: no checkpoint names it and the session
+// is not left busy.
+func TestSendCheckpointsOnlyAfterWrite(t *testing.T) {
+	ctx := ctx5(t)
+	fw := &failingWrites{ReplayTransport: manualScenario(nil).Transport}
+	r := openTransport(t, fw)
+	_ = drainReady(r.Events())
+	fw.fail.Store(true)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "hello"}); err == nil {
+		t.Fatal("Send succeeded over a broken pipe")
+	}
+	if cps := find[runtime.CheckpointEvent](drainReady(r.Events())); len(cps) != 0 {
+		t.Errorf("checkpoint for a message never written: %+v", adapterState(t, cps[0].State).Sent)
+	}
+	if s := adapterState(t, r.State()); s.OpenerPending != "" || len(s.Sent) != 0 {
+		t.Errorf("state keeps the unwritten message: %+v", s.Sent)
+	}
+	fw.fail.Store(false)
+	res, err := r.Send(ctx, runtime.TurnInput{Text: "hello"})
+	if err != nil {
+		t.Fatalf("Send after the failed one: %v", err)
+	}
+	cps := find[runtime.CheckpointEvent](until[runtime.CheckpointEvent](t, ctx, r, nil))
+	if s := adapterState(t, cps[len(cps)-1].State); s.OpenerPending != res.MessageID {
+		t.Errorf("checkpoint after the write lacks the message: %+v", s)
+	}
+}
+
+// Without message lifecycles the opener is marked started by the turn itself, so the
+// next message is not refused as busy.
+func TestNoLifecycleSecondMessage(t *testing.T) {
+	ctx := ctx5(t)
+	sc := manualScenario(nil)
+	_, _, r := openOn(t, sc.Transport, defaultReq())
+	const noLC = `{"type":"system","subtype":"init","session_id":"` + fixtureSession + `","capabilities":["something_else"]}`
+	for i, text := range []string{"one", "two"} {
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: text}); err != nil {
+			t.Fatalf("message %d: %v", i+1, err)
+		}
+		sc.Transport.PushStdoutLine(noLC)
+		sc.Transport.PushStdoutLine(resultLine)
+		st := find[runtime.TurnStartedEvent](until[runtime.TurnEndedEvent](t, ctx, r, nil))
+		if len(st) != 1 || st[0].Prompt != text || st[0].AgentInitiated {
+			t.Errorf("turn %d: %+v", i+1, st)
+		}
+		until[runtime.CheckpointEvent](t, ctx, r, nil)
+		if ok, why := r.CanIdleRelease(); !ok {
+			t.Errorf("after turn %d not idle: %s", i+1, why)
+		}
+	}
+	if s := adapterState(t, r.State()); len(s.Sent) != 0 {
+		t.Errorf("messages kept after their turns: %v", s.SentOrder)
+	}
+}
+
+// Attaching from the final checkpoint (the daemon stopped before acking the exit frame)
+// closes the way the process ended, not as detached, and settles nothing again.
+func TestAttachAfterExit(t *testing.T) {
+	ctx := ctx5(t)
+	sc := manualScenario(nil)
+	ad, host, r := openOn(t, sc.Transport, defaultReq())
+	sc.Transport.PushStderr([]byte("boom\n"))
+	exitSeq := sc.Transport.PushExit(3, "")
+	evs := runtimetest.DrainAll(t, ctx, r.Events())
+	first := evs[len(evs)-1].(runtime.SessionClosedEvent)
+	cps := find[runtime.CheckpointEvent](evs)
+	final := cps[len(cps)-1]
+	if final.State.LastSeq != exitSeq || first.Reason != runtime.CloseCrashed {
+		t.Fatalf("final checkpoint %d (exit %d), closed %+v", final.State.LastSeq, exitSeq, first)
+	}
+	for _, from := range []uint64{final.State.LastSeq, final.State.LastSeq - 1} {
+		tr2 := sc.Transport.ResumeFrom(from)
+		r2, err := ad.Attach(ctx, host, tr2, final.State)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evs2 := runtimetest.DrainAll(t, ctx, r2.Events())
+		_ = tr2.Detach()
+		if got := eventTypesOf(evs2); !slices.Equal(got, []string{"CheckpointEvent", "SessionClosedEvent"}) {
+			t.Fatalf("after attach from %d: %v", from, got)
+		}
+		again := evs2[1].(runtime.SessionClosedEvent)
+		if again.Reason != first.Reason || again.ExitCode != 3 || again.Err != first.Err || again.Seq <= final.Seq {
+			t.Errorf("closed again as %+v, first %+v", again, first)
+		}
+		if _, err := r2.Send(ctx, runtime.TurnInput{Text: "x"}); !errors.Is(err, runtime.ErrSessionClosed) {
+			t.Errorf("Send on an exited session: %v", err)
+		}
+	}
+}
+
+// Checkpoints leave models and commands out; Attach brings them back from the state
+// directory.
+func TestCheckpointsAreSmall(t *testing.T) {
+	ctx := ctx5(t)
+	tr := runtimetest.NewReplayTransport(load(t, "basic_turn.jsonl")...)
+	ad, host, r := openOn(t, tr, defaultReq())
+	send(t, ctx, r, runtime.TurnInput{Text: "hi"})
+	evs := until[runtime.TurnEndedEvent](t, ctx, r, nil)
+	evs = append(evs, until[runtime.CheckpointEvent](t, ctx, r, nil)...)
+	// The turn's system/init rebuilt the command list; compare with that one.
+	models, _ := r.Models(ctx)
+	cmds, _ := r.Commands(ctx)
+	cps := find[runtime.CheckpointEvent](evs)
+	for _, cp := range cps {
+		if n := len(cp.State.AdapterState); n > 4<<10 {
+			t.Errorf("checkpoint state is %d bytes", n)
+		}
+	}
+	if strings.Contains(string(cps[0].State.AdapterState), `"models"`) || len(models) == 0 || len(cmds) < 50 {
+		t.Fatalf("models in the checkpoint, or nothing to compare (%d models, %d commands)", len(models), len(cmds))
+	}
+	_ = tr.Detach()
+	last := cps[len(cps)-1].State
+	tr2 := tr.ResumeFrom(last.LastSeq)
+	t.Cleanup(func() { _ = tr2.Detach() })
+	r2, err := ad.Attach(ctx, host, tr2, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, _ := r2.Models(ctx)
+	c2, _ := r2.Commands(ctx)
+	if !reflect.DeepEqual(m2, models) || !reflect.DeepEqual(c2, cmds) {
+		t.Errorf("after Attach: %d models, %d commands (want %d, %d)", len(m2), len(c2), len(models), len(cmds))
+	}
+}
+
+// A subagent run in the foreground is part of its turn: its card does not outlive the
+// turn, and it closes when the subagent finishes.
+func TestForegroundSubagentCard(t *testing.T) {
+	ctx := ctx5(t)
+	sc := manualScenario(nil)
+	_, _, r := openOn(t, sc.Transport, defaultReq())
+	tr := sc.Transport
+	res := send(t, ctx, r, runtime.TurnInput{Text: "go"})
+	tr.PushStdoutLine(lifecycle(res.MessageID, "started"))
+	tr.PushStdoutLine(initLine)
+	tr.PushStdoutLine(`{"type":"system","subtype":"task_started","task_id":"f1","task_type":"local_agent","is_backgrounded":false,"tool_use_id":"toolu_fg"}`)
+	tr.PushStdoutLine(`{"type":"control_request","request_id":"cr-2","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"toolu_fgsub","agent_id":"f1"}}`)
+	evs := until[runtime.InteractionOpenedEvent](t, ctx, r, nil)
+	op := find[runtime.InteractionOpenedEvent](evs)[0]
+	if op.SurvivesTurnEnd || len(find[runtime.BackgroundTaskEvent](evs)) != 0 {
+		t.Errorf("foreground subagent treated as background work: %+v", op)
+	}
+	tr.PushStdoutLine(`{"type":"system","subtype":"task_notification","task_id":"f1","status":"completed","summary":"done"}`)
+	cl := find[runtime.InteractionClosedEvent](until[runtime.InteractionClosedEvent](t, ctx, r, nil))
+	if len(cl) != 1 || cl[0].ID != op.ID {
+		t.Errorf("card after the subagent finished: %+v", cl)
+	}
+}
+
+// The CLI runs or rejects a tool only after its card is settled, so a tool result closes
+// a card still shown (answered before a restart, or by a hook).
+func TestToolResultClosesCard(t *testing.T) {
+	ctx := ctx5(t)
+	first, _ := cut(without(load(t, "permission_bash.jsonl"), isUserWrite), func(e runtimetest.RecordingEntry) bool {
+		return e.Dir == "in" && strings.Contains(e.Line, `"subtype":"can_use_tool"`)
+	})
+	tr := runtimetest.NewReplayTransport(first...)
+	_, _, r := openOn(t, tr, defaultReq())
+	op := find[runtime.InteractionOpenedEvent](until[runtime.InteractionOpenedEvent](t, ctx, r, nil))[0]
+	tr.PushStdoutLine(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + op.ToolUseID + `","content":"ok"}]}}`)
+	evs := until[runtime.ToolCompletedEvent](t, ctx, r, nil)
+	cl := find[runtime.InteractionClosedEvent](evs)
+	if len(cl) != 1 || cl[0].ID != op.ID || cl[0].Reason != runtime.IxResolved {
+		t.Errorf("card after its tool result: %+v", cl)
+	}
+	if err := r.Respond(ctx, op.ID, runtime.Resolution{Kind: runtime.InteractionPermission, Permission: &runtime.PermissionDecision{OptionID: optAllow}}); !errors.Is(err, runtime.ErrInteractionExpired) {
+		t.Errorf("Respond to a settled card: %v", err)
 	}
 }

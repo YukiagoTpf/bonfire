@@ -578,8 +578,10 @@ func TestSubagentAndWorkflow(t *testing.T) {
 	if agentTool == "" || !sub {
 		t.Errorf("subagent output not attributed to its Agent call (%q)", agentTool)
 	}
-	if bt := find[runtime.BackgroundTaskEvent](evs); len(bt) == 0 || bt[0].Task.Kind != runtime.BgAgent {
-		t.Errorf("subagent task events %+v", bt)
+	// This subagent ran in the foreground (is_backgrounded false): part of the turn, not
+	// background work.
+	if bt := find[runtime.BackgroundTaskEvent](evs); len(bt) != 0 {
+		t.Errorf("foreground subagent shown as background work: %+v", bt)
 	}
 
 	tr2 := runtimetest.NewReplayTransport(load(t, "workflow.jsonl")...)

@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -87,6 +88,7 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 		exit = &runtime.ExitPayload{}
 		_ = json.Unmarshal(f.Data, exit)
 		evs = append(evs, r.settleExit(*exit, f.At)...)
+		r.s.Exit = r.exitRecordLocked(*exit)
 	}
 	r.mu.Unlock()
 	for _, w := range writes {
@@ -101,15 +103,35 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 		}
 		return false
 	}
-	r.dispatched() // the final checkpoint covers the exit frame
-	// The session-closed event comes after the final checkpoint, so it is built last.
+	r.dispatched() // the final checkpoint covers the exit frame and records the exit
+	removeFile(staticPath(r.host, r.s.StaticKey))
+	r.closeAfterExit(f.At)
+	return true
+}
+
+// closeAfterExit sends the session-closed event recorded in the state and ends the
+// event stream. Caller holds emitMu.
+func (r *runner) closeAfterExit(at time.Time) {
 	r.mu.Lock()
-	closed := r.closedEventLocked(*exit, f.At)
+	x := r.s.Exit
+	closed := runtime.SessionClosedEvent{EventMeta: r.meta(at, ""), Reason: x.Reason, ExitCode: x.Code, Err: x.Err, LostTasks: x.LostTasks}
 	r.mu.Unlock()
 	r.deliver([]runtime.Event{closed})
 	r.closeEvents()
 	close(r.exited)
-	return true
+}
+
+// finishExited ends a runner attached from a checkpoint taken after the process exited:
+// the exit frame was handled already, so nothing is settled again. A checkpoint first
+// lets runtimeenv ack the exit frame and release the holder.
+func (r *runner) finishExited() {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+	r.mu.Lock()
+	r.exitInfo = &runtime.ExitPayload{ExitCode: r.s.Exit.Code, Error: r.s.Exit.Err}
+	r.mu.Unlock()
+	r.dispatched()
+	r.closeAfterExit(r.host.Now())
 }
 
 // checkpointEvery bounds how many frames a burst may cover before a checkpoint.
@@ -203,6 +225,7 @@ func (r *runner) startOpenerLocked(m *sentMsg, at time.Time) runtime.Event {
 	if r.s.OpenerPending == m.UUID {
 		r.s.OpenerPending = ""
 	}
+	m.State = "started"
 	t := &turnState{ID: m.UUID, Opener: m.UUID}
 	trig := runtime.TriggerUser
 	if m.Trigger != "" {
@@ -347,6 +370,33 @@ func (r *runner) forgetSentLocked(uuid string) {
 	r.s.SentOrder = slices.DeleteFunc(r.s.SentOrder, func(s string) bool { return s == uuid })
 }
 
+// survivesLocked reports whether a card outlives the end of the main turn: it was
+// opened outside any turn, or it belongs to a subagent running in the background.
+func (r *runner) survivesLocked(p *pendingIx) bool {
+	if p.Survives {
+		return true
+	}
+	t := r.s.Tasks[p.AgentID]
+	return p.AgentID != "" && t != nil && t.Running && t.Shown
+}
+
+// closeCardsLocked closes the pending cards that match, in opening order.
+func (r *runner) closeCardsLocked(at time.Time, reason runtime.InteractionCloseReason, match func(*pendingIx) bool) []runtime.Event {
+	var ps []*pendingIx
+	for _, p := range r.s.Pending {
+		if match(p) {
+			ps = append(ps, p)
+		}
+	}
+	slices.SortFunc(ps, func(a, b *pendingIx) int { return cmp.Or(cmp.Compare(a.Opened, b.Opened), strings.Compare(a.ID, b.ID)) })
+	evs := make([]runtime.Event, 0, len(ps))
+	for _, p := range ps {
+		delete(r.s.Pending, p.ID)
+		evs = append(evs, runtime.InteractionClosedEvent{EventMeta: r.meta(at, ""), ID: p.ID, Reason: reason})
+	}
+	return evs
+}
+
 // backgroundRootsLocked returns the tool calls that started background work still
 // running (a background subagent's Agent call, a backgrounded command).
 func (r *runner) backgroundRootsLocked() map[string]bool {
@@ -405,7 +455,7 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 	}
 	sort.Strings(pids)
 	for _, id := range pids {
-		if r.s.Pending[id].Survives {
+		if r.survivesLocked(r.s.Pending[id]) {
 			retained = append(retained, id)
 			continue
 		}
@@ -413,6 +463,14 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 		delete(r.s.Pending, id)
 	}
 	evs = append(evs, runtime.TurnEndedEvent{EventMeta: r.meta(at, ""), Status: status, Error: apiErr, Usage: usage, RetainedInteractionIDs: retained})
+	if r.s.NoLifecycle {
+		// No "completed" lifecycle will come for messages the turn read.
+		for _, id := range slices.Clone(r.s.SentOrder) {
+			if m := r.s.Sent[id]; m != nil && m.State == "started" {
+				r.forgetSentLocked(id)
+			}
+		}
+	}
 	r.s.Turn = nil
 	r.s.AutoPending = false
 	clear(r.s.Blocks)
@@ -667,7 +725,7 @@ func (r *runner) mergeCommands(slash, skills []string) []runtime.Command {
 		}
 		seen[name] = true
 		c := runtime.Command{Name: name, Kind: "builtin"}
-		if d, ok := r.s.CommandDesc[name]; ok {
+		if d, ok := r.static.CommandDesc[name]; ok {
 			c.Description = d
 			c.Kind = commandKind(d)
 		}
@@ -682,7 +740,8 @@ func (r *runner) mergeCommands(slash, skills []string) []runtime.Command {
 	for _, n := range skills {
 		add(n)
 	}
-	r.s.Commands = out
+	r.static.Commands = out
+	saveStatic(r.host, r.s.StaticKey, r.static)
 	return out
 }
 
@@ -749,7 +808,8 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 	case "task_started":
 		// A foreground command becomes a task after a few seconds; it is part of the turn,
 		// not background work, until it is moved to the background.
-		if l.IsBackgrounded == nil || *l.IsBackgrounded || t.TaskType != "local_bash" {
+		// A subagent run in the foreground (is_backgrounded false) belongs to its turn too.
+		if l.IsBackgrounded != nil && *l.IsBackgrounded || l.IsBackgrounded == nil && t.TaskType != "local_bash" {
 			t.Shown = true
 		}
 	case "task_updated":
@@ -788,6 +848,8 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 		evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task, NotifyInConversation: notify})
 	}
 	if l.Subtype == "task_notification" {
+		// A subagent that finished no longer waits for any of its cards.
+		evs = append(evs, r.closeCardsLocked(at, runtime.IxExpired, func(p *pendingIx) bool { return p.AgentID == l.TaskID })...)
 		// The notification is each task's last line (the status update comes before it),
 		// so the task is forgotten here, shown or not.
 		r.forgetTaskLocked(l.TaskID)
@@ -1005,6 +1067,9 @@ func (r *runner) handleUser(l line, at time.Time) []runtime.Event {
 				}
 			}
 			delete(r.s.Tools, b.ToolUseID)
+			// The CLI only runs or rejects a tool once its card is settled; a card still
+			// open here was answered before a restart (or by a hook).
+			evs = append(evs, r.closeCardsLocked(at, runtime.IxResolved, func(p *pendingIx) bool { return p.ToolUseID == b.ToolUseID })...)
 			applyToolResult(&ev, l.ToolUseResult)
 			evs = append(evs, ev)
 			for _, img := range images {
@@ -1096,7 +1161,8 @@ func (r *runner) settleExit(ep runtime.ExitPayload, at time.Time) []runtime.Even
 }
 
 // closedEventLocked is the final event after the process exited.
-func (r *runner) closedEventLocked(ep runtime.ExitPayload, at time.Time) runtime.SessionClosedEvent {
+// exitRecordLocked describes how the process ended for the closing event.
+func (r *runner) exitRecordLocked(ep runtime.ExitPayload) *exitRecord {
 	var lost []runtime.BackgroundTask
 	for _, id := range r.s.TaskOrder {
 		if t := r.s.Tasks[id]; t != nil && t.Running && t.Shown {
@@ -1112,11 +1178,11 @@ func (r *runner) closedEventLocked(ep runtime.ExitPayload, at time.Time) runtime
 	case ep.ExitCode != 0 || ep.Error != "":
 		reason = runtime.CloseCrashed
 	}
-	closed := runtime.SessionClosedEvent{EventMeta: r.meta(at, ""), Reason: reason, ExitCode: ep.ExitCode, Err: ep.Error, LostTasks: lost}
+	x := &exitRecord{Reason: reason, Code: ep.ExitCode, Err: ep.Error, LostTasks: lost}
 	if reason == runtime.CloseCrashed {
-		closed.Err = exitMessage(ep, r.stderr)
+		x.Err = exitMessage(ep, r.stderr)
 	}
-	return closed
+	return x
 }
 
 func exitMessage(ep runtime.ExitPayload, stderr []byte) string {

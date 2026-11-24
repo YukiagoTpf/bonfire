@@ -359,10 +359,9 @@ func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.Op
 	ad.saveCache(host, req.Cwd, models, cmds)
 	r.produce(func() []runtime.Event {
 		r.s.Version = init.ClaudeCodeVersion
-		r.s.Models = models
-		r.s.Resolved = resolvedNames(init.Models)
-		r.s.CommandDesc = desc
-		r.s.Commands = cmds
+		r.static = staticInfo{Models: models, Resolved: resolvedNames(init.Models), Commands: cmds, CommandDesc: desc}
+		r.s.StaticKey = firstNonEmpty(sp.HolderID, p.nativeID)
+		saveStatic(host, r.s.StaticKey, r.static)
 		if init.CurrentPermissionMode != "" {
 			r.s.PermissionMode = init.CurrentPermissionMode
 		}
@@ -394,6 +393,13 @@ func (ad *Adapter) Attach(ctx context.Context, host runtime.Host, tr runtime.Tra
 	// requests skip past their ids so a stale answer never matches a new request.
 	s.ReqSeq += 1000
 	r := newRunner(ad, host, tr, state.HolderID, state, s)
+	if s.Exit != nil {
+		// The checkpoint already covers the exit frame (the daemon stopped before acking
+		// it): close the same way again, with a checkpoint so the holder is released.
+		r.finishExited()
+		return r, nil
+	}
+	r.static = loadStatic(host, s.StaticKey, state.Cwd)
 	// Cards still waiting are shown again before any replayed frame can close them; there
 	// are only ever a few, so the event buffer holds them until the caller reads.
 	r.produce(func() []runtime.Event { return r.reopenPendingLocked(host.Now()) })

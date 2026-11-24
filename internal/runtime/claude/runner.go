@@ -37,12 +37,11 @@ type sessState struct {
 	Checkpointing  bool   `json:"checkpointing,omitempty"`
 	CapsChecked    bool   `json:"caps_checked,omitempty"`
 
-	McpSig      string            `json:"mcp_sig,omitempty"`
-	CommandsSig string            `json:"commands_sig,omitempty"`
-	Models      []runtime.Model   `json:"models,omitempty"`
-	Resolved    []string          `json:"resolved,omitempty"`
-	Commands    []runtime.Command `json:"commands,omitempty"`
-	CommandDesc map[string]string `json:"command_desc,omitempty"`
+	McpSig      string `json:"mcp_sig,omitempty"`
+	CommandsSig string `json:"commands_sig,omitempty"`
+	// StaticKey names the file in the state directory that holds the models and
+	// commands (staticInfo); they stay out of the checkpoints.
+	StaticKey string `json:"static_key,omitempty"`
 
 	// Turn is the Bonfire turn in progress. OpenerPending is a message of ours that should
 	// open the next turn but the CLI has not begun reading yet.
@@ -67,9 +66,29 @@ type sessState struct {
 	Crons         int     `json:"crons,omitempty"`
 
 	PendingForkFile string `json:"pending_fork_file,omitempty"`
+	// Exit records how the process ended, so an Attach from the final checkpoint (the
+	// exit frame already handled) closes the same way instead of as detached.
+	Exit *exitRecord `json:"exit,omitempty"`
 	// Tail is the incomplete last stdout line; bytes, so a frame cut inside a UTF-8
 	// sequence survives JSON encoding.
 	Tail []byte `json:"tail,omitempty"`
+}
+
+// staticInfo is what the handshake reported and rarely changes: models and command
+// descriptions, most of the state by size. Checkpoints are taken for nearly every frame,
+// so it is kept out of them and saved once beside them (saveStatic).
+type staticInfo struct {
+	Models      []runtime.Model   `json:"models,omitempty"`
+	Resolved    []string          `json:"resolved,omitempty"`
+	Commands    []runtime.Command `json:"commands,omitempty"`
+	CommandDesc map[string]string `json:"command_desc,omitempty"`
+}
+
+type exitRecord struct {
+	Reason    runtime.CloseReason      `json:"reason"`
+	Code      int                      `json:"code"`
+	Err       string                   `json:"err,omitempty"`
+	LostTasks []runtime.BackgroundTask `json:"lost_tasks,omitempty"`
 }
 
 type turnState struct {
@@ -126,6 +145,7 @@ type runner struct {
 
 	mu        sync.Mutex
 	s         sessState
+	static    staticInfo
 	lastSeq   uint64
 	waiters   map[string]chan controlResponseBody
 	turnEnded chan struct{} // closed when the current turn settles
@@ -390,11 +410,14 @@ func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 // sendContent registers and writes one user message. trigger overrides the turn trigger
 // for runner-originated turns (compaction).
 func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when runtime.TurnWhen, content any, trigger runtime.TurnTrigger) (*runtime.SendResult, error) {
-	// The message is registered and checkpointed before it is written, so a restart from
-	// any later checkpoint still knows it when the CLI reports on it.
+	// emitMu is held across the write: the CLI's lifecycle lines for this message are read
+	// only after it is registered, and the checkpoint is taken only once the CLI has it.
+	// A crash before that checkpoint leaves no trace of the message here; the CLI's turn
+	// for it then shows up as one it opened itself, never as a session stuck busy.
 	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
 	r.mu.Lock()
-	unlock := func() { r.mu.Unlock(); r.emitMu.Unlock() }
+	unlock := r.mu.Unlock
 	if r.goneLocked() {
 		unlock()
 		return nil, runtime.ErrSessionClosed
@@ -433,19 +456,17 @@ func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when run
 		r.s.OpenerPending = uuid
 	}
 	r.mu.Unlock()
-	r.dispatched()
-	r.emitMu.Unlock()
 
 	if err := r.tr.Write(ctx, userLine(uuid, content, priority)); err != nil {
-		r.produce(func() []runtime.Event {
-			r.forgetSentLocked(uuid)
-			if r.s.OpenerPending == uuid {
-				r.s.OpenerPending = ""
-			}
-			return nil
-		})
+		r.mu.Lock()
+		r.forgetSentLocked(uuid)
+		if r.s.OpenerPending == uuid {
+			r.s.OpenerPending = ""
+		}
+		r.mu.Unlock()
 		return nil, err
 	}
+	r.dispatched()
 	return &runtime.SendResult{MessageID: uuid, Disposition: disp}, nil
 }
 
@@ -638,7 +659,7 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		return nil, runtime.ErrUnsupported
 	}
 	r.mu.Lock()
-	models, resolved, current := r.s.Models, r.s.Resolved, r.s.Model
+	models, resolved, current := r.static.Models, r.static.Resolved, r.s.Model
 	allowBypass := r.s.AllowBypass
 	r.mu.Unlock()
 	// The CLI accepts any string for set_model (2.1.325), so the name is checked here.
@@ -746,7 +767,7 @@ func effortsFor(models []runtime.Model, name, current string) []string {
 func (r *runner) Models(context.Context) ([]runtime.Model, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := slices.Clone(r.s.Models)
+	out := slices.Clone(r.static.Models)
 	for i := range out {
 		out[i].Current = r.s.Model != "" && strings.EqualFold(out[i].ID, r.s.Model)
 	}
@@ -756,7 +777,7 @@ func (r *runner) Models(context.Context) ([]runtime.Model, error) {
 func (r *runner) Commands(context.Context) ([]runtime.Command, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return slices.Clone(r.s.Commands), nil
+	return slices.Clone(r.static.Commands), nil
 }
 
 // --- context and history ---

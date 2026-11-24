@@ -626,6 +626,52 @@ func (ad *Adapter) saveCache(host runtime.Host, cwd string, models []runtime.Mod
 	}
 }
 
+// staticTTL is how long a session's static file is kept without being rewritten.
+const staticTTL = 90 * 24 * time.Hour
+
+func staticPath(host runtime.Host, key string) string {
+	return stateDir(host, "sessions", key+".json")
+}
+
+// saveStatic stores a live session's models and commands outside its checkpoints.
+func saveStatic(host runtime.Host, key string, st staticInfo) {
+	dir := stateDir(host, "sessions")
+	if key == "" || os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	if ents, err := os.ReadDir(dir); err == nil {
+		for _, de := range ents {
+			if info, err := de.Info(); err == nil && host.Now().Sub(info.ModTime()) > staticTTL {
+				removeFile(filepath.Join(dir, de.Name()))
+			}
+		}
+	}
+	if b, err := json.Marshal(st); err == nil {
+		_ = os.WriteFile(staticPath(host, key), b, 0o600)
+	}
+}
+
+// loadStatic reads a session's static file, falling back to the machine-wide caches
+// the last handshake left (the command descriptions are then those of the last
+// session in this cwd).
+func loadStatic(host runtime.Host, key, cwd string) staticInfo {
+	var st staticInfo
+	if b, err := os.ReadFile(staticPath(host, key)); err == nil && json.Unmarshal(b, &st) == nil {
+		return st
+	}
+	if c, ok := readCache(stateDir(host, "models.json")); ok {
+		st.Models = c.Models
+	}
+	if c, ok := readCache(stateDir(host, "commands-"+cwdKey(cwd)+".json")); ok {
+		st.Commands = c.Commands
+		st.CommandDesc = map[string]string{}
+		for _, c := range c.Commands {
+			st.CommandDesc[c.Name] = c.Description
+		}
+	}
+	return st
+}
+
 func readCache(path string) (cacheFile, bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {

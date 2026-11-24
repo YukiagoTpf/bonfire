@@ -75,7 +75,7 @@ func TestCleanupWaitsUntilNoHolderIsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	metadata := discovery.Metadata{
-		HolderID: "live", PID: os.Getpid(), ProcessStartedAt: discovery.ProcessStartedAt(os.Getpid()),
+		HolderID: "live", PID: os.Getpid(), ProcessStartedAt: discovery.ProcessStartedAt(os.Getpid()), ProcessStartID: discovery.ProcessStartID(os.Getpid()),
 		Socket: socket, Status: discovery.StatusRunning,
 	}
 	if err := discovery.Write(discovery.Path(session), metadata); err != nil {

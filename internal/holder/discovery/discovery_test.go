@@ -114,6 +114,9 @@ func TestScanRejectsReusedPIDAndRefusedSocket(t *testing.T) {
 	reusedDir := filepath.Join(root, "reused")
 	reused := liveMetadata(t, reusedDir, "reused")
 	reused.ProcessStartedAt = reused.ProcessStartedAt.Add(-time.Hour)
+	if reused.ProcessStartID != "" {
+		reused.ProcessStartID += "0" // another process on the same pid
+	}
 	if err := Write(Path(reusedDir), reused); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +151,8 @@ func liveMetadata(t *testing.T, dir, id string) Metadata {
 	t.Cleanup(func() { _ = listener.Close() })
 	return Metadata{
 		HolderID: id, PID: os.Getpid(), ProcessStartedAt: ProcessStartedAt(os.Getpid()),
-		Socket: socket, Status: StatusRunning,
+		ProcessStartID: ProcessStartID(os.Getpid()),
+		Socket:         socket, Status: StatusRunning,
 	}
 }
 

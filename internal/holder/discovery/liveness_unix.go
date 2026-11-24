@@ -12,13 +12,26 @@ import (
 
 func ProcessStartedAt(pid int) time.Time { return proc.StartTime(pid) }
 
-func processMatches(pid int, want time.Time) bool {
+// ProcessStartID is the kernel's start record of a process: on Linux its
+// start time in clock ticks since boot, which no wall-clock change moves;
+// "" elsewhere, where ProcessStartedAt does not move either.
+func ProcessStartID(pid int) string { return processStartID(pid) }
+
+// processStartID is replaced in tests.
+var processStartID = proc.StartID
+
+func processMatches(pid int, want time.Time, wantID string) bool {
 	if pid <= 0 {
 		return false
 	}
 	err := syscall.Kill(pid, 0)
 	if err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
+	}
+	if wantID != "" {
+		if got := processStartID(pid); got != "" {
+			return got == wantID
+		}
 	}
 	if want.IsZero() {
 		return true

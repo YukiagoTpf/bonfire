@@ -176,6 +176,7 @@ func Run(ctx context.Context, config Config) error {
 		ProtocolVersion:  protocol.Version,
 		StartedAt:        time.Now().UTC(),
 		ProcessStartedAt: discovery.ProcessStartedAt(os.Getpid()),
+		ProcessStartID:   discovery.ProcessStartID(os.Getpid()),
 		Executable:       currentExecutable(),
 		Status:           discovery.StatusRunning,
 		Config: discovery.StartConfig{

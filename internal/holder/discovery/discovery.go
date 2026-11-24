@@ -34,19 +34,23 @@ type StartConfig struct {
 }
 
 type Metadata struct {
-	HolderID         string      `json:"holder_id"`
-	PID              int         `json:"pid"`
-	AgentPID         int         `json:"agent_pid"`
-	Socket           string      `json:"socket"`
-	HolderVersion    string      `json:"holder_version"`
-	ProtocolVersion  int         `json:"protocol_version"`
-	StartedAt        time.Time   `json:"started_at"`
-	ProcessStartedAt time.Time   `json:"process_started_at,omitempty"`
-	Executable       string      `json:"executable,omitempty"`
-	EndedAt          time.Time   `json:"ended_at,omitempty"`
-	Status           Status      `json:"status"`
-	Error            string      `json:"error,omitempty"`
-	Config           StartConfig `json:"config"`
+	HolderID         string    `json:"holder_id"`
+	PID              int       `json:"pid"`
+	AgentPID         int       `json:"agent_pid"`
+	Socket           string    `json:"socket"`
+	HolderVersion    string    `json:"holder_version"`
+	ProtocolVersion  int       `json:"protocol_version"`
+	StartedAt        time.Time `json:"started_at"`
+	ProcessStartedAt time.Time `json:"process_started_at,omitempty"`
+	// ProcessStartID is the kernel's start record of the holder process
+	// where it has one (ProcessStartID); liveness compares it instead of
+	// ProcessStartedAt, which moves when a Linux wall clock is set.
+	ProcessStartID string      `json:"process_start_id,omitempty"`
+	Executable     string      `json:"executable,omitempty"`
+	EndedAt        time.Time   `json:"ended_at,omitempty"`
+	Status         Status      `json:"status"`
+	Error          string      `json:"error,omitempty"`
+	Config         StartConfig `json:"config"`
 }
 
 type Entry struct {
@@ -156,7 +160,7 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 // both prevents a recycled PID from hiding a dead holder whose spool can be
 // replayed offline.
 func HolderAlive(metadata Metadata) bool {
-	if metadata.Status != StatusRunning || !processMatches(metadata.PID, metadata.ProcessStartedAt) {
+	if metadata.Status != StatusRunning || !processMatches(metadata.PID, metadata.ProcessStartedAt, metadata.ProcessStartID) {
 		return false
 	}
 	conn, err := net.DialTimeout("unix", metadata.Socket, 200*time.Millisecond)

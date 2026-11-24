@@ -22,7 +22,11 @@ func ProcessStartedAt(pid int) time.Time {
 	return processStartedAt(handle)
 }
 
-func processMatches(pid int, want time.Time) bool {
+// ProcessStartID is "" on Windows: ProcessStartedAt is the creation time
+// the kernel recorded, which no wall-clock change moves.
+func ProcessStartID(pid int) string { return "" }
+
+func processMatches(pid int, want time.Time, _ string) bool {
 	if pid <= 0 {
 		return false
 	}

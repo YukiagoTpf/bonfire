@@ -593,6 +593,44 @@ func TestNobodyToAnswerHandsBack(t *testing.T) {
 	}
 }
 
+func TestRuntimeInteractionDoesNotHandBack(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{
+		SessionId: "claude:rt1", Agent: "claude", HostStatus: pb.HostStatus_HOST_STATUS_BLOCKED,
+	}))
+	waitFor(t, "session", func() bool { return th.fleet.session(th.skey("claude:rt1")) != nil })
+
+	// Headless runtime interactions have no terminal to hand back to: even when
+	// nobody is connected or pushable, they must remain PENDING in fleet.
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id:      "ix_rt_1",
+			Session: &pb.SessionRef{SessionId: "claude:rt1"},
+			Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+			Title:   "Allow bash command?",
+			Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+				ToolName: "Bash",
+				Summary:  "go test ./...",
+				Options: []*pb.PermissionOption{
+					{Id: "allow_once", Label: "Allow once", Kind: "allow_once"},
+					{Id: "deny_once", Label: "Deny", Kind: "deny_once"},
+				},
+			}},
+		},
+	}}})
+	waitFor(t, "runtime card pending", func() bool {
+		ix := th.fleet.ix("ix_rt_1")
+		return ix != nil && ix.State == pb.InteractionState_INTERACTION_STATE_PENDING
+	})
+	select {
+	case r := <-d.resolves:
+		t.Fatalf("runtime interaction was unexpectedly resolved/handed back: %v", r)
+	default:
+	}
+}
+
 func TestAnsweredOnComputer(t *testing.T) {
 	th := newTestHub(t)
 	th.answerers = 1

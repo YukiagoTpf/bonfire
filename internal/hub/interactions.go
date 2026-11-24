@@ -49,12 +49,15 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 		it.closedAt, it.delivered = time.Time{}, false
 	} else {
 		// Cards read off the screen or a transcript are in the terminal
-		// already; the others hold the agent until answered. A chained hub
+		// already, and headless runtime cards have no terminal to hand back
+		// to; the others hold the agent until answered. A chained hub
 		// decided that already, knowing whether this one could answer
 		// (LinkState).
-		inTerminal := ix.Via == pb.InteractionVia_INTERACTION_VIA_SCREEN || ix.Via == pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT
+		noHandBack := ix.Via == pb.InteractionVia_INTERACTION_VIA_SCREEN ||
+			ix.Via == pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT ||
+			ix.Via == pb.InteractionVia_INTERACTION_VIA_RUNTIME
 		// A worker's leader answers it (team.go).
-		if d.link == nil && !h.canAnswerLocked() && !inTerminal && h.cardHandlerLocked(sessionKey(ix.Session)) == nil {
+		if d.link == nil && !h.canAnswerLocked() && !noHandBack && h.cardHandlerLocked(sessionKey(ix.Session)) == nil {
 			// Nobody could answer: let the agent ask in its terminal.
 			go h.deliver(d, &interaction{ix: ix, machine: m}, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
 			return

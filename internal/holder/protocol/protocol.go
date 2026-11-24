@@ -81,6 +81,13 @@ const (
 	ErrorUnsupportedMessage = "unsupported_message"
 )
 
+// AnswersInput reports whether a HolderError of this kind is the answer
+// to its input. Only those finish a client's Write; the holder queues an
+// input's write_accepted before any error of another kind about it.
+func AnswersInput(kind string) bool {
+	return kind == ErrorInputQueueOverflow || kind == ErrorStdinClosed
+}
+
 type Record struct {
 	Type   string    `json:"type"`
 	Seq    uint64    `json:"seq"`

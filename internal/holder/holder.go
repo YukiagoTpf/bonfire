@@ -707,7 +707,16 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 				return
 			}
 		case "input":
-			if err := s.input.PushData(message.Data, client.id, message.WriteID); err != nil {
+			// write_accepted is queued while PushData still holds the input
+			// queue, before the writer can take the input: a failure to
+			// write it to stdin cannot reach the client before its answer.
+			answered := true
+			err := s.input.PushData(message.Data, client.id, message.WriteID, func() {
+				if client.inputResult && message.WriteID != 0 {
+					answered = client.queueControl(protocol.WriteAccepted{Type: "write_accepted", WriteID: message.WriteID})
+				}
+			})
+			if err != nil {
 				if !client.inputResult || message.WriteID == 0 {
 					s.logger.Warn("input rejected for a client without input_result", "err", err)
 					return
@@ -717,10 +726,8 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 				}) {
 					return
 				}
-			} else if client.inputResult && message.WriteID != 0 {
-				if !client.queueControl(protocol.WriteAccepted{Type: "write_accepted", WriteID: message.WriteID}) {
-					return
-				}
+			} else if !answered {
+				return
 			}
 		case "close_stdin":
 			if err := s.input.PushClose(); err != nil {
@@ -1102,7 +1109,9 @@ func newInputQueue(maxBytes int) *inputQueue {
 	return &inputQueue{maxBytes: maxBytes, wake: make(chan struct{}, 1)}
 }
 
-func (queue *inputQueue) PushData(data []byte, clientID, writeID uint64) error {
+// PushData queues an input. accepted, if not nil, runs once it is queued
+// and before the writer can take it, with the queue held.
+func (queue *inputQueue) PushData(data []byte, clientID, writeID uint64, accepted func()) error {
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
 	if queue.stopped || queue.stdinClosing {
@@ -1119,6 +1128,9 @@ func (queue *inputQueue) PushData(data []byte, clientID, writeID uint64) error {
 	copyData := append([]byte(nil), data...)
 	queue.pending = append(queue.pending, inputItem{data: copyData, cost: cost, clientID: clientID, writeID: writeID})
 	queue.queuedBytes += cost
+	if accepted != nil {
+		accepted()
+	}
 	queue.notify()
 	return nil
 }

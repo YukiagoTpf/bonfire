@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1403,4 +1404,85 @@ func writeBytes(writer io.Writer, count int, value byte) {
 		count -= n
 	}
 	_ = buffer.Flush()
+}
+
+// After a graceful terminate closes stdin the holder still takes inputs,
+// and each fails at once in the writer. Every input's write_accepted must
+// come before the stdin_write_failed about it, or the client would take the
+// error for the input's answer.
+func TestWriteAcceptedComesBeforeItsStdinFailure(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", terminateGrace: 10 * time.Second, pipeDrainTimeout: 200 * time.Millisecond})
+	conn, decoder := rawConnectWith(t, h.metadata, 0, []string{"input_result"})
+	defer conn.Close()
+	encoder := json.NewEncoder(conn)
+	if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", GraceMillis: 8000}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	const n = 1000
+	go func() {
+		for id := uint64(1); id <= n; id++ {
+			if err := encoder.Encode(protocol.ClientMessage{Type: "input", Data: []byte("x"), WriteID: id}); err != nil {
+				return
+			}
+		}
+	}()
+	first := map[uint64]string{}
+	for answers := 0; answers < 2*n; {
+		var message struct {
+			Type    string `json:"type"`
+			Kind    string `json:"kind"`
+			WriteID uint64 `json:"write_id"`
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if err := decoder.Decode(&message); err != nil {
+			t.Fatalf("after %d answers: %v", answers, err)
+		}
+		switch message.Type {
+		case "write_accepted", "holder_error":
+			answers++
+			if _, ok := first[message.WriteID]; !ok {
+				first[message.WriteID] = message.Type + "/" + message.Kind
+			}
+		}
+	}
+	for id, kind := range first {
+		if kind != "write_accepted/" {
+			t.Fatalf("write %d first got %s", id, kind)
+		}
+	}
+	_ = encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true})
+}
+
+// The same through client.Write: every Write is accepted, and the failures
+// go to OnHolderError.
+func TestWriteIsNotAnsweredByItsStdinFailure(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", terminateGrace: 10 * time.Second, pipeDrainTimeout: 200 * time.Millisecond})
+	var reported atomic.Int32
+	transport := connectWith(t, h, client.Options{OnHolderError: func(client.HolderError) { reported.Add(1) }})
+	if err := transport.Terminate(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	const n = 1000
+	errs := make(chan error, n)
+	var wait sync.WaitGroup
+	for range n {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			errs <- transport.Write(ctx, []byte("x"))
+		}()
+	}
+	wait.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	waitFor(t, 5*time.Second, func() bool { return reported.Load() == n })
+	_ = transport.Terminate(context.Background(), true)
 }

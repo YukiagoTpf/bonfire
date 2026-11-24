@@ -352,7 +352,12 @@ func (c *Client) readMessages(lastSeq uint64) {
 				c.setErr(err)
 				return
 			}
-			if !c.completeWrite(holderErr.WriteID, &WriteError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message}) && c.onHolderError != nil {
+			// Only an answer kind finishes a Write: an error about an
+			// accepted input (stdin_write_failed) is not its answer, even
+			// with its write id.
+			answered := protocol.AnswersInput(holderErr.Kind) &&
+				c.completeWrite(holderErr.WriteID, &WriteError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message})
+			if !answered && c.onHolderError != nil {
 				c.onHolderError(HolderError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message})
 			}
 			continue

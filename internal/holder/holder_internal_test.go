@@ -168,13 +168,13 @@ func TestCleanupMarksMetadataAcknowledgedWhenItCannotBeClaimed(t *testing.T) {
 
 func TestInputQueueAccountsPerMessageOverheadAndSticksOnOverflow(t *testing.T) {
 	queue := newInputQueue(2 * inputItemOverhead)
-	if err := queue.PushData(nil, 0, 0); err != nil {
+	if err := queue.PushData(nil, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue.PushData(nil, 0, 0); err != nil {
+	if err := queue.PushData(nil, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue.PushData([]byte("x"), 0, 0); !errors.Is(err, errInputQueueFull) {
+	if err := queue.PushData([]byte("x"), 0, 0, nil); !errors.Is(err, errInputQueueFull) {
 		t.Fatalf("one-byte overflow = %v", err)
 	}
 	item, ok := queue.Pop()
@@ -182,7 +182,7 @@ func TestInputQueueAccountsPerMessageOverheadAndSticksOnOverflow(t *testing.T) {
 		t.Fatal("queued input disappeared")
 	}
 	queue.Done(item)
-	if err := queue.PushData(nil, 0, 0); !errors.Is(err, errInputQueueFailed) {
+	if err := queue.PushData(nil, 0, 0, nil); !errors.Is(err, errInputQueueFailed) {
 		t.Fatalf("overflow did not remain sticky after space freed: %v", err)
 	}
 }

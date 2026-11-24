@@ -66,9 +66,12 @@ type sessState struct {
 	Crons         int     `json:"crons,omitempty"`
 
 	PendingForkFile string `json:"pending_fork_file,omitempty"`
-	// Closing and Forced record a Close in progress (forced: the process is killed).
+	// Closing and Forced record a Close whose ending step went through (forced: the
+	// process was killed); until then the intent lives on the runner only.
 	Closing bool `json:"closing,omitempty"`
 	Forced  bool `json:"forced,omitempty"`
+	// Settled lists tool calls this runner reported as ended itself (bounded).
+	Settled []string `json:"settled,omitempty"`
 	// Exit records how the process ended, so an Attach from the final checkpoint (the
 	// exit frame already handled) closes the same way instead of as detached.
 	Exit *exitRecord `json:"exit,omitempty"`
@@ -81,6 +84,8 @@ type sessState struct {
 // descriptions, most of the state by size. Checkpoints are taken for nearly every frame,
 // so it is kept out of them and saved once beside them (saveStatic).
 type staticInfo struct {
+	// Partial: the session's own lists were lost and a machine cache stands in.
+	Partial     bool              `json:"partial,omitempty"`
 	Models      []runtime.Model   `json:"models,omitempty"`
 	Resolved    []string          `json:"resolved,omitempty"`
 	Commands    []runtime.Command `json:"commands,omitempty"`
@@ -123,6 +128,7 @@ type taskState struct {
 	TaskType string                 `json:"task_type,omitempty"`
 	Shown    bool                   `json:"shown,omitempty"`
 	Running  bool                   `json:"running"`
+	Parent   string                 `json:"parent,omitempty"` // parent of the task's own tool call
 }
 
 // runner implements runtime.Runner for one Claude Code process.
@@ -149,14 +155,15 @@ type runner struct {
 	mu     sync.Mutex
 	s      sessState
 	static staticInfo
-	// staticPartial: the session's own model list was lost and a machine cache stands in.
-	staticPartial bool
-	lastSeq       uint64
-	waiters       map[string]chan controlResponseBody
-	turnEnded     chan struct{} // closed when the current turn settles
-	stderr        []byte
-	exitInfo      *runtime.ExitPayload
-	detached      bool
+	// closing and forced: a Close in progress, saved into s once its ending step went
+	// through (a checkpoint taken earlier must not claim it).
+	closing, forced bool
+	lastSeq         uint64
+	waiters         map[string]chan controlResponseBody
+	turnEnded       chan struct{} // closed when the current turn settles
+	stderr          []byte
+	exitInfo        *runtime.ExitPayload
+	detached        bool
 	// snap is the state at the last checkpoint: every event for frames up to its
 	// LastSeq has been sent before it. State() returns it.
 	snap runtime.RunnerState
@@ -399,17 +406,6 @@ func (e *controlError) Error() string {
 		return fmt.Sprintf("claude %s: %s (%s)", e.Subtype, e.Message, e.Code)
 	}
 	return fmt.Sprintf("claude %s: %s", e.Subtype, e.Message)
-}
-
-// write sends one raw line to the CLI.
-func (r *runner) write(ctx context.Context, b []byte) error {
-	r.mu.Lock()
-	gone := r.goneLocked()
-	r.mu.Unlock()
-	if gone {
-		return runtime.ErrSessionClosed
-	}
-	return r.tr.Write(ctx, b)
 }
 
 // --- turn input ---
@@ -682,7 +678,7 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		return nil, runtime.ErrUnsupported
 	}
 	r.mu.Lock()
-	models, resolved, current, partial := r.static.Models, r.static.Resolved, r.s.Model, r.staticPartial
+	models, resolved, current, partial := r.static.Models, r.static.Resolved, r.s.Model, r.static.Partial
 	allowBypass := r.s.AllowBypass
 	r.mu.Unlock()
 	// The CLI accepts any string for set_model (2.1.325), so the name is checked here,
@@ -921,17 +917,22 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 	// The intent is part of the state, so an exit seen after a daemon restart is still
 	// reported as asked for (killed, turn interrupted). It is saved once the step that
 	// ends the process went through, and undone when that step failed.
-	prevClosing, prevForced := r.s.Closing, r.s.Forced
-	r.s.Closing = true
-	r.s.Forced = r.s.Forced || force
+	prevClosing, prevForced := r.closing, r.forced
+	r.closing = true
+	r.forced = r.forced || force
 	running := r.s.Turn != nil || r.s.OpenerPending != "" || r.s.AutoPending
 	r.mu.Unlock()
 	undo := func() {
 		r.mu.Lock()
-		r.s.Closing, r.s.Forced = prevClosing, prevForced
+		r.closing, r.forced = prevClosing, prevForced
 		r.mu.Unlock()
 	}
-	save := func() { r.produce(func() []runtime.Event { return nil }) }
+	save := func() {
+		r.produce(func() []runtime.Event {
+			r.s.Closing, r.s.Forced = r.closing || r.s.Closing, r.forced || r.s.Forced
+			return nil
+		})
+	}
 	if force {
 		if err := r.tr.Terminate(ctx, true); err != nil {
 			undo()
@@ -945,27 +946,69 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 		// The CLI exits on end of input only once idle; stop the turn first.
 		_, _ = r.Interrupt(ctx)
 	}
+	// Each step stops once the runner is gone (a detached runner no longer owns the
+	// process, and must never close its input or stop it) or the caller gave up.
+	if stop, err := r.closeStopped(ctx); stop {
+		undo()
+		return err
+	}
 	if err := r.tr.CloseStdin(); err != nil {
 		undo()
 		return err
 	}
 	save()
-	if waitClosed(ctx, r.exited, closeWait) {
+	if r.waitExit(ctx, closeWait) {
 		return nil
+	}
+	if stop, err := r.closeStopped(ctx); stop {
+		return err
 	}
 	_ = r.tr.Terminate(ctx, false)
-	if waitClosed(ctx, r.exited, closeWait) {
+	if r.waitExit(ctx, closeWait) {
 		return nil
 	}
+	if stop, err := r.closeStopped(ctx); stop {
+		return err
+	}
 	r.mu.Lock()
-	r.s.Forced = true
+	r.forced = true
 	r.mu.Unlock()
 	if r.tr.Terminate(ctx, true) == nil {
 		save()
 	}
-	waitClosed(ctx, r.exited, closeWait)
+	r.waitExit(ctx, closeWait)
 	return nil
 }
+
+// closeStopped reports that a graceful Close must not go on: the runner exited or was
+// detached (nil error), or the caller's context ended.
+func (r *runner) closeStopped(ctx context.Context) (bool, error) {
+	r.mu.Lock()
+	gone := r.goneLocked()
+	r.mu.Unlock()
+	if gone {
+		return true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	return false, nil
+}
+
+// waitExit waits for the runner to stop reading (exit or detach), checking that first.
+func (r *runner) waitExit(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-r.exited:
+		return true
+	default:
+	}
+	return waitClosed(ctx, r.exited, d)
+}
+
+// closingLocked and forcedLocked combine a Close in progress with one saved before a
+// restart. Caller holds mu.
+func (r *runner) closingLocked() bool { return r.closing || r.s.Closing }
+func (r *runner) forcedLocked() bool  { return r.forced || r.s.Forced }
 
 // version is the CLI version the handshake reported.
 func (r *runner) version() string {

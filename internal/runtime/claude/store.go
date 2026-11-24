@@ -616,10 +616,20 @@ func shortHash(parts ...string) string {
 func cwdKey(cwd string) string { return shortHash(cwd) }
 
 // launcherKey separates the machine caches of launchers that see different models and
-// commands: another command line (gateway wrapper) or another config directory.
+// commands: another command line (gateway wrapper), config directory, or environment
+// (e.g. ANTHROPIC_BASE_URL). Only the hash reaches the file name, never a value.
 func launcherKey(host runtime.Host, launcher runtime.LauncherConfig) string {
 	dir, _ := configDir(host, launcher)
-	return shortHash(append(launcherArgv(launcher), dir)...)
+	parts := append(launcherArgv(launcher), "dir="+dir)
+	keys := make([]string, 0, len(launcher.Env))
+	for k := range launcher.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		parts = append(parts, "env="+k+"="+launcher.Env[k])
+	}
+	return shortHash(parts...)
 }
 
 func modelsCachePath(host runtime.Host, launcher runtime.LauncherConfig) string {
@@ -709,15 +719,18 @@ func touchStatic(host runtime.Host, key string) {
 }
 
 // loadStatic reads a session's static file. When it is gone, the launcher's machine
-// caches stand in and partial is true: they come from the last handshake of any session
-// of this launcher, so they may miss what this session was offered.
-func loadStatic(host runtime.Host, key string, launcher runtime.LauncherConfig, cwd string) (st staticInfo, partial bool) {
+// caches stand in and the result is marked Partial: they come from the last handshake of
+// any session of this launcher, so they may miss what this session was offered. The mark
+// is kept when the file is written again.
+func loadStatic(host runtime.Host, key string, launcher runtime.LauncherConfig, cwd string) staticInfo {
+	var st staticInfo
 	if key != "" {
 		if b, err := os.ReadFile(staticPath(host, key)); err == nil && json.Unmarshal(b, &st) == nil {
 			touchStatic(host, key)
-			return st, false
+			return st
 		}
 	}
+	st.Partial = true
 	if c, ok := readCache(modelsCachePath(host, launcher)); ok {
 		st.Models, st.Resolved = c.Models, c.Resolved
 	}
@@ -728,7 +741,7 @@ func loadStatic(host runtime.Host, key string, launcher runtime.LauncherConfig, 
 			st.CommandDesc[c.Name] = c.Description
 		}
 	}
-	return st, true
+	return st
 }
 
 func readCache(path string) (cacheFile, bool) {

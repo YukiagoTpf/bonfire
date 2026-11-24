@@ -269,9 +269,14 @@ var loginErrors = []string{
 	"Not logged in · Please run /login",
 	"Invalid API key · Please run /login",
 	"Invalid API key · Fix external API key",
+	"Invalid auth token · Fix external auth token",
 	"OAuth token revoked · Please run /login",
 	"Login expired · Please run /login",
+	"Login reached its time limit · Please run /login",
+	"Please run /login · ", // followed by a detail
 	"Please run /login to sign in again",
+	"· Sign in again to continue",
+	"· Sign in again with your claude.ai account",
 }
 
 // needsLogin recognizes a sign-in error on stderr during the handshake.
@@ -425,7 +430,7 @@ func (ad *Adapter) Attach(ctx context.Context, host runtime.Host, tr runtime.Tra
 		r.finishExited()
 		return r, nil
 	}
-	r.static, r.staticPartial = loadStatic(host, s.StaticKey, state.Launcher, state.Cwd)
+	r.static = loadStatic(host, s.StaticKey, state.Launcher, state.Cwd)
 	// Cards still waiting are shown again before any replayed frame can close them; there
 	// are only ever a few, so the event buffer holds them until the caller reads.
 	r.produce(func() []runtime.Event { return r.reopenPendingLocked(host.Now()) })

@@ -446,16 +446,68 @@ func (r *runner) ownedByTurnLocked(id string, bg map[string]bool) bool {
 		if bg[id] {
 			return false
 		}
-		t := r.s.Tools[id]
-		if t == nil {
-			return false
+		var parent string
+		if t := r.s.Tools[id]; t != nil {
+			parent = t.Parent
+		} else if task := r.taskByToolLocked(id); task != nil && !task.Shown {
+			// A foreground subagent whose Agent call already returned (interrupted): its
+			// calls are still this turn's.
+			parent = task.Parent
+		} else {
+			return false // never seen here: started by work this runner does not track
 		}
-		if t.Parent == "" {
+		if parent == "" {
 			return true
 		}
-		id = t.Parent
+		id = parent
 	}
 	return false
+}
+
+// taskByToolLocked finds the task a tool call started.
+func (r *runner) taskByToolLocked(toolUseID string) *taskState {
+	for _, t := range r.s.Tasks {
+		if t.Task.ToolUseID == toolUseID {
+			return t
+		}
+	}
+	return nil
+}
+
+// maxSettled bounds the tool calls remembered as ended by this runner.
+const maxSettled = 32
+
+// settledLocked reports a tool call this runner ended itself. Claude Code 2.1.325 fills
+// in results for calls left open when it rebuilds the conversation for its next API
+// call; whether it also writes them out for a stopped subagent's calls is not known (no
+// recording has one), so the runner ends them and drops a result that comes later.
+func (r *runner) settledLocked(at time.Time, id, output string) runtime.Event {
+	parent := ""
+	if t := r.s.Tools[id]; t != nil {
+		parent = t.Parent
+	}
+	delete(r.s.Tools, id)
+	r.s.Settled = append(r.s.Settled, id)
+	if n := len(r.s.Settled); n > maxSettled {
+		r.s.Settled = slices.Clone(r.s.Settled[n-maxSettled:])
+	}
+	return runtime.ToolCompletedEvent{EventMeta: r.meta(at, parent), ToolUseID: id, IsError: true, Output: output}
+}
+
+// settleUnderLocked ends the open tool calls under root (not root itself).
+func (r *runner) settleUnderLocked(at time.Time, root, output string) []runtime.Event {
+	var ids []string
+	for id := range r.s.Tools {
+		if id != root && r.underLocked(id, map[string]bool{root: true}) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	evs := make([]runtime.Event, 0, len(ids))
+	for _, id := range ids {
+		evs = append(evs, r.settledLocked(at, id, output))
+	}
+	return evs
 }
 
 // endTurnLocked settles every open tool and card of the turn, then ends it. Work that
@@ -500,9 +552,7 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 		if !owned[id] {
 			continue // keeps running after the turn
 		}
-		t := r.s.Tools[id]
-		evs = append(evs, runtime.ToolCompletedEvent{EventMeta: r.meta(at, t.Parent), ToolUseID: id, IsError: true, Output: "interrupted: the turn ended before this tool reported a result"})
-		delete(r.s.Tools, id)
+		evs = append(evs, r.settledLocked(at, id, "interrupted: the turn ended before this tool reported a result"))
 	}
 	for _, id := range endTasks {
 		r.forgetTaskLocked(id)
@@ -610,7 +660,7 @@ func classifyAPIError(l line) *runtime.APIError {
 		e.Kind = "context"
 	case l.TerminalReason == "budget_exhausted":
 		e.Kind = "billing"
-	case e.Status == 401 || e.Status == 403 || strings.Contains(msg, "authentication") || strings.Contains(msg, "/login"):
+	case e.Status == 401 || e.Status == 403 || needsLogin(l.Result) || strings.Contains(msg, "authentication") || strings.Contains(msg, "/login"):
 		e.Kind = "auth"
 	case e.Status == 402 || strings.Contains(msg, "credit balance"):
 		e.Kind = "billing"
@@ -856,6 +906,12 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 	notify := false
 	switch l.Subtype {
 	case "task_started":
+		// Where the task's own tool call sits: needed once that call has returned.
+		if tc := r.s.Tools[l.ToolUseID]; tc != nil {
+			t.Parent = tc.Parent
+		} else {
+			t.Parent = l.ParentToolUseID
+		}
 		// A foreground command becomes a task after a few seconds; it is part of the turn,
 		// not background work, until it is moved to the background.
 		// A subagent run in the foreground (is_backgrounded false) belongs to its turn too.
@@ -894,12 +950,19 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 		}
 	}
 	var evs []runtime.Event
+	if l.Subtype == "task_notification" {
+		// A subagent that finished no longer waits for any of its cards, and tool calls it
+		// left open end with it, before the task itself is reported as ended: the CLI
+		// does not report them (see settledLocked).
+		evs = append(evs, r.closeCardsLocked(at, runtime.IxExpired, func(p *pendingIx) bool { return p.AgentID == l.TaskID })...)
+		if root := firstNonEmpty(t.Task.ToolUseID, l.ToolUseID); root != "" {
+			evs = append(evs, r.settleUnderLocked(at, root, "stopped: its agent ended before this call reported a result")...)
+		}
+	}
 	if t.Shown {
 		evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task, NotifyInConversation: notify})
 	}
 	if l.Subtype == "task_notification" {
-		// A subagent that finished no longer waits for any of its cards.
-		evs = append(evs, r.closeCardsLocked(at, runtime.IxExpired, func(p *pendingIx) bool { return p.AgentID == l.TaskID })...)
 		// The notification is each task's last line (the status update comes before it),
 		// so the task is forgotten here, shown or not.
 		r.forgetTaskLocked(l.TaskID)
@@ -1101,6 +1164,11 @@ func (r *runner) handleUser(l line, at time.Time) []runtime.Event {
 	for _, b := range bs {
 		switch b.Type {
 		case "tool_result":
+			if slices.Contains(r.s.Settled, b.ToolUseID) {
+				// Already reported as ended by this runner; one completion per call.
+				evs = append(evs, r.closeCardsLocked(at, runtime.IxResolved, func(p *pendingIx) bool { return p.ToolUseID == b.ToolUseID })...)
+				continue
+			}
 			out, images := contentText(b.Content)
 			ev := runtime.ToolCompletedEvent{EventMeta: r.meta(at, parent), ToolUseID: b.ToolUseID, Output: clip(out, maxToolOutput), IsError: b.IsError}
 			ev.Source = "claude:" + l.UUID
@@ -1163,7 +1231,7 @@ func (r *runner) settleExit(ep runtime.ExitPayload, at time.Time) []runtime.Even
 	var evs []runtime.Event
 	settle := func() {
 		status := runtime.TurnFailed
-		if r.s.Closing {
+		if r.closingLocked() {
 			status = runtime.TurnInterrupted
 		}
 		var apiErr *runtime.APIError
@@ -1221,9 +1289,9 @@ func (r *runner) exitRecordLocked(ep runtime.ExitPayload) *exitRecord {
 	}
 	reason := runtime.CloseNormal
 	switch {
-	case r.s.Forced:
+	case r.forcedLocked():
 		reason = runtime.CloseKilled
-	case r.s.Closing:
+	case r.closingLocked():
 		reason = runtime.CloseNormal
 	case ep.ExitCode != 0 || ep.Error != "":
 		reason = runtime.CloseCrashed

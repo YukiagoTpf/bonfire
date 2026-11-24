@@ -82,6 +82,9 @@ func (r *runner) openInteractionLocked(l line, req canUseTool, at time.Time) run
 		ID:        runtime.InteractionID(r.s.Ref.SessionID(), r.holderID, nativeKey),
 		RequestID: l.RequestID, ToolName: req.ToolName, DisplayName: req.DisplayName,
 		Description: req.Description, Reason: req.DecisionReason, ToolUseID: req.ToolUseID, Input: req.Input,
+		// A subagent's request (agent_id set) or one outside any turn belongs to work
+		// that goes on after the main turn ends: the CLI keeps waiting for the answer.
+		Survives: req.AgentID != "" || r.s.Turn == nil,
 	}
 	switch req.ToolName {
 	case "AskUserQuestion":
@@ -111,6 +114,7 @@ func (r *runner) openedEventLocked(p *pendingIx, at time.Time) runtime.Interacti
 		NativeRequestID: p.RequestID,
 		ToolUseID:       p.ToolUseID,
 		Kind:            p.Kind,
+		SurvivesTurnEnd: p.Survives,
 	}
 	switch p.Kind {
 	case runtime.InteractionQuestion:

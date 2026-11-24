@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -75,6 +76,9 @@ func TestRealClaude(t *testing.T) {
 	evs := until[runtime.TurnEndedEvent](t, ctx, r, nil)
 	end := find[runtime.TurnEndedEvent](evs)[0]
 	answer := assistantText(evs)
+	if len(find[runtime.CheckpointEvent](evs)) == 0 {
+		t.Error("no checkpoint during the first turn")
+	}
 	if end.Status != runtime.TurnCompleted || !strings.Contains(strings.ToLower(answer), "ok") {
 		t.Fatalf("turn 1 ended %s (%+v), answer %q", end.Status, end.Error, answer)
 	}
@@ -249,6 +253,11 @@ func (h *execHost) Spawn(_ context.Context, _ string, spec runtime.LaunchSpec) (
 		return runtime.SpawnResult{}, err
 	}
 	h.t.Cleanup(tr.kill)
+	h.t.Cleanup(func() {
+		if n := tr.acks.Load(); n != 0 {
+			h.t.Errorf("adapter called Ack %d times; only runtimeenv acks", n)
+		}
+	})
 	return runtime.SpawnResult{Transport: tr, HolderID: "exec-" + tr.id}, nil
 }
 
@@ -265,6 +274,11 @@ func (h *execHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byte
 }
 
 func (h *execHost) LookupBinary(name string) (string, error) { return exec.LookPath(name) }
+
+// Exec is not needed: the Claude adapter reads transcripts directly.
+func (h *execHost) Exec(context.Context, runtime.LaunchSpec) (runtime.ExecStream, error) {
+	return nil, runtime.ErrUnsupported
+}
 
 func (h *execHost) BaseEnv() map[string]string {
 	out := make(map[string]string, len(h.env))
@@ -305,6 +319,7 @@ type execTransport struct {
 	seq    uint64
 	wmu    sync.Mutex
 	exited chan struct{}
+	acks   atomic.Int32
 }
 
 func startExec(cmd *exec.Cmd) (*execTransport, error) {
@@ -373,9 +388,12 @@ func (tr *execTransport) Write(_ context.Context, p []byte) error {
 
 func (tr *execTransport) CloseStdin() error            { return tr.stdin.Close() }
 func (tr *execTransport) Frames() <-chan runtime.Frame { return tr.frames }
-func (tr *execTransport) Ack(uint64) error             { return nil }
-func (tr *execTransport) HolderVersion() string        { return "exec-test" }
-func (tr *execTransport) Detach() error                { return errors.New("exec transport cannot detach") }
+func (tr *execTransport) Ack(uint64) error {
+	tr.acks.Add(1)
+	return nil
+}
+func (tr *execTransport) HolderVersion() string { return "exec-test" }
+func (tr *execTransport) Detach() error         { return errors.New("exec transport cannot detach") }
 
 func (tr *execTransport) Terminate(_ context.Context, force bool) error {
 	if force || tr.cmd.Process.Signal(syscall.SIGTERM) != nil {

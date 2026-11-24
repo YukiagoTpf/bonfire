@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -58,17 +59,32 @@ func waitLastSeq(t *testing.T, r runtime.Runner, seq uint64) {
 	}
 }
 
-func zeroTimes(evs []runtime.Event) []runtime.Event {
-	out := make([]runtime.Event, len(evs))
-	for i, ev := range evs {
+// semantic drops checkpoints and zeroes Seq and At: how many checkpoints a burst of
+// frames gets depends on timing, so Seq numbers differ between runs.
+func semantic(evs []runtime.Event) []runtime.Event {
+	out := make([]runtime.Event, 0, len(evs))
+	for _, ev := range evs {
+		if _, ok := ev.(runtime.CheckpointEvent); ok {
+			continue
+		}
 		v := reflect.New(reflect.TypeOf(ev)).Elem()
 		v.Set(reflect.ValueOf(ev))
 		if f := v.FieldByName("EventMeta"); f.IsValid() {
 			f.FieldByName("At").Set(reflect.ValueOf(time.Time{}))
+			f.FieldByName("Seq").SetUint(0)
 		}
-		out[i] = v.Interface().(runtime.Event)
+		out = append(out, v.Interface().(runtime.Event))
 	}
 	return out
+}
+
+func adapterState(t *testing.T, st runtime.RunnerState) sessState {
+	t.Helper()
+	var s sessState
+	if err := json.Unmarshal(st.AdapterState, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
 // Pitfalls 1 and 2: a line cut across two holder frames survives State, Detach and
@@ -100,8 +116,8 @@ func TestLineSplitAcrossFramesSurvivesAttach(t *testing.T) {
 		cur, rest := tr, []byte(lines[long][cutAt:]+"\n")
 		if mode != "baseline" {
 			st := r.State()
-			if st.LastSeq != half || !strings.Contains(string(st.AdapterState), `"stdout_tail":"{\"type\":\"assistant\"`) {
-				t.Fatalf("state after the first half: last %d, tail kept %v", st.LastSeq, strings.Contains(string(st.AdapterState), "stdout_tail"))
+			if tail := adapterState(t, st).Tail; st.LastSeq != half || !strings.HasPrefix(string(tail), `{"type":"assistant"`) {
+				t.Fatalf("state after the first half: last %d, tail %.40q", st.LastSeq, tail)
 			}
 			_ = tr.Detach()
 			from := st.LastSeq
@@ -121,7 +137,7 @@ func TestLineSplitAcrossFramesSurvivesAttach(t *testing.T) {
 			cur.PushStdoutLine(l)
 		}
 		after = until[runtime.TurnEndedEvent](t, ctx, r, nil)
-		return zeroTimes(before), zeroTimes(after), max(tr.AckedSeq(), cur.AckedSeq())
+		return semantic(before), semantic(after), max(tr.AckedSeq(), cur.AckedSeq())
 	}
 
 	b0, a0, ack := run("baseline")

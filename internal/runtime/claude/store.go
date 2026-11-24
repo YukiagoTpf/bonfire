@@ -71,6 +71,8 @@ type entry struct {
 	Type            string           `json:"type"`
 	Subtype         string           `json:"subtype"`
 	UUID            string           `json:"uuid"`
+	ParentUUID      string           `json:"parentUuid"`
+	LogicalParent   string           `json:"logicalParentUuid"` // across a compaction boundary
 	SessionID       string           `json:"sessionId"`
 	Cwd             string           `json:"cwd"`
 	IsSidechain     bool             `json:"isSidechain"`
@@ -249,6 +251,12 @@ func summarize(path string) (runtime.NativeSession, bool) {
 func (ad *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
 	id := firstNonEmpty(ref.NativeID, historyID)
 	path, err := findTranscript(host, runtime.LauncherConfig{}, id)
+	if errors.Is(err, runtime.ErrNotFound) {
+		if _, _, pending := ad.readFork(host, id); pending {
+			// A fork the CLI writes with its first message: nothing to read yet.
+			return &runtime.HistoryBatch{HistoryID: id}, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -406,54 +414,85 @@ func (h *historyMapper) finish() {
 
 // --- anchors for rewind and fork ---
 
-// cutPoint returns the assistant uuid the conversation is cut after to drop the turn
-// anchored at target (a user uuid), or empty=true when that turn was the first.
-func cutPoint(path string, target runtime.TurnRef) (resumeAt string, empty bool, err error) {
-	userUUID, err := resolveTurn(path, target)
-	if err != nil {
-		return "", false, err
-	}
-	var last string
-	found := false
-	_, err = scanEntries(path, 0, func(e *entry, _ []byte) bool {
-		if e.UUID == userUUID {
-			found = true
-			return false
-		}
-		if e.Type == "assistant" && !e.IsSidechain {
-			last = e.UUID
-		}
-		return true
-	})
-	if err != nil {
-		return "", false, err
-	}
-	if !found {
-		return "", false, runtime.ErrNotFound
-	}
-	return last, last == "", nil
+// chainNode is the part of a transcript entry the conversation path needs.
+type chainNode struct {
+	uuid, parent string
+	assistant    bool
+	prompt       bool
+	text         string // prompt text
 }
 
-// turnEnd returns the last main-chain assistant uuid of the turn anchored at target.
-func turnEnd(path string, target runtime.TurnRef) (string, error) {
-	userUUID, err := resolveTurn(path, target)
-	if err != nil {
-		return "", err
-	}
-	in, last := false, ""
-	_, err = scanEntries(path, 0, func(e *entry, _ []byte) bool {
-		switch {
-		case e.UUID == userUUID:
-			in = true
-		case in && e.isPrompt():
-			return false
-		case in && e.Type == "assistant" && !e.IsSidechain:
-			last = e.UUID
+// activeChain returns the conversation the session continues from, oldest first: the
+// parentUuid path back from the last entry. Branches left behind by a rewind in the
+// terminal are not on it.
+func activeChain(path string) ([]chainNode, error) {
+	nodes := map[string]chainNode{}
+	leaf := ""
+	_, err := scanEntries(path, 0, func(e *entry, _ []byte) bool {
+		if e.UUID == "" || e.IsSidechain {
+			return true
 		}
+		n := chainNode{uuid: e.UUID, parent: firstNonEmpty(e.ParentUUID, e.LogicalParent), assistant: e.Type == "assistant"}
+		if e.isPrompt() {
+			n.prompt, n.text = true, e.promptText()
+		}
+		nodes[e.UUID] = n
+		leaf = e.UUID
 		return true
 	})
 	if err != nil {
+		return nil, err
+	}
+	var chain []chainNode
+	for id := leaf; id != "" && len(chain) <= len(nodes); {
+		n, ok := nodes[id]
+		if !ok {
+			break
+		}
+		chain = append(chain, n)
+		id = n.parent
+	}
+	slices.Reverse(chain)
+	return chain, nil
+}
+
+// cutPoint returns the assistant uuid the conversation is cut after to drop the turn
+// anchored at target, or empty=true when that turn was the first.
+func cutPoint(path string, target runtime.TurnRef) (resumeAt string, empty bool, err error) {
+	chain, err := activeChain(path)
+	if err != nil {
+		return "", false, err
+	}
+	i, err := resolveOn(chain, target)
+	if err != nil {
+		return "", false, err
+	}
+	for j := i - 1; j >= 0; j-- {
+		if chain[j].assistant {
+			return chain[j].uuid, false, nil
+		}
+	}
+	return "", true, nil
+}
+
+// turnEnd returns the last assistant uuid of the turn anchored at target.
+func turnEnd(path string, target runtime.TurnRef) (string, error) {
+	chain, err := activeChain(path)
+	if err != nil {
 		return "", err
+	}
+	i, err := resolveOn(chain, target)
+	if err != nil {
+		return "", err
+	}
+	last := ""
+	for _, n := range chain[i+1:] {
+		if n.prompt {
+			break
+		}
+		if n.assistant {
+			last = n.uuid
+		}
 	}
 	if last == "" {
 		return "", runtime.ErrNotFound
@@ -461,39 +500,44 @@ func turnEnd(path string, target runtime.TurnRef) (string, error) {
 	return last, nil
 }
 
-// resolveTurn finds the prompt uuid a TurnRef names: Anchor or TurnID when they are a
-// prompt in the transcript, else the Skip-th newest prompt whose text equals Prompt.
+// resolveTurn finds the prompt uuid a TurnRef names on the active conversation.
 func resolveTurn(path string, target runtime.TurnRef) (string, error) {
-	var prompts []*entry
-	byUUID := map[string]bool{}
-	_, err := scanEntries(path, 0, func(e *entry, _ []byte) bool {
-		if e.isPrompt() {
-			cp := *e
-			prompts = append(prompts, &cp)
-			byUUID[e.UUID] = true
-		}
-		return true
-	})
+	chain, err := activeChain(path)
 	if err != nil {
 		return "", err
 	}
+	i, err := resolveOn(chain, target)
+	if err != nil {
+		return "", err
+	}
+	return chain[i].uuid, nil
+}
+
+// resolveOn finds the prompt a TurnRef names: Anchor or TurnID when they are a prompt on
+// the chain, else the Skip-th newest prompt whose text equals Prompt.
+func resolveOn(chain []chainNode, target runtime.TurnRef) (int, error) {
 	for _, id := range []string{target.Anchor, target.TurnID} {
-		if id != "" && byUUID[id] {
-			return id, nil
+		if id == "" {
+			continue
+		}
+		for i, n := range chain {
+			if n.prompt && n.uuid == id {
+				return i, nil
+			}
 		}
 	}
 	if target.Prompt != "" {
 		skip := target.Skip
-		for i := len(prompts) - 1; i >= 0; i-- {
-			if strings.TrimSpace(prompts[i].promptText()) == strings.TrimSpace(target.Prompt) {
+		for i := len(chain) - 1; i >= 0; i-- {
+			if chain[i].prompt && strings.TrimSpace(chain[i].text) == strings.TrimSpace(target.Prompt) {
 				if skip == 0 {
-					return prompts[i].UUID, nil
+					return i, nil
 				}
 				skip--
 			}
 		}
 	}
-	return "", runtime.ErrNotFound
+	return 0, runtime.ErrNotFound
 }
 
 // --- pending forks ---
@@ -511,10 +555,21 @@ func stateDir(host runtime.Host, parts ...string) string {
 	return filepath.Join(append([]string{host.StateDir(), "claude"}, parts...)...)
 }
 
+// forkTTL is how long a fork that was never opened is kept.
+const forkTTL = 7 * 24 * time.Hour
+
 func (ad *Adapter) writeFork(host runtime.Host, id string, rec forkRecord) error {
 	dir := stateDir(host, "forks")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	// Forks handed out but never opened are forgotten after a while.
+	if ents, err := os.ReadDir(dir); err == nil {
+		for _, de := range ents {
+			if info, err := de.Info(); err == nil && host.Now().Sub(info.ModTime()) > forkTTL {
+				removeFile(filepath.Join(dir, de.Name()))
+			}
+		}
 	}
 	b, _ := json.Marshal(rec)
 	return os.WriteFile(filepath.Join(dir, id+".json"), b, 0o600)

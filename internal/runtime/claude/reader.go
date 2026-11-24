@@ -58,7 +58,7 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 	var exit *runtime.ExitPayload
 	switch f.Stream {
 	case runtime.StreamStdout:
-		data := append([]byte(r.s.StdoutTail), f.Data...)
+		data := append(slices.Clip(r.s.Tail), f.Data...)
 		for {
 			i := bytes.IndexByte(data, '\n')
 			if i < 0 {
@@ -73,7 +73,10 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 			evs = append(evs, e...)
 			writes = append(writes, w...)
 		}
-		r.s.StdoutTail = string(data)
+		r.s.Tail = bytes.Clone(data)
+		if len(r.s.Tail) == 0 {
+			r.s.Tail = nil
+		}
 	case runtime.StreamStderr:
 		r.stderr = append(r.stderr, f.Data...)
 		if len(r.stderr) > stderrKeep {
@@ -93,10 +96,15 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 		_ = r.tr.Write(context.Background(), w)
 	}
 	r.deliver(evs)
-	r.dispatched()
+	r.sinceCheckpoint++
 	if exit == nil {
+		// One checkpoint per burst: when no further frame is waiting, or after a long run.
+		if len(r.tr.Frames()) == 0 || r.sinceCheckpoint >= checkpointEvery {
+			r.dispatched()
+		}
 		return false
 	}
+	r.dispatched() // the final checkpoint covers the exit frame
 	// The session-closed event comes after the final checkpoint, so it is built last.
 	r.mu.Lock()
 	closed := r.closedEventLocked(*exit, f.At)
@@ -106,6 +114,9 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 	close(r.exited)
 	return true
 }
+
+// checkpointEvery bounds how many frames a burst may cover before a checkpoint.
+const checkpointEvery = 64
 
 // handleLine maps one stdout line to canonical events. Caller holds mu.
 func (r *runner) handleLine(raw []byte, f runtime.Frame) (evs []runtime.Event, writes [][]byte) {
@@ -184,18 +195,18 @@ func quotaFrom(info *rateLimitInfo) (runtime.Quota, bool) {
 
 // startTurnLocked opens the current turn and returns its TurnStartedEvent.
 func (r *runner) startTurnLocked(t *turnState, at time.Time, ev runtime.TurnStartedEvent) runtime.Event {
-	t.Started = true
 	r.s.Turn = t
 	r.s.AutoPending = false
 	ev.EventMeta = r.meta(at, "")
 	return ev
 }
 
+// startOpenerLocked starts the turn our message opens. Caller checked no turn runs.
 func (r *runner) startOpenerLocked(m *sentMsg, at time.Time) runtime.Event {
-	t := r.s.Turn
-	if t == nil || t.Opener != m.UUID {
-		t = &turnState{ID: m.UUID, Opener: m.UUID}
+	if r.s.OpenerPending == m.UUID {
+		r.s.OpenerPending = ""
 	}
+	t := &turnState{ID: m.UUID, Opener: m.UUID}
 	trig := runtime.TriggerUser
 	if m.Trigger != "" {
 		trig = m.Trigger
@@ -235,7 +246,6 @@ func (r *runner) ensureAutoTurnLocked(at time.Time, prompt, anchor string) []run
 	}
 	r.s.WakeTaskID, r.s.WakeSummary = "", ""
 	t := &turnState{ID: id, Trigger: trig}
-	r.turnEnded = make(chan struct{})
 	return []runtime.Event{r.startTurnLocked(t, at, runtime.TurnStartedEvent{
 		Trigger:        trig,
 		AgentInitiated: true,
@@ -285,21 +295,23 @@ func (r *runner) handleLifecycle(l line, at time.Time) []runtime.Event {
 			return nil
 		}
 		m.State = "started"
-		t := r.s.Turn
 		switch {
-		case t != nil && t.Opener == m.UUID && !t.Started:
-			evs = append(evs, r.startOpenerLocked(m, at))
-		case t != nil && t.Started:
-			// Read into the running turn at a tool boundary (steer, or merged queue).
+		case r.s.Turn != nil:
+			// Read into the running turn at a tool boundary (steer, merged queue, or an
+			// opener the CLI folded into a turn it had opened itself).
+			if r.s.OpenerPending == m.UUID {
+				r.s.OpenerPending = ""
+			}
 			queueEv(runtime.QueueStarted)
 			evs = append(evs, runtime.MessageEvent{
 				EventMeta: r.meta(at, ""), ItemID: m.UUID, Role: runtime.RoleUser, Text: m.Text,
 				Attachments: m.Attachments, ClientMsgID: m.ClientMsgID, Interjection: true,
 			})
+		case r.s.OpenerPending == m.UUID:
+			evs = append(evs, r.startOpenerLocked(m, at))
 		default:
 			// The CLI opened a turn of its own for queued input.
 			queueEv(runtime.QueueStarted)
-			r.turnEnded = make(chan struct{})
 			trig := runtime.TriggerQueuedMessage
 			nt := &turnState{ID: m.UUID, Opener: m.UUID, Trigger: trig}
 			evs = append(evs, r.startTurnLocked(nt, at, runtime.TurnStartedEvent{
@@ -316,11 +328,14 @@ func (r *runner) handleLifecycle(l line, at time.Time) []runtime.Event {
 	case "cancelled", "discarded", "refused":
 		prev := m.State
 		r.forgetSentLocked(m.UUID)
-		t := r.s.Turn
-		if t != nil && t.Opener == m.UUID && !t.Started {
-			// Withdrawn before the CLI began reading it (stop right after send).
-			evs = append(evs, r.startOpenerLocked(m, at))
-			evs = append(evs, r.endTurnLocked(at, runtime.TurnCancelled, nil, nil)...)
+		if r.s.OpenerPending == m.UUID {
+			// Withdrawn before the CLI began reading it (stop right after send). The turn
+			// Send promised is reported as cancelled, unless another turn is running.
+			r.s.OpenerPending = ""
+			if r.s.Turn == nil {
+				evs = append(evs, r.startOpenerLocked(m, at))
+				evs = append(evs, r.endTurnLocked(at, runtime.TurnCancelled, nil, nil)...)
+			}
 			return evs
 		}
 		if prev != "started" {
@@ -335,7 +350,35 @@ func (r *runner) forgetSentLocked(uuid string) {
 	r.s.SentOrder = slices.DeleteFunc(r.s.SentOrder, func(s string) bool { return s == uuid })
 }
 
-// endTurnLocked settles every open tool and card of the turn, then ends it.
+// backgroundRootsLocked returns the tool calls that started background work still
+// running (a background subagent's Agent call, a backgrounded command).
+func (r *runner) backgroundRootsLocked() map[string]bool {
+	roots := map[string]bool{}
+	for _, t := range r.s.Tasks {
+		if t.Running && t.Shown && t.Task.ToolUseID != "" {
+			roots[t.Task.ToolUseID] = true
+		}
+	}
+	return roots
+}
+
+// underLocked reports whether tool id is, or descends from, one of roots.
+func (r *runner) underLocked(id string, roots map[string]bool) bool {
+	for i := 0; id != "" && i < 16; i++ {
+		if roots[id] {
+			return true
+		}
+		t := r.s.Tools[id]
+		if t == nil {
+			return false
+		}
+		id = t.Parent
+	}
+	return false
+}
+
+// endTurnLocked settles every open tool and card of the turn, then ends it. Work that
+// outlives the turn (background agents and their cards) is left open.
 func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *runtime.APIError, usage *runtime.TurnUsage) []runtime.Event {
 	var evs []runtime.Event
 	ids := make([]string, 0, len(r.s.Tools))
@@ -343,10 +386,20 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	bg := r.backgroundRootsLocked()
 	for _, id := range ids {
 		t := r.s.Tools[id]
+		if r.underLocked(id, bg) {
+			continue // a background agent's tool: it keeps running after the turn
+		}
 		evs = append(evs, runtime.ToolCompletedEvent{EventMeta: r.meta(at, t.Parent), ToolUseID: id, IsError: true, Output: "interrupted: the turn ended before this tool reported a result"})
 		delete(r.s.Tools, id)
+	}
+	for _, id := range slices.Clone(r.s.TaskOrder) {
+		if t := r.s.Tasks[id]; t != nil && !t.Shown {
+			// A foreground command never outlives its turn.
+			r.forgetTaskLocked(id)
+		}
 	}
 	var retained []string
 	pids := make([]string, 0, len(r.s.Pending))
@@ -377,9 +430,9 @@ func (r *runner) handleResult(l line, at time.Time) []runtime.Event {
 	}
 	var evs []runtime.Event
 	evs = append(evs, r.ensureAutoTurnLocked(at, "", "")...)
-	t := r.s.Turn
-	if t != nil && !t.Started {
-		if m := r.s.Sent[t.Opener]; m != nil {
+	if r.s.Turn == nil && r.s.OpenerPending != "" && r.s.NoLifecycle {
+		// Without message lifecycles a result is the only sign our message ran.
+		if m := r.s.Sent[r.s.OpenerPending]; m != nil {
 			evs = append(evs, r.startOpenerLocked(m, at))
 		}
 	}
@@ -547,6 +600,7 @@ func (r *runner) handleInit(l line, at time.Time) []runtime.Event {
 	if !r.s.CapsChecked && len(l.Capabilities) > 0 {
 		r.s.CapsChecked = true
 		if !slices.Contains(l.Capabilities, "msg_lifecycle_v1") {
+			r.s.NoLifecycle = true
 			// Without message lifecycles queued and steered input cannot be tracked.
 			c := r.s.Caps
 			c.Steer, c.SteerWithAttachments, c.QueueAfterTurn, c.WithdrawQueued = false, false, false, false
@@ -582,21 +636,17 @@ func (r *runner) handleInit(l line, at time.Time) []runtime.Event {
 	if cmds := r.mergeCommands(l.SlashCommands, l.Skills); cmds != nil {
 		evs = append(evs, runtime.CommandsUpdatedEvent{EventMeta: r.meta(at, ""), Commands: cmds})
 	}
-	// system/init opens every turn. If no message of ours started it, the CLI opened the
-	// turn itself; the turn is announced with its first content.
-	t := r.s.Turn
-	switch {
-	case t != nil && !t.Started:
-		if m := r.s.Sent[t.Opener]; m != nil {
+	// system/init opens every turn, after the lifecycle "started" of the message that
+	// opened it. With no turn of ours running, the CLI opened this one itself (a
+	// background task finished, a scheduled wake-up): it is announced with its first
+	// content, even while a message of ours waits behind it.
+	if r.s.Turn == nil && !r.s.AutoPending {
+		if m := r.s.Sent[r.s.OpenerPending]; m != nil && r.s.NoLifecycle {
 			evs = append(evs, r.startOpenerLocked(m, at))
+		} else {
+			r.s.AutoPending = true
+			r.s.AutoSeq++
 		}
-	case t == nil && !r.s.AutoPending:
-		r.s.AutoPending = true
-		r.s.AutoSeq++
-		r.turnEnded = make(chan struct{})
-	}
-	if r.s.Turn != nil {
-		r.s.Turn.CLISeen = true
 	}
 	return evs
 }
@@ -917,8 +967,15 @@ func (r *runner) handleUser(l line, at time.Time) []runtime.Event {
 		if evs := r.ensureAutoTurnLocked(at, prompt, l.UUID); evs != nil {
 			return evs
 		}
-		if strings.HasPrefix(prompt, "<task-notification>") || prompt == "" {
+		if strings.HasPrefix(prompt, "<task-notification>") {
+			// Read inside a running turn: no later turn will wake for it.
+			if id := xmlTag(prompt, "task-id"); id == "" || id == r.s.WakeTaskID {
+				r.s.WakeTaskID, r.s.WakeSummary = "", ""
+			}
 			return nil // already reported as a BackgroundTaskEvent
+		}
+		if prompt == "" {
+			return nil
 		}
 		return []runtime.Event{runtime.MessageEvent{EventMeta: r.meta(at, parent), ItemID: l.UUID, Role: runtime.RoleUser, Text: prompt, Interjection: r.s.Turn != nil}}
 	}
@@ -992,13 +1049,7 @@ func (r *runner) imageEvent(b block, toolUseID string, at time.Time, parent stri
 func (r *runner) settleExit(ep runtime.ExitPayload, at time.Time) []runtime.Event {
 	r.exitInfo = &ep
 	var evs []runtime.Event
-	if r.s.Turn != nil || r.s.AutoPending {
-		evs = append(evs, r.ensureAutoTurnLocked(at, "", "")...)
-		if t := r.s.Turn; t != nil && !t.Started {
-			if m := r.s.Sent[t.Opener]; m != nil {
-				evs = append(evs, r.startOpenerLocked(m, at))
-			}
-		}
+	settle := func() {
 		status := runtime.TurnFailed
 		if r.closing {
 			status = runtime.TurnInterrupted
@@ -1008,16 +1059,25 @@ func (r *runner) settleExit(ep runtime.ExitPayload, at time.Time) []runtime.Even
 			apiErr = &runtime.APIError{Kind: "other", Message: exitMessage(ep, r.stderr)}
 		}
 		evs = append(evs, r.endTurnLocked(at, status, apiErr, nil)...)
-	} else {
-		ids := make([]string, 0, len(r.s.Tools))
-		for id := range r.s.Tools {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			evs = append(evs, runtime.ToolCompletedEvent{EventMeta: r.meta(at, r.s.Tools[id].Parent), ToolUseID: id, IsError: true, Output: "session ended"})
-			delete(r.s.Tools, id)
-		}
+	}
+	evs = append(evs, r.ensureAutoTurnLocked(at, "", "")...)
+	if r.s.Turn != nil {
+		settle()
+	}
+	if m := r.s.Sent[r.s.OpenerPending]; m != nil {
+		// Send reported a turn for this message; it ends with the process.
+		evs = append(evs, r.startOpenerLocked(m, at))
+		settle()
+	}
+	r.s.OpenerPending = ""
+	ids := make([]string, 0, len(r.s.Tools))
+	for id := range r.s.Tools {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		evs = append(evs, runtime.ToolCompletedEvent{EventMeta: r.meta(at, r.s.Tools[id].Parent), ToolUseID: id, IsError: true, Output: "session ended"})
+		delete(r.s.Tools, id)
 	}
 	pids := make([]string, 0, len(r.s.Pending))
 	for id := range r.s.Pending {

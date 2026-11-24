@@ -41,8 +41,9 @@ type Adapter struct {
 	handshakeTimeout time.Duration
 
 	mu sync.Mutex
-	// noThinkingDisplay remembers launchers whose CLI rejected --thinking-display.
-	noThinkingDisplay map[string]bool
+	// noThinkingDisplay remembers launchers whose CLI rejected --thinking-display, with
+	// the CLI version that did ("" until a launch without the flag reports it).
+	noThinkingDisplay map[string]string
 }
 
 // New returns an Adapter with production defaults.
@@ -56,7 +57,7 @@ func NewWithOptions(o Options) *Adapter {
 	if o.HandshakeTimeout <= 0 {
 		o.HandshakeTimeout = 60 * time.Second
 	}
-	return &Adapter{newID: o.NewID, handshakeTimeout: o.HandshakeTimeout, noThinkingDisplay: map[string]bool{}}
+	return &Adapter{newID: o.NewID, handshakeTimeout: o.HandshakeTimeout, noThinkingDisplay: map[string]string{}}
 }
 
 func randomUUID() string {
@@ -265,6 +266,9 @@ func buildArgs(base []string, req runtime.OpenReq, p launchPlan, thinking bool) 
 var ErrHandshake = errors.New("claude: handshake failed")
 
 func (ad *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	if req.Options.CollaborationMode != "" {
+		return nil, runtime.ErrUnsupported // Claude's plan mode is a permission mode
+	}
 	p, err := ad.plan(host, req)
 	if err != nil {
 		return nil, err
@@ -272,15 +276,28 @@ func (ad *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.Open
 	base := launcherArgv(req.Launcher)
 	key := strings.Join(base, "\x00")
 	ad.mu.Lock()
-	thinking := !ad.noThinkingDisplay[key]
+	offFor, off := ad.noThinkingDisplay[key]
 	ad.mu.Unlock()
-	r, err := ad.launch(ctx, host, req, p, base, thinking)
-	if err != nil && thinking && strings.Contains(err.Error(), "--thinking-display") {
-		// Version guard: a CLI that no longer knows the flag gets started without it.
+	r, err := ad.launch(ctx, host, req, p, base, !off)
+	if err != nil && !off && strings.Contains(err.Error(), "--thinking-display") {
+		// Version guard: a CLI that no longer knows the flag gets started without it. The
+		// first process has exited (launch waits for it), so the holder can be reused.
 		ad.mu.Lock()
-		ad.noThinkingDisplay[key] = true
+		ad.noThinkingDisplay[key] = ""
 		ad.mu.Unlock()
+		off, offFor = true, ""
 		r, err = ad.launch(ctx, host, req, p, base, false)
+	}
+	if err == nil && off {
+		v := r.(*runner).version()
+		ad.mu.Lock()
+		switch {
+		case offFor == "":
+			ad.noThinkingDisplay[key] = v
+		case v != "" && v != offFor:
+			delete(ad.noThinkingDisplay, key) // upgraded: try the flag again next time
+		}
+		ad.mu.Unlock()
 	}
 	return r, err
 }
@@ -320,6 +337,7 @@ func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.Op
 		case <-r.exited:
 		default:
 			_ = sp.Transport.Terminate(context.Background(), true)
+			waitClosed(context.Background(), r.exited, closeWait)
 		}
 		r.mu.Lock()
 		tail := strings.TrimSpace(string(r.stderr))
@@ -372,6 +390,9 @@ func (ad *Adapter) Attach(ctx context.Context, host runtime.Host, tr runtime.Tra
 	if s.Ref.NativeID == "" {
 		s.Ref = state.Ref
 	}
+	// Requests sent after this checkpoint may still be answered in replayed frames; new
+	// requests skip past their ids so a stale answer never matches a new request.
+	s.ReqSeq += 1000
 	r := newRunner(ad, host, tr, state.HolderID, state, s)
 	// Cards still waiting are shown again before any replayed frame can close them; there
 	// are only ever a few, so the event buffer holds them until the caller reads.

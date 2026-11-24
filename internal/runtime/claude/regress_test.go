@@ -499,7 +499,9 @@ func TestAttachKeepsOpenCard(t *testing.T) {
 	tr := runtimetest.NewReplayTransport(without(load(t, "permission_bash.jsonl"), isUserWrite)...)
 	ad, host, r := openOn(t, tr, defaultReq())
 	op := find[runtime.InteractionOpenedEvent](until[runtime.InteractionOpenedEvent](t, ctx, r, nil))[0]
-	st := r.State()
+	// Restart from the checkpoint that follows the card, as runtimeenv would.
+	cps := find[runtime.CheckpointEvent](until[runtime.CheckpointEvent](t, ctx, r, nil))
+	st := cps[len(cps)-1].State
 	if st.ActiveTurnID == "" || st.LastSeq == 0 {
 		t.Fatalf("state %+v", st)
 	}

@@ -19,6 +19,7 @@
 | 家目录、临时目录 | `/home/me`、`/tmp/claude-1000/` |
 | 网关和私有模型名 | `Gateway`，非 Claude 模型从列表里删掉 |
 | 个人技能、命令、agent | 删掉 |
+| 记录里的 `attachment` 条目（CLAUDE.md、技能清单、提示词快照） | 只留 `uuid`、`parentUuid` 和类型，内容删掉；回退、分叉沿 `parentUuid` 链找位置，链不能断 |
 
 测试里的 id 源（`seqIDs`）和请求编号按同样的顺序生成，所以回放时写出的 id 和录音对得上。
 另外，`input_json_delta` 碎片合并成了一条，免得路径被拆开后漏过替换。

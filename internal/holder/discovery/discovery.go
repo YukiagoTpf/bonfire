@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,17 +34,19 @@ type StartConfig struct {
 }
 
 type Metadata struct {
-	HolderID        string      `json:"holder_id"`
-	PID             int         `json:"pid"`
-	AgentPID        int         `json:"agent_pid"`
-	Socket          string      `json:"socket"`
-	HolderVersion   string      `json:"holder_version"`
-	ProtocolVersion int         `json:"protocol_version"`
-	StartedAt       time.Time   `json:"started_at"`
-	EndedAt         time.Time   `json:"ended_at,omitempty"`
-	Status          Status      `json:"status"`
-	Error           string      `json:"error,omitempty"`
-	Config          StartConfig `json:"config"`
+	HolderID         string      `json:"holder_id"`
+	PID              int         `json:"pid"`
+	AgentPID         int         `json:"agent_pid"`
+	Socket           string      `json:"socket"`
+	HolderVersion    string      `json:"holder_version"`
+	ProtocolVersion  int         `json:"protocol_version"`
+	StartedAt        time.Time   `json:"started_at"`
+	ProcessStartedAt time.Time   `json:"process_started_at,omitempty"`
+	Executable       string      `json:"executable,omitempty"`
+	EndedAt          time.Time   `json:"ended_at,omitempty"`
+	Status           Status      `json:"status"`
+	Error            string      `json:"error,omitempty"`
+	Config           StartConfig `json:"config"`
 }
 
 type Entry struct {
@@ -131,7 +134,7 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 			issues = append(issues, ScanIssue{SessionDir: sessionDir, Err: err})
 			continue
 		}
-		if metadata.Status == StatusRunning && !processAlive(metadata.PID) {
+		if metadata.Status == StatusRunning && !HolderAlive(metadata) {
 			metadata.Status = StatusTerminated
 			metadata.PID = 0
 			metadata.AgentPID = 0
@@ -147,4 +150,19 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 		return entries[i].Metadata.HolderID < entries[j].Metadata.HolderID
 	})
 	return entries, issues, nil
+}
+
+// HolderAlive verifies the process identity and the local socket. Checking
+// both prevents a recycled PID from hiding a dead holder whose spool can be
+// replayed offline.
+func HolderAlive(metadata Metadata) bool {
+	if metadata.Status != StatusRunning || !processMatches(metadata.PID, metadata.ProcessStartedAt) {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", metadata.Socket, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }

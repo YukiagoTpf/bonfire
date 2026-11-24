@@ -87,18 +87,26 @@ type updateRig struct {
 func newUpdateRig(t *testing.T, goos string) *updateRig {
 	t.Helper()
 	t.Cleanup(func() { updated.Store(false) })
-	f := &fakeReleases{build: 11, builds: map[string][]byte{dist.Platform(goos, "amd64"): []byte("new bonfire")}, key: disttest.Key(t)}
+	f := &fakeReleases{build: 11, builds: map[string][]byte{
+		dist.Platform(goos, "amd64"):       []byte("new bonfire"),
+		dist.HolderPlatform(goos, "amd64"): []byte("new holder"),
+	}, key: disttest.Key(t)}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	dir := t.TempDir()
+	home := t.TempDir()
+	dir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	exe := filepath.Join(dir, "bonfire")
 	os.WriteFile(exe, []byte("old bonfire"), 0o755)
 	r := &updateRig{hub: f, exe: exe, stopped: make(chan struct{})}
 	r.u = &Updater{
 		creds: &Credentials{HubURL: srv.URL, Token: "tok"}, log: slog.New(slog.DiscardHandler), http: srv.Client(),
 		goos: goos, goarch: "amd64", build: 10, exe: exe,
-		tryRun: func(context.Context, string) error { return nil },
-		stop:   func() { close(r.stopped) },
+		tryRun:    func(context.Context, string) error { return nil },
+		tryHolder: func(context.Context, string) error { return nil },
+		stop:      func() { close(r.stopped) },
 	}
 	return r
 }
@@ -117,6 +125,13 @@ func TestUpdateReplacesTheProgram(t *testing.T) {
 	}
 	if r.program(t) != "new bonfire" {
 		t.Fatalf("program is %q", r.program(t))
+	}
+	holderName := "bonfire-holder-1"
+	if r.u.goos == "windows" {
+		holderName += ".exe"
+	}
+	if data, err := os.ReadFile(filepath.Join(filepath.Dir(r.exe), holderName)); err != nil || string(data) != "new holder" {
+		t.Fatalf("installed holder %q: %v", data, err)
 	}
 	if b, _ := os.ReadFile(r.exe + ".old"); string(b) != "old bonfire" {
 		t.Fatalf("old program kept as %q", b)
@@ -180,7 +195,10 @@ func TestUpdateTakesSignedBuildsOnly(t *testing.T) {
 	// Signed sums that list another program than the one the hub gives.
 	r := newUpdateRig(t, "linux")
 	r.hub.sign = func(sums, sig []byte) ([]byte, []byte) {
-		return disttest.Signed(r.hub.key, map[string][]byte{"bonfire-linux-amd64": []byte("the signed one")})
+		return disttest.Signed(r.hub.key, map[string][]byte{
+			"bonfire-linux-amd64": []byte("the signed one"),
+			"holder-linux-amd64":  r.hub.builds[dist.HolderPlatform("linux", "amd64")],
+		})
 	}
 	if _, err := r.u.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "not the file the signed SHA256SUMS lists") {
 		t.Fatalf("another program: %v", err)
@@ -218,12 +236,22 @@ func TestUpdateLeavesAloneWhenItShould(t *testing.T) {
 func TestUpdateOnWindowsBringsTheLinuxBuild(t *testing.T) {
 	r := newUpdateRig(t, "windows")
 	r.hub.builds[dist.Platform("linux", "amd64")] = []byte("new linux bonfire")
+	r.hub.builds[dist.HolderPlatform("linux", "amd64")] = []byte("new linux holder")
+	r.u.tryHolder = func(_ context.Context, path string) error {
+		if strings.Contains(path, "holder-linux") {
+			return errors.New("a Windows daemon cannot execute a Linux holder")
+		}
+		return nil
+	}
 	if _, err := r.u.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	linux := filepath.Join(filepath.Dir(r.exe), "bonfire-linux")
 	if b, _ := os.ReadFile(linux); string(b) != "new linux bonfire" {
 		t.Fatalf("Linux build %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.exe), "holder-linux")); string(b) != "new linux holder" {
+		t.Fatalf("Linux holder %q", b)
 	}
 	if r.program(t) != "new bonfire" {
 		t.Fatalf("program is %q", r.program(t))
@@ -239,6 +267,42 @@ func TestUpdateOnWindowsBringsTheLinuxBuild(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(linux); string(b) != "old linux bonfire" {
 		t.Fatalf("Linux build replaced with %q", b)
+	}
+}
+
+func TestUpdateContinuesWhenHubHasNoHolder(t *testing.T) {
+	r := newUpdateRig(t, "linux")
+	delete(r.hub.builds, dist.HolderPlatform("linux", "amd64"))
+	var logs bytes.Buffer
+	r.u.log = slog.New(slog.NewTextHandler(&logs, nil))
+	r.u.build = 11
+	for range 2 {
+		if _, err := r.u.Check(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.u.build = 10
+	if _, err := r.u.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.program(t) != "new bonfire" || strings.Count(logs.String(), "hub has no holder build") != 1 {
+		t.Fatalf("program=%q logs=%q", r.program(t), logs.String())
+	}
+}
+
+func TestUpdateInstallsHolderWhenBonfireIsCurrent(t *testing.T) {
+	r := newUpdateRig(t, "linux")
+	r.u.build = r.hub.build
+	msg, err := r.u.Check(context.Background())
+	if err != nil || !strings.Contains(msg, "up to date") {
+		t.Fatalf("check = %q, %v", msg, err)
+	}
+	path := filepath.Join(filepath.Dir(r.exe), "bonfire-holder-1")
+	if data, err := os.ReadFile(path); err != nil || string(data) != "new holder" {
+		t.Fatalf("installed holder %q: %v", data, err)
+	}
+	if r.program(t) != "old bonfire" || Updated() {
+		t.Fatal("the current bonfire was replaced")
 	}
 }
 

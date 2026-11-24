@@ -19,6 +19,8 @@ import (
 	"syscall"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
+	holderprotocol "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 )
 
 func envCmd(args []string) error {
@@ -44,7 +46,8 @@ func envCmd(args []string) error {
 }
 
 const wslUsage = `usage:
-  bonfire wsl install [-bin <linux bonfire>] <distro>   copy bonfire into a WSL distribution and follow it
+  bonfire wsl install [-bin <linux bonfire>] [-holder-bin <linux holder>] <distro>
+                                                        copy bonfire and its holder into WSL and follow it
   bonfire wsl remove <distro>                           stop following it
   bonfire wsl list`
 
@@ -90,6 +93,7 @@ func wslCmd(args []string) error {
 func wslInstall(home string, args []string) error {
 	fs := flag.NewFlagSet("wsl install", flag.ContinueOnError)
 	bin := fs.String("bin", "", "the Linux build of bonfire (default: bonfire-linux or bonfire-linux-amd64 next to this program)")
+	holderBin := fs.String("holder-bin", "", "the Linux bonfire-holder build (default: holder-linux or holder-linux-amd64 next to bonfire)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -122,7 +126,33 @@ func wslInstall(home string, args []string) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("copy into %s: %v: %s", distro, err, bytes.TrimSpace(out))
 	}
-	check := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-lc", "$HOME/.bonfire/bin/bonfire version; command -v herdr || echo 'no herdr'")
+	if *holderBin == "" {
+		*holderBin = holderbin.FindLinuxBeside(*bin)
+	}
+	holderInstalled := false
+	if *holderBin != "" {
+		holderFile, err := os.Open(*holderBin)
+		if err != nil {
+			return err
+		}
+		holderCmd := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-c", daemon.WSLHolderInstallScript())
+		holderCmd.Env = cmd.Env
+		holderCmd.Stdin = holderFile
+		out, copyErr := holderCmd.CombinedOutput()
+		holderFile.Close()
+		if copyErr != nil {
+			return fmt.Errorf("copy holder into %s: %v: %s", distro, copyErr, bytes.TrimSpace(out))
+		}
+		holderInstalled = true
+	} else {
+		fmt.Println("Note: no Linux bonfire-holder build was found beside bonfire; a later automatic update can install it.")
+	}
+	checkScript := "$HOME/.bonfire/bin/bonfire version"
+	if holderInstalled {
+		checkScript += fmt.Sprintf("; $HOME/.bonfire/bin/bonfire-holder-%d -version", holderprotocol.Version)
+	}
+	checkScript += "; command -v herdr || echo 'no herdr'"
+	check := exec.Command("wsl.exe", "-d", distro, "-e", "sh", "-lc", checkScript)
 	check.Env = cmd.Env
 	out, err := check.CombinedOutput()
 	if err != nil {

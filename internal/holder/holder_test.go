@@ -117,12 +117,15 @@ func TestHolderHelperAgent(t *testing.T) {
 		time.Sleep(30 * time.Second)
 	case "child-wait-file":
 		stopFile := os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE")
-		for stopFile != "" {
+		deadline := time.Now().Add(10 * time.Second)
+		for stopFile != "" && time.Now().Before(deadline) {
 			if _, err := os.Stat(stopFile); err == nil {
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		fmt.Fprintln(os.Stderr, "timed out waiting for child stop file")
+		os.Exit(2)
 	case "close-stdin":
 		_ = os.Stdin.Close()
 		fmt.Fprintln(os.Stdout, "stdin-closed")
@@ -224,6 +227,24 @@ func TestNewConnectionReplacesOldConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiveAllAndAck(t, third)
+	waitHolder(t, h)
+}
+
+func TestLivenessProbeDoesNotReplaceAttachedClient(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	transport := connect(t, h, 0, "")
+	if !discovery.HolderAlive(h.metadata) {
+		t.Fatal("running holder failed its liveness probe")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := transport.Write(ctx, []byte("still attached")); err != nil {
+		t.Fatalf("liveness probe detached the client: %v", err)
+	}
+	if err := transport.Terminate(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	receiveAllAndAck(t, transport)
 	waitHolder(t, h)
 }
 
@@ -507,15 +528,9 @@ func TestInputAfterCloseStdinReportsError(t *testing.T) {
 	if err := transport.CloseStdin(); err != nil {
 		t.Fatal(err)
 	}
-	if err := transport.Write(context.Background(), []byte("too late")); err != nil {
-		t.Fatal(err)
-	}
-	frame := receiveFrame(t, transport, 5*time.Second)
-	if frame.Stream != client.StreamStderr || !bytes.Contains(frame.Data, []byte("stdin is closing or closed")) {
-		t.Fatalf("closed stdin frame: %+v", frame)
-	}
-	if err := transport.Ack(frame.Seq); err != nil {
-		t.Fatal(err)
+	var writeErr *client.WriteError
+	if err := transport.Write(context.Background(), []byte("too late")); !errors.As(err, &writeErr) || writeErr.Kind != "stdin_closed" {
+		t.Fatalf("closed stdin write error: %v", err)
 	}
 	if err := transport.Terminate(context.Background(), true); err != nil {
 		t.Fatal(err)
@@ -528,18 +543,19 @@ func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
 	const queueBytes = 1 << 20
 	h := startHolder(t, holderOptions{mode: "ignore-stdin", inputQueueBytes: queueBytes, pipeDrainTimeout: 200 * time.Millisecond})
 	transport := connect(t, h, 0, "")
-	if err := transport.Write(context.Background(), make([]byte, queueBytes)); err != nil {
+	if err := transport.Write(context.Background(), make([]byte, queueBytes-64)); err != nil {
 		t.Fatal(err)
 	}
-	if err := transport.Write(context.Background(), []byte("overflow")); err != nil {
-		t.Fatal(err)
+	var first *client.WriteError
+	if err := transport.Write(context.Background(), []byte("overflow")); !errors.As(err, &first) || first.Kind != "input_queue_overflow" {
+		t.Fatalf("overflow write error: %v", err)
 	}
-	frame := receiveFrame(t, transport, 5*time.Second)
-	if frame.Stream != client.StreamStderr || !bytes.Contains(frame.Data, []byte("input queue is full")) {
-		t.Fatalf("overflow frame: %+v", frame)
+	var second *client.WriteError
+	if err := transport.Write(context.Background(), []byte("must stay rejected")); !errors.As(err, &second) || second.Kind != "input_queue_overflow" {
+		t.Fatalf("sticky overflow write error: %v", err)
 	}
-	if err := transport.Ack(frame.Seq); err != nil {
-		t.Fatal(err)
+	if first.WriteID == 0 || second.WriteID == 0 || first.WriteID == second.WriteID {
+		t.Fatalf("write IDs were not correlated: first=%+v second=%+v", first, second)
 	}
 	if err := transport.Terminate(context.Background(), true); err != nil {
 		t.Fatal(err)
@@ -641,7 +657,7 @@ func TestProtocolMajorMismatchIsRejected(t *testing.T) {
 		t.Fatalf("incompatible protocol remained connected: %+v", record)
 	}
 	transport := connect(t, h, 0, "")
-	for _, want := range []string{"ack", "input", "close_stdin", "terminate"} {
+	for _, want := range []string{"ack", "input", "input_result", "close_stdin", "terminate"} {
 		if !containsString(transport.Capabilities(), want) {
 			t.Fatalf("client capabilities %v do not contain %q", transport.Capabilities(), want)
 		}
@@ -664,7 +680,7 @@ func TestGreetingAdvertisesCapabilities(t *testing.T) {
 	if err := json.NewDecoder(conn).Decode(&greeting); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ack", "input", "close_stdin", "terminate"} {
+	for _, want := range []string{"ack", "input", "input_result", "close_stdin", "terminate"} {
 		if !containsString(greeting.Capabilities, want) {
 			t.Fatalf("capabilities %v do not contain %q", greeting.Capabilities, want)
 		}

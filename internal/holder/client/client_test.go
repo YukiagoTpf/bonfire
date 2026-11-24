@@ -46,4 +46,12 @@ func TestReadCompletedReplaysRetainedSpool(t *testing.T) {
 	if err != nil || len(frames) != 2 || frames[1].Stream != StreamExit {
 		t.Fatalf("terminated frames: %+v, %v", frames, err)
 	}
+	entry.Metadata = discovery.Metadata{
+		HolderID: "holder", Status: discovery.StatusRunning, PID: 1 << 30,
+		Socket: filepath.Join(sessionDir, "missing.sock"),
+	}
+	frames, err = ReadCompleted(entry, 0)
+	if err != nil || len(frames) != 2 {
+		t.Fatalf("confirmed-dead running frames: %+v, %v", frames, err)
+	}
 }

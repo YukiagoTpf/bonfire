@@ -24,6 +24,8 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/dist"
+	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
+	holderprotocol "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 	"github.com/YukiagoTpf/bonfire/internal/version"
@@ -75,7 +77,7 @@ func checkSigned(platform string, rel *release) error {
 	return nil
 }
 
-// Updater replaces the installed bonfire with a newer build from the hub.
+// Updater keeps the installed bonfire and its holder builds current from the hub.
 type Updater struct {
 	creds  *Credentials
 	log    *slog.Logger
@@ -88,17 +90,20 @@ type Updater struct {
 	exe string
 	// tryRun checks that a downloaded build starts.
 	tryRun func(ctx context.Context, path string) error
+	// tryHolder checks the holder's protocol before installation.
+	tryHolder func(ctx context.Context, path string) error
 	// stop ends the daemon, after which the new build starts.
 	stop func()
 
-	mu sync.Mutex
+	mu                sync.Mutex
+	missingHolderOnce sync.Once
 }
 
 // NewUpdater updates the program at home/bin when this process runs it.
 func NewUpdater(creds *Credentials, home string, stop func(), log *slog.Logger) *Updater {
 	u := &Updater{
 		creds: creds, log: log, http: certpin.Client(creds.Pin), goos: runtime.GOOS, goarch: runtime.GOARCH,
-		build: version.BuildNumber(), tryRun: tryRun, stop: stop,
+		build: version.BuildNumber(), tryRun: tryRun, tryHolder: tryRunHolder, stop: stop,
 	}
 	name := "bonfire"
 	if runtime.GOOS == "windows" {
@@ -191,6 +196,15 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	dir := filepath.Dir(u.exe)
+	if err := u.fetchAndInstallHolder(ctx, dir, u.goos, u.goarch); err != nil {
+		return "", err
+	}
+	if u.goos == "windows" {
+		if err := u.fetchLinuxHolder(ctx, dir); err != nil {
+			u.log.Warn("no Linux holder build for WSL with this update", "err", err)
+		}
+	}
 	if rel == nil || rel.Build <= u.build {
 		return fmt.Sprintf("up to date (build %d)", u.build), nil
 	}
@@ -198,7 +212,6 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	if u.goos == "windows" {
 		ext = ".exe"
 	}
-	dir := filepath.Dir(u.exe)
 	next := filepath.Join(dir, "bonfire.new"+ext)
 	defer os.Remove(next)
 	if err := u.fetch(ctx, platform, rel, next); err != nil {
@@ -236,6 +249,51 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	}
 	go u.stop()
 	return fmt.Sprintf("updated to build %d (%s); restarting", rel.Build, rel.Version), nil
+}
+
+func (u *Updater) fetchAndInstallHolder(ctx context.Context, dir, goos, goarch string) error {
+	platform := dist.HolderPlatform(goos, goarch)
+	rel, err := u.latest(ctx, platform)
+	if err != nil {
+		return err
+	}
+	if rel == nil {
+		u.missingHolderOnce.Do(func() {
+			u.log.Info("hub has no holder build; continuing without it", "platform", platform)
+		})
+		return nil
+	}
+	installed := holderbin.InstalledPath(filepath.Dir(dir), holderprotocol.Version, goos)
+	if sum, sumErr := dist.FileSHA256(installed); sumErr == nil && strings.EqualFold(sum, rel.SHA256) {
+		if err := holderbin.Cleanup(filepath.Dir(dir), holderprotocol.Version, goos); err != nil {
+			u.log.Warn("obsolete holder cleanup postponed", "err", err)
+		}
+		return nil
+	}
+	ext := ""
+	if goos == "windows" {
+		ext = ".exe"
+	}
+	tmp := filepath.Join(dir, "holder.new"+ext)
+	defer os.Remove(tmp)
+	if err := u.fetch(ctx, platform, rel, tmp); err != nil {
+		return err
+	}
+	check := u.tryHolder
+	if check == nil {
+		check = tryRunHolder
+	}
+	if err := check(ctx, tmp); err != nil {
+		return fmt.Errorf("holder build %d does not run here: %w", rel.Build, err)
+	}
+	home := filepath.Dir(dir)
+	if _, err := holderbin.Install(home, tmp, holderprotocol.Version, goos); err != nil {
+		return err
+	}
+	if err := holderbin.Cleanup(home, holderprotocol.Version, goos); err != nil {
+		u.log.Warn("obsolete holder cleanup postponed", "err", err)
+	}
+	return nil
 }
 
 func (u *Updater) get(ctx context.Context, path string) (*http.Response, error) {
@@ -323,6 +381,27 @@ func (u *Updater) fetchLinux(ctx context.Context, dir string) error {
 	return os.Rename(tmp, filepath.Join(dir, "bonfire-linux"))
 }
 
+func (u *Updater) fetchLinuxHolder(ctx context.Context, dir string) error {
+	platform := dist.HolderPlatform("linux", "amd64")
+	rel, err := u.latest(ctx, platform)
+	if err != nil || rel == nil {
+		return err
+	}
+	destination := filepath.Join(dir, "holder-linux")
+	if sum, sumErr := dist.FileSHA256(destination); sumErr == nil && strings.EqualFold(sum, rel.SHA256) {
+		return nil
+	}
+	tmp := filepath.Join(dir, "holder-linux.new")
+	defer os.Remove(tmp)
+	if err := u.fetch(ctx, platform, rel, tmp); err != nil {
+		return err
+	}
+	if err := os.Remove(destination); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Rename(tmp, destination)
+}
+
 // UpdateResponse answers `bonfire update` on the daemon socket.
 type UpdateResponse struct {
 	Message string `json:"message,omitempty"`
@@ -364,6 +443,22 @@ func tryRun(ctx context.Context, path string) error {
 		return err
 	}
 	if !strings.HasPrefix(string(out), "bonfire ") {
+		return fmt.Errorf("it says %q", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func tryRunHolder(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-version")
+	sysproc.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	want := fmt.Sprintf("protocol %d", holderprotocol.Version)
+	if !strings.HasPrefix(string(out), "bonfire-holder ") || !strings.Contains(string(out), want) {
 		return fmt.Errorf("it says %q", strings.TrimSpace(string(out)))
 	}
 	return nil

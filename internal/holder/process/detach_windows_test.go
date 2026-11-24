@@ -68,6 +68,14 @@ func TestBreakawayRetryWorker(t *testing.T) {
 }
 
 func TestStartDetachedRetriesWhenBreakawayIsDenied(t *testing.T) {
+	if os.Getenv("GO_WANT_BONFIRE_RESTRICTIVE_JOB") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestStartDetachedRetriesWhenBreakawayIsDenied$", "-test.v")
+		cmd.Env = append(os.Environ(), "GO_WANT_BONFIRE_RESTRICTIVE_JOB=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("restrictive-job subprocess: %v\n%s", err, out)
+		}
+		return
+	}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		t.Fatal(err)

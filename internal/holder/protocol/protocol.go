@@ -16,7 +16,16 @@ const (
 func Compatible(version int) bool { return version == Version }
 
 func SupportedCapabilities() []string {
-	return []string{"ack", "input", "close_stdin", "terminate"}
+	return []string{"ack", "input", "input_result", "close_stdin", "terminate"}
+}
+
+func HasCapability(capabilities []string, capability string) bool {
+	for _, candidate := range capabilities {
+		if candidate == capability {
+			return true
+		}
+	}
+	return false
 }
 
 type Greeting struct {
@@ -31,13 +40,27 @@ type Greeting struct {
 }
 
 type ClientMessage struct {
-	Type            string `json:"type"`
-	ProtocolVersion int    `json:"protocol_version,omitempty"`
-	LastSeq         uint64 `json:"last_seq,omitempty"`
-	Seq             uint64 `json:"seq,omitempty"`
-	Data            []byte `json:"data,omitempty"`
-	Force           bool   `json:"force,omitempty"`
-	GraceMillis     int64  `json:"grace_ms,omitempty"`
+	Type            string   `json:"type"`
+	ProtocolVersion int      `json:"protocol_version,omitempty"`
+	LastSeq         uint64   `json:"last_seq,omitempty"`
+	Seq             uint64   `json:"seq,omitempty"`
+	Data            []byte   `json:"data,omitempty"`
+	Force           bool     `json:"force,omitempty"`
+	GraceMillis     int64    `json:"grace_ms,omitempty"`
+	WriteID         uint64   `json:"write_id,omitempty"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+}
+
+type WriteAccepted struct {
+	Type    string `json:"type"`
+	WriteID uint64 `json:"write_id"`
+}
+
+type HolderError struct {
+	Type    string `json:"type"`
+	Kind    string `json:"kind"`
+	WriteID uint64 `json:"write_id,omitempty"`
+	Message string `json:"message"`
 }
 
 type Record struct {

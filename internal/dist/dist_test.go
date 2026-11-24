@@ -19,11 +19,12 @@ func TestRead(t *testing.T) {
 	key := disttest.Key(t)
 	dir := t.TempDir()
 	disttest.WriteDist(t, dir, key, 140, map[string][]byte{
-		"bonfire-darwin-arm64":        []byte("mac"),
-		"bonfire-holder-darwin-arm64": []byte("holder"),
-		"bonfire-windows-amd64.exe":   []byte("win"),
-		"firelink-linux-amd64":        []byte("hub"),
-		"firelink-linux-arm64":        []byte("arm hub"),
+		"bonfire-darwin-arm64":      []byte("mac"),
+		"holder-darwin-arm64":       []byte("holder"),
+		"bonfire-windows-amd64.exe": []byte("win"),
+		"holder-windows-amd64.exe":  []byte("win holder"),
+		"firelink-linux-amd64":      []byte("hub"),
+		"firelink-linux-arm64":      []byte("arm hub"),
 	})
 
 	m, builds, err := dist.Read(dir)
@@ -40,6 +41,10 @@ func TestRead(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"bonfire-darwin-arm64", "bonfire-windows-amd64"}) {
 		t.Fatalf("builds %v", got)
+	}
+	d, err := dist.Open(dir, false)
+	if err != nil || len(d.Holders) != 2 {
+		t.Fatalf("holders %+v: %v", d, err)
 	}
 
 	// The hub for the other architecture is not needed to publish.
@@ -63,6 +68,60 @@ func TestRead(t *testing.T) {
 	if _, _, err := dist.Read(dir); err == nil || !strings.Contains(err.Error(), "bonfire-darwin-arm64 is missing") {
 		t.Fatalf("a missing file: %v", err)
 	}
+}
+
+// TestNewHolderNamesRemainCompatibleWithMainDistOpen keeps the relevant
+// classification and required-file logic from main's dist.Open. An old
+// firelink must ignore holder files instead of treating them as daemon
+// platforms.
+func TestNewHolderNamesRemainCompatibleWithMainDistOpen(t *testing.T) {
+	dir := t.TempDir()
+	disttest.WriteDist(t, dir, disttest.Key(t), 9, map[string][]byte{
+		"bonfire-linux-amd64": []byte("daemon"),
+		"holder-linux-amd64":  []byte("holder"),
+	})
+	if err := legacyMainOpen(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func legacyMainOpen(dir string) error {
+	sums, err := os.ReadFile(filepath.Join(dir, dist.SumsFile))
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(filepath.Join(dir, dist.SigFile))
+	if err != nil {
+		return err
+	}
+	if err := dist.VerifySums(sums, sig); err != nil {
+		return err
+	}
+	all, err := dist.ParseSums(sums)
+	if err != nil {
+		return err
+	}
+	builds := 0
+	for name, want := range all {
+		got, fileErr := dist.FileSHA256(filepath.Join(dir, name))
+		if fileErr != nil {
+			if name == "dist.json" || strings.HasPrefix(name, "bonfire-") {
+				return fileErr
+			}
+			continue
+		}
+		if got != want {
+			return fmt.Errorf("%s does not match SHA256SUMS", name)
+		}
+		platform, exe := strings.CutSuffix(name, ".exe")
+		if strings.HasPrefix(platform, "bonfire-") && (!exe || strings.HasSuffix(platform, "-windows-amd64")) {
+			builds++
+		}
+	}
+	if builds == 0 {
+		return errors.New("no bonfire builds")
+	}
+	return nil
 }
 
 func TestReadChecksTheSignature(t *testing.T) {
@@ -201,12 +260,23 @@ func TestSign(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	disttest.WriteDist(t, dir, nil, 3, map[string][]byte{"bonfire-linux-arm64": []byte("arm"), "firelink-linux-arm64": []byte("hub")})
+	disttest.WriteDist(t, dir, nil, 3, map[string][]byte{
+		"bonfire-linux-arm64":  []byte("arm"),
+		"holder-linux-arm64":   []byte("holder"),
+		"firelink-linux-arm64": []byte("hub"),
+	})
 	if err := dist.Sign(dir, back); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := dist.Read(dir); err != nil {
 		t.Fatalf("read after signing: %v", err)
+	}
+	os.Remove(filepath.Join(dir, "holder-linux-arm64"))
+	if err := dist.Sign(dir, back); err == nil || !strings.Contains(err.Error(), "holder-linux-arm64 is missing") {
+		t.Fatalf("signed with a holder missing: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "holder-linux-arm64"), []byte("holder"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	// Signing checks every file first, the hub's too.
 	os.Remove(filepath.Join(dir, "firelink-linux-arm64"))

@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
+	holderprotocol "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 )
 
 const (
@@ -96,14 +98,13 @@ func installBinary(home string) (string, error) {
 		name = "bonfire.exe"
 	}
 	dst := filepath.Join(home, "bin", name)
-	if same, _ := filepath.EvalSymlinks(dst); same == self {
-		return dst, nil
-	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
-	if err := copyInto(self, dst); err != nil {
-		return "", err
+	if same, _ := filepath.EvalSymlinks(dst); same != self {
+		if err := copyInto(self, dst); err != nil {
+			return "", err
+		}
 	}
 	// The Linux build beside it, for WSL: kept with the program, which
 	// copies it into the distributions (docs/architecture.md §14.2).
@@ -113,8 +114,27 @@ func installBinary(home string) (string, error) {
 				return "", err
 			}
 		}
+		if linuxHolder := holderbin.FindLinuxBeside(self); linuxHolder != "" {
+			if err := copyInto(linuxHolder, filepath.Join(home, "bin", "holder-linux")); err != nil {
+				return "", err
+			}
+		}
+	}
+	if err := installHolderBeside(home, self, runtime.GOOS, runtime.GOARCH); err != nil {
+		return "", err
 	}
 	return dst, nil
+}
+
+func installHolderBeside(home, executable, goos, goarch string) error {
+	source := holderbin.FindBeside(executable, holderprotocol.Version, goos, goarch)
+	if source == "" {
+		return nil
+	}
+	if _, err := holderbin.Install(home, source, holderprotocol.Version, goos); err != nil {
+		return err
+	}
+	return holderbin.Cleanup(home, holderprotocol.Version, goos)
 }
 
 // linuxBeside finds the Linux build next to a Windows program, as `make

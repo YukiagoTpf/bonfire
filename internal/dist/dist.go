@@ -1,6 +1,6 @@
-// Package dist reads what `make dist` builds: bonfire for every system,
-// with dist.json and SHA256SUMS, to publish on a hub that machines update
-// themselves from (docs/architecture.md §14.2), and signs and checks it
+// Package dist reads what `make dist` builds: bonfire and holder for every
+// system, with dist.json and SHA256SUMS, to publish on a hub that machines
+// update themselves from (docs/architecture.md §14.2), and signs and checks it
 // (sign.go).
 package dist
 
@@ -25,9 +25,9 @@ type Manifest struct {
 	Commit  string `json:"commit"`
 }
 
-// Build is one platform's bonfire in a dist directory.
+// Build is one platform package in a dist directory.
 type Build struct {
-	// As the hub names it: "bonfire-<os>-<arch>".
+	// As the hub names it: "bonfire-<os>-<arch>" or "holder-<os>-<arch>".
 	Platform string
 	Path     string
 }
@@ -35,10 +35,16 @@ type Build struct {
 // Platform is how the hub names bonfire built for an os and arch.
 func Platform(goos, goarch string) string { return "bonfire-" + goos + "-" + goarch }
 
+// HolderPlatform is how the hub names bonfire-holder built for an os and arch.
+// It deliberately does not start with "bonfire-", so old firelink releases do
+// not mistake it for a daemon platform.
+func HolderPlatform(goos, goarch string) string { return "holder-" + goos + "-" + goarch }
+
 // Dir is a dist directory, checked.
 type Dir struct {
 	Manifest Manifest
 	Builds   []Build
+	Holders  []Build
 	// Sums is SHA256SUMS as it is; Sig its signature, nil when the
 	// directory is unsigned (Open with allowUnsigned).
 	Sums []byte
@@ -57,8 +63,8 @@ func Read(dir string) (*Manifest, []Build, error) {
 
 // Open checks a dist directory: SHA256SUMS.sig against the release keys
 // this build trusts (docs/deploy.md §8), then the files SHA256SUMS lists.
-// dist.json and every bonfire build it lists must be there; the rest (the
-// hub for each architecture, its unit and config example) are checked
+// dist.json and every bonfire and holder build it lists must be there; the rest
+// (the hub for each architecture, its unit and config example) are checked
 // when they are. With allowUnsigned, a missing or bad signature leaves
 // Sig nil instead of failing: for development only.
 func Open(dir string, allowUnsigned bool) (*Dir, error) {
@@ -95,6 +101,8 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 		p, ok := strings.CutSuffix(name, ".exe")
 		if strings.HasPrefix(p, "bonfire-") && !strings.HasPrefix(p, "bonfire-holder-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
 			d.Builds = append(d.Builds, Build{Platform: p, Path: filepath.Join(dir, name)})
+		} else if strings.HasPrefix(p, "holder-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
+			d.Holders = append(d.Holders, Build{Platform: p, Path: filepath.Join(dir, name)})
 		}
 	}
 	if len(d.Builds) == 0 {
@@ -104,7 +112,7 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 }
 
 // checkFiles parses SHA256SUMS and checks the files it lists against it.
-// Unless every file must be there, only dist.json and the bonfire builds
+// Unless every file must be there, only dist.json, bonfire, and holder builds
 // must.
 func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) {
 	all, err := ParseSums(sums)
@@ -117,8 +125,8 @@ func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) 
 			switch {
 			case every:
 				return nil, fmt.Errorf("%s is missing", name)
-			case name == "dist.json" || strings.HasPrefix(name, "bonfire-"):
-				return nil, fmt.Errorf("%s is missing; download every bonfire build SHA256SUMS lists, and dist.json", name)
+			case name == "dist.json" || strings.HasPrefix(name, "bonfire-") || strings.HasPrefix(name, "holder-"):
+				return nil, fmt.Errorf("%s is missing; download every bonfire and holder build SHA256SUMS lists, and dist.json", name)
 			}
 			continue
 		}

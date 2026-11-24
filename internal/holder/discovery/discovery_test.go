@@ -1,13 +1,17 @@
 package discovery
 
 import (
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestScanIncludesRunningAndCompletedUnacked(t *testing.T) {
-	root := t.TempDir()
+	root := shortTestRoot(t)
+	running := liveMetadata(t, filepath.Join(root, "running"), "b")
 	for _, item := range []struct {
 		name   string
 		id     string
@@ -18,7 +22,11 @@ func TestScanIncludesRunningAndCompletedUnacked(t *testing.T) {
 		{name: "completed", id: "a", status: StatusCompletedUnacked},
 	} {
 		dir := filepath.Join(root, item.name)
-		if err := Write(Path(dir), Metadata{HolderID: item.id, PID: item.pid, Socket: filepath.Join(dir, "holder.sock"), Status: item.status}); err != nil {
+		metadata := Metadata{HolderID: item.id, PID: item.pid, Socket: filepath.Join(dir, "holder.sock"), Status: item.status}
+		if item.status == StatusRunning {
+			metadata = running
+		}
+		if err := Write(Path(dir), metadata); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -36,9 +44,9 @@ func TestScanIncludesRunningAndCompletedUnacked(t *testing.T) {
 }
 
 func TestScanReportsBadEntryWithoutHidingGoodOnes(t *testing.T) {
-	root := t.TempDir()
+	root := shortTestRoot(t)
 	good := filepath.Join(root, "good")
-	if err := Write(Path(good), Metadata{HolderID: "good", PID: os.Getpid(), Socket: filepath.Join(good, "holder.sock"), Status: StatusRunning}); err != nil {
+	if err := Write(Path(good), liveMetadata(t, good, "good")); err != nil {
 		t.Fatal(err)
 	}
 	bad := filepath.Join(root, "bad")
@@ -65,7 +73,7 @@ func TestScanReportsBadEntryWithoutHidingGoodOnes(t *testing.T) {
 }
 
 func TestScanReportsDeadRunningHolderWithoutWritingBack(t *testing.T) {
-	root := t.TempDir()
+	root := shortTestRoot(t)
 	sessionDir := filepath.Join(root, "dead")
 	if err := Write(Path(sessionDir), Metadata{
 		HolderID: "dead", PID: 1 << 30, AgentPID: 1 << 30,
@@ -84,6 +92,63 @@ func TestScanReportsDeadRunningHolderWithoutWritingBack(t *testing.T) {
 	persisted, err := Load(Path(sessionDir))
 	if err != nil || persisted.Status != StatusRunning || persisted.PID == 0 {
 		t.Fatalf("persisted metadata: %+v, %v", persisted, err)
+	}
+}
+
+func shortTestRoot(t *testing.T) string {
+	t.Helper()
+	base := ""
+	if runtime.GOOS != "windows" {
+		base = "/tmp"
+	}
+	root, err := os.MkdirTemp(base, "bd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	return root
+}
+
+func TestScanRejectsReusedPIDAndRefusedSocket(t *testing.T) {
+	root := shortTestRoot(t)
+	reusedDir := filepath.Join(root, "reused")
+	reused := liveMetadata(t, reusedDir, "reused")
+	reused.ProcessStartedAt = reused.ProcessStartedAt.Add(-time.Hour)
+	if err := Write(Path(reusedDir), reused); err != nil {
+		t.Fatal(err)
+	}
+	refusedDir := filepath.Join(root, "refused")
+	if err := Write(Path(refusedDir), Metadata{
+		HolderID: "refused", PID: os.Getpid(), ProcessStartedAt: ProcessStartedAt(os.Getpid()),
+		Socket: filepath.Join(refusedDir, "missing.sock"), Status: StatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Scan(root)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("scan: %+v, %v", entries, err)
+	}
+	for _, entry := range entries {
+		if entry.Metadata.Status != StatusTerminated {
+			t.Errorf("%s status = %s", entry.Metadata.HolderID, entry.Metadata.Status)
+		}
+	}
+}
+
+func liveMetadata(t *testing.T, dir, id string) Metadata {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "holder.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	return Metadata{
+		HolderID: id, PID: os.Getpid(), ProcessStartedAt: ProcessStartedAt(os.Getpid()),
+		Socket: socket, Status: StatusRunning,
 	}
 }
 

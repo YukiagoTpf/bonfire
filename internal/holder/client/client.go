@@ -10,6 +10,7 @@ import (
 	"net"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
@@ -67,9 +68,22 @@ type Client struct {
 	done          chan struct{}
 	holderVersion string
 	capabilities  []string
+	nextWriteID   atomic.Uint64
+	pendingMu     sync.Mutex
+	pendingWrites map[uint64]chan error
 	detachOnce    sync.Once
 	errMu         sync.Mutex
 	err           error
+}
+
+type WriteError struct {
+	Kind    string
+	WriteID uint64
+	Message string
+}
+
+func (e *WriteError) Error() string {
+	return fmt.Sprintf("holder write %d: %s: %s", e.WriteID, e.Kind, e.Message)
 }
 
 func Connect(ctx context.Context, metadata discovery.Metadata, options Options) (*Client, error) {
@@ -103,7 +117,11 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 	if options.LastAckSeq > greeting.NewestSeq || options.LastAckSeq+1 < greeting.OldestSeq {
 		return fail(fmt.Errorf("%w: last ack %d, available %d..%d", ErrReplayGap, options.LastAckSeq, greeting.OldestSeq, greeting.NewestSeq))
 	}
-	if err := encoder.Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: options.LastAckSeq}); err != nil {
+	var clientCapabilities []string
+	if protocol.HasCapability(greeting.Capabilities, "input_result") {
+		clientCapabilities = []string{"input_result"}
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: options.LastAckSeq, Capabilities: clientCapabilities}); err != nil {
 		return fail(err)
 	}
 	_ = conn.SetDeadline(time.Time{})
@@ -115,6 +133,7 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 		done:          make(chan struct{}),
 		holderVersion: greeting.HolderVersion,
 		capabilities:  append([]string(nil), greeting.Capabilities...),
+		pendingWrites: make(map[uint64]chan error),
 	}
 	go client.readFrames(options.LastAckSeq)
 	return client, nil
@@ -124,7 +143,11 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 // caller persists its own checkpoint before deleting the retained session
 // through its normal lifecycle management.
 func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
-	if entry.Metadata.Status != discovery.StatusCompletedUnacked && entry.Metadata.Status != discovery.StatusTerminated {
+	retained := entry.Metadata.Status == discovery.StatusCompletedUnacked || entry.Metadata.Status == discovery.StatusTerminated
+	if entry.Metadata.Status == discovery.StatusRunning && !discovery.HolderAlive(entry.Metadata) {
+		retained = true
+	}
+	if !retained {
 		return nil, fmt.Errorf("holder %s has no retained completed output", entry.Metadata.HolderID)
 	}
 	store, err := spool.OpenExisting(filepath.Join(entry.SessionDir, "records.log"))
@@ -152,10 +175,32 @@ func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
 	}
 }
 
-// Write reports socket errors synchronously. A holder-side queue rejection is
-// delivered as a stderr frame so a full queue cannot hide a later terminate.
+// Write waits for holders that advertise input_result, so queue rejection is
+// returned to the exact call that supplied the rejected input.
 func (c *Client) Write(ctx context.Context, p []byte) error {
-	return c.write(ctx, protocol.ClientMessage{Type: "input", Data: append([]byte(nil), p...)})
+	message := protocol.ClientMessage{Type: "input", Data: append([]byte(nil), p...)}
+	if !protocol.HasCapability(c.capabilities, "input_result") {
+		return c.write(ctx, message)
+	}
+	message.WriteID = c.nextWriteID.Add(1)
+	result := make(chan error, 1)
+	c.pendingMu.Lock()
+	c.pendingWrites[message.WriteID] = result
+	c.pendingMu.Unlock()
+	if err := c.write(ctx, message); err != nil {
+		c.removePending(message.WriteID)
+		return err
+	}
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		c.removePending(message.WriteID)
+		return ctx.Err()
+	case <-c.done:
+		c.removePending(message.WriteID)
+		return net.ErrClosed
+	}
 }
 
 func (c *Client) CloseStdin() error {
@@ -206,14 +251,47 @@ func (c *Client) Err() error {
 }
 
 func (c *Client) readFrames(lastSeq uint64) {
-	defer close(c.frames)
+	defer func() {
+		c.failPending(net.ErrClosed)
+		close(c.frames)
+	}()
 	expected := lastSeq + 1
 	for {
-		var record protocol.Record
-		if err := c.decoder.Decode(&record); err != nil {
+		var raw json.RawMessage
+		if err := c.decoder.Decode(&raw); err != nil {
 			if !isClosedConnection(err) {
 				c.setErr(err)
 			}
+			return
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &header); err != nil {
+			c.setErr(err)
+			return
+		}
+		switch header.Type {
+		case "write_accepted":
+			var accepted protocol.WriteAccepted
+			if err := json.Unmarshal(raw, &accepted); err != nil {
+				c.setErr(err)
+				return
+			}
+			c.completeWrite(accepted.WriteID, nil)
+			continue
+		case "holder_error":
+			var holderErr protocol.HolderError
+			if err := json.Unmarshal(raw, &holderErr); err != nil {
+				c.setErr(err)
+				return
+			}
+			c.completeWrite(holderErr.WriteID, &WriteError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message})
+			continue
+		}
+		var record protocol.Record
+		if err := json.Unmarshal(raw, &record); err != nil {
+			c.setErr(err)
 			return
 		}
 		if record.Type != "record" || record.Seq != expected {
@@ -230,6 +308,32 @@ func (c *Client) readFrames(lastSeq uint64) {
 		if frame.Stream == StreamExit {
 			return
 		}
+	}
+}
+
+func (c *Client) completeWrite(id uint64, err error) {
+	c.pendingMu.Lock()
+	result := c.pendingWrites[id]
+	delete(c.pendingWrites, id)
+	c.pendingMu.Unlock()
+	if result != nil {
+		result <- err
+	}
+}
+
+func (c *Client) removePending(id uint64) {
+	c.pendingMu.Lock()
+	delete(c.pendingWrites, id)
+	c.pendingMu.Unlock()
+}
+
+func (c *Client) failPending(err error) {
+	c.pendingMu.Lock()
+	pending := c.pendingWrites
+	c.pendingWrites = make(map[uint64]chan error)
+	c.pendingMu.Unlock()
+	for _, result := range pending {
+		result <- err
 	}
 }
 

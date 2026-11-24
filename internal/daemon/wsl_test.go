@@ -180,3 +180,10 @@ func TestParseDistros(t *testing.T) {
 		}
 	}
 }
+
+func TestWSLHolderInstallScriptUsesProtocolMajor(t *testing.T) {
+	script := WSLHolderInstallScript()
+	if !strings.Contains(script, "bonfire-holder-1.new") || !strings.Contains(script, "bonfire-holder-1") {
+		t.Fatalf("holder install script: %q", script)
+	}
+}

@@ -162,8 +162,8 @@ func (u *selfUpdate) check(ctx context.Context) error {
 	return nil
 }
 
-// update downloads the newer release and checks it, publishes its bonfire
-// builds with the new firelink, puts that in place of the old one (kept as
+// update downloads the newer release and checks it, publishes its bonfire and
+// holder builds with the new firelink, puts that in place of the old one (kept as
 // .old) and restarts the service.
 func (u *selfUpdate) update(ctx context.Context) error {
 	if u.goos != "linux" {
@@ -225,7 +225,7 @@ func (u *selfUpdate) update(ctx context.Context) error {
 	u.out.Write(out)
 	if err != nil {
 		keep = true
-		return fmt.Errorf("publishing the bonfire builds failed (%v); nothing is replaced. The release is in %s", err, dir)
+		return fmt.Errorf("publishing the bonfire and holder builds failed (%v); nothing is replaced. The release is in %s", err, dir)
 	}
 	if err := keepOld(u.bin, u.bin+".old"); err != nil {
 		return err

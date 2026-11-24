@@ -410,6 +410,7 @@ extension Bonfire_V1_Interaction {
         case .plan(let p): ("plan", preview(p.planMarkdown))
         case .permission(let p): ("permission", "\(p.toolName): \(p.summary)")
         case .dialog(let d): ("dialog", d.question)
+        case .form(let f): ("form", [f.title, f.message].filter { !$0.isEmpty }.joined(separator: "：").nonEmpty ?? title)
         case nil: ("", title)
         }
     }

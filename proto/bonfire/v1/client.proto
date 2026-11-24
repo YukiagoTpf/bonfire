@@ -280,7 +280,7 @@ message SendMessage {
   // already put them on the machine.
   repeated Attachment attachments = 6;
   // When to deliver relative to a running turn: "", "now_if_idle", "steer", "after_turn".
-  string when = 7;
+  string delivery = 7;
 }
 
 // A file an answer names (an image, a video, a PDF), fetched from the

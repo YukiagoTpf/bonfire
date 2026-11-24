@@ -1057,9 +1057,9 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 
 ### 8.1 发消息
 
-请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, when}`。
+请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery}`。
 
-- `when`（无界面运行时用）：指定干活时的投递方式——空或 `now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话）、`after_turn`（排到本轮结束后开新轮）。老客户端不填时由运行时按 `busy_default` 决定。
+- `delivery`（无界面运行时用）：指定干活时的投递方式——空或 `now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话）、`after_turn`（排到本轮结束后开新轮）。老客户端不填时由运行时按 `busy_default` 决定。
 
 - `attachments`：先用 `POST /v1/uploads` 传上去的文件（第 3.4 节），传完它们就已经在那台机器上了。有附件时 `text` 可以为空。daemon 怎么交给 agent 见 `features.md` 第 4.2 节。文件不在机器上（比如过了 7 天被清掉）回 `not_found`，什么都不打。
 - `images[]`（字节直接放在消息里）不再用，daemon 回 `unsupported`。

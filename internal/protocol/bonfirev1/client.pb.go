@@ -1942,7 +1942,7 @@ type SendMessage struct {
 	// already put them on the machine.
 	Attachments []*Attachment `protobuf:"bytes,6,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	// When to deliver relative to a running turn: "", "now_if_idle", "steer", "after_turn".
-	When          string `protobuf:"bytes,7,opt,name=when,proto3" json:"when,omitempty"`
+	Delivery      string `protobuf:"bytes,7,opt,name=delivery,proto3" json:"delivery,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2019,9 +2019,9 @@ func (x *SendMessage) GetAttachments() []*Attachment {
 	return nil
 }
 
-func (x *SendMessage) GetWhen() string {
+func (x *SendMessage) GetDelivery() string {
 	if x != nil {
-		return x.When
+		return x.Delivery
 	}
 	return ""
 }
@@ -5779,7 +5779,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\fsandbox_mode\x18\x0f \x01(\tR\vsandboxMode\"5\n" +
 	"\vImageUpload\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\x97\x02\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\x9f\x02\n" +
 	"\vSendMessage\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12/\n" +
@@ -5787,8 +5787,8 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\rclient_msg_id\x18\x04 \x01(\tR\vclientMsgId\x12\x1f\n" +
 	"\vclear_draft\x18\x05 \x01(\tR\n" +
 	"clearDraft\x128\n" +
-	"\vattachments\x18\x06 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\x12\x12\n" +
-	"\x04when\x18\a \x01(\tR\x04when\"Q\n" +
+	"\vattachments\x18\x06 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\x12\x1a\n" +
+	"\bdelivery\x18\a \x01(\tR\bdelivery\"Q\n" +
 	"\tFetchFile\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\">\n" +

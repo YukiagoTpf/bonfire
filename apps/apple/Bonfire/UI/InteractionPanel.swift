@@ -24,10 +24,24 @@ struct InteractionPanel: View {
             case .plan(let p): PlanForm(plan: p.planMarkdown, busy: busy, submit: answer)
             case .permission(let p): PermissionForm(request: p, busy: busy, submit: answer)
             case .dialog(let d): DialogForm(dialog: d, busy: busy, submit: answer)
-            case nil: EmptyView()
+            case .form(let f):
+                VStack(alignment: .leading, spacing: 6) {
+                    if !f.title.isEmpty { Text(f.title).font(.subheadline.weight(.semibold)) }
+                    if !f.message.isEmpty { Text(f.message).font(.subheadline) }
+                    Text("在新版里回答").font(.footnote).foregroundStyle(.secondary)
+                }
+            case nil:
+                if !ix.title.isEmpty {
+                    Text(ix.title).font(.subheadline)
+                }
+                if ix.via == .runtime {
+                    Text("在新版里回答").font(.footnote).foregroundStyle(.secondary)
+                }
             }
-            Button("交给电脑处理") { answer(.with { $0.handBack = .init() }) }
-                .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).disabled(busy)
+            if ix.via != .runtime {
+                Button("交给电脑处理") { answer(.with { $0.handBack = .init() }) }
+                    .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).disabled(busy)
+            }
             if let error {
                 NoticeLine(kind: .error, text: error).font(.footnote)
                     .transition(.blurReplace)

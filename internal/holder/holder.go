@@ -47,7 +47,9 @@ type Config struct {
 	CompactThreshold int64
 	ReplayBatchBytes int
 	// InputQueueBytes bounds accepted-but-not-yet-written stdin, including a
-	// fixed per-message overhead. Overflow permanently rejects later writes.
+	// fixed per-message overhead. An input that does not fit is refused as a
+	// whole; later ones are taken as usual (each input is whole messages,
+	// runtime.Transport.Write).
 	InputQueueBytes int
 	LogPath         string
 	Logger          *slog.Logger
@@ -1127,9 +1129,8 @@ func (s *server) removeLog() {
 }
 
 var (
-	errInputQueueFull   = errors.New("holder input queue is full")
-	errInputQueueFailed = errors.New("holder input queue rejected an earlier write")
-	errInputClosed      = errors.New("agent stdin is closing or closed")
+	errInputQueueFull = errors.New("holder input queue is full")
+	errInputClosed    = errors.New("agent stdin is closing or closed")
 )
 
 const inputItemOverhead = 64
@@ -1152,7 +1153,6 @@ type inputQueue struct {
 	wake         chan struct{}
 	stopped      bool
 	stdinClosing bool
-	failed       bool
 }
 
 func newInputQueue(maxBytes int) *inputQueue {
@@ -1161,18 +1161,19 @@ func newInputQueue(maxBytes int) *inputQueue {
 
 // PushData queues an input. accepted, if not nil, runs once it is queued
 // and before the writer can take it, with the queue held.
+//
+// An input that does not fit is refused as a whole and leaves the queue as
+// it was: inputs are whole messages (runtime.Transport.Write), so dropping
+// one does not leave part of a message at the agent, and later inputs are
+// taken as usual.
 func (queue *inputQueue) PushData(data []byte, clientID, writeID uint64, accepted func()) error {
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
 	if queue.stopped || queue.stdinClosing {
 		return errInputClosed
 	}
-	if queue.failed {
-		return errInputQueueFailed
-	}
 	cost := len(data) + inputItemOverhead
 	if cost < inputItemOverhead || cost > queue.maxBytes-queue.queuedBytes {
-		queue.failed = true
 		return errInputQueueFull
 	}
 	copyData := append([]byte(nil), data...)
@@ -1234,7 +1235,7 @@ func (queue *inputQueue) Done(item inputItem) {
 }
 
 func inputErrorKind(err error) string {
-	if errors.Is(err, errInputQueueFull) || errors.Is(err, errInputQueueFailed) {
+	if errors.Is(err, errInputQueueFull) {
 		return protocol.ErrorInputQueueOverflow
 	}
 	return protocol.ErrorStdinClosed

@@ -111,6 +111,13 @@ type ExitPayload struct {
 // (or a runtimetest ReplayTransport).
 type Transport interface {
 	// Write writes raw protocol bytes (typically one JSON line) to the agent's stdin.
+	//
+	// Each Write is whole messages: one or more complete lines (or whatever
+	// unit the agent's protocol reads), never part of one. Adapters never
+	// split a message across Writes. The holder takes or refuses a Write as
+	// a whole: one it refuses (its input queue is full) leaves no part of
+	// it at the agent, and later Writes are taken as usual, so a refused
+	// Write can be retried or reported on its own.
 	Write(ctx context.Context, p []byte) error
 	// CloseStdin signals EOF to the agent's stdin for graceful exit.
 	// Detach must NEVER call CloseStdin.

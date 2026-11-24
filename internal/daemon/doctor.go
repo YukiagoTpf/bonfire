@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
@@ -51,6 +53,11 @@ type Doctor struct {
 	// its connection).
 	Creds  *Credentials
 	Client func(pin string) *http.Client
+	// Optional headless runtime probing (via Adapter.Probe). Empty when
+	// [runtime] is disabled so legacy herdr checks stay unchanged.
+	RuntimeAdapters  []runtime.Adapter
+	RuntimeLaunchers []runtime.LauncherConfig
+	RuntimeHost      runtime.Host
 }
 
 // NewDoctor checks this computer: herdr at its socket (cfg.HerdrSocket or
@@ -242,6 +249,59 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 	}
 	if found == 0 {
 		add(CheckItem{State: "fail", Name: "agents", Detail: "none of " + strings.Join(DoctorAgents, ", ") + " is on PATH", Fix: "install one, then run bonfire install again so the service sees the new PATH"})
+	}
+
+	// Headless runtime agents via Adapter.Probe (when configured).
+	if len(d.RuntimeAdapters) > 0 {
+		host := d.RuntimeHost
+		if host == nil {
+			host = runtimeenv.NewDaemonHost(runtimeenv.HostOptions{
+				LookPath: d.LookPath,
+			})
+		}
+		pctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+		probes := runtimeenv.ProbeAll(pctx, host, d.RuntimeAdapters, d.RuntimeLaunchers)
+		cancel()
+		for _, p := range probes {
+			name := "runtime:" + p.Launcher.Name
+			if p.Err != nil {
+				add(CheckItem{State: "fail", Name: name, Detail: "probe failed: " + p.Err.Error()})
+				continue
+			}
+			res := p.Result
+			a := &pb.AgentSetup{
+				Name:    string(p.Launcher.Agent),
+				Found:   res.Found,
+				Version: res.Version,
+				HooksOk: res.OK,
+			}
+			r.Setup.Agents = append(r.Setup.Agents, a)
+			switch {
+			case !res.Found:
+				add(CheckItem{State: "info", Name: name, Detail: "not installed (not on PATH)"})
+			case res.OK:
+				detail := strings.TrimSpace(res.Version)
+				if detail == "" {
+					detail = "installed"
+				}
+				add(CheckItem{State: "ok", Name: name, Detail: detail})
+			default:
+				detail := strings.TrimSpace(res.Version)
+				if res.MinVersion != "" && detail != "" {
+					detail += " (requires >= " + res.MinVersion + ")"
+				} else if detail == "" {
+					detail = "version check failed"
+				}
+				if len(res.Notes) > 0 {
+					detail += "; " + strings.Join(res.Notes, "; ")
+				}
+				fix := ""
+				if res.MinVersion != "" {
+					fix = "upgrade " + string(p.Launcher.Agent) + " to " + res.MinVersion + " or newer"
+				}
+				add(CheckItem{State: "fail", Name: name, Detail: detail, Fix: fix})
+			}
+		}
 	}
 
 	// The hub.

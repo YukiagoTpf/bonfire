@@ -56,10 +56,13 @@ func orDefault(n, def int) int {
 // (docs/protocol.md §12.4). Op is a TeamRequest in protojson, of which
 // only the op is used.
 type TeamLocalRequest struct {
-	Kind   string          `json:"kind"`
-	Launch string          `json:"launch,omitempty"`
-	Pane   string          `json:"pane,omitempty"`
-	Op     json.RawMessage `json:"op"`
+	Kind         string          `json:"kind"`
+	Launch       string          `json:"launch,omitempty"`
+	Pane         string          `json:"pane,omitempty"`
+	EnvID        string          `json:"env_id,omitempty"`
+	SessionID    string          `json:"session_id,omitempty"`
+	SessionToken string          `json:"session_token,omitempty"`
+	Op           json.RawMessage `json:"op"`
 }
 
 // TeamLocalResponse carries the hub's TeamReply in protojson, or an error.
@@ -391,11 +394,24 @@ func (a *Actions) Team(ctx context.Context, req TeamLocalRequest) TeamLocalRespo
 	if err := protojson.Unmarshal(req.Op, &tr); err != nil || tr.Op == nil {
 		return fail("bad team request")
 	}
-	sid := a.teamCaller(req.Launch, req.Pane)
-	if sid == "" {
-		return fail("bonfire team works only from an agent session in herdr that Bonfire knows")
+	envID, sid := "", ""
+	if req.SessionToken != "" {
+		if a.runtimeCaller != nil {
+			if re, rs, ok := a.runtimeCaller(req.SessionToken); ok {
+				envID, sid = re, rs
+			}
+		}
+		if sid == "" {
+			return fail("bonfire team: invalid session token")
+		}
+	} else {
+		sid = a.teamCaller(req.Launch, req.Pane)
+		envID = a.env.ID
 	}
-	tr.EnvId, tr.SessionId = a.env.ID, sid
+	if sid == "" {
+		return fail("bonfire team works only from an agent session that Bonfire knows")
+	}
+	tr.EnvId, tr.SessionId = envID, sid
 	caller := a.env.hubCaller()
 	if caller == nil {
 		return fail("not connected to the hub")

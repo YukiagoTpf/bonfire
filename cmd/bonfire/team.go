@@ -280,19 +280,38 @@ func teamStop(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 	return &pb.TeamRequest{Op: &pb.TeamRequest_Stop{Stop: &pb.TeamStop{Session: pos[0]}}}, nil
 }
 
+// teamTarget resolves the daemon socket and builds the local request from
+// process identity environment variables (runtime BONFIRE_* or legacy herdr).
+func teamTarget(op []byte) (string, daemon.TeamLocalRequest, error) {
+	sock := os.Getenv("BONFIRE_SOCKET")
+	if sock == "" {
+		home, err := daemon.Home()
+		if err != nil {
+			return "", daemon.TeamLocalRequest{}, err
+		}
+		sock = daemon.SocketPath(home)
+	}
+	return sock, daemon.TeamLocalRequest{
+		Launch:       os.Getenv("BONFIRE_LAUNCH"),
+		Pane:         os.Getenv("HERDR_PANE_ID"),
+		EnvID:        os.Getenv("BONFIRE_ENV_ID"),
+		SessionID:    os.Getenv("BONFIRE_SESSION_ID"),
+		SessionToken: os.Getenv("BONFIRE_SESSION_TOKEN"),
+		Op:           op,
+	}, nil
+}
+
 // teamAsk sends one request through the daemon.
 func teamAsk(req *pb.TeamRequest) (*pb.TeamReply, error) {
-	home, err := daemon.Home()
-	if err != nil {
-		return nil, err
-	}
 	op, err := protojson.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := daemon.Team(daemon.SocketPath(home), daemon.TeamLocalRequest{
-		Launch: os.Getenv("BONFIRE_LAUNCH"), Pane: os.Getenv("HERDR_PANE_ID"), Op: op,
-	}, daemon.TeamWaitFor(req))
+	sock, localReq, err := teamTarget(op)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := daemon.Team(sock, localReq, daemon.TeamWaitFor(req))
 	if err != nil {
 		return nil, err
 	}

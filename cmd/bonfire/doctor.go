@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 )
 
 // doctorCmd checks this machine's setup (docs/protocol.md §5.8): herdr,
@@ -28,7 +29,16 @@ func doctorCmd(args []string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	r := daemon.NewDoctor(cfg.HerdrSocket, creds).Check(context.Background())
+	doc := daemon.NewDoctor(cfg.HerdrSocket, creds)
+	if cfg.Runtime.Enabled {
+		doc.RuntimeAdapters = daemon.DefaultRuntimeAdapters()
+		doc.RuntimeLaunchers = cfg.Runtime.EffectiveLaunchers()
+		doc.RuntimeHost = runtimeenv.NewDaemonHost(runtimeenv.HostOptions{
+			EnvID:   cfg.Runtime.EffectiveEnvID(),
+			HomeDir: home,
+		})
+	}
+	r := doc.Check(context.Background())
 	if creds == nil {
 		r.Items = append(r.Items, daemon.CheckItem{State: "fail", Name: "hub", Detail: "not paired", Fix: "bonfire kindle <hub url> <code> (the code comes from the app or firelink kindle machine)"})
 	}

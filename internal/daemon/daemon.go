@@ -10,9 +10,52 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
+	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	agentrt "github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
+
+// DefaultRuntimeAdapters returns the built-in headless runtime adapters.
+// Adapter packages hook in here as they land; empty until registered.
+var DefaultRuntimeAdapters = func() []agentrt.Adapter { return nil }
+
+// DefaultHolderManager constructs the HolderManager for homeDir.
+// Replaced with the real internal/holder/client manager once wt/holder lands.
+var DefaultHolderManager = func(homeDir string) runtimeenv.HolderManager { return runtimeenv.StubHolderManager{} }
+
+// BuildRuntimeEnv constructs the headless runtime environment from daemon
+// config, reusing the daemon's file store, git diff/file listing, and team
+// guides.
+func BuildRuntimeEnv(home string, cfg *Config, files *Files, adapters []agentrt.Adapter, holders runtimeenv.HolderManager, log *slog.Logger) (*runtimeenv.Env, error) {
+	if holders == nil {
+		holders = DefaultHolderManager(home)
+	}
+	return runtimeenv.New(runtimeenv.Config{
+		EnvID:      cfg.Runtime.EffectiveEnvID(),
+		HomeDir:    home,
+		SocketPath: SocketPath(home),
+		StateDir:   filepath.Join(home, "runtime"),
+		Holders:    holders,
+		Adapters:   adapters,
+		Launchers:  cfg.Runtime.EffectiveLaunchers(),
+		Files:      files,
+		Policy: runtimeenv.Policy{
+			DisableStartSession: cfg.Policy.DisableStartSession,
+			DisableSend:         cfg.Policy.DisableSend,
+			AllowedDirs:         cfg.Policy.AllowedDirs,
+		},
+		IdleTimeout: cfg.Runtime.EffectiveIdleTimeout(),
+		ListChanges: gitChanges,
+		ListFiles: func(ctx context.Context, cwd, query string) (*pb.FileList, error) {
+			return &pb.FileList{Paths: matchFiles(dirFiles.get(ctx, cwd, time.Now()), query)}, nil
+		},
+		TeamGuide: teamGuide,
+		Log:       log,
+	})
+}
 
 // Paths under the Bonfire home directory.
 func ConfigPath(home string) string      { return filepath.Join(home, "config.toml") }
@@ -43,6 +86,23 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	defer cancel()
 	st.run(ctx)
 
+	var rtEnv *runtimeenv.Env
+	if cfg.Runtime.Enabled {
+		rtEnv, err = BuildRuntimeEnv(home, cfg, st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
+		if err != nil {
+			return err
+		}
+		if err := rtEnv.Start(ctx); err != nil {
+			return err
+		}
+		st.actions.runtimeCaller = rtEnv.ResolveCaller
+		defer func() {
+			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer scancel()
+			rtEnv.Shutdown(sctx)
+		}()
+	}
+
 	if creds == nil {
 		log.Warn("not paired with a hub (run `bonfire kindle`); hooks pass through to the terminal")
 		<-ctx.Done()
@@ -50,10 +110,21 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
 	// The setup check for the app's checklist (docs/protocol.md §5.8).
-	go runDoctor(ctx, NewDoctor(cfg.HerdrSocket, nil), st.env, log)
+	doc := NewDoctor(cfg.HerdrSocket, nil)
+	if rtEnv != nil {
+		doc.RuntimeAdapters = DefaultRuntimeAdapters()
+		doc.RuntimeLaunchers = cfg.Runtime.EffectiveLaunchers()
+		doc.RuntimeHost = rtEnv.Host()
+	}
+	go runDoctor(ctx, doc, st.env, log)
 	upd := NewUpdater(creds, home, cancel, log)
 	st.local.update = upd.Check
 	link := newHubLink(creds, st, log)
+	if rtEnv != nil {
+		if err := link.AddEnv(rtEnv); err != nil {
+			return err
+		}
+	}
 	// With auto_update off, only `bonfire update` on the machine updates it.
 	if cfg.AutoUpdate == nil || *cfg.AutoUpdate {
 		go upd.Run(ctx)

@@ -52,6 +52,8 @@ type Actions struct {
 	typedTexts map[string][]typedText
 	// Launch tokens and agent teams' panes (team.go).
 	team *teamState
+	// Optional authenticator for headless runtime session tokens (BONFIRE_SESSION_TOKEN).
+	runtimeCaller func(token string) (envID, sessionID string, ok bool)
 }
 
 type sentMsg struct {

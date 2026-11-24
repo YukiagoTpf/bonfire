@@ -1,15 +1,24 @@
 package claude
 
 import (
-	"bytes"
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/holder"
+	"github.com/YukiagoTpf/bonfire/internal/holder/client"
+	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
@@ -54,37 +63,133 @@ func TestR3WorkflowAgentCardExpiresAtTurnEnd(t *testing.T) {
 	}
 }
 
-// rejectingWrites mimics the holder client: a holder-side queue rejection returns nil
-// from Write and shows up later as a stderr frame.
-type rejectingWrites struct {
-	*runtimetest.ReplayTransport
-	reject atomic.Bool
+// holderTransport is the holder client seen as a runtime.Transport (runtimeenv will
+// provide the real one).
+type holderTransport struct {
+	*client.Client
+	frames chan runtime.Frame
 }
 
-func (f *rejectingWrites) Write(ctx context.Context, p []byte) error {
-	if f.reject.Load() && bytes.Contains(p, []byte(`"type":"user"`)) {
-		f.ReplayTransport.PushStderr([]byte("holder: input rejected: holder input queue is full\n"))
-		return nil
+func newHolderTransport(c *client.Client) *holderTransport {
+	ht := &holderTransport{Client: c, frames: make(chan runtime.Frame)}
+	go func() {
+		defer close(ht.frames)
+		for f := range c.Frames() {
+			ht.frames <- runtime.Frame{Seq: f.Seq, Stream: runtime.StreamID(f.Stream), At: f.At, Data: f.Data}
+		}
+	}()
+	return ht
+}
+
+func (ht *holderTransport) Frames() <-chan runtime.Frame { return ht.frames }
+
+const fakeClaudeEnv = "BONFIRE_TEST_FAKE_CLAUDE"
+
+// TestFakeClaudeAgent is the agent the holder runs in TestR3HolderRejectedInputStuckBusy:
+// it answers initialize, then stops reading its input, like a CLI busy in a long turn.
+func TestFakeClaudeAgent(t *testing.T) {
+	if os.Getenv(fakeClaudeEnv) != "1" {
+		t.Skip("run by the holder as a fake Claude Code")
 	}
-	return f.ReplayTransport.Write(ctx, p)
+	line, _ := bufio.NewReader(os.Stdin).ReadBytes('\n')
+	var req struct {
+		RequestID string `json:"request_id"`
+	}
+	_ = json.Unmarshal(line, &req)
+	fmt.Printf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":%s}}`+"\n", req.RequestID, initAnswer)
+	time.Sleep(time.Minute)
+	os.Exit(0)
 }
 
-// The holder reports an input rejection asynchronously. Fixed in the holder (wt/holder2:
-// Write waits for input_result and returns the error), not by reading stderr here.
+// A real holder that advertises input_result rejects an input its queue cannot take
+// (here one larger than the queue) in the Write call itself. Send rolls the message
+// back: the session is never stuck busy and no checkpoint records the message.
 func TestR3HolderRejectedInputStuckBusy(t *testing.T) {
-	t.Skip("fixed by wt/holder2's synchronous input_result; rerun on the real holder client once it is in wt/next")
 	ctx := ctx5(t)
-	rw := &rejectingWrites{ReplayTransport: manualScenario(nil).Transport}
-	r := openTransport(t, rw)
-	_ = drainReady(r.Events())
-	rw.reject.Store(true)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "big photo"}); err != nil {
+	base := ""
+	if goruntime.GOOS != "windows" {
+		base = "/tmp" // unix socket paths must stay short
+	}
+	root, err := os.MkdirTemp(base, "bc-")
+	if err != nil {
 		t.Fatal(err)
 	}
-	until[runtime.RawEvent](t, ctx, r, nil)
-	rw.reject.Store(false)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "again"}); err != nil {
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	id, err := holder.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- holder.Run(hctx, holder.Config{
+			HolderID: id, SessionDir: filepath.Join(root, "session"), RunDir: filepath.Join(root, "run"), WorkingDir: root,
+			Command:          []string{os.Args[0], "-test.run=^TestFakeClaudeAgent$"},
+			Env:              append(os.Environ(), fakeClaudeEnv+"=1"),
+			InputQueueBytes:  256 << 10,
+			PipeDrainTimeout: 200 * time.Millisecond,
+			LogPath:          filepath.Join(root, "holder.log"),
+			Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
+	}()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	var md discovery.Metadata
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if m, err := discovery.Load(discovery.Path(filepath.Join(root, "session"))); err == nil && m.Status == discovery.StatusRunning {
+			md = m
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("holder did not start")
+		}
+	}
+	c, err := client.Connect(ctx, md, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(c.Capabilities(), "input_result") {
+		t.Fatalf("holder lacks input_result: %v", c.Capabilities())
+	}
+	ht := newHolderTransport(c)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: ht, HolderID: id}, nil
+	}
+	r, err := newTestAdapter().Open(ctx, host, defaultReq())
+	if err != nil {
+		t.Fatalf("Open through the holder: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close(context.Background(), true) })
+	go func() {
+		for range r.Events() {
+		}
+	}()
+
+	big := strings.Repeat("x", 512<<10)
+	_, err = r.Send(ctx, runtime.TurnInput{Text: big})
+	var we *client.WriteError
+	if !errors.As(err, &we) || we.Kind != "input_queue_overflow" {
+		t.Fatalf("Send larger than the holder queue: %v", err)
+	}
+	if s := adapterState(t, r.State()); s.OpenerPending != "" || len(s.Sent) != 0 {
+		t.Errorf("state keeps the rejected message: %+v", s.Sent)
+	}
+	if ok, why := r.CanIdleRelease(); !ok {
+		t.Errorf("CanIdleRelease after a rejected input: false (%s)", why)
+	}
+	// The holder's queue stays failed after an overflow: later input is refused by the
+	// holder too, never as a turn that is still running.
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "again"}); err == nil || errors.Is(err, runtime.ErrTurnBusy) {
 		t.Errorf("next Send after a rejected input: %v", err)
+	}
+	if ok, why := r.CanIdleRelease(); !ok {
+		t.Errorf("CanIdleRelease after the second rejection: false (%s)", why)
 	}
 }
 

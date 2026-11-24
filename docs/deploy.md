@@ -393,6 +393,8 @@ bonfire                 # 不带参数：列出全部命令
   - hub 没有 holder（404），或者是还不认识 holder 的旧 firelink（回 400「unknown platform」）：只记一条日志。
   - holder 的协议主版本和这个 daemon 不一样：不装，记日志，同一个文件不再重复下载；等说这个协议的 bonfire 换上后由它来装。
   - 下载失败、校验不对、跑不起来、磁盘满：记日志，下次检查再试。
+  - hub 上的 holder 比本机 bonfire 的 build 旧（比如这台手动装了更新的 dist）：已经装了的 holder 不换回旧的；还没装才用它。
+- daemon 启动时，本协议主版本的 holder 还没装（刚升到新的主版本）就马上拉一次 holder，不等第一次检查；bonfire 自己的更新照常按上面的节奏。
 - holder 安装名带协议主版本，更新不覆盖正在运行的映像；旧文件只在扫描确认没有 holder 使用时清理。Windows 同时更新 `holder-linux`，下次连接正在运行的 WSL 发行版时同步进去。
 - App 的「电脑」页上，比 hub 上发布的旧的电脑标「旧版」；owner 设备长按电脑行或进电脑页，点「更新到 build N」让它现在换。
 

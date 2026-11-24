@@ -133,8 +133,10 @@ func NewUpdater(creds *Credentials, home string, stop func(), log *slog.Logger) 
 // console window (bonfire install).
 const guiName = "bonfirew.exe"
 
-// Run checks a little after start and then every half hour.
+// Run checks a little after start and then every half hour. The holder
+// comes at once if this daemon's protocol major has none (ensureHolder).
 func (u *Updater) Run(ctx context.Context) {
+	u.ensureHolder(ctx)
 	wait := updateFirst
 	for {
 		select {
@@ -149,6 +151,25 @@ func (u *Updater) Run(ctx context.Context) {
 		}
 		wait = updateEvery + time.Duration(rand.Int64N(int64(5*time.Minute)))
 	}
+}
+
+// ensureHolder fetches the holder builds right away when the holder for
+// this daemon's protocol major is not installed: after an update to a
+// build with a new major, sessions would otherwise have none until the
+// first check, two minutes on. bonfire's own update keeps its pace.
+func (u *Updater) ensureHolder(ctx context.Context) {
+	if !u.CanUpdate() {
+		return
+	}
+	dir := filepath.Dir(u.exe)
+	if _, err := os.Stat(holderbin.InstalledPath(filepath.Dir(dir), holderprotocol.Version, u.goos)); err == nil {
+		return
+	}
+	if !u.mu.TryLock() {
+		return
+	}
+	defer u.mu.Unlock()
+	u.refreshHolders(ctx, dir)
 }
 
 // CanUpdate reports whether this process updates itself: a numbered build

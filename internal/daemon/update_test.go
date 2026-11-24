@@ -582,6 +582,38 @@ func TestUpdateCarriesOnWhenTheHubsHolderAnswerFails(t *testing.T) {
 	}
 }
 
+// After an update to a build with a new holder protocol major there is no
+// holder for it: Run fetches one at once, not at the first check two
+// minutes on, and leaves bonfire's own update to that check.
+func TestRunFetchesAMissingHolderAtOnce(t *testing.T) {
+	r := newUpdateRig(t, "linux")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.u.Run(ctx); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if b, _ := os.ReadFile(r.holderPath()); string(b) == "new holder" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the missing holder was not fetched at start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if n := r.hub.downloaded(dist.Platform("linux", "amd64")); n != 0 || r.program(t) != "old bonfire" || Updated() {
+		t.Fatalf("bonfire updated at start (%d downloads)", n)
+	}
+
+	// With the holder there, starting asks the hub nothing.
+	r.hub.requests.Store(0)
+	r.u.ensureHolder(context.Background())
+	if n := r.hub.requests.Load(); n != 0 {
+		t.Fatalf("%d requests with the holder installed", n)
+	}
+}
+
 func TestCheckHolderVersion(t *testing.T) {
 	for out, want := range map[string]string{
 		"bonfire-holder dist-abc (holder 1.0.0, protocol 1)\n": "",

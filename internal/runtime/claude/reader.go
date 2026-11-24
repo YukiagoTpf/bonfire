@@ -130,6 +130,7 @@ func (r *runner) finishExited() {
 	r.mu.Lock()
 	r.exitInfo = &runtime.ExitPayload{ExitCode: r.s.Exit.Code, Error: r.s.Exit.Err}
 	r.mu.Unlock()
+	removeFile(staticPath(r.host, r.s.StaticKey))
 	r.dispatched()
 	r.closeAfterExit(r.host.Now())
 }
@@ -378,8 +379,17 @@ func (r *runner) survivesLocked(p *pendingIx) bool {
 	if p.Survives {
 		return true
 	}
+	if p.AgentID == "" {
+		return false // the main conversation's own card
+	}
+	// Only a subagent known to belong to this turn ends with it. A background subagent,
+	// one started inside background work, or one this runner does not track (an agent a
+	// workflow started) keeps the CLI waiting for the answer.
 	t := r.s.Tasks[p.AgentID]
-	return p.AgentID != "" && t != nil && t.Running && t.Shown
+	if t == nil || t.Shown {
+		return true
+	}
+	return !r.ownedByTurnLocked(t.Task.ToolUseID, r.backgroundRootsLocked())
 }
 
 // closeCardsLocked closes the pending cards that match, in opening order.
@@ -411,7 +421,8 @@ func (r *runner) backgroundRootsLocked() map[string]bool {
 	return roots
 }
 
-// underLocked reports whether tool id is, or descends from, one of roots.
+// underLocked reports whether tool call id is, or descends through open tool calls
+// from, one of roots.
 func (r *runner) underLocked(id string, roots map[string]bool) bool {
 	for i := 0; id != "" && i < 16; i++ {
 		if roots[id] {
@@ -420,6 +431,27 @@ func (r *runner) underLocked(id string, roots map[string]bool) bool {
 		t := r.s.Tools[id]
 		if t == nil {
 			return false
+		}
+		id = t.Parent
+	}
+	return false
+}
+
+// ownedByTurnLocked reports whether an open tool call is part of the main turn: its
+// parents, followed through open tool calls, reach the main conversation. A call under
+// background work, or under a parent this runner does not track (an agent a workflow
+// started), goes on after the turn.
+func (r *runner) ownedByTurnLocked(id string, bg map[string]bool) bool {
+	for i := 0; id != "" && i < 16; i++ {
+		if bg[id] {
+			return false
+		}
+		t := r.s.Tools[id]
+		if t == nil {
+			return false
+		}
+		if t.Parent == "" {
+			return true
 		}
 		id = t.Parent
 	}
@@ -436,21 +468,9 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 	}
 	sort.Strings(ids)
 	bg := r.backgroundRootsLocked()
-	for _, id := range ids {
-		t := r.s.Tools[id]
-		if r.underLocked(id, bg) {
-			continue // a background agent's tool: it keeps running after the turn
-		}
-		evs = append(evs, runtime.ToolCompletedEvent{EventMeta: r.meta(at, t.Parent), ToolUseID: id, IsError: true, Output: "interrupted: the turn ended before this tool reported a result"})
-		delete(r.s.Tools, id)
-	}
-	for _, id := range slices.Clone(r.s.TaskOrder) {
-		if t := r.s.Tasks[id]; t != nil && !t.Shown {
-			// A foreground command never outlives its turn.
-			r.forgetTaskLocked(id)
-		}
-	}
-	var retained []string
+	// Decided before anything is settled: whether a card or task outlives the turn
+	// depends on the tool calls still open.
+	var retained, expire []string
 	pids := make([]string, 0, len(r.s.Pending))
 	for id := range r.s.Pending {
 		pids = append(pids, id)
@@ -459,11 +479,39 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 	for _, id := range pids {
 		if r.survivesLocked(r.s.Pending[id]) {
 			retained = append(retained, id)
-			continue
+		} else {
+			expire = append(expire, id)
 		}
+	}
+	// A foreground command or subagent ends with the turn unless it is known to run
+	// inside background work. Forgetting one is only bookkeeping (it shows nowhere and
+	// does not hold the process), so an unknown parent does not keep it.
+	var endTasks []string
+	for _, id := range r.s.TaskOrder {
+		if t := r.s.Tasks[id]; t != nil && !t.Shown && !r.underLocked(t.Task.ToolUseID, bg) {
+			endTasks = append(endTasks, id)
+		}
+	}
+	owned := map[string]bool{}
+	for _, id := range ids {
+		owned[id] = r.ownedByTurnLocked(id, bg)
+	}
+	for _, id := range ids {
+		if !owned[id] {
+			continue // keeps running after the turn
+		}
+		t := r.s.Tools[id]
+		evs = append(evs, runtime.ToolCompletedEvent{EventMeta: r.meta(at, t.Parent), ToolUseID: id, IsError: true, Output: "interrupted: the turn ended before this tool reported a result"})
+		delete(r.s.Tools, id)
+	}
+	for _, id := range endTasks {
+		r.forgetTaskLocked(id)
+	}
+	for _, id := range expire {
 		evs = append(evs, runtime.InteractionClosedEvent{EventMeta: r.meta(at, ""), ID: id, Reason: runtime.IxExpired})
 		delete(r.s.Pending, id)
 	}
+	touchStatic(r.host, r.s.StaticKey) // a live session's static file is never aged out
 	evs = append(evs, runtime.TurnEndedEvent{EventMeta: r.meta(at, ""), Status: status, Error: apiErr, Usage: usage, RetainedInteractionIDs: retained})
 	if r.s.NoLifecycle {
 		// No "completed" lifecycle will come for messages the turn read.
@@ -1115,7 +1163,7 @@ func (r *runner) settleExit(ep runtime.ExitPayload, at time.Time) []runtime.Even
 	var evs []runtime.Event
 	settle := func() {
 		status := runtime.TurnFailed
-		if r.closing {
+		if r.s.Closing {
 			status = runtime.TurnInterrupted
 		}
 		var apiErr *runtime.APIError
@@ -1173,9 +1221,9 @@ func (r *runner) exitRecordLocked(ep runtime.ExitPayload) *exitRecord {
 	}
 	reason := runtime.CloseNormal
 	switch {
-	case r.forced:
+	case r.s.Forced:
 		reason = runtime.CloseKilled
-	case r.closing:
+	case r.s.Closing:
 		reason = runtime.CloseNormal
 	case ep.ExitCode != 0 || ep.Error != "":
 		reason = runtime.CloseCrashed

@@ -66,6 +66,9 @@ type sessState struct {
 	Crons         int     `json:"crons,omitempty"`
 
 	PendingForkFile string `json:"pending_fork_file,omitempty"`
+	// Closing and Forced record a Close in progress (forced: the process is killed).
+	Closing bool `json:"closing,omitempty"`
+	Forced  bool `json:"forced,omitempty"`
 	// Exit records how the process ended, so an Attach from the final checkpoint (the
 	// exit frame already handled) closes the same way instead of as detached.
 	Exit *exitRecord `json:"exit,omitempty"`
@@ -143,17 +146,17 @@ type runner struct {
 	emitMu       sync.Mutex
 	eventsClosed bool
 
-	mu        sync.Mutex
-	s         sessState
-	static    staticInfo
-	lastSeq   uint64
-	waiters   map[string]chan controlResponseBody
-	turnEnded chan struct{} // closed when the current turn settles
-	stderr    []byte
-	exitInfo  *runtime.ExitPayload
-	closing   bool
-	forced    bool
-	detached  bool
+	mu     sync.Mutex
+	s      sessState
+	static staticInfo
+	// staticPartial: the session's own model list was lost and a machine cache stands in.
+	staticPartial bool
+	lastSeq       uint64
+	waiters       map[string]chan controlResponseBody
+	turnEnded     chan struct{} // closed when the current turn settles
+	stderr        []byte
+	exitInfo      *runtime.ExitPayload
+	detached      bool
 	// snap is the state at the last checkpoint: every event for frames up to its
 	// LastSeq has been sent before it. State() returns it.
 	snap runtime.RunnerState
@@ -334,6 +337,14 @@ var errExited = errors.New("claude: process exited")
 
 // control sends a control_request and waits for its control_response.
 func (r *runner) control(ctx context.Context, req map[string]any) (json.RawMessage, error) {
+	return r.controlThen(ctx, req, nil)
+}
+
+// controlThen is control with a state change made once the request is written: written
+// runs under mu right after a successful write, with emitMu held across the write so no
+// frame the CLI sends in reply is read before the change. emitMu is not held while
+// waiting for the reply.
+func (r *runner) controlThen(ctx context.Context, req map[string]any, written func()) (json.RawMessage, error) {
 	r.mu.Lock()
 	if r.goneLocked() {
 		r.mu.Unlock()
@@ -349,7 +360,19 @@ func (r *runner) control(ctx context.Context, req map[string]any) (json.RawMessa
 		delete(r.waiters, id)
 		r.mu.Unlock()
 	}()
-	if err := r.tr.Write(ctx, controlRequestLine(id, req)); err != nil {
+	if written != nil {
+		r.emitMu.Lock()
+	}
+	err := r.tr.Write(ctx, controlRequestLine(id, req))
+	if written != nil {
+		if err == nil {
+			r.mu.Lock()
+			written()
+			r.mu.Unlock()
+		}
+		r.emitMu.Unlock()
+	}
+	if err != nil {
 		return nil, err
 	}
 	select {
@@ -576,9 +599,6 @@ func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 		r.mu.Unlock()
 		return nil, runtime.ErrNoActiveTurn
 	}
-	if turn != nil {
-		turn.InterruptRequested = true
-	}
 	ended := r.turnEnded
 	r.mu.Unlock()
 
@@ -597,18 +617,19 @@ func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 			return &runtime.InterruptResult{Unconfirmed: !r.waitTurnEnd(ctx, ended, interruptWait)}, nil
 		}
 		// The CLI took it in the meantime: stop the turn it started.
-		r.mu.Lock()
+	}
+	// The turn is marked as stopped by the user only once the CLI has the request, so a
+	// failed write cannot turn a later API error into "interrupted". The CLI's reply
+	// frame brings the checkpoint.
+	mark := func() {
 		if r.s.Turn != nil {
 			r.s.Turn.InterruptRequested = true
 		}
-		r.mu.Unlock()
 	}
-	raw, err := r.control(ctx, map[string]any{"subtype": "interrupt"})
+	raw, err := r.controlThen(ctx, map[string]any{"subtype": "interrupt"}, mark)
 	if err != nil {
 		return nil, err
 	}
-	// The turn is now marked as stopped by the user; save that once the CLI has it.
-	r.produce(func() []runtime.Event { return nil })
 	var resp struct {
 		StillQueued []string `json:"still_queued"`
 	}
@@ -661,11 +682,12 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		return nil, runtime.ErrUnsupported
 	}
 	r.mu.Lock()
-	models, resolved, current := r.static.Models, r.static.Resolved, r.s.Model
+	models, resolved, current, partial := r.static.Models, r.static.Resolved, r.s.Model, r.staticPartial
 	allowBypass := r.s.AllowBypass
 	r.mu.Unlock()
-	// The CLI accepts any string for set_model (2.1.325), so the name is checked here.
-	if opts.Model != "" && !knownModel(models, resolved, opts.Model) {
+	// The CLI accepts any string for set_model (2.1.325), so the name is checked here,
+	// unless the session's own list was lost: then nothing that might be valid is refused.
+	if opts.Model != "" && !partial && !knownModel(models, resolved, opts.Model) {
 		return nil, fmt.Errorf("claude: unknown model %q: %w", opts.Model, runtime.ErrInvalidOption)
 	}
 	if opts.Effort != "" && !slices.Contains(effortsFor(models, opts.Model, current), opts.Effort) {
@@ -896,14 +918,26 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 		r.mu.Unlock()
 		return nil
 	}
-	r.closing = true
-	r.forced = r.forced || force
+	// The intent is part of the state, so an exit seen after a daemon restart is still
+	// reported as asked for (killed, turn interrupted). It is saved once the step that
+	// ends the process went through, and undone when that step failed.
+	prevClosing, prevForced := r.s.Closing, r.s.Forced
+	r.s.Closing = true
+	r.s.Forced = r.s.Forced || force
 	running := r.s.Turn != nil || r.s.OpenerPending != "" || r.s.AutoPending
 	r.mu.Unlock()
+	undo := func() {
+		r.mu.Lock()
+		r.s.Closing, r.s.Forced = prevClosing, prevForced
+		r.mu.Unlock()
+	}
+	save := func() { r.produce(func() []runtime.Event { return nil }) }
 	if force {
 		if err := r.tr.Terminate(ctx, true); err != nil {
+			undo()
 			return err
 		}
+		save()
 		waitClosed(ctx, r.exited, closeWait)
 		return nil
 	}
@@ -912,8 +946,10 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 		_, _ = r.Interrupt(ctx)
 	}
 	if err := r.tr.CloseStdin(); err != nil {
+		undo()
 		return err
 	}
+	save()
 	if waitClosed(ctx, r.exited, closeWait) {
 		return nil
 	}
@@ -922,9 +958,11 @@ func (r *runner) Close(ctx context.Context, force bool) error {
 		return nil
 	}
 	r.mu.Lock()
-	r.forced = true
+	r.s.Forced = true
 	r.mu.Unlock()
-	_ = r.tr.Terminate(ctx, true)
+	if r.tr.Terminate(ctx, true) == nil {
+		save()
+	}
 	waitClosed(ctx, r.exited, closeWait)
 	return nil
 }

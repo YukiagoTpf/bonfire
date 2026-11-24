@@ -78,7 +78,8 @@ func (r *runner) handleControlRequest(l line, raw []byte, at time.Time) ([]runti
 }
 
 func (r *runner) openInteractionLocked(l line, req canUseTool, at time.Time) runtime.Event {
-	nativeKey := firstNonEmpty(req.ToolUseID, l.RequestID)
+	// One card per request: the CLI may ask more than once for the same tool call.
+	nativeKey := l.RequestID
 	p := &pendingIx{
 		ID:        runtime.InteractionID(r.s.Ref.SessionID(), r.holderID, nativeKey),
 		RequestID: l.RequestID, ToolName: req.ToolName, DisplayName: req.DisplayName,
@@ -286,6 +287,13 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 		return fmt.Errorf("claude: answer kind %q for a %q card: %w", res.Kind, p.Kind, runtime.ErrInvalidOption)
 	}
 	body, err := responseBody(p, res)
+	if err == nil && p.ToolUseID != "" {
+		// With the tool call named, Claude Code drops a second answer for it ("Ignoring
+		// duplicate control_response for already-resolved toolUseID"): a card answered
+		// just before a restart can show again until its tool result arrives, and
+		// answering it twice is harmless.
+		body["toolUseID"] = p.ToolUseID
+	}
 	if err != nil {
 		r.mu.Unlock()
 		return err

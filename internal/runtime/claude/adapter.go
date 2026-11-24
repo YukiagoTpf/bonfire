@@ -262,12 +262,22 @@ func buildArgs(base []string, req runtime.OpenReq, p launchPlan, thinking bool) 
 	return args
 }
 
-// needsLogin recognizes the CLI's sign-in errors on stderr. Wording as printed by Claude
-// Code; the failure itself could not be reproduced through the spike's gateway.
+// loginErrors are Claude Code 2.1.325's own sign-in messages (taken from its binary).
+// Through the spike's gateway the failure itself could not be reproduced; in -p mode it
+// usually shows only at the first API call, as a turn ending with APIError{Kind: "auth"}.
+var loginErrors = []string{
+	"Not logged in · Please run /login",
+	"Invalid API key · Please run /login",
+	"Invalid API key · Fix external API key",
+	"OAuth token revoked · Please run /login",
+	"Login expired · Please run /login",
+	"Please run /login to sign in again",
+}
+
+// needsLogin recognizes a sign-in error on stderr during the handshake.
 func needsLogin(stderr string) bool {
-	s := strings.ToLower(stderr)
-	for _, w := range []string{"/login", "invalid api key", "not logged in", "oauth token has expired", "please log in"} {
-		if strings.Contains(s, w) {
+	for _, w := range loginErrors {
+		if strings.Contains(stderr, w) {
 			return true
 		}
 	}
@@ -371,11 +381,12 @@ func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.Op
 	}
 	models := modelsFrom(init.Models)
 	cmds, desc := commandsFrom(init.Commands)
-	ad.saveCache(host, req.Cwd, models, cmds)
+	static := staticInfo{Models: models, Resolved: resolvedNames(init.Models), Commands: cmds, CommandDesc: desc}
+	ad.saveCache(host, req.Launcher, req.Cwd, static)
 	r.produce(func() []runtime.Event {
 		r.s.Version = init.ClaudeCodeVersion
-		r.static = staticInfo{Models: models, Resolved: resolvedNames(init.Models), Commands: cmds, CommandDesc: desc}
-		r.s.StaticKey = firstNonEmpty(sp.HolderID, p.nativeID)
+		r.static = static
+		r.s.StaticKey = staticKey(sp.HolderID)
 		saveStatic(host, r.s.StaticKey, r.static)
 		if init.CurrentPermissionMode != "" {
 			r.s.PermissionMode = init.CurrentPermissionMode
@@ -414,7 +425,7 @@ func (ad *Adapter) Attach(ctx context.Context, host runtime.Host, tr runtime.Tra
 		r.finishExited()
 		return r, nil
 	}
-	r.static = loadStatic(host, s.StaticKey, state.Cwd)
+	r.static, r.staticPartial = loadStatic(host, s.StaticKey, state.Launcher, state.Cwd)
 	// Cards still waiting are shown again before any replayed frame can close them; there
 	// are only ever a few, so the event buffer holds them until the caller reads.
 	r.produce(func() []runtime.Event { return r.reopenPendingLocked(host.Now()) })

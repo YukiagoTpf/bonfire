@@ -604,30 +604,78 @@ func (ad *Adapter) forkPoint(host runtime.Host, launcher runtime.LauncherConfig,
 
 type cacheFile struct {
 	Models   []runtime.Model   `json:"models,omitempty"`
+	Resolved []string          `json:"resolved,omitempty"`
 	Commands []runtime.Command `json:"commands,omitempty"`
 }
 
-func cwdKey(cwd string) string {
-	sum := sha256.Sum256([]byte(cwd))
+func shortHash(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:8])
 }
 
-// saveCache remembers what the last live session reported, for passive Models/Commands.
-func (ad *Adapter) saveCache(host runtime.Host, cwd string, models []runtime.Model, cmds []runtime.Command) {
-	dir := stateDir(host)
-	if os.MkdirAll(dir, 0o700) != nil {
+func cwdKey(cwd string) string { return shortHash(cwd) }
+
+// launcherKey separates the machine caches of launchers that see different models and
+// commands: another command line (gateway wrapper) or another config directory.
+func launcherKey(host runtime.Host, launcher runtime.LauncherConfig) string {
+	dir, _ := configDir(host, launcher)
+	return shortHash(append(launcherArgv(launcher), dir)...)
+}
+
+func modelsCachePath(host runtime.Host, launcher runtime.LauncherConfig) string {
+	return stateDir(host, "models-"+launcherKey(host, launcher)+".json")
+}
+
+func commandsCachePath(host runtime.Host, launcher runtime.LauncherConfig, cwd string) string {
+	return stateDir(host, "commands-"+launcherKey(host, launcher)+"-"+cwdKey(cwd)+".json")
+}
+
+// writeFileAtomic replaces path in one step, so a reader never sees half a file.
+func writeFileAtomic(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(b)
+	cerr := tmp.Close()
+	if werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmp.Name(), path)
+	}
+	if werr != nil {
+		removeFile(tmp.Name())
+	}
+	return werr
+}
+
+// saveCache remembers what the last live session of a launcher reported, for passive
+// Models/Commands and as a fallback when a session's own file is gone.
+func (ad *Adapter) saveCache(host runtime.Host, launcher runtime.LauncherConfig, cwd string, st staticInfo) {
+	if os.MkdirAll(stateDir(host), 0o700) != nil {
 		return
 	}
-	if b, err := json.Marshal(cacheFile{Models: models}); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "models.json"), b, 0o600)
+	if b, err := json.Marshal(cacheFile{Models: st.Models, Resolved: st.Resolved}); err == nil {
+		_ = writeFileAtomic(modelsCachePath(host, launcher), b)
 	}
-	if b, err := json.Marshal(cacheFile{Commands: cmds}); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "commands-"+cwdKey(cwd)+".json"), b, 0o600)
+	if b, err := json.Marshal(cacheFile{Commands: st.Commands}); err == nil {
+		_ = writeFileAtomic(commandsCachePath(host, launcher, cwd), b)
 	}
 }
 
-// staticTTL is how long a session's static file is kept without being rewritten.
+// staticTTL is how long a session's static file is kept without being touched. Live
+// sessions touch theirs at the handshake, on Attach and at every turn end.
 const staticTTL = 90 * 24 * time.Hour
+
+// staticKey names a session's static file after its holder; without a holder id nothing
+// is stored. Hashing keeps any id format a plain file name.
+func staticKey(holderID string) string {
+	if holderID == "" {
+		return ""
+	}
+	return shortHash("holder", holderID)
+}
 
 func staticPath(host runtime.Host, key string) string {
 	return stateDir(host, "sessions", key+".json")
@@ -646,30 +694,41 @@ func saveStatic(host runtime.Host, key string, st staticInfo) {
 			}
 		}
 	}
-	if b, err := json.Marshal(st); err == nil {
-		_ = os.WriteFile(staticPath(host, key), b, 0o600)
+	if b, err := json.Marshal(st); err == nil && writeFileAtomic(staticPath(host, key), b) == nil {
+		touchStatic(host, key)
 	}
 }
 
-// loadStatic reads a session's static file, falling back to the machine-wide caches
-// the last handshake left (the command descriptions are then those of the last
-// session in this cwd).
-func loadStatic(host runtime.Host, key, cwd string) staticInfo {
-	var st staticInfo
-	if b, err := os.ReadFile(staticPath(host, key)); err == nil && json.Unmarshal(b, &st) == nil {
-		return st
+// touchStatic marks a session's static file as in use (on the host clock, which the
+// age-out compares against).
+func touchStatic(host runtime.Host, key string) {
+	if key != "" {
+		now := host.Now()
+		_ = os.Chtimes(staticPath(host, key), now, now)
 	}
-	if c, ok := readCache(stateDir(host, "models.json")); ok {
-		st.Models = c.Models
+}
+
+// loadStatic reads a session's static file. When it is gone, the launcher's machine
+// caches stand in and partial is true: they come from the last handshake of any session
+// of this launcher, so they may miss what this session was offered.
+func loadStatic(host runtime.Host, key string, launcher runtime.LauncherConfig, cwd string) (st staticInfo, partial bool) {
+	if key != "" {
+		if b, err := os.ReadFile(staticPath(host, key)); err == nil && json.Unmarshal(b, &st) == nil {
+			touchStatic(host, key)
+			return st, false
+		}
 	}
-	if c, ok := readCache(stateDir(host, "commands-"+cwdKey(cwd)+".json")); ok {
+	if c, ok := readCache(modelsCachePath(host, launcher)); ok {
+		st.Models, st.Resolved = c.Models, c.Resolved
+	}
+	if c, ok := readCache(commandsCachePath(host, launcher, cwd)); ok {
 		st.Commands = c.Commands
 		st.CommandDesc = map[string]string{}
 		for _, c := range c.Commands {
 			st.CommandDesc[c.Name] = c.Description
 		}
 	}
-	return st
+	return st, true
 }
 
 func readCache(path string) (cacheFile, bool) {
@@ -682,8 +741,8 @@ func readCache(path string) (cacheFile, bool) {
 }
 
 // Models answers from the last session's list, else the CLI's model aliases.
-func (ad *Adapter) Models(_ context.Context, host runtime.Host, _ runtime.ProbeScope) ([]runtime.Model, error) {
-	if c, ok := readCache(stateDir(host, "models.json")); ok && len(c.Models) > 0 {
+func (ad *Adapter) Models(_ context.Context, host runtime.Host, scope runtime.ProbeScope) ([]runtime.Model, error) {
+	if c, ok := readCache(modelsCachePath(host, scope.Launcher)); ok && len(c.Models) > 0 {
 		return c.Models, nil
 	}
 	var out []runtime.Model
@@ -696,7 +755,7 @@ func (ad *Adapter) Models(_ context.Context, host runtime.Host, _ runtime.ProbeS
 // Commands answers from the last session in this cwd, else the command and skill files
 // on disk (project and user scope).
 func (ad *Adapter) Commands(_ context.Context, host runtime.Host, scope runtime.ProbeScope) ([]runtime.Command, error) {
-	if c, ok := readCache(stateDir(host, "commands-"+cwdKey(scope.Cwd)+".json")); ok && len(c.Commands) > 0 {
+	if c, ok := readCache(commandsCachePath(host, scope.Launcher, scope.Cwd)); ok && len(c.Commands) > 0 {
 		return c.Commands, nil
 	}
 	var roots []string

@@ -451,6 +451,7 @@ func TestForegroundSubagentCard(t *testing.T) {
 	res := send(t, ctx, r, runtime.TurnInput{Text: "go"})
 	tr.PushStdoutLine(lifecycle(res.MessageID, "started"))
 	tr.PushStdoutLine(initLine)
+	tr.PushStdoutLine(`{"type":"assistant","message":{"id":"msg_fg","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"toolu_fg","name":"Agent","input":{"prompt":"look"}}]}}`)
 	tr.PushStdoutLine(`{"type":"system","subtype":"task_started","task_id":"f1","task_type":"local_agent","is_backgrounded":false,"tool_use_id":"toolu_fg"}`)
 	tr.PushStdoutLine(`{"type":"control_request","request_id":"cr-2","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"toolu_fgsub","agent_id":"f1"}}`)
 	evs := until[runtime.InteractionOpenedEvent](t, ctx, r, nil)

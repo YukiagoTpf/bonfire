@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 )
@@ -116,6 +117,8 @@ func TestAppendDefersSyncUntilAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	var syncs int
+	fixedNow := time.Now()
+	store.now = func() time.Time { return fixedNow }
 	store.syncFile = func(*os.File) error {
 		syncs++
 		return nil
@@ -133,11 +136,32 @@ func TestAppendDefersSyncUntilAck(t *testing.T) {
 	if syncs != 1 {
 		t.Fatalf("ack issued %d total syncs, want 1", syncs)
 	}
-	if err := store.Close(); err != nil {
+	second, err := store.Append(protocol.Record{Stream: "stdout", Data: []byte("still batched")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Ack(second.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 1 {
+		t.Fatalf("second ack inside rate limit issued %d total syncs, want 1", syncs)
+	}
+	fixedNow = fixedNow.Add(ackSyncInterval)
+	third, err := store.Append(protocol.Record{Stream: "stdout", Data: []byte("next interval")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Ack(third.Seq); err != nil {
 		t.Fatal(err)
 	}
 	if syncs != 2 {
-		t.Fatalf("close issued %d total syncs, want 2", syncs)
+		t.Fatalf("ack after rate limit issued %d total syncs, want 2", syncs)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 3 {
+		t.Fatalf("close issued %d total syncs, want 3", syncs)
 	}
 }
 

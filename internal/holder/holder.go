@@ -31,6 +31,7 @@ const (
 	defaultOrphanTimeout  = 24 * time.Hour
 	defaultTerminateGrace = 5 * time.Second
 	defaultPipeDrain      = 2 * time.Second
+	defaultInputQueue     = 8 << 20
 )
 
 type Config struct {
@@ -45,8 +46,11 @@ type Config struct {
 	PipeDrainTimeout time.Duration
 	CompactThreshold int64
 	ReplayBatchBytes int
-	LogPath          string
-	Logger           *slog.Logger
+	// InputQueueBytes bounds accepted-but-not-yet-written stdin. Overflow is
+	// reported as a stderr frame so the reader stays responsive to terminate.
+	InputQueueBytes int
+	LogPath         string
+	Logger          *slog.Logger
 }
 
 type shutdown struct {
@@ -67,8 +71,8 @@ type server struct {
 	agentOutputs    []*os.File
 	agentProcess    agentProcessController
 	inputStateMu    sync.Mutex
-	inputWriteMu    sync.Mutex
 	inputClosed     bool
+	input           *inputQueue
 	outputMu        sync.Mutex
 	clients         clientManager
 	acceptWG        sync.WaitGroup
@@ -99,7 +103,6 @@ type connectedClient struct {
 	id          uint64
 	conn        net.Conn
 	highestSent atomic.Uint64
-	input       inputQueue
 	attached    bool
 }
 
@@ -135,6 +138,7 @@ func Run(ctx context.Context, config Config) error {
 		captureDone:  make(chan struct{}),
 		agentDone:    make(chan struct{}),
 		stop:         make(chan shutdown, 1),
+		input:        newInputQueue(config.InputQueueBytes),
 	}
 	spoolPath := filepath.Join(config.SessionDir, recordsName)
 	if _, err := os.Stat(spoolPath); err == nil {
@@ -183,6 +187,11 @@ func Run(ctx context.Context, config Config) error {
 	}
 
 	s.logger.Info("holder ready", "holder_id", config.HolderID, "pid", os.Getpid(), "agent_pid", s.agent.Process.Pid)
+	s.inputWG.Add(1)
+	go func() {
+		defer s.inputWG.Done()
+		s.writeInputQueue()
+	}()
 	s.acceptWG.Add(1)
 	go s.acceptConnections()
 	go s.waitAgent()
@@ -204,15 +213,11 @@ func Run(ctx context.Context, config Config) error {
 	s.clients.closeCurrent()
 	s.clientWG.Wait()
 	s.closeInput()
+	s.input.Stop()
 	s.inputWG.Wait()
 
 	switch result.reason {
 	case "acked":
-		if err := s.store.Remove(); err != nil {
-			s.logger.Error("remove holder spool", "err", err)
-		}
-		_ = os.Remove(s.socketPath)
-		_ = os.Remove(s.metadataPath)
 		s.cleanupAcknowledgedFiles()
 	case "orphan-timeout":
 		_ = s.store.Close()
@@ -282,6 +287,9 @@ func normalizeConfig(config *Config) error {
 	}
 	if config.ReplayBatchBytes <= 0 {
 		config.ReplayBatchBytes = defaultReplayBatch
+	}
+	if config.InputQueueBytes <= 0 {
+		config.InputQueueBytes = defaultInputQueue
 	}
 	if config.Logger == nil {
 		config.Logger = slog.Default()
@@ -406,15 +414,15 @@ func (s *server) capture(stream string, reader io.Reader) {
 }
 
 // waitAgent reaps the direct process while pipe readers run concurrently. A
-// descendant may inherit an output pipe, so process-tree cleanup and a bounded
-// drain prevent it from delaying the final exit record forever.
+// descendant may inherit an output pipe, so a bounded drain prevents it from
+// delaying the final exit record without killing normal background children.
 func (s *server) waitAgent() {
 	err := s.agent.Wait()
+	s.closeInput()
+	s.waitForCapture()
 	if s.agentProcess != nil {
 		_ = s.agentProcess.Close()
 	}
-	s.closeInput()
-	s.waitForCapture()
 	code := 0
 	errText := ""
 	if err != nil {
@@ -497,7 +505,6 @@ func (s *server) acceptConnections() {
 func (s *server) serveClient(client *connectedClient) {
 	var readerDone chan struct{}
 	defer func() {
-		client.input.Close()
 		_ = client.conn.Close()
 		if readerDone != nil {
 			<-readerDone
@@ -518,6 +525,7 @@ func (s *server) serveClient(client *connectedClient) {
 		PID:             os.Getpid(),
 		OldestSeq:       oldest,
 		NewestSeq:       newest,
+		Capabilities:    protocol.SupportedCapabilities(),
 	}); err != nil {
 		return
 	}
@@ -547,11 +555,6 @@ func (s *server) serveClient(client *connectedClient) {
 	_ = client.conn.SetReadDeadline(time.Time{})
 
 	readerDone = make(chan struct{})
-	s.inputWG.Add(1)
-	go func() {
-		defer s.inputWG.Done()
-		s.writeClientInput(client)
-	}()
 	go func() {
 		defer close(readerDone)
 		s.readClient(client, decoder)
@@ -586,11 +589,8 @@ func (s *server) serveClient(client *connectedClient) {
 }
 
 func encodeRecord(client *connectedClient, encoder *json.Encoder, record protocol.Record) error {
-	if err := encoder.Encode(record); err != nil {
-		return err
-	}
 	client.highestSent.Store(record.Seq)
-	return nil
+	return encoder.Encode(record)
 }
 
 func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
@@ -615,9 +615,13 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 				return
 			}
 		case "input":
-			client.input.Push(message.Data)
+			if err := s.input.PushData(message.Data); err != nil {
+				s.appendErrorFrame("holder: input rejected: " + err.Error() + "\n")
+			}
 		case "close_stdin":
-			s.closeInput()
+			if err := s.input.PushClose(); err != nil {
+				s.appendErrorFrame("holder: close_stdin rejected: " + err.Error() + "\n")
+			}
 		case "terminate":
 			if message.Force {
 				s.forceTerminate()
@@ -629,26 +633,27 @@ func (s *server) readClient(client *connectedClient, decoder *json.Decoder) {
 				s.gracefulTerminate(grace)
 			}
 		default:
-			return
+			s.appendErrorFrame("holder: unsupported client message: " + message.Type + "\n")
 		}
 	}
 }
 
-func (s *server) writeClientInput(client *connectedClient) {
+func (s *server) writeInputQueue() {
 	for {
-		data, ok := client.input.Pop()
+		item, ok := s.input.Pop()
 		if !ok {
 			return
 		}
-		if err := s.writeInput(data); err != nil {
-			s.appendInputError(err)
+		if item.close {
+			s.closeInput()
+		} else if err := s.writeInput(item.data); err != nil {
+			s.appendErrorFrame("holder: agent stdin is closed: " + err.Error() + "\n")
 		}
+		s.input.Done(item)
 	}
 }
 
 func (s *server) writeInput(data []byte) error {
-	s.inputWriteMu.Lock()
-	defer s.inputWriteMu.Unlock()
 	s.inputStateMu.Lock()
 	if s.inputClosed {
 		s.inputStateMu.Unlock()
@@ -670,14 +675,13 @@ func (s *server) closeInput() {
 	_ = s.agentInput.Close()
 }
 
-func (s *server) appendInputError(cause error) {
+func (s *server) appendErrorFrame(message string) {
 	s.outputMu.Lock()
 	defer s.outputMu.Unlock()
 	if s.finalSeq.Load() != 0 {
 		return
 	}
-	message := []byte("holder: agent stdin is closed: " + cause.Error() + "\n")
-	if _, err := s.store.Append(protocol.Record{Stream: "stderr", Data: message}); err != nil {
+	if _, err := s.store.Append(protocol.Record{Stream: "stderr", Data: []byte(message)}); err != nil {
 		s.setFatal(err)
 		s.forceTerminate()
 	}
@@ -734,7 +738,6 @@ func (m *clientManager) replace(conn net.Conn) (*connectedClient, bool) {
 	if m.current != nil {
 		replacedAttached = m.current.attached
 		_ = m.current.conn.Close()
-		m.current.input.Close()
 	}
 	m.nextID++
 	m.current = &connectedClient{id: m.nextID, conn: conn}
@@ -772,7 +775,6 @@ func (m *clientManager) closeCurrent() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.current != nil {
-		m.current.input.Close()
 		_ = m.current.conn.Close()
 		m.current = nil
 	}
@@ -825,6 +827,29 @@ func (s *server) stopOrphanTimer() {
 }
 
 func (s *server) cleanupAcknowledgedFiles() {
+	metadata, err := discovery.Load(s.metadataPath)
+	owned := err == nil && metadata.HolderID == s.config.HolderID
+	if owned {
+		claimedMetadataPath := s.metadataPath + "." + s.config.HolderID + ".done"
+		if err := os.Rename(s.metadataPath, claimedMetadataPath); err != nil {
+			owned = false
+		} else if claimed, err := discovery.Load(claimedMetadataPath); err != nil || claimed.HolderID != s.config.HolderID {
+			owned = false
+			if _, statErr := os.Stat(s.metadataPath); errors.Is(statErr, os.ErrNotExist) {
+				_ = os.Rename(claimedMetadataPath, s.metadataPath)
+			}
+		} else {
+			defer os.Remove(claimedMetadataPath)
+		}
+	}
+	if owned {
+		if err := s.store.Remove(); err != nil {
+			s.logger.Error("remove holder spool", "err", err)
+		}
+	} else {
+		_ = s.store.Close()
+	}
+	_ = os.Remove(s.socketPath)
 	if s.config.LogPath != "" {
 		target, err := os.Stat(s.config.LogPath)
 		if err == nil {
@@ -836,48 +861,80 @@ func (s *server) cleanupAcknowledgedFiles() {
 		}
 		_ = os.Remove(s.config.LogPath)
 	}
-	_ = os.Remove(s.config.SessionDir)
+}
+
+var (
+	errInputQueueFull = errors.New("holder input queue is full")
+	errInputClosed    = errors.New("agent stdin is closing or closed")
+)
+
+type inputItem struct {
+	data  []byte
+	close bool
 }
 
 type inputQueue struct {
-	mu      sync.Mutex
-	pending [][]byte
-	wake    chan struct{}
-	closed  bool
+	mu           sync.Mutex
+	pending      []inputItem
+	queuedBytes  int
+	maxBytes     int
+	wake         chan struct{}
+	stopped      bool
+	stdinClosing bool
 }
 
-func (queue *inputQueue) Push(data []byte) {
+func newInputQueue(maxBytes int) *inputQueue {
+	return &inputQueue{maxBytes: maxBytes, wake: make(chan struct{}, 1)}
+}
+
+func (queue *inputQueue) PushData(data []byte) error {
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
-	if queue.closed {
-		return
+	if queue.stopped || queue.stdinClosing {
+		return errInputClosed
 	}
-	queue.pending = append(queue.pending, append([]byte(nil), data...))
-	if queue.wake == nil {
-		queue.wake = make(chan struct{}, 1)
+	if len(data) > queue.maxBytes-queue.queuedBytes {
+		return errInputQueueFull
 	}
+	copyData := append([]byte(nil), data...)
+	queue.pending = append(queue.pending, inputItem{data: copyData})
+	queue.queuedBytes += len(copyData)
+	queue.notify()
+	return nil
+}
+
+func (queue *inputQueue) PushClose() error {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	if queue.stopped || queue.stdinClosing {
+		return errInputClosed
+	}
+	queue.stdinClosing = true
+	queue.pending = append(queue.pending, inputItem{close: true})
+	queue.notify()
+	return nil
+}
+
+func (queue *inputQueue) notify() {
 	select {
 	case queue.wake <- struct{}{}:
 	default:
 	}
 }
 
-func (queue *inputQueue) Pop() ([]byte, bool) {
+func (queue *inputQueue) Pop() (inputItem, bool) {
 	for {
 		queue.mu.Lock()
 		if len(queue.pending) > 0 {
-			data := queue.pending[0]
-			queue.pending[0] = nil
+			item := queue.pending[0]
+			queue.pending[0] = inputItem{}
 			queue.pending = queue.pending[1:]
 			queue.mu.Unlock()
-			return data, true
+			return item, true
 		}
-		if queue.closed {
+		if queue.stopped {
 			queue.mu.Unlock()
-			return nil, false
-		}
-		if queue.wake == nil {
-			queue.wake = make(chan struct{}, 1)
+			return inputItem{}, false
 		}
 		wake := queue.wake
 		queue.mu.Unlock()
@@ -885,19 +942,18 @@ func (queue *inputQueue) Pop() ([]byte, bool) {
 	}
 }
 
-func (queue *inputQueue) Close() {
+func (queue *inputQueue) Done(item inputItem) {
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
-	if queue.closed {
-		return
+	queue.queuedBytes -= len(item.data)
+	if queue.queuedBytes < 0 {
+		panic("holder input queue byte count underflow")
 	}
-	queue.closed = true
-	queue.pending = nil
-	if queue.wake == nil {
-		queue.wake = make(chan struct{}, 1)
-	}
-	select {
-	case queue.wake <- struct{}{}:
-	default:
-	}
+}
+
+func (queue *inputQueue) Stop() {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	queue.stopped = true
+	queue.notify()
 }

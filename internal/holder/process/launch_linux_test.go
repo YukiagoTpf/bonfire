@@ -3,6 +3,7 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,15 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 )
+
+func TestLaunchPlatformDoesNotFallbackAfterContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := launchPlatform(ctx, Config{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("launch error = %v, want context canceled", err)
+	}
+}
 
 func TestCleanupScopeArtifactsRemovesOnlyCurrentAttempt(t *testing.T) {
 	sessionDir := t.TempDir()

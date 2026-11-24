@@ -41,6 +41,7 @@ type Transport interface {
 	Frames() <-chan Frame
 	Ack(seq uint64) error
 	HolderVersion() string
+	Capabilities() []string
 	Detach() error
 	Terminate(ctx context.Context, force bool) error
 }
@@ -65,6 +66,7 @@ type Client struct {
 	frames        chan Frame
 	done          chan struct{}
 	holderVersion string
+	capabilities  []string
 	detachOnce    sync.Once
 	errMu         sync.Mutex
 	err           error
@@ -112,17 +114,18 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 		frames:        make(chan Frame, 64),
 		done:          make(chan struct{}),
 		holderVersion: greeting.HolderVersion,
+		capabilities:  append([]string(nil), greeting.Capabilities...),
 	}
 	go client.readFrames(options.LastAckSeq)
 	return client, nil
 }
 
-// ReadCompleted replays a retained completed_unacked spool without a live
-// holder process. The caller persists its own checkpoint before deleting the
-// retained session through its normal lifecycle management.
+// ReadCompleted replays a retained spool without a live holder process. The
+// caller persists its own checkpoint before deleting the retained session
+// through its normal lifecycle management.
 func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
-	if entry.Metadata.Status != discovery.StatusCompletedUnacked {
-		return nil, fmt.Errorf("holder %s is not completed_unacked", entry.Metadata.HolderID)
+	if entry.Metadata.Status != discovery.StatusCompletedUnacked && entry.Metadata.Status != discovery.StatusTerminated {
+		return nil, fmt.Errorf("holder %s has no retained completed output", entry.Metadata.HolderID)
 	}
 	store, err := spool.OpenExisting(filepath.Join(entry.SessionDir, "records.log"))
 	if err != nil {
@@ -149,6 +152,8 @@ func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
 	}
 }
 
+// Write reports socket errors synchronously. A holder-side queue rejection is
+// delivered as a stderr frame so a full queue cannot hide a later terminate.
 func (c *Client) Write(ctx context.Context, p []byte) error {
 	return c.write(ctx, protocol.ClientMessage{Type: "input", Data: append([]byte(nil), p...)})
 }
@@ -164,6 +169,10 @@ func (c *Client) Ack(seq uint64) error {
 }
 
 func (c *Client) HolderVersion() string { return c.holderVersion }
+
+func (c *Client) Capabilities() []string {
+	return append([]string(nil), c.capabilities...)
+}
 
 // Detach only closes the daemon side of the socket. It deliberately does not
 // send close_stdin: Pi treats stdin EOF as permission to abandon a running turn.

@@ -17,6 +17,9 @@ import (
 )
 
 func launchPlatform(ctx context.Context, config Config) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !systemdUserAvailable() || len(config.ScopeArgs) == 0 {
 		logger(config).Warn("systemd user scope is unavailable; falling back to setsid")
 		return startDetached(ctx, config)
@@ -25,15 +28,21 @@ func launchPlatform(ctx context.Context, config Config) error {
 	_, recordsErr := os.Stat(recordsPath)
 	recordsExisted := recordsErr == nil
 	if err := launchScope(ctx, config); err != nil {
-		logger(config).Warn("cannot put holder in a systemd user scope; falling back to setsid", "err", err)
 		stopScope(config)
 		cleanupScopeArtifacts(config, recordsExisted)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		logger(config).Warn("cannot put holder in a systemd user scope; falling back to setsid", "err", err)
 		return startDetached(ctx, config)
 	}
 	if err := waitReady(ctx, config, make(chan error)); err != nil {
-		logger(config).Warn("holder in systemd user scope did not become ready; falling back to setsid", "err", err)
 		stopScope(config)
 		cleanupScopeArtifacts(config, recordsExisted)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		logger(config).Warn("holder in systemd user scope did not become ready; falling back to setsid", "err", err)
 		return startDetached(ctx, config)
 	}
 	return nil

@@ -42,13 +42,6 @@ func (process *platformAgentProcess) ForceKill() error {
 func (process *platformAgentProcess) Close() error {
 	process.mu.Lock()
 	defer process.mu.Unlock()
-	if process.closed {
-		return nil
-	}
 	process.closed = true
-	err := syscall.Kill(-process.pid, syscall.SIGKILL)
-	if errors.Is(err, syscall.ESRCH) {
-		return nil
-	}
-	return err
+	return nil
 }

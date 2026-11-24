@@ -41,4 +41,9 @@ func TestReadCompletedReplaysRetainedSpool(t *testing.T) {
 	if err != nil || len(frames) != 1 || frames[0].Seq != 2 {
 		t.Fatalf("resumed frames: %+v, %v", frames, err)
 	}
+	entry.Metadata.Status = discovery.StatusTerminated
+	frames, err = ReadCompleted(entry, 0)
+	if err != nil || len(frames) != 2 || frames[1].Stream != StreamExit {
+		t.Fatalf("terminated frames: %+v, %v", frames, err)
+	}
 }

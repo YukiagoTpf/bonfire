@@ -15,14 +15,19 @@ const (
 
 func Compatible(version int) bool { return version == Version }
 
+func SupportedCapabilities() []string {
+	return []string{"ack", "input", "close_stdin", "terminate"}
+}
+
 type Greeting struct {
-	Type            string `json:"type"`
-	ProtocolVersion int    `json:"protocol_version"`
-	HolderVersion   string `json:"holder_version"`
-	HolderID        string `json:"holder_id"`
-	PID             int    `json:"pid"`
-	OldestSeq       uint64 `json:"oldest_seq"`
-	NewestSeq       uint64 `json:"newest_seq"`
+	Type            string   `json:"type"`
+	ProtocolVersion int      `json:"protocol_version"`
+	HolderVersion   string   `json:"holder_version"`
+	HolderID        string   `json:"holder_id"`
+	PID             int      `json:"pid"`
+	OldestSeq       uint64   `json:"oldest_seq"`
+	NewestSeq       uint64   `json:"newest_seq"`
+	Capabilities    []string `json:"capabilities"`
 }
 
 type ClientMessage struct {

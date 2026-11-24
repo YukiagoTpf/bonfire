@@ -61,6 +61,9 @@ func validate(config Config) error {
 }
 
 func startDetached(ctx context.Context, config Config) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := security.MkdirAll(filepath.Dir(config.LogPath)); err != nil {
 		return err
 	}
@@ -83,8 +86,14 @@ func startDetached(ctx context.Context, config Config) error {
 		return cmd
 	}
 	cmd := newCommand(true)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	err = cmd.Start()
 	if shouldRetryWithoutBreakaway(err) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		logger(config).Warn("holder breakaway from the parent job was denied; retrying without breakaway", "err", err)
 		cmd = newCommand(false)
 		err = cmd.Start()

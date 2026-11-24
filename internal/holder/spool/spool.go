@@ -19,7 +19,10 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/holder/security"
 )
 
-const DefaultCompactThreshold int64 = 8 << 20
+const (
+	DefaultCompactThreshold int64 = 8 << 20
+	ackSyncInterval               = time.Second
+)
 
 type entry struct {
 	seq    uint64
@@ -35,12 +38,14 @@ type Store struct {
 	nextSeq          uint64
 	ackedSeq         uint64
 	ackedBytes       int64
+	lastSync         time.Time
 	compactThreshold int64
 	notify           chan struct{}
 	readOnly         bool
 	writeRecord      func(*os.File, []byte) (int, error)
 	syncFile         func(*os.File) error
 	renameFile       func(string, string) error
+	now              func() time.Time
 }
 
 func OpenNew(path string, compactThreshold int64) (*Store, error) {
@@ -64,6 +69,7 @@ func OpenNew(path string, compactThreshold int64) (*Store, error) {
 		writeRecord:      func(file *os.File, data []byte) (int, error) { return file.Write(data) },
 		syncFile:         func(file *os.File) error { return file.Sync() },
 		renameFile:       renameSpoolFile,
+		now:              time.Now,
 	}, nil
 }
 
@@ -97,6 +103,7 @@ func OpenExisting(path string) (*Store, error) {
 		},
 		syncFile:   func(file *os.File) error { return file.Sync() },
 		renameFile: renameSpoolFile,
+		now:        time.Now,
 	}, nil
 }
 
@@ -224,8 +231,15 @@ func (s *Store) Ack(seq uint64) error {
 		s.retryCompactionLocked()
 		return nil
 	}
-	if err := s.syncFile(s.file); err != nil {
-		return err
+	// Daemons should acknowledge batches, not individual frames. Even if they
+	// ack every frame, keep the expensive durability barrier to at most once a
+	// second while the store lock excludes compaction and replacement.
+	now := s.now()
+	if s.lastSync.IsZero() || now.Sub(s.lastSync) >= ackSyncInterval {
+		if err := s.syncFile(s.file); err != nil {
+			return err
+		}
+		s.lastSync = now
 	}
 	previousAck := s.ackedSeq
 	s.ackedSeq = seq

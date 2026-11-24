@@ -137,9 +137,6 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 			metadata.AgentPID = 0
 			metadata.EndedAt = time.Now().UTC()
 			metadata.Error = "holder process is not running"
-			if err := Write(Path(sessionDir), metadata); err != nil {
-				issues = append(issues, ScanIssue{SessionDir: sessionDir, Err: fmt.Errorf("mark dead holder terminated: %w", err)})
-			}
 		}
 		if metadata.Status != StatusRunning && metadata.Status != StatusCompletedUnacked && metadata.Status != StatusTerminated {
 			continue

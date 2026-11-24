@@ -64,7 +64,7 @@ func TestScanReportsBadEntryWithoutHidingGoodOnes(t *testing.T) {
 	}
 }
 
-func TestScanMarksDeadRunningHolderTerminated(t *testing.T) {
+func TestScanReportsDeadRunningHolderWithoutWritingBack(t *testing.T) {
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "dead")
 	if err := Write(Path(sessionDir), Metadata{
@@ -82,7 +82,7 @@ func TestScanMarksDeadRunningHolderTerminated(t *testing.T) {
 		t.Fatalf("dead metadata: %+v", metadata)
 	}
 	persisted, err := Load(Path(sessionDir))
-	if err != nil || persisted.Status != StatusTerminated {
+	if err != nil || persisted.Status != StatusRunning || persisted.PID == 0 {
 		t.Fatalf("persisted metadata: %+v, %v", persisted, err)
 	}
 }

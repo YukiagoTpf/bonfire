@@ -4,9 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 	"github.com/YukiagoTpf/bonfire/internal/holder/protocol"
+	"github.com/YukiagoTpf/bonfire/internal/holder/spool"
 )
 
 type failingWriter struct{}
@@ -15,15 +21,15 @@ func (failingWriter) Write([]byte) (int, error) {
 	return 0, errors.New("connection closed")
 }
 
-func TestEncodeRecordAdvancesHighestSentOnlyAfterSuccess(t *testing.T) {
+func TestEncodeRecordMakesSequenceAckableBeforeWrite(t *testing.T) {
 	client := &connectedClient{}
 	client.highestSent.Store(7)
 	record := protocol.Record{Type: "record", Seq: 8, Stream: "stdout", Data: []byte("hello")}
 	if err := encodeRecord(client, json.NewEncoder(failingWriter{}), record); err == nil {
 		t.Fatal("failed encode passed")
 	}
-	if sent := client.highestSent.Load(); sent != 7 {
-		t.Fatalf("highest sent after failed encode = %d, want 7", sent)
+	if sent := client.highestSent.Load(); sent != 8 {
+		t.Fatalf("highest sent while encode was attempted = %d, want 8", sent)
 	}
 
 	var output bytes.Buffer
@@ -32,5 +38,50 @@ func TestEncodeRecordAdvancesHighestSentOnlyAfterSuccess(t *testing.T) {
 	}
 	if sent := client.highestSent.Load(); sent != 8 {
 		t.Fatalf("highest sent after successful encode = %d, want 8", sent)
+	}
+}
+
+func TestCleanupDoesNotDeleteReplacementHolderFiles(t *testing.T) {
+	sessionDir := t.TempDir()
+	oldID := "old-holder"
+	newID := "new-holder"
+	metadataPath := discovery.Path(sessionDir)
+	newLog := filepath.Join(sessionDir, "holder-"+newID+".log")
+	oldLog := filepath.Join(sessionDir, "holder-"+oldID+".log")
+	socketPath := filepath.Join(sessionDir, oldID+".sock")
+	for _, path := range []string{newLog, oldLog, socketPath} {
+		if err := os.WriteFile(path, []byte(path), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := discovery.Write(metadataPath, discovery.Metadata{
+		HolderID: newID,
+		Socket:   filepath.Join(sessionDir, newID+".sock"),
+		Status:   discovery.StatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := spool.OpenNew(filepath.Join(sessionDir, recordsName), spool.DefaultCompactThreshold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &server{
+		config:       Config{HolderID: oldID, SessionDir: sessionDir, LogPath: oldLog},
+		metadataPath: metadataPath,
+		socketPath:   socketPath,
+		store:        store,
+		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	server.cleanupAcknowledgedFiles()
+
+	for _, path := range []string{metadataPath, newLog, filepath.Join(sessionDir, recordsName), sessionDir} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("replacement path %s was removed: %v", path, err)
+		}
+	}
+	for _, path := range []string{oldLog, socketPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("old holder path %s remains: %v", path, err)
+		}
 	}
 }

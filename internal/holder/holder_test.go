@@ -32,6 +32,7 @@ type runningHolder struct {
 	root       string
 	sessionDir string
 	runDir     string
+	logPath    string
 	metadata   discovery.Metadata
 	done       chan struct{}
 	runErr     error
@@ -46,6 +47,7 @@ type holderOptions struct {
 	compactThreshold int64
 	replayBatchBytes int
 	pipeDrainTimeout time.Duration
+	inputQueueBytes  int
 }
 
 func TestHolderHelperAgent(t *testing.T) {
@@ -81,20 +83,46 @@ func TestHolderHelperAgent(t *testing.T) {
 	case "echo":
 		data, _ := io.ReadAll(os.Stdin)
 		fmt.Fprintf(os.Stdout, "echo:%s", data)
+	case "delayed-echo":
+		time.Sleep(time.Duration(helperInt("GO_WANT_BONFIRE_HOLDER_DELAY_MS", 500)) * time.Millisecond)
+		data, _ := io.ReadAll(os.Stdin)
+		fmt.Fprintf(os.Stdout, "echo:%s", data)
 	case "ignore-stdin":
 		time.Sleep(30 * time.Second)
 	case "spawn-grandchild-exit":
 		time.Sleep(100 * time.Millisecond)
-		startHelperGrandchild("child-sleep")
-		fmt.Fprintln(os.Stdout, "parent-exit")
+		mode := "child-sleep"
+		if os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE") != "" {
+			mode = "child-wait-file"
+		}
+		child := startHelperGrandchild(mode)
+		fmt.Fprintf(os.Stdout, "parent-exit:%d\n", child.Process.Pid)
 		os.Exit(3)
 	case "spawn-grandchild-wait":
 		time.Sleep(100 * time.Millisecond)
 		child := startHelperGrandchild("child-sleep")
-		fmt.Fprintln(os.Stdout, "child-started")
+		fmt.Fprintf(os.Stdout, "child-started:%d\n", child.Process.Pid)
 		_ = child.Wait()
+	case "spawn-escaped-grandchild-exit":
+		time.Sleep(100 * time.Millisecond)
+		child := newHelperGrandchild("child-wait-file")
+		configureEscapedGrandchild(child)
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "start escaped helper grandchild:", err)
+			os.Exit(2)
+		}
+		fmt.Fprintf(os.Stdout, "escaped-child:%d\n", child.Process.Pid)
+		os.Exit(3)
 	case "child-sleep":
 		time.Sleep(30 * time.Second)
+	case "child-wait-file":
+		stopFile := os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE")
+		for stopFile != "" {
+			if _, err := os.Stat(stopFile); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	case "close-stdin":
 		_ = os.Stdin.Close()
 		fmt.Fprintln(os.Stdout, "stdin-closed")
@@ -111,6 +139,15 @@ func TestHolderHelperAgent(t *testing.T) {
 }
 
 func startHelperGrandchild(mode string) *exec.Cmd {
+	command := newHelperGrandchild(mode)
+	if err := command.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "start helper grandchild:", err)
+		os.Exit(2)
+	}
+	return command
+}
+
+func newHelperGrandchild(mode string) *exec.Cmd {
 	command := exec.Command(os.Args[0], "-test.run=^TestHolderHelperAgent$")
 	environment := os.Environ()
 	found := false
@@ -127,10 +164,6 @@ func startHelperGrandchild(mode string) *exec.Cmd {
 	command.Env = environment
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
-	if err := command.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "start helper grandchild:", err)
-		os.Exit(2)
-	}
 	return command
 }
 
@@ -277,7 +310,9 @@ func TestExitRecordFollowsExactPipeBuffer(t *testing.T) {
 }
 
 func TestGrandchildHoldingPipeDoesNotDelayExit(t *testing.T) {
-	h := startHolder(t, holderOptions{mode: "spawn-grandchild-exit", pipeDrainTimeout: 200 * time.Millisecond})
+	h := startHolder(t, holderOptions{mode: "spawn-grandchild-exit", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STOP_FILE": "stop-child",
+	}})
 	transport := connect(t, h, 0, "")
 	started := time.Now()
 	frames := receiveAllAndAck(t, transport)
@@ -293,15 +328,24 @@ func TestGrandchildHoldingPipeDoesNotDelayExit(t *testing.T) {
 		t.Fatalf("exit code %d, want 3", payload.Code)
 	}
 	waitHolder(t, h)
+	childPID := helperPID(t, frames, "parent-exit:")
+	if !processExists(childPID) {
+		t.Fatalf("normal agent exit killed descendant %d", childPID)
+	}
+	if err := os.WriteFile(filepath.Join(h.root, "stop-child"), []byte("stop"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return !processExists(childPID) })
 }
 
 func TestForceTerminateKillsAgentProcessTree(t *testing.T) {
 	h := startHolder(t, holderOptions{mode: "spawn-grandchild-wait", pipeDrainTimeout: 200 * time.Millisecond})
 	transport := connect(t, h, 0, "")
 	frame := receiveFrame(t, transport, 5*time.Second)
-	if frame.Stream != client.StreamStdout || !bytes.Contains(frame.Data, []byte("child-started")) {
+	if frame.Stream != client.StreamStdout || !bytes.Contains(frame.Data, []byte("child-started:")) {
 		t.Fatalf("startup frame: %+v", frame)
 	}
+	childPID := helperPID(t, []client.Frame{frame}, "child-started:")
 	if err := transport.Ack(frame.Seq); err != nil {
 		t.Fatal(err)
 	}
@@ -315,6 +359,32 @@ func TestForceTerminateKillsAgentProcessTree(t *testing.T) {
 	}
 	assertExitLast(t, frames)
 	waitHolder(t, h)
+	waitFor(t, 5*time.Second, func() bool { return !processExists(childPID) })
+}
+
+func TestEscapedGrandchildDoesNotDelayExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("setsid is a Unix process-group escape")
+	}
+	h := startHolder(t, holderOptions{mode: "spawn-escaped-grandchild-exit", pipeDrainTimeout: 200 * time.Millisecond, environment: map[string]string{
+		"GO_WANT_BONFIRE_HOLDER_STOP_FILE": "stop-escaped-child",
+	}})
+	transport := connect(t, h, 0, "")
+	started := time.Now()
+	frames := receiveAllAndAck(t, transport)
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("escaped descendant delayed exit for %v", time.Since(started))
+	}
+	assertExitLast(t, frames)
+	waitHolder(t, h)
+	childPID := helperPID(t, frames, "escaped-child:")
+	if !processExists(childPID) {
+		t.Fatalf("escaped descendant %d did not survive normal exit", childPID)
+	}
+	if err := os.WriteFile(filepath.Join(h.root, "stop-escaped-child"), []byte("stop"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return !processExists(childPID) })
 }
 
 func TestBlockedInputDoesNotStarveTerminate(t *testing.T) {
@@ -338,6 +408,143 @@ func TestBlockedInputDoesNotStarveTerminate(t *testing.T) {
 	if time.Since(started) > 2*time.Second {
 		t.Fatalf("terminate was starved by stdin write for %v", time.Since(started))
 	}
+	assertExitLast(t, frames)
+	waitHolder(t, h)
+}
+
+func TestCloseStdinFollowsQueuedInput(t *testing.T) {
+	prompt := bytes.Repeat([]byte("p"), 1<<20)
+	h := startHolder(t, holderOptions{mode: "echo"})
+	transport := connect(t, h, 0, "")
+	if err := transport.Write(context.Background(), prompt); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+		if frame.Stream == client.StreamStderr && bytes.Contains(frame.Data, []byte("stdin is closed")) {
+			t.Fatalf("close_stdin overtook queued input: %q", frame.Data)
+		}
+	}
+	if !bytes.Equal(stdout.Bytes(), append([]byte("echo:"), prompt...)) {
+		t.Fatalf("echoed %d bytes, want %d", stdout.Len(), len(prompt)+len("echo:"))
+	}
+	waitHolder(t, h)
+}
+
+func TestQueuedInputSurvivesDetach(t *testing.T) {
+	firstInput := bytes.Repeat([]byte("q"), 1<<20)
+	secondInput := []byte("tail")
+	h := startHolder(t, holderOptions{mode: "delayed-echo"})
+	first := connect(t, h, 0, "")
+	if err := first.Write(context.Background(), firstInput); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Write(context.Background(), secondInput); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := first.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	second := connect(t, h, 0, "")
+	if err := second.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, second)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+	}
+	want := append(append([]byte("echo:"), firstInput...), secondInput...)
+	if !bytes.Equal(stdout.Bytes(), want) {
+		t.Fatalf("echoed %d bytes, want %d", stdout.Len(), len(want))
+	}
+	waitHolder(t, h)
+}
+
+func TestQueuedInputSurvivesConnectionReplacement(t *testing.T) {
+	firstInput := bytes.Repeat([]byte("r"), 1<<20)
+	secondInput := []byte("after-replacement")
+	h := startHolder(t, holderOptions{mode: "delayed-echo"})
+	first := connect(t, h, 0, "")
+	if err := first.Write(context.Background(), firstInput); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Write(context.Background(), secondInput); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	second := connect(t, h, 0, "")
+	if err := second.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, second)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+	}
+	want := append(append([]byte("echo:"), firstInput...), secondInput...)
+	if !bytes.Equal(stdout.Bytes(), want) {
+		t.Fatalf("echoed %d bytes, want %d", stdout.Len(), len(want))
+	}
+	waitHolder(t, h)
+}
+
+func TestInputAfterCloseStdinReportsError(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	transport := connect(t, h, 0, "")
+	if err := transport.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.Write(context.Background(), []byte("too late")); err != nil {
+		t.Fatal(err)
+	}
+	frame := receiveFrame(t, transport, 5*time.Second)
+	if frame.Stream != client.StreamStderr || !bytes.Contains(frame.Data, []byte("stdin is closing or closed")) {
+		t.Fatalf("closed stdin frame: %+v", frame)
+	}
+	if err := transport.Ack(frame.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	receiveAllAndAck(t, transport)
+	waitHolder(t, h)
+}
+
+func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
+	const queueBytes = 1 << 20
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", inputQueueBytes: queueBytes, pipeDrainTimeout: 200 * time.Millisecond})
+	transport := connect(t, h, 0, "")
+	if err := transport.Write(context.Background(), make([]byte, queueBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.Write(context.Background(), []byte("overflow")); err != nil {
+		t.Fatal(err)
+	}
+	frame := receiveFrame(t, transport, 5*time.Second)
+	if frame.Stream != client.StreamStderr || !bytes.Contains(frame.Data, []byte("input queue is full")) {
+		t.Fatalf("overflow frame: %+v", frame)
+	}
+	if err := transport.Ack(frame.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, transport)
 	assertExitLast(t, frames)
 	waitHolder(t, h)
 }
@@ -434,10 +641,74 @@ func TestProtocolMajorMismatchIsRejected(t *testing.T) {
 		t.Fatalf("incompatible protocol remained connected: %+v", record)
 	}
 	transport := connect(t, h, 0, "")
+	for _, want := range []string{"ack", "input", "close_stdin", "terminate"} {
+		if !containsString(transport.Capabilities(), want) {
+			t.Fatalf("client capabilities %v do not contain %q", transport.Capabilities(), want)
+		}
+	}
 	if err := transport.Terminate(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	receiveAllAndAck(t, transport)
+	waitHolder(t, h)
+}
+
+func TestGreetingAdvertisesCapabilities(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin"})
+	conn, err := net.DialTimeout("unix", h.metadata.Socket, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var greeting protocol.Greeting
+	if err := json.NewDecoder(conn).Decode(&greeting); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ack", "input", "close_stdin", "terminate"} {
+		if !containsString(greeting.Capabilities, want) {
+			t.Fatalf("capabilities %v do not contain %q", greeting.Capabilities, want)
+		}
+	}
+	transport := connect(t, h, 0, "")
+	if err := transport.Terminate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	receiveAllAndAck(t, transport)
+	waitHolder(t, h)
+}
+
+func TestUnknownMessageReportsErrorWithoutDisconnecting(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
+	conn, decoder := rawConnect(t, h.metadata, 0)
+	defer conn.Close()
+	encoder := json.NewEncoder(conn)
+	if err := encoder.Encode(protocol.ClientMessage{Type: "future_message"}); err != nil {
+		t.Fatal(err)
+	}
+	var record protocol.Record
+	if err := decoder.Decode(&record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Stream != "stderr" || !bytes.Contains(record.Data, []byte("unsupported client message")) {
+		t.Fatalf("unknown message response: %+v", record)
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: record.Seq}); err != nil {
+		t.Fatal(err)
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "terminate", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: record.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		if record.Stream == "exit" {
+			break
+		}
+	}
 	waitHolder(t, h)
 }
 
@@ -506,7 +777,7 @@ func TestReconnectHelloAcknowledgesFinalFrame(t *testing.T) {
 	if last == 0 {
 		t.Fatal("no final frame")
 	}
-	if err := os.WriteFile(filepath.Join(h.sessionDir, "holder.log"), []byte("finished\n"), 0o600); err != nil {
+	if err := os.WriteFile(h.logPath, []byte("finished\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Detach(); err != nil && !errors.Is(err, net.ErrClosed) {
@@ -610,6 +881,7 @@ func startHolder(t *testing.T, options holderOptions) *runningHolder {
 		done:       make(chan struct{}),
 		cancel:     cancel,
 	}
+	h.logPath = filepath.Join(h.sessionDir, "holder-"+id+".log")
 	environment := append([]string(nil), os.Environ()...)
 	environment = append(environment, helperAgentEnv+"="+options.mode)
 	for key, value := range options.environment {
@@ -627,7 +899,8 @@ func startHolder(t *testing.T, options holderOptions) *runningHolder {
 		PipeDrainTimeout: options.pipeDrainTimeout,
 		CompactThreshold: options.compactThreshold,
 		ReplayBatchBytes: options.replayBatchBytes,
-		LogPath:          filepath.Join(h.sessionDir, "holder.log"),
+		InputQueueBytes:  options.inputQueueBytes,
+		LogPath:          h.logPath,
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	go func() {
@@ -763,12 +1036,45 @@ func assertCleaned(t *testing.T, h *runningHolder) {
 	t.Helper()
 	for _, path := range []string{
 		discovery.Path(h.sessionDir), filepath.Join(h.sessionDir, "records.log"),
-		filepath.Join(h.sessionDir, "holder.log"), h.metadata.Socket, h.sessionDir,
+		h.logPath, h.metadata.Socket,
 	} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s was not removed: %v", path, err)
 		}
 	}
+	if info, err := os.Stat(h.sessionDir); err != nil || !info.IsDir() {
+		t.Errorf("session directory was removed: %v", err)
+	}
+}
+
+func helperPID(t *testing.T, frames []client.Frame, prefix string) int {
+	t.Helper()
+	for _, frame := range frames {
+		if frame.Stream != client.StreamStdout {
+			continue
+		}
+		for _, line := range strings.Split(string(frame.Data), "\n") {
+			if !strings.HasPrefix(line, prefix) {
+				continue
+			}
+			pid, err := strconv.Atoi(strings.TrimPrefix(line, prefix))
+			if err != nil {
+				t.Fatalf("parse helper pid from %q: %v", line, err)
+			}
+			return pid
+		}
+	}
+	t.Fatalf("missing helper pid prefix %q in %+v", prefix, frames)
+	return 0
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {

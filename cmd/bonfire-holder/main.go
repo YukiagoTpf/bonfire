@@ -57,7 +57,7 @@ func main() {
 
 func run(ctx context.Context, options options) error {
 	sessionDir := filepath.Join(options.sessionsDir, options.sessionKey)
-	logPath := filepath.Join(sessionDir, "holder.log")
+	logPath := holderLogPath(sessionDir, options.holderID)
 	config := holder.Config{
 		HolderID:       options.holderID,
 		SessionDir:     sessionDir,
@@ -90,6 +90,10 @@ func run(ctx context.Context, options options) error {
 		return holderprocess.LaunchDetached(ctx, processConfig)
 	}
 	return holderprocess.Launch(ctx, processConfig)
+}
+
+func holderLogPath(sessionDir, holderID string) string {
+	return filepath.Join(sessionDir, "holder-"+holderID+".log")
 }
 
 func parseOptions(args []string) (options, error) {

@@ -33,6 +33,8 @@ func newFakeDist(t *testing.T) *fakeDist {
 		"firelink-linux-arm64":      "new hub arm64",
 		"bonfire-darwin-arm64":      "mac",
 		"bonfire-windows-amd64.exe": "win",
+		"holder-darwin-arm64":       "mac holder",
+		"holder-windows-amd64.exe":  "win holder",
 		"firelink.service":          "[Unit]",
 		"config.example.toml":       "name = \"home\"",
 		"dist.json":                 `{"version": "v130", "build": 130, "commit": "abc1234"}`,
@@ -161,7 +163,7 @@ func TestUpdate(t *testing.T) {
 	}
 	slices.Sort(h.released)
 	if want := []string{"SHA256SUMS", "SHA256SUMS.sig", "bonfire-darwin-arm64", "bonfire-windows-amd64.exe", "config.example.toml",
-		"dist.json", "firelink-linux-amd64", "firelink-linux-arm64", "firelink.service"}; !slices.Equal(h.released, want) {
+		"dist.json", "firelink-linux-amd64", "firelink-linux-arm64", "firelink.service", "holder-darwin-arm64", "holder-windows-amd64.exe"}; !slices.Equal(h.released, want) {
 		t.Fatalf("released %v", h.released)
 	}
 	if l := leftovers(t, u); len(l) != 0 {
@@ -197,6 +199,7 @@ func TestUpdateRefuses(t *testing.T) {
 			d.files["SHA256SUMS.sig"] = ed25519.Sign(other, d.files["SHA256SUMS"])
 		}, "does not match a release key", 0},
 		{"tampered file", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { d.files["bonfire-darwin-arm64"] = []byte("evil") }, "does not match SHA256SUMS", 0},
+		{"tampered holder", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { d.files["holder-darwin-arm64"] = []byte("evil") }, "does not match SHA256SUMS", 0},
 		{"no build for this arch", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { u.goarch = "riscv64" }, "no firelink-linux-riscv64", 0},
 		{"does not run", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { h.fail["version"] = errors.New("exec format error") }, "does not run here", 1},
 		{"release fails", 120, func(d *fakeDist, u *selfUpdate, h *fakeHost) { h.fail["release"] = errors.New("exit status 1") }, "nothing is replaced", 2},

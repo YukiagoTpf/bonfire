@@ -50,6 +50,8 @@ func newRig(t *testing.T, shell string, key ed25519.PrivateKey) *rig {
 		"firelink-linux-arm64":      []byte("the other hub"),
 		"bonfire-linux-amd64":       []byte("linux"),
 		"bonfire-windows-amd64.exe": []byte("win"),
+		"holder-linux-amd64":        []byte("linux holder"),
+		"holder-windows-amd64.exe":  []byte("win holder"),
 		"firelink.service":          []byte("[Service]\n"),
 		"config.example.toml":       []byte("# example\n"),
 	})
@@ -142,7 +144,7 @@ func TestInstallFirstTimeAndUpgrade(t *testing.T) {
 				t.Fatalf("setup:\n%s\n%s", log, out)
 			}
 			// It has the whole release but the hub for the other architecture.
-			for _, f := range []string{"SHA256SUMS", "SHA256SUMS.sig", "bonfire-linux-amd64", "bonfire-windows-amd64.exe", "config.example.toml", "dist.json", "firelink-linux-amd64", "firelink.service"} {
+			for _, f := range []string{"SHA256SUMS", "SHA256SUMS.sig", "bonfire-linux-amd64", "bonfire-windows-amd64.exe", "holder-linux-amd64", "holder-windows-amd64.exe", "config.example.toml", "dist.json", "firelink-linux-amd64", "firelink.service"} {
 				if !strings.Contains(log, " "+f+" ") {
 					t.Fatalf("setup got no %s:\n%s", f, log)
 				}
@@ -209,6 +211,10 @@ func TestInstallRefuses(t *testing.T) {
 		"a changed file": {
 			change: func(r *rig) { os.WriteFile(filepath.Join(r.dist, "bonfire-linux-amd64"), []byte("evil"), 0o644) },
 			want:   "bonfire-linux-amd64 does not match SHA256SUMS",
+		},
+		"a changed holder": {
+			change: func(r *rig) { os.WriteFile(filepath.Join(r.dist, "holder-linux-amd64"), []byte("evil"), 0o644) },
+			want:   "holder-linux-amd64 does not match SHA256SUMS",
 		},
 		"no signature": {
 			change: func(r *rig) { os.Remove(filepath.Join(r.dist, dist.SigFile)) },

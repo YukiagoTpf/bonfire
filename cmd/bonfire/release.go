@@ -140,7 +140,8 @@ func releaseDist(dir string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fmt.Printf("Publishing bonfire build %d (%s) to %s\n", m.Build, m.Version, creds.HubName)
-	for _, b := range d.Builds {
+	packages := append(append([]dist.Build(nil), d.Builds...), d.Holders...)
+	for _, b := range packages {
 		f, err := os.Open(b.Path)
 		if err != nil {
 			return err

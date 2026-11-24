@@ -10,6 +10,7 @@ import (
 	"net"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
@@ -56,7 +57,49 @@ type Options struct {
 	// Deprecated: holder binary versions are reported, not used as an
 	// attachment compatibility gate. ProtocolVersion carries compatibility.
 	RequiredHolderVersion string
+	// OnHolderError is told the holder's errors that answer no pending
+	// Write (HolderError). It runs on the goroutine reading the socket and
+	// must return quickly. Nil drops them.
+	OnHolderError func(HolderError)
 }
+
+// HolderError is an error the holder reports on its own, apart from the
+// agent's output (protocol.HolderError): an input it accepted but could
+// not write to the agent's stdin (Kind protocol.ErrorStdinWriteFailed;
+// WriteID is that Write's when it was made on this Client, else 0), a
+// close_stdin it refused, or a message it does not know.
+type HolderError struct {
+	Kind    string
+	WriteID uint64
+	Message string
+}
+
+func (e HolderError) Error() string {
+	return fmt.Sprintf("holder: %s: %s", e.Kind, e.Message)
+}
+
+// maxQueuedFrameBytes bounds the frames read off the socket that the
+// consumer has not taken from Frames yet. The reader keeps reading below
+// it, so the holder's answers to Write get through while the consumer is
+// busy (for example in that Write); only past it does the socket push back.
+const maxQueuedFrameBytes = 16 << 20
+
+// maxQueuedFrameBytesForAnswer is how far the reader goes past
+// maxQueuedFrameBytes while a Write waits for its answer: a consumer that
+// holds on to the frames while it writes (a replay after a restart, say)
+// still gets the answer, which the holder writes before its next record,
+// so it lies a socket buffer and a record or two further on. If it is not
+// there by this bound the waiting Writes fail with ErrAnswerBehindOutput
+// instead of waiting for frames nobody takes.
+const maxQueuedFrameBytesForAnswer = 64 << 20
+
+// ErrAnswerBehindOutput is a Write whose answer did not come within
+// maxQueuedFrameBytesForAnswer of output the consumer has not taken from
+// Frames. The holder may well have taken the input.
+var ErrAnswerBehindOutput = errors.New("holder: no answer to the write within 64 MiB of output not taken from Frames; the input may have been accepted")
+
+// queuedFrameOverhead is counted for every queued frame besides its data.
+const queuedFrameOverhead = 64
 
 type Client struct {
 	conn          net.Conn
@@ -67,9 +110,36 @@ type Client struct {
 	done          chan struct{}
 	holderVersion string
 	capabilities  []string
-	detachOnce    sync.Once
-	errMu         sync.Mutex
-	err           error
+	nextWriteID   atomic.Uint64
+	onHolderError func(HolderError)
+
+	// readDone is closed when the reader stops: no answer comes after it.
+	readDone      chan struct{}
+	pendingMu     sync.Mutex
+	pendingWrites map[uint64]chan error
+	readClosed    bool // under pendingMu; set before readDone closes
+
+	// queue holds frames between the reader and forwardFrames.
+	queueMu    sync.Mutex
+	queue      []Frame
+	queueBytes int
+	queueEnded bool
+	queueWake  chan struct{}
+	spaceWake  chan struct{}
+
+	detachOnce sync.Once
+	errMu      sync.Mutex
+	err        error
+}
+
+type WriteError struct {
+	Kind    string
+	WriteID uint64
+	Message string
+}
+
+func (e *WriteError) Error() string {
+	return fmt.Sprintf("holder write %d: %s: %s", e.WriteID, e.Kind, e.Message)
 }
 
 func Connect(ctx context.Context, metadata discovery.Metadata, options Options) (*Client, error) {
@@ -103,7 +173,11 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 	if options.LastAckSeq > greeting.NewestSeq || options.LastAckSeq+1 < greeting.OldestSeq {
 		return fail(fmt.Errorf("%w: last ack %d, available %d..%d", ErrReplayGap, options.LastAckSeq, greeting.OldestSeq, greeting.NewestSeq))
 	}
-	if err := encoder.Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: options.LastAckSeq}); err != nil {
+	var clientCapabilities []string
+	if protocol.HasCapability(greeting.Capabilities, "input_result") {
+		clientCapabilities = []string{"input_result"}
+	}
+	if err := encoder.Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: options.LastAckSeq, Capabilities: clientCapabilities}); err != nil {
 		return fail(err)
 	}
 	_ = conn.SetDeadline(time.Time{})
@@ -113,10 +187,16 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 		decoder:       decoder,
 		frames:        make(chan Frame, 64),
 		done:          make(chan struct{}),
+		readDone:      make(chan struct{}),
 		holderVersion: greeting.HolderVersion,
 		capabilities:  append([]string(nil), greeting.Capabilities...),
+		onHolderError: options.OnHolderError,
+		pendingWrites: make(map[uint64]chan error),
+		queueWake:     make(chan struct{}, 1),
+		spaceWake:     make(chan struct{}, 1),
 	}
-	go client.readFrames(options.LastAckSeq)
+	go client.readMessages(options.LastAckSeq)
+	go client.forwardFrames()
 	return client, nil
 }
 
@@ -124,10 +204,14 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 // caller persists its own checkpoint before deleting the retained session
 // through its normal lifecycle management.
 func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
-	if entry.Metadata.Status != discovery.StatusCompletedUnacked && entry.Metadata.Status != discovery.StatusTerminated {
+	retained := entry.Metadata.Status == discovery.StatusCompletedUnacked || entry.Metadata.Status == discovery.StatusTerminated
+	if entry.Metadata.Status == discovery.StatusRunning && !discovery.HolderAlive(entry.Metadata) {
+		retained = true
+	}
+	if !retained {
 		return nil, fmt.Errorf("holder %s has no retained completed output", entry.Metadata.HolderID)
 	}
-	store, err := spool.OpenExisting(filepath.Join(entry.SessionDir, "records.log"))
+	store, err := spool.OpenExisting(filepath.Join(entry.SessionDir, discovery.SpoolName))
 	if err != nil {
 		return nil, err
 	}
@@ -152,10 +236,54 @@ func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
 	}
 }
 
-// Write reports socket errors synchronously. A holder-side queue rejection is
-// delivered as a stderr frame so a full queue cannot hide a later terminate.
+// Write waits for holders that advertise input_result, so queue rejection is
+// returned to the exact call that supplied the rejected input. While it
+// waits the reader takes output past the usual bound to reach the answer
+// (maxQueuedFrameBytesForAnswer); a consumer need not read Frames for it.
+//
+// p is one or more whole messages: the holder takes or refuses each Write
+// as a whole (runtime.Transport.Write).
 func (c *Client) Write(ctx context.Context, p []byte) error {
-	return c.write(ctx, protocol.ClientMessage{Type: "input", Data: append([]byte(nil), p...)})
+	message := protocol.ClientMessage{Type: "input", Data: append([]byte(nil), p...)}
+	if !protocol.HasCapability(c.capabilities, "input_result") {
+		return c.write(ctx, message)
+	}
+	message.WriteID = c.nextWriteID.Add(1)
+	result := make(chan error, 1)
+	c.pendingMu.Lock()
+	if c.readClosed {
+		// Nothing reads the holder's answer any more.
+		c.pendingMu.Unlock()
+		return net.ErrClosed
+	}
+	c.pendingWrites[message.WriteID] = result
+	c.pendingMu.Unlock()
+	// A reader stopped at maxQueuedFrameBytes reads on for the answer.
+	wake(c.spaceWake)
+	if err := c.write(ctx, message); err != nil {
+		c.removePending(message.WriteID)
+		return err
+	}
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		c.removePending(message.WriteID)
+		return ctx.Err()
+	case <-c.readDone:
+		// failPending answers before readDone closes; an answer that came
+		// first wins over the closed connection.
+		select {
+		case err := <-result:
+			return err
+		default:
+		}
+		c.removePending(message.WriteID)
+		return net.ErrClosed
+	case <-c.done:
+		c.removePending(message.WriteID)
+		return net.ErrClosed
+	}
 }
 
 func (c *Client) CloseStdin() error {
@@ -205,15 +333,60 @@ func (c *Client) Err() error {
 	return c.err
 }
 
-func (c *Client) readFrames(lastSeq uint64) {
-	defer close(c.frames)
+// readMessages reads the socket: answers to Write go to the waiting call
+// at once, records to the queue forwardFrames hands to Frames. It never
+// waits on the consumer below maxQueuedFrameBytes, or below
+// maxQueuedFrameBytesForAnswer while a Write waits, so an answer is not
+// stuck behind records nobody takes yet.
+func (c *Client) readMessages(lastSeq uint64) {
+	defer func() {
+		c.failPending(net.ErrClosed)
+		c.endQueue()
+	}()
 	expected := lastSeq + 1
 	for {
-		var record protocol.Record
-		if err := c.decoder.Decode(&record); err != nil {
+		var raw json.RawMessage
+		if err := c.decoder.Decode(&raw); err != nil {
 			if !isClosedConnection(err) {
 				c.setErr(err)
 			}
+			return
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &header); err != nil {
+			c.setErr(err)
+			return
+		}
+		switch header.Type {
+		case "write_accepted":
+			var accepted protocol.WriteAccepted
+			if err := json.Unmarshal(raw, &accepted); err != nil {
+				c.setErr(err)
+				return
+			}
+			c.completeWrite(accepted.WriteID, nil)
+			continue
+		case "holder_error":
+			var holderErr protocol.HolderError
+			if err := json.Unmarshal(raw, &holderErr); err != nil {
+				c.setErr(err)
+				return
+			}
+			// Only an answer kind finishes a Write: an error about an
+			// accepted input (stdin_write_failed) is not its answer, even
+			// with its write id.
+			answered := protocol.AnswersInput(holderErr.Kind) &&
+				c.completeWrite(holderErr.WriteID, &WriteError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message})
+			if !answered && c.onHolderError != nil {
+				c.onHolderError(HolderError{Kind: holderErr.Kind, WriteID: holderErr.WriteID, Message: holderErr.Message})
+			}
+			continue
+		}
+		var record protocol.Record
+		if err := json.Unmarshal(raw, &record); err != nil {
+			c.setErr(err)
 			return
 		}
 		if record.Type != "record" || record.Seq != expected {
@@ -222,15 +395,148 @@ func (c *Client) readFrames(lastSeq uint64) {
 		}
 		expected++
 		frame := Frame{Seq: record.Seq, Stream: StreamID(record.Stream), At: record.At, Data: append([]byte(nil), record.Data...)}
-		select {
-		case c.frames <- frame:
-		case <-c.done:
+		if !c.enqueue(frame) {
 			return
 		}
 		if frame.Stream == StreamExit {
 			return
 		}
 	}
+}
+
+// enqueue queues a frame for Frames, waiting only while the queue is over
+// maxQueuedFrameBytes, or over maxQueuedFrameBytesForAnswer while a Write
+// waits for its answer. It is false once the client is detached.
+func (c *Client) enqueue(frame Frame) bool {
+	cost := len(frame.Data) + queuedFrameOverhead
+	for {
+		waiting := c.writesWaiting()
+		limit := maxQueuedFrameBytes
+		if waiting {
+			limit = maxQueuedFrameBytesForAnswer
+		}
+		c.queueMu.Lock()
+		if c.queueBytes == 0 || c.queueBytes+cost <= limit {
+			c.queue = append(c.queue, frame)
+			c.queueBytes += cost
+			c.queueMu.Unlock()
+			wake(c.queueWake)
+			return true
+		}
+		c.queueMu.Unlock()
+		if waiting {
+			// The answer is not within reach; do not read on without end.
+			c.failWaitingWrites(ErrAnswerBehindOutput)
+			continue
+		}
+		select {
+		case <-c.spaceWake:
+		case <-c.done:
+			return false
+		}
+	}
+}
+
+// writesWaiting reports whether a Write waits for its answer.
+func (c *Client) writesWaiting() bool {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	return len(c.pendingWrites) > 0
+}
+
+// failWaitingWrites answers every waiting Write with err; later ones wait
+// as usual.
+func (c *Client) failWaitingWrites(err error) {
+	c.pendingMu.Lock()
+	pending := c.pendingWrites
+	c.pendingWrites = make(map[uint64]chan error)
+	c.pendingMu.Unlock()
+	for _, result := range pending {
+		result <- err
+	}
+}
+
+// endQueue tells forwardFrames that no frame follows the queued ones.
+func (c *Client) endQueue() {
+	c.queueMu.Lock()
+	c.queueEnded = true
+	c.queueMu.Unlock()
+	wake(c.queueWake)
+}
+
+// forwardFrames hands queued frames to Frames in order and closes it after
+// the last one, or when the client is detached.
+func (c *Client) forwardFrames() {
+	defer close(c.frames)
+	for {
+		c.queueMu.Lock()
+		if len(c.queue) == 0 {
+			ended := c.queueEnded
+			c.queueMu.Unlock()
+			if ended {
+				return
+			}
+			select {
+			case <-c.queueWake:
+			case <-c.done:
+				return
+			}
+			continue
+		}
+		frame := c.queue[0]
+		c.queue[0] = Frame{}
+		c.queue = c.queue[1:]
+		c.queueMu.Unlock()
+		select {
+		case c.frames <- frame:
+		case <-c.done:
+			return
+		}
+		c.queueMu.Lock()
+		c.queueBytes -= len(frame.Data) + queuedFrameOverhead
+		c.queueMu.Unlock()
+		wake(c.spaceWake)
+	}
+}
+
+func wake(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// completeWrite answers a pending Write; false if no Write waits for id.
+func (c *Client) completeWrite(id uint64, err error) bool {
+	c.pendingMu.Lock()
+	result := c.pendingWrites[id]
+	delete(c.pendingWrites, id)
+	c.pendingMu.Unlock()
+	if result != nil {
+		result <- err
+		return true
+	}
+	return false
+}
+
+func (c *Client) removePending(id uint64) {
+	c.pendingMu.Lock()
+	delete(c.pendingWrites, id)
+	c.pendingMu.Unlock()
+}
+
+// failPending answers every pending Write with err, refuses later ones and
+// closes readDone: the reader has stopped.
+func (c *Client) failPending(err error) {
+	c.pendingMu.Lock()
+	pending := c.pendingWrites
+	c.pendingWrites = make(map[uint64]chan error)
+	c.readClosed = true
+	c.pendingMu.Unlock()
+	for _, result := range pending {
+		result <- err
+	}
+	close(c.readDone)
 }
 
 func (c *Client) write(ctx context.Context, message protocol.ClientMessage) error {

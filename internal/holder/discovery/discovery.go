@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,12 +18,19 @@ import (
 
 const MetadataName = "holder.json"
 
+// SpoolName is the holder's output spool beside its metadata.
+const SpoolName = "records.log"
+
 type Status string
 
 const (
-	StatusRunning           Status = "running"
-	StatusCompletedUnacked  Status = "completed_unacked"
-	StatusTerminated        Status = "terminated"
+	StatusRunning          Status = "running"
+	StatusCompletedUnacked Status = "completed_unacked"
+	StatusTerminated       Status = "terminated"
+	// StatusAcknowledged is a holder whose output the daemon acknowledged
+	// to the end and whose spool is gone, left only when removing
+	// holder.json failed. Scan skips it; there is nothing to recover.
+	StatusAcknowledged      Status = "acknowledged"
 	defaultMetadataFilePerm        = 0o600
 )
 
@@ -33,17 +41,23 @@ type StartConfig struct {
 }
 
 type Metadata struct {
-	HolderID        string      `json:"holder_id"`
-	PID             int         `json:"pid"`
-	AgentPID        int         `json:"agent_pid"`
-	Socket          string      `json:"socket"`
-	HolderVersion   string      `json:"holder_version"`
-	ProtocolVersion int         `json:"protocol_version"`
-	StartedAt       time.Time   `json:"started_at"`
-	EndedAt         time.Time   `json:"ended_at,omitempty"`
-	Status          Status      `json:"status"`
-	Error           string      `json:"error,omitempty"`
-	Config          StartConfig `json:"config"`
+	HolderID         string    `json:"holder_id"`
+	PID              int       `json:"pid"`
+	AgentPID         int       `json:"agent_pid"`
+	Socket           string    `json:"socket"`
+	HolderVersion    string    `json:"holder_version"`
+	ProtocolVersion  int       `json:"protocol_version"`
+	StartedAt        time.Time `json:"started_at"`
+	ProcessStartedAt time.Time `json:"process_started_at,omitempty"`
+	// ProcessStartID is the kernel's start record of the holder process
+	// where it has one (ProcessStartID); liveness compares it instead of
+	// ProcessStartedAt, which moves when a Linux wall clock is set.
+	ProcessStartID string      `json:"process_start_id,omitempty"`
+	Executable     string      `json:"executable,omitempty"`
+	EndedAt        time.Time   `json:"ended_at,omitempty"`
+	Status         Status      `json:"status"`
+	Error          string      `json:"error,omitempty"`
+	Config         StartConfig `json:"config"`
 }
 
 type Entry struct {
@@ -76,6 +90,12 @@ func Load(path string) (Metadata, error) {
 }
 
 func Write(path string, metadata Metadata) error {
+	return WriteWith(path, metadata, os.Rename)
+}
+
+// WriteWith is Write putting the file in place with rename, for a caller
+// that must retry while a reader has the old one open on Windows.
+func WriteWith(path string, metadata Metadata, rename func(from, to string) error) error {
 	data, err := json.MarshalIndent(metadata, "", "  ")
 	if err != nil {
 		return err
@@ -92,7 +112,7 @@ func Write(path string, metadata Metadata) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -131,7 +151,13 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 			issues = append(issues, ScanIssue{SessionDir: sessionDir, Err: err})
 			continue
 		}
-		if metadata.Status == StatusRunning && !processAlive(metadata.PID) {
+		if metadata.Status == StatusRunning && !HolderAlive(metadata) {
+			if _, err := os.Stat(filepath.Join(sessionDir, SpoolName)); errors.Is(err, fs.ErrNotExist) {
+				// Acknowledged to the end and its spool removed, but
+				// holder.json could be neither removed nor marked so (the
+				// holder logged that): there is nothing to recover.
+				continue
+			}
 			metadata.Status = StatusTerminated
 			metadata.PID = 0
 			metadata.AgentPID = 0
@@ -147,4 +173,19 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 		return entries[i].Metadata.HolderID < entries[j].Metadata.HolderID
 	})
 	return entries, issues, nil
+}
+
+// HolderAlive verifies the process identity and the local socket. Checking
+// both prevents a recycled PID from hiding a dead holder whose spool can be
+// replayed offline.
+func HolderAlive(metadata Metadata) bool {
+	if metadata.Status != StatusRunning || !processMatches(metadata.PID, metadata.ProcessStartedAt, metadata.ProcessStartID) {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", metadata.Socket, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }

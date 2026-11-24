@@ -3,7 +3,6 @@ package pi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -350,7 +349,16 @@ func TestRewindKeepsUserItemIDsUnique(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	collectItems()
 	t.Logf("user item ids across rewind: %v", items)
-	_ = errors.New
+	seen := map[string]bool{}
+	for _, id := range items {
+		if seen[id] {
+			t.Fatalf("item id %q reused across a rewind: %v", id, items)
+		}
+		seen[id] = true
+	}
+	if len(items) < 3 {
+		t.Fatalf("expected one item per prompt, got %v", items)
+	}
 }
 
 // R9 (pre-existing): a steer that reaches Pi just after the run settled starts a
@@ -410,6 +418,12 @@ func TestSteerThatStartsATurnIsReportedStarted(t *testing.T) {
 	var st adapterState
 	_ = json.Unmarshal(r.State().AdapterState, &st)
 	t.Logf("CanIdleRelease=%v (%s) pending=%+v", ok, why, st.Pending)
+	if !ok {
+		t.Fatalf("session not releasable after a steer that Pi ran as a turn: %s", why)
+	}
+	if len(st.Pending) != 0 || st.AwaitingTurn {
+		t.Fatalf("steer left state behind: pending=%+v awaiting=%v", st.Pending, st.AwaitingTurn)
+	}
 }
 
 // R10: Echo keeps the full prompt in every checkpoint.
@@ -421,6 +435,9 @@ func TestCheckpointStaysSmallWithLargePrompts(t *testing.T) {
 	runTurns(t, r, big, big+"2", big+"3")
 	after := len(r.State().AdapterState)
 	t.Logf("AdapterState: %d bytes before, %d bytes after three 50 KB prompts (soft limit ~8 KiB)", before, after)
+	if after > 8<<10 {
+		t.Fatalf("AdapterState grew to %d bytes; prompts must not be stored in checkpoints", after)
+	}
 }
 
 // R11: an entry Go cannot decode into sessionEntry silently breaks the copied chain.

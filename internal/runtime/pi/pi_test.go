@@ -1579,40 +1579,6 @@ func TestQueueIDsFollowSend(t *testing.T) {
 	_ = r.Close(ctx, true)
 }
 
-// TestForkCancelledFails: an extension can veto a fork; the session must not be
-// reported as the forked one.
-func TestForkCancelledFails(t *testing.T) {
-	ctx := context.Background()
-	tr := script(
-		handshakeStep(),
-		step{
-			cmd: `{"type":"get_fork_messages","id":"bonfire-2"}`,
-			in:  []string{resp(cmdGetForkMessages, "bonfire-2", `{"messages":[{"entryId":"aaaa0001","text":"ask"}]}`)},
-		},
-		step{
-			cmd: `{"type":"fork","id":"bonfire-3","entryId":"aaaa0001"}`,
-			in:  []string{resp(cmdFork, "bonfire-3", `{"text":"ask","cancelled":true}`)},
-		},
-	)
-	host := runtimetest.NewFakeHost(t)
-	host.SetBinary("pi", "/usr/local/bin/pi")
-	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
-	}
-	r, err := New().Open(ctx, host, openReq(t))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	before := r.Ref()
-	if _, err := r.Fork(ctx, runtime.TurnRef{}); err == nil {
-		t.Fatal("Fork reported success although the extension cancelled it")
-	}
-	if r.Ref() != before {
-		t.Fatalf("session changed after a cancelled fork: %v -> %v", before, r.Ref())
-	}
-	_ = r.Close(ctx, true)
-}
-
 // TestDialogTimeoutClosesCard: Pi resolves a timed dialog with a default without
 // telling the client, so the card is retired at ExpiresAt. The deadline is on the
 // host clock, which is what the test advances.
@@ -2741,4 +2707,92 @@ func TestForkCopiesLabelsAndUnknownEntries(t *testing.T) {
 	if !strings.Contains(string(raw), `"tokensBefore":1234.5`) {
 		t.Fatalf("a field we cannot model was dropped: %s", raw)
 	}
+}
+
+// TestTurnIDsAreLongEnough: turn ids are prefixed with 64 bits of the holder hash,
+// so a session that cycles through many holders does not collide.
+func TestTurnIDsAreLongEnough(t *testing.T) {
+	file := newSessionFile(t)
+	r, _, _ := openWithFile(t, file)
+	runTurns(t, r, "one")
+	ids := turnIDsOf(t, r)
+	if len(ids) != 1 {
+		t.Fatalf("turn ids = %v", ids)
+	}
+	prefix, _, ok := strings.Cut(ids[0], "-t")
+	if !ok {
+		t.Fatalf("turn id %q has no holder prefix", ids[0])
+	}
+	if len(prefix) < 16 {
+		t.Fatalf("holder prefix %q is %d hex chars, want at least 16 (64 bits)", prefix, len(prefix))
+	}
+}
+
+// TestRewindCancelledByExtension: Rewind still goes through Pi, so a vetoed
+// session_before_fork must fail and leave the runner where it was.
+func TestRewindCancelledByExtension(t *testing.T) {
+	file := newSessionFile(t)
+	r, _, _ := openWithFile(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) {
+		if cmd["type"] != cmdFork {
+			return
+		}
+		id, _ := cmd["id"].(string)
+		tr.PushStdoutLine(resp(cmdFork, id, `{"text":"x","cancelled":true}`))
+	})
+	runTurns(t, r, "one")
+	ids := turnIDsOf(t, r)
+	before := r.Ref()
+	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: ids[0]}}); err == nil {
+		t.Fatal("Rewind succeeded although the extension cancelled the fork")
+	}
+	if r.Ref() != before {
+		t.Fatalf("session moved after a cancelled rewind: %v -> %v", before, r.Ref())
+	}
+}
+
+// noStateHost hides the state directory to model a Host that has none.
+type noStateHost struct{ *runtimetest.FakeHost }
+
+func (noStateHost) StateDir() string { return "" }
+
+// TestSidecarNeedsStateDir: without a private state directory the adapter must not
+// write a turn map into the process cwd.
+func TestSidecarNeedsStateDir(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "s.jsonl")
+	writeSessionFile(t, file, sessionID, testCwd, nil)
+	tr := script(handshakeWithFile(file))
+	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+		var cmd map[string]any
+		if json.Unmarshal(p, &cmd) != nil || cmd["type"] != cmdPrompt {
+			return
+		}
+		id, _ := cmd["id"].(string)
+		text, _ := cmd["message"].(string)
+		appendSessionTurn(t, file, text)
+		tr.PushStdoutLine(resp(cmdPrompt, id, `{"disposition":"started"}`))
+		for _, f := range []string{
+			frameAgentStart, frameTurnStart, userStart(text), userEnd(text),
+			assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled,
+		} {
+			tr.PushStdoutLine(f)
+		}
+	})
+	base := p3Host(t, tr)
+	host := noStateHost{FakeHost: base}
+	r, err := New().Open(context.Background(), host, openReq(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	runTurns(t, r, "one")
+	entries, err := os.ReadDir(filepath.Dir(file))
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "pi-turns-") {
+			t.Fatalf("sidecar written without a state dir: %s", e.Name())
+		}
+	}
+	_ = r.Close(context.Background(), true)
 }

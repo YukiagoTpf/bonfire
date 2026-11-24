@@ -191,6 +191,14 @@ func TestWSLHolderInstallScriptUsesProtocolMajor(t *testing.T) {
 	if !strings.Contains(script, "bonfire-holder-1.new") || !strings.Contains(script, "bonfire-holder-1") {
 		t.Fatalf("holder install script: %q", script)
 	}
+	// It goes to wsl.exe as one argument of a Windows command line, which
+	// escapes double quotes and a backslash before one; like
+	// WSLInstallScript it has neither quote, and no backslash at its end.
+	for _, s := range []string{script, WSLInstallScript} {
+		if strings.ContainsAny(s, `"'`) || strings.HasSuffix(s, `\`) {
+			t.Fatalf("script with quotes: %q", s)
+		}
+	}
 }
 
 // The script runs the holder it is given and installs it only when it

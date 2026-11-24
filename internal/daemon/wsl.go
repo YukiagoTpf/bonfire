@@ -126,13 +126,17 @@ const WSLInstallScript = "mkdir -p $HOME/.bonfire/bin && cat > $HOME/.bonfire/bi
 // daemon's protocol major, once the holder says it speaks that protocol:
 // the Windows daemon cannot run it to check (Updater.fetchLinuxHolder),
 // and one for another major must not take this major's name.
+//
+// Like WSLInstallScript it has no quotes: wsl.exe gets it as one argument
+// through the Windows command line, where double quotes are escaped. The
+// word of a case is not split, and the pattern escapes its space and ')'.
 func WSLHolderInstallScript() string {
 	name := fmt.Sprintf("bonfire-holder-%d", holderprotocol.Version)
 	next := "$HOME/.bonfire/bin/" + name + ".new"
 	return "mkdir -p $HOME/.bonfire/bin && cat > " + next + " && chmod 755 " + next + " && " +
-		`case "$(` + next + ` -version 2>/dev/null)" in ` +
-		fmt.Sprintf(`*"protocol %d)") mv -f `, holderprotocol.Version) + next + " $HOME/.bonfire/bin/" + name + " ;; " +
-		"*) rm -f " + next + fmt.Sprintf("; echo 'this holder build does not speak holder protocol %d' >&2; exit 1 ;; esac", holderprotocol.Version)
+		"case $(" + next + " -version 2>/dev/null) in " +
+		fmt.Sprintf(`*protocol\ %d\)) mv -f `, holderprotocol.Version) + next + " $HOME/.bonfire/bin/" + name + " ;; " +
+		"*) rm -f " + next + fmt.Sprintf("; echo this holder build does not speak holder protocol %d >&2; exit 1 ;; esac", holderprotocol.Version)
 }
 
 // syncLinux copies the Linux build kept beside this program into a

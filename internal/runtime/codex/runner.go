@@ -92,9 +92,13 @@ type runner struct {
 
 	events       chan runtime.Event
 	eventsClosed bool
-	emitMu       sync.Mutex
-	done         chan struct{}
-	once         sync.Once
+	// frameMu covers one whole frame plus its checkpoint. Off-frame checkpoints
+	// (Respond, Reconfigure) take it too, and never while waiting on the agent.
+	// Lock order is frameMu, then emitMu, then mu.
+	frameMu sync.Mutex
+	emitMu  sync.Mutex
+	done    chan struct{}
+	once    sync.Once
 }
 
 func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req runtime.OpenReq) *runner {
@@ -169,6 +173,10 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 		QuestionsLive:  r.questionsLive,
 		ExplicitCollab: r.explicitCollab,
 		PartialB64:     base64.StdEncoding.EncodeToString(r.partial),
+		Exited:         r.exited,
+		CloseReason:    string(r.closeReason),
+		ExitCode:       r.exitCode,
+		ExitErr:        r.exitErr,
 	}
 	for _, ix := range r.openIxs {
 		st.Interactions = append(st.Interactions, storedIx{
@@ -393,32 +401,31 @@ func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.
 				"developer_instructions": nil,
 			},
 		}
-		if mode == "default" {
-			r.planPending = false
-			r.questionsLive = false
-			r.caps.Questions = false
-		}
-		if mode == "plan" {
-			r.questionsLive = true
-			r.caps.Questions = true
-		}
 	}
+	clientText := ""
 	if in.ClientMsgID != "" {
+		clientText = in.Text
 		r.clientByText[in.Text] = in.ClientMsgID
 	}
 	r.announcedUser = true
 	r.mu.Unlock()
-	r.emit(runtime.TurnStartedEvent{
-		EventMeta:    r.meta(""),
-		Trigger:      runtime.TriggerUser,
-		NativeAnchor: "",
-	})
 	raw, err := r.call(ctx, "turn/start", params)
 	if err != nil {
 		r.mu.Lock()
+		emitted := !r.announcedUser
 		r.announcedUser = false
+		if clientText != "" {
+			delete(r.clientByText, clientText)
+		}
+		turnID := ""
+		if emitted {
+			turnID = r.activeTurn
+			r.activeTurn = ""
+		}
 		r.mu.Unlock()
-		r.emit(runtime.TurnEndedEvent{EventMeta: r.meta(""), Status: runtime.TurnFailed})
+		if emitted {
+			r.emit(runtime.TurnEndedEvent{EventMeta: r.meta(turnID), Status: runtime.TurnFailed})
+		}
 		return nil, err
 	}
 	var body struct {
@@ -428,14 +435,41 @@ func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.
 		} `json:"turn"`
 	}
 	_ = json.Unmarshal(raw, &body)
-	if body.Turn.ID != "" && (body.Turn.Status == "" || body.Turn.Status == "inProgress") {
-		r.mu.Lock()
-		if _, done := r.turnDone[body.Turn.ID]; !done && r.activeTurn == "" {
-			r.activeTurn = body.Turn.ID
-		}
-		r.mu.Unlock()
+	r.mu.Lock()
+	if mode := r.explicitCollab; mode == runtime.CollaborationDefault {
+		r.planPending = false
+		r.questionsLive = false
+		r.caps.Questions = false
+	} else if mode == runtime.CollaborationPlan {
+		r.questionsLive = true
+		r.caps.Questions = true
+	}
+	r.mu.Unlock()
+	// The read loop may already have emitted this from turn/started. Claiming
+	// here covers a result that arrives without that notification.
+	if r.claimUserTurn(body.Turn.ID) {
+		r.emit(runtime.TurnStartedEvent{
+			EventMeta:    r.meta(body.Turn.ID),
+			Trigger:      runtime.TriggerUser,
+			NativeAnchor: body.Turn.ID,
+		})
 	}
 	return &runtime.SendResult{MessageID: body.Turn.ID, Disposition: runtime.DispositionStarted}, nil
+}
+
+// claimUserTurn marks the in-flight Send as the user's turn once the server
+// id is known. The id is the app-server turn id, not a process-local counter.
+// Caller does not hold r.mu. Returns false when this turn was already claimed
+// or the id is still empty.
+func (r *runner) claimUserTurn(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.announcedUser || id == "" {
+		return false
+	}
+	r.announcedUser = false
+	r.noteActiveTurn(id)
+	return true
 }
 
 func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
@@ -629,7 +663,7 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 				rollback()
 				return err
 			}
-			r.finishIx(interactionID, runtime.IxResolved)
+			r.settleIx(interactionID, runtime.IxResolved)
 			return nil
 		}
 		scope := "turn"
@@ -670,7 +704,7 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 		rollback()
 		return err
 	}
-	r.finishIx(interactionID, runtime.IxResolved)
+	r.settleIx(interactionID, runtime.IxResolved)
 	return nil
 }
 
@@ -716,6 +750,9 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		r.mu.Lock()
 		applied := r.options
 		r.mu.Unlock()
+		if mode != "" {
+			r.checkpoint()
+		}
 		return &runtime.ReconfigureResult{Applied: applied, EffectiveNextTurn: opts.CollaborationMode != ""}, nil
 	}
 	// thread/settings/update returns {}. The notification is the applied state.
@@ -743,6 +780,7 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 	applied := r.options
 	r.mu.Unlock()
 	r.emit(r.metaEvent(""))
+	r.checkpoint()
 	return &runtime.ReconfigureResult{Applied: applied, EffectiveNextTurn: true}, nil
 }
 

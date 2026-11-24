@@ -178,6 +178,8 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 	r.historyID = state.HistoryID
 	r.activeTurn = state.ActiveTurnID
 	r.skipSeq = state.LastSeq
+	// Later off-frame checkpoints must not report LastSeq 0 and replay this prefix.
+	r.lastFrame = state.LastSeq
 	if len(state.AdapterState) > 0 {
 		var st storedState
 		if err := json.Unmarshal(state.AdapterState, &st); err == nil {
@@ -188,6 +190,22 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 		caps := r.caps
 		caps.Questions = false
 		r.caps = caps
+	}
+	// The final checkpoint already covered StreamExit. Replaying that frame
+	// would be skipped, and a fresh read loop would report CloseDetached.
+	if r.exited {
+		reason := r.closeReason
+		if reason == "" {
+			reason = runtime.CloseCrashed
+		}
+		r.emit(runtime.SessionClosedEvent{
+			EventMeta: r.meta(""),
+			Reason:    reason,
+			ExitCode:  r.exitCode,
+			Err:       r.exitErr,
+		})
+		r.stop()
+		return r, nil
 	}
 	// Re-announce pending cards before the read loop so a restarted daemon
 	// sees the same interaction ids and option handles.
@@ -208,6 +226,10 @@ func (r *runner) restore(st storedState) {
 	r.effort = st.Effort
 	r.questionsLive = st.QuestionsLive
 	r.explicitCollab = st.ExplicitCollab
+	r.exited = st.Exited
+	r.closeReason = runtime.CloseReason(st.CloseReason)
+	r.exitCode = st.ExitCode
+	r.exitErr = st.ExitErr
 	if st.PartialB64 != "" {
 		if raw, err := base64.StdEncoding.DecodeString(st.PartialB64); err == nil {
 			r.partial = raw
@@ -469,6 +491,10 @@ type storedState struct {
 	QuestionsLive  bool                     `json:"questions_live"`
 	ExplicitCollab string                   `json:"explicit_collab,omitempty"`
 	PartialB64     string                   `json:"partial_b64,omitempty"`
+	Exited         bool                     `json:"exited,omitempty"`
+	CloseReason    string                   `json:"close_reason,omitempty"`
+	ExitCode       int                      `json:"exit_code,omitempty"`
+	ExitErr        string                   `json:"exit_err,omitempty"`
 	Interactions   []storedIx               `json:"interactions,omitempty"`
 	Queued         []storedQueue            `json:"queued,omitempty"`
 	Tools          []storedTool             `json:"tools,omitempty"`

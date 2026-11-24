@@ -128,8 +128,8 @@ func TestContractSuite(t *testing.T) {
 					return ok
 				},
 				PushSecondHalf: func(tr *runtimetest.ReplayTransport) {
-					tr.PushStdoutLine(`{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"m1","delta":"ok"}}`)
-					tr.PushStdoutLine(`{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"agentMessage","id":"m1","text":"ok","phase":"final_answer"}}}`)
+					tr.PushStdoutLine(`{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"m1","delta":"你好"}}`)
+					tr.PushStdoutLine(`{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"agentMessage","id":"m1","text":"你好","phase":"final_answer"}}}`)
 					tr.PushStdoutLine(`{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"completed","error":null}}}`)
 				},
 			}
@@ -507,6 +507,57 @@ func TestPitfalls(t *testing.T) {
 		}
 		if parseVersion("codex-cli 0.172.0\n") != "0.172.0" {
 			t.Fatalf("parseVersion = %q", parseVersion("codex-cli 0.172.0\n"))
+		}
+	})
+
+	t.Run("turn id is the server id across attach", func(t *testing.T) {
+		ctx := context.Background()
+		_, r, tr, _ := openScript(t, ctx, append(handshakeLines(), attachLines()...))
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "before restart"}); err != nil {
+			t.Fatal(err)
+		}
+		started := waitEvent(t, r, func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.TurnStartedEvent)
+			return ok
+		}).(runtime.TurnStartedEvent)
+		if started.TurnID != "turn-1" || started.AgentInitiated {
+			t.Fatalf("start = %+v", started)
+		}
+		cp := waitEvent(t, r, func(ev runtime.Event) bool {
+			c, ok := ev.(runtime.CheckpointEvent)
+			return ok && c.State.ActiveTurnID == "turn-1"
+		}).(runtime.CheckpointEvent)
+		if err := tr.Detach(); err != nil {
+			t.Fatal(err)
+		}
+		tr2 := tr.ResumeFrom(cp.State.LastSeq)
+		r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr2, cp.State)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr2.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress"}}}`)
+		tr2.PushStdoutLine(`{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"completed","error":null}}}`)
+		reopened := false
+		ended := waitEvent(t, r2, func(ev runtime.Event) bool {
+			if _, ok := ev.(runtime.TurnStartedEvent); ok {
+				reopened = true
+			}
+			_, ok := ev.(runtime.TurnEndedEvent)
+			return ok
+		}).(runtime.TurnEndedEvent)
+		if reopened {
+			t.Fatal("attach emitted another TurnStarted for turn-1")
+		}
+		if ended.TurnID != "turn-1" {
+			t.Fatalf("end = %+v", ended)
+		}
+		tr2.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-2","status":"inProgress"}}}`)
+		next := waitEvent(t, r2, func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.TurnStartedEvent)
+			return ok
+		}).(runtime.TurnStartedEvent)
+		if next.TurnID != "turn-2" {
+			t.Fatalf("next start = %+v", next)
 		}
 	})
 

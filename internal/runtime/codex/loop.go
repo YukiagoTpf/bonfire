@@ -16,24 +16,35 @@ func (r *runner) loop() {
 		if frame.Seq <= r.skipSeq {
 			continue
 		}
-		switch frame.Stream {
-		case runtime.StreamStderr:
-			r.mu.Lock()
-			if r.stderr.Len() < 4096 {
-				r.stderr.Write(frame.Data)
-			}
-			r.mu.Unlock()
-		case runtime.StreamExit:
-			r.onExit(frame.Seq, frame.Data)
+		if r.consume(frame) {
 			return
-		case runtime.StreamStdout:
-			r.mu.Lock()
-			r.partial = append(r.partial, frame.Data...)
-			r.mu.Unlock()
-			r.dispatchLines()
 		}
-		r.frameDone(frame.Seq)
 	}
+}
+
+// consume processes one frame and emits its checkpoint before releasing frameMu,
+// so an off-frame checkpoint cannot land in the middle of the frame.
+func (r *runner) consume(frame runtime.Frame) bool {
+	r.frameMu.Lock()
+	defer r.frameMu.Unlock()
+	switch frame.Stream {
+	case runtime.StreamStderr:
+		r.mu.Lock()
+		if r.stderr.Len() < 4096 {
+			r.stderr.Write(frame.Data)
+		}
+		r.mu.Unlock()
+	case runtime.StreamExit:
+		r.onExit(frame.Seq, frame.Data)
+		return true
+	case runtime.StreamStdout:
+		r.mu.Lock()
+		r.partial = append(r.partial, frame.Data...)
+		r.mu.Unlock()
+		r.dispatchLines()
+	}
+	r.frameDone(frame.Seq)
+	return false
 }
 
 // frameDone runs only after a frame's bytes have been dispatched or parked in
@@ -41,25 +52,39 @@ func (r *runner) loop() {
 // emitted so every event from frames through seq is already on Events().
 // The adapter does not Ack; runtimeenv acks a checkpoint after it is durable.
 func (r *runner) frameDone(seq uint64) {
-	r.emitMu.Lock()
-	if r.eventsClosed {
-		r.emitMu.Unlock()
-		return
-	}
 	r.mu.Lock()
 	if seq > r.lastFrame {
 		r.lastFrame = seq
 	}
+	r.mu.Unlock()
+	r.sendCheckpoint()
+}
+
+// sendCheckpoint emits a durability snapshot. Caller holds frameMu when the
+// checkpoint is paired with a frame or with an off-frame state change.
+// Do not call it while waiting on an agent response.
+func (r *runner) sendCheckpoint() {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+	if r.eventsClosed {
+		return
+	}
+	r.mu.Lock()
 	r.eventSeq++
 	cpSeq := r.eventSeq
 	st := r.snapshotLocked(cpSeq)
 	r.mu.Unlock()
-	ev := runtime.CheckpointEvent{
+	r.events <- runtime.CheckpointEvent{
 		EventMeta: runtime.EventMeta{Seq: cpSeq, At: r.host.Now()},
 		State:     st,
 	}
-	r.events <- ev
-	r.emitMu.Unlock()
+}
+
+// checkpoint publishes an off-frame snapshot after a successful write.
+func (r *runner) checkpoint() {
+	r.frameMu.Lock()
+	r.sendCheckpoint()
+	r.frameMu.Unlock()
 }
 
 func (r *runner) dispatchLines() {
@@ -250,8 +275,13 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 		return nil, err
 	}
 	if err := r.tr.Write(ctx, body); err != nil {
+		// The write never reached the agent, so this id must stay unused.
+		// A later retry has to send the same id the recorded server answers.
 		r.mu.Lock()
 		delete(r.pending, key)
+		if r.nextRPC == id+1 {
+			r.nextRPC = id
+		}
 		r.mu.Unlock()
 		return nil, err
 	}
@@ -541,6 +571,15 @@ func (r *runner) finishIx(id string, reason runtime.InteractionCloseReason) {
 	r.emit(runtime.InteractionClosedEvent{EventMeta: r.meta(turnID), ID: id, Reason: reason})
 }
 
+// settleIx drops a card after its reply has been written and checkpoints so a
+// later Attach does not open it again. Caller must not hold frameMu.
+func (r *runner) settleIx(id string, reason runtime.InteractionCloseReason) {
+	r.frameMu.Lock()
+	r.finishIx(id, reason)
+	r.sendCheckpoint()
+	r.frameMu.Unlock()
+}
+
 // cancelOpen answers pending interactions for turnID with a protocol cancel
 // so an interrupt does not leave the server waiting.
 func (r *runner) cancelOpen(ctx context.Context, turnID string) {
@@ -683,10 +722,19 @@ func (r *runner) onTurnStarted(params json.RawMessage) {
 		} `json:"turn"`
 	}
 	_ = json.Unmarshal(params, &body)
+	// TurnID is the app-server turn id. It is unique for the life of the thread,
+	// including across resume and daemon restart. This adapter never mints a
+	// local counter that would collide with an earlier turn.
+	if r.claimUserTurn(body.Turn.ID) {
+		r.emit(runtime.TurnStartedEvent{
+			EventMeta:    r.meta(body.Turn.ID),
+			Trigger:      runtime.TriggerUser,
+			NativeAnchor: body.Turn.ID,
+		})
+		return
+	}
 	r.mu.Lock()
-	if r.announcedUser {
-		r.announcedUser = false
-		r.noteActiveTurn(body.Turn.ID)
+	if body.Turn.ID != "" && body.Turn.ID == r.activeTurn {
 		r.mu.Unlock()
 		return
 	}

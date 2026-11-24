@@ -187,6 +187,9 @@ type Host interface {
 	// LookupBinary resolves a binary name using the launcher's PATH.
 	LookupBinary(name string) (string, error)
 	// BaseEnv returns the sanitized environment for child processes (read-only copy).
+	// Implementations MUST always include HOME (USERPROFILE on Windows); passive
+	// discovery methods rely on BaseEnv (and launcher.Env overrides such as
+	// CLAUDE_CONFIG_DIR or CODEX_HOME) to locate the agent's native store.
 	BaseEnv() map[string]string
 	// StateDir returns a writable directory for adapter-private files (outside user's repo).
 	StateDir() string
@@ -236,18 +239,25 @@ type Adapter interface {
 
 	// Probe passively checks installation and version (Host.RunOnce / Host.Exec allowed; Host.Spawn forbidden).
 	// For protocols that never report version on the wire (Pi), Probe is the version gate.
+	// Probe does not open a session and therefore cannot reliably verify sign-in status;
+	// authentication failures surface as ErrAuthRequired from Adapter.Open.
 	Probe(ctx context.Context, host Host, launcher LauncherConfig) (ProbeResult, error)
 	// Models returns models selectable for a new session (passive/cached read; Host.RunOnce / Host.Exec allowed; no Host.Spawn).
+	// When no live Runner is open, adapters may return cached models saved under Host.StateDir()
+	// from a prior handshake (not necessarily real-time). Runner.Models is authoritative for a live session.
 	Models(ctx context.Context, host Host, scope ProbeScope) ([]Model, error)
-	// Commands returns best-effort statically discoverable slash commands/skills for scope
+	// Commands returns best-effort statically discoverable or cached slash commands/skills for scope
 	// before a session is opened (Host.RunOnce / Host.Exec allowed; no Host.Spawn).
-	// Runner.Commands (plus CommandsUpdatedEvent) is the authoritative list for a live
-	// session; UI should expect pre-session and live command lists to differ.
+	// When no live Runner is open, adapters may return cached commands saved under Host.StateDir()
+	// from a prior handshake. Runner.Commands (plus CommandsUpdatedEvent) is the authoritative list
+	// for a live session; UI should expect pre-session and live command lists to differ.
 	Commands(ctx context.Context, host Host, scope ProbeScope) ([]Command, error)
 
 	// ListSessions lists existing sessions from the agent's native store for import
 	// (Host.RunOnce / Host.Exec allowed; no Host.Spawn).
 	// Adapters whose server ignores filter.Cwd (Agy) MUST filter by Cwd themselves.
+	// Note: newly forked or rewound SessionRefs (e.g. Claude, Pi) may not be written to disk
+	// until RuntimeEnv calls Open and sends a message, so ListSessions may not include them yet.
 	// Returns ErrUnsupported when Caps().Import is false.
 	ListSessions(ctx context.Context, host Host, filter SessionFilter) ([]NativeSession, error)
 	// ReadHistory reads normalized events from the agent's native store for import or catch-up
@@ -261,7 +271,8 @@ type Adapter interface {
 	// Open starts a new session or resumes an existing one inside a new holder.
 	// MUST complete the protocol handshake before returning (Pi synthesizes it with get_state)
 	// so Runner.Caps() and (when provided by handshake) Runner.Ref() are populated.
-	// If the process exits before the first valid handshake reply, returns an error containing stderr.
+	// Returns ErrAuthRequired when the agent requires sign-in, or an error containing stderr
+	// if the process exits before the first valid handshake reply.
 	// Once started, Runner.Events() MUST emit an initial CheckpointEvent covering handshake frames.
 	Open(ctx context.Context, host Host, req OpenReq) (Runner, error)
 
@@ -269,13 +280,21 @@ type Adapter interface {
 	// last persisted CheckpointEvent.State.
 	//
 	// state carries HolderID, LastSeq, and AdapterState (including any incomplete
-	// trailing partial line bytes buffered from a chunked frame AND any pending
-	// interactions with the native request handles needed for Runner.Respond).
+	// trailing partial line bytes buffered losslessly as []byte from a chunked frame,
+	// any pending interactions with the native request handles needed for Runner.Respond,
+	// and exited status + CloseReason once StreamExit has been processed).
 	// Because Ack is called exclusively by RuntimeEnv after persisting
 	// CheckpointEvent.State (never by adapters), tr may replay frames with
 	// Seq <= state.LastSeq if the daemon crashed between persisting the checkpoint
 	// and calling Ack; Attach MUST discard frames with Seq <= state.LastSeq without
 	// emitting duplicates.
+	//
+	// Already-exited checkpoint: if the daemon crashed after persisting the final
+	// CheckpointEvent covering StreamExit and before calling Ack, the replayed
+	// StreamExit frame will be skipped as <= state.LastSeq. Attach MUST recognize
+	// the exited state recorded in state.AdapterState, emit SessionClosedEvent with
+	// the exact same CloseReason (NOT CloseDetached, and WITHOUT re-running tool /
+	// interaction / turn crash settlement), and close Runner.Events().
 	//
 	// Pending interactions surviving restart: Attach MUST restore pending interactions
 	// from state.AdapterState and re-emit their InteractionOpenedEvent (with the exact
@@ -304,14 +323,27 @@ type Runner interface {
 	Events() <-chan Event
 
 	// Turn execution and busy-time delivery.
+	// Off-frame state mutations (e.g. registering a sent turn/message in AdapterState)
+	// MUST take effect and emit a CheckpointEvent only AFTER writing to Transport succeeds;
+	// a failed write MUST NOT leave the runner stuck busy or mutate durable state.
 	Send(ctx context.Context, in TurnInput) (*SendResult, error)
 	QueueAction(ctx context.Context, req QueueActionReq) (*QueueActionResult, error)
+	// Interrupt asks the agent to stop the active turn. Adapters should wait up to
+	// DefaultInterruptConfirmTimeout (10s, unless ctx expires sooner) for authoritative
+	// turn-end confirmation before returning InterruptResult{Unconfirmed: true}.
 	Interrupt(ctx context.Context) (*InterruptResult, error)
 
 	// Human-in-the-loop interactions.
+	// After writing the resolution to Transport succeeds, adapters MUST remove the
+	// pending interaction from AdapterState and emit a CheckpointEvent (synchronized
+	// with frame processing so checkpoints never cut mid-frame) so Attach never re-opens it.
 	Respond(ctx context.Context, interactionID string, res Resolution) error
 
 	// Session settings and live discovery.
+	// Reconfigure validates opts.Model against the agent's advertised model list and
+	// known aliases, returning ErrInvalidOption without writing to Transport for unknown
+	// model names. If Reconfigure mutates AdapterState off-frame, emit a CheckpointEvent
+	// after the write succeeds.
 	Reconfigure(ctx context.Context, opts SessionOptions) (*ReconfigureResult, error)
 	Models(ctx context.Context) ([]Model, error)
 	// Commands returns the authoritative live command/skill list for this open session.
@@ -319,7 +351,19 @@ type Runner interface {
 
 	// Context and history operations.
 	Compact(ctx context.Context, instructions string) error
+	// Rewind rewinds the conversation (and files when req.RestoreCode is true) to
+	// strictly BEFORE req.Target's user prompt (exclusive of the target turn).
+	// If req.Target specifies only TurnID and the adapter cannot locate it unambiguously,
+	// Rewind MUST return ErrNotFound without guessing.
 	Rewind(ctx context.Context, req RewindReq) (*RewindResult, error)
+	// Fork creates a new session without altering the running session or its process/holder,
+	// returning the new SessionRef for RuntimeEnv to open separately:
+	//   - Fork(at) with non-empty at: new session contains history through the END of turn at (inclusive).
+	//   - Fork(TurnRef{}) (latest): full copy of the current session.
+	// If at specifies only TurnID and the adapter cannot locate it unambiguously, Fork MUST
+	// return ErrNotFound without guessing. The returned SessionRef may not be persisted on disk
+	// until RuntimeEnv opens it and sends a message (e.g. Claude, Pi), so ListSessions may not show it yet.
+	// If Fork mutates AdapterState off-frame, emit a CheckpointEvent after the write succeeds.
 	Fork(ctx context.Context, at TurnRef) (SessionRef, error)
 	SideQuestion(ctx context.Context, req SideQuestionReq) (*SideQuestionResult, error)
 
@@ -402,12 +446,18 @@ type ReconfigureResult struct {
 // by RuntimeEnv before calling Transport.Ack(LastSeq).
 //
 // Holder frames are arbitrary byte chunks (up to 32 KiB) and may split in the
-// middle of a JSON line (or even mid-UTF-8 rune). Adapters MUST persist any
-// incomplete trailing line bytes (losslessly, e.g. []byte/base64) AND all
-// currently pending interactions (with the native handles needed by Respond)
-// inside AdapterState so Attach can reassemble partial lines and re-open
-// pending interactions without loss. LastSeq MUST advance only after all
-// complete lines from that frame have been dispatched and emitted to Events().
+// middle of a JSON line (or even mid-UTF-8 rune). Adapters MUST persist:
+//   - any incomplete trailing line bytes losslessly as []byte (base64 in JSON; NEVER string,
+//     which corrupts split UTF-8 sequences into U+FFFD),
+//   - all currently pending interactions (with the native handles needed by Respond), and
+//   - exited status + CloseReason (plus exit code/error) once StreamExit has been processed,
+//
+// inside AdapterState. LastSeq MUST advance only after all complete lines from that frame
+// have been dispatched and emitted to Events().
+//
+// Keep AdapterState small (soft limit ~8 KiB): NEVER store static/cacheable catalogs
+// (such as model lists or slash command lists) in AdapterState; cache those separately
+// under Host.StateDir() and reload on Attach.
 type RunnerState struct {
 	Version      int            `json:"version"`
 	Ref          SessionRef     `json:"ref"`
@@ -418,9 +468,10 @@ type RunnerState struct {
 	Options      SessionOptions `json:"options"`
 	HistoryID    string         `json:"history_id"` // opaque cursor namespace (e.g. session file path for Pi)
 	ActiveTurnID string         `json:"active_turn_id,omitempty"`
-	// AdapterState holds adapter-private JSON state needed across Attach,
-	// including any incomplete trailing line bytes from a split frame and any
-	// pending interactions with their native response handles.
+	// AdapterState holds small adapter-private JSON state needed across Attach
+	// (incomplete trailing line []byte, pending interactions + native response handles,
+	// open tool/subagent maps, exited status + CloseReason). Do NOT embed static
+	// model or command lists here.
 	AdapterState json.RawMessage `json:"adapter_state,omitempty"`
 }
 
@@ -493,20 +544,34 @@ type QueueActionResult struct {
 	WithdrawnTexts []string // all cleared messages for QueueClear
 }
 
+// DefaultInterruptConfirmTimeout is the recommended duration Runner.Interrupt
+// waits for the agent's authoritative turn-end confirmation before returning
+// InterruptResult{Unconfirmed: true} (unless ctx expires sooner).
+const DefaultInterruptConfirmTimeout = 10 * time.Second
+
 // InterruptResult is returned by Runner.Interrupt.
 type InterruptResult struct {
-	// Unconfirmed is true when the agent did not confirm turn end within the adapter's timeout.
+	// Unconfirmed is true when the agent did not confirm turn end within the adapter's
+	// timeout (recommended: DefaultInterruptConfirmTimeout = 10s).
 	// RuntimeEnv marks the runner stale and recycles the process before the next turn.
 	Unconfirmed bool
 	StillQueued []string // message IDs still waiting after interrupt
 }
 
 // TurnRef names a turn for Rewind or Fork.
+//   - Fork(at): new session includes everything through the END of turn at (inclusive);
+//     empty TurnRef forks the latest state.
+//   - Rewind(to): rewinds to strictly BEFORE turn to's prompt (exclusive).
+//
+// For agents that do not emit wire entry IDs (TurnStartedEvent.NativeAnchor == "", e.g. Pi),
+// adapters match by Prompt/Skip; when a client supplies only TurnID/Anchor, RuntimeEnv
+// populates Prompt from that turn's user prompt text. If an adapter receives only TurnID
+// and cannot resolve it unambiguously, it MUST return ErrNotFound rather than guessing.
 type TurnRef struct {
 	TurnID string // hub turn_id or native turn_id (Codex beforeTurnId)
 	Anchor string // native message/entry UUID (Claude assistant/user uuid, Pi entryId)
-	Prompt string // fallback for older clients
-	Skip   uint32 // fallback for older clients
+	Prompt string // user prompt text for matching (filled by RuntimeEnv when needed, e.g. Pi)
+	Skip   uint32 // disambiguates repeated identical prompts
 }
 
 // RewindReq configures Runner.Rewind.
@@ -524,6 +589,8 @@ type RewindResult struct {
 	CodeRestored bool
 	// NewRef is set when conversation rewind forked into a new native session id (Claude, Pi).
 	// Nil when rewind keeps the same session id (Codex thread/revert).
+	// Note: NewRef may remain pending/unwritten on disk until RuntimeEnv calls Open and sends
+	// a message, so ListSessions may not include it beforehand.
 	NewRef *SessionRef
 	// Rewritten is true when the existing session's transcript was rewritten in place (Codex).
 	Rewritten    bool

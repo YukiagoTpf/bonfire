@@ -80,6 +80,8 @@ func (r *Runner) openDialog(rec record, method, nativeID string) {
 		expires = &t
 	}
 
+	ix.ExpiresAt = expires
+
 	r.mu.Lock()
 	if _, exists := r.interactions[ix.ID]; !exists {
 		r.ixOrder = append(r.ixOrder, ix.ID)
@@ -87,11 +89,22 @@ func (r *Runner) openDialog(rec record, method, nativeID string) {
 	r.interactions[ix.ID] = ix
 	r.mu.Unlock()
 
+	r.announceInteraction(ix, expires)
+}
+
+// announceInteraction publishes (or, after Attach, re-publishes) one dialog
+// card. The ID is deterministic per (session, holder, native request), so a
+// re-announcement maps onto the same card instead of creating a duplicate.
+func (r *Runner) announceInteraction(ix *openInteraction, expires *time.Time) {
+	if ix == nil {
+		return
+	}
+	dialog := ix.Dialog
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.InteractionOpenedEvent{
 			EventMeta:       m,
 			ID:              ix.ID,
-			NativeRequestID: nativeID,
+			NativeRequestID: ix.NativeID,
 			Kind:            runtime.InteractionDialog,
 			Title:           dialog.Header,
 			ExpiresAt:       expires,

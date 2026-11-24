@@ -66,7 +66,8 @@ type openInteraction struct {
 	Dialog   runtime.DialogReq `json:"dialog"`
 	// Resolving marks an answer being written to Pi; duplicates are rejected
 	// while it is set and it is cleared if the write fails.
-	Resolving bool `json:"resolving,omitempty"`
+	Resolving bool       `json:"resolving,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // adapterState is the Attach checkpoint stored in RunnerState.AdapterState.
@@ -217,6 +218,10 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		r.interactions[ix.ID] = &ix
 		r.ixOrder = append(r.ixOrder, ix.ID)
 	}
+	for _, id := range r.ixOrder {
+		ix := r.interactions[id]
+		r.announceInteraction(ix, ix.ExpiresAt)
+	}
 	go r.readLoop()
 	return r, nil
 }
@@ -335,11 +340,22 @@ func (r *Runner) handleFrame(f runtime.Frame) {
 		r.handleExit(payload)
 	}
 
-	// LastSeq only moves once the frame's bytes are dispatched, so a checkpoint
-	// taken concurrently still replays this frame instead of losing its tail.
+	r.frameDispatched(f.Seq)
+}
+
+// frameDispatched closes out one frame after every event it produced has been
+// queued. LastSeq only moves here, so a checkpoint taken concurrently still
+// replays that frame instead of losing its tail.
+//
+// Checkpoint emission belongs here: once the contract's CheckpointEvent lands,
+// this function sends CheckpointEvent{State: r.State()} so RuntimeEnv persists
+// and acks only frames whose events are already on the wire. State() already
+// carries everything Attach needs (LastSeq, half line, open turn, queued
+// messages and pending interaction handles), so the change stays local.
+func (r *Runner) frameDispatched(seq uint64) {
 	r.mu.Lock()
-	if f.Seq > r.lastSeq {
-		r.lastSeq = f.Seq
+	if seq > r.lastSeq {
+		r.lastSeq = seq
 	}
 	r.mu.Unlock()
 }

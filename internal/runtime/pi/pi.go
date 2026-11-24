@@ -11,6 +11,9 @@
 //     `turn_start`/`turn_end` pairs (one per assistant response, including the
 //     tool-batch hop) never split it. A queued follow-up that Pi reads in closes
 //     the current turn and opens the next one.
+//   - Turns and queue items belong to the prompt command Pi answered for, by
+//     command id, never by position or text (queue.go). A run without such an
+//     answer is Pi's own (an extension started it): a continuation turn.
 //   - There is no permission system: approval caps stay false. Extension dialogs
 //     (`extension_ui_request`) are surfaced as InteractionDialog cards.
 //   - Closing stdin while a turn runs discards that turn, so Close aborts first.

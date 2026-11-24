@@ -241,9 +241,11 @@ func TestRecordedTurnBeatsFileHeuristicForSteer(t *testing.T) {
 	}
 }
 
-// R5: a run that ended on a tool result (terminating tool / finishTurn "end"),
-// then a new prompt: the file heuristic does not see the new turn.
-func TestPromptAfterToolResultStartsNewTurn(t *testing.T) {
+// R5, decided the other way in round 6: a user message right after a tool result
+// is where Pi injects a steer, so an unrecorded turn keeps it. (A run that really
+// ended on a tool result followed by a new prompt looks the same; the common case
+// wins, and recorded turns know their real end.)
+func TestUserAfterToolResultStaysInTurn(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "s.jsonl")
 	writeSessionFile(t, file, sessionID, testCwd, []string{
@@ -260,8 +262,8 @@ func TestPromptAfterToolResultStartsNewTurn(t *testing.T) {
 	fork := onlyForkNextTo(t, file)
 	got := entryIDs(fork.Entries)
 	t.Logf("Fork(anchor u1) copied %v", got)
-	if !slices.Equal(got, []string{"u1", "a1", "r1"}) {
-		t.Errorf("Fork(turn one) copied %v, want [u1 a1 r1]", got)
+	if !slices.Equal(got, []string{"u1", "a1", "r1", "u2", "a2"}) {
+		t.Errorf("Fork(turn one) copied %v, want the turn with its steer [u1 a1 r1 u2 a2]", got)
 	}
 }
 

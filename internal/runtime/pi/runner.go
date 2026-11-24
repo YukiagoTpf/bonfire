@@ -3,20 +3,27 @@ package pi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
+
+// crcTable checksums streamed tool output (Castagnoli is hardware-accelerated).
+var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
 const (
 	handshakeTimeout = 30 * time.Second
@@ -35,9 +42,15 @@ type turnState struct {
 	Trigger        runtime.TurnTrigger `json:"trigger"`
 	AgentInitiated bool                `json:"agent_initiated"`
 	ClientMsgID    string              `json:"client_msg_id"`
-	Prompt         string              `json:"prompt"`
-	TriggerMsgID   string              `json:"trigger_msg_id"`
-	AssistantItem  string              `json:"assistant_item"`
+	// Prompt is only needed for TurnStarted, which goes out when the turn opens; it
+	// stays out of checkpoints so a pasted log does not ride along every frame.
+	Prompt        string `json:"-"`
+	TriggerMsgID  string `json:"trigger_msg_id"`
+	AssistantItem string `json:"assistant_item"`
+	// ExpectPrompt is set when the turn was opened for a message Bonfire knows (a
+	// claimed command or a follow-up Pi took): its first user message is that
+	// prompt. A continuation turn has no such message.
+	ExpectPrompt   bool                `json:"expect_prompt,omitempty"`
 	AssistantCount int                 `json:"assistant_count"`
 	FirstUserSeen  bool                `json:"first_user_seen"`
 	InTokens       uint64              `json:"in_tokens"`
@@ -50,7 +63,7 @@ type turnState struct {
 	CostFromProv   bool                `json:"cost_from_provider"`
 	StopReason     string              `json:"stop_reason"`
 	ErrMessage     string              `json:"err_message"`
-	ToolSnapshot   map[string]string   `json:"tool_snapshot,omitempty"`
+	ToolSnapshot   map[string]toolSnap `json:"tool_snapshot,omitempty"`
 	// PromptUserIndex is the 0-based index of this turn's prompt among the user
 	// messages of the session; forks resolve turns to Pi entries by that index.
 	PromptUserIndex int `json:"prompt_user_index"`
@@ -78,6 +91,22 @@ type turnRecord struct {
 	// settled: Fork(that turn) copies everything before it, so a steer Pi injected
 	// after the final answer stays inside the turn.
 	EndUserIndex int `json:"end_user_index,omitempty"`
+	// NoPrompt marks a turn without a user message of its own: an extension
+	// started it (sendMessage with triggerTurn). PromptUserIndex is then where the
+	// turn began, which is also where the next user turn's prompt lands, so the
+	// record is never matched by that index. PrevHash fingerprints the user message
+	// before it, to check the record still describes the branch.
+	NoPrompt bool   `json:"no_prompt,omitempty"`
+	PrevHash string `json:"prev_hash,omitempty"`
+	// Msg* are positions among the branch's message entries ("message" and
+	// "custom_message", the entries Pi reports with message events): where the
+	// turn began, its prompt, and where the next turn begins. They place a cut
+	// exactly at a turn boundary even when no user message sits there (a turn an
+	// extension started). HasMsg is false for records from older runners.
+	HasMsg    bool `json:"has_msg,omitempty"`
+	StartMsg  int  `json:"start_msg,omitempty"`
+	PromptMsg int  `json:"prompt_msg,omitempty"`
+	EndMsg    int  `json:"end_msg,omitempty"`
 }
 
 // maxTurnRecords bounds the turn history kept in AdapterState; the per-session
@@ -87,12 +116,42 @@ const (
 	maxInlineTurnRecords = 16
 )
 
-// pendingPrompt is one client message accepted but not yet reflected by a turn.
+// maxPersistedText bounds message text stored in checkpoints. Longer texts keep
+// only their fingerprint; the full text lives in memory for the events that need
+// it, so a runner attached after a restart reports such a text as empty.
+const maxPersistedText = 2048
+
+// Command states of a pendingPrompt.
+const (
+	// cmdWaiting: written, Pi has not answered yet.
+	cmdWaiting = ""
+	// cmdStarted: Pi answered "started"; the next agent_start opens its turn.
+	cmdStarted = "started"
+	// cmdBound: a queue item was tied to it before Pi's answer arrived (Pi took
+	// or cleared the item first); the answer only retires the command.
+	cmdBound = "bound"
+)
+
+// pendingPrompt is one prompt command written to Pi whose outcome is not settled.
+// Turns and queue items are claimed by CmdID, the wire id Pi echoes in its answer;
+// the text is only a cross-check (Pi rewrites templates, skills and input-hook
+// edits, so the text it reports can differ from what was sent).
 type pendingPrompt struct {
-	ID          string           `json:"id"`
+	ID          string           `json:"id"` // Bonfire message id returned by Send
+	CmdID       string           `json:"cmd_id,omitempty"`
 	ClientMsgID string           `json:"client_msg_id"`
 	Text        string           `json:"text"`
+	TextHash    string           `json:"text_hash,omitempty"`
 	When        runtime.TurnWhen `json:"when"`
+	State       string           `json:"state,omitempty"`
+}
+
+// toolSnap remembers how much of a tool's partial result was already streamed:
+// Pi sends the whole snapshot every time, and only its length and checksum are
+// needed to turn the next one into a delta.
+type toolSnap struct {
+	Len int    `json:"len"`
+	CRC uint32 `json:"crc"`
 }
 
 // openInteraction is one live extension dialog awaiting a user answer. It is
@@ -110,30 +169,38 @@ type openInteraction struct {
 
 // adapterState is the Attach checkpoint stored in RunnerState.AdapterState.
 type adapterState struct {
-	Version      int                `json:"version"`
-	Ref          runtime.SessionRef `json:"ref"`
-	HistoryID    string             `json:"history_id"`
-	EventSeq     uint64             `json:"event_seq"`
-	CmdID        int                `json:"cmd_id"`
-	LocalID      int                `json:"local_id"`
-	TurnOrdinal  int                `json:"turn_ordinal"`
-	Title        string             `json:"title"`
-	Model        *modelInfo         `json:"model,omitempty"`
-	Effort       string             `json:"effort"`
-	ContextWin   uint64             `json:"context_window"`
-	RunActive    bool               `json:"run_active"`
-	AwaitingTurn bool               `json:"awaiting_turn"`
-	Turn         *turnState         `json:"turn,omitempty"`
-	Pending      []pendingPrompt    `json:"pending,omitempty"`
-	Queue        []queuedItem       `json:"queue,omitempty"`
-	Interactions []openInteraction  `json:"interactions,omitempty"`
-	PendingLine  []byte             `json:"pending_line,omitempty"`
-	OpenTools    []string           `json:"open_tools,omitempty"`
-	UserItemSeq  int                `json:"user_item_seq"`
-	ItemSeq      int                `json:"item_seq"`
-	SteerTaken   []pendingPrompt    `json:"steer_taken,omitempty"`
-	Turns        []turnRecord       `json:"turns,omitempty"`
-	Handshaken   bool               `json:"handshaken,omitempty"`
+	Version     int                `json:"version"`
+	Ref         runtime.SessionRef `json:"ref"`
+	HistoryID   string             `json:"history_id"`
+	EventSeq    uint64             `json:"event_seq"`
+	CmdID       int                `json:"cmd_id"`
+	LocalID     int                `json:"local_id"`
+	TurnOrdinal int                `json:"turn_ordinal"`
+	Title       string             `json:"title"`
+	Model       *modelInfo         `json:"model,omitempty"`
+	Effort      string             `json:"effort"`
+	ContextWin  uint64             `json:"context_window"`
+	RunActive   bool               `json:"run_active"`
+	// AwaitingTurn is derived (a prompt command is unanswered or waits for its
+	// agent_start) and only kept for diagnostics; Attach rebuilds it from Pending.
+	AwaitingTurn bool              `json:"awaiting_turn"`
+	Turn         *turnState        `json:"turn,omitempty"`
+	Pending      []pendingPrompt   `json:"pending,omitempty"`
+	Queue        []queuedItem      `json:"queue,omitempty"`
+	Interactions []openInteraction `json:"interactions,omitempty"`
+	PendingLine  []byte            `json:"pending_line,omitempty"`
+	OpenTools    []string          `json:"open_tools,omitempty"`
+	UserItemSeq  int               `json:"user_item_seq"`
+	ItemSeq      int               `json:"item_seq"`
+	SteerTaken   []queuedItem      `json:"steer_taken,omitempty"`
+	// ClearCmds are clear_queue commands Pi has not answered; Limbo holds items
+	// that left the queue meanwhile, until the answer says which were cleared.
+	ClearCmds    []string     `json:"clear_cmds,omitempty"`
+	Limbo        []queuedItem `json:"limbo,omitempty"`
+	LastUserHash string       `json:"last_user_hash,omitempty"`
+	MsgSeq       int          `json:"msg_seq,omitempty"`
+	Turns        []turnRecord `json:"turns,omitempty"`
+	Handshaken   bool         `json:"handshaken,omitempty"`
 	// Ended records that the process already exited, so an Attach from the final
 	// checkpoint reports the original close reason instead of a detach.
 	Ended        bool                `json:"ended,omitempty"`
@@ -143,12 +210,19 @@ type adapterState struct {
 	ForkFileLate bool                `json:"fork_file_pending,omitempty"`
 }
 
-// queuedItem is one message Pi holds in its steering or follow-up queue.
+// queuedItem is one message Pi holds in its steering or follow-up queue. Text is
+// the text Pi reports (templates already expanded).
 type queuedItem struct {
 	ID          string           `json:"id"`
 	When        runtime.TurnWhen `json:"when"`
 	Text        string           `json:"text"`
+	TextHash    string           `json:"text_hash,omitempty"`
 	ClientMsgID string           `json:"client_msg_id,omitempty"`
+	// Bound is set once the item is tied to the Send that queued it; ID and
+	// ClientMsgID are then that Send's.
+	Bound bool `json:"bound,omitempty"`
+	// Announced is set once QueueQueued went out for the item.
+	Announced bool `json:"announced,omitempty"`
 }
 
 // Runner implements runtime.Runner for one Pi process.
@@ -173,8 +247,13 @@ type Runner struct {
 	// never captures a half-applied frame.
 	frameMu sync.Mutex
 
-	mu           sync.Mutex
-	nextCmdID    int
+	mu        sync.Mutex
+	nextCmdID int
+	// cmdPrefix starts every command id. A runner attached after a restart gets
+	// its own: commands the previous runner wrote after its last checkpoint (an
+	// abort, a get_state) may still be answered, and their numbers are reused
+	// here.
+	cmdPrefix    string
 	nextLocalID  int
 	pendingCalls map[string]chan responseMsg
 	lineBuf      []byte
@@ -194,14 +273,19 @@ type Runner struct {
 	effort        string
 	contextWindow uint64
 
-	runActive     bool
-	awaitingStart bool
-	turn          *turnState
-	turnOrdinal   int
-	pending       []pendingPrompt
-	queue         []queuedItem
-	steerTaken    []pendingPrompt // steers injected into the running turn, in order
-	awaitingClear bool
+	runActive   bool
+	turn        *turnState
+	turnOrdinal int
+	pending     []pendingPrompt
+	queue       []queuedItem
+	steerTaken  []queuedItem // steers Pi took from its queue whose message is still to come
+	clearCmds   []string     // clear_queue commands Pi has not answered
+	limbo       []queuedItem // items that left the queue while a clear was unanswered
+	// lastUserHash fingerprints the latest user message on the branch, so a
+	// continuation turn can be checked against the branch later.
+	lastUserHash string
+	// msgSeq counts the branch's message entries (see turnRecord.HasMsg).
+	msgSeq        int
 	openTools     map[string]bool
 	userItemSeq   int
 	itemSeq       int
@@ -235,6 +319,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		pendingCalls: map[string]chan responseMsg{},
 		interactions: map[string]*openInteraction{},
 		openTools:    map[string]bool{},
+		cmdPrefix:    "bonfire-",
 	}
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
@@ -262,6 +347,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		turnTag:      turnTagFor(state.HolderID),
 		lastSeq:      state.LastSeq,
 		skipThrough:  state.LastSeq,
+		cmdPrefix:    "bonfire-" + attachNonce() + "-",
 	}
 	if len(state.AdapterState) == 0 {
 		return nil, fmt.Errorf("pi: attach without adapter state: %w", runtime.ErrSessionClosed)
@@ -279,11 +365,14 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.effort = st.Effort
 	r.contextWindow = st.ContextWin
 	r.runActive = st.RunActive
-	r.awaitingStart = st.AwaitingTurn
 	r.turn = st.Turn
 	r.pending = st.Pending
 	r.queue = st.Queue
 	r.steerTaken = st.SteerTaken
+	r.clearCmds = st.ClearCmds
+	r.limbo = st.Limbo
+	r.lastUserHash = st.LastUserHash
+	r.msgSeq = st.MsgSeq
 	r.userItemSeq = st.UserItemSeq
 	r.itemSeq = st.ItemSeq
 	r.forkFileLate = st.ForkFileLate
@@ -374,10 +463,10 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		Effort:       r.effort,
 		ContextWin:   r.contextWindow,
 		RunActive:    r.runActive,
-		AwaitingTurn: r.awaitingStart,
+		AwaitingTurn: r.awaitingStartLocked(),
 		Turn:         r.turn,
-		Pending:      append([]pendingPrompt(nil), r.pending...),
-		Queue:        append([]queuedItem(nil), r.queue...),
+		Pending:      clipPending(r.pending),
+		Queue:        clipItems(r.queue),
 		PendingLine:  append([]byte(nil), r.lineBuf...),
 		Turns:        append([]turnRecord(nil), tailTurns(r.turns, maxInlineTurnRecords)...),
 		Handshaken:   r.handshakeDone,
@@ -387,7 +476,11 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		EndErr:       r.endErr,
 		UserItemSeq:  r.userItemSeq,
 		ItemSeq:      r.itemSeq,
-		SteerTaken:   append([]pendingPrompt(nil), r.steerTaken...),
+		SteerTaken:   clipItems(r.steerTaken),
+		ClearCmds:    append([]string(nil), r.clearCmds...),
+		Limbo:        clipItems(r.limbo),
+		LastUserHash: r.lastUserHash,
+		MsgSeq:       r.msgSeq,
 		ForkFileLate: r.forkFileLate,
 	}
 	for id := range r.openTools {
@@ -646,23 +739,28 @@ func (r *Runner) handleLine(line []byte) {
 	r.handleRecord(rec, line)
 }
 
-// deliverResponse routes a command response to its caller.
+// deliverResponse routes a command response to its caller. What the answer means
+// for turns and the queue is applied first, here in the read loop: it is part of
+// the stream, and the records after it must see it (an agent_start right after a
+// "started" answer belongs to that command). The answer is applied from the
+// runner's state, not from the waiting caller, so it also works for a command
+// written by the process before a daemon restart.
 func (r *Runner) deliverResponse(line []byte) bool {
 	var resp responseMsg
 	if err := json.Unmarshal(line, &resp); err != nil {
 		return false
 	}
+	applied := r.applyResponse(resp)
 	r.mu.Lock()
 	ch, ok := r.pendingCalls[resp.ID]
 	if ok {
 		delete(r.pendingCalls, resp.ID)
 	}
 	r.mu.Unlock()
-	if !ok {
-		return false
+	if ok {
+		ch <- resp
 	}
-	ch <- resp
-	return true
+	return ok || applied
 }
 
 // handleStrayResponse surfaces agent-side protocol complaints (a parse failure
@@ -694,34 +792,21 @@ func (r *Runner) handleExit(payload runtime.ExitPayload) {
 		r.exitErr = tail
 	}
 	r.runActive = false
-	hadPending := r.awaitingStart
-	r.awaitingStart = false
 	turn := r.turn
 	r.turn = nil
-	pendingText, pendingClientMsgID := "", ""
-	if hadPending && turn == nil && len(r.pending) > 0 {
-		pendingText = r.pending[0].Text
-		pendingClientMsgID = r.pending[0].ClientMsgID
-		r.pending = r.pending[1:]
+	var orphan *pendingPrompt
+	if turn == nil {
+		orphan = r.takeStartedLocked()
 	}
 	r.mu.Unlock()
 
 	switch {
 	case turn != nil:
 		r.settleTurn(turn, runtime.TurnInterrupted, &runtime.APIError{Kind: "network", Message: "pi exited before the turn finished", GaveUp: true})
-	case hadPending:
-		// The prompt was accepted but no turn started: report the pair so the
-		// conversation is not left with an unmatched user message.
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.TurnStartedEvent{EventMeta: m, Trigger: runtime.TriggerUser, ClientMsgID: pendingClientMsgID, Prompt: pendingText}
-		})
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.TurnEndedEvent{
-				EventMeta: m,
-				Status:    runtime.TurnFailed,
-				Error:     &runtime.APIError{Kind: "network", Message: "pi exited before the turn started", GaveUp: true},
-			}
-		})
+	case orphan != nil:
+		// Pi accepted the prompt ("started") but exited before its run began:
+		// report the pair so the conversation is not left with an unmatched message.
+		r.settleOrphan(*orphan, runtime.TurnFailed, &runtime.APIError{Kind: "network", Message: "pi exited before the turn started", GaveUp: true})
 		r.settleOpenTools()
 	default:
 		r.settleOpenTools()
@@ -756,7 +841,7 @@ func (r *Runner) call(ctx context.Context, typ string, args map[string]any, time
 	}
 	r.nextCmdID++
 	num := r.nextCmdID
-	id := fmt.Sprintf("bonfire-%d", num)
+	id := r.cmdIDLocked(num)
 	ch := make(chan responseMsg, 1)
 	r.pendingCalls[id] = ch
 	r.mu.Unlock()
@@ -863,13 +948,14 @@ func (r *Runner) handshake(ctx context.Context) error {
 	return nil
 }
 
-// verifyRestoredTurn clears a stale "a prompt was accepted" flag. A checkpoint can
-// land between registering a Send and Pi starting the turn, or after a handled
-// command; asking Pi what it is actually doing avoids a session that reports
-// ErrTurnBusy forever.
+// verifyRestoredTurn drops restored prompt commands that the frame stream can no
+// longer settle: one without a command id (an older checkpoint), or one Pi already
+// answered "started" for while no turn is open. Commands Pi has not answered yet
+// stay: the answer is still to come on the stream, Pi answers every prompt. Asking
+// Pi what it is actually doing avoids a session that reports ErrTurnBusy forever.
 func (r *Runner) verifyRestoredTurn(ctx context.Context) {
 	r.mu.Lock()
-	suspect := r.awaitingStart && r.turn == nil
+	suspect := r.turn == nil && r.hasUnsettlablePendingLocked()
 	r.mu.Unlock()
 	if !suspect {
 		return
@@ -889,10 +975,17 @@ func (r *Runner) verifyRestoredTurn(ctx context.Context) {
 	}
 	r.frameMu.Lock()
 	r.mu.Lock()
-	changed := r.awaitingStart && r.turn == nil
-	if changed {
-		r.awaitingStart = false
-		r.pending = nil
+	changed := false
+	if r.turn == nil {
+		kept := r.pending[:0]
+		for _, p := range r.pending {
+			if p.CmdID == "" || p.State == cmdStarted {
+				changed = true
+				continue
+			}
+			kept = append(kept, p)
+		}
+		r.pending = kept
 	}
 	r.mu.Unlock()
 	if changed {
@@ -909,14 +1002,30 @@ func (r *Runner) seedUserCounter() {
 	if err != nil {
 		return
 	}
+	users := userMessagesOf(branch)
+	last := ""
+	if len(users) > 0 {
+		last = userEntryHash(users[len(users)-1])
+	}
+	msgs := messageEntriesOf(branch)
 	r.mu.Lock()
-	n := countUserMessages(branch)
+	n := len(users)
 	r.userItemSeq = n
+	r.lastUserHash = last
+	r.msgSeq = len(msgs)
 	// Item ids must not restart at u1 in a resumed session.
 	if r.itemSeq < n {
 		r.itemSeq = n
 	}
 	r.mu.Unlock()
+}
+
+// userEntryHash fingerprints the text of a user message entry.
+func userEntryHash(e sessionEntry) string {
+	var msg piMessage
+	_ = json.Unmarshal(e.Message, &msg)
+	hash, _ := echoFingerprint(msg.text())
+	return hash
 }
 
 // applyState stores the parts of get_state Bonfire tracks.
@@ -940,7 +1049,6 @@ func (r *Runner) applyState(st stateData) {
 		r.effort = st.ThinkingLevel
 	}
 	r.runActive = st.IsStreaming
-	r.awaitingStart = st.IsStreaming
 }
 
 // snapshotMeta builds the current session metadata event payload.
@@ -1028,13 +1136,10 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 	case evtAgentStart:
 		r.mu.Lock()
 		r.runActive = true
-		open := r.turn == nil
 		r.mu.Unlock()
-		if open {
-			// A retry re-enters here with the turn still open; that must not
-			// produce a second TurnStarted.
-			r.openTurn()
-		}
+		// A retry, a compaction retry or a queued-message continuation re-enters
+		// here with the turn still open; openTurn leaves an open turn alone.
+		r.openTurn()
 	case evtTurnStart:
 		// Internal Pi turn boundary (one assistant response plus its tool call);
 		// the hub turn stays open until agent_settled.
@@ -1085,6 +1190,13 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 	case cmdBashUpdate:
 		r.bashUpdate(rec)
 	case evtEntryAppended:
+		// An extension's agent_before_settle hook can append a custom_message entry
+		// this way, without message events; it still takes a message position.
+		if t := rec.sub("entry").str("type"); t == "message" || t == "custom_message" {
+			r.mu.Lock()
+			r.msgSeq++
+			r.mu.Unlock()
+		}
 		r.emitRawNoise("pi:entry_appended", raw)
 	default:
 		if knownNoise["pi:"+rec.typ()] {
@@ -1108,51 +1220,55 @@ func (r *Runner) recMessage(rec record) *piMessage {
 	return msg
 }
 
-// openTurn opens a hub turn for the run that just started (or for the follow-up
-// boundary inside a run) and claims the prompt it belongs to.
+// openTurn opens a hub turn for the run that just started, unless one is open.
+//
+// The turn belongs to the prompt command Pi answered "started" for: Pi sends that
+// answer right before the run's agent_start, and only one run can be starting at a
+// time. Without such a command the run is Pi's own (an extension's sendMessage
+// with triggerTurn, or a run an extension started with sendUserMessage): a
+// continuation turn. Nothing is claimed by position or by text.
 //
 // Pi reports several internal turns per run (turn_start/turn_end around every
-// assistant response, including the tool-batch hop); those must not become hub
-// turns, otherwise one question looks like several and usage is split.
+// assistant response, including the tool-batch hop) and several agent_start
+// records (retries, continuations); none of those opens another hub turn,
+// otherwise one question looks like several and usage is split.
 func (r *Runner) openTurn() {
 	r.mu.Lock()
 	if r.turn != nil {
 		r.mu.Unlock()
 		return
 	}
-	t := &turnState{ID: r.nextTurnIDLocked()}
-	t.Trigger = runtime.TriggerContinuation
-	t.AgentInitiated = true
-	var queuedStarted *queuedItem
-	switch {
-	case len(r.pending) > 0 && (r.pending[0].When == runtime.WhenNowIfIdle || r.pending[0].When == runtime.WhenSteer):
-		// A steer that Pi queued is taken by its queue_update before the command
-		// response, so a steer still pending here is one Pi turned into a new run
-		// (it arrives during agent_settled and is deferred). It is a user turn.
-		p := r.pending[0]
-		r.pending = r.pending[1:]
-		t.Trigger = runtime.TriggerUser
-		t.AgentInitiated = false
-		t.Prompt, t.ClientMsgID, t.TriggerMsgID = p.Text, p.ClientMsgID, p.ID
-	case len(r.pending) > 0 && r.pending[0].When == runtime.WhenAfterTurn:
-		p := r.pending[0]
-		r.pending = r.pending[1:]
-		t.Trigger = runtime.TriggerQueuedMessage
-		t.Prompt, t.ClientMsgID, t.TriggerMsgID = p.Text, p.ClientMsgID, p.ID
-	case len(r.queue) > 0:
-		// Pi queued this message itself (an extension, or a restored session).
-		item := r.queue[0]
-		r.queue = r.queue[1:]
-		t.Trigger = runtime.TriggerQueuedMessage
-		t.Prompt, t.TriggerMsgID, t.ClientMsgID = item.Text, item.ID, item.ClientMsgID
-		queuedStarted = &item
+	t := r.openTurnLocked(r.takeStartedLocked())
+	r.mu.Unlock()
+	r.emitTurnStarted(t)
+}
+
+// openTurnLocked makes t the open turn for a claimed command (nil for a
+// continuation turn) and records it. The caller holds r.mu and emits TurnStarted.
+func (r *Runner) openTurnLocked(claim *pendingPrompt) *turnState {
+	t := &turnState{ID: r.nextTurnIDLocked(), Trigger: runtime.TriggerContinuation, AgentInitiated: true}
+	if claim != nil {
+		t.ExpectPrompt = true
+		t.Prompt, t.ClientMsgID, t.TriggerMsgID = claim.Text, claim.ClientMsgID, claim.ID
+		if claim.When == runtime.WhenAfterTurn {
+			// A follow-up that reached Pi after the run settled runs as its own
+			// run; it is still the queued message the user asked for.
+			t.Trigger = runtime.TriggerQueuedMessage
+		} else {
+			// Includes a steer Pi turned into a new run because the old one had
+			// settled by the time it arrived.
+			t.Trigger = runtime.TriggerUser
+			t.AgentInitiated = false
+		}
 	}
 	t.PromptUserIndex = r.userItemSeq
 	r.turn = t
-	r.awaitingStart = false
 	r.rememberTurnLocked(t.ID, t.PromptUserIndex, "")
-	r.mu.Unlock()
+	return t
+}
 
+// emitTurnStarted publishes the start of t.
+func (r *Runner) emitTurnStarted(t *turnState) {
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = t.ID
 		return runtime.TurnStartedEvent{
@@ -1164,9 +1280,48 @@ func (r *Runner) openTurn() {
 			Prompt:           t.Prompt,
 		}
 	})
-	if queuedStarted != nil {
-		r.emitQueueEvent(*queuedStarted, runtime.QueueStarted)
+}
+
+// takeStartedLocked removes and returns the prompt command Pi answered "started"
+// for and whose run has not opened a turn yet. The caller holds r.mu.
+func (r *Runner) takeStartedLocked() *pendingPrompt {
+	for i, p := range r.pending {
+		if p.State == cmdStarted {
+			r.pending = append(r.pending[:i:i], r.pending[i+1:]...)
+			return &p
+		}
 	}
+	return nil
+}
+
+// claimStartedTurn opens the turn of a "started" command whose run reports
+// messages without having sent agent_start: Pi's run failed before its first
+// event and reports the failure as a message. The caller holds neither lock.
+func (r *Runner) claimStartedTurn() {
+	r.mu.Lock()
+	if r.turn != nil {
+		r.mu.Unlock()
+		return
+	}
+	claim := r.takeStartedLocked()
+	if claim == nil {
+		r.mu.Unlock()
+		return
+	}
+	r.runActive = true
+	t := r.openTurnLocked(claim)
+	r.mu.Unlock()
+	r.emitTurnStarted(t)
+}
+
+// settleOrphan reports a command Pi accepted ("started") whose run never opened a
+// turn, as a started-and-ended pair, so the user message is not left unmatched.
+func (r *Runner) settleOrphan(p pendingPrompt, status runtime.TurnStatus, apiErr *runtime.APIError) {
+	r.mu.Lock()
+	t := r.openTurnLocked(&p)
+	r.mu.Unlock()
+	r.emitTurnStarted(t)
+	r.settleTurn(t, status, apiErr)
 }
 
 // rememberTurnLocked keeps a bounded turn→prompt-index map for Fork/Rewind.
@@ -1184,7 +1339,7 @@ func (r *Runner) rememberTurnLocked(id string, promptUserIndex int, echo string)
 			return
 		}
 	}
-	rec := turnRecord{ID: id, PromptUserIndex: promptUserIndex}
+	rec := turnRecord{ID: id, PromptUserIndex: promptUserIndex, PrevHash: r.lastUserHash, HasMsg: true, StartMsg: r.msgSeq}
 	if hash != "" {
 		rec.EchoHash, rec.EchoLen = hash, length
 	}
@@ -1214,37 +1369,25 @@ func (r *Runner) noteTurnProgress(msg *piMessage) {
 func (r *Runner) settleAgent(aborted bool) {
 	r.mu.Lock()
 	t := r.turn
-	pendingStart := r.awaitingStart && len(r.pending) > 0
 	r.runActive = false
-	r.awaitingStart = false
-	synthetic := false
-	if t == nil && aborted && pendingStart {
-		// A prompt was accepted but the run never opened a turn before the abort.
-		p := r.pending[0]
-		r.pending = r.pending[1:]
-		t = &turnState{
-			ID:          r.nextTurnIDLocked(),
-			Trigger:     runtime.TriggerUser,
-			ClientMsgID: p.ClientMsgID,
-			Prompt:      p.Text,
-		}
-		r.turn = t
-		synthetic = true
+	var orphan *pendingPrompt
+	if t == nil {
+		// Pi answered "started" but its run never reported anything: the run was
+		// aborted or failed before its first event.
+		orphan = r.takeStartedLocked()
 	}
 	r.mu.Unlock()
 
-	if t == nil {
+	if orphan != nil {
+		if aborted {
+			r.settleOrphan(*orphan, runtime.TurnInterrupted, nil)
+		} else {
+			r.settleOrphan(*orphan, runtime.TurnFailed, classifyAPIError("pi settled before the turn started"))
+		}
 		return
 	}
-	if synthetic {
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.TurnStartedEvent{
-				EventMeta:   m,
-				Trigger:     t.Trigger,
-				ClientMsgID: t.ClientMsgID,
-				Prompt:      t.Prompt,
-			}
-		})
+	if t == nil {
+		return
 	}
 
 	status := runtime.TurnCompleted
@@ -1314,6 +1457,10 @@ func (r *Runner) loadTurnSidecar() {
 		r.mu.Unlock()
 		return
 	}
+	// A session in use keeps its turn map: pruning goes by modification time, and
+	// a resumed session may not settle a turn (and rewrite the file) for a while.
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
 	merged := map[string]turnRecord{}
 	order := make([]string, 0, len(r.turns)+len(sc.Turns))
 	for _, rec := range append(append([]turnRecord(nil), sc.Turns...), r.turns...) {
@@ -1365,7 +1512,8 @@ func (r *Runner) persistTurns() {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	if err := writeFileAtomic(path, data); err != nil {
+	// Adapter-private: only the daemon's user reads it.
+	if err := writeFileAtomic(path, data, 0o600); err != nil {
 		return
 	}
 	r.pruneOldSidecars()
@@ -1414,6 +1562,21 @@ func turnTagFor(holderID string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// cmdIDLocked renders the wire id of command number num; the caller holds r.mu.
+func (r *Runner) cmdIDLocked(num int) string {
+	return fmt.Sprintf("%s%d", r.cmdPrefix, num)
+}
+
+// attachNonce returns a short random tag that keeps an attached runner's command
+// ids apart from every earlier runner's.
+func attachNonce() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return hex.EncodeToString(b[:])
+}
+
 // nextTurnIDLocked allocates a turn id; the caller holds r.mu.
 func (r *Runner) nextTurnIDLocked() string {
 	r.turnOrdinal++
@@ -1460,27 +1623,23 @@ func (r *Runner) openTurnForQueued(item queuedItem) {
 		ID:              r.nextTurnIDLocked(),
 		Trigger:         runtime.TriggerQueuedMessage,
 		AgentInitiated:  true,
+		ExpectPrompt:    true,
 		Prompt:          item.Text,
 		TriggerMsgID:    item.ID,
 		ClientMsgID:     item.ClientMsgID,
 		PromptUserIndex: r.userItemSeq,
 	}
 	r.turn = next
-	r.awaitingStart = false
 	r.rememberTurnLocked(next.ID, next.PromptUserIndex, "")
 	r.mu.Unlock()
+	r.emitTurnStarted(next)
+}
 
-	r.emit(func(m runtime.EventMeta) runtime.Event {
-		m.TurnID = next.ID
-		return runtime.TurnStartedEvent{
-			EventMeta:        m,
-			Trigger:          next.Trigger,
-			AgentInitiated:   true,
-			TriggerMessageID: next.TriggerMsgID,
-			ClientMsgID:      next.ClientMsgID,
-			Prompt:           next.Prompt,
-		}
-	})
+// logf records an adapter-side inconsistency that was resolved by rule (for
+// example a queue item whose text differs from the command that queued it). It
+// carries ids and fingerprints only, never message text.
+func (r *Runner) logf(msg string, args ...any) {
+	slog.Warn("pi: "+msg, append([]any{"holder", r.holderID}, args...)...)
 }
 
 func (r *Runner) settleOpenTools() {
@@ -1518,7 +1677,14 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 	// by position instead of guessing from the file structure.
 	for i := range r.turns {
 		if r.turns[i].ID == t.ID {
-			r.turns[i].EndUserIndex = r.userItemSeq
+			rec := &r.turns[i]
+			rec.EndUserIndex = r.userItemSeq
+			rec.EndMsg = r.msgSeq
+			rec.NoPrompt = !t.FirstUserSeen
+			if !rec.NoPrompt {
+				// Only a turn without a prompt needs the message before it.
+				rec.PrevHash = ""
+			}
 			break
 		}
 	}
@@ -1567,7 +1733,20 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 
 // startMessage handles message_start.
 func (r *Runner) startMessage(msg *piMessage) {
-	if msg == nil || msg.Role != "assistant" {
+	if msg == nil {
+		return
+	}
+	switch msg.Role {
+	case "user":
+		r.claimStartedTurn()
+		// Pi takes a queued message by removing it right before this record; with
+		// a clear_queue unanswered that removal was parked, and this is what
+		// tells a take from the clear.
+		r.resolveLimboTake(msg.text())
+		return
+	case "assistant":
+		r.claimStartedTurn()
+	default:
 		return
 	}
 	r.mu.Lock()
@@ -1626,6 +1805,13 @@ func (r *Runner) endMessage(msg *piMessage) {
 		return
 	}
 	switch msg.Role {
+	case "system", "assistant", "toolResult", "custom":
+		// Pi persists these as one entry each (user messages count in userMessage).
+		r.mu.Lock()
+		r.msgSeq++
+		r.mu.Unlock()
+	}
+	switch msg.Role {
 	case "system":
 		// Internal system prompt snapshot; never a conversation item.
 		return
@@ -1645,22 +1831,35 @@ func (r *Runner) endMessage(msg *piMessage) {
 
 func (r *Runner) userMessage(msg *piMessage) {
 	text := msg.text()
+	hash, _ := echoFingerprint(text)
+	r.claimStartedTurn()
 	r.mu.Lock()
 	t := r.turn
 	turnID := ""
 	if t != nil {
 		turnID = t.ID
 	}
-	if t != nil && !t.FirstUserSeen {
-		// The first user message of a turn is its prompt, whatever its text:
-		// Pi expands prompt templates and skill commands before echoing them.
+	// The prompt of a turn opened for a known message is its first user message,
+	// whatever its text: Pi expands prompt templates and skill commands before
+	// echoing them. A continuation turn has no such message: a user message there is
+	// a steer Pi took from its queue (a leftover from an aborted run) or, when none
+	// was taken, a message an extension sent to start the run.
+	isPrompt := t != nil && !t.FirstUserSeen && (t.ExpectPrompt || len(r.steerTaken) == 0)
+	if isPrompt {
 		t.FirstUserSeen = true
-		hash, length := echoFingerprint(text)
-		t.EchoHash, t.EchoLen = hash, length
+		t.EchoHash, t.EchoLen = echoFingerprint(text)
 		r.rememberTurnLocked(t.ID, t.PromptUserIndex, text)
+		for i := range r.turns {
+			if r.turns[i].ID == t.ID {
+				r.turns[i].PromptMsg = r.msgSeq
+				break
+			}
+		}
 		clientMsgID := t.ClientMsgID
 		r.userItemSeq++
 		r.itemSeq++
+		r.msgSeq++
+		r.lastUserHash = hash
 		itemID := fmt.Sprintf("u%d", r.itemSeq)
 		r.mu.Unlock()
 		r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -1669,14 +1868,22 @@ func (r *Runner) userMessage(msg *piMessage) {
 		})
 		return
 	}
-	// Anything later is either a steer Pi injected or a message nobody registered.
+	// Anything else is a steer Pi injected (its queue_update came first) or a
+	// message nobody registered.
 	clientMsgID := ""
 	if len(r.steerTaken) > 0 {
-		clientMsgID = r.steerTaken[0].ClientMsgID
+		taken := r.steerTaken[0]
 		r.steerTaken = r.steerTaken[1:]
+		clientMsgID = taken.ClientMsgID
+		if !sameQueuedText(taken, text) {
+			// The take decides, the text only cross-checks it.
+			r.logf("injected steer does not match the queue item Pi took", "item", taken.ID, "item_hash", taken.TextHash, "message_hash", hash)
+		}
 	}
 	r.userItemSeq++
 	r.itemSeq++
+	r.msgSeq++
+	r.lastUserHash = hash
 	itemID := fmt.Sprintf("u%d", r.itemSeq)
 	r.mu.Unlock()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -1843,11 +2050,6 @@ func (r *Runner) toolStarted(rec record) {
 	}
 	r.mu.Lock()
 	r.openTools[toolUseID] = true
-	if t := r.turn; t != nil {
-		if t.ToolSnapshot == nil {
-			t.ToolSnapshot = map[string]string{}
-		}
-	}
 	r.mu.Unlock()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.ToolStartedEvent{
@@ -1874,17 +2076,28 @@ func (r *Runner) toolUpdated(rec record) {
 	}
 	r.mu.Lock()
 	t := r.turn
-	var prev string
+	var prev toolSnap
+	grows := false
 	if t != nil {
 		if t.ToolSnapshot == nil {
-			t.ToolSnapshot = map[string]string{}
+			t.ToolSnapshot = map[string]toolSnap{}
 		}
 		prev = t.ToolSnapshot[toolUseID]
-		t.ToolSnapshot[toolUseID] = text
+		next := toolSnap{Len: len(text)}
+		if prev.Len <= len(text) {
+			prefixCRC := crc32.Checksum([]byte(text[:prev.Len]), crcTable)
+			grows = prefixCRC == prev.CRC && len(text) > prev.Len
+			next.CRC = crc32.Update(prefixCRC, crcTable, []byte(text[prev.Len:]))
+		} else {
+			next.CRC = crc32.Checksum([]byte(text), crcTable)
+		}
+		t.ToolSnapshot[toolUseID] = next
+	} else {
+		grows = true
 	}
 	r.mu.Unlock()
-	if strings.HasPrefix(text, prev) && len(text) > len(prev) {
-		delta := text[len(prev):]
+	if grows {
+		delta := text[prev.Len:]
 		r.emit(func(m runtime.EventMeta) runtime.Event {
 			return runtime.ToolOutputDeltaEvent{EventMeta: m, ToolUseID: toolUseID, Stream: runtime.StreamStdout, Delta: delta}
 		})

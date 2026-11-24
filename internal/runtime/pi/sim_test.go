@@ -1,0 +1,997 @@
+package pi
+
+// An extended model of Pi 1.6.0's RPC session for random interleaving tests. It
+// starts from the round-6 reviewer's model (review6_sim_test.go, agent-session.js
+// prompt/_startRun/_emitAgentSettled and agent-loop.js runLoop) and adds what that
+// one leaves out:
+//
+//   - runs an extension starts with sendMessage(triggerTurn): no command answer, a
+//     custom message instead of a user prompt; while Pi settles they are deferred
+//     in order with deferred prompts, while a run streams they are steered in;
+//   - automatic retries (an error, agent_end with willRetry, auto_retry_start, a
+//     context_edit entry, then agent_start again inside the same run);
+//   - automatic compaction before a run starts and after it ends, during which Pi
+//     refuses every prompt;
+//   - Rewind (Pi's fork moves the session to a new file) followed by more turns;
+//   - daemon restarts: Detach and Attach from the last checkpoint the consumer saw,
+//     at random points, with commands still unanswered.
+//
+// Knobs: SIM_ROUNDS (default 40), SIM_DRIVERS (default 2), SIM_NOINT, SIM_TPL.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
+)
+
+const (
+	simErrorEnd       = `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"Connection error.","timestamp":1795518445718}}`
+	simAgentEndRetry  = `{"type":"agent_end","messages":[],"willRetry":true}`
+	simRetryStart     = `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":1,"errorMessage":"Connection error."}`
+	simRetryOK        = `{"type":"auto_retry_end","success":true,"attempt":1}`
+	simRetryCancelled = `{"type":"auto_retry_end","success":false,"attempt":1,"finalError":"Retry cancelled"}`
+	simCompactStart   = `{"type":"compaction_start","reason":"threshold"}`
+	simCompactEnd     = `{"type":"compaction_end","reason":"threshold","result":{"tokensBefore":100,"estimatedTokensAfter":10},"aborted":false,"willRetry":false}`
+)
+
+type simMsg struct {
+	custom bool
+	text   string
+}
+
+type simModel struct {
+	t      *testing.T
+	tr     *runtimetest.ReplayTransport
+	dir    string
+	expand bool
+
+	mu         sync.Mutex
+	rng        *rand.Rand
+	file       string
+	sessionID  string
+	streaming  bool
+	settling   bool
+	compacting bool
+	abortReq   bool
+	retryArmed bool
+	deferred   []func()
+	agentSteer []simMsg
+	agentFollow,
+	dispSteer,
+	dispFollow []string
+	idleWaiters []string
+	running     int
+	entries     []simEntry
+	lines       map[string]string
+	seq         int
+	forkSeq     int
+	conts       []string // first entry of each extension run, in run order
+	stats       map[string]int
+	maxDelayUS  int
+}
+
+func (m *simModel) out(line string) { m.tr.PushStdoutLine(line) }
+
+func (m *simModel) await() {
+	d := time.Duration(m.rng.Intn(m.maxDelayUS+1)) * time.Microsecond
+	m.mu.Unlock()
+	time.Sleep(d)
+	m.mu.Lock()
+}
+
+func (m *simModel) appendEntry(role, text string, opener bool) string {
+	m.seq++
+	id := fmt.Sprintf("e%04d", m.seq)
+	parent := "null"
+	if n := len(m.entries); n > 0 {
+		parent = strconv.Quote(m.entries[n-1].id)
+	}
+	const ts = `"timestamp":"2026-11-25T00:00:00.000Z"`
+	var line string
+	switch role {
+	case "user":
+		line = fmt.Sprintf(`{"type":"message","id":%q,"parentId":%s,%s,"message":{"role":"user","content":[{"type":"text","text":%q}]}}`, id, parent, ts, text)
+	case "assistant":
+		line = fmt.Sprintf(`{"type":"message","id":%q,"parentId":%s,%s,"message":{"role":"assistant","content":[{"type":"text","text":"ok"}],"stopReason":%q}}`, id, parent, ts, text)
+	case "toolResult":
+		line = fmt.Sprintf(`{"type":"message","id":%q,"parentId":%s,%s,"message":{"role":"toolResult","toolCallId":"call_a1","toolName":"write","content":[{"type":"text","text":"done"}],"isError":false}}`, id, parent, ts)
+	case "custom":
+		line = fmt.Sprintf(`{"type":"custom_message","customType":"ping","content":%q,"display":true,"details":{"parentId":"not-the-entry"},"id":%q,"parentId":%s,%s}`, text, id, parent, ts)
+	case "compaction":
+		line = fmt.Sprintf(`{"type":"compaction","id":%q,"parentId":%s,%s,"summary":"s","firstKeptEntryId":%s,"tokensBefore":100}`, id, parent, ts, parent)
+	default:
+		line = fmt.Sprintf(`{"type":%q,"id":%q,"parentId":%s,%s}`, role, id, parent, ts)
+	}
+	f, err := os.OpenFile(m.file, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		m.t.Errorf("model append: %v", err)
+		return id
+	}
+	_, _ = f.WriteString(line + "\n")
+	_ = f.Close()
+	m.entries = append(m.entries, simEntry{id: id, role: role, text: text, opener: opener})
+	m.lines[id] = line
+	return id
+}
+
+func (m *simModel) queueUpdate() {
+	b, _ := json.Marshal(map[string]any{"type": "queue_update", "steering": append([]string{}, m.dispSteer...), "followUp": append([]string{}, m.dispFollow...)})
+	m.out(string(b))
+}
+
+func (m *simModel) emitUser(text string, opener bool) {
+	if i := slices.Index(m.dispSteer, text); i >= 0 {
+		m.dispSteer = slices.Delete(m.dispSteer, i, i+1)
+		m.queueUpdate()
+	} else if i := slices.Index(m.dispFollow, text); i >= 0 {
+		m.dispFollow = slices.Delete(m.dispFollow, i, i+1)
+		m.queueUpdate()
+	}
+	m.out(userStart(text))
+	m.out(userEnd(text))
+	m.appendEntry("user", text, opener)
+}
+
+func (m *simModel) emitCustom(text string) string {
+	msg := fmt.Sprintf(`{"role":"custom","customType":"ping","content":%q,"display":true,"timestamp":1795518445800}`, text)
+	m.out(`{"type":"message_start","message":` + msg + `}`)
+	m.out(`{"type":"message_end","message":` + msg + `}`)
+	return m.appendEntry("custom", text, false)
+}
+
+func (m *simModel) compact() {
+	m.compacting = true
+	m.stats["compaction"]++
+	m.out(simCompactStart)
+	m.await()
+	m.appendEntry("compaction", "", false)
+	m.out(simCompactEnd)
+	m.compacting = false
+}
+
+// promptSync is prompt() up to its first await; mu is held.
+func (m *simModel) promptSync(id, text, behavior string, inline bool) {
+	if m.settling {
+		m.stats["deferred prompt"]++
+		m.deferred = append(m.deferred, func() { m.promptSync(id, text, behavior, true) })
+		return
+	}
+	if strings.HasPrefix(text, "/ext") {
+		go func() {
+			m.mu.Lock()
+			m.await()
+			m.out(resp(cmdPrompt, id, `{"disposition":"handled"}`))
+			m.mu.Unlock()
+		}()
+		return
+	}
+	if m.compacting {
+		m.stats["refused while compacting"]++
+		m.out(failResp(cmdPrompt, id, "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."))
+		return
+	}
+	if m.expand && strings.HasPrefix(text, "/tpl ") {
+		text = "EXPANDED " + strings.TrimPrefix(text, "/tpl ")
+	}
+	if m.streaming {
+		switch behavior {
+		case "steer":
+			m.dispSteer = append(m.dispSteer, text)
+			m.queueUpdate()
+			m.agentSteer = append(m.agentSteer, simMsg{text: text})
+		case "followUp":
+			m.dispFollow = append(m.dispFollow, text)
+			m.queueUpdate()
+			m.agentFollow = append(m.agentFollow, text)
+		default:
+			m.out(failResp(cmdPrompt, id, "Agent is already processing."))
+			return
+		}
+		m.out(resp(cmdPrompt, id, `{"disposition":"queued"}`))
+		return
+	}
+	m.startRun(id, text, false, inline)
+}
+
+// extTrigger is an extension's sendMessage(triggerTurn); mu is held.
+func (m *simModel) extTrigger(text string, inline bool) {
+	switch {
+	case m.settling:
+		m.stats["deferred extension run"]++
+		m.deferred = append(m.deferred, func() { m.extTrigger(text, true) })
+	case m.streaming:
+		m.stats["steered custom message"]++
+		m.agentSteer = append(m.agentSteer, simMsg{custom: true, text: text})
+	default:
+		m.startRun("", text, true, inline)
+	}
+}
+
+func (m *simModel) startRun(id, text string, custom, inline bool) {
+	m.streaming = true
+	m.abortReq = false
+	m.running++
+	if inline {
+		m.run(id, text, custom)
+		return
+	}
+	go func() {
+		m.mu.Lock()
+		m.run(id, text, custom)
+		m.mu.Unlock()
+	}()
+}
+
+func (m *simModel) takeSteer() []simMsg {
+	if len(m.agentSteer) == 0 {
+		return nil
+	}
+	msg := m.agentSteer[0]
+	m.agentSteer = m.agentSteer[1:]
+	return []simMsg{msg}
+}
+
+// run is _startRun + runLoop + _handlePostAgentRun + _emitAgentSettled; mu is held.
+func (m *simModel) run(id, text string, custom bool) {
+	m.await() // _prepareRun
+	if m.rng.Intn(10) == 0 {
+		m.compact()
+	}
+	if id != "" {
+		m.out(resp(cmdPrompt, id, `{"disposition":"started"}`))
+	}
+	m.out(frameAgentStart)
+	m.out(frameTurnStart)
+	if custom {
+		m.stats["extension run"]++
+		m.conts = append(m.conts, m.emitCustom(text))
+	} else {
+		m.emitUser(text, true)
+	}
+	pending := m.takeSteer()
+	pendingFollow := false
+	aborted, agentEnded := false, false
+	hops, retries := 0, 0
+	first := true
+outer:
+	for {
+		more := true
+		for more || len(pending) > 0 {
+			if !first {
+				m.out(frameTurnStart)
+			}
+			first = false
+			for _, msg := range pending {
+				if msg.custom {
+					m.emitCustom(msg.text)
+				} else {
+					m.emitUser(msg.text, pendingFollow)
+				}
+			}
+			pending = nil
+			pendingFollow = false
+			m.await() // LLM
+			if m.abortReq {
+				m.out(assistantStart())
+				m.out(assistantEnd("", "aborted"))
+				m.appendEntry("assistant", "aborted", false)
+				m.out(turnEnd("aborted"))
+				aborted = true
+				break outer
+			}
+			if retries == 0 && m.rng.Intn(8) == 0 {
+				retries++
+				m.stats["retry"]++
+				m.out(assistantStart())
+				m.out(simErrorEnd)
+				m.appendEntry("assistant", "error", false)
+				m.out(turnEnd("error"))
+				m.out(simAgentEndRetry)
+				m.out(simRetryStart)
+				m.appendEntry("context_edit", "", false)
+				m.out(`{"type":"entry_appended","entry":{"type":"context_edit"}}`)
+				m.await() // backoff
+				if m.abortReq {
+					m.stats["retry cancelled"]++
+					m.out(simRetryCancelled)
+					aborted, agentEnded = true, true
+					break outer
+				}
+				m.retryArmed = true
+				m.out(frameAgentStart)
+				m.out(frameTurnStart)
+				pending = m.takeSteer()
+				first, more = true, true
+				continue
+			}
+			tool := hops < 3 && m.rng.Intn(2) == 0
+			stop := "stop"
+			if tool {
+				stop = "toolUse"
+				hops++
+			}
+			m.out(assistantStart())
+			m.out(assistantEnd("ok", stop))
+			m.appendEntry("assistant", stop, false)
+			if m.retryArmed {
+				m.out(simRetryOK)
+				m.retryArmed = false
+			}
+			if tool {
+				m.out(toolStartFrame)
+				m.await()
+				m.out(toolEndFrame)
+				m.out(r5ToolResultMsg("start"))
+				m.out(r5ToolResultMsg("end"))
+				m.appendEntry("toolResult", "", false)
+			}
+			m.out(turnEnd(stop))
+			more = tool
+			pending = m.takeSteer()
+		}
+		if len(m.agentFollow) > 0 {
+			pending = []simMsg{{text: m.agentFollow[0]}}
+			m.agentFollow = m.agentFollow[1:]
+			pendingFollow = true
+			m.stats["follow-up taken"]++
+			continue
+		}
+		break
+	}
+	if !agentEnded {
+		m.out(frameAgentEnd)
+	}
+	m.retryArmed = false
+	if !aborted && m.rng.Intn(10) == 0 {
+		m.compact()
+	}
+	m.streaming = false
+	m.settling = true
+	m.await() // extension agent_settled handlers
+	if m.abortReq {
+		m.out(frameSettledAbort)
+	} else {
+		m.out(frameSettled)
+	}
+	m.abortReq = false
+	m.settling = false
+	deferred := m.deferred
+	m.deferred = nil
+	for _, d := range deferred {
+		d()
+	}
+	m.running--
+	if m.idle() {
+		for _, w := range m.idleWaiters {
+			m.out(resp(cmdAbort, w, ""))
+		}
+		m.idleWaiters = nil
+	}
+}
+
+func (m *simModel) idle() bool { return !m.streaming && !m.settling && m.running == 0 }
+
+func (m *simModel) handle(cmd map[string]any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, _ := cmd["id"].(string)
+	switch cmd["type"] {
+	case cmdGetState:
+		st := strings.ReplaceAll(stateJSONWithFile(m.file), sessionID, m.sessionID)
+		if m.streaming {
+			st = strings.Replace(st, `"isStreaming":false`, `"isStreaming":true`, 1)
+		}
+		m.out(resp(cmdGetState, id, st))
+	case cmdPrompt:
+		text, _ := cmd["message"].(string)
+		behavior, _ := cmd["streamingBehavior"].(string)
+		m.promptSync(id, text, behavior, false)
+	case cmdClearQueue:
+		b, _ := json.Marshal(map[string]any{"steering": append([]string{}, m.dispSteer...), "followUp": append([]string{}, m.dispFollow...)})
+		m.dispSteer, m.dispFollow, m.agentSteer, m.agentFollow = nil, nil, nil, nil
+		m.queueUpdate()
+		m.out(resp(cmdClearQueue, id, string(b)))
+	case cmdAbort:
+		if m.streaming {
+			m.abortReq = true
+		}
+		if m.idle() {
+			m.out(resp(cmdAbort, id, ""))
+			return
+		}
+		m.idleWaiters = append(m.idleWaiters, id)
+	case cmdFork:
+		m.fork(id, cmd["entryId"])
+	default:
+		m.out(resp(fmt.Sprint(cmd["type"]), id, ""))
+	}
+}
+
+// fork is Pi's fork(entryId) for Rewind: the branch before the user message moves
+// to a new session file, and the session continues there.
+func (m *simModel) fork(id string, entry any) {
+	idx := slices.IndexFunc(m.entries, func(e simEntry) bool { return e.id == entry })
+	if idx < 0 || m.entries[idx].role != "user" || m.streaming || m.settling {
+		m.out(failResp(cmdFork, id, "cannot fork there"))
+		return
+	}
+	m.forkSeq++
+	newID := fmt.Sprintf("01a20d48-0000-7000-8000-%012d", 900+m.forkSeq)
+	newFile := filepath.Join(m.dir, fmt.Sprintf("2026-11-25T00-00-%02d-000Z_%s.jsonl", m.forkSeq, newID))
+	var b strings.Builder
+	fmt.Fprintf(&b, `{"type":"session","version":3,"id":%q,"timestamp":"2026-11-25T00:00:00.000Z","cwd":%q}`+"\n", newID, testCwd)
+	kept := append([]simEntry(nil), m.entries[:idx]...)
+	for _, e := range kept {
+		b.WriteString(m.lines[e.id])
+		b.WriteString("\n")
+	}
+	if err := os.WriteFile(newFile, []byte(b.String()), 0o644); err != nil {
+		m.t.Errorf("model fork: %v", err)
+	}
+	m.file, m.sessionID, m.entries = newFile, newID, kept
+	m.out(resp(cmdFork, id, `{"text":"x","cancelled":false}`))
+}
+
+// simRun is one random round against the extended model.
+type simRun struct {
+	t     *testing.T
+	m     *simModel
+	host  *runtimetest.FakeHost
+	ad    *Adapter
+	seed  int64
+	evMu  sync.Mutex
+	evs   []runtime.Event
+	start int // index in evs where the current runner's events begin
+
+	curMu sync.Mutex
+	r     runtime.Runner
+	tr    *runtimetest.ReplayTransport
+	done  chan struct{}
+
+	sendMu sync.Mutex
+	sends  map[string]*simSend
+	lost   map[string]bool // sends that failed while the runner was being replaced
+	swaps  int
+	rewind bool
+}
+
+func (s *simRun) cur() runtime.Runner {
+	s.curMu.Lock()
+	defer s.curMu.Unlock()
+	return s.r
+}
+
+func (s *simRun) collect(r runtime.Runner) chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ev := range r.Events() {
+			s.evMu.Lock()
+			s.evs = append(s.evs, ev)
+			s.evMu.Unlock()
+		}
+	}()
+	return done
+}
+
+// restart models a daemon restart: detach, keep only what the last checkpoint the
+// consumer saw covers, and attach from it.
+func (s *simRun) restart() {
+	s.curMu.Lock()
+	defer s.curMu.Unlock()
+	_ = s.tr.Detach()
+	<-s.done
+	s.evMu.Lock()
+	var cp *runtime.CheckpointEvent
+	cut := s.start
+	for i := s.start; i < len(s.evs); i++ {
+		if c, ok := s.evs[i].(runtime.CheckpointEvent); ok {
+			cp, cut = &c, i+1
+		}
+	}
+	s.evs = s.evs[:cut]
+	s.start = len(s.evs)
+	s.evMu.Unlock()
+	if cp == nil {
+		s.t.Errorf("seed %d: no checkpoint to attach from", s.seed)
+		return
+	}
+	tr2 := s.tr.ResumeFrom(cp.State.LastSeq)
+	r2, err := s.ad.Attach(context.Background(), s.host, tr2, cp.State)
+	if err != nil {
+		s.t.Errorf("seed %d: attach: %v", s.seed, err)
+		return
+	}
+	s.r, s.tr, s.done = r2, tr2, s.collect(r2)
+	s.swaps++
+}
+
+func (s *simRun) send(in runtime.TurnInput) {
+	r := s.cur()
+	swaps := s.swapsNow()
+	out, err := r.Send(context.Background(), in)
+	if err == nil && out.Disposition == runtime.DispositionNotThisTurn {
+		in.When = runtime.WhenNowIfIdle
+		out, err = s.cur().Send(context.Background(), in)
+	}
+	rec := &simSend{text: in.Text, when: in.EffectiveWhen(), err: err}
+	if out != nil {
+		rec.disp = out.Disposition
+	}
+	s.sendMu.Lock()
+	s.sends[in.ClientMsgID] = rec
+	if err != nil && (errors.Is(err, runtime.ErrSessionClosed) || swaps != s.swapsNow()) {
+		s.lost[in.ClientMsgID] = true
+	}
+	s.sendMu.Unlock()
+}
+
+func (s *simRun) swapsNow() int {
+	s.curMu.Lock()
+	defer s.curMu.Unlock()
+	return s.swaps
+}
+
+func (s *simRun) waitIdle(d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		s.m.mu.Lock()
+		idle := s.m.idle()
+		s.m.mu.Unlock()
+		if idle {
+			if ok, _ := s.cur().CanIdleRelease(); ok {
+				return true
+			}
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	return false
+}
+
+func simEnvInt(name string, def int) int {
+	if v := os.Getenv(name); v != "" {
+		n, _ := strconv.Atoi(v)
+		return n
+	}
+	return def
+}
+
+func newSimRun(t *testing.T, seed int64) *simRun {
+	file := newSessionFile(t)
+	m := &simModel{
+		t: t, dir: filepath.Dir(file), file: file, sessionID: sessionID,
+		rng: rand.New(rand.NewSource(seed)), maxDelayUS: 1500, lines: map[string]string{}, stats: map[string]int{},
+		expand: os.Getenv("SIM_TPL") != "",
+	}
+	cmds := make(chan map[string]any, 64)
+	m.tr = runtimetest.NewReplayTransport()
+	m.tr.SetOnWrite(func(b []byte, _ *runtimetest.ReplayTransport) {
+		var cmd map[string]any
+		if json.Unmarshal(b, &cmd) == nil {
+			cmds <- cmd
+		}
+	})
+	go func() {
+		for cmd := range cmds {
+			m.handle(cmd)
+		}
+	}()
+	host := runtimetest.NewFakeHost(t)
+	host.SetBinary("pi", "/usr/local/bin/pi")
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: m.tr, HolderID: fmt.Sprintf("holder-%d", seed)}, nil
+	}
+	ad := New()
+	r, err := ad.Open(context.Background(), host, openReq(t))
+	if err != nil {
+		t.Fatalf("seed %d: open: %v", seed, err)
+	}
+	s := &simRun{t: t, m: m, host: host, ad: ad, seed: seed, r: r, tr: m.tr, sends: map[string]*simSend{}, lost: map[string]bool{}}
+	s.done = s.collect(r)
+	return s
+}
+
+// drive runs ops random operations per driver.
+func (s *simRun) drive(ops, phase int) {
+	drivers := simEnvInt("SIM_DRIVERS", 2)
+	noInt := os.Getenv("SIM_NOINT") != ""
+	var wg sync.WaitGroup
+	for d := 0; d < drivers; d++ {
+		wg.Add(1)
+		go func(d int) {
+			defer wg.Done()
+			rng := rand.New(rand.NewSource(s.seed*131 + int64(d) + int64(phase)*7))
+			for i := 0; i < ops; i++ {
+				time.Sleep(time.Duration(rng.Intn(3000)) * time.Microsecond)
+				cid := fmt.Sprintf("c%d-%d-%d", phase, d, i)
+				switch k := rng.Intn(11); {
+				case k < 4:
+					s.send(runtime.TurnInput{ClientMsgID: cid, Text: "p-" + cid})
+				case k < 7:
+					in := runtime.TurnInput{ClientMsgID: cid, Text: "s-" + cid, When: runtime.WhenSteer}
+					if s.m.expand && rng.Intn(2) == 0 {
+						in.Text = "/tpl s-" + cid
+					}
+					s.send(in)
+				case k < 9:
+					s.send(runtime.TurnInput{ClientMsgID: cid, Text: "f-" + cid, When: runtime.WhenAfterTurn})
+				case k == 9:
+					if !noInt {
+						_, _ = s.cur().Interrupt(context.Background())
+					}
+				default:
+					s.m.mu.Lock()
+					s.m.extTrigger("x-"+cid, false)
+					s.m.mu.Unlock()
+				}
+			}
+		}(d)
+	}
+	wg.Wait()
+}
+
+// settle waits for Pi to go idle; leftover queue items (an abort keeps Pi's queues)
+// are flushed by one more prompt, as the next user message would.
+func (s *simRun) settle(tag string) {
+	deadline := time.Now().Add(10 * time.Second)
+	flushed := 0
+	for time.Now().Before(deadline) {
+		s.m.mu.Lock()
+		idle := s.m.idle()
+		left := len(s.m.agentSteer) + len(s.m.agentFollow)
+		s.m.mu.Unlock()
+		ok, _ := s.cur().CanIdleRelease()
+		if idle && (left > 0 || !ok) && flushed < 3 {
+			// Also a fresh Rewind file: it only counts once a message was written.
+			flushed++
+			s.send(runtime.TurnInput{ClientMsgID: fmt.Sprintf("flush-%s-%d", tag, flushed), Text: fmt.Sprintf("p-flush-%s-%d", tag, flushed)})
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		if idle && left == 0 && ok {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func runSimRound(t *testing.T, seed int64) (*simRun, []string) {
+	s := newSimRun(t, seed)
+	ops := 8
+	rng := rand.New(rand.NewSource(seed * 977))
+	restartAt := -1
+	if rng.Intn(3) > 0 {
+		restartAt = rng.Intn(2)
+	}
+	for phase := 0; phase < 2; phase++ {
+		var wg sync.WaitGroup
+		if phase == restartAt {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				time.Sleep(time.Duration(rng.Intn(15000)) * time.Microsecond)
+				s.restart()
+			}()
+		}
+		s.drive(ops/2, phase)
+		wg.Wait()
+		s.settle(strconv.Itoa(phase))
+		if phase == 0 && rng.Intn(2) == 0 {
+			s.rewindOnce(rng)
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	probs := s.check()
+	probs = append(probs, s.forkCheck()...)
+	return s, probs
+}
+
+// rewindOnce rewinds to a random finished user turn (Pi is idle) and lets the
+// session go on from there.
+func (s *simRun) rewindOnce(rng *rand.Rand) {
+	s.evMu.Lock()
+	var turns []string
+	for _, ev := range s.evs {
+		if e, ok := ev.(runtime.MessageEvent); ok && e.Role == runtime.RoleUser && !e.Interjection && e.TurnID != "" {
+			turns = append(turns, e.TurnID)
+		}
+	}
+	s.evMu.Unlock()
+	if len(turns) == 0 {
+		return
+	}
+	target := turns[rng.Intn(len(turns))]
+	if _, err := s.cur().Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: target}}); err != nil {
+		s.t.Errorf("seed %d: Rewind(%s): %v", s.seed, target, err)
+		return
+	}
+	s.rewind = true
+	s.settle("rewind")
+}
+
+func (s *simRun) check() []string {
+	var probs []string
+	s.sendMu.Lock()
+	sends := s.sends
+	lost := s.lost
+	s.sendMu.Unlock()
+	byText := map[string]string{}
+	for cid, sd := range sends {
+		byText[sd.text] = cid
+		byText["EXPANDED "+strings.TrimPrefix(sd.text, "/tpl ")] = cid
+	}
+	s.evMu.Lock()
+	evs := append([]runtime.Event(nil), s.evs...)
+	s.evMu.Unlock()
+	open := ""
+	started, ended := map[string]bool{}, map[string]bool{}
+	turnClient := map[string]string{}
+	claimed := map[string]string{}
+	cancelled, interjected := map[string]bool{}, map[string]bool{}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			if open != "" {
+				probs = append(probs, fmt.Sprintf("TurnStarted %s while %s is open", e.TurnID, open))
+			}
+			if started[e.TurnID] {
+				probs = append(probs, fmt.Sprintf("turn %s started twice", e.TurnID))
+			}
+			open = e.TurnID
+			started[e.TurnID] = true
+			turnClient[e.TurnID] = e.ClientMsgID
+			if e.ClientMsgID != "" {
+				if prev, dup := claimed[e.ClientMsgID]; dup {
+					probs = append(probs, fmt.Sprintf("client %s claimed by turns %s and %s", e.ClientMsgID, prev, e.TurnID))
+				}
+				claimed[e.ClientMsgID] = e.TurnID
+				if sends[e.ClientMsgID] == nil {
+					probs = append(probs, fmt.Sprintf("turn %s carries unknown client %s", e.TurnID, e.ClientMsgID))
+				}
+			}
+		case runtime.TurnEndedEvent:
+			if e.TurnID != open {
+				probs = append(probs, fmt.Sprintf("TurnEnded %s but open is %q", e.TurnID, open))
+			}
+			if ended[e.TurnID] {
+				probs = append(probs, fmt.Sprintf("turn %s ended twice", e.TurnID))
+			}
+			ended[e.TurnID] = true
+			open = ""
+		case runtime.MessageEvent:
+			if e.Role != runtime.RoleUser {
+				continue
+			}
+			want := byText[e.Text]
+			if !e.Interjection {
+				if tc := turnClient[e.TurnID]; tc != want && !(tc == "" && lost[want]) {
+					probs = append(probs, fmt.Sprintf("turn %s prompt %q belongs to %s but the turn carries client %q", e.TurnID, e.Text, want, tc))
+				}
+			} else {
+				interjected[want] = true
+				if e.ClientMsgID != "" && e.ClientMsgID != want {
+					probs = append(probs, fmt.Sprintf("interjection %q tagged %s, sent as %s", e.Text, e.ClientMsgID, want))
+				}
+			}
+		case runtime.QueueEvent:
+			if e.State == runtime.QueueCancelled && e.ClientMsgID != "" {
+				cancelled[e.ClientMsgID] = true
+			}
+		}
+	}
+	if open != "" {
+		probs = append(probs, fmt.Sprintf("turn %s never ended", open))
+	}
+	for cid, sd := range sends {
+		if sd.err != nil || sd.disp == runtime.DispositionHandled {
+			continue
+		}
+		if (sd.disp == runtime.DispositionStarted || sd.disp == runtime.DispositionQueued) && claimed[cid] == "" && !cancelled[cid] && !interjected[cid] {
+			probs = append(probs, fmt.Sprintf("send %s (%s, %s) never became a turn", cid, sd.when, sd.disp))
+		}
+	}
+	if ok, why := s.cur().CanIdleRelease(); !ok {
+		var st adapterState
+		_ = json.Unmarshal(s.cur().State().AdapterState, &st)
+		probs = append(probs, fmt.Sprintf("idle but CanIdleRelease=false (%s) pending=%+v queue=%+v limbo=%+v", why, st.Pending, st.Queue, st.Limbo))
+	}
+	return probs
+}
+
+// forkCheck forks every turn still on the branch and compares the copy with the
+// model: a turn holds everything up to the first message of the next turn (a
+// turn-opening user message, or the custom message an extension started a run
+// with). A turn an extension started cannot be rewound to.
+func (s *simRun) forkCheck() []string {
+	var probs []string
+	s.m.mu.Lock()
+	entries := append([]simEntry(nil), s.m.entries...)
+	conts := append([]string(nil), s.m.conts...)
+	file := s.m.file
+	s.m.mu.Unlock()
+	s.evMu.Lock()
+	evs := append([]runtime.Event(nil), s.evs...)
+	s.evMu.Unlock()
+
+	nextOpener := func(from int) int {
+		for j := from + 1; j < len(entries); j++ {
+			if (entries[j].role == "user" && entries[j].opener) || slices.Contains(conts, entries[j].id) {
+				return j
+			}
+		}
+		return len(entries)
+	}
+	startOf := map[string]int{} // turn -> entry index where it begins
+	var contTurns []string
+	prompted := map[string]bool{}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			if e.Trigger == runtime.TriggerContinuation {
+				contTurns = append(contTurns, e.TurnID)
+			}
+		case runtime.MessageEvent:
+			if e.Role == runtime.RoleUser && !e.Interjection {
+				prompted[e.TurnID] = true
+				for i, en := range entries {
+					if en.role == "user" && en.text == e.Text {
+						startOf[e.TurnID] = i
+					}
+				}
+			}
+		}
+	}
+	// Continuation turns without a user prompt are the extension runs, in order
+	// (a prompt lost to a restart also opens one; those have a prompt).
+	k := 0
+	rewound := false
+	for _, tid := range contTurns {
+		if prompted[tid] {
+			continue
+		}
+		if k < len(conts) {
+			if i := slices.IndexFunc(entries, func(e simEntry) bool { return e.id == conts[k] }); i >= 0 {
+				startOf[tid] = i
+				if !rewound {
+					rewound = true
+					if _, err := s.cur().Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: tid}}); !errors.Is(err, runtime.ErrNotFound) {
+						probs = append(probs, fmt.Sprintf("Rewind(extension turn %s) = %v, want ErrNotFound", tid, err))
+					}
+				}
+			}
+		}
+		k++
+	}
+	if k != len(conts) {
+		probs = append(probs, fmt.Sprintf("%d extension runs but %d continuation turns", len(conts), k))
+	}
+	for tid, idx := range startOf {
+		var want []string
+		for _, en := range entries[:nextOpener(idx)] {
+			want = append(want, en.id)
+		}
+		got := forkIDs(s.cur(), tid, file)
+		if !slices.Equal(got, want) {
+			probs = append(probs, fmt.Sprintf("Fork(%s from %s) copied %d entries, want %d", tid, entries[idx].id, len(got), len(want)))
+		}
+	}
+	return probs
+}
+
+func forkIDs(r runtime.Runner, tid, file string) []string {
+	dir := filepath.Dir(file)
+	before, _ := os.ReadDir(dir)
+	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: tid}); err != nil {
+		return []string{"error: " + err.Error()}
+	}
+	after, _ := os.ReadDir(dir)
+	for _, a := range after {
+		if slices.ContainsFunc(before, func(b os.DirEntry) bool { return b.Name() == a.Name() }) {
+			continue
+		}
+		path := filepath.Join(dir, a.Name())
+		got, err := readSessionEntries(path)
+		_ = os.Remove(path)
+		if err != nil {
+			return []string{"error: " + err.Error()}
+		}
+		return entryIDs(got)
+	}
+	return nil
+}
+
+// TestSimTrace runs rounds until one reports a problem containing SIM_TRACE and
+// logs what happened in it.
+func TestSimTrace(t *testing.T) {
+	want := os.Getenv("SIM_TRACE")
+	if want == "" {
+		t.Skip("set SIM_TRACE to a problem substring")
+	}
+	var s *simRun
+	var probs []string
+	for seed := int64(1); seed < 2000; seed++ {
+		s, probs = runSimRound(t, seed)
+		if strings.Contains(strings.Join(probs, "\n"), want) {
+			t.Logf("seed %d", seed)
+			break
+		}
+		_ = s.cur().Close(context.Background(), true)
+		probs = nil
+	}
+	defer s.cur().Close(context.Background(), true)
+	s.m.mu.Lock()
+	for _, e := range s.m.entries {
+		t.Logf("entry %s %s %q opener=%v", e.id, e.role, e.text, e.opener)
+	}
+	t.Logf("conts %v", s.m.conts)
+	s.m.mu.Unlock()
+	for cid, sd := range s.sends {
+		t.Logf("send %s %s %q -> %s %v lost=%v", cid, sd.when, sd.text, sd.disp, sd.err, s.lost[cid])
+	}
+	for _, ev := range s.evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			t.Logf("EV TurnStarted %s client=%s prompt=%q trig=%s", e.TurnID, e.ClientMsgID, e.Prompt, e.Trigger)
+		case runtime.TurnEndedEvent:
+			t.Logf("EV TurnEnded %s %s", e.TurnID, e.Status)
+		case runtime.MessageEvent:
+			if e.Role == runtime.RoleUser {
+				t.Logf("EV User %s %s %q client=%s inj=%v", e.TurnID, e.ItemID, e.Text, e.ClientMsgID, e.Interjection)
+			}
+		case runtime.QueueEvent:
+			t.Logf("EV Queue %s %s client=%s %q", e.MessageID, e.State, e.ClientMsgID, e.Text)
+		case runtime.SessionBoundEvent:
+			t.Logf("EV Bound %s from %s", e.Ref.SessionID(), e.ContinuedFrom)
+		}
+	}
+	var st adapterState
+	_ = json.Unmarshal(s.cur().State().AdapterState, &st)
+	for _, rec := range st.Turns {
+		t.Logf("rec %+v", rec)
+	}
+	for _, p := range probs {
+		t.Errorf("%s", p)
+	}
+}
+
+func TestSimExtendedInterleavings(t *testing.T) {
+	rounds := simEnvInt("SIM_ROUNDS", 40)
+	failed, restarts, rewinds := 0, 0, 0
+	totals := map[string]int{}
+	for seed := int64(1); seed <= int64(rounds); seed++ {
+		s, probs := runSimRound(t, seed)
+		restarts += s.swaps
+		s.m.mu.Lock()
+		for k, v := range s.m.stats {
+			totals[k] += v
+		}
+		s.m.mu.Unlock()
+		if s.rewind {
+			rewinds++
+		}
+		if len(probs) > 0 {
+			failed++
+			if failed <= 5 {
+				t.Errorf("seed %d: %d problems:\n  %s", seed, len(probs), strings.Join(probs, "\n  "))
+			}
+		}
+		_ = s.cur().Close(context.Background(), true)
+	}
+	t.Logf("%d rounds, %d restarts, %d rewinds, %d failed; model: %v", rounds, restarts, rewinds, failed, totals)
+	if failed > 0 {
+		t.Errorf("%d/%d rounds broke an invariant", failed, rounds)
+	}
+}

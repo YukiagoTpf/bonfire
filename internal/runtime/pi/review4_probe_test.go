@@ -243,7 +243,8 @@ func TestR4SteerAfterFinalAnswerSplitsTurn(t *testing.T) {
 }
 
 // R5: a run that ended on a tool result (terminating tool / finishTurn "end"),
-// then a new prompt: the file heuristic does not see the new turn.
+// then a new prompt. Round 6 decided the file rule the other way (a user message
+// after a tool result is a steer, as in R6-G), so the expectation follows it.
 func TestR4PromptAfterToolResultEndedRun(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "s.jsonl")
@@ -261,8 +262,8 @@ func TestR4PromptAfterToolResultEndedRun(t *testing.T) {
 	fork := onlyForkNextTo(t, file)
 	got := entryIDs(fork.Entries)
 	t.Logf("Fork(anchor u1) copied %v", got)
-	if !slices.Equal(got, []string{"u1", "a1", "r1"}) {
-		t.Errorf("Fork(turn one) copied %v, want [u1 a1 r1]", got)
+	if !slices.Equal(got, []string{"u1", "a1", "r1", "u2", "a2"}) {
+		t.Errorf("Fork(turn one) copied %v, want [u1 a1 r1 u2 a2]", got)
 	}
 }
 

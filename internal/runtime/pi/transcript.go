@@ -553,39 +553,6 @@ func parseTimestamp(s string) time.Time {
 	return time.Time{}
 }
 
-// promptTurns lists user messages that follow a finished assistant turn (or start
-// the session). Unlike branchTurns it does not treat a message after a tool result
-// as a new turn: Pi injects steers exactly there, and a caller that can only name a
-// turn by its prompt (an imported session) counts turns the way the hub does.
-func promptTurns(branch []sessionEntry) []turnStart {
-	var out []turnStart
-	userIndex := 0
-	lastRole := ""
-	lastStop := ""
-	for _, e := range branch {
-		if e.Type != "message" {
-			continue
-		}
-		var msg piMessage
-		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
-			continue
-		}
-		if msg.Role == "system" {
-			continue
-		}
-		if msg.Role == "user" {
-			if lastRole == "" || (lastRole == "assistant" && lastStop != "toolUse") {
-				out = append(out, turnStart{EntryID: e.ID, UserIndex: userIndex, Text: msg.text()})
-			}
-			userIndex++
-			lastRole, lastStop = msg.Role, msg.StopReason
-			continue
-		}
-		lastRole, lastStop = msg.Role, msg.StopReason
-	}
-	return out
-}
-
 // turnStart is one turn's opening user message on the active branch.
 type turnStart struct {
 	EntryID   string
@@ -593,12 +560,18 @@ type turnStart struct {
 	Text      string
 }
 
-// branchTurns lists the user messages that open a turn, in branch order.
+// turnStarts lists the user messages that open a turn, in branch order. It is the
+// only place that reads turn boundaries out of a file: Prompt matching and the
+// fallback cut of an unrecorded turn both use it, so they cannot disagree.
 //
-// Pi stores no turn boundaries: a steer injection is also a user message, and it
-// follows a tool result, while a new turn's prompt follows a *final* assistant
-// message (or starts the session). That is what distinguishes them here.
-func branchTurns(branch []sessionEntry) []turnStart {
+// Pi stores no turn boundaries. A user message opens a turn when it starts the
+// session, follows a finished assistant message (any stop reason but toolUse), or
+// follows a bash command the user ran (`!cmd`). A user message right after a tool
+// result is a steer Pi injected into the running turn (that is exactly where Pi
+// delivers steers), and so is a user message straight after another one. A run
+// that really ended on a tool result and was followed by a new prompt looks the
+// same; the common case wins.
+func turnStarts(branch []sessionEntry) []turnStart {
 	var out []turnStart
 	userIndex := 0
 	lastRole := ""
@@ -615,42 +588,18 @@ func branchTurns(branch []sessionEntry) []turnStart {
 			continue
 		}
 		if msg.Role == "user" {
-			// A prompt follows a finished assistant turn, a tool result (the run may
-			// have ended inside the tool) or starts the session. Consecutive user
-			// messages are a steer and belong to the running turn.
 			startsTurn := lastRole == "" ||
 				(lastRole == "assistant" && lastStop != "toolUse") ||
-				lastRole == "toolResult" || lastRole == "bashExecution"
+				lastRole == "bashExecution"
 			if startsTurn {
 				out = append(out, turnStart{EntryID: e.ID, UserIndex: userIndex, Text: msg.text()})
 			}
 			userIndex++
-			lastRole = msg.Role
-			lastStop = msg.StopReason
-			continue
 		}
 		lastRole = msg.Role
 		lastStop = msg.StopReason
 	}
 	return out
-}
-
-// countUserMessages returns how many user messages the branch holds.
-func countUserMessages(branch []sessionEntry) int {
-	n := 0
-	for _, e := range branch {
-		if e.Type != "message" {
-			continue
-		}
-		var msg piMessage
-		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
-			continue
-		}
-		if msg.Role == "user" {
-			n++
-		}
-	}
-	return n
 }
 
 // writeForkFile writes a new session file holding the active branch up to the cut
@@ -727,7 +676,13 @@ func writeForkFile(parentFile, cutEntryID string, clone bool) (string, string, e
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	if err := writeFileAtomic(newPath, buf.Bytes()); err != nil {
+	// Pi creates session files with the process umask applied (0666 &^ umask); the
+	// parent file already carries exactly that, so the fork takes its permissions.
+	mode := os.FileMode(0o644)
+	if st, err := os.Stat(parentFile); err == nil {
+		mode = st.Mode().Perm()
+	}
+	if err := writeFileAtomic(newPath, buf.Bytes(), mode); err != nil {
 		return "", "", fmt.Errorf("pi: write forked session: %w", err)
 	}
 	return newPath, newID, nil
@@ -850,80 +805,60 @@ func fileLabels(raw *sessionLines) map[string]fileLabel {
 
 // rawFieldString reads a top-level string field without decoding the whole line.
 func rawFieldString(line []byte, field string) (string, bool) {
-	value, ok := rawFieldValue(line, field)
-	if !ok || len(value) == 0 || value[0] != '"' {
+	start, end, ok := topLevelField(line, field)
+	if !ok || line[start] != '"' {
 		return "", false
 	}
 	var s string
-	if err := json.Unmarshal(value, &s); err != nil {
+	if err := json.Unmarshal(line[start:end], &s); err != nil {
 		return "", false
 	}
 	return s, true
 }
 
-// rawFieldValue returns the raw JSON value of a top-level field.
-func rawFieldValue(line []byte, field string) ([]byte, bool) {
-	key := []byte(`"` + field + `"`)
-	// A value can spell the field name ({"type":"label"}), so find the occurrence
-	// that is actually a key: immediately followed by a colon.
-	idx := -1
-	for from := 0; ; {
-		next := bytes.Index(line[from:], key)
-		if next < 0 {
-			return nil, false
+// topLevelField returns the byte range of the value of a top-level member of the
+// JSON object on line. Members of nested objects never match: Pi's custom and
+// custom_message entries put the extension's own payload (which may have a
+// "parentId" of its own) before the entry's top-level parentId. When a key repeats,
+// the last one wins, as in JSON.parse.
+func topLevelField(line []byte, field string) (start, end int, ok bool) {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, 0, false
+	}
+	if d, isDelim := tok.(json.Delim); !isDelim || d != '{' {
+		return 0, 0, false
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return 0, 0, false
 		}
-		idx = from + next
-		after := idx + len(key)
-		for after < len(line) && (line[after] == ' ' || line[after] == '\t') {
-			after++
+		key, _ := keyTok.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return 0, 0, false
 		}
-		if after < len(line) && line[after] == ':' {
-			break
+		if key != field {
+			continue
 		}
-		from = idx + len(key)
-	}
-	i := idx + len(key)
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	if i >= len(line) || line[i] != ':' {
-		return nil, false
-	}
-	i++
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	start := i
-	if i < len(line) && line[i] == '"' {
-		i++
-		for i < len(line) {
-			if line[i] == '\\' {
-				i += 2
-				continue
-			}
-			if line[i] == '"' {
-				i++
-				break
-			}
-			i++
+		// The decoder stops right after the value, and raw holds its exact bytes.
+		valueEnd := int(dec.InputOffset())
+		valueStart := valueEnd - len(raw)
+		if valueStart < 0 || valueEnd > len(line) || !bytes.Equal(line[valueStart:valueEnd], raw) {
+			return 0, 0, false
 		}
-		return line[start:i], true
+		start, end, ok = valueStart, valueEnd, true
 	}
-	for i < len(line) && line[i] != ',' && line[i] != '}' && line[i] != '\n' {
-		i++
-	}
-	return bytes.TrimSpace(line[start:i]), true
+	return start, end, ok
 }
 
 // setFieldString replaces a top-level string field, leaving the rest of the line
 // byte-identical. An empty value writes JSON null.
 func setFieldString(line []byte, field, value string) []byte {
-	old, ok := rawFieldValue(line, field)
+	start, end, ok := topLevelField(line, field)
 	if !ok {
-		return line
-	}
-	idx := bytes.Index(line, old)
-	if idx < 0 {
 		return line
 	}
 	var replacement []byte
@@ -936,10 +871,10 @@ func setFieldString(line []byte, field, value string) []byte {
 		}
 		replacement = encoded
 	}
-	out := make([]byte, 0, len(line)+len(replacement))
-	out = append(out, line[:idx]...)
+	out := make([]byte, 0, len(line)-(end-start)+len(replacement))
+	out = append(out, line[:start]...)
 	out = append(out, replacement...)
-	out = append(out, line[idx+len(old):]...)
+	out = append(out, line[end:]...)
 	return out
 }
 
@@ -1046,8 +981,9 @@ func newSessionID() (string, error) {
 }
 
 // writeFileAtomic writes data through a temp file in the same directory, fsyncs it
-// and renames it into place; a failure removes the temp file.
-func writeFileAtomic(path string, data []byte) error {
+// and renames it into place with the given permissions; a failure removes the
+// temp file.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".pi-fork-*")
 	if err != nil {
@@ -1067,8 +1003,8 @@ func writeFileAtomic(path string, data []byte) error {
 		tmp.Close()
 		return err
 	}
-	// Pi writes its session files 0644 (umask applies); CreateTemp uses 0600.
-	if err := tmp.Chmod(0o644); err != nil {
+	// CreateTemp always uses 0600.
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}

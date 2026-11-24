@@ -2529,10 +2529,10 @@ func TestVerifyRestoredTurnClearsStaleAwaiting(t *testing.T) {
 	_ = r2.Close(ctx, true)
 }
 
-// TestBranchTurnsRecognisesSteer: a user message straight after a tool result is a
-// new turn (the run may have ended inside the tool); consecutive user messages are
-// a steer and stay in the running turn.
-func TestBranchTurnsRecognisesSteer(t *testing.T) {
+// TestTurnStartsRecognisesSteer: a user message straight after a tool result is a
+// steer (Pi injects steers exactly there), and so are consecutive user messages;
+// only a finished assistant message or a user-run bash command ends a turn.
+func TestTurnStartsRecognisesSteer(t *testing.T) {
 	parse := func(lines ...string) []sessionEntry {
 		var out []sessionEntry
 		for _, l := range lines {
@@ -2547,15 +2547,24 @@ func TestBranchTurnsRecognisesSteer(t *testing.T) {
 	user := func(id, parent, text string) string {
 		return fmt.Sprintf(`{"type":"message","id":%q,"parentId":%q,"timestamp":"2026-11-24T12:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":%q}]}}`, id, parent, text)
 	}
-	starts := branchTurns(parse(
+	starts := turnStarts(parse(
 		user("u1", "", "one"),
 		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-11-24T12:00:01.000Z","message":{"role":"assistant","content":[],"stopReason":"toolUse"}}`,
 		`{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-11-24T12:00:02.000Z","message":{"role":"toolResult","toolCallId":"c1","content":[]}}`,
-		user("u2", "r1", "two"),
-		user("u3", "u2", "steer"),
+		user("u2", "r1", "steer after the tool"),
+		user("u3", "u2", "another steer"),
+		`{"type":"message","id":"a2","parentId":"u3","timestamp":"2026-11-24T12:00:03.000Z","message":{"role":"assistant","content":[],"stopReason":"stop"}}`,
+		`{"type":"message","id":"b1","parentId":"a2","timestamp":"2026-11-24T12:00:04.000Z","message":{"role":"bashExecution","command":"ls","output":""}}`,
+		user("u4", "b1", "after the user's bash"),
+		`{"type":"message","id":"a3","parentId":"u4","timestamp":"2026-11-24T12:00:05.000Z","message":{"role":"assistant","content":[],"stopReason":"stop"}}`,
+		user("u5", "a3", "after a final answer"),
 	))
-	if len(starts) != 2 || starts[0].EntryID != "u1" || starts[1].EntryID != "u2" {
-		t.Fatalf("turn starts = %+v, want u1 and u2 (u3 is a steer)", starts)
+	var got []string
+	for _, s := range starts {
+		got = append(got, fmt.Sprintf("%s@%d", s.EntryID, s.UserIndex))
+	}
+	if want := []string{"u1@0", "u4@3", "u5@4"}; !slices.Equal(got, want) {
+		t.Fatalf("turn starts = %v, want %v (u2 and u3 are steers)", got, want)
 	}
 }
 
@@ -2756,8 +2765,10 @@ type noStateHost struct{ *runtimetest.FakeHost }
 func (noStateHost) StateDir() string { return "" }
 
 // TestSidecarNeedsStateDir: without a private state directory the adapter must not
-// write a turn map into the process cwd.
+// write a turn map into the process cwd (a relative path would land there).
 func TestSidecarNeedsStateDir(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "s.jsonl")
 	writeSessionFile(t, file, sessionID, testCwd, nil)
@@ -2785,13 +2796,15 @@ func TestSidecarNeedsStateDir(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	runTurns(t, r, "one")
-	entries, err := os.ReadDir(filepath.Dir(file))
-	if err != nil {
-		t.Fatalf("read dir: %v", err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "pi-turns-") {
-			t.Fatalf("sidecar written without a state dir: %s", e.Name())
+	for _, d := range []string{cwd, filepath.Dir(file)} {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			t.Fatalf("read dir: %v", err)
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "pi-turns-") {
+				t.Fatalf("sidecar written without a state dir: %s", filepath.Join(d, e.Name()))
+			}
 		}
 	}
 	_ = r.Close(context.Background(), true)

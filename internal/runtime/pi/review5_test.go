@@ -102,6 +102,9 @@ func TestR5UnrecordedSteerAfterToolResult(t *testing.T) {
 	}
 	got := entryIDs(onlyForkNextTo(t, file).Entries)
 	t.Logf("Fork(anchor u1) copied %v (steer-after-tool read as a new turn when only [u1 a1 r1])", got)
+	if want := []string{"u1", "a1", "r1", "u2", "a2"}; !slices.Equal(got, want) {
+		t.Errorf("Fork(anchor u1) copied %v, want the turn with its steer %v", got, want)
+	}
 }
 
 // steerRaceScript: run 1 ends (agent_end), the steer reaches Pi while it settles,
@@ -300,9 +303,28 @@ func TestR5SidecarResolvesOldTurnIDWithoutPrompt(t *testing.T) {
 	}
 
 	r2 := openOnHost(t, host, file, "holder-2", true, "")
+	// Three identical prompts: each id must cut right after its own turn.
+	wants := [][]string{
+		{"u1", "a1"},
+		{"u1", "a1", "u2", "a2"},
+		{"u1", "a1", "u2", "a2", "u3", "a3"},
+	}
 	for i, id := range ids {
+		dir := filepath.Dir(file)
+		before, _ := os.ReadDir(dir)
 		if _, err := r2.Fork(context.Background(), runtime.TurnRef{TurnID: id}); err != nil {
 			t.Errorf("holder 2 Fork(holder 1 t%d, no prompt) = %v", i+1, err)
+			continue
+		}
+		after, _ := os.ReadDir(dir)
+		for _, a := range after {
+			if slices.ContainsFunc(before, func(b os.DirEntry) bool { return b.Name() == a.Name() }) || !strings.HasSuffix(a.Name(), ".jsonl") {
+				continue
+			}
+			got, _ := readSessionEntries(filepath.Join(dir, a.Name()))
+			if i < len(wants) && !slices.Equal(entryIDs(got), wants[i]) {
+				t.Errorf("holder 2 Fork(holder 1 t%d) copied %v, want %v", i+1, entryIDs(got), wants[i])
+			}
 		}
 	}
 	// Three identical prompts: TurnID alone must pick the right one.
@@ -381,6 +403,9 @@ func TestR5ForkFileMode(t *testing.T) {
 	st, _ := os.Stat(path)
 	pst, _ := os.Stat(file)
 	t.Logf("fork mode %v, parent mode %v", st.Mode().Perm(), pst.Mode().Perm())
+	if st.Mode().Perm() != pst.Mode().Perm() {
+		t.Errorf("fork mode %v, want the parent's %v (Pi creates both under the same umask)", st.Mode().Perm(), pst.Mode().Perm())
+	}
 }
 
 // R5-8: re-encoding through map[string]any changes lone surrogates (JS can write

@@ -482,6 +482,106 @@ func TestUpdateCarriesOnWhenTheHolderDownloadFails(t *testing.T) {
 	}
 }
 
+// A machine that installed a newer dist by hand (bonfire build 12, its
+// holder with it) does not go back to the hub's older holder (build 11),
+// which only differs by hash. With no holder there, the hub's still comes.
+func TestUpdateDoesNotDowngradeTheHolder(t *testing.T) {
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			r := newUpdateRig(t, goos)
+			r.u.build = 12
+			linuxHolder := filepath.Join(filepath.Dir(r.exe), "holder-linux")
+			if goos == "windows" {
+				r.hub.builds[dist.HolderPlatform("linux", "amd64")] = []byte("older linux holder")
+				if err := os.WriteFile(linuxHolder, []byte("newer linux holder"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(r.holderPath(), []byte("newer holder"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if msg, err := r.u.Check(context.Background()); err != nil || !strings.Contains(msg, "up to date") {
+				t.Fatalf("check: %q %v", msg, err)
+			}
+			if b, _ := os.ReadFile(r.holderPath()); string(b) != "newer holder" {
+				t.Fatalf("holder went back to %q", b)
+			}
+			if n := r.hub.downloaded(dist.HolderPlatform(goos, "amd64")); n != 0 {
+				t.Fatalf("the older holder was downloaded %d times", n)
+			}
+			if goos == "windows" {
+				if b, _ := os.ReadFile(linuxHolder); string(b) != "newer linux holder" {
+					t.Fatalf("Linux holder went back to %q", b)
+				}
+			}
+
+			if err := os.Remove(r.holderPath()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.u.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(r.holderPath()); string(b) != "new holder" {
+				t.Fatalf("no holder, and the hub's was not installed: %q", b)
+			}
+		})
+	}
+}
+
+// More ways the hub's holder can fail: bonfire updates in each, and its
+// package is fetched once.
+func TestUpdateCarriesOnWhenTheHubsHolderAnswerFails(t *testing.T) {
+	for _, goos := range []string{"linux", "windows"} {
+		for name, holderLatest := range map[string]http.HandlerFunc{
+			"latest 500": func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "boom", http.StatusInternalServerError)
+			},
+			"latest garbage": func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte("{not json"))
+			},
+			"unsigned": func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(map[string]any{"build": 11, "version": "v11", "size": 3, "sha256": strings.Repeat("a", 64)})
+			},
+			"401": func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "no", http.StatusUnauthorized)
+			},
+		} {
+			t.Run(goos+"/"+name, func(t *testing.T) {
+				r := newUpdateRig(t, goos)
+				if goos == "windows" {
+					r.hub.builds[dist.Platform("linux", "amd64")] = []byte("new linux bonfire")
+					r.hub.builds[dist.HolderPlatform("linux", "amd64")] = []byte("new linux holder")
+				}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					if req.URL.Path == "/v1/app/latest" && strings.HasPrefix(req.URL.Query().Get("platform"), "holder-") {
+						holderLatest(w, req)
+						return
+					}
+					r.hub.ServeHTTP(w, req)
+				}))
+				defer srv.Close()
+				r.u.creds.HubURL = srv.URL
+				r.u.http = srv.Client()
+				r.checkUpdatesBonfire(t)
+				if n := r.hub.downloaded(dist.Platform(goos, "amd64")); n != 1 {
+					t.Fatalf("bonfire downloaded %d times", n)
+				}
+				if msg, err := r.u.Check(context.Background()); err != nil || !strings.Contains(msg, "restarting") {
+					t.Fatalf("second check: %q %v", msg, err)
+				}
+				if n := r.hub.downloaded(dist.Platform(goos, "amd64")); n != 1 {
+					t.Fatalf("bonfire downloaded %d times", n)
+				}
+				if goos == "windows" {
+					if b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.exe), "bonfire-linux")); string(b) != "new linux bonfire" {
+						t.Fatalf("linux bonfire %q", b)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestCheckHolderVersion(t *testing.T) {
 	for out, want := range map[string]string{
 		"bonfire-holder dist-abc (holder 1.0.0, protocol 1)\n": "",

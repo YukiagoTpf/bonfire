@@ -285,7 +285,9 @@ func (u *Updater) fetchAndInstallHolder(ctx context.Context, dir, goos, goarch s
 	}
 	home := filepath.Dir(dir)
 	installed := holderbin.InstalledPath(home, holderprotocol.Version, goos)
-	if sum, sumErr := dist.FileSHA256(installed); sumErr == nil && strings.EqualFold(sum, rel.SHA256) {
+	// The installed one stays when it is the hub's, or when the hub's is
+	// older than this bonfire (olderThanThisBuild).
+	if sum, sumErr := dist.FileSHA256(installed); sumErr == nil && (strings.EqualFold(sum, rel.SHA256) || u.olderThanThisBuild(rel)) {
 		if err := holderbin.Cleanup(home, holderprotocol.Version, goos); err != nil {
 			u.log.Warn("obsolete holder cleanup postponed", "err", err)
 		}
@@ -432,6 +434,12 @@ func (u *Updater) fetchLinux(ctx context.Context, dir string) error {
 	return os.Rename(tmp, filepath.Join(dir, "bonfire-linux"))
 }
 
+// olderThanThisBuild reports a holder build older than this bonfire: a
+// machine that installed a newer dist by hand keeps that dist's holder
+// instead of going back to the hub's. A holder that is not there is still
+// installed from such a build, which speaks the same protocol.
+func (u *Updater) olderThanThisBuild(rel *release) bool { return rel.Build < u.build }
+
 // fetchLinuxHolder keeps the newest Linux holder build beside the program
 // as holder-linux, for the WSL environments. This daemon cannot run it to
 // check its protocol; WSLHolderInstallScript does, inside the distribution.
@@ -442,7 +450,7 @@ func (u *Updater) fetchLinuxHolder(ctx context.Context, dir string) error {
 		return err
 	}
 	destination := filepath.Join(dir, "holder-linux")
-	if sum, sumErr := dist.FileSHA256(destination); sumErr == nil && strings.EqualFold(sum, rel.SHA256) {
+	if sum, sumErr := dist.FileSHA256(destination); sumErr == nil && (strings.EqualFold(sum, rel.SHA256) || u.olderThanThisBuild(rel)) {
 		return nil
 	}
 	tmp := filepath.Join(dir, "holder-linux.new")

@@ -51,10 +51,12 @@ type DaemonHost struct {
 	lookPath   func(string) (string, error)
 
 	// Per-session overrides for Spawn (used when spawning a session so the
-	// holder process receives the session's canonical ID, token, and wrapped
-	// durableTransport).
+	// holder process receives the session's canonical ID, session token, and
+	// wrapped durableTransport) and sessionID -> immutable sessionKey mapping
+	// for inbox stability across SessionBound renames (B9).
 	mu             sync.Mutex
 	sessionContext map[string]spawnSessionContext
+	sessionKeys    map[string]string
 }
 
 type spawnSessionContext struct {
@@ -108,7 +110,36 @@ func NewDaemonHost(opts HostOptions) *DaemonHost {
 		environ:        opts.Environ,
 		lookPath:       opts.LookPath,
 		sessionContext: map[string]spawnSessionContext{},
+		sessionKeys:    map[string]string{},
 	}
+}
+
+func (h *DaemonHost) bindSessionKey(sessionID, sessionKey string) {
+	if sessionID == "" || sessionKey == "" {
+		return
+	}
+	h.mu.Lock()
+	h.sessionKeys[sessionID] = sessionKey
+	h.mu.Unlock()
+}
+
+func (h *DaemonHost) unbindSessionKey(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.sessionKeys, sessionID)
+	h.mu.Unlock()
+}
+
+func (h *DaemonHost) inboxKey(sessionID string) string {
+	h.mu.Lock()
+	key := h.sessionKeys[sessionID]
+	h.mu.Unlock()
+	if key != "" {
+		return key
+	}
+	return sessionID
 }
 
 func (h *DaemonHost) setSpawnContext(sessionKey string, sc spawnSessionContext) {
@@ -217,6 +248,16 @@ func (h *DaemonHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]by
 	return stdout.Bytes(), stderr.Bytes(), 0, nil
 }
 
+// Exec starts a short-lived interactive child process without a holder for
+// passive bidirectional queries (e.g. JSON-RPC session/list, session/load,
+// thread/list, thread/turns/list, version/model probing). Canceling ctx or
+// calling Close kills the entire child process group; console windows are
+// hidden on Windows and stderr is drained continuously.
+func (h *DaemonHost) Exec(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error) {
+	merged := runtime.SanitizeEnv(h.ambientEnvMap(), spec.Env)
+	return startOSExecStream(ctx, spec, merged)
+}
+
 func mapToEnviron(m map[string]string) []string {
 	out := make([]string, 0, len(m))
 	for k, v := range m {
@@ -238,15 +279,18 @@ func (h *DaemonHost) StateDir() string {
 	return h.stateDir
 }
 
-// InboxDir returns the session's attachment inbox directory.
+// InboxDir returns the session's attachment inbox directory, keyed by the
+// session's immutable sessionKey when bound so provisional->real SessionBound
+// renames never move attachments outside ExtraReadDirs.
 func (h *DaemonHost) InboxDir(sessionID string) string {
+	key := h.inboxKey(sessionID)
 	if h.files != nil {
-		return h.files.InboxDir(sessionID)
+		return h.files.InboxDir(key)
 	}
 	if h.stateDir == "" {
 		return ""
 	}
-	dir := filepath.Join(h.stateDir, "inbox", safeFileKey(sessionID))
+	dir := filepath.Join(h.stateDir, "inbox", safeFileKey(key))
 	_ = os.MkdirAll(dir, 0o700)
 	return dir
 }
@@ -274,8 +318,15 @@ func (h *DaemonHost) StoreBlob(mime string, data []byte) (string, error) {
 
 // ReadBlob loads bytes of an uploaded attachment or stored blob.
 func (h *DaemonHost) ReadBlob(sessionID, blobID string) (string, []byte, error) {
+	key := h.inboxKey(sessionID)
 	if h.files != nil {
-		return h.files.ReadBlobBytes(sessionID, blobID)
+		if mime, data, err := h.files.ReadBlobBytes(key, blobID); err == nil {
+			return mime, data, nil
+		}
+		if key != sessionID {
+			return h.files.ReadBlobBytes(sessionID, blobID)
+		}
+		return h.files.ReadBlobBytes(key, blobID)
 	}
 	if h.stateDir == "" {
 		return "", nil, fmt.Errorf("runtimeenv: blob %q not found", blobID)

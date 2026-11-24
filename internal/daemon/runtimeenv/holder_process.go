@@ -1,0 +1,367 @@
+package runtimeenv
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/YukiagoTpf/bonfire/internal/holder"
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
+	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
+	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+	"github.com/YukiagoTpf/bonfire/internal/sysproc"
+)
+
+// ProcessHolderManager manages real out-of-process bonfire-holder workers using
+// internal/holder/client and internal/holder/discovery.
+type ProcessHolderManager struct {
+	homeDir     string
+	sessionsDir string
+	runDir      string
+	binary      string
+	log         *slog.Logger
+}
+
+// NewProcessHolderManager constructs a production HolderManager rooted at homeDir.
+// holderBinary optionally overrides the bonfire-holder executable path; when empty,
+// Spawn looks next to the current executable first and then on PATH.
+func NewProcessHolderManager(homeDir, holderBinary string) *ProcessHolderManager {
+	return &ProcessHolderManager{
+		homeDir:     homeDir,
+		sessionsDir: filepath.Join(homeDir, "sessions"),
+		runDir:      filepath.Join(homeDir, "run"),
+		binary:      holderBinary,
+		log:         slog.Default(),
+	}
+}
+
+func (m *ProcessHolderManager) resolveBinary() (string, error) {
+	if m.binary != "" {
+		return m.binary, nil
+	}
+	name := "bonfire-holder"
+	if goruntime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if exe, err := os.Executable(); err == nil {
+		sibling := filepath.Join(filepath.Dir(exe), name)
+		if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
+			return sibling, nil
+		}
+	}
+	p, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("runtimeenv: locate %s: %w", name, err)
+	}
+	return p, nil
+}
+
+// Spawn launches a detached bonfire-holder for sessionKey, waits for it to become
+// ready, connects via internal/holder/client, and returns its Transport and HolderID.
+func (m *ProcessHolderManager) Spawn(ctx context.Context, sessionKey string, spec runtime.LaunchSpec) (runtime.SpawnResult, error) {
+	if len(spec.Argv) == 0 {
+		return runtime.SpawnResult{}, errors.New("runtimeenv: holder Spawn requires non-empty argv")
+	}
+	bin, err := m.resolveBinary()
+	if err != nil {
+		return runtime.SpawnResult{}, err
+	}
+	holderID, err := holder.NewID()
+	if err != nil {
+		return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: generate holder id: %w", err)
+	}
+	cwd := spec.Cwd
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	// Give each holder instance its own directory under sessionsDir so an exiting
+	// holder's post-Ack cleanup can never race with a freshly woken holder for the
+	// same sessionKey.
+	dirKey := sessionKey + "__" + holderID[:8]
+	args := []string{
+		"-id", holderID,
+		"-session", dirKey,
+		"-sessions-dir", m.sessionsDir,
+		"-run-dir", m.runDir,
+		"-cwd", cwd,
+		"--",
+	}
+	args = append(args, spec.Argv...)
+
+	cmd := exec.CommandContext(ctx, bin, args...)
+	sysproc.HideWindow(cmd)
+	if len(spec.Env) > 0 {
+		envCopy := cloneMap(spec.Env)
+		if envCopy["BONFIRE_HOME"] == "" && m.homeDir != "" {
+			envCopy["BONFIRE_HOME"] = m.homeDir
+		}
+		cmd.Env = mapToEnviron(envCopy)
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		msg := bytes.TrimSpace(out.Bytes())
+		if len(msg) > 0 {
+			return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: start bonfire-holder: %w: %s", err, string(msg))
+		}
+		return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: start bonfire-holder: %w", err)
+	}
+
+	sessionDir := filepath.Join(m.sessionsDir, dirKey)
+	meta, err := discovery.Load(discovery.Path(sessionDir))
+	if err != nil {
+		return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: load holder metadata: %w", err)
+	}
+	if meta.HolderID != holderID {
+		return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: holder id mismatch: got %s, want %s", meta.HolderID, holderID)
+	}
+	c, err := holderclient.Connect(ctx, meta, holderclient.Options{LastAckSeq: 0})
+	if err != nil {
+		return runtime.SpawnResult{}, fmt.Errorf("runtimeenv: connect holder %s: %w", holderID, err)
+	}
+	return runtime.SpawnResult{
+		Transport: newHolderClientTransport(c),
+		HolderID:  holderID,
+	}, nil
+}
+
+// Connect attaches to a live holder process or opens a retained completed_unacked /
+// terminated spool for replay starting after lastAckSeq.
+func (m *ProcessHolderManager) Connect(ctx context.Context, holderID string, lastAckSeq uint64) (runtime.Transport, error) {
+	entry, err := m.findEntry(holderID)
+	if err != nil {
+		return nil, err
+	}
+	if entry.Metadata.Status == discovery.StatusRunning {
+		c, err := holderclient.Connect(ctx, entry.Metadata, holderclient.Options{LastAckSeq: lastAckSeq})
+		if err != nil {
+			return nil, err
+		}
+		return newHolderClientTransport(c), nil
+	}
+	frames, err := holderclient.ReadCompleted(entry, lastAckSeq)
+	if err != nil {
+		return nil, err
+	}
+	return newCompletedSpoolTransport(entry, frames), nil
+}
+
+// Scan discovers live holders and retained completed_unacked / terminated spools.
+func (m *ProcessHolderManager) Scan(_ context.Context) ([]SurvivingHolder, error) {
+	entries, issues, err := discovery.ScanWithIssues(m.sessionsDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, iss := range issues {
+		m.log.Warn("holder discovery issue", "session_dir", iss.SessionDir, "err", iss.Err)
+	}
+	out := make([]SurvivingHolder, 0, len(entries))
+	for _, entry := range entries {
+		meta := entry.Metadata
+		sk := filepath.Base(entry.SessionDir)
+		if prefix, _, ok := strings.Cut(sk, "__"); ok && prefix != "" {
+			sk = prefix
+		}
+		out = append(out, SurvivingHolder{
+			HolderID:         meta.HolderID,
+			SessionKey:       sk,
+			SessionDir:       entry.SessionDir,
+			SocketPath:       meta.Socket,
+			Command:          slices.Clone(meta.Config.Command),
+			Alive:            meta.Status == discovery.StatusRunning,
+			CompletedUnacked: meta.Status == discovery.StatusCompletedUnacked || meta.Status == discovery.StatusTerminated,
+			ExitError:        meta.Error,
+		})
+	}
+	return out, nil
+}
+
+// Cleanup deletes retained spool/metadata/socket files for holderID.
+func (m *ProcessHolderManager) Cleanup(_ context.Context, holderID string) error {
+	entry, err := m.findEntry(holderID)
+	if err != nil {
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if entry.Metadata.Socket != "" {
+		_ = os.Remove(entry.Metadata.Socket)
+	}
+	return os.RemoveAll(entry.SessionDir)
+}
+
+func (m *ProcessHolderManager) findEntry(holderID string) (discovery.Entry, error) {
+	entries, _, err := discovery.ScanWithIssues(m.sessionsDir)
+	if err != nil {
+		return discovery.Entry{}, err
+	}
+	for _, e := range entries {
+		if e.Metadata.HolderID == holderID {
+			return e, nil
+		}
+	}
+	return discovery.Entry{}, fmt.Errorf("%w: holder %s", runtime.ErrNotFound, holderID)
+}
+
+// holderClientTransport adapts *holderclient.Client to runtime.Transport,
+// normalizing holder's wire ExitPayload ({"code", "error"}) to runtime.ExitPayload
+// ({"exit_code", "error"}).
+type holderClientTransport struct {
+	client *holderclient.Client
+	frames chan runtime.Frame
+	done   chan struct{}
+}
+
+func newHolderClientTransport(c *holderclient.Client) *holderClientTransport {
+	t := &holderClientTransport{
+		client: c,
+		frames: make(chan runtime.Frame, 64),
+		done:   make(chan struct{}),
+	}
+	go t.forward()
+	return t
+}
+
+func (t *holderClientTransport) forward() {
+	defer close(t.done)
+	defer close(t.frames)
+	for f := range t.client.Frames() {
+		rf := translateHolderFrame(f)
+		t.frames <- rf
+	}
+}
+
+func (t *holderClientTransport) Write(ctx context.Context, p []byte) error {
+	return t.client.Write(ctx, p)
+}
+
+func (t *holderClientTransport) CloseStdin() error {
+	return t.client.CloseStdin()
+}
+
+func (t *holderClientTransport) Frames() <-chan runtime.Frame {
+	return t.frames
+}
+
+func (t *holderClientTransport) Ack(seq uint64) error {
+	return t.client.Ack(seq)
+}
+
+func (t *holderClientTransport) HolderVersion() string {
+	return t.client.HolderVersion()
+}
+
+func (t *holderClientTransport) Detach() error {
+	return t.client.Detach()
+}
+
+func (t *holderClientTransport) Terminate(ctx context.Context, force bool) error {
+	return t.client.Terminate(ctx, force)
+}
+
+func translateHolderFrame(f holderclient.Frame) runtime.Frame {
+	stream := runtime.StreamID(f.Stream)
+	data := append([]byte(nil), f.Data...)
+	if stream == runtime.StreamExit {
+		data = normalizeExitPayload(data)
+	}
+	return runtime.Frame{
+		Seq:    f.Seq,
+		Stream: stream,
+		At:     f.At,
+		Data:   data,
+	}
+}
+
+// normalizeExitPayload bridges holder/protocol.ExitPayload ({"code":N,"error":"..."})
+// and runtime.ExitPayload ({"exit_code":N,"error":"..."}).
+func normalizeExitPayload(raw []byte) []byte {
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rawMap); err != nil {
+		return raw
+	}
+	if _, hasExitCode := rawMap["exit_code"]; hasExitCode {
+		return raw
+	}
+	var hp holderproto.ExitPayload
+	if err := json.Unmarshal(raw, &hp); err != nil {
+		return raw
+	}
+	out, err := json.Marshal(runtime.ExitPayload{
+		ExitCode: hp.Code,
+		Error:    hp.Error,
+	})
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// completedSpoolTransport replays frames read from a retained completed_unacked
+// or terminated holder spool and cleans up the session directory once Ack covers
+// the final frame.
+type completedSpoolTransport struct {
+	entry     discovery.Entry
+	frames    chan runtime.Frame
+	finalSeq  uint64
+	cleanOnce sync.Once
+}
+
+func newCompletedSpoolTransport(entry discovery.Entry, frames []holderclient.Frame) *completedSpoolTransport {
+	ch := make(chan runtime.Frame, len(frames))
+	var finalSeq uint64
+	for _, f := range frames {
+		rf := translateHolderFrame(f)
+		if rf.Seq > finalSeq {
+			finalSeq = rf.Seq
+		}
+		ch <- rf
+	}
+	close(ch)
+	return &completedSpoolTransport{
+		entry:    entry,
+		frames:   ch,
+		finalSeq: finalSeq,
+	}
+}
+
+func (t *completedSpoolTransport) Write(context.Context, []byte) error {
+	return runtime.ErrSessionClosed
+}
+
+func (t *completedSpoolTransport) CloseStdin() error { return nil }
+
+func (t *completedSpoolTransport) Frames() <-chan runtime.Frame { return t.frames }
+
+func (t *completedSpoolTransport) Ack(seq uint64) error {
+	if seq >= t.finalSeq {
+		t.cleanOnce.Do(func() {
+			if t.entry.Metadata.Socket != "" {
+				_ = os.Remove(t.entry.Metadata.Socket)
+			}
+			_ = os.RemoveAll(t.entry.SessionDir)
+		})
+	}
+	return nil
+}
+
+func (t *completedSpoolTransport) HolderVersion() string {
+	return t.entry.Metadata.HolderVersion
+}
+
+func (t *completedSpoolTransport) Detach() error { return nil }
+
+func (t *completedSpoolTransport) Terminate(context.Context, bool) error { return nil }

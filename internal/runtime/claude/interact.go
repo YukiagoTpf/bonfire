@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,19 +12,26 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
-// pendingIx is a can_use_tool request waiting for a person. It is part of sessState so
-// a card opened before a daemon restart can still be answered after Attach.
+// pendingIx is a can_use_tool request waiting for a person. It is part of sessState and
+// holds everything needed to show the card again and answer it after a daemon restart.
 type pendingIx struct {
 	ID          string                  `json:"id"`
+	Opened      uint64                  `json:"opened"` // event Seq of the first opening, for ordering
 	RequestID   string                  `json:"request_id"`
 	Kind        runtime.InteractionKind `json:"kind"`
 	ToolName    string                  `json:"tool_name"`
+	DisplayName string                  `json:"display_name,omitempty"`
+	Description string                  `json:"description,omitempty"`
+	Reason      string                  `json:"reason,omitempty"`
 	ToolUseID   string                  `json:"tool_use_id,omitempty"`
 	Input       json.RawMessage         `json:"input,omitempty"`
 	Suggestions json.RawMessage         `json:"suggestions,omitempty"`
 	Questions   []string                `json:"questions,omitempty"`
 	Modes       []string                `json:"modes,omitempty"`
 	Survives    bool                    `json:"survives,omitempty"`
+
+	// resolving is set while Respond writes the answer; a failed write clears it.
+	resolving bool
 }
 
 // permissionSuggestion is one entry of can_use_tool's permission_suggestions, which the
@@ -70,54 +78,84 @@ func (r *runner) handleControlRequest(l line, raw []byte, at time.Time) ([]runti
 
 func (r *runner) openInteractionLocked(l line, req canUseTool, at time.Time) runtime.Event {
 	nativeKey := firstNonEmpty(req.ToolUseID, l.RequestID)
-	id := runtime.InteractionID(r.s.Ref.SessionID(), r.holderID, nativeKey)
-	p := &pendingIx{ID: id, RequestID: l.RequestID, ToolName: req.ToolName, ToolUseID: req.ToolUseID, Input: req.Input}
-	ev := runtime.InteractionOpenedEvent{
-		EventMeta:       r.meta(at, ""),
-		ID:              id,
-		NativeRequestID: l.RequestID,
-		ToolUseID:       req.ToolUseID,
+	p := &pendingIx{
+		ID:        runtime.InteractionID(r.s.Ref.SessionID(), r.holderID, nativeKey),
+		RequestID: l.RequestID, ToolName: req.ToolName, DisplayName: req.DisplayName,
+		Description: req.Description, Reason: req.DecisionReason, ToolUseID: req.ToolUseID, Input: req.Input,
 	}
-	in := parseToolInput(req.Input)
 	switch req.ToolName {
 	case "AskUserQuestion":
 		p.Kind = runtime.InteractionQuestion
-		ev.Kind = p.Kind
-		ev.Questions, p.Questions = questionsFrom(req.Input)
+		_, p.Questions = questionsFrom(req.Input)
+	case "ExitPlanMode":
+		p.Kind = runtime.InteractionPlan
+		p.Modes = slices.DeleteFunc(slices.Clone(r.s.Caps.PermissionModes), func(m string) bool {
+			return m == "plan" || (m == "bypassPermissions" && !r.s.AllowBypass)
+		})
+	default:
+		p.Kind = runtime.InteractionPermission
+		p.Suggestions = req.PermissionSuggestions
+	}
+	ev := r.openedEventLocked(p, at)
+	p.Opened = ev.Seq
+	r.s.Pending[p.ID] = p
+	return ev
+}
+
+// openedEventLocked builds a card from its pending record, both when it first opens and
+// when it is shown again after Attach (adapter pitfall 14).
+func (r *runner) openedEventLocked(p *pendingIx, at time.Time) runtime.InteractionOpenedEvent {
+	ev := runtime.InteractionOpenedEvent{
+		EventMeta:       r.meta(at, ""),
+		ID:              p.ID,
+		NativeRequestID: p.RequestID,
+		ToolUseID:       p.ToolUseID,
+		Kind:            p.Kind,
+	}
+	switch p.Kind {
+	case runtime.InteractionQuestion:
+		ev.Questions, _ = questionsFrom(p.Input)
 		ev.Title = "Claude 有问题要问你"
 		if len(ev.Questions) > 0 && ev.Questions[0].Header != "" {
 			ev.Title = ev.Questions[0].Header
 		}
-	case "ExitPlanMode":
-		p.Kind = runtime.InteractionPlan
-		ev.Kind = p.Kind
-		modes := slices.DeleteFunc(slices.Clone(r.s.Caps.PermissionModes), func(m string) bool {
-			return m == "plan" || (m == "bypassPermissions" && !r.s.AllowBypass)
-		})
-		p.Modes = modes
+	case runtime.InteractionPlan:
 		var plan struct {
 			Plan         string `json:"plan"`
 			PlanFilePath string `json:"planFilePath"`
 		}
-		_ = json.Unmarshal(req.Input, &plan)
+		_ = json.Unmarshal(p.Input, &plan)
 		ev.Title = "计划待批准"
-		ev.Plan = &runtime.PlanReview{Markdown: plan.Plan, PlanFilePath: plan.PlanFilePath, AllowModeSwitch: true, AllowedModes: modes}
+		ev.Plan = &runtime.PlanReview{Markdown: plan.Plan, PlanFilePath: plan.PlanFilePath, AllowModeSwitch: true, AllowedModes: slices.Clone(p.Modes)}
 	default:
-		p.Kind = runtime.InteractionPermission
-		ev.Kind = p.Kind
-		p.Suggestions = req.PermissionSuggestions
-		ev.Title = firstNonEmpty(req.DisplayName, req.ToolName)
+		ev.Title = firstNonEmpty(p.DisplayName, p.ToolName)
 		ev.Permission = &runtime.PermissionReq{
-			ToolName:           req.ToolName,
-			Summary:            firstNonEmpty(req.Description, toolSummary(req.ToolName, in, r.cwd)),
-			Input:              string(req.Input),
-			Reason:             req.DecisionReason,
-			Options:            permissionOptions(req.PermissionSuggestions),
+			ToolName:           p.ToolName,
+			Summary:            firstNonEmpty(p.Description, toolSummary(p.ToolName, parseToolInput(p.Input), r.cwd)),
+			Input:              string(p.Input),
+			Reason:             p.Reason,
+			Options:            permissionOptions(p.Suggestions),
 			AllowRejectMessage: true,
 		}
 	}
-	r.s.Pending[id] = p
 	return ev
+}
+
+// reopenPendingLocked shows every card still waiting after Attach again, with the same
+// ids, in the order they first opened.
+func (r *runner) reopenPendingLocked(at time.Time) []runtime.Event {
+	ps := make([]*pendingIx, 0, len(r.s.Pending))
+	for _, p := range r.s.Pending {
+		ps = append(ps, p)
+	}
+	slices.SortFunc(ps, func(a, b *pendingIx) int {
+		return cmp.Or(cmp.Compare(a.Opened, b.Opened), strings.Compare(a.ID, b.ID))
+	})
+	evs := make([]runtime.Event, 0, len(ps))
+	for _, p := range ps {
+		evs = append(evs, r.openedEventLocked(p, at))
+	}
+	return evs
 }
 
 func questionsFrom(input json.RawMessage) ([]runtime.Question, []string) {
@@ -227,11 +265,13 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 	default:
 		return runtime.ErrUnsupported
 	}
+	// emitMu is held across the write so the CLI's reaction to the answer is read only
+	// after the card's closing event.
 	r.emitMu.Lock()
 	defer r.emitMu.Unlock()
 	r.mu.Lock()
 	p := r.s.Pending[interactionID]
-	if p == nil || r.exitInfo != nil {
+	if p == nil || p.resolving || r.goneLocked() {
 		r.mu.Unlock()
 		return runtime.ErrInteractionExpired
 	}
@@ -244,20 +284,23 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 		r.mu.Unlock()
 		return err
 	}
-	delete(r.s.Pending, interactionID)
+	// The card stays pending until the answer is written, so a state saved meanwhile
+	// still shows it after a restart; a failed write leaves it open for another try.
+	p.resolving = true
 	r.mu.Unlock()
 
-	if err := r.tr.Write(ctx, controlSuccessLine(p.RequestID, body)); err != nil {
-		r.mu.Lock()
-		r.s.Pending[interactionID] = p
-		r.mu.Unlock()
-		return err
-	}
+	werr := r.tr.Write(ctx, controlSuccessLine(p.RequestID, body))
 	r.mu.Lock()
-	ev := runtime.InteractionClosedEvent{EventMeta: r.meta(r.host.Now(), ""), ID: interactionID, Reason: runtime.IxResolved}
+	p.resolving = false
+	var evs []runtime.Event
+	if werr == nil && r.s.Pending[interactionID] == p {
+		delete(r.s.Pending, interactionID)
+		evs = append(evs, runtime.InteractionClosedEvent{EventMeta: r.meta(r.host.Now(), ""), ID: interactionID, Reason: runtime.IxResolved})
+	}
 	r.mu.Unlock()
-	r.deliver([]runtime.Event{ev})
-	return nil
+	r.deliver(evs)
+	r.dispatched()
+	return werr
 }
 
 func rawOrEmptyObject(b json.RawMessage) json.RawMessage {

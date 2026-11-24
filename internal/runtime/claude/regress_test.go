@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -491,7 +492,8 @@ func TestPlanReviseAndAbandon(t *testing.T) {
 	}
 }
 
-// A card opened before a daemon restart can be answered after Attach.
+// Pitfall 14: a card opened before a daemon restart is shown again after Attach, with
+// the same id and content, and can be answered there.
 func TestAttachKeepsOpenCard(t *testing.T) {
 	ctx := ctx5(t)
 	tr := runtimetest.NewReplayTransport(without(load(t, "permission_bash.jsonl"), isUserWrite)...)
@@ -508,12 +510,20 @@ func TestAttachKeepsOpenCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	again := find[runtime.InteractionOpenedEvent](until[runtime.InteractionOpenedEvent](t, ctx, r2, nil))[0]
+	if again.Seq <= op.Seq {
+		t.Errorf("re-shown card Seq %d does not continue after %d", again.Seq, op.Seq)
+	}
+	again.EventMeta, op.EventMeta = runtime.EventMeta{}, runtime.EventMeta{}
+	if !reflect.DeepEqual(again, op) {
+		t.Errorf("re-shown card differs:\n got %+v\nwant %+v", again, op)
+	}
 	if err := r2.Respond(ctx, op.ID, runtime.Resolution{Kind: runtime.InteractionPermission, Permission: &runtime.PermissionDecision{OptionID: optAllow}}); err != nil {
 		t.Fatalf("Respond after Attach: %v", err)
 	}
 	evs := until[runtime.TurnEndedEvent](t, ctx, r2, nil)
 	if len(find[runtime.InteractionOpenedEvent](evs)) != 0 {
-		t.Error("replayed frames re-opened the card")
+		t.Error("replayed frames opened the card once more")
 	}
 	if cl := find[runtime.InteractionClosedEvent](evs); len(cl) != 1 || cl[0].Reason != runtime.IxResolved {
 		t.Errorf("closed %+v", cl)

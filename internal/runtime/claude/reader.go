@@ -17,6 +17,9 @@ import (
 // stderrKeep bounds the stderr tail kept for handshake and crash diagnostics.
 const stderrKeep = 8 << 10
 
+// closeDetached is runtime.CloseDetached in the next contract revision.
+const closeDetached runtime.CloseReason = "detached"
+
 func (r *runner) readLoop() {
 	for f := range r.tr.Frames() {
 		if r.handleFrame(f) {
@@ -24,10 +27,17 @@ func (r *runner) readLoop() {
 		}
 	}
 	// Frames closed without an exit frame: the transport was detached (daemon restart or
-	// update). The agent keeps running; this runner simply stops reading.
+	// update) or the holder connection dropped. The agent may still be running in its
+	// holder, so nothing is settled; the session just closes on this side.
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
 	r.mu.Lock()
 	r.detached = true
+	closed := runtime.SessionClosedEvent{EventMeta: r.meta(r.host.Now(), ""), Reason: closeDetached}
 	r.mu.Unlock()
+	r.deliver([]runtime.Event{closed})
+	r.closeEvents()
+	close(r.exited)
 }
 
 // handleFrame processes one frame and reports whether the session ended.
@@ -45,7 +55,7 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 	}
 	var evs []runtime.Event
 	var writes [][]byte
-	ended := false
+	var exit *runtime.ExitPayload
 	switch f.Stream {
 	case runtime.StreamStdout:
 		data := append([]byte(r.s.StdoutTail), f.Data...)
@@ -74,21 +84,27 @@ func (r *runner) handleFrame(f runtime.Frame) bool {
 		raw.Visible = false
 		evs = append(evs, raw)
 	case runtime.StreamExit:
-		var ep runtime.ExitPayload
-		_ = json.Unmarshal(f.Data, &ep)
-		evs = append(evs, r.settleExit(ep, f.At)...)
-		ended = true
+		exit = &runtime.ExitPayload{}
+		_ = json.Unmarshal(f.Data, exit)
+		evs = append(evs, r.settleExit(*exit, f.At)...)
 	}
 	r.mu.Unlock()
 	for _, w := range writes {
 		_ = r.tr.Write(context.Background(), w)
 	}
 	r.deliver(evs)
-	if ended {
-		r.closeEvents()
-		close(r.exited)
+	r.dispatched()
+	if exit == nil {
+		return false
 	}
-	return ended
+	// The session-closed event comes after the final checkpoint, so it is built last.
+	r.mu.Lock()
+	closed := r.closedEventLocked(*exit, f.At)
+	r.mu.Unlock()
+	r.deliver([]runtime.Event{closed})
+	r.closeEvents()
+	close(r.exited)
+	return true
 }
 
 // handleLine maps one stdout line to canonical events. Caller holds mu.
@@ -670,6 +686,7 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 		t.Task = runtime.BackgroundTask{TaskID: l.TaskID, Kind: taskKind(l.TaskType), State: "running", StartedAt: at}
 		r.s.Tasks[l.TaskID] = t
 		r.s.TaskOrder = append(r.s.TaskOrder, l.TaskID)
+		r.trimTasksLocked()
 	}
 	if l.ToolUseID != "" {
 		t.Task.ToolUseID = l.ToolUseID
@@ -719,15 +736,36 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 			r.s.WakeTaskID, r.s.WakeSummary = t.Task.TaskID, firstNonEmpty(l.Summary, t.Task.Description)
 		}
 	}
-	if !t.Shown {
-		return nil
+	var evs []runtime.Event
+	if t.Shown {
+		evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task, NotifyInConversation: notify})
 	}
-	ev := runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task, NotifyInConversation: notify}
-	if !t.Running {
-		delete(r.s.Tasks, l.TaskID)
-		r.s.TaskOrder = slices.DeleteFunc(r.s.TaskOrder, func(s string) bool { return s == l.TaskID })
+	if l.Subtype == "task_notification" {
+		// The notification is each task's last line (the status update comes before it),
+		// so the task is forgotten here, shown or not.
+		r.forgetTaskLocked(l.TaskID)
 	}
-	return []runtime.Event{ev}
+	return evs
+}
+
+// maxTasks bounds the task table in case a task never gets its notification.
+const maxTasks = 64
+
+func (r *runner) forgetTaskLocked(id string) {
+	delete(r.s.Tasks, id)
+	r.s.TaskOrder = slices.DeleteFunc(r.s.TaskOrder, func(s string) bool { return s == id })
+}
+
+// trimTasksLocked drops the oldest finished tasks when the table is full.
+func (r *runner) trimTasksLocked() {
+	for i := 0; len(r.s.TaskOrder) > maxTasks && i < len(r.s.TaskOrder); {
+		id := r.s.TaskOrder[i]
+		if t := r.s.Tasks[id]; t == nil || !t.Running {
+			r.forgetTaskLocked(id)
+			continue
+		}
+		i++
+	}
 }
 
 // statusText reads task_notification's status, which shares the JSON key with system/status.
@@ -997,6 +1035,11 @@ func (r *runner) settleExit(ep runtime.ExitPayload, at time.Time) []runtime.Even
 	}
 	clear(r.s.Sent)
 	r.s.SentOrder = nil
+	return evs
+}
+
+// closedEventLocked is the final event after the process exited.
+func (r *runner) closedEventLocked(ep runtime.ExitPayload, at time.Time) runtime.SessionClosedEvent {
 	var lost []runtime.BackgroundTask
 	for _, id := range r.s.TaskOrder {
 		if t := r.s.Tasks[id]; t != nil && t.Running && t.Shown {
@@ -1016,7 +1059,7 @@ func (r *runner) settleExit(ep runtime.ExitPayload, at time.Time) []runtime.Even
 	if reason == runtime.CloseCrashed {
 		closed.Err = exitMessage(ep, r.stderr)
 	}
-	return append(evs, closed)
+	return closed
 }
 
 func exitMessage(ep runtime.ExitPayload, stderr []byte) string {

@@ -315,6 +315,7 @@ func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.Op
 	defer cancel()
 	raw, err := r.control(hctx, map[string]any{"subtype": "initialize", "perTaskStopAffordance": true})
 	if err != nil {
+		r.abandon()
 		select {
 		case <-r.exited:
 		default:
@@ -331,6 +332,7 @@ func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.Op
 	var init initializeResponse
 	_ = json.Unmarshal(raw, &init)
 	if init.ClaudeCodeVersion != "" && compareVersions(init.ClaudeCodeVersion, MinVersion) < 0 {
+		r.abandon()
 		_ = r.Close(ctx, true)
 		return nil, fmt.Errorf("%w: claude %s, need %s", runtime.ErrVersionTooOld, init.ClaudeCodeVersion, MinVersion)
 	}
@@ -371,6 +373,9 @@ func (ad *Adapter) Attach(ctx context.Context, host runtime.Host, tr runtime.Tra
 		s.Ref = state.Ref
 	}
 	r := newRunner(ad, host, tr, state.HolderID, state, s)
+	// Cards still waiting are shown again before any replayed frame can close them; there
+	// are only ever a few, so the event buffer holds them until the caller reads.
+	r.produce(func() []runtime.Event { return r.reopenPendingLocked(host.Now()) })
 	r.start()
 	return r, nil
 }

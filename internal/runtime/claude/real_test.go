@@ -114,8 +114,41 @@ func TestRealClaude(t *testing.T) {
 	if !wrote || !strings.Contains(string(got), "bonfire-real-test") || find[runtime.TurnEndedEvent](evs)[0].Status != runtime.TurnCompleted {
 		t.Errorf("Write did not run: %d completions, file %q", len(find[runtime.ToolCompletedEvent](evs)), got)
 	}
+	turns := 2
 
-	// 3. close gracefully, then import the transcript the CLI wrote
+	// 3. stop while a card waits: the card must close and the turn end as interrupted
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "Use the Write tool to create stop.txt containing exactly: no"}); err != nil {
+		t.Fatal(err)
+	}
+	evs = runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		switch ev.(type) {
+		case runtime.InteractionOpenedEvent, runtime.TurnEndedEvent:
+			return true
+		}
+		return false
+	})
+	turns++
+	if op := find[runtime.InteractionOpenedEvent](evs); len(op) == 1 {
+		ir, err := r.Interrupt(ctx)
+		if err != nil || ir.Unconfirmed {
+			t.Fatalf("Interrupt with a card open: %+v %v", ir, err)
+		}
+		evs = until[runtime.TurnEndedEvent](t, ctx, r, nil)
+		cl := find[runtime.InteractionClosedEvent](evs)
+		end := find[runtime.TurnEndedEvent](evs)[0]
+		if len(cl) != 1 || cl[0].ID != op[0].ID || end.Status != runtime.TurnInterrupted {
+			t.Errorf("after interrupt: closed %+v, turn %s", cl, end.Status)
+		} else {
+			t.Logf("interrupt with a card open: card closed as %s, turn %s", cl[0].Reason, end.Status)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "stop.txt")); err == nil {
+			t.Error("the stopped write happened anyway")
+		}
+	} else {
+		t.Log("no permission card for the second write; interrupt step skipped")
+	}
+
+	// 4. close gracefully, then import the transcript the CLI wrote
 	if err := r.Close(ctx, false); err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +165,8 @@ func TestRealClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(find[runtime.TurnStartedEvent](b.Events)); n != 2 {
-		t.Errorf("history has %d turns, want 2", n)
+	if n := len(find[runtime.TurnStartedEvent](b.Events)); n != turns {
+		t.Errorf("history has %d turns, want %d", n, turns)
 	}
 }
 

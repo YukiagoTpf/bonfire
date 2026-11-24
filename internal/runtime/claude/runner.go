@@ -110,7 +110,10 @@ type runner struct {
 	options  runtime.SessionOptions
 
 	events chan runtime.Event
-	exited chan struct{}
+	exited chan struct{} // closed when the runner stops reading: process exit or detach
+	// quit is closed when Open fails and nobody will read Events, so delivery stops blocking.
+	quit     chan struct{}
+	quitOnce sync.Once
 
 	// emitMu serializes event production so channel order equals EventMeta.Seq order.
 	// Lock order: emitMu, then mu.
@@ -156,6 +159,7 @@ func newRunner(ad *Adapter, host runtime.Host, tr runtime.Transport, holderID st
 		options:   st.Options,
 		events:    make(chan runtime.Event, eventBuffer),
 		exited:    make(chan struct{}),
+		quit:      make(chan struct{}),
 		s:         s,
 		lastSeq:   st.LastSeq,
 		waiters:   map[string]chan controlResponseBody{},
@@ -220,7 +224,8 @@ func (r *runner) meta(at time.Time, parent string) runtime.EventMeta {
 	return m
 }
 
-// produce runs fn under both locks and delivers the events it returns in order.
+// produce runs fn under both locks, delivers the events it returns in order, and marks
+// the result dispatched.
 func (r *runner) produce(fn func() []runtime.Event) {
 	r.emitMu.Lock()
 	defer r.emitMu.Unlock()
@@ -228,7 +233,13 @@ func (r *runner) produce(fn func() []runtime.Event) {
 	evs := fn()
 	r.mu.Unlock()
 	r.deliver(evs)
+	r.dispatched()
 }
+
+// dispatched is the one point where every event for the frames read so far, and for
+// any change a caller made, has been sent on Events(). The contract's CheckpointEvent
+// (adapter pitfall 13) is emitted here once that type is available. Caller holds emitMu.
+func (r *runner) dispatched() {}
 
 // deliver sends events in order. Caller holds emitMu. Streaming deltas are dropped when
 // the consumer has fallen 256 events behind; every other event waits (contract rule 6).
@@ -244,10 +255,22 @@ func (r *runner) deliver(evs []runtime.Event) {
 			default:
 			}
 		default:
-			r.events <- ev
+			select {
+			case r.events <- ev:
+			case <-r.quit:
+				return
+			}
 		}
 	}
 }
+
+// abandon stops event delivery for a runner whose Open failed: nobody will read
+// Events, and the read loop must still reach the exit frame.
+func (r *runner) abandon() { r.quitOnce.Do(func() { close(r.quit) }) }
+
+// goneLocked reports that the session can no longer be driven: the process exited or
+// the transport was detached. Caller holds mu.
+func (r *runner) goneLocked() bool { return r.exitInfo != nil || r.detached }
 
 func (r *runner) closeEvents() {
 	if !r.eventsClosed {
@@ -263,7 +286,7 @@ var errExited = errors.New("claude: process exited")
 // control sends a control_request and waits for its control_response.
 func (r *runner) control(ctx context.Context, req map[string]any) (json.RawMessage, error) {
 	r.mu.Lock()
-	if r.exitInfo != nil {
+	if r.goneLocked() {
 		r.mu.Unlock()
 		return nil, runtime.ErrSessionClosed
 	}
@@ -309,7 +332,7 @@ func (e *controlError) Error() string {
 // write sends one raw line to the CLI.
 func (r *runner) write(ctx context.Context, b []byte) error {
 	r.mu.Lock()
-	gone := r.exitInfo != nil
+	gone := r.goneLocked()
 	r.mu.Unlock()
 	if gone {
 		return runtime.ErrSessionClosed
@@ -339,7 +362,7 @@ func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 // for runner-originated turns (compaction).
 func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when runtime.TurnWhen, content any, trigger runtime.TurnTrigger) (*runtime.SendResult, error) {
 	r.mu.Lock()
-	if r.exitInfo != nil {
+	if r.goneLocked() {
 		r.mu.Unlock()
 		return nil, runtime.ErrSessionClosed
 	}
@@ -351,7 +374,8 @@ func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when run
 	case when == runtime.WhenNowIfIdle && busy:
 		r.mu.Unlock()
 		return nil, runtime.ErrTurnBusy
-	case when == runtime.WhenSteer && !busy:
+	case when != runtime.WhenNowIfIdle && !busy:
+		// Nothing to join or wait for: the caller decides whether to start a turn.
 		r.mu.Unlock()
 		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 	case when == runtime.WhenSteer && slash:
@@ -360,8 +384,6 @@ func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when run
 		when, disp = runtime.WhenAfterTurn, runtime.DispositionQueued
 	case when == runtime.WhenSteer:
 		disp = runtime.DispositionSteered // no priority: read at the next tool boundary
-	case when == runtime.WhenAfterTurn && !busy:
-		when = runtime.WhenNowIfIdle
 	case when == runtime.WhenAfterTurn:
 		disp, priority = runtime.DispositionQueued, "later"
 	}
@@ -372,6 +394,7 @@ func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when run
 	}
 	r.s.Sent[uuid] = m
 	r.s.SentOrder = append(r.s.SentOrder, uuid)
+	r.trimSentLocked()
 	if when == runtime.WhenNowIfIdle {
 		r.s.Turn = &turnState{ID: uuid, Opener: uuid}
 		r.turnEnded = make(chan struct{})
@@ -389,6 +412,23 @@ func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when run
 		return nil, err
 	}
 	return &runtime.SendResult{MessageID: uuid, Disposition: disp}, nil
+}
+
+// maxSent bounds the messages remembered for lifecycle tracking (adapter pitfall 11).
+const maxSent = 64
+
+// trimSentLocked forgets the oldest messages the CLI has already begun reading when the
+// table is full; their only remaining lifecycle step is "completed".
+func (r *runner) trimSentLocked() {
+	for i := 0; len(r.s.SentOrder) > maxSent && i < len(r.s.SentOrder); {
+		id := r.s.SentOrder[i]
+		if m := r.s.Sent[id]; m == nil || m.State == "started" {
+			delete(r.s.Sent, id)
+			r.s.SentOrder = slices.Delete(r.s.SentOrder, i, i+1)
+			continue
+		}
+		i++
+	}
 }
 
 // busyLocked reports whether a new turn cannot start right now: a turn runs or is
@@ -741,7 +781,7 @@ func (r *runner) CanIdleRelease() (bool, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
-	case r.exitInfo != nil:
+	case r.goneLocked():
 		return true, ""
 	case r.s.Turn != nil || r.s.AutoPending:
 		return false, "active turn"
@@ -768,7 +808,8 @@ var closeWait = 10 * time.Second
 
 func (r *runner) Close(ctx context.Context, force bool) error {
 	r.mu.Lock()
-	if r.exitInfo != nil {
+	if r.goneLocked() {
+		// Exited, or detached: a detached runner no longer owns the process.
 		r.mu.Unlock()
 		return nil
 	}

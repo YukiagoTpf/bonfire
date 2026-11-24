@@ -150,10 +150,98 @@ func isBinaryData(data []byte) bool {
 	return bytes.IndexByte(sample, 0) >= 0
 }
 
-// ScanBytes checks fixture content for leaked usernames, personal paths, macOS
-// per-user /var/folders temp directories, OS-version user agents, encoded Claude
-// project directory paths, emails, tokens, private keys, private/Tailscale IP
-// addresses, and any extra comma-separated terms in BONFIRE_SANITIZE_DENY.
+// decodePercentLenient decodes %XX hex escape sequences in s without failing on
+// stray or malformed '%' characters.
+func decodePercentLenient(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := unhex(s[i+1])
+			lo, ok2 := unhex(s[i+2])
+			if ok1 && ok2 {
+				b.WriteByte(hi<<4 | lo)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func unhex(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// unescapeJSONPathSlashes normalizes JSON-escaped slash and backslash sequences
+// (e.g. `\/Users\/`, `\u002fUsers\u002f`, `\\Users\\`) so path leak rules catch
+// serialized JSON strings as well as raw paths.
+func unescapeJSONPathSlashes(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	r := strings.NewReplacer(
+		`\/`, `/`,
+		`\u002f`, `/`,
+		`\u002F`, `/`,
+		`\u005c`, `\`,
+		`\u005C`, `\`,
+		`\\`, `\`,
+	)
+	out := r.Replace(s)
+	// Handle double-escaped JSON strings (JSON inside JSONL "line" string).
+	if strings.Contains(out, `\/`) || strings.Contains(out, `\u002f`) || strings.Contains(out, `\u002F`) {
+		out = r.Replace(out)
+	}
+	return out
+}
+
+func normalizedScanVariants(line string) []string {
+	variants := []string{line}
+	add := func(v string) {
+		if v == "" {
+			return
+		}
+		for _, prev := range variants {
+			if prev == v {
+				return
+			}
+		}
+		variants = append(variants, v)
+	}
+	unesc := unescapeJSONPathSlashes(line)
+	add(unesc)
+	pct := decodePercentLenient(line)
+	add(pct)
+	add(unescapeJSONPathSlashes(pct))
+	add(decodePercentLenient(unesc))
+	// Handle double percent-encoding (e.g. %252FUsers%252F).
+	if strings.ContainsRune(pct, '%') {
+		pct2 := decodePercentLenient(pct)
+		add(pct2)
+		add(unescapeJSONPathSlashes(pct2))
+	}
+	return variants
+}
+
+// ScanBytes checks fixture content for leaked usernames, personal paths (raw,
+// URL-encoded, and JSON-escaped), macOS per-user /var/folders temp directories,
+// OS-version user agents, encoded Claude project directory paths, emails, tokens,
+// private keys, private/Tailscale IP addresses, and any extra comma-separated
+// terms in BONFIRE_SANITIZE_DENY.
 func ScanBytes(name string, data []byte) []Finding {
 	if isBinaryData(data) {
 		return nil
@@ -166,31 +254,47 @@ func ScanBytes(name string, data []byte) []Finding {
 	for sc.Scan() {
 		lineNo++
 		line := sc.Text()
-		for _, r := range sanitizeRules {
-			matches := r.re.FindAllString(line, -1)
-			for _, m := range matches {
-				trimmed := strings.TrimSpace(m)
-				if r.allow != nil && r.allow(trimmed) {
-					continue
-				}
-				findings = append(findings, Finding{
-					File:    name,
-					Line:    lineNo,
-					Rule:    r.name,
-					Snippet: truncateSnippet(trimmed, 80),
-				})
-			}
-		}
-		if len(denyTerms) > 0 {
-			lower := strings.ToLower(line)
-			for _, term := range denyTerms {
-				if strings.Contains(lower, strings.ToLower(term)) {
+		variants := normalizedScanVariants(line)
+		seen := map[string]bool{}
+		for _, variant := range variants {
+			for _, r := range sanitizeRules {
+				matches := r.re.FindAllString(variant, -1)
+				for _, m := range matches {
+					trimmed := strings.TrimSpace(m)
+					if r.allow != nil && r.allow(trimmed) {
+						continue
+					}
+					snip := truncateSnippet(trimmed, 80)
+					key := r.name + "\x00" + snip
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
 					findings = append(findings, Finding{
 						File:    name,
 						Line:    lineNo,
-						Rule:    "env_deny_term",
-						Snippet: truncateSnippet(term, 80),
+						Rule:    r.name,
+						Snippet: snip,
 					})
+				}
+			}
+			if len(denyTerms) > 0 {
+				lower := strings.ToLower(variant)
+				for _, term := range denyTerms {
+					if strings.Contains(lower, strings.ToLower(term)) {
+						snip := truncateSnippet(term, 80)
+						key := "env_deny_term\x00" + snip
+						if seen[key] {
+							continue
+						}
+						seen[key] = true
+						findings = append(findings, Finding{
+							File:    name,
+							Line:    lineNo,
+							Rule:    "env_deny_term",
+							Snippet: snip,
+						})
+					}
 				}
 			}
 		}

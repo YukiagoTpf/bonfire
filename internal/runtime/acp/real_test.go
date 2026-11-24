@@ -153,6 +153,33 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 		t.Fatalf("incomplete smoke turn: sawStart=%v reply=%q", sawStart, reply.String())
 	}
 	t.Logf("[%s] Turn completed: reply=%q", ad.Kind(), strings.TrimSpace(reply.String()))
+
+	// 4. Close the freshly created test session and verify ReadHistory reads it back
+	// via Host.Exec (resolving original cwd via same-process session/list -> session/load).
+	ref := r.Ref()
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = r.Close(closeCtx, false)
+	closeCancel()
+
+	batch, err := ad.ReadHistory(ctx, host, ref, ref.NativeID, "")
+	if err != nil {
+		t.Fatalf("ReadHistory via Host.Exec: %v", err)
+	}
+	var histStarts, histEnds, histMsgs int
+	for _, ev := range batch.Events {
+		switch ev.(type) {
+		case runtime.TurnStartedEvent:
+			histStarts++
+		case runtime.TurnEndedEvent:
+			histEnds++
+		case runtime.MessageEvent:
+			histMsgs++
+		}
+	}
+	if histStarts == 0 || histStarts != histEnds || histMsgs < 2 {
+		t.Fatalf("[%s] ReadHistory incomplete: starts=%d ends=%d msgs=%d total=%d", ad.Kind(), histStarts, histEnds, histMsgs, len(batch.Events))
+	}
+	t.Logf("[%s] ReadHistory via Host.Exec OK: turns=%d msgs=%d cursor=%s", ad.Kind(), histStarts, histMsgs, batch.Cursor)
 }
 
 // realTestHost is a minimal test-only runtime.Host backed by os/exec for BONFIRE_REAL_AGENTS.

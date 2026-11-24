@@ -12,7 +12,8 @@ import (
 type Option func(*adapterOptions)
 
 type adapterOptions struct {
-	watchdogOverride *time.Duration
+	watchdogOverride    *time.Duration
+	execTimeoutOverride *time.Duration
 }
 
 // WithWatchdogTimeout overrides the flavor's default silent-turn watchdog duration.
@@ -20,6 +21,14 @@ type adapterOptions struct {
 func WithWatchdogTimeout(d time.Duration) Option {
 	return func(o *adapterOptions) {
 		o.watchdogOverride = &d
+	}
+}
+
+// WithExecTimeout overrides the default per-query timeout applied to Host.Exec
+// calls (ListSessions / ReadHistory) when callers supply a context without a shorter deadline.
+func WithExecTimeout(d time.Duration) Option {
+	return func(o *adapterOptions) {
+		o.execTimeoutOverride = &d
 	}
 }
 

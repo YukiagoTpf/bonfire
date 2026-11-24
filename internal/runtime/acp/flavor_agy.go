@@ -292,6 +292,7 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 			Interjection: true,
 		}
 	})
+	r.emitStateCheckpointIfIdleFrame()
 	r.resetWatchdog()
 	return &runtime.SendResult{
 		MessageID:   in.ClientMsgID,

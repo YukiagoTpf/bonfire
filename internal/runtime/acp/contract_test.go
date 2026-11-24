@@ -34,26 +34,54 @@ func handshakeEntries(initResp, newResp string, more ...runtimetest.RecordingEnt
 func makePassiveACPExecStream(initResp, sid string) *runtimetest.ReplayExecStream {
 	s := runtimetest.NewReplayExecStream()
 	s.SetOnWrite(func(p []byte, es *runtimetest.ReplayExecStream) {
-		line := string(p)
-		switch {
-		case strings.Contains(line, `"initialize"`):
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(p, &req) != nil {
+			return
+		}
+		idStr := strings.TrimSpace(string(req.ID))
+		if idStr == "" {
+			idStr = "2"
+		}
+		switch req.Method {
+		case "initialize":
 			es.PushStdoutLine(initResp)
-		case strings.Contains(line, `"session/list"`):
-			es.PushStdoutLine(`{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"` + sid + `","cwd":"/home/me/proj","title":"Existing"}]}}`)
-		case strings.Contains(line, `"session/load"`):
+		case "session/list":
+			es.PushStdoutLine(`{"jsonrpc":"2.0","id":` + idStr + `,"result":{"sessions":[{"sessionId":"` + sid + `","cwd":"/home/me/proj","title":"Existing"}]}}`)
+		case "session/load":
 			es.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}}}`)
 			es.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}`)
-			es.PushStdoutLine(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"` + sid + `"}}`)
+			es.PushStdoutLine(`{"jsonrpc":"2.0","id":` + idStr + `,"result":{"sessionId":"` + sid + `"}}`)
 		}
 	})
 	return s
+}
+
+type watchdogSendAdapter struct {
+	*Adapter
+}
+
+func (a watchdogSendAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	r, err := a.Adapter.Open(ctx, host, req)
+	if err != nil {
+		return nil, err
+	}
+	if req.SessionKey == "s-agy-watchdog" {
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "silent turn", When: runtime.WhenNowIfIdle}); err != nil {
+			_ = r.Close(context.Background(), true)
+			return nil, err
+		}
+	}
+	return r, nil
 }
 
 func TestAgyContractSuite(t *testing.T) {
 	sid := "agy-sess-1"
 	runtimetest.RunContractSuite(t, runtimetest.SuiteConfig{
 		NewAdapter: func(_ *testing.T) runtime.Adapter {
-			return NewAgyAdapter(WithWatchdogTimeout(50 * time.Millisecond))
+			return watchdogSendAdapter{Adapter: NewAgyAdapter(WithWatchdogTimeout(50 * time.Millisecond))}
 		},
 		Launcher: runtime.LauncherConfig{
 			Name:    "agy",
@@ -248,12 +276,19 @@ func TestAgyContractSuite(t *testing.T) {
 					return ok
 				},
 				Watchdog: func(_ *testing.T) runtimetest.Scenario {
-					tr := handshakeEntries(agyInitResp, agyNewResp)
+					tr := handshakeEntries(agyInitResp, agyNewResp,
+						runtimetest.RecordingEntry{T: 10, Dir: "out", Line: `{"method":"session/prompt"}`},
+					)
 					return runtimetest.Scenario{
 						Transport: tr,
-						Drive: func(_ context.Context, rt *runtimetest.ReplayTransport) {
-							// Trigger an agent-initiated silent turn that never finishes.
-							rt.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking..."}}}}`)
+						OpenReq: &runtime.OpenReq{
+							SessionKey: "s-agy-watchdog",
+							Cwd:        "/home/me/proj",
+							Launcher: runtime.LauncherConfig{
+								Name:    "agy",
+								Agent:   runtime.KindAgy,
+								Command: []string{"agy", "acp"},
+							},
 						},
 					}
 				},

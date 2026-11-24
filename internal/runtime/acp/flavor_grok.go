@@ -332,6 +332,7 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 		r.removePendingInterject(rpcID)
 		return nil, err
 	}
+	r.emitStateCheckpointIfIdleFrame()
 	return &runtime.SendResult{
 		MessageID:   in.ClientMsgID,
 		Disposition: runtime.DispositionSteered,
@@ -378,6 +379,7 @@ func (f *grokFlavor) SendAfterTurn(r *acpRunner, ctx context.Context, in runtime
 		r.removePendingQueuedSend(rpcID)
 		return nil, err
 	}
+	r.emitStateCheckpointIfIdleFrame()
 	return &runtime.SendResult{
 		MessageID:   clientID,
 		Disposition: runtime.DispositionQueued,
@@ -737,16 +739,22 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		if json.Unmarshal(params, &p) == nil {
 			// Only settle main session turns (never child subagent sessions).
 			if p.SessionID == "" || p.SessionID == r.nativeSessionID() {
+				status := mapStopReason(p.StopReason)
 				// Only settle non-RPC turns (e.g. background wakes) whose native promptId
 				// matches the active turn, so a stale prompt_complete for wake A arriving
 				// after queue/changed(running=B) cannot prematurely settle wake B.
+				// If a non-active prompt finishes before its pendingNext opens (X7),
+				// record its terminal outcome so startPendingTurn settles it immediately.
 				r.mu.Lock()
 				matches := r.inTurn && !r.turnExpectsRPC &&
 					(r.activeNativePromptID == "" || p.PromptID == r.activeNativePromptID) &&
 					(p.PromptID == "" || p.PromptID != r.lastSettledNativePromptID)
+				if !matches && p.PromptID != "" {
+					r.recordCompletedNativePromptLocked(p.PromptID, status, nil)
+				}
 				r.mu.Unlock()
 				if matches {
-					r.settleTurn(mapStopReason(p.StopReason), nil, nil)
+					r.settleTurn(status, nil, nil)
 				}
 			}
 		}
@@ -799,7 +807,8 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 
 	// 1. Inspect entries currently in Grok's queue.
 	// Grok briefly emits the just-submitted normal prompt in `entries` with
-	// runningPromptId=="" before moving it to runningPromptId. Skip it so we
+	// runningPromptId=="" (or while a pre-existing background wake is still finishing,
+	// X5) before moving it to runningPromptId. Bind it to activeNativePromptID so we
 	// never emit a ghost "queued" event for the active turn's own prompt.
 	for _, e := range p.Entries {
 		if e.ID == "" {
@@ -808,8 +817,14 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		if e.ID == r.activeNativePromptID {
 			continue
 		}
-		if r.inTurn && r.activeNativePromptID == "" && p.RunningPromptID == "" && len(r.pendingQueuedSends) == 0 && len(p.Entries) == 1 {
+		preTurnWakeRunning := p.RunningPromptID == "" ||
+			strings.HasPrefix(p.RunningPromptID, "task-completed-") ||
+			(r.ignoredPreTurnWakeID != "" && p.RunningPromptID == r.ignoredPreTurnWakeID)
+		if r.inTurn && r.activeNativePromptID == "" && preTurnWakeRunning && len(r.pendingQueuedSends) == 0 && len(p.Entries) == 1 {
 			r.activeNativePromptID = e.ID
+			if strings.HasPrefix(p.RunningPromptID, "task-completed-") {
+				r.ignoredPreTurnWakeID = p.RunningPromptID
+			}
 			continue
 		}
 		if _, already := r.trackedQueue[e.ID]; already {
@@ -859,6 +874,15 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	// 3. Handle runningPromptId transitions (queued follow-up or background wake).
 	if p.RunningPromptID != "" {
 		switch {
+		case r.inTurn && r.ignoredPreTurnWakeID != "" && p.RunningPromptID == r.ignoredPreTurnWakeID:
+			// Pre-existing wake that was already running when user Send raced it (X5);
+			// do not bind it to the user turn and do not queue it as pendingNext.
+
+		case r.inTurn && r.turnExpectsRPC && r.activeNativePromptID == "" && strings.HasPrefix(p.RunningPromptID, "task-completed-"):
+			// User Send won the race while Grok had already started a background wake (X5).
+			// Never bind a task-completed-* wake ID to the user's RPC-backed turn.
+			r.ignoredPreTurnWakeID = p.RunningPromptID
+
 		case r.inTurn && r.activeNativePromptID == "":
 			// First prompt ID observed for the currently running user turn.
 			r.activeNativePromptID = p.RunningPromptID
@@ -1199,17 +1223,21 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 			if env.SessionID != "" && env.SessionID != r.nativeSessionID() {
 				return true
 			}
+			status := mapStopReason(u.StopReason)
+			var usage *runtime.TurnUsage
+			if u.Usage != nil {
+				usage = f.convertGrokUsage(r, *u.Usage, 0)
+			}
 			r.mu.Lock()
 			matches := r.inTurn && !r.turnExpectsRPC &&
 				(r.activeNativePromptID == "" || u.PromptID == r.activeNativePromptID) &&
 				(u.PromptID == "" || u.PromptID != r.lastSettledNativePromptID)
+			if !matches && u.PromptID != "" {
+				r.recordCompletedNativePromptLocked(u.PromptID, status, usage)
+			}
 			r.mu.Unlock()
 			if matches {
-				var usage *runtime.TurnUsage
-				if u.Usage != nil {
-					usage = f.convertGrokUsage(r, *u.Usage, 0)
-				}
-				r.settleTurn(mapStopReason(u.StopReason), usage, nil)
+				r.settleTurn(status, usage, nil)
 			}
 		}
 		return true

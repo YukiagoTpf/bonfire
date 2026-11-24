@@ -1206,16 +1206,19 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 			t.Errorf("Agy ListSessions called Host.Spawn %d times, want 0", host.SpawnCount())
 		}
 
-		// ReadHistory via Host.Exec coalesces chunks and supports cursor pagination.
+		// ReadHistory via Host.Exec resolves original cwd via session/list, then loads
+		// and coalesces chunks into paired TurnStarted/TurnEnded + Messages/Thinking.
 		loadStream := host.QueueExec(
 			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: agyInitResp},
+			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/list"}`},
+			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"a1","cwd":"/home/me/proj","title":"Mine"}]}}`},
 			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/load"}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hello "}}}}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"world"}}}}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"hmm"}}}}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi!"}}}}`},
-			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a1"}}`},
+			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"sessionId":"a1"}}`},
 		)
 		batch, err := ad.ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindAgy, NativeID: "a1"}, "", "")
 		if err != nil {
@@ -1224,17 +1227,24 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		if !loadStream.Closed() {
 			t.Errorf("Agy ReadHistory did not close ExecStream")
 		}
-		if batch.HistoryID != "a1" || batch.Cursor != "3" || len(batch.Events) != 3 {
-			t.Fatalf("Agy ReadHistory batch = %+v, want 3 coalesced events cursor=3", batch)
+		// Expect: TurnStarted, Message(user), Thinking, Message(assistant), TurnEnded (5 events).
+		if batch.HistoryID != "a1" || batch.Cursor != "5" || len(batch.Events) != 5 {
+			t.Fatalf("Agy ReadHistory batch = %+v, want 5 events cursor=5", batch)
 		}
-		if m, ok := batch.Events[0].(runtime.MessageEvent); !ok || m.Role != runtime.RoleUser || m.Text != "hello world" {
-			t.Errorf("event[0] = %#v, want coalesced user message", batch.Events[0])
+		if _, ok := batch.Events[0].(runtime.TurnStartedEvent); !ok {
+			t.Errorf("event[0] = %#v, want TurnStartedEvent", batch.Events[0])
 		}
-		if _, ok := batch.Events[1].(runtime.ThinkingEvent); !ok {
-			t.Errorf("event[1] = %#v, want ThinkingEvent", batch.Events[1])
+		if m, ok := batch.Events[1].(runtime.MessageEvent); !ok || m.Role != runtime.RoleUser || m.Text != "hello world" {
+			t.Errorf("event[1] = %#v, want coalesced user message", batch.Events[1])
 		}
-		if m, ok := batch.Events[2].(runtime.MessageEvent); !ok || m.Role != runtime.RoleAssistant || m.Text != "hi!" {
-			t.Errorf("event[2] = %#v, want assistant message", batch.Events[2])
+		if _, ok := batch.Events[2].(runtime.ThinkingEvent); !ok {
+			t.Errorf("event[2] = %#v, want ThinkingEvent", batch.Events[2])
+		}
+		if m, ok := batch.Events[3].(runtime.MessageEvent); !ok || m.Role != runtime.RoleAssistant || m.Text != "hi!" {
+			t.Errorf("event[3] = %#v, want assistant message", batch.Events[3])
+		}
+		if _, ok := batch.Events[4].(runtime.TurnEndedEvent); !ok {
+			t.Errorf("event[4] = %#v, want TurnEndedEvent", batch.Events[4])
 		}
 	})
 
@@ -1263,21 +1273,28 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 			t.Errorf("Grok Exec spec missing --no-leader or GROK_DISABLE_AUTOUPDATER: %+v", ec.Spec)
 		}
 
-		// Cursor catch-up returns only new events after cursor=1.
-		host.QueueExec(
+		// Cursor catch-up returns only new events after cursor=2 (assistant + TurnEnded).
+		loadStream := host.QueueExec(
 			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: grokInitResp},
+			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/list"}`},
+			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"g1","cwd":"/home/me/grok-orig"}]}}`},
 			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/load"}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"q1"}}}}`},
 			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a1"}}}}`},
-			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"g1"}}`},
+			runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"sessionId":"g1"}}`},
 		)
-		batch, err := ad.ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindGrok, NativeID: "g1"}, "g1", "1")
+		batch, err := ad.ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindGrok, NativeID: "g1"}, "g1", "2")
 		if err != nil {
-			t.Fatalf("Grok ReadHistory(cursor=1): %v", err)
+			t.Fatalf("Grok ReadHistory(cursor=2): %v", err)
 		}
-		if batch.Reset || batch.Cursor != "2" || len(batch.Events) != 1 {
-			t.Fatalf("Grok ReadHistory(cursor=1) = %+v, want 1 event cursor=2", batch)
+		if batch.Reset || batch.Cursor != "4" || len(batch.Events) != 2 {
+			t.Fatalf("Grok ReadHistory(cursor=2) = %+v, want 2 events cursor=4", batch)
+		}
+		// Verify session/load received the original cwd discovered by session/list.
+		joined := strings.Join(loadStream.WriteLines(), "\n")
+		if !strings.Contains(joined, `"/home/me/grok-orig"`) {
+			t.Errorf("session/load did not use original cwd from session/list: %s", joined)
 		}
 	})
 }
@@ -1762,8 +1779,8 @@ func TestRev2GrokQueuedPromptErrorFailsMainTurn(t *testing.T) {
 	}
 }
 
-// R3: agy output while idle opens an RPC-less turn; steer adopts it as the active
-// prompt RPC so the turn settles cleanly and CanIdleRelease returns true.
+// R3: agy output while idle emits a NoticeEvent without opening an unclosable turn,
+// so now_if_idle succeeds immediately and the turn ends cleanly.
 func TestRev2AgyIdleOutputTurnNeverEnds(t *testing.T) {
 	tr := handshakeEntries(agyInitResp, agyNewResp)
 	r := rev2Open(t, NewAgyAdapter(), tr, "h-r3")
@@ -1771,14 +1788,12 @@ func TestRev2AgyIdleOutputTurnNeverEnds(t *testing.T) {
 	ctx := context.Background()
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late output"}}}}`)
 	time.Sleep(50 * time.Millisecond)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "hello"}); err == nil {
-		t.Logf("now_if_idle accepted")
-	} else {
-		t.Logf("now_if_idle: %v", err)
+	if ok, why := r.CanIdleRelease(); !ok {
+		t.Errorf("CanIdleRelease after Agy idle output = false (%s), want true", why)
 	}
-	res, err := r.Send(ctx, runtime.TurnInput{Text: "hello", When: runtime.WhenSteer})
-	t.Logf("steer: %+v %v", res, err)
-	// The steer prompt id is the last written request id.
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "hello"}); err != nil {
+		t.Fatalf("now_if_idle should succeed after idle output notice, got: %v", err)
+	}
 	lines := tr.WriteLines()
 	last := lines[len(lines)-1]
 	var id int
@@ -1786,8 +1801,17 @@ func TestRev2AgyIdleOutputTurnNeverEnds(t *testing.T) {
 	tr.PushStdoutLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":{"stopReason":"end_turn"}}`, id))
 	evs := collectForWindow(r.Events(), 300*time.Millisecond)
 	rev2Dump(t, evs)
-	if s, e := countTurns(evs); e != s || s == 0 {
-		t.Errorf("turn never ends: starts=%d ends=%d", s, e)
+	var sawNotice bool
+	for _, ev := range evs {
+		if n, ok := ev.(runtime.NoticeEvent); ok && strings.Contains(n.Text, "late output") {
+			sawNotice = true
+		}
+	}
+	if !sawNotice {
+		t.Errorf("expected NoticeEvent for Agy idle output")
+	}
+	if s, e := countTurns(evs); s != 1 || e != 1 {
+		t.Errorf("want 1 clean user turn, got starts=%d ends=%d", s, e)
 	}
 	if ok, reason := r.CanIdleRelease(); !ok {
 		t.Errorf("CanIdleRelease = false (%s), want true", reason)
@@ -1842,13 +1866,20 @@ func TestRev2RespondRaceDuplicateClose(t *testing.T) {
 	evs = collectForWindow(r.Events(), 200*time.Millisecond)
 	rev2Dump(t, evs)
 	closes := 0
+	var closeReason runtime.InteractionCloseReason
 	for _, ev := range evs {
 		if c, ok := ev.(runtime.InteractionClosedEvent); ok && c.ID == ix.ID {
 			closes++
+			closeReason = c.Reason
 		}
 	}
 	if closes != 1 {
 		t.Errorf("want 1 InteractionClosed, got %d", closes)
+	}
+	// Because Respond was already writing the user's decision when settleTurn raced it,
+	// the interaction must close as IxResolved rather than IxExpired (rev3 #8).
+	if closeReason != runtime.IxResolved {
+		t.Errorf("Respond race close reason = %q, want %q", closeReason, runtime.IxResolved)
 	}
 }
 
@@ -1970,15 +2001,64 @@ func TestRev2AgySteerTransferErrorsAndPrimaryErrorNotice(t *testing.T) {
 	})
 }
 
-func TestRev2AgyIdleOutputInterruptSettlesLocally(t *testing.T) {
+func TestRev3AgyCronWakeFixtureEmitsNoticeNoStuckTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	tr := handshakeEntries(agyInitResp, agyNewResp)
-	r := rev2Open(t, NewAgyAdapter(), tr, "h-idle-int")
+	// Replay real sanitized Agy IsDaemon=true cron wake recording (12-schedule-cron-wake.jsonl):
+	// Turn 1 ends at id=4; 40s later the cron fires tool_call_update + agent_message_chunk("CRON_WAKE_OK")
+	// + usage_update with ZERO turn-end signal. The wake output must surface as NoticeEvent
+	// without opening a second unclosable turn.
+	tr := loadFixtureTransport(t, "agy/12-schedule-cron-wake.jsonl")
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-agy-cron"}, nil
+	}
+	r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{
+		SessionKey: "s-cron",
+		Cwd:        "/home/me/proj",
+		Options:    runtime.SessionOptions{Model: "gemini-3.8-flash"},
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
 	defer tr.Detach()
 
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"unsolicited"}}}}`)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "schedule cron"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	evs := collectForWindow(r.Events(), 300*time.Millisecond)
+	var starts, ends int
+	var sawCronNotice bool
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			starts++
+		case runtime.TurnEndedEvent:
+			ends++
+		case runtime.NoticeEvent:
+			if strings.Contains(e.Text, "CRON_WAKE_OK") {
+				sawCronNotice = true
+			}
+		}
+	}
+	if starts != 1 || ends != 1 {
+		t.Fatalf("cron wake opened an unclosable turn: starts=%d ends=%d", starts, ends)
+	}
+	if !sawCronNotice {
+		t.Errorf("expected NoticeEvent carrying CRON_WAKE_OK from idle cron wake")
+	}
+}
+
+func TestRev3GrokWakeInterruptSettlesLocally(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	r := rev2Open(t, NewGrokAdapter(), tr, "h-grok-int")
+	defer tr.Detach()
+
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"task-completed-stuck","runningText":"wake"}}`)
 	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
 		_, ok := ev.(runtime.TurnStartedEvent)
 		return ok
@@ -1992,10 +2072,419 @@ func TestRev2AgyIdleOutputInterruptSettlesLocally(t *testing.T) {
 	})
 	endEv := evs[len(evs)-1].(runtime.TurnEndedEvent)
 	if endEv.Status != runtime.TurnCancelled {
-		t.Fatalf("Interrupt on RPC-less Agy turn status = %q, want cancelled", endEv.Status)
+		t.Fatalf("Interrupt on RPC-less Grok wake turn status = %q, want cancelled", endEv.Status)
 	}
-	if ok, reason := r.CanIdleRelease(); !ok {
-		t.Errorf("CanIdleRelease = false (%s) after local interrupt settle, want true", reason)
+	if ok, why := r.CanIdleRelease(); !ok {
+		t.Errorf("CanIdleRelease = false (%s) after local interrupt settle, want true", why)
+	}
+}
+
+// --- Round-3 review regressions (X1-X7 + pagination/history/exit-discard) ---
+
+// X1: queued prompt's RPC error arrives after queue/changed made it pendingNext,
+// before the main turn's reply. The queued turn must NOT open stuck expecting id 4.
+func TestRev3QueuedErrorWhilePendingNext(t *testing.T) {
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	r := rev2Open(t, NewGrokAdapter(), tr, "h-x1")
+	defer tr.Detach()
+	ctx := context.Background()
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"p-main","runningText":"main"}}`)
+	time.Sleep(30 * time.Millisecond)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "q1", When: runtime.WhenAfterTurn, ClientMsgID: "c2"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[{"id":"p-q1","text":"q1"}],"runningPromptId":"p-main","runningText":"main"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"p-main","stop_reason":"end_turn"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"p-q1","runningText":"q1"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"rate limited"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := collectForWindow(r.Events(), 300*time.Millisecond)
+	rev2Dump(t, evs)
+	s, e := countTurns(evs)
+	t.Logf("starts=%d ends=%d", s, e)
+	if ok, why := r.CanIdleRelease(); !ok || s != e {
+		t.Errorf("stuck: starts=%d ends=%d CanIdleRelease=%v (%s)", s, e, ok, why)
+	}
+}
+
+// X2: interject RPC error removes its pendingInterjects entry so the next interjection
+// echo is tagged with the succeeding steer's ClientMsgID.
+func TestRev3InterjectErrorStaleClientMsgID(t *testing.T) {
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	r := rev2Open(t, NewGrokAdapter(), tr, "h-x2")
+	defer tr.Detach()
+	ctx := context.Background()
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "bad", When: runtime.WhenSteer, ClientMsgID: "c-bad"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"interject rejected"}}`)
+	time.Sleep(30 * time.Millisecond)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "good", When: runtime.WhenSteer, ClientMsgID: "c-good"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":5,"result":{"result":{"status":"queued"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"good"}}`)
+	evs := collectForWindow(r.Events(), 200*time.Millisecond)
+	var sawGood bool
+	for _, ev := range evs {
+		if m, ok := ev.(runtime.MessageEvent); ok && m.Interjection {
+			t.Logf("interjection text=%q client=%q", m.Text, m.ClientMsgID)
+			if m.ClientMsgID != "c-good" {
+				t.Errorf("echo of %q tagged %q, want c-good", m.Text, m.ClientMsgID)
+			}
+			sawGood = true
+		}
+	}
+	if !sawGood {
+		t.Errorf("expected interjection MessageEvent for good")
+	}
+}
+
+func lastCheckpoint(t *testing.T, evs []runtime.Event) (runtime.RunnerState, bool) {
+	t.Helper()
+	var st runtime.RunnerState
+	ok := false
+	for _, ev := range evs {
+		if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
+			st = cp.State
+			ok = true
+		}
+	}
+	return st, ok
+}
+
+// X3: Send (out-of-frame state change) then Detach before any new frame; Attach from the
+// last CheckpointEvent preserves the active turn and NextRPCID.
+func TestRev3SendThenDetachLosesTurn(t *testing.T) {
+	ctx := context.Background()
+	ad := NewGrokAdapter()
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-x3"}, nil
+	}
+	r, err := ad.Open(ctx, host, runtime.OpenReq{SessionKey: "s-x3", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := collectForWindow(r.Events(), 100*time.Millisecond) // initial checkpoint persisted
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	evs = append(evs, collectForWindow(r.Events(), 100*time.Millisecond)...)
+	st, ok := lastCheckpoint(t, evs)
+	if !ok {
+		t.Fatal("no checkpoint")
+	}
+	var sawStart bool
+	for _, ev := range evs {
+		if _, ok := ev.(runtime.TurnStartedEvent); ok {
+			sawStart = true
+		}
+	}
+	t.Logf("host saw TurnStarted=%v; persisted checkpoint ActiveTurnID=%q", sawStart, st.ActiveTurnID)
+	_ = tr.Detach()
+	for range r.Events() {
+	}
+	tr2 := tr.ResumeFrom(st.LastSeq)
+	r2, err := ad.Attach(ctx, host, tr2, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr2.Detach()
+	tr2.ResetWrites()
+	go func() {
+		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		_, _ = r2.Reconfigure(short, runtime.SessionOptions{Model: "grok-4.6"})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	for _, w := range tr2.WriteLines() {
+		t.Logf("write after attach: %s", w)
+		if strings.Contains(w, `"id":3`) {
+			t.Errorf("RPC id 3 reused after Attach (still in flight for the prompt)")
+		}
+	}
+	tr2.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs2 := collectForWindow(r2.Events(), 200*time.Millisecond)
+	rev2Dump(t, evs2)
+	_, e := countTurns(evs2)
+	if sawStart && e == 0 {
+		t.Errorf("TurnStarted was delivered to host but the attached runner never ends it")
+	}
+}
+
+// X4: Respond (out-of-frame) then Detach before the next frame; Attach must NOT re-open the answered card.
+func TestRev3RespondThenDetachReopensCard(t *testing.T) {
+	ctx := context.Background()
+	ad := NewGrokAdapter()
+	tr := handshakeEntries(grokInitResp, grokNewResp,
+		runtimetest.RecordingEntry{T: 10, Dir: "in", Line: `{"jsonrpc":"2.0","id":42,"method":"_x.ai/ask_user_question","params":{"sessionId":"grok-sess-1","toolCallId":"call-q","questions":[{"id":"q1","question":"Go?","options":[{"label":"Yes"}]}]}}`},
+	)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-x4"}, nil
+	}
+	r, err := ad.Open(ctx, host, runtime.OpenReq{SessionKey: "s-x4", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := collectForWindow(r.Events(), 100*time.Millisecond)
+	var ixID string
+	for _, ev := range evs {
+		if ix, ok := ev.(runtime.InteractionOpenedEvent); ok {
+			ixID = ix.ID
+		}
+	}
+	if err := r.Respond(ctx, ixID, runtime.Resolution{Kind: runtime.InteractionQuestion, Answers: []runtime.QuestionAnswer{{QuestionID: "q1", Selected: []string{"Yes"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	evs = append(evs, collectForWindow(r.Events(), 100*time.Millisecond)...)
+	st, _ := lastCheckpoint(t, evs)
+	_ = tr.Detach()
+	for range r.Events() {
+	}
+	tr2 := tr.ResumeFrom(st.LastSeq)
+	r2, err := ad.Attach(ctx, host, tr2, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr2.Detach()
+	evs2 := collectForWindow(r2.Events(), 150*time.Millisecond)
+	for _, ev := range evs2 {
+		if ix, ok := ev.(runtime.InteractionOpenedEvent); ok && ix.ID == ixID {
+			t.Errorf("answered interaction %s re-opened after Attach", ixID)
+		}
+	}
+}
+
+// X5: user Send wins the race with a background wake: wake id must NOT bind to user turn,
+// no ghost queue item, and session settles cleanly.
+func TestRev3SendRacesWake(t *testing.T) {
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	r := rev2Open(t, NewGrokAdapter(), tr, "h-x5")
+	defer tr.Detach()
+	ctx := context.Background()
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "user msg", ClientMsgID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	// grok had already started wake W; the user prompt U is queued behind it.
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"task-completed-W","runningText":"wake"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[{"id":"U","text":"user msg"}],"runningPromptId":"task-completed-W","runningText":"wake"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[{"id":"U","text":"user msg"}]}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"task-completed-W","stop_reason":"end_turn"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"U","runningText":"user msg"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/prompt_complete","params":{"sessionId":"` + gsid + `","promptId":"task-completed-W","stopReason":"end_turn"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer to user"}}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[]}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"U","stop_reason":"end_turn"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/prompt_complete","params":{"sessionId":"` + gsid + `","promptId":"U","stopReason":"end_turn"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := collectForWindow(r.Events(), 300*time.Millisecond)
+	rev2Dump(t, evs)
+	s, e := countTurns(evs)
+	if ok, why := r.CanIdleRelease(); !ok || s != e {
+		t.Errorf("stuck after Send/wake race: starts=%d ends=%d CanIdleRelease=%v (%s)", s, e, ok, why)
+	}
+	for _, ev := range evs {
+		if qe, ok := ev.(runtime.QueueEvent); ok {
+			t.Errorf("unexpected ghost QueueEvent during Send/wake race: %+v", qe)
+		}
+	}
+}
+
+// X6: ReadHistory with a ctx that has no deadline and an agent that never answers
+// must time out on its own adapter-side deadline and close the ExecStream.
+func TestRev3ReadHistoryNoDeadline(t *testing.T) {
+	host := runtimetest.NewFakeHost(t)
+	stream := host.QueueExec(
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
+		runtimetest.RecordingEntry{Dir: "in", Line: grokInitResp},
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/load"}`},
+		runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"q1"}}}}`},
+	)
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewGrokAdapter(WithExecTimeout(200*time.Millisecond)).ReadHistory(context.Background(), host, runtime.SessionRef{Agent: runtime.KindGrok, NativeID: "g1"}, "g1", "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("ReadHistory err = %v, want DeadlineExceeded", err)
+		}
+		if !stream.Closed() {
+			t.Errorf("ReadHistory timeout did not close ExecStream")
+		}
+	case <-time.After(1 * time.Second):
+		t.Errorf("ReadHistory with background ctx still blocked after 1s (no adapter-side timeout)")
+	}
+}
+
+// X7: a wake that starts and completes before the previous user turn's RPC reply arrives
+// must settle immediately instead of staying stuck open.
+func TestRev3FastWakeBeforeReply(t *testing.T) {
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	r := rev2Open(t, NewGrokAdapter(), tr, "h-x7")
+	defer tr.Detach()
+	ctx := context.Background()
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"A","runningText":"main"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"A","stop_reason":"end_turn"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"task-completed-W","runningText":"wake"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/prompt_complete","params":{"sessionId":"` + gsid + `","promptId":"A","stopReason":"end_turn"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"task-completed-W","stop_reason":"end_turn"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := collectForWindow(r.Events(), 300*time.Millisecond)
+	rev2Dump(t, evs)
+	s, e := countTurns(evs)
+	if ok, why := r.CanIdleRelease(); !ok || s != e {
+		t.Errorf("stuck: starts=%d ends=%d CanIdleRelease=%v (%s)", s, e, ok, why)
+	}
+}
+
+func TestRev3ListSessionsPaginationAndExecClientRequestReject(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	host := runtimetest.NewFakeHost(t)
+	stream := host.QueueExec(
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
+		runtimetest.RecordingEntry{Dir: "in", Line: agyInitResp},
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/list"}`},
+		// Agent sends an incoming client request mid-Exec; adapter must reply -32601 so it never deadlocks.
+		runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":99,"method":"fs/read_text_file","params":{"path":"/etc/hosts"}}`},
+		runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"other1","cwd":"/home/me/other"},{"sessionId":"mine1","cwd":"/home/me/proj"}],"nextCursor":"page-2"}}`},
+		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/list"}`},
+		runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"sessions":[{"sessionId":"mine2","cwd":"/home/me/proj"}]}}`},
+	)
+	sessions, err := NewAgyAdapter().ListSessions(ctx, host, runtime.SessionFilter{Cwd: "/home/me/proj", Limit: 5})
+	if err != nil {
+		t.Fatalf("ListSessions paginated: %v", err)
+	}
+	if len(sessions) != 2 || sessions[0].Ref.NativeID != "mine1" || sessions[1].Ref.NativeID != "mine2" {
+		t.Fatalf("ListSessions paginated = %+v, want [mine1 mine2]", sessions)
+	}
+	joined := strings.Join(stream.WriteLines(), "\n")
+	if !strings.Contains(joined, `"cursor":"page-2"`) {
+		t.Errorf("second session/list missing cursor=page-2: %s", joined)
+	}
+	if !strings.Contains(joined, `"id":99`) || !strings.Contains(joined, `-32601`) {
+		t.Errorf("Exec did not reply -32601 to incoming client request id=99: %s", joined)
+	}
+}
+
+func TestRev3ReadHistoryToolsTimestampsAndPagination(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Build a history stream with explicit timestamps, tool_call + tool_call_update,
+	// and > maxHistoryBatchEvents events to exercise batch capping & cursor pagination.
+	ts1 := "2026-11-20T10:00:00Z"
+	entries := []runtimetest.RecordingEntry{
+		{Dir: "out", Line: `{"method":"initialize"}`},
+		{Dir: "in", Line: grokInitResp},
+		{Dir: "out", Line: `{"method":"session/list"}`},
+		{Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"g-hist","cwd":"/home/me/orig"}]}}`},
+		{Dir: "out", Line: `{"method":"session/load"}`},
+		{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g-hist","update":{"sessionUpdate":"user_message_chunk","timestamp":"` + ts1 + `","content":{"type":"text","text":"edit file"}}}}`},
+		{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g-hist","update":{"sessionUpdate":"tool_call","toolCallId":"tc-h1","name":"edit_file","kind":"edit","status":"in_progress","title":"a.txt"}}}`},
+		{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g-hist","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-h1","status":"completed","content":[{"type":"diff","path":"/home/me/orig/a.txt","oldText":"old","newText":"new"}]}}}`},
+		{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g-hist","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}`},
+	}
+	for i := 0; i < 70; i++ {
+		entries = append(entries,
+			runtimetest.RecordingEntry{Dir: "in", Line: fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g-hist","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"u%d"}}}}`, i)},
+			runtimetest.RecordingEntry{Dir: "in", Line: fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g-hist","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a%d"}}}}`, i)},
+		)
+	}
+	entries = append(entries, runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"sessionId":"g-hist"}}`})
+
+	host := runtimetest.NewFakeHost(t)
+	host.QueueExec(entries...)
+	ad := NewGrokAdapter()
+	b1, err := ad.ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindGrok, NativeID: "g-hist"}, "g-hist", "")
+	if err != nil {
+		t.Fatalf("ReadHistory page 1: %v", err)
+	}
+	if len(b1.Events) != maxHistoryBatchEvents {
+		t.Fatalf("page 1 len = %d, want maxHistoryBatchEvents=%d", len(b1.Events), maxHistoryBatchEvents)
+	}
+	if gotAt := b1.Events[0].Meta().At.UTC().Format(time.RFC3339); gotAt != ts1 {
+		t.Errorf("page 1 event[0].At = %s, want %s", gotAt, ts1)
+	}
+	var sawToolStart, sawToolComplete bool
+	for _, ev := range b1.Events {
+		switch e := ev.(type) {
+		case runtime.ToolStartedEvent:
+			if e.ToolUseID == "tc-h1" {
+				sawToolStart = true
+			}
+		case runtime.ToolCompletedEvent:
+			if e.ToolUseID == "tc-h1" && e.Diff != "" {
+				sawToolComplete = true
+			}
+		}
+	}
+	if !sawToolStart || !sawToolComplete {
+		t.Errorf("history missing preserved tool call (start=%v complete=%v)", sawToolStart, sawToolComplete)
+	}
+
+	// Page 2 resumes cleanly from b1.Cursor and reaches the end.
+	host.QueueExec(entries...)
+	b2, err := ad.ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindGrok, NativeID: "g-hist"}, "g-hist", b1.Cursor)
+	if err != nil {
+		t.Fatalf("ReadHistory page 2: %v", err)
+	}
+	if len(b2.Events) == 0 {
+		t.Fatalf("expected remaining events on page 2")
+	}
+	all := append(append([]runtime.Event(nil), b1.Events...), b2.Events...)
+	s, e := countTurns(all)
+	if s != 71 || e != 71 {
+		t.Errorf("paired turns across paginated history = starts:%d ends:%d, want 71/71", s, e)
+	}
+}
+
+func TestRev3HandleExitDiscardsQueuedItems(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	r := rev2Open(t, NewGrokAdapter(), tr, "h-exit-q")
+
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"p-main","runningText":"main"}}`)
+	time.Sleep(20 * time.Millisecond)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "queued-1", When: runtime.WhenAfterTurn, ClientMsgID: "c-q1"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[{"id":"p-q1","text":"queued-1"}],"runningPromptId":"p-main","runningText":"main"}}`)
+	time.Sleep(20 * time.Millisecond)
+	tr.PushExit(1, "boom")
+
+	var evs []runtime.Event
+	for ev := range r.Events() {
+		evs = append(evs, ev)
+	}
+	var sawDiscarded bool
+	for _, ev := range evs {
+		if qe, ok := ev.(runtime.QueueEvent); ok && qe.ClientMsgID == "c-q1" && qe.State == runtime.QueueDiscarded {
+			sawDiscarded = true
+		}
+	}
+	if !sawDiscarded {
+		t.Errorf("expected QueueDiscarded for c-q1 on process exit")
 	}
 }
 

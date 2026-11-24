@@ -97,11 +97,26 @@ func (a *Adapter) Commands(ctx context.Context, host runtime.Host, scope runtime
 	return a.flavor.PassiveCommands(ctx, host, scope)
 }
 
+const (
+	defaultExecTimeout    = 30 * time.Second
+	maxHistoryBatchEvents = 200
+)
+
+func (a *Adapter) withExecTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := defaultExecTimeout
+	if a.opts.execTimeoutOverride != nil && *a.opts.execTimeoutOverride > 0 {
+		d = *a.opts.execTimeoutOverride
+	}
+	return context.WithTimeout(ctx, d)
+}
+
 func (a *Adapter) ListSessions(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
 	if !a.Caps().Import {
 		return nil, runtime.ErrUnsupported
 	}
-	sessions, err := a.flavor.ListSessions(ctx, host, filter)
+	execCtx, cancel := a.withExecTimeout(ctx)
+	defer cancel()
+	sessions, err := a.flavor.ListSessions(execCtx, host, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +127,9 @@ func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtim
 	if !a.Caps().ReadNativeHistory {
 		return nil, runtime.ErrUnsupported
 	}
-	return a.flavor.ReadHistory(ctx, host, ref, historyID, afterCursor)
+	execCtx, cancel := a.withExecTimeout(ctx)
+	defer cancel()
+	return a.flavor.ReadHistory(execCtx, host, ref, historyID, afterCursor)
 }
 
 // FilterSessions exposes the flavor's session filtering rule (e.g. Agy client-side Cwd filtering).
@@ -442,6 +459,14 @@ func execCallSync(ctx context.Context, stream runtime.ExecStream, id int64, meth
 			}
 			return msg.Result, nil
 		}
+		if msg.hasID() && msg.Method != "" {
+			// Reply -32601 to any incoming client request during Exec so the agent
+			// never deadlocks waiting for a response.
+			if errResp, err := marshalResponse(msg.ID, nil, &rpcError{Code: -32601, Message: "client does not implement " + msg.Method}); err == nil {
+				_ = stream.Write(ctx, errResp)
+			}
+			continue
+		}
 		if onNotif != nil && !msg.hasID() && msg.Method != "" {
 			onNotif(msg)
 		}
@@ -472,8 +497,14 @@ func execACPInitialize(ctx context.Context, stream runtime.ExecStream, flavor Fl
 	return res, nil
 }
 
-// execSessionList runs a short-lived ACP session/list query via Host.Exec (no holder).
+// execSessionList runs a short-lived ACP session/list query via Host.Exec (no holder),
+// paginating through nextCursor until filter.Limit is satisfied or all pages are read.
 func execSessionList(ctx context.Context, host runtime.Host, flavor Flavor, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultExecTimeout)
+		defer cancel()
+	}
 	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: filter.Cwd})
 	if len(spec.Argv) == 0 {
 		return nil, runtime.ErrUnsupported
@@ -493,44 +524,104 @@ func execSessionList(ctx context.Context, host runtime.Host, flavor Flavor, filt
 		return nil, runtime.ErrUnsupported
 	}
 
-	params := map[string]any{}
-	if filter.Cwd != "" {
-		params["cwd"] = filter.Cwd
-	}
-	raw, err := execCallSync(ctx, stream, 2, "session/list", params, nil)
-	if err != nil {
-		return nil, err
-	}
-	var listRes sessionListResult
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &listRes); err != nil {
-			return nil, fmt.Errorf("acp(%s) decode session/list: %w", flavor.Kind(), err)
+	var (
+		sessions    []runtime.NativeSession
+		seenIDs     = map[string]bool{}
+		seenCursors = map[string]bool{}
+		cursor      string
+		rpcID       int64 = 2
+	)
+	for {
+		params := map[string]any{}
+		if filter.Cwd != "" {
+			params["cwd"] = filter.Cwd
 		}
-	}
-	sessions := make([]runtime.NativeSession, 0, len(listRes.Sessions))
-	for _, s := range listRes.Sessions {
-		if s.SessionID == "" {
-			continue
+		if cursor != "" {
+			params["cursor"] = cursor
 		}
-		ns := runtime.NativeSession{
-			Ref:       runtime.SessionRef{Agent: flavor.Kind(), NativeID: s.SessionID},
-			Title:     s.Title,
-			Cwd:       s.Cwd,
-			UpdatedAt: parseTimeOrZero(s.UpdatedAt),
+		raw, err := execCallSync(ctx, stream, rpcID, "session/list", params, nil)
+		rpcID++
+		if err != nil {
+			return nil, err
 		}
-		if s.Meta != nil {
-			if m, ok := s.Meta["modelId"].(string); ok {
-				ns.Model = m
+		var listRes sessionListResult
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &listRes); err != nil {
+				return nil, fmt.Errorf("acp(%s) decode session/list: %w", flavor.Kind(), err)
 			}
 		}
-		sessions = append(sessions, ns)
+		for _, s := range listRes.Sessions {
+			if s.SessionID == "" || seenIDs[s.SessionID] {
+				continue
+			}
+			seenIDs[s.SessionID] = true
+			ns := runtime.NativeSession{
+				Ref:       runtime.SessionRef{Agent: flavor.Kind(), NativeID: s.SessionID},
+				Title:     s.Title,
+				Cwd:       s.Cwd,
+				UpdatedAt: parseTimeOrZero(s.UpdatedAt),
+			}
+			if s.Meta != nil {
+				if m, ok := s.Meta["modelId"].(string); ok {
+					ns.Model = m
+				}
+			}
+			sessions = append(sessions, ns)
+		}
+		if filter.Limit > 0 && len(flavor.FilterSessions(sessions, filter)) >= filter.Limit {
+			break
+		}
+		if listRes.NextCursor == "" || seenCursors[listRes.NextCursor] || len(listRes.Sessions) == 0 {
+			break
+		}
+		seenCursors[listRes.NextCursor] = true
+		cursor = listRes.NextCursor
 	}
 	return sessions, nil
 }
 
-// execReadHistory runs a short-lived ACP session/load query via Host.Exec (no holder)
-// and normalizes replayed session/update chunks into a HistoryBatch.
+// execFindSessionCwd paginates session/list on an already-initialized ExecStream to
+// locate the original cwd of sessionID so session/load succeeds for agents like Grok
+// that shard session storage by cwd.
+func execFindSessionCwd(ctx context.Context, stream runtime.ExecStream, sessionID string, nextID *int64) (string, error) {
+	seenCursors := map[string]bool{}
+	cursor := ""
+	for {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		id := *nextID
+		*nextID++
+		raw, err := execCallSync(ctx, stream, id, "session/list", params, nil)
+		if err != nil {
+			return "", err
+		}
+		var listRes sessionListResult
+		if len(raw) > 0 && json.Unmarshal(raw, &listRes) == nil {
+			for _, s := range listRes.Sessions {
+				if s.SessionID == sessionID && s.Cwd != "" {
+					return s.Cwd, nil
+				}
+			}
+		}
+		if listRes.NextCursor == "" || seenCursors[listRes.NextCursor] || len(listRes.Sessions) == 0 {
+			return "", nil
+		}
+		seenCursors[listRes.NextCursor] = true
+		cursor = listRes.NextCursor
+	}
+}
+
+// execReadHistory runs a short-lived ACP session/list (to resolve original cwd) +
+// session/load query via Host.Exec (no holder) and normalizes replayed updates into
+// a bounded, cursor-paginated HistoryBatch with paired turns and tool calls.
 func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultExecTimeout)
+		defer cancel()
+	}
 	sessionID := historyID
 	if sessionID == "" {
 		sessionID = ref.NativeID
@@ -539,11 +630,11 @@ func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref 
 		return &runtime.HistoryBatch{}, nil
 	}
 
-	cwd := host.StateDir()
-	if cwd == "" {
-		cwd = "."
+	fallbackCwd := host.StateDir()
+	if fallbackCwd == "" {
+		fallbackCwd = "."
 	}
-	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: cwd})
+	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: fallbackCwd})
 	if len(spec.Argv) == 0 {
 		return nil, runtime.ErrUnsupported
 	}
@@ -561,13 +652,25 @@ func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref 
 		return nil, runtime.ErrUnsupported
 	}
 
+	nextID := int64(2)
+	loadCwd := fallbackCwd
+	if sc := initRes.AgentCapabilities.sessionCaps(); sc != nil && sc.List != nil {
+		foundCwd, lerr := execFindSessionCwd(ctx, stream, sessionID, &nextID)
+		if lerr != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if foundCwd != "" {
+			loadCwd = foundCwd
+		}
+	}
+
 	var replayFrames []rpcMessage
 	params := map[string]any{
 		"sessionId":  sessionID,
-		"cwd":        cwd,
+		"cwd":        loadCwd,
 		"mcpServers": []any{},
 	}
-	if _, err := execCallSync(ctx, stream, 2, "session/load", params, func(msg rpcMessage) {
+	if _, err := execCallSync(ctx, stream, nextID, "session/load", params, func(msg rpcMessage) {
 		if msg.Method == "session/update" {
 			replayFrames = append(replayFrames, msg)
 		}
@@ -577,51 +680,186 @@ func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref 
 
 	allEvents := coalesceReplayEvents(replayFrames, host.Now())
 	var (
-		out   []runtime.Event
+		start int
 		reset bool
 	)
-	if afterCursor == "" {
-		out = allEvents
-	} else if idx, err := strconv.Atoi(afterCursor); err == nil && idx >= 0 && idx <= len(allEvents) {
-		out = allEvents[idx:]
-	} else {
-		reset = true
-		out = allEvents
+	if afterCursor != "" {
+		if idx, err := strconv.Atoi(afterCursor); err == nil && idx >= 0 && idx <= len(allEvents) {
+			start = idx
+		} else {
+			reset = true
+		}
 	}
+	end := min(start+maxHistoryBatchEvents, len(allEvents))
 	return &runtime.HistoryBatch{
 		HistoryID: sessionID,
-		Cursor:    strconv.Itoa(len(allEvents)),
+		Cursor:    strconv.Itoa(end),
 		Reset:     reset,
-		Events:    out,
+		Events:    allEvents[start:end],
 	}, nil
 }
 
-func coalesceReplayEvents(frames []rpcMessage, now time.Time) []runtime.Event {
+func extractReplayTimestamp(env sessionUpdateEnvelope, fallback time.Time) time.Time {
+	parseAny := func(v any) (time.Time, bool) {
+		switch tv := v.(type) {
+		case string:
+			if t := parseTimeOrZero(tv); !t.IsZero() {
+				return t, true
+			}
+		case float64:
+			if tv > 1e12 {
+				return time.UnixMilli(int64(tv)).UTC(), true
+			}
+			if tv > 1e9 {
+				return time.Unix(int64(tv), 0).UTC(), true
+			}
+		}
+		return time.Time{}, false
+	}
+	keys := []string{"timestamp", "createdAt", "created_at", "at", "time"}
+	if env.Meta != nil {
+		for _, k := range keys {
+			if v, ok := env.Meta[k]; ok {
+				if t, ok := parseAny(v); ok {
+					return t
+				}
+			}
+		}
+	}
+	var obj map[string]any
+	if len(env.Update) > 0 && json.Unmarshal(env.Update, &obj) == nil {
+		for _, k := range keys {
+			if v, ok := obj[k]; ok {
+				if t, ok := parseAny(v); ok {
+					return t
+				}
+			}
+		}
+		if um, ok := obj["_meta"].(map[string]any); ok {
+			for _, k := range keys {
+				if v, ok := um[k]; ok {
+					if t, ok := parseAny(v); ok {
+						return t
+					}
+				}
+			}
+		}
+	}
+	return fallback
+}
+
+func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.Event {
 	var (
-		events  []runtime.Event
-		seq     uint64
-		curKind string
-		curText strings.Builder
+		events      []runtime.Event
+		seq         uint64
+		turnCounter uint64
+		turnOpen    bool
+		turnID      string
+		curKind     string
+		curText     strings.Builder
+		curAt       time.Time
+		lastAt      = fallbackNow
+		openTools   = map[string]openToolState{}
+		closedTools = map[string]bool{}
 	)
+
+	nextMeta := func(at time.Time) runtime.EventMeta {
+		if at.IsZero() {
+			at = fallbackNow
+		}
+		seq++
+		return runtime.EventMeta{Seq: seq, At: at, TurnID: turnID}
+	}
+
+	closeTurn := func(at time.Time) {
+		if !turnOpen {
+			return
+		}
+		if len(openTools) > 0 {
+			ids := make([]string, 0, len(openTools))
+			for id := range openTools {
+				ids = append(ids, id)
+			}
+			// deterministic order
+			for i := 0; i < len(ids); i++ {
+				for j := i + 1; j < len(ids); j++ {
+					if ids[j] < ids[i] {
+						ids[i], ids[j] = ids[j], ids[i]
+					}
+				}
+			}
+			for _, id := range ids {
+				t := openTools[id]
+				events = append(events, runtime.ToolCompletedEvent{
+					EventMeta: nextMeta(at),
+					ToolUseID: t.ToolUseID,
+					IsError:   true,
+					Output:    "tool incomplete in history",
+				})
+				closedTools[id] = true
+			}
+			clear(openTools)
+		}
+		events = append(events, runtime.TurnEndedEvent{
+			EventMeta: nextMeta(at),
+			Status:    runtime.TurnCompleted,
+		})
+		turnOpen = false
+		turnID = ""
+	}
+
+	ensureTurn := func(trigger runtime.TurnTrigger, prompt string, at time.Time) {
+		if turnOpen {
+			return
+		}
+		turnCounter++
+		turnID = fmt.Sprintf("hist-turn-%d", turnCounter)
+		turnOpen = true
+		events = append(events, runtime.TurnStartedEvent{
+			EventMeta: nextMeta(at),
+			Trigger:   trigger,
+			Prompt:    prompt,
+		})
+	}
+
 	flush := func() {
 		if curKind == "" || curText.Len() == 0 {
 			curKind = ""
 			curText.Reset()
 			return
 		}
-		seq++
-		meta := runtime.EventMeta{Seq: seq, At: now}
 		txt := boundString(curText.String(), maxTextBytes)
 		kind := curKind
+		at := curAt
+		if at.IsZero() {
+			at = lastAt
+		}
 		curKind = ""
 		curText.Reset()
+		curAt = time.Time{}
+
 		switch kind {
 		case "user":
-			events = append(events, runtime.MessageEvent{EventMeta: meta, Role: runtime.RoleUser, Text: txt})
+			closeTurn(at)
+			ensureTurn(runtime.TriggerUser, txt, at)
+			events = append(events, runtime.MessageEvent{
+				EventMeta: nextMeta(at),
+				Role:      runtime.RoleUser,
+				Text:      txt,
+			})
 		case "assistant":
-			events = append(events, runtime.MessageEvent{EventMeta: meta, Role: runtime.RoleAssistant, Text: txt})
+			ensureTurn(runtime.TriggerContinuation, "", at)
+			events = append(events, runtime.MessageEvent{
+				EventMeta: nextMeta(at),
+				Role:      runtime.RoleAssistant,
+				Text:      txt,
+			})
 		case "thought":
-			events = append(events, runtime.ThinkingEvent{EventMeta: meta, Text: txt})
+			ensureTurn(runtime.TriggerContinuation, "", at)
+			events = append(events, runtime.ThinkingEvent{
+				EventMeta: nextMeta(at),
+				Text:      txt,
+			})
 		}
 	}
 
@@ -634,6 +872,9 @@ func coalesceReplayEvents(frames []rpcMessage, now time.Time) []runtime.Event {
 		if json.Unmarshal(env.Update, &hdr) != nil {
 			continue
 		}
+		at := extractReplayTimestamp(env, fallbackNow)
+		lastAt = at
+
 		switch hdr.SessionUpdate {
 		case "user_message_chunk":
 			var u chunkUpdate
@@ -641,6 +882,7 @@ func coalesceReplayEvents(frames []rpcMessage, now time.Time) []runtime.Event {
 				if curKind != "user" {
 					flush()
 					curKind = "user"
+					curAt = at
 				}
 				curText.WriteString(u.Content.Text)
 			}
@@ -650,6 +892,7 @@ func coalesceReplayEvents(frames []rpcMessage, now time.Time) []runtime.Event {
 				if curKind != "assistant" {
 					flush()
 					curKind = "assistant"
+					curAt = at
 				}
 				curText.WriteString(u.Content.Text)
 			}
@@ -659,11 +902,128 @@ func coalesceReplayEvents(frames []rpcMessage, now time.Time) []runtime.Event {
 				if curKind != "thought" {
 					flush()
 					curKind = "thought"
+					curAt = at
 				}
 				curText.WriteString(u.Content.Text)
+			}
+		case "tool_call":
+			var u toolCallPayload
+			if json.Unmarshal(env.Update, &u) != nil || u.ToolCallID == "" {
+				continue
+			}
+			flush()
+			ensureTurn(runtime.TriggerContinuation, "", at)
+			name := u.Name
+			if name == "" {
+				name = u.Title
+			}
+			kind := mapToolKind(u.Kind, name)
+			fp, added, removed, diff := extractDiff(u.Content)
+			if fp == "" && len(u.Locations) > 0 {
+				fp = u.Locations[0].Path
+			}
+			inputJSON := string(u.RawInput)
+			if inputJSON == "" {
+				inputJSON = string(u.Args)
+			}
+			st := openToolState{
+				ToolUseID: u.ToolCallID,
+				ToolName:  name,
+				ToolKind:  kind,
+				Summary:   u.Title,
+				FilePath:  fp,
+				Diff:      boundString(diff, maxDiffBytes),
+				Added:     added,
+				Removed:   removed,
+			}
+			openTools[u.ToolCallID] = st
+			delete(closedTools, u.ToolCallID)
+			events = append(events, runtime.ToolStartedEvent{
+				EventMeta:    nextMeta(at),
+				ToolUseID:    st.ToolUseID,
+				ToolName:     st.ToolName,
+				ToolKind:     st.ToolKind,
+				Summary:      st.Summary,
+				InputJSON:    boundString(inputJSON, maxToolOutputBytes),
+				FilePath:     st.FilePath,
+				LinesAdded:   st.Added,
+				LinesRemoved: st.Removed,
+				Diff:         st.Diff,
+			})
+		case "tool_call_update":
+			var u toolCallPayload
+			if json.Unmarshal(env.Update, &u) != nil || u.ToolCallID == "" {
+				continue
+			}
+			if _, isOpen := openTools[u.ToolCallID]; !isOpen && closedTools[u.ToolCallID] {
+				continue
+			}
+			flush()
+			ensureTurn(runtime.TriggerContinuation, "", at)
+			fp, added, removed, diff := extractDiff(u.Content)
+			if fp == "" && len(u.Locations) > 0 {
+				fp = u.Locations[0].Path
+			}
+			prev, exists := openTools[u.ToolCallID]
+			if !exists {
+				name := u.Name
+				if name == "" {
+					name = u.Title
+				}
+				prev = openToolState{
+					ToolUseID: u.ToolCallID,
+					ToolName:  name,
+					ToolKind:  mapToolKind(u.Kind, name),
+					Summary:   u.Title,
+				}
+			}
+			if u.Title != "" {
+				prev.Summary = u.Title
+			}
+			if fp != "" {
+				prev.FilePath = fp
+			}
+			if diff != "" {
+				prev.Diff = boundString(diff, maxDiffBytes)
+				prev.Added = added
+				prev.Removed = removed
+			}
+			if !exists {
+				events = append(events, runtime.ToolStartedEvent{
+					EventMeta:    nextMeta(at),
+					ToolUseID:    prev.ToolUseID,
+					ToolName:     prev.ToolName,
+					ToolKind:     prev.ToolKind,
+					Summary:      prev.Summary,
+					FilePath:     prev.FilePath,
+					LinesAdded:   prev.Added,
+					LinesRemoved: prev.Removed,
+					Diff:         prev.Diff,
+				})
+			}
+			if u.Status == "completed" || u.Status == "failed" {
+				delete(openTools, u.ToolCallID)
+				closedTools[u.ToolCallID] = true
+				out, exitCode := extractToolOutput(u)
+				isErr := u.Status == "failed" || (exitCode != nil && *exitCode != 0)
+				events = append(events, runtime.ToolCompletedEvent{
+					EventMeta:               nextMeta(at),
+					ToolUseID:               u.ToolCallID,
+					Output:                  boundString(out, maxToolOutputBytes),
+					IsError:                 isErr,
+					ExitCode:                exitCode,
+					FilePath:                prev.FilePath,
+					LinesAdded:              prev.Added,
+					LinesRemoved:            prev.Removed,
+					Diff:                    prev.Diff,
+					StartedBackgroundTaskID: extractStartedBackgroundTaskID(u.RawOutput),
+				})
+			} else {
+				openTools[u.ToolCallID] = prev
 			}
 		}
 	}
 	flush()
+	closeTurn(lastAt)
 	return events
 }

@@ -120,13 +120,16 @@ func installBinary(home string) (string, error) {
 			}
 		}
 	}
-	if err := installHolderBeside(home, self, runtime.GOOS, runtime.GOARCH); err != nil {
+	if err := installHolderBeside(home, self, runtime.GOOS, runtime.GOARCH, os.Stdout); err != nil {
 		return "", err
 	}
 	return dst, nil
 }
 
-func installHolderBeside(home, executable, goos, goarch string) error {
+// installHolderBeside installs the holder shipped beside bonfire, if any.
+// Removing obsolete holders afterwards only warns when it fails, as the
+// updater does: they are removed at a later install or update.
+func installHolderBeside(home, executable, goos, goarch string, out io.Writer) error {
 	source := holderbin.FindBeside(executable, holderprotocol.Version, goos, goarch)
 	if source == "" {
 		return nil
@@ -134,7 +137,10 @@ func installHolderBeside(home, executable, goos, goarch string) error {
 	if _, err := holderbin.Install(home, source, holderprotocol.Version, goos); err != nil {
 		return err
 	}
-	return holderbin.Cleanup(home, holderprotocol.Version, goos)
+	if err := holderbin.Cleanup(home, holderprotocol.Version, goos); err != nil {
+		fmt.Fprintf(out, "Note: old holder builds stay for now (%v); a later install or update removes them.\n", err)
+	}
+	return nil
 }
 
 // linuxBeside finds the Linux build next to a Windows program, as `make

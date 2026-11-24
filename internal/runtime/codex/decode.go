@@ -1,0 +1,383 @@
+package codex
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+type itemEnvelope struct {
+	ThreadID string          `json:"threadId"`
+	TurnID   string          `json:"turnId"`
+	Item     json.RawMessage `json:"item"`
+	Delta    string          `json:"delta"`
+	ItemID   string          `json:"itemId"`
+	Diff     string          `json:"diff"`
+}
+
+type threadItem struct {
+	Type             string          `json:"type"`
+	ID               string          `json:"id"`
+	Text             string          `json:"text"`
+	Phase            string          `json:"phase"`
+	Command          string          `json:"command"`
+	Status           string          `json:"status"`
+	ExitCode         *int            `json:"exitCode"`
+	AggregatedOutput string          `json:"aggregatedOutput"`
+	Changes          []fileChange    `json:"changes"`
+	Summary          []string        `json:"summary"`
+	Content          json.RawMessage `json:"content"`
+	Kind             string          `json:"kind"`
+	AgentThreadID    string          `json:"agentThreadId"`
+	AgentPath        string          `json:"agentPath"`
+	Server           string          `json:"server"`
+	Tool             string          `json:"tool"`
+	Query            string          `json:"query"`
+}
+
+type fileChange struct {
+	Path string `json:"path"`
+	Diff string `json:"diff"`
+}
+
+type userContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+func parseItem(raw json.RawMessage) (threadItem, bool) {
+	if len(raw) == 0 {
+		return threadItem{}, false
+	}
+	var it threadItem
+	if err := json.Unmarshal(raw, &it); err != nil || it.Type == "" {
+		return threadItem{}, false
+	}
+	return it, true
+}
+
+func userText(raw json.RawMessage) string {
+	var parts []userContent
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if p.Type == "text" {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
+}
+
+func phaseOf(phase string) string {
+	switch phase {
+	case "final_answer":
+		return "final"
+	case "commentary":
+		return "commentary"
+	default:
+		return ""
+	}
+}
+
+func toolKindOf(itemType string) (runtime.ToolKind, string) {
+	switch itemType {
+	case "fileChange":
+		return runtime.ToolEdit, "fileChange"
+	case "commandExecution":
+		return runtime.ToolRun, "commandExecution"
+	case "webSearch":
+		return runtime.ToolWeb, "webSearch"
+	case "mcpToolCall":
+		return runtime.ToolOther, "mcpToolCall"
+	case "collabAgentToolCall":
+		return runtime.ToolAgent, "collabAgentToolCall"
+	default:
+		return runtime.ToolOther, itemType
+	}
+}
+
+func diffStats(diff string) (added, removed uint32) {
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		if strings.HasPrefix(line, "+") {
+			added++
+		} else if strings.HasPrefix(line, "-") {
+			removed++
+		}
+	}
+	return added, removed
+}
+
+func firstChange(changes []fileChange) (path, diff string) {
+	if len(changes) == 0 {
+		return "", ""
+	}
+	var b strings.Builder
+	for _, c := range changes {
+		if path == "" {
+			path = c.Path
+		}
+		if c.Diff != "" {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(c.Diff)
+		}
+	}
+	return path, b.String()
+}
+
+func thinkingText(summary []string) string {
+	return strings.TrimSpace(strings.Join(summary, "\n"))
+}
+
+func asString(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &obj); err == nil && obj.Type != "" {
+		switch obj.Type {
+		case "dangerFullAccess":
+			return "danger-full-access"
+		case "workspaceWrite":
+			return "workspace-write"
+		case "readOnly":
+			return "read-only"
+		default:
+			return obj.Type
+		}
+	}
+	return ""
+}
+
+func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
+	var arr []json.RawMessage
+	if err := json.Unmarshal(raw, &arr); err != nil {
+		return nil
+	}
+	out := make([]runtime.PermissionOption, 0, len(arr))
+	for _, el := range arr {
+		el = bytes.TrimSpace(el)
+		var name string
+		if err := json.Unmarshal(el, &name); err == nil {
+			out = append(out, optionFromName(name))
+			continue
+		}
+		if len(el) == 0 || !json.Valid(el) {
+			continue
+		}
+		kind := runtime.PermAllowOnce
+		label := "Allow"
+		if bytes.Contains(el, []byte("acceptWithExecpolicyAmendment")) {
+			kind = runtime.PermAllowAlways
+			label = "Always allow this command"
+		} else if bytes.Contains(el, []byte("decline")) || bytes.Contains(el, []byte("denied")) {
+			kind = runtime.PermDenyOnce
+			label = "Decline"
+		} else if bytes.Contains(el, []byte("cancel")) {
+			kind = runtime.PermCancel
+			label = "Cancel"
+		}
+		out = append(out, runtime.PermissionOption{
+			ID:         string(el),
+			Label:      label,
+			Kind:       kind,
+			NativeData: append(json.RawMessage(nil), el...),
+		})
+	}
+	return out
+}
+
+func optionFromName(name string) runtime.PermissionOption {
+	switch name {
+	case "accept":
+		return runtime.PermissionOption{ID: name, Label: "Allow once", Kind: runtime.PermAllowOnce}
+	case "acceptForSession":
+		return runtime.PermissionOption{ID: name, Label: "Allow for this session", Kind: runtime.PermAllowSession}
+	case "decline":
+		return runtime.PermissionOption{ID: name, Label: "Decline", Kind: runtime.PermDenyOnce}
+	case "cancel":
+		return runtime.PermissionOption{ID: name, Label: "Cancel", Kind: runtime.PermCancel}
+	default:
+		return runtime.PermissionOption{ID: name, Label: name, Kind: runtime.PermAllowOnce}
+	}
+}
+
+type approvalParams struct {
+	ThreadID           string          `json:"threadId"`
+	TurnID             string          `json:"turnId"`
+	ItemID             string          `json:"itemId"`
+	Command            string          `json:"command"`
+	Reason             string          `json:"reason"`
+	AvailableDecisions json.RawMessage `json:"availableDecisions"`
+}
+
+type questionParams struct {
+	ThreadID  string `json:"threadId"`
+	TurnID    string `json:"turnId"`
+	ItemID    string `json:"itemId"`
+	Questions []struct {
+		ID       string `json:"id"`
+		Header   string `json:"header"`
+		Question string `json:"question"`
+		IsOther  bool   `json:"isOther"`
+		IsSecret bool   `json:"isSecret"`
+		Options  []struct {
+			Label       string `json:"label"`
+			Description string `json:"description"`
+		} `json:"options"`
+	} `json:"questions"`
+}
+
+func questionsFrom(p questionParams) []runtime.Question {
+	out := make([]runtime.Question, 0, len(p.Questions))
+	for _, q := range p.Questions {
+		opts := make([]runtime.QuestionOption, 0, len(q.Options))
+		for _, o := range q.Options {
+			opts = append(opts, runtime.QuestionOption{
+				Value:       o.Label,
+				Label:       o.Label,
+				Description: o.Description,
+			})
+		}
+		out = append(out, runtime.Question{
+			ID:          q.ID,
+			Header:      q.Header,
+			Question:    q.Question,
+			AllowCustom: q.IsOther,
+			IsSecret:    q.IsSecret,
+			Options:     opts,
+		})
+	}
+	return out
+}
+
+func classifyAPIError(message string, status int) *runtime.APIError {
+	kind := "other"
+	low := strings.ToLower(message)
+	switch {
+	case status == 401 || strings.Contains(low, "unauthorized") || strings.Contains(low, "sign in") || strings.Contains(low, "not logged"):
+		kind = "auth"
+	case status == 429 || strings.Contains(low, "rate limit") || strings.Contains(low, "usage limit"):
+		kind = "rate_limit"
+	case status >= 500:
+		kind = "server"
+	case strings.Contains(low, "timeout") || strings.Contains(low, "connection") || strings.Contains(low, "network"):
+		kind = "network"
+	}
+	return &runtime.APIError{
+		Kind:    kind,
+		Status:  uint32(status),
+		Message: message,
+	}
+}
+
+func httpStatus(raw json.RawMessage) int {
+	var body struct {
+		CodexErrorInfo struct {
+			ResponseStreamDisconnected struct {
+				HTTPStatusCode int `json:"httpStatusCode"`
+			} `json:"responseStreamDisconnected"`
+			HTTPConnectionFailed struct {
+				HTTPStatusCode int `json:"httpStatusCode"`
+			} `json:"httpConnectionFailed"`
+		} `json:"codexErrorInfo"`
+	}
+	_ = json.Unmarshal(raw, &body)
+	if body.CodexErrorInfo.HTTPConnectionFailed.HTTPStatusCode != 0 {
+		return body.CodexErrorInfo.HTTPConnectionFailed.HTTPStatusCode
+	}
+	return body.CodexErrorInfo.ResponseStreamDisconnected.HTTPStatusCode
+}
+
+func quotaFrom(raw json.RawMessage) []runtime.Quota {
+	var body struct {
+		RateLimits struct {
+			PlanType string `json:"planType"`
+		} `json:"rateLimits"`
+		RateLimitsByLimitID map[string]struct {
+			PlanType string `json:"planType"`
+			Primary  struct {
+				UsedPercent        float64 `json:"usedPercent"`
+				WindowDurationMins int     `json:"windowDurationMins"`
+				ResetsAt           int64   `json:"resetsAt"`
+			} `json:"primary"`
+			Secondary struct {
+				UsedPercent        float64 `json:"usedPercent"`
+				WindowDurationMins int     `json:"windowDurationMins"`
+				ResetsAt           int64   `json:"resetsAt"`
+			} `json:"secondary"`
+		} `json:"rateLimitsByLimitId"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil
+	}
+	var out []runtime.Quota
+	for name, lim := range body.RateLimitsByLimitID {
+		plan := lim.PlanType
+		if plan == "" {
+			plan = body.RateLimits.PlanType
+		}
+		if lim.Primary.WindowDurationMins != 0 || lim.Primary.UsedPercent != 0 {
+			out = append(out, runtime.Quota{
+				Agent:         "codex",
+				Model:         name,
+				Plan:          plan,
+				UsedPercent:   lim.Primary.UsedPercent,
+				WindowMinutes: uint32(lim.Primary.WindowDurationMins),
+				ResetsAt:      unixMaybe(lim.Primary.ResetsAt),
+			})
+		}
+	}
+	return out
+}
+
+func unixMaybe(sec int64) time.Time {
+	if sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0).UTC()
+}
+
+func mcpFrom(raw json.RawMessage) (runtime.McpServerStatus, bool) {
+	var body struct {
+		Name   string `json:"name"`
+		Server string `json:"server"`
+		Status string `json:"status"`
+		State  string `json:"state"`
+		Error  string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return runtime.McpServerStatus{}, false
+	}
+	name := body.Name
+	if name == "" {
+		name = body.Server
+	}
+	status := body.Status
+	if status == "" {
+		status = body.State
+	}
+	if name == "" && status == "" {
+		return runtime.McpServerStatus{}, false
+	}
+	return runtime.McpServerStatus{Name: name, Status: status, Error: body.Error}, true
+}

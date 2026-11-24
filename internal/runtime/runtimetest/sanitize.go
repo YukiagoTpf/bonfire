@@ -95,6 +95,22 @@ var sanitizeRules = []sanitizeRule{
 		re:   regexp.MustCompile(`-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----`),
 	},
 	{
+		name: "macos_var_folders",
+		re:   regexp.MustCompile(`(?:/private)?/var/folders/[A-Za-z0-9_-]{2}/[A-Za-z0-9_+-]{8,}`),
+		allow: func(m string) bool {
+			up := strings.ToUpper(m)
+			return strings.Contains(up, "REDACTED") || strings.Contains(up, "EXAMPLE") || strings.Contains(up, "PLACEHOLDER")
+		},
+	},
+	{
+		name: "os_version_user_agent",
+		re:   regexp.MustCompile(`(?i)(?:Mac\s*OS(?:\s+X)?\s+\d+\.\d+(?:\.\d+)?(?:\s*;\s*[A-Za-z0-9_.-]+)?|Windows\s+NT\s+\d+\.\d+(?:\.\d+)?|Darwin/\d+\.\d+(?:\.\d+)?|herdr/\d+\.\d+(?:\.\d+)?)`),
+		allow: func(m string) bool {
+			up := strings.ToUpper(m)
+			return strings.Contains(up, "REDACTED") || strings.Contains(up, "EXAMPLE") || strings.Contains(up, "PLACEHOLDER")
+		},
+	},
+	{
 		name: "tailscale_or_cgnat_ip",
 		re:   regexp.MustCompile(`(?:^|[^0-9.])(100\.(?:6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.\d{1,3}\.\d{1,3})(?:[^0-9.]|$)`),
 	},
@@ -134,9 +150,10 @@ func isBinaryData(data []byte) bool {
 	return bytes.IndexByte(sample, 0) >= 0
 }
 
-// ScanBytes checks fixture content for leaked usernames, personal paths, encoded
-// Claude project directory paths, emails, tokens, private keys, private/Tailscale
-// IP addresses, and any extra comma-separated terms in BONFIRE_SANITIZE_DENY.
+// ScanBytes checks fixture content for leaked usernames, personal paths, macOS
+// per-user /var/folders temp directories, OS-version user agents, encoded Claude
+// project directory paths, emails, tokens, private keys, private/Tailscale IP
+// addresses, and any extra comma-separated terms in BONFIRE_SANITIZE_DENY.
 func ScanBytes(name string, data []byte) []Finding {
 	if isBinaryData(data) {
 		return nil

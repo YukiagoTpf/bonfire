@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -52,9 +54,10 @@ type turnState struct {
 	// PromptUserIndex is the 0-based index of this turn's prompt among the user
 	// messages of the session; forks resolve turns to Pi entries by that index.
 	PromptUserIndex int `json:"prompt_user_index"`
-	// Echo is the prompt text Pi stored once the message was persisted (templates
-	// are expanded by then), used to verify the branch before a fork.
-	Echo string `json:"echo,omitempty"`
+	// EchoHash/EchoLen fingerprint the prompt text Pi stored once the message was
+	// persisted (templates are expanded by then); forks verify the branch against it.
+	EchoHash string `json:"echo_hash,omitempty"`
+	EchoLen  int    `json:"echo_len,omitempty"`
 }
 
 // turnRecord remembers where a finished turn started so a later Fork/Rewind can
@@ -62,10 +65,11 @@ type turnState struct {
 type turnRecord struct {
 	ID              string `json:"id"`
 	PromptUserIndex int    `json:"prompt_user_index"`
-	// Echo is the user message text Pi stored for the turn's prompt (the expanded
-	// text, which is what the session file holds). A later fork/rewind checks the
-	// branch entry against it instead of trusting a stale index.
-	Echo string `json:"echo,omitempty"`
+	// EchoHash/EchoLen fingerprint the prompt text Pi stored (templates are expanded
+	// by then). A later fork/rewind checks the branch entry against them instead of
+	// trusting a stale index; only the fingerprint is kept so checkpoints stay small.
+	EchoHash string `json:"echo_hash,omitempty"`
+	EchoLen  int    `json:"echo_len,omitempty"`
 }
 
 // maxTurnRecords bounds the turn history kept in AdapterState.
@@ -114,6 +118,7 @@ type adapterState struct {
 	PendingLine  []byte             `json:"pending_line,omitempty"`
 	OpenTools    []string           `json:"open_tools,omitempty"`
 	UserItemSeq  int                `json:"user_item_seq"`
+	ItemSeq      int                `json:"item_seq"`
 	SteerTaken   []pendingPrompt    `json:"steer_taken,omitempty"`
 	Turns        []turnRecord       `json:"turns,omitempty"`
 	Handshaken   bool               `json:"handshaken,omitempty"`
@@ -187,6 +192,7 @@ type Runner struct {
 	awaitingClear bool
 	openTools     map[string]bool
 	userItemSeq   int
+	itemSeq       int
 	turnTag       string
 	forkFileLate  bool
 	ended         bool
@@ -267,6 +273,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.queue = st.Queue
 	r.steerTaken = st.SteerTaken
 	r.userItemSeq = st.UserItemSeq
+	r.itemSeq = st.ItemSeq
 	r.forkFileLate = st.ForkFileLate
 	for _, id := range st.OpenTools {
 		r.openTools[id] = true
@@ -299,6 +306,11 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		r.emit(func(m runtime.EventMeta) runtime.Event {
 			return runtime.SessionClosedEvent{EventMeta: m, Reason: st.EndReason, ExitCode: st.EndExit, Err: st.EndErr}
 		})
+		r.mu.Lock()
+		// Mark closed before closing the channel: later Send/Fork calls must see a
+		// closed runner, not a channel they could panic on.
+		r.closed = true
+		r.mu.Unlock()
 		close(r.events)
 		close(r.readDone)
 		return r, nil
@@ -361,6 +373,7 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		EndExit:      r.endExit,
 		EndErr:       r.endErr,
 		UserItemSeq:  r.userItemSeq,
+		ItemSeq:      r.itemSeq,
 		SteerTaken:   append([]pendingPrompt(nil), r.steerTaken...),
 		ForkFileLate: r.forkFileLate,
 	}
@@ -811,6 +824,7 @@ func (r *Runner) handshake(ctx context.Context) error {
 	}
 	r.applyState(st)
 	r.seedUserCounter()
+	r.loadTurnSidecar()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.SessionBoundEvent{EventMeta: m, Ref: r.Ref(), HistoryID: r.historyID}
 	})
@@ -1117,6 +1131,7 @@ func (r *Runner) openTurn() {
 	r.awaitingStart = false
 	r.rememberTurnLocked(t.ID, t.PromptUserIndex, "")
 	r.mu.Unlock()
+	r.persistTurns()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = t.ID
@@ -1139,16 +1154,21 @@ func (r *Runner) rememberTurnLocked(id string, promptUserIndex int, echo string)
 	if id == "" {
 		return
 	}
+	hash, length := echoFingerprint(echo)
 	for i := range r.turns {
 		if r.turns[i].ID == id {
 			r.turns[i].PromptUserIndex = promptUserIndex
-			if echo != "" {
-				r.turns[i].Echo = echo
+			if hash != "" {
+				r.turns[i].EchoHash, r.turns[i].EchoLen = hash, length
 			}
 			return
 		}
 	}
-	r.turns = append(r.turns, turnRecord{ID: id, PromptUserIndex: promptUserIndex, Echo: echo})
+	rec := turnRecord{ID: id, PromptUserIndex: promptUserIndex}
+	if hash != "" {
+		rec.EchoHash, rec.EchoLen = hash, length
+	}
+	r.turns = append(r.turns, rec)
 	if len(r.turns) > maxTurnRecords {
 		r.turns = append([]turnRecord(nil), r.turns[len(r.turns)-maxTurnRecords:]...)
 	}
@@ -1228,12 +1248,108 @@ func (r *Runner) historyFile() string {
 	return r.historyID
 }
 
+// turnSidecar is the per-session turn map, shared across holders so a resumed or
+// restarted process can still resolve the TurnIDs runtimeenv remembers.
+type turnSidecar struct {
+	Version     int          `json:"version"`
+	SessionFile string       `json:"session_file"`
+	Turns       []turnRecord `json:"turns"`
+}
+
+// sidecarPath is the adapter-private sidecar for one session file.
+func (r *Runner) sidecarPath() string {
+	r.mu.Lock()
+	file := r.historyID
+	r.mu.Unlock()
+	if file == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(file))
+	return filepath.Join(r.host.StateDir(), "pi-turns-"+hex.EncodeToString(sum[:8])+".json")
+}
+
+// loadTurnSidecar merges the persisted turn map into this runner. A different
+// session file (or a missing sidecar) leaves the in-memory map alone.
+func (r *Runner) loadTurnSidecar() {
+	path := r.sidecarPath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var sc turnSidecar
+	if err := json.Unmarshal(data, &sc); err != nil {
+		return
+	}
+	r.mu.Lock()
+	current := r.historyID
+	if sc.SessionFile != current {
+		r.mu.Unlock()
+		return
+	}
+	merged := map[string]turnRecord{}
+	order := make([]string, 0, len(r.turns)+len(sc.Turns))
+	for _, rec := range append(append([]turnRecord(nil), sc.Turns...), r.turns...) {
+		if rec.ID == "" {
+			continue
+		}
+		if _, seen := merged[rec.ID]; !seen {
+			order = append(order, rec.ID)
+		}
+		prev, seen := merged[rec.ID]
+		if !seen || (prev.EchoHash == "" && rec.EchoHash != "") {
+			merged[rec.ID] = rec
+		}
+	}
+	turns := make([]turnRecord, 0, len(order))
+	for _, id := range order {
+		turns = append(turns, merged[id])
+	}
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].PromptUserIndex < turns[j].PromptUserIndex })
+	if len(turns) > maxTurnRecords {
+		turns = turns[len(turns)-maxTurnRecords:]
+	}
+	r.turns = turns
+	r.mu.Unlock()
+}
+
+// persistTurns writes the turn map for other holders; it is best effort (a missing
+// sidecar only costs the ability to name old turns).
+func (r *Runner) persistTurns() {
+	path := r.sidecarPath()
+	if path == "" {
+		return
+	}
+	r.mu.Lock()
+	sc := turnSidecar{Version: 1, SessionFile: r.historyID, Turns: append([]turnRecord(nil), r.turns...)}
+	r.mu.Unlock()
+	data, err := json.Marshal(sc)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	_ = writeFileAtomic(path, data)
+}
+
+// echoFingerprint hashes a prompt so turn records stay small in every checkpoint.
+func echoFingerprint(text string) (string, int) {
+	if text == "" {
+		return "", 0
+	}
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:8]), len(text)
+}
+
 // turnTagFor derives the per-holder prefix of turn ids. Turn ids must not repeat
 // within one session across processes (resume, idle release, daemon restart), so a
 // fresh process never reuses "t1" from an earlier one.
 func turnTagFor(holderID string) string {
 	sum := sha256.Sum256([]byte(holderID))
-	return hex.EncodeToString(sum[:3])
+	return hex.EncodeToString(sum[:8])
 }
 
 // nextTurnIDLocked allocates a turn id; the caller holds r.mu.
@@ -1291,6 +1407,7 @@ func (r *Runner) openTurnForQueued(item queuedItem) {
 	r.awaitingStart = false
 	r.rememberTurnLocked(next.ID, next.PromptUserIndex, "")
 	r.mu.Unlock()
+	r.persistTurns()
 
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = next.ID
@@ -1468,12 +1585,15 @@ func (r *Runner) userMessage(msg *piMessage) {
 		// The first user message of a turn is its prompt, whatever its text:
 		// Pi expands prompt templates and skill commands before echoing them.
 		t.FirstUserSeen = true
-		t.Echo = text
+		hash, length := echoFingerprint(text)
+		t.EchoHash, t.EchoLen = hash, length
 		r.rememberTurnLocked(t.ID, t.PromptUserIndex, text)
 		clientMsgID := t.ClientMsgID
 		r.userItemSeq++
-		itemID := fmt.Sprintf("u%d", r.userItemSeq)
+		r.itemSeq++
+		itemID := fmt.Sprintf("u%d", r.itemSeq)
 		r.mu.Unlock()
+		r.persistTurns()
 		r.emit(func(m runtime.EventMeta) runtime.Event {
 			m.TurnID = turnID
 			return runtime.MessageEvent{EventMeta: m, ItemID: itemID, Role: runtime.RoleUser, Text: text, ClientMsgID: clientMsgID}
@@ -1487,7 +1607,8 @@ func (r *Runner) userMessage(msg *piMessage) {
 		r.steerTaken = r.steerTaken[1:]
 	}
 	r.userItemSeq++
-	itemID := fmt.Sprintf("u%d", r.userItemSeq)
+	r.itemSeq++
+	itemID := fmt.Sprintf("u%d", r.itemSeq)
 	r.mu.Unlock()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = turnID

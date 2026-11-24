@@ -253,6 +253,14 @@ func (r *Runner) expiryLoop() {
 		case <-r.readDone:
 			return
 		case <-ticker.C:
+			r.mu.Lock()
+			ready := r.handshakeDone
+			r.mu.Unlock()
+			if !ready {
+				// Cards that arrived before the handshake are announced at its end;
+				// expiring one now would close a card nobody saw.
+				continue
+			}
 			r.expireDialogs(r.host.Now())
 		}
 	}

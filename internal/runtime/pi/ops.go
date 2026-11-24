@@ -113,6 +113,20 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 
 	res := &runtime.SendResult{MessageID: msgID}
 	switch {
+	case out.Disposition == "started" && when == runtime.WhenSteer:
+		// Pi had already settled the run when the steer arrived, so it opened a new
+		// turn instead of injecting: report a started turn and let that turn claim the
+		// message, otherwise it stays pending forever.
+		res.Disposition = runtime.DispositionStarted
+		r.mu.Lock()
+		for i := range r.pending {
+			if r.pending[i].ID == msgID {
+				r.pending[i].When = runtime.WhenNowIfIdle
+				break
+			}
+		}
+		r.awaitingStart = true
+		r.mu.Unlock()
 	case out.Disposition == "handled":
 		// An extension command ran to completion without opening a turn: forget the
 		// registration so the session is idle again, and checkpoint that (otherwise
@@ -627,6 +641,17 @@ func (r *Runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 // running process: runtimeenv opens the copy on its own. Fork(zero TurnRef) copies
 // the whole session.
 //
+// Trade-off: because the copy is written here instead of running Pi, extensions do
+// not get `session_before_fork` for a Fork (they cannot veto it, and get no
+// notification). Running a second Pi was rejected: it can append to the parent
+// session file (thinking-level changes, extension hooks, a trailing newline fix)
+// and move the parent's leaf. Rewind still goes through Pi, so extensions do see
+// `session_before_fork` there.
+//
+// Known edge case: if an extension called `navigateTree` without generating a
+// summary, Pi's in-memory leaf can differ from the file's. Fork(latest) copies the
+// file's active branch, which may then be a branch Pi had already left.
+//
 // Shared semantics: Fork(at) contains turn at and everything before it. Pi's files
 // cut a branch before a user message, so the target is the *next* turn's prompt
 // entry; when at is the last turn the whole branch is the answer. A running turn
@@ -654,14 +679,18 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	r.mu.Unlock()
 
 	cutIndex := -1 // index among all user messages
+	cutBeforePrompt := false
 	if latest {
 		if running != "" {
-			// Copy everything before the running turn rather than a half turn.
+			// Copy everything the branch holds before the running turn: cutting at
+			// the next turn start would include the half turn being written.
 			idx, ok := r.turnPromptIndex(running)
 			if !ok {
-				return runtime.SessionRef{}, fmt.Errorf("pi: cannot place the running turn: %w", runtime.ErrNotFound)
+				// The prompt is not in the file yet: nothing of this turn exists.
+				idx = len(userMessagesOf(branch))
 			}
 			cutIndex = idx
+			cutBeforePrompt = true
 		}
 	} else {
 		if running != "" && at.TurnID == running {
@@ -676,13 +705,29 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 
 	cutEntry := ""
 	clone := cutIndex < 0
-	if !clone {
-		next, ok := nextTurnStart(turns, cutIndex)
-		if !ok {
-			// The cut is after the last turn: the whole branch is the answer.
+	if cutBeforePrompt {
+		users := userMessagesOf(branch)
+		if cutIndex >= len(users) {
+			// Nothing of the running turn is on disk; the whole branch is the copy.
 			clone = true
 		} else {
+			cutEntry = users[cutIndex].ID
+		}
+	} else if !clone {
+		// A recorded turn knows exactly where the next turn begins (a steer that Pi
+		// delivered after the final answer belongs to the same turn, which the file
+		// alone cannot tell). Only unrecorded turns fall back to the structure.
+		if next, ok := r.nextRecordedTurnIndex(cutIndex); ok {
+			users := userMessagesOf(branch)
+			if next >= len(users) {
+				return runtime.SessionRef{}, fmt.Errorf("pi: no user message for the next turn: %w", runtime.ErrNotFound)
+			}
+			cutEntry = users[next].ID
+		} else if next, ok := nextTurnStart(turns, cutIndex); ok {
 			cutEntry = next.EntryID
+		} else {
+			// The cut is after the last turn: the whole branch is the answer.
+			clone = true
 		}
 	}
 	file := r.historyFile()
@@ -695,6 +740,20 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	}
 	r.checkpoint()
 	return runtime.SessionRef{Agent: runtime.KindPi, NativeID: newID}, nil
+}
+
+// nextRecordedTurnIndex returns the prompt index of the recorded turn that follows
+// the given one, when this process (or the session's sidecar) knows it.
+func (r *Runner) nextRecordedTurnIndex(userIndex int) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	best := -1
+	for _, rec := range r.turns {
+		if rec.PromptUserIndex > userIndex && (best < 0 || rec.PromptUserIndex < best) {
+			best = rec.PromptUserIndex
+		}
+	}
+	return best, best >= 0
 }
 
 // nextTurnStart finds the first turn start after the given user-message index.
@@ -750,18 +809,28 @@ func (r *Runner) resolveTurnIndexWithBranch(ctx context.Context, at runtime.Turn
 			}
 		}
 		r.mu.Unlock()
-		if !found {
-			return 0, fmt.Errorf("pi: turn %q is unknown: %w", at.TurnID, runtime.ErrNotFound)
+		mismatch := false
+		switch {
+		case !found:
+			mismatch = true
+		case rec.PromptUserIndex < 0 || rec.PromptUserIndex >= len(texts):
+			mismatch = true
+		default:
+			// The record was taken when the turn ran; a mismatch means the branch
+			// moved under it (rewind in another process, edited session).
+			if rec.EchoHash != "" {
+				hash, _ := echoFingerprint(texts[rec.PromptUserIndex])
+				mismatch = hash != rec.EchoHash
+			}
 		}
-		if rec.PromptUserIndex < 0 || rec.PromptUserIndex >= len(texts) {
-			return 0, fmt.Errorf("pi: turn %q is not on the active branch: %w", at.TurnID, runtime.ErrNotFound)
+		if !mismatch {
+			return rec.PromptUserIndex, nil
 		}
-		// The record was taken when the turn ran; a mismatch means the branch moved
-		// under it (rewind in another process, edited session) - do not guess.
-		if rec.Echo != "" && strings.TrimSpace(texts[rec.PromptUserIndex]) != strings.TrimSpace(rec.Echo) {
-			return 0, fmt.Errorf("pi: turn %q no longer matches its branch entry: %w", at.TurnID, runtime.ErrNotFound)
+		// An unknown or stale TurnID is fine when the caller also names the turn:
+		// runtimeenv always sends the original prompt with it. Without one, refuse.
+		if at.Anchor == "" && strings.TrimSpace(at.Prompt) == "" {
+			return 0, fmt.Errorf("pi: turn %q is not resolvable on this branch: %w", at.TurnID, runtime.ErrNotFound)
 		}
-		return rec.PromptUserIndex, nil
 	}
 	if strings.TrimSpace(at.Prompt) != "" {
 		want := strings.TrimSpace(at.Prompt)
@@ -893,17 +962,8 @@ func (r *Runner) forkInProcess(ctx context.Context, entryID string, cutIndex int
 	// frameMu is already held here, so emit the checkpoint directly.
 	r.emitCheckpoint()
 	r.frameMu.Unlock()
+	r.persistTurns()
 	return ref, nil
-}
-
-func (r *Runner) forkName() string {
-	r.mu.Lock()
-	name := r.title
-	r.mu.Unlock()
-	if name == "" {
-		name = "forked session"
-	}
-	return name
 }
 
 func (r *Runner) BackgroundTasks(ctx context.Context) ([]runtime.BackgroundTask, error) {

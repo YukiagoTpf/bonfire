@@ -582,7 +582,12 @@ func branchTurns(branch []sessionEntry) []turnStart {
 			continue
 		}
 		if msg.Role == "user" {
-			startsTurn := lastRole == "" || (lastRole == "assistant" && lastStop != "toolUse")
+			// A prompt follows a finished assistant turn, a tool result (the run may
+			// have ended inside the tool) or starts the session. Consecutive user
+			// messages are a steer and belong to the running turn.
+			startsTurn := lastRole == "" ||
+				(lastRole == "assistant" && lastStop != "toolUse") ||
+				lastRole == "toolResult" || lastRole == "bashExecution"
 			if startsTurn {
 				out = append(out, turnStart{EntryID: e.ID, UserIndex: userIndex, Text: msg.text()})
 			}
@@ -632,7 +637,7 @@ func writeForkFile(parentFile, cutEntryID string, clone bool) (string, string, e
 	if err != nil {
 		return "", "", err
 	}
-	branch := activeBranch(raw.entries)
+	branch := activeBranchMeta(raw.entries)
 
 	keep := branch
 	if !clone && cutEntryID != "" {
@@ -673,6 +678,11 @@ func writeForkFile(parentFile, cutEntryID string, clone bool) (string, string, e
 		return "", "", err
 	}
 
+	body, err := branchedEntries(keep, raw.byID)
+	if err != nil {
+		return "", "", err
+	}
+
 	// Keep Pi's file naming: "<ISO timestamp>_<session id>.jsonl".
 	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(now.Format("2006-01-02T15:04:05.000Z"))
 	newPath := filepath.Join(filepath.Dir(parentFile), stamp+"_"+newID+".jsonl")
@@ -680,25 +690,157 @@ func writeForkFile(parentFile, cutEntryID string, clone bool) (string, string, e
 	var buf bytes.Buffer
 	buf.Write(headerLine)
 	buf.WriteByte('\n')
-	for _, e := range keep {
-		line, ok := raw.byID[e.ID]
-		if !ok {
-			continue
-		}
+	for _, line := range body {
 		buf.Write(line)
-		if len(line) == 0 || line[len(line)-1] != '\n' {
-			buf.WriteByte('\n')
-		}
+		buf.WriteByte('\n')
 	}
-	if err := writeFileExclusive(newPath, buf.Bytes()); err != nil {
+	if err := writeFileAtomic(newPath, buf.Bytes()); err != nil {
 		return "", "", fmt.Errorf("pi: write forked session: %w", err)
 	}
 	return newPath, newID, nil
 }
 
+// branchedEntries rewrites the kept branch the way Pi's createBranchedSession
+// does: labels are pulled out of the chain (their ids remembered so
+// firstKeptEntryId still resolves), every entry's parentId is re-based on the
+// previous kept entry, and labels whose target survived are appended at the end.
+func branchedEntries(keep []entryMeta, byID map[string][]byte) ([][]byte, error) {
+	var out [][]byte
+	labelReplacement := map[string]string{}
+	var pendingLabels []string
+	inPath := map[string]bool{}
+	var labelsToWrite [][]byte
+	parentID := ""
+
+	for _, meta := range keep {
+		line, ok := byID[meta.ID]
+		if !ok {
+			continue
+		}
+		var entry map[string]any
+		if err := json.Unmarshal(line, &entry); err != nil {
+			return nil, fmt.Errorf("pi: decode entry %q: %w", meta.ID, err)
+		}
+		if typ, _ := entry["type"].(string); typ == "label" {
+			pendingLabels = append(pendingLabels, meta.ID)
+			if target, _ := entry["targetId"].(string); target != "" {
+				labelsToWrite = append(labelsToWrite, line)
+			}
+			continue
+		}
+		for _, labelID := range pendingLabels {
+			labelReplacement[labelID] = meta.ID
+		}
+		pendingLabels = nil
+
+		nativeParent, _ := entry["parentId"].(string)
+		_ = nativeParent
+		entry["parentId"] = nil
+		if parentID != "" {
+			entry["parentId"] = parentID
+		}
+		if kept, ok := entry["firstKeptEntryId"].(string); ok && kept != meta.ID {
+			if replacement, ok := labelReplacement[kept]; ok {
+				entry["firstKeptEntryId"] = replacement
+			}
+		}
+		rebuilt, err := json.Marshal(entry)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rebuilt)
+		inPath[meta.ID] = true
+		parentID = meta.ID
+	}
+
+	// Re-attach the labels whose target made it into the branch.
+	for _, line := range labelsToWrite {
+		var entry map[string]any
+		if err := json.Unmarshal(line, &entry); err != nil {
+			continue
+		}
+		target, _ := entry["targetId"].(string)
+		if !inPath[target] {
+			continue
+		}
+		id, err := newSessionID()
+		if err != nil {
+			return nil, err
+		}
+		short := strings.ReplaceAll(id, "-", "")[:8]
+		labelEntry := map[string]any{
+			"type":      "label",
+			"id":        short,
+			"parentId":  nil,
+			"timestamp": entry["timestamp"],
+			"targetId":  target,
+			"label":     entry["label"],
+		}
+		if parentID != "" {
+			labelEntry["parentId"] = parentID
+		}
+		if entry["labelTimestamp"] != nil {
+			labelEntry["timestamp"] = entry["labelTimestamp"]
+		}
+		rebuilt, err := json.Marshal(labelEntry)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rebuilt)
+		parentID = short
+		inPath[short] = true
+	}
+	return out, nil
+}
+
+// activeBranchMeta is activeBranch over the lenient entry shape.
+func activeBranchMeta(entries []entryMeta) []entryMeta {
+	if len(entries) == 0 {
+		return nil
+	}
+	byID := make(map[string]entryMeta, len(entries))
+	for _, e := range entries {
+		if e.ID != "" {
+			byID[e.ID] = e
+		}
+	}
+	if len(byID) == 0 {
+		return entries
+	}
+	leaf := entries[len(entries)-1]
+	chain := map[string]bool{}
+	for id := leaf.ID; id != ""; {
+		if chain[id] {
+			break
+		}
+		chain[id] = true
+		next, ok := byID[id]
+		if !ok {
+			break
+		}
+		id = next.ParentID
+	}
+	out := make([]entryMeta, 0, len(chain))
+	for _, e := range entries {
+		if chain[e.ID] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// entryMeta is the minimum a fork needs from an entry. Everything else is copied
+// verbatim, so an entry with a field Go cannot model (a fractional tokensBefore,
+// a new entry type) never breaks the chain.
+type entryMeta struct {
+	Type     string
+	ID       string
+	ParentID string
+}
+
 // sessionLines holds the raw JSON lines of one session file.
 type sessionLines struct {
-	entries []sessionEntry
+	entries []entryMeta
 	byID    map[string][]byte
 }
 
@@ -723,13 +865,17 @@ func readSessionLines(path string) (*sessionLines, error) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var e sessionEntry
-		if err := json.Unmarshal(line, &e); err != nil {
+		var probe struct {
+			Type     string `json:"type"`
+			ID       string `json:"id"`
+			ParentID string `json:"parentId"`
+		}
+		if err := json.Unmarshal(line, &probe); err != nil {
 			continue
 		}
-		out.entries = append(out.entries, e)
-		if e.ID != "" {
-			out.byID[e.ID] = append([]byte(nil), line...)
+		out.entries = append(out.entries, entryMeta{Type: probe.Type, ID: probe.ID, ParentID: probe.ParentID})
+		if probe.ID != "" {
+			out.byID[probe.ID] = append([]byte(nil), line...)
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -749,15 +895,34 @@ func newSessionID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// writeFileExclusive creates path; an existing file is never overwritten.
-func writeFileExclusive(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+// writeFileAtomic writes data through a temp file in the same directory, fsyncs it
+// and renames it into place; a failure removes the temp file.
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".pi-fork-*")
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
+	tmpName := tmp.Name()
+	defer func() {
+		if tmpName != "" {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
 		return err
 	}
-	return f.Close()
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	tmpName = ""
+	return nil
 }

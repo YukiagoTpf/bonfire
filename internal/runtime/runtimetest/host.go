@@ -24,6 +24,13 @@ type SpawnCall struct {
 	HolderID   string
 }
 
+// ExecCall records one Host.Exec invocation for assertions.
+type ExecCall struct {
+	Spec      runtime.LaunchSpec
+	MergedEnv map[string]string
+	Stream    *ReplayExecStream // non-nil when backed by ReplayExecStream
+}
+
 type storedBlob struct {
 	mime string
 	data []byte
@@ -41,11 +48,14 @@ type FakeHost struct {
 	sessBlobs  map[string]storedBlob // sessionID + "/" + blobID -> data
 	spawns     []SpawnCall
 	runOnces   []runtime.LaunchSpec
+	execs      []ExecCall
+	execQueue  []*ReplayExecStream
 	now        time.Time
 	holderSeq  int
 
 	OnSpawn   func(ctx context.Context, sessionKey string, spec runtime.LaunchSpec) (runtime.SpawnResult, error)
 	OnRunOnce func(ctx context.Context, spec runtime.LaunchSpec) (stdout, stderr []byte, exitCode int, err error)
+	OnExec    func(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error)
 }
 
 // NewFakeHost creates a FakeHost backed by t.TempDir() and pre-seeded with dirty
@@ -175,6 +185,67 @@ func (h *FakeHost) RunOnce(ctx context.Context, spec runtime.LaunchSpec) ([]byte
 	return nil, nil, 0, nil
 }
 
+// QueueExec creates a ReplayExecStream from recording entries and enqueues it
+// for the next Host.Exec call (when OnExec is nil). Callers can configure
+// SetStrict / SetCanonicalize on the returned stream.
+func (h *FakeHost) QueueExec(entries ...RecordingEntry) *ReplayExecStream {
+	s := NewReplayExecStream(entries...)
+	h.QueueExecStream(s)
+	return s
+}
+
+// QueueExecStream enqueues a prepared ReplayExecStream for the next Host.Exec call.
+func (h *FakeHost) QueueExecStream(s *ReplayExecStream) {
+	h.mu.Lock()
+	h.execQueue = append(h.execQueue, s)
+	h.mu.Unlock()
+}
+
+// Exec records the call, applies runtime.SanitizeEnv, and returns either OnExec's
+// result or the next stream queued via QueueExec / QueueExecStream.
+func (h *FakeHost) Exec(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	merged := runtime.SanitizeEnv(h.ambientEnv, spec.Env)
+	fn := h.OnExec
+	var queued *ReplayExecStream
+	if fn == nil && len(h.execQueue) > 0 {
+		queued = h.execQueue[0]
+		h.execQueue = h.execQueue[1:]
+	}
+	h.mu.Unlock()
+
+	var stream runtime.ExecStream
+	var err error
+	if fn != nil {
+		stream, err = fn(ctx, spec)
+	} else if queued != nil {
+		stream = queued
+	} else {
+		err = errors.New("runtimetest: no Exec handler or recording queued")
+	}
+	if err != nil {
+		h.mu.Lock()
+		h.execs = append(h.execs, ExecCall{Spec: spec, MergedEnv: merged})
+		h.mu.Unlock()
+		return nil, err
+	}
+	rs, _ := stream.(*ReplayExecStream)
+	if rs != nil {
+		rs.bindContext(ctx)
+	}
+	h.mu.Lock()
+	h.execs = append(h.execs, ExecCall{
+		Spec:      spec,
+		MergedEnv: merged,
+		Stream:    rs,
+	})
+	h.mu.Unlock()
+	return stream, nil
+}
+
 // LookupBinary resolves a binary from the configured map.
 func (h *FakeHost) LookupBinary(name string) (string, error) {
 	h.mu.Lock()
@@ -268,6 +339,32 @@ func (h *FakeHost) RunOnceCount() int {
 	return len(h.runOnces)
 }
 
+// ExecCount returns the number of Exec calls recorded so far.
+func (h *FakeHost) ExecCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.execs)
+}
+
+// ExecCalls returns a copy of all recorded Exec calls.
+func (h *FakeHost) ExecCalls() []ExecCall {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]ExecCall, len(h.execs))
+	copy(out, h.execs)
+	return out
+}
+
+// LastExec returns the most recent ExecCall, if any.
+func (h *FakeHost) LastExec() (ExecCall, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.execs) == 0 {
+		return ExecCall{}, false
+	}
+	return h.execs[len(h.execs)-1], true
+}
+
 // LastSpawn returns the most recent SpawnCall, if any.
 func (h *FakeHost) LastSpawn() (SpawnCall, bool) {
 	h.mu.Lock()
@@ -278,10 +375,11 @@ func (h *FakeHost) LastSpawn() (SpawnCall, bool) {
 	return h.spawns[len(h.spawns)-1], true
 }
 
-// ResetCalls clears recorded Spawn and RunOnce histories.
+// ResetCalls clears recorded Spawn, RunOnce, and Exec histories.
 func (h *FakeHost) ResetCalls() {
 	h.mu.Lock()
 	h.spawns = nil
 	h.runOnces = nil
+	h.execs = nil
 	h.mu.Unlock()
 }

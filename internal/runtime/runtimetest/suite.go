@@ -1,7 +1,9 @@
 package runtimetest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -177,6 +179,9 @@ func (c *SuiteConfig) openScenario(t *testing.T, ctx context.Context, sc Scenari
 	}
 	t.Cleanup(func() {
 		_ = tr.Detach()
+		if calls := tr.AckCalls(); len(calls) > 0 {
+			t.Errorf("adapter called Transport.Ack(%v); Ack is owned exclusively by RuntimeEnv after persisting RunnerState (H4)", calls)
+		}
 		if errs := tr.StrictErrors(); len(errs) > 0 {
 			for _, e := range errs {
 				t.Errorf("strict replay violation: %v", e)
@@ -279,7 +284,7 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if cfg.BasicTurn == nil {
 			t.Fatal("SuiteConfig.BasicTurn is required")
 		}
-		_, _, _, r := cfg.openScenario(t, ctx, cfg.BasicTurn(t))
+		_, _, tr, r := cfg.openScenario(t, ctx, cfg.BasicTurn(t))
 		res, err := r.Send(ctx, runtime.TurnInput{Text: "hello", When: runtime.WhenNowIfIdle, ClientMsgID: "msg-1"})
 		if err != nil {
 			t.Fatalf("Send(WhenNowIfIdle): %v", err)
@@ -297,7 +302,16 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			_, ok := ev.(runtime.TurnEndedEvent)
 			return ok
 		})
+		// A CheckpointEvent covering the frame(s) through TurnEndedEvent must follow.
+		targetSeq := tr.LastSeq()
+		cpEvs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			cp, ok := ev.(runtime.CheckpointEvent)
+			return ok && cp.State.LastSeq >= targetSeq
+		})
+		evs = append(evs, cpEvs...)
 		assertMonotonicSeq(t, evs, 0)
+		assertTurnPairing(t, evs)
+		assertCheckpointsCover(t, evs, targetSeq)
 
 		var sawStart, sawMsg, sawEnd bool
 		for _, ev := range evs {
@@ -710,6 +724,33 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			_, err := r.SideQuestion(ctx, runtime.SideQuestionReq{Question: "btw?"})
 			return err
 		})
+
+		// Pitfall #7: WhenSteer / WhenAfterTurn called while IDLE must return
+		// DispositionNotThisTurn and write nothing to Transport.
+		if caps.Steer {
+			tr.ResetWrites()
+			res, err := r.Send(ctx, runtime.TurnInput{Text: "idle steer", When: runtime.WhenSteer})
+			if err != nil {
+				t.Errorf("Send(WhenSteer) while idle: unexpected err = %v (want nil + DispositionNotThisTurn)", err)
+			} else if res == nil || res.Disposition != runtime.DispositionNotThisTurn {
+				t.Errorf("Send(WhenSteer) while idle: res = %+v, want DispositionNotThisTurn", res)
+			}
+			if ws := tr.Writes(); len(ws) != 0 {
+				t.Errorf("Send(WhenSteer) while idle wrote %d frames to transport: %q", len(ws), tr.WriteLines())
+			}
+		}
+		if caps.QueueAfterTurn {
+			tr.ResetWrites()
+			res, err := r.Send(ctx, runtime.TurnInput{Text: "idle after_turn", When: runtime.WhenAfterTurn})
+			if err != nil {
+				t.Errorf("Send(WhenAfterTurn) while idle: unexpected err = %v (want nil + DispositionNotThisTurn)", err)
+			} else if res == nil || res.Disposition != runtime.DispositionNotThisTurn {
+				t.Errorf("Send(WhenAfterTurn) while idle: res = %+v, want DispositionNotThisTurn", res)
+			}
+			if ws := tr.Writes(); len(ws) != 0 {
+				t.Errorf("Send(WhenAfterTurn) while idle wrote %d frames to transport: %q", len(ws), tr.WriteLines())
+			}
+		}
 	})
 
 	t.Run("08_UnknownFramesAndNoiseTable", func(t *testing.T) {
@@ -771,12 +812,13 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if cfg.CrashSettlement == nil {
 			t.Fatal("SuiteConfig.CrashSettlement is required")
 		}
-		_, _, _, r := cfg.openScenario(t, ctx, cfg.CrashSettlement(t))
+		_, _, trCrash, r := cfg.openScenario(t, ctx, cfg.CrashSettlement(t))
 		evs := DrainAll(t, ctx, r.Events())
 		if len(evs) == 0 {
 			t.Fatalf("CrashSettlement emitted no events")
 		}
 		assertMonotonicSeq(t, evs, 0)
+		assertCheckpointsCover(t, evs[:len(evs)-1], trCrash.LastSeq())
 
 		openTools := map[string]bool{}
 		openIxs := map[string]bool{}
@@ -838,6 +880,59 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		} else if ad.Caps().CustomDialog {
 			t.Errorf("adapter declares Caps.CustomDialog=true; provide SuiteConfig.TurnIndependentInteraction")
 		}
+
+		// Pitfall #9 & A1: when Transport.Frames() closes WITHOUT StreamExit
+		// (e.g. daemon shutdown called Detach or holder pipe dropped),
+		// SessionClosedEvent{Reason: CloseDetached} MUST be the final event before
+		// Events() closes, with NO synthetic turn/tool/interaction failure events.
+		idleScFn := cfg.IdleForCapsGuard
+		if idleScFn == nil {
+			idleScFn = cfg.BasicTurn
+		}
+		_, _, trClose, rClose := cfg.openScenario(t, ctx, idleScFn(t))
+		if err := trClose.Detach(); err != nil {
+			t.Fatalf("Detach without StreamExit: %v", err)
+		}
+		evsClose := DrainAll(t, ctx, rClose.Events())
+		if len(evsClose) == 0 {
+			t.Fatalf("Events() closed after Frames() closed without StreamExit, without emitting SessionClosedEvent")
+		}
+		assertMonotonicSeq(t, evsClose, 0)
+		closedEv, ok := evsClose[len(evsClose)-1].(runtime.SessionClosedEvent)
+		if !ok {
+			t.Fatalf("final event when Frames() closed without StreamExit was %T, want SessionClosedEvent", evsClose[len(evsClose)-1])
+		}
+		if closedEv.Reason != runtime.CloseDetached {
+			t.Errorf("Detach without StreamExit emitted SessionClosedEvent.Reason = %q, want %q", closedEv.Reason, runtime.CloseDetached)
+		}
+
+		if cfg.BusyDelivery != nil {
+			_, _, trBusy, rBusy := cfg.openScenario(t, ctx, cfg.BusyDelivery(t))
+			if _, err := rBusy.Send(ctx, runtime.TurnInput{Text: "detach mid-turn", When: runtime.WhenNowIfIdle}); err != nil {
+				t.Fatalf("BusyDelivery Send: %v", err)
+			}
+			CollectUntil(t, ctx, rBusy.Events(), func(ev runtime.Event) bool {
+				_, ok := ev.(runtime.TurnStartedEvent)
+				return ok
+			})
+			if err := trBusy.Detach(); err != nil {
+				t.Fatalf("Detach mid-turn: %v", err)
+			}
+			rem := DrainAll(t, ctx, rBusy.Events())
+			if len(rem) == 0 {
+				t.Fatalf("mid-turn Detach closed Events() without SessionClosedEvent")
+			}
+			for _, ev := range rem {
+				switch ev.(type) {
+				case runtime.TurnEndedEvent, runtime.ToolCompletedEvent, runtime.InteractionClosedEvent:
+					t.Errorf("mid-turn Detach without StreamExit emitted synthetic settlement %T; agent may still be running in holder", ev)
+				}
+			}
+			lastBusy, ok := rem[len(rem)-1].(runtime.SessionClosedEvent)
+			if !ok || lastBusy.Reason != runtime.CloseDetached {
+				t.Fatalf("mid-turn Detach final event = %#v, want SessionClosedEvent{Reason: %q}", rem[len(rem)-1], runtime.CloseDetached)
+			}
+		}
 	})
 
 	t.Run("10_DaemonRestartAttach", func(t *testing.T) {
@@ -847,34 +942,133 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Fatal("SuiteConfig.DaemonRestartAttach is required")
 		}
 
-		// Run the same scenario twice:
-		//   1. baseline: ResumeFrom(state.LastSeq) (no replayed <= LastSeq frames)
-		//   2. overlap:  ResumeFrom(min(AckedSeq, state.LastSeq-1)) (simulates crash
-		//      between persisting RunnerState and calling Ack, so holder replays <= LastSeq)
-		// Comparing both post-Attach event streams catches any duplicate emission without
-		// false-positives on legitimate repeated delta text (such as "\n" or " the").
-		runAttach := func(replayBeforeLast bool) []runtime.Event {
+		// Stage PushSecondHalf frames once so we can verify:
+		//   1. Every frame produces a covering CheckpointEvent.
+		//   2. Attaching from ANY intermediate CheckpointEvent (even after later
+		//      frames have been pushed into the transport and buffered in Events(),
+		//      and both with exact ResumeFrom(LastSeq) and pre-Ack replay
+		//      ResumeFrom(LastSeq-1)) produces the exact same semantic events as an
+		//      uninterrupted run.
+		//   3. Mid-line frame splitting + CheckpointEvent Attach loses/duplicates 0 events.
+		//   4. Pending interactions survive Detach -> Attach and accept Respond.
+		ascProbe := cfg.DaemonRestartAttach(t)
+		var staged []runtime.Frame
+		if ascProbe.PushSecondHalf != nil {
+			staging := NewManualTransport()
+			ascProbe.PushSecondHalf(staging)
+			staged = staging.snapshotFrames()
+			_ = staging.Detach()
+		}
+
+		// Step 1: uninterrupted reference run, verifying per-frame checkpoint coverage.
+		var uninterrupted []runtime.Event
+		turnEndCut := len(staged)
+		{
 			asc := cfg.DaemonRestartAttach(t)
-			ad, host, tr1, r1 := cfg.openScenario(t, ctx, asc.Scenario)
+			_, _, tr0, r0 := cfg.openScenario(t, ctx, asc.Scenario)
 			if asc.TriggerStart != nil {
-				if err := asc.TriggerStart(ctx, r1); err != nil {
+				if err := asc.TriggerStart(ctx, r0); err != nil {
 					t.Fatalf("TriggerStart: %v", err)
 				}
 			} else {
-				if _, err := r1.Send(ctx, runtime.TurnInput{Text: "before restart", When: runtime.WhenNowIfIdle}); err != nil {
+				if _, err := r0.Send(ctx, runtime.TurnInput{Text: "before restart", When: runtime.WhenNowIfIdle}); err != nil {
+					t.Fatalf("Send: %v", err)
+				}
+			}
+			firstEvs := CollectUntil(t, ctx, r0.Events(), asc.ReadyToDetach)
+			initTarget := tr0.LastSeq()
+			cpInitEvs := CollectUntil(t, ctx, r0.Events(), func(ev runtime.Event) bool {
+				cp, ok := ev.(runtime.CheckpointEvent)
+				return ok && cp.State.LastSeq >= initTarget
+			})
+			fullEvs := append(firstEvs, cpInitEvs...)
+			sawTurnEnd := false
+			for i, f := range staged {
+				seq := pushStagedFrame(tr0, f)
+				frameEvs := CollectUntil(t, ctx, r0.Events(), func(ev runtime.Event) bool {
+					cp, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp.State.LastSeq >= seq
+				})
+				for _, ev := range frameEvs {
+					if _, ok := ev.(runtime.TurnEndedEvent); ok && !sawTurnEnd {
+						sawTurnEnd = true
+						turnEndCut = i
+					}
+				}
+				fullEvs = append(fullEvs, frameEvs...)
+			}
+			if !sawTurnEnd {
+				rest := CollectUntil(t, ctx, r0.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.TurnEndedEvent)
+					return ok
+				})
+				fullEvs = append(fullEvs, rest...)
+			}
+			assertMonotonicSeq(t, fullEvs, 0)
+			assertTurnPairing(t, fullEvs)
+			assertCheckpointsCover(t, fullEvs, tr0.LastSeq())
+			uninterrupted = normalizeSemanticEvents(fullEvs)
+		}
+
+		// Step 2: Attach from multiple intermediate checkpoints (cut = 0 right after
+		// ReadyToDetach, plus intermediate staged frames before TurnEndedEvent),
+		// pushing remaining frames BEFORE Detach so r1's buffered Events() races
+		// ahead of the consumed CheckpointEvent (reproducing the buffered-channel bug).
+		cuts := []int{0}
+		if turnEndCut > 0 {
+			for i := 1; i <= turnEndCut && len(cuts) < 4; i++ {
+				cuts = append(cuts, i)
+			}
+		}
+
+		runFromCheckpoint := func(t *testing.T, cut int, replayBeforeLast bool) {
+			t.Helper()
+			subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
+			defer subCancel()
+
+			asc := cfg.DaemonRestartAttach(t)
+			ad, host, tr1, r1 := cfg.openScenario(t, subCtx, asc.Scenario)
+			if asc.TriggerStart != nil {
+				if err := asc.TriggerStart(subCtx, r1); err != nil {
+					t.Fatalf("TriggerStart: %v", err)
+				}
+			} else {
+				if _, err := r1.Send(subCtx, runtime.TurnInput{Text: "before restart", When: runtime.WhenNowIfIdle}); err != nil {
 					t.Fatalf("Send: %v", err)
 				}
 			}
 
-			firstHalf := CollectUntil(t, ctx, r1.Events(), asc.ReadyToDetach)
-			seqAfterFirst := assertMonotonicSeq(t, firstHalf, 0)
-			state := r1.State()
-			if state.HolderID == "" {
-				t.Fatalf("RunnerState.HolderID is empty before Detach")
+			beforeCP := CollectUntil(t, subCtx, r1.Events(), asc.ReadyToDetach)
+			initTarget := tr1.LastSeq()
+			cpEvs := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+				cp, ok := ev.(runtime.CheckpointEvent)
+				return ok && cp.State.LastSeq >= initTarget
+			})
+			beforeCP = append(beforeCP, cpEvs...)
+			for i := 0; i < cut && i < len(staged); i++ {
+				seq := pushStagedFrame(tr1, staged[i])
+				evBatch := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+					cp, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp.State.LastSeq >= seq
+				})
+				beforeCP = append(beforeCP, evBatch...)
 			}
-			if state.LastSeq == 0 {
-				t.Fatalf("RunnerState.LastSeq is 0 before Detach")
+			seqAtCP := assertMonotonicSeq(t, beforeCP, 0)
+			cp := beforeCP[len(beforeCP)-1].(runtime.CheckpointEvent)
+			if cp.State.HolderID == "" {
+				t.Fatalf("CheckpointEvent.State.HolderID is empty before Detach")
 			}
+			if cp.State.LastSeq == 0 {
+				t.Fatalf("CheckpointEvent.State.LastSeq is 0 before Detach")
+			}
+
+			// Push remaining frames into tr1 BEFORE Detach without reading them from
+			// r1.Events(), so r1's readLoop can advance ahead into its 256-event buffer.
+			// Attaching from cp.State MUST NOT lose those unread buffered events.
+			for _, f := range staged[cut:] {
+				pushStagedFrame(tr1, f)
+			}
+			time.Sleep(2 * time.Millisecond)
 
 			if err := tr1.Detach(); err != nil {
 				t.Fatalf("Detach: %v", err)
@@ -886,35 +1080,257 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				t.Fatalf("ReplayTransport.Detached() = false after Detach")
 			}
 
-			resumeSeq := state.LastSeq
-			if replayBeforeLast {
-				resumeSeq = tr1.AckedSeq()
-				if resumeSeq >= state.LastSeq && state.LastSeq > 0 {
-					resumeSeq = state.LastSeq - 1
-				}
+			resumeSeq := cp.State.LastSeq
+			if replayBeforeLast && resumeSeq > 0 {
+				resumeSeq--
 			}
 			tr2 := tr1.ResumeFrom(resumeSeq)
-			t.Cleanup(func() { _ = tr2.Detach() })
-			r2, err := ad.Attach(ctx, host, tr2, state)
+			t.Cleanup(func() {
+				_ = tr2.Detach()
+				if calls := tr2.AckCalls(); len(calls) > 0 {
+					t.Errorf("adapter called Transport.Ack(%v) after Attach; Ack is owned exclusively by RuntimeEnv (H4)", calls)
+				}
+			})
+			r2, err := ad.Attach(subCtx, host, tr2, cp.State)
 			if err != nil {
 				t.Fatalf("Adapter.Attach: %v", err)
 			}
-			if asc.PushSecondHalf != nil {
-				asc.PushSecondHalf(tr2)
-			}
-			secondHalf := CollectUntil(t, ctx, r2.Events(), func(ev runtime.Event) bool {
+			afterAttach := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
 				_, ok := ev.(runtime.TurnEndedEvent)
 				return ok
 			})
-			assertMonotonicSeq(t, secondHalf, seqAfterFirst)
-			return secondHalf
+			finalSeq := tr2.LastSeq()
+			afterCP := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+				cp2, ok := ev.(runtime.CheckpointEvent)
+				return ok && cp2.State.LastSeq >= finalSeq
+			})
+			afterAttach = append(afterAttach, afterCP...)
+			assertMonotonicSeq(t, afterAttach, seqAtCP)
+			assertCheckpointsCover(t, afterAttach, finalSeq)
+
+			combined := normalizeSemanticEvents(append(append([]runtime.Event(nil), beforeCP...), afterAttach...))
+			if !reflect.DeepEqual(combined, uninterrupted) {
+				t.Fatalf("Attach at checkpoint cut=%d (replay=%v) diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", cut, replayBeforeLast, combined, uninterrupted)
+			}
 		}
 
-		baseline := normalizeEventTimes(runAttach(false))
-		replayed := normalizeEventTimes(runAttach(true))
-		if !reflect.DeepEqual(replayed, baseline) {
-			t.Fatalf("Attach with replayed frames (Seq <= state.LastSeq) diverged from baseline:\nreplayed: %#v\nbaseline: %#v", replayed, baseline)
+		for _, cut := range cuts {
+			t.Run(fmt.Sprintf("checkpoint_cut_%d", cut), func(t *testing.T) {
+				runFromCheckpoint(t, cut, false)
+				runFromCheckpoint(t, cut, true)
+			})
 		}
+
+		// Step 3: Mid-line frame split test (Pitfall #2 + A1): split a second-half
+		// JSON line across two frames right in the middle, wait for CheckpointEvent
+		// covering the half-line frame on Events(), Detach, Attach from that
+		// CheckpointEvent.State, and deliver the chunked second half.
+		t.Run("mid_line_split", func(t *testing.T) {
+			subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
+			defer subCancel()
+
+			splitIdx := -1
+			for i, f := range staged {
+				if f.Stream == runtime.StreamStdout && len(f.Data) >= 2 {
+					splitIdx = i
+					break
+				}
+			}
+			if splitIdx < 0 {
+				t.Skip("PushSecondHalf emitted no splittable stdout frame")
+			}
+
+			runMidLine := func(replayHalf bool) []runtime.Event {
+				asc := cfg.DaemonRestartAttach(t)
+				ad, host, tr1, r1 := cfg.openScenario(t, subCtx, asc.Scenario)
+				if asc.TriggerStart != nil {
+					if err := asc.TriggerStart(subCtx, r1); err != nil {
+						t.Fatalf("TriggerStart: %v", err)
+					}
+				} else {
+					if _, err := r1.Send(subCtx, runtime.TurnInput{Text: "before restart", When: runtime.WhenNowIfIdle}); err != nil {
+						t.Fatalf("Send: %v", err)
+					}
+				}
+				beforeCP := CollectUntil(t, subCtx, r1.Events(), asc.ReadyToDetach)
+				for _, f := range staged[:splitIdx] {
+					seq := pushStagedFrame(tr1, f)
+					evBatch := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+						cp, ok := ev.(runtime.CheckpointEvent)
+						return ok && cp.State.LastSeq >= seq
+					})
+					beforeCP = append(beforeCP, evBatch...)
+				}
+
+				target := staged[splitIdx].Data
+				nl := bytes.IndexByte(target, '\n')
+				splitAt := len(target) / 2
+				if nl > 1 {
+					splitAt = nl / 2
+				}
+				if splitAt <= 0 {
+					splitAt = 1
+				}
+				halfA := target[:splitAt]
+				halfB := target[splitAt:]
+				seqHalfA := tr1.PushStdout(halfA)
+
+				// Wait for the CheckpointEvent covering the partial-line frame right on Events().
+				cpHalfEvs := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+					cp, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp.State.LastSeq >= seqHalfA
+				})
+				beforeCP = append(beforeCP, cpHalfEvs...)
+				seqAtCP := assertMonotonicSeq(t, beforeCP, 0)
+				cp := beforeCP[len(beforeCP)-1].(runtime.CheckpointEvent)
+
+				if err := tr1.Detach(); err != nil {
+					t.Fatalf("Detach at mid-line split: %v", err)
+				}
+				if tr1.StdinClosed() {
+					t.Fatalf("Detach must NEVER call CloseStdin")
+				}
+
+				resumeSeq := cp.State.LastSeq
+				if replayHalf && resumeSeq > 0 {
+					resumeSeq--
+				}
+				tr2 := tr1.ResumeFrom(resumeSeq)
+				t.Cleanup(func() {
+					_ = tr2.Detach()
+					if calls := tr2.AckCalls(); len(calls) > 0 {
+						t.Errorf("adapter called Transport.Ack(%v) after mid-line Attach", calls)
+					}
+				})
+				r2, err := ad.Attach(subCtx, host, tr2, cp.State)
+				if err != nil {
+					t.Fatalf("Adapter.Attach at mid-line split: %v", err)
+				}
+				// Deliver the completing half of the split line plus remaining frames
+				// chunked across arbitrary byte boundaries (including mid-UTF-8).
+				tr2.SetMaxFrameBytes(13)
+				tr2.PushStdout(halfB)
+				for _, f := range staged[splitIdx+1:] {
+					pushStagedFrame(tr2, f)
+				}
+
+				afterAttach := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.TurnEndedEvent)
+					return ok
+				})
+				finalSeq := tr2.LastSeq()
+				afterCP := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+					cp2, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp2.State.LastSeq >= finalSeq
+				})
+				afterAttach = append(afterAttach, afterCP...)
+				assertMonotonicSeq(t, afterAttach, seqAtCP)
+				assertCheckpointsCover(t, afterAttach, finalSeq)
+				return normalizeSemanticEvents(append(append([]runtime.Event(nil), beforeCP...), afterAttach...))
+			}
+
+			if got := runMidLine(false); !reflect.DeepEqual(got, uninterrupted) {
+				t.Fatalf("Attach across mid-line frame split diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", got, uninterrupted)
+			}
+			if got := runMidLine(true); !reflect.DeepEqual(got, uninterrupted) {
+				t.Fatalf("Attach across mid-line frame split (with replayed half-line frame) diverged from uninterrupted run:\ngot:  %#v\nwant: %#v", got, uninterrupted)
+			}
+		})
+
+		// Step 4 (A2): Pending interactions MUST survive Detach -> Attach (stored
+		// with native response handles in AdapterState, re-emitted on Attach with
+		// the exact same deterministic ID, and answerable via Respond).
+		t.Run("pending_interaction_attach", func(t *testing.T) {
+			if len(cfg.Interactions) == 0 {
+				t.Skip("adapter defines no interaction scenarios")
+			}
+			for _, isc := range cfg.Interactions {
+				t.Run(string(isc.Kind)+"/"+isc.Name, func(t *testing.T) {
+					subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
+					defer subCancel()
+
+					ad, host, tr1, r1 := cfg.openScenario(t, subCtx, isc.Build(t, "holder-ix-restart"))
+					openEvs := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+						_, ok := ev.(runtime.InteractionOpenedEvent)
+						return ok
+					})
+					opened1 := openEvs[len(openEvs)-1].(runtime.InteractionOpenedEvent)
+					cpEvs := CollectUntil(t, subCtx, r1.Events(), func(ev runtime.Event) bool {
+						_, ok := ev.(runtime.CheckpointEvent)
+						return ok
+					})
+					cp := cpEvs[len(cpEvs)-1].(runtime.CheckpointEvent)
+					if cp.State.HolderID == "" || cp.State.LastSeq == 0 {
+						t.Fatalf("invalid checkpoint after InteractionOpenedEvent: %+v", cp.State)
+					}
+
+					if err := tr1.Detach(); err != nil {
+						t.Fatalf("Detach with pending interaction: %v", err)
+					}
+					if tr1.StdinClosed() {
+						t.Fatalf("Detach must NEVER call CloseStdin")
+					}
+
+					tr2 := tr1.ResumeFrom(cp.State.LastSeq)
+					t.Cleanup(func() {
+						_ = tr2.Detach()
+						if calls := tr2.AckCalls(); len(calls) > 0 {
+							t.Errorf("adapter called Transport.Ack(%v) after pending-interaction Attach", calls)
+						}
+					})
+					r2, err := ad.Attach(subCtx, host, tr2, cp.State)
+					if err != nil {
+						t.Fatalf("Attach with pending interaction: %v", err)
+					}
+					if ok, _ := r2.CanIdleRelease(); ok {
+						t.Errorf("CanIdleRelease() = true after Attach while interaction %q is still pending", opened1.ID)
+					}
+
+					reopenEvs := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+						_, ok := ev.(runtime.InteractionOpenedEvent)
+						return ok
+					})
+					opened2 := reopenEvs[len(reopenEvs)-1].(runtime.InteractionOpenedEvent)
+					if opened2.ID != opened1.ID {
+						t.Fatalf("re-emitted InteractionOpenedEvent.ID = %q, want %q", opened2.ID, opened1.ID)
+					}
+					if opened2.Kind != opened1.Kind {
+						t.Fatalf("re-emitted InteractionOpenedEvent.Kind = %q, want %q", opened2.Kind, opened1.Kind)
+					}
+					if opened2.NativeRequestID != opened1.NativeRequestID {
+						t.Fatalf("re-emitted InteractionOpenedEvent.NativeRequestID = %q, want %q", opened2.NativeRequestID, opened1.NativeRequestID)
+					}
+
+					tr2.ResetWrites()
+					res := isc.Resolution(opened2)
+					if err := r2.Respond(subCtx, opened2.ID, res); err != nil {
+						t.Fatalf("Respond after Attach: %v", err)
+					}
+					writes := tr2.WriteLines()
+					if len(writes) == 0 {
+						t.Fatalf("Respond after Attach wrote nothing to transport")
+					}
+					if isc.VerifyWrite != nil {
+						isc.VerifyWrite(t, writes, opened2)
+					} else if isc.Kind == runtime.InteractionPermission && res.Permission != nil && res.Permission.OptionID != "" {
+						if !strings.Contains(strings.Join(writes, "\n"), res.Permission.OptionID) {
+							t.Errorf("Respond after Attach writes %v did not include OptionID %q", writes, res.Permission.OptionID)
+						}
+					}
+
+					closedEvs := CollectUntil(t, subCtx, r2.Events(), func(ev runtime.Event) bool {
+						cl, ok := ev.(runtime.InteractionClosedEvent)
+						return ok && cl.ID == opened2.ID
+					})
+					if cl := closedEvs[len(closedEvs)-1].(runtime.InteractionClosedEvent); cl.Reason != runtime.IxResolved {
+						t.Errorf("InteractionClosedEvent.Reason after Attach = %q, want %q", cl.Reason, runtime.IxResolved)
+					}
+					if err := r2.Respond(subCtx, opened2.ID, res); !errors.Is(err, runtime.ErrInteractionExpired) {
+						t.Errorf("duplicate Respond after Attach err = %v, want ErrInteractionExpired", err)
+					}
+				})
+			}
+		})
 	})
 
 	t.Run("11_IdleReleaseAndWatchdog", func(t *testing.T) {
@@ -989,8 +1405,23 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		_, _ = ad.Commands(ctx, host, scope)
 		_, _ = ad.ListSessions(ctx, host, runtime.SessionFilter{Cwd: req.Cwd, Limit: 5})
 		_, _ = ad.ReadHistory(ctx, host, runtime.SessionRef{Agent: ad.Kind(), NativeID: "probe-nonexistent"}, "", "")
+		// Passive discovery MUST NOT call Host.Spawn (no holder), while Host.RunOnce
+		// and short-lived Host.Exec bidirectional queries are allowed.
 		if n := host.SpawnCount(); n != 0 {
-			t.Fatalf("passive discovery called Host.Spawn %d times, want 0", n)
+			t.Fatalf("passive discovery called Host.Spawn %d times, want 0 (use Host.RunOnce or Host.Exec instead)", n)
+		}
+		passiveAmbient := host.AmbientEnvCopy()
+		passiveBase := host.BaseEnv()
+		for i, execCall := range host.ExecCalls() {
+			checkSpecEnvIsolation(t, fmt.Sprintf("passive Exec[%d]", i), execCall.Spec, execCall.MergedEnv, passiveAmbient, passiveBase)
+			if execCall.Stream != nil {
+				if !execCall.Stream.Closed() {
+					t.Errorf("passive Exec[%d] did not close ExecStream before returning", i)
+				}
+				if errs := execCall.Stream.StrictErrors(); len(errs) > 0 {
+					t.Errorf("passive Exec[%d] strict replay errors: %v", i, errs)
+				}
+			}
 		}
 
 		sc := cfg.BasicTurn(t)
@@ -999,30 +1430,7 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if !ok {
 			t.Fatalf("Open did not call Host.Spawn")
 		}
-		ambient := spawnHost.AmbientEnvCopy()
-		for k, v := range call.Spec.Env {
-			if isForbiddenAmbientEnv(k) {
-				if orig, existed := ambient[k]; existed && orig == v {
-					t.Errorf("adapter re-injected forbidden ambient variable %q into LaunchSpec.Env", k)
-				}
-			}
-		}
-		for k := range call.MergedEnv {
-			if _, explicitlySet := call.Spec.Env[k]; explicitlySet {
-				continue
-			}
-			if isForbiddenAmbientEnv(k) {
-				t.Errorf("Spawn merged env leaked forbidden ambient variable %q", k)
-			}
-		}
-		for k, want := range spawnHost.BaseEnv() {
-			if _, overridden := call.Spec.Env[k]; overridden {
-				continue
-			}
-			if got := call.MergedEnv[k]; got != want {
-				t.Errorf("Spawn merged env altered base variable %q: got %q, want %q", k, got, want)
-			}
-		}
+		checkSpecEnvIsolation(t, "Spawn", call.Spec, call.MergedEnv, spawnHost.AmbientEnvCopy(), spawnHost.BaseEnv())
 	})
 
 	t.Run("13_FixturesSanitizedAndCapsParity", func(t *testing.T) {
@@ -1050,6 +1458,12 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if caps.SteerWithAttachments && !caps.Steer {
 			t.Errorf("Caps.SteerWithAttachments=true requires Caps.Steer=true")
 		}
+		if (caps.WithdrawQueued || caps.ClearQueue || caps.QueueSendNow) && !caps.QueueAfterTurn {
+			t.Errorf("queue action caps (WithdrawQueued=%v ClearQueue=%v QueueSendNow=%v) require Caps.QueueAfterTurn=true", caps.WithdrawQueued, caps.ClearQueue, caps.QueueSendNow)
+		}
+		if (caps.StopSingleTask || caps.StopAllTasks) && !caps.BackgroundTasks {
+			t.Errorf("StopSingleTask=%v / StopAllTasks=%v require Caps.BackgroundTasks=true", caps.StopSingleTask, caps.StopAllTasks)
+		}
 		if caps.WatchdogTimeout < 0 {
 			t.Errorf("Caps.WatchdogTimeout=%v must be non-negative", caps.WatchdogTimeout)
 		}
@@ -1076,6 +1490,96 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 	})
 }
 
+func pushStagedFrame(tr *ReplayTransport, f runtime.Frame) uint64 {
+	switch f.Stream {
+	case runtime.StreamStdout:
+		return tr.PushStdout(f.Data)
+	case runtime.StreamStderr:
+		return tr.PushStderr(f.Data)
+	case runtime.StreamExit:
+		var ep runtime.ExitPayload
+		_ = json.Unmarshal(f.Data, &ep)
+		return tr.PushExit(ep.ExitCode, ep.Error)
+	}
+	return tr.LastSeq()
+}
+
+func assertTurnPairing(t *testing.T, evs []runtime.Event) {
+	t.Helper()
+	depth := 0
+	for _, ev := range evs {
+		switch ev.(type) {
+		case runtime.TurnStartedEvent:
+			depth++
+			if depth > 1 {
+				t.Errorf("nested TurnStartedEvent observed (depth=%d); Bonfire turns must pair 1-to-1", depth)
+			}
+		case runtime.TurnEndedEvent:
+			depth--
+			if depth < 0 {
+				t.Errorf("orphan TurnEndedEvent without preceding TurnStartedEvent")
+			}
+		}
+	}
+	if depth != 0 {
+		t.Errorf("unclosed TurnStartedEvent at end of sequence (depth=%d)", depth)
+	}
+}
+
+func assertCheckpointsCover(t *testing.T, evs []runtime.Event, minLastSeq uint64) {
+	t.Helper()
+	var prev uint64
+	var count int
+	for _, ev := range evs {
+		cp, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			continue
+		}
+		count++
+		if cp.State.HolderID == "" {
+			t.Errorf("CheckpointEvent has empty State.HolderID: %+v", cp.State)
+		}
+		if cp.State.LastSeq < prev {
+			t.Errorf("CheckpointEvent.State.LastSeq regressed: %d after %d", cp.State.LastSeq, prev)
+		}
+		prev = cp.State.LastSeq
+	}
+	if count == 0 {
+		t.Errorf("expected at least one CheckpointEvent covering seq >= %d, saw 0", minLastSeq)
+		return
+	}
+	if prev < minLastSeq {
+		t.Errorf("highest CheckpointEvent.State.LastSeq = %d, want >= %d", prev, minLastSeq)
+	}
+}
+
+func checkSpecEnvIsolation(t *testing.T, label string, spec runtime.LaunchSpec, merged, ambient, base map[string]string) {
+	t.Helper()
+	for k, v := range spec.Env {
+		if isForbiddenAmbientEnv(k) {
+			if orig, existed := ambient[k]; existed && orig == v {
+				t.Errorf("%s: adapter re-injected forbidden ambient variable %q into LaunchSpec.Env", label, k)
+			}
+		}
+	}
+	for k := range merged {
+		if _, explicitlySet := spec.Env[k]; explicitlySet {
+			continue
+		}
+		if isForbiddenAmbientEnv(k) {
+			t.Errorf("%s merged env leaked forbidden ambient variable %q", label, k)
+		}
+	}
+	for k, want := range base {
+		if _, overridden := spec.Env[k]; overridden {
+			continue
+		}
+		if got := merged[k]; got != want {
+			t.Errorf("%s merged env altered base variable %q: got %q, want %q", label, k, got, want)
+		}
+	}
+}
+
 func isForbiddenAmbientEnv(k string) bool {
 	if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "CLAUDE_CODE_MESSAGING_") || strings.HasPrefix(k, "PI_SESSION_") {
 		return true
@@ -1095,14 +1599,19 @@ func isForbiddenAmbientEnv(k string) bool {
 	return false
 }
 
-// normalizeEventTimes returns shallow copies of events with EventMeta.At zeroed
-// so baseline vs replayed Attach streams can be compared deterministically.
-func normalizeEventTimes(evs []runtime.Event) []runtime.Event {
-	out := make([]runtime.Event, len(evs))
-	for i, ev := range evs {
+// normalizeSemanticEvents strips framing-level CheckpointEvents and zeroes
+// EventMeta.At and EventMeta.Seq on remaining events so uninterrupted,
+// arbitrary-checkpoint Attach, and chunked mid-line Attach streams can be
+// compared for exact semantic equivalence.
+func normalizeSemanticEvents(evs []runtime.Event) []runtime.Event {
+	out := make([]runtime.Event, 0, len(evs))
+	for _, ev := range evs {
+		if _, isCP := ev.(runtime.CheckpointEvent); isCP {
+			continue
+		}
 		rv := reflect.ValueOf(ev)
 		if rv.Kind() != reflect.Struct {
-			out[i] = ev
+			out = append(out, ev)
 			continue
 		}
 		cp := reflect.New(rv.Type()).Elem()
@@ -1110,10 +1619,11 @@ func normalizeEventTimes(evs []runtime.Event) []runtime.Event {
 		if metaField := cp.FieldByName("EventMeta"); metaField.IsValid() && metaField.CanSet() {
 			if m, ok := metaField.Interface().(runtime.EventMeta); ok {
 				m.At = time.Time{}
+				m.Seq = 0
 				metaField.Set(reflect.ValueOf(m))
 			}
 		}
-		out[i] = cp.Interface().(runtime.Event)
+		out = append(out, cp.Interface().(runtime.Event))
 	}
 	return out
 }

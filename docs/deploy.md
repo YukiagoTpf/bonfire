@@ -386,7 +386,11 @@ bonfire                 # 不带参数：列出全部命令
 
 装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）：
 
-- daemon 大约每 30 分钟问一次 hub，独立检查、核对、试运行并安装同平台 holder；bonfire 有更新的 build 时再下载、核对、试运行，换上后重启自己。`bonfire update` 马上检查两者。hub 还没发布 holder 时只记一条日志，bonfire 的更新照常继续。
+- daemon 大约每 30 分钟问一次 hub，有更新的 bonfire build 就下载、核对、试运行，换上后重启自己。`bonfire update` 马上换。
+- 同平台的 holder 跟在 bonfire 后面，只算顺带：bonfire 已是最新时，或者 bonfire 换好、重启之前，再下载、核对、试运行并安装 holder。holder 出什么错都只记日志，不挡 bonfire 的更新：
+  - hub 没有 holder（404），或者是还不认识 holder 的旧 firelink（回 400「unknown platform」）：只记一条日志。
+  - holder 的协议主版本和这个 daemon 不一样：不装，记日志，同一个文件不再重复下载；等说这个协议的 bonfire 换上后由它来装。
+  - 下载失败、校验不对、跑不起来、磁盘满：记日志，下次检查再试。
 - holder 安装名带协议主版本，更新不覆盖正在运行的映像；旧文件只在扫描确认没有 holder 使用时清理。Windows 同时更新 `holder-linux`，下次连接正在运行的 WSL 发行版时同步进去。
 - App 的「电脑」页上，比 hub 上发布的旧的电脑标「旧版」；owner 设备长按电脑行或进电脑页，点「更新到 build N」让它现在换。
 

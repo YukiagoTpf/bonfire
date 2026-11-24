@@ -16,7 +16,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -95,8 +97,12 @@ type Updater struct {
 	// stop ends the daemon, after which the new build starts.
 	stop func()
 
+	// mu is held by Check, and guards skippedHolders.
 	mu                sync.Mutex
 	missingHolderOnce sync.Once
+	// skippedHolders are holder builds (platform → sha256) for another
+	// protocol major, not downloaded again until the hub has another one.
+	skippedHolders map[string]string
 }
 
 // NewUpdater updates the program at home/bin when this process runs it.
@@ -176,7 +182,8 @@ func (u *Updater) Start(ctx context.Context) (*pb.UpdateStarted, error) {
 }
 
 // Check updates to the hub's newest build if it is newer than this one,
-// and says what it did.
+// and says what it did. The holder builds come after bonfire and never
+// stand in its way (refreshHolders).
 func (u *Updater) Check(ctx context.Context) (string, error) {
 	if !u.mu.TryLock() {
 		return "an update is under way", nil
@@ -197,15 +204,8 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 		return "", err
 	}
 	dir := filepath.Dir(u.exe)
-	if err := u.fetchAndInstallHolder(ctx, dir, u.goos, u.goarch); err != nil {
-		return "", err
-	}
-	if u.goos == "windows" {
-		if err := u.fetchLinuxHolder(ctx, dir); err != nil {
-			u.log.Warn("no Linux holder build for WSL with this update", "err", err)
-		}
-	}
 	if rel == nil || rel.Build <= u.build {
+		u.refreshHolders(ctx, dir)
 		return fmt.Sprintf("up to date (build %d)", u.build), nil
 	}
 	ext := ""
@@ -242,6 +242,11 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
+	// The release's holder builds, before the restart is arranged: the
+	// new build's WSL environments start with the Linux holder already in
+	// place. A holder for another protocol major waits for the new build,
+	// which checks again a little after it starts.
+	u.refreshHolders(ctx, dir)
 	u.log.Info("updated; restarting into the new build", "from", version.Version, "to", rel.Version, "build", rel.Build)
 	updated.Store(true)
 	if err := beforeRestart(); err != nil {
@@ -251,9 +256,24 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	return fmt.Sprintf("updated to build %d (%s); restarting", rel.Build, rel.Version), nil
 }
 
+// refreshHolders keeps the holder builds beside bonfire current: the
+// native one, and on Windows the Linux one for WSL. It only logs what goes
+// wrong (a hub without holder builds, a download that fails, a holder
+// for another protocol major): bonfire's own update never waits on it.
+func (u *Updater) refreshHolders(ctx context.Context, dir string) {
+	if err := u.fetchAndInstallHolder(ctx, dir, u.goos, u.goarch); err != nil {
+		u.log.Warn("holder update failed; carrying on with the installed one", "err", err)
+	}
+	if u.goos == "windows" {
+		if err := u.fetchLinuxHolder(ctx, dir); err != nil {
+			u.log.Warn("no Linux holder build for WSL with this update", "err", err)
+		}
+	}
+}
+
 func (u *Updater) fetchAndInstallHolder(ctx context.Context, dir, goos, goarch string) error {
 	platform := dist.HolderPlatform(goos, goarch)
-	rel, err := u.latest(ctx, platform)
+	rel, err := u.latestHolder(ctx, platform)
 	if err != nil {
 		return err
 	}
@@ -263,11 +283,15 @@ func (u *Updater) fetchAndInstallHolder(ctx context.Context, dir, goos, goarch s
 		})
 		return nil
 	}
-	installed := holderbin.InstalledPath(filepath.Dir(dir), holderprotocol.Version, goos)
+	home := filepath.Dir(dir)
+	installed := holderbin.InstalledPath(home, holderprotocol.Version, goos)
 	if sum, sumErr := dist.FileSHA256(installed); sumErr == nil && strings.EqualFold(sum, rel.SHA256) {
-		if err := holderbin.Cleanup(filepath.Dir(dir), holderprotocol.Version, goos); err != nil {
+		if err := holderbin.Cleanup(home, holderprotocol.Version, goos); err != nil {
 			u.log.Warn("obsolete holder cleanup postponed", "err", err)
 		}
+		return nil
+	}
+	if strings.EqualFold(u.skippedHolders[platform], rel.SHA256) {
 		return nil
 	}
 	ext := ""
@@ -284,9 +308,20 @@ func (u *Updater) fetchAndInstallHolder(ctx context.Context, dir, goos, goarch s
 		check = tryRunHolder
 	}
 	if err := check(ctx, tmp); err != nil {
+		var other *holderProtocolError
+		if errors.As(err, &other) {
+			// Installing it under this daemon's major would hand new
+			// sessions a holder they cannot talk to; the bonfire build that
+			// speaks its protocol installs it.
+			if u.skippedHolders == nil {
+				u.skippedHolders = make(map[string]string)
+			}
+			u.skippedHolders[platform] = rel.SHA256
+			u.log.Info("not installing holder build for another protocol", "build", rel.Build, "protocol", other.got, "want", holderprotocol.Version)
+			return nil
+		}
 		return fmt.Errorf("holder build %d does not run here: %w", rel.Build, err)
 	}
-	home := filepath.Dir(dir)
 	if _, err := holderbin.Install(home, tmp, holderprotocol.Version, goos); err != nil {
 		return err
 	}
@@ -318,6 +353,8 @@ func (u *Updater) latest(ctx context.Context, platform string) (*release, error)
 	case http.StatusOK:
 	case http.StatusNotFound:
 		return nil, nil
+	case http.StatusBadRequest:
+		return nil, fmt.Errorf("hub said %s: %w", resp.Status, errUnknownPlatform)
 	default:
 		return nil, fmt.Errorf("hub said %s", resp.Status)
 	}
@@ -326,6 +363,20 @@ func (u *Updater) latest(ctx context.Context, platform string) (*release, error)
 		return nil, err
 	}
 	return &rel, nil
+}
+
+// errUnknownPlatform is the hub's 400 for a platform it does not know.
+var errUnknownPlatform = errors.New("the hub does not know this platform")
+
+// latestHolder is latest for a holder platform. A hub from before holder
+// distribution answers 400 for one (unknown platform): it has no holder
+// build, the same as a 404.
+func (u *Updater) latestHolder(ctx context.Context, platform string) (*release, error) {
+	rel, err := u.latest(ctx, platform)
+	if errors.Is(err, errUnknownPlatform) {
+		return nil, nil
+	}
+	return rel, err
 }
 
 // fetch downloads a build to path and checks its signature, size and
@@ -381,9 +432,12 @@ func (u *Updater) fetchLinux(ctx context.Context, dir string) error {
 	return os.Rename(tmp, filepath.Join(dir, "bonfire-linux"))
 }
 
+// fetchLinuxHolder keeps the newest Linux holder build beside the program
+// as holder-linux, for the WSL environments. This daemon cannot run it to
+// check its protocol; WSLHolderInstallScript does, inside the distribution.
 func (u *Updater) fetchLinuxHolder(ctx context.Context, dir string) error {
 	platform := dist.HolderPlatform("linux", "amd64")
-	rel, err := u.latest(ctx, platform)
+	rel, err := u.latestHolder(ctx, platform)
 	if err != nil || rel == nil {
 		return err
 	}
@@ -448,6 +502,8 @@ func tryRun(ctx context.Context, path string) error {
 	return nil
 }
 
+// tryRunHolder runs a holder build's -version and checks that it speaks
+// this daemon's holder protocol.
 func tryRunHolder(ctx context.Context, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -457,9 +513,34 @@ func tryRunHolder(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	want := fmt.Sprintf("protocol %d", holderprotocol.Version)
-	if !strings.HasPrefix(string(out), "bonfire-holder ") || !strings.Contains(string(out), want) {
-		return fmt.Errorf("it says %q", strings.TrimSpace(string(out)))
+	return checkHolderVersion(string(out))
+}
+
+// holderVersionLine is what `bonfire-holder -version` prints:
+// "bonfire-holder <version> (holder <version>, protocol <major>)".
+var holderVersionLine = regexp.MustCompile(`^bonfire-holder \S+ \(holder \S+, protocol ([0-9]+)\)$`)
+
+// holderProtocolError is a holder build for another protocol major.
+type holderProtocolError struct{ got int }
+
+func (e *holderProtocolError) Error() string {
+	return fmt.Sprintf("it speaks holder protocol %d, this bonfire %d", e.got, holderprotocol.Version)
+}
+
+// checkHolderVersion reads a holder's -version output: the protocol major
+// must be this daemon's exactly.
+func checkHolderVersion(out string) error {
+	line := strings.TrimSpace(out)
+	m := holderVersionLine.FindStringSubmatch(line)
+	if m == nil {
+		return fmt.Errorf("it says %q", line)
+	}
+	major, err := strconv.Atoi(m[1])
+	if err != nil {
+		return fmt.Errorf("it says %q", line)
+	}
+	if major != holderprotocol.Version {
+		return &holderProtocolError{got: major}
 	}
 	return nil
 }

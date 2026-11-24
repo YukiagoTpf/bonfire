@@ -15,7 +15,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,6 +35,22 @@ type fakeReleases struct {
 	// sign changes what the hub says about the signature.
 	sign     func(sums, sig []byte) ([]byte, []byte)
 	requests atomic.Int32
+	// noHolders makes it a hub from before holder distribution, which
+	// answers 400 for a holder platform.
+	noHolders bool
+	// packageStatus, per platform, is what downloading its package answers
+	// instead of the package; damagedPlatform garbles that platform's only.
+	packageStatus   map[string]int
+	damagedPlatform map[string]bool
+
+	mu        sync.Mutex
+	downloads map[string]int // platform → package downloads
+}
+
+func (f *fakeReleases) downloaded(platform string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.downloads[platform]
 }
 
 func (f *fakeReleases) sums() (sums, sig []byte) {
@@ -54,6 +72,11 @@ func (f *fakeReleases) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/app/latest" {
+		if f.noHolders && strings.HasPrefix(r.URL.Query().Get("platform"), "holder-") {
+			// As internal/hub's appLatest answers for a platform it does not know.
+			http.Error(w, `{"error":"unknown platform"}`, http.StatusBadRequest)
+			return
+		}
 		b, ok := f.builds[r.URL.Query().Get("platform")]
 		if !ok {
 			http.NotFound(w, r)
@@ -67,7 +90,17 @@ func (f *fakeReleases) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for p, b := range f.builds {
 		if r.URL.Path == fmt.Sprintf("/v1/app/%s/%d/package", p, f.build) {
-			if f.damaged {
+			f.mu.Lock()
+			if f.downloads == nil {
+				f.downloads = make(map[string]int)
+			}
+			f.downloads[p]++
+			f.mu.Unlock()
+			if status := f.packageStatus[p]; status != 0 {
+				http.Error(w, "no", status)
+				return
+			}
+			if f.damaged || f.damagedPlatform[p] {
 				b = append([]byte("x"), b[1:]...)
 			}
 			w.Write(b)
@@ -303,6 +336,174 @@ func TestUpdateInstallsHolderWhenBonfireIsCurrent(t *testing.T) {
 	}
 	if r.program(t) != "old bonfire" || Updated() {
 		t.Fatal("the current bonfire was replaced")
+	}
+}
+
+// holderPath is the installed holder for this daemon's protocol in a rig.
+func (r *updateRig) holderPath() string {
+	name := "bonfire-holder-1"
+	if r.u.goos == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(filepath.Dir(r.exe), name)
+}
+
+// checkUpdatesBonfire runs a check for build 11 over build 10 and requires
+// bonfire to be replaced whatever happened to the holder.
+func (r *updateRig) checkUpdatesBonfire(t *testing.T) {
+	t.Helper()
+	r.u.build = 10
+	msg, err := r.u.Check(context.Background())
+	if err != nil || !strings.Contains(msg, "updated to build 11") {
+		t.Fatalf("check = %q, %v", msg, err)
+	}
+	select {
+	case <-r.stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not restart")
+	}
+	if r.program(t) != "new bonfire" || !Updated() {
+		t.Fatalf("program is %q", r.program(t))
+	}
+}
+
+// A hub on a firelink from before holder distribution answers 400 (unknown
+// platform) for holder-*; bonfire updates from it as before.
+func TestUpdateCarriesOnWhenAnOldHubDoesNotKnowHolders(t *testing.T) {
+	r := newUpdateRig(t, "linux")
+	r.hub.noHolders = true
+	var logs bytes.Buffer
+	r.u.log = slog.New(slog.NewTextHandler(&logs, nil))
+	r.u.build = 11
+	if msg, err := r.u.Check(context.Background()); err != nil || !strings.Contains(msg, "up to date") {
+		t.Fatalf("up to date: %q, %v", msg, err)
+	}
+	r.checkUpdatesBonfire(t)
+	if _, err := os.Stat(r.holderPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("holder from a hub without holders: %v", err)
+	}
+	if strings.Count(logs.String(), "hub has no holder build") != 1 || strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("logs %q", logs.String())
+	}
+}
+
+func TestUpdateOnWindowsCarriesOnWhenAnOldHubDoesNotKnowHolders(t *testing.T) {
+	r := newUpdateRig(t, "windows")
+	r.hub.noHolders = true
+	r.hub.builds[dist.Platform("linux", "amd64")] = []byte("new linux bonfire")
+	var logs bytes.Buffer
+	r.u.log = slog.New(slog.NewTextHandler(&logs, nil))
+	r.checkUpdatesBonfire(t)
+	if b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.exe), "bonfire-linux")); string(b) != "new linux bonfire" {
+		t.Fatalf("Linux build %q", b)
+	}
+	if strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("a hub without holders is not a failure: %q", logs.String())
+	}
+}
+
+// A holder for another protocol major is downloaded once, not installed,
+// and does not hold bonfire back: the bonfire build that speaks its
+// protocol installs it.
+func TestUpdateSkipsAHolderForAnotherProtocol(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake holder is a shell script")
+	}
+	// 2 is the next major; 10 also contains "protocol 1", so the match
+	// must be exact.
+	for _, major := range []int{2, 10} {
+		t.Run(fmt.Sprint(major), func(t *testing.T) {
+			r := newUpdateRig(t, "linux")
+			holder := dist.HolderPlatform("linux", "amd64")
+			r.hub.builds[holder] = []byte(fmt.Sprintf("#!/bin/sh\necho 'bonfire-holder dist-next (holder %d.0.0, protocol %d)'\n", major, major))
+			r.u.tryHolder = tryRunHolder
+			var logs bytes.Buffer
+			r.u.log = slog.New(slog.NewTextHandler(&logs, nil))
+			r.u.build = 11
+			for range 2 {
+				if msg, err := r.u.Check(context.Background()); err != nil || !strings.Contains(msg, "up to date") {
+					t.Fatalf("up to date: %q, %v", msg, err)
+				}
+			}
+			if n := r.hub.downloaded(holder); n != 1 {
+				t.Fatalf("the skipped holder was downloaded %d times", n)
+			}
+			r.checkUpdatesBonfire(t)
+			if _, err := os.Stat(r.holderPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a holder for protocol %d was installed as protocol 1: %v", major, err)
+			}
+			if !strings.Contains(logs.String(), "not installing holder build for another protocol") || !strings.Contains(logs.String(), fmt.Sprintf("protocol=%d", major)) {
+				t.Fatalf("logs %q", logs.String())
+			}
+
+			// The hub's next holder build is looked at again.
+			r.hub.builds[holder] = []byte("#!/bin/sh\necho 'bonfire-holder dist-next (holder 1.0.1, protocol 1)'\n")
+			updated.Store(false)
+			r.u.build = 11
+			if _, err := r.u.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(r.holderPath()); err != nil || !bytes.Equal(b, r.hub.builds[holder]) {
+				t.Fatalf("holder for this protocol %q: %v", b, err)
+			}
+		})
+	}
+}
+
+// A holder download that fails or comes down damaged is logged; bonfire
+// updates all the same.
+func TestUpdateCarriesOnWhenTheHolderDownloadFails(t *testing.T) {
+	holder := dist.HolderPlatform("linux", "amd64")
+	for name, breakIt := range map[string]func(*fakeReleases){
+		"5xx":          func(f *fakeReleases) { f.packageStatus = map[string]int{holder: http.StatusServiceUnavailable} },
+		"damaged":      func(f *fakeReleases) { f.damagedPlatform = map[string]bool{holder: true} },
+		"does not run": func(f *fakeReleases) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUpdateRig(t, "linux")
+			breakIt(r.hub)
+			if name == "does not run" {
+				r.u.tryHolder = func(context.Context, string) error { return errors.New("exec format error") }
+			}
+			var logs bytes.Buffer
+			r.u.log = slog.New(slog.NewTextHandler(&logs, nil))
+			r.u.build = 11
+			if msg, err := r.u.Check(context.Background()); err != nil || !strings.Contains(msg, "up to date") {
+				t.Fatalf("up to date: %q, %v", msg, err)
+			}
+			r.checkUpdatesBonfire(t)
+			if _, err := os.Stat(r.holderPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a broken holder was installed: %v", err)
+			}
+			if !strings.Contains(logs.String(), "holder update failed") {
+				t.Fatalf("logs %q", logs.String())
+			}
+		})
+	}
+}
+
+func TestCheckHolderVersion(t *testing.T) {
+	for out, want := range map[string]string{
+		"bonfire-holder dist-abc (holder 1.0.0, protocol 1)\n": "",
+		"bonfire-holder dev (holder 1.0.0, protocol 1)":        "",
+		"bonfire-holder dev (holder 1.0.0, protocol 10)\n":     "protocol 10",
+		"bonfire-holder dev (holder 2.0.0, protocol 2)":        "protocol 2",
+		"bonfire-holder dev (holder 1.0.0, protocol 1":         "it says",
+		"bonfire-holder dev (holder 1.0.0, protocol 1) extra":  "it says",
+		"bonfire dev": "it says",
+		"":            "it says",
+	} {
+		err := checkHolderVersion(out)
+		var other *holderProtocolError
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%q: %v", out, err)
+		case want == "":
+		case strings.HasPrefix(want, "protocol") && (!errors.As(err, &other) || fmt.Sprintf("protocol %d", other.got) != want):
+			t.Errorf("%q: %v, want another protocol (%s)", out, err, want)
+		case want == "it says" && (err == nil || errors.As(err, &other)):
+			t.Errorf("%q: %v, want it refused", out, err)
+		}
 	}
 }
 

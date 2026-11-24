@@ -87,6 +87,7 @@ type replayLog struct {
 	strict        bool
 	canonicalize  func(any) any
 	strictErrors  []error
+	failNextWrite error
 	onWrite       func(p []byte, rt *ReplayTransport)
 	notify        chan struct{}
 }
@@ -314,6 +315,14 @@ func canonicalWriteEqual(got, want []byte, canonicalize func(any) any) bool {
 	return bytes.Equal(g, w)
 }
 
+// FailNextWrite injects a one-shot error returned by the very next Write call
+// without recording the write, triggering strict mode, or advancing any barrier.
+func (rt *ReplayTransport) FailNextWrite(err error) {
+	rt.log.mu.Lock()
+	rt.log.failNextWrite = err
+	rt.log.mu.Unlock()
+}
+
 // Write records bytes written by the Runner and advances the recording past the
 // next "out" barrier (if any).
 func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
@@ -338,6 +347,12 @@ func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
 	if rt.log.exited {
 		rt.log.mu.Unlock()
 		return runtime.ErrSessionClosed
+	}
+	if rt.log.failNextWrite != nil {
+		err := rt.log.failNextWrite
+		rt.log.failNextWrite = nil
+		rt.log.mu.Unlock()
+		return err
 	}
 	if rt.log.strict {
 		if rt.log.entryIdx >= len(rt.log.entries) || rt.log.entries[rt.log.entryIdx].Dir != "out" {

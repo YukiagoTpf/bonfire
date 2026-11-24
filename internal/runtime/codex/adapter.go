@@ -164,6 +164,9 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 		caps.Questions = false
 		r.caps = caps
 	}
+	// Re-announce pending cards before the read loop so a restarted daemon
+	// sees the same interaction ids and option handles.
+	r.reopenInteractions()
 	go r.loop()
 	return r, nil
 }
@@ -189,6 +192,10 @@ func (r *runner) restore(st storedState) {
 		if ix.ID == "" {
 			continue
 		}
+		card := ix.Card
+		if card.ID == "" {
+			card.ID = ix.ID
+		}
 		r.openIxs[ix.ID] = &openIx{
 			id:         ix.ID,
 			rpcID:      json.RawMessage(ix.RPCID),
@@ -197,6 +204,8 @@ func (r *runner) restore(st storedState) {
 			kind:       runtime.InteractionKind(ix.Kind),
 			detail:     ix.Detail,
 			turnID:     ix.TurnID,
+			payload:    append(json.RawMessage(nil), ix.Payload...),
+			card:       card,
 		}
 	}
 	for _, q := range st.Queued {
@@ -217,6 +226,25 @@ func (r *runner) restore(st storedState) {
 		if task.TaskID != "" {
 			r.bgTasks[task.TaskID] = task
 		}
+	}
+}
+
+// reopenInteractions re-sends each pending card with its original id so a
+// restarted daemon can answer it. Native handles stay on the restored openIx.
+func (r *runner) reopenInteractions() {
+	r.mu.Lock()
+	cards := make([]runtime.InteractionOpenedEvent, 0, len(r.openIxs))
+	for _, ix := range r.openIxs {
+		if ix.card.ID == "" {
+			continue
+		}
+		cards = append(cards, ix.card)
+	}
+	r.mu.Unlock()
+	for _, card := range cards {
+		turnID := card.TurnID
+		card.EventMeta = r.meta(turnID)
+		r.emit(card)
 	}
 }
 
@@ -423,13 +451,15 @@ type storedState struct {
 }
 
 type storedIx struct {
-	ID         string `json:"id"`
-	RPCID      string `json:"rpc_id"`
-	ItemID     string `json:"item_id"`
-	ApprovalID string `json:"approval_id,omitempty"`
-	Kind       string `json:"kind"`
-	Detail     string `json:"detail"`
-	TurnID     string `json:"turn_id"`
+	ID         string                         `json:"id"`
+	RPCID      string                         `json:"rpc_id"`
+	ItemID     string                         `json:"item_id"`
+	ApprovalID string                         `json:"approval_id,omitempty"`
+	Kind       string                         `json:"kind"`
+	Detail     string                         `json:"detail"`
+	TurnID     string                         `json:"turn_id"`
+	Payload    json.RawMessage                `json:"payload,omitempty"`
+	Card       runtime.InteractionOpenedEvent `json:"card"`
 }
 
 type storedQueue struct {

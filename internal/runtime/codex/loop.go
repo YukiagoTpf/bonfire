@@ -24,8 +24,7 @@ func (r *runner) loop() {
 			}
 			r.mu.Unlock()
 		case runtime.StreamExit:
-			r.noteFrame(frame.Seq)
-			r.onExit(frame.Data)
+			r.onExit(frame.Seq, frame.Data)
 			return
 		case runtime.StreamStdout:
 			r.mu.Lock()
@@ -33,14 +32,16 @@ func (r *runner) loop() {
 			r.mu.Unlock()
 			r.dispatchLines()
 		}
-		// LastSeq advances only after this frame's bytes are dispatched or
-		// parked in the partial-line buffer. The adapter does not Ack;
-		// runtimeenv acks after it persists RunnerState.
-		r.noteFrame(frame.Seq)
+		r.frameDone(frame.Seq)
 	}
 }
 
-func (r *runner) noteFrame(seq uint64) {
+// frameDone runs only after a frame's bytes have been dispatched or parked in
+// the partial-line buffer. LastSeq advances here, so every event from frames
+// through seq is already on Events(). This is the call site for
+// CheckpointEvent once that type is on this branch (adapter pitfall 13).
+// The adapter does not Ack; runtimeenv acks a checkpoint after it is durable.
+func (r *runner) frameDone(seq uint64) {
 	r.mu.Lock()
 	if seq > r.lastFrame {
 		r.lastFrame = seq
@@ -89,7 +90,7 @@ func (r *runner) detached() {
 	r.stop()
 }
 
-func (r *runner) onExit(data []byte) {
+func (r *runner) onExit(seq uint64, data []byte) {
 	var payload runtime.ExitPayload
 	_ = json.Unmarshal(data, &payload)
 	reason := runtime.CloseNormal
@@ -127,6 +128,9 @@ func (r *runner) onExit(data []byte) {
 		r.finishIx(id, runtime.IxSessionGone)
 	}
 	r.failPending(fmt.Errorf("%w%s", runtime.ErrSessionClosed, r.stderrSuffix()))
+	// Settlements are already on the stream. The exit frame becomes durable
+	// before SessionClosed, which is where the final checkpoint will sit.
+	r.frameDone(seq)
 	r.emit(runtime.SessionClosedEvent{
 		EventMeta: r.meta(""),
 		Reason:    reason,
@@ -357,7 +361,7 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 		payload:    append(json.RawMessage(nil), p.Permissions...),
 	}
 	r.trackIx(ix)
-	r.emit(runtime.InteractionOpenedEvent{
+	card := runtime.InteractionOpenedEvent{
 		EventMeta:       r.meta(p.TurnID),
 		ID:              ix.id,
 		NativeRequestID: native,
@@ -372,7 +376,9 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 			Options:            opts,
 			AllowRejectMessage: true,
 		},
-	})
+	}
+	r.rememberCard(ix.id, card)
+	r.emit(card)
 }
 
 func (r *runner) openElicitation(msg rpcMessage) {
@@ -412,7 +418,7 @@ func (r *runner) openElicitation(msg rpcMessage) {
 	if title == "" {
 		title = p.ServerName
 	}
-	r.emit(runtime.InteractionOpenedEvent{
+	card := runtime.InteractionOpenedEvent{
 		EventMeta:       r.meta(p.TurnID),
 		ID:              ix.id,
 		NativeRequestID: native,
@@ -423,7 +429,9 @@ func (r *runner) openElicitation(msg rpcMessage) {
 			Message:         p.Message,
 			RequestedSchema: p.RequestedSchema,
 		},
-	})
+	}
+	r.rememberCard(ix.id, card)
+	r.emit(card)
 }
 
 func approvalNativeKey(itemID, approvalID, rpc string) string {
@@ -480,7 +488,7 @@ func (r *runner) openQuestion(msg rpcMessage) {
 	meta := r.metaEvent("")
 	meta.Caps = &caps
 	r.emit(meta)
-	r.emit(runtime.InteractionOpenedEvent{
+	card := runtime.InteractionOpenedEvent{
 		EventMeta:       r.meta(p.TurnID),
 		ID:              ix.id,
 		NativeRequestID: native,
@@ -488,12 +496,22 @@ func (r *runner) openQuestion(msg rpcMessage) {
 		Kind:            runtime.InteractionQuestion,
 		Title:           "Question",
 		Questions:       questionsFrom(p),
-	})
+	}
+	r.rememberCard(ix.id, card)
+	r.emit(card)
 }
 
 func (r *runner) trackIx(ix *openIx) {
 	r.mu.Lock()
 	r.openIxs[ix.id] = ix
+	r.mu.Unlock()
+}
+
+func (r *runner) rememberCard(id string, card runtime.InteractionOpenedEvent) {
+	r.mu.Lock()
+	if ix := r.openIxs[id]; ix != nil {
+		ix.card = card
+	}
 	r.mu.Unlock()
 }
 

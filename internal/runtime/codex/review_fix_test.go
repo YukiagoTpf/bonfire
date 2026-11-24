@@ -120,6 +120,17 @@ func TestAttachKeepsPendingInteraction(t *testing.T) {
 	if !r2.Caps().Questions && st.AdapterState == nil {
 		t.Fatal("attach state missing")
 	}
+	reopened := drainUntil(t, r2, func(ev runtime.Event) bool {
+		re, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok && re.ID == o.ID
+	})
+	re := reopened[len(reopened)-1].(runtime.InteractionOpenedEvent)
+	if re.Permission == nil || len(re.Permission.Options) != len(o.Permission.Options) {
+		t.Fatalf("reopened card = %+v", re.Permission)
+	}
+	if re.Permission.Options[0].ID != o.Permission.Options[0].ID || re.NativeRequestID != o.NativeRequestID {
+		t.Fatalf("reopened handles = %+v, original = %+v", re.Permission.Options, o.Permission.Options)
+	}
 	if err := r2.Respond(ctx, o.ID, runtime.Resolution{Kind: runtime.InteractionPermission, Permission: &runtime.PermissionDecision{OptionID: "accept"}}); err != nil {
 		t.Fatalf("Respond after Attach: %v writes=%d", err, len(tr2.Writes()))
 	}

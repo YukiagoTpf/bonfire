@@ -33,6 +33,7 @@ type openIx struct {
 	turnID     string
 	answering  bool
 	payload    json.RawMessage
+	card       runtime.InteractionOpenedEvent
 }
 
 type queuedMsg struct {
@@ -162,6 +163,8 @@ func (r *runner) State() runtime.RunnerState {
 		st.Interactions = append(st.Interactions, storedIx{
 			ID: ix.id, RPCID: string(ix.rpcID), ItemID: ix.itemID, ApprovalID: ix.approvalID,
 			Kind: string(ix.kind), Detail: ix.detail, TurnID: ix.turnID,
+			Payload: append(json.RawMessage(nil), ix.payload...),
+			Card:    ix.card,
 		})
 	}
 	for _, q := range r.queued {

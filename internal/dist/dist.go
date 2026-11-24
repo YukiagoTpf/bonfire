@@ -93,7 +93,7 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 	}
 	for name := range all {
 		p, ok := strings.CutSuffix(name, ".exe")
-		if strings.HasPrefix(p, "bonfire-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
+		if strings.HasPrefix(p, "bonfire-") && !strings.HasPrefix(p, "bonfire-holder-") && (!ok || strings.HasSuffix(p, "-windows-amd64")) {
 			d.Builds = append(d.Builds, Build{Platform: p, Path: filepath.Join(dir, name)})
 		}
 	}

@@ -19,7 +19,7 @@ type Event interface {
 type EventMeta struct {
 	Seq             uint64 // runner-local monotonic event sequence
 	At              time.Time
-	TurnID          string // native or runner turn id; empty for session-level events
+	TurnID          string // native or runner turn id; empty for session-level events; MUST be unique across processes within the same session
 	ParentToolUseID string // non-empty when emitted by a native subagent
 	ChildSessionID  string // subagent's own session/thread id when exposed (Grok, Codex)
 	Source          string // opaque locator for SourceItemFull / debugging
@@ -196,6 +196,12 @@ const (
 // state. Internal per-LLM-call sub-turns or tool loops (such as Pi's internal
 // turn_start/turn_end) are NOT Bonfire turns and MUST NOT emit TurnStartedEvent
 // or TurnEndedEvent.
+//
+// Cross-process TurnID uniqueness: EventMeta.TurnID MUST be unique across processes
+// within the same session — across resume, idle-release wake, and daemon-restart
+// Attach. Adapters that synthesize runner-local turn IDs MUST NOT restart numbering
+// (e.g. back to "t1") in a new process; derive from a monotonically persisted
+// counter, a native turn/entry ID, or a random/holder-scoped prefix.
 type TurnStartedEvent struct {
 	EventMeta
 	Trigger          TurnTrigger

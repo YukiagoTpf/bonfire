@@ -100,23 +100,34 @@ func (CommandsUpdatedEvent) runtimeEvent() {}
 
 // CheckpointEvent marks a causal durability boundary in Runner.Events().
 //
-// An adapter MUST emit CheckpointEvent AFTER emitting every event produced by
-// frames up through State.LastSeq (either after each frame or after draining a
-// contiguous burst of ready frames, including known-noise and partial-line
-// frames, and once at startup after Open completes handshake). State MUST be an
-// immutable snapshot sufficient for Adapter.Attach, including HolderID, LastSeq,
-// active turn state, pending interactions with native response handles, and any
-// incomplete trailing line fragment in AdapterState. On StreamExit, adapters
-// MUST emit a final CheckpointEvent covering the exit frame's Seq immediately
-// BEFORE emitting SessionClosedEvent so RuntimeEnv can Ack the final frame to
-// release the holder.
+// When to emit:
+//  1. Startup: once after Open completes its handshake, covering handshake frames.
+//  2. Frame processing: AFTER emitting every event produced by frames up through
+//     State.LastSeq (after each frame or after draining a contiguous burst of ready
+//     frames, including known-noise and partial-line frames).
+//  3. Off-frame state mutations: Send registration, Respond, Reconfigure, Fork, etc.
+//     that modify AdapterState outside the frame loop MUST emit a CheckpointEvent
+//     AFTER the write to the agent succeeds (NEVER before writing, so a failed write
+//     cannot persist a wedged/busy state).
+//  4. Exit: on StreamExit, after settling open tools/interactions/active turn, emit a
+//     final CheckpointEvent covering StreamExit.Seq (recording exited status + CloseReason
+//     in AdapterState) immediately BEFORE emitting SessionClosedEvent.
 //
-// RuntimeEnv persists checkpoints in-order as they are consumed from Events()
-// and calls Transport.Ack(State.LastSeq) ONLY after atomically persisting that
-// checkpoint to disk (H4). RuntimeEnv MUST NOT persist Runner.State()
-// out-of-band ahead of Events(), because Events() is buffered and reading
-// Runner.State() directly would advance LastSeq past unread events still in the
-// channel.
+// Locking rule: a CheckpointEvent MUST NEVER cut across the middle of processing a single
+// frame. Adapters hold one lock across processing a full frame and emitting its checkpoint,
+// and off-frame checkpoint emitters acquire that same lock — without holding it across
+// blocking calls that wait for an agent reply.
+//
+// Payload size: State MUST be a small, immutable snapshot sufficient for Adapter.Attach
+// (HolderID, LastSeq, active turn state, pending interactions + native response handles,
+// incomplete trailing line []byte, exited status + CloseReason). Do NOT put static catalogs
+// such as model lists or command lists in AdapterState.
+//
+// RuntimeEnv persists checkpoints in-order as they are consumed from Events() and may
+// coalesce consecutive disk writes (e.g. throttling mid-turn streaming deltas) as long as
+// Transport.Ack(seq) NEVER exceeds the LastSeq durably persisted to disk (H4). RuntimeEnv
+// MUST NOT persist Runner.State() out-of-band ahead of Events(), because Events() is
+// buffered and reading Runner.State() directly would advance LastSeq past unread events.
 type CheckpointEvent struct {
 	EventMeta
 	State RunnerState
@@ -142,10 +153,14 @@ const (
 
 // SessionClosedEvent is ALWAYS the final event before Runner.Events() closes.
 //   - On StreamExit: adapters settle open tools, non-surviving/open interactions,
-//     and any active turn, emit a final CheckpointEvent covering StreamExit.Seq,
-//     emit SessionClosedEvent (CloseNormal / CloseCrashed / CloseKilled /
-//     CloseIdleReleased), and close Events().
-//   - On Transport.Frames() close without StreamExit (Detach / pipe drop):
+//     and any active turn, emit a final CheckpointEvent covering StreamExit.Seq
+//     (recording exited status + CloseReason in AdapterState), emit SessionClosedEvent
+//     (CloseNormal / CloseCrashed / CloseKilled / CloseIdleReleased), and close Events().
+//   - On Attach from an already-exited checkpoint (daemon crashed after persisting the
+//     final checkpoint and before calling Ack): adapters skip replayed frames <= LastSeq,
+//     emit SessionClosedEvent with the exact same CloseReason directly (NO re-settlement
+//     and NOT CloseDetached), and close Events().
+//   - On Transport.Frames() close without StreamExit (Detach / pipe drop) while live:
 //     adapters emit NO synthetic tool/interaction/turn failure settlements, emit
 //     SessionClosedEvent{Reason: CloseDetached}, and close Events().
 type SessionClosedEvent struct {

@@ -340,6 +340,7 @@ type fakeAdapter struct {
 	panicOnWireType      string
 	hangAfterFirstFrame  bool
 	delayCloseGate       chan struct{} // when non-nil, Close waits on gate before terminating
+	closeRespectsCtx     bool          // when true, Close blocks on delayCloseGate and returns ctx.Err() if canceled
 	overrideOpenRef      *runtime.SessionRef
 	interruptUnconfirmed bool
 	hangGracefulClose    bool
@@ -426,6 +427,9 @@ func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.S
 }
 
 func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	a.mu.Lock()
 	if err := a.openErr; err != nil {
 		a.mu.Unlock()
@@ -1027,12 +1031,24 @@ func (r *fakeRunner) Close(ctx context.Context, force bool) error {
 	r.ad.mu.Lock()
 	hangGrace := r.ad.hangGracefulClose
 	gate := r.ad.delayCloseGate
+	respectCtx := r.ad.closeRespectsCtx
 	r.ad.mu.Unlock()
 	if !force && hangGrace {
 		// Simulate an agent that ignores graceful Close(false) and never exits.
 		return nil
 	}
 	if gate != nil {
+		if respectCtx {
+			select {
+			case <-gate:
+				r.mu.Lock()
+				r.closingIdle = !force
+				r.mu.Unlock()
+				return r.tr.Terminate(ctx, force)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		// Delay emitting StreamExit asynchronously until test releases gate
 		// (verifies caller waits on loopDone before spawning replacement runner).
 		go func() {

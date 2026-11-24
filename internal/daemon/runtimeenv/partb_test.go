@@ -62,8 +62,10 @@ func TestHelperProcess(t *testing.T) {
 
 	case "exec-hang":
 		fmt.Fprintln(os.Stdout, "READY")
-		// Sleep forever until killed by ctx cancellation or Close().
-		select {}
+		// Actually sleep until killed by ctx cancellation or Close() (unlike
+		// select{}, which triggers Go's deadlock detector and exits immediately).
+		time.Sleep(10 * time.Minute)
+		os.Exit(0)
 
 	case "holder-agent":
 		// Simple line-oriented agent for real bonfire-holder integration test.
@@ -100,6 +102,30 @@ func TestHelperProcess(t *testing.T) {
 						fmt.Fprintln(os.Stdout, `{"type":"perm_req","turn_id":"t-crash-1","native_key":"perm-1","tool":"Bash","summary":"Run rm?"}`)
 					} else if text == "CRASH" {
 						os.Exit(2)
+					}
+				}
+			}
+			if err != nil {
+				os.Exit(0)
+			}
+		}
+
+	case "holder-wire-busy":
+		// Speaks fakeAdapter wireMsg JSON lines for busy mid-turn steer overflow tests:
+		// "BEGIN_TURN" opens turn t-busy-1, "FINISH_TURN" outputs assistant answer & closes it.
+		br := bufio.NewReader(os.Stdin)
+		for {
+			line, err := br.ReadString('\n')
+			if len(line) > 0 {
+				var msg map[string]any
+				if json.Unmarshal([]byte(strings.TrimSpace(line)), &msg) == nil {
+					text, _ := msg["text"].(string)
+					switch text {
+					case "BEGIN_TURN":
+						fmt.Fprintln(os.Stdout, `{"type":"turn_start","turn_id":"t-busy-1","prompt":"long work"}`)
+					case "FINISH_TURN":
+						fmt.Fprintln(os.Stdout, `{"type":"message","turn_id":"t-busy-1","role":"assistant","text":"turn-finished-cleanly"}`)
+						fmt.Fprintln(os.Stdout, `{"type":"turn_end","turn_id":"t-busy-1","status":"completed"}`)
 					}
 				}
 			}
@@ -1730,6 +1756,13 @@ func TestProcessHolderManagerRealHolderIntegration(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(homeDir) })
 
 	mgr := runtimeenv.NewProcessHolderManager(homeDir, holderBin)
+	t.Cleanup(func() {
+		if rem, serr := mgr.Scan(context.Background()); serr == nil {
+			for _, h := range rem {
+				_ = mgr.StopHolder(context.Background(), h.HolderID, true)
+			}
+		}
+	})
 	envMap := map[string]string{
 		"PATH":                     os.Getenv("PATH"),
 		"BONFIRE_TEST_HELPER_MODE": "holder-agent",

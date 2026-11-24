@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
+	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
 	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
@@ -248,11 +248,13 @@ func TestReview2StaleRunnerAndCanceledRequestCtxDoNotDeleteSession(t *testing.T)
 		sid := rep.GetSessionSummary().GetRef().GetSessionId()
 		ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
 
-		// Hold Close(false) behind a gate, cancel the inbound request ctx (hub disconnect),
-		// then let the runner exit -> session MUST become sleeping, NOT be deleted!
+		// Hold Close(false) behind a gate with closeRespectsCtx=true, cancel the
+		// inbound request ctx (hub disconnect), then let the runner exit ->
+		// session MUST become sleeping, NOT fail or be deleted!
 		gate := make(chan struct{})
 		ad.mu.Lock()
 		ad.delayCloseGate = gate
+		ad.closeRespectsCtx = true
 		ad.mu.Unlock()
 
 		reqCtx, reqCancel := context.WithCancel(ctx)
@@ -330,6 +332,7 @@ func TestReview2StaleRunnerAndCanceledRequestCtxDoNotDeleteSession(t *testing.T)
 		gate := make(chan struct{})
 		ad.mu.Lock()
 		ad.delayCloseGate = gate
+		ad.closeRespectsCtx = true
 		ad.mu.Unlock()
 
 		reqCtx, reqCancel := context.WithCancel(ctx)
@@ -456,13 +459,111 @@ func TestReview2StaleRunnerAndCanceledRequestCtxDoNotDeleteSession(t *testing.T)
 		if len(matches) != 1 {
 			t.Fatalf("review #3 violated: late stale runner exit deleted sleeping session record; files=%v", matches)
 		}
-		if _, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "wake after stale exit"}},
+		// Also verify a stale runner emitting CloseNormal AFTER a replacement
+		// runner is already active does NOT delete the active session (kills r3-no-stale-check)!
+		staleAd := &staleExitAdapter{fakeAdapter: newFakeAdapter(runtime.KindClaude), staleEmitCh: make(chan struct{})}
+		staleAd.interruptUnconfirmed = true
+		staleHolders := newFakeHolderManager()
+		staleState := filepath.Join(t.TempDir(), "runtime")
+		staleEnv, err := runtimeenv.New(runtimeenv.Config{
+			HomeDir:           tmp,
+			StateDir:          staleState,
+			Holders:           staleHolders,
+			Adapters:          []runtime.Adapter{staleAd},
+			CloseGraceTimeout: 80 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := staleEnv.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var closeStaleOnce sync.Once
+		closeStale := func() { closeStaleOnce.Do(func() { close(staleAd.staleEmitCh) }) }
+		defer staleEnv.Shutdown(ctx)
+		defer closeStale()
+		sRep, err := staleEnv.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sRef := sRep.GetSessionSummary().GetRef()
+		// Trigger recycle: first runner refuses to close within CloseGraceTimeout,
+		// so a replacement runner is opened while first runner's consumeEvents is still alive.
+		if _, err := staleEnv.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: sRef}},
 		}); err != nil {
-			t.Fatalf("sleeping session could not wake after stale runner exit: %v", err)
+			t.Fatal(err)
+		}
+		waitNew := time.After(4 * time.Second)
+		for {
+			staleAd.mu.Lock()
+			opens := staleAd.openCount
+			staleAd.mu.Unlock()
+			if opens >= 2 {
+				break
+			}
+			select {
+			case <-waitNew:
+				t.Fatal("timed out waiting for replacement runner to open")
+			case <-time.After(15 * time.Millisecond):
+			}
+		}
+		// Send one message first to guarantee recycleSession has finished and
+		// cleared s.restarting (releasing s.sendMu) before the stale runner closes!
+		if _, err := staleEnv.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: sRef, Text: "confirm replacement active"}},
+		}); err != nil {
+			t.Fatalf("replacement runner not active after recycle: %v", err)
+		}
+		// Now emit CloseNormal on the STALE first runner -> active session MUST survive!
+		closeStale()
+		time.Sleep(100 * time.Millisecond)
+		if _, err := staleEnv.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: sRef, Text: "active after stale CloseNormal"}},
+		}); err != nil {
+			t.Fatalf("review #3 violated: stale runner CloseNormal deleted active session: %v", err)
 		}
 	})
 }
+
+// staleExitAdapter keeps the first opened runner's Events() channel open even
+// after Close/Detach until staleEmitCh is closed, then emits CloseNormal to
+// verify handleSessionClosed ignores terminal events from stale runners.
+type staleExitAdapter struct {
+	*fakeAdapter
+	staleEmitCh chan struct{}
+}
+
+type staleExitRunner struct {
+	*fakeRunner
+	ch chan runtime.Event
+}
+
+func (a *staleExitAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
+	base, err := a.fakeAdapter.Open(ctx, host, req)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	isFirst := a.openCount == 1
+	a.mu.Unlock()
+	if !isFirst {
+		return base, nil
+	}
+	fr := base.(*fakeRunner)
+	ch := make(chan runtime.Event, 8)
+	go func() {
+		<-a.staleEmitCh
+		ch <- runtime.SessionClosedEvent{Reason: runtime.CloseNormal}
+		close(ch)
+	}()
+	return &staleExitRunner{fakeRunner: fr, ch: ch}, nil
+}
+
+func (r *staleExitRunner) Events() <-chan runtime.Event      { return r.ch }
+func (r *staleExitRunner) Close(context.Context, bool) error { return nil }
 
 // --- Review #4 (Medium): Panic Recovery in consumeEvents and Start ---
 
@@ -714,6 +815,59 @@ func TestReview2StartAttachFailureVisibleRetryableAndRebootResumesSleeping(t *te
 		}); err != nil {
 			t.Fatalf("SendMessage retry on attach-failed session failed: %v", err)
 		}
+	})
+
+	t.Run("start_attach_failure_auto_reconnects_in_background", func(t *testing.T) {
+		tmp := t.TempDir()
+		stateDir := filepath.Join(tmp, "runtime")
+		holders := newFakeHolderManager()
+		ad := newFakeAdapter(runtime.KindClaude)
+
+		env1, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: stateDir, Holders: holders, Adapters: []runtime.Adapter{ad}})
+		_ = env1.Start(ctx)
+		rep, err := env1.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := rep.GetSessionSummary().GetRef().GetSessionId()
+		env1.Shutdown(ctx)
+
+		// Fail initial Start Attach, then clear attachErr WITHOUT calling SendMessage:
+		// background startReconnect MUST automatically recover the session to IDLE!
+		ad.mu.Lock()
+		ad.attachErr = errors.New("transient startup attach error")
+		ad.mu.Unlock()
+		env2, _ := runtimeenv.New(runtimeenv.Config{
+			HomeDir:          tmp,
+			StateDir:         stateDir,
+			Holders:          holders,
+			Adapters:         []runtime.Adapter{ad},
+			ReconnectBackoff: []time.Duration{25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond},
+		})
+		if err := env2.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer env2.Shutdown(ctx)
+		up2 := newRecordingUplink()
+		if err := env2.Attach(ctx, up2, nil); err != nil {
+			t.Fatal(err)
+		}
+		ad.mu.Lock()
+		ad.attachErr = nil
+		ad.mu.Unlock()
+
+		up2.waitFor(t, "background reconnect recovered degraded Start session to IDLE", func(evs []*pb.Envelope) bool {
+			for _, ev := range evs {
+				for _, ds := range ev.GetSessionsReport().GetSessions() {
+					if ds.SessionId == sid && ds.HostStatus == pb.HostStatus_HOST_STATUS_IDLE && !ds.Sleeping {
+						return true
+					}
+				}
+			}
+			return false
+		})
 	})
 
 	t.Run("machine_reboot_terminated_and_vanished_holders_restore_sleeping", func(t *testing.T) {
@@ -1289,7 +1443,11 @@ func TestReview2ShutdownRejectsNewSessionsWithoutWgRace(t *testing.T) {
 	env.Shutdown(ctx)
 	wg.Wait()
 
-	// After Shutdown, StartSession MUST be rejected cleanly with REFUSAL_ENV_OFFLINE.
+	// After Shutdown, StartSession MUST be rejected cleanly with REFUSAL_ENV_OFFLINE
+	// BEFORE calling adapter.Open (kills r10c-no-shutdown-check)!
+	ad.mu.Lock()
+	opensBefore := ad.openCount
+	ad.mu.Unlock()
 	_, err = env.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
 			EnvId:    "runtime",
@@ -1299,6 +1457,12 @@ func TestReview2ShutdownRejectsNewSessionsWithoutWgRace(t *testing.T) {
 	})
 	if protocol.CodeOf(err) != protocol.CodeRefused {
 		t.Fatalf("review #10c violated: StartSession after Shutdown err = %v (code %v), want CodeRefused", err, protocol.CodeOf(err))
+	}
+	ad.mu.Lock()
+	opensAfter := ad.openCount
+	ad.mu.Unlock()
+	if opensAfter != opensBefore {
+		t.Fatalf("review #10c violated: StartSession after Shutdown still invoked adapter.Open (%d -> %d)", opensBefore, opensAfter)
 	}
 }
 
@@ -1413,19 +1577,26 @@ func TestReview2ShutdownSinglePersistPerSession(t *testing.T) {
 	if rec.State.LastSeq != seqLast {
 		t.Fatalf("Shutdown persisted LastSeq=%d, want %d", rec.State.LastSeq, seqLast)
 	}
-	// Verify no stray temp files remain in sessions dir.
+	// Verify no stray temp files remain in sessions dir (only .json and optional .turns.jsonl).
 	entries, err := os.ReadDir(filepath.Join(stateDir, "sessions"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := make([]string, 0, len(entries))
+	jsonCount := 0
 	for _, e := range entries {
-		names = append(names, e.Name())
+		name := e.Name()
+		if strings.HasSuffix(name, ".tmp") {
+			t.Fatalf("stray temp file after Shutdown: %s", name)
+		}
+		if strings.HasSuffix(name, ".json") {
+			jsonCount++
+		} else if !strings.HasSuffix(name, ".turns.jsonl") {
+			t.Fatalf("unexpected file after Shutdown: %s", name)
+		}
 	}
-	if len(names) != 1 || !strings.HasSuffix(names[0], ".json") {
-		t.Fatalf("unexpected files after Shutdown: %v", names)
+	if jsonCount != 1 {
+		t.Fatalf("expected 1 session .json file after Shutdown, got %d", jsonCount)
 	}
-	_ = slices.Clone(names)
 }
 
 // --- Review #2 (High): ProcessHolderManager Resolves Versioned InstalledPath, Never Unversioned PATH ---
@@ -1450,7 +1621,7 @@ func TestReview2ResolveHolderBinaryPriorityAndError(t *testing.T) {
 	t.Setenv("PATH", decoyDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	// With no installed versioned binary and nothing beside the test executable,
-	// Spawn MUST fail with an actionable error mentioning `bonfire update` and `bonfire install`.
+	// Spawn MUST fail with the concise Chinese error telling the user to run `bonfire update`.
 	homeEmpty := filepath.Join(tmp, "home-empty")
 	mgrMissing := runtimeenv.NewProcessHolderManager(homeEmpty, "")
 	_, err := mgrMissing.Spawn(ctx, "s_missing", runtime.LaunchSpec{
@@ -1460,8 +1631,8 @@ func TestReview2ResolveHolderBinaryPriorityAndError(t *testing.T) {
 	if err == nil {
 		t.Fatal("review #2 violated: expected Spawn to fail when versioned holder is missing (must not use unversioned PATH)")
 	}
-	if !strings.Contains(err.Error(), "bonfire update") || !strings.Contains(err.Error(), "bonfire install") {
-		t.Fatalf("review #2 violated: missing-holder error should mention `bonfire update` and `bonfire install`, got: %v", err)
+	if !strings.Contains(err.Error(), "缺少 bonfire 的组件") || !strings.Contains(err.Error(), "bonfire update") {
+		t.Fatalf("review #2 / R3 #5 violated: missing-holder error should be concise Chinese mentioning bonfire update, got: %v", err)
 	}
 }
 
@@ -1724,11 +1895,23 @@ func TestReview2InstalledHolderAndWriteRejectionPropagatesVerbatim(t *testing.T)
 	if err != nil {
 		t.Fatalf("Spawn via InstalledPath(%s) failed: %v", installedBin, err)
 	}
-	defer func() {
-		_ = spawnRes.Transport.Terminate(ctx, true)
+	// Capture real holder metadata so Cleanup can stop it cleanly and verify zero leak (#14).
+	var spawnedMeta discovery.Metadata
+	if hs, serr := mgr.Scan(ctx); serr == nil && len(hs) == 1 {
+		spawnedMeta, _ = discovery.Load(discovery.Path(hs[0].SessionDir))
+	}
+	t.Cleanup(func() {
 		_ = spawnRes.Transport.Detach()
-		_ = mgr.Cleanup(ctx, spawnRes.HolderID)
-	}()
+		if err := mgr.StopHolder(context.Background(), spawnRes.HolderID, true); err != nil {
+			t.Errorf("StopHolder cleanup failed: %v", err)
+		}
+		if spawnedMeta.PID > 0 && discovery.ProcessMatches(spawnedMeta) {
+			t.Errorf("R3 #14 violated: bonfire-holder pid %d leaked after test", spawnedMeta.PID)
+		}
+		if rem, serr := mgr.Scan(context.Background()); serr == nil && len(rem) > 0 {
+			t.Errorf("R3 #14 violated: surviving holders left after cleanup: %+v", rem)
+		}
+	})
 
 	// Write a payload exceeding holder's 8 MiB input queue limit through durableTransport ->
 	// holderClientTransport -> holderclient.Client.Write: MUST synchronously return
@@ -1790,8 +1973,8 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 				Text:    strings.Repeat("x", (6<<20)+1024),
 			}},
 		})
-		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "too large") {
-			t.Fatalf("review #16 violated: expected CodeInvalid 'too large' for >6 MiB text, got %v", err)
+		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "太大") || strings.Contains(err.Error(), "bytes") {
+			t.Fatalf("review #16 / R3 #5 violated: expected concise Chinese CodeInvalid without byte counts for >6 MiB text, got %v", err)
 		}
 
 		// 2. Oversized image attachments (5 MiB raw -> ~6.67 MiB base64 > 6 MiB) also rejected pre-send.
@@ -1807,8 +1990,8 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 				}},
 			}},
 		})
-		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "too large") {
-			t.Fatalf("review #16 violated: expected CodeInvalid 'too large' for oversized attachment, got %v", err)
+		if protocol.CodeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "太大") || strings.Contains(err.Error(), "bytes") {
+			t.Fatalf("review #16 / R3 #5 violated: expected concise Chinese CodeInvalid without byte counts for oversized image, got %v", err)
 		}
 
 		// Adapter MUST NOT have been called for either rejected message.
@@ -1913,6 +2096,24 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 		if firstHolderID == "" {
 			t.Fatal("missing initial real holder ID")
 		}
+		var firstMeta discovery.Metadata
+		if hs, serr := realMgr.Scan(ctx); serr == nil {
+			for _, h := range hs {
+				if h.HolderID == firstHolderID {
+					firstMeta, _ = discovery.Load(discovery.Path(h.SessionDir))
+				}
+			}
+		}
+		t.Cleanup(func() {
+			if rem, serr := realMgr.Scan(context.Background()); serr == nil {
+				for _, h := range rem {
+					_ = realMgr.StopHolder(context.Background(), h.HolderID, true)
+				}
+			}
+			if firstMeta.PID > 0 && discovery.ProcessMatches(firstMeta) {
+				t.Errorf("R3 #14 violated: bonfire-holder pid %d leaked after real_holder overflow test", firstMeta.PID)
+			}
+		})
 
 		// Send >8 MiB payload so real bonfire-holder rejects with input_queue_overflow!
 		_, err = env.HandleRequest(ctx, &pb.Envelope{
@@ -1923,8 +2124,8 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 			}},
 		})
 		var pe *protocol.Error
-		if !errors.As(err, &pe) || pe.Code() != protocol.CodeInvalid || !strings.Contains(pe.Msg.GetMessage(), "was not sent") {
-			t.Fatalf("holder3 overflow violated: expected CodeInvalid 'was not sent', got %v", err)
+		if !errors.As(err, &pe) || pe.Code() != protocol.CodeInvalid || !strings.Contains(pe.Msg.GetMessage(), "发不出去") {
+			t.Fatalf("holder3 overflow violated: expected Chinese CodeInvalid '发不出去', got %v", err)
 		}
 		if pe.Msg.GetInFlight() || pe.Msg.GetRefusal().GetDelivery() == pb.Delivery_DELIVERY_UNKNOWN {
 			t.Fatalf("holder3 overflow must report definite non-delivery, got in_flight=%v refusal=%+v",
@@ -1995,11 +2196,25 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 			}
 		}
 
-		// Cleanly end the live session so no background holder leaks.
+		// Cleanly end the live session and wait for the real bonfire-holder to
+		// receive final Ack and exit BEFORE env.Shutdown detaches (#14).
 		if _, err := env.HandleRequest(ctx, &pb.Envelope{
 			Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, Force: true}},
 		}); err != nil {
 			t.Fatalf("EndSession: %v", err)
+		}
+		exitDeadline := time.After(5 * time.Second)
+		for {
+			rem, serr := realMgr.Scan(ctx)
+			if serr == nil && len(rem) == 0 && (firstMeta.PID == 0 || !discovery.ProcessMatches(firstMeta)) {
+				break
+			}
+			select {
+			case <-exitDeadline:
+				t.Fatalf("R3 #14 violated: real bonfire-holder did not exit after EndSession (rem=%+v pidAlive=%v)",
+					rem, firstMeta.PID > 0 && discovery.ProcessMatches(firstMeta))
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
 	})
 
@@ -2062,8 +2277,8 @@ func TestReview2OversizedSendGuardAndOverflowHolderRecovery(t *testing.T) {
 		if pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN {
 			t.Fatalf("refusal delivery = %v, want DELIVERY_UNKNOWN", pe.Msg.GetRefusal().GetDelivery())
 		}
-		if !strings.Contains(strings.ToLower(pe.Msg.GetMessage()), "may not have been sent") {
-			t.Fatalf("message = %q, expected 'may not have been sent'", pe.Msg.GetMessage())
+		if !strings.Contains(pe.Msg.GetMessage(), "可能没发出去") {
+			t.Fatalf("message = %q, expected concise Chinese '可能没发出去'", pe.Msg.GetMessage())
 		}
 
 		ad.mu.Lock()

@@ -488,12 +488,14 @@ func TestV3DuplicateTurnIDLogsWarningAndPreservesEarlierTurn(t *testing.T) {
 		t.Fatalf("expected warning log for duplicate turn_id=t1; got %v", logCapture.records)
 	}
 
-	// Looking up "t1" MUST resolve to the earlier turn, NOT silently overwritten!
+	// Review R3 #9: looking up an ambiguous duplicate TurnID ("t1") MUST return
+	// CodeNotFound without guessing or calling the adapter!
 	if _, err := env.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, TurnId: "t1", DryRun: true}},
-	}); err != nil {
-		t.Fatalf("Rewind(t1): %v", err)
+	}); protocol.CodeOf(err) != protocol.CodeNotFound {
+		t.Fatalf("Rewind(duplicate t1) err = %v (code %v), want CodeNotFound", err, protocol.CodeOf(err))
 	}
+	// Unique TurnID "t3" still resolves accurately (Skip=1 counting the later identical prompt).
 	if _, err := env.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, TurnId: "t3", DryRun: true}},
 	}); err != nil {
@@ -503,14 +505,11 @@ func TestV3DuplicateTurnIDLogsWarningAndPreservesEarlierTurn(t *testing.T) {
 	ad.mu.Lock()
 	reqs := slices.Clone(ad.rewindReqs)
 	ad.mu.Unlock()
-	if len(reqs) != 2 {
-		t.Fatalf("rewindReqs len = %d, want 2", len(reqs))
+	if len(reqs) != 1 {
+		t.Fatalf("rewindReqs len = %d, want 1 (ambiguous t1 must not call adapter)", len(reqs))
 	}
-	if reqs[0].Target.Prompt != "original first prompt" || reqs[0].Target.Skip != 0 {
-		t.Fatalf("duplicate TurnID clobbered earlier turn: got %+v, want Prompt=%q Skip=0", reqs[0].Target, "original first prompt")
-	}
-	if reqs[1].Target.Prompt != "colliding prompt" || reqs[1].Target.Skip != 1 {
-		t.Fatalf("subsequent turn Skip mismatch: got %+v, want Prompt=%q Skip=1", reqs[1].Target, "colliding prompt")
+	if reqs[0].Target.Prompt != "colliding prompt" || reqs[0].Target.Skip != 1 {
+		t.Fatalf("subsequent turn Skip mismatch: got %+v, want Prompt=%q Skip=1", reqs[0].Target, "colliding prompt")
 	}
 }
 
@@ -751,18 +750,29 @@ func TestV3CoalescedCheckpointPersistAndAckInvariant(t *testing.T) {
 		t.Fatal("expected new holder on wake")
 	}
 	pushWire(h2.tr, wireMsg{Type: "turn_start", TurnID: "t2", Prompt: "wake"})
-	pushWire(h2.tr, wireMsg{Type: "turn_end", TurnID: "t2", Status: "completed"})
-	up3.waitFor(t, "woken turn done", func(evs []*pb.Envelope) bool {
-		for _, ev := range evs {
-			for _, it := range ev.GetItemsReport().GetItems() {
-				if it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && it.Text == "wake" {
-					return true
-				}
-			}
+	seqTurnEnd := pushWire(h2.tr, wireMsg{Type: "turn_end", TurnID: "t2", Status: "completed"})
+	turnEndDeadline := time.After(3 * time.Second)
+	for h2.tr.AckedSeq() < seqTurnEnd {
+		select {
+		case <-turnEndDeadline:
+			t.Fatalf("timed out waiting for woken turn_end Ack >= %d (got %d)", seqTurnEnd, h2.tr.AckedSeq())
+		case <-time.After(10 * time.Millisecond):
 		}
-		return false
-	})
-	// Emit non-urgent noise frame so disk LastSeq lags before EndSession.
+	}
+	// Advance fake clock past PersistInterval AFTER turn_end persisted its
+	// s.lastPersistAt so the next non-urgent frame triggers time-based due persist
+	// inside handleCheckpoint (kills v3-never-due).
+	clk.Advance(20 * time.Second)
+	rawSeqDue := pushWire(h2.tr, wireMsg{Type: "raw", RawType: "heartbeat", Visible: &visFalse})
+	dueDeadline := time.After(3 * time.Second)
+	for h2.tr.AckedSeq() < rawSeqDue {
+		select {
+		case <-dueDeadline:
+			t.Fatalf("v3 due persist violated: advancing fake clock past PersistInterval did not persist/ack non-urgent frame seq=%d (acked=%d)",
+				rawSeqDue, h2.tr.AckedSeq())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 	rawSeqEnd := pushWire(h2.tr, wireMsg{Type: "raw", RawType: "heartbeat", Visible: &visFalse})
 	time.Sleep(60 * time.Millisecond)
 
@@ -914,6 +924,13 @@ func TestV3AlreadyExitedAttachRealHolderEndToEnd(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(homeDir) })
 
 	realMgr := runtimeenv.NewProcessHolderManager(homeDir, holderBin)
+	t.Cleanup(func() {
+		if rem, serr := realMgr.Scan(context.Background()); serr == nil {
+			for _, h := range rem {
+				_ = realMgr.StopHolder(context.Background(), h.HolderID, true)
+			}
+		}
+	})
 	killMgr := &killBeforeFinalAckManager{
 		ProcessHolderManager: realMgr,
 		stateDir:             stateDir,
@@ -1112,6 +1129,28 @@ func TestV3AlreadyExitedAttachRealHolderEndToEnd(t *testing.T) {
 	if closedEv.Reason != runtime.CloseCrashed || closedEv.ExitCode != 2 {
 		t.Fatalf("already-exited Attach emitted Reason=%q ExitCode=%d, want %q / 2",
 			closedEv.Reason, closedEv.ExitCode, runtime.CloseCrashed)
+	}
+
+	// Wait until env2's consumeEvents finishes handling SessionClosedEvent
+	// (either persisting Closed=true for offline buffered items or deleting the
+	// record) before simulating hub Attach.
+	settleDeadline := time.After(5 * time.Second)
+	for {
+		matches, _ := filepath.Glob(filepath.Join(stateDir, "sessions", "*.json"))
+		if len(matches) == 0 {
+			break
+		}
+		if b, err := os.ReadFile(matches[0]); err == nil {
+			var cur runtimeenv.SessionRecord
+			if json.Unmarshal(b, &cur) == nil && cur.Closed {
+				break
+			}
+		}
+		select {
+		case <-settleDeadline:
+			t.Fatal("timed out waiting for env2 consumeEvents to settle already-exited session")
+		case <-time.After(15 * time.Millisecond):
+		}
 	}
 
 	// 3. Hub connects to env2 with its pre-crash cursor -> UI sees NO detached/ghost

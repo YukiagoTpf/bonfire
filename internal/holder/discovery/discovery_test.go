@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -81,6 +82,7 @@ func TestScanReportsDeadRunningHolderWithoutWritingBack(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	writeSpool(t, sessionDir)
 	entries, issues, err := ScanWithIssues(root)
 	if err != nil || len(issues) != 0 || len(entries) != 1 {
 		t.Fatalf("scan: entries=%+v issues=%+v err=%v", entries, issues, err)
@@ -120,6 +122,7 @@ func TestScanRejectsReusedPIDAndRefusedSocket(t *testing.T) {
 	if err := Write(Path(reusedDir), reused); err != nil {
 		t.Fatal(err)
 	}
+	writeSpool(t, reusedDir)
 	refusedDir := filepath.Join(root, "refused")
 	if err := Write(Path(refusedDir), Metadata{
 		HolderID: "refused", PID: os.Getpid(), ProcessStartedAt: ProcessStartedAt(os.Getpid()),
@@ -127,6 +130,7 @@ func TestScanRejectsReusedPIDAndRefusedSocket(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	writeSpool(t, refusedDir)
 	entries, err := Scan(root)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("scan: %+v, %v", entries, err)
@@ -135,6 +139,60 @@ func TestScanRejectsReusedPIDAndRefusedSocket(t *testing.T) {
 		if entry.Metadata.Status != StatusTerminated {
 			t.Errorf("%s status = %s", entry.Metadata.HolderID, entry.Metadata.Status)
 		}
+	}
+}
+
+// A holder whose process is gone but whose holder.json still says running
+// and whose spool was removed: it acknowledged everything, then could
+// neither remove nor rewrite holder.json. Scan skips it; there is nothing
+// to replay.
+func TestScanSkipsADeadHolderWithoutASpool(t *testing.T) {
+	root := shortTestRoot(t)
+	gone := filepath.Join(root, "gone")
+	if err := Write(Path(gone), Metadata{
+		HolderID: "gone", PID: 1 << 30, Socket: filepath.Join(gone, "holder.sock"), Status: StatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dead := filepath.Join(root, "dead")
+	if err := Write(Path(dead), Metadata{
+		HolderID: "dead", PID: 1 << 30, Socket: filepath.Join(dead, "holder.sock"), Status: StatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeSpool(t, dead)
+	entries, issues, err := ScanWithIssues(root)
+	if err != nil || len(issues) != 0 || len(entries) != 1 || entries[0].Metadata.HolderID != "dead" || entries[0].Metadata.Status != StatusTerminated {
+		t.Fatalf("scan: entries=%+v issues=%+v err=%v", entries, issues, err)
+	}
+}
+
+func writeSpool(t *testing.T, sessionDir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(sessionDir, SpoolName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WriteWith puts the file in place with the rename it is given.
+func TestWriteWithUsesTheGivenRename(t *testing.T) {
+	path := Path(t.TempDir())
+	renames := 0
+	if err := WriteWith(path, Metadata{HolderID: "h", Socket: "s", Status: StatusAcknowledged}, func(from, to string) error {
+		renames++
+		return os.Rename(from, to)
+	}); err != nil || renames != 1 {
+		t.Fatalf("write: %v, %d renames", err, renames)
+	}
+	if m, err := Load(path); err != nil || m.Status != StatusAcknowledged {
+		t.Fatalf("load: %+v, %v", m, err)
+	}
+	failed := errors.New("in use")
+	if err := WriteWith(path, Metadata{HolderID: "h", Socket: "s", Status: StatusRunning}, func(string, string) error { return failed }); !errors.Is(err, failed) {
+		t.Fatalf("failed rename: %v", err)
+	}
+	if _, err := os.Stat(path + ".new"); !os.IsNotExist(err) {
+		t.Fatalf("temporary file left: %v", err)
 	}
 }
 

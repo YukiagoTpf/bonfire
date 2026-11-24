@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	recordsName           = "records.log"
+	recordsName           = discovery.SpoolName
 	defaultReplayBatch    = 256 << 10
 	defaultOrphanTimeout  = 24 * time.Hour
 	defaultTerminateGrace = 5 * time.Second
@@ -1105,8 +1105,10 @@ func (s *server) markAcknowledged() {
 	metadata.PID = 0
 	metadata.AgentPID = 0
 	metadata.EndedAt = time.Now().UTC()
-	if err := discovery.Write(s.metadataPath, metadata); err != nil {
-		s.logger.Error("mark holder metadata acknowledged", "err", err)
+	// The same retrying rename as the claim: on Windows a reader holding
+	// holder.json open keeps both from replacing it.
+	if err := discovery.WriteWith(s.metadataPath, metadata, claimMetadata); err != nil {
+		s.logger.Error("holder.json stays running for a removed spool; discovery skips it", "err", err)
 	}
 }
 

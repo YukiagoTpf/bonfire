@@ -18,6 +18,9 @@ import (
 
 const MetadataName = "holder.json"
 
+// SpoolName is the holder's output spool beside its metadata.
+const SpoolName = "records.log"
+
 type Status string
 
 const (
@@ -87,6 +90,12 @@ func Load(path string) (Metadata, error) {
 }
 
 func Write(path string, metadata Metadata) error {
+	return WriteWith(path, metadata, os.Rename)
+}
+
+// WriteWith is Write putting the file in place with rename, for a caller
+// that must retry while a reader has the old one open on Windows.
+func WriteWith(path string, metadata Metadata, rename func(from, to string) error) error {
 	data, err := json.MarshalIndent(metadata, "", "  ")
 	if err != nil {
 		return err
@@ -103,7 +112,7 @@ func Write(path string, metadata Metadata) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -143,6 +152,12 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 			continue
 		}
 		if metadata.Status == StatusRunning && !HolderAlive(metadata) {
+			if _, err := os.Stat(filepath.Join(sessionDir, SpoolName)); errors.Is(err, fs.ErrNotExist) {
+				// Acknowledged to the end and its spool removed, but
+				// holder.json could be neither removed nor marked so (the
+				// holder logged that): there is nothing to recover.
+				continue
+			}
 			metadata.Status = StatusTerminated
 			metadata.PID = 0
 			metadata.AgentPID = 0

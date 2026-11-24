@@ -197,7 +197,7 @@ func ReadCompleted(entry discovery.Entry, after uint64) ([]Frame, error) {
 	if !retained {
 		return nil, fmt.Errorf("holder %s has no retained completed output", entry.Metadata.HolderID)
 	}
-	store, err := spool.OpenExisting(filepath.Join(entry.SessionDir, "records.log"))
+	store, err := spool.OpenExisting(filepath.Join(entry.SessionDir, discovery.SpoolName))
 	if err != nil {
 		return nil, err
 	}

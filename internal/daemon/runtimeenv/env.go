@@ -3260,10 +3260,17 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 	sid := m.GetSession().GetSessionId()
 	e.mu.Lock()
 	s := e.sessions[sid]
+	e.mu.Unlock()
 	if s == nil {
-		e.mu.Unlock()
 		return protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
+	// A reconnect attaches under sendMu: deciding how to end the session
+	// under it too means it sees either no runner and s.ending, or the
+	// runner the reconnect attached (R6 low 6).
+	s.sendMu.Lock()
+	unlockSend := sync.OnceFunc(s.sendMu.Unlock)
+	defer unlockSend()
+	e.mu.Lock()
 	if s.ending {
 		// Already being ended in the background (R5 #8).
 		e.mu.Unlock()
@@ -3282,14 +3289,17 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 			s.ending = true
 			e.wg.Add(1)
 			e.mu.Unlock()
+			unlockSend()
 			return e.endHolderSession(ctx, s, sid, holderID)
 		}
 		e.mu.Unlock()
+		unlockSend()
 		e.finishEndedSession(ctx, s, sid)
 		return nil
 	}
 	runner := s.runner
 	e.mu.Unlock()
+	unlockSend()
 	// What was queued will not be sent: say which before the agent goes.
 	e.cancelQueue(ctx, s)
 	return mapRuntimeErrorLog(e.log, runner.Close(ctx, m.GetForce()))
@@ -5905,9 +5915,15 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 
 	loopDone := make(chan struct{})
 	e.mu.Lock()
-	if e.shuttingDown || s.closed || s.removed || s.runner != nil {
+	// s.ending: EndSession began stopping this holder while Attach ran
+	// (R6 low 6); leave it to that, with no runner on the holder.
+	if e.shuttingDown || s.closed || s.removed || s.ending || s.runner != nil {
+		ending := s.ending
 		e.mu.Unlock()
 		_ = dt.Detach()
+		if ending {
+			return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgSessionEnding)
+		}
 		if !wasFaulted {
 			e.mu.Lock()
 			s.attachAttempts = prevAttempts

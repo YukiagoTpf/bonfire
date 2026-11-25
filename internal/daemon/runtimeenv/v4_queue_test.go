@@ -405,8 +405,10 @@ func TestV4QueueFailedHeadStopsAndWithdrawFromOldApp(t *testing.T) {
 func TestV4QueueHeadSendingAtCrash(t *testing.T) {
 	defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
 	setup := func(t *testing.T) *v4Rig {
+		var refused atomic.Int32
 		r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
 			ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+				refused.Add(1)
 				return nil, runtime.ErrTurnBusy, true // the queue cannot drain before the crash
 			}
 		})
@@ -414,8 +416,8 @@ func TestV4QueueHeadSendingAtCrash(t *testing.T) {
 		r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 		r.mustQueue("A", "qa")
 		r.turnEnd("t0")
-		r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
-		time.Sleep(100 * time.Millisecond)
+		// The turn end was handled (the drain tried once) before the crash.
+		r.waitUntil("drain refused", func() bool { return refused.Load() >= 1 })
 		r.env.Shutdown(r.ctx)
 		r.ad.mu.Lock()
 		r.ad.sendFn = nil

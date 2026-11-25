@@ -230,18 +230,23 @@ func Run(ctx context.Context, config Config) error {
 		_ = os.Remove(s.socketPath)
 		return err
 	}
+	agentPID := s.agent.Process.Pid
 	s.metadata = discovery.Metadata{
 		HolderID:         config.HolderID,
 		PID:              os.Getpid(),
-		AgentPID:         s.agent.Process.Pid,
+		AgentPID:         agentPID,
 		Socket:           s.socketPath,
 		HolderVersion:    protocol.HolderVersion,
 		ProtocolVersion:  protocol.Version,
 		StartedAt:        time.Now().UTC(),
 		ProcessStartedAt: discovery.ProcessStartedAt(os.Getpid()),
 		ProcessStartID:   discovery.ProcessStartID(os.Getpid()),
-		Executable:       currentExecutable(),
-		Status:           discovery.StatusRunning,
+		// The agent is our child and waitAgent has not reaped it yet, so
+		// its pid still names it here, even if it already exited.
+		AgentProcessStartedAt: discovery.ProcessStartedAt(agentPID),
+		AgentProcessStartID:   discovery.ProcessStartID(agentPID),
+		Executable:            currentExecutable(),
+		Status:                discovery.StatusRunning,
 		Config: discovery.StartConfig{
 			Command:       append([]string(nil), config.Command...),
 			WorkingDir:    config.WorkingDir,
@@ -292,7 +297,7 @@ func Run(ctx context.Context, config Config) error {
 		_ = s.store.Close()
 		_ = os.Remove(s.socketPath)
 		s.metadata.PID = 0
-		s.metadata.AgentPID = 0
+		s.metadata.ClearAgent()
 		s.metadata.Status = discovery.StatusCompletedUnacked
 		s.metadata.EndedAt = time.Now().UTC()
 		if err := discovery.Write(s.metadataPath, s.metadata); err != nil {
@@ -303,7 +308,7 @@ func Run(ctx context.Context, config Config) error {
 		_ = s.store.Close()
 		_ = os.Remove(s.socketPath)
 		s.metadata.PID = 0
-		s.metadata.AgentPID = 0
+		s.metadata.ClearAgent()
 		s.metadata.Status = discovery.StatusTerminated
 		s.metadata.EndedAt = time.Now().UTC()
 		if result.err != nil {
@@ -1105,7 +1110,7 @@ func (s *server) markAcknowledged() {
 	}
 	metadata.Status = discovery.StatusAcknowledged
 	metadata.PID = 0
-	metadata.AgentPID = 0
+	metadata.ClearAgent()
 	metadata.EndedAt = time.Now().UTC()
 	// The same retrying rename as the claim: on Windows a reader holding
 	// holder.json open keeps both from replacing it.

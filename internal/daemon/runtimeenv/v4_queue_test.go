@@ -476,6 +476,37 @@ func TestV4QueueHeadSendingAtCrash(t *testing.T) {
 
 // A steer the agent did not take goes back to the head of the queue.
 func TestV4SteerNotTakenGoesBackToTheQueue(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		r := newV4Rig(t, runtime.KindClaude, nil)
+		r.turnStart("t0", "", "work")
+		r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+		if _, err := r.send("S", "steer", "qs"); err != nil {
+			t.Fatal(err)
+		}
+		pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueRefused), Text: "S"})
+		r.waitQueued("S")
+		r.waitNotice("agent 没有收下这条插话，已排到下一轮开头")
+	})
+	// Cancelled is the user's doing (an interrupt, a clear): not sent again.
+	t.Run("cancelled", func(t *testing.T) {
+		r := newV4Rig(t, runtime.KindClaude, nil)
+		r.turnStart("t0", "", "work")
+		r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+		if _, err := r.send("S", "steer", "qs"); err != nil {
+			t.Fatal(err)
+		}
+		pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueCancelled), Text: "S"})
+		r.waitNotice("插话已取消，没有发出：「S」")
+		r.turnEnd("t0")
+		r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+		time.Sleep(100 * time.Millisecond)
+		if n := len(r.sendsOf("qs")); n != 1 {
+			t.Fatalf("a cancelled steer was sent again (%d sends)", n)
+		}
+		if q, _, _ := hubView(r.up.snapshot(), r.ref.GetSessionId()); len(q) != 0 || r.queueFile() != nil {
+			t.Fatalf("a cancelled steer stayed queued: %v", q)
+		}
+	})
 	t.Run("discarded", func(t *testing.T) {
 		r := newV4Rig(t, runtime.KindClaude, nil)
 		r.turnStart("t0", "", "work")

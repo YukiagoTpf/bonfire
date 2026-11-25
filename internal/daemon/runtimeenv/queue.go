@@ -54,6 +54,7 @@ const (
 	msgQueueSteerQueued    = "agent 现在收不下插话，这条已排队，等这轮结束再发"
 	msgQueueSteerMissed    = "这条插话没赶上这一轮，已排到下一轮开头"
 	msgQueueSteerDropped   = "agent 没有收下这条插话，已排到下一轮开头"
+	msgQueueSteerCancelled = "插话已取消，没有发出："
 	msgQueueUnknownSent    = "这条消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发"
 	msgQueueWakeFailed     = "会话没能恢复"
 	msgQueueSessionGone    = "会话已结束"
@@ -763,16 +764,22 @@ func steerRefusedText(text string) string {
 	return msgQueueSteerQueued
 }
 
-// requeueUntakenSteer handles a steer the agent reported it never consumed
-// (discarded, refused, or cancelled with the turn): it goes back to the
-// head of the queue so the user's words are not lost.
+// requeueUntakenSteer handles a steer the agent reported it never consumed.
+// Discarded or refused, it goes back to the head of the queue so the user's
+// words are not lost. Cancelled means the user cancelled it (an interrupt,
+// a clear): it is not sent again, and the conversation says so.
 func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.QueueEvent) {
-	switch ev.State {
-	case runtime.QueueDiscarded, runtime.QueueRefused, runtime.QueueCancelled:
-	default:
+	if ev.When != "" && ev.When != runtime.WhenSteer {
 		return
 	}
-	if ev.When != "" && ev.When != runtime.WhenSteer {
+	switch ev.State {
+	case runtime.QueueDiscarded, runtime.QueueRefused:
+	case runtime.QueueCancelled:
+		if text := strings.TrimSpace(ev.Text); text != "" {
+			e.notifyQueue(ctx, s, msgQueueSteerCancelled+"「"+queuePreview(text)+"」", false)
+		}
+		return
+	default:
 		return
 	}
 	if strings.TrimSpace(ev.Text) == "" && len(ev.Attachments) == 0 {

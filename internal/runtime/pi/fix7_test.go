@@ -947,3 +947,28 @@ func TestCheckpointAfterReleaseDoesNotGoBack(t *testing.T) {
 		t.Fatalf("after Attach: %v, want %s", got, want)
 	}
 }
+
+// Fork of a turn from before this process (its end was never recorded) while a
+// run an extension started is going: the file's next boundary lies inside that
+// run, so the copy stops where the run begins instead. (review 7, L2)
+func TestForkOfAnUnrecordedTurnStopsAtTheRunningTurn(t *testing.T) {
+	file := newSessionFile(t)
+	appendRaw(t, file, userEntry("u1", "", "one"), asstEntry("a1", "u1", "ok", "stop"))
+	p := &r7Pi{t: t, cur: file, sid: sessionID}
+	p.run = p.plainTurn
+	r, tr := r7Open(t, p, true)
+	appendRaw(t, file, customEntry("x1", "a1"), asstEntry("a2", "x1", "pong", "stop"), userEntry("u9", "a2", "ext steer"))
+	for _, f := range []string{frameAgentStart, frameTurnStart,
+		`{"type":"message_start","message":{"role":"custom","customType":"ping","content":"tick","display":true,"timestamp":1795518445800}}`,
+		`{"type":"message_end","message":{"role":"custom","customType":"ping","content":"tick","display":true,"timestamp":1795518445800}}`,
+		assistantStart(), assistantEnd("pong", "stop"), turnEnd("stop"), frameTurnStart, userStart("ext steer"), userEnd("ext steer"), assistantStart()} {
+		tr.PushStdoutLine(f)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		m, ok := ev.(runtime.MessageEvent)
+		return ok && m.Text == "ext steer"
+	})
+	if got := forkOnce(t, r, runtime.TurnRef{Anchor: "u1"}, file); !slices.Equal(got, []string{"u1", "a1"}) {
+		t.Fatalf("Fork(u1) while the extension's run is running copied %v, want [u1 a1]", got)
+	}
+}

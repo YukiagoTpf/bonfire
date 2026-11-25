@@ -535,7 +535,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - **排队（合同 v4）**：agent 忙时发的话进 `runtimeenv` 自己的队列，不交给 agent。
   - 每个会话一份 `<sessionKey>.queue`，每次改动原子写；每条记 `client_msg_id`、文字、附件、状态（`queued`/`sending`/`failed`）、加入时间。
   - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
-  - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束或卡片答完；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。
+  - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent`（它自己排的活没跑就走了时报 `Idle`）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。
   - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
   - 中途补充 agent 没接住（`QueueDiscarded` 之类，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队列并说明。
   - 撤回、清空只改本地队列；立即发送：agent 在忙按中途补充发（不支持的回 `unsupported`），空闲直接开新轮。结束会话时队里的标取消并说明。

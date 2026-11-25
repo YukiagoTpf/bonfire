@@ -846,6 +846,10 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 	if r.GetCancel() {
 		// The user closed the card without answering: the adapter maps it to
 		// the agent's own cancel or refuses (resolveInteraction words that).
+		// Cancel carries no answer (runtime.Resolution.CheckCancel).
+		if r.GetDecision() != nil {
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, msgCancelWithAnswer)
+		}
 		return runtime.Resolution{Kind: pi.kind, Cancel: true}, nil
 	}
 

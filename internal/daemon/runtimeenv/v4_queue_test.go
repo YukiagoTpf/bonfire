@@ -257,17 +257,6 @@ func (r *v4Rig) setHeadState(state string) {
 	}
 }
 
-func busyOnce(ad *fakeAdapter) *atomic.Int32 {
-	var n atomic.Int32
-	ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
-		if in.EffectiveWhen() == runtime.WhenNowIfIdle && n.Add(1) == 1 {
-			return nil, runtime.ErrTurnBusy, true
-		}
-		return nil, nil, false
-	}
-	return &n
-}
-
 // Queued messages leave in order, one per turn end, and an old App sees
 // them as before: in SessionSummary.queued, with the session WORKING until
 // the last one went.
@@ -320,8 +309,20 @@ func TestV4QueueOrderAndOldAppView(t *testing.T) {
 // A drain refused with ErrTurnBusy (the agent opened a turn of its own)
 // is not a failure: the head stays and goes after that turn ends.
 func TestV4QueueWaitsForTheAgentsOwnTurn(t *testing.T) {
-	var attempts *atomic.Int32
-	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) { attempts = busyOnce(ad) })
+	// The agent is busy with work of its own from the turn end until its
+	// wake turn ends: every drain Send meanwhile gets ErrTurnBusy.
+	var attempts atomic.Int32
+	var agentBusy atomic.Bool
+	agentBusy.Store(true)
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.EffectiveWhen() == runtime.WhenNowIfIdle && agentBusy.Load() {
+				attempts.Add(1)
+				return nil, runtime.ErrTurnBusy, true
+			}
+			return nil, nil, false
+		}
+	})
 	r.turnStart("t0", "", "work")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 	r.mustQueue("A", "qa")
@@ -353,6 +354,7 @@ func TestV4QueueWaitsForTheAgentsOwnTurn(t *testing.T) {
 	if attempts.Load() != before {
 		t.Fatal("the drain tried to send while the agent ran its own turn")
 	}
+	agentBusy.Store(false)
 	r.turnEnd("w1")
 	r.waitUntil("A sent after the wake turn", func() bool { return len(r.sendsOf("qa")) == 1 })
 	for _, n := range r.notices() {
@@ -609,14 +611,26 @@ func TestV4QueueActions(t *testing.T) {
 		}
 	})
 	t.Run("send_now_idle", func(t *testing.T) {
-		var attempts *atomic.Int32
-		r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) { attempts = busyOnce(ad) })
+		// Busy until the user presses "send now": every drain is refused.
+		var attempts atomic.Int32
+		var busy atomic.Bool
+		busy.Store(true)
+		r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+			ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+				if busy.Load() {
+					attempts.Add(1)
+					return nil, runtime.ErrTurnBusy, true
+				}
+				return nil, nil, false
+			}
+		})
 		r.turnStart("t0", "", "work")
 		r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 		r.mustQueue("A", "qa")
 		r.turnEnd("t0")
 		r.waitUntil("drain refused", func() bool { return attempts.Load() >= 1 })
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) // every drain the turn end kicked is done
+		busy.Store(false)
 		if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW}); err != nil {
 			t.Fatal(err)
 		}
@@ -1028,4 +1042,74 @@ func TestV4QueueWaitsForAnOpenCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitUntil("A sent after the card", func() bool { return len(r.sendsOf("qa")) == 1 })
+}
+
+// An agent that refused a drain for work of its own reports, with a
+// SessionMetaEvent (Idle), when that work left without a turn: the queue
+// is tried again then, with no TurnEndedEvent.
+func TestV4QueueRetriesOnSessionMeta(t *testing.T) {
+	var attempts atomic.Int32
+	var busy atomic.Bool
+	busy.Store(true)
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if busy.Load() {
+				attempts.Add(1)
+				return nil, runtime.ErrTurnBusy, true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t0")
+	r.waitUntil("drain refused", func() bool { return attempts.Load() >= 1 })
+	time.Sleep(100 * time.Millisecond) // every drain the turn end kicked is done
+	busy.Store(false)                  // the agent's own work left, no turn started
+	time.Sleep(100 * time.Millisecond)
+	if len(r.sendsOf("qa")) != 0 {
+		t.Fatal("sent with nothing saying the agent is free")
+	}
+	pushWire(r.h.tr, wireMsg{Type: "meta", Title: "idle again"})
+	r.waitUntil("A sent after the meta event", func() bool { return len(r.sendsOf("qa")) == 1 })
+}
+
+// Cancel carries no answer; a form or plan refusing Cancel points at its
+// own buttons.
+func TestV4CancelWithAnswerAndOnForms(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) { ad.respondErr = runtime.ErrInvalidOption })
+	pushWire(r.h.tr, wireMsg{Type: "perm_req", NativeKey: "k1", Tool: "Bash", Summary: "ls"})
+	evs := r.up.waitFor(t, "card", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			if ev.GetInteractionOpened() != nil {
+				return true
+			}
+		}
+		return false
+	})
+	var id string
+	for _, ev := range evs {
+		if o := ev.GetInteractionOpened(); o != nil {
+			id = o.GetInteraction().GetId()
+		}
+	}
+	_, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: id, Resolution: &pb.Resolution{Cancel: true, Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: "opt-once"}}}}}})
+	var pe *protocol.Error
+	if protocol.CodeOf(err) != protocol.CodeInvalid || !errors.As(err, &pe) || pe.Msg.GetMessage() != "关掉卡片时不能同时回答" {
+		t.Fatalf("cancel with an answer: %v", err)
+	}
+	r.ad.mu.Lock()
+	reached := r.ad.lastResolution.Cancel || r.ad.lastResolution.Permission != nil
+	r.ad.mu.Unlock()
+	if reached {
+		t.Fatal("a cancel with an answer reached the adapter")
+	}
+	if got := runtimeenv.CancelRefusalTextForTest(runtime.InteractionForm, runtime.ErrInvalidOption); got != "这类卡片不能直接关掉，请用卡片上的按钮回复" {
+		t.Fatalf("form refusal %q", got)
+	}
+	if got := runtimeenv.CancelRefusalTextForTest(runtime.InteractionPermission, runtime.ErrInvalidOption); got != "这类卡片不能关掉，请允许或拒绝" {
+		t.Fatalf("permission refusal %q", got)
+	}
 }

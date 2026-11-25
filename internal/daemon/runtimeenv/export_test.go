@@ -31,6 +31,8 @@ func UserTextsForTest() map[string]string {
 		"turn_no_anchor_fork":   fmt.Sprintf(msgTurnNoAnchor, "分叉"),
 		"cancel_unsupported":    msgCancelUnsupported,
 		"cancel_not_allowed":    msgCancelNotAllowed,
+		"cancel_use_buttons":    msgCancelUseButtons,
+		"cancel_with_answer":    msgCancelWithAnswer,
 		"queue_save_failed":     msgQueueSaveFailed,
 		"queue_not_found":       msgQueueNotFound,
 		"queue_which":           msgQueueWhich,
@@ -90,3 +92,9 @@ func FailQueueWritesForTest(fail bool) { testFailQueueWrites.Store(fail) }
 // FailTurnLogWritesForTest makes every rewrite of a turns.jsonl fail until
 // it is called with false.
 func FailTurnLogWritesForTest(fail bool) { testFailTurnLogWrites.Store(fail) }
+
+// CancelRefusalTextForTest is the text the App gets when the adapter answers
+// a Cancel on a card of kind with err.
+func CancelRefusalTextForTest(kind runtime.InteractionKind, err error) string {
+	return userMessage(cancelRefusal(nil, kind, err))
+}

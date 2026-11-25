@@ -2886,7 +2886,7 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 		e.kickDrain(s)
 	}
 	if res.Cancel {
-		return cancelRefusal(e.log, err)
+		return cancelRefusal(e.log, res.Kind, err)
 	}
 	return mapRuntimeErrorLog(e.log, err)
 }
@@ -2894,18 +2894,23 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 const (
 	msgCancelUnsupported = "这个 agent 不能直接关掉提问，请选一个回答"
 	msgCancelNotAllowed  = "这类卡片不能关掉，请允许或拒绝"
+	msgCancelUseButtons  = "这类卡片不能直接关掉，请用卡片上的按钮回复"
+	msgCancelWithAnswer  = "关掉卡片时不能同时回答"
 )
 
 // cancelRefusal words an adapter's answer to Resolution.Cancel: an agent
-// without a native cancel, and a card that is closed with its own answer
-// (a permission), each get their own reason.
-func cancelRefusal(log *slog.Logger, err error) error {
+// without a native cancel, a permission card that needs an option, and a
+// form or plan that has its own cancel each get their own reason.
+func cancelRefusal(log *slog.Logger, kind runtime.InteractionKind, err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, runtime.ErrUnsupported):
 		return protocol.Errorf(protocol.CodeUnsupported, msgCancelUnsupported)
 	case errors.Is(err, runtime.ErrInvalidOption):
+		if kind == runtime.InteractionForm || kind == runtime.InteractionPlan {
+			return protocol.Errorf(protocol.CodeInvalid, msgCancelUseButtons)
+		}
 		return protocol.Errorf(protocol.CodeInvalid, msgCancelNotAllowed)
 	}
 	return mapRuntimeErrorLog(log, err)
@@ -4544,6 +4549,11 @@ func (e *Env) handleSessionMeta(ctx context.Context, s *rtSession, ev runtime.Se
 	if meta := buildSessionMeta(ev, now); meta != nil {
 		e.emitItems(ctx, s, nil, meta, nil, false, false)
 	}
+	// An agent that refused a drain with ErrTurnBusy for work of its own says
+	// with a SessionMetaEvent (Idle) when that work left without a turn: try
+	// the queue again. Any meta event does: the drain checks the session
+	// first, and a refusal writes nothing.
+	defer e.kickDrain(s)
 	if ev.AccountID != "" {
 		e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_UsageReport{UsageReport: &pb.UsageReport{
 			EnvId:           e.id,

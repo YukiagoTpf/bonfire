@@ -48,6 +48,18 @@ func TestSessionRefID(t *testing.T) {
 	}
 }
 
+func TestResolutionCancelIsExplicit(t *testing.T) {
+	// An unanswered question and a dismissed card must stay distinguishable.
+	empty := Resolution{Kind: InteractionQuestion, Answers: []QuestionAnswer{}}
+	dismissed := Resolution{Kind: InteractionQuestion, Cancel: true}
+	if empty.Cancel {
+		t.Fatal("empty answers must not imply Cancel")
+	}
+	if !dismissed.Cancel || len(dismissed.Answers) != 0 {
+		t.Fatalf("dismissed card = %+v", dismissed)
+	}
+}
+
 func TestInteractionIDDeterministicAndHolderScoped(t *testing.T) {
 	a := InteractionID("codex:t1", "holder-1", "item-0")
 	b := InteractionID("codex:t1", "holder-1", "item-0")
@@ -68,15 +80,51 @@ func TestCapsSupportsWhen(t *testing.T) {
 	if !zero.SupportsWhen("") || !zero.SupportsWhen(WhenNowIfIdle) {
 		t.Fatal("empty and now_if_idle must always be supported")
 	}
-	if zero.SupportsWhen(WhenSteer) || zero.SupportsWhen(WhenAfterTurn) {
-		t.Fatal("zero caps must not support steer or after_turn")
+	if zero.SupportsWhen(WhenSteer) {
+		t.Fatal("zero caps must not support steer")
 	}
-	c := Caps{Steer: true, QueueAfterTurn: true}
-	if !c.SupportsWhen(WhenSteer) || !c.SupportsWhen(WhenAfterTurn) {
-		t.Fatal("declared caps must support steer and after_turn")
+	if zero.SupportsWhen(TurnWhen("after_turn")) {
+		t.Fatal("after_turn is owned by RuntimeEnv and must not be supported by adapter Caps")
+	}
+	c := Caps{Steer: true}
+	if !c.SupportsWhen(WhenSteer) {
+		t.Fatal("declared caps must support steer")
+	}
+	if c.SupportsWhen(TurnWhen("after_turn")) {
+		t.Fatal("after_turn must be rejected even when Steer is true")
 	}
 	if c.SupportsWhen(TurnWhen("bogus")) {
 		t.Fatal("unknown TurnWhen must be rejected")
+	}
+}
+
+func TestNewTurnIDAndAnchorOnlyTurnRef(t *testing.T) {
+	seen := make(map[string]bool, 64)
+	for range 64 {
+		id := NewTurnID()
+		if !strings.HasPrefix(id, "t_") || len(id) != 34 {
+			t.Fatalf("unexpected NewTurnID format: %q (len=%d)", id, len(id))
+		}
+		if seen[id] {
+			t.Fatalf("NewTurnID collision: %q", id)
+		}
+		seen[id] = true
+	}
+
+	if !(TurnRef{}).IsEmpty() {
+		t.Fatal("zero TurnRef must be empty")
+	}
+	if (TurnRef{Anchor: "entry-1"}).IsEmpty() || (TurnRef{TurnID: "turn-1"}).IsEmpty() {
+		t.Fatal("non-empty TurnRef reported IsEmpty()=true")
+	}
+
+	var hb HistoryBatch
+	if hb.UnstableAnchors {
+		t.Fatal("zero HistoryBatch must default to UnstableAnchors=false")
+	}
+	end := TurnEndedEvent{Status: TurnCompleted, NativeAnchor: "entry-42"}
+	if end.NativeAnchor != "entry-42" {
+		t.Fatalf("TurnEndedEvent.NativeAnchor = %q", end.NativeAnchor)
 	}
 }
 

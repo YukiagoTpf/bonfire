@@ -17,9 +17,12 @@ type Event interface {
 
 // EventMeta carries ordering, timing, and subagent attribution common to every Event.
 type EventMeta struct {
-	Seq             uint64 // runner-local monotonic event sequence
-	At              time.Time
-	TurnID          string // native or runner turn id; empty for session-level events
+	Seq uint64 // runner-local monotonic event sequence
+	At  time.Time
+	// TurnID uniquely identifies one turn within a session, including across processes,
+	// resumes, and restart Attach; empty for session-level events. Live TurnIDs are NOT
+	// required to match TurnIDs returned by Adapter.ReadHistory.
+	TurnID          string
 	ParentToolUseID string // non-empty when emitted by a native subagent
 	ChildSessionID  string // subagent's own session/thread id when exposed (Grok, Codex)
 	Source          string // opaque locator for SourceItemFull / debugging
@@ -179,8 +182,7 @@ func (SessionClosedEvent) runtimeEvent() {}
 type TurnTrigger string
 
 const (
-	TriggerUser           TurnTrigger = "user"            // direct client Send(WhenNowIfIdle)
-	TriggerQueuedMessage  TurnTrigger = "queued_message"  // agent opened turn from queued after_turn message
+	TriggerUser           TurnTrigger = "user"            // direct Send(WhenNowIfIdle), including RuntimeEnv draining its local after_turn queue
 	TriggerBackgroundWake TurnTrigger = "background_wake" // agent opened turn when background task/subagent finished
 	TriggerScheduled      TurnTrigger = "scheduled"       // /loop, /schedule, monitor wakeup
 	TriggerCompaction     TurnTrigger = "compaction"      // Codex thread/compact/start turn
@@ -196,17 +198,29 @@ const (
 // state. Internal per-LLM-call sub-turns or tool loops (such as Pi's internal
 // turn_start/turn_end) are NOT Bonfire turns and MUST NOT emit TurnStartedEvent
 // or TurnEndedEvent.
+//
+// TurnID & anchor invariant:
+//   - EventMeta.TurnID MUST be non-empty and unique within the session, including
+//     across process restarts, resumes, and Attach. It is NOT required to match
+//     TurnIDs returned by Adapter.ReadHistory.
+//   - When the agent has a native anchor at turn start (e.g. Claude user message UUID,
+//     Codex turn id), adapters SHOULD use it directly as EventMeta.TurnID and also
+//     populate NativeAnchor here.
+//   - When no native anchor exists at turn start (e.g. Pi, ACP), adapters MUST assign
+//     a 128-bit random EventMeta.TurnID (e.g. NewTurnID()), leave NativeAnchor empty
+//     here, and late-bind NativeAnchor on TurnEndedEvent if it becomes known.
 type TurnStartedEvent struct {
 	EventMeta
-	Trigger          TurnTrigger
-	AgentInitiated   bool   // true when opened by agent without a direct client Send(WhenNowIfIdle)
-	TriggerMessageID string // native queued message id that triggered this turn
-	TriggerTaskID    string // task/subagent/schedule id that triggered this turn
-	ClientMsgID      string
-	Prompt           string
-	Attachments      []Attachment
-	FromTeam         bool
-	NativeAnchor     string // native turn/message/entry UUID usable by Rewind/Fork
+	Trigger        TurnTrigger
+	AgentInitiated bool   // true when opened by agent without a direct Send(WhenNowIfIdle)
+	TriggerTaskID  string // task/subagent/schedule id that triggered this turn
+	ClientMsgID    string
+	Prompt         string
+	Attachments    []Attachment
+	FromTeam       bool
+	// NativeAnchor is the native turn/message/entry UUID usable by Rewind/Fork when
+	// already known at turn start; otherwise leave empty and late-bind on TurnEndedEvent.
+	NativeAnchor string
 }
 
 func (TurnStartedEvent) runtimeEvent() {}
@@ -256,6 +270,11 @@ type TurnEndedEvent struct {
 	Usage                  *TurnUsage
 	PromptDropped          bool
 	RetainedInteractionIDs []string // interactions kept open past turn end
+	// NativeAnchor optionally late-binds the native turn/message/entry anchor usable by
+	// Rewind/Fork when it was not yet available at TurnStartedEvent (e.g. Pi user entry ID
+	// resolved via get_entries along parentId after agent_settled, or Grok promptId).
+	// Leave empty if unavailable. RuntimeEnv and hub record this anchor onto the turn.
+	NativeAnchor string
 }
 
 func (TurnEndedEvent) runtimeEvent() {}
@@ -468,10 +487,12 @@ type NoticeEvent struct {
 
 func (NoticeEvent) runtimeEvent() {}
 
-// HistoryRewrittenEvent signals either a branch abandon or a full transcript reload.
+// HistoryRewrittenEvent signals either a branch abandon or a full transcript reload
+// (e.g. in-place Codex revert, or external continuation catch-up on an adapter whose
+// HistoryBatch sets UnstableAnchors = true).
 type HistoryRewrittenEvent struct {
 	EventMeta
-	FullRewrite bool // true -> ItemsReport.Rewritten = true (Codex revert); false -> branch cut marker
+	FullRewrite bool // true -> ItemsReport.Rewritten = true (revert or unanchored reload); false -> branch cut marker
 	NewHistory  string
 	FromSource  string // for branch cut
 	AtSource    string // for branch cut
@@ -479,26 +500,30 @@ type HistoryRewrittenEvent struct {
 
 func (HistoryRewrittenEvent) runtimeEvent() {}
 
-// --- 5. Mid-turn queue lifecycle ---
+// --- 5. Mid-turn steer lifecycle ---
 
-// QueueState tracks a queued message's lifecycle.
+// QueueState tracks a mid-turn steer message's lifecycle on the agent side.
+// After-turn queueing is owned by RuntimeEnv (not adapters), so adapters emit
+// QueueEvent strictly for WhenSteer delivery transitions.
 type QueueState string
 
 const (
-	QueueQueued    QueueState = "queued"
-	QueueStarted   QueueState = "started"
-	QueueCompleted QueueState = "completed"
-	QueueCancelled QueueState = "cancelled"
-	QueueDiscarded QueueState = "discarded"
-	QueueRefused   QueueState = "refused"
+	QueueQueued    QueueState = "queued"    // steer accepted by agent, waiting for next tool/model boundary
+	QueueStarted   QueueState = "started"   // agent started processing the steer injection
+	QueueCompleted QueueState = "completed" // steer injection completed
+	QueueCancelled QueueState = "cancelled" // steer cancelled before consumption
+	QueueDiscarded QueueState = "discarded" // steer dropped by agent (e.g. turn ended first)
+	QueueRefused   QueueState = "refused"   // steer refused by agent
 )
 
-// QueueEvent reports a change to the agent's pending input queue.
+// QueueEvent reports a lifecycle change for a mid-turn WhenSteer message
+// (accepted, started, cancelled, etc.). After-turn queue entries are managed and
+// reported locally by RuntimeEnv.
 type QueueEvent struct {
 	EventMeta
 	MessageID   string
 	ClientMsgID string
-	When        TurnWhen // steer | after_turn
+	When        TurnWhen // WhenSteer
 	State       QueueState
 	Text        string
 	Attachments []Attachment
@@ -660,6 +685,12 @@ type Resolution struct {
 	Form       *FormDecision
 	Plan       *PlanDecision
 	Dialog     *DialogDecision
+	// Cancel means the user closed the card without answering (questions, dialogs).
+	// Adapters map it to the agent's native cancel; an agent with no native cancel
+	// returns ErrUnsupported instead of sending an empty answer. Empty Answers never
+	// mean cancel. Forms and plans carry their own action (FormCancel, PlanAbandon)
+	// and do not use this field.
+	Cancel bool
 }
 
 // PermissionDecision selects one of PermissionReq.Options by ID.

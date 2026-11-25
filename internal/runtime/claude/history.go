@@ -135,7 +135,7 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 // or the latest point). Like Rewind, the branch is created when RuntimeEnv opens it.
 func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
 	caps := r.Caps()
-	fromTurn := at.TurnID != "" || at.Anchor != "" || at.Prompt != ""
+	fromTurn := !at.IsEmpty()
 	if (fromTurn && !caps.ForkFromTurn) || (!fromTurn && !caps.Fork) {
 		return runtime.SessionRef{}, runtime.ErrUnsupported
 	}

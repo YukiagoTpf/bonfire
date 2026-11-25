@@ -2,7 +2,7 @@
 
 **状态：已定（2026-10-31），排期见 `features.md` 第 5 节。进度（2026-11-06 核对）：第一、二批做完；第三批 U9、U10 做完，U6、U12、U13 先不做。第 4 节的问题 F1–F19 都处理了，F14、F17 还在观察。第 5 节是按 `ui-guidelines.md` 过两个 App 排的 G1–G7，2026-11-03 两端都做完。**
 
-参照 [Beautiful UI](https://beautifului.dev/)（设计工作室 Turbo 做的 agent 产品界面组件集，MIT 许可）。它是网页组件，Bonfire 是两个原生 App：**只借鉴设计，不搬代码**，每一项都按 iOS、Android 各自的平台做法实现（`architecture.md` 第 5.5 节）。
+参照一套 agent 产品界面组件集的设计（MIT 许可）。它是网页组件，Bonfire 是两个原生 App：**只借鉴设计，不搬代码**，每一项都按 iOS、Android 各自的平台做法实现（`architecture.md` 第 5.5 节）。
 
 它的 21 个组件里，和「在手机上看、指挥 coding agent」有关的是下面 13 个。工作流画布、表格数据的 diff、推荐卡片、调设计参数的面板、CRM 表格等 8 个和 Bonfire 无关，不做。
 

@@ -21,7 +21,7 @@ const eventBuffer = 256
 
 // sessState is everything a runner knows about its session. It is serialized whole into
 // RunnerState.AdapterState, so a daemon restart can Attach without losing a turn, an
-// open card, a queued message, or a background task.
+// open card, a steer not read yet, or a background task.
 type sessState struct {
 	V        int                `json:"v"`
 	EventSeq uint64             `json:"event_seq"`
@@ -36,6 +36,9 @@ type sessState struct {
 	AllowBypass    bool   `json:"allow_bypass,omitempty"`
 	Checkpointing  bool   `json:"checkpointing,omitempty"`
 	CapsChecked    bool   `json:"caps_checked,omitempty"`
+	// QuestionDismiss: the CLI takes an AskUserQuestion answer marked unanswered
+	// (ask_user_question_unanswered_v1), Claude's own way to close a question.
+	QuestionDismiss bool `json:"question_dismiss,omitempty"`
 
 	McpSig      string `json:"mcp_sig,omitempty"`
 	CommandsSig string `json:"commands_sig,omitempty"`
@@ -452,23 +455,22 @@ func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when run
 	busy := r.busyLocked()
 	slash := strings.HasPrefix(strings.TrimSpace(in.Text), "/") && len(in.Attachments) == 0
 	disp := runtime.DispositionStarted
-	priority := ""
 	switch {
 	case when == runtime.WhenNowIfIdle && busy:
 		unlock()
 		return nil, runtime.ErrTurnBusy
-	case when != runtime.WhenNowIfIdle && !busy:
-		// Nothing to join or wait for: the caller decides whether to start a turn.
+	case when == runtime.WhenSteer && !busy:
+		// Nothing to join: the caller decides whether to start a turn.
 		unlock()
 		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 	case when == runtime.WhenSteer && slash:
-		// A string starting with "/" is never read at a tool boundary: the CLI holds it for
-		// a turn of its own, so it is honestly a queued message.
-		when, disp = runtime.WhenAfterTurn, runtime.DispositionQueued
+		// A slash command is never read at a tool boundary: the CLI would hold it for a
+		// turn of its own, a later turn in disguise. It is refused unwritten, so
+		// RuntimeEnv queues it and says so.
+		unlock()
+		return nil, runtime.ErrTurnBusy
 	case when == runtime.WhenSteer:
-		disp = runtime.DispositionSteered // no priority: read at the next tool boundary
-	case when == runtime.WhenAfterTurn:
-		disp, priority = runtime.DispositionQueued, "later"
+		disp = runtime.DispositionSteered // read at the next tool boundary
 	}
 	uuid := r.ad.newID()
 	m := &sentMsg{
@@ -484,7 +486,7 @@ func (r *runner) sendContent(ctx context.Context, in runtime.TurnInput, when run
 	}
 	r.mu.Unlock()
 
-	if err := r.tr.Write(ctx, userLine(uuid, content, priority)); err != nil {
+	if err := r.tr.Write(ctx, userLine(uuid, content)); err != nil {
 		r.mu.Lock()
 		r.forgetSentLocked(uuid)
 		if r.s.OpenerPending == uuid {
@@ -515,7 +517,8 @@ func (r *runner) trimSentLocked() {
 }
 
 // busyLocked reports whether a new turn cannot start right now: a turn runs or is
-// opening, the CLI is about to open one for queued input, or an autonomous turn began.
+// opening, the CLI is about to open one for a steer it did not read in time, or an
+// autonomous turn began.
 func (r *runner) busyLocked() bool {
 	if r.s.Turn != nil || r.s.AutoPending || r.s.OpenerPending != "" {
 		return true
@@ -526,63 +529,6 @@ func (r *runner) busyLocked() bool {
 		}
 	}
 	return false
-}
-
-func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
-	caps := r.Caps()
-	switch req.Kind {
-	case runtime.QueueWithdraw:
-		if !caps.WithdrawQueued {
-			return nil, runtime.ErrUnsupported
-		}
-	case runtime.QueueClear:
-		if !caps.ClearQueue {
-			return nil, runtime.ErrUnsupported
-		}
-	case runtime.QueueSendNow:
-		if !caps.QueueSendNow {
-			return nil, runtime.ErrUnsupported
-		}
-	default:
-		return nil, runtime.ErrUnsupported
-	}
-	r.mu.Lock()
-	var target *sentMsg
-	if req.MessageID != "" {
-		// A named message that is gone has settled; never fall back to another one.
-		target = r.s.Sent[req.MessageID]
-	} else {
-		var queued []*sentMsg
-		for _, id := range r.s.SentOrder {
-			if m := r.s.Sent[id]; m != nil && m.When != runtime.WhenNowIfIdle && m.State != "started" {
-				queued = append(queued, m)
-			}
-		}
-		for i, m := range queued {
-			if (req.Text != "" && m.Text == req.Text) || (req.Text == "" && uint32(i) == req.Index) {
-				target = m
-				break
-			}
-		}
-	}
-	if target == nil || target.State == "started" {
-		r.mu.Unlock()
-		return nil, runtime.ErrNotFound
-	}
-	uuid, text := target.UUID, target.Text
-	r.mu.Unlock()
-	raw, err := r.control(ctx, map[string]any{"subtype": "cancel_async_message", "message_uuid": uuid})
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Cancelled bool `json:"cancelled"`
-	}
-	_ = json.Unmarshal(raw, &resp)
-	if !resp.Cancelled {
-		return nil, fmt.Errorf("claude: message already taken by the agent: %w", runtime.ErrNotFound)
-	}
-	return &runtime.QueueActionResult{WithdrawnText: text}, nil
 }
 
 // interruptWait bounds how long Interrupt waits for the turn's result after the CLI
@@ -908,8 +854,9 @@ func (r *runner) CanIdleRelease() (bool, string) {
 		return false, "scheduled wake-up"
 	}
 	for _, m := range r.s.Sent {
+		// A steer the CLI has not read yet opens a turn of its own when the turn ends.
 		if m.State != "started" {
-			return false, "queued message"
+			return false, "message not read yet"
 		}
 	}
 	for _, t := range r.s.Tasks {

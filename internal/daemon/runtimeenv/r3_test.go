@@ -157,21 +157,8 @@ func TestR3ReconnectToDeadHolderLoops(t *testing.T) {
 }
 
 // --- R3 #3 (Medium): Skip Direction & TrimSpace Normalization ---
-
-func piPickTrimmed(prompts []string, want string, skip uint32) int {
-	want = strings.TrimSpace(want)
-	var matches []int
-	for i, p := range prompts {
-		if strings.TrimSpace(p) == want {
-			matches = append(matches, i)
-		}
-	}
-	idx := len(matches) - 1 - int(skip)
-	if idx < 0 {
-		return -1
-	}
-	return matches[idx]
-}
+// Contract v4: a legacy prompt+skip target reaches the adapter as the
+// matching turn's anchor; skip counts LATER turns with the same prompt.
 
 func TestR3SkipDirectionMismatch(t *testing.T) {
 	ctx := context.Background()
@@ -208,7 +195,7 @@ func TestR3SkipDirectionMismatch(t *testing.T) {
 	prompts := []string{"  continue  ", "fix tests", "continue\n", "continue"}
 	for i, p := range prompts {
 		id := "t" + string(rune('1'+i))
-		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: id, Prompt: p})
+		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: id, NativeAnchor: "anc-" + id, Prompt: p})
 		pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: id, Status: "completed"})
 	}
 	up.waitFor(t, "4 turns", func(evs []*pb.Envelope) bool {
@@ -222,18 +209,43 @@ func TestR3SkipDirectionMismatch(t *testing.T) {
 		}
 		return n >= 4
 	})
-	if _, err := env.HandleRequest(ctx, &pb.Envelope{
-		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, TurnId: "t1", DryRun: true}},
-	}); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		prompt string
+		skip   uint32
+		want   string
+	}{
+		{" continue ", 0, "t4"},
+		{"continue", 1, "t3"},
+		{"continue", 2, "t1"},
+		{"fix tests", 0, "t2"},
+	} {
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, Prompt: tc.prompt, Skip: tc.skip, DryRun: true}},
+		}); err != nil {
+			t.Fatalf("Rewind(%q, skip %d): %v", tc.prompt, tc.skip, err)
+		}
+		piAd.mu.Lock()
+		got := piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
+		piAd.mu.Unlock()
+		if got != (runtime.TurnRef{TurnID: tc.want, Anchor: "anc-" + tc.want}) {
+			t.Fatalf("R3 #3 violated: Rewind(%q, skip %d) target = %+v, want %s", tc.prompt, tc.skip, got, tc.want)
+		}
+	}
+	// Skip past the oldest match: nothing to guess, not_found without the adapter.
+	piAd.mu.Lock()
+	before := piAd.rewindCount
+	piAd.mu.Unlock()
+	_, err = env.HandleRequest(ctx, &pb.Envelope{
+		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, Prompt: "continue", Skip: 3, DryRun: true}},
+	})
+	if protocol.CodeOf(err) != protocol.CodeNotFound {
+		t.Fatalf("Rewind(continue, skip 3) err = %v, want not_found", err)
 	}
 	piAd.mu.Lock()
-	got := piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
+	after := piAd.rewindCount
 	piAd.mu.Unlock()
-	picked := piPickTrimmed(prompts, got.Prompt, got.Skip)
-	if picked != 0 || got.Skip != 2 {
-		t.Fatalf("R3 #3 violated: Rewind(t1) got Prompt=%q Skip=%d -> index %d, want index 0 Skip=2",
-			got.Prompt, got.Skip, picked)
+	if after != before {
+		t.Fatal("an unmatched legacy target reached the adapter")
 	}
 }
 
@@ -273,7 +285,7 @@ func TestR3PromptOnlyRewindLeavesStaleTurns(t *testing.T) {
 
 	for i, p := range []string{"a", "b", "c"} {
 		id := "t" + string(rune('1'+i))
-		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: id, Prompt: p})
+		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: id, NativeAnchor: "anc-" + id, Prompt: p})
 		pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: id, Status: "completed"})
 	}
 	up1.waitFor(t, "3 turns", func(evs []*pb.Envelope) bool {
@@ -371,11 +383,11 @@ func TestR3TurnLogAppendOnlyAnd4KiBHashCap(t *testing.T) {
 	prefix := strings.Repeat("Z", 5000)
 	pA := prefix + "AAA"
 	pB := prefix + "BBB"
-	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: pA})
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", NativeAnchor: "anc-t1", Prompt: pA})
 	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
-	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t2", Prompt: pB})
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t2", NativeAnchor: "anc-t2", Prompt: pB})
 	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t2", Status: "completed"})
-	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t3", Prompt: pA})
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t3", NativeAnchor: "anc-t3", Prompt: pA})
 	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t3", Status: "completed"})
 
 	up1.waitFor(t, "3 long turns", func(evs []*pb.Envelope) bool {
@@ -434,14 +446,20 @@ func TestR3TurnLogAppendOnlyAnd4KiBHashCap(t *testing.T) {
 	piAd.mu.Lock()
 	got := piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
 	piAd.mu.Unlock()
-	if got.TurnID != "t1" || got.Prompt != "" {
-		t.Fatalf("R4 #8 violated: truncated turn must leave Prompt empty and pass TurnID/Anchor only, got %+v", got)
+	if got != (runtime.TurnRef{TurnID: "t1", Anchor: "anc-t1"}) {
+		t.Fatalf("Rewind(t1) target = %+v, want TurnID t1 and its anchor only", got)
 	}
 	// Legacy full Prompt+Skip rewind uses stored SHA-256 hash to distinguish pA vs pB and trims turns.
 	if _, err := env2.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, Prompt: pA, Skip: 1, DryRun: false}},
 	}); err != nil {
 		t.Fatalf("Rewind(Prompt=pA, Skip=1) after restart: %v", err)
+	}
+	piAd.mu.Lock()
+	got = piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
+	piAd.mu.Unlock()
+	if got != (runtime.TurnRef{TurnID: "t1", Anchor: "anc-t1"}) {
+		t.Fatalf("Rewind(Prompt=pA, Skip=1) target = %+v, want t1 by the full-text hash", got)
 	}
 	if _, err := env2.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, TurnId: "t2", DryRun: true}},

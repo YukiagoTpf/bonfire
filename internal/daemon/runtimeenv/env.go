@@ -45,6 +45,9 @@ const (
 	maxMentionedItems            = 256
 	maxAttachAttemptsBeforeFault = 2
 	turnIDAmbiguous              = -2
+	// whenAfterTurn is the wire delivery that queues a message until the
+	// running turn ends. RuntimeEnv owns that queue; adapters never see it.
+	whenAfterTurn runtime.TurnWhen = protocol.BusyDefaultAfterTurn
 	// stopHolderTimeout bounds one StopHolder: it can take ~11 s on a wedged
 	// holder (control connection, waits, SIGTERM/SIGKILL of holder and agent).
 	stopHolderTimeout = 15 * time.Second
@@ -62,6 +65,9 @@ const (
 	msgSessionFaulted     = "会话出现异常，请结束会话后重新开始"
 	msgSessionUnavailable = "会话当前不可用"
 	msgSessionReachLater  = "暂时连不上这个会话，请稍后再试或结束会话"
+	// msgTurnNotFound and msgTurnNoAnchor take the verb: "回退" or "分叉".
+	msgTurnNotFound = "找不到要%s的那一轮对话"
+	msgTurnNoAnchor = "这一轮对话没有记下位置，不能%s"
 )
 
 // testHookRewindBeforeRewrite runs in rewind between trimming the turns in
@@ -481,8 +487,8 @@ func (e *Env) infoLocked() *pb.EnvInfo {
 		info.Agents = append(info.Agents, &pb.AgentInfo{
 			Kind:    string(kind),
 			Version: e.versions[kind],
-			Actions: protocol.CapsToActions(caps),
-			Caps:    protocol.CapsToProto(caps),
+			Actions: protocol.RuntimeEnvCapsToActions(caps),
+			Caps:    protocol.RuntimeEnvCapsToProto(caps),
 		})
 	}
 	slices.SortFunc(info.Agents, func(a, b *pb.AgentInfo) int { return strings.Compare(a.Kind, b.Kind) })
@@ -2471,7 +2477,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	when := runtime.TurnWhen(m.GetDelivery())
 	if when == "" {
 		if busy {
-			when = defaultBusyWhen(caps)
+			when = whenAfterTurn
 		} else {
 			when = runtime.WhenNowIfIdle
 		}
@@ -2897,50 +2903,12 @@ func (e *Env) recycleSession(ctx context.Context, s *rtSession) {
 }
 
 func (e *Env) queueAction(ctx context.Context, m *pb.QueueAction) (*pb.QueueActionResult, error) {
-	s, runner, err := e.liveRunner(m.GetSession().GetSessionId())
-	if err != nil {
+	if _, _, err := e.liveRunner(m.GetSession().GetSessionId()); err != nil {
 		return nil, err
 	}
-	e.mu.Lock()
-	caps := s.caps
-	e.mu.Unlock()
-
-	var kind runtime.QueueActionKind
-	switch m.GetAction() {
-	case pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW:
-		if !caps.QueueSendNow {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持立即发送排队消息")
-		}
-		kind = runtime.QueueSendNow
-	case pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW:
-		if !caps.WithdrawQueued {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持撤回排队消息")
-		}
-		kind = runtime.QueueWithdraw
-	case pb.QueueActionKind_QUEUE_ACTION_KIND_CLEAR:
-		if !caps.ClearQueue {
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持清空排队消息")
-		}
-		kind = runtime.QueueClear
-	default:
-		return nil, protocol.Errorf(protocol.CodeInvalid, "未知的队列操作")
-	}
-
-	res, err := runner.QueueAction(ctx, runtime.QueueActionReq{
-		Kind:      kind,
-		MessageID: m.GetMessageId(),
-		Index:     m.GetIndex(),
-		Text:      m.GetText(),
-	})
-	if err != nil {
-		return nil, mapRuntimeErrorLog(e.log, err)
-	}
-	out := &pb.QueueActionResult{}
-	if res != nil {
-		out.Text = res.WithdrawnText
-		out.Texts = append([]string(nil), res.WithdrawnTexts...)
-	}
-	return out, nil
+	// Contract v4: the after-turn queue moved from the adapters to RuntimeEnv;
+	// the local queue lands in the next commit.
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持排队操作")
 }
 
 func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) error {
@@ -3115,14 +3083,9 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 	if m.GetRestoreCode() && !caps.RewindFiles {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持回退文件改动")
 	}
-	target := runtime.TurnRef{
-		TurnID: m.GetTurnId(),
-		Anchor: m.GetAnchor(),
-		Prompt: m.GetPrompt(),
-		Skip:   m.GetSkip(),
-	}
+	target := runtime.TurnRef{TurnID: m.GetTurnId(), Anchor: m.GetAnchor()}
 	e.mu.Lock()
-	resolved, matchedIdx, resolveErr := e.resolveTurnRefLocked(s, target, "回退")
+	resolved, matchedIdx, resolveErr := e.resolveTurnRefLocked(s, target, m.GetPrompt(), m.GetSkip(), "回退")
 	e.mu.Unlock()
 	if resolveErr != nil {
 		return nil, resolveErr
@@ -3612,7 +3575,7 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 	if at.TurnID != "" || at.Anchor != "" {
 		var matchedIdx int
 		var resolveErr error
-		at, matchedIdx, resolveErr = e.resolveTurnRefLocked(s, at, "分叉")
+		at, matchedIdx, resolveErr = e.resolveTurnRefLocked(s, at, "", 0, "分叉")
 		if resolveErr != nil {
 			e.mu.Unlock()
 			return nil, resolveErr
@@ -5060,19 +5023,9 @@ func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
 		Repo:              s.repo,
 		TeamRole:          s.role,
 		Sleeping:          s.sleeping,
-		BusyDefault:       string(defaultBusyWhen(s.caps)),
+		BusyDefault:       protocol.BusyDefaultAfterTurn,
 	}
 	return ds
-}
-
-func defaultBusyWhen(caps runtime.Caps) runtime.TurnWhen {
-	if caps.SupportsWhen(runtime.WhenAfterTurn) {
-		return runtime.WhenAfterTurn
-	}
-	if caps.SupportsWhen(runtime.WhenSteer) {
-		return runtime.WhenSteer
-	}
-	return runtime.WhenNowIfIdle
 }
 
 func (e *Env) sessionSummary(s *rtSession) *pb.SessionSummary {
@@ -5837,38 +5790,43 @@ func rebuildTurnIndexLocked(s *rtSession) {
 	}
 }
 
-// resolveTurnRefLocked resolves a client-supplied TurnRef (TurnID, Anchor, or
-// legacy Prompt+Skip) against the session's recorded turns, populating Prompt
-// and Skip (number of LATER turns with the same TrimSpace-normalized prompt,
-// counting back from the newest, per docs/protocol.md). Returns CodeNotFound
-// when TurnID or Anchor is missing or ambiguous (never guesses). verb names
-// the operation in that error: "回退" for Rewind, "分叉" for Fork (R5 #7).
-func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef, verb string) (runtime.TurnRef, int, error) {
-	if ref.TurnID == "" && ref.Anchor == "" {
-		if ref.Prompt == "" {
-			return ref, -1, nil
+// resolveTurnRefLocked resolves a client-supplied target against the
+// session's recorded turns and returns the TurnRef{TurnID, Anchor} handed to
+// the adapter (contract v4: adapters never see prompts). A legacy client
+// names the turn by prompt and skip, the number of LATER turns with the same
+// TrimSpace-normalized prompt (docs/protocol.md); that is translated to the
+// turn's native anchor, comparing prompts over 4 KiB by the full-text hash.
+// Returns CodeNotFound, never guessing, when the turn is unknown or
+// ambiguous, or when a legacy target has no anchor. verb names the operation
+// in that error: "回退" for Rewind, "分叉" for Fork (R5 #7).
+func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef, prompt string, skip uint32, verb string) (runtime.TurnRef, int, error) {
+	if ref.IsEmpty() {
+		if strings.TrimSpace(prompt) == "" {
+			return runtime.TurnRef{}, -1, nil
 		}
-		// Legacy prompt+skip Rewind: locate the matching index from newest so
-		// rewind() trims s.turns on success (review R3 #9). If absent (e.g.
-		// turns predated live tracking), return -1 so adapter native history
-		// can still satisfy the request.
-		probe := makeRecordedTurn("", "", ref.Prompt)
+		probe := makeRecordedTurn("", "", prompt)
 		var seen uint32
 		for i := len(s.turns) - 1; i >= 0; i-- {
-			if s.turns[i].matchesPrompt(probe) {
-				if seen == ref.Skip {
-					return ref, i, nil
-				}
-				seen++
+			if !s.turns[i].matchesPrompt(probe) {
+				continue
 			}
+			if seen < skip {
+				seen++
+				continue
+			}
+			t := s.turns[i]
+			if t.Anchor == "" {
+				return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, msgTurnNoAnchor, verb)
+			}
+			return runtime.TurnRef{TurnID: t.TurnID, Anchor: t.Anchor}, i, nil
 		}
-		return ref, -1, nil
+		return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, msgTurnNotFound, verb)
 	}
 	idx := -1
 	if ref.TurnID != "" {
 		i, ok := s.turnByID[ref.TurnID]
 		if !ok || i == turnIDAmbiguous || i < 0 || i >= len(s.turns) {
-			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "找不到要%s的那一轮对话", verb)
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, msgTurnNotFound, verb)
 		}
 		if ref.Anchor != "" && s.turns[i].Anchor != "" && s.turns[i].Anchor != ref.Anchor {
 			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "要%s的轮次与锚点不匹配", verb)
@@ -5888,27 +5846,14 @@ func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef, verb strin
 	}
 
 	t := s.turns[idx]
-	if ref.TurnID == "" && t.TurnID != "" {
-		ref.TurnID = t.TurnID
+	out := runtime.TurnRef{TurnID: t.TurnID, Anchor: t.Anchor}
+	if out.TurnID == "" {
+		out.TurnID = ref.TurnID
 	}
-	if ref.Anchor == "" && t.Anchor != "" {
-		ref.Anchor = t.Anchor
+	if out.Anchor == "" {
+		out.Anchor = ref.Anchor
 	}
-	// R4 #8: never hand the adapter a truncated 4 KiB prefix as TurnRef.Prompt
-	// (it can never match native full text); leave Prompt empty and pass TurnID/Anchor only.
-	if ref.Prompt == "" && !t.isTruncated() {
-		ref.Prompt = t.Prompt
-		var skip uint32
-		if t.Prompt != "" {
-			for i := idx + 1; i < len(s.turns); i++ {
-				if s.turns[i].matchesPrompt(t) {
-					skip++
-				}
-			}
-		}
-		ref.Skip = skip
-	}
-	return ref, idx, nil
+	return out, idx, nil
 }
 
 // --- Helpers ---

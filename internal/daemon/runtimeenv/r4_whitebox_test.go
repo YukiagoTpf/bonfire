@@ -29,9 +29,6 @@ func (r *n12FakeRunner) Interrupt(context.Context) (*runtime.InterruptResult, er
 	return &runtime.InterruptResult{}, nil
 }
 func (r *n12FakeRunner) Respond(context.Context, string, runtime.Resolution) error { return nil }
-func (r *n12FakeRunner) QueueAction(context.Context, runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
-	return nil, runtime.ErrUnsupported
-}
 func (r *n12FakeRunner) Reconfigure(context.Context, runtime.SessionOptions) (*runtime.ReconfigureResult, error) {
 	return &runtime.ReconfigureResult{}, nil
 }

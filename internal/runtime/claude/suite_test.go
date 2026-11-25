@@ -2,6 +2,8 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -117,13 +119,10 @@ func TestContractSuite(t *testing.T) {
 			})
 		},
 
-		// Recorded: prompt, then while the tool runs a no-priority message (steer), another
-		// message, a third one withdrawn. The third write is dropped so the withdraw lines up.
+		// Recorded: prompt, then a message while the tool runs (the suite's steer). The
+		// recording goes on with messages and a withdraw the suite no longer sends.
 		BusyDelivery: func(t *testing.T) runtimetest.Scenario {
-			es := without(load(t, "busy_steer.jsonl"), func(e runtimetest.RecordingEntry) bool {
-				return isUserWrite(e) && strings.Contains(e.Line, "字母 C")
-			})
-			return runtimetest.Scenario{Transport: runtimetest.NewReplayTransport(es...)}
+			return runtimetest.Scenario{Transport: runtimetest.NewReplayTransport(load(t, "busy_steer.jsonl")...)}
 		},
 
 		IdleForCapsGuard: func(t *testing.T) runtimetest.Scenario {
@@ -207,5 +206,43 @@ func TestContractSuite(t *testing.T) {
 				},
 			}
 		},
+		// User turns take the message uuid as TurnID (random in production; a per-adapter
+		// sequence here), turns the CLI opens take "auto-<holder>-<n>" with n kept in the
+		// checkpoint. The turn after Attach is one the CLI opens; the resumed process runs
+		// in another holder.
+		TurnIDUniqueness: func(*testing.T) runtimetest.TurnIDUniquenessScenario {
+			resume := defaultReq()
+			resume.ResumeNativeID = fixtureSession
+			return runtimetest.TurnIDUniquenessScenario{
+				Process1: runtimetest.Scenario{HolderID: "holder-uniq-1", Transport: autoTurns()},
+				AttachNextTurn: func(_ context.Context, _ runtime.Runner, tr *runtimetest.ReplayTransport) error {
+					tr.PushStdoutLine(initLine)
+					tr.PushStdoutLine(`{"type":"assistant","message":{"id":"msg_w","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"woke up"}]}}`)
+					tr.PushStdoutLine(resultLine)
+					return nil
+				},
+				ResumedProcess: runtimetest.Scenario{HolderID: "holder-uniq-2", Transport: autoTurns(), OpenReq: &resume},
+			}
+		},
 	})
+}
+
+// autoTurns is a manual transport whose CLI runs every user message as a short turn.
+func autoTurns() *runtimetest.ReplayTransport {
+	tr := runtimetest.NewManualTransport()
+	answer := responder(map[string]func(map[string]any) []string{"initialize": success(initAnswer)})
+	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+		answer(p, tr)
+		var m map[string]any
+		if json.Unmarshal(p, &m) != nil || m["type"] != "user" {
+			return
+		}
+		id := fmt.Sprint(m["uuid"])
+		tr.PushStdoutLine(lifecycle(id, "started"))
+		tr.PushStdoutLine(initLine)
+		tr.PushStdoutLine(`{"type":"assistant","message":{"id":"msg_` + id + `","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"ok"}]}}`)
+		tr.PushStdoutLine(resultLine)
+		tr.PushStdoutLine(lifecycle(id, "completed"))
+	})
+	return tr
 }

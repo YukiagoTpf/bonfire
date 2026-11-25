@@ -7,6 +7,7 @@ package runtime
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -42,7 +43,34 @@ func (r SessionRef) SessionID() string {
 	return string(r.Agent) + ":" + r.NativeID
 }
 
-// TurnWhen specifies how Send places a user message relative to a running turn.
+// TurnWhen specifies how Runner.Send places a user message relative to a running turn.
+//
+// After-turn queueing ("after_turn") is NOT an adapter responsibility; it is owned
+// exclusively by RuntimeEnv:
+//   - RuntimeEnv persists each session's after-turn queue on disk (under ~/.bonfire).
+//   - Default mid-turn delivery when a client does not specify one is uniformly
+//     "after_turn" ("wait for current turn to end") across all agents.
+//   - After TurnEndedEvent settles, RuntimeEnv drains queued messages in order by
+//     calling Runner.Send(ctx, TurnInput{When: WhenNowIfIdle, ...}).
+//   - If the agent starts an autonomous wakeup turn between turns (background wake,
+//     scheduled wake, compaction, continuation), RuntimeEnv waits for that turn to
+//     settle before draining the next queued user message.
+//   - "Send now" promotes a queued entry by sending it via Runner.Send(WhenSteer);
+//     when !Caps.Steer, "send now" is unavailable.
+//   - Withdrawing one item or clearing the queue is handled locally in RuntimeEnv
+//     without writing to the adapter.
+//   - A drain Send that returns ErrTurnBusy (the agent opened a turn of its own, or an
+//     interaction is still open) is not a failure: the entry stays at the head of the
+//     queue and RuntimeEnv retries after the next TurnEndedEvent or interaction
+//     resolution. A drain Send that fails for any other reason stops draining and
+//     surfaces the error on that entry; later entries wait for the user.
+//   - A steer the agent never consumed (QueueEvent with State QueueDiscarded, or
+//     DispositionNotThisTurn after the one retry) goes back to the head of the local
+//     queue so the user's words are never silently lost.
+//   - Draining only starts once RuntimeEnv has persisted the queue change, so a daemon
+//     crash between TurnEndedEvent and the drain Send neither drops nor repeats an entry
+//     (on restart the head entry is sent again only if no TurnStartedEvent carried its
+//     ClientMsgID).
 type TurnWhen string
 
 const (
@@ -50,8 +78,6 @@ const (
 	WhenNowIfIdle TurnWhen = "now_if_idle"
 	// WhenSteer injects the message into the running turn at the next tool or model boundary.
 	WhenSteer TurnWhen = "steer"
-	// WhenAfterTurn queues the message to open a new turn automatically after the current turn settles.
-	WhenAfterTurn TurnWhen = "after_turn"
 )
 
 // Sentinel errors shared by adapters, RuntimeEnv, and contract tests.
@@ -272,6 +298,16 @@ type Adapter interface {
 	// Cursor scope is strictly one HistoryID (opaque adapter-chosen transcript identifier,
 	// e.g. session id or native session file path for file-backed agents like Pi). If the file
 	// does not exist yet (lazy-created fork in Pi), returns an empty HistoryBatch with nil error.
+	//
+	// Historical TurnIDs are NOT required to match live TurnStartedEvent.TurnID values:
+	//   - When native per-turn anchors exist, derive each historical TurnID deterministically
+	//     from its anchor (e.g. "h:<anchor>") and populate NativeAnchor; external terminal
+	//     continuation catch-up appends by anchor or cursor.
+	//   - When the agent's transcript provides no stable per-turn anchors (e.g. Agy), derive
+	//     historical TurnIDs by position, set HistoryBatch.UnstableAnchors = true, and reload
+	//     the full transcript on external continuation (HistoryBatch.Reset = true /
+	//     HistoryRewrittenEvent{FullRewrite: true}).
+	//
 	// Returns ErrUnsupported when Caps().ReadNativeHistory is false.
 	ReadHistory(ctx context.Context, host Host, ref SessionRef, historyID, afterCursor string) (*HistoryBatch, error)
 
@@ -285,6 +321,23 @@ type Adapter interface {
 
 	// Attach reconnects to a surviving holder after daemon restart/update using the
 	// last persisted CheckpointEvent.State.
+	//
+	// Planned-restart idle gate (RuntimeEnv / daemon obligation):
+	// Before executing an automatic update or planned daemon restart, the daemon MUST wait
+	// until NO managed session has an active turn or pending interaction card (background
+	// tasks keep running inside their holders and do NOT block updates or restarts), subject
+	// to a bounded maximum wait (recommended: DefaultUpdateIdleWaitMax = 30m), after which
+	// the update/restart proceeds normally.
+	//
+	// Crash-recovery semantics:
+	// Because planned updates and restarts wait for all sessions to be idle, mid-turn Attach
+	// is primarily the crash-recovery path (or bounded-wait timeout fallback). Adapters still
+	// discard frames with Seq <= state.LastSeq, buffer partial lines losslessly as []byte,
+	// preserve already-exited CloseReason, and restore pending interactions; however, for
+	// genuinely ambiguous mid-turn state after a crash, adapters MAY handle it leniently by
+	// marking the turn uncertain (SessionMetaEvent{StatusUncertain: ptr(true)}, optionally
+	// paired with NoticeEvent{NoticeKind: "stalled_uncertain"}) and letting the user decide,
+	// rather than guessing lost in-flight writes or fabricating exact completion.
 	//
 	// state carries HolderID, LastSeq, and AdapterState (including any incomplete
 	// trailing partial line bytes buffered losslessly as []byte from a chunked frame,
@@ -329,12 +382,14 @@ type Runner interface {
 	// CloseKilled/CloseIdleReleased on StreamExit).
 	Events() <-chan Event
 
-	// Turn execution and busy-time delivery.
+	// Turn execution and mid-turn steer delivery.
+	// Send accepts only WhenNowIfIdle (or empty) and WhenSteer; any other TurnWhen
+	// (including after-turn queueing, which is handled locally by RuntimeEnv) MUST
+	// return ErrUnsupported without writing to Transport.
 	// Off-frame state mutations (e.g. registering a sent turn/message in AdapterState)
 	// MUST take effect and emit a CheckpointEvent only AFTER writing to Transport succeeds;
 	// a failed write MUST NOT leave the runner stuck busy or mutate durable state.
 	Send(ctx context.Context, in TurnInput) (*SendResult, error)
-	QueueAction(ctx context.Context, req QueueActionReq) (*QueueActionResult, error)
 	// Interrupt asks the agent to stop the active turn. Adapters should wait up to
 	// DefaultInterruptConfirmTimeout (10s, unless ctx expires sooner) for authoritative
 	// turn-end confirmation before returning InterruptResult{Unconfirmed: true}.
@@ -360,16 +415,19 @@ type Runner interface {
 	Compact(ctx context.Context, instructions string) error
 	// Rewind rewinds the conversation (and files when req.RestoreCode is true) to
 	// strictly BEFORE req.Target's user prompt (exclusive of the target turn).
-	// If req.Target specifies only TurnID and the adapter cannot locate it unambiguously,
-	// Rewind MUST return ErrNotFound without guessing.
+	// Targets are resolved strictly by native anchor (Anchor, or TurnID when the adapter's
+	// TurnID itself is a native anchor). If the adapter cannot locate the anchor
+	// unambiguously, Rewind MUST return ErrNotFound without guessing.
 	Rewind(ctx context.Context, req RewindReq) (*RewindResult, error)
 	// Fork creates a new session without altering the running session or its process/holder,
 	// returning the new SessionRef for RuntimeEnv to open separately:
 	//   - Fork(at) with non-empty at: new session contains history through the END of turn at (inclusive).
 	//   - Fork(TurnRef{}) (latest): full copy of the current session.
-	// If at specifies only TurnID and the adapter cannot locate it unambiguously, Fork MUST
-	// return ErrNotFound without guessing. The returned SessionRef may not be persisted on disk
-	// until RuntimeEnv opens it and sends a message (e.g. Claude, Pi), so ListSessions may not show it yet.
+	// Targets are resolved strictly by native anchor (Anchor, or TurnID when the adapter's
+	// TurnID itself is a native anchor). If the adapter cannot locate the anchor
+	// unambiguously, Fork MUST return ErrNotFound without guessing. The returned SessionRef
+	// may not be persisted on disk until RuntimeEnv opens it and sends a message (e.g. Claude, Pi),
+	// so ListSessions may not show it yet.
 	// If Fork mutates AdapterState off-frame, emit a CheckpointEvent after the write succeeds.
 	Fork(ctx context.Context, at TurnRef) (SessionRef, error)
 	SideQuestion(ctx context.Context, req SideQuestionReq) (*SideQuestionResult, error)
@@ -379,6 +437,9 @@ type Runner interface {
 	StopTask(ctx context.Context, req StopTaskReq) error
 	// CanIdleRelease reports whether the underlying process can be shut down while idle
 	// without losing active turns, pending interactions, background work, or scheduled wakes.
+	// Adapters that cannot reliably tell whether the agent still has pending scheduled wakes
+	// or background tasks MUST declare Caps.IdleRelease = false (e.g. Grok, Agy) and return
+	// (false, reason) here.
 	CanIdleRelease() (ok bool, reason string)
 
 	// Close ends the session and its holder. When force is false, asks the agent to exit cleanly
@@ -496,7 +557,7 @@ type Attachment struct {
 // TurnInput is one user message passed to Runner.Send.
 type TurnInput struct {
 	ClientMsgID string   // idempotency key from SendMessage; passed end-to-end
-	When        TurnWhen // now_if_idle | steer | after_turn; empty defaults to WhenNowIfIdle
+	When        TurnWhen // now_if_idle | steer; empty defaults to WhenNowIfIdle
 	Text        string
 	Attachments []Attachment
 	FromTeam    bool
@@ -515,40 +576,16 @@ type SendDisposition string
 
 const (
 	DispositionStarted     SendDisposition = "started"       // opened a new turn immediately
-	DispositionSteered     SendDisposition = "steered"       // accepted for mid-turn injection
-	DispositionQueued      SendDisposition = "queued"        // queued for after-turn execution
+	DispositionSteered     SendDisposition = "steered"       // accepted for mid-turn injection (WhenSteer)
 	DispositionHandled     SendDisposition = "handled"       // handled locally (e.g. extension command), no model turn
-	DispositionNotThisTurn SendDisposition = "not_this_turn" // no active turn when steer/after_turn arrived (0 bytes written); RuntimeEnv retries once as WhenNowIfIdle
+	DispositionNotThisTurn SendDisposition = "not_this_turn" // no active turn when WhenSteer arrived (0 bytes written); RuntimeEnv retries once as WhenNowIfIdle
 	DispositionUndecided   SendDisposition = "undecided"     // outcome deferred to event stream
 )
 
 // SendResult is returned by Runner.Send.
 type SendResult struct {
-	MessageID   string // native message or queue item UUID when assigned by agent
+	MessageID   string // native message or steer item UUID when assigned by agent
 	Disposition SendDisposition
-}
-
-// QueueActionKind selects an operation on the agent's queued messages.
-type QueueActionKind string
-
-const (
-	QueueSendNow  QueueActionKind = "send_now"
-	QueueWithdraw QueueActionKind = "withdraw"
-	QueueClear    QueueActionKind = "clear"
-)
-
-// QueueActionReq is the input to Runner.QueueAction.
-type QueueActionReq struct {
-	Kind      QueueActionKind
-	MessageID string // preferred for QueueWithdraw
-	Index     uint32 // fallback for older clients
-	Text      string // verification text for older clients
-}
-
-// QueueActionResult is returned by Runner.QueueAction.
-type QueueActionResult struct {
-	WithdrawnText  string   // single message for QueueWithdraw
-	WithdrawnTexts []string // all cleared messages for QueueClear
 }
 
 // DefaultInterruptConfirmTimeout is the recommended duration Runner.Interrupt
@@ -556,29 +593,42 @@ type QueueActionResult struct {
 // InterruptResult{Unconfirmed: true} (unless ctx expires sooner).
 const DefaultInterruptConfirmTimeout = 10 * time.Second
 
+// DefaultUpdateIdleWaitMax is the recommended upper bound that daemon automatic
+// updates and planned restarts wait for all sessions to have no active turn and
+// no pending interaction card before proceeding anyway.
+const DefaultUpdateIdleWaitMax = 30 * time.Minute
+
 // InterruptResult is returned by Runner.Interrupt.
 type InterruptResult struct {
 	// Unconfirmed is true when the agent did not confirm turn end within the adapter's
 	// timeout (recommended: DefaultInterruptConfirmTimeout = 10s).
 	// RuntimeEnv marks the runner stale and recycles the process before the next turn.
 	Unconfirmed bool
-	StillQueued []string // message IDs still waiting after interrupt
+	StillQueued []string // agent-side message IDs still pending after interrupt (e.g. unconsumed steer messages)
 }
 
-// TurnRef names a turn for Rewind or Fork.
+// TurnRef names a turn for Rewind or Fork strictly by native anchor (no prompt/skip matching).
 //   - Fork(at): new session includes everything through the END of turn at (inclusive);
 //     empty TurnRef forks the latest state.
 //   - Rewind(to): rewinds to strictly BEFORE turn to's prompt (exclusive).
 //
-// For agents that do not emit wire entry IDs (TurnStartedEvent.NativeAnchor == "", e.g. Pi),
-// adapters match by Prompt/Skip; when a client supplies only TurnID/Anchor, RuntimeEnv
-// populates Prompt from that turn's user prompt text. If an adapter receives only TurnID
-// and cannot resolve it unambiguously, it MUST return ErrNotFound rather than guessing.
+// Resolution contract:
+//   - Adapters resolve targets strictly by Anchor (or TurnID when the adapter's TurnID
+//     itself is a native anchor, e.g. Claude user message UUID or Codex turn id).
+//   - Legacy client requests carrying prompt+skip are translated by RuntimeEnv using its
+//     recorded TurnID -> NativeAnchor table (populated from TurnStartedEvent.NativeAnchor
+//     and late-bound TurnEndedEvent.NativeAnchor). When no anchor is known, RuntimeEnv
+//     returns not_found before calling the adapter.
+//   - If an adapter cannot locate the target anchor unambiguously, it MUST return
+//     ErrNotFound without guessing.
 type TurnRef struct {
-	TurnID string // hub turn_id or native turn_id (Codex beforeTurnId)
-	Anchor string // native message/entry UUID (Claude assistant/user uuid, Pi entryId)
-	Prompt string // user prompt text for matching (filled by RuntimeEnv when needed, e.g. Pi)
-	Skip   uint32 // number of LATER turns with the same prompt text, counting back from the newest
+	TurnID string // turn id (accepted as anchor only when the adapter's TurnID itself is a native anchor)
+	Anchor string // native message/turn/entry anchor (Claude uuid, Codex turn id, Pi entryId, Grok promptId)
+}
+
+// IsEmpty reports whether neither TurnID nor Anchor is specified.
+func (r TurnRef) IsEmpty() bool {
+	return r.TurnID == "" && r.Anchor == ""
 }
 
 // RewindReq configures Runner.Rewind.
@@ -673,7 +723,25 @@ type HistoryBatch struct {
 	HistoryID string
 	Cursor    string
 	Reset     bool
-	Events    []Event
+	// UnstableAnchors is true when the agent's native transcript does not provide
+	// stable per-turn anchors (e.g. Agy). In this mode historical TurnIDs are derived
+	// by position, catch-up after external terminal continuation MUST reload the whole
+	// transcript (Reset = true / HistoryRewrittenEvent{FullRewrite: true}), and
+	// historical turns without anchors cannot serve as Rewind/Fork cut points.
+	// When false (default), historical TurnIDs are deterministically derived from their
+	// native anchors (e.g. "h:<anchor>") and catch-up appends by anchor/cursor.
+	UnstableAnchors bool
+	Events          []Event
+}
+
+// NewTurnID generates a random 128-bit TurnID ("t_" + 32 hex chars) for adapters
+// whose protocol does not assign a native anchor at turn start (e.g. Pi, ACP).
+// Using random 128-bit IDs guarantees uniqueness across processes, resumes, and
+// restart Attach without maintaining per-session counter files.
+func NewTurnID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return "t_" + hex.EncodeToString(b[:])
 }
 
 // InteractionID computes a deterministic interaction card ID scoped by session and holder_id

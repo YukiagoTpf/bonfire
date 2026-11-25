@@ -307,6 +307,7 @@ type wireMsg struct {
 	State        string             `json:"state,omitempty"`
 	Desc         string             `json:"desc,omitempty"`
 	Todos        []runtime.TodoItem `json:"todos,omitempty"`
+	Trigger      string             `json:"trigger,omitempty"`
 }
 
 type fakeAdapter struct {
@@ -362,9 +363,6 @@ func newFakeAdapter(kind runtime.Kind) *fakeAdapter {
 			AppendSystemPrompt:   true,
 			Interrupt:            true,
 			Steer:                true,
-			QueueAfterTurn:       true,
-			WithdrawQueued:       true,
-			BusyDefault:          runtime.WhenSteer,
 			Images:               true,
 			Files:                true,
 			SlashCommands:        true,
@@ -772,12 +770,17 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 		r.mu.Lock()
 		r.state.ActiveTurnID = m.TurnID
 		r.mu.Unlock()
+		trigger := runtime.TurnTrigger(m.Trigger)
+		if trigger == "" {
+			trigger = runtime.TriggerUser
+		}
 		r.emit(runtime.TurnStartedEvent{
-			EventMeta:    meta,
-			Trigger:      runtime.TriggerUser,
-			Prompt:       m.Prompt,
-			ClientMsgID:  m.ClientMsgID,
-			NativeAnchor: m.NativeAnchor,
+			EventMeta:      meta,
+			Trigger:        trigger,
+			AgentInitiated: trigger != runtime.TriggerUser,
+			Prompt:         m.Prompt,
+			ClientMsgID:    m.ClientMsgID,
+			NativeAnchor:   m.NativeAnchor,
 		})
 	case "text_delta":
 		r.emit(runtime.TextDeltaEvent{EventMeta: meta, Delta: m.Delta})
@@ -843,7 +846,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 		if m.Cost > 0 || m.CtxTokens > 0 || m.CtxWindow > 0 {
 			usage = &runtime.TurnUsage{CostUSD: m.Cost, ContextTokens: m.CtxTokens, ContextWindow: m.CtxWindow}
 		}
-		r.emit(runtime.TurnEndedEvent{EventMeta: meta, Status: st, Usage: usage})
+		r.emit(runtime.TurnEndedEvent{EventMeta: meta, Status: st, Usage: usage, NativeAnchor: m.NativeAnchor})
 	case "meta":
 		r.emit(runtime.SessionMetaEvent{
 			EventMeta:      meta,
@@ -880,9 +883,12 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 		})
 	case "queue":
 		r.emit(runtime.QueueEvent{
-			EventMeta: meta,
-			State:     runtime.QueueState(m.State),
-			Text:      m.Text,
+			EventMeta:   meta,
+			MessageID:   m.ID,
+			ClientMsgID: m.ClientMsgID,
+			When:        runtime.WhenSteer,
+			State:       runtime.QueueState(m.State),
+			Text:        m.Text,
 		})
 	}
 }
@@ -942,10 +948,6 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	r.ad.lastSendInput = in
 	r.ad.mu.Unlock()
 	return &runtime.SendResult{MessageID: "msg-1", Disposition: runtime.DispositionStarted}, nil
-}
-
-func (r *fakeRunner) QueueAction(_ context.Context, _ runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
-	return &runtime.QueueActionResult{WithdrawnText: "queued"}, nil
 }
 
 func (r *fakeRunner) Interrupt(_ context.Context) (*runtime.InterruptResult, error) {
@@ -1979,7 +1981,6 @@ func TestR5CompatRule2HonestyAndR8EnvIsolation(t *testing.T) {
 		AppendSystemPrompt: false,
 		Interrupt:          false,
 		Steer:              false,
-		QueueAfterTurn:     false,
 		Compact:            false,
 		RewindConversation: false,
 		Fork:               false,

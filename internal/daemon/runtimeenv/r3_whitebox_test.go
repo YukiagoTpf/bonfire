@@ -217,9 +217,6 @@ func (r *wbRunner) Events() <-chan runtime.Event { return r.events }
 func (r *wbRunner) Send(context.Context, runtime.TurnInput) (*runtime.SendResult, error) {
 	return nil, nil
 }
-func (r *wbRunner) QueueAction(context.Context, runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
-	return nil, nil
-}
 func (r *wbRunner) Interrupt(context.Context) (*runtime.InterruptResult, error) { return nil, nil }
 func (r *wbRunner) Respond(context.Context, string, runtime.Resolution) error   { return nil }
 func (r *wbRunner) Reconfigure(context.Context, runtime.SessionOptions) (*runtime.ReconfigureResult, error) {

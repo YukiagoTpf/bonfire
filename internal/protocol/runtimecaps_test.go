@@ -21,6 +21,15 @@ var capsFieldNameExceptions = map[string]string{
 	"WatchdogTimeout": "watchdog_timeout_ms",
 }
 
+// Proto AgentCaps fields owned by RuntimeEnv rather than individual adapters (Contract v4).
+var runtimeEnvOwnedProtoFields = map[string]bool{
+	"queue_after_turn": true,
+	"withdraw_queued":  true,
+	"clear_queue":      true,
+	"queue_send_now":   true,
+	"busy_default":     true,
+}
+
 func goFieldToProtoSnake(name string) string {
 	if mapped, ok := capsFieldNameExceptions[name]; ok {
 		return mapped
@@ -62,14 +71,26 @@ func TestCapsProtoFieldParity(t *testing.T) {
 	goType := reflect.TypeFor[runtime.Caps]()
 	protoFields := (&pb.AgentCaps{}).ProtoReflect().Descriptor().Fields()
 
-	if goType.NumField() != protoFields.Len() {
-		t.Fatalf("field count mismatch: runtime.Caps has %d fields, pb.AgentCaps has %d fields", goType.NumField(), protoFields.Len())
+	if goType.NumField()+len(runtimeEnvOwnedProtoFields) != protoFields.Len() {
+		t.Fatalf("field count mismatch: runtime.Caps (%d) + runtimeEnvOwned (%d) != pb.AgentCaps (%d)",
+			goType.NumField(), len(runtimeEnvOwnedProtoFields), protoFields.Len())
 	}
 
 	seenProto := map[string]bool{}
+	for name := range runtimeEnvOwnedProtoFields {
+		if protoFields.ByName(protoreflect.Name(name)) == nil {
+			t.Errorf("runtimeEnvOwnedProtoFields names pb.AgentCaps.%s, which does not exist", name)
+			continue
+		}
+		seenProto[name] = true
+	}
 	for i := range goType.NumField() {
 		f := goType.Field(i)
 		wantProto := goFieldToProtoSnake(f.Name)
+		if runtimeEnvOwnedProtoFields[wantProto] {
+			t.Errorf("runtime.Caps.%s maps to RuntimeEnv-owned field pb.AgentCaps.%s", f.Name, wantProto)
+			continue
+		}
 		fd := protoFields.ByName(protoreflect.Name(wantProto))
 		if fd == nil {
 			t.Errorf("runtime.Caps.%s expects pb.AgentCaps.%s, which does not exist", f.Name, wantProto)
@@ -80,12 +101,13 @@ func TestCapsProtoFieldParity(t *testing.T) {
 	for i := range protoFields.Len() {
 		name := string(protoFields.Get(i).Name())
 		if !seenProto[name] {
-			t.Errorf("pb.AgentCaps.%s has no corresponding field in runtime.Caps", name)
+			t.Errorf("pb.AgentCaps.%s has no corresponding field in runtime.Caps or runtimeEnvOwnedProtoFields", name)
 		}
 	}
 
-	// Populate every field in runtime.Caps and verify every proto field becomes non-zero
-	// and round-trips identically back to runtime.Caps.
+	// Populate every field in runtime.Caps and verify every adapter proto field becomes
+	// non-zero while RuntimeEnv-owned fields remain unset in CapsToProto, and full
+	// round-trip returns the exact input runtime.Caps.
 	var full runtime.Caps
 	fv := reflect.ValueOf(&full).Elem()
 	for i := range fv.NumField() {
@@ -96,13 +118,40 @@ func TestCapsProtoFieldParity(t *testing.T) {
 	pm := p.ProtoReflect()
 	for i := range protoFields.Len() {
 		fd := protoFields.Get(i)
+		name := string(fd.Name())
+		if runtimeEnvOwnedProtoFields[name] {
+			if pm.Has(fd) {
+				t.Errorf("CapsToProto unexpectedly populated RuntimeEnv-owned field pb.AgentCaps.%s", name)
+			}
+			continue
+		}
 		if !pm.Has(fd) {
-			t.Errorf("CapsToProto did not populate pb.AgentCaps.%s", fd.Name())
+			t.Errorf("CapsToProto did not populate pb.AgentCaps.%s", name)
 		}
 	}
 	back := CapsFromProto(p)
 	if !reflect.DeepEqual(back, full) {
 		t.Fatalf("full round-trip mismatch:\ngot:  %+v\nwant: %+v", back, full)
+	}
+
+	// RuntimeEnvCapsToProto populates ALL proto fields (including the 5 RuntimeEnv-owned
+	// fields) and still round-trips adapter fields cleanly through CapsFromProto.
+	pe := RuntimeEnvCapsToProto(full)
+	pme := pe.ProtoReflect()
+	for i := range protoFields.Len() {
+		fd := protoFields.Get(i)
+		if !pme.Has(fd) {
+			t.Errorf("RuntimeEnvCapsToProto did not populate pb.AgentCaps.%s", fd.Name())
+		}
+	}
+	if !pe.GetQueueAfterTurn() || !pe.GetWithdrawQueued() || !pe.GetClearQueue() || !pe.GetQueueSendNow() || pe.GetBusyDefault() != BusyDefaultAfterTurn {
+		t.Fatalf("RuntimeEnvCapsToProto queue fields mismatch: %+v", pe)
+	}
+	if noSteer := RuntimeEnvCapsToProto(runtime.Caps{}); !noSteer.GetQueueAfterTurn() || !noSteer.GetWithdrawQueued() || !noSteer.GetClearQueue() || noSteer.GetQueueSendNow() || noSteer.GetBusyDefault() != BusyDefaultAfterTurn {
+		t.Fatalf("RuntimeEnvCapsToProto(Steer=false) mismatch: %+v", noSteer)
+	}
+	if backEff := CapsFromProto(pe); !reflect.DeepEqual(backEff, full) {
+		t.Fatalf("CapsFromProto(RuntimeEnvCapsToProto(full)) mismatch:\ngot:  %+v\nwant: %+v", backEff, full)
 	}
 
 	// Flip each field individually to catch swapped/copy-pasted mappings.
@@ -161,20 +210,25 @@ func TestCapsToActions(t *testing.T) {
 	}
 
 	cases := []struct {
-		name string
-		caps runtime.Caps
-		want []string
+		name      string
+		caps      runtime.Caps
+		want      []string
+		wantRTEnv []string
 	}{
 		{
 			name: "claude_like",
 			caps: runtime.Caps{
-				QueueSendNow:       true,
-				WithdrawQueued:     true,
+				Steer:              true,
 				RewindConversation: true,
 				RewindFiles:        true,
 				StopSingleTask:     true,
 			},
 			want: []string{
+				ActionRewind,
+				ActionRewindCode,
+				ActionStopBackground,
+			},
+			wantRTEnv: []string{
 				ActionQueueSendNow,
 				ActionQueueWithdraw,
 				ActionRewind,
@@ -183,13 +237,16 @@ func TestCapsToActions(t *testing.T) {
 			},
 		},
 		{
-			name: "codex_like",
+			name: "no_steer_codex_like",
 			caps: runtime.Caps{
-				WithdrawQueued:     true,
 				RewindConversation: true,
 				StopAllTasks:       true,
 			},
 			want: []string{
+				ActionRewind,
+				ActionStopAllBackground,
+			},
+			wantRTEnv: []string{
 				ActionQueueWithdraw,
 				ActionRewind,
 				ActionStopAllBackground,
@@ -198,14 +255,19 @@ func TestCapsToActions(t *testing.T) {
 		{
 			name: "all",
 			caps: runtime.Caps{
-				QueueSendNow:       true,
-				WithdrawQueued:     true,
+				Steer:              true,
 				RewindConversation: true,
 				RewindFiles:        true,
 				StopSingleTask:     true,
 				StopAllTasks:       true,
 			},
 			want: []string{
+				ActionRewind,
+				ActionRewindCode,
+				ActionStopBackground,
+				ActionStopAllBackground,
+			},
+			wantRTEnv: []string{
 				ActionQueueSendNow,
 				ActionQueueWithdraw,
 				ActionRewind,
@@ -217,9 +279,11 @@ func TestCapsToActions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := CapsToActions(tc.caps)
-			if !slices.Equal(got, tc.want) {
+			if got := CapsToActions(tc.caps); !slices.Equal(got, tc.want) {
 				t.Fatalf("CapsToActions = %v, want %v", got, tc.want)
+			}
+			if got := RuntimeEnvCapsToActions(tc.caps); !slices.Equal(got, tc.wantRTEnv) {
+				t.Fatalf("RuntimeEnvCapsToActions = %v, want %v", got, tc.wantRTEnv)
 			}
 		})
 	}

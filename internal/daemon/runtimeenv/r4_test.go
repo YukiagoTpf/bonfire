@@ -254,12 +254,19 @@ func TestR4TruncatedPromptHandedToAdapter(t *testing.T) {
 	piAd.mu.Lock()
 	got := piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
 	piAd.mu.Unlock()
-	t.Logf("prompt sent by user: %d bytes; TurnRef handed to adapter: TurnID=%q Anchor=%q PromptLen=%d", len(long), got.TurnID, got.Anchor, len(got.Prompt))
-	if got.TurnID != "t1" || got.Anchor != "anc-long" {
+	if got != (runtime.TurnRef{TurnID: "t1", Anchor: "anc-long"}) {
 		t.Fatalf("expected TurnID=t1 Anchor=anc-long, got %+v", got)
 	}
-	if got.Prompt != "" {
-		t.Errorf("adapter got a truncated prompt (%d bytes) it cannot match against native history; expected empty Prompt for >4 KiB turn", len(got.Prompt))
+	// Contract v4: a legacy client naming the >4 KiB prompt in full reaches
+	// the same anchor; the stored hash stands in for the truncated text.
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, Prompt: long, DryRun: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	piAd.mu.Lock()
+	got = piAd.rewindReqs[len(piAd.rewindReqs)-1].Target
+	piAd.mu.Unlock()
+	if got != (runtime.TurnRef{TurnID: "t1", Anchor: "anc-long"}) {
+		t.Fatalf("legacy full prompt target = %+v, want t1 by the hash", got)
 	}
 }
 
@@ -1026,9 +1033,7 @@ func TestR4UserFacingErrorsContainNoEnglishSentences(t *testing.T) {
 	ad := newFakeAdapter(runtime.KindClaude)
 	ad.caps.Resume = false
 	ad.caps.Interrupt = false
-	ad.caps.QueueSendNow = false
-	ad.caps.WithdrawQueued = false
-	ad.caps.ClearQueue = false
+	ad.caps.Steer = false
 	ad.caps.Compact = false
 	ad.caps.RewindConversation = false
 	ad.caps.RewindFiles = false
@@ -1239,164 +1244,4 @@ func TestR4UserFacingErrorsContainNoEnglishSentences(t *testing.T) {
 	for i, note := range sc.Notes {
 		assertUserFacingChinese(t, fmt.Sprintf("setup_check_note_%d", i), note)
 	}
-}
-
-// --- Addendum (2026-11-25): Default Busy Delivery Prefers WhenAfterTurn ---
-
-func TestR4BusyDefaultDeliveryPrefersAfterTurnAndFallsBack(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("prefers_after_turn_over_adapter_steer_default_and_honors_explicit_steer", func(t *testing.T) {
-		tmp := t.TempDir()
-		holders := newFakeHolderManager()
-		ad := newFakeAdapter(runtime.KindClaude)
-		ad.caps.QueueAfterTurn = true
-		ad.caps.Steer = true
-		ad.caps.BusyDefault = runtime.WhenSteer // adapter prefers steer, runtimeenv must still default to after_turn!
-
-		env, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: filepath.Join(tmp, "runtime"), Holders: holders, Adapters: []runtime.Adapter{ad}})
-		_ = env.Start(ctx)
-		defer env.Shutdown(ctx)
-
-		rep, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := rep.GetSessionSummary().GetBusyDefault(); got != string(runtime.WhenAfterTurn) {
-			t.Fatalf("SessionSummary.BusyDefault = %q, want %q", got, runtime.WhenAfterTurn)
-		}
-		ref := rep.GetSessionSummary().GetRef()
-		h := holders.latest()
-
-		// Idle session with empty delivery -> WhenNowIfIdle.
-		if _, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "idle msg"}},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		ad.mu.Lock()
-		if got := ad.sendInputs[len(ad.sendInputs)-1].When; got != runtime.WhenNowIfIdle {
-			ad.mu.Unlock()
-			t.Fatalf("idle send When = %q, want %q", got, runtime.WhenNowIfIdle)
-		}
-		ad.mu.Unlock()
-
-		// Make session busy.
-		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t-busy", Prompt: "working"})
-		time.Sleep(100 * time.Millisecond)
-
-		// Busy session with omitted delivery -> MUST default to WhenAfterTurn!
-		if _, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "follow up"}},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		ad.mu.Lock()
-		if got := ad.sendInputs[len(ad.sendInputs)-1].When; got != runtime.WhenAfterTurn {
-			ad.mu.Unlock()
-			t.Fatalf("busy default When = %q, want %q", got, runtime.WhenAfterTurn)
-		}
-		ad.mu.Unlock()
-
-		// Explicit delivery="steer" -> MUST pass WhenSteer!
-		if _, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "interrupt now", Delivery: string(runtime.WhenSteer)}},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		ad.mu.Lock()
-		if got := ad.sendInputs[len(ad.sendInputs)-1].When; got != runtime.WhenSteer {
-			ad.mu.Unlock()
-			t.Fatalf("explicit steer When = %q, want %q", got, runtime.WhenSteer)
-		}
-		ad.mu.Unlock()
-	})
-
-	t.Run("falls_back_to_steer_when_after_turn_unsupported", func(t *testing.T) {
-		tmp := t.TempDir()
-		holders := newFakeHolderManager()
-		ad := newFakeAdapter(runtime.KindCodex)
-		ad.caps.QueueAfterTurn = false
-		ad.caps.Steer = true
-		ad.caps.BusyDefault = runtime.WhenSteer
-
-		env, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: filepath.Join(tmp, "runtime"), Holders: holders, Adapters: []runtime.Adapter{ad}})
-		_ = env.Start(ctx)
-		defer env.Shutdown(ctx)
-
-		rep, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "codex"}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := rep.GetSessionSummary().GetBusyDefault(); got != string(runtime.WhenSteer) {
-			t.Fatalf("SessionSummary.BusyDefault = %q, want %q", got, runtime.WhenSteer)
-		}
-		ref := rep.GetSessionSummary().GetRef()
-		h := holders.latest()
-		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t-busy", Prompt: "working"})
-		time.Sleep(100 * time.Millisecond)
-
-		if _, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "steer fallback"}},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		ad.mu.Lock()
-		if got := ad.sendInputs[len(ad.sendInputs)-1].When; got != runtime.WhenSteer {
-			ad.mu.Unlock()
-			t.Fatalf("steer fallback When = %q, want %q", got, runtime.WhenSteer)
-		}
-		ad.mu.Unlock()
-	})
-
-	t.Run("falls_back_to_now_if_idle_when_neither_busy_mode_supported", func(t *testing.T) {
-		tmp := t.TempDir()
-		holders := newFakeHolderManager()
-		ad := newFakeAdapter(runtime.KindPi)
-		ad.caps.QueueAfterTurn = false
-		ad.caps.Steer = false
-		ad.caps.BusyDefault = ""
-
-		env, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: filepath.Join(tmp, "runtime"), Holders: holders, Adapters: []runtime.Adapter{ad}})
-		_ = env.Start(ctx)
-		defer env.Shutdown(ctx)
-
-		rep, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "pi"}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := rep.GetSessionSummary().GetBusyDefault(); got != string(runtime.WhenNowIfIdle) {
-			t.Fatalf("SessionSummary.BusyDefault = %q, want %q", got, runtime.WhenNowIfIdle)
-		}
-		ref := rep.GetSessionSummary().GetRef()
-		h := holders.latest()
-		pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t-busy", Prompt: "working"})
-		time.Sleep(100 * time.Millisecond)
-
-		// Without sendErr, verify fallback selects WhenNowIfIdle; then verify ErrTurnBusy maps cleanly.
-		if _, err := env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "now-if-idle check"}},
-		}); err != nil {
-			t.Fatalf("unexpected err: %v", err)
-		}
-		ad.mu.Lock()
-		if got := ad.sendInputs[len(ad.sendInputs)-1].When; got != runtime.WhenNowIfIdle {
-			ad.mu.Unlock()
-			t.Fatalf("now_if_idle fallback When = %q, want %q", got, runtime.WhenNowIfIdle)
-		}
-		ad.sendErr = runtime.ErrTurnBusy
-		ad.mu.Unlock()
-		_, err = env.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "blocked"}},
-		})
-		if protocol.CodeOf(err) != protocol.CodeRefused {
-			t.Fatalf("expected busy refusal when neither busy mode supported, got %v", err)
-		}
-	})
 }

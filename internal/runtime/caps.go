@@ -6,29 +6,34 @@ import "time"
 // Zero value means "none supported". Upper layers and clients read Caps, never Kind().
 //
 // Any field added here MUST be mirrored in proto AgentCaps and mapped in
-// internal/protocol/runtimecaps.go (enforced by reflection tests).
+// internal/protocol/runtimecaps.go (enforced by reflection tests). Wire fields on
+// proto AgentCaps owned by RuntimeEnv (queue_after_turn, withdraw_queued, clear_queue,
+// queue_send_now, busy_default) are populated by RuntimeEnv via
+// protocol.RuntimeEnvCapsToProto rather than declared by adapters.
 type Caps struct {
 	// Session lifecycle
-	Resume             bool `json:"resume"`
-	Import             bool `json:"import"`              // ListSessions
-	ReadNativeHistory  bool `json:"read_native_history"` // ReadHistory for import / terminal catch-up
-	Fork               bool `json:"fork"`                // fork from latest
-	ForkFromTurn       bool `json:"fork_from_turn"`      // fork from arbitrary turn
-	IdleRelease        bool `json:"idle_release"`        // process can exit when idle and resume seamlessly
+	Resume            bool `json:"resume"`
+	Import            bool `json:"import"`              // ListSessions
+	ReadNativeHistory bool `json:"read_native_history"` // ReadHistory for import / terminal catch-up
+	Fork              bool `json:"fork"`                // fork from latest
+	ForkFromTurn      bool `json:"fork_from_turn"`      // fork from arbitrary turn
+	// IdleRelease reports whether the underlying process can exit while idle and resume
+	// seamlessly without losing work. Adapters MUST declare IdleRelease = false when they
+	// cannot reliably detect whether the agent still has active scheduled wakes or
+	// background tasks (e.g. Grok, Agy).
+	IdleRelease        bool `json:"idle_release"`
 	AppendSystemPrompt bool `json:"append_system_prompt"`
 
-	// Turn and busy-time delivery
-	Interrupt            bool     `json:"interrupt"`
-	Steer                bool     `json:"steer"`                  // supports Send(WhenSteer)
-	SteerWithAttachments bool     `json:"steer_with_attachments"` // attachments allowed with WhenSteer
-	QueueAfterTurn       bool     `json:"queue_after_turn"`       // supports Send(WhenAfterTurn)
-	WithdrawQueued       bool     `json:"withdraw_queued"`        // single-item QueueWithdraw
-	ClearQueue           bool     `json:"clear_queue"`            // clear-all QueueClear (Pi)
-	QueueSendNow         bool     `json:"queue_send_now"`         // promote queued message immediately
-	BusyDefault          TurnWhen `json:"busy_default,omitempty"` // default mid-turn Enter behavior matching agent CLI
-	Images               bool     `json:"images"`                 // native image prompts (check Model.SupportsImage too)
-	Files                bool     `json:"files"`                  // native file/embedded-context attachments
-	SlashCommands        bool     `json:"slash_commands"`         // advertises/executes protocol slash commands
+	// Turn and busy-time delivery.
+	// After-turn queueing (queue_after_turn, withdraw_queued, clear_queue), the uniform
+	// "after_turn" busy default, and "send now" (promoted to WhenSteer when Steer is true)
+	// are owned by RuntimeEnv rather than declared by adapters.
+	Interrupt            bool `json:"interrupt"`
+	Steer                bool `json:"steer"`                  // supports Send(WhenSteer)
+	SteerWithAttachments bool `json:"steer_with_attachments"` // attachments allowed with WhenSteer
+	Images               bool `json:"images"`                 // native image prompts (check Model.SupportsImage too)
+	Files                bool `json:"files"`                  // native file/embedded-context attachments
+	SlashCommands        bool `json:"slash_commands"`         // advertises/executes protocol slash commands
 
 	// Settings
 	LiveModelSwitch      bool `json:"live_model_switch"`
@@ -77,15 +82,14 @@ type Caps struct {
 	WatchdogTimeout time.Duration `json:"watchdog_timeout,omitempty"`
 }
 
-// SupportsWhen reports whether these capabilities allow sending a turn with w.
+// SupportsWhen reports whether these adapter capabilities allow sending a turn with w.
+// After-turn queueing is owned by RuntimeEnv rather than Runner.Send.
 func (c Caps) SupportsWhen(w TurnWhen) bool {
 	switch w {
 	case "", WhenNowIfIdle:
 		return true
 	case WhenSteer:
 		return c.Steer
-	case WhenAfterTurn:
-		return c.QueueAfterTurn
 	default:
 		return false
 	}

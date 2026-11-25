@@ -363,7 +363,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `latest_build`、`latest_at_ms` | `Machine` | hub 上这台电脑那个平台最新的 bonfire build 和发布时间，没有是 0。`firelink release` 从别的进程加，hub 每 30 秒重读一次 |
 | `updates_itself` | `Machine` | daemon 会自己更新（开着自动更新、跑的是装好的程序），能接 `UpdateMachine`（第 9.5 节） |
 | `account_id` | 会话摘要 | 这个会话正在用哪个账号（`Account.id`），只有网关会说 |
-| `busy_default`、`sleeping` | 会话摘要 | 无界面运行时用：`busy_default` 是干活时默认投递方式（`steer`/`after_turn`）；`sleeping` 为真表示空闲已释放进程，下次发话自动恢复 |
+| `busy_default`、`sleeping` | 会话摘要 | 无界面运行时用：`busy_default` 统一为 `after_turn`（由 daemon 运行时维护本地队列，支持 `steer` 的 agent 另可中途补充或「立即发送」）；`sleeping` 为真表示空闲已释放进程，下次发话自动恢复（仅 `AgentCaps.idle_release` 为真时启用；无法可靠判断定时/后台任务的适配器声明为假） |
 | `sandbox_mode`、`mcp_servers`、`compacting`、`status_uncertain` | 会话摘要、`SessionMeta` | 独立于审批模式的沙箱轴（Codex）、会话里各 MCP 服务器的连接状态（`McpServerStatus`）、是否正在压缩上下文、静默看门狗触发后的不确定态。`SessionMeta` 里用 `has_compacting` / `has_status_uncertain` 区分未报与置假 |
 
 怎么传：
@@ -677,7 +677,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 | 字段 | 说明 |
 | --- | --- |
-| `turn_id`、`rev` | `rev` 每次更新都变 |
+| `turn_id`、`rev` | `rev` 每次更新都变。无界面运行时中在线 `turn_id` 只要求会话内跨进程唯一，不要求与原生历史重读 id 一致；原生锚点可在开轮时或轮结束时晚绑定，外部终端续写若无稳定锚点则触发 `rewritten: true` 整段重取 |
 | `prompt` | 用户的那句话 |
 | `answer` | 最后一段回答文字（全文） |
 | `steps` | 按顺序的每一步：一段话一步；连续的工具调用合成一步，连续的思考也是。每步带种类、数量、条目范围、开始和结束时间（从上一步结束算起）。文字步骤带这段话（`text`，截到 4 KB，截过的话 `text_full_size` 是全文字节数，全文在条目里）；工具步骤带按种类的计数（`tools`）；提示步骤（`notice`）的 `label` 是 `notice_kind`，`text` 同样截到 4 KB，压缩的带 `compaction`，模型报错的带 `api_error`（第 6.8 节） |
@@ -814,6 +814,7 @@ Codex、Pi（0.166、1.4 实测）：
 
 - Codex、Pi 的「排队中」是 App 自己显示的（发出后、还没出现在哪一轮里）。撤回时 `index` 是它在 App 自己那几条里的位置，`text` 是发出的原文。
 - 哪些能用，daemon 在 `AgentInfo.actions` 里说（第 11.1 节），App 按它显示菜单：`queue.send_now`、`queue.withdraw`。老的 daemon 不报，App 当作只有 Claude 能用这两项。
+- **无界面运行时（`runtime` 能力）**：`after_turn` 排队统一由 daemon 运行时本地落盘维护（不再交给各 agent 原生队列），对所有 agent 均开放 `queue_after_turn`、`withdraw_queued`、`clear_queue` 且默认忙时投递为 `after_turn`；当前轮结束（`TurnEndedEvent`）后按顺序发 `now_if_idle`，若 agent 在两轮之间自主启动了唤醒轮则先等其结束再发下一条。`QUEUE_ACTION_KIND_WITHDRAW` 与 `QUEUE_ACTION_KIND_CLEAR` 均为 daemon 本地操作；`QUEUE_ACTION_KIND_SEND_NOW` 将排队消息转为 `steer` 发出（`AgentCaps.steer` 为假时该项不可用）。适配器的队列事件仅跟踪中途 `steer` 的生命周期。
 
 ### 6.6 回到之前某一句
 
@@ -825,7 +826,7 @@ Claude 的对话记录是一棵树：每条记录写着父记录（`parentUuid`�
 | hub | 每一轮记下它从对话记录哪里开始（`Turn.source_from`）。收到 `branch`，把开始位置落在那一段里的轮标成 `abandoned`（本次报告里的和存着的都看），推 `TurnUpdate`。被撤掉的轮的回答不算「最后一句」 |
 | 客户端 | 不显示 `abandoned` 的轮，看图时也不翻它们的图 |
 
-**从这里重来**（Claude 2026-11-02，Codex、Pi 2026-11-03）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」（Codex、Pi 只有「从这里重来」一项）。`Rewind{session, prompt, skip, restore_code, turn_id, target_seq, anchor, dry_run}`，应答 `Rewound{code_restored, continued_by, files_changed[], insertions, deletions}`（无界面运行时按 `target_seq`/`anchor` 精确回退，`dry_run` 只预览不改盘，换新会话 id 时填 `continued_by`）。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒；成功后马上把 `turn_id` 那一轮和之后的标成 `abandoned`，不等 Claude 写下一条记录。
+**从这里重来**（Claude 2026-11-02，Codex、Pi 2026-11-03）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」（Codex、Pi 只有「从这里重来」一项）。`Rewind{session, prompt, skip, restore_code, turn_id, target_seq, anchor, dry_run}`，应答 `Rewound{code_restored, continued_by, files_changed[], insertions, deletions}`（无界面运行时只按原生锚点 `anchor`（或本身即锚点的 `turn_id`）精确回退，`dry_run` 只预览不改盘，换新会话 id 时填 `continued_by`；老客户端发来的 `prompt+skip` 由 daemon 运行时按「`turn_id -> 锚点`」表翻译，查不到锚点直接回 `not_found`，适配器绝不靠提示词猜）。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒；成功后马上把 `turn_id` 那一轮和之后的标成 `abandoned`，不等 Claude 写下一条记录。
 
 1. 和发消息一样先查：agent 空闲、没有对话框、输入框是空的，否则拒绝（`busy`、`dialog_open`、`input_draft`）。
 2. 打 `/rewind`，出来一列说过的话，最新的在下面，选中的是最底下的「(current)」。
@@ -1059,7 +1060,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 
 请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery}`。
 
-- `delivery`（无界面运行时用）：指定干活时的投递方式——空或 `now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话）、`after_turn`（排到本轮结束后开新轮）。老客户端不填时由运行时按 `busy_default` 决定。
+- `delivery`（无界面运行时用）：指定干活时的投递方式——`now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话，需 `AgentCaps.steer`）、`after_turn`（进 daemon 本地队列，等本轮结束后开新轮）。忙时留空（含老客户端）对所有 agent 统一默认按 `after_turn` 处理；空闲时留空或 `now_if_idle` 立即开新轮。
 
 - `attachments`：先用 `POST /v1/uploads` 传上去的文件（第 3.4 节），传完它们就已经在那台机器上了。有附件时 `text` 可以为空。daemon 怎么交给 agent 见 `features.md` 第 4.2 节。文件不在机器上（比如过了 7 天被清掉）回 `not_found`，什么都不打。
 - `images[]`（字节直接放在消息里）不再用，daemon 回 `unsupported`。
@@ -1168,10 +1169,10 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 
 | 信封号 | 请求 | 应答 | 说明 |
 | --- | --- | --- | --- |
-| 800 | `ForkSession{session, turn_id, anchor}` | `SessionSummary`（241） | 从当前位置或指定轮（`turn_id`/`anchor`）分叉出新会话 |
+| 800 | `ForkSession{session, turn_id, anchor}` | `SessionSummary`（241） | 从当前位置或指定轮（只认原生锚点 `anchor` 或作为锚点的 `turn_id`，查不到回 `not_found`）分叉出新会话 |
 | 802 / 803 | `ListImportableSessions{machine_id, env_id, agent, cwd, limit}` | `ImportableSessionList{sessions[]}` | 列出电脑上 agent 原生存储里已有会话供导入（每项 `ImportableSession{agent, native_id, title, cwd, updated_at_ms, model}`） |
 | 804 / 805 | `SideQuestion{session, question, history[]}` | `SideQuestionReply{answer, synthetic}` | 旁路提问（如 `/btw`，仅 `AgentCaps.side_question` 为真时开放），不污染主对话 |
-| 806 | `ReleaseSession{session}` | `Ok`（110） | 显式释放空闲会话的底层进程（保持 `IDLE` 且 `sleeping: true`），方便在终端接手不撞锁 |
+| 806 | `ReleaseSession{session}` | `Ok`（110） | 显式释放空闲会话的底层进程（保持 `IDLE` 且 `sleeping: true`，需 `AgentCaps.idle_release` 为真），方便在终端接手不撞锁 |
 - **最后改的算数**：`edited_at_ms` 不比 hub 上的新，hub 不理。所以清空以后，空草稿连同时间留着，别的设备上更早的旧字不会再冒出来。hub 上还没有草稿时，空的直接不理。
 - App 的做法：
   - 打字停 1 秒再发；发出去、删光时马上发；
@@ -1257,6 +1258,7 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
   - 有：`build` 是要换的 build，daemon 接着在后台下载、核对、替换、重启，和定时检查一样；
   - 没有：`build` 为 0，`message` 写「up to date (build N)」。
 - 只有声明了 `update` 能力的 daemon 接这个请求（开着自动更新、跑的是装好的程序）。没声明的回 `unsupported`：`auto_update = false` 的电脑只能在电脑上 `bonfire update`，hub 叫不动。
+- 无界面运行时下，daemon 自动更新与主动重启前先等待所有会话都没有正在运行的轮且没有待答卡片（后台任务留在 holder 里继续运行，不阻塞更新），最长等待有上限（默认 30 分钟），超时照常重启。
 - 机器离线回 `env_offline`。
 
 ### 9.6 端口转发
@@ -1355,7 +1357,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `daemon_build` | build 号，本地编译的是 0 |
 | `hostname` | 配对时没起名字的话，hub 用它当机器名 |
 | `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节）；`runtime`：无界面运行时环境（第 8.5 节） |
-| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，与 `runtime.Caps` 一一对应）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
+| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，由适配器 `runtime.Caps` 与 daemon 运行时统一提供的 5 项本地排队字段 `queue_after_turn`/`withdraw_queued`/`clear_queue`/`queue_send_now`/`busy_default` 合成）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
 - hub 回 `DaemonWelcome`，里面带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。

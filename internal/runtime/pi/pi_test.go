@@ -227,16 +227,26 @@ func dialogInteraction(t *testing.T) runtimetest.InteractionScenario {
 		Name: "confirm",
 		Kind: runtime.InteractionDialog,
 		Build: func(t *testing.T, holderID string) runtimetest.Scenario {
-			return runtimetest.Scenario{
-				Transport: strictScript(
-					handshakeStep(confirmFrame),
-					step{
-						cmd: `{"type":"extension_ui_response","id":"uuid-confirm-1","confirmed":true}`,
-						in:  []string{notifyFrame},
-					},
-				),
-				HolderID: holderID,
-			}
+			tr := strictScript(
+				handshakeStep(confirmFrame),
+				step{
+					cmd: `{"type":"extension_ui_response","id":"uuid-confirm-1","confirmed":true}`,
+					in:  []string{notifyFrame},
+				},
+			)
+			// The same card is answered or dismissed (the cancel case): strict mode
+			// checks the record and the card id, VerifyWrite and Cancel.VerifyWrite
+			// check the answer itself.
+			tr.SetCanonicalize(dropDialogAnswer)
+			return runtimetest.Scenario{Transport: tr, HolderID: holderID}
+		},
+		Cancel: &runtimetest.CancelExpectation{
+			VerifyWrite: func(t *testing.T, writes []string, opened runtime.InteractionOpenedEvent) {
+				t.Helper()
+				if len(writes) != 1 || writes[0] != `{"cancelled":true,"id":"uuid-confirm-1","type":"extension_ui_response"}` {
+					t.Fatalf("cancel wrote %v, want Pi's native cancel", writes)
+				}
+			},
 		},
 		Resolution: func(opened runtime.InteractionOpenedEvent) runtime.Resolution {
 			confirmed := true
@@ -259,6 +269,24 @@ func dialogInteraction(t *testing.T) runtimetest.InteractionScenario {
 			}
 		},
 	}
+}
+
+// dropDialogAnswer removes the answer fields of an extension_ui_response so a
+// strict script accepts both an answer and a cancel for the same card.
+func dropDialogAnswer(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok || m["type"] != evtExtensionUIResp {
+		return v
+	}
+	out := map[string]any{}
+	for k, val := range m {
+		switch k {
+		case "confirmed", "cancelled", "value":
+		default:
+			out[k] = val
+		}
+	}
+	return out
 }
 
 func interruptScenario(t *testing.T) runtimetest.Scenario {

@@ -349,35 +349,86 @@ func waitForState(t *testing.T, r runtime.Runner, pred func(adapterState) bool) 
 }
 
 // Resolution.Cancel closes any of the four extension dialogs with Pi's own
-// cancel; an empty answer stays an answer (and a confirm without consent stays
-// an error).
+// cancel, and so do DialogDecision.Cancelled and the card's cancel option; the
+// card then closes as IxCancelled. Cancel together with a decision is refused
+// before anything is written, and the card stays open. An empty answer stays an
+// answer (and a confirm without consent stays an error).
 func TestDialogCancel(t *testing.T) {
 	ctx := context.Background()
+	confirmed := true
 	for _, kind := range []string{"select", "confirm", "input", "editor"} {
-		t.Run(kind, func(t *testing.T) {
-			frame := fmt.Sprintf(`{"type":"extension_ui_request","id":"uuid-%s","method":%q,"title":"T","options":["a","b"]}`, kind, kind)
-			tr := script(handshakeStep(frame))
-			r, err := New().Open(ctx, p3Host(t, tr), openReq(t))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer r.Close(ctx, true)
-			opened := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
-			if kind == "confirm" {
-				if err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{}}); !errors.Is(err, runtime.ErrInvalidOption) {
-					t.Fatalf("empty confirm answer = %v, want ErrInvalidOption", err)
+		for _, how := range []struct {
+			name string
+			res  runtime.Resolution
+		}{
+			{"cancel", runtime.Resolution{Kind: runtime.InteractionDialog, Cancel: true}},
+			{"decision_cancelled", runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{Cancelled: true}}},
+			{"cancel_option", runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{OptionKey: "cancel"}}},
+		} {
+			t.Run(kind+"/"+how.name, func(t *testing.T) {
+				frame := fmt.Sprintf(`{"type":"extension_ui_request","id":"uuid-%s","method":%q,"title":"T","options":["a","b"]}`, kind, kind)
+				tr := script(handshakeStep(frame))
+				r, err := New().Open(ctx, p3Host(t, tr), openReq(t))
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			tr.ResetWrites()
-			if err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionDialog, Cancel: true}); err != nil {
-				t.Fatal(err)
-			}
-			w := tr.WriteLines()
-			if len(w) != 1 || w[0] != `{"cancelled":true,"id":"uuid-`+kind+`","type":"extension_ui_response"}` {
-				t.Fatalf("cancel wrote %v", w)
-			}
-		})
+				defer r.Close(ctx, true)
+				opened := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+				if kind == "confirm" {
+					if err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{}}); !errors.Is(err, runtime.ErrInvalidOption) {
+						t.Fatalf("empty confirm answer = %v, want ErrInvalidOption", err)
+					}
+				}
+				tr.ResetWrites()
+				// Cancel with a decision (even a cancelling one) is ambiguous: refused,
+				// nothing written, the card stays open.
+				for _, bad := range []*runtime.DialogDecision{{}, {Cancelled: true}, {OptionKey: "a", Confirmed: &confirmed}} {
+					err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionDialog, Cancel: true, Dialog: bad})
+					if !errors.Is(err, runtime.ErrInvalidOption) {
+						t.Fatalf("Respond(Cancel+Dialog %+v) = %v, want ErrInvalidOption", *bad, err)
+					}
+				}
+				if w := tr.WriteLines(); len(w) != 0 {
+					t.Fatalf("refused cancel wrote %v", w)
+				}
+				if err := r.Respond(ctx, opened.ID, how.res); err != nil {
+					t.Fatal(err)
+				}
+				w := tr.WriteLines()
+				if len(w) != 1 || w[0] != `{"cancelled":true,"id":"uuid-`+kind+`","type":"extension_ui_response"}` {
+					t.Fatalf("cancel wrote %v", w)
+				}
+				closed := waitFor(t, r.Events(), func(ev runtime.Event) bool {
+					cl, ok := ev.(runtime.InteractionClosedEvent)
+					return ok && cl.ID == opened.ID
+				}).(runtime.InteractionClosedEvent)
+				if closed.Reason != runtime.IxCancelled {
+					t.Fatalf("cancelled card closed with %q, want %q", closed.Reason, runtime.IxCancelled)
+				}
+			})
+		}
 	}
+	t.Run("select option named cancel is an answer", func(t *testing.T) {
+		frame := `{"type":"extension_ui_request","id":"uuid-sel","method":"select","title":"T","options":["keep","cancel"]}`
+		tr := script(handshakeStep(frame))
+		r, err := New().Open(ctx, p3Host(t, tr), openReq(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close(ctx, true)
+		opened := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+		tr.ResetWrites()
+		if err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionDialog, Dialog: &runtime.DialogDecision{OptionKey: "cancel"}}); err != nil {
+			t.Fatal(err)
+		}
+		if w := tr.WriteLines(); len(w) != 1 || !strings.Contains(w[0], `"value":"cancel"`) || strings.Contains(w[0], "cancelled") {
+			t.Fatalf("select of the option \"cancel\" wrote %v", w)
+		}
+		closed := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionClosedEvent); return ok }).(runtime.InteractionClosedEvent)
+		if closed.Reason != runtime.IxResolved {
+			t.Fatalf("answered card closed with %q", closed.Reason)
+		}
+	})
 	t.Run("empty input answer is an answer", func(t *testing.T) {
 		frame := `{"type":"extension_ui_request","id":"uuid-in","method":"input","title":"T"}`
 		tr := script(handshakeStep(frame))

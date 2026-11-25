@@ -126,7 +126,15 @@ func (r *Runner) announceInteraction(ix *openInteraction, expires *time.Time) {
 // marked resolving before anything is written so a duplicate answer cannot send
 // a second response to Pi; if the write fails the mark is cleared so the user can
 // retry.
+//
+// Cancel follows the contract (runtime.Resolution.Cancel): Cancel together with
+// any answer or decision is ErrInvalidOption before anything else, with nothing
+// written and the card left open; a card closed with Pi's native cancel, however
+// the caller asked for it, closes as IxCancelled.
 func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.Resolution) error {
+	if err := res.CheckCancel(); err != nil {
+		return fmt.Errorf("pi: cancel with an answer: %w", err)
+	}
 	if res.Kind != runtime.InteractionDialog {
 		return fmt.Errorf("pi: interaction kind %q: %w", res.Kind, runtime.ErrUnsupported)
 	}
@@ -145,13 +153,14 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 
 	var payload []byte
 	var err error
+	cancelled := res.Cancel
 	if res.Cancel {
 		// The user closed the card without answering: Pi's own cancel, the same
 		// for all four dialog kinds (the extension sees undefined/false, as for
 		// Esc in the terminal). An empty answer is still an answer, never this.
-		payload, err = marshalLine(map[string]any{"type": evtExtensionUIResp, "id": snapshot.NativeID, "cancelled": true})
+		payload, err = cancelResponse(snapshot.NativeID)
 	} else {
-		payload, err = dialogResponse(&snapshot, res.Dialog)
+		payload, cancelled, err = dialogResponse(&snapshot, res.Dialog)
 	}
 	if err == nil {
 		err = r.writeRaw(ctx, payload)
@@ -177,8 +186,12 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 		}
 	}
 	r.mu.Unlock()
+	reason := runtime.IxResolved
+	if cancelled {
+		reason = runtime.IxCancelled
+	}
 	r.emit(func(m runtime.EventMeta) runtime.Event {
-		return runtime.InteractionClosedEvent{EventMeta: m, ID: interactionID, Reason: runtime.IxResolved}
+		return runtime.InteractionClosedEvent{EventMeta: m, ID: interactionID, Reason: reason}
 	})
 	// The answered card must be gone from the checkpoint, or a daemon restart
 	// would announce it again.
@@ -187,22 +200,28 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 	return nil
 }
 
-// dialogResponse renders the extension_ui_response record for one answer.
+// cancelResponse renders Pi's native cancel for one dialog.
+func cancelResponse(nativeID string) ([]byte, error) {
+	return marshalLine(map[string]any{"type": evtExtensionUIResp, "id": nativeID, "cancelled": true})
+}
+
+// dialogResponse renders the extension_ui_response record for one answer, and
+// reports whether it is Pi's native cancel (the card then closes as cancelled).
 //
 // Answers are validated against the card: an unknown option is rejected instead
 // of being coerced into the most permissive value, because a Pi extension can
 // treat any unexpected value as consent.
-func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]byte, error) {
+func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]byte, bool, error) {
 	if decision == nil {
-		return nil, fmt.Errorf("pi: dialog answer missing: %w", runtime.ErrInvalidOption)
+		return nil, false, fmt.Errorf("pi: dialog answer missing: %w", runtime.ErrInvalidOption)
+	}
+	if decision.Cancelled || isCancelOption(ix, decision.OptionKey) {
+		payload, err := cancelResponse(ix.NativeID)
+		return payload, true, err
 	}
 	body := map[string]any{
 		"type": evtExtensionUIResp,
 		"id":   ix.NativeID,
-	}
-	if decision.Cancelled || decision.OptionKey == "cancel" {
-		body["cancelled"] = true
-		return marshalLine(body)
 	}
 	switch ix.Kind {
 	case "confirm":
@@ -214,7 +233,7 @@ func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]by
 		case decision.OptionKey == "confirm":
 			body["confirmed"] = true
 		default:
-			return nil, fmt.Errorf("pi: confirm needs confirmed=true or the confirm option, got %q: %w",
+			return nil, false, fmt.Errorf("pi: confirm needs confirmed=true or the confirm option, got %q: %w",
 				decision.OptionKey, runtime.ErrInvalidOption)
 		}
 	case "select":
@@ -223,7 +242,7 @@ func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]by
 			value = decision.OptionKey
 		}
 		if !dialogHasOption(ix.Dialog, value) {
-			return nil, fmt.Errorf("pi: select option %q is not on the card: %w", value, runtime.ErrInvalidOption)
+			return nil, false, fmt.Errorf("pi: select option %q is not on the card: %w", value, runtime.ErrInvalidOption)
 		}
 		body["value"] = value
 	case "input", "editor":
@@ -231,12 +250,23 @@ func dialogResponse(ix *openInteraction, decision *runtime.DialogDecision) ([]by
 		case "", "submit":
 			body["value"] = decision.Text
 		default:
-			return nil, fmt.Errorf("pi: %s option %q: %w", ix.Kind, decision.OptionKey, runtime.ErrInvalidOption)
+			return nil, false, fmt.Errorf("pi: %s option %q: %w", ix.Kind, decision.OptionKey, runtime.ErrInvalidOption)
 		}
 	default:
-		return nil, fmt.Errorf("pi: dialog kind %q: %w", ix.Kind, runtime.ErrUnsupported)
+		return nil, false, fmt.Errorf("pi: dialog kind %q: %w", ix.Kind, runtime.ErrUnsupported)
 	}
-	return marshalLine(body)
+	payload, err := marshalLine(body)
+	return payload, false, err
+}
+
+// isCancelOption reports whether key is the card's cancel option. A select card
+// whose extension offers an option literally named "cancel" gets that value
+// instead: there it is an answer, not a dismissal.
+func isCancelOption(ix *openInteraction, key string) bool {
+	if key != "cancel" {
+		return false
+	}
+	return ix.Kind != "select" || !dialogHasOption(ix.Dialog, key)
 }
 
 // dialogHasOption reports whether value is one of the card's option keys/labels.

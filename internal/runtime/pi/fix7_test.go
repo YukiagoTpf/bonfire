@@ -249,19 +249,19 @@ func TestLeftoverSteerAcrossAttach(t *testing.T) {
 	ctx := context.Background()
 	file := newSessionFile(t)
 	p := &leftoverPi{t: t, file: file}
-	first := true
+	var oldConn *runtimetest.ReplayTransport
 	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
 		p.mu.Lock()
-		lost := first && (cmd["type"] == cmdClearQueue || cmd["type"] == cmdGetEntries)
-		if lost && cmd["type"] == cmdGetEntries {
-			first = false
-		}
+		lost := tr == oldConn && (cmd["type"] == cmdClearQueue || cmd["type"] == cmdGetEntries)
 		p.mu.Unlock()
 		if lost {
 			return true // lost with the old holder connection
 		}
 		return p.handle(cmd, tr)
 	})
+	p.mu.Lock()
+	oldConn = tr
+	p.mu.Unlock()
 	steerLeftOver(t, p, r, "and the tests")
 	p.abort(tr)
 	var cp runtime.CheckpointEvent
@@ -981,8 +981,8 @@ func TestCheckpointAfterProcessedLinesInOneFrame(t *testing.T) {
 	ctx := context.Background()
 	file := newSessionFile(t)
 	big := strings.Repeat("u", 100<<10)
-	lookups := 0
 	var mu sync.Mutex
+	var oldConn *runtimetest.ReplayTransport
 	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
 		id, _ := cmd["id"].(string)
 		switch cmd["type"] {
@@ -1003,13 +1003,14 @@ func TestCheckpointAfterProcessedLinesInOneFrame(t *testing.T) {
 			return true
 		case cmdGetEntries:
 			mu.Lock()
-			lookups++
-			n := lookups
-			mu.Unlock()
-			return n == 1 // the first process never gets the answer
+			defer mu.Unlock()
+			return tr == oldConn // the first process never gets the answer
 		}
 		return false
 	})
+	mu.Lock()
+	oldConn = tr
+	mu.Unlock()
 	tr.SetMaxFrameBytes(1 << 20)
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
 		t.Fatal(err)

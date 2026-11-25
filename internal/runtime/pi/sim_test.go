@@ -228,6 +228,25 @@ func (m *simModel) extTrigger(text string, inline bool) {
 	}
 }
 
+// extFollowUp is an extension's sendUserMessage(deliverAs followUp): queued as a
+// follow-up while a run streams, deferred while Pi settles, a run of its own (a
+// user message, no command answer) while idle; mu is held. (review 7)
+func (m *simModel) extFollowUp(text string, inline bool) {
+	switch {
+	case m.settling:
+		m.deferred = append(m.deferred, func() { m.extFollowUp(text, true) })
+	case m.compacting:
+	case m.streaming:
+		m.stats["extension follow-up"]++
+		m.dispFollow = append(m.dispFollow, text)
+		m.queueUpdate()
+		m.agentFollow = append(m.agentFollow, text)
+	default:
+		m.stats["extension user run"]++
+		m.startRun("", text, false, inline)
+	}
+}
+
 func (m *simModel) startRun(id, text string, custom, inline bool) {
 	m.streaming = true
 	m.abortReq = false
@@ -664,7 +683,11 @@ func (s *simRun) drive(ops, phase int) {
 					}
 				default:
 					s.m.mu.Lock()
-					s.m.extTrigger("x-"+cid, false)
+					if os.Getenv("SIM_FOLLOW") != "" && rng.Intn(2) == 0 {
+						s.m.extFollowUp("f-"+cid, false)
+					} else {
+						s.m.extTrigger("x-"+cid, false)
+					}
 					s.m.mu.Unlock()
 				}
 			}
@@ -836,6 +859,9 @@ func (s *simRun) check() []string {
 			if e.State == runtime.QueueDiscarded && e.ClientMsgID != "" {
 				// Handed back to RuntimeEnv, which sends it again (review 7).
 				discarded[e.ClientMsgID] = true
+				s.m.mu.Lock()
+				s.m.stats["steer handed back"]++
+				s.m.mu.Unlock()
 			}
 		}
 	}

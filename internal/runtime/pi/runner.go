@@ -495,9 +495,9 @@ type streamPos struct {
 // runner asks again, so it skips the rest of that line (Drop). The current
 // position is used while the buffered bytes stay under maxCheckpointBuffered;
 // past that, the last such position, which is consistent as long as nothing was
-// processed since: only a partial line grew, or lines were held. record keeps the
-// position for later; it is set for checkpoints taken at a frame boundary. The
-// caller holds r.mu.
+// processed since: only a partial line grew, or lines were held (lineProcessed
+// forgets the position otherwise). record keeps the position for later; it is set
+// for checkpoints taken at a frame boundary. The caller holds r.mu.
 func (r *Runner) streamPosLocked(record bool) streamPos {
 	pos := streamPos{Seq: r.lastSeq, Held: r.held, Line: r.lineBuf, Drop: r.dropLine}
 	if s := r.settling; s != nil && s.Cmd != "" && isAnswerTo(pos.Line, s.Cmd) {
@@ -520,6 +520,14 @@ func (r *Runner) streamPosLocked(record bool) streamPos {
 		r.ckOK = true
 	}
 	return pos
+}
+
+// lineProcessed forgets the kept stream position: a line was turned into events
+// or state, so a checkpoint can no longer go back to a position before it.
+func (r *Runner) lineProcessed() {
+	r.mu.Lock()
+	r.ckOK = false
+	r.mu.Unlock()
 }
 
 // isAnswerTo reports whether a partial stdout line starts the response to command
@@ -847,6 +855,7 @@ func (r *Runner) handleLine(line []byte) {
 	if r.holdLine(line) {
 		return
 	}
+	r.lineProcessed()
 	rec, err := decodeLine(line)
 	if err != nil {
 		r.emitRaw("pi:unparsed", string(line), line)

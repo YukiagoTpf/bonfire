@@ -887,3 +887,63 @@ func TestTakesBehindAClearWaitForTheAnchor(t *testing.T) {
 		t.Fatalf("events = %v, want %s", order, want)
 	}
 }
+
+// A turn's anchor arrives behind two runs an extension started, the second one
+// large: releasing the turn processes the first run, whose settle holds the
+// second again past the bound. That checkpoint must not go back to the position
+// before the release (the first run's events are out by then): a runner attached
+// from it reports every remaining event exactly once.
+func TestCheckpointAfterReleaseDoesNotGoBack(t *testing.T) {
+	ctx := context.Background()
+	file := newSessionFile(t)
+	big := strings.Repeat("v", 200<<10)
+	first := true
+	var mu sync.Mutex
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] != cmdGetEntries {
+			return false
+		}
+		mu.Lock()
+		was := first
+		first = false
+		mu.Unlock()
+		if !was {
+			return false
+		}
+		appendRaw(t, file, customEntry("x1", "a1"), asstEntry("a2", "x1", "pong", "stop"),
+			customEntry("x2", "a2"), asstEntry("a3", "x2", "big", "stop"))
+		frames := append([]string(nil), customMessageFrames...)
+		frames = append(frames, frameAgentStart, frameTurnStart,
+			`{"type":"message_start","message":{"role":"custom","customType":"ping","content":"tock","display":true,"timestamp":1795518445900}}`,
+			`{"type":"message_end","message":{"role":"custom","customType":"ping","content":"tock","display":true,"timestamp":1795518445900}}`,
+			assistantStart(), assistantEnd(big, "stop"), turnEnd("stop"), frameAgentEnd, frameSettled)
+		for _, f := range frames {
+			tr.PushStdoutLine(f)
+		}
+		id, _ := cmd["id"].(string)
+		since, _ := cmd["since"].(string)
+		tr.PushStdoutLine(entriesAnswer(file, id, since))
+		return true
+	})
+	tr.SetMaxFrameBytes(32 << 10)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	// The first checkpoint after the first turn ended.
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	cp := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.CheckpointEvent); return ok }).(runtime.CheckpointEvent)
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr.ResumeFrom(cp.State.LastSeq), cp.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close(ctx, true)
+	// Whatever the first runner had already reported after cp is reported again by
+	// the attached one (RuntimeEnv persists only up to cp); nothing before cp is.
+	got := turnOrder(t, r2, 2)
+	if want := "end:x1 start:continuation end:x2"; strings.Join(got, " ") != want {
+		t.Fatalf("after Attach: %v, want %s", got, want)
+	}
+}

@@ -374,6 +374,7 @@ func (r *Runner) releaseSettling(anchor, cursor string, cursorOK bool) {
 		return
 	}
 	r.settling = nil
+	r.ckOK = false // the held lines are processed below
 	r.cursor, r.cursorOK = cursor, cursorOK
 	if anchor != "" && cursorOK && cursor != "" {
 		// The next cursor is this turn's last entry: everything after it belongs to

@@ -64,7 +64,7 @@ func otherUserGroupLeader(t *testing.T) int {
 		if err != nil || pid <= 1 {
 			continue
 		}
-		if errors.Is(syscall.Kill(pid, 0), syscall.EPERM) && !discovery.ProcessStartedAt(pid).IsZero() {
+		if errors.Is(runtimeenv.SignalTestProcess(t, pid, 0), syscall.EPERM) && !discovery.ProcessStartedAt(pid).IsZero() {
 			return pid
 		}
 	}
@@ -97,7 +97,7 @@ func staleHolder(t *testing.T, home, id string, agentPID int) {
 	}
 }
 
-func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+func alive(pid int) bool { return runtimeenv.SignalTestProcess(nil, pid, 0) == nil }
 
 // R5-C: ensureAgentStopped only checks that AgentPID is a group leader that
 // started no earlier than the holder. A recycled PID always started later, so

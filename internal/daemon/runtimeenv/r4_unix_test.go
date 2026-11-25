@@ -60,13 +60,13 @@ func r4SpawnSleep(t *testing.T, mgr *runtimeenv.ProcessHolderManager, key string
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				_ = syscall.Kill(meta.PID, syscall.SIGCONT)
+				_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGCONT)
 				if meta.AgentPID > 0 {
-					_ = syscall.Kill(-meta.AgentPID, syscall.SIGKILL)
-					_ = syscall.Kill(meta.AgentPID, syscall.SIGKILL)
+					_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
+					_ = runtimeenv.SignalTestProcess(t, meta.AgentPID, syscall.SIGKILL)
 				}
 				if discovery.ProcessMatches(meta) {
-					_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+					_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 				}
 			})
 			return meta
@@ -82,7 +82,7 @@ func TestR4StopHolderWedgedHolderOrphansAgent(t *testing.T) {
 	homeDir := r4BuildHolder(t)
 	mgr := runtimeenv.NewProcessHolderManager(homeDir, "")
 	meta := r4SpawnSleep(t, mgr, "s_wedge", []string{"/bin/sleep", "300"})
-	if err := syscall.Kill(meta.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -90,7 +90,7 @@ func TestR4StopHolderWedgedHolderOrphansAgent(t *testing.T) {
 	took := time.Since(start)
 	time.Sleep(200 * time.Millisecond)
 	holderAlive := discovery.ProcessMatches(meta)
-	agentAlive := syscall.Kill(meta.AgentPID, 0) == nil
+	agentAlive := runtimeenv.SignalTestProcess(t, meta.AgentPID, 0) == nil
 	hs, _ := mgr.Scan(context.Background())
 	t.Logf("StopHolder on stopped holder: err=%v took=%v holderAlive=%v agentAlive=%v holdersLeftOnDisk=%d",
 		err, took.Round(100*time.Millisecond), holderAlive, agentAlive, len(hs))
@@ -144,14 +144,17 @@ func TestR4StartBlocksOnWedgedLiveHolder(t *testing.T) {
 	if len(hs) != 1 {
 		t.Fatalf("want 1 holder, got %d", len(hs))
 	}
-	meta, _ := discovery.Load(discovery.Path(hs[0].SessionDir))
+	meta, err := discovery.Load(discovery.Path(hs[0].SessionDir))
+	if err != nil {
+		t.Fatalf("holder metadata: %v", err)
+	}
 	t.Cleanup(func() {
-		_ = syscall.Kill(meta.PID, syscall.SIGCONT)
-		_ = syscall.Kill(-meta.AgentPID, syscall.SIGKILL)
-		_ = syscall.Kill(meta.AgentPID, syscall.SIGKILL)
-		_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGCONT)
+		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestProcess(t, meta.AgentPID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 	})
-	if err := syscall.Kill(meta.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	env2, _ := runtimeenv.New(cfg)
@@ -163,7 +166,7 @@ func TestR4StartBlocksOnWedgedLiveHolder(t *testing.T) {
 		env2.Shutdown(ctx)
 	case <-time.After(15 * time.Second):
 		t.Errorf("Env.Start still blocked after 15s on one wedged holder (attachLiveHolder has no connect timeout); daemon.go runs Start before st.run, so herdr never starts")
-		_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 		<-done
 		env2.Shutdown(ctx)
 	}
@@ -190,8 +193,8 @@ func TestR4StopHolderTrustsScanRewriteWhenPsFails(t *testing.T) {
 	//    or returns an error keeping the directory — NEVER returns nil while holder or agent is still running!
 	err := mgr.StopHolder(context.Background(), meta.HolderID, true)
 	t.Setenv("PATH", origPath)
-	holderAlive := syscall.Kill(meta.PID, 0) == nil
-	agentAlive := syscall.Kill(meta.AgentPID, 0) == nil
+	holderAlive := runtimeenv.SignalTestProcess(t, meta.PID, 0) == nil
+	agentAlive := runtimeenv.SignalTestProcess(t, meta.AgentPID, 0) == nil
 	hs, _ := mgr.Scan(context.Background())
 	t.Logf("StopHolder with ps unavailable: err=%v holderAlive=%v agentAlive=%v holdersOnDisk=%d", err, holderAlive, agentAlive, len(hs))
 	if err == nil && (holderAlive || agentAlive) {
@@ -200,7 +203,7 @@ func TestR4StopHolderTrustsScanRewriteWhenPsFails(t *testing.T) {
 
 	// 3. Wedged holder with ps unavailable: neither control socket nor ps works -> MUST return error & preserve dir!
 	meta2 := r4SpawnSleep(t, mgr, "s_ps_wedge", []string{"/bin/sleep", "300"})
-	if err := syscall.Kill(meta2.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestProcess(t, meta2.PID, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
@@ -236,15 +239,18 @@ func TestR4RealHolderKilledWhileAttached(t *testing.T) {
 	sid := rep.GetSessionSummary().GetRef().GetSessionId()
 	time.Sleep(300 * time.Millisecond)
 	hs, _ := mgr.Scan(ctx)
-	meta, _ := discovery.Load(discovery.Path(hs[0].SessionDir))
+	meta, err := discovery.Load(discovery.Path(hs[0].SessionDir))
+	if err != nil {
+		t.Fatalf("holder metadata: %v", err)
+	}
 	t.Cleanup(func() {
 		for _, h := range func() []runtimeenv.SurvivingHolder { x, _ := mgr.Scan(context.Background()); return x }() {
 			_ = mgr.StopHolder(context.Background(), h.HolderID, true)
 		}
-		_ = syscall.Kill(-meta.AgentPID, syscall.SIGKILL)
-		_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 	})
-	_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+	_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 	time.Sleep(1500 * time.Millisecond)
 	var last *pb.DaemonSession
 	reports := 0
@@ -323,9 +329,9 @@ func TestR4MutationStopHolderUsesFromNewestFastControlPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = syscall.Kill(-meta.AgentPID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
 		if discovery.ProcessMatches(meta) {
-			_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 		}
 	})
 
@@ -412,8 +418,8 @@ func TestR4MutationRealHolderDeadSpoolAndNotFoundHandleOnFirstAttempt(t *testing
 			for _, h := range func() []runtimeenv.SurvivingHolder { x, _ := mgr.Scan(context.Background()); return x }() {
 				_ = mgr.StopHolder(context.Background(), h.HolderID, true)
 			}
-			_ = syscall.Kill(-meta.AgentPID, syscall.SIGKILL)
-			_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 		})
 
 		if removeDir {
@@ -423,8 +429,10 @@ func TestR4MutationRealHolderDeadSpoolAndNotFoundHandleOnFirstAttempt(t *testing
 				t.Fatal(err)
 			}
 		}
-		_ = syscall.Kill(-meta.AgentPID, syscall.SIGKILL)
-		_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+		// The holder first: checking the agent's identity before its signal
+		// takes a moment, in which a live holder would record the agent's exit.
+		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
 
 		// Must transition to sleeping well before the 10s second backoff!
 		deadline := time.After(2500 * time.Millisecond)

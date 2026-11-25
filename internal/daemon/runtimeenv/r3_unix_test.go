@@ -103,10 +103,10 @@ func TestR3EndSessionOnAttachFailedLeavesHolderRunning(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		if meta.AgentPID > 0 {
-			_ = syscall.Kill(meta.AgentPID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestProcess(t, meta.AgentPID, syscall.SIGKILL)
 		}
 		if meta.PID > 0 && discovery.ProcessMatches(meta) {
-			_ = syscall.Kill(meta.PID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
 		}
 	})
 
@@ -151,7 +151,7 @@ func TestR3EndSessionOnAttachFailedLeavesHolderRunning(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	holderAlive := discovery.ProcessMatches(meta)
-	agentAlive := meta.AgentPID > 0 && syscall.Kill(meta.AgentPID, 0) == nil
+	agentAlive := meta.AgentPID > 0 && runtimeenv.SignalTestProcess(t, meta.AgentPID, 0) == nil
 	_, dirErr := os.Stat(hs[0].SessionDir)
 	if holderAlive || agentAlive {
 		t.Fatalf("R3 #2 violated: EndSession left holder/agent running (holderAlive=%v agentAlive=%v dirRemoved=%v)",
@@ -226,8 +226,8 @@ func TestReview2ExecCloseAndRunOnceActuallyKillChild(t *testing.T) {
 		}
 		_ = st.Close()
 		time.Sleep(200 * time.Millisecond)
-		if syscall.Kill(pid, 0) == nil {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+		if runtimeenv.SignalTestProcess(t, pid, 0) == nil {
+			_ = runtimeenv.SignalTestProcess(t, pid, syscall.SIGKILL)
 			t.Fatalf("r9-close-no-kill violated: Exec.Close returned but process-group child %d is still alive", pid)
 		}
 	})
@@ -264,8 +264,8 @@ func TestReview2ExecCloseAndRunOnceActuallyKillChild(t *testing.T) {
 			t.Fatal("RunOnce did not return after ctx cancel")
 		}
 		time.Sleep(200 * time.Millisecond)
-		if syscall.Kill(childPID, 0) == nil {
-			_ = syscall.Kill(childPID, syscall.SIGKILL)
+		if runtimeenv.SignalTestProcess(t, childPID, 0) == nil {
+			_ = runtimeenv.SignalTestProcess(t, childPID, syscall.SIGKILL)
 			t.Fatalf("r9-runonce-no-kill violated: RunOnce returned after cancel but child %d is still alive", childPID)
 		}
 	})

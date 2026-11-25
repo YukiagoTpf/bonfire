@@ -29,7 +29,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			close(exited)
 		}()
 		t.Cleanup(func() {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
 			<-exited
 		})
 		start := discovery.ProcessStartedAt(pid)
@@ -63,7 +63,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			close(exited)
 		}()
 		t.Cleanup(func() {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
 			<-exited
 		})
 		noStart := discovery.Metadata{
@@ -96,7 +96,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			close(waitDone)
 		}()
 		t.Cleanup(func() {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
 			<-waitDone
 		})
 		sc := bufio.NewScanner(stdout)
@@ -128,7 +128,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 		}
 		pid := cmd.Process.Pid
 		t.Cleanup(func() {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
 			_ = cmd.Wait()
 		})
 

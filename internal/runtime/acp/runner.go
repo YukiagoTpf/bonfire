@@ -127,6 +127,41 @@ type pendingUserTurn struct {
 	// Grok queue/changed observations made while the Write is in flight; applied on commit.
 	nativePromptID string
 	ignoredWakeID  string
+	// done is closed when the reservation leaves pendingWriting (committed or dropped);
+	// Interrupt and a steer sent meanwhile wait on it.
+	done chan struct{}
+}
+
+// resolveLocked moves p out of pendingWriting (r.mu held).
+func (p *pendingUserTurn) resolveLocked(s pendingUserTurnState) {
+	p.state = s
+	if p.done != nil {
+		select {
+		case <-p.done:
+		default:
+			close(p.done)
+		}
+	}
+}
+
+// waitPendingUserTurn waits until the user Send whose Write is in flight (if any)
+// has committed or been dropped. It returns that reservation's final state, or
+// ok=false if there was none.
+func (r *acpRunner) waitPendingUserTurn(ctx context.Context) (state pendingUserTurnState, ok bool, err error) {
+	r.mu.Lock()
+	p := r.pendingUserTurn
+	r.mu.Unlock()
+	if p == nil {
+		return 0, false, nil
+	}
+	select {
+	case <-p.done:
+	case <-ctx.Done():
+		return 0, true, ctx.Err()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return p.state, true, nil
 }
 
 type adapterState struct {
@@ -311,6 +346,13 @@ type acpRunner struct {
 	// any other event or snapshot, so no event tagged with the turn and no checkpoint
 	// containing it can precede its TurnStartedEvent.
 	owedTurnStart *runtime.TurnStartedEvent
+
+	// schedulerDeletes maps a Grok scheduler_delete tool call to its task_id (r.mu;
+	// in memory only: scheduled_task_deleted ends the task anyway).
+	schedulerDeletes map[string]string
+
+	// startPendingNextOnAttach is set by newAttachedRunner (read by readLoop only).
+	startPendingNextOnAttach bool
 }
 
 func newRunID() string {
@@ -426,14 +468,14 @@ func (r *acpRunner) commitPendingUserTurnLocked(p *pendingUserTurn) bool {
 		return false
 	}
 	if r.pendingUserTurn != p || r.closed {
-		p.state = pendingDropped
+		p.resolveLocked(pendingDropped)
 		if r.pendingUserTurn == p {
 			r.pendingUserTurn = nil
 		}
 		return false
 	}
 	r.pendingUserTurn = nil
-	p.state = pendingCommitted
+	p.resolveLocked(pendingCommitted)
 	r.turnCounter = p.usedCounter
 	if p.usedSeq > r.nativeTurnSeq {
 		r.nativeTurnSeq = p.usedSeq
@@ -483,15 +525,56 @@ func (r *acpRunner) commitPendingUserTurn(p *pendingUserTurn) bool {
 }
 
 // commitPendingForAgentOutput commits an in-flight user Send when readLoop sees
-// main-session agent output or an agent request: the agent is answering it.
-// Unrelated frames (usage, commands, queue or task notifications) never commit.
-func (r *acpRunner) commitPendingForAgentOutput() {
+// main-session agent output (with its promptId, if any) or an agent request that
+// can only be the agent answering it. Unrelated frames (usage, commands, queue or
+// task notifications) never commit; neither does output that belongs elsewhere
+// (see outputMayAnswerPendingLocked).
+func (r *acpRunner) commitPendingForAgentOutput(promptID string) {
 	r.mu.Lock()
 	p := r.pendingUserTurn
+	commit := p != nil && r.outputMayAnswerPendingLocked(p, promptID)
 	r.mu.Unlock()
-	if p != nil {
+	if commit {
 		r.commitPendingUserTurn(p)
 	}
+}
+
+// outputMayAnswerPendingLocked reports whether output tagged promptID ("" when
+// the frame carries none) can be the agent answering reservation p (r.mu held).
+//   - Flavors whose output carries no promptId (Agy): an idle wake's output or
+//     card cannot be told from the answer. Agy only wakes on its own for a
+//     pending schedule or a daemon command, both tracked: while one exists,
+//     nothing commits before the Write succeeds (or the prompt's own reply
+//     arrives) and such output is handled as idle output; with none, the output
+//     can only be the answer.
+//   - Otherwise (Grok): not the output of a known foreign wake, of the queued
+//     item waiting in pendingNext, of an agent-generated prompt
+//     (task-completed-, subagent-completed-), or of an already settled prompt;
+//     and, once p's own promptId is known, only that one. Output without a
+//     promptId commits unless a foreign wake is known to be running.
+func (r *acpRunner) outputMayAnswerPendingLocked(p *pendingUserTurn, promptID string) bool {
+	if !r.flavor.OutputCarriesPromptID() {
+		return !r.mayWakeOnItsOwnLocked()
+	}
+	if promptID == "" {
+		return p.ignoredWakeID == ""
+	}
+	switch {
+	case promptID == p.ignoredWakeID:
+		return false
+	case r.pendingNext != nil && promptID == r.pendingNext.PromptID:
+		return false
+	case strings.HasPrefix(promptID, "task-completed-"), strings.HasPrefix(promptID, "subagent-completed-"):
+		return false
+	case r.isRecentlySettledNativePromptLocked(promptID):
+		return false
+	case p.nativePromptID != "" && promptID != p.nativePromptID:
+		return false
+	}
+	if _, settled := r.completedNativePrompts[promptID]; settled {
+		return false
+	}
+	return true
 }
 
 // flushOwedTurnStartLocked emits a committed-but-unemitted user TurnStartedEvent.
@@ -529,7 +612,7 @@ func (r *acpRunner) rollbackPendingUserTurn(p *pendingUserTurn) (committed bool)
 		r.emitMu.Unlock()
 		return false
 	}
-	p.state = pendingDropped
+	p.resolveLocked(pendingDropped)
 	if r.pendingUserTurn == p {
 		r.pendingUserTurn = nil
 	}
@@ -805,8 +888,34 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 			}
 		}
 	}
+	// A checkpoint taken while a user Send's Write was in flight can hold a
+	// pendingNext with no turn running (the agent started a queued item meanwhile):
+	// nothing else would ever open it, so readLoop opens it first.
+	r.startPendingNextOnAttach = !r.inTurn && r.pendingNext != nil
 	go r.readLoop(nil, false, state.LastSeq, reemitIxs, false)
 	return r
+}
+
+// startOrphanedPendingNext opens a pendingNext left with no turn running (see
+// newAttachedRunner). Callers hold no locks.
+func (r *acpRunner) startOrphanedPendingNext() {
+	r.emitMu.Lock()
+	r.flushOwedTurnStartLocked()
+	r.mu.Lock()
+	var ps *pendingStart
+	if next := r.pendingNext; next != nil && !r.inTurn && r.pendingUserTurn == nil && !r.closed {
+		r.pendingNext = nil
+		ps = r.beginPendingTurnLocked(next)
+	}
+	r.mu.Unlock()
+	if ps != nil {
+		r.emitPendingTurnStartLocked(ps)
+	}
+	r.emitMu.Unlock()
+	if ps != nil {
+		r.finishPendingTurnStart(ps)
+		r.emitStateCheckpointIfIdleFrame()
+	}
 }
 
 func (r *acpRunner) persistCatalog() {
@@ -1126,6 +1235,19 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 		return nil, err
 	}
 
+	if when == runtime.WhenSteer {
+		// A steer sent while a user Send's Write is still in flight belongs to that
+		// turn: wait until it commits, then steer it; if it was rolled back there is
+		// no turn to steer and the message starts one (as now_if_idle would).
+		state, had, err := r.waitPendingUserTurn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if had && state != pendingCommitted {
+			when = runtime.WhenNowIfIdle
+		}
+	}
+
 	switch when {
 	case runtime.WhenSteer:
 		return r.flavor.SendSteer(r, ctx, in, blocks)
@@ -1163,17 +1285,22 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 			usedSeq:     usedSeq,
 			usedCounter: usedCounter,
 			input:       in,
+			done:        make(chan struct{}),
 		}
 		r.pendingUserTurn = p
 		r.mu.Unlock()
 
 		if err := r.tr.Write(ctx, raw); err != nil {
 			if r.rollbackPendingUserTurn(p) {
-				// readLoop already committed the turn (its reply or output arrived, e.g.
-				// the holder took the write but could not confirm it). Settle it as failed
-				// so the runner is never left busy on an unconfirmed prompt.
-				r.settleTurnInternal(turnID, false, runtime.TurnFailed, nil, &runtime.APIError{Kind: "network", Message: err.Error()})
+				// readLoop already committed the turn: the agent replied to or answered
+				// this prompt, so it was delivered even though the Write could not be
+				// confirmed. It runs like any other turn; reporting an error would make
+				// the caller send the message twice.
 				r.emitStateCheckpointIfIdleFrame()
+				return &runtime.SendResult{
+					MessageID:   in.ClientMsgID,
+					Disposition: runtime.DispositionStarted,
+				}, nil
 			}
 			return nil, err
 		}
@@ -1290,6 +1417,12 @@ func (r *acpRunner) QueueAction(_ context.Context, req runtime.QueueActionReq) (
 }
 
 func (r *acpRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
+	// A user Send whose Write is in flight is not a turn yet: a session/cancel written
+	// now could reach the agent before the prompt and cancel nothing. Wait until it
+	// has committed (then cancel that turn as usual) or been rolled back.
+	if _, _, err := r.waitPendingUserTurn(ctx); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	canInt := r.caps.Interrupt
 	closed := r.closed
@@ -1461,16 +1594,22 @@ func (r *acpRunner) Respond(ctx context.Context, interactionID string, res runti
 		err       error
 	)
 	if res.Cancel {
-		// The user dismissed the card: answer with the agent's native cancel.
-		// Forms and plans carry their own cancel action instead.
-		if ix.Kind == runtime.InteractionForm || ix.Kind == runtime.InteractionPlan {
+		// The user dismissed the card: answer with the agent's native cancel
+		// (contract: runtime.Resolution.Cancel). Forms and plans carry their own
+		// cancel action instead, and Cancel never comes with an answer.
+		chk := res
+		chk.Kind = ix.Kind
+		if err := chk.CheckCancel(); err != nil {
 			rollback()
-			return runtime.ErrInvalidOption
+			return err
 		}
 		b, ok := r.flavor.CancelInteraction(ix)
 		if !ok {
 			rollback()
-			return runtime.ErrUnsupported
+			if ix.Kind == runtime.InteractionQuestion || ix.Kind == runtime.InteractionDialog {
+				return runtime.ErrUnsupported
+			}
+			return runtime.ErrInvalidOption
 		}
 		if err := r.tr.Write(ctx, b); err != nil {
 			rollback()
@@ -1775,13 +1914,14 @@ func (r *acpRunner) CanIdleRelease() (bool, string) {
 	if len(r.openIxs) > 0 {
 		return false, "pending interaction"
 	}
-	if len(r.openTools) > 0 {
-		return false, "open tool"
-	}
 	if n := r.pendingSchedulesLocked(); n > 0 {
 		// Schedules fire only in a live agent process: Agy loses them on release,
-		// Grok keeps them but they stop firing until the session is reopened.
+		// Grok keeps them but they stop firing until the session is reopened. (Checked
+		// before open tools: an Agy schedule's own tool call stays open with it.)
 		return false, fmt.Sprintf("scheduled task pending (%d)", n)
+	}
+	if len(r.openTools) > 0 {
+		return false, "open tool"
 	}
 	for _, t := range r.bgTasks {
 		if t.State == "running" {
@@ -2377,6 +2517,9 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, star
 			return opened
 		})
 	}
+	if r.startPendingNextOnAttach {
+		r.startOrphanedPendingNext()
+	}
 
 	// Process any notifications buffered during initialize / session setup.
 	if len(startupFrames) > 0 {
@@ -2527,7 +2670,7 @@ func (r *acpRunner) finishFrame(seq uint64, lineBuf []byte, updateLineBuf bool) 
 // normally none is left here.)
 func (r *acpRunner) processLoadReplayFrames(frames []rpcMessage) {
 	for _, msg := range frames {
-		if isReplayTranscriptFrame(msg) {
+		if isReplayTranscriptFrame(msg, r.flavor.ReplayMarksFrames()) {
 			continue
 		}
 		r.dispatchMessage(msg, nil)
@@ -2835,7 +2978,7 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 	}
 	_ = json.Unmarshal(msg.Params, &target)
 	if target.SessionID == "" || target.SessionID == r.ref.NativeID {
-		r.commitPendingForAgentOutput()
+		r.commitPendingForAgentOutput("")
 	}
 	if r.flavor.HandleExtRequest(r, msg.ID, msg.Method, msg.Params) {
 		return
@@ -3154,7 +3297,7 @@ func (r *acpRunner) handleSessionUpdate(params json.RawMessage, rawLine []byte) 
 		}
 		if !isChild && !r.toolKnown(u.ToolCallID) {
 			// A tool this runner has not seen is new agent output.
-			r.commitPendingForAgentOutput()
+			r.commitPendingForAgentOutput(extractEnvelopePromptID(env))
 		}
 		r.handleToolCallUpdate(env.SessionID, u)
 
@@ -3310,7 +3453,28 @@ func (r *acpRunner) applyConfigOptions(opts []configOption) {
 func (r *acpRunner) idleWithoutWakeSignal() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return !r.inTurn && r.pendingUserTurn == nil && !r.caps.ScheduledWake
+	if r.inTurn || r.caps.ScheduledWake {
+		return false
+	}
+	// A user Send whose Write is in flight is not a turn yet: output that may be an
+	// idle wake's is handled as one (see outputMayAnswerPendingLocked).
+	p := r.pendingUserTurn
+	return p == nil || !r.outputMayAnswerPendingLocked(p, "")
+}
+
+// mayWakeOnItsOwnLocked reports whether the agent can produce output with no
+// prompt of ours running: a tracked schedule, a daemon command, or a running
+// background task (r.mu held).
+func (r *acpRunner) mayWakeOnItsOwnLocked() bool {
+	if len(r.schedules) > 0 || r.hasUntrackedBg {
+		return true
+	}
+	for _, t := range r.bgTasks {
+		if t.State == "running" {
+			return true
+		}
+	}
+	return false
 }
 
 // shouldIgnoreTrailingChunk filters late chunks / tool updates belonging to a promptId
@@ -3336,7 +3500,7 @@ func (r *acpRunner) toolKnown(toolCallID string) bool {
 }
 
 func (r *acpRunner) ensureTurnForAgentOutput(promptID string) {
-	r.commitPendingForAgentOutput()
+	r.commitPendingForAgentOutput(promptID)
 	r.mu.Lock()
 	inTurn := r.inTurn
 	r.mu.Unlock()
@@ -3795,6 +3959,14 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	var tools []settledTool
 	for id, t := range r.openTools {
 		if t.TurnID == turnID {
+			if _, sched := r.schedules[id]; sched {
+				// A schedule's tool call lives as long as the schedule (Agy reports it
+				// completed when the last run starts, maybe days later): keep it open,
+				// detached from this turn, instead of failing it as interrupted.
+				t.TurnID = ""
+				r.openTools[id] = t
+				continue
+			}
 			var parentTool, childSID string
 			if t.SessionID != "" && t.SessionID != r.ref.NativeID {
 				childSID = t.SessionID
@@ -3922,7 +4094,7 @@ func (r *acpRunner) handleDetach() {
 	r.closed = true
 	r.detached = true
 	if p := r.pendingUserTurn; p != nil {
-		p.state = pendingDropped
+		p.resolveLocked(pendingDropped)
 		r.pendingUserTurn = nil
 	}
 	if r.turnDoneCh != nil {
@@ -3981,7 +4153,7 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 		// Process exited while Send's Write was still in flight: the turn never
 		// started, so it gets neither TurnStarted nor TurnEnded and Send reports
 		// ErrSessionClosed.
-		p.state = pendingDropped
+		p.resolveLocked(pendingDropped)
 		r.pendingUserTurn = nil
 	}
 	turnID := r.activeTurnID

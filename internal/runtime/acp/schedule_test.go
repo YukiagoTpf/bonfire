@@ -494,3 +494,37 @@ func TestGrokBackgroundTaskKilledByRestart(t *testing.T) {
 		t.Fatalf("killed background task = %+v, want stopped/IsError with the signal", bt.Task)
 	}
 }
+
+// Round-7 low 17: the schedule's tool call is not failed as "interrupted" when the
+// creating turn ends (history shows it completed): it stays open, detached from the
+// turn, until the agent's own completed status.
+func TestAgyScheduleToolOutlivesItsTurn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tr := handshakeEntries(agyInitResp, agyNewResp)
+	r := rev2Open(t, NewAgyAdapter(), tr, "h-agy-sched-tool")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "schedule it"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(agySchedToolCall("tc-sched", `"MaxIterations":1,`))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	evs = append(evs, collectForWindow(r.Events(), 50*time.Millisecond)...)
+	for _, ev := range evs {
+		if tc, ok := ev.(runtime.ToolCompletedEvent); ok && tc.ToolUseID == "tc-sched" {
+			t.Fatalf("schedule tool closed with its turn: %+v", tc)
+		}
+	}
+	tr.PushStdoutLine(agySchedStatus("tc-sched", "completed"))
+	var done runtime.ToolCompletedEvent
+	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		tc, ok := ev.(runtime.ToolCompletedEvent)
+		if ok && tc.ToolUseID == "tc-sched" {
+			done = tc
+		}
+		return ok && tc.ToolUseID == "tc-sched"
+	})
+	if done.IsError || done.TurnID != "" {
+		t.Fatalf("schedule tool completion = %+v, want a success outside any turn", done)
+	}
+}

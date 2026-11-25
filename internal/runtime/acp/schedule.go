@@ -59,6 +59,11 @@ type scheduleState struct {
 	// EndTurnID is the turn that was running when completed arrived; the schedule
 	// finishes when that turn ends.
 	EndTurnID string `json:"end_turn_id,omitempty"`
+	// PendingTask: keyed by a Grok scheduler_create tool call whose task_id is not
+	// known yet (linkScheduleTask re-keys it).
+	PendingTask bool `json:"pending_task,omitempty"`
+	// BgTaskID is the BackgroundTask reporting this schedule (kept when re-keyed).
+	BgTaskID string `json:"bg_task_id,omitempty"`
 }
 
 // scheduleDescription is the BackgroundTask description of a schedule.
@@ -83,6 +88,9 @@ func scheduleDescription(s scheduleSpec) string {
 // tool_call_update. Callers hold no locks.
 func (r *acpRunner) observeScheduleTool(sessionID string, u toolCallPayload) {
 	if u.ToolCallID == "" || (sessionID != "" && sessionID != r.ref.NativeID) {
+		return
+	}
+	if r.flavor.ObserveSchedulerTool(r, u) {
 		return
 	}
 	r.mu.Lock()
@@ -121,15 +129,22 @@ func (r *acpRunner) observeScheduleTool(sessionID string, u toolCallPayload) {
 // trackSchedule starts tracking schedule id (idempotent) and reports it as a
 // running BgSchedule task. Callers hold no locks.
 func (r *acpRunner) trackSchedule(id, toolUseID string, maxIterations int, desc string) {
+	r.trackScheduleEntry(scheduleState{ID: id, MaxIterations: maxIterations}, toolUseID, desc)
+}
+
+// trackScheduleEntry starts tracking st (idempotent per st.ID). Callers hold no locks.
+func (r *acpRunner) trackScheduleEntry(st scheduleState, toolUseID, desc string) {
+	id := st.ID
 	r.mu.Lock()
 	if _, ok := r.schedules[id]; ok {
 		r.mu.Unlock()
 		return
 	}
-	r.schedules[id] = scheduleState{ID: id, MaxIterations: maxIterations}
+	st.BgTaskID = scheduleTaskID(id)
+	r.schedules[id] = st
 	r.mu.Unlock()
 	r.upsertBackgroundTask(runtime.BackgroundTask{
-		TaskID:      scheduleTaskID(id),
+		TaskID:      st.BgTaskID,
 		ToolUseID:   toolUseID,
 		Kind:        runtime.BgSchedule,
 		State:       "running",
@@ -189,7 +204,11 @@ func (r *acpRunner) finishSchedule(id, state string) {
 		return
 	}
 	delete(r.schedules, id)
-	task, ok := r.bgTasks[scheduleTaskID(id)]
+	bgID := st.BgTaskID
+	if bgID == "" {
+		bgID = scheduleTaskID(id)
+	}
+	task, ok := r.bgTasks[bgID]
 	r.mu.Unlock()
 	if ok {
 		now := r.host.Now()
@@ -204,6 +223,43 @@ func (r *acpRunner) finishSchedule(id, state string) {
 }
 
 func scheduleTaskID(id string) string { return "schedule-" + id }
+
+// linkScheduleTask re-keys the schedule tracked under a Grok scheduler_create
+// tool call (toolKey) to the scheduler task it created. If that task is already
+// tracked on its own, the tool-keyed entry is ended instead. Callers hold no locks.
+func (r *acpRunner) linkScheduleTask(toolKey, taskID string) {
+	r.mu.Lock()
+	st, ok := r.schedules[toolKey]
+	if !ok || !st.PendingTask || taskID == "" || taskID == toolKey {
+		r.mu.Unlock()
+		return
+	}
+	if _, dup := r.schedules[taskID]; !dup {
+		delete(r.schedules, toolKey)
+		st.ID = taskID
+		st.PendingTask = false
+		r.schedules[taskID] = st
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	r.finishSchedule(toolKey, "completed")
+}
+
+// pendingSchedulerCreateLocked returns the only Grok scheduler_create entry still
+// waiting for its task_id, if exactly one exists (r.mu held).
+func (r *acpRunner) pendingSchedulerCreateLocked() (string, bool) {
+	found := ""
+	for id, st := range r.schedules {
+		if st.PendingTask {
+			if found != "" {
+				return "", false
+			}
+			found = id
+		}
+	}
+	return found, found != ""
+}
 
 // pendingSchedulesLocked reports how many agent-side schedules may still fire (r.mu held).
 func (r *acpRunner) pendingSchedulesLocked() int { return len(r.schedules) }

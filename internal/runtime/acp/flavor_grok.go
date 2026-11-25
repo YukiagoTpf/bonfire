@@ -617,6 +617,12 @@ var grokNoiseSessionNotifUpdates = map[string]bool{
 	"last_turn_summary":         true,
 }
 
+// OutputCarriesPromptID: Grok tags session/update output with _meta.promptId.
+func (f *grokFlavor) OutputCarriesPromptID() bool { return true }
+
+// ReplayMarksFrames: grok 1.0.77 flags every load replay frame _meta.isReplay=true.
+func (f *grokFlavor) ReplayMarksFrames() bool { return true }
+
 func (f *grokFlavor) IsKnownNoise(rawType string) bool {
 	if strings.HasPrefix(rawType, "acp:") {
 		inner := strings.TrimPrefix(rawType, "acp:")
@@ -1163,14 +1169,117 @@ func (f *grokFlavor) handleScheduledTaskCreated(r *acpRunner, params json.RawMes
 	if p.SessionID != "" && p.SessionID != r.ref.NativeID {
 		return
 	}
+	r.mu.Lock()
+	_, known := r.schedules[p.Update.TaskID]
+	toolKey, pending := r.pendingSchedulerCreateLocked()
+	r.mu.Unlock()
+	if !known && pending {
+		// The scheduler_create call in flight created this task (recorded order:
+		// tool_call, scheduled_task_created, then the call's completed with the id).
+		r.linkScheduleTask(toolKey, p.Update.TaskID)
+		return
+	}
+	r.trackSchedule(p.Update.TaskID, "", 0, grokScheduleDescription(p.Update.HumanSchedule, p.Update.Prompt))
+}
+
+func grokScheduleDescription(schedule, prompt string) string {
 	var parts []string
-	if s := strings.TrimSpace(p.Update.HumanSchedule); s != "" {
+	if s := strings.TrimSpace(schedule); s != "" {
 		parts = append(parts, s)
 	}
-	if line, _, _ := strings.Cut(strings.TrimSpace(p.Update.Prompt), "\n"); line != "" {
+	if line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n"); line != "" {
 		parts = append(parts, line)
 	}
-	r.trackSchedule(p.Update.TaskID, "", 0, boundString(strings.Join(parts, ": "), maxToolOutputBytes))
+	return boundString(strings.Join(parts, ": "), maxToolOutputBytes)
+}
+
+// grokToolName is a tool call's name: name, else _meta x.ai/tool name, else title.
+func grokToolName(u toolCallPayload) string {
+	if u.Name != "" {
+		return u.Name
+	}
+	if xm, ok := u.Meta["x.ai/tool"].(map[string]any); ok {
+		if n, ok := xm["name"].(string); ok && n != "" {
+			return n
+		}
+	}
+	return u.Title
+}
+
+// ObserveSchedulerTool tracks Grok's scheduler tools from the tool calls as well as
+// from the scheduled_task_* notifications, so a schedule keeps the process even if
+// a notification is missed. Recorded (grok 1.0.77):
+//   - scheduler_create: tool_call {title "scheduler_create", rawInput {interval,
+//     prompt, fire_immediately}}, then (before it completes) scheduled_task_created,
+//     then tool_call_update completed {rawOutput {type "SchedulerCreate", id}}.
+//     A rawInput task_id modifies an existing task instead of creating one.
+//   - scheduler_delete: rawInput {task_id}; completed {rawOutput {type
+//     "SchedulerDelete", success}}, after scheduled_task_deleted.
+//
+// A scheduler_create whose task cannot be identified keeps the process (pitfall 18).
+func (f *grokFlavor) ObserveSchedulerTool(r *acpRunner, u toolCallPayload) bool {
+	r.mu.Lock()
+	st, tracked := r.schedules[u.ToolCallID]
+	delTask, deleting := r.schedulerDeletes[u.ToolCallID]
+	r.mu.Unlock()
+	if tracked && st.PendingTask {
+		switch u.Status {
+		case "failed":
+			r.finishSchedule(u.ToolCallID, "failed")
+		case "completed":
+			var out struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			}
+			if json.Unmarshal(u.RawOutput, &out) == nil && out.ID != "" {
+				r.linkScheduleTask(u.ToolCallID, out.ID)
+			}
+		}
+		return true
+	}
+	if deleting {
+		if u.Status == "completed" || u.Status == "failed" {
+			r.mu.Lock()
+			delete(r.schedulerDeletes, u.ToolCallID)
+			r.mu.Unlock()
+			var out struct {
+				Success *bool `json:"success"`
+			}
+			if u.Status == "completed" && json.Unmarshal(u.RawOutput, &out) == nil && out.Success != nil && *out.Success {
+				r.finishSchedule(delTask, "stopped")
+			}
+		}
+		return true
+	}
+	var in struct {
+		TaskID   *string `json:"task_id"`
+		Interval string  `json:"interval"`
+		Prompt   string  `json:"prompt"`
+	}
+	_ = json.Unmarshal(u.RawInput, &in)
+	switch grokToolName(u) {
+	case "scheduler_create":
+		if u.Status == "failed" || (in.TaskID != nil && *in.TaskID != "") {
+			return true
+		}
+		desc := "scheduler_create"
+		if in.Interval != "" || in.Prompt != "" {
+			desc = grokScheduleDescription("every "+in.Interval, in.Prompt)
+		}
+		r.trackScheduleEntry(scheduleState{ID: u.ToolCallID, PendingTask: true}, u.ToolCallID, desc)
+		return true
+	case "scheduler_delete":
+		if in.TaskID != nil && *in.TaskID != "" {
+			r.mu.Lock()
+			if r.schedulerDeletes == nil {
+				r.schedulerDeletes = map[string]string{}
+			}
+			r.schedulerDeletes[u.ToolCallID] = *in.TaskID
+			r.mu.Unlock()
+		}
+		return true
+	}
+	return false
 }
 
 // handleScheduledTaskDeleted ends a scheduler task. Recorded (grok 1.0.77) after

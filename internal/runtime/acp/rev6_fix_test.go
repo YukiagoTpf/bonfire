@@ -863,7 +863,7 @@ func TestRev6RecordedLoadReplayCounts(t *testing.T) {
 				continue
 			}
 			var m rpcMessage
-			if json.Unmarshal([]byte(e.Line), &m) == nil && m.Method != "" && isReplayTranscriptFrame(m) {
+			if json.Unmarshal([]byte(e.Line), &m) == nil && m.Method != "" && isReplayTranscriptFrame(m, strings.HasPrefix(fixture, "grok/")) {
 				frames = append(frames, m)
 			}
 		}

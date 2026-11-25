@@ -51,9 +51,13 @@ type replayTurnGroup struct {
 
 // isReplayTranscriptFrame reports whether a frame received during session/load
 // is replayed conversation content (as opposed to live session state that the
-// agent sends while loading): user/agent/thought chunks, tool calls, and any
-// frame flagged _meta.isReplay=true (Grok marks every replayed frame).
-func isReplayTranscriptFrame(msg rpcMessage) bool {
+// agent sends while loading). Any frame flagged _meta.isReplay=true is. Grok
+// marks every replayed frame (all grok 1.0.77 load recordings), so for it
+// (marked) that flag is the only test: a live frame arriving during load (a
+// re-armed loop firing, a subagent's output) is dispatched even if it is a
+// chunk. Agy marks nothing, so for it user/agent/thought chunks and tool calls
+// count as replay by type.
+func isReplayTranscriptFrame(msg rpcMessage, marked bool) bool {
 	if len(msg.Params) == 0 || msg.Method == "" {
 		return false
 	}
@@ -69,7 +73,7 @@ func isReplayTranscriptFrame(msg rpcMessage) bool {
 	if b, _ := p.Meta["isReplay"].(bool); b {
 		return true
 	}
-	if msg.Method != "session/update" {
+	if marked || msg.Method != "session/update" {
 		return false
 	}
 	switch p.Update.SessionUpdate {

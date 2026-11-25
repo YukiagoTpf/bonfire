@@ -36,6 +36,9 @@ func rev6Fingerprint(evs []runtime.Event) string {
 // fingerprints (same seed => same result). ZZ_SEEDS env overrides the seed count.
 func TestZZRev6RandomInterleavingDeterminism(t *testing.T) {
 	seeds := 12
+	if testing.Short() {
+		seeds = 2
+	}
 	if v, err := strconv.Atoi(os.Getenv("ZZ_SEEDS")); err == nil && v > 0 {
 		seeds = v
 	}

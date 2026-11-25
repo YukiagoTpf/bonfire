@@ -166,6 +166,11 @@ func TestAgyContractSuite(t *testing.T) {
 			{
 				Name: "permission",
 				Kind: runtime.InteractionPermission,
+				Cancel: &runtimetest.CancelExpectation{VerifyWrite: func(t *testing.T, writes []string, _ runtime.InteractionOpenedEvent) {
+					if !strings.Contains(strings.Join(writes, "\n"), `"cancelled"`) {
+						t.Errorf("cancel writes %v lack the native cancelled outcome", writes)
+					}
+				}},
 				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
 					return runtimetest.Scenario{
 						HolderID: holderID,
@@ -182,8 +187,9 @@ func TestAgyContractSuite(t *testing.T) {
 				},
 			},
 			{
-				Name: "elicitation_form",
-				Kind: runtime.InteractionForm,
+				Name:   "elicitation_form",
+				Kind:   runtime.InteractionForm,
+				Cancel: &runtimetest.CancelExpectation{Unsupported: true}, // own cancel action (FormCancel / PlanAbandon)
 				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
 					return runtimetest.Scenario{
 						HolderID: holderID,
@@ -408,6 +414,11 @@ func TestGrokContractSuite(t *testing.T) {
 			{
 				Name: "permission",
 				Kind: runtime.InteractionPermission,
+				Cancel: &runtimetest.CancelExpectation{VerifyWrite: func(t *testing.T, writes []string, _ runtime.InteractionOpenedEvent) {
+					if !strings.Contains(strings.Join(writes, "\n"), `"cancelled"`) {
+						t.Errorf("cancel writes %v lack the native cancelled outcome", writes)
+					}
+				}},
 				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
 					return runtimetest.Scenario{
 						HolderID: holderID,
@@ -426,6 +437,11 @@ func TestGrokContractSuite(t *testing.T) {
 			{
 				Name: "ask_user_question",
 				Kind: runtime.InteractionQuestion,
+				Cancel: &runtimetest.CancelExpectation{VerifyWrite: func(t *testing.T, writes []string, _ runtime.InteractionOpenedEvent) {
+					if !strings.Contains(strings.Join(writes, "\n"), `"cancelled"`) {
+						t.Errorf("cancel writes %v lack the native cancelled outcome", writes)
+					}
+				}},
 				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
 					return runtimetest.Scenario{
 						HolderID: holderID,
@@ -451,8 +467,9 @@ func TestGrokContractSuite(t *testing.T) {
 				},
 			},
 			{
-				Name: "exit_plan_mode",
-				Kind: runtime.InteractionPlan,
+				Name:   "exit_plan_mode",
+				Kind:   runtime.InteractionPlan,
+				Cancel: &runtimetest.CancelExpectation{Unsupported: true}, // own cancel action (FormCancel / PlanAbandon)
 				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
 					return runtimetest.Scenario{
 						HolderID: holderID,
@@ -618,6 +635,11 @@ func TestGenericContractSuite(t *testing.T) {
 			{
 				Name: "permission",
 				Kind: runtime.InteractionPermission,
+				Cancel: &runtimetest.CancelExpectation{VerifyWrite: func(t *testing.T, writes []string, _ runtime.InteractionOpenedEvent) {
+					if !strings.Contains(strings.Join(writes, "\n"), `"cancelled"`) {
+						t.Errorf("cancel writes %v lack the native cancelled outcome", writes)
+					}
+				}},
 				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
 					return runtimetest.Scenario{
 						HolderID: holderID,
@@ -634,8 +656,9 @@ func TestGenericContractSuite(t *testing.T) {
 				},
 			},
 			{
-				Name: "form",
-				Kind: runtime.InteractionForm,
+				Name:   "form",
+				Kind:   runtime.InteractionForm,
+				Cancel: &runtimetest.CancelExpectation{Unsupported: true}, // own cancel action (FormCancel / PlanAbandon)
 				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
 					return runtimetest.Scenario{
 						HolderID: holderID,

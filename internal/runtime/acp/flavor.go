@@ -78,6 +78,9 @@ type Flavor interface {
 	// ScheduleFromTool recognizes a tool call that creates an agent-side schedule
 	// (which lives in the agent process; see schedule.go).
 	ScheduleFromTool(u toolCallPayload) (scheduleSpec, bool)
+	// ObserveSchedulerTool handles scheduler tool calls whose lifetime is not the
+	// schedule's (Grok scheduler_create / scheduler_delete); true if it was one.
+	ObserveSchedulerTool(r *acpRunner, u toolCallPayload) bool
 	ExtractPromptUsage(r *acpRunner, res promptResult) *runtime.TurnUsage
 	RespondInteraction(r *acpRunner, ctx context.Context, ix pendingInteraction, res runtime.Resolution) (handled bool, wireBytes []byte, err error)
 	CancelInteraction(ix pendingInteraction) (wireBytes []byte, ok bool)
@@ -85,6 +88,12 @@ type Flavor interface {
 	// ReplayDropsAttachmentOnly reports that session/load replays no user message for
 	// a prompt carrying only attachments (numbering then relies on the local record).
 	ReplayDropsAttachmentOnly() bool
+	// OutputCarriesPromptID reports that agent output names the prompt it belongs to
+	// (Grok _meta.promptId), so output for other prompts can be told apart.
+	OutputCarriesPromptID() bool
+	// ReplayMarksFrames reports that the agent flags every session/load replay
+	// frame with _meta.isReplay (Grok), so that flag alone identifies replay.
+	ReplayMarksFrames() bool
 }
 
 // baseFlavor provides shared default implementations for flavors that need no special cases.
@@ -215,3 +224,9 @@ func (baseFlavor) CancelInteraction(ix pendingInteraction) ([]byte, bool) {
 func (baseFlavor) IsKnownNoise(_ string) bool { return false }
 
 func (baseFlavor) ReplayDropsAttachmentOnly() bool { return false }
+
+func (baseFlavor) OutputCarriesPromptID() bool { return false }
+
+func (baseFlavor) ObserveSchedulerTool(_ *acpRunner, _ toolCallPayload) bool { return false }
+
+func (baseFlavor) ReplayMarksFrames() bool { return false }

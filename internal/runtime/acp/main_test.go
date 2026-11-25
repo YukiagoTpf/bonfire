@@ -15,9 +15,30 @@ import (
 // random-interleaving tests several times slower. TestStoreWritesAreSynced
 // covers durability with the real sync.
 func TestMain(m *testing.M) {
+	productionStoreSync = storeSync.Load()
 	noSync := func(*os.File) error { return nil }
 	storeSync.Store(&noSync)
 	os.Exit(m.Run())
+}
+
+// productionStoreSync is storeSync as the package initializes it, before TestMain
+// swaps in the no-op.
+var productionStoreSync *func(*os.File) error
+
+// Round-7 #15 (M13): the production default really syncs. A no-op cannot tell an
+// open file from a closed one; File.Sync can.
+func TestStoreSyncDefaultIsReal(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "sync-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (*productionStoreSync)(f); err != nil {
+		t.Fatalf("default sync of an open file: %v", err)
+	}
+	_ = f.Close()
+	if err := (*productionStoreSync)(f); err == nil {
+		t.Fatal("default sync of a closed file returned nil: the production default does not sync")
+	}
 }
 
 // Recorded fixtures must carry no host names, accounts or user paths (extra terms

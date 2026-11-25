@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -331,15 +332,16 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 
 	// Track handshake state while reading frames directly from tr.
 	var (
-		lastSeq           uint64
-		prevFrameSeq      uint64
-		preStartupLastSeq uint64
-		havePreStartup    bool
-		lineBuf           []byte
-		stderrLines       []string
-		startupFrames     []rpcMessage
-		nextID            int64 = 1
-		replayCounter     *replayGrouper
+		lastSeq              uint64
+		prevFrameSeq         uint64
+		preStartupLastSeq    uint64
+		havePreStartup       bool
+		lineBuf              []byte
+		stderrLines          []string
+		startupFrames        []rpcMessage
+		startupNotifications int
+		nextID               int64 = 1
+		replayCounter        *replayGrouper
 	)
 	{
 		// session/load numbering counts replayed user messages plus those the agent's
@@ -394,16 +396,23 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 					preStartupLastSeq = prevFrameSeq
 					havePreStartup = true
 				}
-				if method == "session/load" && isReplayTranscriptFrame(msg) {
+				if method == "session/load" && isReplayTranscriptFrame(msg, a.flavor.ReplayMarksFrames()) {
 					// Count replayed user messages as they stream in instead of buffering
 					// a long session's whole transcript (it belongs to ReadHistory).
 					replayCounter.add(msg)
 					continue
 				}
-				if len(startupFrames) >= maxStartupFrames && msg.Method != "" && !msg.hasID() {
-					// Live notifications are state snapshots; past the bound keep only
-					// agent requests (they need replies).
-					continue
+				if msg.Method != "" && !msg.hasID() {
+					// Live notifications are state snapshots: past the bound the oldest
+					// is dropped and the newest kept. Agent requests are always kept
+					// (they need replies).
+					if startupNotifications >= maxStartupFrames {
+						if i := slices.IndexFunc(startupFrames, func(m rpcMessage) bool { return m.Method != "" && !m.hasID() }); i >= 0 {
+							startupFrames = slices.Delete(startupFrames, i, i+1)
+							startupNotifications--
+						}
+					}
+					startupNotifications++
 				}
 				startupFrames = append(startupFrames, msg)
 				continue

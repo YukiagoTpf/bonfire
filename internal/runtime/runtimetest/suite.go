@@ -1142,6 +1142,14 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 					return ok
 				})
 				fullEvs = append(fullEvs, rest...)
+				// The turn may end on a frame the adapter asked for after the staged ones
+				// (a late-bound anchor fetched once the agent settled): its checkpoint
+				// follows the TurnEndedEvent.
+				endSeq := tr0.LastSeq()
+				fullEvs = append(fullEvs, CollectUntil(t, ctx, r0.Events(), func(ev runtime.Event) bool {
+					cp, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp.State.LastSeq >= endSeq
+				})...)
 			}
 			assertMonotonicSeq(t, fullEvs, 0)
 			assertTurnPairing(t, fullEvs)

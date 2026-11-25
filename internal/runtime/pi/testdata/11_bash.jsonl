@@ -1,0 +1,12 @@
+{"t":2,"dir":"out","line":"{\"command\":\"echo one; sleep 0.2; echo two\",\"id\":\"bash-1\",\"type\":\"bash\"}"}
+{"t":352,"dir":"in","line":"{\"delta\":\"one\\n\",\"id\":\"bash-1\",\"type\":\"bash_execution_update\"}"}
+{"t":562,"dir":"in","line":"{\"delta\":\"two\\n\",\"id\":\"bash-1\",\"type\":\"bash_execution_update\"}"}
+{"t":563,"dir":"in","line":"{\"command\":\"bash\",\"data\":{\"cancelled\":false,\"exitCode\":0,\"output\":\"one\\ntwo\\n\",\"truncated\":false},\"id\":\"bash-1\",\"success\":true,\"type\":\"response\"}"}
+{"t":864,"dir":"out","line":"{\"command\":\"exit 3\",\"id\":\"req-2\",\"type\":\"bash\"}"}
+{"t":868,"dir":"in","line":"{\"command\":\"bash\",\"data\":{\"cancelled\":false,\"exitCode\":3,\"output\":\"\",\"truncated\":false},\"id\":\"req-2\",\"success\":true,\"type\":\"response\"}"}
+{"t":868,"dir":"out","line":"{\"id\":\"req-3\",\"type\":\"get_messages\"}"}
+{"t":868,"dir":"in","line":"{\"command\":\"get_messages\",\"data\":{\"messages\":[{\"cancelled\":false,\"command\":\"echo one; sleep 0.2; echo two\",\"exitCode\":0,\"output\":\"one\\ntwo\\n\",\"role\":\"bashExecution\",\"timestamp\":1795518466646,\"truncated\":false},{\"cancelled\":false,\"command\":\"exit 3\",\"exitCode\":3,\"output\":\"\",\"role\":\"bashExecution\",\"timestamp\":1795518466951,\"truncated\":false}]},\"id\":\"req-3\",\"success\":true,\"type\":\"response\"}"}
+{"t":869,"dir":"out","line":"{\"command\":\"echo hidden\",\"excludeFromContext\":true,\"id\":\"req-4\",\"type\":\"bash\"}"}
+{"t":871,"dir":"in","line":"{\"delta\":\"hidden\\n\",\"id\":\"req-4\",\"type\":\"bash_execution_update\"}"}
+{"t":872,"dir":"in","line":"{\"command\":\"bash\",\"data\":{\"cancelled\":false,\"exitCode\":0,\"output\":\"hidden\\n\",\"truncated\":false},\"id\":\"req-4\",\"success\":true,\"type\":\"response\"}"}
+{"t":877,"dir":"err","line":"process exit: err=\u003cnil\u003e"}

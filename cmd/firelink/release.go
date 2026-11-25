@@ -11,7 +11,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/hub"
 )
 
-// releaseCmd publishes the bonfire builds `make dist` made, checked
+// releaseCmd publishes the bonfire and holder builds `make dist` made, checked
 // against SHA256SUMS and its signature; the hub's machines update
 // themselves to them (docs/architecture.md §14.2, docs/deploy.md §8).
 // The running hub needs no restart.
@@ -43,7 +43,8 @@ func releaseCmd(args []string) error {
 		publish = rels.PublishUnsigned
 	}
 	m := d.Manifest
-	for _, b := range d.Builds {
+	packages := append(append([]dist.Build(nil), d.Builds...), d.Holders...)
+	for _, b := range packages {
 		f, err := os.Open(b.Path)
 		if err != nil {
 			return err

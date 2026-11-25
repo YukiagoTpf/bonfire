@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/dist"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -117,10 +118,8 @@ func (s *server) appPackage(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case platform == "android":
 		name, ctype = fmt.Sprintf("bonfire-%d.apk", build), "application/vnd.android.package-archive"
-	case strings.HasSuffix(platform, "-windows-amd64"):
-		name = platform + ".exe"
-	case strings.HasPrefix(platform, "bonfire-"):
-		name = platform
+	case isSignedPlatform(platform):
+		name = dist.PlatformFile(platform)
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
@@ -160,8 +159,8 @@ func (s *server) appPublish(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "meta is not valid JSON")
 		return
 	}
-	if slices.Contains(DaemonPlatforms, meta.Platform) && !s.hub.daemonUploads {
-		jsonError(w, http.StatusForbidden, "this hub takes bonfire builds only from firelink release on its own machine (releases.bonfire_uploads is off)")
+	if isSignedPlatform(meta.Platform) && !s.hub.daemonUploads {
+		jsonError(w, http.StatusForbidden, "this hub takes bonfire and holder builds only from firelink release on its own machine (releases.bonfire_uploads is off)")
 		return
 	}
 	part, err = mr.NextPart()

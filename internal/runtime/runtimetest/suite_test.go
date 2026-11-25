@@ -466,10 +466,12 @@ func TestReplayExecStreamAndFakeHostExec(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal fake adapter used to self-test all 13 contract suite tests.
+// Minimal fake adapter used to self-test all 14 contract v4 suite tests.
 
 type wireMsg struct {
 	Type           string `json:"type"`
+	TurnID         string `json:"turn_id,omitempty"`
+	NativeAnchor   string `json:"native_anchor,omitempty"`
 	Text           string `json:"text,omitempty"`
 	When           string `json:"when,omitempty"`
 	MsgID          string `json:"msg_id,omitempty"`
@@ -537,18 +539,38 @@ func (a *fakeAdapter) ListSessions(ctx context.Context, host runtime.Host, _ run
 	return out, nil
 }
 func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, _, _ string) (*runtime.HistoryBatch, error) {
-	return &runtime.HistoryBatch{}, nil
+	if !a.caps.ReadNativeHistory {
+		return nil, runtime.ErrUnsupported
+	}
+	// Intentionally derive historical TurnID as "h:<anchor>" (distinct from live random TurnIDs).
+	return &runtime.HistoryBatch{
+		HistoryID: "hist-1",
+		Cursor:    "entry-1",
+		Events: []runtime.Event{
+			runtime.TurnStartedEvent{
+				EventMeta:    runtime.EventMeta{Seq: 1, TurnID: "h:entry-1"},
+				Trigger:      runtime.TriggerUser,
+				Prompt:       "hello",
+				NativeAnchor: "entry-1",
+			},
+			runtime.TurnEndedEvent{
+				EventMeta: runtime.EventMeta{Seq: 2, TurnID: "h:entry-1"},
+				Status:    runtime.TurnCompleted,
+			},
+		},
+	}, nil
 }
 
 type fakeAdapterState struct {
-	EventSeq   uint64                           `json:"event_seq"`
-	InTurn     bool                             `json:"in_turn"`
-	LineBuf    []byte                           `json:"line_buf,omitempty"`
-	PendingIxs []runtime.InteractionOpenedEvent `json:"pending_ixs,omitempty"`
-	Exited     bool                             `json:"exited,omitempty"`
-	ExitReason runtime.CloseReason              `json:"exit_reason,omitempty"`
-	ExitCode   int                              `json:"exit_code,omitempty"`
-	ExitErr    string                           `json:"exit_err,omitempty"`
+	EventSeq     uint64                           `json:"event_seq"`
+	InTurn       bool                             `json:"in_turn"`
+	ActiveTurnID string                           `json:"active_turn_id,omitempty"`
+	LineBuf      []byte                           `json:"line_buf,omitempty"`
+	PendingIxs   []runtime.InteractionOpenedEvent `json:"pending_ixs,omitempty"`
+	Exited       bool                             `json:"exited,omitempty"`
+	ExitReason   runtime.CloseReason              `json:"exit_reason,omitempty"`
+	ExitCode     int                              `json:"exit_code,omitempty"`
+	ExitErr      string                           `json:"exit_err,omitempty"`
 }
 
 func (a *fakeAdapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenReq) (runtime.Runner, error) {
@@ -609,25 +631,26 @@ func (a *fakeAdapter) Attach(_ context.Context, host runtime.Host, tr runtime.Tr
 
 func (a *fakeAdapter) startRunner(host runtime.Host, tr runtime.Transport, state runtime.RunnerState, extra fakeAdapterState, isAttach bool) *fakeRunner {
 	r := &fakeRunner{
-		adapter:     a,
-		host:        host,
-		tr:          tr,
-		ref:         state.Ref,
-		holderID:    state.HolderID,
-		lastSeq:     state.LastSeq,
-		eventSeq:    extra.EventSeq,
-		inTurn:      extra.InTurn,
-		lineBuf:     append([]byte(nil), extra.LineBuf...),
-		exited:      extra.Exited,
-		exitReason:  extra.ExitReason,
-		exitCode:    extra.ExitCode,
-		exitErr:     extra.ExitErr,
-		events:      make(chan runtime.Event, 256),
-		stopCh:      make(chan struct{}),
-		openTools:   map[string]bool{},
-		openIxs:     map[string]runtime.InteractionOpenedEvent{},
-		surviveIxs:  map[string]bool{},
-		resolvedIxs: map[string]bool{},
+		adapter:      a,
+		host:         host,
+		tr:           tr,
+		ref:          state.Ref,
+		holderID:     state.HolderID,
+		lastSeq:      state.LastSeq,
+		eventSeq:     extra.EventSeq,
+		inTurn:       extra.InTurn,
+		activeTurnID: extra.ActiveTurnID,
+		lineBuf:      append([]byte(nil), extra.LineBuf...),
+		exited:       extra.Exited,
+		exitReason:   extra.ExitReason,
+		exitCode:     extra.ExitCode,
+		exitErr:      extra.ExitErr,
+		events:       make(chan runtime.Event, 256),
+		stopCh:       make(chan struct{}),
+		openTools:    map[string]bool{},
+		openIxs:      map[string]runtime.InteractionOpenedEvent{},
+		surviveIxs:   map[string]bool{},
+		resolvedIxs:  map[string]bool{},
 	}
 	var reopen []runtime.InteractionOpenedEvent
 	if !extra.Exited {
@@ -661,22 +684,22 @@ type fakeRunner struct {
 	emitMu       sync.Mutex
 	eventsClosed bool
 
-	mu          sync.Mutex
-	holderID    string
-	lastSeq     uint64
-	eventSeq    uint64
-	lineBuf     []byte
-	inTurn      bool
-	openTools   map[string]bool
-	openIxs     map[string]runtime.InteractionOpenedEvent
-	surviveIxs  map[string]bool
-	resolvedIxs map[string]bool
-	queuedCount int
-	closed      bool
-	exited      bool
-	exitReason  runtime.CloseReason
-	exitCode    int
-	exitErr     string
+	mu           sync.Mutex
+	holderID     string
+	lastSeq      uint64
+	eventSeq     uint64
+	lineBuf      []byte
+	inTurn       bool
+	activeTurnID string
+	openTools    map[string]bool
+	openIxs      map[string]runtime.InteractionOpenedEvent
+	surviveIxs   map[string]bool
+	resolvedIxs  map[string]bool
+	closed       bool
+	exited       bool
+	exitReason   runtime.CloseReason
+	exitCode     int
+	exitErr      string
 }
 
 func (r *fakeRunner) emit(build func(meta runtime.EventMeta) runtime.Event) {
@@ -723,19 +746,21 @@ func (r *fakeRunner) snapshotStateLocked() runtime.RunnerState {
 		pending = append(pending, ix)
 	}
 	adState, _ := json.Marshal(fakeAdapterState{
-		EventSeq:   r.eventSeq,
-		InTurn:     r.inTurn,
-		LineBuf:    append([]byte(nil), r.lineBuf...),
-		PendingIxs: pending,
-		Exited:     r.exited,
-		ExitReason: r.exitReason,
-		ExitCode:   r.exitCode,
-		ExitErr:    r.exitErr,
+		EventSeq:     r.eventSeq,
+		InTurn:       r.inTurn,
+		ActiveTurnID: r.activeTurnID,
+		LineBuf:      append([]byte(nil), r.lineBuf...),
+		PendingIxs:   pending,
+		Exited:       r.exited,
+		ExitReason:   r.exitReason,
+		ExitCode:     r.exitCode,
+		ExitErr:      r.exitErr,
 	})
 	return runtime.RunnerState{
 		Ref:          r.ref,
 		HolderID:     r.holderID,
 		LastSeq:      r.lastSeq,
+		ActiveTurnID: r.activeTurnID,
 		AdapterState: adState,
 	}
 }
@@ -861,19 +886,30 @@ func (r *fakeRunner) handleStdoutLine(raw []byte) {
 	case "ready", "heartbeat":
 		// Known noise table entry: consumed without emitting visible RawEvent.
 	case "turn_start":
+		turnID := m.TurnID
+		if turnID == "" {
+			if m.NativeAnchor != "" {
+				turnID = m.NativeAnchor
+			} else {
+				turnID = runtime.NewTurnID()
+			}
+		}
 		r.mu.Lock()
 		r.inTurn = true
+		r.activeTurnID = turnID
 		r.mu.Unlock()
 		trig := runtime.TurnTrigger(m.Trigger)
 		if trig == "" {
 			trig = runtime.TriggerUser
 		}
 		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			meta.TurnID = turnID
 			return runtime.TurnStartedEvent{
 				EventMeta:      meta,
 				Trigger:        trig,
 				AgentInitiated: trig != runtime.TriggerUser,
 				Prompt:         m.Text,
+				NativeAnchor:   m.NativeAnchor,
 			}
 		})
 		if m.SilentWatchdog && r.adapter.caps.WatchdogTimeout > 0 {
@@ -900,25 +936,37 @@ func (r *fakeRunner) handleStdoutLine(raw []byte) {
 			}(r.adapter.caps.WatchdogTimeout)
 		}
 	case "delta":
+		r.mu.Lock()
+		turnID := r.activeTurnID
+		r.mu.Unlock()
 		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			meta.TurnID = turnID
 			return runtime.TextDeltaEvent{EventMeta: meta, Delta: m.Text}
 		})
 	case "message":
+		r.mu.Lock()
+		turnID := r.activeTurnID
+		r.mu.Unlock()
 		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			meta.TurnID = turnID
 			return runtime.MessageEvent{EventMeta: meta, Role: runtime.RoleAssistant, Text: m.Text}
 		})
 	case "tool_start":
 		r.mu.Lock()
+		turnID := r.activeTurnID
 		r.openTools[m.ToolID] = true
 		r.mu.Unlock()
 		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			meta.TurnID = turnID
 			return runtime.ToolStartedEvent{EventMeta: meta, ToolUseID: m.ToolID, ToolName: m.ToolName, ToolKind: runtime.ToolRun}
 		})
 	case "tool_end":
 		r.mu.Lock()
+		turnID := r.activeTurnID
 		delete(r.openTools, m.ToolID)
 		r.mu.Unlock()
 		r.emit(func(meta runtime.EventMeta) runtime.Event {
+			meta.TurnID = turnID
 			return runtime.ToolCompletedEvent{EventMeta: meta, ToolUseID: m.ToolID, Output: m.Text}
 		})
 	case "ix_open":
@@ -966,7 +1014,9 @@ func (r *fakeRunner) handleStdoutLine(raw []byte) {
 			st = runtime.TurnCompleted
 		}
 		r.mu.Lock()
+		turnID := r.activeTurnID
 		r.inTurn = false
+		r.activeTurnID = ""
 		var retained []string
 		var toExpire []string
 		for id := range r.openIxs {
@@ -981,11 +1031,18 @@ func (r *fakeRunner) handleStdoutLine(raw []byte) {
 		for _, id := range toExpire {
 			ixID := id
 			r.emit(func(meta runtime.EventMeta) runtime.Event {
+				meta.TurnID = turnID
 				return runtime.InteractionClosedEvent{EventMeta: meta, ID: ixID, Reason: runtime.IxExpired}
 			})
 		}
 		r.emit(func(meta runtime.EventMeta) runtime.Event {
-			return runtime.TurnEndedEvent{EventMeta: meta, Status: st, RetainedInteractionIDs: retained}
+			meta.TurnID = turnID
+			return runtime.TurnEndedEvent{
+				EventMeta:              meta,
+				Status:                 st,
+				RetainedInteractionIDs: retained,
+				NativeAnchor:           m.NativeAnchor,
+			}
 		})
 	default:
 		rawCopy := append([]byte(nil), raw...)
@@ -1060,6 +1117,9 @@ func (r *fakeRunner) BackgroundTasks(_ context.Context) ([]runtime.BackgroundTas
 	return nil, nil
 }
 func (r *fakeRunner) CanIdleRelease() (bool, string) {
+	if !r.adapter.caps.IdleRelease {
+		return false, "idle release unsupported"
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.inTurn {
@@ -1090,45 +1150,17 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	if when == runtime.WhenNowIfIdle && busy {
 		return nil, runtime.ErrTurnBusy
 	}
-	if (when == runtime.WhenSteer || when == runtime.WhenAfterTurn) && !busy {
+	if when == runtime.WhenSteer && !busy {
 		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 	}
 	line, _ := json.Marshal(wireMsg{Type: "send", Text: in.Text, When: string(when), MsgID: "m1"})
 	if err := r.tr.Write(ctx, append(line, '\n')); err != nil {
 		return nil, err
 	}
-	switch when {
-	case runtime.WhenSteer:
+	if when == runtime.WhenSteer {
 		return &runtime.SendResult{MessageID: "m1", Disposition: runtime.DispositionSteered}, nil
-	case runtime.WhenAfterTurn:
-		return &runtime.SendResult{MessageID: "m1", Disposition: runtime.DispositionQueued}, nil
-	default:
-		return &runtime.SendResult{MessageID: "m1", Disposition: runtime.DispositionStarted}, nil
 	}
-}
-
-func (r *fakeRunner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
-	caps := r.adapter.caps
-	switch req.Kind {
-	case runtime.QueueWithdraw:
-		if !caps.WithdrawQueued {
-			return nil, runtime.ErrUnsupported
-		}
-	case runtime.QueueClear:
-		if !caps.ClearQueue {
-			return nil, runtime.ErrUnsupported
-		}
-	case runtime.QueueSendNow:
-		if !caps.QueueSendNow {
-			return nil, runtime.ErrUnsupported
-		}
-	default:
-		return nil, runtime.ErrUnsupported
-	}
-	if err := r.tr.Write(ctx, []byte(`{"type":"queue_action"}`+"\n")); err != nil {
-		return nil, err
-	}
-	return &runtime.QueueActionResult{WithdrawnText: req.Text}, nil
+	return &runtime.SendResult{MessageID: "m1", Disposition: runtime.DispositionStarted}, nil
 }
 
 func (r *fakeRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
@@ -1208,7 +1240,7 @@ func (r *fakeRunner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtim
 	return &runtime.RewindResult{}, r.tr.Write(ctx, []byte(`{"type":"rewind"}`+"\n"))
 }
 func (r *fakeRunner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
-	hasTurn := at.TurnID != "" || at.Anchor != "" || at.Prompt != ""
+	hasTurn := !at.IsEmpty()
 	if hasTurn && !r.adapter.caps.ForkFromTurn {
 		return runtime.SessionRef{}, runtime.ErrUnsupported
 	}
@@ -1336,7 +1368,7 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 		},
 		AgentInitiatedTurn: func(_ *testing.T) Scenario {
 			return Scenario{Transport: readyEntries(
-				RecordingEntry{T: 5, Dir: "in", Line: `{"type":"turn_start","trigger":"queued_message","text":"auto"}`},
+				RecordingEntry{T: 5, Dir: "in", Line: `{"type":"turn_start","trigger":"background_wake","text":"auto"}`},
 				RecordingEntry{T: 6, Dir: "in", Line: `{"type":"message","text":"done"}`},
 				RecordingEntry{T: 7, Dir: "in", Line: `{"type":"turn_end","status":"completed"}`},
 			)}
@@ -1461,6 +1493,51 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 				},
 			}
 		},
+		TurnIDUniqueness: func(_ *testing.T) TurnIDUniquenessScenario {
+			return TurnIDUniquenessScenario{
+				Process1: Scenario{
+					HolderID: "holder-uniq-p1",
+					Transport: readyEntries(
+						RecordingEntry{T: 5, Dir: "out", Line: `{"type":"send"}`},
+						RecordingEntry{T: 6, Dir: "in", Line: `{"type":"turn_start","text":"turn 1"}`},
+						RecordingEntry{T: 7, Dir: "in", Line: `{"type":"turn_end","status":"completed"}`},
+						RecordingEntry{T: 8, Dir: "out", Line: `{"type":"send"}`},
+						RecordingEntry{T: 9, Dir: "in", Line: `{"type":"turn_start","text":"turn 2"}`},
+						RecordingEntry{T: 10, Dir: "in", Line: `{"type":"turn_end","status":"completed"}`},
+					),
+				},
+				AttachNextTurn: func(ctx context.Context, r runtime.Runner, tr *ReplayTransport) error {
+					if _, err := r.Send(ctx, runtime.TurnInput{Text: "after attach", When: runtime.WhenNowIfIdle, ClientMsgID: "uniq-attach-1"}); err != nil {
+						return err
+					}
+					tr.PushStdoutLine(`{"type":"turn_start","text":"after attach"}`)
+					tr.PushStdoutLine(`{"type":"turn_end","status":"completed"}`)
+					return nil
+				},
+				ResumedProcess: Scenario{
+					HolderID: "holder-uniq-p2",
+					Transport: readyEntries(
+						RecordingEntry{T: 5, Dir: "out", Line: `{"type":"send"}`},
+						RecordingEntry{T: 6, Dir: "in", Line: `{"type":"turn_start","text":"turn after resume"}`},
+						RecordingEntry{T: 7, Dir: "in", Line: `{"type":"turn_end","status":"completed"}`},
+					),
+				},
+			}
+		},
+		LateBoundAnchor: func(_ *testing.T) LateBoundAnchorScenario {
+			return LateBoundAnchorScenario{
+				Scenario: Scenario{
+					HolderID: "holder-late-anchor",
+					Transport: readyEntries(
+						RecordingEntry{T: 5, Dir: "out", Line: `{"type":"send"}`},
+						RecordingEntry{T: 6, Dir: "in", Line: `{"type":"turn_start","text":"late anchor"}`},
+						RecordingEntry{T: 7, Dir: "in", Line: `{"type":"message","text":"ok"}`},
+						RecordingEntry{T: 8, Dir: "in", Line: `{"type":"turn_end","status":"completed","native_anchor":"entry-late-42"}`},
+					),
+				},
+				WantAnchor: "entry-late-42",
+			}
+		},
 	}
 }
 
@@ -1479,10 +1556,6 @@ func TestRunContractSuiteSelfTest(t *testing.T) {
 				Interrupt:            true,
 				Steer:                true,
 				SteerWithAttachments: true,
-				QueueAfterTurn:       true,
-				WithdrawQueued:       true,
-				QueueSendNow:         true,
-				BusyDefault:          runtime.WhenSteer,
 				Images:               true,
 				Files:                true,
 				SlashCommands:        true,
@@ -1515,16 +1588,13 @@ func TestRunContractSuiteSelfTest(t *testing.T) {
 		RunContractSuite(t, makeFakeSuiteConfig(t, ad))
 	})
 
-	t.Run("minimal_watchdog_adapter", func(t *testing.T) {
+	t.Run("minimal_watchdog_no_idle_release_adapter", func(t *testing.T) {
 		ad := &fakeAdapter{
-			kind: runtime.KindPi,
+			kind: runtime.KindGrok,
 			caps: runtime.Caps{
 				Resume:          true,
-				IdleRelease:     true,
+				IdleRelease:     false,
 				Interrupt:       true,
-				QueueAfterTurn:  true,
-				ClearQueue:      true,
-				BusyDefault:     runtime.WhenAfterTurn,
 				CustomDialog:    true,
 				WatchdogTimeout: 25 * time.Millisecond,
 			},
@@ -1604,4 +1674,45 @@ func TestV3HelpersMidUTF8SplitFailNextWriteAndSoftCheckpointWarn(t *testing.T) {
 	warnOversizedCheckpoint(t, runtime.CheckpointEvent{
 		State: runtime.RunnerState{HolderID: "h1", LastSeq: 1, AdapterState: big},
 	})
+}
+
+func TestV4NormalizeTurnIDAndHistoryDecoupling(t *testing.T) {
+	// 1. normalizeSemanticEvents canonicalizes distinct random TurnIDs across runs
+	// while still catching a TurnID that drifts or drops mid-turn after Attach.
+	runA := normalizeSemanticEvents([]runtime.Event{
+		runtime.TurnStartedEvent{EventMeta: runtime.EventMeta{Seq: 1, TurnID: "t_aaa"}, Prompt: "hi"},
+		runtime.TextDeltaEvent{EventMeta: runtime.EventMeta{Seq: 2, TurnID: "t_aaa"}, Delta: "ok"},
+		runtime.TurnEndedEvent{EventMeta: runtime.EventMeta{Seq: 3, TurnID: "t_aaa"}, Status: runtime.TurnCompleted, NativeAnchor: "entry-9"},
+	})
+	runB := normalizeSemanticEvents([]runtime.Event{
+		runtime.TurnStartedEvent{EventMeta: runtime.EventMeta{Seq: 10, TurnID: "t_bbb"}, Prompt: "hi"},
+		runtime.TextDeltaEvent{EventMeta: runtime.EventMeta{Seq: 11, TurnID: "t_bbb"}, Delta: "ok"},
+		runtime.TurnEndedEvent{EventMeta: runtime.EventMeta{Seq: 12, TurnID: "t_bbb"}, Status: runtime.TurnCompleted, NativeAnchor: "entry-9"},
+	})
+	if !reflect.DeepEqual(runA, runB) {
+		t.Fatalf("equivalent runs with distinct random TurnIDs diverged:\nA: %#v\nB: %#v", runA, runB)
+	}
+	drifted := normalizeSemanticEvents([]runtime.Event{
+		runtime.TurnStartedEvent{EventMeta: runtime.EventMeta{Seq: 1, TurnID: "t_aaa"}, Prompt: "hi"},
+		runtime.TextDeltaEvent{EventMeta: runtime.EventMeta{Seq: 2, TurnID: "t_drifted"}, Delta: "ok"},
+		runtime.TurnEndedEvent{EventMeta: runtime.EventMeta{Seq: 3, TurnID: "t_drifted"}, Status: runtime.TurnCompleted, NativeAnchor: "entry-9"},
+	})
+	if reflect.DeepEqual(runA, drifted) {
+		t.Fatalf("normalizeSemanticEvents failed to catch mid-turn TurnID drift after Attach")
+	}
+
+	// 2. ReadHistory TurnID ("h:<anchor>") intentionally differs from live TurnID,
+	// and UnstableAnchors=true is supported cleanly on HistoryBatch.
+	ad := &fakeAdapter{kind: runtime.KindPi, caps: runtime.Caps{ReadNativeHistory: true}}
+	hb, err := ad.ReadHistory(context.Background(), NewFakeHost(t), runtime.SessionRef{Agent: runtime.KindPi, NativeID: "s1"}, "", "")
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	if hb.UnstableAnchors {
+		t.Fatalf("expected UnstableAnchors=false for anchored ReadHistory")
+	}
+	ts, ok := hb.Events[0].(runtime.TurnStartedEvent)
+	if !ok || ts.Meta().TurnID != "h:entry-1" || ts.NativeAnchor != "entry-1" {
+		t.Fatalf("unexpected ReadHistory TurnStartedEvent: %#v", hb.Events[0])
+	}
 }

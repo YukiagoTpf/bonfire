@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/holder/holderbin"
+	holderprotocol "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 )
 
 const (
@@ -96,14 +98,13 @@ func installBinary(home string) (string, error) {
 		name = "bonfire.exe"
 	}
 	dst := filepath.Join(home, "bin", name)
-	if same, _ := filepath.EvalSymlinks(dst); same == self {
-		return dst, nil
-	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
-	if err := copyInto(self, dst); err != nil {
-		return "", err
+	if same, _ := filepath.EvalSymlinks(dst); same != self {
+		if err := copyInto(self, dst); err != nil {
+			return "", err
+		}
 	}
 	// The Linux build beside it, for WSL: kept with the program, which
 	// copies it into the distributions (docs/architecture.md §14.2).
@@ -113,8 +114,33 @@ func installBinary(home string) (string, error) {
 				return "", err
 			}
 		}
+		if linuxHolder := holderbin.FindLinuxBeside(self); linuxHolder != "" {
+			if err := copyInto(linuxHolder, filepath.Join(home, "bin", "holder-linux")); err != nil {
+				return "", err
+			}
+		}
+	}
+	if err := installHolderBeside(home, self, runtime.GOOS, runtime.GOARCH, os.Stdout); err != nil {
+		return "", err
 	}
 	return dst, nil
+}
+
+// installHolderBeside installs the holder shipped beside bonfire, if any.
+// Removing obsolete holders afterwards only warns when it fails, as the
+// updater does: they are removed at a later install or update.
+func installHolderBeside(home, executable, goos, goarch string, out io.Writer) error {
+	source := holderbin.FindBeside(executable, holderprotocol.Version, goos, goarch)
+	if source == "" {
+		return nil
+	}
+	if _, err := holderbin.Install(home, source, holderprotocol.Version, goos); err != nil {
+		return err
+	}
+	if err := holderbin.Cleanup(home, holderprotocol.Version, goos); err != nil {
+		fmt.Fprintf(out, "Note: old holder builds stay for now (%v); a later install or update removes them.\n", err)
+	}
+	return nil
 }
 
 // linuxBeside finds the Linux build next to a Windows program, as `make

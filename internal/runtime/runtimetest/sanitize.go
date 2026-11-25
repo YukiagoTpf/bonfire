@@ -41,10 +41,12 @@ var sanitizeRules = []sanitizeRule{
 		},
 	},
 	{
+		// Drive-letter user paths with either separator and any case
+		// (C:\Users\x, c:\users\x, file:///c:/users/x).
 		name: "windows_user_path",
-		re:   regexp.MustCompile(`(?i)[A-Z]:\\+Users\\+([\p{L}\p{N}._-]+)`),
+		re:   regexp.MustCompile(`(?i)[A-Z]:[\\/]+Users[\\/]+([\p{L}\p{N}._-]+)`),
 		allow: func(m string) bool {
-			parts := strings.Split(strings.ReplaceAll(m, "\\\\", "\\"), "\\")
+			parts := strings.FieldsFunc(m, func(r rune) bool { return r == '\\' || r == '/' })
 			return len(parts) > 0 && isPlaceholderUser(parts[len(parts)-1])
 		},
 	},
@@ -150,10 +152,98 @@ func isBinaryData(data []byte) bool {
 	return bytes.IndexByte(sample, 0) >= 0
 }
 
-// ScanBytes checks fixture content for leaked usernames, personal paths, macOS
-// per-user /var/folders temp directories, OS-version user agents, encoded Claude
-// project directory paths, emails, tokens, private keys, private/Tailscale IP
-// addresses, and any extra comma-separated terms in BONFIRE_SANITIZE_DENY.
+// decodePercentLenient decodes %XX hex escape sequences in s without failing on
+// stray or malformed '%' characters.
+func decodePercentLenient(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := unhex(s[i+1])
+			lo, ok2 := unhex(s[i+2])
+			if ok1 && ok2 {
+				b.WriteByte(hi<<4 | lo)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func unhex(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// jsonPathSlashUnescaper undoes one level of JSON escaping of slashes and
+// backslashes (`\/`, `\u002f`, `\\`, `\u005c`).
+var jsonPathSlashUnescaper = strings.NewReplacer(
+	`\/`, `/`,
+	`\u002f`, `/`,
+	`\u002F`, `/`,
+	`\u005c`, `\`,
+	`\u005C`, `\`,
+	`\\`, `\`,
+)
+
+// unescapeJSONPathSlashes removes one level of JSON slash/backslash escaping
+// (e.g. `\/Users\/`, `\u002fUsers\u002f`, `\\Users\\`). normalizedScanVariants
+// repeats it until nothing changes, so JSON nested at any depth (a JSONL "line"
+// string holding JSON that holds JSON...) is normalized.
+func unescapeJSONPathSlashes(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	return jsonPathSlashUnescaper.Replace(s)
+}
+
+// maxNormalizeRounds bounds the decode rounds per line; real nesting stops far
+// earlier because the decoders only shrink a line until it stops changing.
+const maxNormalizeRounds = 32
+
+// normalizedScanVariants returns line plus every distinct form reachable by
+// repeatedly applying JSON slash unescaping and percent-decoding in any order,
+// until no decoder changes anything (or maxNormalizeRounds is reached).
+func normalizedScanVariants(line string) []string {
+	variants := []string{line}
+	seen := map[string]bool{line: true}
+	frontier := []string{line}
+	for round := 0; round < maxNormalizeRounds && len(frontier) > 0; round++ {
+		var next []string
+		for _, v := range frontier {
+			for _, decode := range []func(string) string{unescapeJSONPathSlashes, decodePercentLenient} {
+				w := decode(v)
+				if w == "" || seen[w] {
+					continue
+				}
+				seen[w] = true
+				variants = append(variants, w)
+				next = append(next, w)
+			}
+		}
+		frontier = next
+	}
+	return variants
+}
+
+// ScanBytes checks fixture content for leaked usernames, personal paths (raw,
+// URL-encoded, and JSON-escaped), macOS per-user /var/folders temp directories,
+// OS-version user agents, encoded Claude project directory paths, emails, tokens,
+// private keys, private/Tailscale IP addresses, and any extra comma-separated
+// terms in BONFIRE_SANITIZE_DENY.
 func ScanBytes(name string, data []byte) []Finding {
 	if isBinaryData(data) {
 		return nil
@@ -166,31 +256,47 @@ func ScanBytes(name string, data []byte) []Finding {
 	for sc.Scan() {
 		lineNo++
 		line := sc.Text()
-		for _, r := range sanitizeRules {
-			matches := r.re.FindAllString(line, -1)
-			for _, m := range matches {
-				trimmed := strings.TrimSpace(m)
-				if r.allow != nil && r.allow(trimmed) {
-					continue
-				}
-				findings = append(findings, Finding{
-					File:    name,
-					Line:    lineNo,
-					Rule:    r.name,
-					Snippet: truncateSnippet(trimmed, 80),
-				})
-			}
-		}
-		if len(denyTerms) > 0 {
-			lower := strings.ToLower(line)
-			for _, term := range denyTerms {
-				if strings.Contains(lower, strings.ToLower(term)) {
+		variants := normalizedScanVariants(line)
+		seen := map[string]bool{}
+		for _, variant := range variants {
+			for _, r := range sanitizeRules {
+				matches := r.re.FindAllString(variant, -1)
+				for _, m := range matches {
+					trimmed := strings.TrimSpace(m)
+					if r.allow != nil && r.allow(trimmed) {
+						continue
+					}
+					snip := truncateSnippet(trimmed, 80)
+					key := r.name + "\x00" + snip
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
 					findings = append(findings, Finding{
 						File:    name,
 						Line:    lineNo,
-						Rule:    "env_deny_term",
-						Snippet: truncateSnippet(term, 80),
+						Rule:    r.name,
+						Snippet: snip,
 					})
+				}
+			}
+			if len(denyTerms) > 0 {
+				lower := strings.ToLower(variant)
+				for _, term := range denyTerms {
+					if strings.Contains(lower, strings.ToLower(term)) {
+						snip := truncateSnippet(term, 80)
+						key := "env_deny_term\x00" + snip
+						if seen[key] {
+							continue
+						}
+						seen[key] = true
+						findings = append(findings, Finding{
+							File:    name,
+							Line:    lineNo,
+							Rule:    "env_deny_term",
+							Snippet: snip,
+						})
+					}
 				}
 			}
 		}

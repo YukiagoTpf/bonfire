@@ -14,9 +14,9 @@
 curl -fsSL https://github.com/YukiagoTpf/bonfire/releases/latest/download/install.sh | sh
 ```
 
-- 脚本下载最新的发布：hub 的程序和给各平台电脑的 bonfire。核对 sha256、验签（第 8 节）以后把程序装到 `/usr/local/bin/firelink`，再运行 `firelink setup`。
-- `firelink setup` 问几个问题（第 1.2 节），然后建用户和目录、写配置、发布 bonfire、启动 hub，最后在终端里打出手机配对的二维码。App 扫码后会带你添加第一台电脑（第 2 节）。
-- 已经装过的机器再运行这一行：换新程序、发布新的 bonfire、重启，不再问问题。
+- 脚本下载最新的发布：hub 的程序，以及给各平台电脑的 bonfire 和 holder。核对 sha256、验签（第 8 节）以后把程序装到 `/usr/local/bin/firelink`，再运行 `firelink setup`。
+- `firelink setup` 问几个问题（第 1.2 节），然后建用户和目录、写配置、发布 bonfire 和 holder、启动 hub，最后在终端里打出手机配对的二维码。App 扫码后会带你添加第一台电脑（第 2 节）。
+- 已经装过的机器再运行这一行：换新程序、发布新的 bonfire 和 holder、重启，不再问问题。
 - 手动一步步装（自己编译、不用脚本）见文件末尾的「附录：手动装 hub」。
 
 先准备好：
@@ -156,7 +156,7 @@ fl kindle device phone       # 加设备（App 扫码，或者命令行客户端
 fl kindle device ipad -limited
 fl devices
 fl revoke <设备 id>          # 一分钟内断开它的连接
-fl release <dist 目录>       # 发布 bonfire，电脑自己更新（第 2.3 节）
+fl release <dist 目录>       # 发布 bonfire 和 holder，电脑自己更新（第 2.3 节）
 fl link list                 # hub 串联（第 7 节）
 fl                           # 不带参数：列出全部命令
 ```
@@ -164,7 +164,7 @@ fl                           # 不带参数：列出全部命令
 - owner 设备在 App 的「电脑」页也能「添加电脑」「添加设备」（可选受限），给出同样的码和命令。这要配置里写了 `url`；每台设备 10 分钟内最多要 20 个码。
 - 配对出来的设备默认是 owner。`-limited` 的只能看、回答卡片、发消息；不能新建和结束会话、接管终端、转发端口、「回到电脑」、更新电脑、发版。
 - **升级**：`sudo firelink update`（以 root 运行）。
-  - 它下载最新的发布（这个架构的 firelink 和整个 dist），核对签名（第 8 节）和 SHA-256，用新的 firelink 发布 dist 里的 bonfire（电脑自己更新，第 2.3 节），换掉 `/usr/local/bin/firelink`（旧的留成 `firelink.old`），再 `systemctl restart firelink`。
+  - 它下载最新的发布（这个架构的 firelink 和整个 dist），核对签名（第 8 节）和 SHA-256，用新的 firelink 发布 dist 里的 bonfire 和 holder（电脑自己更新，第 2.3 节），换掉 `/usr/local/bin/firelink`（旧的留成 `firelink.old`），再 `systemctl restart firelink`。
   - 停的时候 hub 先让连接收尾（最多 5 秒），再关数据库。App 和电脑自己重连。
   - `sudo firelink update -check`：只看有没有新版。
   - 不换的情况：发布没签名、签名对不上、文件对不上 `SHA256SUMS`；这台 firelink 是本地编译的（没有 build 号，按第 1.2 节手动换）。
@@ -317,7 +317,7 @@ curl -fsSL https://hub.example.com:8443/v1/install/<码> | sh
 [Net.ServicePointManager]::SecurityProtocol='Tls12'; iex ((New-Object Net.WebClient).DownloadString('https://hub.example.com:8443/v1/install/<码>.ps1'))
 ```
 
-- 脚本从 hub 下载这个平台最新的 bonfire、核对 sha256，再运行 `bonfire kindle`、`bonfire install`、`bonfire doctor`（下面）。
+- 脚本从 hub 下载这个平台最新的 bonfire 和 holder、分别核对 sha256，再运行 `bonfire kindle`、`bonfire install`、`bonfire doctor`（下面）。老 hub 还没有 holder 时仍会装 bonfire；holder 要等 hub 升级、重新发布 dist 后补上。
 - 自签证书的 hub（第 6 节）：命令里带着公钥哈希（curl `--pinnedpubkey`）或证书指纹（PowerShell 的校验回调），照抄就行。Windows 上要用自带的 Windows PowerShell 5.1（`powershell`），PowerShell 7（`pwsh`）里这个回调可能不起作用（没测过）。
 - 下载脚本不用掉码；hub 上没有这个平台的 build 时，脚本说缺哪个，码还能用。
 - `bonfire install` 会把当前的 `PATH`、代理变量写进服务（下面），所以在平时用 agent 的那个终端里贴。
@@ -331,9 +331,10 @@ bin/bonfire kindle https://hub.example.com:8443 <一次性码>   # 码来自 fl 
 bin/bonfire install
 ```
 
-`bonfire install` 做三件事：
+`bonfire install` 做四件事：
 
 - 把自己复制到 `~/.bonfire/bin/bonfire`。以后 daemon 自己从 hub 更新（第 2.3 节）；只有改了服务配置的版本，才要再运行一次 `bonfire install`。
+- 把旁边同平台的 holder 装成 `~/.bonfire/bin/bonfire-holder-1`（Windows 是 `.exe`；`1` 是 holder 协议主版本）。已经在跑的 holder 不被覆盖或结束，旧文件等没有会话使用时再删。
 - 写后台服务并立即启动：
   - macOS：`~/Library/LaunchAgents/bonfire.daemon.plist`，日志在 `~/.bonfire/daemon.log`。
   - Linux：`~/.config/systemd/user/bonfire.service`，日志用 `journalctl --user -u bonfire`。服务器上要开 linger（`sudo loginctl enable-linger $USER`），否则退出登录后会被停掉。
@@ -342,7 +343,7 @@ bin/bonfire install
   - 每次运行都重写：当时没设的变量，服务里也就没了。比如要绕过代理的机器，**每次**手动 `install` 之前都要先设好 `NO_PROXY`。装完会列出写进去的变量名，核对一下。
   - 自动更新只换程序，不重写服务配置。
 
-Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/` 整个拷过去再运行上面两条命令。凭据在 Windows 上用 DPAPI 加密保存。
+Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/` 整个拷过去再运行上面两条命令；目录里的 `bonfire-holder.exe` 和 `holder-linux` 分别给 Windows 原生和 WSL 用。凭据在 Windows 上用 DPAPI 加密保存。
 
 `bonfire uninstall` 去掉后台服务，配对和设置保留。
 
@@ -360,11 +361,14 @@ daemon 启动时和每小时也查一次，结果报给 hub，App 的电脑页�
 WSL 里的 herdr 是同一台机器的另一个环境，由 Windows 上的 daemon 带着，不用单独配对：
 
 ```sh
-bonfire wsl install Ubuntu      # 在 Windows 上运行；用 bonfire.exe 旁边的 bonfire-linux
+bonfire wsl install Ubuntu      # 在 Windows 上运行；用 bonfire.exe 旁边的 bonfire-linux 和 holder-linux
 bonfire wsl list
 ```
 
 - 发行版在运行时，30 秒内出现在 App 里；没运行时显示「休眠」，Bonfire 不会去启动它。
+- 安装命令会把 Linux holder 同时装成发行版里的 `~/.bonfire/bin/bonfire-holder-1`；Windows daemon 更新时也会同步这两份 Linux 程序。
+  - holder 先在发行版里跑一下 `-version`，协议主版本和 Windows daemon 的对不上就不装（Windows 上没法替它检查）。
+  - 发行版里的环境每次启动时清掉旧主版本的 holder；还有 holder 在跑就等下次。
 - 发行版里不要再单独运行 `bonfire install`。
 - 发行版里的环境读它自己的 `~/.bonfire/config.toml`（第 2.4 节），和 Windows 上的分开写。
 
@@ -384,7 +388,14 @@ bonfire                 # 不带参数：列出全部命令
 
 装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）：
 
-- daemon 大约每 30 分钟问一次 hub，有更新的 build 就下载、核对、试运行，换上后重启自己。`bonfire update` 马上换。
+- daemon 大约每 30 分钟问一次 hub，有更新的 bonfire build 就下载、核对、试运行，换上后重启自己。`bonfire update` 马上换。
+- 同平台的 holder 跟在 bonfire 后面，只算顺带：bonfire 已是最新时，或者 bonfire 换好、重启之前，再下载、核对、试运行并安装 holder。holder 出什么错都只记日志，不挡 bonfire 的更新：
+  - hub 没有 holder（404），或者是还不认识 holder 的旧 firelink（回 400「unknown platform」）：只记一条日志。
+  - holder 的协议主版本和这个 daemon 不一样：不装，记日志，同一个文件不再重复下载；等说这个协议的 bonfire 换上后由它来装。
+  - 下载失败、校验不对、跑不起来、磁盘满：记日志，下次检查再试。
+  - hub 上的 holder 比本机 bonfire 的 build 旧（比如这台手动装了更新的 dist）：已经装了的 holder 不换回旧的；还没装才用它。
+- daemon 启动时，本协议主版本的 holder 还没装（刚升到新的主版本）就马上拉一次 holder，不等第一次检查；bonfire 自己的更新照常按上面的节奏。
+- holder 安装名带协议主版本，更新不覆盖正在运行的映像；旧文件只在扫描确认没有 holder 使用时清理。Windows 同时更新 `holder-linux`，下次连接正在运行的 WSL 发行版时同步进去。
 - App 的「电脑」页上，比 hub 上发布的旧的电脑标「旧版」；owner 设备长按电脑行或进电脑页，点「更新到 build N」让它现在换。
 
 发布新版：
@@ -398,7 +409,7 @@ bonfire                 # 不带参数：列出全部命令
   sudo -u firelink firelink release /tmp/<版本>   # hub 那台机器上
   ```
 
-- `firelink release` 先验 `SHA256SUMS.sig`，没有或不对就拒绝；再按 `SHA256SUMS` 核对文件，bonfire 各平台的和 `dist.json` 要全。运行着的 hub 不用重启。
+- `firelink release` 先验 `SHA256SUMS.sig`，没有或不对就拒绝；再按 `SHA256SUMS` 核对文件，bonfire 各平台的和 `dist.json` 要全。holder 在 dist 里的名字是 `holder-<系统>-<架构>`（Windows 带 `.exe`），有就核对、发布，缺了不拦（还不认识 holder 的旧 install.sh 不下载它们），这次只是不发 holder。运行着的 hub 不用重启。
   - 没签名的（比如开发时没有钥匙）：`firelink release -unsigned`，打一句警告后发上去。新的 daemon 不会换成它（第 8 节）。
 - 也可以用 owner 的命令行客户端经网络发：`bonfire release dist dist/<版本>`。同样要签名，hub 也验，没有 `-unsigned`。这要 hub 配置里写了 `[releases]` 下的 `bonfire_uploads = true`，默认关着：电脑直接运行 hub 发的程序，开了以后丢一台 owner 手机就等于能给所有电脑换程序（`architecture.md` 第 13.5 节）。
 - daemon 只换签过名的版本：签名对得上编进程序的公钥，下载的程序也和签过名的 `SHA256SUMS` 对得上。不满足就不换，`bonfire update` 会说为什么。hub 是 2026-11-06 以前的 firelink 时给不出签名，新 daemon 不更新：先升 hub，再发版（第 8.4 节）。
@@ -571,7 +582,7 @@ Android 的推送（FCM）在国内网络下：Google 推送的长连接（`mtal
 
 ### 6.1 拿到程序
 
-从 GitHub 上的 Release 下载，或者在开发机上 `make dist`（得到 `dist/<版本>/`）。里面有 `firelink-linux-amd64`、`bonfire-darwin-arm64`、`bonfire-windows-amd64.exe` 等，还有 `firelink.service`、`config.example.toml`、`dist.json`、`SHA256SUMS` 和它的签名 `SHA256SUMS.sig`。
+从 GitHub 上的 Release 下载，或者在开发机上 `make dist`（得到 `dist/<版本>/`）。里面有 `firelink-linux-amd64`、`bonfire-darwin-arm64`、`bonfire-windows-amd64.exe`、`holder-darwin-arm64`、`holder-windows-amd64.exe` 等，还有 `firelink.service`、`config.example.toml`、`dist.json`、`SHA256SUMS` 和它的签名 `SHA256SUMS.sig`。
 
 - 传到那个网络里能下载的地方，下载后核对：`sha256sum -c SHA256SUMS`，再验签（第 8.1 节）。
 - hub 能上 GitHub 的话，直接用第 1 节的一行装，它会下载、核对、验签。内网里有放着 dist 目录的 HTTP 服务器的话，一行装可以用 `BONFIRE_DOWNLOAD_URL=http://<那台服务器>/<目录>` 指过去。
@@ -610,7 +621,8 @@ chmod +x bonfire-darwin-arm64
 ```
 
 - Linux 一样，用 `bonfire-linux-amd64`；服务器上记得开 linger（第 2 节）。
-- Windows：把 `bonfire-windows-amd64.exe` 和 `bonfire-linux-amd64` 放在同一个文件夹，用 `bonfire-windows-amd64.exe` 运行同样的 `kindle`、`install`，不用改名；WSL 再运行 `bonfire-windows-amd64.exe wsl install <发行版>`（第 2.1 节）。
+- 手动装时也把同平台的 `holder-<系统>-<架构>` 放在 bonfire 旁边；`bonfire install` 会识别 dist 文件名并安装成 `bonfire-holder-1`。
+- Windows：把 `bonfire-windows-amd64.exe`、`holder-windows-amd64.exe`、`bonfire-linux-amd64` 和 `holder-linux-amd64` 原名放在同一个文件夹，用 Windows 程序运行同样的 `kindle`、`install`。WSL 再运行 `bonfire-windows-amd64.exe wsl install <发行版>`（第 2.1 节）。
 - 一台电脑只连一个 hub（`architecture.md` 第 11.1 节）。家里的电脑继续连家里的 hub。
 
 ### 6.4 手机、平板
@@ -639,7 +651,7 @@ sudo -u firelink firelink release .
 - 在 hub 上看每台电脑的版本：`sudo journalctl -u firelink --since "-1h" | grep "machine connected"`。
 - 不想让某台电脑自己更新：在它的 `~/.bonfire/config.toml` 里写 `auto_update = false`，这时只能在那台电脑上手动运行 `bonfire update`。
 - 新版改了后台服务的配置时，发布说明里会写，要在电脑上再运行一次 `bonfire install`。先设好 `NO_PROXY` 这些环境变量（第 2 节）。
-- `firelink release` 先验签，再核对 `SHA256SUMS` 里列的文件：bonfire 各平台的和 `dist.json` 都要下；另一个架构的 firelink 可以不下。
+- `firelink release` 先验签，再核对 `SHA256SUMS` 里列的文件：bonfire 各平台的和 `dist.json` 都要下；holder 要发就一起下，另一个架构的 firelink 可以不下。
 - 电脑上 2026-11-06 以前的 bonfire 不验签，照样换成签过名的新版；hub 要先升，新版的 bonfire 才拿得到签名（第 8.4 节）。
 - 这个 hub 默认不让手机和别的设备经网络发布 bonfire（`releases.bonfire_uploads` 关着），只能在 hub 本机 `firelink release`，保持这样就好。
 - 2026-11-02 以前装的 bonfire 还没有自动更新：要按第 6.3 节手动装一次新版，以后就不用了。
@@ -796,7 +808,7 @@ systemctl edit firelink
 | hub 收 `bonfire release dist` | 收到时 | 拒绝（400），没有例外 |
 | daemon 自己更新、`bonfire update` | 下载前、下载后 | 不换，日志里写原因；`bonfire update` 告诉用户 |
 
-- daemon 除了验签，还要下载的程序的 sha256 等于签过名的 `SHA256SUMS` 里这个平台那一行（`bonfire-<系统>-<架构>`，Windows 带 `.exe`）。
+- daemon 除了验签，还要下载的程序的 sha256 等于签过名的 `SHA256SUMS` 里这个平台那一行（bonfire 是 `bonfire-<系统>-<架构>`，holder 是 `holder-<系统>-<架构>`，Windows 都带 `.exe`）。
 - hub 把 `SHA256SUMS` 原文和签名跟每个 build 存在一起，给 daemon 的「最新 build」里带上（`protocol.md` 第 3.4 节）。
 - 手动验（OpenSSL 3 以上；`<公钥>` 见第 8.2 节）：
 

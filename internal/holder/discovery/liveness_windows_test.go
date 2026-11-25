@@ -4,6 +4,7 @@ package discovery
 
 import (
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -14,7 +15,7 @@ func TestProcessAliveTreatsAccessDeniedAsAlive(t *testing.T) {
 		return 0, windows.ERROR_ACCESS_DENIED
 	}
 	t.Cleanup(func() { openProcessForLiveness = original })
-	if !processAlive(1234) {
+	if !processMatches(1234, time.Now(), "") {
 		t.Fatal("access denied process was reported dead")
 	}
 }

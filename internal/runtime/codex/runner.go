@@ -732,6 +732,10 @@ func cancelUnanswered(detail string, kind runtime.InteractionKind) error {
 }
 
 func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.Resolution) error {
+	// Cancel with an answer, or on a form: refused before anything else.
+	if err := res.CheckCancel(); err != nil {
+		return err
+	}
 	if res.Kind != runtime.InteractionPermission && res.Kind != runtime.InteractionQuestion && res.Kind != runtime.InteractionForm && res.Kind != "" {
 		return runtime.ErrUnsupported
 	}

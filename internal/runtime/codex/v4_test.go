@@ -417,3 +417,95 @@ func TestV4ToolCompletedOnceAfterInterrupt(t *testing.T) {
 		t.Fatalf("ended=%v completions=%d: %s", ended, done, eventBrief(evs))
 	}
 }
+
+// A steer whose result comes after its turn ended is reported and at once
+// discarded: nothing will read it.
+func TestV4SteerAcceptedAfterTurnEnd(t *testing.T) {
+	ctx := context.Background()
+	r, _ := v4busy(t, func(p []byte, x *runtimetest.ReplayTransport) {
+		if methodOf(p) == "turn/steer" {
+			x.PushStdoutLine(f3done("turn-1", "completed"))
+			x.PushStdoutLine(v4steerResult(p, "turn-1"))
+		}
+	})
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "late", When: runtime.WhenSteer, ClientMsgID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	evs := collectFor(t, r, 100*time.Millisecond)
+	if got := v4queueStates(evs, "s1"); !slices.Equal(got, []runtime.QueueState{runtime.QueueQueued, runtime.QueueDiscarded}) {
+		t.Fatalf("steer states = %v (%s)", got, eventBrief(evs))
+	}
+}
+
+// The turn ends under a steer in flight. Codex's own refusal is "not this
+// turn" (RuntimeEnv may start one); a failure that is not Codex's answer (here
+// the caller's ctx) is returned as is, since the steer may have landed.
+func TestV4SteerTurnGoneNotThisTurnOnlyOnRefusal(t *testing.T) {
+	r, _ := v4busy(t, func(p []byte, x *runtimetest.ReplayTransport) {
+		if methodOf(p) != "turn/steer" {
+			return
+		}
+		x.PushStdoutLine(f3done("turn-1", "completed"))
+		if strings.Contains(string(p), `"refuse"`) {
+			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"error":{"code":-32600,"message":"expected active turn id turn-1 but found none"}}`)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	res, err := r.Send(ctx, runtime.TurnInput{Text: "lost", When: runtime.WhenSteer, ClientMsgID: "s1"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("steer with no answer = %+v, %v", res, err)
+	}
+	r2, _ := v4busy(t, func(p []byte, x *runtimetest.ReplayTransport) {
+		if methodOf(p) == "turn/steer" {
+			x.PushStdoutLine(f3done("turn-1", "completed"))
+			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"error":{"code":-32600,"message":"expected active turn id turn-1 but found none"}}`)
+		}
+	})
+	res, err = r2.Send(context.Background(), runtime.TurnInput{Text: "refuse", When: runtime.WhenSteer, ClientMsgID: "s2"})
+	if err != nil || res.Disposition != runtime.DispositionNotThisTurn {
+		t.Fatalf("refused steer for an ended turn = %+v, %v", res, err)
+	}
+}
+
+// The compaction's no-steer mark goes with its turn, checkpoint included.
+func TestV4CompactionMarkCleared(t *testing.T) {
+	ctx := context.Background()
+	_, r, tr, _ := openScript(t, ctx, nil)
+	tr.SetOnWrite(func(p []byte, x *runtimetest.ReplayTransport) {
+		if methodOf(p) == "thread/compact/start" {
+			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"result":{}}`)
+			x.PushStdoutLine(f3started("turn-c"))
+			x.PushStdoutLine(f3done("turn-c", "completed"))
+		}
+	})
+	if err := r.Compact(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	collectFor(t, r, 30*time.Millisecond)
+	if st := string(r.State().AdapterState); strings.Contains(st, "no_steer_turn") {
+		t.Fatalf("checkpoint keeps the ended compaction: %s", st)
+	}
+}
+
+// Cancel with an answer is a misuse: ErrInvalidOption, nothing written, the
+// card stays open (Resolution.CheckCancel, checked first).
+func TestV4CancelWithAnswerRefused(t *testing.T) {
+	ctx := context.Background()
+	r, tr := v4busy(t, nil)
+	tr.PushStdoutLine(`{"method":"item/tool/requestUserInput","id":8,"params":{"threadId":"thr-1","turnId":"turn-1","itemId":"q-1","questions":[{"id":"pick","header":"Pick","question":"Which?","isOther":false,"isSecret":false,"options":[{"label":"A","description":""}]}],"isBlocking":true,"autoResolutionMs":null}}`)
+	opened := waitEvent(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok }).(runtime.InteractionOpenedEvent)
+	tr.ResetWrites()
+	answer := []runtime.QuestionAnswer{{QuestionID: "pick", Selected: []string{"A"}}}
+	err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionQuestion, Cancel: true, Answers: answer})
+	if !errors.Is(err, runtime.ErrInvalidOption) {
+		t.Fatalf("Cancel with Answers err = %v", err)
+	}
+	if n := len(tr.WriteLines()); n != 0 {
+		t.Fatalf("Cancel with Answers wrote %v", tr.WriteLines())
+	}
+	if err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionQuestion, Answers: answer}); err != nil {
+		t.Fatalf("answer after a refused Cancel: %v", err)
+	}
+}

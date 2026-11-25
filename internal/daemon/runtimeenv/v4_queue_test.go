@@ -544,7 +544,13 @@ func TestV4QueueActions(t *testing.T) {
 		for _, m := range [][2]string{{"A", "qa"}, {"B", "qb"}, {"C", "qc"}} {
 			r.mustQueue(m[0], m[1])
 		}
-		res, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, MessageId: "qb"})
+		// An old App whose list is out of step names the entry by its text.
+		res, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, Index: 0, Text: "C"})
+		if err != nil || res.GetText() != "C" {
+			t.Fatalf("withdraw by text: %v %v", res, err)
+		}
+		r.mustQueue("C", "qc2")
+		res, err = r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, MessageId: "qb"})
 		if err != nil || res.GetText() != "B" {
 			t.Fatalf("withdraw: %v %v", res, err)
 		}
@@ -741,7 +747,9 @@ func TestV4TranscriptImportAndCatchUp(t *testing.T) {
 			ad := newFakeAdapter(runtime.KindClaude)
 			ad.caps.RewindConversation = true
 			old := historyTurn("h:u1", "u1", "old question", "old answer")
-			added := historyTurn("h:u2", "u2", "terminal question", "terminal answer")
+			// The terminal's turn learns its anchor only when it ends (Pi-like).
+			added := historyTurn("h:u2", "", "terminal question", "terminal answer")
+			added[2] = runtime.TurnEndedEvent{EventMeta: runtime.EventMeta{TurnID: "h:u2"}, Status: runtime.TurnCompleted, NativeAnchor: "u2"}
 			var continued atomic.Bool
 			ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
 				all := old
@@ -790,6 +798,15 @@ func TestV4TranscriptImportAndCatchUp(t *testing.T) {
 				t.Fatalf("imported turn target %+v", got)
 			}
 
+			// A live turn, so the position read at import is out of date.
+			h := holders.latest()
+			pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "live1", Prompt: "live question"})
+			pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "live1", Status: "completed"})
+			up.waitFor(t, "live turn done", func(evs []*pb.Envelope) bool {
+				_, st, _ := hubView(evs, ref.GetSessionId())
+				return slices.Contains(prompts(evs, ref.GetSessionId(), false), "live question") && st == pb.HostStatus_HOST_STATUS_DONE
+			})
+
 			// Released while idle, continued in a terminal, then woken by a message.
 			if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}}}); err != nil {
 				t.Fatal(err)
@@ -804,7 +821,7 @@ func TestV4TranscriptImportAndCatchUp(t *testing.T) {
 				})
 			} else {
 				up.waitFor(t, "terminal turn appended", func(evs []*pb.Envelope) bool {
-					return slices.Equal(prompts(evs, ref.GetSessionId(), false), []string{"old question", "terminal question"})
+					return slices.Equal(prompts(evs, ref.GetSessionId(), false), []string{"old question", "live question", "terminal question"})
 				})
 				for _, ev := range up.snapshot() {
 					if ev.GetItemsReport().GetRewritten() {

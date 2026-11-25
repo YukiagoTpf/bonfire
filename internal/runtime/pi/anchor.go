@@ -327,12 +327,9 @@ func anchorFrom(entries []sessionEntry, leaf, since string, full bool, k, m int)
 	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
 		chain[i], chain[j] = chain[j], chain[i]
 	}
-	if !reached {
-		// The leaf does not descend from the cursor: something moved Pi to another
-		// branch meanwhile. No anchor can be told apart; start over from the leaf.
-		return "", leaf, true
-	}
-	// What came after the turn: the last m message entries.
+	// What came after the turn: the last m message entries. Whatever decides the
+	// anchor, the next cursor stops before them, or the next turn walks from its
+	// own leaf and misses its first entries.
 	end := len(chain)
 	var msgs []int
 	for i, e := range chain {
@@ -344,6 +341,20 @@ func anchorFrom(entries []sessionEntry, leaf, since string, full bool, k, m int)
 	if m > 0 && fits {
 		end = msgs[len(msgs)-m]
 	}
+	if !reached {
+		// The leaf does not descend from the cursor: something moved Pi to another
+		// branch meanwhile. No anchor can be told apart; start over from the leaf,
+		// short of what came next. When that cannot be told either, the cursor is
+		// unknown and the next lookup reads the whole session.
+		switch {
+		case m == 0:
+			return "", leaf, true
+		case fits && end > 0:
+			return "", chain[end-1].ID, true
+		default:
+			return "", "", false
+		}
+	}
 	var users []int
 	for i, e := range chain[:end] {
 		if isUserEntry(e) {
@@ -352,13 +363,17 @@ func anchorFrom(entries []sessionEntry, leaf, since string, full bool, k, m int)
 	}
 	if full {
 		// Without a cursor the turn's own user messages are the last k before what
-		// came after it.
-		if k == 0 || len(users) < k {
-			return "", leaf, true
-		}
+		// came after it. The walk starts at the session's first entry, so when
+		// everything on it came after the turn the cursor is the session's start.
 		next = leaf
-		if end < len(chain) && end > 0 {
-			next = chain[end-1].ID
+		if end < len(chain) {
+			next = ""
+			if end > 0 {
+				next = chain[end-1].ID
+			}
+		}
+		if k == 0 || len(users) < k {
+			return "", next, true
 		}
 		return chain[users[len(users)-k]].ID, next, true
 	}

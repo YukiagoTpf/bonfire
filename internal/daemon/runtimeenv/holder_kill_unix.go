@@ -27,7 +27,11 @@ func checkProcessIdentity(id procIdentity, what string) (procIdentityState, erro
 	if id.pid <= 0 {
 		return procDead, nil
 	}
-	sigErr := syscall.Kill(id.pid, 0)
+	if id.pid == 1 {
+		// init is never a holder or an agent; whatever recorded pid 1 is stale.
+		return procRecycled, nil
+	}
+	sigErr := killPID(id.pid, 0)
 	if errors.Is(sigErr, syscall.ESRCH) {
 		return procDead, nil
 	}
@@ -60,7 +64,7 @@ func compareStartIdentity(id procIdentity, what string) (procIdentityState, erro
 	}
 	got := discovery.ProcessStartedAt(id.pid)
 	if got.IsZero() {
-		if errors.Is(syscall.Kill(id.pid, 0), syscall.ESRCH) {
+		if errors.Is(killPID(id.pid, 0), syscall.ESRCH) {
 			return procDead, nil
 		}
 		return procUnverifiable, fmt.Errorf("unable to verify %s process start time", what)
@@ -139,7 +143,7 @@ func terminateVerifiedHolderProcess(ctx context.Context, meta discovery.Metadata
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := syscall.Kill(meta.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := killPID(meta.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		if errors.Is(err, syscall.EPERM) {
 			return fmt.Errorf("sigterm holder pid %d: %w", meta.PID, os.ErrPermission)
 		}
@@ -155,7 +159,7 @@ func terminateVerifiedHolderProcess(ctx context.Context, meta discovery.Metadata
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := syscall.Kill(meta.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := killPID(meta.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 		if errors.Is(err, syscall.EPERM) {
 			return fmt.Errorf("sigkill holder pid %d: %w", meta.PID, os.ErrPermission)
 		}
@@ -198,7 +202,7 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // processGroupExists reports whether a process group with id pgid still
 // has members (EPERM: members this user may not signal).
 func processGroupExists(pgid int) bool {
-	err := syscall.Kill(-pgid, 0)
+	err := killGroup(pgid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
@@ -272,9 +276,12 @@ func ensureAgentStopped(ctx context.Context, holderID string, id procIdentity) e
 // signalAgent sends sig to the agent's process group and to the agent
 // itself (in case it left its group). Both were verified by the caller.
 func signalAgent(pid int, sig syscall.Signal) error {
-	groupErr := syscall.Kill(-pid, sig)
-	leaderErr := syscall.Kill(pid, sig)
+	groupErr := killGroup(pid, sig)
+	leaderErr := killPID(pid, sig)
 	for _, err := range []error{groupErr, leaderErr} {
+		if errors.Is(err, errUnsafeSignal) {
+			return err
+		}
 		if errors.Is(err, syscall.EPERM) {
 			return fmt.Errorf("%v agent pid %d: %w", sig, pid, os.ErrPermission)
 		}

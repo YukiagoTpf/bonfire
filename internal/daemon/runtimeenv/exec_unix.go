@@ -32,7 +32,7 @@ func (p *unixExecProcess) KillGroup() error {
 	if p.closed || p.pid <= 0 {
 		return nil
 	}
-	err := syscall.Kill(-p.pid, syscall.SIGKILL)
+	err := killGroup(p.pid, syscall.SIGKILL)
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
 	}

@@ -4,9 +4,12 @@ package runtimeenv_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -36,6 +39,37 @@ func unrelatedGroupLeader(t *testing.T) *exec.Cmd {
 	}
 	t.Cleanup(func() { _ = c.Process.Kill(); _, _ = c.Process.Wait() })
 	return c
+}
+
+// otherUserGroupLeader returns a pid owned by another user (root) that leads
+// its own process group and is not pid 1, for tests that need a process this
+// user may not signal. Never use pid 1 for that: should the identity checks
+// in front of a group signal ever be broken, kill(-1) reaches every process
+// this user owns, whereas a root group only answers EPERM.
+func otherUserGroupLeader(t *testing.T) int {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root may signal any process")
+	}
+	out, err := exec.Command("ps", "-axo", "pid=,pgid=,uid=").Output()
+	if err != nil {
+		t.Skipf("ps: %v", err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 || f[2] != "0" || f[0] != f[1] {
+			continue
+		}
+		pid, err := strconv.Atoi(f[0])
+		if err != nil || pid <= 1 {
+			continue
+		}
+		if errors.Is(syscall.Kill(pid, 0), syscall.EPERM) && !discovery.ProcessStartedAt(pid).IsZero() {
+			return pid
+		}
+	}
+	t.Skip("no root-owned process group leader other than pid 1")
+	return 0
 }
 
 // staleHolder writes the holder.json a crashed / SIGKILLed / pre-reboot holder
@@ -132,12 +166,12 @@ func staleHolderPIDs(t *testing.T, home, id string, holderPID, agentPID int) {
 
 // R5-E: checkHolderProcess returns procPermDenied on EPERM before comparing the
 // start identity (which ps / /proc can read for any user's process). A holder
-// PID recycled by a root process (PID 1 here) is reported as "no permission",
+// PID recycled by a root process is reported as "no permission",
 // so Cleanup and StopHolder fail forever and EndSession tells the user to kill
 // the process as admin, although the holder died long ago.
 func TestR5HolderPIDReusedByRootReportsPermissionDenied(t *testing.T) {
 	home := t.TempDir()
-	staleHolderPIDs(t, home, "11111111111111111111111111111111", 1, 0)
+	staleHolderPIDs(t, home, "11111111111111111111111111111111", otherUserGroupLeader(t), 0)
 	mgr := runtimeenv.NewProcessHolderManager(home, "/nonexistent/bonfire-holder")
 	cerr := mgr.Cleanup(context.Background(), "11111111111111111111111111111111")
 	serr := mgr.StopHolder(context.Background(), "11111111111111111111111111111111", true)
@@ -151,7 +185,7 @@ func TestR5HolderPIDReusedByRootReportsPermissionDenied(t *testing.T) {
 // problem" without any identity check.
 func TestR5AgentPIDReusedByRootReportsPermissionDenied(t *testing.T) {
 	home := t.TempDir()
-	staleHolderPIDs(t, home, "22222222222222222222222222222222", deadPID(t), 1)
+	staleHolderPIDs(t, home, "22222222222222222222222222222222", deadPID(t), otherUserGroupLeader(t))
 	mgr := runtimeenv.NewProcessHolderManager(home, "/nonexistent/bonfire-holder")
 	cerr := mgr.Cleanup(context.Background(), "22222222222222222222222222222222")
 	serr := mgr.StopHolder(context.Background(), "22222222222222222222222222222222", true)

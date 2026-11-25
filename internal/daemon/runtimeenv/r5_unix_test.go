@@ -224,17 +224,15 @@ func TestR5StopHolderLegacyWedgedHolderKillsOnlyItsChild(t *testing.T) {
 // R5 #4, the other side: a pid this user may not signal is reported as a
 // permission problem while its start record still matches the recorded one.
 func TestR5PermissionDeniedOnlyWhenIdentityMatches(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root may signal any process")
-	}
-	if err := syscall.Kill(1, 0); !errors.Is(err, syscall.EPERM) {
-		t.Skipf("pid 1 is signalable here (%v)", err)
-	}
-	started := discovery.ProcessStartedAt(1)
+	// Another user's group leader, never pid 1: if the identity checks were
+	// ever broken, a group signal to pid 1 is kill(-1), every process this
+	// user owns.
+	other := otherUserGroupLeader(t)
+	started := discovery.ProcessStartedAt(other)
 	if started.IsZero() {
-		t.Skip("cannot read the start of pid 1")
+		t.Skipf("cannot read the start of pid %d", other)
 	}
-	startID := discovery.ProcessStartID(1)
+	startID := discovery.ProcessStartID(other)
 	ctx := context.Background()
 	for _, role := range []string{"holder", "agent"} {
 		home := t.TempDir()
@@ -245,11 +243,11 @@ func TestR5PermissionDeniedOnlyWhenIdentityMatches(t *testing.T) {
 			StartedAt: started, Status: discovery.StatusRunning,
 		}
 		if role == "holder" {
-			meta.PID, meta.ProcessStartedAt, meta.ProcessStartID = 1, started, startID
+			meta.PID, meta.ProcessStartedAt, meta.ProcessStartID = other, started, startID
 		} else {
 			meta.PID = deadPID(t)
 			meta.ProcessStartedAt = started
-			meta.AgentPID, meta.AgentProcessStartedAt, meta.AgentProcessStartID = 1, started, startID
+			meta.AgentPID, meta.AgentProcessStartedAt, meta.AgentProcessStartID = other, started, startID
 		}
 		if err := discovery.Write(discovery.Path(dir), meta); err != nil {
 			t.Fatal(err)

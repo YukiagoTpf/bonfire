@@ -149,6 +149,15 @@ func staleHolderPIDs(t *testing.T, home, id string, holderPID, agentPID int) {
 		t.Fatal(err)
 	}
 	started := time.Now().Add(-1 * time.Minute)
+	// A start record an hour before whatever process has the pid now: the
+	// record is of an earlier process, so the identity check has something
+	// to compare and must find it recycled (R6 low 7).
+	earlier := func(pid int) time.Time {
+		if at := discovery.ProcessStartedAt(pid); !at.IsZero() {
+			return at.Add(-time.Hour)
+		}
+		return started
+	}
 	meta := discovery.Metadata{
 		HolderID:         id,
 		PID:              holderPID,
@@ -156,8 +165,11 @@ func staleHolderPIDs(t *testing.T, home, id string, holderPID, agentPID int) {
 		Socket:           filepath.Join(dir, "nope.sock"),
 		ProtocolVersion:  1,
 		StartedAt:        started,
-		ProcessStartedAt: started,
+		ProcessStartedAt: earlier(holderPID),
 		Status:           discovery.StatusRunning,
+	}
+	if agentPID > 0 {
+		meta.AgentProcessStartedAt = earlier(agentPID)
 	}
 	if err := discovery.Write(discovery.Path(dir), meta); err != nil {
 		t.Fatal(err)

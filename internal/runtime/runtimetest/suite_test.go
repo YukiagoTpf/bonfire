@@ -1179,6 +1179,9 @@ func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runt
 	default:
 		return runtime.ErrUnsupported
 	}
+	if err := res.CheckCancel(); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	_, isOpen := r.openIxs[interactionID]
 	if r.resolvedIxs[interactionID] || !isOpen {

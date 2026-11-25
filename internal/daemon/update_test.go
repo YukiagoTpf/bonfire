@@ -695,3 +695,53 @@ func TestUpdateAskedByTheHub(t *testing.T) {
 		t.Fatal("a daemon that does not update itself started an update")
 	}
 }
+
+// The periodic check and the hub's UpdateDaemon restart only once the
+// restart gate (the runtime's idle sessions) lets them; the hub's answer
+// does not wait for it. `bonfire update` on the machine does not wait.
+func TestUpdateRestartWaitsForTheGate(t *testing.T) {
+	r := newUpdateRig(t, "linux")
+	release := make(chan struct{})
+	var gated atomic.Int32
+	r.u.SetRestartGate(func(context.Context) {
+		gated.Add(1)
+		<-release
+	})
+	got, err := r.u.Start(context.Background())
+	if err != nil || got.Build != 11 {
+		t.Fatalf("start %v %v", got, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for gated.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the update never reached the gate")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r.program(t) != "new bonfire" {
+		t.Fatal("the gate came before the new build was in place")
+	}
+	select {
+	case <-r.stopped:
+		t.Fatal("restarted before the gate opened")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if Updated() {
+		t.Fatal("marked updated before the gate opened")
+	}
+	close(release)
+	select {
+	case <-r.stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not restart after the gate opened")
+	}
+
+	// On the machine: no wait.
+	updated.Store(false)
+	r2 := newUpdateRig(t, "linux")
+	r2.u.SetRestartGate(func(context.Context) { t.Error("bonfire update waited for the gate") })
+	if _, err := r2.u.CheckNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-r2.stopped
+}

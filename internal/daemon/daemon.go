@@ -123,7 +123,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
 	upd := NewUpdater(creds, home, cancel, log)
-	st.local.update = upd.Check
+	st.local.update = upd.CheckNow
 	link := newHubLink(creds, st, log)
 	if rtEnv != nil {
 		if err := link.AddEnv(rtEnv); err != nil {
@@ -139,6 +139,12 @@ func Run(ctx context.Context, log *slog.Logger) error {
 					log.Error("headless runtime env start failed; continuing with herdr only", "err", serr)
 				}
 			}(rtEnv)
+			// Updates restart the daemon only once the sessions are idle
+			// (contract v4), up to the longest wait.
+			env := rtEnv
+			upd.SetRestartGate(func(ctx context.Context) {
+				env.WaitIdleForRestart(ctx, agentrt.DefaultUpdateIdleWaitMax)
+			})
 		}
 	}
 	// The setup check for the app's checklist (docs/protocol.md §5.8).

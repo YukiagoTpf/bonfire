@@ -506,11 +506,13 @@ func (s *server) capture(stream string, reader io.Reader) {
 // fail with EPIPE instead of continuing to work as they would on a terminal TTY.
 func (s *server) waitAgent() {
 	err := s.agent.Wait()
-	s.closeInput()
-	s.waitForCapture()
+	// Reaped: the pid may be handed out again, so ForceKill must not signal
+	// it or its group from now on (R6 low 3).
 	if s.agentProcess != nil {
 		_ = s.agentProcess.Close()
 	}
+	s.closeInput()
+	s.waitForCapture()
 	code := 0
 	errText := ""
 	if err != nil {

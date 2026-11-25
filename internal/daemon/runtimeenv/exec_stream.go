@@ -145,6 +145,11 @@ func startOSExecStream(ctx context.Context, spec runtime.LaunchSpec, mergedEnv m
 	go func() {
 		defer close(s.cmdDone)
 		_ = s.cmd.Wait()
+		// Reaped: the pid may be handed out again, so no signal may go to
+		// it or its group from now on (R6 low 3).
+		if s.procCtrl != nil {
+			_ = s.procCtrl.Close()
+		}
 	}()
 	go func() {
 		defer close(s.waitDone)

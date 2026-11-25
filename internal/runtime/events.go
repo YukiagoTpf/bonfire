@@ -79,6 +79,11 @@ type SessionMetaEvent struct {
 	Compacting        *bool             // non-nil toggles "compacting" indicator
 	StatusUncertain   *bool             // non-nil toggles watchdog uncertain state
 	Caps              *Caps             // non-nil if effective capabilities changed post-handshake
+	// Idle, when non-nil and true, says the session became idle without a
+	// TurnEndedEvent: work the agent had queued on its own, which made a drain
+	// Send return ErrTurnBusy, left its queue without running. RuntimeEnv retries
+	// draining its queue (see TurnWhen).
+	Idle *bool
 }
 
 func (SessionMetaEvent) runtimeEvent() {}

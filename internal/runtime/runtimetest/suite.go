@@ -688,6 +688,33 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 					t.Fatalf("Respond after a refused Cancel+Answers: %v (the card must stay open)", err)
 				}
 			})
+			// The same with a decision but no answers: a permission, form, plan or
+			// dialog decision carried with Cancel is refused just the same (a card
+			// answered with answers only gets a stray decision of another kind).
+			t.Run(string(isc.Kind)+"/"+isc.Name+"/cancel_with_decision", func(t *testing.T) {
+				_, _, tr, r := cfg.openScenario(t, ctx, isc.Build(t, "holder-epsilon"))
+				evs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.InteractionOpenedEvent)
+					return ok
+				})
+				opened := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+				bad := isc.Resolution(opened)
+				bad.Answers = nil
+				if bad.Permission == nil && bad.Form == nil && bad.Plan == nil && bad.Dialog == nil {
+					bad.Permission = &runtime.PermissionDecision{OptionID: "allow"}
+				}
+				tr.ResetWrites()
+				bad.Cancel = true
+				if err := r.Respond(ctx, opened.ID, bad); !errors.Is(err, runtime.ErrInvalidOption) {
+					t.Fatalf("Respond(Cancel with a %s decision, no answers) = %v, want ErrInvalidOption", isc.Kind, err)
+				}
+				if writes := tr.WriteLines(); len(writes) != 0 {
+					t.Fatalf("Respond(Cancel with a decision) was refused but wrote %v", writes)
+				}
+				if err := r.Respond(ctx, opened.ID, isc.Resolution(opened)); err != nil {
+					t.Fatalf("Respond after a refused Cancel with a decision: %v (the card must stay open)", err)
+				}
+			})
 		}
 
 		required := []struct {

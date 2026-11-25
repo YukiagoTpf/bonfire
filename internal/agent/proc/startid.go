@@ -3,6 +3,7 @@ package proc
 import (
 	"strconv"
 	"strings"
+	"time"
 )
 
 // parseStatStartTime reads the start time, in clock ticks since boot, from
@@ -24,4 +25,41 @@ func parseStatStartTime(stat string) (uint64, bool) {
 		return 0, false
 	}
 	return ticks, true
+}
+
+// userHZ is the unit of the start field in /proc/<pid>/stat: the kernel
+// reports it in USER_HZ, which is 100 on every Linux architecture Go runs on.
+const userHZ = 100
+
+// parseBootTime reads the boot time, in seconds since the epoch, from the
+// "btime" line of Linux's /proc/stat.
+func parseBootTime(procStat string) (int64, bool) {
+	for line := range strings.Lines(procStat) {
+		rest, ok := strings.CutPrefix(line, "btime ")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
+		if err != nil || n <= 0 {
+			return 0, false
+		}
+		return n, true
+	}
+	return 0, false
+}
+
+// startTimeFromStat is a process's start time from its /proc/<pid>/stat
+// line and /proc/stat: boot time plus the start field in hz ticks.
+func startTimeFromStat(stat, procStat string, hz uint64) (time.Time, bool) {
+	ticks, ok := parseStatStartTime(stat)
+	if !ok || hz == 0 {
+		return time.Time{}, false
+	}
+	boot, ok := parseBootTime(procStat)
+	if !ok {
+		return time.Time{}, false
+	}
+	sec := ticks / hz
+	nsec := (ticks % hz) * uint64(time.Second) / hz
+	return time.Unix(boot+int64(sec), int64(nsec)), true
 }

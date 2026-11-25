@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package proc
 
@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// StartTime asks ps how long a process has run (macOS and Linux). It is the
+// StartTime asks ps how long a process has run (macOS and other Unix). It is the
 // zero time if that cannot be told.
 func StartTime(pid int) time.Time {
 	if pid <= 0 {

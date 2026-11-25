@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,11 +43,15 @@ func TestRealAgent(t *testing.T) {
 
 	host := newRealHost(t, dir)
 	var runner runtime.Runner
+	var forkID string
 	t.Cleanup(func() {
 		if runner != nil {
 			id := runner.Ref().NativeID
+			// A parent with a live fork cannot be deleted: the fork goes first.
+			if forkID != "" {
+				host.deleteThread(forkID)
+			}
 			if id != "" {
-				// A parent with a live fork cannot be deleted. This test does not fork.
 				host.deleteThread(id)
 			}
 			cctx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -73,12 +78,17 @@ func TestRealAgent(t *testing.T) {
 		t.Fatal("open returned no thread id")
 	}
 
-	sent, err := runner.Send(ctx, runtime.TurnInput{Text: "只回复 ok，不要调用工具。"})
+	const prompt = "只回复 ok，不要调用工具。"
+	sent, err := runner.Send(ctx, runtime.TurnInput{Text: prompt, ClientMsgID: "real-1"})
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	if sent.Disposition != runtime.DispositionStarted {
 		t.Fatalf("disposition = %s", sent.Disposition)
+	}
+	// The turn/start result claimed the turn: busy as Send returns.
+	if active := runner.State().ActiveTurnID; active != sent.MessageID {
+		t.Errorf("Send returned with ActiveTurnID %q, want %q", active, sent.MessageID)
 	}
 
 	wire := host.written()
@@ -90,38 +100,121 @@ func TestRealAgent(t *testing.T) {
 	}
 
 	var messages, deltas []string
+	starts := 0
+	waitFor(ctx, t, runner, func(ev runtime.Event) bool {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			starts++
+			if e.TurnID != sent.MessageID || e.ClientMsgID != "real-1" || e.AgentInitiated {
+				t.Fatalf("start = %+v", e)
+			}
+		case runtime.TextDeltaEvent:
+			deltas = append(deltas, e.Delta)
+		case runtime.MessageEvent:
+			if e.Role == runtime.RoleAssistant && e.Text != "" {
+				messages = append(messages, e.Text)
+			}
+		case runtime.InteractionOpenedEvent:
+			t.Fatalf("unexpected interaction %s", e.Kind)
+		case runtime.TurnEndedEvent:
+			text := strings.Join(messages, "\n")
+			if text == "" {
+				text = strings.Join(deltas, "")
+			}
+			if e.Status != runtime.TurnCompleted {
+				t.Fatalf("turn %s: %v", e.Status, e.Error)
+			}
+			if !strings.Contains(strings.ToLower(text), "ok") {
+				t.Fatalf("reply = %q", text)
+			}
+			return true
+		}
+		return false
+	})
+	if starts != 1 {
+		t.Fatalf("TurnStarted count = %d", starts)
+	}
+
+	// A sandbox mode the session never reported goes through Codex's built-in
+	// profile; switching back sends the policy the session reported.
+	orig := runner.State().Options.SandboxMode
+	target, profile := "read-only", `"permissions":":read-only"`
+	if orig == "read-only" {
+		target, profile = "workspace-write", `"permissions":":workspace"`
+	}
+	for _, mode := range []string{target, orig} {
+		if _, err := runner.Reconfigure(ctx, runtime.SessionOptions{SandboxMode: mode}); err != nil {
+			t.Fatalf("sandbox %s: %v", mode, err)
+		}
+		waitFor(ctx, t, runner, func(ev runtime.Event) bool {
+			m, ok := ev.(runtime.SessionMetaEvent)
+			return ok && m.SandboxMode == mode && m.Model != ""
+		})
+	}
+	if wire := host.written(); !strings.Contains(wire, profile) || !strings.Contains(wire, `"sandboxPolicy"`) {
+		t.Fatalf("sandbox switches on the wire:\n%s", wire)
+	}
+
+	// History through a short app-server: the last page ends in an "after:"
+	// cursor, and reading from it finds nothing new.
+	batch, err := New().ReadHistory(ctx, host, runner.Ref(), "", "")
+	if err != nil {
+		t.Fatalf("read history: %v", err)
+	}
+	if batch.Cursor != "after:"+sent.MessageID || !historyHas(batch.Events, prompt) {
+		t.Fatalf("history cursor %q, %d events", batch.Cursor, len(batch.Events))
+	}
+	again, err := New().ReadHistory(ctx, host, runner.Ref(), "", batch.Cursor)
+	if err != nil {
+		t.Fatalf("read history again: %v", err)
+	}
+	if len(again.Events) != 0 || again.Cursor != batch.Cursor || again.Reset {
+		t.Fatalf("second read: %d events, cursor %q, reset %v", len(again.Events), again.Cursor, again.Reset)
+	}
+
+	// Fork by prompt only, and the server's own "turn not found".
+	fork, err := runner.Fork(ctx, runtime.TurnRef{Prompt: prompt})
+	if err != nil {
+		t.Fatalf("fork: %v", err)
+	}
+	forkID = fork.NativeID
+	if forkID == "" || forkID == runner.Ref().NativeID {
+		t.Fatalf("fork ref = %+v", fork)
+	}
+	if wire := host.written(); !strings.Contains(wire, `"lastTurnId":"`+sent.MessageID+`"`) || !strings.Contains(wire, `"deferGoalContinuation":true`) {
+		t.Fatalf("fork on the wire:\n%s", wire)
+	}
+	_, err = runner.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{TurnID: "01a20d4c-0000-7000-8000-000000000000"}})
+	if !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("rewind to an unknown turn: %v", err)
+	}
+}
+
+// waitFor reads the runner's events until match is true.
+func waitFor(ctx context.Context, t *testing.T, r runtime.Runner, match func(runtime.Event) bool) {
+	t.Helper()
 	for {
 		select {
-		case ev, ok := <-runner.Events():
+		case ev, ok := <-r.Events():
 			if !ok {
-				t.Fatal("event stream closed before the turn ended")
+				t.Fatal("event stream closed")
 			}
-			switch e := ev.(type) {
-			case runtime.TextDeltaEvent:
-				deltas = append(deltas, e.Delta)
-			case runtime.MessageEvent:
-				if e.Role == runtime.RoleAssistant && e.Text != "" {
-					messages = append(messages, e.Text)
-				}
-			case runtime.InteractionOpenedEvent:
-				t.Fatalf("unexpected interaction %s", e.Kind)
-			case runtime.TurnEndedEvent:
-				text := strings.Join(messages, "\n")
-				if text == "" {
-					text = strings.Join(deltas, "")
-				}
-				if e.Status != runtime.TurnCompleted {
-					t.Fatalf("turn %s: %v", e.Status, e.Error)
-				}
-				if !strings.Contains(strings.ToLower(text), "ok") {
-					t.Fatalf("reply = %q", text)
-				}
+			if match(ev) {
 				return
 			}
 		case <-ctx.Done():
-			t.Fatalf("timed out waiting for the turn: %v", ctx.Err())
+			t.Fatalf("timed out: %v", ctx.Err())
 		}
 	}
+}
+
+func historyHas(evs []runtime.Event, text string) bool {
+	for _, ev := range evs {
+		if m, ok := ev.(runtime.MessageEvent); ok && m.Role == runtime.RoleUser && m.Text == text {
+			return true
+		}
+	}
+	return false
 }
 
 func realAgentOn(name string) bool {

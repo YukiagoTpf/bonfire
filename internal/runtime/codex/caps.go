@@ -32,8 +32,12 @@ func baseCaps() runtime.Caps {
 		LiveModelSwitch:      true,
 		LiveEffortSwitch:     true,
 		LivePermissionSwitch: true,
-		PermissionModes:      []string{"untrusted", "on-request", "granular", "never"},
-		SandboxModes:         []string{"read-only", "workspace-write", "danger-full-access"},
+		// "granular" is only offered by a live session that reported its flags,
+		// and a session on a user-defined permissions profile offers only that
+		// profile as its sandbox (settings.go). Which mode is the default is
+		// Codex's: the session reports it.
+		PermissionModes: []string{"untrusted", "on-request", "never"},
+		SandboxModes:    []string{"read-only", "workspace-write", "danger-full-access"},
 
 		Compact:            true,
 		RewindConversation: true,

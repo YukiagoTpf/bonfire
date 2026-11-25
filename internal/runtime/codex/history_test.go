@@ -53,21 +53,19 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		runtimetest.RecordingEntry{T: 1, Dir: "out", Line: `{"id":1,"method":"initialize"}`},
 		runtimetest.RecordingEntry{T: 2, Dir: "in", Line: `{"id":1,"result":{}}`},
 		runtimetest.RecordingEntry{T: 3, Dir: "out", Line: `{"method":"initialized"}`},
-		runtimetest.RecordingEntry{T: 4, Dir: "out", Line: `{"id":2,"method":"thread/resume"}`},
-		runtimetest.RecordingEntry{T: 5, Dir: "in", Line: `{"id":2,"result":{"thread":{"id":"thr-1"}}}`},
-		runtimetest.RecordingEntry{T: 6, Dir: "out", Line: `{"id":3,"method":"thread/turns/list"}`},
-		runtimetest.RecordingEntry{T: 7, Dir: "in", Line: `{"id":3,"result":{"data":[{"id":"turn-1","items":[` +
+		runtimetest.RecordingEntry{T: 6, Dir: "out", Line: `{"id":2,"method":"thread/turns/list"}`},
+		runtimetest.RecordingEntry{T: 7, Dir: "in", Line: `{"id":2,"result":{"data":[{"id":"turn-1","items":[` +
 			`{"type":"userMessage","id":"u1","clientId":"c1","content":[{"type":"text","text":"hi"}]},` +
 			`{"type":"reasoning","id":"r1","summary":["think"]},` +
 			`{"type":"commandExecution","id":"t1","command":"echo hi","status":"completed","exitCode":0,"aggregatedOutput":"hi"},` +
 			`{"type":"agentMessage","id":"a1","text":"hello","phase":"final_answer"}` +
 			`]}],"nextCursor":"cur-2"}}`},
 	)
-	batch, err := New().ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindCodex, NativeID: "thr-1"}, "", "cur-1")
+	batch, err := New().ReadHistory(ctx, host, runtime.SessionRef{Agent: runtime.KindCodex, NativeID: "thr-1"}, "", "page:cur-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.HistoryID != "thr-1" || batch.Cursor != "cur-2" {
+	if batch.HistoryID != "thr-1" || batch.Cursor != "page:cur-2" {
 		t.Fatalf("batch id=%s cursor=%s", batch.HistoryID, batch.Cursor)
 	}
 	if len(batch.Events) != 5 {
@@ -94,8 +92,9 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		t.Fatalf("assistant = %#v", batch.Events[4])
 	}
 	hjoined := strings.Join(hist.WriteLines(), "\n")
-	if !strings.Contains(hjoined, "thread/resume") || !strings.Contains(hjoined, `"excludeTurns":true`) {
-		t.Fatalf("resume write = %s", hjoined)
+	// A persisted thread is listed without resuming it (no writer lock).
+	if strings.Contains(hjoined, "thread/resume") {
+		t.Fatalf("history resumed the thread: %s", hjoined)
 	}
 	if !strings.Contains(hjoined, "thread/turns/list") || !strings.Contains(hjoined, `"cursor":"cur-1"`) || !strings.Contains(hjoined, `"itemsView":"full"`) {
 		t.Fatalf("turns write = %s", hjoined)

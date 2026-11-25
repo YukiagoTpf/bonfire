@@ -147,6 +147,9 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	if _, err := canonicalCollab(req.Options.CollaborationMode); err != nil {
 		return nil, err
 	}
+	if err := validOpenApproval(req.Options.PermissionMode); err != nil {
+		return nil, err
+	}
 	spawn, err := host.Spawn(ctx, req.SessionKey, runtime.LaunchSpec{
 		Argv: launchArgv(req.Launcher.Command),
 		Cwd:  req.Cwd,
@@ -186,9 +189,10 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 			r.restore(st)
 		}
 	}
-	caps := r.caps
-	caps.Questions = r.questionsLive
-	r.caps = caps
+	// Collaboration mode decides whether questions can be asked; the stored
+	// approval and sandbox policies decide which modes can be selected.
+	r.caps.Questions = r.questionsLive
+	r.permCapsLocked()
 	// The final checkpoint already covered StreamExit. Replaying that frame
 	// would be skipped, and a fresh read loop would report CloseDetached.
 	if r.exited {
@@ -224,6 +228,26 @@ func (r *runner) restore(st storedState) {
 	r.effort = st.Effort
 	r.questionsLive = st.QuestionsLive
 	r.explicitCollab = st.ExplicitCollab
+	if _, ok := granularObject(st.Granular); ok {
+		r.granular = append(json.RawMessage(nil), st.Granular...)
+	}
+	for mode, obj := range st.Sandboxes {
+		if mode != "" && json.Valid(obj) {
+			r.sandboxes[mode] = append(json.RawMessage(nil), obj...)
+		}
+	}
+	r.profile = st.Profile
+	r.closing = st.Closing
+	r.forced = st.Forced
+	for _, s := range st.Mcp {
+		if s.Name == "" {
+			continue
+		}
+		if _, ok := r.mcpStatus[s.Name]; !ok {
+			r.mcpOrder = append(r.mcpOrder, s.Name)
+		}
+		r.mcpStatus[s.Name] = s
+	}
 	r.exited = st.Exited
 	r.closeReason = runtime.CloseReason(st.CloseReason)
 	r.exitCode = st.ExitCode
@@ -237,7 +261,7 @@ func (r *runner) restore(st storedState) {
 		if ix.ID == "" {
 			continue
 		}
-		card := ix.Card
+		card := loadCard(ix.Card, ix.Text, ix.Payload)
 		if card.ID == "" {
 			card.ID = ix.ID
 		}
@@ -257,7 +281,10 @@ func (r *runner) restore(st storedState) {
 		if q.ID == "" {
 			continue
 		}
-		r.queued[q.ID] = queuedMsg{id: q.ID, clientID: q.ClientID, text: q.Text, turnID: q.TurnID, started: q.Started}
+		r.queued[q.ID] = queuedMsg{
+			id: q.ID, clientID: q.ClientID, turnID: q.TurnID, started: q.Started,
+			text: q.Text, cut: q.TextLen > len(q.Text), textLen: q.TextLen,
+		}
 		if q.ClientID != "" {
 			r.queuedByClient[q.ClientID] = q.ID
 		}
@@ -481,22 +508,31 @@ func walkJSON(v any, found map[string]string) {
 
 // storedState is everything Attach needs besides RunnerState's own fields.
 type storedState struct {
-	NextEventSeq   uint64                   `json:"next_event_seq"`
-	NextRPC        int                      `json:"next_rpc"`
-	PlanPending    bool                     `json:"plan_pending"`
-	Model          string                   `json:"model,omitempty"`
-	Effort         string                   `json:"effort,omitempty"`
-	QuestionsLive  bool                     `json:"questions_live"`
-	ExplicitCollab string                   `json:"explicit_collab,omitempty"`
-	PartialB64     string                   `json:"partial_b64,omitempty"`
-	Exited         bool                     `json:"exited,omitempty"`
-	CloseReason    string                   `json:"close_reason,omitempty"`
-	ExitCode       int                      `json:"exit_code,omitempty"`
-	ExitErr        string                   `json:"exit_err,omitempty"`
-	Interactions   []storedIx               `json:"interactions,omitempty"`
-	Queued         []storedQueue            `json:"queued,omitempty"`
-	Tools          []storedTool             `json:"tools,omitempty"`
-	Tasks          []runtime.BackgroundTask `json:"tasks,omitempty"`
+	NextEventSeq   uint64 `json:"next_event_seq"`
+	NextRPC        int    `json:"next_rpc"`
+	PlanPending    bool   `json:"plan_pending"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	QuestionsLive  bool   `json:"questions_live"`
+	ExplicitCollab string `json:"explicit_collab,omitempty"`
+	// Granular is the {"granular":{...}} approval policy the session reported.
+	Granular json.RawMessage `json:"granular,omitempty"`
+	// Sandboxes holds, per sandbox mode, the last policy the session reported.
+	Sandboxes map[string]json.RawMessage `json:"sandboxes,omitempty"`
+	// Profile is the active user-defined permissions profile, if any.
+	Profile      string                    `json:"profile,omitempty"`
+	Closing      bool                      `json:"closing,omitempty"`
+	Forced       bool                      `json:"forced,omitempty"`
+	PartialB64   string                    `json:"partial_b64,omitempty"`
+	Exited       bool                      `json:"exited,omitempty"`
+	CloseReason  string                    `json:"close_reason,omitempty"`
+	ExitCode     int                       `json:"exit_code,omitempty"`
+	ExitErr      string                    `json:"exit_err,omitempty"`
+	Interactions []storedIx                `json:"interactions,omitempty"`
+	Queued       []storedQueue             `json:"queued,omitempty"`
+	Tools        []storedTool              `json:"tools,omitempty"`
+	Tasks        []runtime.BackgroundTask  `json:"tasks,omitempty"`
+	Mcp          []runtime.McpServerStatus `json:"mcp,omitempty"`
 }
 
 type storedIx struct {
@@ -509,14 +545,24 @@ type storedIx struct {
 	TurnID     string                         `json:"turn_id"`
 	Payload    json.RawMessage                `json:"payload,omitempty"`
 	Card       runtime.InteractionOpenedEvent `json:"card"`
+	Text       storedCardText                 `json:"text,omitempty"`
+}
+
+// storedCardText records which card text fields storeCard dropped because
+// they repeat another stored field.
+type storedCardText struct {
+	InputIsPayload bool `json:"input_is_payload,omitempty"`
+	SummaryIsInput bool `json:"summary_is_input,omitempty"`
 }
 
 type storedQueue struct {
 	ID       string `json:"id"`
 	ClientID string `json:"client_id,omitempty"`
-	Text     string `json:"text,omitempty"`
-	TurnID   string `json:"turn_id,omitempty"`
-	Started  bool   `json:"started,omitempty"`
+	// Text is a prefix of the queued message; TextLen is its full length.
+	Text    string `json:"text,omitempty"`
+	TextLen int    `json:"text_len,omitempty"`
+	TurnID  string `json:"turn_id,omitempty"`
+	Started bool   `json:"started,omitempty"`
 }
 
 type storedTool struct {

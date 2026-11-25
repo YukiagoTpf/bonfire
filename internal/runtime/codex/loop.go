@@ -5,10 +5,33 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
+
+// Turn lifecycle. Every path below runs on the read loop except Send, which
+// only registers r.send and writes turn/start:
+//
+//   - Send(WhenNowIfIdle) refuses while a turn is active or another turn/start
+//     is in flight, registers r.send, and writes turn/start.
+//   - The turn/start result (deliver) claims the turn for r.send: activeTurn is
+//     set and the user's TurnStarted is emitted before the result is handed back
+//     to Send, so Send returns busy and nothing of that turn can precede it.
+//   - turn/started claims the turn instead when it arrives first. It is the
+//     user's turn only if its id is the result's, or, with no result yet, no
+//     compaction or queued message can account for it. Anything else is an
+//     agent-initiated TurnStarted. A turn already announced is skipped.
+//   - turn/completed emits TurnEnded only for the active turn, once.
+//   - Process exit settles the active turn, and only that one: activeTurn is
+//     set nowhere but next to an emitted TurnStarted (or restored by Attach
+//     from a checkpoint taken after it).
+//   - A Send whose write fails or whose ctx ends before the result is never
+//     claimed; if the request did reach Codex, its turn/started reads as the
+//     agent's own turn and is ended by its turn/completed as usual.
+//   - RPC ids are only ever incremented, so a late result can never meet a
+//     later request; see call.
 
 func (r *runner) loop() {
 	defer r.detached()
@@ -129,14 +152,24 @@ func (r *runner) detached() {
 func (r *runner) onExit(seq uint64, data []byte) {
 	var payload runtime.ExitPayload
 	_ = json.Unmarshal(data, &payload)
-	reason := runtime.CloseNormal
-	if payload.ExitCode != 0 || payload.Error != "" {
-		reason = runtime.CloseCrashed
-	}
 	r.mu.Lock()
 	if r.exited {
 		r.mu.Unlock()
 		return
+	}
+	reason := runtime.CloseNormal
+	switch {
+	case r.forced:
+		reason = runtime.CloseKilled
+	case r.closing:
+		reason = runtime.CloseNormal
+	case payload.ExitCode != 0 || payload.Error != "":
+		reason = runtime.CloseCrashed
+	}
+	// A turn cut short by a Close the user asked for was interrupted, not failed.
+	status := runtime.TurnFailed
+	if r.closing || r.forced {
+		status = runtime.TurnInterrupted
 	}
 	r.exited = true
 	r.closeReason = reason
@@ -144,6 +177,7 @@ func (r *runner) onExit(seq uint64, data []byte) {
 	r.exitErr = payload.Error
 	turnID := r.activeTurn
 	r.activeTurn = ""
+	r.send = nil
 	if turnID != "" {
 		r.turnDone[turnID] = struct{}{}
 	}
@@ -170,10 +204,6 @@ func (r *runner) onExit(seq uint64, data []byte) {
 		r.finishIx(id, runtime.IxSessionGone)
 	}
 	if turnID != "" {
-		status := runtime.TurnFailed
-		if reason == runtime.CloseKilled {
-			status = runtime.TurnInterrupted
-		}
 		r.emit(runtime.TurnEndedEvent{EventMeta: r.meta(turnID), Status: status})
 	}
 	r.failPending(fmt.Errorf("%w%s", runtime.ErrSessionClosed, r.stderrSuffix()))
@@ -233,37 +263,80 @@ func (r *runner) onLine(line []byte) {
 	}
 }
 
+// deliver hands a result to its caller. A turn/start result first claims its
+// turn for the in-flight Send, in the same lock that takes the waiter, so
+// the user's TurnStarted is on the stream before Send can return.
 func (r *runner) deliver(msg rpcMessage) {
 	key := idKey(msg.ID)
 	r.mu.Lock()
 	p, ok := r.pending[key]
-	if ok {
-		delete(r.pending, key)
-	}
-	r.mu.Unlock()
 	if !ok {
+		// Not a live request: its caller gave up (ctx, failed write). Ids are
+		// never reused, so this result cannot belong to a later call.
+		r.mu.Unlock()
 		return
 	}
+	delete(r.pending, key)
+	var start *runtime.TurnStartedEvent
 	if p.method == "turn/start" && msg.Error == nil {
-		var body struct {
-			Turn struct {
-				ID string `json:"id"`
-			} `json:"turn"`
-		}
-		_ = json.Unmarshal(msg.Result, &body)
-		if body.Turn.ID != "" {
-			r.mu.Lock()
-			if r.userStartID == "" || r.userStartID == body.Turn.ID {
-				r.userStartID = body.Turn.ID
-			}
-			r.mu.Unlock()
-		}
+		start = r.claimResultLocked(turnIDOf(msg.Result))
+	}
+	r.mu.Unlock()
+	if start != nil {
+		r.emit(*start)
 	}
 	res := rpcResult{raw: msg.Result}
 	if msg.Error != nil {
 		res.err = msg.Error
 	}
 	p.ch <- res
+}
+
+// claimResultLocked claims the turn a turn/start result names for r.send.
+// Caller holds r.mu.
+func (r *runner) claimResultLocked(id string) *runtime.TurnStartedEvent {
+	s := r.send
+	if s == nil || id == "" {
+		return nil
+	}
+	if r.seenTurnLocked(id) {
+		// turn/started (or turn/completed) got here first and announced it.
+		r.send = nil
+		return nil
+	}
+	if r.activeTurn != "" {
+		// Another turn still runs. turn/started for id claims it later.
+		s.turnID = id
+		return nil
+	}
+	ev := r.beginUserTurnLocked(id, s)
+	return &ev
+}
+
+// beginUserTurnLocked makes id the active turn for the user's Send. Caller
+// holds r.mu and emits the returned event right after unlocking, still inside
+// the read loop's frame.
+func (r *runner) beginUserTurnLocked(id string, s *userSend) runtime.TurnStartedEvent {
+	r.send = nil
+	r.activeTurn = id
+	return runtime.TurnStartedEvent{
+		EventMeta:    r.meta(id),
+		Trigger:      runtime.TriggerUser,
+		ClientMsgID:  s.in.ClientMsgID,
+		Prompt:       s.in.Text,
+		Attachments:  s.in.Attachments,
+		FromTeam:     s.in.FromTeam,
+		NativeAnchor: id,
+	}
+}
+
+// seenTurnLocked reports whether id was already announced. Caller holds r.mu.
+func (r *runner) seenTurnLocked(id string) bool {
+	if id == r.activeTurn {
+		return true
+	}
+	_, done := r.turnDone[id]
+	return done
 }
 
 func (r *runner) failPending(err error) {
@@ -276,21 +349,29 @@ func (r *runner) failPending(err error) {
 	}
 }
 
+// call sends one request and waits for its result.
+//
+// Ids are never handed out twice. A write can fail after the bytes reached
+// Codex (the holder client may report ctx.Err() or an unknown outcome after
+// the input went out), and a result for that id may still come. Once the
+// session is bound, every write is followed by a checkpoint so the next id
+// is durable too and Attach cannot hand an old id out again.
 func (r *runner) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	rawParams, err := json.Marshal(params)
 	if err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
-	if r.exited {
+	if r.exited || r.holderDetached {
 		r.mu.Unlock()
 		return nil, runtime.ErrSessionClosed
 	}
 	id := r.nextRPC
 	r.nextRPC++
-	key := fmt.Sprintf("%d", id)
+	key := strconv.Itoa(id)
 	ch := make(chan rpcResult, 1)
 	r.pending[key] = pendingCall{ch: ch, method: method}
+	bound := r.ref.NativeID != ""
 	r.mu.Unlock()
 	body, err := marshalLine(struct {
 		ID     int             `json:"id"`
@@ -298,48 +379,32 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 		Params json.RawMessage `json:"params"`
 	}{id, method, rawParams})
 	if err != nil {
-		r.abandonCall(id, key, false)
+		r.dropPending(key)
 		return nil, err
 	}
-	if err := r.tr.Write(ctx, body); err != nil {
-		// A definite rejection never reached the agent, so the id can be reused.
-		// ErrAnswerBehindOutput means the holder may already have accepted it.
-		r.abandonCall(id, key, writeMayHaveLanded(err))
-		return nil, err
+	werr := r.tr.Write(ctx, body)
+	if bound {
+		r.checkpoint()
+	}
+	if werr != nil {
+		r.dropPending(key)
+		return nil, werr
 	}
 	select {
 	case res := <-ch:
 		return res.raw, res.err
 	case <-ctx.Done():
-		r.mu.Lock()
-		delete(r.pending, key)
-		r.mu.Unlock()
+		r.dropPending(key)
 		return nil, ctx.Err()
 	case <-r.done:
 		return nil, runtime.ErrSessionClosed
 	}
 }
 
-// abandonCall drops a waiter. keepID is set when the holder may already have
-// accepted the bytes: the next call must not reuse that id.
-func (r *runner) abandonCall(id int, key string, keepID bool) {
+func (r *runner) dropPending(key string) {
 	r.mu.Lock()
 	delete(r.pending, key)
-	if !keepID && r.nextRPC == id+1 {
-		r.nextRPC = id
-	}
 	r.mu.Unlock()
-}
-
-func writeMayHaveLanded(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "answer behind output") {
-		return true
-	}
-	return strings.Contains(msg, "no answer to the write within") && strings.Contains(msg, "may have been accepted")
 }
 
 func (r *runner) notify(ctx context.Context, method string, params any) error {
@@ -624,8 +689,9 @@ func (r *runner) settleIx(id string, reason runtime.InteractionCloseReason) {
 	r.frameMu.Unlock()
 }
 
-// cancelOpen answers pending interactions for turnID with a protocol cancel
-// so an interrupt does not leave the server waiting.
+// cancelOpen answers pending interactions for turnID with Codex's own cancel
+// (cancelReply) so an interrupt does not leave the server waiting. A question
+// has no cancel answer; it gets a JSON-RPC error, and the interrupt ends it.
 func (r *runner) cancelOpen(ctx context.Context, turnID string) {
 	r.mu.Lock()
 	var ixs []*openIx
@@ -639,13 +705,10 @@ func (r *runner) cancelOpen(ctx context.Context, turnID string) {
 	r.mu.Unlock()
 	for _, ix := range ixs {
 		var err error
-		switch ix.detail {
-		case "form":
-			err = r.reply(ctx, ix.rpcID, map[string]any{"action": "cancel", "content": nil, "_meta": nil})
-		case "permissions", "question":
+		if result, ok := cancelReply(ix); ok {
+			err = r.reply(ctx, ix.rpcID, result)
+		} else {
 			err = r.replyError(ctx, ix.rpcID, -32000, "cancelled")
-		default:
-			err = r.reply(ctx, ix.rpcID, map[string]any{"decision": "cancel"})
 		}
 		if err != nil {
 			r.mu.Lock()
@@ -655,7 +718,7 @@ func (r *runner) cancelOpen(ctx context.Context, turnID string) {
 			r.mu.Unlock()
 			continue
 		}
-		r.finishIx(ix.id, runtime.IxCancelled)
+		r.settleIx(ix.id, runtime.IxCancelled)
 	}
 }
 
@@ -665,16 +728,18 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 		return
 	}
 	if !r.acceptThread(params) {
-		r.emit(r.rawEvent(method, params, true))
+		// A fork announces itself in this process (MCP startup) before
+		// thread/fork returns and before it is unsubscribed: not this session's.
+		r.emit(r.rawEvent(method, params, !r.forkNoise(threadIDOf(params))))
 		return
 	}
 	switch method {
 	case "thread/started":
 		return
 	case "turn/started":
-		r.onTurnStarted(params)
+		r.onTurnStarted(method, params)
 	case "turn/completed":
-		r.onTurnCompleted(params)
+		r.onTurnCompleted(method, params)
 	case "item/started":
 		r.onItem(params, false)
 	case "item/completed":
@@ -688,7 +753,11 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 	case "item/commandExecution/outputDelta":
 		r.onToolDelta(params)
 	case "turn/diff/updated":
-		r.onDiff(params)
+		// The turn's aggregated diff so far, resent after every edit. The
+		// contract has no event for a turn's overall change yet, and each
+		// copy repeats the whole diff, so it is not put on the timeline.
+		// Per-edit diffs still arrive on the fileChange tool events.
+		return
 	case "thread/settings/updated":
 		r.onSettings(params)
 	case "thread/tokenUsage/updated":
@@ -724,6 +793,18 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 	}
 }
 
+// forkNoise reports whether a notification for threadID belongs to a fork this
+// runner made: one in flight (its id is not known yet), or a known fork.
+func (r *runner) forkNoise(threadID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.forking > 0 {
+		return true
+	}
+	_, ok := r.forkKids[threadID]
+	return ok
+}
+
 // signalTurnWaitLocked wakes Interrupt. Caller holds r.mu.
 func (r *runner) signalTurnWaitLocked() {
 	if r.turnWait == nil {
@@ -731,17 +812,6 @@ func (r *runner) signalTurnWaitLocked() {
 	}
 	close(r.turnWait)
 	r.turnWait = nil
-}
-
-// noteActiveTurn records the live turn. Caller holds r.mu.
-func (r *runner) noteActiveTurn(id string) {
-	if id == "" {
-		return
-	}
-	if _, done := r.turnDone[id]; done {
-		return
-	}
-	r.activeTurn = id
 }
 
 func (r *runner) sessionID() string {
@@ -766,60 +836,56 @@ func threadIDOf(params json.RawMessage) string {
 	return body.ThreadID
 }
 
-func (r *runner) onTurnStarted(params json.RawMessage) {
-	var body struct {
-		ThreadID string `json:"threadId"`
-		Turn     struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		} `json:"turn"`
-	}
-	_ = json.Unmarshal(params, &body)
+func (r *runner) onTurnStarted(method string, params json.RawMessage) {
 	// TurnID is the app-server turn id. It is unique for the life of the thread,
 	// including across resume and daemon restart. This adapter never mints a
 	// local counter that would collide with an earlier turn.
-	if r.claimUserTurn(body.Turn.ID) {
-		r.emit(runtime.TurnStartedEvent{
-			EventMeta:    r.meta(body.Turn.ID),
-			Trigger:      runtime.TriggerUser,
-			NativeAnchor: body.Turn.ID,
-		})
+	id := turnIDOf(params)
+	if id == "" {
+		r.emit(r.rawEvent(method, params, true))
 		return
 	}
 	r.mu.Lock()
-	if body.Turn.ID != "" && body.Turn.ID == r.activeTurn {
+	if r.seenTurnLocked(id) {
 		r.mu.Unlock()
 		return
 	}
-	compact := r.expectCompact
-	if compact {
-		r.expectCompact = false
-	}
-	queued := len(r.queued) > 0
-	r.noteActiveTurn(body.Turn.ID)
-	r.mu.Unlock()
-	trigger := runtime.TriggerUser
-	agent := false
-	switch {
-	case compact:
-		agent = true
-		trigger = runtime.TriggerCompaction
-	default:
-		agent = true
-		trigger = runtime.TriggerContinuation
-		if queued {
+	var ev runtime.TurnStartedEvent
+	if s := r.send; s != nil && r.ownsTurnLocked(s, id) {
+		ev = r.beginUserTurnLocked(id, s)
+	} else {
+		trigger := runtime.TriggerContinuation
+		switch {
+		case r.expectCompact:
+			r.expectCompact = false
+			trigger = runtime.TriggerCompaction
+		case len(r.queued) > 0:
 			trigger = runtime.TriggerQueuedMessage
 		}
+		r.activeTurn = id
+		ev = runtime.TurnStartedEvent{
+			EventMeta:      r.meta(id),
+			Trigger:        trigger,
+			AgentInitiated: true,
+			NativeAnchor:   id,
+		}
 	}
-	r.emit(runtime.TurnStartedEvent{
-		EventMeta:      r.meta(body.Turn.ID),
-		Trigger:        trigger,
-		AgentInitiated: agent,
-		NativeAnchor:   body.Turn.ID,
-	})
+	r.mu.Unlock()
+	r.emit(ev)
 }
 
-func (r *runner) onTurnCompleted(params json.RawMessage) {
+// ownsTurnLocked reports whether turn id is the in-flight Send's turn. With
+// the turn/start result in, only its id matches. Before it, a requested
+// compaction or a queued message accounts for a new turn as well, so the
+// turn is not claimed then. Caller holds r.mu.
+func (r *runner) ownsTurnLocked(s *userSend, id string) bool {
+	if s.turnID != "" {
+		return s.turnID == id
+	}
+	return !r.expectCompact && len(r.queued) == 0
+}
+
+func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
 	var body struct {
 		ThreadID string `json:"threadId"`
 		Turn     struct {
@@ -832,6 +898,11 @@ func (r *runner) onTurnCompleted(params json.RawMessage) {
 		} `json:"turn"`
 	}
 	_ = json.Unmarshal(params, &body)
+	id := body.Turn.ID
+	if id == "" {
+		r.emit(r.rawEvent(method, params, true))
+		return
+	}
 	status := runtime.TurnCompleted
 	switch body.Turn.Status {
 	case "interrupted":
@@ -849,65 +920,67 @@ func (r *runner) onTurnCompleted(params json.RawMessage) {
 		}
 	}
 	r.mu.Lock()
-	if body.Turn.ID != "" {
-		if _, done := r.turnDone[body.Turn.ID]; done {
-			r.mu.Unlock()
-			return
-		}
-		r.turnDone[body.Turn.ID] = struct{}{}
-		if len(r.turnDone) > 256 {
-			r.turnDone = map[string]struct{}{body.Turn.ID: {}}
-		}
+	// Remembered so a late turn/start result or turn/started cannot reopen it.
+	r.turnDone[id] = struct{}{}
+	if len(r.turnDone) > 256 {
+		r.turnDone = map[string]struct{}{id: {}}
 	}
-	if body.Turn.ID != "" && r.activeTurn == body.Turn.ID {
+	// Only the announced turn ends, once: no TurnEnded without its TurnStarted,
+	// and a repeated turn/completed finds it no longer active.
+	announced := r.activeTurn == id
+	if announced {
 		r.activeTurn = ""
-		if r.userStartID == body.Turn.ID {
-			r.userStartID = ""
-		}
+	}
+	if s := r.send; s != nil && s.turnID == id {
+		r.send = nil
 	}
 	r.signalTurnWaitLocked()
-	delete(r.userMsgs, body.Turn.ID)
+	delete(r.userMsgs, id)
 	var toolIDs []string
-	for id, turnID := range r.openTools {
-		if turnID == body.Turn.ID {
-			toolIDs = append(toolIDs, id)
+	for toolID, turnID := range r.openTools {
+		if turnID == id {
+			toolIDs = append(toolIDs, toolID)
 		}
 	}
 	var retained []string
-	for id, ix := range r.openIxs {
-		if ix.turnID == body.Turn.ID {
-			retained = append(retained, id)
+	for ixID, ix := range r.openIxs {
+		if ix.turnID == id {
+			retained = append(retained, ixID)
 		}
 	}
 	var doneQ []queuedMsg
-	for id, q := range r.queued {
-		if q.started && q.turnID == body.Turn.ID {
+	for qid, q := range r.queued {
+		if q.started && q.turnID == id {
 			doneQ = append(doneQ, q)
-			delete(r.queued, id)
+			delete(r.queued, qid)
 			if q.clientID != "" {
 				delete(r.queuedByClient, q.clientID)
 			}
 		}
 	}
-	usage := r.turnUsage[body.Turn.ID]
+	usage := r.turnUsage[id]
+	delete(r.turnUsage, id)
 	r.mu.Unlock()
-	for _, id := range toolIDs {
-		r.settleTool(id, "turn ended")
+	for _, toolID := range toolIDs {
+		r.settleTool(toolID, "turn ended")
 	}
-	for _, id := range retained {
-		r.finishIx(id, runtime.IxExpired)
+	for _, ixID := range retained {
+		r.finishIx(ixID, runtime.IxExpired)
 	}
 	for _, q := range doneQ {
 		r.emit(runtime.QueueEvent{
-			EventMeta:   r.meta(body.Turn.ID),
+			EventMeta:   r.meta(id),
 			MessageID:   q.id,
 			ClientMsgID: q.clientID,
 			State:       runtime.QueueCompleted,
 			Text:        q.text,
 		})
 	}
+	if !announced {
+		return
+	}
 	r.emit(runtime.TurnEndedEvent{
-		EventMeta: r.meta(body.Turn.ID),
+		EventMeta: r.meta(id),
 		Status:    status,
 		Error:     apiErr,
 		Usage:     usage,
@@ -935,6 +1008,9 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 		clientID := item.ClientID
 		if clientID == "" {
 			clientID = r.clientByText[text]
+		}
+		if clientID != "" && r.clientByText[text] == clientID {
+			delete(r.clientByText, text)
 		}
 		var started *queuedMsg
 		if clientID != "" {
@@ -1057,9 +1133,6 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 
 func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, name string, done bool) {
 	path, diff := firstChange(item.Changes)
-	if item.Command != "" && path == "" {
-		path = ""
-	}
 	added, removed := diffStats(diff)
 	if item.Type == "fileChange" {
 		r.mu.Lock()
@@ -1069,17 +1142,14 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 	if !done {
 		r.mu.Lock()
 		r.openTools[item.ID] = turnID
-		if kind == runtime.ToolEdit {
-			r.lastEditTool = item.ID
-		}
 		r.mu.Unlock()
 		r.emit(runtime.ToolStartedEvent{
 			EventMeta:    r.meta(turnID),
 			ToolUseID:    item.ID,
 			ToolName:     name,
 			ToolKind:     kind,
-			Summary:      firstNonEmpty(item.Command, item.Query, path),
-			InputJSON:    item.Command,
+			Summary:      toolSummary(item, path),
+			InputJSON:    toolInput(item),
 			FilePath:     path,
 			LinesAdded:   added,
 			LinesRemoved: removed,
@@ -1089,19 +1159,16 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 	}
 	r.mu.Lock()
 	delete(r.openTools, item.ID)
+	delete(r.fileNotes, item.ID)
 	r.mu.Unlock()
 	isErr := item.Status == "failed" || item.Status == "declined"
 	if item.ExitCode != nil && *item.ExitCode != 0 {
 		isErr = true
 	}
-	output := item.AggregatedOutput
-	if output == "" {
-		output = mcpResultText(item.Result)
-	}
 	r.emit(runtime.ToolCompletedEvent{
 		EventMeta:    r.meta(turnID),
 		ToolUseID:    item.ID,
-		Output:       output,
+		Output:       toolOutput(item),
 		IsError:      isErr,
 		ExitCode:     item.ExitCode,
 		FilePath:     path,
@@ -1165,25 +1232,11 @@ func (r *runner) onToolDelta(params json.RawMessage) {
 	r.emit(runtime.ToolOutputDeltaEvent{EventMeta: r.meta(env.TurnID), ToolUseID: env.ItemID, Stream: runtime.StreamStdout, Delta: env.Delta})
 }
 
-func (r *runner) onDiff(params json.RawMessage) {
-	var env itemEnvelope
-	_ = json.Unmarshal(params, &env)
-	if env.Diff == "" {
-		return
-	}
-	// turn/diff/updated is the whole turn, not the last edit tool.
-	r.emit(runtime.NoticeEvent{
-		EventMeta:  r.meta(env.TurnID),
-		NoticeKind: "turn_diff",
-		Text:       env.Diff,
-	})
-}
-
+// noteMCP merges one server's status into the session's table and reports the
+// whole table. The table is in the checkpoint, so Attach keeps the servers
+// that reported before the restart.
 func (r *runner) noteMCP(st runtime.McpServerStatus) {
 	r.mu.Lock()
-	if r.mcpStatus == nil {
-		r.mcpStatus = map[string]runtime.McpServerStatus{}
-	}
 	if _, ok := r.mcpStatus[st.Name]; !ok {
 		r.mcpOrder = append(r.mcpOrder, st.Name)
 	}
@@ -1203,31 +1256,37 @@ func (r *runner) onSettings(params json.RawMessage) {
 			Effort      string          `json:"effort"`
 			Approval    json.RawMessage `json:"approvalPolicy"`
 			Sandbox     json.RawMessage `json:"sandboxPolicy"`
+			Profile     json.RawMessage `json:"activePermissionProfile"`
 			ServiceTier string          `json:"serviceTier"`
 		} `json:"threadSettings"`
 	}
 	_ = json.Unmarshal(params, &body)
+	s := body.ThreadSettings
 	r.mu.Lock()
 	r.settingsRev++
-	if body.ThreadSettings.Model != "" {
-		r.model = body.ThreadSettings.Model
-		r.options.Model = body.ThreadSettings.Model
+	if s.Model != "" {
+		r.model = s.Model
+		r.options.Model = s.Model
 	}
-	if body.ThreadSettings.Effort != "" {
-		r.effort = body.ThreadSettings.Effort
-		r.options.Effort = body.ThreadSettings.Effort
+	if s.Effort != "" {
+		r.effort = s.Effort
+		r.options.Effort = s.Effort
 	}
-	if mode := approvalModeName(body.ThreadSettings.Approval); mode != "" {
-		r.options.PermissionMode = mode
+	r.noteApprovalLocked(s.Approval)
+	if len(bytes.TrimSpace(s.Sandbox)) > 0 {
+		r.noteSandboxLocked(s.Sandbox, s.Profile)
 	}
-	if mode := asString(body.ThreadSettings.Sandbox); mode != "" {
-		r.options.SandboxMode = mode
+	if s.ServiceTier != "" {
+		r.options.ServiceTier = s.ServiceTier
 	}
-	if body.ThreadSettings.ServiceTier != "" {
-		r.options.ServiceTier = body.ThreadSettings.ServiceTier
-	}
+	changed := r.permCapsLocked()
+	caps := r.caps
 	r.mu.Unlock()
-	r.emit(r.metaEvent(""))
+	meta := r.metaEvent("")
+	if changed {
+		meta.Caps = &caps
+	}
+	r.emit(meta)
 }
 
 func (r *runner) onUsage(params json.RawMessage) {
@@ -1258,7 +1317,11 @@ func (r *runner) onUsage(params json.RawMessage) {
 		ContextWindow:     body.Usage.ModelContextWindow,
 	}
 	r.mu.Lock()
-	if body.TurnID != "" {
+	if body.TurnID != "" && !r.isDoneLocked(body.TurnID) {
+		// Resume reports the last turn's usage for a turn that never ends here.
+		if len(r.turnUsage) >= 64 {
+			r.turnUsage = map[string]*runtime.TurnUsage{}
+		}
 		r.turnUsage[body.TurnID] = usage
 	}
 	r.mu.Unlock()
@@ -1267,6 +1330,12 @@ func (r *runner) onUsage(params json.RawMessage) {
 		ContextTokens: body.Usage.Last.TotalTokens,
 		ContextWindow: body.Usage.ModelContextWindow,
 	})
+}
+
+// isDoneLocked reports whether turn id already ended. Caller holds r.mu.
+func (r *runner) isDoneLocked(id string) bool {
+	_, done := r.turnDone[id]
+	return done
 }
 
 func (r *runner) onResolved(params json.RawMessage) {

@@ -660,6 +660,7 @@ func TestUnsupportedServerRequest(t *testing.T) {
 
 func TestTurnEndSettlesOpenTool(t *testing.T) {
 	_, r, _, transport := openScript(t, context.Background(), nil)
+	transport.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress"}}}`)
 	transport.PushStdoutLine(`{"method":"item/started","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"commandExecution","id":"tool-1","command":"sleep 30","status":"inProgress"}}}`)
 	waitEvent(t, r, func(ev runtime.Event) bool {
 		s, ok := ev.(runtime.ToolStartedEvent)
@@ -744,8 +745,9 @@ func TestUnknownModelIsRejected(t *testing.T) {
 func TestRewindMissingTurnIsNotFound(t *testing.T) {
 	ctx := context.Background()
 	lines := append(handshakeLines(),
+		// codex 0.172 answers an unknown beforeTurnId this way.
 		`OUT {"id":3,"method":"thread/revert"}`,
-		`{"id":3,"error":{"code":-32602,"message":"turn not found"}}`,
+		`{"id":3,"error":{"code":-32600,"message":"turn not found: missing"}}`,
 	)
 	_, r, _, _ := openScript(t, ctx, lines)
 	_, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{TurnID: "missing"}})

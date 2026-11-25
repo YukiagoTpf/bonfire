@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,7 +38,9 @@ type threadItem struct {
 	Server           string          `json:"server"`
 	Tool             string          `json:"tool"`
 	Query            string          `json:"query"`
+	Arguments        json.RawMessage `json:"arguments"`
 	Result           json.RawMessage `json:"result"`
+	Error            json.RawMessage `json:"error"`
 }
 
 type fileChange struct {
@@ -143,31 +146,57 @@ func thinkingText(summary []string) string {
 	return strings.TrimSpace(strings.Join(summary, "\n"))
 }
 
-func asString(raw json.RawMessage) string {
+// jsonString returns raw as a Go string when it is a JSON string.
+func jsonString(raw json.RawMessage) (string, bool) {
+	var s string
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// policyMode names a SandboxPolicy object, or a SandboxMode string, with the
+// mode names this adapter reports: the three SandboxMode values,
+// "external-sandbox", or the raw type of a policy the adapter does not know.
+func policyMode(raw json.RawMessage) string {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return ""
 	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
+	if s, ok := jsonString(raw); ok {
 		return s
 	}
 	var obj struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Type != "" {
-		switch obj.Type {
-		case "dangerFullAccess":
-			return "danger-full-access"
-		case "workspaceWrite":
-			return "workspace-write"
-		case "readOnly":
-			return "read-only"
-		default:
-			return obj.Type
-		}
+	if err := json.Unmarshal(raw, &obj); err != nil || obj.Type == "" {
+		return ""
 	}
-	return ""
+	switch obj.Type {
+	case "dangerFullAccess":
+		return "danger-full-access"
+	case "workspaceWrite":
+		return "workspace-write"
+	case "readOnly":
+		return "read-only"
+	case "externalSandbox":
+		return "external-sandbox"
+	default:
+		return obj.Type
+	}
+}
+
+// userProfileID returns the id of a user-defined permissions profile from an
+// ActivePermissionProfile value. Built-in profiles (":workspace", ...) and
+// null return "".
+func userProfileID(raw json.RawMessage) string {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(raw), &p) != nil || p.ID == "" || strings.HasPrefix(p.ID, ":") {
+		return ""
+	}
+	return p.ID
 }
 
 func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
@@ -189,11 +218,12 @@ func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
 		kind := runtime.PermissionOptionKind("")
 		label := "Choose"
 		if host, action, ok := networkAmendment(el); ok {
+			// Both actions save a network rule, so both last beyond this request.
 			if action == "allow" {
 				kind = runtime.PermAllowAlways
 				label = "Allow " + host + " and save the network rule"
 			} else {
-				kind = runtime.PermDenyOnce
+				kind = runtime.PermDenyAlways
 				label = "Deny " + host + " and save the network rule"
 			}
 		} else if bytes.Contains(el, []byte("acceptWithExecpolicyAmendment")) {
@@ -222,17 +252,77 @@ func permissionOptions(raw json.RawMessage) []runtime.PermissionOption {
 	return out
 }
 
+// approvalModeName names an AskForApproval value: one of the plain strings,
+// or "granular" for the {"granular":{...}} object.
 func approvalModeName(raw json.RawMessage) string {
-	if s := asString(raw); s != "" {
-		switch s {
-		case "untrusted", "on-request", "granular", "never":
+	if s, ok := jsonString(raw); ok {
+		if slices.Contains(plainApprovals, s) {
 			return s
-		default:
-			return ""
+		}
+		return ""
+	}
+	if _, ok := granularObject(raw); ok {
+		return granularMode
+	}
+	return ""
+}
+
+// granularObject returns raw when it is the {"granular":{...}} AskForApproval
+// variant, so it can be sent back unchanged.
+func granularObject(raw json.RawMessage) (json.RawMessage, bool) {
+	raw = bytes.TrimSpace(raw)
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil, false
+	}
+	flags, ok := obj[granularMode]
+	if !ok || len(obj) != 1 || len(bytes.TrimSpace(flags)) == 0 || bytes.TrimSpace(flags)[0] != '{' {
+		return nil, false
+	}
+	return append(json.RawMessage(nil), raw...), true
+}
+
+// toolSummary is the one-line label of a tool item. MCP calls read server/tool.
+func toolSummary(item threadItem, path string) string {
+	if item.Type == "mcpToolCall" {
+		switch {
+		case item.Server != "" && item.Tool != "":
+			return item.Server + "/" + item.Tool
+		case item.Tool != "":
+			return item.Tool
 		}
 	}
-	if bytes.Contains(raw, []byte(`"granular"`)) {
-		return "granular"
+	return firstNonEmpty(item.Command, item.Query, path)
+}
+
+// toolInput is the tool's input as shown on the card: the command, or an MCP
+// call's arguments.
+func toolInput(item threadItem) string {
+	if item.Command != "" {
+		return item.Command
+	}
+	if item.Type == "mcpToolCall" {
+		if args := bytes.TrimSpace(item.Arguments); len(args) > 0 && !bytes.Equal(args, []byte("null")) {
+			return string(args)
+		}
+	}
+	return ""
+}
+
+// toolOutput is a finished tool item's output: command output, an MCP call's
+// result, or its error message.
+func toolOutput(item threadItem) string {
+	if item.AggregatedOutput != "" {
+		return item.AggregatedOutput
+	}
+	if out := mcpResultText(item.Result); out != "" {
+		return out
+	}
+	var e struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(item.Error), &e) == nil {
+		return e.Message
 	}
 	return ""
 }

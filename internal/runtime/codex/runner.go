@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
@@ -42,8 +43,18 @@ type queuedMsg struct {
 	id       string
 	clientID string
 	text     string
+	cut      bool // text is a stored prefix restored by Attach
+	textLen  int
 	turnID   string
 	started  bool
+}
+
+// userSend is the Send(WhenNowIfIdle) whose turn/start is in flight. It is
+// claimed (turned into the user's TurnStarted) by whichever comes first in the
+// read loop: the turn/start result, or turn/started for its turn.
+type userSend struct {
+	in     runtime.TurnInput
+	turnID string // the result's turn id, set when another turn was still running
 }
 
 type runner struct {
@@ -67,22 +78,27 @@ type runner struct {
 	lastFrame      uint64
 	skipSeq        uint64
 	activeTurn     string
-	announcedUser  bool
-	userStartID    string
+	send           *userSend
 	expectCompact  bool
 	holderDetached bool
+	closing        bool
+	forced         bool
 	turnWait       chan struct{}
 	planPending    bool
 	questionsLive  bool
 	explicitCollab string
 	settingsRev    uint64
+	granular       json.RawMessage
+	sandboxes      map[string]json.RawMessage
+	profile        string
+	forking        int
+	forkKids       map[string]struct{}
 	partial        []byte
 	userMsgs       map[string]int
 	clientByText   map[string]string
 	pending        map[string]pendingCall
 	openIxs        map[string]*openIx
 	openTools      map[string]string
-	lastEditTool   string
 	fileNotes      map[string]string
 	queued         map[string]queuedMsg
 	queuedByClient map[string]string
@@ -123,6 +139,8 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		effort:         req.Options.Effort,
 		explicitCollab: req.Options.CollaborationMode,
 		nextRPC:        1,
+		sandboxes:      map[string]json.RawMessage{},
+		forkKids:       map[string]struct{}{},
 		userMsgs:       map[string]int{},
 		clientByText:   map[string]string{},
 		pending:        map[string]pendingCall{},
@@ -142,6 +160,7 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		r.questionsLive = true
 		r.caps.Questions = true
 	}
+	r.permCapsLocked()
 	return r
 }
 
@@ -170,16 +189,102 @@ func (r *runner) State() runtime.RunnerState {
 	return r.snapshotLocked(seq)
 }
 
-// slimCard keeps the handles Respond and Attach need, not the command text.
-func slimCard(card runtime.InteractionOpenedEvent) runtime.InteractionOpenedEvent {
-	card.EventMeta = runtime.EventMeta{TurnID: card.TurnID}
-	if card.Permission != nil {
-		p := *card.Permission
-		p.Input = ""
-		p.Summary = ""
-		p.Reason = ""
-		card.Permission = &p
+const (
+	// maxStoredText bounds each text field of a pending card kept across a
+	// daemon restart. The live card is never cut; a stored one that is says so.
+	maxStoredText = 4 << 10
+	// maxStoredQueueText bounds a queued message's text in the checkpoint.
+	// The full text went out in its QueueEvent.
+	maxStoredQueueText = 256
+	maxStoredQueue     = 32
+	maxStoredMcp       = 32
+	maxStoredIxs       = 64
+)
+
+// cutText cuts s to at most n bytes on a rune boundary and says how much is gone.
+func cutText(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
+	const markRoom = 40 // "\n[cut: N more bytes]"
+	keep := max(n-markRoom, 0)
+	for keep > 0 && !utf8.RuneStart(s[keep]) {
+		keep--
+	}
+	return s[:keep] + fmt.Sprintf("\n[cut: %d more bytes]", len(s)-keep)
+}
+
+// prefixText cuts s to at most n bytes on a rune boundary.
+func prefixText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// storeCard is the pending card as the checkpoint keeps it. The command text
+// is kept once: Summary repeats Input for commands and file changes, Input
+// repeats the payload for permission requests, and an amendment option's
+// native data repeats its id. loadCard puts all of it back.
+func storeCard(card runtime.InteractionOpenedEvent, payload json.RawMessage) (runtime.InteractionOpenedEvent, storedCardText) {
+	card.EventMeta = runtime.EventMeta{TurnID: card.TurnID}
+	var text storedCardText
+	if card.Permission == nil {
+		return card, text
+	}
+	p := *card.Permission
+	if p.Input != "" && p.Input == string(payload) {
+		text.InputIsPayload = true
+		p.Input = ""
+	}
+	if p.Summary != "" && p.Summary == card.Permission.Input {
+		text.SummaryIsInput = true
+		p.Summary = ""
+	}
+	p.Input = cutText(p.Input, maxStoredText)
+	p.Summary = cutText(p.Summary, maxStoredText)
+	p.Reason = cutText(p.Reason, maxStoredText)
+	if len(p.Options) > 0 {
+		opts := make([]runtime.PermissionOption, len(p.Options))
+		for i, o := range p.Options {
+			if o.ID == string(o.NativeData) {
+				o.NativeData = nil
+			}
+			opts[i] = o
+		}
+		p.Options = opts
+	}
+	card.Permission = &p
+	return card, text
+}
+
+// loadCard undoes storeCard.
+func loadCard(card runtime.InteractionOpenedEvent, text storedCardText, payload json.RawMessage) runtime.InteractionOpenedEvent {
+	if card.Permission == nil {
+		return card
+	}
+	p := *card.Permission
+	if text.InputIsPayload {
+		p.Input = string(payload)
+	}
+	if text.SummaryIsInput {
+		p.Summary = p.Input
+	}
+	if len(p.Options) > 0 {
+		opts := make([]runtime.PermissionOption, len(p.Options))
+		for i, o := range p.Options {
+			stored := bytes.TrimSpace(o.NativeData)
+			if (len(stored) == 0 || bytes.Equal(stored, []byte("null"))) && strings.HasPrefix(o.ID, "{") && json.Valid([]byte(o.ID)) {
+				o.NativeData = json.RawMessage(o.ID)
+			}
+			opts[i] = o
+		}
+		p.Options = opts
+	}
+	card.Permission = &p
 	return card
 }
 
@@ -193,24 +298,47 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 		Effort:         r.effort,
 		QuestionsLive:  r.questionsLive,
 		ExplicitCollab: r.explicitCollab,
+		Granular:       r.granular,
+		Profile:        r.profile,
+		Closing:        r.closing,
+		Forced:         r.forced,
 		PartialB64:     base64.StdEncoding.EncodeToString(r.partial),
 		Exited:         r.exited,
 		CloseReason:    string(r.closeReason),
 		ExitCode:       r.exitCode,
 		ExitErr:        r.exitErr,
 	}
+	if len(r.sandboxes) > 0 {
+		st.Sandboxes = make(map[string]json.RawMessage, len(r.sandboxes))
+		for mode, obj := range r.sandboxes {
+			st.Sandboxes[mode] = obj
+		}
+	}
 	for _, ix := range r.openIxs {
+		card, text := storeCard(ix.card, ix.payload)
 		st.Interactions = append(st.Interactions, storedIx{
 			ID: ix.id, RPCID: string(ix.rpcID), ItemID: ix.itemID, ApprovalID: ix.approvalID,
 			Kind: string(ix.kind), Detail: ix.detail, TurnID: ix.turnID,
 			Payload: append(json.RawMessage(nil), ix.payload...),
-			Card:    slimCard(ix.card),
+			Card:    card,
+			Text:    text,
 		})
+		if len(st.Interactions) >= maxStoredIxs {
+			break
+		}
 	}
 	for _, q := range r.queued {
+		textLen := q.textLen
+		if !q.cut {
+			textLen = len(q.text)
+		}
 		st.Queued = append(st.Queued, storedQueue{
-			ID: q.id, ClientID: q.clientID, Text: q.text, TurnID: q.turnID, Started: q.started,
+			ID: q.id, ClientID: q.clientID, Text: prefixText(q.text, maxStoredQueueText), TextLen: textLen,
+			TurnID: q.turnID, Started: q.started,
 		})
+		if len(st.Queued) >= maxStoredQueue {
+			break
+		}
 	}
 	for id, turnID := range r.openTools {
 		st.Tools = append(st.Tools, storedTool{ID: id, TurnID: turnID})
@@ -226,11 +354,13 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 			break
 		}
 	}
-	if len(st.Interactions) > 64 {
-		st.Interactions = st.Interactions[:64]
-	}
-	if len(st.Queued) > 100 {
-		st.Queued = st.Queued[:100]
+	for _, name := range r.mcpOrder {
+		s := r.mcpStatus[name]
+		s.Error = prefixText(s.Error, 256)
+		st.Mcp = append(st.Mcp, s)
+		if len(st.Mcp) >= maxStoredMcp {
+			break
+		}
 	}
 	blob, _ := json.Marshal(st)
 	return runtime.RunnerState{
@@ -248,9 +378,6 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 }
 
 func (r *runner) handshake(ctx context.Context, req runtime.OpenReq) error {
-	if _, err := canonicalCollab(req.Options.CollaborationMode); err != nil {
-		return err
-	}
 	go r.loop()
 	if _, err := r.call(ctx, "initialize", initializeParams()); err != nil {
 		return fmt.Errorf("codex initialize: %w%s", err, r.stderrSuffix())
@@ -258,52 +385,40 @@ func (r *runner) handshake(ctx context.Context, req runtime.OpenReq) error {
 	if err := r.notify(ctx, "initialized", nil); err != nil {
 		return err
 	}
-	params := map[string]any{
-		"cwd":       req.Cwd,
-		"ephemeral": false,
+	params := map[string]any{}
+	method := "thread/start"
+	if req.ResumeNativeID != "" {
+		method = "thread/resume"
+		params["threadId"] = req.ResumeNativeID
+		params["excludeTurns"] = true
+	} else {
+		params["ephemeral"] = false
+		var roots []string
+		if req.Cwd != "" {
+			roots = append(roots, req.Cwd)
+		}
+		roots = append(roots, req.ExtraReadDirs...)
+		if len(req.ExtraReadDirs) > 0 {
+			params["runtimeWorkspaceRoots"] = roots
+		}
+	}
+	if req.Cwd != "" {
+		params["cwd"] = req.Cwd
 	}
 	if req.Options.Model != "" {
 		params["model"] = req.Options.Model
 	}
-	if req.Options.PermissionMode != "" {
-		params["approvalPolicy"] = req.Options.PermissionMode
+	r.mu.Lock()
+	approval := r.openApprovalLocked(req.Options.PermissionMode)
+	r.mu.Unlock()
+	if approval != nil {
+		params["approvalPolicy"] = approval
 	}
-	if req.Options.SandboxMode != "" {
-		params["sandbox"] = req.Options.SandboxMode
+	if key, val := openSandbox(req.Options.SandboxMode); key != "" {
+		params[key] = val
 	}
 	if req.Options.ServiceTier != "" {
 		params["serviceTier"] = req.Options.ServiceTier
-	}
-	var roots []string
-	if req.Cwd != "" {
-		roots = append(roots, req.Cwd)
-	}
-	roots = append(roots, req.ExtraReadDirs...)
-	if len(roots) > 1 || (len(req.ExtraReadDirs) > 0) {
-		params["runtimeWorkspaceRoots"] = roots
-	}
-	method := "thread/start"
-	if req.ResumeNativeID != "" {
-		method = "thread/resume"
-		params = map[string]any{
-			"threadId":     req.ResumeNativeID,
-			"excludeTurns": true,
-		}
-		if req.Cwd != "" {
-			params["cwd"] = req.Cwd
-		}
-		if req.Options.Model != "" {
-			params["model"] = req.Options.Model
-		}
-		if req.Options.PermissionMode != "" {
-			params["approvalPolicy"] = req.Options.PermissionMode
-		}
-		if req.Options.SandboxMode != "" {
-			params["sandbox"] = req.Options.SandboxMode
-		}
-		if req.Options.ServiceTier != "" {
-			params["serviceTier"] = req.Options.ServiceTier
-		}
 	}
 	raw, err := r.call(ctx, method, params)
 	if err != nil {
@@ -326,6 +441,7 @@ func (r *runner) applyThread(raw json.RawMessage, resumeID string) {
 		ReasoningEffort string          `json:"reasoningEffort"`
 		ApprovalPolicy  json.RawMessage `json:"approvalPolicy"`
 		Sandbox         json.RawMessage `json:"sandbox"`
+		Profile         json.RawMessage `json:"activePermissionProfile"`
 		ServiceTier     string          `json:"serviceTier"`
 	}
 	_ = json.Unmarshal(raw, &body)
@@ -343,16 +459,13 @@ func (r *runner) applyThread(raw json.RawMessage, resumeID string) {
 		r.effort = body.ReasoningEffort
 		r.options.Effort = body.ReasoningEffort
 	}
-	if mode := approvalModeName(body.ApprovalPolicy); mode != "" {
-		r.options.PermissionMode = mode
-	}
-	if mode := asString(body.Sandbox); mode != "" {
-		r.options.SandboxMode = mode
-	}
+	r.noteApprovalLocked(body.ApprovalPolicy)
+	r.noteSandboxLocked(body.Sandbox, body.Profile)
 	if body.ServiceTier != "" {
 		r.options.ServiceTier = body.ServiceTier
 	}
 	r.historyID = id
+	r.permCapsLocked()
 	r.mu.Unlock()
 	r.emit(runtime.SessionBoundEvent{
 		EventMeta: r.meta(""),
@@ -389,17 +502,32 @@ func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 		return r.enqueue(ctx, in)
 	default:
 		r.mu.Lock()
-		busy := r.activeTurn != ""
-		r.mu.Unlock()
-		if busy {
+		if r.activeTurn != "" || r.send != nil {
+			r.mu.Unlock()
 			return nil, runtime.ErrTurnBusy
 		}
-		return r.startTurn(ctx, in)
+		s := &userSend{in: in}
+		r.send = s
+		r.mu.Unlock()
+		res, err := r.startTurn(ctx, in)
+		if err != nil {
+			r.mu.Lock()
+			// Not claimed: nothing announced this turn, so nothing ends it.
+			// If the request did land, its turn/started reads as the agent's own turn.
+			if r.send == s {
+				r.send = nil
+			}
+			r.mu.Unlock()
+		}
+		return res, err
 	}
 }
 
+// startTurn writes turn/start for the in-flight r.send. The read loop claims
+// the turn when the result (or turn/started) arrives, before the result is
+// handed back here, so the runner is busy by the time Send returns.
 func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
-	threadID := r.ref.NativeID
+	threadID := r.Ref().NativeID
 	if threadID == "" {
 		return nil, runtime.ErrSessionClosed
 	}
@@ -437,38 +565,19 @@ func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.
 		clientText = in.Text
 		r.clientByText[in.Text] = in.ClientMsgID
 	}
-	r.announcedUser = true
 	r.mu.Unlock()
 	raw, err := r.call(ctx, "turn/start", params)
 	if err != nil {
-		r.mu.Lock()
-		// The write landed if the read loop already claimed turn/started.
-		// Only that notification, and the later turn/completed, may end the turn.
-		if r.announcedUser {
-			r.announcedUser = false
-			r.userStartID = ""
-		}
 		if clientText != "" {
-			delete(r.clientByText, clientText)
+			r.mu.Lock()
+			if r.clientByText[clientText] == in.ClientMsgID {
+				delete(r.clientByText, clientText)
+			}
+			r.mu.Unlock()
 		}
-		r.mu.Unlock()
 		return nil, err
 	}
-	var body struct {
-		Turn struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		} `json:"turn"`
-	}
-	_ = json.Unmarshal(raw, &body)
 	r.mu.Lock()
-	if body.Turn.ID != "" && (r.userStartID == "" || r.userStartID == body.Turn.ID) {
-		r.userStartID = body.Turn.ID
-	}
-	// turn/started may still be queued behind this result. Steer and
-	// WhenAfterTurn run as soon as Send returns, so the turn is busy now.
-	// noteActiveTurn does nothing if this id already completed.
-	r.noteActiveTurn(body.Turn.ID)
 	if mode := r.explicitCollab; mode == runtime.CollaborationDefault {
 		r.planPending = false
 		r.questionsLive = false
@@ -478,28 +587,18 @@ func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.
 		r.caps.Questions = true
 	}
 	r.mu.Unlock()
-	return &runtime.SendResult{MessageID: body.Turn.ID, Disposition: runtime.DispositionStarted}, nil
+	return &runtime.SendResult{MessageID: turnIDOf(raw), Disposition: runtime.DispositionStarted}, nil
 }
 
-// claimUserTurn marks the in-flight Send as the user's turn. The id is the
-// app-server turn id. A queued or compaction turn is not claimed. Caller does
-// not hold r.mu.
-func (r *runner) claimUserTurn(id string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.announcedUser || id == "" || r.expectCompact {
-		return false
+// turnIDOf reads turn.id from a turn/start result or a turn notification.
+func turnIDOf(raw json.RawMessage) string {
+	var body struct {
+		Turn struct {
+			ID string `json:"id"`
+		} `json:"turn"`
 	}
-	if r.userStartID != "" && r.userStartID != id {
-		return false
-	}
-	if r.userStartID == "" && len(r.queued) > 0 {
-		return false
-	}
-	r.announcedUser = false
-	r.userStartID = id
-	r.noteActiveTurn(id)
-	return true
+	_ = json.Unmarshal(raw, &body)
+	return body.Turn.ID
 }
 
 func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
@@ -550,7 +649,7 @@ func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.Send
 }
 
 func (r *runner) enqueue(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
-	threadID := r.ref.NativeID
+	threadID := r.Ref().NativeID
 	clientID := in.ClientMsgID
 	if clientID == "" {
 		clientID = fmt.Sprintf("q-%d", r.peekRPC())
@@ -591,6 +690,21 @@ func (r *runner) enqueue(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 	return &runtime.SendResult{MessageID: id, Disposition: runtime.DispositionQueued}, nil
 }
 
+// withdrawnText is the text handed back for a withdrawn message. After Attach
+// only a prefix is stored; the client's own copy wins when it fits that prefix.
+func withdrawnText(q queuedMsg, clientText string) string {
+	if !q.cut {
+		if q.text != "" {
+			return q.text
+		}
+		return clientText
+	}
+	if strings.HasPrefix(clientText, q.text) && len(clientText) == q.textLen {
+		return clientText
+	}
+	return q.text
+}
+
 func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
 	switch req.Kind {
 	case runtime.QueueWithdraw:
@@ -598,18 +712,15 @@ func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*
 			return nil, runtime.ErrUnsupported
 		}
 		id := req.MessageID
-		r.mu.Lock()
-		q, ok := r.queued[id]
-		r.mu.Unlock()
-		text := q.text
-		if text == "" {
-			text = req.Text
-		}
 		if id == "" {
 			return nil, runtime.ErrNotFound
 		}
+		r.mu.Lock()
+		q := r.queued[id]
+		r.mu.Unlock()
+		text := withdrawnText(q, req.Text)
 		raw, err := r.call(ctx, "thread/queue/delete", map[string]any{
-			"threadId":           r.ref.NativeID,
+			"threadId":           r.Ref().NativeID,
 			"queuedSubmissionId": id,
 		})
 		if err != nil {
@@ -635,7 +746,6 @@ func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*
 			Text:      text,
 		})
 		r.checkpoint()
-		_ = ok
 		return &runtime.QueueActionResult{WithdrawnText: text}, nil
 	case runtime.QueueClear:
 		return nil, runtime.ErrUnsupported
@@ -670,6 +780,8 @@ func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	return &runtime.InterruptResult{}, nil
 }
 
+// waitTurnEnd waits for turn/completed (or the process exit that settles the
+// turn). A detached holder will not report either, so it stops waiting at once.
 func (r *runner) waitTurnEnd(ctx context.Context, turnID string) bool {
 	timer := time.NewTimer(runtime.DefaultInterruptConfirmTimeout)
 	defer timer.Stop()
@@ -678,6 +790,10 @@ func (r *runner) waitTurnEnd(ctx context.Context, turnID string) bool {
 		if r.activeTurn != turnID || r.exited {
 			r.mu.Unlock()
 			return true
+		}
+		if r.holderDetached {
+			r.mu.Unlock()
+			return false
 		}
 		ch := r.turnWait
 		if ch == nil {
@@ -692,6 +808,27 @@ func (r *runner) waitTurnEnd(ctx context.Context, turnID string) bool {
 		case <-ctx.Done():
 			return false
 		}
+	}
+}
+
+// cancelReply is Codex's own "the user did not answer" for a pending request.
+// Command and file approvals have a cancel decision, a permissions request is
+// answered with an empty grant, a form with the cancel action. A question has
+// no cancel in ToolRequestUserInputResponse, so ok is false.
+//
+// When the contract's Resolution.Cancel reaches this branch, Respond maps it
+// here; ok == false becomes ErrUnsupported (questions) and forms keep their
+// own FormCancel action.
+func cancelReply(ix *openIx) (result any, ok bool) {
+	switch ix.detail {
+	case "form":
+		return map[string]any{"action": "cancel", "content": nil, "_meta": nil}, true
+	case "permissions":
+		return map[string]any{"permissions": map[string]any{}, "scope": "turn"}, true
+	case "question":
+		return nil, false
+	default:
+		return map[string]any{"decision": "cancel"}, true
 	}
 }
 
@@ -722,7 +859,7 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 			return runtime.ErrInvalidOption
 		}
 		if res.Permission.OptionID == "decline" {
-			result = map[string]any{"permissions": map[string]any{}, "scope": "turn"}
+			result, _ = cancelReply(ix)
 			break
 		}
 		scope := "turn"
@@ -763,56 +900,29 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 	return nil
 }
 
-func approvalValue(mode string) (any, error) {
-	switch mode {
-	case "untrusted", "on-request", "never":
-		return mode, nil
-	case "granular":
-		return map[string]any{"granular": map[string]any{
-			"sandbox_approval":    false,
-			"rules":               false,
-			"skill_approval":      false,
-			"request_permissions": false,
-			"mcp_elicitations":    false,
-		}}, nil
-	default:
-		return nil, fmt.Errorf("%w: approval policy %q", runtime.ErrInvalidOption, mode)
-	}
-}
-
-func sandboxPolicyValue(mode string) (any, error) {
-	switch mode {
-	case "read-only":
-		return map[string]any{"type": "readOnly", "networkAccess": false}, nil
-	case "workspace-write":
-		return map[string]any{
-			"type": "workspaceWrite", "writableRoots": []any{},
-			"networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false,
-		}, nil
-	case "danger-full-access":
-		return map[string]any{"type": "dangerFullAccess"}, nil
-	default:
-		return nil, fmt.Errorf("%w: sandbox %q", runtime.ErrInvalidOption, mode)
-	}
-}
-
-func (r *runner) knownModel(ctx context.Context, id string) error {
-	models, err := r.Models(ctx)
-	if err != nil {
-		return err
-	}
+// knownModel resolves a model id or display name to the id Codex takes.
+func (r *runner) knownModel(ctx context.Context, name string) (string, error) {
 	r.mu.Lock()
 	current := r.model
 	r.mu.Unlock()
-	if id == current {
-		return nil
+	if name == current {
+		return name, nil
+	}
+	models, err := r.Models(ctx)
+	if err != nil {
+		return "", err
 	}
 	for _, m := range models {
-		if m.ID == id || m.Label == id {
-			return nil
+		if m.ID == name {
+			return m.ID, nil
 		}
 	}
-	return fmt.Errorf("%w: model %q", runtime.ErrInvalidOption, id)
+	for _, m := range models {
+		if m.Label == name {
+			return m.ID, nil
+		}
+	}
+	return "", fmt.Errorf("%w: model %q", runtime.ErrInvalidOption, name)
 }
 
 func canonicalCollab(mode string) (string, error) {
@@ -838,9 +948,15 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 			return nil, runtime.ErrUnsupported
 		}
 	}
-	params := map[string]any{"threadId": r.ref.NativeID}
-	if opts.Model != "" {
-		params["model"] = opts.Model
+	params := map[string]any{"threadId": r.Ref().NativeID}
+	model := opts.Model
+	if model != "" {
+		id, err := r.knownModel(ctx, model)
+		if err != nil {
+			return nil, err
+		}
+		model = id
+		params["model"] = model
 	}
 	if opts.Effort != "" {
 		params["effort"] = opts.Effort
@@ -848,25 +964,24 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 	if opts.ServiceTier != "" {
 		params["serviceTier"] = opts.ServiceTier
 	}
-	if opts.Model != "" {
-		if err := r.knownModel(ctx, opts.Model); err != nil {
-			return nil, err
-		}
-	}
+	r.mu.Lock()
 	if opts.PermissionMode != "" {
-		policy, err := approvalValue(opts.PermissionMode)
+		policy, err := r.approvalUpdateLocked(opts.PermissionMode)
 		if err != nil {
+			r.mu.Unlock()
 			return nil, err
 		}
 		params["approvalPolicy"] = policy
 	}
 	if opts.SandboxMode != "" {
-		policy, err := sandboxPolicyValue(opts.SandboxMode)
+		key, val, err := r.sandboxUpdateLocked(opts.SandboxMode)
 		if err != nil {
+			r.mu.Unlock()
 			return nil, err
 		}
-		params["sandboxPolicy"] = policy
+		params[key] = val
 	}
+	r.mu.Unlock()
 	if len(params) == 1 {
 		if mode != "" {
 			r.mu.Lock()
@@ -898,9 +1013,9 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 	}
 	r.mu.Lock()
 	if r.settingsRev == seen {
-		if opts.Model != "" {
-			r.model = opts.Model
-			r.options.Model = opts.Model
+		if model != "" {
+			r.model = model
+			r.options.Model = model
 		}
 		if opts.Effort != "" {
 			r.effort = opts.Effort
@@ -917,34 +1032,60 @@ func (r *runner) Reconfigure(ctx context.Context, opts runtime.SessionOptions) (
 		}
 	}
 	applied := r.options
+	caps := r.caps
 	r.mu.Unlock()
-	r.emit(r.metaEvent(""))
+	meta := r.metaEvent("")
+	if mode != "" {
+		meta.Caps = &caps
+	}
+	r.emit(meta)
 	r.checkpoint()
 	return &runtime.ReconfigureResult{Applied: applied, EffectiveNextTurn: true}, nil
 }
 
+// maxListPages bounds paging through a list the server returns in pages.
+const maxListPages = 50
+
 func (r *runner) Models(ctx context.Context) ([]runtime.Model, error) {
-	raw, err := r.call(ctx, "model/list", map[string]any{"limit": 50})
-	if err != nil {
-		return nil, err
+	type modelRow struct {
+		ID          string   `json:"id"`
+		DisplayName string   `json:"displayName"`
+		Description string   `json:"description"`
+		IsDefault   bool     `json:"isDefault"`
+		Modalities  []string `json:"inputModalities"`
+		Efforts     []struct {
+			ReasoningEffort string `json:"reasoningEffort"`
+		} `json:"supportedReasoningEfforts"`
 	}
-	var body struct {
-		Data []struct {
-			ID          string   `json:"id"`
-			DisplayName string   `json:"displayName"`
-			Description string   `json:"description"`
-			IsDefault   bool     `json:"isDefault"`
-			Modalities  []string `json:"inputModalities"`
-			Efforts     []struct {
-				ReasoningEffort string `json:"reasoningEffort"`
-			} `json:"supportedReasoningEfforts"`
-		} `json:"data"`
+	var rows []modelRow
+	cursor := ""
+	for page := 0; page < maxListPages; page++ {
+		params := map[string]any{"limit": 100}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		raw, err := r.call(ctx, "model/list", params)
+		if err != nil {
+			return nil, err
+		}
+		var body struct {
+			Data       []modelRow `json:"data"`
+			NextCursor *string    `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return nil, err
+		}
+		rows = append(rows, body.Data...)
+		if body.NextCursor == nil || *body.NextCursor == "" || *body.NextCursor == cursor {
+			break
+		}
+		cursor = *body.NextCursor
 	}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, err
-	}
-	out := make([]runtime.Model, 0, len(body.Data))
-	for _, m := range body.Data {
+	r.mu.Lock()
+	currentID := r.model
+	r.mu.Unlock()
+	out := make([]runtime.Model, 0, len(rows))
+	for _, m := range rows {
 		eff := make([]string, 0, len(m.Efforts))
 		for _, e := range m.Efforts {
 			if e.ReasoningEffort != "" {
@@ -957,9 +1098,6 @@ func (r *runner) Models(ctx context.Context) ([]runtime.Model, error) {
 				img = true
 			}
 		}
-		r.mu.Lock()
-		currentID := r.model
-		r.mu.Unlock()
 		cur := m.ID == currentID
 		if currentID == "" {
 			cur = m.IsDefault
@@ -1020,7 +1158,7 @@ func (r *runner) Compact(ctx context.Context, _ string) error {
 	r.mu.Lock()
 	r.expectCompact = true
 	r.mu.Unlock()
-	_, err := r.call(ctx, "thread/compact/start", map[string]any{"threadId": r.ref.NativeID})
+	_, err := r.call(ctx, "thread/compact/start", map[string]any{"threadId": r.Ref().NativeID})
 	if err != nil {
 		r.mu.Lock()
 		r.expectCompact = false
@@ -1036,14 +1174,18 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	if !r.caps.RewindConversation {
 		return nil, runtime.ErrUnsupported
 	}
-	if req.Target.TurnID == "" {
+	turnID, err := r.resolveTurn(ctx, req.Target)
+	if err != nil {
+		return nil, err
+	}
+	if turnID == "" {
 		return nil, runtime.ErrNotFound
 	}
 	if _, err := r.call(ctx, "thread/revert", map[string]any{
-		"threadId":     r.ref.NativeID,
-		"beforeTurnId": req.Target.TurnID,
+		"threadId":     r.Ref().NativeID,
+		"beforeTurnId": turnID,
 	}); err != nil {
-		if rewindMissing(err) {
+		if serverMissing(err) {
 			return nil, fmt.Errorf("%w: %v", runtime.ErrNotFound, err)
 		}
 		return nil, err
@@ -1055,11 +1197,83 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	return &runtime.RewindResult{Rewritten: true}, nil
 }
 
+// resolveTurn finds the Codex turn id a TurnRef names. Codex's NativeAnchor is
+// the turn id, so Anchor and TurnID are used as they are. A ref with only a
+// prompt is matched against the thread's turns: the Skip-th newest turn whose
+// first user message is that prompt. An empty ref is "" (the latest state).
+func (r *runner) resolveTurn(ctx context.Context, at runtime.TurnRef) (string, error) {
+	if at.Anchor != "" {
+		return at.Anchor, nil
+	}
+	if at.TurnID != "" {
+		return at.TurnID, nil
+	}
+	want := strings.TrimSpace(at.Prompt)
+	if want == "" {
+		if at.Skip != 0 {
+			return "", fmt.Errorf("%w: turn ref has a skip count but no prompt", runtime.ErrNotFound)
+		}
+		return "", nil
+	}
+	var matches []string
+	cursor := ""
+	for page := 0; page < maxListPages; page++ {
+		params := map[string]any{
+			"threadId":      r.Ref().NativeID,
+			"itemsView":     "summary",
+			"sortDirection": "asc",
+			"limit":         50,
+		}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		raw, err := r.call(ctx, "thread/turns/list", params)
+		if err != nil {
+			return "", err
+		}
+		var body struct {
+			Data []struct {
+				ID    string            `json:"id"`
+				Items []json.RawMessage `json:"items"`
+			} `json:"data"`
+			NextCursor *string `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return "", err
+		}
+		for _, turn := range body.Data {
+			if prompt, ok := firstPrompt(turn.Items); ok && strings.TrimSpace(prompt) == want {
+				matches = append(matches, turn.ID)
+			}
+		}
+		if body.NextCursor == nil || *body.NextCursor == "" || *body.NextCursor == cursor {
+			break
+		}
+		cursor = *body.NextCursor
+	}
+	idx := len(matches) - 1 - int(at.Skip)
+	if idx < 0 {
+		return "", fmt.Errorf("%w: no turn with that prompt (skip %d)", runtime.ErrNotFound, at.Skip)
+	}
+	return matches[idx], nil
+}
+
+// firstPrompt is the text of a turn's first user message.
+func firstPrompt(items []json.RawMessage) (string, bool) {
+	for _, raw := range items {
+		item, ok := parseItem(raw)
+		if ok && item.Type == "userMessage" {
+			return userText(item.Content), true
+		}
+	}
+	return "", false
+}
+
 func (r *runner) replayTurns(ctx context.Context) error {
 	var cursor string
-	for page := 0; page < 20; page++ {
+	for page := 0; page < maxListPages; page++ {
 		params := map[string]any{
-			"threadId":      r.ref.NativeID,
+			"threadId":      r.Ref().NativeID,
 			"itemsView":     "full",
 			"sortDirection": "asc",
 			"limit":         50,
@@ -1111,32 +1325,46 @@ func (r *runner) applyCollabLocked(mode string) {
 	}
 }
 
-func rewindMissing(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "not found") || strings.Contains(msg, "unknown turn")
-}
+// maxForkKids bounds the forks whose stray notifications are kept off the
+// parent's timeline.
+const maxForkKids = 16
 
 func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
-	if at.Anchor != "" && at.TurnID == "" {
+	latest := at == (runtime.TurnRef{})
+	if latest && !r.caps.Fork {
 		return runtime.SessionRef{}, runtime.ErrUnsupported
 	}
-	if at.TurnID != "" && !r.caps.ForkFromTurn {
+	if !latest && !r.caps.ForkFromTurn {
 		return runtime.SessionRef{}, runtime.ErrUnsupported
 	}
-	if at.TurnID == "" && !r.caps.Fork {
-		return runtime.SessionRef{}, runtime.ErrUnsupported
+	params := map[string]any{
+		"threadId": r.Ref().NativeID,
+		// The new thread is opened separately; its turns are not needed here.
+		"excludeTurns": true,
+		// A goal carried into the fork must not start a turn in this process.
+		"deferGoalContinuation": true,
 	}
-	params := map[string]any{"threadId": r.ref.NativeID}
-	if at.TurnID != "" {
+	if !latest {
+		turnID, err := r.resolveTurn(ctx, at)
+		if err != nil {
+			return runtime.SessionRef{}, err
+		}
 		// lastTurnId forks through that turn, inclusive.
-		params["lastTurnId"] = at.TurnID
+		params["lastTurnId"] = turnID
 	}
+	// The fork is loaded into this app-server and announces itself (MCP
+	// startup) before thread/fork returns. Those notifications are not ours.
+	r.mu.Lock()
+	r.forking++
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.forking--
+		r.mu.Unlock()
+	}()
 	raw, err := r.call(ctx, "thread/fork", params)
 	if err != nil {
-		if rewindMissing(err) {
+		if serverMissing(err) {
 			return runtime.SessionRef{}, fmt.Errorf("%w: %v", runtime.ErrNotFound, err)
 		}
 		return runtime.SessionRef{}, err
@@ -1147,14 +1375,27 @@ func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 		} `json:"thread"`
 	}
 	_ = json.Unmarshal(raw, &body)
-	if body.Thread.ID == "" {
+	child := body.Thread.ID
+	if child == "" {
 		return runtime.SessionRef{}, fmt.Errorf("codex thread/fork: missing thread id")
 	}
-	// Drop the child from this process so its events stay out of the parent.
-	if _, err := r.call(ctx, "thread/unsubscribe", map[string]any{"threadId": body.Thread.ID}); err != nil {
-		return runtime.SessionRef{}, err
+	r.mu.Lock()
+	if len(r.forkKids) >= maxForkKids {
+		r.forkKids = map[string]struct{}{}
 	}
-	return runtime.SessionRef{Agent: runtime.KindCodex, NativeID: body.Thread.ID}, nil
+	r.forkKids[child] = struct{}{}
+	r.mu.Unlock()
+	ref := runtime.SessionRef{Agent: runtime.KindCodex, NativeID: child}
+	// Drop the fork from this process so its events stay out of the parent.
+	// The fork exists either way; its id must reach the caller.
+	if _, err := r.call(ctx, "thread/unsubscribe", map[string]any{"threadId": child}); err != nil {
+		r.emit(runtime.NoticeEvent{
+			EventMeta:  r.meta(""),
+			NoticeKind: "warning",
+			Text:       fmt.Sprintf("fork %s stays loaded in this Codex process: thread/unsubscribe failed: %v", child, err),
+		})
+	}
+	return ref, nil
 }
 
 func (r *runner) SideQuestion(context.Context, runtime.SideQuestionReq) (*runtime.SideQuestionResult, error) {
@@ -1181,7 +1422,7 @@ func (r *runner) CanIdleRelease() (bool, string) {
 	if r.exited {
 		return false, "process exited"
 	}
-	if r.activeTurn != "" {
+	if r.activeTurn != "" || r.send != nil {
 		return false, "turn in progress"
 	}
 	if len(r.openIxs) > 0 {
@@ -1195,18 +1436,39 @@ func (r *runner) CanIdleRelease() (bool, string) {
 	return true, ""
 }
 
+// Close stops the app-server. The exit that follows is reported as asked for:
+// CloseKilled after a forced close, CloseNormal after a graceful one, and a
+// turn still running reads as interrupted, not failed. The intent is in the
+// checkpoint, so an exit read after a daemon restart is classified the same way.
 func (r *runner) Close(ctx context.Context, force bool) error {
+	r.mu.Lock()
+	prevClosing, prevForced := r.closing, r.forced
+	r.closing = true
 	if force {
-		return r.tr.Terminate(ctx, true)
+		r.forced = true
 	}
-	_ = r.tr.CloseStdin()
-	return r.tr.Terminate(ctx, false)
+	r.mu.Unlock()
+	var err error
+	if force {
+		err = r.tr.Terminate(ctx, true)
+	} else {
+		_ = r.tr.CloseStdin()
+		err = r.tr.Terminate(ctx, false)
+	}
+	if err != nil {
+		r.mu.Lock()
+		r.closing, r.forced = prevClosing, prevForced
+		r.mu.Unlock()
+		return err
+	}
+	r.checkpoint()
+	return nil
 }
 
 func (r *runner) userInput(ctx context.Context, in runtime.TurnInput) ([]any, error) {
 	items := []any{map[string]any{"type": "text", "text": in.Text, "text_elements": []any{}}}
 	for _, a := range in.Attachments {
-		path, err := materializeImage(r.host, r.ref.SessionID(), a)
+		path, err := materializeImage(r.host, r.Ref().SessionID(), a)
 		if err != nil {
 			return nil, err
 		}

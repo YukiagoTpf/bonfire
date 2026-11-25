@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -113,11 +114,15 @@ type listedThread struct {
 	UpdatedAt float64 `json:"updatedAt"`
 }
 
+// passiveTimeout bounds a passive listing whose caller set no deadline, so a
+// short app-server that never answers cannot hold ListSessions or ReadHistory.
+var passiveTimeout = 20 * time.Second
+
 func passiveCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	if _, ok := ctx.Deadline(); ok {
 		return ctx, func() {}
 	}
-	return context.WithTimeout(ctx, 20*time.Second)
+	return context.WithTimeout(ctx, passiveTimeout)
 }
 
 func listSessionsExec(ctx context.Context, host runtime.Host, filter runtime.SessionFilter) ([]runtime.NativeSession, error) {
@@ -186,7 +191,109 @@ func listSessionsExec(ctx context.Context, host runtime.Host, filter runtime.Ses
 	return out, nil
 }
 
+// History cursors. app-server's page cursor is opaque and only continues a
+// listing that has more pages; after the last page it gives none. So the
+// adapter's cursor says which kind it holds:
+//
+//	"page:<server cursor>"  continue that listing;
+//	"after:<turn id>"       the turns after that one, which were not there yet.
+//
+// "after:" is read by listing from the start and skipping through that turn.
+// If the turn is gone (thread/revert), the batch starts over with Reset set.
+// A turn still running is not read: the cursor stops before it, so its items
+// come whole once it has finished.
+const (
+	cursorPage  = "page:"
+	cursorAfter = "after:"
+	// maxHistoryPages bounds the pages scanned for an "after:" turn.
+	maxHistoryPages = 400
+)
+
+type historyTurn struct {
+	ID     string            `json:"id"`
+	Status string            `json:"status"`
+	Items  []json.RawMessage `json:"items"`
+}
+
+// historyReader pages one thread's turns from a short app-server.
+//
+// thread/turns/list reads a persisted thread without loading it, so it needs
+// no writer lock: the thread may be open in the user's terminal (the catch-up
+// case) or in a Bonfire runner, and reading it does not lock either out.
+// Only when the server says the thread is not loaded does the reader resume
+// it first. A thread another process is writing then reads as
+// ErrSessionInUse, and one with no rollout yet as empty.
+type historyReader struct {
+	c        *appExec
+	threadID string
+	resumed  bool
+	empty    bool
+}
+
+func (h *historyReader) page(ctx context.Context, cursor string) ([]historyTurn, string, error) {
+	if h.empty {
+		return nil, "", nil
+	}
+	turns, next, err := listTurnsPage(ctx, h.c, h.threadID, cursor)
+	if err == nil || h.resumed || !serverSays(err, "thread not loaded: ") {
+		return turns, next, err
+	}
+	h.resumed = true
+	if _, err := h.c.call(ctx, "thread/resume", map[string]any{
+		"threadId":     h.threadID,
+		"excludeTurns": true,
+	}); err != nil {
+		switch {
+		case serverSays(err, "no rollout found for thread id "):
+			h.empty = true
+			return nil, "", nil
+		case serverSaysContains(err, "already has an active writer"):
+			return nil, "", fmt.Errorf("%w: %v", runtime.ErrSessionInUse, err)
+		}
+		return nil, "", err
+	}
+	return listTurnsPage(ctx, h.c, h.threadID, cursor)
+}
+
+func listTurnsPage(ctx context.Context, c *appExec, threadID, cursor string) ([]historyTurn, string, error) {
+	params := map[string]any{
+		"threadId":      threadID,
+		"itemsView":     "full",
+		"sortDirection": "asc",
+		"limit":         50,
+	}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
+	raw, err := c.call(ctx, "thread/turns/list", params)
+	if err != nil {
+		return nil, "", err
+	}
+	var body struct {
+		Data       []historyTurn `json:"data"`
+		NextCursor *string       `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if body.NextCursor != nil {
+		next = *body.NextCursor
+	}
+	return body.Data, next, nil
+}
+
 func readHistoryExec(ctx context.Context, host runtime.Host, threadID, afterCursor string) (*runtime.HistoryBatch, error) {
+	var serverCursor, anchor string
+	switch {
+	case afterCursor == "":
+	case strings.HasPrefix(afterCursor, cursorPage) && len(afterCursor) > len(cursorPage):
+		serverCursor = strings.TrimPrefix(afterCursor, cursorPage)
+	case strings.HasPrefix(afterCursor, cursorAfter) && len(afterCursor) > len(cursorAfter):
+		anchor = strings.TrimPrefix(afterCursor, cursorAfter)
+	default:
+		return nil, fmt.Errorf("%w: codex history cursor %q", runtime.ErrInvalidOption, afterCursor)
+	}
 	ctx, cancel := passiveCtx(ctx)
 	defer cancel()
 	c, err := openAppServer(ctx, host)
@@ -194,49 +301,73 @@ func readHistoryExec(ctx context.Context, host runtime.Host, threadID, afterCurs
 		return nil, err
 	}
 	defer c.Close()
-	if _, err := c.call(ctx, "thread/resume", map[string]any{
-		"threadId":     threadID,
-		"excludeTurns": true,
-	}); err != nil {
-		return nil, err
+	h := &historyReader{c: c, threadID: threadID}
+	now := host.Now()
+	if anchor == "" {
+		turns, next, err := h.page(ctx, serverCursor)
+		if err != nil {
+			return nil, err
+		}
+		return historyBatch(threadID, turns, next, afterCursor, now), nil
 	}
-	params := map[string]any{
-		"threadId":      threadID,
-		"itemsView":     "full",
-		"sortDirection": "asc",
-		"limit":         50,
+	cursor := ""
+	for page := 0; page < maxHistoryPages; page++ {
+		turns, next, err := h.page(ctx, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for i, turn := range turns {
+			if turn.ID != anchor {
+				continue
+			}
+			rest := turns[i+1:]
+			if len(rest) == 0 && next != "" && next != cursor {
+				// The turn closed its page: what follows is the next page.
+				if rest, next, err = h.page(ctx, next); err != nil {
+					return nil, err
+				}
+			}
+			return historyBatch(threadID, rest, next, afterCursor, now), nil
+		}
+		if next == "" || next == cursor {
+			break
+		}
+		cursor = next
 	}
-	if afterCursor != "" {
-		params["cursor"] = afterCursor
-	}
-	raw, err := c.call(ctx, "thread/turns/list", params)
+	// The turn is gone: the history was rewritten. Read it again from the start.
+	turns, next, err := h.page(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	var body struct {
-		Data []struct {
-			ID    string            `json:"id"`
-			Items []json.RawMessage `json:"items"`
-		} `json:"data"`
-		NextCursor *string `json:"nextCursor"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, err
-	}
-	now := host.Now()
-	var events []runtime.Event
-	for _, turn := range body.Data {
-		events = append(events, historyEvents(turn.ID, turn.Items, now)...)
-	}
-	batch := &runtime.HistoryBatch{HistoryID: threadID, Events: events}
-	if body.NextCursor != nil && *body.NextCursor != "" {
-		batch.Cursor = *body.NextCursor
-	} else if n := len(body.Data); n > 0 {
-		batch.Cursor = body.Data[n-1].ID
-	} else {
-		batch.Cursor = afterCursor
-	}
+	batch := historyBatch(threadID, turns, next, "", now)
+	batch.Reset = true
 	return batch, nil
+}
+
+// historyBatch turns one page into a batch. Turns are read up to the first one
+// still running; the cursor then points just past the last turn read.
+// prev is the cursor this page was read from, kept when nothing new was read.
+func historyBatch(threadID string, turns []historyTurn, next, prev string, at time.Time) *runtime.HistoryBatch {
+	batch := &runtime.HistoryBatch{HistoryID: threadID}
+	last := ""
+	running := false
+	for _, turn := range turns {
+		if turn.Status == "inProgress" {
+			running = true
+			break
+		}
+		batch.Events = append(batch.Events, historyEvents(turn.ID, turn.Items, at)...)
+		last = turn.ID
+	}
+	switch {
+	case !running && next != "":
+		batch.Cursor = cursorPage + next
+	case last != "":
+		batch.Cursor = cursorAfter + last
+	default:
+		batch.Cursor = prev
+	}
+	return batch
 }
 
 func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runtime.Event {
@@ -302,8 +433,8 @@ func historyToolEvents(meta runtime.EventMeta, item threadItem) []runtime.Event 
 			ToolUseID:    item.ID,
 			ToolName:     name,
 			ToolKind:     kind,
-			Summary:      firstNonEmpty(item.Command, item.Query, path),
-			InputJSON:    item.Command,
+			Summary:      toolSummary(item, path),
+			InputJSON:    toolInput(item),
 			FilePath:     path,
 			LinesAdded:   added,
 			LinesRemoved: removed,
@@ -312,7 +443,7 @@ func historyToolEvents(meta runtime.EventMeta, item threadItem) []runtime.Event 
 		runtime.ToolCompletedEvent{
 			EventMeta:    meta,
 			ToolUseID:    item.ID,
-			Output:       item.AggregatedOutput,
+			Output:       toolOutput(item),
 			IsError:      isErr,
 			ExitCode:     item.ExitCode,
 			FilePath:     path,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -484,6 +485,7 @@ func TestPitfalls(t *testing.T) {
 	t.Run("turn completed items are not the transcript", func(t *testing.T) {
 		ctx := context.Background()
 		_, r, _, transport := openScript(t, ctx, nil)
+		transport.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-z","status":"inProgress"}}}`)
 		transport.PushStdoutLine(`{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-z","status":"completed","error":null,"items":[{"type":"agentMessage","id":"hidden","text":"SHOULD NOT APPEAR"}]}}}`)
 		waitEvent(t, r, func(ev runtime.Event) bool {
 			if msg, ok := ev.(runtime.MessageEvent); ok && strings.Contains(msg.Text, "SHOULD NOT APPEAR") {
@@ -515,7 +517,9 @@ func TestPitfalls(t *testing.T) {
 			t.Fatalf("permission reconfigure: %v", err)
 		}
 		joined := strings.Join(tr.WriteLines(), "\n")
-		if !strings.Contains(joined, `"approvalPolicy":"never"`) || !strings.Contains(joined, "sandboxPolicy") {
+		// The session never reported a read-only policy, so the mode is selected
+		// by Codex's built-in profile and filled from the user's config.
+		if !strings.Contains(joined, `"approvalPolicy":"never"`) || !strings.Contains(joined, `"permissions":":read-only"`) || strings.Contains(joined, "sandboxPolicy") {
 			t.Fatalf("settings write = %s", joined)
 		}
 		tr.ResetWrites()
@@ -677,10 +681,61 @@ func scenario(t *testing.T, name, holder string) runtimetest.Scenario {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tr := runtimetest.NewReplayTransport(entries...)
+	echoIDs(tr, entries)
 	return runtimetest.Scenario{
 		HolderID:  holder,
-		Transport: runtimetest.NewReplayTransport(entries...),
+		Transport: tr,
 	}
+}
+
+// echoIDs answers a request whose id differs from the recording's with a copy
+// of the recorded result under the id actually sent. The adapter never hands
+// an id out twice, even after a failed write, so a retried request carries a
+// later id than the recording did; the recorded result under the old id then
+// reaches the adapter as a late reply to nothing, and is ignored.
+func echoIDs(tr *runtimetest.ReplayTransport, entries []runtimetest.RecordingEntry) {
+	type msg struct {
+		ID     *int   `json:"id"`
+		Method string `json:"method"`
+	}
+	var order []int
+	results := map[int]string{}
+	for _, e := range entries {
+		var m msg
+		if json.Unmarshal([]byte(e.Line), &m) != nil || m.ID == nil {
+			continue
+		}
+		switch {
+		case e.Dir == "out" && m.Method != "":
+			order = append(order, *m.ID)
+		case e.Dir == "in" && m.Method == "":
+			if _, ok := results[*m.ID]; !ok {
+				results[*m.ID] = e.Line
+			}
+		}
+	}
+	var mu sync.Mutex
+	next := 0
+	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+		var m msg
+		if json.Unmarshal(p, &m) != nil || m.ID == nil || m.Method == "" {
+			return
+		}
+		mu.Lock()
+		if next >= len(order) {
+			mu.Unlock()
+			return
+		}
+		want := order[next]
+		next++
+		mu.Unlock()
+		line, ok := results[want]
+		if *m.ID == want || !ok {
+			return
+		}
+		tr.PushStdoutLine(strings.Replace(line, `"id":`+itoa(want), `"id":`+itoa(*m.ID), 1))
+	})
 }
 
 func pushAfterOpen(t *testing.T, name, holder, method string) runtimetest.Scenario {

@@ -3,7 +3,9 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 )
 
 // noiseMethods are high-volume app-server notifications that are not conversation.
@@ -69,6 +71,29 @@ func marshalLine(v any) ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
+}
+
+// serverMissing reports whether app-server said the thread or turn does not
+// exist. 0.172 answers those (code -32600) with a message that starts
+// "turn not found: <id>", "thread not found: <id>" or
+// "no rollout found for thread id <id>". Other failures, including other
+// messages that merely contain "not found", are not.
+func serverMissing(err error) bool {
+	return serverSays(err, "turn not found: ") || serverSays(err, "thread not found: ") || serverSays(err, "no rollout found for thread id ")
+}
+
+// serverSays reports whether err is a JSON-RPC error from app-server whose
+// message starts with prefix.
+func serverSays(err error, prefix string) bool {
+	var e *rpcError
+	return errors.As(err, &e) && e != nil && strings.HasPrefix(e.Message, prefix)
+}
+
+// serverSaysContains reports whether err is a JSON-RPC error from app-server
+// whose message contains part ("thread <id> already has an active writer").
+func serverSaysContains(err error, part string) bool {
+	var e *rpcError
+	return errors.As(err, &e) && e != nil && strings.Contains(e.Message, part)
 }
 
 func idKey(id json.RawMessage) string {

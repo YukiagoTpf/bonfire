@@ -515,3 +515,125 @@ func TestLongPartialLineCheckpointsStayBounded(t *testing.T) {
 		t.Fatalf("the long answer arrived %d times after Attach, want once", n)
 	}
 }
+
+// bashEntry is a bash execution Pi recorded: a message entry written without any
+// event.
+func bashEntry(id, parent string) string {
+	return fmt.Sprintf(`{"type":"message","id":%q,"parentId":%q,"timestamp":"2026-11-24T12:00:02.000Z","message":{"role":"bashExecution","command":"ls","output":"a.txt","exitCode":0,"timestamp":1795518445900}}`, id, parent)
+}
+
+// A bash execution's entry has no event, so the held count never includes it:
+// anchorFrom leaves it out of its own count, or the cursor lands inside the next
+// turn (here the next turn's prompt would be cut into this one).
+func TestAnchorFromIgnoresBashEntries(t *testing.T) {
+	entries := rawEntries(t,
+		userEntry("u1", "", "one"), asstEntry("a1", "u1", "ok", "stop"),
+		// The next turn, already written (two held message_end lines), and a bash
+		// run Pi flushed at its end.
+		userEntry("u2", "a1", "two"), asstEntry("a2", "u2", "ok", "stop"), bashEntry("b1", "a2"),
+	)
+	if anchor, next, ok := anchorFrom(entries, "b1", "", false, 1, 2); anchor != "u1" || next != "a1" || !ok {
+		t.Fatalf("anchorFrom = %q, %q, %v; want u1, a1", anchor, next, ok)
+	}
+	// A bash run inside the turn stays in it.
+	inTurn := rawEntries(t, userEntry("u1", "", "one"), bashEntry("b1", "u1"), asstEntry("a1", "b1", "ok", "stop"), userEntry("u2", "a1", "two"))
+	if anchor, next, ok := anchorFrom(inTurn, "u2", "", false, 1, 1); anchor != "u1" || next != "a1" || !ok {
+		t.Fatalf("anchorFrom = %q, %q, %v; want u1, a1", anchor, next, ok)
+	}
+}
+
+// setAnchorWait shortens the lookup timeout of a live runner.
+func setAnchorWait(r runtime.Runner, d time.Duration) {
+	pr := r.(*Runner)
+	pr.mu.Lock()
+	pr.anchorWait = d
+	pr.mu.Unlock()
+}
+
+// A lookup Pi never answers ends the turn without an anchor after the timeout,
+// and the session is usable again. While it waits, the checkpoint names the
+// settling turn as the active one.
+func TestUnansweredLookupTimesOut(t *testing.T) {
+	file := newSessionFile(t)
+	r, _ := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		return cmd["type"] == cmdGetEntries // never answered
+	})
+	setAnchorWait(r, 300*time.Millisecond)
+	if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	started := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok }).(runtime.TurnStartedEvent)
+	cp := waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		c, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			return false
+		}
+		var st adapterState
+		_ = json.Unmarshal(c.State.AdapterState, &st)
+		return st.Settling != nil
+	}).(runtime.CheckpointEvent)
+	if cp.State.ActiveTurnID != started.TurnID {
+		t.Fatalf("settling checkpoint ActiveTurnID = %q, want the settling turn %q", cp.State.ActiveTurnID, started.TurnID)
+	}
+	if ok, _ := r.CanIdleRelease(); ok {
+		t.Fatal("CanIdleRelease while the turn settles")
+	}
+	ended := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok }).(runtime.TurnEndedEvent)
+	if ended.TurnID != started.TurnID || ended.NativeAnchor != "" {
+		t.Fatalf("ended %+v, want the turn without an anchor", ended)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.CheckpointEvent); return ok })
+	if ok, why := r.CanIdleRelease(); !ok {
+		t.Fatalf("CanIdleRelease = false (%s) after the timeout", why)
+	}
+	var st adapterState
+	_ = json.Unmarshal(r.State().AdapterState, &st)
+	if st.CursorOK {
+		t.Fatalf("cursor %q still trusted after a lookup that timed out", st.Cursor)
+	}
+}
+
+// A lookup timing out while the holder detaches never emits after
+// SessionClosed: the close is the last event.
+func TestLookupTimeoutNeverFollowsSessionClosed(t *testing.T) {
+	for i := 0; i < 30; i++ {
+		file := newSessionFile(t)
+		r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+			return cmd["type"] == cmdGetEntries
+		})
+		setAnchorWait(r, 15*time.Millisecond)
+		if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "go"}); err != nil {
+			t.Fatal(err)
+		}
+		var evs []runtime.Event
+		evs = append(evs, collectUntil(t, r.Events(), func(ev runtime.Event) bool {
+			c, ok := ev.(runtime.CheckpointEvent)
+			if !ok {
+				return false
+			}
+			var st adapterState
+			_ = json.Unmarshal(c.State.AdapterState, &st)
+			return st.Settling != nil
+		})...)
+		time.Sleep(time.Duration(10+i%10) * time.Millisecond)
+		if err := tr.Detach(); err != nil {
+			t.Fatal(err)
+		}
+		timeout := time.After(5 * time.Second)
+	drain:
+		for {
+			select {
+			case ev, ok := <-r.Events():
+				if !ok {
+					break drain
+				}
+				evs = append(evs, ev)
+			case <-timeout:
+				t.Fatal("events never closed after Detach")
+			}
+		}
+		if _, ok := evs[len(evs)-1].(runtime.SessionClosedEvent); !ok {
+			t.Fatalf("round %d: last event %T, want SessionClosedEvent", i, evs[len(evs)-1])
+		}
+	}
+}

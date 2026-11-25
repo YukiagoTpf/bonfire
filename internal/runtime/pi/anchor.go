@@ -209,7 +209,10 @@ func (r *Runner) lookupAnchorLocked() {
 // writeLookup writes one lookup and gives it up after anchorTimeout, ending the
 // turn without an anchor if it is still the lookup in flight.
 func (r *Runner) writeLookup(id string, clear, payload []byte, done chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), anchorTimeout)
+	r.mu.Lock()
+	wait := r.anchorWait
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	// A failed write is usually the holder detaching (a daemon restart): the turn
 	// then stays unsettled in the checkpoint and the attached runner asks again.
@@ -314,7 +317,9 @@ func (r *Runner) anchorAnswered(resp responseMsg) {
 
 // heldMessages counts the session entries the held lines report: every message
 // Pi persisted (message_end of a user, assistant, tool result, custom or system
-// message) and every message entry it appended without message events.
+// message) and every message entry it announced with entry_appended. Pi writes a
+// bash execution's entry with no event at all, so anchorFrom leaves those out of
+// its count too.
 func heldMessages(held [][]byte) int {
 	n := 0
 	for _, line := range held {
@@ -460,11 +465,12 @@ func anchorFrom(entries []sessionEntry, leaf, since string, full bool, k, m int)
 	}
 	// What came after the turn: the last m message entries. Whatever decides the
 	// anchor, the next cursor stops before them, or the next turn walks from its
-	// own leaf and misses its first entries.
+	// own leaf and misses its first entries. Only entries Pi reports count, as in
+	// heldMessages: a bash execution's entry is written without any event.
 	end := len(chain)
 	var msgs []int
 	for i, e := range chain {
-		if e.Type == "message" || e.Type == "custom_message" {
+		if (e.Type == "message" && !isEntryRole(e, "bashExecution")) || e.Type == "custom_message" {
 			msgs = append(msgs, i)
 		}
 	}

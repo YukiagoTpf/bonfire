@@ -294,6 +294,7 @@ type Runner struct {
 	settling      *settlingTurn
 	held          [][]byte
 	turnEnds      []turnBound
+	anchorWait    time.Duration // anchorTimeout; shorter in tests
 	openTools     map[string]bool
 	itemSeq       int
 	asstSeq       int
@@ -328,6 +329,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		openTools:    map[string]bool{},
 		cmdPrefix:    "bonfire-",
 		itemPrefix:   itemPrefixFor(holderID, req.ResumeNativeID),
+		anchorWait:   anchorTimeout,
 	}
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
@@ -354,6 +356,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		lastSeq:      state.LastSeq,
 		skipThrough:  state.LastSeq,
 		cmdPrefix:    "bonfire-" + attachNonce() + "-",
+		anchorWait:   anchorTimeout,
 	}
 	if len(state.AdapterState) == 0 {
 		return nil, fmt.Errorf("pi: attach without adapter state: %w", runtime.ErrSessionClosed)
@@ -582,8 +585,12 @@ func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 		}
 	}
 	activeTurn := ""
-	if r.turn != nil {
+	switch {
+	case r.turn != nil:
 		activeTurn = r.turn.ID
+	case r.settling != nil:
+		// Settled by Pi, but its TurnEnded still waits for the anchor.
+		activeTurn = r.settling.Turn.ID
 	}
 	raw, _ := json.Marshal(st)
 	return runtime.RunnerState{
@@ -602,6 +609,11 @@ func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 func (r *Runner) readLoop() {
 	defer close(r.readDone)
 	defer r.closeOne.Do(func() {
+		// Under frameMu, like a frame: a lookup giving up at this moment either
+		// ends its turn before SessionClosed or finds the runner closed, never
+		// emits after it.
+		r.frameMu.Lock()
+		defer r.frameMu.Unlock()
 		r.mu.Lock()
 		sawExit := r.sawExit
 		r.mu.Unlock()

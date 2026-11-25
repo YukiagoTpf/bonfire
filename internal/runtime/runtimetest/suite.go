@@ -663,9 +663,29 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				if cl := closedEvs[len(closedEvs)-1].(runtime.InteractionClosedEvent); cl.Reason != runtime.IxCancelled {
 					t.Errorf("cancelled card closed with %q, want %q", cl.Reason, runtime.IxCancelled)
 				}
-				// Cancel with an answer is never valid.
-				if err := (runtime.Resolution{Kind: isc.Kind, Cancel: true, Answers: []runtime.QuestionAnswer{{QuestionID: "q"}}}).CheckCancel(); !errors.Is(err, runtime.ErrInvalidOption) {
-					t.Errorf("CheckCancel(Cancel+Answers) = %v, want ErrInvalidOption", err)
+			})
+			// Every adapter, declared Cancel handling or not: Cancel together with an
+			// answer is ErrInvalidOption from Respond itself, nothing is written, and the
+			// card stays open.
+			t.Run(string(isc.Kind)+"/"+isc.Name+"/cancel_with_answer", func(t *testing.T) {
+				_, _, tr, r := cfg.openScenario(t, ctx, isc.Build(t, "holder-delta"))
+				evs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.InteractionOpenedEvent)
+					return ok
+				})
+				opened := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+				tr.ResetWrites()
+				bad := isc.Resolution(opened)
+				bad.Cancel = true
+				bad.Answers = append(bad.Answers, runtime.QuestionAnswer{QuestionID: "q", Text: "an answer"})
+				if err := r.Respond(ctx, opened.ID, bad); !errors.Is(err, runtime.ErrInvalidOption) {
+					t.Fatalf("Respond(Cancel+Answers) = %v, want ErrInvalidOption", err)
+				}
+				if writes := tr.WriteLines(); len(writes) != 0 {
+					t.Fatalf("Respond(Cancel+Answers) was refused but wrote %v", writes)
+				}
+				if err := r.Respond(ctx, opened.ID, isc.Resolution(opened)); err != nil {
+					t.Fatalf("Respond after a refused Cancel+Answers: %v (the card must stay open)", err)
 				}
 			})
 		}

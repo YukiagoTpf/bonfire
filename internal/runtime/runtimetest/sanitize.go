@@ -227,13 +227,14 @@ const maxScanVariants = 64
 // complete is false when more than maxScanVariants forms exist; the returned
 // forms are then only the first ones.
 func normalizedScanVariants(line string) (variants []string, complete bool) {
+	decoders := []func(string) string{unescapeJSONPathSlashes, decodePercentLenient}
 	variants = []string{line}
 	seen := map[string]bool{line: true}
 	frontier := []string{line}
 	for round := 0; round < maxNormalizeRounds && len(frontier) > 0; round++ {
 		var next []string
 		for _, v := range frontier {
-			for _, decode := range []func(string) string{unescapeJSONPathSlashes, decodePercentLenient} {
+			for _, decode := range decoders {
 				w := decode(v)
 				if w == "" || seen[w] {
 					continue
@@ -247,6 +248,14 @@ func normalizedScanVariants(line string) (variants []string, complete bool) {
 			}
 		}
 		frontier = next
+	}
+	// Out of rounds with forms that still decode further: those were never checked.
+	for _, v := range frontier {
+		for _, decode := range decoders {
+			if w := decode(v); w != "" && !seen[w] {
+				return variants, false
+			}
+		}
 	}
 	return variants, true
 }
@@ -274,7 +283,7 @@ func ScanBytes(name string, data []byte) []Finding {
 				File:    name,
 				Line:    lineNo,
 				Rule:    "undecidable",
-				Snippet: fmt.Sprintf("more than %d decoded forms; cannot check this line", maxScanVariants),
+				Snippet: fmt.Sprintf("more than %d decoded forms or %d decoding rounds; cannot check this line", maxScanVariants, maxNormalizeRounds),
 			})
 		}
 		seen := map[string]bool{}
@@ -320,6 +329,16 @@ func ScanBytes(name string, data []byte) []Finding {
 				}
 			}
 		}
+	}
+	if err := sc.Err(); err != nil {
+		// A line over the scanner's limit (16 MiB) stops the scan: the rest of the
+		// file is unchecked, so the file fails.
+		findings = append(findings, Finding{
+			File:    name,
+			Line:    lineNo + 1,
+			Rule:    "unreadable",
+			Snippet: truncateSnippet(err.Error(), 80),
+		})
 	}
 	return findings
 }

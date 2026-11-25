@@ -686,7 +686,9 @@ type Resolution struct {
 	Plan       *PlanDecision
 	Dialog     *DialogDecision
 	// Cancel means the user closed the card without answering. Empty Answers never
-	// mean cancel, and Cancel carries no answer (see CheckCancel).
+	// mean cancel, and Cancel carries no answer: Cancel together with Answers or any
+	// decision is ErrInvalidOption, with nothing written to the agent and the card
+	// left open (Runner.Respond checks CheckCancel first).
 	//   - Questions and dialogs: adapters map it to the agent's native cancel; an
 	//     agent with no native cancel returns ErrUnsupported instead of sending an
 	//     empty answer.
@@ -694,7 +696,8 @@ type Resolution struct {
 	//     agent without one returns ErrInvalidOption (the card needs an option).
 	//   - Forms and plans carry their own action (FormCancel, PlanAbandon): Cancel on
 	//     them returns ErrInvalidOption.
-	// A card answered with a native cancel closes with IxCancelled.
+	// Every refusal writes nothing and leaves the card open. A card closed by a native
+	// cancel closes with InteractionClosedEvent{Reason: IxCancelled}, never IxResolved.
 	Cancel bool
 }
 

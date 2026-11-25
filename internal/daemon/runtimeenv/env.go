@@ -45,10 +45,28 @@ const (
 	maxMentionedItems            = 256
 	maxAttachAttemptsBeforeFault = 2
 	turnIDAmbiguous              = -2
+	// stopHolderTimeout bounds one StopHolder: it can take ~11 s on a wedged
+	// holder (control connection, waits, SIGTERM/SIGKILL of holder and agent).
+	stopHolderTimeout = 15 * time.Second
+	// endSessionWait is how long EndSession waits for a holder to stop before
+	// answering and finishing in the background (R5 #8).
+	endSessionWait = 2 * time.Second
 
-	msgEnvShuttingDown = "这台电脑上的 bonfire 正在重启，请稍后再试"
-	msgSessionNotFound = "找不到这个会话"
+	msgEnvShuttingDown    = "这台电脑上的 bonfire 正在重启，请稍后再试"
+	msgEnvStarting        = "这台电脑上的 bonfire 正在启动，请稍后再试"
+	msgEnvStartFailed     = "这台电脑上的 bonfire 没能读出会话记录，请在电脑上重启 bonfire 后再试"
+	msgSessionNotFound    = "找不到这个会话"
+	msgSessionEnding      = "会话正在结束"
+	msgEndSessionNoPerm   = "没有权限停止后台进程，请在电脑上以对应账号或管理员权限手动结束进程。"
+	msgEndSessionFailed   = "结束会话失败，后台进程仍在运行，请稍后重试。"
+	msgSessionFaulted     = "会话出现异常，请结束会话后重新开始"
+	msgSessionUnavailable = "会话当前不可用"
+	msgSessionReachLater  = "暂时连不上这个会话，请稍后再试或结束会话"
 )
+
+// testHookRewindBeforeRewrite runs in rewind between trimming the turns in
+// memory and rewriting turns.jsonl (nil in production).
+var testHookRewindBeforeRewrite func()
 
 type holderStopper interface {
 	StopHolder(ctx context.Context, holderID string, force bool) error
@@ -180,19 +198,22 @@ type rtSession struct {
 	faulted             bool
 	faultErr            string
 	faultedRetryPending bool
-	attachAttempts      int
-	attachFailed        bool
-	reconnecting        bool
-	reconnectAttempt    int
-	connectedAt         time.Time
-	connectSeq          uint64
-	attachHadActivity   bool
-	importing           bool
-	releasingIdle       bool
-	restarting          bool
-	renamedFrom         string
-	continuedBy         string
-	commands            []runtime.Command
+	// ending is set while EndSession stops the holder of a session without
+	// a runner in the background (R5 #8).
+	ending            bool
+	attachAttempts    int
+	attachFailed      bool
+	reconnecting      bool
+	reconnectAttempt  int
+	connectedAt       time.Time
+	connectSeq        uint64
+	attachHadActivity bool
+	importing         bool
+	releasingIdle     bool
+	restarting        bool
+	renamedFrom       string
+	continuedBy       string
+	commands          []runtime.Command
 
 	runner    runtime.Runner
 	transport *durableTransport
@@ -209,6 +230,10 @@ type rtSession struct {
 	// Observed turns for TurnID/Anchor -> Prompt+Skip resolution (Rewind/Fork).
 	turns    []recordedTurn
 	turnByID map[string]int // TurnID -> first index in turns (never overwritten on duplicate)
+	// legacyTurns are turns from a SessionRecord written before turns.jsonl
+	// existed that could not be moved into it yet (R5 #6). They stay in the
+	// record until a full turns.jsonl is written.
+	legacyTurns []recordedTurn
 
 	// Checkpoint-driven durability state (B1/B3).
 	lastCheckpoint *runtime.RunnerState
@@ -261,8 +286,22 @@ type Env struct {
 	// interleaving (B15).
 	notifyMu sync.Mutex
 
-	mu               sync.Mutex
-	uplink           Uplink
+	mu     sync.Mutex
+	uplink Uplink
+	// started is set once Start has restored every session (R5 #2). Until
+	// then Attach only remembers the hub (pendingUplink, attachCursors) and
+	// waits, and requests are refused: SessionsReport is the full list, and
+	// the hub takes a session missing from it as gone. startedCh closes when
+	// Start is done, reported or failed; Start's report went to the Attach
+	// numbered startAttachGen (pendingGen counts them).
+	started          bool
+	startFailed      bool
+	startedCh        chan struct{}
+	startedOnce      sync.Once
+	pendingUplink    Uplink
+	pendingGen       uint64
+	startAttachGen   uint64
+	startAttachErr   error
 	attachCursors    []*pb.ItemCursor
 	reported         []byte
 	pendingContinued []*pb.DaemonSession
@@ -406,6 +445,7 @@ func New(cfg Config) (*Env, error) {
 		watched:           map[string]bool{},
 		versions:          map[runtime.Kind]string{},
 		shutdownCh:        make(chan struct{}),
+		startedCh:         make(chan struct{}),
 	}, nil
 }
 
@@ -538,6 +578,7 @@ func (e *Env) Start(ctx context.Context) error {
 	e.wg.Add(1)
 	e.mu.Unlock()
 	defer e.wg.Done()
+	defer e.startedOnce.Do(func() { close(e.startedCh) })
 
 	startCtx, startCancel := context.WithCancel(ctx)
 	defer startCancel()
@@ -551,8 +592,13 @@ func (e *Env) Start(ctx context.Context) error {
 		}
 	}()
 
-	records, err := loadSessionRecords(e.stateDir)
+	records, err := loadSessionRecords(e.stateDir, e.log)
 	if err != nil {
+		// Never report an empty session list for records that are there
+		// but unreadable: the hub would take every session as gone.
+		e.mu.Lock()
+		e.startFailed = true
+		e.mu.Unlock()
 		return fmt.Errorf("runtimeenv: load sessions: %w", err)
 	}
 	byHolder := map[string]*SessionRecord{}
@@ -600,7 +646,7 @@ func (e *Env) Start(ctx context.Context) error {
 				rec.Faulted = true
 				reason = "repeated crash while attaching session"
 				rec.FaultErr = reason
-				migrateLegacyTurns(e.stateDir, rec)
+				_ = migrateLegacyTurns(e.stateDir, rec)
 				_ = saveSessionRecord(e.stateDir, rec)
 			}
 			e.registerDegradedSession(ad, rec, h.HolderID, reason, true)
@@ -757,16 +803,32 @@ func (e *Env) Start(ctx context.Context) error {
 	}
 	e.reaperCancel = cancel
 	e.reaperDone = make(chan struct{})
-	up := e.uplink
-	cursors := slices.Clone(e.attachCursors)
 	e.mu.Unlock()
 	go e.runIdleReaper(rctx)
 
-	// If hub already Attached while Start ran in the background (daemon R4 #4),
-	// replay recovered sessions, buffered items, and open cards now.
+	// R5 #2: every session is restored; from now on Attach reports at once
+	// and requests are served. If the hub attached while Start ran in the
+	// background (daemon R4 #4), report to it now: to the uplink it attached
+	// last, with its cursors. notifyMu orders this against Attach and Detach;
+	// the waiting Attach returns once startedCh closes.
+	e.notifyMu.Lock()
+	e.mu.Lock()
+	e.started = true
+	up := e.pendingUplink
+	gen := e.pendingGen
+	cursors := slices.Clone(e.attachCursors)
+	e.pendingUplink = nil
+	e.mu.Unlock()
+	var attachErr error
 	if up != nil {
-		_ = e.Attach(startCtx, up, cursors)
+		if attachErr = e.attachLocked(startCtx, up, cursors); attachErr != nil {
+			e.log.Warn("report to hub after start failed", "err", attachErr)
+		}
 	}
+	e.mu.Lock()
+	e.startAttachGen, e.startAttachErr = gen, attachErr
+	e.mu.Unlock()
+	e.notifyMu.Unlock()
 	return nil
 }
 
@@ -774,7 +836,7 @@ func (e *Env) Start(ctx context.Context) error {
 // on disk that has no corresponding SessionRecord (B2). Returns nil only when
 // the holder has been confirmed exited and cleaned up.
 func (e *Env) cleanupUntrackedHolder(ctx context.Context, h SurvivingHolder) error {
-	cctx, cancel := context.WithTimeout(ctx, max(e.closeGraceTimeout, 5*time.Second))
+	cctx, cancel := context.WithTimeout(ctx, max(e.closeGraceTimeout, stopHolderTimeout))
 	defer cancel()
 
 	if stopper, ok := e.holders.(holderStopper); ok {
@@ -893,6 +955,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		mentionedItems: mentioned,
 		bgTasks:        map[string]runtime.BackgroundTask{},
 		turns:          turns,
+		legacyTurns:    slices.Clone(rec.Turns),
 		lastCheckpoint: cloneRunnerState(&rec.State),
 	}
 	rebuildTurnIndexLocked(s)
@@ -988,7 +1051,7 @@ func (e *Env) attachLiveHolder(ctx context.Context, ad runtime.Adapter, rec *Ses
 		return err
 	}
 	// R4 #6: migrate legacy embedded turns.jsonl BEFORE clearing rec.Turns.
-	migrateLegacyTurns(e.stateDir, rec)
+	_ = migrateLegacyTurns(e.stateDir, rec)
 	// Persist incremented AttachAttempts BEFORE invoking ad.Attach so an
 	// unrecovered panic inside an adapter's own read goroutine trips the
 	// cross-process circuit breaker on restart (#4).
@@ -1082,7 +1145,7 @@ func (e *Env) importCompletedSpool(ctx context.Context, ad runtime.Adapter, rec 
 	if err != nil {
 		return e.fallbackImportHistory(ictx, ad, rec, h)
 	}
-	migrateLegacyTurns(e.stateDir, rec)
+	_ = migrateLegacyTurns(e.stateDir, rec)
 	prevAttempts := rec.AttachAttempts
 	rec.AttachAttempts = prevAttempts + 1
 	_ = saveSessionRecord(e.stateDir, rec)
@@ -1334,11 +1397,49 @@ func (e *Env) Shutdown(ctx context.Context) {
 
 // Attach connects this environment to the hub uplink, syncing buffered items
 // from the hub's cursors strictly before exposing the live uplink and reporting
-// live/sleeping sessions and open cards (B15).
+// live/sleeping sessions and open cards (B15). Before Start has restored every
+// session it only remembers up and cursors and waits: Start reports to the
+// last such uplink when done, and Attach returns then (R5 #2). It returns
+// early, reporting nothing, if ctx ends or the environment shuts down; if
+// Start fails it returns without reporting.
 func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
 	e.notifyMu.Lock()
-	defer e.notifyMu.Unlock()
+	e.mu.Lock()
+	if e.started {
+		e.mu.Unlock()
+		defer e.notifyMu.Unlock()
+		return e.attachLocked(ctx, up, cursors)
+	}
+	e.uplink = nil
+	e.pendingUplink = up
+	e.pendingGen++
+	gen := e.pendingGen
+	e.attachCursors = slices.Clone(cursors)
+	e.reported = nil
+	e.mu.Unlock()
+	e.notifyMu.Unlock()
+	select {
+	case <-e.startedCh:
+	case <-e.shutdownCh:
+		return nil
+	case <-ctx.Done():
+		e.mu.Lock()
+		if !e.started && e.pendingGen == gen {
+			e.pendingUplink = nil
+		}
+		e.mu.Unlock()
+		return ctx.Err()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.startAttachGen == gen {
+		return e.startAttachErr
+	}
+	return nil
+}
 
+// attachLocked is Attach once Start is done. Caller holds notifyMu.
+func (e *Env) attachLocked(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
 	byID := map[string]*pb.ItemCursor{}
 	for _, c := range cursors {
 		if c.GetEnvId() == e.id || c.GetEnvId() == "" {
@@ -1446,6 +1547,7 @@ func (e *Env) Detach(_ context.Context) {
 	defer e.notifyMu.Unlock()
 	e.mu.Lock()
 	e.uplink = nil
+	e.pendingUplink = nil
 	e.attachCursors = nil
 	e.reported = nil
 	clear(e.watched)
@@ -1651,6 +1753,9 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 	if req == nil {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "请求内容为空")
 	}
+	if err := e.readyErr(); err != nil {
+		return nil, err
+	}
 	switch b := req.Body.(type) {
 	case *pb.Envelope_StartSession:
 		sum, err := e.startSession(ctx, b.StartSession)
@@ -1749,6 +1854,23 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话运行在无终端模式，不支持终端操作")
 	}
 	return nil, protocol.Errorf(protocol.CodeUnsupported, "当前环境不支持这个请求")
+}
+
+// readyErr refuses requests until Start has restored every session: before
+// that the session table is partial (R5 #2).
+func (e *Env) readyErr() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case e.started:
+		return nil
+	case e.shuttingDown:
+		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
+	case e.startFailed:
+		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvStartFailed)
+	default:
+		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvStarting)
+	}
 }
 
 func wrapEnv(env *pb.Envelope, err error) (*pb.Envelope, error) {
@@ -2208,6 +2330,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	s.attachFailed = false
 	s.faulted = false
 	s.faultErr = ""
+	s.faultedRetryPending = false
 	s.releasingIdle = false
 	s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 	s.updatedAt = now
@@ -2281,11 +2404,19 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	e.mu.Lock()
 	isSleeping := s.sleeping
 	isClosed := s.closed
-	isFaulted := s.faulted
-	retryAttach := !isSleeping && !isClosed && s.runner == nil && s.holderID != "" && s.adapter != nil
+	isEnding := s.ending
+	// R5 #3: a faulted session is refused only while nothing is attached:
+	// once a retry attached a runner, sends go through even though the
+	// breaker stays armed on disk until the first checkpoint.
+	hasRunner := s.runner != nil
+	isFaulted := s.faulted && !hasRunner
+	retryAttach := !isSleeping && !isClosed && !hasRunner && s.holderID != "" && s.adapter != nil
 	e.mu.Unlock()
 	if isClosed {
 		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话已结束")
+	}
+	if isEnding {
+		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgSessionEnding)
 	}
 	if isSleeping {
 		if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
@@ -2301,7 +2432,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 			if errors.As(err, &pe) {
 				return nil, err
 			}
-			return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "暂时连不上这个会话，请稍后再试或结束会话")
+			return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgSessionReachLater)
 		}
 		// If reattach discovered the holder had died and transitioned the
 		// resumable session to sleeping, wake it cleanly right away.
@@ -2318,7 +2449,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 			}
 		}
 	} else if isFaulted {
-		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话出现异常，请结束会话后重新开始")
+		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgSessionFaulted)
 	}
 
 	e.mu.Lock()
@@ -2991,7 +3122,7 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 		Skip:   m.GetSkip(),
 	}
 	e.mu.Lock()
-	resolved, matchedIdx, resolveErr := e.resolveTurnRefLocked(s, target)
+	resolved, matchedIdx, resolveErr := e.resolveTurnRefLocked(s, target, "回退")
 	e.mu.Unlock()
 	if resolveErr != nil {
 		return nil, resolveErr
@@ -3018,9 +3149,16 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 			s.urgentPersist = true
 		}
 		e.mu.Unlock()
+		if hook := testHookRewindBeforeRewrite; hook != nil {
+			hook()
+		}
 		if skey != "" {
 			if rerr := rewriteSessionTurns(e.stateDir, skey, trimmed); rerr != nil {
 				e.log.Warn("failed to rewrite trimmed session turns", "session", s.id, "err", rerr)
+			} else {
+				e.mu.Lock()
+				s.legacyTurns = nil
+				e.mu.Unlock()
 			}
 		}
 		s.turnsMu.Unlock()
@@ -3070,32 +3208,129 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 		e.mu.Unlock()
 		return protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
 	}
-	if s.sleeping || s.runner == nil {
-		wasSleeping := s.sleeping
-		holderID := s.holderID
+	if s.ending {
+		// Already being ended in the background (R5 #8).
 		e.mu.Unlock()
-		if !wasSleeping && holderID != "" {
+		return nil
+	}
+	if s.sleeping || s.runner == nil {
+		holderID := s.holderID
+		if !s.sleeping && holderID != "" {
 			// Manually ending a faulted or attach-failed session: terminate and
 			// confirm the surviving holder has exited BEFORE removing the session
 			// record or directory (review R3 #2).
-			if err := e.cleanupHolderByID(ctx, holderID); err != nil {
-				if errors.Is(err, os.ErrPermission) {
-					return protocol.Errorf(protocol.CodeForbidden, "没有权限停止后台进程，请在电脑上以对应账号或管理员权限手动结束进程。")
-				}
-				return protocol.Errorf(protocol.CodeInternal, "结束会话失败，后台进程仍在运行，请稍后重试。")
+			if e.shuttingDown {
+				e.mu.Unlock()
+				return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 			}
+			s.ending = true
+			e.wg.Add(1)
+			e.mu.Unlock()
+			return e.endHolderSession(ctx, s, sid, holderID)
 		}
-		e.mu.Lock()
-		e.removeSessionLocked(s)
 		e.mu.Unlock()
-		e.host.unbindSessionKey(sid)
-		e.removeSessionRecordFor(s)
-		e.reportSessions(ctx)
+		e.finishEndedSession(ctx, s, sid)
 		return nil
 	}
 	runner := s.runner
 	e.mu.Unlock()
 	return mapRuntimeErrorLog(e.log, runner.Close(ctx, m.GetForce()))
+}
+
+// finishEndedSession removes an ended session and its record and reports it gone.
+func (e *Env) finishEndedSession(ctx context.Context, s *rtSession, sid string) {
+	e.mu.Lock()
+	e.removeSessionLocked(s)
+	e.mu.Unlock()
+	e.host.unbindSessionKey(sid)
+	e.removeSessionRecordFor(s)
+	e.reportSessions(ctx)
+}
+
+// endHolderSession stops the holder a session without a runner still points
+// at and removes the session only once holder and agent are confirmed gone.
+// Stopping a wedged holder takes ~11 s, so EndSession answers after
+// endSessionWait at most and the rest goes on in the background (R5 #8): the
+// session then leaves SessionsReport, or, if it could not be ended, gets a
+// notice saying why and stays. The caller set s.ending and did e.wg.Add(1).
+func (e *Env) endHolderSession(ctx context.Context, s *rtSession, sid, holderID string) error {
+	result := make(chan error)
+	abandoned := make(chan struct{})
+	go func() {
+		defer e.wg.Done()
+		cctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-e.shutdownCh:
+				cancel()
+			case <-cctx.Done():
+			}
+		}()
+		var userErr error
+		if err := e.cleanupHolderByID(cctx, holderID); err != nil {
+			e.log.Warn("end session: holder not confirmed stopped; keeping session", "session", sid, "holder", holderID, "err", err)
+			userErr = endSessionError(err)
+			e.mu.Lock()
+			s.ending = false
+			e.mu.Unlock()
+		} else {
+			e.finishEndedSession(context.Background(), s, sid)
+		}
+		select {
+		case result <- userErr:
+		case <-abandoned:
+			if userErr != nil {
+				e.noticeEndFailed(s, userErr)
+			}
+		}
+	}()
+	wait := time.NewTimer(endSessionWait)
+	defer wait.Stop()
+	select {
+	case err := <-result:
+		return err
+	case <-wait.C:
+	case <-ctx.Done():
+	}
+	close(abandoned)
+	return nil
+}
+
+// endSessionError is what the App is told when a holder could not be
+// confirmed stopped.
+func endSessionError(err error) error {
+	if errors.Is(err, os.ErrPermission) {
+		return protocol.Errorf(protocol.CodeForbidden, msgEndSessionNoPerm)
+	}
+	return protocol.Errorf(protocol.CodeInternal, msgEndSessionFailed)
+}
+
+// noticeEndFailed tells the conversation that an EndSession answered before
+// the holder stopped did not end the session after all.
+func (e *Env) noticeEndFailed(s *rtSession, userErr error) {
+	e.mu.Lock()
+	gone := e.shuttingDown || s.removed || s.closed
+	e.mu.Unlock()
+	if gone {
+		return
+	}
+	msg := msgEndSessionFailed
+	var pe *protocol.Error
+	if errors.As(userErr, &pe) {
+		msg = pe.Msg.GetMessage()
+	}
+	ctx := context.Background()
+	notice := &pb.Item{
+		Kind:       pb.ItemKind_ITEM_KIND_NOTICE,
+		Role:       pb.Role_ROLE_SYSTEM,
+		NoticeKind: "error",
+		Text:       msg,
+		IsError:    true,
+		TsMs:       e.now().UnixMilli(),
+	}
+	e.emitItems(ctx, s, []*pb.Item{notice}, nil, nil, false, false)
+	e.reportSessions(ctx)
 }
 
 func (e *Env) listModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, error) {
@@ -3377,7 +3612,7 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 	if at.TurnID != "" || at.Anchor != "" {
 		var matchedIdx int
 		var resolveErr error
-		at, matchedIdx, resolveErr = e.resolveTurnRefLocked(s, at)
+		at, matchedIdx, resolveErr = e.resolveTurnRefLocked(s, at, "分叉")
 		if resolveErr != nil {
 			e.mu.Unlock()
 			return nil, resolveErr
@@ -3876,9 +4111,23 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		dupTurnID, existingPromptLen, recTurn := e.recordTurnLocked(s, ev)
 		sid := s.id
 		skey := s.key
+		var allTurns []recordedTurn
+		if s.legacyTurns != nil {
+			allTurns = slices.Clone(s.turns)
+		}
 		s.urgentPersist = true
 		e.mu.Unlock()
-		if err := appendSessionTurn(e.stateDir, skey, recTurn); err != nil {
+		if allTurns != nil {
+			// R5 #6: legacy turns are not in turns.jsonl yet; write them with
+			// this one, never a log that starts without them.
+			if err := rewriteSessionTurns(e.stateDir, skey, allTurns); err != nil {
+				e.log.Warn("failed to write turn log with legacy turns", "session", sid, "err", err)
+			} else {
+				e.mu.Lock()
+				s.legacyTurns = nil
+				e.mu.Unlock()
+			}
+		} else if err := appendSessionTurn(e.stateDir, skey, recTurn); err != nil {
 			e.log.Warn("failed to append turn log", "session", sid, "err", err)
 		}
 		s.turnsMu.Unlock()
@@ -3966,6 +4215,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			s.hubCursor = 0
 			s.items = nil
 			s.turns = nil
+			s.legacyTurns = nil
 			clear(s.turnByID)
 			skey := s.key
 			s.urgentPersist = true
@@ -4099,6 +4349,7 @@ func (e *Env) handleSessionBound(ctx context.Context, s *rtSession, runner runti
 			s.hubCursor = 0
 			s.items = nil
 			s.turns = nil
+			s.legacyTurns = nil
 			clear(s.turnByID)
 		} else if ev.RenamedFrom != "" {
 			s.renamedFrom = ev.RenamedFrom
@@ -4509,11 +4760,7 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 	if len(ev.LostTasks) > 0 {
 		names := make([]string, 0, len(ev.LostTasks))
 		for _, lt := range ev.LostTasks {
-			desc := lt.Description
-			if desc == "" {
-				desc = lt.TaskID
-			}
-			names = append(names, fmt.Sprintf("%s (%s)", desc, lt.Kind))
+			names = append(names, lostTaskLabel(lt))
 		}
 		notice := &pb.Item{
 			Kind:       pb.ItemKind_ITEM_KIND_NOTICE,
@@ -4569,6 +4816,29 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 	e.host.unbindSessionKey(sid)
 	e.removeSessionRecordFor(s)
 	e.reportSessions(ctx)
+}
+
+// lostTaskLabel names a background task lost on exit for the App: the
+// agent's own description with the kind in Chinese, never the raw kind or
+// task id.
+func lostTaskLabel(t runtime.BackgroundTask) string {
+	kind := "后台任务"
+	switch t.Kind {
+	case runtime.BgShell:
+		kind = "后台命令"
+	case runtime.BgAgent:
+		kind = "子 agent"
+	case runtime.BgWorkflow:
+		kind = "工作流"
+	case runtime.BgMonitor:
+		kind = "监视任务"
+	case runtime.BgSchedule:
+		kind = "定时唤醒"
+	}
+	if desc := strings.TrimSpace(t.Description); desc != "" {
+		return desc + "（" + kind + "）"
+	}
+	return kind
 }
 
 func (e *Env) removeSessionLocked(s *rtSession) {
@@ -4987,7 +5257,10 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 	if st.Launcher.Name == "" {
 		st.Launcher = cloneLauncher(s.launcher)
 	}
-	faulted := s.faulted
+	// R5 #3: after a faulted retry attached, the breaker stays armed on disk
+	// until the first post-attach checkpoint clears it (clearFaulted), as
+	// long as the session still runs on that holder.
+	faulted := s.faulted || (s.faultedRetryPending && !s.sleeping && !s.closed)
 	faultErr := s.faultErr
 	attachAttempts := s.attachAttempts
 	if clearFaulted {
@@ -5019,6 +5292,7 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		LastActivityAt:      s.lastActivityAt,
 		BufferedItems:       slices.Clone(s.items),
 		PendingInteractions: e.pendingInteractionsForLocked(s.id),
+		Turns:               slices.Clone(s.legacyTurns),
 		Role:                int32(s.role),
 		ParentSessionID:     s.parentSession,
 	}
@@ -5180,7 +5454,7 @@ func (e *Env) startReconnect(s *rtSession, holderID string) {
 		return
 	}
 	e.mu.Lock()
-	if e.shuttingDown || s.closed || s.removed || s.sleeping || s.faulted || s.reconnecting || s.runner != nil || s.adapter == nil {
+	if e.shuttingDown || s.closed || s.removed || s.ending || s.sleeping || s.faulted || s.reconnecting || s.runner != nil || s.adapter == nil {
 		e.mu.Unlock()
 		return
 	}
@@ -5205,7 +5479,7 @@ func (e *Env) reconnectHolder(s *rtSession, holderID string) {
 
 	for {
 		e.mu.Lock()
-		if e.shuttingDown || s.closed || s.removed || s.sleeping || s.faulted || s.runner != nil || s.adapter == nil {
+		if e.shuttingDown || s.closed || s.removed || s.ending || s.sleeping || s.faulted || s.runner != nil || s.adapter == nil {
 			e.mu.Unlock()
 			return
 		}
@@ -5227,7 +5501,7 @@ func (e *Env) reconnectHolder(s *rtSession, holderID string) {
 		}
 
 		e.mu.Lock()
-		if e.shuttingDown || s.closed || s.removed || s.sleeping || s.faulted || s.runner != nil || s.adapter == nil {
+		if e.shuttingDown || s.closed || s.removed || s.ending || s.sleeping || s.faulted || s.runner != nil || s.adapter == nil {
 			e.mu.Unlock()
 			return
 		}
@@ -5376,15 +5650,19 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 	e.mu.Lock()
 	if e.shuttingDown {
 		e.mu.Unlock()
-		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, "这台电脑上的 bonfire 正在重启，请稍后再试")
+		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 	}
 	if s.runner != nil {
 		e.mu.Unlock()
 		return nil
 	}
+	if s.ending {
+		e.mu.Unlock()
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgSessionEnding)
+	}
 	if s.closed || s.removed || (s.faulted && !allowFaulted) {
 		e.mu.Unlock()
-		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话当前不可用")
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgSessionUnavailable)
 	}
 	ad := s.adapter
 	holderID := s.holderID
@@ -5393,7 +5671,7 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 	e.mu.Unlock()
 
 	if ad == nil || holderID == "" {
-		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话当前不可用")
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgSessionUnavailable)
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, min(e.closeGraceTimeout, 5*time.Second))
@@ -5481,14 +5759,16 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 	s.transport = dt
 	s.caps = runner.Caps()
 	s.attachFailed = false
+	// R5 #3: with a runner attached the session takes messages again
+	// (s.faulted only means "isolated, nothing attached"). After a faulted
+	// retry the breaker stays armed on disk (faultedRetryPending:
+	// Faulted and AttachAttempts) until the first post-attach checkpoint
+	// (LastSeq > s.connectSeq) persists (R4 #2); a reconnect keeps it armed.
+	s.faulted = false
 	if wasFaulted {
-		// R4 #2: keep s.faulted=true and s.attachAttempts armed on disk until
-		// the first post-attach checkpoint (st.LastSeq > s.connectSeq) persists!
 		s.faultedRetryPending = true
-	} else {
-		s.faulted = false
+	} else if !s.faultedRetryPending {
 		s.faultErr = ""
-		s.faultedRetryPending = false
 	}
 	s.connectedAt = e.now()
 	s.connectSeq = st.LastSeq
@@ -5561,8 +5841,9 @@ func rebuildTurnIndexLocked(s *rtSession) {
 // legacy Prompt+Skip) against the session's recorded turns, populating Prompt
 // and Skip (number of LATER turns with the same TrimSpace-normalized prompt,
 // counting back from the newest, per docs/protocol.md). Returns CodeNotFound
-// when TurnID or Anchor is missing or ambiguous (never guesses).
-func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.TurnRef, int, error) {
+// when TurnID or Anchor is missing or ambiguous (never guesses). verb names
+// the operation in that error: "回退" for Rewind, "分叉" for Fork (R5 #7).
+func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef, verb string) (runtime.TurnRef, int, error) {
 	if ref.TurnID == "" && ref.Anchor == "" {
 		if ref.Prompt == "" {
 			return ref, -1, nil
@@ -5587,10 +5868,10 @@ func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.T
 	if ref.TurnID != "" {
 		i, ok := s.turnByID[ref.TurnID]
 		if !ok || i == turnIDAmbiguous || i < 0 || i >= len(s.turns) {
-			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "找不到要回退的那一轮对话")
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "找不到要%s的那一轮对话", verb)
 		}
 		if ref.Anchor != "" && s.turns[i].Anchor != "" && s.turns[i].Anchor != ref.Anchor {
-			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "要回退的轮次与锚点不匹配")
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "要%s的轮次与锚点不匹配", verb)
 		}
 		idx = i
 	} else {
@@ -5602,7 +5883,7 @@ func (e *Env) resolveTurnRefLocked(s *rtSession, ref runtime.TurnRef) (runtime.T
 			}
 		}
 		if matches != 1 {
-			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "找不到要回退的对话位置")
+			return runtime.TurnRef{}, -1, protocol.Errorf(protocol.CodeNotFound, "找不到要%s的对话位置", verb)
 		}
 	}
 

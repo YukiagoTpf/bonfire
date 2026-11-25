@@ -45,6 +45,34 @@ const (
 	procPermDenied
 )
 
+// procIdentity names one process: its pid and the start record read while
+// the pid was known to be that process (discovery.ProcessStartID where the
+// kernel has one, discovery.ProcessStartedAt). A pid alone names whatever
+// process has it now.
+type procIdentity struct {
+	pid     int
+	startID string
+	started time.Time
+}
+
+// known reports whether id has a start record to compare a pid with.
+func (id procIdentity) known() bool {
+	return id.pid > 0 && (id.startID != "" || !id.started.IsZero())
+}
+
+func holderIdentity(meta discovery.Metadata) procIdentity {
+	return procIdentity{pid: meta.PID, startID: meta.ProcessStartID, started: meta.ProcessStartedAt}
+}
+
+// recordedAgentIdentity is the agent as the holder recorded it; not known
+// in holder.json from holders that predate the record (R5 #1).
+func recordedAgentIdentity(meta discovery.Metadata) procIdentity {
+	if meta.AgentPID <= 0 {
+		return procIdentity{}
+	}
+	return procIdentity{pid: meta.AgentPID, startID: meta.AgentProcessStartID, started: meta.AgentProcessStartedAt}
+}
+
 // ProcessHolderManager manages real out-of-process bonfire-holder workers using
 // internal/holder/client and internal/holder/discovery.
 type ProcessHolderManager struct {
@@ -241,7 +269,7 @@ func (m *ProcessHolderManager) Cleanup(_ context.Context, holderID string) error
 		if discovery.HolderAlive(meta) {
 			return fmt.Errorf("runtimeenv: holder %s (pid %d) is still running; refusing to delete its directory", holderID, meta.PID)
 		}
-		if agentErr := checkAgentAliveError(meta); agentErr != nil {
+		if agentErr := checkAgentAliveError(recordedAgentIdentity(meta)); agentErr != nil {
 			return fmt.Errorf("runtimeenv: holder %s agent still alive; refusing to delete its directory: %w", holderID, agentErr)
 		}
 	}
@@ -256,6 +284,12 @@ func (m *ProcessHolderManager) Cleanup(_ context.Context, holderID string) error
 // verified PID/ProcessStartID fallback plus agent process-group cleanup on
 // Unix (R4 #3), and deletes its directory and socket ONLY after confirming from
 // raw holder.json (R4 #5) that both holder and agent processes have exited.
+//
+// Signals reach only processes whose start record still matches: the holder
+// by holder.json, the agent by the start record its holder wrote, or, for
+// holder.json from an older holder, by being the child of the holder this
+// call verified and is about to kill (R5 #1). Every wait stops when ctx is
+// done; the directory then stays for a later call (R5 #8).
 func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, force bool) error {
 	entry, err := m.findRawEntry(holderID)
 	if err != nil {
@@ -265,7 +299,11 @@ func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, 
 		return err
 	}
 	meta := entry.Metadata
+	agent := recordedAgentIdentity(meta)
 	if meta.Status == discovery.StatusRunning {
+		if err := ctx.Err(); err != nil {
+			return stopInterrupted(holderID, err)
+		}
 		// 1. Preferred path: connect without replay (FromNewest) so Terminate +
 		//    final Ack cleanly shuts down both the agent process group and holder.
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -301,41 +339,40 @@ func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, 
 			_ = c.Detach()
 		}
 		cancel()
+		if err := ctx.Err(); err != nil {
+			return stopInterrupted(holderID, err)
+		}
 
 		// 2. Wait boundedly for holder process exit using strict raw-metadata verification.
-		waitHolderGone := func(limit time.Duration) (procIdentityState, error) {
-			deadline := time.Now().Add(limit)
-			for {
-				state, checkErr := checkHolderProcess(meta)
-				switch state {
-				case procDead, procRecycled:
-					if !discovery.HolderAlive(meta) {
-						return state, nil
-					}
-				case procPermDenied, procUnverifiable:
-					return state, checkErr
-				}
-				if time.Now().After(deadline) {
-					return state, checkErr
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
+		state, waitErr := waitHolderGone(ctx, meta, 2500*time.Millisecond)
+		if err := ctx.Err(); err != nil {
+			return stopInterrupted(holderID, err)
 		}
-		state, waitErr := waitHolderGone(2500 * time.Millisecond)
 		switch state {
 		case procPermDenied:
 			return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
 		case procUnverifiable:
 			return fmt.Errorf("runtimeenv: holder %s (pid %d) cannot be verified; keeping session directory: %v", holderID, meta.PID, waitErr)
 		case procMatched:
+			// The holder is alive and verified, so an agent it still parents
+			// is provably its agent: name it now, before it is orphaned.
+			if !agent.known() {
+				agent = legacyAgentIdentity(meta)
+			}
 			// 3. Fallback: signal verified holder PID (and Linux systemd scope).
-			if termErr := terminateHolderFunc(meta); termErr != nil {
+			if termErr := terminateHolderFunc(ctx, meta); termErr != nil {
 				if errors.Is(termErr, os.ErrPermission) {
 					return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
 				}
 				m.log.Warn("terminateVerifiedHolderProcess failed", "holder", holderID, "pid", meta.PID, "err", termErr)
 			}
-			state, waitErr = waitHolderGone(1500 * time.Millisecond)
+			if err := ctx.Err(); err != nil {
+				return stopInterrupted(holderID, err)
+			}
+			state, waitErr = waitHolderGone(ctx, meta, 1500*time.Millisecond)
+			if err := ctx.Err(); err != nil {
+				return stopInterrupted(holderID, err)
+			}
 			if state != procDead && state != procRecycled {
 				if errors.Is(waitErr, os.ErrPermission) {
 					return fmt.Errorf("runtimeenv: holder %s (pid %d): %w", holderID, meta.PID, os.ErrPermission)
@@ -346,7 +383,10 @@ func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, 
 
 		// 4. R4 #3: after holder exits (especially after SIGKILL on a wedged holder),
 		//    verify and tear down any surviving agent process group before cleaning up.
-		if agentErr := ensureAgentStopped(meta); agentErr != nil {
+		if agentErr := ensureAgentStopped(ctx, holderID, agent); agentErr != nil {
+			if err := ctx.Err(); err != nil {
+				return stopInterrupted(holderID, err)
+			}
 			return fmt.Errorf("runtimeenv: holder %s agent did not exit; keeping session directory: %w", holderID, agentErr)
 		}
 	}
@@ -360,7 +400,7 @@ func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, 
 			}
 			return fmt.Errorf("runtimeenv: holder %s (pid %d) is still alive; keeping session directory", holderID, meta.PID)
 		}
-		if agentErr := checkAgentAliveError(meta); agentErr != nil {
+		if agentErr := checkAgentAliveError(agent); agentErr != nil {
 			return fmt.Errorf("runtimeenv: holder %s agent is still alive; keeping session directory: %w", holderID, agentErr)
 		}
 	}
@@ -368,6 +408,40 @@ func (m *ProcessHolderManager) StopHolder(ctx context.Context, holderID string, 
 		_ = os.Remove(meta.Socket)
 	}
 	return os.RemoveAll(entry.SessionDir)
+}
+
+// stopInterrupted is StopHolder giving up when its caller's ctx ends; the
+// holder's files stay, so a later StopHolder or Start finishes the job.
+func stopInterrupted(holderID string, err error) error {
+	return fmt.Errorf("runtimeenv: stopping holder %s interrupted; keeping session directory: %w", holderID, err)
+}
+
+// waitHolderGone polls until the holder process recorded in meta is gone
+// (and its socket no longer answers), cannot be verified, limit passes, or
+// ctx is done.
+func waitHolderGone(ctx context.Context, meta discovery.Metadata, limit time.Duration) (procIdentityState, error) {
+	deadline := time.Now().Add(limit)
+	for {
+		state, checkErr := checkHolderProcess(meta)
+		switch state {
+		case procDead, procRecycled:
+			if !discovery.HolderAlive(meta) {
+				return state, nil
+			}
+		case procPermDenied, procUnverifiable:
+			return state, checkErr
+		}
+		if time.Now().After(deadline) {
+			return state, checkErr
+		}
+		t := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return state, ctx.Err()
+		case <-t.C:
+		}
+	}
 }
 
 func (m *ProcessHolderManager) findEntry(holderID string) (discovery.Entry, error) {

@@ -532,6 +532,17 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 交互维护 `pending -> resolving -> closed` 状态机防重答，支持 `ExpiresAt` 按时间收卡；
   - `SendMessage.client_msg_id` 保留 10 分钟幂等表，未写入传输层的拒绝不缓存；遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次；
   - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。
+- **启动与 hub 连接**：daemon 在后台跑 `Start` 恢复会话，不挡 herdr 和 hub 连接。
+  - 恢复完之前，hub 的 `Attach` 只记下连接和游标并等着，不发 `SessionsReport`：它是全量列表，缺了的会话 hub 会当成没了。
+  - 这期间的请求一律回 `env_offline`「这台电脑上的 bonfire 正在启动，请稍后再试」。
+  - 恢复完后，`Start` 向最后一次 `Attach` 的连接完整上报一次。读不出会话记录时什么都不报，请求回「没能读出会话记录」。
+- **崩溃熔断**：同一会话连续两次在接上 holder 时让 daemon 崩溃（没到检查点），下次启动把它隔离成出错状态。用户再发消息会重试接上；接上后消息照常发，盘上的熔断标记要等第一个越过接上位置的检查点落盘才清掉。
+- **停掉 holder 和 agent**：宁可留下进程并报错，也不杀错。
+  - holder 在 `holder.json` 里记下自己和 agent 的启动身份（启动时间；Linux 另有 `/proc` 里的启动 tick）。daemon 清理挂掉或卡死的 holder 时，只给身份对得上的进程发信号。
+  - 老 holder 写的 `holder.json` 没有 agent 的身份：只有这次核实过 holder 还活着、马上要杀它、而且它正是那个进程的父进程时，才认这个进程是 agent；否则不发信号，也不因它挡住清理。
+  - 进程属于别的用户（`EPERM`）：身份对得上才报没有权限，对不上就当已经不在。
+  - agent 已经退出、只剩它进程组里的后台进程（比如开发服务器）：不杀，也不挡清理，和 agent 正常退出时一样。
+  - 结束一个没接上 holder 的会话（出错或连不上）要先停掉 holder，卡死的要十来秒：`EndSession` 最多等 2 秒就回复，之后在后台收尾；停不掉时会话留着，对话里出一条提示说明原因。每一步都看调用方的 `ctx`，中途放弃时保留目录，下次再收尾。
 - **环境隔离与进程身份**：`DaemonHost` 只剥离 12 项嵌套会话/终端环境变量（`HERDR_*`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_MESSAGING_*`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_EXECPATH`、`CLAUDE_CODE_SSE_PORT`、`PI_SESSION_*`），保留网关与模型配置；短命只读命令走 `RunOnce`、短命双向查询走 `Exec`（取消 `ctx` 或 `Close` 时杀整组子进程、持续排空 stderr），所有短命子进程统一调用 `sysproc.HideWindow`。收件箱按不可变的 `sessionKey` 建目录，避免临时 ID 改名后附件越界。启动时注入 `BONFIRE_ENV_ID`、`BONFIRE_SESSION_ID`、`BONFIRE_HOME`、`BONFIRE_SOCKET` 与每会话随机 `BONFIRE_SESSION_TOKEN`（该会话凭证在整个会话存活期间有效，空闲释放后仍在运行的子孙进程在会话记录删除前仍可能持有该凭证）；`bonfire team` 凭凭证经本地 socket 鉴权，老 herdr 的 `HERDR_PANE_ID` / `BONFIRE_LAUNCH` 路径保持不变。
 
 ## 6. 数据模型

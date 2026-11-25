@@ -41,7 +41,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			PID:              pid,
 			ProcessStartedAt: start.Add(-time.Hour),
 		}
-		if err := terminateVerifiedHolderProcess(wrong); err != nil {
+		if err := terminateVerifiedHolderProcess(context.Background(), wrong); err != nil {
 			t.Fatalf("unexpected error on recycled PID: %v", err)
 		}
 		select {
@@ -70,7 +70,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			HolderID: "h-nostart",
 			PID:      pid,
 		}
-		if err := terminateVerifiedHolderProcess(noStart); err == nil {
+		if err := terminateVerifiedHolderProcess(context.Background(), noStart); err == nil {
 			t.Fatalf("R4 #12 violated: expected error when metadata lacks start time")
 		}
 		select {
@@ -109,7 +109,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			ProcessStartedAt: discovery.ProcessStartedAt(pid),
 			ProcessStartID:   discovery.ProcessStartID(pid),
 		}
-		if err := terminateVerifiedHolderProcess(meta); err != nil {
+		if err := terminateVerifiedHolderProcess(context.Background(), meta); err != nil {
 			t.Fatalf("terminateVerifiedHolderProcess: %v", err)
 		}
 		select {
@@ -153,7 +153,7 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 		// Swap terminateHolderFunc to a no-op to simulate a process that refuses to exit
 		// after fallback signaling: StopHolder MUST return an error AND keep sessDir & sockPath!
 		orig := terminateHolderFunc
-		terminateHolderFunc = func(discovery.Metadata) error { return nil }
+		terminateHolderFunc = func(context.Context, discovery.Metadata) error { return nil }
 		t.Cleanup(func() { terminateHolderFunc = orig })
 
 		err := mgr.StopHolder(context.Background(), meta.HolderID, true)

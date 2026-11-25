@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -269,28 +271,38 @@ func appendSessionTurn(stateDir, sessionKey string, turn recordedTurn) error {
 
 // migrateLegacyTurns copies legacy embedded SessionRecord.Turns into
 // <sessionKey>.turns.jsonl when that file does not yet exist, clearing
-// rec.Turns ONLY after migration succeeds (R4 #6).
-func migrateLegacyTurns(stateDir string, rec *SessionRecord) {
+// rec.Turns ONLY after migration succeeds (R4 #6). It reports a failed
+// write; rec.Turns then stays for the session to keep (R5 #6).
+func migrateLegacyTurns(stateDir string, rec *SessionRecord) error {
 	if stateDir == "" || rec == nil || rec.SessionKey == "" || len(rec.Turns) == 0 {
-		return
+		return nil
 	}
 	_, err := os.Stat(sessionTurnsPath(stateDir, rec.SessionKey))
 	if errors.Is(err, fs.ErrNotExist) {
-		if werr := rewriteSessionTurns(stateDir, rec.SessionKey, rec.Turns); werr == nil {
-			rec.Turns = nil
+		if werr := rewriteSessionTurns(stateDir, rec.SessionKey, rec.Turns); werr != nil {
+			return werr
 		}
-		return
-	}
-	if err == nil {
 		rec.Turns = nil
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	rec.Turns = nil
+	return nil
 }
+
+// testFailTurnLogWrites makes rewriteSessionTurns fail (tests only).
+var testFailTurnLogWrites atomic.Bool
 
 // rewriteSessionTurns atomically replaces the session's turns.jsonl file (used
 // on Rewind trim, Fork copy, or FullRewrite reset).
 func rewriteSessionTurns(stateDir, sessionKey string, turns []recordedTurn) error {
 	if stateDir == "" || sessionKey == "" {
 		return nil
+	}
+	if testFailTurnLogWrites.Load() {
+		return errors.New("runtimeenv: turn log writes fail (test)")
 	}
 	dst := sessionTurnsPath(stateDir, sessionKey)
 	if len(turns) == 0 {
@@ -400,8 +412,10 @@ func removeSessionRecord(stateDir, sessionKey string) error {
 	return err
 }
 
-// loadSessionRecords loads all persisted SessionRecord files under stateDir.
-func loadSessionRecords(stateDir string) ([]*SessionRecord, error) {
+// loadSessionRecords loads all persisted SessionRecord files under stateDir,
+// moving turns embedded by older versions into turns.jsonl first so that no
+// restore path (attach, import, sleeping, after a reboot) drops them (R5 #6).
+func loadSessionRecords(stateDir string, log *slog.Logger) ([]*SessionRecord, error) {
 	if stateDir == "" {
 		return nil, nil
 	}
@@ -427,6 +441,9 @@ func loadSessionRecords(stateDir string) ([]*SessionRecord, error) {
 		}
 		if rec.SessionKey == "" {
 			rec.SessionKey = strings.TrimSuffix(entry.Name(), ".json")
+		}
+		if err := migrateLegacyTurns(stateDir, &rec); err != nil && log != nil {
+			log.Warn("cannot move legacy turns into turns.jsonl; keeping them in the session record", "session_key", rec.SessionKey, "err", err)
 		}
 		out = append(out, &rec)
 	}

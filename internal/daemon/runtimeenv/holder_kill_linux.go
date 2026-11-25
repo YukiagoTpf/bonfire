@@ -13,8 +13,9 @@ import (
 )
 
 // stopHolderSystemdScope stops the holder's systemd user scope on Linux when
-// present so both the holder and its agent cgroup exit together.
-func stopHolderSystemdScope(holderID string) {
+// present so both the holder and its agent cgroup exit together. The unit
+// is named after the holder's random id, so it never reaches anyone else.
+func stopHolderSystemdScope(ctx context.Context, holderID string) {
 	if holderID == "" || os.Getenv("XDG_RUNTIME_DIR") == "" {
 		return
 	}
@@ -22,7 +23,10 @@ func stopHolderSystemdScope(holderID string) {
 		return
 	}
 	unit := "bonfire-holder-" + strings.ToLower(holderID) + ".scope"
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "systemctl", "--user", "stop", unit)
 	sysproc.HideWindow(cmd)

@@ -3,6 +3,7 @@
 package runtimeenv
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -48,8 +49,9 @@ func checkHolderProcess(meta discovery.Metadata) (procIdentityState, error) {
 }
 
 // terminateVerifiedHolderProcess stops a holder process whose PID and creation
-// time match meta so a recycled PID is never signaled.
-func terminateVerifiedHolderProcess(meta discovery.Metadata) error {
+// time match meta so a recycled PID is never signaled; it stops waiting
+// when ctx is done.
+func terminateVerifiedHolderProcess(ctx context.Context, meta discovery.Metadata) error {
 	state, err := checkHolderProcess(meta)
 	switch state {
 	case procDead, procRecycled:
@@ -72,6 +74,9 @@ func terminateVerifiedHolderProcess(meta discovery.Metadata) error {
 	if !time.Unix(0, created.Nanoseconds()).Equal(meta.ProcessStartedAt) {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := windows.TerminateProcess(handle, 1); err != nil {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			return fmt.Errorf("terminate holder pid %d: %w", meta.PID, os.ErrPermission)
@@ -87,12 +92,20 @@ func terminateVerifiedHolderProcess(meta discovery.Metadata) error {
 		if state == procPermDenied || state == procUnverifiable {
 			return err
 		}
-		time.Sleep(25 * time.Millisecond)
+		t := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
 	}
 	return nil
 }
 
 // Windows holders run their agent inside a Job Object with KILL_ON_JOB_CLOSE,
-// so terminating the holder automatically tears down the agent process tree.
-func ensureAgentStopped(discovery.Metadata) error   { return nil }
-func checkAgentAliveError(discovery.Metadata) error { return nil }
+// so terminating the holder automatically tears down the agent process tree;
+// the daemon never signals the agent itself.
+func ensureAgentStopped(context.Context, string, procIdentity) error { return nil }
+func checkAgentAliveError(procIdentity) error                        { return nil }
+func legacyAgentIdentity(discovery.Metadata) procIdentity            { return procIdentity{} }

@@ -2,4 +2,6 @@
 
 package runtimeenv
 
-func stopHolderSystemdScope(string) {}
+import "context"
+
+func stopHolderSystemdScope(context.Context, string) {}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -374,14 +375,27 @@ func TestDoctorProbeErrorRedactsRawDetailsAndPaths(t *testing.T) {
 }
 
 type recordingRuntimeUplink struct {
+	mu  sync.Mutex
 	got []*pb.Envelope
 }
 
 func (r *recordingRuntimeUplink) Notify(_ context.Context, ev *pb.Envelope) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.got = append(r.got, ev)
 	return nil
 }
 
+func (r *recordingRuntimeUplink) snapshot() []*pb.Envelope {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.got)
+}
+
+// The hub link may attach while rtEnv.Start still runs in the background
+// (daemon.go). SessionsReport is the full session list, so nothing may be
+// reported before Start has restored every session (R5 #2): Attach waits,
+// and Start reports to it when done.
 func TestRuntimeEnvAttachBeforeBackgroundStartSyncsSessions(t *testing.T) {
 	home := t.TempDir()
 	cfg, err := LoadConfig(filepath.Join(home, "missing.toml"))
@@ -397,20 +411,35 @@ func TestRuntimeEnvAttachBeforeBackgroundStartSyncsSessions(t *testing.T) {
 	ctx := context.Background()
 	defer rtEnv.Shutdown(ctx)
 
-	// Simulate daemon.go starting HubLink / Attach while rtEnv.Start runs concurrently.
 	up := &recordingRuntimeUplink{}
-	if err := rtEnv.Attach(ctx, up, nil); err != nil {
-		t.Fatalf("Attach before Start: %v", err)
+	attached := make(chan error, 1)
+	go func() { attached <- rtEnv.Attach(ctx, up, nil) }()
+	time.Sleep(100 * time.Millisecond)
+	if n := len(up.snapshot()); n != 0 {
+		t.Fatalf("Attach before Start sent %d envelopes; the session list is not restored yet", n)
 	}
-	beforeStart := len(up.got)
-	if beforeStart == 0 {
-		t.Fatal("expected initial uplink notifications on Attach")
+	select {
+	case err := <-attached:
+		t.Fatalf("Attach returned before Start reported to it: %v", err)
+	default:
 	}
 	if err := rtEnv.Start(ctx); err != nil {
 		t.Fatalf("Start after Attach: %v", err)
 	}
-	// Start must resync EnvUpdate/SessionsReport to the already-attached uplink.
-	if len(up.got) <= beforeStart {
-		t.Fatalf("expected Start to resync uplink after background recovery (before=%d after=%d)", beforeStart, len(up.got))
+	select {
+	case err := <-attached:
+		if err != nil {
+			t.Fatalf("Attach: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Attach still waiting after Start finished")
+	}
+	var envUpdate, sessions bool
+	for _, ev := range up.snapshot() {
+		envUpdate = envUpdate || ev.GetEnvUpdate() != nil
+		sessions = sessions || ev.GetSessionsReport() != nil
+	}
+	if !envUpdate || !sessions {
+		t.Fatalf("Start did not report to the uplink attached before it: EnvUpdate=%v SessionsReport=%v", envUpdate, sessions)
 	}
 }

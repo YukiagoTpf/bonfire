@@ -67,10 +67,13 @@ func (r SessionRef) SessionID() string {
 //     work the agent queued on its own can leave its queue without running, and no
 //     TurnEndedEvent follows then. A drain Send that fails for any other reason stops
 //     draining and surfaces the error on that entry; later entries wait for the user.
-//   - A steer the agent never consumed (QueueEvent with State QueueDiscarded,
-//     QueueRefused or QueueCancelled, or DispositionNotThisTurn after the one retry)
-//     goes back to the head of the local queue so the user's words are never
-//     silently lost. Each steer ends once: taken by the agent, or handed back once.
+//   - A steer the agent never consumed (QueueEvent with State QueueDiscarded or
+//     QueueRefused, or DispositionNotThisTurn after the one retry) goes back to the
+//     head of the local queue so the user's words are never silently lost. Each
+//     steer ends once: taken by the agent, or handed back once. QueueCancelled means
+//     the user cancelled it (Interrupt, clearing the queue): it is not handed back,
+//     and an adapter never reports a steer the agent simply did not take as
+//     cancelled.
 //   - Draining only starts once RuntimeEnv has persisted the queue change, so a daemon
 //     crash between TurnEndedEvent and the drain Send neither drops nor repeats an entry
 //     (on restart the head entry is sent again only if no TurnStartedEvent carried its

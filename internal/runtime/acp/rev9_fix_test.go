@@ -635,3 +635,27 @@ func TestR9PromptTextMatchIgnoresSurroundingWhitespace(t *testing.T) {
 		}
 	}
 }
+
+// Contract: a steer the agent did not take when the user interrupts is handed
+// back as discarded, never reported as cancelled (QueueCancelled is the user's
+// own cancel and is not handed back).
+func TestR9InterruptedSteerHandedBackNotCancelled(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r9f-int")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "also this", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`)
+	}()
+	if _, err := r.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	evs := collectForWindow(r.Events(), 300*time.Millisecond)
+	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
+}

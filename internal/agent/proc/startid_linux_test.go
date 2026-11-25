@@ -17,6 +17,10 @@ func TestStartIDIsStableAndTellsProcessesApart(t *testing.T) {
 	if !strings.HasPrefix(self, "linux-stat:") || StartID(os.Getpid()) != self {
 		t.Fatalf("start id %q", self)
 	}
+	// It carries this boot's id, so a record from before a reboot differs.
+	if boot, _, ok := parseStartID(self); !ok || boot == "" || boot != bootID() {
+		t.Fatalf("start id %q has no boot id (boot %q)", self, bootID())
+	}
 	if StartID(0) != "" || StartID(-1) != "" {
 		t.Fatal("start id for no process")
 	}
@@ -52,9 +56,9 @@ func TestStartIDWithAnOddProcessName(t *testing.T) {
 	}
 	defer func() { _ = second.Process.Kill(); _ = second.Wait() }()
 	a, b2 := StartID(first.Process.Pid), StartID(second.Process.Pid)
-	x, errX := strconv.ParseUint(strings.TrimPrefix(a, "linux-stat:"), 10, 64)
-	y, errY := strconv.ParseUint(strings.TrimPrefix(b2, "linux-stat:"), 10, 64)
-	if errX != nil || errY != nil || y < x || y-x > 50 {
+	_, x, okX := parseStartID(a)
+	_, y, okY := parseStartID(b2)
+	if !okX || !okY || y < x || y-x > 50 {
 		t.Fatalf("odd %q, plain %q", a, b2)
 	}
 }

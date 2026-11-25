@@ -10,7 +10,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent/proc"
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
+)
+
+// agentTermWait and agentKillWait are how long ensureAgentStopped waits for
+// the agent's group to go after SIGTERM and after SIGKILL.
+var (
+	agentTermWait = time.Second
+	agentKillWait = time.Second
 )
 
 // startTimeSlack is how far two readings of one process's start time may
@@ -27,11 +35,12 @@ func checkProcessIdentity(id procIdentity, what string) (procIdentityState, erro
 	if id.pid <= 0 {
 		return procDead, nil
 	}
-	if id.pid == 1 {
-		// init is never a holder or an agent; whatever recorded pid 1 is stale.
+	if id.pid == 1 || id.pid == os.Getpid() {
+		// init is never a holder or an agent, and neither is this daemon: a
+		// record naming either is stale, from before a reboot (R6 low 1).
 		return procRecycled, nil
 	}
-	sigErr := killPID(id.pid, 0)
+	sigErr := procs.signal(id.pid, 0)
 	if errors.Is(sigErr, syscall.ESRCH) {
 		return procDead, nil
 	}
@@ -51,8 +60,8 @@ func checkProcessIdentity(id procIdentity, what string) (procIdentityState, erro
 // the start time within startTimeSlack.
 func compareStartIdentity(id procIdentity, what string) (procIdentityState, error) {
 	if id.startID != "" {
-		if got := discovery.ProcessStartID(id.pid); got != "" {
-			if got == id.startID {
+		if got := procs.startID(id.pid); got != "" {
+			if proc.SameStartID(id.startID, got) {
 				return procMatched, nil
 			}
 			return procRecycled, nil
@@ -62,9 +71,9 @@ func compareStartIdentity(id procIdentity, what string) (procIdentityState, erro
 	if id.started.IsZero() {
 		return procUnverifiable, fmt.Errorf("missing %s process start time", what)
 	}
-	got := discovery.ProcessStartedAt(id.pid)
+	got := procs.startedAt(id.pid)
 	if got.IsZero() {
-		if errors.Is(killPID(id.pid, 0), syscall.ESRCH) {
+		if errors.Is(procs.signal(id.pid, 0), syscall.ESRCH) {
 			return procDead, nil
 		}
 		return procUnverifiable, fmt.Errorf("unable to verify %s process start time", what)
@@ -94,7 +103,7 @@ func startIdentityOf(pid int) procIdentity {
 	if pid <= 0 {
 		return procIdentity{}
 	}
-	return procIdentity{pid: pid, startID: discovery.ProcessStartID(pid), started: discovery.ProcessStartedAt(pid)}
+	return procIdentity{pid: pid, startID: procs.startID(pid), started: procs.startedAt(pid)}
 }
 
 // legacyAgentIdentity names the agent of a holder.json written before
@@ -112,12 +121,12 @@ func legacyAgentIdentity(meta discovery.Metadata) procIdentity {
 	if !before.known() {
 		return procIdentity{}
 	}
-	if parentPID(meta.AgentPID) != meta.PID {
+	if procs.parent(meta.AgentPID) != meta.PID {
 		return procIdentity{}
 	}
 	after := startIdentityOf(meta.AgentPID)
 	if before.startID != "" {
-		if after.startID != before.startID {
+		if !proc.SameStartID(before.startID, after.startID) {
 			return procIdentity{}
 		}
 	} else if after.started.IsZero() || absDuration(after.started.Sub(before.started)) > startTimeSlack {
@@ -143,7 +152,7 @@ func terminateVerifiedHolderProcess(ctx context.Context, meta discovery.Metadata
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := killPID(meta.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := procs.signal(meta.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		if errors.Is(err, syscall.EPERM) {
 			return fmt.Errorf("sigterm holder pid %d: %w", meta.PID, os.ErrPermission)
 		}
@@ -159,7 +168,7 @@ func terminateVerifiedHolderProcess(ctx context.Context, meta discovery.Metadata
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := killPID(meta.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := procs.signal(meta.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 		if errors.Is(err, syscall.EPERM) {
 			return fmt.Errorf("sigkill holder pid %d: %w", meta.PID, os.ErrPermission)
 		}
@@ -202,7 +211,7 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // processGroupExists reports whether a process group with id pgid still
 // has members (EPERM: members this user may not signal).
 func processGroupExists(pgid int) bool {
-	err := killGroup(pgid, 0)
+	err := procs.signalGroup(pgid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
@@ -241,10 +250,10 @@ func ensureAgentStopped(ctx context.Context, holderID string, id procIdentity) e
 	case procPermDenied, procUnverifiable:
 		return err
 	}
-	if err := signalAgent(id.pid, syscall.SIGTERM); err != nil {
+	if err := signalAgent(id.pid, syscall.SIGTERM, true); err != nil {
 		return err
 	}
-	stopped, err := waitAgentGone(ctx, id, time.Second)
+	stopped, err := waitAgentGone(ctx, id, agentTermWait)
 	if stopped || err != nil {
 		return err
 	}
@@ -263,21 +272,31 @@ func ensureAgentStopped(ctx context.Context, holderID string, id procIdentity) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := signalAgent(id.pid, syscall.SIGKILL); err != nil {
+	leaderAlive := state == procMatched
+	if !leaderAlive && !processGroupExists(id.pid) {
+		// The leader went and its group emptied since the last poll.
+		return nil
+	}
+	if err := signalAgent(id.pid, syscall.SIGKILL, leaderAlive); err != nil {
 		return err
 	}
-	stopped, err = waitAgentGone(ctx, id, time.Second)
+	stopped, err = waitAgentGone(ctx, id, agentKillWait)
 	if stopped || err != nil {
 		return err
 	}
 	return fmt.Errorf("runtimeenv: agent process group %d did not exit", id.pid)
 }
 
-// signalAgent sends sig to the agent's process group and to the agent
-// itself (in case it left its group). Both were verified by the caller.
-func signalAgent(pid int, sig syscall.Signal) error {
-	groupErr := killGroup(pid, sig)
-	leaderErr := killPID(pid, sig)
+// signalAgent sends sig to the agent's process group and, while the leader
+// is alive, to the agent itself (in case it left its group). Both were
+// verified by the caller; an exited leader is not signaled again: its pid
+// may be handed out once its group empties (R6 low 2).
+func signalAgent(pid int, sig syscall.Signal, leaderAlive bool) error {
+	groupErr := procs.signalGroup(pid, sig)
+	var leaderErr error
+	if leaderAlive {
+		leaderErr = procs.signal(pid, sig)
+	}
 	for _, err := range []error{groupErr, leaderErr} {
 		if errors.Is(err, errUnsafeSignal) {
 			return err

@@ -45,3 +45,29 @@ func TestStartTimeFromStat(t *testing.T) {
 		t.Error("zero hz parsed")
 	}
 }
+
+func TestSameStartID(t *testing.T) {
+	const boot, other = "0f1e2d3c-aaaa-bbbb-cccc-000000000001", "0f1e2d3c-aaaa-bbbb-cccc-000000000002"
+	for _, c := range []struct {
+		recorded, current string
+		want              bool
+	}{
+		{formatStartID(boot, 100), formatStartID(boot, 100), true},
+		{formatStartID(boot, 100), formatStartID(boot, 101), false},
+		// Same ticks in another boot: another process.
+		{formatStartID(boot, 100), formatStartID(other, 100), false},
+		// A record from before boot ids were kept compares by ticks.
+		{"linux-stat:100", formatStartID(boot, 100), true},
+		{"linux-stat:100", formatStartID(boot, 101), false},
+		{formatStartID(boot, 100), "linux-stat:100", true},
+		{"windows:1", "windows:1", true},
+		{"windows:1", "linux-stat:1", false},
+	} {
+		if got := SameStartID(c.recorded, c.current); got != c.want {
+			t.Errorf("SameStartID(%q, %q) = %v", c.recorded, c.current, got)
+		}
+	}
+	if b, ticks, ok := parseStartID(formatStartID(boot, 42)); !ok || b != boot || ticks != 42 {
+		t.Errorf("round trip: %q %d %v", b, ticks, ok)
+	}
+}

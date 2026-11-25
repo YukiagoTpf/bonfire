@@ -5,6 +5,7 @@ package proc
 import (
 	"os"
 	"strconv"
+	"strings"
 )
 
 // StartID is the kernel's record of when a process started, to tell it
@@ -25,5 +26,17 @@ func StartID(pid int) string {
 	if !ok {
 		return ""
 	}
-	return "linux-stat:" + strconv.FormatUint(ticks, 10)
+	// Start ticks count from boot, so a record from before a reboot could
+	// name a new process with the same pid and ticks: the boot id tells the
+	// boots apart. Without it the id is the ticks alone, as before.
+	return formatStartID(bootID(), ticks)
+}
+
+// bootID is this boot's random id, "" if it cannot be read.
+func bootID() string {
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }

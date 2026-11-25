@@ -27,6 +27,50 @@ func parseStatStartTime(stat string) (uint64, bool) {
 	return ticks, true
 }
 
+// startIDPrefix marks a Linux start id: "linux-stat:<boot id>:<ticks>",
+// or "linux-stat:<ticks>" from holders before the boot id was recorded.
+const startIDPrefix = "linux-stat:"
+
+func formatStartID(boot string, ticks uint64) string {
+	if boot == "" {
+		return startIDPrefix + strconv.FormatUint(ticks, 10)
+	}
+	return startIDPrefix + boot + ":" + strconv.FormatUint(ticks, 10)
+}
+
+// parseStartID splits a start id into its boot id ("" when it has none)
+// and start ticks.
+func parseStartID(id string) (boot string, ticks uint64, ok bool) {
+	rest, found := strings.CutPrefix(id, startIDPrefix)
+	if !found {
+		return "", 0, false
+	}
+	if i := strings.LastIndexByte(rest, ':'); i >= 0 {
+		boot, rest = rest[:i], rest[i+1:]
+	}
+	ticks, err := strconv.ParseUint(rest, 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	return boot, ticks, true
+}
+
+// SameStartID reports whether two start ids name the same process start.
+// Ids from before the boot id was recorded compare by their ticks alone;
+// ids that both carry a boot id must match on it too. Anything else is
+// compared as a whole.
+func SameStartID(recorded, current string) bool {
+	rb, rt, rok := parseStartID(recorded)
+	cb, ct, cok := parseStartID(current)
+	if !rok || !cok {
+		return recorded == current
+	}
+	if rt != ct {
+		return false
+	}
+	return rb == "" || cb == "" || rb == cb
+}
+
 // userHZ is the unit of the start field in /proc/<pid>/stat: the kernel
 // reports it in USER_HZ, which is 100 on every Linux architecture Go runs on.
 const userHZ = 100

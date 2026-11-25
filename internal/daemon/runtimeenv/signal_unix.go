@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 )
 
 // errUnsafeSignal is returned instead of signaling a pid that can never be a
@@ -38,4 +41,26 @@ func killGroup(pgid int, sig syscall.Signal) error {
 		return fmt.Errorf("%w: group %d", errUnsafeSignal, pgid)
 	}
 	return syscall.Kill(-pgid, sig)
+}
+
+// procOS is the layer between the decisions about stopping holders and
+// agents (holder_kill_unix.go) and the processes themselves: signals, the
+// signal-0 probe, start identities, parents. The decisions use procs only,
+// so white-box tests replace it with a scripted fake and drive EPERM,
+// recycled pids, a dead leader with a live group, or a ctx ending midway
+// without touching any real process.
+type procOS struct {
+	signal      func(pid int, sig syscall.Signal) error
+	signalGroup func(pgid int, sig syscall.Signal) error
+	startID     func(pid int) string
+	startedAt   func(pid int) time.Time
+	parent      func(pid int) int
+}
+
+var procs = procOS{
+	signal:      killPID,
+	signalGroup: killGroup,
+	startID:     discovery.ProcessStartID,
+	startedAt:   discovery.ProcessStartedAt,
+	parent:      parentPID,
 }

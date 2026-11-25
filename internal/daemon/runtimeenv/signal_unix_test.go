@@ -27,8 +27,8 @@ func TestSignalGuardsRefuseUnsafePIDs(t *testing.T) {
 		{"group 1", func() error { return killGroup(1, 0) }},
 		{"negative group", func() error { return killGroup(-1, 0) }},
 		{"own group", func() error { return killGroup(syscall.Getpgrp(), syscall.SIGCONT) }},
-		{"agent pid 1", func() error { return signalAgent(1, 0) }},
-		{"agent pid 0", func() error { return signalAgent(0, 0) }},
+		{"agent pid 1", func() error { return signalAgent(1, 0, true) }},
+		{"agent pid 0", func() error { return signalAgent(0, 0, true) }},
 	}
 	for _, c := range cases {
 		if err := c.send(); !errors.Is(err, errUnsafeSignal) {

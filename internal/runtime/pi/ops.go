@@ -296,13 +296,16 @@ func entryIndex(branch []sessionEntry, id string) int {
 // file's active branch, which may then be a branch Pi had already left.
 //
 // Fork(at) contains turn at and everything before it: the target is named by its
-// native anchor, and the copy stops at the next turn boundary after it, read off
-// the file with turnStarts (a user message after a finished assistant answer or a
-// user-run bash; a user message after a tool result is a steer). Pi stores no turn
-// boundaries, so a turn an extension opened right after another one, with no user
-// message of its own, has no boundary in the file: Fork of the earlier turn
-// includes it. A running turn cannot be copied (it would be half a turn): an anchor
-// inside it is ErrTurnBusy, and Fork(latest) cuts before it.
+// native anchor, and the copy stops right after the turn's last entry, which the
+// runner recorded when the turn ended (the last maxTurnEnds turns). For an older
+// turn, or one from before this process, the copy stops at the next turn boundary
+// after it, read off the file with turnStarts (a user message after a finished
+// assistant answer or a user-run bash; a user message after a tool result is a
+// steer). Pi stores no turn boundaries, so there a steer Pi injected right after a
+// final answer reads as a new turn, and a turn an extension opened right after
+// another one, with no user message of its own, has no boundary at all: Fork of
+// the earlier turn includes it. A running turn cannot be copied (it would be half
+// a turn): an anchor inside it is ErrTurnBusy, and every copy stops before it.
 func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
 	latest := at.IsEmpty()
 	if latest && !r.Caps().Fork {
@@ -358,9 +361,21 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 		if running && i >= runningFrom {
 			return runtime.SessionRef{}, fmt.Errorf("pi: entry %q belongs to the running turn: %w", anchor, runtime.ErrTurnBusy)
 		}
-		cutEntry = nextTurnStart(branch, i)
-		if cutEntry == "" && running && runningFrom < len(branch) {
-			cutEntry = branch[runningFrom].ID
+		cut := len(branch)
+		if last, ok := r.turnEndOf(anchor); ok && entryIndex(branch, last) >= i {
+			// The turn's end is known from its TurnEnded: a steer Pi injected right
+			// after a finished answer looks like a turn boundary in the file.
+			cut = entryIndex(branch, last) + 1
+		} else if next := nextTurnStart(branch, i); next != "" {
+			cut = entryIndex(branch, next)
+		}
+		if running && runningFrom < cut {
+			// Never into the running turn, wherever the file suggests its turn ends
+			// (a run an extension started has no boundary of its own).
+			cut = runningFrom
+		}
+		if cut < len(branch) {
+			cutEntry = branch[cut].ID
 		}
 	}
 	file := r.historyFile()

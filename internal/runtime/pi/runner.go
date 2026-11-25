@@ -175,6 +175,9 @@ type adapterState struct {
 	CursorOK bool   `json:"cursor_ok,omitempty"`
 	// NoEntries records that this Pi has no get_entries: turns end without anchors.
 	NoEntries bool `json:"no_entries,omitempty"`
+	// TurnEnds names the last entry of recent turns by anchor, so Fork(at) cuts
+	// where the turn really ended (see Fork).
+	TurnEnds []turnBound `json:"turn_ends,omitempty"`
 	// Settling and Held are a turn waiting for its anchor and the stdout lines held
 	// back meanwhile (in order, not processed yet).
 	Settling   *settlingTurn `json:"settling,omitempty"`
@@ -272,6 +275,7 @@ type Runner struct {
 	noEntries     bool
 	settling      *settlingTurn
 	held          [][]byte
+	turnEnds      []turnBound
 	openTools     map[string]bool
 	itemSeq       int
 	asstSeq       int
@@ -355,6 +359,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.clearCmds = st.ClearCmds
 	r.limbo = st.Limbo
 	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
+	r.turnEnds = st.TurnEnds
 	r.settling = st.Settling
 	r.held = st.Held
 	r.runEnded, r.compacting = st.RunEnded, st.Compacting
@@ -473,6 +478,7 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		Cursor:       r.cursor,
 		CursorOK:     r.cursorOK,
 		NoEntries:    r.noEntries,
+		TurnEnds:     append([]turnBound(nil), r.turnEnds...),
 		Settling:     clipSettling(r.settling),
 		Held:         append([][]byte(nil), r.held...),
 		RunEnded:     r.runEnded,

@@ -895,11 +895,11 @@ func (s *simRun) anchorCheck(evs []runtime.Event) []string {
 }
 
 // forkCheck forks every ended turn still on the branch by its anchor and compares
-// the copy with the model: a turn holds everything up to the next boundary the
-// file shows (a user message right after a finished assistant answer). Without
-// turn records that is all Fork has (contract v4): a run an extension started
-// right after a turn, and a steer Pi injected after the final answer, fall on the
-// file's side of that rule. A turn an extension started cannot be rewound to.
+// the copy with the model: a turn holds everything up to where the next hub turn
+// begins (a prompt's or a taken follow-up's user message, or the first message
+// of a run an extension started), including a steer Pi injected after the final
+// answer (review 7). Entries that are not messages (a compaction before the next
+// run) may fall on either side. A turn an extension started cannot be rewound to.
 func (s *simRun) forkCheck() []string {
 	var probs []string
 	s.m.mu.Lock()
@@ -911,20 +911,30 @@ func (s *simRun) forkCheck() []string {
 	evs := append([]runtime.Event(nil), s.evs...)
 	s.evMu.Unlock()
 
-	// The previous message counts, not the previous entry: custom messages,
-	// compactions and context edits sit between messages without ending a turn.
-	nextBoundary := func(from int) int {
-		prev := simEntry{}
-		for j := 0; j < len(entries); j++ {
-			e := entries[j]
-			if j > from && e.role == "user" && (prev.role == "" || (prev.role == "assistant" && prev.text != "toolUse")) {
-				return j
-			}
-			if e.role == "user" || e.role == "assistant" || e.role == "toolResult" {
-				prev = e
+	isMessage := func(e simEntry) bool {
+		switch e.role {
+		case "user", "assistant", "toolResult", "custom":
+			return true
+		}
+		return false
+	}
+	// turnSpan returns the shortest and the longest copy of the turn starting at
+	// from: through its last message, or up to the next turn's start.
+	turnSpan := func(from int) (int, int) {
+		next := len(entries)
+		for j := from + 1; j < len(entries); j++ {
+			if entries[j].opener || slices.Contains(conts, entries[j].id) {
+				next = j
+				break
 			}
 		}
-		return len(entries)
+		last := from
+		for j := from; j < next; j++ {
+			if isMessage(entries[j]) {
+				last = j
+			}
+		}
+		return last + 1, next
 	}
 	rewound := false
 	for _, ev := range evs {
@@ -942,13 +952,14 @@ func (s *simRun) forkCheck() []string {
 				probs = append(probs, fmt.Sprintf("Rewind(extension turn %s) = %v, want ErrNotFound", e.TurnID, err))
 			}
 		}
-		var want []string
-		for _, en := range entries[:nextBoundary(idx)] {
-			want = append(want, en.id)
-		}
+		lo, hi := turnSpan(idx)
 		got := forkIDs(s.cur(), e.NativeAnchor, file)
-		if !slices.Equal(got, want) {
-			probs = append(probs, fmt.Sprintf("Fork(%s at %s) copied %d entries, want %d", e.TurnID, e.NativeAnchor, len(got), len(want)))
+		var all []string
+		for _, en := range entries {
+			all = append(all, en.id)
+		}
+		if len(got) < lo || len(got) > hi || !slices.Equal(got, all[:len(got)]) {
+			probs = append(probs, fmt.Sprintf("Fork(%s at %s) copied %d entries, want %d..%d", e.TurnID, e.NativeAnchor, len(got), lo, hi))
 		}
 	}
 	return probs

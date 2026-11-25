@@ -3,6 +3,7 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -239,6 +240,11 @@ func (r *Runner) releaseSettling(anchor, cursor string, cursorOK bool) {
 	}
 	r.settling = nil
 	r.cursor, r.cursorOK = cursor, cursorOK
+	if anchor != "" && cursorOK && cursor != "" {
+		// The next cursor is this turn's last entry: everything after it belongs to
+		// what came next.
+		r.noteTurnEndLocked(anchor, cursor)
+	}
 	held := r.held
 	r.held = nil
 	if s.done != nil {
@@ -252,6 +258,38 @@ func (r *Runner) releaseSettling(anchor, cursor string, cursorOK bool) {
 	for _, line := range held {
 		r.handleLine(line)
 	}
+}
+
+// maxTurnEnds bounds the turn ends kept for Fork; older turns fall back to the
+// boundaries read off the file.
+const maxTurnEnds = 200
+
+// turnBound is the last session entry of the turn anchored at Anchor.
+type turnBound struct {
+	Anchor string `json:"anchor"`
+	Last   string `json:"last"`
+}
+
+// noteTurnEndLocked records where the turn anchored at anchor ended. The caller
+// holds r.mu.
+func (r *Runner) noteTurnEndLocked(anchor, last string) {
+	r.turnEnds = slices.DeleteFunc(r.turnEnds, func(e turnBound) bool { return e.Anchor == anchor })
+	r.turnEnds = append(r.turnEnds, turnBound{Anchor: anchor, Last: last})
+	if n := len(r.turnEnds) - maxTurnEnds; n > 0 {
+		r.turnEnds = append([]turnBound(nil), r.turnEnds[n:]...)
+	}
+}
+
+// turnEndOf returns the recorded last entry of the turn anchored at anchor.
+func (r *Runner) turnEndOf(anchor string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.turnEnds) - 1; i >= 0; i-- {
+		if r.turnEnds[i].Anchor == anchor {
+			return r.turnEnds[i].Last, true
+		}
+	}
+	return "", false
 }
 
 // anchorFrom finds a settled turn's anchor in a get_entries answer and the cursor

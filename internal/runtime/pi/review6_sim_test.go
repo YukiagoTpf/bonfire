@@ -632,9 +632,9 @@ func simAnchors(res *simResult) map[string]string {
 }
 
 // simForkCheck: Fork(each ended turn, by its anchor) must hold everything up to
-// the next turn boundary the file shows: a user message after a finished
-// assistant answer. (A steer Pi injected after the final answer reads as such a
-// boundary; without turn records that is where Fork cuts, contract v4.)
+// the next hub turn: the next user message that opened one (a prompt's or a
+// taken follow-up's). A steer Pi injected after the final answer stays in its
+// turn (review 7).
 func simForkCheck(t *testing.T, p *fakePi, r runtime.Runner, res *simResult) []string {
 	var probs []string
 	p.mu.Lock()
@@ -653,8 +653,7 @@ func simForkCheck(t *testing.T, p *fakePi, r runtime.Runner, res *simResult) []s
 	for tid, idx := range turnOfOpener {
 		next := len(entries)
 		for j := idx + 1; j < len(entries); j++ {
-			prev := entries[j-1]
-			if entries[j].role == "user" && prev.role == "assistant" && prev.text != "toolUse" {
+			if entries[j].opener {
 				next = j
 				break
 			}

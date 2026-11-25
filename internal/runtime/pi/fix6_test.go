@@ -189,10 +189,10 @@ func TestContinuationTurnForkAndRewind(t *testing.T) {
 	if got := forkOnce(t, r, runtime.TurnRef{Anchor: "c1"}, file); !slices.Equal(got, []string{"u1", "a1", "c1", "a2"}) {
 		t.Errorf("Fork(continuation turn) copied %v, want [u1 a1 c1 a2]", got)
 	}
-	// The limitation: nothing in the file ends the first turn before the
-	// extension's run, so Fork(first turn) includes it.
-	if got := forkOnce(t, r, runtime.TurnRef{Anchor: "u1"}, file); !slices.Equal(got, []string{"u1", "a1", "c1", "a2"}) {
-		t.Errorf("Fork(first turn) copied %v, want [u1 a1 c1 a2] (the extension's turn falls inside it)", got)
+	// Nothing in the file ends the first turn before the extension's run, but the
+	// runner recorded where it ended (review 7): Fork(first turn) stops there.
+	if got := forkOnce(t, r, runtime.TurnRef{Anchor: "u1"}, file); !slices.Equal(got, []string{"u1", "a1"}) {
+		t.Errorf("Fork(first turn) copied %v, want [u1 a1] (the extension's turn is its own)", got)
 	}
 }
 

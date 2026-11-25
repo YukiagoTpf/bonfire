@@ -128,6 +128,35 @@ func TestResumedItemIDsContinue(t *testing.T) {
 	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
 }
 
+// H1: Fork patches only the top-level parentId. A message entry carries its
+// parentId before the message, so a tool call whose arguments hold a parentId of
+// their own comes after it on the line and must stay untouched.
+func TestForkKeepsNestedParentIDAfterTopLevel(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "s.jsonl")
+	call := `{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-11-24T12:00:01.000Z",` +
+		`"message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"todo",` +
+		`"arguments":{"parentId":"t1","title":"x"}}],"stopReason":"toolUse"}}`
+	writeSessionFile(t, file, sessionID, testCwd, []string{
+		userEntry("u1", "", "one"), call, toolResultEntry("r1", "a1"), asstEntry("a2", "r1", "ok", "stop"),
+		userEntry("u2", "a2", "two"), asstEntry("a3", "u2", "ok", "stop"),
+	})
+	path, _, err := writeForkFile(file, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), call) {
+		got := ""
+		for _, l := range strings.Split(string(raw), "\n") {
+			if strings.Contains(l, `"id":"a1"`) {
+				got = l
+			}
+		}
+		t.Errorf("tool call entry changed in the fork:\n got  %s\n want %s", got, call)
+	}
+}
+
 // M10: a fork file takes the parent's permissions (Pi's files carry the umask),
 // the adapter's own sidecar stays private.
 func TestForkFileKeepsParentMode(t *testing.T) {

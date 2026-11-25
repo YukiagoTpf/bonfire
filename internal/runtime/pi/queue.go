@@ -398,7 +398,7 @@ func unclaimedItem(items []queuedItem, when runtime.TurnWhen, textHash string) i
 
 // bindLocked ties a queue item to the command that queued it. Callers hold r.mu.
 func (r *Runner) bindLocked(item *queuedItem, p pendingPrompt) {
-	item.ID, item.ClientMsgID, item.Bound = p.ID, p.ClientMsgID, true
+	item.ID, item.ClientMsgID, item.Bound, item.SentText = p.ID, p.ClientMsgID, true, p.Text
 	if p.TextHash != "" && item.TextHash != p.TextHash {
 		// A template, a skill or an input hook rewrote the message; the command id
 		// decided, the text only cross-checks.
@@ -818,6 +818,9 @@ func clipItems(in []queuedItem) []queuedItem {
 	for i := range out {
 		if len(out[i].Text) > maxPersistedText {
 			out[i].Text = ""
+		}
+		if len(out[i].SentText) > maxPersistedText {
+			out[i].SentText = ""
 		}
 	}
 	return out

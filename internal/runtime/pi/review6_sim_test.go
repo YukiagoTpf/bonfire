@@ -511,6 +511,7 @@ func simCheck(p *fakePi, r runtime.Runner, res *simResult) []string {
 	turnOfText := map[string]string{}
 	var order []string
 	cancelled := map[string]bool{}
+	discarded := map[string]bool{}
 	interjected := map[string]bool{}
 	for _, ev := range res.events {
 		switch e := ev.(type) {
@@ -563,6 +564,10 @@ func simCheck(p *fakePi, r runtime.Runner, res *simResult) []string {
 			if e.State == runtime.QueueCancelled && e.ClientMsgID != "" {
 				cancelled[e.ClientMsgID] = true
 			}
+			if e.State == runtime.QueueDiscarded && e.ClientMsgID != "" {
+				// Handed back to RuntimeEnv, which sends it again (review 7).
+				discarded[e.ClientMsgID] = true
+			}
 		}
 	}
 	if open != "" {
@@ -574,8 +579,11 @@ func simCheck(p *fakePi, r runtime.Runner, res *simResult) []string {
 		}
 		switch s.disp {
 		case runtime.DispositionStarted, runtime.DispositionSteered:
-			if claimed[cid] == "" && !cancelled[cid] && !interjected[cid] {
+			if claimed[cid] == "" && !cancelled[cid] && !interjected[cid] && !discarded[cid] {
 				probs = append(probs, fmt.Sprintf("send %s (%s, %s) never became a turn", cid, s.when, s.disp))
+			}
+			if discarded[cid] && (claimed[cid] != "" || interjected[cid]) {
+				probs = append(probs, fmt.Sprintf("send %s was handed back (QueueDiscarded) and also reached Pi's conversation", cid))
 			}
 		}
 	}

@@ -58,8 +58,109 @@ func (r *Runner) settleWithAnchor(t *turnState, status runtime.TurnStatus, apiEr
 		return
 	}
 	r.settling = &settlingTurn{Turn: t, Status: status, Err: apiErr}
+	if left := r.leftoverSteersLocked(); len(left) > 0 {
+		r.settling.Leftover, r.settling.clearDue = left, true
+	}
 	r.mu.Unlock()
 	r.lookupAnchorLocked()
+}
+
+// leftoverSteersLocked returns this runner's steers still in Pi's queue once the
+// run settled. Pi only injects a steer while its run goes on; one it accepted too
+// late (an extension aborted the run, or the steer reached Pi after its last
+// steering check) stays queued and would surface in whatever turn comes next,
+// keeping the session from ever being idle-released. Such steers are cleared and
+// handed back to RuntimeEnv as QueueDiscarded before the turn ends (contract v4:
+// it puts them back at the head of its queue).
+//
+// clear_queue drops everything, so it is only used when every queued item is one
+// of this runner's steers; an extension's items stay where they are. The caller
+// holds r.mu.
+func (r *Runner) leftoverSteersLocked() []queuedItem {
+	if len(r.queue) == 0 {
+		return nil
+	}
+	for _, item := range r.queue {
+		if item.When != runtime.WhenSteer || !item.Bound {
+			return nil
+		}
+	}
+	return clipItems(r.queue)
+}
+
+// discardLeftovers reports the settling turn's leftover steers that Pi cleared,
+// right before its TurnEnded, and drops them from the mirror. Pi answers the
+// clear before the lookup (both are synchronous and were written in that order),
+// so the answer is among the held lines and names exactly what was cleared; a
+// steer missing from it was taken by a run that started meanwhile, and its take
+// is still to be processed from the held lines. Without an answer (the clear's
+// write was lost and the lookup timed out, or the process exited) every leftover
+// still mirrored counts as cleared. The caller holds frameMu.
+func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
+	if len(s.Leftover) == 0 {
+		return
+	}
+	cleared := map[string]int{}
+	answered := false
+	for _, line := range held {
+		var resp responseMsg
+		if json.Unmarshal(line, &resp) != nil || resp.Type != "response" || !slices.Contains(s.Clears, resp.ID) {
+			continue
+		}
+		var lists struct {
+			Steering []string `json:"steering"`
+		}
+		if !resp.Success || json.Unmarshal(resp.Data, &lists) != nil {
+			continue
+		}
+		answered = true
+		for _, text := range lists.Steering {
+			hash, _ := echoFingerprint(text)
+			cleared[hash]++
+		}
+	}
+	if !answered && heldRunStarted(held) {
+		// No word from the clear, and a run started after the turn settled: it
+		// takes the steers (or leaves them for its own end). Its takes are still
+		// to be processed from the held lines.
+		return
+	}
+	var gone []queuedItem
+	r.mu.Lock()
+	for _, left := range s.Leftover {
+		i := slices.IndexFunc(r.queue, func(q queuedItem) bool { return q.ID == left.ID && q.Bound })
+		if i < 0 {
+			continue
+		}
+		item := r.queue[i]
+		if answered {
+			if cleared[item.TextHash] == 0 {
+				continue // taken, not cleared
+			}
+			cleared[item.TextHash]--
+		}
+		r.queue = slices.Delete(r.queue, i, i+1)
+		gone = append(gone, item)
+	}
+	r.mu.Unlock()
+	for _, item := range gone {
+		text := item.SentText
+		if text == "" {
+			text = item.Text
+		}
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			m.TurnID = s.Turn.ID
+			return runtime.QueueEvent{
+				EventMeta:   m,
+				MessageID:   item.ID,
+				ClientMsgID: item.ClientMsgID,
+				When:        runtime.WhenSteer,
+				State:       runtime.QueueDiscarded,
+				Text:        text,
+				Reason:      "the turn ended before Pi took the steer",
+			}
+		})
+	}
 }
 
 // lookupAnchorLocked writes the get_entries command for the settling turn. The
@@ -71,6 +172,18 @@ func (r *Runner) lookupAnchorLocked() {
 	if s == nil || r.closed {
 		r.mu.Unlock()
 		return
+	}
+	var clear []byte
+	if s.clearDue {
+		// The clear goes first, so Pi answers it before the lookup and before any
+		// prompt RuntimeEnv writes once the turn has ended.
+		s.clearDue = false
+		r.nextCmdID++
+		clearID := r.cmdIDLocked(r.nextCmdID)
+		if payload, err := command(clearID, cmdClearQueue, nil); err == nil {
+			s.Clears = append(s.Clears, clearID)
+			clear = payload
+		}
 	}
 	r.nextCmdID++
 	id := r.cmdIDLocked(r.nextCmdID)
@@ -90,19 +203,23 @@ func (r *Runner) lookupAnchorLocked() {
 		r.releaseSettling("", "", false)
 		return
 	}
-	go r.writeLookup(id, payload, done)
+	go r.writeLookup(id, clear, payload, done)
 }
 
 // writeLookup writes one lookup and gives it up after anchorTimeout, ending the
 // turn without an anchor if it is still the lookup in flight.
-func (r *Runner) writeLookup(id string, payload []byte, done chan struct{}) {
+func (r *Runner) writeLookup(id string, clear, payload []byte, done chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), anchorTimeout)
 	defer cancel()
 	// A failed write is usually the holder detaching (a daemon restart): the turn
 	// then stays unsettled in the checkpoint and the attached runner asks again.
 	// So a failure, like a missing answer, only ends the turn without an anchor
-	// once anchorTimeout passed while this runner kept reading.
+	// once anchorTimeout passed while this runner kept reading. Each command is
+	// its own Write (one whole message per Write).
 	r.writeMu.Lock()
+	if clear != nil {
+		_ = r.tr.Write(ctx, clear)
+	}
 	_ = r.tr.Write(ctx, payload)
 	r.writeMu.Unlock()
 	select {
@@ -228,6 +345,19 @@ func heldMessages(held [][]byte) int {
 	return n
 }
 
+// heldRunStarted reports whether a held line starts a run.
+func heldRunStarted(held [][]byte) bool {
+	for _, line := range held {
+		var head struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(line, &head) == nil && head.Type == evtAgentStart {
+			return true
+		}
+	}
+	return false
+}
+
 // releaseSettling ends the settling turn with anchor, moves the cursor, reports
 // the queue items Pi took meanwhile and then processes the held lines in order
 // (one of them may start the next wait). The caller holds frameMu.
@@ -251,6 +381,7 @@ func (r *Runner) releaseSettling(anchor, cursor string, cursorOK bool) {
 		close(s.done)
 	}
 	r.mu.Unlock()
+	r.discardLeftovers(s, held)
 	r.emitTurnEnded(s.Turn, s.Status, s.Err, anchor)
 	for _, item := range s.Takes {
 		r.takeItem(item)
@@ -429,5 +560,7 @@ func clipSettling(s *settlingTurn) *settlingTurn {
 	}
 	cp := *s
 	cp.Takes = clipItems(s.Takes)
+	cp.Leftover = clipItems(s.Leftover)
+	cp.Clears = append([]string(nil), s.Clears...)
 	return &cp
 }

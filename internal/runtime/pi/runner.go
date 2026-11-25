@@ -83,6 +83,13 @@ type settlingTurn struct {
 	// Takes are queue items Pi took while the anchor was being looked up, in the
 	// order Pi took them; they are reported after TurnEnded.
 	Takes []queuedItem `json:"takes,omitempty"`
+	// Leftover are this runner's steers still in Pi's queue when the run settled:
+	// Pi will not inject them into this turn any more. Clears are the clear_queue
+	// commands written for them (see leftoverSteers in anchor.go).
+	Leftover []queuedItem `json:"leftover,omitempty"`
+	Clears   []string     `json:"clears,omitempty"`
+	// clearDue asks the next lookup to write a clear_queue first.
+	clearDue bool
 	// done is closed when the turn is released, so the lookup's timer stops.
 	done chan struct{}
 }
@@ -203,8 +210,10 @@ type queuedItem struct {
 	TextHash    string           `json:"text_hash,omitempty"`
 	ClientMsgID string           `json:"client_msg_id,omitempty"`
 	// Bound is set once the item is tied to the Send that queued it; ID and
-	// ClientMsgID are then that Send's.
-	Bound bool `json:"bound,omitempty"`
+	// ClientMsgID are then that Send's, and SentText is the text it sent (before
+	// Pi expanded templates).
+	Bound    bool   `json:"bound,omitempty"`
+	SentText string `json:"sent_text,omitempty"`
 	// Announced is set once QueueQueued went out for the item.
 	Announced bool `json:"announced,omitempty"`
 }
@@ -415,8 +424,13 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	if r.settling != nil {
 		// The lookup the previous runner wrote may never be answered to this one
 		// (its answer can be behind the checkpoint, or it was never written): ask
-		// again. Whichever answer comes first settles the turn.
+		// again. Whichever answer comes first settles the turn. The same goes for
+		// the clear of leftover steers: a second one clears nothing if the first
+		// landed.
 		r.frameMu.Lock()
+		r.mu.Lock()
+		r.settling.clearDue = len(r.settling.Leftover) > 0
+		r.mu.Unlock()
 		r.lookupAnchorLocked()
 		r.frameMu.Unlock()
 	}

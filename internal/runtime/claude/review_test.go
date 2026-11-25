@@ -54,25 +54,6 @@ func TestCLITurnBeforeOurOpener(t *testing.T) {
 	}
 }
 
-// A withdraw naming a message that already settled never takes another one.
-func TestWithdrawUnknownMessage(t *testing.T) {
-	ctx := ctx5(t)
-	sc := manualScenario(map[string]func(map[string]any) []string{"cancel_async_message": success(`{"cancelled":true}`)})
-	_, _, r := openOn(t, sc.Transport, defaultReq())
-	res := send(t, ctx, r, runtime.TurnInput{Text: "first"})
-	sc.Transport.PushStdoutLine(lifecycle(res.MessageID, "started"))
-	until[runtime.TurnStartedEvent](t, ctx, r, nil)
-	q := send(t, ctx, r, runtime.TurnInput{Text: "queued B", When: runtime.WhenAfterTurn})
-	sc.Transport.ResetWrites()
-	_, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueWithdraw, MessageID: uuidN(255)})
-	if !errors.Is(err, runtime.ErrNotFound) || len(sc.Transport.Writes()) != 0 {
-		t.Errorf("unknown id: %v, %d writes", err, len(sc.Transport.Writes()))
-	}
-	if _, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueWithdraw, MessageID: q.MessageID}); err != nil {
-		t.Errorf("withdraw the queued message: %v", err)
-	}
-}
-
 // Foreground commands that became tasks are forgotten when they finish, and one still
 // running does not hold the process.
 func TestForegroundTasks(t *testing.T) {
@@ -218,11 +199,18 @@ func TestAnchorsFollowActiveBranch(t *testing.T) {
 	if _, _, err := cutPoint(path, runtime.TurnRef{Anchor: "p2"}); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("abandoned prompt p2 resolved: %v", err)
 	}
-	if end, err := turnEnd(path, runtime.TurnRef{Prompt: "two again"}); err != nil || end != "b2" {
-		t.Errorf("end of q2 = %q %v", end, err)
+	if end, err := turnEnd(path, runtime.TurnRef{TurnID: "q2"}); err != nil || end != "b2" {
+		t.Errorf("end of q2 by its TurnID = %q %v", end, err)
 	}
-	if _, empty, err := cutPoint(path, runtime.TurnRef{Prompt: "one"}); err != nil || !empty {
+	if _, empty, err := cutPoint(path, runtime.TurnRef{Anchor: "p1"}); err != nil || !empty {
 		t.Errorf("cut before the first prompt: empty=%v %v", empty, err)
+	}
+	// Anchors only: an assistant uuid, an agent-opened turn's id or an unknown id is
+	// not found, never guessed.
+	for _, ref := range []runtime.TurnRef{{Anchor: "b2"}, {TurnID: "auto-holder-1"}, {Anchor: "nope"}} {
+		if _, err := turnEnd(path, ref); !errors.Is(err, runtime.ErrNotFound) {
+			t.Errorf("turnEnd(%+v) = %v, want ErrNotFound", ref, err)
+		}
 	}
 }
 

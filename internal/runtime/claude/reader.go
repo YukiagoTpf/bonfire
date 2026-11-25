@@ -333,12 +333,13 @@ func (r *runner) handleLifecycle(l line, at time.Time) []runtime.Event {
 		case r.s.OpenerPending == m.UUID:
 			evs = append(evs, r.startOpenerLocked(m, at))
 		default:
-			// The CLI opened a turn of its own for queued input.
+			// A steer that came after the turn's last tool boundary: the CLI opens a turn of
+			// its own for it. It is the user's message, in a turn the agent opened.
 			queueEv(runtime.QueueStarted)
-			trig := runtime.TriggerQueuedMessage
+			trig := runtime.TriggerUser
 			nt := &turnState{ID: m.UUID, Opener: m.UUID, Trigger: trig}
 			evs = append(evs, r.startTurnLocked(nt, at, runtime.TurnStartedEvent{
-				Trigger: trig, AgentInitiated: true, TriggerMessageID: m.UUID,
+				Trigger: trig, AgentInitiated: true,
 				ClientMsgID: m.ClientMsgID, Prompt: m.Text, Attachments: m.Attachments,
 				FromTeam: m.FromTeam, NativeAnchor: m.UUID,
 			}))
@@ -838,12 +839,12 @@ func (r *runner) handleInit(l line, at time.Time) []runtime.Event {
 	}
 	if !r.s.CapsChecked && len(l.Capabilities) > 0 {
 		r.s.CapsChecked = true
+		r.s.QuestionDismiss = slices.Contains(l.Capabilities, "ask_user_question_unanswered_v1")
 		if !slices.Contains(l.Capabilities, "msg_lifecycle_v1") {
 			r.s.NoLifecycle = true
-			// Without message lifecycles queued and steered input cannot be tracked.
+			// Without message lifecycles steered input cannot be tracked.
 			c := r.s.Caps
-			c.Steer, c.SteerWithAttachments, c.QueueAfterTurn, c.WithdrawQueued = false, false, false, false
-			c.BusyDefault = ""
+			c.Steer, c.SteerWithAttachments = false, false
 			r.s.Caps = c
 			evs = append(evs,
 				runtime.SessionMetaEvent{EventMeta: r.meta(at, ""), Caps: &c},

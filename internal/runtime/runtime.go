@@ -59,6 +59,18 @@ func (r SessionRef) SessionID() string {
 //     when !Caps.Steer, "send now" is unavailable.
 //   - Withdrawing one item or clearing the queue is handled locally in RuntimeEnv
 //     without writing to the adapter.
+//   - A drain Send that returns ErrTurnBusy (the agent opened a turn of its own, or an
+//     interaction is still open) is not a failure: the entry stays at the head of the
+//     queue and RuntimeEnv retries after the next TurnEndedEvent or interaction
+//     resolution. A drain Send that fails for any other reason stops draining and
+//     surfaces the error on that entry; later entries wait for the user.
+//   - A steer the agent never consumed (QueueEvent with State QueueDiscarded, or
+//     DispositionNotThisTurn after the one retry) goes back to the head of the local
+//     queue so the user's words are never silently lost.
+//   - Draining only starts once RuntimeEnv has persisted the queue change, so a daemon
+//     crash between TurnEndedEvent and the drain Send neither drops nor repeats an entry
+//     (on restart the head entry is sent again only if no TurnStartedEvent carried its
+//     ClientMsgID).
 type TurnWhen string
 
 const (

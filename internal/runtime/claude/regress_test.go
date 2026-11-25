@@ -34,11 +34,12 @@ func lastWrite(t *testing.T, tr *runtimetest.ReplayTransport) string {
 	return ws[len(ws)-1]
 }
 
-// §6.1, §6.2: a message without priority is read at the next tool boundary (steer);
-// "later" waits for the turn to end and the CLI opens a turn for it; "now" is never sent.
+// §6.1, §6.2: a steer is written without priority and read at the next tool boundary;
+// one that comes after the last boundary gets a turn of its own. (steer_parts.jsonl is a
+// recording cut down to these two parts; its after_turn parts went with contract v4.)
 func TestBusyDeliveryMatchesCLI(t *testing.T) {
 	ctx := ctx5(t)
-	tr := runtimetest.NewReplayTransport(load(t, "queue_parts.jsonl")...)
+	tr := runtimetest.NewReplayTransport(load(t, "steer_parts.jsonl")...)
 	_, _, r := openOn(t, tr, defaultReq())
 
 	// 1. steer
@@ -59,52 +60,21 @@ func TestBusyDeliveryMatchesCLI(t *testing.T) {
 		t.Errorf("steered message not reported as interjection: %+v", inter)
 	}
 
-	// 2. after_turn
-	send(t, ctx, r, runtime.TurnInput{Text: "用 Bash 运行 sleep 8 again"})
-	until[runtime.ToolStartedEvent](t, ctx, r, nil)
-	res = send(t, ctx, r, runtime.TurnInput{Text: "只回复 L", When: runtime.WhenAfterTurn})
-	if res.Disposition != runtime.DispositionQueued || !strings.Contains(lastWrite(t, tr), `"priority":"later"`) {
-		t.Errorf("after_turn: disposition %s, write %s", res.Disposition, lastWrite(t, tr))
-	}
-	until[runtime.TurnEndedEvent](t, ctx, r, nil)
-	evs = until[runtime.TurnEndedEvent](t, ctx, r, nil)
-	starts := find[runtime.TurnStartedEvent](evs)
-	if len(starts) != 1 || !starts[0].AgentInitiated || starts[0].Trigger != runtime.TriggerQueuedMessage || starts[0].TriggerMessageID != res.MessageID {
-		t.Errorf("queued message should open an agent-initiated turn: %+v", starts)
-	}
-
-	// 3. a steer that arrives after the last tool boundary gets a turn of its own
+	// 2. a steer that arrives after the last tool boundary gets a turn of its own: the
+	// user's message (ClientMsgID, prompt, anchor) in a turn the agent opened.
 	send(t, ctx, r, runtime.TurnInput{Text: "用 Bash 运行 sleep 25"})
 	until[runtime.ToolStartedEvent](t, ctx, r, nil)
-	res = send(t, ctx, r, runtime.TurnInput{Text: "停下，只回复 NOW", When: runtime.WhenSteer})
+	res = send(t, ctx, r, runtime.TurnInput{Text: "停下，只回复 NOW", When: runtime.WhenSteer, ClientMsgID: "c3"})
 	until[runtime.TurnEndedEvent](t, ctx, r, nil)
 	evs = until[runtime.TurnEndedEvent](t, ctx, r, nil)
-	if st := find[runtime.TurnStartedEvent](evs); len(st) != 1 || st[0].TriggerMessageID != res.MessageID {
+	st := find[runtime.TurnStartedEvent](evs)
+	if len(st) != 1 || st[0].NativeAnchor != res.MessageID || st[0].TurnID != res.MessageID || st[0].Trigger != runtime.TriggerUser ||
+		!st[0].AgentInitiated || st[0].ClientMsgID != "c3" || st[0].Prompt != "停下，只回复 NOW" {
 		t.Errorf("late steer should open its own turn: %+v", st)
 	}
-
-	// 4. interrupt with a queued message: it stays queued and runs next
-	send(t, ctx, r, runtime.TurnInput{Text: "用 Bash 运行 sleep 15"})
-	until[runtime.ToolStartedEvent](t, ctx, r, nil)
-	q := send(t, ctx, r, runtime.TurnInput{Text: "只回复 D", When: runtime.WhenAfterTurn})
-	ir, err := r.Interrupt(ctx)
-	if err != nil {
-		t.Fatalf("Interrupt: %v", err)
-	}
-	if !slices.Contains(ir.StillQueued, q.MessageID) || ir.Unconfirmed {
-		t.Errorf("interrupt result %+v, want still_queued %s", ir, q.MessageID)
-	}
-	evs = until[runtime.TurnEndedEvent](t, ctx, r, nil)
-	if end := find[runtime.TurnEndedEvent](evs); end[0].Status != runtime.TurnInterrupted {
-		t.Errorf("interrupted turn ended %s", end[0].Status)
-	}
-	evs = until[runtime.TurnEndedEvent](t, ctx, r, nil)
-	if st := find[runtime.TurnStartedEvent](evs); len(st) != 1 || st[0].TriggerMessageID != q.MessageID {
-		t.Errorf("queued message should run after the interrupt: %+v", st)
-	}
 	for _, w := range tr.WriteLines() {
-		if strings.Contains(w, `"priority":"now"`) {
-			t.Errorf("priority now must never be written: %s", w)
+		if strings.Contains(w, `"priority"`) {
+			t.Errorf("no message is written with a priority: %s", w)
 		}
 	}
 }

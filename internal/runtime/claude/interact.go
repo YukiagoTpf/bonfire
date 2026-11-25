@@ -286,7 +286,7 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 		r.mu.Unlock()
 		return fmt.Errorf("claude: answer kind %q for a %q card: %w", res.Kind, p.Kind, runtime.ErrInvalidOption)
 	}
-	body, err := responseBody(p, res)
+	body, err := responseBody(p, res, r.s.QuestionDismiss)
 	if err == nil && p.ToolUseID != "" {
 		// With the tool call named, Claude Code drops a second answer for it ("Ignoring
 		// duplicate control_response for already-resolved toolUseID"): a card answered
@@ -328,8 +328,14 @@ func deny(message string, interrupt bool) map[string]any {
 	return map[string]any{"behavior": "deny", "message": message, "interrupt": interrupt}
 }
 
-func responseBody(p *pendingIx, res runtime.Resolution) (map[string]any, error) {
+// dismissedAnswer is what the model reads for a question the user closed unanswered.
+const dismissedAnswer = "The user closed this question without answering."
+
+func responseBody(p *pendingIx, res runtime.Resolution, dismissable bool) (map[string]any, error) {
 	input := rawOrEmptyObject(p.Input)
+	if res.Cancel {
+		return cancelBody(p, input, dismissable)
+	}
 	switch p.Kind {
 	case runtime.InteractionPermission:
 		d := res.Permission
@@ -403,4 +409,31 @@ func responseBody(p *pendingIx, res runtime.Resolution) (map[string]any, error) 
 		return nil, fmt.Errorf("claude: unknown plan action %q: %w", d.Action, runtime.ErrInvalidOption)
 	}
 	return nil, runtime.ErrUnsupported
+}
+
+// cancelBody closes a question without an answer, the way Claude Code 2.1.325 records a
+// dismissed card: an allowed AskUserQuestion whose annotations mark every question
+// unanswered ("dismissed", which the tool result echoes) and whose answers carry the
+// text the model reads. Only a CLI that advertises ask_user_question_unanswered_v1 takes
+// the mark (an older strict host refuses the whole answer). Permission and plan cards
+// carry their own refusal (deny, PlanAbandon) and take no Cancel.
+func cancelBody(p *pendingIx, input json.RawMessage, dismissable bool) (map[string]any, error) {
+	if p.Kind != runtime.InteractionQuestion {
+		return nil, fmt.Errorf("claude: a %q card is closed with its own answer, not Cancel: %w", p.Kind, runtime.ErrInvalidOption)
+	}
+	if !dismissable {
+		return nil, fmt.Errorf("claude: this Claude Code cannot mark a question unanswered: %w", runtime.ErrUnsupported)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(input, &obj); err != nil || obj == nil {
+		obj = map[string]any{}
+	}
+	answers := map[string]string{}
+	notes := map[string]any{}
+	for _, q := range p.Questions {
+		answers[q] = dismissedAnswer
+		notes[q] = map[string]any{"unanswered": "dismissed"}
+	}
+	obj["answers"], obj["annotations"] = answers, notes
+	return map[string]any{"behavior": "allow", "updatedInput": obj}, nil
 }

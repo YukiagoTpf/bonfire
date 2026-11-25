@@ -96,7 +96,36 @@ type IdleWatchdogScenario struct {
 	Watchdog func(t *testing.T) Scenario
 }
 
-// SuiteConfig configures the 13-item runtime contract suite for one Adapter.
+// TurnIDUniquenessScenario drives Contract Test #14a (TurnID uniqueness across
+// multiple turns in one process, across restart Attach, and across cross-process resume).
+// Live TurnIDs are NOT required to match TurnIDs returned by Adapter.ReadHistory.
+type TurnIDUniquenessScenario struct {
+	// Process1 opens an initial session and runs Prompts1 (defaults to ["turn 1", "turn 2"]).
+	Process1 Scenario
+	Prompts1 []string
+	// AttachNextTurn triggers an additional turn on Process1 after Detach -> Attach from
+	// the latest checkpoint, verifying TurnIDs never collide across restart Attach.
+	// Required so restart Attach TurnID uniqueness is always exercised.
+	AttachNextTurn func(ctx context.Context, r runtime.Runner, tr *ReplayTransport) error
+	// ResumedProcess opens the resumed session in a fresh process/holder and runs Prompts2
+	// (defaults to ["turn after resume"]), verifying TurnIDs never collide across processes
+	// or resumes (e.g. catching per-process counters that reset to "turn-1").
+	ResumedProcess Scenario
+	Prompts2       []string
+}
+
+// LateBoundAnchorScenario drives Contract Test #14b (late-bound NativeAnchor on TurnEndedEvent).
+// Used for adapters whose protocol does not expose a native turn/entry anchor at TurnStartedEvent
+// and instead resolves it by TurnEndedEvent (e.g. Pi user entry ID, Grok promptId).
+type LateBoundAnchorScenario struct {
+	Scenario
+	// Trigger optionally triggers the turn (defaults to Send(WhenNowIfIdle, "late anchor")).
+	Trigger func(ctx context.Context, r runtime.Runner) error
+	// WantAnchor optionally asserts the exact TurnEndedEvent.NativeAnchor value.
+	WantAnchor string
+}
+
+// SuiteConfig configures the 14-item runtime contract v4 suite for one Adapter.
 type SuiteConfig struct {
 	NewAdapter  func(t *testing.T) runtime.Adapter
 	Launcher    runtime.LauncherConfig
@@ -121,7 +150,7 @@ type SuiteConfig struct {
 	Interrupt func(t *testing.T) Scenario
 	EarlyStop func(t *testing.T) Scenario // optional
 
-	// 6. Busy delivery & queue
+	// 6. Busy delivery & steer (after_turn queueing is owned by RuntimeEnv)
 	BusyDelivery func(t *testing.T) Scenario
 
 	// 7. Honest Caps guard (opens an idle runner for negative checks)
@@ -142,6 +171,10 @@ type SuiteConfig struct {
 
 	// 13. Sanitized fixtures directory (optional when an adapter has no fixture dir yet)
 	FixturesDir string
+
+	// 14. TurnID uniqueness (cross-process, resume, restart Attach) & late-bound NativeAnchor
+	TurnIDUniqueness func(t *testing.T) TurnIDUniquenessScenario
+	LateBoundAnchor  func(t *testing.T) LateBoundAnchorScenario // optional when NativeAnchor is bound at turn start
 
 	// Timeout overrides the per-subtest deadline (default 5s).
 	Timeout time.Duration
@@ -275,7 +308,7 @@ func assertMonotonicSeq(t *testing.T, evs []runtime.Event, startAfter uint64) ui
 	return prev
 }
 
-// RunContractSuite executes all 13 runtime contract v2 compliance subtests against an Adapter.
+// RunContractSuite executes all 14 runtime contract v4 compliance subtests against an Adapter.
 func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 	if cfg.NewAdapter == nil {
 		t.Fatal("SuiteConfig.NewAdapter is required")
@@ -316,7 +349,7 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Fatalf("Send returned nil SendResult")
 		}
 		switch res.Disposition {
-		case runtime.DispositionStarted, runtime.DispositionQueued, runtime.DispositionUndecided:
+		case runtime.DispositionStarted, runtime.DispositionUndecided:
 		default:
 			t.Fatalf("unexpected Send disposition: %q", res.Disposition)
 		}
@@ -337,11 +370,19 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		assertCheckpointsCover(t, evs, targetSeq)
 
 		var sawStart, sawMsg, sawEnd bool
+		seenTurnIDs := map[string]bool{}
 		for _, ev := range evs {
 			switch e := ev.(type) {
 			case runtime.TurnStartedEvent:
 				if e.AgentInitiated {
 					t.Errorf("user Send produced TurnStartedEvent with AgentInitiated=true")
+				}
+				if e.Meta().TurnID == "" {
+					t.Errorf("TurnStartedEvent missing non-empty EventMeta.TurnID")
+				} else if seenTurnIDs[e.Meta().TurnID] {
+					t.Errorf("duplicate TurnStartedEvent.Meta().TurnID %q within session", e.Meta().TurnID)
+				} else {
+					seenTurnIDs[e.Meta().TurnID] = true
 				}
 				sawStart = true
 			case runtime.MessageEvent:
@@ -427,10 +468,10 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		ad := cfg.NewAdapter(t)
 		caps := ad.Caps()
 		if cfg.AgentInitiatedTurn == nil {
-			if !caps.QueueAfterTurn && !caps.BackgroundTasks && !caps.ScheduledWake {
+			if !caps.BackgroundTasks && !caps.ScheduledWake {
 				t.Skip("adapter declares no agent-initiated turn triggers")
 			}
-			t.Fatal("SuiteConfig.AgentInitiatedTurn is required for adapters supporting queued/background/scheduled turns")
+			t.Fatal("SuiteConfig.AgentInitiatedTurn is required for adapters supporting background/scheduled turns")
 		}
 		_, _, _, r := cfg.openScenario(t, ctx, cfg.AgentInitiatedTurn(t))
 		evs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
@@ -441,6 +482,9 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		var sawAutoStart bool
 		for _, ev := range evs {
 			if ts, ok := ev.(runtime.TurnStartedEvent); ok && ts.AgentInitiated {
+				if ts.Meta().TurnID == "" {
+					t.Errorf("agent-initiated TurnStartedEvent missing EventMeta.TurnID")
+				}
 				if ts.Trigger == "" || ts.Trigger == runtime.TriggerUser {
 					t.Errorf("agent-initiated turn has invalid Trigger %q", ts.Trigger)
 				}
@@ -688,7 +732,7 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		}
 	})
 
-	t.Run("06_BusyDeliveryAndQueue", func(t *testing.T) {
+	t.Run("06_BusyDeliveryAndSteer", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout())
 		defer cancel()
 		if cfg.BusyDelivery == nil {
@@ -713,14 +757,14 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Errorf("Send(WhenNowIfIdle) while busy wrote %d frames to transport", len(tr.Writes()))
 		}
 
-		// WhenSteer
+		// WhenSteer (only busy delivery mode handled by adapters in Contract v4).
 		tr.ResetWrites()
 		steerRes, err := r.Send(ctx, runtime.TurnInput{Text: "steer msg", When: runtime.WhenSteer})
 		if caps.Steer {
 			if err != nil {
 				t.Errorf("Send(WhenSteer) with Caps.Steer=true failed: %v", err)
 			}
-			if steerRes == nil || (steerRes.Disposition != runtime.DispositionSteered && steerRes.Disposition != runtime.DispositionQueued && steerRes.Disposition != runtime.DispositionUndecided) {
+			if steerRes == nil || (steerRes.Disposition != runtime.DispositionSteered && steerRes.Disposition != runtime.DispositionUndecided) {
 				t.Errorf("Send(WhenSteer) unexpected result = %+v", steerRes)
 			}
 			if len(tr.Writes()) == 0 {
@@ -735,46 +779,14 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			}
 		}
 
-		// WhenAfterTurn + queue operations
+		// after_turn queueing is owned by RuntimeEnv in Contract v4; adapters must reject it
+		// with ErrUnsupported without writing bytes.
 		tr.ResetWrites()
-		qRes, err := r.Send(ctx, runtime.TurnInput{Text: "follow up", When: runtime.WhenAfterTurn})
-		if caps.QueueAfterTurn {
-			if err != nil {
-				t.Errorf("Send(WhenAfterTurn) with Caps.QueueAfterTurn=true failed: %v", err)
-			}
-			if len(tr.Writes()) == 0 {
-				t.Errorf("Send(WhenAfterTurn) wrote nothing to transport")
-			}
-			msgID := ""
-			if qRes != nil {
-				msgID = qRes.MessageID
-			}
-			if caps.WithdrawQueued {
-				if _, err := r.QueueAction(ctx, runtime.QueueActionReq{
-					Kind:      runtime.QueueWithdraw,
-					MessageID: msgID,
-					Text:      "follow up",
-				}); err != nil {
-					t.Errorf("QueueWithdraw failed: %v", err)
-				}
-			}
-			if caps.ClearQueue {
-				if _, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueClear}); err != nil {
-					t.Errorf("QueueClear failed: %v", err)
-				}
-			}
-			if caps.QueueSendNow {
-				if _, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueSendNow}); err != nil {
-					t.Errorf("QueueSendNow failed: %v", err)
-				}
-			}
-		} else {
-			if !errors.Is(err, runtime.ErrUnsupported) {
-				t.Errorf("Send(WhenAfterTurn) with Caps.QueueAfterTurn=false: err = %v, want ErrUnsupported", err)
-			}
-			if len(tr.Writes()) != 0 {
-				t.Errorf("Send(WhenAfterTurn) with Caps.QueueAfterTurn=false wrote %d frames", len(tr.Writes()))
-			}
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "follow up", When: runtime.TurnWhen("after_turn")}); !errors.Is(err, runtime.ErrUnsupported) {
+			t.Errorf("Send(after_turn) must return ErrUnsupported (owned by RuntimeEnv), got %v", err)
+		}
+		if len(tr.Writes()) != 0 {
+			t.Errorf("Send(after_turn) wrote %d frames to transport", len(tr.Writes()))
 		}
 	})
 
@@ -806,20 +818,8 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			_, err := r.Send(ctx, runtime.TurnInput{Text: "x", When: runtime.WhenSteer})
 			return err
 		})
-		checkUnsupported("Send(WhenAfterTurn)", caps.QueueAfterTurn, func() error {
-			_, err := r.Send(ctx, runtime.TurnInput{Text: "x", When: runtime.WhenAfterTurn})
-			return err
-		})
-		checkUnsupported("QueueAction(Withdraw)", caps.WithdrawQueued, func() error {
-			_, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueWithdraw, MessageID: "m1"})
-			return err
-		})
-		checkUnsupported("QueueAction(Clear)", caps.ClearQueue, func() error {
-			_, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueClear})
-			return err
-		})
-		checkUnsupported("QueueAction(SendNow)", caps.QueueSendNow, func() error {
-			_, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueSendNow})
+		checkUnsupported("Send(after_turn)", false, func() error {
+			_, err := r.Send(ctx, runtime.TurnInput{Text: "x", When: runtime.TurnWhen("after_turn")})
 			return err
 		})
 		checkUnsupported("Interrupt", caps.Interrupt, func() error {
@@ -856,8 +856,8 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			return err
 		})
 
-		// Pitfall #7: WhenSteer / WhenAfterTurn called while IDLE must return
-		// DispositionNotThisTurn and write nothing to Transport.
+		// Pitfall #7: WhenSteer called while IDLE must return DispositionNotThisTurn
+		// and write nothing to Transport.
 		if caps.Steer {
 			tr.ResetWrites()
 			res, err := r.Send(ctx, runtime.TurnInput{Text: "idle steer", When: runtime.WhenSteer})
@@ -868,18 +868,6 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			}
 			if ws := tr.Writes(); len(ws) != 0 {
 				t.Errorf("Send(WhenSteer) while idle wrote %d frames to transport: %q", len(ws), tr.WriteLines())
-			}
-		}
-		if caps.QueueAfterTurn {
-			tr.ResetWrites()
-			res, err := r.Send(ctx, runtime.TurnInput{Text: "idle after_turn", When: runtime.WhenAfterTurn})
-			if err != nil {
-				t.Errorf("Send(WhenAfterTurn) while idle: unexpected err = %v (want nil + DispositionNotThisTurn)", err)
-			} else if res == nil || res.Disposition != runtime.DispositionNotThisTurn {
-				t.Errorf("Send(WhenAfterTurn) while idle: res = %+v, want DispositionNotThisTurn", res)
-			}
-			if ws := tr.Writes(); len(ws) != 0 {
-				t.Errorf("Send(WhenAfterTurn) while idle wrote %d frames to transport: %q", len(ws), tr.WriteLines())
 			}
 		}
 	})
@@ -1727,6 +1715,10 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			if ok, reason := r.CanIdleRelease(); !ok {
 				t.Fatalf("CanIdleRelease() = (false, %q) when idle and Caps.IdleRelease=true", reason)
 			}
+		} else {
+			if ok, _ := r.CanIdleRelease(); ok {
+				t.Fatalf("CanIdleRelease() = true when Caps.IdleRelease=false")
+			}
 		}
 
 		if r.Caps().WatchdogTimeout > 0 {
@@ -1811,9 +1803,15 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Fatalf("Caps proto round-trip mismatch:\ngot:  %+v\nwant: %+v", back, caps)
 		}
 
-		if caps.BusyDefault != "" && !caps.SupportsWhen(caps.BusyDefault) {
-			t.Errorf("Caps.BusyDefault=%q is not supported by Caps.SupportsWhen", caps.BusyDefault)
+		pe := protocol.RuntimeEnvCapsToProto(caps)
+		if !pe.GetQueueAfterTurn() || !pe.GetWithdrawQueued() || !pe.GetClearQueue() ||
+			pe.GetQueueSendNow() != caps.Steer || pe.GetBusyDefault() != protocol.BusyDefaultAfterTurn {
+			t.Errorf("RuntimeEnvCapsToProto queue defaults mismatch: %+v", pe)
 		}
+		if backEff := protocol.CapsFromProto(pe); !reflect.DeepEqual(backEff, caps) {
+			t.Errorf("CapsFromProto(RuntimeEnvCapsToProto(caps)) mismatch:\ngot:  %+v\nwant: %+v", backEff, caps)
+		}
+
 		if caps.SubagentEvents && !caps.Subagents {
 			t.Errorf("Caps.SubagentEvents=true requires Caps.Subagents=true")
 		}
@@ -1823,9 +1821,6 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if caps.SteerWithAttachments && !caps.Steer {
 			t.Errorf("Caps.SteerWithAttachments=true requires Caps.Steer=true")
 		}
-		if (caps.WithdrawQueued || caps.ClearQueue || caps.QueueSendNow) && !caps.QueueAfterTurn {
-			t.Errorf("queue action caps (WithdrawQueued=%v ClearQueue=%v QueueSendNow=%v) require Caps.QueueAfterTurn=true", caps.WithdrawQueued, caps.ClearQueue, caps.QueueSendNow)
-		}
 		if (caps.StopSingleTask || caps.StopAllTasks) && !caps.BackgroundTasks {
 			t.Errorf("StopSingleTask=%v / StopAllTasks=%v require Caps.BackgroundTasks=true", caps.StopSingleTask, caps.StopAllTasks)
 		}
@@ -1834,12 +1829,6 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		}
 
 		actions := protocol.CapsToActions(caps)
-		if caps.QueueSendNow != slices.Contains(actions, protocol.ActionQueueSendNow) {
-			t.Errorf("CapsToActions mismatch for QueueSendNow")
-		}
-		if caps.WithdrawQueued != slices.Contains(actions, protocol.ActionQueueWithdraw) {
-			t.Errorf("CapsToActions mismatch for WithdrawQueued")
-		}
 		if caps.RewindConversation != slices.Contains(actions, protocol.ActionRewind) {
 			t.Errorf("CapsToActions mismatch for RewindConversation")
 		}
@@ -1852,6 +1841,204 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		if caps.StopAllTasks != slices.Contains(actions, protocol.ActionStopAllBackground) {
 			t.Errorf("CapsToActions mismatch for StopAllTasks")
 		}
+
+		rtActions := protocol.RuntimeEnvCapsToActions(caps)
+		if caps.Steer != slices.Contains(rtActions, protocol.ActionQueueSendNow) {
+			t.Errorf("RuntimeEnvCapsToActions mismatch for QueueSendNow (Steer=%v)", caps.Steer)
+		}
+		if !slices.Contains(rtActions, protocol.ActionQueueWithdraw) {
+			t.Errorf("RuntimeEnvCapsToActions missing ActionQueueWithdraw")
+		}
+	})
+
+	t.Run("14_TurnIDUniquenessAndLateAnchor", func(t *testing.T) {
+		t.Run("turn_id_uniqueness", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout())
+			defer cancel()
+			if cfg.TurnIDUniqueness == nil {
+				t.Fatal("SuiteConfig.TurnIDUniqueness is required (covers cross-process, resume, and restart Attach TurnID uniqueness)")
+			}
+			sc := cfg.TurnIDUniqueness(t)
+			prompts1 := sc.Prompts1
+			if len(prompts1) == 0 {
+				prompts1 = []string{"turn 1", "turn 2"}
+			}
+			prompts2 := sc.Prompts2
+			if len(prompts2) == 0 {
+				prompts2 = []string{"turn after resume"}
+			}
+
+			seen := map[string]string{}
+			recordTurnIDs := func(t *testing.T, phase string, evs []runtime.Event) int {
+				t.Helper()
+				count := 0
+				for _, ev := range evs {
+					ts, ok := ev.(runtime.TurnStartedEvent)
+					if !ok {
+						continue
+					}
+					count++
+					id := ts.Meta().TurnID
+					if id == "" {
+						t.Errorf("%s: TurnStartedEvent emitted empty EventMeta.TurnID", phase)
+						continue
+					}
+					if prev, dup := seen[id]; dup {
+						t.Errorf("TurnID collision %q between %s and %s (TurnID must be unique across turns, restart Attach, and cross-process resume)", id, prev, phase)
+						continue
+					}
+					seen[id] = phase
+				}
+				return count
+			}
+
+			// 1. Multiple turns inside initial process.
+			ad, host, tr1, r1 := cfg.openScenario(t, ctx, sc.Process1)
+			var lastCP *runtime.CheckpointEvent
+			var prevSeq uint64
+			for i, prompt := range prompts1 {
+				if _, err := r1.Send(ctx, runtime.TurnInput{
+					Text:        prompt,
+					When:        runtime.WhenNowIfIdle,
+					ClientMsgID: fmt.Sprintf("uniq-p1-%d", i+1),
+				}); err != nil {
+					t.Fatalf("process1 Send[%d]: %v", i, err)
+				}
+				evs := CollectUntil(t, ctx, r1.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.TurnEndedEvent)
+					return ok
+				})
+				targetSeq := tr1.LastSeq()
+				cpEvs := CollectUntil(t, ctx, r1.Events(), func(ev runtime.Event) bool {
+					cp, ok := ev.(runtime.CheckpointEvent)
+					return ok && cp.State.LastSeq >= targetSeq
+				})
+				evs = append(evs, cpEvs...)
+				prevSeq = assertMonotonicSeq(t, evs, prevSeq)
+				assertTurnPairing(t, evs)
+				if n := recordTurnIDs(t, fmt.Sprintf("process1/turn_%d", i+1), evs); n == 0 {
+					t.Fatalf("process1/turn_%d emitted no TurnStartedEvent", i+1)
+				}
+				cp := evs[len(evs)-1].(runtime.CheckpointEvent)
+				lastCP = &cp
+			}
+
+			// 2. Detach -> Attach on the same holder and run an additional turn.
+			if sc.AttachNextTurn == nil {
+				t.Fatal("TurnIDUniquenessScenario.AttachNextTurn is required to verify TurnID uniqueness across restart Attach")
+			}
+			if lastCP == nil {
+				t.Fatal("process1 produced no CheckpointEvent before Detach")
+			}
+			if err := tr1.Detach(); err != nil {
+				t.Fatalf("Detach before Attach turn uniqueness check: %v", err)
+			}
+			trAttach := tr1.ResumeFrom(lastCP.State.LastSeq)
+			t.Cleanup(func() {
+				_ = trAttach.Detach()
+				if calls := trAttach.AckCalls(); len(calls) > 0 {
+					t.Errorf("adapter called Transport.Ack(%v) during TurnID uniqueness Attach", calls)
+				}
+			})
+			rAttach, err := ad.Attach(ctx, host, trAttach, lastCP.State)
+			if err != nil {
+				t.Fatalf("Attach for TurnID uniqueness check: %v", err)
+			}
+			if err := sc.AttachNextTurn(ctx, rAttach, trAttach); err != nil {
+				t.Fatalf("AttachNextTurn: %v", err)
+			}
+			attachEvs := CollectUntil(t, ctx, rAttach.Events(), func(ev runtime.Event) bool {
+				_, ok := ev.(runtime.TurnEndedEvent)
+				return ok
+			})
+			assertMonotonicSeq(t, attachEvs, prevSeq)
+			assertTurnPairing(t, attachEvs)
+			if n := recordTurnIDs(t, "restart_attach", attachEvs); n == 0 {
+				t.Fatalf("AttachNextTurn emitted no TurnStartedEvent")
+			}
+
+			// 3. Cross-process resume in a fresh holder.
+			_, _, _, rResumed := cfg.openScenario(t, ctx, sc.ResumedProcess)
+			var resumedSeq uint64
+			for i, prompt := range prompts2 {
+				if _, err := rResumed.Send(ctx, runtime.TurnInput{
+					Text:        prompt,
+					When:        runtime.WhenNowIfIdle,
+					ClientMsgID: fmt.Sprintf("uniq-resume-%d", i+1),
+				}); err != nil {
+					t.Fatalf("resumed Send[%d]: %v", i, err)
+				}
+				evs := CollectUntil(t, ctx, rResumed.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.TurnEndedEvent)
+					return ok
+				})
+				resumedSeq = assertMonotonicSeq(t, evs, resumedSeq)
+				assertTurnPairing(t, evs)
+				if n := recordTurnIDs(t, fmt.Sprintf("resumed_process/turn_%d", i+1), evs); n == 0 {
+					t.Fatalf("resumed_process/turn_%d emitted no TurnStartedEvent", i+1)
+				}
+			}
+		})
+
+		t.Run("late_bound_anchor", func(t *testing.T) {
+			if cfg.LateBoundAnchor == nil {
+				t.Skip("adapter binds NativeAnchor at turn start or has no late-bound anchor")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout())
+			defer cancel()
+
+			lsc := cfg.LateBoundAnchor(t)
+			_, _, tr, r := cfg.openScenario(t, ctx, lsc.Scenario)
+			if lsc.Trigger != nil {
+				if err := lsc.Trigger(ctx, r); err != nil {
+					t.Fatalf("LateBoundAnchor.Trigger: %v", err)
+				}
+			} else {
+				if _, err := r.Send(ctx, runtime.TurnInput{Text: "late anchor", When: runtime.WhenNowIfIdle, ClientMsgID: "late-anchor-1"}); err != nil {
+					t.Fatalf("LateBoundAnchor Send: %v", err)
+				}
+			}
+			evs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+				_, ok := ev.(runtime.TurnEndedEvent)
+				return ok
+			})
+			targetSeq := tr.LastSeq()
+			cpEvs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+				cp, ok := ev.(runtime.CheckpointEvent)
+				return ok && cp.State.LastSeq >= targetSeq
+			})
+			evs = append(evs, cpEvs...)
+			assertMonotonicSeq(t, evs, 0)
+			assertTurnPairing(t, evs)
+			assertCheckpointsCover(t, evs, targetSeq)
+
+			var startEv *runtime.TurnStartedEvent
+			var endEv *runtime.TurnEndedEvent
+			for _, ev := range evs {
+				switch e := ev.(type) {
+				case runtime.TurnStartedEvent:
+					cp := e
+					startEv = &cp
+				case runtime.TurnEndedEvent:
+					cp := e
+					endEv = &cp
+				}
+			}
+			if startEv == nil || endEv == nil {
+				t.Fatalf("late_bound_anchor missing start/end events: %v", eventTypes(evs))
+			}
+			if startEv.Meta().TurnID == "" {
+				t.Errorf("TurnStartedEvent missing non-empty EventMeta.TurnID")
+			}
+			if startEv.NativeAnchor != "" {
+				t.Errorf("late_bound_anchor expected empty TurnStartedEvent.NativeAnchor, got %q", startEv.NativeAnchor)
+			}
+			if endEv.NativeAnchor == "" {
+				t.Errorf("TurnEndedEvent.NativeAnchor is empty; late-bound anchor was not populated")
+			} else if lsc.WantAnchor != "" && endEv.NativeAnchor != lsc.WantAnchor {
+				t.Errorf("TurnEndedEvent.NativeAnchor = %q, want %q", endEv.NativeAnchor, lsc.WantAnchor)
+			}
+		})
 	})
 }
 
@@ -1995,12 +2182,27 @@ func isForbiddenAmbientEnv(k string) bool {
 	return false
 }
 
-// normalizeSemanticEvents strips framing-level CheckpointEvents and zeroes
-// EventMeta.At and EventMeta.Seq on remaining events so uninterrupted,
+// normalizeSemanticEvents strips framing-level CheckpointEvents, zeroes
+// EventMeta.At and EventMeta.Seq, and canonicalizes distinct non-empty TurnIDs
+// in order of first appearance ("<turn-1>", "<turn-2>", ...) so uninterrupted,
 // arbitrary-checkpoint Attach, and chunked mid-line Attach streams can be
-// compared for exact semantic equivalence.
+// compared for exact semantic equivalence even when adapters assign random
+// 128-bit TurnIDs per run (while still catching a TurnID that changes or drops
+// across Attach within the same run).
 func normalizeSemanticEvents(evs []runtime.Event) []runtime.Event {
 	out := make([]runtime.Event, 0, len(evs))
+	turnMap := map[string]string{}
+	mapTurnID := func(id string) string {
+		if id == "" {
+			return ""
+		}
+		if canon, ok := turnMap[id]; ok {
+			return canon
+		}
+		canon := fmt.Sprintf("<turn-%d>", len(turnMap)+1)
+		turnMap[id] = canon
+		return canon
+	}
 	for _, ev := range evs {
 		if _, isCP := ev.(runtime.CheckpointEvent); isCP {
 			continue
@@ -2012,11 +2214,22 @@ func normalizeSemanticEvents(evs []runtime.Event) []runtime.Event {
 		}
 		cp := reflect.New(rv.Type()).Elem()
 		cp.Set(rv)
+		var origTurnID, canonTurnID string
 		if metaField := cp.FieldByName("EventMeta"); metaField.IsValid() && metaField.CanSet() {
 			if m, ok := metaField.Interface().(runtime.EventMeta); ok {
+				origTurnID = m.TurnID
+				canonTurnID = mapTurnID(m.TurnID)
 				m.At = time.Time{}
 				m.Seq = 0
+				m.TurnID = canonTurnID
 				metaField.Set(reflect.ValueOf(m))
+			}
+		}
+		if origTurnID != "" {
+			if anchorField := cp.FieldByName("NativeAnchor"); anchorField.IsValid() && anchorField.CanSet() && anchorField.Kind() == reflect.String {
+				if anchorField.String() == origTurnID {
+					anchorField.SetString(canonTurnID)
+				}
 			}
 		}
 		out = append(out, cp.Interface().(runtime.Event))

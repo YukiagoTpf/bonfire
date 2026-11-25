@@ -19,8 +19,14 @@ const (
 	ActionStopAllBackground = "background.stop_all"
 )
 
-// CapsToProto converts a Go runtime.Caps into its protobuf AgentCaps mirror.
-// This is the single authoritative mapping; field parity is enforced by reflection tests.
+// BusyDefaultAfterTurn is the uniform mid-turn delivery default exposed on wire
+// AgentCaps and SessionSummary by RuntimeEnv for every agent adapter.
+const BusyDefaultAfterTurn = "after_turn"
+
+// CapsToProto converts an adapter's Go runtime.Caps into its protobuf AgentCaps mirror.
+// Adapter-declared field parity is enforced by reflection tests. The five RuntimeEnv-owned
+// queue fields (queue_after_turn, withdraw_queued, clear_queue, queue_send_now, busy_default)
+// are left unset here; use RuntimeEnvCapsToProto when publishing effective session/env caps.
 func CapsToProto(c runtime.Caps) *pb.AgentCaps {
 	return &pb.AgentCaps{
 		Resume:               c.Resume,
@@ -33,11 +39,6 @@ func CapsToProto(c runtime.Caps) *pb.AgentCaps {
 		Interrupt:            c.Interrupt,
 		Steer:                c.Steer,
 		SteerWithAttachments: c.SteerWithAttachments,
-		QueueAfterTurn:       c.QueueAfterTurn,
-		WithdrawQueued:       c.WithdrawQueued,
-		ClearQueue:           c.ClearQueue,
-		QueueSendNow:         c.QueueSendNow,
-		BusyDefault:          string(c.BusyDefault),
 		Images:               c.Images,
 		Files:                c.Files,
 		SlashCommands:        c.SlashCommands,
@@ -73,8 +74,21 @@ func CapsToProto(c runtime.Caps) *pb.AgentCaps {
 	}
 }
 
-// CapsFromProto converts a protobuf AgentCaps back into a Go runtime.Caps.
-// A nil input yields the zero Caps.
+// RuntimeEnvCapsToProto converts an adapter's runtime.Caps into the effective wire
+// AgentCaps advertised by RuntimeEnv, layering RuntimeEnv's local after-turn queue
+// capabilities and uniform "after_turn" busy default on top of adapter caps.
+func RuntimeEnvCapsToProto(c runtime.Caps) *pb.AgentCaps {
+	p := CapsToProto(c)
+	p.QueueAfterTurn = true
+	p.WithdrawQueued = true
+	p.ClearQueue = true
+	p.QueueSendNow = c.Steer
+	p.BusyDefault = BusyDefaultAfterTurn
+	return p
+}
+
+// CapsFromProto converts a protobuf AgentCaps back into an adapter's Go runtime.Caps
+// (ignoring the five RuntimeEnv-owned queue fields). A nil input yields the zero Caps.
 func CapsFromProto(p *pb.AgentCaps) runtime.Caps {
 	if p == nil {
 		return runtime.Caps{}
@@ -90,11 +104,6 @@ func CapsFromProto(p *pb.AgentCaps) runtime.Caps {
 		Interrupt:            p.GetInterrupt(),
 		Steer:                p.GetSteer(),
 		SteerWithAttachments: p.GetSteerWithAttachments(),
-		QueueAfterTurn:       p.GetQueueAfterTurn(),
-		WithdrawQueued:       p.GetWithdrawQueued(),
-		ClearQueue:           p.GetClearQueue(),
-		QueueSendNow:         p.GetQueueSendNow(),
-		BusyDefault:          runtime.TurnWhen(p.GetBusyDefault()),
 		Images:               p.GetImages(),
 		Files:                p.GetFiles(),
 		SlashCommands:        p.GetSlashCommands(),
@@ -130,16 +139,11 @@ func CapsFromProto(p *pb.AgentCaps) runtime.Caps {
 	}
 }
 
-// CapsToActions derives the legacy AgentInfo.actions list from structured runtime.Caps
-// so existing clients without AgentCaps support remain compatible.
+// CapsToActions derives adapter-owned legacy AgentInfo.actions strings from runtime.Caps.
+// For RuntimeEnv-managed environments (which add local queue withdrawal and steer-backed
+// "send now"), use RuntimeEnvCapsToActions.
 func CapsToActions(c runtime.Caps) []string {
 	var actions []string
-	if c.QueueSendNow {
-		actions = append(actions, ActionQueueSendNow)
-	}
-	if c.WithdrawQueued {
-		actions = append(actions, ActionQueueWithdraw)
-	}
 	if c.RewindConversation {
 		actions = append(actions, ActionRewind)
 	}
@@ -153,4 +157,16 @@ func CapsToActions(c runtime.Caps) []string {
 		actions = append(actions, ActionStopAllBackground)
 	}
 	return actions
+}
+
+// RuntimeEnvCapsToActions derives the full legacy AgentInfo.actions list for a
+// RuntimeEnv-managed agent, combining RuntimeEnv's local queue actions (withdraw always,
+// send_now when c.Steer is true) with adapter-owned actions from CapsToActions.
+func RuntimeEnvCapsToActions(c runtime.Caps) []string {
+	var actions []string
+	if c.Steer {
+		actions = append(actions, ActionQueueSendNow)
+	}
+	actions = append(actions, ActionQueueWithdraw)
+	return append(actions, CapsToActions(c)...)
 }

@@ -311,18 +311,14 @@ type Env struct {
 	uplink Uplink
 	// started is set once Start has restored every session (R5 #2). Until
 	// then Attach only remembers the hub (pendingUplink, attachCursors) and
-	// waits, and requests are refused: SessionsReport is the full list, and
-	// the hub takes a session missing from it as gone. startedCh closes when
-	// Start is done, reported or failed; Start's report went to the Attach
-	// numbered startAttachGen (pendingGen counts them).
+	// returns (R6 #2), and requests are refused: SessionsReport is the full
+	// list, and the hub takes a session missing from it as gone. startedCh
+	// closes when Start is done, reported or failed.
 	started          bool
 	startFailed      bool
 	startedCh        chan struct{}
 	startedOnce      sync.Once
 	pendingUplink    Uplink
-	pendingGen       uint64
-	startAttachGen   uint64
-	startAttachErr   error
 	attachCursors    []*pb.ItemCursor
 	reported         []byte
 	pendingContinued []*pb.DaemonSession
@@ -640,6 +636,10 @@ func (e *Env) Start(ctx context.Context) error {
 		e.log.Warn("holder scan failed; preserving existing session records", "err", scanErr)
 	}
 	matchedKeys := map[string]bool{}
+	scanned := map[string]bool{}
+	for _, h := range surviving {
+		scanned[h.HolderID] = true
+	}
 	var untracked []SurvivingHolder
 
 	for _, h := range surviving {
@@ -786,8 +786,11 @@ func (e *Env) Start(ctx context.Context) error {
 			e.sessions[s.id] = s
 			e.byKey[s.key] = s
 			e.mu.Unlock()
-		} else if !rec.Closed && scanErr == nil {
-			// Holder vanished (e.g. machine reboot). If the adapter supports Resume
+		} else if !rec.Closed && scanErr == nil && startCtx.Err() == nil && !scanned[rec.State.HolderID] {
+			// Holder vanished (e.g. machine reboot). Not when Start was cut
+			// short (R6 #1): the loop above may have stopped before this
+			// record's holder, which is then alive, and its record must stay
+			// for the next start. If the adapter supports Resume
 			// and the session has a real native ID, restore as sleeping instead of
 			// discarding the user's session.
 			ad := e.adapters[rec.State.Ref.Agent]
@@ -845,25 +848,20 @@ func (e *Env) Start(ctx context.Context) error {
 	// R5 #2: every session is restored; from now on Attach reports at once
 	// and requests are served. If the hub attached while Start ran in the
 	// background (daemon R4 #4), report to it now: to the uplink it attached
-	// last, with its cursors. notifyMu orders this against Attach and Detach;
-	// the waiting Attach returns once startedCh closes.
+	// last, with its cursors. notifyMu orders this against Attach and Detach.
 	e.notifyMu.Lock()
 	e.mu.Lock()
 	e.started = true
 	up := e.pendingUplink
-	gen := e.pendingGen
 	cursors := slices.Clone(e.attachCursors)
 	e.pendingUplink = nil
 	e.mu.Unlock()
-	var attachErr error
 	if up != nil {
-		if attachErr = e.attachLocked(startCtx, up, cursors); attachErr != nil {
-			e.log.Warn("report to hub after start failed", "err", attachErr)
+		if err := e.attachLocked(startCtx, up, cursors); err != nil {
+			// The hub link notices and attaches again.
+			e.log.Warn("report to hub after start failed", "err", err)
 		}
 	}
-	e.mu.Lock()
-	e.startAttachGen, e.startAttachErr = gen, attachErr
-	e.mu.Unlock()
 	e.notifyMu.Unlock()
 	return nil
 }
@@ -1449,37 +1447,21 @@ func (e *Env) Shutdown(ctx context.Context) {
 // Start fails it returns without reporting.
 func (e *Env) Attach(ctx context.Context, up Uplink, cursors []*pb.ItemCursor) error {
 	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
 	e.mu.Lock()
 	if e.started {
 		e.mu.Unlock()
-		defer e.notifyMu.Unlock()
 		return e.attachLocked(ctx, up, cursors)
 	}
+	// Start is still restoring sessions (R5 #2, R6 #2): remember the hub and
+	// return at once, so the hub link is never held up by a slow Start.
+	// Nothing is reported until Start ends, then the full report goes to the
+	// uplink attached last; the hub leaves the sessions alone until then.
 	e.uplink = nil
 	e.pendingUplink = up
-	e.pendingGen++
-	gen := e.pendingGen
 	e.attachCursors = slices.Clone(cursors)
 	e.reported = nil
 	e.mu.Unlock()
-	e.notifyMu.Unlock()
-	select {
-	case <-e.startedCh:
-	case <-e.shutdownCh:
-		return nil
-	case <-ctx.Done():
-		e.mu.Lock()
-		if !e.started && e.pendingGen == gen {
-			e.pendingUplink = nil
-		}
-		e.mu.Unlock()
-		return ctx.Err()
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.startAttachGen == gen {
-		return e.startAttachErr
-	}
 	return nil
 }
 

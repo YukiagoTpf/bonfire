@@ -68,6 +68,14 @@ func TestR5HubAttachDuringSlowStartReportsPartialList(t *testing.T) {
 	if err := env2.Attach(ctx, up, nil); err != nil { // hub link comes up meanwhile
 		t.Fatal(err)
 	}
+	// R6 #2: Attach returns at once; the report comes when Start is done,
+	// and nothing before it.
+	for _, ev := range up.snapshot() {
+		if ev.GetSessionsReport() != nil {
+			t.Fatal("a SessionsReport went out before Start was done")
+		}
+	}
+	<-startDone
 	var first *pb.SessionsReport
 	for _, ev := range up.snapshot() {
 		if r := ev.GetSessionsReport(); r != nil {
@@ -82,8 +90,7 @@ func TestR5HubAttachDuringSlowStartReportsPartialList(t *testing.T) {
 	for _, ds := range first.GetSessions() {
 		ids[ds.GetSessionId()] = true
 	}
-	t.Logf("first SessionsReport while Start is still running: %v (A=%s B=%s)", ids, sidA, sidB)
-	<-startDone
+	t.Logf("first SessionsReport for an Attach made while Start was running: %v (A=%s B=%s)", ids, sidA, sidB)
 	if !ids[sidB] || !ids[sidA] {
 		t.Errorf("hub got a SessionsReport missing restored sessions (sleeping B present=%v, A present=%v); hub marks the missing ones not_running and deletes item-less ones", ids[sidB], ids[sidA])
 	}

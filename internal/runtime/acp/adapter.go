@@ -309,14 +309,37 @@ func sliceHistoryBatch(h historyLoad, afterCursor string, fresh bool) *runtime.H
 		start, reset = 0, true
 	}
 	end := min(start+maxHistoryBatchEvents, len(allEvents))
+	cursor := end
+	if end == len(allEvents) {
+		// The trailing turn has no TurnEnded yet and may still grow (its last message
+		// is coalesced into one longer MessageEvent at the same index). Its events
+		// are sent, but the cursor stays before it: the next read sends the whole
+		// turn again (same TurnID, same event positions) once it has moved on.
+		cursor = max(start, trailingOpenTurnStart(allEvents))
+	}
 	return &runtime.HistoryBatch{
 		HistoryID:       h.historyID,
-		Cursor:          strconv.Itoa(end),
+		Cursor:          strconv.Itoa(cursor),
 		Reset:           reset,
 		UnstableAnchors: h.unstable,
 		// 3-index slice caps capacity at len so caller appends never overwrite the cached array (rev5 #10).
 		Events: allEvents[start:end:end],
 	}
+}
+
+// trailingOpenTurnStart returns the index of the last turn's TurnStartedEvent
+// when that turn has no TurnEndedEvent (coalesceReplayHistory never ends the
+// trailing turn unless the agent said so), else len(events).
+func trailingOpenTurnStart(events []runtime.Event) int {
+	for i := len(events) - 1; i >= 0; i-- {
+		switch events[i].(type) {
+		case runtime.TurnEndedEvent:
+			return len(events)
+		case runtime.TurnStartedEvent:
+			return i
+		}
+	}
+	return len(events)
 }
 
 // FilterSessions exposes the flavor's session filtering rule (e.g. Agy client-side Cwd filtering).
@@ -591,6 +614,9 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 	if !caps.Interrupt && !caps.StreamText && !caps.Approval {
 		caps = a.Caps()
 	}
+	// Checkpoints written before contract v4 may say IdleRelease=true; no ACP flavor
+	// may release an idle process now, whatever the stored caps say.
+	caps.IdleRelease = caps.IdleRelease && a.Caps().IdleRelease
 	if a.opts.watchdogOverride != nil {
 		caps.WatchdogTimeout = *a.opts.watchdogOverride
 	}
@@ -880,7 +906,8 @@ func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, 
 	if err != nil {
 		return historyLoad{}, err
 	}
-	defer func() { _ = stream.Close() }()
+	closeStream := sync.OnceFunc(func() { _ = stream.Close() })
+	defer closeStream()
 
 	initRes, err := execACPInitialize(ctx, stream, flavor)
 	if err != nil {
@@ -919,6 +946,12 @@ func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, 
 	}); err != nil {
 		return historyLoad{}, err
 	}
+	// Kill the process as soon as the replay is in. Loading re-arms Grok's scheduled
+	// tasks, and one that missed a fire runs a catch-up prompt right away (grok
+	// 1.0.77, recording 20-loop-load: it starts ~50 ms after the load reply). That
+	// prompt would land in the session as an extra turn; nothing in ACP turns the
+	// re-arm off, so the window is only kept as short as possible.
+	closeStream()
 
 	events, unstable := coalesceReplayHistory(replayFrames, host.Now())
 	return historyLoad{historyID: encodeHistoryID(sessionID, loadCwd), events: events, unstable: unstable}, nil

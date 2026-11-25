@@ -11,16 +11,18 @@ import (
 )
 
 // Contract v4: after-turn delivery belongs to RuntimeEnv; a steer the agent cannot take
-// mid-turn is refused unwritten (ErrTurnBusy), never turned into a later turn.
+// mid-turn (a command the agent advertised) is refused unwritten (ErrTurnBusy), never
+// turned into a later turn. Text that only starts with "/" is an ordinary steer.
 func TestV4SlashSteerRefusedUnwritten(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ad   func() *Adapter
 		init string
 		new  string
+		sid  string
 	}{
-		{"agy", func() *Adapter { return NewAgyAdapter() }, agyInitResp, agyNewResp},
-		{"grok", func() *Adapter { return NewGrokAdapter() }, grokInitResp, grokNewResp},
+		{"agy", func() *Adapter { return NewAgyAdapter() }, agyInitResp, agyNewResp, "agy-sess-1"},
+		{"grok", func() *Adapter { return NewGrokAdapter() }, grokInitResp, grokNewResp, gsid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -28,6 +30,8 @@ func TestV4SlashSteerRefusedUnwritten(t *testing.T) {
 			tr := handshakeEntries(tc.init, tc.new)
 			r := rev2Open(t, tc.ad(), tr, "h-v4-slash-"+tc.name)
 			defer tr.Detach()
+			tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + tc.sid + `","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"Compact"},{"name":"/review","description":"Review"}]}}}`)
+			runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.CommandsUpdatedEvent); return ok })
 
 			// Idle: nothing to steer, the caller decides (not_this_turn), nothing written.
 			tr.ResetWrites()
@@ -57,9 +61,12 @@ func TestV4SlashSteerRefusedUnwritten(t *testing.T) {
 			if after := r.State(); string(after.AdapterState) != string(before.AdapterState) {
 				t.Fatal("refused sends changed the runner state")
 			}
-			// A plain steer still goes through.
-			if res, err := r.Send(ctx, runtime.TurnInput{Text: "also this", When: runtime.WhenSteer, ClientMsgID: "c-plain"}); err != nil || res.Disposition != runtime.DispositionSteered {
-				t.Fatalf("plain steer = %+v %v, want steered", res, err)
+			// Plain steers still go through, including text that starts with "/" but
+			// names no command.
+			for _, text := range []string{"also this", "/home/me/proj is the wrong dir", "/nosuchcommand"} {
+				if res, err := r.Send(ctx, runtime.TurnInput{Text: text, When: runtime.WhenSteer, ClientMsgID: "c-plain"}); err != nil || res.Disposition != runtime.DispositionSteered {
+					t.Fatalf("steer %q = %+v %v, want steered", text, res, err)
+				}
 			}
 		})
 	}
@@ -91,19 +98,19 @@ func TestV4AgyHistoryCatchUpIsFullRewrite(t *testing.T) {
 	ref := runtime.SessionRef{Agent: runtime.KindAgy, NativeID: "agy-sess-1"}
 	hid := encodeHistoryID("agy-sess-1", "/home/me/proj")
 
-	load("u1")
+	load("u1", "u2")
 	b1, err := ad.ReadHistory(ctx, host, ref, hid, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !b1.UnstableAnchors || b1.Reset || len(b1.Events) == 0 {
-		t.Fatalf("first read: unstable=%v reset=%v events=%d", b1.UnstableAnchors, b1.Reset, len(b1.Events))
+	if !b1.UnstableAnchors || b1.Reset || len(b1.Events) == 0 || b1.Cursor == "0" {
+		t.Fatalf("first read: unstable=%v reset=%v events=%d cursor=%s", b1.UnstableAnchors, b1.Reset, len(b1.Events), b1.Cursor)
 	}
 	// Continued elsewhere; the cache of the first load has expired.
 	ad.histMu.Lock()
 	ad.histCache = nil
 	ad.histMu.Unlock()
-	load("u1", "u2")
+	load("u1", "u2", "u3")
 	b2, err := ad.ReadHistory(ctx, host, ref, b1.HistoryID, b1.Cursor)
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +124,8 @@ func TestV4AgyHistoryCatchUpIsFullRewrite(t *testing.T) {
 			ids = append(ids, ts.TurnID)
 		}
 	}
-	if len(ids) != 2 || ids[0] != "h:#1" || ids[1] != "h:#2" {
-		t.Fatalf("catch-up TurnIDs = %v, want the whole transcript [h:#1 h:#2]", ids)
+	if len(ids) != 3 || ids[0] != "h:#1" || ids[2] != "h:#3" {
+		t.Fatalf("catch-up TurnIDs = %v, want the whole transcript [h:#1 h:#2 h:#3]", ids)
 	}
 }
 

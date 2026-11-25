@@ -275,7 +275,6 @@ func TestZZRev7AttachIdleWithPendingNext(t *testing.T) {
 	qc(base, "p-a", "A", ``)
 	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
 	time.Sleep(30 * time.Millisecond)
-	qc(base, "p-a", "A", `{"id":"task-completed-Q","text":"Q"}`)
 	end(base, "p-a")
 	base.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 	rev6WaitEnd(t, ctx, r)
@@ -284,6 +283,7 @@ func TestZZRev7AttachIdleWithPendingNext(t *testing.T) {
 	tr.arm()
 	go func() { _, _ = r.Send(ctx, runtime.TurnInput{Text: "B", ClientMsgID: "c-b"}) }()
 	<-tr.entered
+	qc(base, "", "", `{"id":"task-completed-Q","text":"Q"}`)
 	qc(base, "task-completed-Q", "Q", ``)
 	var last runtime.RunnerState
 	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {

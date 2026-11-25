@@ -1185,11 +1185,12 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		if !loadStream.Closed() {
 			t.Errorf("Agy ReadHistory did not close ExecStream")
 		}
-		// Expect: TurnStarted, Message(user), Thinking, Message(assistant) (4 events;
-		// no synthetic trailing TurnEnded so incremental cursors stay append-stable, rev5 #4).
+		// Expect: TurnStarted, Message(user), Thinking, Message(assistant) (4 events; no
+		// synthetic trailing TurnEnded). The turn is still open, so the cursor stays before
+		// it (0): the next read sends it again, complete.
 		gotSID, gotCwd := decodeHistoryID(batch.HistoryID, "")
-		if gotSID != "a1" || gotCwd != "/home/me/proj" || batch.Cursor != "4" || len(batch.Events) != 4 {
-			t.Fatalf("Agy ReadHistory batch = %+v (decoded sid=%q cwd=%q), want sid=a1 cwd=/home/me/proj 4 events cursor=4", batch, gotSID, gotCwd)
+		if gotSID != "a1" || gotCwd != "/home/me/proj" || batch.Cursor != "0" || len(batch.Events) != 4 {
+			t.Fatalf("Agy ReadHistory batch = %+v (decoded sid=%q cwd=%q), want sid=a1 cwd=/home/me/proj 4 events cursor=0", batch, gotSID, gotCwd)
 		}
 		if _, ok := batch.Events[0].(runtime.TurnStartedEvent); !ok {
 			t.Errorf("event[0] = %#v, want TurnStartedEvent", batch.Events[0])
@@ -1246,8 +1247,9 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Grok ReadHistory(cursor=2): %v", err)
 		}
-		if batch.Reset || batch.UnstableAnchors || batch.Cursor != "3" || len(batch.Events) != 1 {
-			t.Fatalf("Grok ReadHistory(cursor=2) = %+v, want 1 event cursor=3", batch)
+		// The trailing turn (from index 0) is open: the cursor does not move past it.
+		if batch.Reset || batch.UnstableAnchors || batch.Cursor != "2" || len(batch.Events) != 1 {
+			t.Fatalf("Grok ReadHistory(cursor=2) = %+v, want 1 event, cursor kept at 2", batch)
 		}
 		// Verify session/load received the original cwd discovered by session/list.
 		joined := strings.Join(loadStream.WriteLines(), "\n")

@@ -212,7 +212,8 @@ func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 		base.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"` + pid + `","stop_reason":"end_turn"}}}`)
 		base.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/prompt_complete","params":{"sessionId":"` + gsid + `","promptId":"` + pid + `","stopReason":"end_turn"}}`)
 	}
-	// Turn A (rpc 3) running; a background wake Q waits in Grok's queue.
+	// Turn A (rpc 3) running. (A wake already waiting in Grok's queue would make the
+	// Send below busy; here Q starts while B's write is in flight.)
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +221,6 @@ func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 	qc("p-a", "A", ``)
 	evs = append(evs, runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })...)
 	time.Sleep(30 * time.Millisecond)
-	qc("p-a", "A", `{"id":"task-completed-Q","text":"Q"}`)
 	// A settles by its RPC reply before Grok announces Q as running.
 	end("p-a")
 	base.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
@@ -235,6 +235,7 @@ func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 		sendErr <- err
 	}()
 	<-tr.entered
+	qc("", "", `{"id":"task-completed-Q","text":"Q"}`)
 	qc("task-completed-Q", "Q", ``)
 	deadline := time.Now().Add(2 * time.Second)
 	for {

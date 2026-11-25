@@ -307,12 +307,17 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 			Disposition: runtime.DispositionNotThisTurn,
 		}, nil
 	}
+	if r.steerIsCommandLocked(in) {
+		r.mu.Unlock()
+		return nil, runtime.ErrTurnBusy
+	}
 	r.rpcIDSeq++
 	rpcID := r.rpcIDSeq
 	r.ignoredRPCIDs[rpcID] = true
 	r.pendingInterjects = append(r.pendingInterjects, pendingInterjectSend{
 		RPCID:       rpcID,
 		ClientMsgID: in.ClientMsgID,
+		Text:        in.Text,
 	})
 	r.mu.Unlock()
 
@@ -865,6 +870,27 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	}
 	v := r.grokSlotViewLocked()
 
+	// Entries that left `entries` (in id order, deterministic for a given frame
+	// sequence): one of them may be the prompt now running. A wake that waited in
+	// the queue is known to be the agent's own: it is never ignored as a wake that
+	// raced the user's Send, it gets a turn of its own (now, or as pendingNext).
+	var startedFromQueue *trackedQueueItem
+	leftIDs := make([]string, 0, len(r.trackedQueue))
+	for id := range r.trackedQueue {
+		if !presentIDs[id] {
+			leftIDs = append(leftIDs, id)
+		}
+	}
+	slices.Sort(leftIDs)
+	for _, id := range leftIDs {
+		item := r.trackedQueue[id]
+		delete(r.trackedQueue, id)
+		if p.RunningPromptID != "" && id == p.RunningPromptID {
+			cp := item
+			startedFromQueue = &cp
+		}
+	}
+
 	// Determine whether RunningPromptID belongs to an autonomous turn (background wake,
 	// scheduled loop, monitor, etc.) that was already running when our user Send raced it
 	// (X5 / rev5 #3). Real Grok reports runningKind="prompt" for autonomous wakes too
@@ -875,7 +901,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	ownPromptInEntries := false
 	if v.unbound() {
 		for _, e := range p.Entries {
-			if e.ID == "" || !v.promptMatches(e.Text) {
+			if e.ID == "" || isGrokWakePromptID(e.ID) || !v.promptMatches(e.Text) {
 				continue
 			}
 			if _, already := r.trackedQueue[e.ID]; !already && !r.isRecentlySettledNativePromptLocked(e.ID) {
@@ -885,7 +911,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		}
 	}
 	runningIsForeign := p.RunningPromptID != "" && v.unbound() && (ownPromptInEntries ||
-		strings.HasPrefix(p.RunningPromptID, "task-completed-") ||
+		isGrokWakePromptID(p.RunningPromptID) ||
 		(p.RunningKind != "" && p.RunningKind != "prompt") ||
 		(p.RunningText != "" && !v.promptMatches(p.RunningText)) ||
 		(v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID))
@@ -909,10 +935,11 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 			runningIsForeign ||
 			(v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID) ||
 			(r.pendingNext != nil && p.RunningPromptID == r.pendingNext.PromptID)
-		matchesActivePrompt := len(p.Entries) == 1 || v.promptMatches(e.Text)
+		// A wake prompt Grok wrote itself is never the slot holder's own prompt.
+		matchesActivePrompt := !isGrokWakePromptID(e.ID) && (len(p.Entries) == 1 || v.promptMatches(e.Text))
 		if v.busy && v.nativePromptID == "" && preTurnWakeRunning && matchesActivePrompt {
 			v.bindPrompt(e.ID)
-			if runningIsForeign {
+			if runningIsForeign && startedFromQueue == nil {
 				v.ignoreWake(p.RunningPromptID)
 			}
 			continue
@@ -920,26 +947,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		r.trackedQueue[e.ID] = trackedQueueItem{ID: e.ID, Text: e.Text}
 	}
 
-	// 2. Entries that left `entries` (in id order, deterministic for a given frame
-	// sequence): one of them may be the prompt now running.
-	var startedFromQueue *trackedQueueItem
-	leftIDs := make([]string, 0, len(r.trackedQueue))
-	for id := range r.trackedQueue {
-		if !presentIDs[id] {
-			leftIDs = append(leftIDs, id)
-		}
-	}
-	slices.Sort(leftIDs)
-	for _, id := range leftIDs {
-		item := r.trackedQueue[id]
-		delete(r.trackedQueue, id)
-		if p.RunningPromptID != "" && id == p.RunningPromptID {
-			cp := item
-			startedFromQueue = &cp
-		}
-	}
-
-	// 3. Handle runningPromptId transitions (a wake that waited in the queue, or one
+	// 2. Handle runningPromptId transitions (a wake that waited in the queue, or one
 	// that started directly).
 	if p.RunningPromptID != "" {
 		switch {
@@ -947,7 +955,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 			// Stale queue/changed for a prompt that was already settled (whether currently
 			// idle or in a newer turn, rev5 #2 / R16). Never reopen it as pendingNext.
 
-		case v.busy && v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID:
+		case v.busy && v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID && startedFromQueue == nil:
 			// Pre-existing wake that was already running when user Send raced it (X5);
 			// do not bind it to the user turn and do not queue it as pendingNext.
 
@@ -996,13 +1004,27 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 // scheduled wake.
 func grokWakeTurn(promptID, text string) *pendingNextTurn {
 	next := &pendingNextTurn{Trigger: runtime.TriggerScheduled, PromptID: promptID, Text: text}
-	for _, prefix := range []string{"task-completed-", "subagent-completed-"} {
+	for _, prefix := range grokWakePrefixes {
 		if id, ok := strings.CutPrefix(promptID, prefix); ok {
 			next.Trigger = runtime.TriggerBackgroundWake
 			next.TaskID = id
 		}
 	}
 	return next
+}
+
+// grokWakePrefixes name the prompts Grok writes itself when background work ends.
+var grokWakePrefixes = []string{"task-completed-", "subagent-completed-"}
+
+// isGrokWakePromptID reports a promptId of a prompt Grok wrote on its own when a
+// background task or subagent finished.
+func isGrokWakePromptID(promptID string) bool {
+	for _, prefix := range grokWakePrefixes {
+		if strings.HasPrefix(promptID, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // matchesRunningPromptText reports whether Grok's runningText matches a prompt we sent,

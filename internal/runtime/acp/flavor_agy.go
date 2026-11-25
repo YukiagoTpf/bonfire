@@ -239,6 +239,10 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 			Disposition: runtime.DispositionNotThisTurn,
 		}, nil
 	}
+	if r.steerIsCommandLocked(in) {
+		r.mu.Unlock()
+		return nil, runtime.ErrTurnBusy
+	}
 	r.rpcIDSeq++
 	rpcID := r.rpcIDSeq
 	adopted := false

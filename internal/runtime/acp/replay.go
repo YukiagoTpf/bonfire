@@ -102,7 +102,7 @@ func classifyReplayUserChunk(env sessionUpdateEnvelope, promptID string) replayM
 	switch {
 	case metaFlag(u.Meta, "syntheticPrompt") || metaFlag(env.Meta, "syntheticPrompt"):
 		return replayMsgSynthetic
-	case strings.HasPrefix(promptID, "task-completed-"):
+	case isGrokWakePromptID(promptID):
 		return replayMsgSynthetic
 	case metaFlag(u.Meta, "interjection") || metaFlag(env.Meta, "interjection"):
 		return replayMsgSteer
@@ -337,11 +337,14 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 				Prompt:       prompt,
 				NativeAnchor: nativeAnchor,
 			}
+			if !g.isUser && trigger == runtime.TriggerContinuation && isGrokWakePromptID(g.promptID) {
+				// A wake replayed as agent output only: the same turn live is a wake.
+				trigger = grokWakeTurn(g.promptID, "").Trigger
+			}
+			ev.Trigger = trigger
 			if trigger != runtime.TriggerUser && trigger != runtime.TriggerContinuation {
 				ev.AgentInitiated = true
-				if tid, ok := strings.CutPrefix(g.promptID, "task-completed-"); ok {
-					ev.TriggerTaskID = tid
-				}
+				ev.TriggerTaskID = grokWakeTurn(g.promptID, "").TaskID
 			}
 			events = append(events, ev)
 		}
@@ -379,11 +382,8 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 					})
 				}
 			case "synthetic":
-				trigger := runtime.TriggerScheduled
-				if strings.HasPrefix(g.promptID, "task-completed-") {
-					trigger = runtime.TriggerBackgroundWake
-				}
-				ensureStarted(trigger, txt, at)
+				// Same classification as the live turn (grokWakeTurn).
+				ensureStarted(grokWakeTurn(g.promptID, "").Trigger, txt, at)
 			case "assistant":
 				if txt == "" {
 					return

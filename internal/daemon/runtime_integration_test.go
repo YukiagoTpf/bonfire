@@ -412,27 +412,24 @@ func TestRuntimeEnvAttachBeforeBackgroundStartSyncsSessions(t *testing.T) {
 	defer rtEnv.Shutdown(ctx)
 
 	up := &recordingRuntimeUplink{}
+	// Attach before Start only remembers the hub and returns (R6 #2): the
+	// hub link is never held up by a slow Start.
 	attached := make(chan error, 1)
 	go func() { attached <- rtEnv.Attach(ctx, up, nil) }()
-	time.Sleep(100 * time.Millisecond)
-	if n := len(up.snapshot()); n != 0 {
-		t.Fatalf("Attach before Start sent %d envelopes; the session list is not restored yet", n)
-	}
-	select {
-	case err := <-attached:
-		t.Fatalf("Attach returned before Start reported to it: %v", err)
-	default:
-	}
-	if err := rtEnv.Start(ctx); err != nil {
-		t.Fatalf("Start after Attach: %v", err)
-	}
 	select {
 	case err := <-attached:
 		if err != nil {
 			t.Fatalf("Attach: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("Attach still waiting after Start finished")
+		t.Fatal("Attach before Start waited for Start")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := len(up.snapshot()); n != 0 {
+		t.Fatalf("Attach before Start sent %d envelopes; the session list is not restored yet", n)
+	}
+	if err := rtEnv.Start(ctx); err != nil {
+		t.Fatalf("Start after Attach: %v", err)
 	}
 	var envUpdate, sessions bool
 	for _, ev := range up.snapshot() {

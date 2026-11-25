@@ -867,9 +867,10 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 		}
 		e.wg.Add(1)
 		e.mu.Unlock()
+		grace := queueVerifyGrace
 		go func() {
 			defer e.wg.Done()
-			t := time.NewTimer(queueVerifyGrace)
+			t := time.NewTimer(grace)
 			defer t.Stop()
 			select {
 			case <-t.C:

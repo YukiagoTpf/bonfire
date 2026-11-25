@@ -33,13 +33,19 @@ type v4Rig struct {
 	up       *recordingUplink
 	ref      *pb.SessionRef
 	h        *fakeHolderEntry
+	clock    *fakeClock
 }
 
 func newV4Rig(t *testing.T, kind runtime.Kind, mutate func(*fakeAdapter)) *v4Rig {
 	t.Helper()
+	return newV4RigClock(t, kind, nil, mutate)
+}
+
+func newV4RigClock(t *testing.T, kind runtime.Kind, clock *fakeClock, mutate func(*fakeAdapter)) *v4Rig {
+	t.Helper()
 	tmp := t.TempDir()
 	r := &v4Rig{t: t, ctx: context.Background(), tmp: tmp, stateDir: filepath.Join(tmp, "runtime"),
-		holders: newFakeHolderManager(), ad: newFakeAdapter(kind)}
+		holders: newFakeHolderManager(), ad: newFakeAdapter(kind), clock: clock}
 	if mutate != nil {
 		mutate(r.ad)
 	}
@@ -56,7 +62,11 @@ func newV4Rig(t *testing.T, kind runtime.Kind, mutate func(*fakeAdapter)) *v4Rig
 
 func (r *v4Rig) startEnv() {
 	r.t.Helper()
-	env, err := runtimeenv.New(runtimeenv.Config{HomeDir: r.tmp, StateDir: r.stateDir, Holders: r.holders, Adapters: []runtime.Adapter{r.ad}})
+	cfg := runtimeenv.Config{HomeDir: r.tmp, StateDir: r.stateDir, Holders: r.holders, Adapters: []runtime.Adapter{r.ad}}
+	if r.clock != nil {
+		cfg.Now = r.clock.Now
+	}
+	env, err := runtimeenv.New(cfg)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -430,7 +440,9 @@ func TestV4QueueHeadSendingAtCrash(t *testing.T) {
 
 	t.Run("holder_replays_the_turn", func(t *testing.T) {
 		r := setup(t)
-		// The agent took it; the daemon died before reading the frame.
+		// The agent took it; the daemon died before reading the frame. The
+		// replayed turn takes it out of the queue at once, not after the grace.
+		defer runtimeenv.SetQueueVerifyGraceForTest(30 * time.Second)()
 		r.turnStart("t1", "qa", "A")
 		r.startEnv()
 		r.waitUntil("queue emptied", func() bool { return r.queueFile() == nil })
@@ -628,9 +640,9 @@ func TestV4EndSessionCancelsTheQueue(t *testing.T) {
 
 // A session with queued messages is not released while idle.
 func TestV4QueuedSessionIsNotReleased(t *testing.T) {
-	var attempts *atomic.Int32
-	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
-		attempts = busyOnce(ad)
+	var attempts atomic.Int32
+	clk := newFakeClock()
+	r := newV4RigClock(t, runtime.KindClaude, clk, func(ad *fakeAdapter) {
 		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
 			attempts.Add(1)
 			return nil, runtime.ErrTurnBusy, true
@@ -645,6 +657,18 @@ func TestV4QueuedSessionIsNotReleased(t *testing.T) {
 	var pe *protocol.Error
 	if protocol.CodeOf(err) != protocol.CodeRefused || !errors.As(err, &pe) || pe.Msg.GetMessage() != "还有排队的消息，暂时不能休眠" {
 		t.Fatalf("release with a queue: %v", err)
+	}
+	// Nor by the idle reaper, however long it sits.
+	clk.Advance(2 * time.Hour)
+	r.env.CheckIdleOnce(r.ctx)
+	time.Sleep(100 * time.Millisecond)
+	_, st, _ := hubView(r.up.snapshot(), r.ref.GetSessionId())
+	for _, ev := range r.up.snapshot() {
+		for _, ds := range ev.GetSessionsReport().GetSessions() {
+			if ds.GetSessionId() == r.ref.GetSessionId() && ds.GetSleeping() {
+				t.Fatalf("a session with a queue was released (status %v)", st)
+			}
+		}
 	}
 }
 
@@ -827,6 +851,14 @@ func TestV4WaitIdleForRestart(t *testing.T) {
 			t.Fatal("still waiting after the turn ended")
 		}
 	})
+	t.Run("card_only", func(t *testing.T) {
+		r := newV4Rig(t, runtime.KindClaude, nil)
+		pushWire(r.h.tr, wireMsg{Type: "perm_req", NativeKey: "k1", Tool: "Bash", Summary: "ls"})
+		r.waitStatus(pb.HostStatus_HOST_STATUS_BLOCKED)
+		if r.env.WaitIdleForRestart(r.ctx, 200*time.Millisecond) {
+			t.Fatal("idle with a card open")
+		}
+	})
 	t.Run("card_and_queue_then_timeout", func(t *testing.T) {
 		r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
 			ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
@@ -918,4 +950,63 @@ func TestV4AgentExitCancelsTheQueue(t *testing.T) {
 			t.Fatalf("closed session reported as a send failure: %q", n)
 		}
 	}
+}
+
+// The head is saved as "sending" before the adapter sees it, so a crash
+// during the send is resolved on restart instead of losing the message.
+func TestV4QueueHeadSavedAsSendingBeforeTheSend(t *testing.T) {
+	var r *v4Rig
+	var seen atomic.Value
+	r = newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID == "qa" {
+				if es := r.queueFile(); len(es) > 0 {
+					seen.Store(es[0]["state"])
+				} else {
+					seen.Store("none")
+				}
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t0")
+	r.waitUntil("A sent", func() bool { return len(r.sendsOf("qa")) == 1 })
+	if got := seen.Load(); got != "sending" {
+		t.Fatalf("head on disk during the send: %v", got)
+	}
+}
+
+// An open card holds the queue even while no turn runs; answering it lets
+// the next message go.
+func TestV4QueueWaitsForAnOpenCard(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	pushWire(r.h.tr, wireMsg{Type: "perm_req", NativeKey: "k1", Tool: "Bash", Summary: "ls"})
+	evs := r.up.waitFor(t, "card", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			if ev.GetInteractionOpened() != nil {
+				return true
+			}
+		}
+		return false
+	})
+	var id string
+	for _, ev := range evs {
+		if o := ev.GetInteractionOpened(); o != nil {
+			id = o.GetInteraction().GetId()
+		}
+	}
+	r.mustQueue("A", "qa")
+	r.waitQueued("A")
+	time.Sleep(200 * time.Millisecond)
+	if len(r.sendsOf("qa")) != 0 {
+		t.Fatal("a queued message went while a card was open")
+	}
+	if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: id, Resolution: &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: "opt-once"}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitUntil("A sent after the card", func() bool { return len(r.sendsOf("qa")) == 1 })
 }

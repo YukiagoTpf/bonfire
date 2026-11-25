@@ -31,7 +31,7 @@ func (f *genericFlavor) StaticCaps() runtime.Caps {
 		ReadNativeHistory:    false,
 		Fork:                 false,
 		ForkFromTurn:         false,
-		IdleRelease:          true,
+		IdleRelease:          false, // a generic ACP agent says nothing about its schedules or background work (contract v4)
 		AppendSystemPrompt:   false,
 		Interrupt:            true,
 		Steer:                false,

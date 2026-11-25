@@ -1674,11 +1674,11 @@ func (r *acpRunner) StopTask(_ context.Context, req runtime.StopTaskReq) error {
 	return runtime.ErrUnsupported
 }
 
-// CanIdleRelease: Grok and Agy declare Caps.IdleRelease=false (contract v4): their
+// CanIdleRelease: every ACP flavor declares Caps.IdleRelease=false (contract v4):
 // schedules and background commands live in the agent process and the wire does not
-// reliably say when the last one is gone, so the process is never released while
-// idle. The tracked work (pendingWork) is still reported, for display and for the
-// generic flavor.
+// reliably say when the last one is gone (a generic agent says nothing at all), so
+// the process is never released while idle. The tracked work (pendingWork) is still
+// kept, for display.
 func (r *acpRunner) CanIdleRelease() (bool, string) {
 	r.mu.Lock()
 	idleRelease := r.caps.IdleRelease

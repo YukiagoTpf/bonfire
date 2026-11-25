@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,23 +95,47 @@ func pendingWork(r runtime.Runner) (bool, string) {
 	return r.(*acpRunner).pendingWork()
 }
 
-// Contract v4: Grok and Agy never release an idle process; the generic flavor may.
-func TestIdleReleaseDeclaredOffForGrokAndAgy(t *testing.T) {
+// Contract v4: no ACP flavor can tell whether the agent still has schedules or
+// background work, so none releases an idle process: the declared caps and the
+// effective caps of an idle runner say IdleRelease=false and CanIdleRelease refuses.
+func TestIdleReleaseDeclaredOffForAllFlavors(t *testing.T) {
 	for _, tc := range []struct {
+		name string
 		ad   *Adapter
-		want bool
-	}{{NewAgyAdapter(), false}, {NewGrokAdapter(), false}, {NewGenericAdapter("acp"), true}} {
-		if got := tc.ad.Caps().IdleRelease; got != tc.want {
-			t.Errorf("%s: Caps().IdleRelease = %v, want %v", tc.ad.Kind(), got, tc.want)
-		}
-	}
-	tr := handshakeEntries(grokInitResp, grokNewResp)
-	r := rev2Open(t, NewGrokAdapter(), tr, "h-idle-off")
-	defer tr.Detach()
-	if ok, why := r.CanIdleRelease(); ok || !strings.Contains(why, "unsupported") {
-		t.Errorf("idle Grok runner: CanIdleRelease() = (%v, %q), want false/unsupported", ok, why)
-	}
-	if ok, why := pendingWork(r); !ok {
-		t.Errorf("idle Grok runner tracks work: %q", why)
+		init string
+		new  string
+	}{
+		{"agy", NewAgyAdapter(), agyInitResp, agyNewResp},
+		{"grok", NewGrokAdapter(), grokInitResp, grokNewResp},
+		{"generic", NewGenericAdapter("acp"), genInitResp, genNewResp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.ad.Caps().IdleRelease {
+				t.Errorf("Caps().IdleRelease = true, want false")
+			}
+			tr := handshakeEntries(tc.init, tc.new)
+			host := runtimetest.NewFakeHost(t)
+			host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+				return runtime.SpawnResult{Transport: tr, HolderID: "h-idle-off-" + tc.name}, nil
+			}
+			r, err := tc.ad.Open(context.Background(), host, runtime.OpenReq{
+				SessionKey: "s-idle-off-" + tc.name,
+				Cwd:        "/home/me/proj",
+				Launcher:   runtime.LauncherConfig{Command: []string{"my-acp-agent", "--stdio"}},
+			})
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			t.Cleanup(func() { rev6StopRunner(tr, r) })
+			if r.Caps().IdleRelease {
+				t.Errorf("runner Caps().IdleRelease = true, want false")
+			}
+			if ok, why := r.CanIdleRelease(); ok || !strings.Contains(why, "unsupported") {
+				t.Errorf("idle runner: CanIdleRelease() = (%v, %q), want false/unsupported", ok, why)
+			}
+			if ok, why := pendingWork(r); !ok {
+				t.Errorf("idle runner tracks work: %q", why)
+			}
+		})
 	}
 }

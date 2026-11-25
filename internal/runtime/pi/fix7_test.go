@@ -972,3 +972,67 @@ func TestForkOfAnUnrecordedTurnStopsAtTheRunningTurn(t *testing.T) {
 		t.Fatalf("Fork(u1) while the extension's run is running copied %v, want [u1 a1]", got)
 	}
 }
+
+// One frame (larger than the holder's 32 KiB, so only as a safety net) that both
+// finishes a turn and holds a large part of the next run behind the lookup: the
+// checkpoint cannot go back to a position before the turn's lines were
+// processed. A runner attached from it reports the rest once.
+func TestCheckpointAfterProcessedLinesInOneFrame(t *testing.T) {
+	ctx := context.Background()
+	file := newSessionFile(t)
+	big := strings.Repeat("u", 100<<10)
+	lookups := 0
+	var mu sync.Mutex
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		id, _ := cmd["id"].(string)
+		switch cmd["type"] {
+		case cmdPrompt:
+			text, _ := cmd["message"].(string)
+			appendRaw(t, file, userEntry("u1", "", text), asstEntry("a1", "u1", "ok", "stop"),
+				customEntry("x1", "a1"), asstEntry("a2", "x1", "big", "stop"))
+			var b strings.Builder
+			for _, f := range []string{resp(cmdPrompt, id, `{"disposition":"started"}`), frameAgentStart, frameTurnStart, userStart(text), userEnd(text),
+				assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled,
+				frameAgentStart, frameTurnStart,
+				`{"type":"message_start","message":{"role":"custom","customType":"ping","content":"tick","display":true,"timestamp":1795518445800}}`,
+				`{"type":"message_end","message":{"role":"custom","customType":"ping","content":"tick","display":true,"timestamp":1795518445800}}`,
+				assistantStart(), assistantEnd(big, "stop"), turnEnd("stop"), frameAgentEnd, frameSettled} {
+				b.WriteString(f + "\n")
+			}
+			tr.PushStdout([]byte(b.String()))
+			return true
+		case cmdGetEntries:
+			mu.Lock()
+			lookups++
+			n := lookups
+			mu.Unlock()
+			return n == 1 // the first process never gets the answer
+		}
+		return false
+	})
+	tr.SetMaxFrameBytes(1 << 20)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	cp := waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		c, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			return false
+		}
+		var st adapterState
+		_ = json.Unmarshal(c.State.AdapterState, &st)
+		return st.Settling != nil
+	}).(runtime.CheckpointEvent)
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr.ResumeFrom(cp.State.LastSeq), cp.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close(ctx, true)
+	got := turnOrder(t, r2, 2)
+	if want := "end:u1 start:continuation end:x1"; strings.Join(got, " ") != want {
+		t.Fatalf("after Attach: %v, want %s", got, want)
+	}
+}

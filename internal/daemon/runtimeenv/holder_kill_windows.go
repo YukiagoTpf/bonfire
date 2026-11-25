@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -26,7 +27,14 @@ func checkHolderProcess(meta discovery.Metadata) (procIdentityState, error) {
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(meta.PID))
 	if err != nil {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			return procPermDenied, fmt.Errorf("open holder pid %d: %w", meta.PID, os.ErrPermission)
+			// Another account's process: compare its creation time from the
+			// system process list before calling it ours (R6 low 5).
+			listed, found := listedCreateTime(meta.PID)
+			state := deniedIdentity(meta.ProcessStartedAt, listed, found)
+			if state == procPermDenied {
+				return state, fmt.Errorf("open holder pid %d: %w", meta.PID, os.ErrPermission)
+			}
+			return state, nil
 		}
 		return procDead, nil
 	}
@@ -109,3 +117,34 @@ func terminateVerifiedHolderProcess(ctx context.Context, meta discovery.Metadata
 func ensureAgentStopped(context.Context, string, procIdentity) error { return nil }
 func checkAgentAliveError(procIdentity) error                        { return nil }
 func legacyAgentIdentity(discovery.Metadata) procIdentity            { return procIdentity{} }
+
+// listedCreateTime finds pid in the system process list
+// (NtQuerySystemInformation, which needs no handle to the process) and
+// returns its creation time.
+func listedCreateTime(pid int) (time.Time, bool) {
+	size := uint32(256 << 10)
+	for range 8 {
+		buf := make([]byte, size)
+		var need uint32
+		err := windows.NtQuerySystemInformation(windows.SystemProcessInformation, unsafe.Pointer(&buf[0]), size, &need)
+		if errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) {
+			size = max(need, size) * 2
+			continue
+		}
+		if err != nil {
+			return time.Time{}, true // cannot tell: not proof the process is gone
+		}
+		for off := uint32(0); ; {
+			info := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[off]))
+			if int(info.UniqueProcessID) == pid {
+				ft := windows.Filetime{LowDateTime: uint32(info.CreateTime), HighDateTime: uint32(info.CreateTime >> 32)}
+				return time.Unix(0, ft.Nanoseconds()), true
+			}
+			if info.NextEntryOffset == 0 {
+				return time.Time{}, false
+			}
+			off += info.NextEntryOffset
+		}
+	}
+	return time.Time{}, true
+}

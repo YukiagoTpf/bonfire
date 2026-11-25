@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"go/parser"
 	"go/token"
 	"os"
@@ -49,14 +50,25 @@ func TestSessionRefID(t *testing.T) {
 }
 
 func TestResolutionCancelIsExplicit(t *testing.T) {
-	// An unanswered question and a dismissed card must stay distinguishable.
-	empty := Resolution{Kind: InteractionQuestion, Answers: []QuestionAnswer{}}
-	dismissed := Resolution{Kind: InteractionQuestion, Cancel: true}
-	if empty.Cancel {
-		t.Fatal("empty answers must not imply Cancel")
-	}
-	if !dismissed.Cancel || len(dismissed.Answers) != 0 {
-		t.Fatalf("dismissed card = %+v", dismissed)
+	for _, tc := range []struct {
+		name string
+		res  Resolution
+		want error
+	}{
+		{"empty answers are not a cancel", Resolution{Kind: InteractionQuestion, Answers: []QuestionAnswer{}}, nil},
+		{"question dismissed", Resolution{Kind: InteractionQuestion, Cancel: true}, nil},
+		{"dialog dismissed", Resolution{Kind: InteractionDialog, Cancel: true}, nil},
+		{"permission dismissed", Resolution{Kind: InteractionPermission, Cancel: true}, nil},
+		{"cancel with answers is ambiguous", Resolution{Kind: InteractionQuestion, Cancel: true, Answers: []QuestionAnswer{{QuestionID: "q", Text: "a"}}}, ErrInvalidOption},
+		{"cancel with a permission decision", Resolution{Kind: InteractionPermission, Cancel: true, Permission: &PermissionDecision{OptionID: "allow"}}, ErrInvalidOption},
+		{"cancel with a dialog decision", Resolution{Kind: InteractionDialog, Cancel: true, Dialog: &DialogDecision{}}, ErrInvalidOption},
+		{"form has its own cancel action", Resolution{Kind: InteractionForm, Cancel: true}, ErrInvalidOption},
+		{"plan has its own abandon action", Resolution{Kind: InteractionPlan, Cancel: true}, ErrInvalidOption},
+		{"form cancel action", Resolution{Kind: InteractionForm, Form: &FormDecision{Action: FormCancel}}, nil},
+	} {
+		if err := tc.res.CheckCancel(); !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+			t.Errorf("%s: CheckCancel() = %v, want %v", tc.name, err, tc.want)
+		}
 	}
 }
 

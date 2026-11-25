@@ -660,12 +660,34 @@ type Resolution struct {
 	Form       *FormDecision
 	Plan       *PlanDecision
 	Dialog     *DialogDecision
-	// Cancel means the user closed the card without answering (questions, dialogs).
-	// Adapters map it to the agent's native cancel; an agent with no native cancel
-	// returns ErrUnsupported instead of sending an empty answer. Empty Answers never
-	// mean cancel. Forms and plans carry their own action (FormCancel, PlanAbandon)
-	// and do not use this field.
+	// Cancel means the user closed the card without answering. Empty Answers never
+	// mean cancel, and Cancel carries no answer (see CheckCancel).
+	//   - Questions and dialogs: adapters map it to the agent's native cancel; an
+	//     agent with no native cancel returns ErrUnsupported instead of sending an
+	//     empty answer.
+	//   - Permissions: an agent with a native "cancelled" outcome (ACP) gets it; an
+	//     agent without one returns ErrInvalidOption (the card needs an option).
+	//   - Forms and plans carry their own action (FormCancel, PlanAbandon): Cancel on
+	//     them returns ErrInvalidOption.
+	// A card answered with a native cancel closes with IxCancelled.
 	Cancel bool
+}
+
+// CheckCancel rejects a Resolution that misuses Cancel: Cancel together with an
+// answer or decision, or Cancel on a form or plan (they have their own cancel
+// actions). It returns nil for every Resolution without Cancel, and for Cancel on
+// a question, dialog or permission (the adapter then maps or refuses it).
+func (res Resolution) CheckCancel() error {
+	if !res.Cancel {
+		return nil
+	}
+	if res.Kind == InteractionForm || res.Kind == InteractionPlan {
+		return ErrInvalidOption
+	}
+	if len(res.Answers) > 0 || res.Permission != nil || res.Form != nil || res.Plan != nil || res.Dialog != nil {
+		return ErrInvalidOption
+	}
+	return nil
 }
 
 // PermissionDecision selects one of PermissionReq.Options by ID.

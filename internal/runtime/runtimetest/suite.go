@@ -38,6 +38,20 @@ type InteractionScenario struct {
 	Build       func(t *testing.T, holderID string) Scenario
 	Resolution  func(opened runtime.InteractionOpenedEvent) runtime.Resolution
 	VerifyWrite func(t *testing.T, writes []string, opened runtime.InteractionOpenedEvent)
+	// Cancel declares how the adapter answers Resolution{Cancel: true} on this card
+	// (contract: runtime.Resolution.Cancel). Nil: not declared, the case is skipped.
+	Cancel *CancelExpectation
+}
+
+// CancelExpectation is an adapter's declared handling of a dismissed card.
+type CancelExpectation struct {
+	// Unsupported: the agent has no native cancel for this kind. Respond must
+	// return ErrUnsupported (questions, dialogs) or ErrInvalidOption (permissions,
+	// forms, plans), write nothing, and leave the card open.
+	Unsupported bool
+	// VerifyWrite checks the native cancel written when it is supported; the card
+	// then closes with IxCancelled.
+	VerifyWrite func(t *testing.T, writes []string, opened runtime.InteractionOpenedEvent)
 }
 
 // UnknownNoiseScenario drives Contract Test #8 (unknown frame passthrough + known-noise table).
@@ -558,6 +572,56 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				opened2 := evs2[len(evs2)-1].(runtime.InteractionOpenedEvent)
 				if opened2.ID == opened1.ID {
 					t.Fatalf("HolderID collision: same Interaction ID %q for holder-alpha and holder-beta", opened1.ID)
+				}
+			})
+			t.Run(string(isc.Kind)+"/"+isc.Name+"/cancel", func(t *testing.T) {
+				if isc.Cancel == nil {
+					t.Skip("adapter declares no Cancel handling for this card")
+				}
+				_, _, tr, r := cfg.openScenario(t, ctx, isc.Build(t, "holder-gamma"))
+				evs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+					_, ok := ev.(runtime.InteractionOpenedEvent)
+					return ok
+				})
+				opened := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+				tr.ResetWrites()
+				err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: isc.Kind, Cancel: true})
+				writes := tr.WriteLines()
+				if isc.Cancel.Unsupported {
+					want := runtime.ErrInvalidOption
+					if isc.Kind == runtime.InteractionQuestion || isc.Kind == runtime.InteractionDialog {
+						want = runtime.ErrUnsupported
+					}
+					if !errors.Is(err, want) {
+						t.Fatalf("Respond(Cancel) on a card with no native cancel: err = %v, want %v", err, want)
+					}
+					if len(writes) != 0 {
+						t.Fatalf("Respond(Cancel) refused but wrote %v", writes)
+					}
+					// The card is still open: a real answer is accepted.
+					if err := r.Respond(ctx, opened.ID, isc.Resolution(opened)); err != nil {
+						t.Fatalf("Respond after a refused Cancel: %v (the card must stay open)", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("Respond(Cancel): %v", err)
+				}
+				if isc.Cancel.VerifyWrite != nil {
+					isc.Cancel.VerifyWrite(t, writes, opened)
+				} else if len(writes) == 0 {
+					t.Fatalf("Respond(Cancel) wrote nothing")
+				}
+				closedEvs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+					cl, ok := ev.(runtime.InteractionClosedEvent)
+					return ok && cl.ID == opened.ID
+				})
+				if cl := closedEvs[len(closedEvs)-1].(runtime.InteractionClosedEvent); cl.Reason != runtime.IxCancelled {
+					t.Errorf("cancelled card closed with %q, want %q", cl.Reason, runtime.IxCancelled)
+				}
+				// Cancel with an answer is never valid.
+				if err := (runtime.Resolution{Kind: isc.Kind, Cancel: true, Answers: []runtime.QuestionAnswer{{QuestionID: "q"}}}).CheckCancel(); !errors.Is(err, runtime.ErrInvalidOption) {
+					t.Errorf("CheckCancel(Cancel+Answers) = %v, want ErrInvalidOption", err)
 				}
 			})
 		}

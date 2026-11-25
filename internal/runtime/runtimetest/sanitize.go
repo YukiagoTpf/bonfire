@@ -3,6 +3,7 @@ package runtimetest
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -214,11 +215,19 @@ func unescapeJSONPathSlashes(s string) string {
 // earlier because the decoders only shrink a line until it stops changing.
 const maxNormalizeRounds = 32
 
+// maxScanVariants bounds the distinct decoded forms checked per line. Real
+// fixtures need a handful (a JSONL line holding JSON that holds JSON, maybe
+// URL-encoded); a line needing more is adversarial or broken, and ScanBytes
+// reports it as undecidable instead of spending minutes on it.
+const maxScanVariants = 64
+
 // normalizedScanVariants returns line plus every distinct form reachable by
 // repeatedly applying JSON slash unescaping and percent-decoding in any order,
 // until no decoder changes anything (or maxNormalizeRounds is reached).
-func normalizedScanVariants(line string) []string {
-	variants := []string{line}
+// complete is false when more than maxScanVariants forms exist; the returned
+// forms are then only the first ones.
+func normalizedScanVariants(line string) (variants []string, complete bool) {
+	variants = []string{line}
 	seen := map[string]bool{line: true}
 	frontier := []string{line}
 	for round := 0; round < maxNormalizeRounds && len(frontier) > 0; round++ {
@@ -229,6 +238,9 @@ func normalizedScanVariants(line string) []string {
 				if w == "" || seen[w] {
 					continue
 				}
+				if len(variants) >= maxScanVariants {
+					return variants, false
+				}
 				seen[w] = true
 				variants = append(variants, w)
 				next = append(next, w)
@@ -236,7 +248,7 @@ func normalizedScanVariants(line string) []string {
 		}
 		frontier = next
 	}
-	return variants
+	return variants, true
 }
 
 // ScanBytes checks fixture content for leaked usernames, personal paths (raw,
@@ -256,7 +268,15 @@ func ScanBytes(name string, data []byte) []Finding {
 	for sc.Scan() {
 		lineNo++
 		line := sc.Text()
-		variants := normalizedScanVariants(line)
+		variants, complete := normalizedScanVariants(line)
+		if !complete {
+			findings = append(findings, Finding{
+				File:    name,
+				Line:    lineNo,
+				Rule:    "undecidable",
+				Snippet: fmt.Sprintf("more than %d decoded forms; cannot check this line", maxScanVariants),
+			})
+		}
 		seen := map[string]bool{}
 		for _, variant := range variants {
 			for _, r := range sanitizeRules {

@@ -291,16 +291,15 @@ func marshalLine(v any) []byte {
 	return append(b, '\n')
 }
 
-func userLine(uuid string, content any, priority string) []byte {
+// userLine is one user message. It carries no priority: without one the CLI reads it at
+// the next tool boundary of a running turn (steer), or opens a turn for it.
+func userLine(uuid string, content any) []byte {
 	m := map[string]any{
 		"type":               "user",
 		"uuid":               uuid,
 		"session_id":         "",
 		"parent_tool_use_id": nil,
 		"message":            map[string]any{"role": "user", "content": content},
-	}
-	if priority != "" {
-		m["priority"] = priority
 	}
 	return marshalLine(m)
 }

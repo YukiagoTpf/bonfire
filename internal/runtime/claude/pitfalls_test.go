@@ -191,20 +191,22 @@ func TestCallerEventsRaceExit(t *testing.T) {
 	}
 }
 
-// Pitfall 7: steering or queueing with no turn running writes nothing.
+// Pitfall 7: steering with no turn running writes nothing. After-turn queueing belongs
+// to RuntimeEnv: refused unwritten, busy or not.
 func TestBusyKindsWhenIdle(t *testing.T) {
 	ctx := ctx5(t)
 	sc := manualScenario(nil)
 	_, _, r := openOn(t, sc.Transport, defaultReq())
 	sc.Transport.ResetWrites()
-	for _, w := range []runtime.TurnWhen{runtime.WhenSteer, runtime.WhenAfterTurn} {
-		res, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: w})
-		if err != nil || res.Disposition != runtime.DispositionNotThisTurn || res.MessageID != "" {
-			t.Errorf("%s while idle: %+v %v", w, res, err)
-		}
+	res, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: runtime.WhenSteer})
+	if err != nil || res.Disposition != runtime.DispositionNotThisTurn || res.MessageID != "" {
+		t.Errorf("steer while idle: %+v %v", res, err)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: "after_turn"}); !errors.Is(err, runtime.ErrUnsupported) {
+		t.Errorf("after_turn: %v, want ErrUnsupported", err)
 	}
 	if n := len(sc.Transport.Writes()); n != 0 {
-		t.Errorf("idle steer/queue wrote %d lines", n)
+		t.Errorf("idle steer / after_turn wrote %d lines", n)
 	}
 }
 

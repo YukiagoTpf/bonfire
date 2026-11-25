@@ -513,8 +513,9 @@ func resolveTurn(path string, target runtime.TurnRef) (string, error) {
 	return chain[i].uuid, nil
 }
 
-// resolveOn finds the prompt a TurnRef names: Anchor or TurnID when they are a prompt on
-// the chain, else the Skip-th newest prompt whose text equals Prompt.
+// resolveOn finds the prompt a TurnRef names by native anchor only: Anchor, or TurnID
+// (a live or history TurnID is the prompt's uuid; an agent-opened turn without one
+// never matches). Anything else is ErrNotFound, never a guess.
 func resolveOn(chain []chainNode, target runtime.TurnRef) (int, error) {
 	for _, id := range []string{target.Anchor, target.TurnID} {
 		if id == "" {
@@ -523,17 +524,6 @@ func resolveOn(chain []chainNode, target runtime.TurnRef) (int, error) {
 		for i, n := range chain {
 			if n.prompt && n.uuid == id {
 				return i, nil
-			}
-		}
-	}
-	if target.Prompt != "" {
-		skip := target.Skip
-		for i := len(chain) - 1; i >= 0; i-- {
-			if chain[i].prompt && strings.TrimSpace(chain[i].text) == strings.TrimSpace(target.Prompt) {
-				if skip == 0 {
-					return i, nil
-				}
-				skip--
 			}
 		}
 	}

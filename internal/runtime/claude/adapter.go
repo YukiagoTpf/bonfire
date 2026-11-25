@@ -89,9 +89,6 @@ func (ad *Adapter) Caps() runtime.Caps {
 		Interrupt:            true,
 		Steer:                true,
 		SteerWithAttachments: true,
-		QueueAfterTurn:       true,
-		WithdrawQueued:       true,
-		BusyDefault:          runtime.WhenSteer,
 		Images:               true,
 		Files:                true,
 		SlashCommands:        true,
@@ -192,7 +189,7 @@ func (ad *Adapter) plan(host runtime.Host, req runtime.OpenReq) (launchPlan, err
 			return launchPlan{}, fmt.Errorf("claude: ForkFrom needs ResumeNativeID")
 		}
 		p := launchPlan{nativeID: ad.newID(), resume: req.ResumeNativeID, fork: true, continuedFrom: req.ResumeNativeID}
-		if req.ForkFrom.Anchor != "" || req.ForkFrom.TurnID != "" || req.ForkFrom.Prompt != "" {
+		if !req.ForkFrom.IsEmpty() {
 			at, empty, err := ad.forkPoint(host, req.Launcher, req.ResumeNativeID, *req.ForkFrom)
 			if err != nil {
 				return launchPlan{}, err

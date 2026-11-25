@@ -9,11 +9,14 @@
 //     startup failure and its stderr is surfaced to the caller.
 //   - A hub turn opens at `agent_start` and ends at `agent_settled`; Pi's internal
 //     `turn_start`/`turn_end` pairs (one per assistant response, including the
-//     tool-batch hop) never split it. A queued follow-up that Pi reads in closes
-//     the current turn and opens the next one.
-//   - Turns and queue items belong to the prompt command Pi answered for, by
-//     command id, never by position or text (queue.go). A run without such an
-//     answer is Pi's own (an extension started it): a continuation turn.
+//     tool-batch hop) never split it. A follow-up an extension queued that Pi
+//     reads in closes the current turn and opens the next one, the agent's own.
+//   - Turns and steers belong to the prompt command Pi answered for, by command
+//     id, never by position or text (queue.go). A run without such an answer is
+//     Pi's own (an extension started it): a continuation turn.
+//   - Turn ids are random; the native anchor (the turn's first session entry) is
+//     looked up with get_entries once Pi settles the turn and rides on
+//     TurnEndedEvent (anchor.go). Rewind and Fork take anchors only.
 //   - There is no permission system: approval caps stay false. Extension dialogs
 //     (`extension_ui_request`) are surfaced as InteractionDialog cards.
 //   - Closing stdin while a turn runs discards that turn, so Close aborts first.
@@ -83,16 +86,10 @@ func (a *Adapter) Caps() runtime.Caps {
 		AppendSystemPrompt: true, // --append-system-prompt <text|path>
 
 		// Turn and busy-time delivery: steer goes into the running turn at the
-		// next tool boundary, follow_up waits for it to settle. Pi's clear_queue
-		// wipes the whole queue, so single-item withdraw is not available.
+		// next tool boundary. The after-turn queue is RuntimeEnv's.
 		Interrupt:            true,
 		Steer:                true,
 		SteerWithAttachments: true, // `steer` accepts the same images array as `prompt`
-		QueueAfterTurn:       true,
-		WithdrawQueued:       false,
-		ClearQueue:           true,
-		QueueSendNow:         false,
-		BusyDefault:          runtime.WhenSteer,
 		Images:               true,
 		Files:                false, // no file/resource blocks; the agent reads paths itself
 		SlashCommands:        true,

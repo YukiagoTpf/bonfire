@@ -23,17 +23,22 @@ import (
 //     so the next agent_start opens this command's turn. A run that starts
 //     without such an answer is Pi's own (an extension's sendMessage or
 //     sendUserMessage): a continuation turn.
-//   - "queued": the message went into the steering or follow-up queue. The
-//     queue_update announcing it always comes first, and Pi answers in the order
-//     it queues, so the command owns the oldest item of its kind that no answer
-//     has claimed. If Pi took or cleared the item before answering, the item was
-//     tied to the oldest unanswered command of its kind when it left the queue.
+//   - "queued": the steer went into Pi's steering queue. The queue_update
+//     announcing it always comes first, and Pi answers in the order it queues, so
+//     the command owns the oldest steer no answer has claimed. If Pi took or
+//     cleared the item before answering, the item was tied to the oldest
+//     unanswered steer command when it left the queue.
 //   - "handled" (an extension command or an input hook consumed it) or an error:
 //     no turn and no queue item will come of it.
 //
 // A prompt that reaches Pi while it emits agent_settled is answered only after
-// the settled record, possibly much later and possibly as "started" for a steer
-// or a follow-up; nothing above depends on when the answer comes.
+// the settled record, possibly much later and possibly as "started" for a steer;
+// nothing above depends on when the answer comes.
+//
+// Bonfire only sends steers into a running turn: the after-turn queue belongs to
+// RuntimeEnv (contract v4). Pi's follow-up queue is still mirrored because an
+// extension can fill it; those items are the agent's own and open agent-initiated
+// turns when Pi takes them.
 //
 // The answers are applied in the read loop (deliverResponse), in stream order,
 // from the runner's state rather than from the waiting caller, so they also work
@@ -48,10 +53,14 @@ import (
 // errNotThisTurn stops a busy-time Send before anything is written.
 var errNotThisTurn = errors.New("pi: no running turn")
 
+// whenFollowUp marks an item of Pi's follow-up queue in the mirror. Only an
+// extension puts items there; the value never leaves the adapter.
+const whenFollowUp runtime.TurnWhen = "follow_up"
+
 // busyLocked reports whether a turn is running or about to start, or a prompt
 // command is still unanswered (it may start one). Callers hold r.mu.
 func (r *Runner) busyLocked() bool {
-	return r.runActive || r.turn != nil || len(r.pending) > 0
+	return r.runActive || r.turn != nil || len(r.pending) > 0 || r.settling != nil
 }
 
 // busy reports whether Pi is running a turn or has one queued to start.
@@ -85,7 +94,14 @@ func (r *Runner) hasUnsettlablePendingLocked() bool {
 }
 
 // Send delivers one user message. WhenNowIfIdle starts a turn, WhenSteer injects
-// into the running turn, WhenAfterTurn queues for the next turn.
+// into the running turn. Anything else is RuntimeEnv's (after-turn queueing) and
+// unsupported here.
+//
+// A steer Pi could not inject into the running turn is refused with ErrTurnBusy
+// before anything is written, instead of letting Pi run it later as a turn of its
+// own: while Pi compacts (it refuses every prompt then), and once the run has
+// ended but the turn is not settled yet (Pi no longer injects; a prompt written
+// then becomes the next run).
 func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
 	when := in.EffectiveWhen()
 	if !r.Caps().SupportsWhen(when) {
@@ -103,11 +119,8 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	if len(images) > 0 {
 		args["images"] = images
 	}
-	switch when {
-	case runtime.WhenSteer:
+	if when == runtime.WhenSteer {
 		args["streamingBehavior"] = "steer"
-	case runtime.WhenAfterTurn:
-		args["streamingBehavior"] = "followUp"
 	}
 
 	textHash, _ := echoFingerprint(in.Text)
@@ -116,14 +129,20 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 		func(cmdID string) error {
 			// Decide and register under one lock: a turn that settles between the
 			// two steps must not let a between-turns message through, and vice versa.
+			if r.compacting {
+				return runtime.ErrTurnBusy
+			}
 			if when == runtime.WhenNowIfIdle && r.busyLocked() {
 				return runtime.ErrTurnBusy
 			}
-			if when != runtime.WhenNowIfIdle && !r.busyLocked() {
-				// Between-turns delivery needs a running turn. Pi parks such a message
-				// in a queue that only drains once something else starts a turn, so
-				// tell the caller to retry as a fresh turn instead of writing anything.
+			if when == runtime.WhenSteer && !r.busyLocked() {
+				// A steer needs a running turn. Pi parks such a message in a queue that
+				// only drains once something else starts a turn, so tell the caller to
+				// retry as a fresh turn instead of writing anything.
 				return errNotThisTurn
+			}
+			if when == runtime.WhenSteer && (r.runEnded || r.settling != nil) {
+				return runtime.ErrTurnBusy
 			}
 			r.nextLocalID++
 			msgID = fmt.Sprintf("m%d", r.nextLocalID)
@@ -160,8 +179,8 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	res := &runtime.SendResult{MessageID: msgID}
 	switch {
 	case out.Disposition == "started":
-		// Also a steer or follow-up that reached Pi after the run had settled:
-		// Pi ran it as a new turn.
+		// Also a steer that reached Pi after the run had settled: Pi ran it as a
+		// new turn, and says so.
 		res.Disposition = runtime.DispositionStarted
 	case out.Disposition == "handled":
 		res.Disposition = runtime.DispositionHandled
@@ -169,8 +188,6 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 		// Pi injects a queued steer at the next boundary of the running turn,
 		// which is what Steered means.
 		res.Disposition = runtime.DispositionSteered
-	case out.Disposition == "queued":
-		res.Disposition = runtime.DispositionQueued
 	default:
 		res.Disposition = runtime.DispositionUndecided
 	}
@@ -417,14 +434,15 @@ func (r *Runner) bindOnLeaveLocked(item *queuedItem) {
 	r.bindLocked(item, r.pending[best])
 }
 
-// orphanItemsLocked marks, and returns, queue items no unanswered command can
-// claim any more: an extension queued them. They are announced without a client
-// id. Callers hold r.mu.
+// orphanItemsLocked marks, and returns, steers no unanswered command can claim
+// any more: an extension queued them. They are announced without a client id.
+// Follow-ups (only an extension queues those) are never announced: QueueEvent is
+// about steers. Callers hold r.mu.
 func (r *Runner) orphanItemsLocked() []queuedItem {
 	var out []queuedItem
 	for i := range r.queue {
 		item := &r.queue[i]
-		if item.Bound || item.Announced || r.waitingFor(item.When) {
+		if item.When != runtime.WhenSteer || item.Bound || item.Announced || r.waitingFor(item.When) {
 			continue
 		}
 		item.Announced = true
@@ -447,6 +465,9 @@ func (r *Runner) waitingFor(when runtime.TurnWhen) bool {
 // emitQueueEvent publishes one queue lifecycle event, keeping the client_msg_id
 // that Send supplied so the optimistic bubble can be matched.
 func (r *Runner) emitQueueEvent(item queuedItem, state runtime.QueueState) {
+	if item.When != runtime.WhenSteer {
+		return
+	}
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		if t := r.currentTurn(); t != nil {
 			m.TurnID = t.ID
@@ -466,15 +487,15 @@ func (r *Runner) emitQueueEvent(item queuedItem, state runtime.QueueState) {
 // an item appended (Pi queued a message), one removed (Pi took it for the next
 // user message, matched by text, which is the head in practice), or everything
 // removed (clear). A steer leaving the queue was injected into the running turn; a
-// follow-up leaving it means Pi read it in, so the current turn closes (its
-// QueueStarted comes after TurnEnded) and the next one opens on that item.
+// follow-up (an extension's) leaving it means Pi read it in, so the current turn
+// closes and the next one, the agent's own, opens on that item.
 func (r *Runner) queueChanged(steering, followUp []string) {
 	r.mu.Lock()
 	var next, removed []queuedItem
 	for _, kind := range []struct {
 		when  runtime.TurnWhen
 		texts []string
-	}{{runtime.WhenSteer, steering}, {runtime.WhenAfterTurn, followUp}} {
+	}{{runtime.WhenSteer, steering}, {whenFollowUp, followUp}} {
 		var prev []queuedItem
 		for _, item := range r.queue {
 			if item.When == kind.when {
@@ -549,28 +570,43 @@ func removedFromQueue(prev []queuedItem, next []string) map[int]bool {
 	return gone
 }
 
-// takeItem reports an item Pi took from its queue.
+// takeItem reports an item Pi took from its queue. While a settled turn waits for
+// its anchor the take waits too: it happened after that turn's end.
 func (r *Runner) takeItem(item queuedItem) {
 	r.mu.Lock()
+	if r.settling != nil {
+		r.settling.Takes = append(r.settling.Takes, item)
+		r.mu.Unlock()
+		return
+	}
+	if item.When == whenFollowUp {
+		r.mu.Unlock()
+		// Pi read the follow-up in: the running turn is over, the next is this one,
+		// once the running turn has its anchor.
+		if r.currentTurn() != nil {
+			r.settleCurrentTurn()
+			r.mu.Lock()
+			if r.settling != nil {
+				r.settling.Takes = append(r.settling.Takes, item)
+				r.mu.Unlock()
+				return
+			}
+			r.mu.Unlock()
+		}
+		r.openTurnForQueued(item)
+		return
+	}
 	r.bindOnLeaveLocked(&item)
 	announce := !item.Announced
 	item.Announced = true
 	r.mu.Unlock()
-	if item.When == runtime.WhenAfterTurn {
-		// Pi read the follow-up in: the running turn is over, the next is this one.
-		r.settleCurrentTurn()
-	}
 	if announce {
 		r.emitQueueEvent(item, runtime.QueueQueued)
 	}
 	r.emitQueueEvent(item, runtime.QueueStarted)
-	if item.When == runtime.WhenSteer {
-		r.mu.Lock()
-		r.steerTaken = append(r.steerTaken, item)
-		r.mu.Unlock()
-		return
-	}
-	r.openTurnForQueued(item)
+	r.mu.Lock()
+	r.steerTaken = append(r.steerTaken, item)
+	r.mu.Unlock()
 }
 
 // cancelItem reports an item a clear_queue dropped.
@@ -622,7 +658,7 @@ func (r *Runner) clearAnswered(resp responseMsg) {
 		for _, kind := range []struct {
 			when  runtime.TurnWhen
 			texts []string
-		}{{runtime.WhenSteer, lists.Steering}, {runtime.WhenAfterTurn, lists.FollowUp}} {
+		}{{runtime.WhenSteer, lists.Steering}, {whenFollowUp, lists.FollowUp}} {
 			fromLimbo, fromQueue := r.splitClearedLocked(kind.when, kind.texts)
 			for _, i := range fromLimbo {
 				cancelLimbo[i] = true
@@ -752,7 +788,7 @@ func (r *Runner) settleCurrentTurn() {
 		status = runtime.TurnFailed
 		apiErr = classifyAPIError(t.ErrMessage)
 	}
-	r.settleTurn(t, status, apiErr)
+	r.settleWithAnchor(t, status, apiErr)
 }
 
 // sameQueuedText cross-checks an item against the message Pi delivered it as. Pi
@@ -787,31 +823,9 @@ func clipItems(in []queuedItem) []queuedItem {
 	return out
 }
 
-// QueueAction implements clear-all for Pi. Single withdrawal and promotion are
-// not available (Caps.WithdrawQueued / QueueSendNow are false).
-func (r *Runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
-	switch req.Kind {
-	case runtime.QueueClear:
-		if !r.Caps().ClearQueue {
-			return nil, fmt.Errorf("pi: queue clear: %w", runtime.ErrUnsupported)
-		}
-	case runtime.QueueWithdraw:
-		return nil, fmt.Errorf("pi: queue withdraw: %w", runtime.ErrUnsupported)
-	case runtime.QueueSendNow:
-		return nil, fmt.Errorf("pi: queue send_now: %w", runtime.ErrUnsupported)
-	default:
-		return nil, fmt.Errorf("pi: queue action %q: %w", req.Kind, runtime.ErrInvalidOption)
-	}
-	texts, err := r.clearQueue(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &runtime.QueueActionResult{WithdrawnTexts: texts}, nil
-}
-
-// clearQueue sends clear_queue and returns the texts Pi dropped. The cancellations
-// themselves are reported from the read loop when the answer arrives.
-func (r *Runner) clearQueue(ctx context.Context) ([]string, error) {
+// clearQueue sends clear_queue. What Pi dropped is reported from the read loop
+// when the answer arrives.
+func (r *Runner) clearQueue(ctx context.Context) error {
 	resp, err := r.writeTracked(ctx, cmdClearQueue, nil, callTimeout,
 		func(id string) error {
 			r.clearCmds = append(r.clearCmds, id)
@@ -821,17 +835,12 @@ func (r *Runner) clearQueue(ctx context.Context) ([]string, error) {
 			r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
 		})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !resp.Success {
-		return nil, fmt.Errorf("pi: %s: %s", cmdClearQueue, resp.Error)
+		return fmt.Errorf("pi: %s: %s", cmdClearQueue, resp.Error)
 	}
-	var out struct {
-		Steering []string `json:"steering"`
-		FollowUp []string `json:"followUp"`
-	}
-	_ = json.Unmarshal(resp.Data, &out)
-	return append(append([]string(nil), out.Steering...), out.FollowUp...), nil
+	return nil
 }
 
 // Interrupt aborts the running turn.
@@ -839,7 +848,7 @@ func (r *Runner) clearQueue(ctx context.Context) ([]string, error) {
 // Pi's abort does not touch the steering/follow-up queues: leftover messages
 // would be fed into the next run and keep the session non-releasable. The
 // terminal's Esc sends clear_queue before abort for the same reason, so this does
-// too and reports each dropped message as QueueCancelled. InterruptResult's
+// too and reports each dropped steer as QueueCancelled. InterruptResult's
 // StillQueued stays empty: those messages are gone, not waiting.
 func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
 	if !r.Caps().Interrupt {
@@ -849,11 +858,11 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 		return nil, runtime.ErrNoActiveTurn
 	}
 	r.mu.Lock()
-	needClear := len(r.queue) > 0 || r.waitingFor(runtime.WhenSteer) || r.waitingFor(runtime.WhenAfterTurn)
+	needClear := len(r.queue) > 0 || r.waitingFor(runtime.WhenSteer)
 	r.mu.Unlock()
 	if needClear {
 		// Best effort: a failed clear still lets the abort through.
-		_, _ = r.clearQueue(ctx)
+		_ = r.clearQueue(ctx)
 	}
 	if _, err := r.call(ctx, cmdAbort, nil, abortTimeout); err != nil {
 		if strings.Contains(err.Error(), "timed out") {

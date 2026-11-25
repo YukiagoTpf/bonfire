@@ -14,7 +14,11 @@ package pi
 //     refuses every prompt;
 //   - Rewind (Pi's fork moves the session to a new file) followed by more turns;
 //   - daemon restarts: Detach and Attach from the last checkpoint the consumer saw,
-//     at random points, with commands still unanswered.
+//     at random points, with commands still unanswered;
+//   - get_entries, so every turn's late anchor is checked against the entry id the
+//     model wrote (contract v4), and Fork/Rewind go by those anchors.
+//
+// Bonfire sends only prompts and steers: the after-turn queue is RuntimeEnv's.
 //
 // Knobs: SIM_ROUNDS (default 40), SIM_DRIVERS (default 2), SIM_NOINT, SIM_TPL.
 
@@ -78,7 +82,8 @@ type simModel struct {
 	lines       map[string]string
 	seq         int
 	forkSeq     int
-	conts       []string // first entry of each extension run, in run order
+	conts       []string          // first entry of each extension run, in run order
+	userIDs     map[string]string // text of every user message written -> its entry id
 	stats       map[string]int
 	maxDelayUS  int
 }
@@ -124,6 +129,9 @@ func (m *simModel) appendEntry(role, text string, opener bool) string {
 	_ = f.Close()
 	m.entries = append(m.entries, simEntry{id: id, role: role, text: text, opener: opener})
 	m.lines[id] = line
+	if role == "user" {
+		m.userIDs[text] = id
+	}
 	return id
 }
 
@@ -415,6 +423,28 @@ func (m *simModel) handle(cmd map[string]any) {
 		m.idleWaiters = append(m.idleWaiters, id)
 	case cmdFork:
 		m.fork(id, cmd["entryId"])
+	case cmdGetEntries:
+		// rpc-mode.js get_entries: the session's entries after since, in file order,
+		// and the leaf.
+		since, _ := cmd["since"].(string)
+		from := 0
+		if since != "" {
+			from = slices.IndexFunc(m.entries, func(e simEntry) bool { return e.id == since }) + 1
+			if from == 0 {
+				m.out(failResp(cmdGetEntries, id, "Entry not found: "+since))
+				return
+			}
+		}
+		raws := []string{}
+		for _, e := range m.entries[from:] {
+			raws = append(raws, m.lines[e.id])
+		}
+		leaf := "null"
+		if n := len(m.entries); n > 0 {
+			leaf = strconv.Quote(m.entries[n-1].id)
+		}
+		m.stats["get_entries"]++
+		m.out(resp(cmdGetEntries, id, `{"entries":[`+strings.Join(raws, ",")+`],"leafId":`+leaf+`}`))
 	default:
 		m.out(resp(fmt.Sprint(cmd["type"]), id, ""))
 	}
@@ -573,7 +603,7 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	file := newSessionFile(t)
 	m := &simModel{
 		t: t, dir: filepath.Dir(file), file: file, sessionID: sessionID,
-		rng: rand.New(rand.NewSource(seed)), maxDelayUS: 1500, lines: map[string]string{}, stats: map[string]int{},
+		rng: rand.New(rand.NewSource(seed)), maxDelayUS: 1500, lines: map[string]string{}, stats: map[string]int{}, userIDs: map[string]string{},
 		expand: os.Getenv("SIM_TPL") != "",
 	}
 	cmds := make(chan map[string]any, 64)
@@ -627,7 +657,7 @@ func (s *simRun) drive(ops, phase int) {
 					}
 					s.send(in)
 				case k < 9:
-					s.send(runtime.TurnInput{ClientMsgID: cid, Text: "f-" + cid, When: runtime.WhenAfterTurn})
+					s.send(runtime.TurnInput{ClientMsgID: cid, Text: "t-" + cid, When: runtime.WhenSteer})
 				case k == 9:
 					if !noInt {
 						_, _ = s.cur().Interrupt(context.Background())
@@ -703,18 +733,31 @@ func runSimRound(t *testing.T, seed int64) (*simRun, []string) {
 // session go on from there.
 func (s *simRun) rewindOnce(rng *rand.Rand) {
 	s.evMu.Lock()
-	var turns []string
+	anchors := map[string]string{}
 	for _, ev := range s.evs {
-		if e, ok := ev.(runtime.MessageEvent); ok && e.Role == runtime.RoleUser && !e.Interjection && e.TurnID != "" {
-			turns = append(turns, e.TurnID)
+		if e, ok := ev.(runtime.TurnEndedEvent); ok && e.NativeAnchor != "" {
+			anchors[e.TurnID] = e.NativeAnchor
 		}
 	}
 	s.evMu.Unlock()
+	s.m.mu.Lock()
+	var turns []string
+	for _, e := range s.m.entries {
+		if e.role != "user" {
+			continue
+		}
+		for _, a := range anchors {
+			if a == e.id {
+				turns = append(turns, a)
+			}
+		}
+	}
+	s.m.mu.Unlock()
 	if len(turns) == 0 {
 		return
 	}
 	target := turns[rng.Intn(len(turns))]
-	if _, err := s.cur().Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: target}}); err != nil {
+	if _, err := s.cur().Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{Anchor: target}}); err != nil {
 		s.t.Errorf("seed %d: Rewind(%s): %v", s.seed, target, err)
 		return
 	}
@@ -799,10 +842,11 @@ func (s *simRun) check() []string {
 		if sd.err != nil || sd.disp == runtime.DispositionHandled {
 			continue
 		}
-		if (sd.disp == runtime.DispositionStarted || sd.disp == runtime.DispositionQueued) && claimed[cid] == "" && !cancelled[cid] && !interjected[cid] {
+		if (sd.disp == runtime.DispositionStarted || sd.disp == runtime.DispositionSteered) && claimed[cid] == "" && !cancelled[cid] && !interjected[cid] {
 			probs = append(probs, fmt.Sprintf("send %s (%s, %s) never became a turn", cid, sd.when, sd.disp))
 		}
 	}
+	probs = append(probs, s.anchorCheck(evs)...)
 	if ok, why := s.cur().CanIdleRelease(); !ok {
 		var st adapterState
 		_ = json.Unmarshal(s.cur().State().AdapterState, &st)
@@ -811,10 +855,51 @@ func (s *simRun) check() []string {
 	return probs
 }
 
-// forkCheck forks every turn still on the branch and compares the copy with the
-// model: a turn holds everything up to the first message of the next turn (a
-// turn-opening user message, or the custom message an extension started a run
-// with). A turn an extension started cannot be rewound to.
+// anchorCheck: a turn's late anchor is the entry the model wrote for its first
+// user message, or, for a run an extension started without one, the custom
+// message that started it. Every text is unique in a round.
+func (s *simRun) anchorCheck(evs []runtime.Event) []string {
+	s.m.mu.Lock()
+	userIDs := make(map[string]string, len(s.m.userIDs))
+	for k, v := range s.m.userIDs {
+		userIDs[k] = v
+	}
+	conts := append([]string(nil), s.m.conts...)
+	s.m.mu.Unlock()
+	var probs []string
+	first := map[string]string{}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.MessageEvent:
+			if e.Role == runtime.RoleUser {
+				if _, seen := first[e.TurnID]; !seen {
+					first[e.TurnID] = e.Text
+				}
+			}
+		case runtime.TurnEndedEvent:
+			text, prompted := first[e.TurnID]
+			switch {
+			case prompted && e.NativeAnchor != userIDs[text]:
+				probs = append(probs, fmt.Sprintf("turn %s (first user %q) anchored at %q, the model wrote %q", e.TurnID, text, e.NativeAnchor, userIDs[text]))
+			case !prompted && e.NativeAnchor != "" && !slices.Contains(conts, e.NativeAnchor):
+				probs = append(probs, fmt.Sprintf("turn %s without a user message anchored at %q, not at an extension's message", e.TurnID, e.NativeAnchor))
+			}
+			if e.NativeAnchor != "" {
+				s.m.mu.Lock()
+				s.m.stats["anchored"]++
+				s.m.mu.Unlock()
+			}
+		}
+	}
+	return probs
+}
+
+// forkCheck forks every ended turn still on the branch by its anchor and compares
+// the copy with the model: a turn holds everything up to the next boundary the
+// file shows (a user message right after a finished assistant answer). Without
+// turn records that is all Fork has (contract v4): a run an extension started
+// right after a turn, and a steer Pi injected after the final answer, fall on the
+// file's side of that rule. A turn an extension started cannot be rewound to.
 func (s *simRun) forkCheck() []string {
 	var probs []string
 	s.m.mu.Lock()
@@ -826,75 +911,53 @@ func (s *simRun) forkCheck() []string {
 	evs := append([]runtime.Event(nil), s.evs...)
 	s.evMu.Unlock()
 
-	nextOpener := func(from int) int {
-		for j := from + 1; j < len(entries); j++ {
-			if (entries[j].role == "user" && entries[j].opener) || slices.Contains(conts, entries[j].id) {
+	// The previous message counts, not the previous entry: custom messages,
+	// compactions and context edits sit between messages without ending a turn.
+	nextBoundary := func(from int) int {
+		prev := simEntry{}
+		for j := 0; j < len(entries); j++ {
+			e := entries[j]
+			if j > from && e.role == "user" && (prev.role == "" || (prev.role == "assistant" && prev.text != "toolUse")) {
 				return j
+			}
+			if e.role == "user" || e.role == "assistant" || e.role == "toolResult" {
+				prev = e
 			}
 		}
 		return len(entries)
 	}
-	startOf := map[string]int{} // turn -> entry index where it begins
-	var contTurns []string
-	prompted := map[string]bool{}
-	for _, ev := range evs {
-		switch e := ev.(type) {
-		case runtime.TurnStartedEvent:
-			if e.Trigger == runtime.TriggerContinuation {
-				contTurns = append(contTurns, e.TurnID)
-			}
-		case runtime.MessageEvent:
-			if e.Role == runtime.RoleUser && !e.Interjection {
-				prompted[e.TurnID] = true
-				for i, en := range entries {
-					if en.role == "user" && en.text == e.Text {
-						startOf[e.TurnID] = i
-					}
-				}
-			}
-		}
-	}
-	// Continuation turns without a user prompt are the extension runs, in order
-	// (a prompt lost to a restart also opens one; those have a prompt).
-	k := 0
 	rewound := false
-	for _, tid := range contTurns {
-		if prompted[tid] {
+	for _, ev := range evs {
+		e, ok := ev.(runtime.TurnEndedEvent)
+		if !ok || e.NativeAnchor == "" {
 			continue
 		}
-		if k < len(conts) {
-			if i := slices.IndexFunc(entries, func(e simEntry) bool { return e.id == conts[k] }); i >= 0 {
-				startOf[tid] = i
-				if !rewound {
-					rewound = true
-					if _, err := s.cur().Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: tid}}); !errors.Is(err, runtime.ErrNotFound) {
-						probs = append(probs, fmt.Sprintf("Rewind(extension turn %s) = %v, want ErrNotFound", tid, err))
-					}
-				}
+		idx := slices.IndexFunc(entries, func(en simEntry) bool { return en.id == e.NativeAnchor })
+		if idx < 0 {
+			continue // rewound away
+		}
+		if slices.Contains(conts, e.NativeAnchor) && !rewound {
+			rewound = true
+			if _, err := s.cur().Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{Anchor: e.NativeAnchor}}); !errors.Is(err, runtime.ErrNotFound) {
+				probs = append(probs, fmt.Sprintf("Rewind(extension turn %s) = %v, want ErrNotFound", e.TurnID, err))
 			}
 		}
-		k++
-	}
-	if k != len(conts) {
-		probs = append(probs, fmt.Sprintf("%d extension runs but %d continuation turns", len(conts), k))
-	}
-	for tid, idx := range startOf {
 		var want []string
-		for _, en := range entries[:nextOpener(idx)] {
+		for _, en := range entries[:nextBoundary(idx)] {
 			want = append(want, en.id)
 		}
-		got := forkIDs(s.cur(), tid, file)
+		got := forkIDs(s.cur(), e.NativeAnchor, file)
 		if !slices.Equal(got, want) {
-			probs = append(probs, fmt.Sprintf("Fork(%s from %s) copied %d entries, want %d", tid, entries[idx].id, len(got), len(want)))
+			probs = append(probs, fmt.Sprintf("Fork(%s at %s) copied %d entries, want %d", e.TurnID, e.NativeAnchor, len(got), len(want)))
 		}
 	}
 	return probs
 }
 
-func forkIDs(r runtime.Runner, tid, file string) []string {
+func forkIDs(r runtime.Runner, anchor, file string) []string {
 	dir := filepath.Dir(file)
 	before, _ := os.ReadDir(dir)
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: tid}); err != nil {
+	if _, err := r.Fork(context.Background(), runtime.TurnRef{Anchor: anchor}); err != nil {
 		return []string{"error: " + err.Error()}
 	}
 	after, _ := os.ReadDir(dir)
@@ -946,7 +1009,7 @@ func TestSimTrace(t *testing.T) {
 		case runtime.TurnStartedEvent:
 			t.Logf("EV TurnStarted %s client=%s prompt=%q trig=%s", e.TurnID, e.ClientMsgID, e.Prompt, e.Trigger)
 		case runtime.TurnEndedEvent:
-			t.Logf("EV TurnEnded %s %s", e.TurnID, e.Status)
+			t.Logf("EV TurnEnded %s %s anchor=%s", e.TurnID, e.Status, e.NativeAnchor)
 		case runtime.MessageEvent:
 			if e.Role == runtime.RoleUser {
 				t.Logf("EV User %s %s %q client=%s inj=%v", e.TurnID, e.ItemID, e.Text, e.ClientMsgID, e.Interjection)
@@ -956,11 +1019,6 @@ func TestSimTrace(t *testing.T) {
 		case runtime.SessionBoundEvent:
 			t.Logf("EV Bound %s from %s", e.Ref.SessionID(), e.ContinuedFrom)
 		}
-	}
-	var st adapterState
-	_ = json.Unmarshal(s.cur().State().AdapterState, &st)
-	for _, rec := range st.Turns {
-		t.Logf("rec %+v", rec)
 	}
 	for _, p := range probs {
 		t.Errorf("%s", p)

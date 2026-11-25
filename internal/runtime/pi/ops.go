@@ -215,8 +215,12 @@ func (r *Runner) Compact(ctx context.Context, instructions string) error {
 	return err
 }
 
-// Rewind forks the conversation right before the target turn's prompt and
+// Rewind forks the conversation right before the target turn's anchor and
 // continues in the new session. Pi cannot restore files.
+//
+// The target is named by its native anchor only (contract v4). Pi can only fork
+// before a user message, so a turn an extension opened without one (anchored at
+// its custom message) cannot be rewound to: ErrNotFound, nothing guessed.
 func (r *Runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.RewindResult, error) {
 	if req.RestoreCode {
 		return nil, fmt.Errorf("pi: file rewind: %w", runtime.ErrUnsupported)
@@ -227,34 +231,53 @@ func (r *Runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	if req.DryRun {
 		return nil, fmt.Errorf("pi: rewind preview: %w", runtime.ErrUnsupported)
 	}
+	anchor := anchorOf(req.Target)
+	if anchor == "" {
+		return nil, fmt.Errorf("pi: rewind target needs a native anchor: %w", runtime.ErrNotFound)
+	}
 	branch, err := r.branch()
 	if err != nil {
 		return nil, err
 	}
-	view := newBranchView(branch)
-	span, err := r.locateTurn(req.Target, view)
-	if err != nil {
-		return nil, err
+	i := entryIndex(branch, anchor)
+	if i < 0 {
+		return nil, fmt.Errorf("pi: entry %q is not on the active branch: %w", anchor, runtime.ErrNotFound)
 	}
-	if span.prompt < 0 {
-		// A turn an extension started has no user message of its own; Pi can only
-		// fork before a user message, and none lies strictly before this turn.
-		return nil, fmt.Errorf("pi: turn has no prompt of its own to rewind before: %w", runtime.ErrNotFound)
-	}
-	prevHash := ""
-	if span.prompt > 0 {
-		prevHash = view.hashes[span.prompt-1]
+	if !isUserEntry(branch[i]) {
+		return nil, fmt.Errorf("pi: entry %q is not a user message, Pi cannot rewind before it: %w", anchor, runtime.ErrNotFound)
 	}
 	// Rewind(to) cuts before turn to, and the conversation continues in the new
 	// session: Pi's own fork switches this process, which is what runtimeenv adopts
-	// via ContinuedFrom.
-	ref, err := r.forkInProcess(ctx, view.users[span.prompt].ID, rebase{
-		users: span.prompt, msgs: view.userMsg[span.prompt], prevHash: prevHash,
-	})
+	// via ContinuedFrom. Pi keeps the entry ids, so the new leaf is the anchor's
+	// parent, and the next turn's anchor lookup starts there.
+	ref, err := r.forkInProcess(ctx, anchor, branch[i].ParentID)
 	if err != nil {
 		return nil, err
 	}
 	return &runtime.RewindResult{NewRef: &ref}, nil
+}
+
+// anchorOf returns the native anchor a TurnRef names: its Anchor, or the entry id
+// inside a history turn id ("h:<entryId>", see ReadHistory). Live turn ids are
+// random and name no entry.
+func anchorOf(ref runtime.TurnRef) string {
+	if ref.Anchor != "" {
+		return ref.Anchor
+	}
+	if id, ok := strings.CutPrefix(ref.TurnID, historyTurnPrefix); ok {
+		return id
+	}
+	return ""
+}
+
+// entryIndex returns the position of entry id on the branch, or -1.
+func entryIndex(branch []sessionEntry, id string) int {
+	for i, e := range branch {
+		if e.ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 // Fork copies the session up to and including the given turn, without touching the
@@ -272,50 +295,73 @@ func (r *Runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 // summary, Pi's in-memory leaf can differ from the file's. Fork(latest) copies the
 // file's active branch, which may then be a branch Pi had already left.
 //
-// Shared semantics: Fork(at) contains turn at and everything before it: the copy
-// stops where the next turn's first message is. When at is the last turn the whole
-// branch is the answer. A running turn cannot be copied (it would be half a turn):
-// Fork(at=running) is ErrTurnBusy and Fork(latest) cuts before the running turn.
+// Fork(at) contains turn at and everything before it: the target is named by its
+// native anchor, and the copy stops at the next turn boundary after it, read off
+// the file with turnStarts (a user message after a finished assistant answer or a
+// user-run bash; a user message after a tool result is a steer). Pi stores no turn
+// boundaries, so a turn an extension opened right after another one, with no user
+// message of its own, has no boundary in the file: Fork of the earlier turn
+// includes it. A running turn cannot be copied (it would be half a turn): an anchor
+// inside it is ErrTurnBusy, and Fork(latest) cuts before it.
 func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
-	latest := at == (runtime.TurnRef{})
+	latest := at.IsEmpty()
 	if latest && !r.Caps().Fork {
 		return runtime.SessionRef{}, fmt.Errorf("pi: fork: %w", runtime.ErrUnsupported)
 	}
 	if !latest && !r.Caps().ForkFromTurn {
 		return runtime.SessionRef{}, fmt.Errorf("pi: fork from turn: %w", runtime.ErrUnsupported)
 	}
+	anchor := anchorOf(at)
+	if !latest && anchor == "" {
+		return runtime.SessionRef{}, fmt.Errorf("pi: fork target needs a native anchor: %w", runtime.ErrNotFound)
+	}
 	branch, err := r.branch()
 	if err != nil {
 		return runtime.SessionRef{}, err
 	}
-	view := newBranchView(branch)
 
+	// Where the running turn begins on the branch: right after the cursor, the
+	// last entry known to precede it.
 	r.mu.Lock()
-	running := ""
-	if r.turn != nil {
-		running = r.turn.ID
-	}
+	running := r.turn != nil || r.runActive || r.settling != nil || r.awaitingStartLocked()
+	cursor, cursorOK := r.cursor, r.cursorOK
 	r.mu.Unlock()
+	runningFrom := -1
+	if running {
+		switch {
+		case !cursorOK:
+			return runtime.SessionRef{}, fmt.Errorf("pi: cannot tell where the running turn begins: %w", runtime.ErrTurnBusy)
+		case cursor == "":
+			runningFrom = 0
+		default:
+			i := entryIndex(branch, cursor)
+			if i < 0 {
+				return runtime.SessionRef{}, fmt.Errorf("pi: cannot tell where the running turn begins: %w", runtime.ErrTurnBusy)
+			}
+			runningFrom = i + 1
+		}
+	}
 
 	cutEntry := "" // the first entry the copy leaves out; "" copies the whole branch
-	switch {
-	case latest && running != "":
-		// Copy everything the branch holds before the running turn: cutting at the
-		// next turn start would include the half turn being written.
-		if idx, ok := r.turnPromptIndex(running); ok && idx < len(view.users) {
-			cutEntry = view.users[idx].ID
+	if latest {
+		if running && runningFrom < len(branch) {
+			if runningFrom == 0 {
+				return runtime.SessionRef{}, fmt.Errorf("pi: the only turn is still running: %w", runtime.ErrTurnBusy)
+			}
+			cutEntry = branch[runningFrom].ID
 		}
-		// Otherwise the prompt is not in the file yet: nothing of this turn exists.
-	case latest:
-	default:
-		if running != "" && at.TurnID == running {
-			return runtime.SessionRef{}, fmt.Errorf("pi: turn %q is still running: %w", at.TurnID, runtime.ErrTurnBusy)
+	} else {
+		i := entryIndex(branch, anchor)
+		if i < 0 {
+			return runtime.SessionRef{}, fmt.Errorf("pi: entry %q is not on the active branch: %w", anchor, runtime.ErrNotFound)
 		}
-		span, err := r.locateTurn(at, view)
-		if err != nil {
-			return runtime.SessionRef{}, err
+		if running && i >= runningFrom {
+			return runtime.SessionRef{}, fmt.Errorf("pi: entry %q belongs to the running turn: %w", anchor, runtime.ErrTurnBusy)
 		}
-		cutEntry = view.cutEntry(span)
+		cutEntry = nextTurnStart(branch, i)
+		if cutEntry == "" && running && runningFrom < len(branch) {
+			cutEntry = branch[runningFrom].ID
+		}
 	}
 	file := r.historyFile()
 	if file == "" {
@@ -329,244 +375,19 @@ func (r *Runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	return runtime.SessionRef{Agent: runtime.KindPi, NativeID: newID}, nil
 }
 
-// branchView is the active branch indexed the ways turn records refer to it.
-type branchView struct {
-	starts []turnStart
-	users  []sessionEntry
-	hashes []string // fingerprint of each user message's text
-	// msgs are the message entries ("message" and "custom_message"): the entries Pi
-	// reports with message events, which is what turnRecord.*Msg count.
-	msgs []sessionEntry
-	// userMsg[i] is the index in msgs of users[i]; usersUpTo[k] is how many user
-	// messages msgs[:k] holds.
-	userMsg   []int
-	usersUpTo []int
-}
-
-func newBranchView(branch []sessionEntry) *branchView {
-	v := &branchView{starts: turnStarts(branch), usersUpTo: []int{0}}
-	for _, e := range branch {
-		if e.Type != "message" && e.Type != "custom_message" {
-			continue
-		}
-		n := v.usersUpTo[len(v.usersUpTo)-1]
-		var msg piMessage
-		if e.Type == "message" && len(e.Message) > 0 && json.Unmarshal(e.Message, &msg) == nil && msg.Role == "user" {
-			hash, _ := echoFingerprint(msg.text())
-			v.users = append(v.users, e)
-			v.hashes = append(v.hashes, hash)
-			v.userMsg = append(v.userMsg, len(v.msgs))
-			n++
-		}
-		v.msgs = append(v.msgs, e)
-		v.usersUpTo = append(v.usersUpTo, n)
+// nextTurnStart returns the id of the first turn boundary after branch[i], or ""
+// when the turn at i runs to the end of the branch.
+func nextTurnStart(branch []sessionEntry, i int) string {
+	pos := make(map[string]int, len(branch))
+	for j, e := range branch {
+		pos[e.ID] = j
 	}
-	return v
-}
-
-// messageEntriesOf returns the message entries of a branch (see branchView.msgs).
-func messageEntriesOf(branch []sessionEntry) []sessionEntry {
-	var out []sessionEntry
-	for _, e := range branch {
-		if e.Type == "message" || e.Type == "custom_message" {
-			out = append(out, e)
+	for _, s := range turnStarts(branch) {
+		if pos[s.EntryID] > i {
+			return s.EntryID
 		}
-	}
-	return out
-}
-
-// turnSpan is a turn located on the active branch, as indexes among the branch's
-// user messages: prompt is the turn's own prompt (-1 for a turn an extension
-// started without one), end is the first user message after the turn (len(users)
-// when the turn runs to the end of the branch). cutMsg, when not -1, is the exact
-// end as an index among the message entries: a turn an extension started may
-// follow with no user message in between.
-type turnSpan struct {
-	prompt int
-	end    int
-	cutMsg int
-}
-
-// cutEntry returns the first entry a copy of everything through span leaves out,
-// or "" when the turn runs to the end of the branch.
-func (v *branchView) cutEntry(span turnSpan) string {
-	if span.cutMsg >= 0 {
-		if span.cutMsg < len(v.msgs) {
-			return v.msgs[span.cutMsg].ID
-		}
-		return ""
-	}
-	if span.end < len(v.users) {
-		return v.users[span.end].ID
 	}
 	return ""
-}
-
-// locateTurn maps a TurnRef onto the active branch.
-//
-// Pi never exposes entry ids during a turn, so the mapping goes through the turn
-// records this runner (or, via the sidecar, an earlier holder) kept: a record is
-// only used when the branch still holds the prompt it fingerprinted. Then comes
-// an explicit Anchor, and as a last resort the prompt text as Pi stored it
-// (expanded, so a template invocation matches an imported session), counted the
-// way turnStarts reads turns. Nothing is clamped: an unknown turn is ErrNotFound,
-// never "the latest turn".
-//
-// The end of the turn comes from a record that verified at the turn's prompt
-// (it knows a steer Pi injected after the final answer belongs to the turn, and
-// where a turn an extension started begins), and otherwise from the file: the next
-// turn start.
-func (r *Runner) locateTurn(at runtime.TurnRef, v *branchView) (turnSpan, error) {
-	spanFrom := func(prompt int) turnSpan {
-		if rec, ok := r.verifiedRecordAt(prompt, v); ok {
-			if span, ok := recordSpan(rec, v); ok && span.end >= 0 {
-				return span
-			}
-		}
-		for _, s := range v.starts {
-			if s.UserIndex > prompt {
-				return turnSpan{prompt: prompt, end: s.UserIndex, cutMsg: -1}
-			}
-		}
-		return turnSpan{prompt: prompt, end: len(v.users), cutMsg: -1}
-	}
-
-	if at.Anchor != "" {
-		for i, u := range v.users {
-			if u.ID == at.Anchor {
-				return spanFrom(i), nil
-			}
-		}
-		return turnSpan{}, fmt.Errorf("pi: entry %q is not on the active branch: %w", at.Anchor, runtime.ErrNotFound)
-	}
-	if at.TurnID != "" {
-		r.mu.Lock()
-		var rec turnRecord
-		found := false
-		for _, candidate := range r.turns {
-			if candidate.ID == at.TurnID {
-				rec, found = candidate, true
-				break
-			}
-		}
-		r.mu.Unlock()
-		if found {
-			if span, ok := recordSpan(rec, v); ok {
-				if span.end < 0 {
-					span = spanFrom(span.prompt)
-				}
-				return span, nil
-			}
-		}
-		// An unknown or stale TurnID is fine when the caller also names the turn:
-		// runtimeenv always sends the prompt it recorded, which is the *original*
-		// text - a template invocation only matches an imported session (there the
-		// file holds the expanded text). Without a prompt, refuse.
-		if strings.TrimSpace(at.Prompt) == "" {
-			return turnSpan{}, fmt.Errorf("pi: turn %q is not resolvable on this branch: %w", at.TurnID, runtime.ErrNotFound)
-		}
-	}
-	if want := strings.TrimSpace(at.Prompt); want != "" {
-		// Only prompts that open a turn are candidates: a steer with the same text is
-		// not a turn runtimeenv could be counting. Skip counts matching turns after
-		// the target.
-		var matches []int
-		for _, s := range v.starts {
-			if strings.TrimSpace(s.Text) == want {
-				matches = append(matches, s.UserIndex)
-			}
-		}
-		if len(matches) == 0 {
-			return turnSpan{}, fmt.Errorf("pi: no turn matching that prompt: %w", runtime.ErrNotFound)
-		}
-		idx := len(matches) - 1 - int(at.Skip)
-		if idx < 0 {
-			return turnSpan{}, fmt.Errorf("pi: skip %d is past the oldest matching turn: %w", at.Skip, runtime.ErrNotFound)
-		}
-		return spanFrom(matches[idx]), nil
-	}
-	return turnSpan{}, fmt.Errorf("pi: fork target needs a turn id, an anchor or a prompt: %w", runtime.ErrNotFound)
-}
-
-// recordSpan checks a turn record against the branch and returns the turn's span.
-// A record whose prompt is no longer where it was (the session was branched
-// elsewhere, or edited) does not count. Its message positions are only used when
-// they line up with the branch's user messages; otherwise the cut falls back to a
-// user message. end is -1 for a turn whose end was never recorded.
-func recordSpan(rec turnRecord, v *branchView) (turnSpan, bool) {
-	n := len(v.users)
-	lines := func(at, users int) bool {
-		return at >= 0 && at < len(v.usersUpTo) && v.usersUpTo[at] == users
-	}
-	span := turnSpan{cutMsg: -1}
-	if rec.NoPrompt {
-		// No prompt to check: the user message before the turn must still be the
-		// one that was there, and the turn must fit on the branch.
-		if rec.PromptUserIndex < 0 || rec.PromptUserIndex > n || rec.EndUserIndex < rec.PromptUserIndex || rec.EndUserIndex > n {
-			return turnSpan{}, false
-		}
-		prev := ""
-		if rec.PromptUserIndex > 0 {
-			prev = v.hashes[rec.PromptUserIndex-1]
-		}
-		if prev != rec.PrevHash {
-			return turnSpan{}, false
-		}
-		span.prompt, span.end = -1, rec.EndUserIndex
-		if rec.HasMsg && rec.StartMsg <= rec.EndMsg && lines(rec.StartMsg, rec.PromptUserIndex) && lines(rec.EndMsg, rec.EndUserIndex) {
-			span.cutMsg = rec.EndMsg
-		}
-		return span, true
-	}
-	i := rec.PromptUserIndex
-	if i < 0 || i >= n || rec.EchoHash == "" || v.hashes[i] != rec.EchoHash {
-		return turnSpan{}, false
-	}
-	span.prompt = i
-	if rec.EndUserIndex <= i {
-		// The turn never settled in a process that recorded it: its prompt is known,
-		// its end is not.
-		span.end = -1
-		return span, true
-	}
-	span.end = min(rec.EndUserIndex, n)
-	if rec.HasMsg && v.userMsg[i] == rec.PromptMsg && rec.EndMsg > rec.PromptMsg && lines(rec.EndMsg, rec.EndUserIndex) {
-		span.cutMsg = rec.EndMsg
-	}
-	return span, true
-}
-
-// verifiedRecordAt returns the record of the turn whose prompt is the user message
-// at index i, if the branch still holds that prompt and the record knows where the
-// turn ended. A turn an extension started shares its index with the next prompt
-// and is never returned.
-func (r *Runner) verifiedRecordAt(i int, v *branchView) (turnRecord, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var best turnRecord
-	found := false
-	for _, rec := range r.turns {
-		if rec.NoPrompt || rec.PromptUserIndex != i || i >= len(v.hashes) {
-			continue
-		}
-		if rec.EchoHash == "" || rec.EchoHash != v.hashes[i] || rec.EndUserIndex <= i {
-			continue
-		}
-		best, found = rec, true
-	}
-	return best, found
-}
-
-// turnPromptIndex returns the recorded prompt index of a turn.
-func (r *Runner) turnPromptIndex(id string) (int, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, rec := range r.turns {
-		if rec.ID == id {
-			return rec.PromptUserIndex, true
-		}
-	}
-	return 0, false
 }
 
 // branch returns the active branch of the session file.
@@ -585,36 +406,10 @@ func (r *Runner) branch() ([]sessionEntry, error) {
 	return activeBranch(entries), nil
 }
 
-// userMessagesOf returns the user message entries of a branch in order.
-func userMessagesOf(branch []sessionEntry) []sessionEntry {
-	var out []sessionEntry
-	for _, e := range branch {
-		if e.Type != "message" {
-			continue
-		}
-		var msg piMessage
-		if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
-			continue
-		}
-		if msg.Role == "user" {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-// rebase is where a Rewind cuts the branch: how many user messages and message
-// entries stay, and the fingerprint of the last user message that stays.
-type rebase struct {
-	users    int
-	msgs     int
-	prevHash string
-}
-
 // forkInProcess forks the running Pi onto a new session, used by Rewind where the
-// conversation continues in the new one. The runner re-bases its counters on the
-// cut so later turns resolve against the new branch instead of the old one.
-func (r *Runner) forkInProcess(ctx context.Context, entryID string, cut rebase) (runtime.SessionRef, error) {
+// conversation continues in the new one. leaf is the entry the new session ends
+// at, where the next anchor lookup starts.
+func (r *Runner) forkInProcess(ctx context.Context, entryID, leaf string) (runtime.SessionRef, error) {
 	data, err := r.call(ctx, cmdFork, map[string]any{"entryId": entryID}, callTimeout)
 	if err != nil {
 		return runtime.SessionRef{}, err
@@ -638,20 +433,7 @@ func (r *Runner) forkInProcess(ctx context.Context, entryID string, cut rebase) 
 	prev := r.Ref().SessionID()
 	r.applyState(st)
 	r.mu.Lock()
-	// The rewritten branch is shorter: the loop's prompt counter has to agree with
-	// the file again, and turn records past the cut no longer exist.
-	r.userItemSeq = cut.users
-	r.msgSeq = cut.msgs
-	r.lastUserHash = cut.prevHash
-	kept := r.turns[:0]
-	for _, rec := range r.turns {
-		// A turn an extension started right before the cut has no prompt of its
-		// own; it survives when it ended before the cut.
-		if rec.PromptUserIndex < cut.users || (rec.NoPrompt && rec.PromptUserIndex == cut.users && rec.EndUserIndex <= cut.users) {
-			kept = append(kept, rec)
-		}
-	}
-	r.turns = kept
+	r.cursor, r.cursorOK = leaf, true
 	// A fresh fork file only appears on the next append; until then a restart
 	// could not resume it, so idle release stays closed.
 	r.forkFileLate = true
@@ -664,7 +446,6 @@ func (r *Runner) forkInProcess(ctx context.Context, entryID string, cut rebase) 
 	// frameMu is already held here, so emit the checkpoint directly.
 	r.emitCheckpoint()
 	r.frameMu.Unlock()
-	r.persistTurns()
 	return ref, nil
 }
 
@@ -694,6 +475,9 @@ func (r *Runner) CanIdleRelease() (bool, string) {
 	}
 	if len(r.interactions) > 0 {
 		return false, "an extension dialog is waiting for an answer"
+	}
+	if r.settling != nil {
+		return false, "a turn is still settling"
 	}
 	if len(r.queue) > 0 || len(r.pending) > 0 || len(r.limbo) > 0 || len(r.clearCmds) > 0 {
 		return false, "messages are still queued"

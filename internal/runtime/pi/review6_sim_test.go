@@ -4,6 +4,11 @@ package pi
 // prompt/_startRun/_emitAgentSettled + agent-loop.js runLoop) driven by random
 // client operations. Each round checks turn pairing, client_msg_id attribution,
 // idle release and Fork(turn) against ground truth from the model.
+//
+// Contract v4 adaptation: Bonfire sends only prompts and steers (the after-turn
+// queue is RuntimeEnv's), the model answers get_entries like Pi, every turn's late
+// anchor must be the entry id the model wrote for the turn's first user message,
+// and Fork goes by those anchors, cutting where the file shows the next turn.
 
 import (
 	"context"
@@ -29,6 +34,7 @@ type simEntry struct {
 	role   string
 	text   string
 	opener bool // user message that opens a hub turn (prompt run or taken follow-up)
+	raw    string
 }
 
 type fakePi struct {
@@ -95,7 +101,7 @@ func (p *fakePi) appendEntry(role, text string, opener bool) string {
 	}
 	f.WriteString(line)
 	f.Close()
-	p.entries = append(p.entries, simEntry{id: id, role: role, text: text, opener: opener})
+	p.entries = append(p.entries, simEntry{id: id, role: role, text: text, opener: opener, raw: strings.TrimSuffix(line, "\n")})
 	return id
 }
 
@@ -322,6 +328,31 @@ func (p *fakePi) handle(cmd map[string]any) {
 		entry, _ := cmd["entryId"].(string)
 		p.forkCuts = append(p.forkCuts, entry)
 		p.out(resp(cmdFork, id, `{"text":"x","cancelled":true}`))
+	case cmdGetEntries:
+		// rpc-mode.js get_entries: the entries after since, in file order.
+		since, _ := cmd["since"].(string)
+		from := 0
+		if since != "" {
+			from = -1
+			for i, e := range p.entries {
+				if e.id == since {
+					from = i + 1
+				}
+			}
+			if from < 0 {
+				p.out(failResp(cmdGetEntries, id, "Entry not found: "+since))
+				return
+			}
+		}
+		raws := []string{}
+		for _, e := range p.entries[from:] {
+			raws = append(raws, e.raw)
+		}
+		leaf := "null"
+		if n := len(p.entries); n > 0 {
+			leaf = strconv.Quote(p.entries[n-1].id)
+		}
+		p.out(resp(cmdGetEntries, id, `{"entries":[`+strings.Join(raws, ",")+`],"leafId":`+leaf+`}`))
 	default:
 		p.out(resp(fmt.Sprint(cmd["type"]), id, ""))
 	}
@@ -407,7 +438,7 @@ func simRound(t *testing.T, seed int64, ops int, withTemplates bool) (*fakePi, r
 						in.Text = "/tpl s-" + cid
 					}
 				case k < 9:
-					in = runtime.TurnInput{ClientMsgID: cid, Text: "f-" + cid, When: runtime.WhenAfterTurn}
+					in = runtime.TurnInput{ClientMsgID: cid, Text: "t-" + cid, When: runtime.WhenSteer}
 				default:
 					if os.Getenv("R6_NOINT") == "" {
 						_, _ = r.Interrupt(ctx)
@@ -542,12 +573,13 @@ func simCheck(p *fakePi, r runtime.Runner, res *simResult) []string {
 			continue
 		}
 		switch s.disp {
-		case runtime.DispositionStarted, runtime.DispositionQueued:
+		case runtime.DispositionStarted, runtime.DispositionSteered:
 			if claimed[cid] == "" && !cancelled[cid] && !interjected[cid] {
 				probs = append(probs, fmt.Sprintf("send %s (%s, %s) never became a turn", cid, s.when, s.disp))
 			}
 		}
 	}
+	probs = append(probs, simAnchorCheck(p, res)...)
 	if ok, why := r.CanIdleRelease(); !ok {
 		var st adapterState
 		_ = json.Unmarshal(r.State().AdapterState, &st)
@@ -556,19 +588,64 @@ func simCheck(p *fakePi, r runtime.Runner, res *simResult) []string {
 	return probs
 }
 
-// simForkCheck: Fork(each ended turn) must hold everything up to the next opener.
+// simAnchorCheck: every turn that reported a user message ends with the id of the
+// entry the model wrote for its first one (texts are unique per round).
+func simAnchorCheck(p *fakePi, res *simResult) []string {
+	p.mu.Lock()
+	entryOf := map[string]string{}
+	for _, e := range p.entries {
+		if e.role == "user" {
+			entryOf[e.text] = e.id
+		}
+	}
+	p.mu.Unlock()
+	var probs []string
+	first := map[string]string{}
+	for _, ev := range res.events {
+		switch e := ev.(type) {
+		case runtime.MessageEvent:
+			if e.Role == runtime.RoleUser && first[e.TurnID] == "" {
+				first[e.TurnID] = e.Text
+			}
+		case runtime.TurnEndedEvent:
+			text, ok := first[e.TurnID]
+			if !ok {
+				continue
+			}
+			if want := entryOf[text]; e.NativeAnchor != want {
+				probs = append(probs, fmt.Sprintf("turn %s (first user %q) anchored at %q, the model wrote %q", e.TurnID, text, e.NativeAnchor, want))
+			}
+		}
+	}
+	return probs
+}
+
+// simAnchors maps each ended turn to its late anchor.
+func simAnchors(res *simResult) map[string]string {
+	out := map[string]string{}
+	for _, ev := range res.events {
+		if e, ok := ev.(runtime.TurnEndedEvent); ok && e.NativeAnchor != "" {
+			out[e.TurnID] = e.NativeAnchor
+		}
+	}
+	return out
+}
+
+// simForkCheck: Fork(each ended turn, by its anchor) must hold everything up to
+// the next turn boundary the file shows: a user message after a finished
+// assistant answer. (A steer Pi injected after the final answer reads as such a
+// boundary; without turn records that is where Fork cuts, contract v4.)
 func simForkCheck(t *testing.T, p *fakePi, r runtime.Runner, res *simResult) []string {
 	var probs []string
 	p.mu.Lock()
 	entries := append([]simEntry(nil), p.entries...)
 	p.mu.Unlock()
-	turnOfOpener := map[string]int{} // turn id -> entry index of its opener
-	for _, ev := range res.events {
-		if e, ok := ev.(runtime.MessageEvent); ok && e.Role == runtime.RoleUser && !e.Interjection {
-			for i, en := range entries {
-				if en.role == "user" && en.text == e.Text {
-					turnOfOpener[e.TurnID] = i
-				}
+	turnOfOpener := map[string]int{} // turn id -> entry index of its anchor
+	anchors := simAnchors(res)
+	for tid, anchor := range anchors {
+		for i, en := range entries {
+			if en.id == anchor {
+				turnOfOpener[tid] = i
 			}
 		}
 	}
@@ -576,7 +653,8 @@ func simForkCheck(t *testing.T, p *fakePi, r runtime.Runner, res *simResult) []s
 	for tid, idx := range turnOfOpener {
 		next := len(entries)
 		for j := idx + 1; j < len(entries); j++ {
-			if entries[j].role == "user" && entries[j].opener {
+			prev := entries[j-1]
+			if entries[j].role == "user" && prev.role == "assistant" && prev.text != "toolUse" {
 				next = j
 				break
 			}
@@ -586,7 +664,7 @@ func simForkCheck(t *testing.T, p *fakePi, r runtime.Runner, res *simResult) []s
 			want = append(want, en.id)
 		}
 		before, _ := os.ReadDir(dir)
-		if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: tid}); err != nil {
+		if _, err := r.Fork(context.Background(), runtime.TurnRef{Anchor: anchors[tid]}); err != nil {
 			probs = append(probs, fmt.Sprintf("Fork(%s): %v", tid, err))
 			continue
 		}
@@ -699,7 +777,7 @@ func TestR6Trace(t *testing.T) {
 		case runtime.TurnStartedEvent:
 			t.Logf("EV TurnStarted %s client=%s prompt=%q trig=%s", e.TurnID, e.ClientMsgID, e.Prompt, e.Trigger)
 		case runtime.TurnEndedEvent:
-			t.Logf("EV TurnEnded %s %s", e.TurnID, e.Status)
+			t.Logf("EV TurnEnded %s %s anchor=%s", e.TurnID, e.Status, e.NativeAnchor)
 		case runtime.MessageEvent:
 			if e.Role == runtime.RoleUser {
 				t.Logf("EV User %s %q client=%s inj=%v", e.TurnID, e.Text, e.ClientMsgID, e.Interjection)
@@ -707,11 +785,6 @@ func TestR6Trace(t *testing.T) {
 		case runtime.QueueEvent:
 			t.Logf("EV Queue %s %s client=%s %q", e.MessageID, e.State, e.ClientMsgID, e.Text)
 		}
-	}
-	var st adapterState
-	_ = json.Unmarshal(r.State().AdapterState, &st)
-	for _, rec := range st.Turns {
-		t.Logf("rec %+v", rec)
 	}
 	for _, pr := range probs {
 		t.Errorf("%s", pr)

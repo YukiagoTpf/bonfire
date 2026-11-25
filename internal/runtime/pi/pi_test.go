@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -140,6 +141,12 @@ func handshakeStep(extra ...string) step {
 	return step{cmd: `{"type":"get_state","id":"bonfire-1"}`, in: in}
 }
 
+// entriesStep is the late anchor lookup a fresh runner writes after a turn
+// settles, answered for an empty session.
+func entriesStep(id string) step {
+	return step{cmd: `{"type":"get_entries","id":"` + id + `"}`, in: []string{entriesAnswer("", id, "")}}
+}
+
 func basicTurn(t *testing.T) runtimetest.Scenario {
 	t.Helper()
 	return runtimetest.Scenario{Transport: strictScript(
@@ -156,6 +163,7 @@ func basicTurn(t *testing.T) runtimetest.Scenario {
 				turnEnd("stop"), frameAgentEnd, frameSettled,
 			},
 		},
+		entriesStep("bonfire-3"),
 	), HolderID: "holder-0001"}
 }
 
@@ -181,13 +189,16 @@ func toolCall(t *testing.T) runtimetest.Scenario {
 				turnEnd("stop"), frameAgentEnd, frameSettled,
 			},
 		},
+		entriesStep("bonfire-3"),
 	), HolderID: "holder-0001"}
 }
 
-// agentInitiated drives a turn Pi opens by itself after an autonomous queue update.
+// agentInitiated drives a turn Pi opens by itself after an autonomous queue update
+// (an extension's follow-up).
 func agentInitiated(t *testing.T) runtimetest.Scenario {
 	t.Helper()
 	tr := script(handshakeStep())
+	answerEntries(tr, "")
 	return runtimetest.Scenario{
 		Transport: tr,
 		HolderID:  "holder-0001",
@@ -271,6 +282,7 @@ func interruptScenario(t *testing.T) runtimetest.Scenario {
 				turnEnd("aborted"), frameAgentEnd, frameSettledAbort,
 			},
 		},
+		entriesStep("bonfire-4"),
 	), HolderID: "holder-0001"}
 }
 
@@ -292,6 +304,7 @@ func earlyStop(t *testing.T) runtimetest.Scenario {
 				turnEnd("aborted"), frameAgentEnd, frameSettledAbort,
 			},
 		},
+		entriesStep("bonfire-4"),
 	), HolderID: "holder-0001"}
 }
 
@@ -314,20 +327,6 @@ func busyDelivery(t *testing.T) runtimetest.Scenario {
 			in: []string{
 				`{"type":"queue_update","steering":["steer msg"],"followUp":[]}`,
 				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
-			},
-		},
-		step{
-			cmd: `{"type":"prompt","id":"bonfire-4","message":"follow up","streamingBehavior":"followUp"}`,
-			in: []string{
-				`{"type":"queue_update","steering":["steer msg"],"followUp":["follow up"]}`,
-				resp(cmdPrompt, "bonfire-4", `{"disposition":"queued"}`),
-			},
-		},
-		step{
-			cmd: `{"type":"clear_queue","id":"bonfire-5"}`,
-			in: []string{
-				resp(cmdClearQueue, "bonfire-5", `{"steering":["steer msg"],"followUp":["follow up"]}`),
-				`{"type":"queue_update","steering":[],"followUp":[]}`,
 			},
 		},
 	), HolderID: "holder-0001"}
@@ -366,6 +365,7 @@ func crashSettlement(t *testing.T) runtimetest.Scenario {
 func turnIndependentInteraction(t *testing.T) runtimetest.Scenario {
 	t.Helper()
 	tr := script(handshakeStep())
+	answerEntries(tr, "")
 	return runtimetest.Scenario{
 		Transport: tr,
 		HolderID:  "holder-0001",
@@ -385,21 +385,25 @@ func turnIndependentInteraction(t *testing.T) runtimetest.Scenario {
 
 func daemonRestart(t *testing.T) runtimetest.AttachScenario {
 	t.Helper()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-2","message":"before restart"}`,
+			in: []string{
+				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+				frameAgentStart, frameTurnStart,
+				userStart("before restart"), userEnd("before restart"),
+				assistantStart(), textDelta("你"),
+			},
+		},
+	)
+	// The attached runner's lookup (its command ids are its own) is answered by
+	// the shared replay log.
+	answerEntries(tr, "")
 	return runtimetest.AttachScenario{
 		Scenario: runtimetest.Scenario{
-			Transport: script(
-				handshakeStep(),
-				step{
-					cmd: `{"type":"prompt","id":"bonfire-2","message":"before restart"}`,
-					in: []string{
-						resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
-						frameAgentStart, frameTurnStart,
-						userStart("before restart"), userEnd("before restart"),
-						assistantStart(), textDelta("你"),
-					},
-				},
-			),
-			HolderID: "holder-0001",
+			Transport: tr,
+			HolderID:  "holder-0001",
 		},
 		ReadyToDetach: func(ev runtime.Event) bool {
 			_, ok := ev.(runtime.TextDeltaEvent)
@@ -418,21 +422,23 @@ func daemonRestart(t *testing.T) runtimetest.AttachScenario {
 
 func idleAndWatchdog(t *testing.T) runtimetest.IdleWatchdogScenario {
 	t.Helper()
+	tr := script(
+		handshakeStep(),
+		step{
+			cmd: `{"type":"prompt","id":"bonfire-2","message":"work"}`,
+			in: []string{
+				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
+				frameAgentStart, frameTurnStart,
+				userStart("work"), userEnd("work"),
+				assistantStart(),
+			},
+		},
+	)
+	answerEntries(tr, "")
 	return runtimetest.IdleWatchdogScenario{
 		Scenario: runtimetest.Scenario{
-			Transport: script(
-				handshakeStep(),
-				step{
-					cmd: `{"type":"prompt","id":"bonfire-2","message":"work"}`,
-					in: []string{
-						resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
-						frameAgentStart, frameTurnStart,
-						userStart("work"), userEnd("work"),
-						assistantStart(),
-					},
-				},
-			),
-			HolderID: "holder-0001",
+			Transport: tr,
+			HolderID:  "holder-0001",
 		},
 		TriggerBusy: func(ctx context.Context, r runtime.Runner, tr *runtimetest.ReplayTransport) error {
 			_, err := r.Send(ctx, runtime.TurnInput{Text: "work", When: runtime.WhenNowIfIdle})
@@ -510,6 +516,42 @@ func suiteConfig(t *testing.T) runtimetest.SuiteConfig {
 		DaemonRestartAttach:        daemonRestart,
 		IdleAndWatchdog:            idleAndWatchdog,
 		FixturesDir:                "testdata",
+		TurnIDUniqueness:           turnIDUniqueness,
+		LateBoundAnchor:            lateBoundAnchor,
+	}
+}
+
+// turnIDUniqueness runs turns in one process, after a restart Attach, and in a
+// second process resuming the same session file.
+func turnIDUniqueness(t *testing.T) runtimetest.TurnIDUniquenessScenario {
+	t.Helper()
+	file := newSessionFile(t)
+	tr1 := script(handshakeWithFile(file))
+	scriptedPi(t, tr1, file)
+	tr2 := script(handshakeWithFile(file))
+	scriptedPi(t, tr2, file)
+	req := openReq(t)
+	req.ResumeNativeID = sessionID
+	return runtimetest.TurnIDUniquenessScenario{
+		Process1: runtimetest.Scenario{Transport: tr1, HolderID: "holder-0001"},
+		AttachNextTurn: func(ctx context.Context, r runtime.Runner, tr *runtimetest.ReplayTransport) error {
+			_, err := r.Send(ctx, runtime.TurnInput{Text: "turn after attach", ClientMsgID: "uniq-attach-1"})
+			return err
+		},
+		ResumedProcess: runtimetest.Scenario{Transport: tr2, HolderID: "holder-0002", OpenReq: &req},
+	}
+}
+
+// lateBoundAnchor: the turn's anchor is the entry Pi wrote for its prompt, u1 in
+// an empty session.
+func lateBoundAnchor(t *testing.T) runtimetest.LateBoundAnchorScenario {
+	t.Helper()
+	file := newSessionFile(t)
+	tr := script(handshakeWithFile(file))
+	scriptedPi(t, tr, file)
+	return runtimetest.LateBoundAnchorScenario{
+		Scenario:   runtimetest.Scenario{Transport: tr, HolderID: "holder-0001"},
+		WantAnchor: "u1",
 	}
 }
 
@@ -530,7 +572,7 @@ func TestOpenFailuresReportStderr(t *testing.T) {
 	tr.PushStderr([]byte("Error: Failed to load extension \"/home/me/ext/broken.ts\": boom\n"))
 	tr.PushExit(1, "")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-x"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-x"}, nil
 	}
 	_, err := ad.Open(ctx, host, openReq(t))
 	if err == nil {
@@ -548,7 +590,7 @@ func TestOpenSendsGetStateFirst(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -590,7 +632,7 @@ func TestCloseAbortsBeforeClosingStdin(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -631,7 +673,7 @@ func TestUnansweredDialogKeepsSessionUsable(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -669,7 +711,7 @@ func TestSystemPromptIsNotAnItem(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -704,7 +746,7 @@ func TestExtensionCommandIsHandledNotStarted(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -748,7 +790,7 @@ func TestEffortValidation(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -782,7 +824,7 @@ func TestCompactFailureIsReported(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -916,15 +958,13 @@ func onlyForkNextTo(t *testing.T, parentFile string) forkFile {
 }
 
 // turnIDsOf returns the turn ids the runner has recorded so far.
-func turnIDsOf(t *testing.T, r runtime.Runner) []string {
+// anchorsOf returns the anchors of the turns on the runner's session branch: the
+// first entry of every turn, as TurnEndedEvent.NativeAnchor reports it.
+func anchorsOf(t *testing.T, r runtime.Runner) []string {
 	t.Helper()
-	var st adapterState
-	if err := json.Unmarshal(r.State().AdapterState, &st); err != nil {
-		t.Fatalf("decode checkpoint: %v", err)
-	}
-	out := make([]string, 0, len(st.Turns))
-	for _, rec := range st.Turns {
-		out = append(out, rec.ID)
+	out, err := turnAnchorsOf(r.State().HistoryID)
+	if err != nil {
+		t.Fatalf("read session: %v", err)
 	}
 	return out
 }
@@ -978,7 +1018,7 @@ func openWithFile(t *testing.T, file string, extra ...func(cmd map[string]any, t
 			tr.PushStdoutLine(f)
 		}
 	})
-	host := p3Host(t, tr)
+	host := p3Host(t, tr, file)
 	r, err := New().Open(context.Background(), host, openReq(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -1031,20 +1071,24 @@ func appendSessionTurn(t *testing.T, file, text string) {
 	}
 }
 
-func p3Host(t *testing.T, tr *runtimetest.ReplayTransport) *runtimetest.FakeHost {
+func p3Host(t *testing.T, tr *runtimetest.ReplayTransport, file ...string) *runtimetest.FakeHost {
 	t.Helper()
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
+	session := ""
+	if len(file) > 0 {
+		session = file[0]
+	}
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, session), HolderID: "holder-1"}, nil
 	}
 	return host
 }
 
-// TestForkByTurnIDWritesAfterThatTurn: Fork(at) contains turn at and everything
+// TestForkByAnchorWritesAfterThatTurn: Fork(at) contains turn at and everything
 // before it, so the new file stops at the *next* turn's prompt entry. Nothing runs
 // as a helper and the parent file is untouched byte for byte.
-func TestForkByTurnIDWritesAfterThatTurn(t *testing.T) {
+func TestForkByAnchorWritesAfterThatTurn(t *testing.T) {
 	file := newSessionFile(t)
 	r, host, _ := openWithFile(t, file)
 	runTurns(t, r, "first ask", "second ask")
@@ -1053,11 +1097,11 @@ func TestForkByTurnIDWritesAfterThatTurn(t *testing.T) {
 		t.Fatalf("read parent: %v", err)
 	}
 
-	ids := turnIDsOf(t, r)
+	ids := anchorsOf(t, r)
 	if len(ids) != 2 {
-		t.Fatalf("recorded turns = %v, want two", ids)
+		t.Fatalf("turns on the branch = %v, want two", ids)
 	}
-	ref, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[0]})
+	ref, err := r.Fork(context.Background(), runtime.TurnRef{Anchor: ids[0]})
 	if err != nil {
 		t.Fatalf("Fork(t1): %v", err)
 	}
@@ -1099,8 +1143,8 @@ func TestForkLatestAndLastTurnClone(t *testing.T) {
 	}{
 		{"latest", func(runtime.Runner) runtime.TurnRef { return runtime.TurnRef{} }},
 		{"last turn", func(r runtime.Runner) runtime.TurnRef {
-			ids := turnIDsOf(t, r)
-			return runtime.TurnRef{TurnID: ids[len(ids)-1]}
+			ids := anchorsOf(t, r)
+			return runtime.TurnRef{Anchor: ids[len(ids)-1]}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1121,14 +1165,18 @@ func TestForkLatestAndLastTurnClone(t *testing.T) {
 	}
 }
 
-// TestForkUnknownTurnFails: a TurnID the adapter never recorded is ErrNotFound and
-// writes nothing.
+// TestForkUnknownTurnFails: a live TurnID names no entry (contract v4: anchors
+// only), and an anchor not on the branch is unknown too. Both are ErrNotFound and
+// write nothing.
 func TestForkUnknownTurnFails(t *testing.T) {
 	file := writeSessionWithUsers(t, "first ask")
 	r, _, _ := openWithFile(t, file)
 	runTurns(t, r, "first ask")
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: "t-nope-9"}); !errors.Is(err, runtime.ErrNotFound) {
-		t.Fatalf("Fork(unknown turn) = %v, want ErrNotFound", err)
+	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: runtime.NewTurnID()}); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("Fork(live turn id) = %v, want ErrNotFound", err)
+	}
+	if _, err := r.Fork(context.Background(), runtime.TurnRef{Anchor: "nope0009"}); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("Fork(unknown anchor) = %v, want ErrNotFound", err)
 	}
 	dir := filepath.Dir(file)
 	entries, err := os.ReadDir(dir)
@@ -1140,18 +1188,20 @@ func TestForkUnknownTurnFails(t *testing.T) {
 	}
 }
 
-// TestForkPromptAndAnchorCoverUnrecordedTurns: turns this process never ran are
-// located from the file, and the cut lands on the next turn's prompt.
-func TestForkPromptAndAnchorCoverUnrecordedTurns(t *testing.T) {
+// TestForkAnchorCoversUnrecordedTurns: turns this process never ran are located
+// from the file by anchor (or the history turn id built from it), and the cut
+// lands on the next turn's prompt.
+func TestForkAnchorCoversUnrecordedTurns(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		at   runtime.TurnRef
 		want []string
 	}{
-		{"prompt b", runtime.TurnRef{Prompt: "b"}, []string{"u1", "a1", "u2", "a2"}},
+		{"history turn id u2", runtime.TurnRef{TurnID: "h:u2"}, []string{"u1", "a1", "u2", "a2"}},
 		{"anchor u1", runtime.TurnRef{Anchor: "u1"}, []string{"u1", "a1"}},
-		{"skip past oldest", runtime.TurnRef{Prompt: "b", Skip: 4}, nil},
-		{"unknown prompt", runtime.TurnRef{Prompt: "never said"}, nil},
+		{"anchor of an answer", runtime.TurnRef{Anchor: "a1"}, []string{"u1", "a1"}},
+		{"last turn", runtime.TurnRef{Anchor: "u3"}, []string{"u1", "a1", "u2", "a2", "u3", "a3"}},
+		{"unknown anchor", runtime.TurnRef{Anchor: "zz"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := writeSessionWithUsers(t, "a", "b", "c")
@@ -1188,7 +1238,7 @@ func TestForkWhileRunning(t *testing.T) {
 			},
 		},
 	)
-	host := p3Host(t, tr)
+	host := p3Host(t, tr, file)
 	r, err := New().Open(context.Background(), host, openReq(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -1198,8 +1248,10 @@ func TestForkWhileRunning(t *testing.T) {
 	}
 	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
 
-	running := turnIDsOf(t, r)[0]
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: running}); !errors.Is(err, runtime.ErrTurnBusy) {
+	// Pi persists the running prompt at its message_end, before the answer: its
+	// entry is on the branch, and it is inside the running turn.
+	appendSessionEntry(t, file, `{"type":"message","id":"u2","parentId":"a1","timestamp":"2026-11-24T12:00:02.000Z","message":{"role":"user","content":[{"type":"text","text":"long"}]}}`)
+	if _, err := r.Fork(context.Background(), runtime.TurnRef{Anchor: "u2"}); !errors.Is(err, runtime.ErrTurnBusy) {
 		t.Fatalf("Fork(running turn) = %v, want ErrTurnBusy", err)
 	}
 	if _, err := r.Fork(context.Background(), runtime.TurnRef{}); err != nil {
@@ -1211,9 +1263,9 @@ func TestForkWhileRunning(t *testing.T) {
 	}
 }
 
-// TestRewindForksAtTurnPrompt: Rewind(to) cuts *before* that turn's prompt, and the
+// TestRewindForksAtTurnPrompt: Rewind(to) cuts *before* that turn's anchor, and the
 // running process continues on the new session (ContinuedFrom for runtimeenv).
-// The counters re-base on the cut, so a later turn resolves on the new branch.
+// The next turn's anchor lookup starts at the cut.
 func TestRewindForksAtTurnPrompt(t *testing.T) {
 	const forkedID = "01a20d48-0000-7000-8000-0000000000f5"
 	file := newSessionFile(t)
@@ -1230,11 +1282,14 @@ func TestRewindForksAtTurnPrompt(t *testing.T) {
 		}
 	})
 	runTurns(t, r, "first ask")
-	ids := turnIDsOf(t, r)
+	ids := anchorsOf(t, r)
 	if len(ids) != 1 {
-		t.Fatalf("recorded turns = %v", ids)
+		t.Fatalf("turns on the branch = %v", ids)
 	}
-	res, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: ids[0]}})
+	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: runtime.NewTurnID()}}); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("Rewind(live turn id) = %v, want ErrNotFound", err)
+	}
+	res, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{Anchor: ids[0]}})
 	if err != nil {
 		t.Fatalf("Rewind: %v", err)
 	}
@@ -1253,21 +1308,13 @@ func TestRewindForksAtTurnPrompt(t *testing.T) {
 	if continued != "pi:"+sessionID {
 		t.Fatalf("SessionBoundEvent.ContinuedFrom = %q, want the previous session", continued)
 	}
-	// The cut dropped every turn record past it and re-based the prompt counter.
-	if got := turnIDsOf(t, r); len(got) != 0 {
-		t.Fatalf("turn records after rewind = %v, want none", got)
-	}
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[0]}); !errors.Is(err, runtime.ErrNotFound) {
-		t.Fatalf("Fork of a rewound-away turn = %v, want ErrNotFound", err)
-	}
-	// A turn run after the rewind starts at file position 0 again.
-	runTurns(t, r, "after rewind")
+	// The next lookup starts where the new session ends: before the cut entry.
 	var st adapterState
 	if err := json.Unmarshal(r.State().AdapterState, &st); err != nil {
 		t.Fatalf("decode checkpoint: %v", err)
 	}
-	if len(st.Turns) != 1 || st.Turns[0].PromptUserIndex != 0 {
-		t.Fatalf("turn records after rewind = %+v, want one turn at prompt index 0", st.Turns)
+	if !st.CursorOK || st.Cursor != "" {
+		t.Fatalf("cursor after rewind = %q (known %v), want the cut's parent (none: u1 was the first entry)", st.Cursor, st.CursorOK)
 	}
 }
 
@@ -1280,7 +1327,7 @@ func TestAttachReannouncesPendingDialog(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	ad := New()
 	r, err := ad.Open(ctx, host, openReq(t))
@@ -1296,7 +1343,7 @@ func TestAttachReannouncesPendingDialog(t *testing.T) {
 		t.Fatalf("Detach: %v", err)
 	}
 	tr2 := tr.ResumeFrom(state.LastSeq)
-	r2, err := ad.Attach(ctx, host, tr2, state)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), state)
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -1336,7 +1383,7 @@ func replayRecording(t *testing.T, path, prompt string) (runtime.Runner, *runtim
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -1433,6 +1480,9 @@ func TestRecordedToolTurnIsOneTurn(t *testing.T) {
 
 // TestRecordedSteerFollowUpTurns replays the real 04 recording: the steer stays
 // inside the first turn as an interjection, the follow-up opens a second turn.
+// No Send of this runner queued the follow-up (the after-turn queue is
+// RuntimeEnv's now), so to the adapter it is the agent's own: an agent-initiated
+// turn, never announced as a QueueEvent (those are about steers).
 func TestRecordedSteerFollowUpTurns(t *testing.T) {
 	r, _, _ := replayRecording(t, "testdata/04_steer_followup.jsonl", "count from 1 to 30")
 	seq := collectTurns(t, r.Events())
@@ -1442,11 +1492,8 @@ func TestRecordedSteerFollowUpTurns(t *testing.T) {
 	if seq.starts[0].Trigger != runtime.TriggerUser || seq.starts[0].AgentInitiated {
 		t.Fatalf("first turn = %+v", seq.starts[0])
 	}
-	if seq.starts[1].Trigger != runtime.TriggerQueuedMessage || !seq.starts[1].AgentInitiated {
+	if seq.starts[1].Trigger != runtime.TriggerContinuation || !seq.starts[1].AgentInitiated {
 		t.Fatalf("follow-up turn = %+v", seq.starts[1])
-	}
-	if seq.starts[1].TriggerMessageID == "" {
-		t.Fatal("follow-up turn is missing the queued message id")
 	}
 	for _, end := range seq.ends {
 		if end.Status != runtime.TurnCompleted {
@@ -1462,23 +1509,10 @@ func TestRecordedSteerFollowUpTurns(t *testing.T) {
 	if interjections != 1 {
 		t.Fatalf("interjections = %d, want 1 (the steered message)", interjections)
 	}
-	// The queue announcement for the follow-up must follow the first turn's end,
-	// otherwise the UI shows a taken message before its turn ended.
-	firstEnd, followStarted := -1, -1
-	for i, ev := range seq.all {
-		switch e := ev.(type) {
-		case runtime.TurnEndedEvent:
-			if firstEnd < 0 {
-				firstEnd = i
-			}
-		case runtime.QueueEvent:
-			if e.State == runtime.QueueStarted && e.When == runtime.WhenAfterTurn && followStarted < 0 {
-				followStarted = i
-			}
+	for _, ev := range seq.all {
+		if q, ok := ev.(runtime.QueueEvent); ok && q.When != runtime.WhenSteer {
+			t.Fatalf("QueueEvent for a non-steer item: %+v", q)
 		}
-	}
-	if firstEnd < 0 || followStarted < 0 || followStarted < firstEnd {
-		t.Fatalf("QueueStarted(%d) must follow the first TurnEnded(%d)", followStarted, firstEnd)
 	}
 }
 
@@ -1541,7 +1575,7 @@ func TestQueueIDsFollowSend(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -1589,7 +1623,7 @@ func TestDialogTimeoutClosesCard(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -1633,7 +1667,7 @@ func TestDialogAnswersAreValidated(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -1694,16 +1728,16 @@ func TestInterruptClearsQueue(t *testing.T) {
 			},
 		},
 		step{
-			cmd: `{"type":"prompt","id":"bonfire-3","message":"queued","streamingBehavior":"followUp"}`,
+			cmd: `{"type":"prompt","id":"bonfire-3","message":"queued","streamingBehavior":"steer"}`,
 			in: []string{
-				`{"type":"queue_update","steering":[],"followUp":["queued"]}`,
+				`{"type":"queue_update","steering":["queued"],"followUp":[]}`,
 				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
 			},
 		},
 		step{
 			cmd: `{"type":"clear_queue","id":"bonfire-4"}`,
 			in: []string{
-				resp(cmdClearQueue, "bonfire-4", `{"steering":[],"followUp":["queued"]}`),
+				resp(cmdClearQueue, "bonfire-4", `{"steering":["queued"],"followUp":[]}`),
 				`{"type":"queue_update","steering":[],"followUp":[]}`,
 			},
 		},
@@ -1718,7 +1752,7 @@ func TestInterruptClearsQueue(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -1728,8 +1762,8 @@ func TestInterruptClearsQueue(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "queued", When: runtime.WhenAfterTurn}); err != nil {
-		t.Fatalf("Send(after turn): %v", err)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "queued", When: runtime.WhenSteer}); err != nil {
+		t.Fatalf("Send(steer): %v", err)
 	}
 	if _, err := r.Interrupt(ctx); err != nil {
 		t.Fatalf("Interrupt: %v", err)
@@ -1860,7 +1894,7 @@ func TestOpenToolsSurviveAttach(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	ad := New()
 	r, err := ad.Open(ctx, host, openReq(t))
@@ -1879,7 +1913,7 @@ func TestOpenToolsSurviveAttach(t *testing.T) {
 		t.Fatalf("Detach: %v", err)
 	}
 	tr2 := tr.ResumeFrom(state.LastSeq)
-	r2, err := ad.Attach(ctx, host, tr2, state)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), state)
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -1915,7 +1949,7 @@ func TestHalfLineKeepsMultibyteAcrossAttach(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	ad := New()
 	r, err := ad.Open(ctx, host, openReq(t))
@@ -1953,7 +1987,7 @@ func TestHalfLineKeepsMultibyteAcrossAttach(t *testing.T) {
 		t.Fatalf("Detach: %v", err)
 	}
 	tr2 := tr.ResumeFrom(state.LastSeq)
-	r2, err := ad.Attach(ctx, host, tr2, state)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), state)
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -2013,7 +2047,7 @@ func TestSteerKeepsClientMsgID(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -2068,7 +2102,7 @@ func TestSteerKeepsClientMsgID(t *testing.T) {
 	_ = r.Close(ctx, true)
 }
 
-// TestDuplicateQueuedTextsKeepTheirIDs: two identical after-turn messages are
+// TestDuplicateQueuedTextsKeepTheirIDs: two identical steers are
 // claimed one-to-one, so each keeps its own id and client id.
 func TestDuplicateQueuedTextsKeepTheirIDs(t *testing.T) {
 	ctx := context.Background()
@@ -2082,16 +2116,16 @@ func TestDuplicateQueuedTextsKeepTheirIDs(t *testing.T) {
 			},
 		},
 		step{
-			cmd: `{"type":"prompt","id":"bonfire-3","message":"continue","streamingBehavior":"followUp"}`,
+			cmd: `{"type":"prompt","id":"bonfire-3","message":"continue","streamingBehavior":"steer"}`,
 			in: []string{
-				`{"type":"queue_update","steering":[],"followUp":["continue"]}`,
+				`{"type":"queue_update","steering":["continue"],"followUp":[]}`,
 				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
 			},
 		},
 		step{
-			cmd: `{"type":"prompt","id":"bonfire-4","message":"continue","streamingBehavior":"followUp"}`,
+			cmd: `{"type":"prompt","id":"bonfire-4","message":"continue","streamingBehavior":"steer"}`,
 			in: []string{
-				`{"type":"queue_update","steering":[],"followUp":["continue","continue"]}`,
+				`{"type":"queue_update","steering":["continue","continue"],"followUp":[]}`,
 				resp(cmdPrompt, "bonfire-4", `{"disposition":"queued"}`),
 			},
 		},
@@ -2099,7 +2133,7 @@ func TestDuplicateQueuedTextsKeepTheirIDs(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -2109,11 +2143,11 @@ func TestDuplicateQueuedTextsKeepTheirIDs(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
-	first, err := r.Send(ctx, runtime.TurnInput{Text: "continue", When: runtime.WhenAfterTurn, ClientMsgID: "d-1"})
+	first, err := r.Send(ctx, runtime.TurnInput{Text: "continue", When: runtime.WhenSteer, ClientMsgID: "d-1"})
 	if err != nil {
 		t.Fatalf("Send 1: %v", err)
 	}
-	second, err := r.Send(ctx, runtime.TurnInput{Text: "continue", When: runtime.WhenAfterTurn, ClientMsgID: "d-2"})
+	second, err := r.Send(ctx, runtime.TurnInput{Text: "continue", When: runtime.WhenSteer, ClientMsgID: "d-2"})
 	if err != nil {
 		t.Fatalf("Send 2: %v", err)
 	}
@@ -2130,7 +2164,7 @@ func TestDuplicateQueuedTextsKeepTheirIDs(t *testing.T) {
 		t.Fatalf("queued ids = %v, want the two distinct Send ids", ids)
 	}
 	// Pi takes from the head, so the first to start is the first that was queued.
-	tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":["continue"]}`)
+	tr.PushStdoutLine(`{"type":"queue_update","steering":["continue"],"followUp":[]}`)
 	var started []string
 	for _, ev := range drainEvents(r.Events(), 150*time.Millisecond) {
 		if q, ok := ev.(runtime.QueueEvent); ok && q.State == runtime.QueueStarted {
@@ -2157,7 +2191,7 @@ func TestCheckpointAfterRespond(t *testing.T) {
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(ctx, host, openReq(t))
 	if err != nil {
@@ -2212,8 +2246,9 @@ func drainEvents(ch <-chan runtime.Event, d time.Duration) []runtime.Event {
 	}
 }
 
-// TestResumedRewindUsesFileIndex: a resumed session must count the messages the
-// file already holds, otherwise Rewind cuts at the wrong turn.
+// TestResumedRewindUsesFileIndex: in a resumed session the first lookup starts
+// after the entries the file already holds, so the new turn's late anchor is its
+// own prompt (u3), and Rewind to it cuts there.
 func TestResumedRewindUsesFileIndex(t *testing.T) {
 	const forkedID = "01a20d48-0000-7000-8000-0000000000fb"
 	file := writeSessionWithUsers(t, "old1", "old2")
@@ -2230,12 +2265,14 @@ func TestResumedRewindUsesFileIndex(t *testing.T) {
 			tr.PushStdoutLine(resp(cmdGetState, id, strings.ReplaceAll(stateJSONWithFile(file), sessionID, forkedID)))
 		}
 	})
-	runTurns(t, r, "new")
-	ids := turnIDsOf(t, r)
-	if len(ids) != 1 {
-		t.Fatalf("recorded turns = %v", ids)
+	if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "new"}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: ids[0]}}); err != nil {
+	ended := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok }).(runtime.TurnEndedEvent)
+	if ended.NativeAnchor != "u3" {
+		t.Fatalf("late anchor = %q, want u3 (the resumed turn's prompt)", ended.NativeAnchor)
+	}
+	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{Anchor: ended.NativeAnchor}}); err != nil {
 		t.Fatalf("Rewind: %v", err)
 	}
 }
@@ -2269,7 +2306,7 @@ func openResumed(t *testing.T, file string, extra ...func(map[string]any, *runti
 			tr.PushStdoutLine(f)
 		}
 	})
-	host := p3Host(t, tr)
+	host := p3Host(t, tr, file)
 	req := openReq(t)
 	req.ResumeNativeID = sessionID
 	r, err := New().Open(context.Background(), host, req)
@@ -2339,7 +2376,7 @@ clean:
 		t.Fatalf("Detach: %v", err)
 	}
 	tr2 := tr.ResumeFrom(cp.State.LastSeq)
-	r2, err := ad.Attach(ctx, host, tr2, cp.State)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), cp.State)
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -2398,8 +2435,8 @@ func TestStartupDialogComesAfterSessionBound(t *testing.T) {
 	_ = r.Close(ctx, true)
 }
 
-// TestTurnIDsAreUniqueAcrossProcesses: turn ids are scoped by holder, so a resumed
-// or restarted runner never reuses an id an earlier process recorded.
+// TestTurnIDsAreUniqueAcrossProcesses: turn ids are random (contract v4), so a
+// resumed runner never reuses an id an earlier process used.
 func TestTurnIDsAreUniqueAcrossProcesses(t *testing.T) {
 	file := newSessionFile(t)
 	seen := map[string]bool{}
@@ -2423,7 +2460,7 @@ func TestTurnIDsAreUniqueAcrossProcesses(t *testing.T) {
 		})
 		host := p3Host(t, sc.Transport)
 		host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-			return runtime.SpawnResult{Transport: sc.Transport, HolderID: sc.HolderID}, nil
+			return runtime.SpawnResult{Transport: withEntries(sc.Transport, file), HolderID: sc.HolderID}, nil
 		}
 		req := openReq(t)
 		if i > 0 {
@@ -2433,50 +2470,16 @@ func TestTurnIDsAreUniqueAcrossProcesses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
-		runTurns(t, r, fmt.Sprintf("prompt %d", i))
-		ids := turnIDsOf(t, r)
-		if len(ids) != 1 {
-			t.Fatalf("run %d recorded turns = %v", i, ids)
-		}
-		if seen[ids[0]] {
-			t.Fatalf("turn id %q reused across processes", ids[0])
-		}
-		seen[ids[0]] = true
-		_ = r.Close(context.Background(), true)
-	}
-}
-
-// TestForkTurnIDVerifiesBranchText: a turn id whose branch entry no longer says
-// the same thing is refused instead of cutting at a stale position.
-func TestForkTurnIDVerifiesBranchText(t *testing.T) {
-	file := newSessionFile(t)
-	r, _, _ := openWithFile(t, file)
-	runTurns(t, r, "first ask")
-	ids := turnIDsOf(t, r)
-	// Rewrite the stored prompt behind the adapter's back.
-	lines, err := readSessionEntries(file)
-	if err != nil {
-		t.Fatalf("read session: %v", err)
-	}
-	var rebuilt []string
-	for _, e := range lines {
-		raw, err := json.Marshal(map[string]any{
-			"type": e.Type, "id": e.ID, "parentId": e.ParentID, "timestamp": e.Timestamp,
-			"message": map[string]any{
-				"role": "user", "content": []map[string]any{{"type": "text", "text": "something else"}},
-			},
-		})
-		if err != nil {
+		if _, err := r.Send(context.Background(), runtime.TurnInput{Text: fmt.Sprintf("prompt %d", i)}); err != nil {
 			t.Fatal(err)
 		}
-		if e.Type == "message" {
-			rebuilt = append(rebuilt, string(raw))
+		started := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok }).(runtime.TurnStartedEvent)
+		if seen[started.TurnID] {
+			t.Fatalf("turn id %q reused across processes", started.TurnID)
 		}
-	}
-	writeSessionFile(t, file, sessionID, testCwd, rebuilt)
-
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[0]}); !errors.Is(err, runtime.ErrNotFound) {
-		t.Fatalf("Fork with a stale turn record = %v, want ErrNotFound", err)
+		seen[started.TurnID] = true
+		waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+		_ = r.Close(context.Background(), true)
 	}
 }
 
@@ -2512,7 +2515,7 @@ func TestVerifyRestoredTurnClearsStaleAwaiting(t *testing.T) {
 			tr.PushStdoutLine(resp(cmdGetState, id, strings.ReplaceAll(stateJSON, `"isStreaming":false`, `"isStreaming":false`)))
 		}
 	})
-	r2, err := ad.Attach(ctx, host, tr2, state)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), state)
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -2568,64 +2571,6 @@ func TestTurnStartsRecognisesSteer(t *testing.T) {
 	}
 }
 
-// TestFollowUpTurnKeepsClientMsgID: the turn a queued follow-up opens must carry
-// the client id of the Send that queued it.
-func TestFollowUpTurnKeepsClientMsgID(t *testing.T) {
-	ctx := context.Background()
-	tr := script(
-		handshakeStep(),
-		step{
-			cmd: `{"type":"prompt","id":"bonfire-2","message":"turn 1"}`,
-			in: []string{
-				resp(cmdPrompt, "bonfire-2", `{"disposition":"started"}`),
-				frameAgentStart, frameTurnStart, userStart("turn 1"), userEnd("turn 1"), assistantStart(),
-			},
-		},
-		step{
-			cmd: `{"type":"prompt","id":"bonfire-3","message":"next please","streamingBehavior":"followUp"}`,
-			in: []string{
-				`{"type":"queue_update","steering":[],"followUp":["next please"]}`,
-				resp(cmdPrompt, "bonfire-3", `{"disposition":"queued"}`),
-			},
-		},
-	)
-	host := p3Host(t, tr)
-	r, err := New().Open(ctx, host, openReq(t))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "turn 1", ClientMsgID: "c-1"}); err != nil {
-		t.Fatalf("Send: %v", err)
-	}
-	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "next please", When: runtime.WhenAfterTurn, ClientMsgID: "c-next"}); err != nil {
-		t.Fatalf("Send(follow up): %v", err)
-	}
-	// Pi takes the follow-up, opens the next turn and answers it.
-	for _, f := range []string{
-		assistantEnd("done", "stop"), turnEnd("stop"),
-		`{"type":"queue_update","steering":[],"followUp":[]}`,
-		frameTurnStart, userStart("next please"), userEnd("next please"),
-		assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled,
-	} {
-		tr.PushStdoutLine(f)
-	}
-	var followUpTurn *runtime.TurnStartedEvent
-	for _, ev := range drainEvents(r.Events(), 300*time.Millisecond) {
-		if ts, ok := ev.(runtime.TurnStartedEvent); ok && ts.Trigger == runtime.TriggerQueuedMessage {
-			copied := ts
-			followUpTurn = &copied
-		}
-	}
-	if followUpTurn == nil {
-		t.Fatal("no queued-message turn")
-	}
-	if followUpTurn.ClientMsgID != "c-next" {
-		t.Fatalf("queued turn client id = %q, want c-next", followUpTurn.ClientMsgID)
-	}
-	_ = r.Close(ctx, true)
-}
-
 // TestReplayedExitFrameClosesAsCrashed: attaching with the exit frame still in the
 // replay window reports the real reason instead of a detach.
 func TestReplayedExitFrameClosesAsCrashed(t *testing.T) {
@@ -2648,7 +2593,7 @@ func TestReplayedExitFrameClosesAsCrashed(t *testing.T) {
 		t.Fatal("no final checkpoint")
 	}
 	tr2 := tr.ResumeFrom(last.State.LastSeq - 1) // the exit frame replays
-	r2, err := ad.Attach(ctx, host, tr2, last.State)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), last.State)
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -2718,22 +2663,17 @@ func TestForkCopiesLabelsAndUnknownEntries(t *testing.T) {
 	}
 }
 
-// TestTurnIDsAreLongEnough: turn ids are prefixed with 64 bits of the holder hash,
+// TestTurnIDsAreLongEnough: live turn ids are 128 random bits (runtime.NewTurnID),
 // so a session that cycles through many holders does not collide.
 func TestTurnIDsAreLongEnough(t *testing.T) {
 	file := newSessionFile(t)
 	r, _, _ := openWithFile(t, file)
-	runTurns(t, r, "one")
-	ids := turnIDsOf(t, r)
-	if len(ids) != 1 {
-		t.Fatalf("turn ids = %v", ids)
+	if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "one"}); err != nil {
+		t.Fatal(err)
 	}
-	prefix, _, ok := strings.Cut(ids[0], "-t")
-	if !ok {
-		t.Fatalf("turn id %q has no holder prefix", ids[0])
-	}
-	if len(prefix) < 16 {
-		t.Fatalf("holder prefix %q is %d hex chars, want at least 16 (64 bits)", prefix, len(prefix))
+	started := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok }).(runtime.TurnStartedEvent)
+	if !regexp.MustCompile(`^t_[0-9a-f]{32}$`).MatchString(started.TurnID) {
+		t.Fatalf("turn id %q is not a 128-bit random id", started.TurnID)
 	}
 }
 
@@ -2749,9 +2689,9 @@ func TestRewindCancelledByExtension(t *testing.T) {
 		tr.PushStdoutLine(resp(cmdFork, id, `{"text":"x","cancelled":true}`))
 	})
 	runTurns(t, r, "one")
-	ids := turnIDsOf(t, r)
+	ids := anchorsOf(t, r)
 	before := r.Ref()
-	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: ids[0]}}); err == nil {
+	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{Anchor: ids[0]}}); err == nil {
 		t.Fatal("Rewind succeeded although the extension cancelled the fork")
 	}
 	if r.Ref() != before {

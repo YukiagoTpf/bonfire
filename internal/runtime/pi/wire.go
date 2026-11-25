@@ -26,6 +26,7 @@ const (
 	cmdSetSessionName    = "set_session_name"
 	cmdGetForkMessages   = "get_fork_messages"
 	cmdGetCommands       = "get_commands"
+	cmdGetEntries        = "get_entries"
 	cmdBashUpdate        = "bash_execution_update"
 )
 

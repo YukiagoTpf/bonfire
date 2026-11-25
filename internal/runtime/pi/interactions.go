@@ -143,7 +143,16 @@ func (r *Runner) Respond(ctx context.Context, interactionID string, res runtime.
 	r.mu.Unlock()
 	r.frameMu.Unlock()
 
-	payload, err := dialogResponse(&snapshot, res.Dialog)
+	var payload []byte
+	var err error
+	if res.Cancel {
+		// The user closed the card without answering: Pi's own cancel, the same
+		// for all four dialog kinds (the extension sees undefined/false, as for
+		// Esc in the terminal). An empty answer is still an answer, never this.
+		payload, err = marshalLine(map[string]any{"type": evtExtensionUIResp, "id": snapshot.NativeID, "cancelled": true})
+	} else {
+		payload, err = dialogResponse(&snapshot, res.Dialog)
+	}
 	if err == nil {
 		err = r.writeRaw(ctx, payload)
 	}

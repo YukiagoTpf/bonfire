@@ -390,11 +390,25 @@ func lastEntryID(entries []sessionEntry) string {
 	return ""
 }
 
+// historyTurnPrefix starts the turn ids ReadHistory derives from anchors.
+const historyTurnPrefix = "h:"
+
 // historyEvents turns one active branch into canonical events with paired turns.
+//
+// A turn starts where turnStarts says (the same rule Fork cuts by) and is named
+// after its first entry: TurnID "h:<entryId>", NativeAnchor the entry id. These
+// ids are stable across reads; they are not the random ids of the live turns
+// (contract v4). A user message that does not start a turn is a steer Pi injected
+// and stays inside the turn.
 func historyEvents(branch []sessionEntry, seq *uint64) []runtime.Event {
+	starts := map[string]bool{}
+	for _, s := range turnStarts(branch) {
+		starts[s.EntryID] = true
+	}
+	turnID, anchor := "", ""
 	next := func(at time.Time, source string) runtime.EventMeta {
 		*seq++
-		return runtime.EventMeta{Seq: *seq, At: at, Source: source}
+		return runtime.EventMeta{Seq: *seq, At: at, Source: source, TurnID: turnID}
 	}
 	var out []runtime.Event
 	var open *turnState
@@ -411,11 +425,13 @@ func historyEvents(branch []sessionEntry, seq *uint64) []runtime.Event {
 			}
 		}
 		out = append(out, runtime.TurnEndedEvent{
-			EventMeta: next(time.Time{}, "pi:history"),
-			Status:    status,
-			Error:     apiErr,
+			EventMeta:    next(time.Time{}, "pi:history"),
+			Status:       status,
+			Error:        apiErr,
+			NativeAnchor: anchor,
 		})
 		open = nil
+		turnID, anchor = "", ""
 	}
 	lastStop := ""
 	for _, e := range branch {
@@ -442,20 +458,34 @@ func historyEvents(branch []sessionEntry, seq *uint64) []runtime.Event {
 			if len(e.Message) == 0 || json.Unmarshal(e.Message, &msg) != nil {
 				continue
 			}
+			steer := false
 			if msg.Role == "user" {
-				closeTurn(runtime.TurnCompleted, nil, lastStop)
-				lastStop = ""
-				open = &turnState{ID: e.ID, Trigger: runtime.TriggerUser, Prompt: msg.text()}
-				out = append(out, runtime.TurnStartedEvent{
-					EventMeta:    next(at, "pi:"+e.ID),
-					Trigger:      runtime.TriggerUser,
-					Prompt:       msg.text(),
-					NativeAnchor: e.ID,
-				})
+				if starts[e.ID] || open == nil {
+					closeTurn(runtime.TurnCompleted, nil, lastStop)
+					lastStop = ""
+					open = &turnState{ID: historyTurnPrefix + e.ID, Trigger: runtime.TriggerUser, Prompt: msg.text()}
+					turnID, anchor = open.ID, e.ID
+					out = append(out, runtime.TurnStartedEvent{
+						EventMeta:    next(at, "pi:"+e.ID),
+						Trigger:      runtime.TriggerUser,
+						Prompt:       msg.text(),
+						NativeAnchor: e.ID,
+					})
+				} else {
+					steer = true
+				}
 			}
 			evs, stop := messageHistoryEvents(e.ID, &msg, func() runtime.EventMeta {
 				return next(at, "pi:"+e.ID)
 			})
+			if steer {
+				for i, ev := range evs {
+					if m, ok := ev.(runtime.MessageEvent); ok {
+						m.Interjection = true
+						evs[i] = m
+					}
+				}
+			}
 			out = append(out, evs...)
 			if stop != "" {
 				lastStop = stop

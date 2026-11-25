@@ -85,35 +85,6 @@ func TestR4ForkLatestWhileRunningPromptPersisted(t *testing.T) {
 	}
 }
 
-// R2: after idle release / resume (new holder) runtimeenv still sends the old
-// TurnID plus Prompt/Skip. The adapter must use the prompt, not fail.
-func TestR4ResumedForkByOldTurnIDWithPrompt(t *testing.T) {
-	file := newSessionFile(t)
-	// Process 1 runs two turns.
-	r1, _, _ := openWithFile(t, file)
-	runTurns(t, r1, "first ask", "second ask")
-	ids := turnIDsOf(t, r1)
-	_ = r1.Close(context.Background(), true)
-
-	// Process 2 (another holder) resumes the same file.
-	r2, _, _ := zzOpenResumedHolder(t, file, "holder-2")
-	for _, at := range []runtime.TurnRef{
-		{TurnID: ids[0], Prompt: "first ask"},
-		{TurnID: ids[0], Prompt: "first ask", Skip: 0},
-	} {
-		_, err := r2.Fork(context.Background(), at)
-		t.Logf("resumed Fork(%+v) = %v", at, err)
-		if err != nil {
-			t.Errorf("resumed Fork with old TurnID + Prompt failed: %v (Prompt was supplied)", err)
-		}
-	}
-	_, err := r2.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: ids[1], Prompt: "second ask"}})
-	t.Logf("resumed Rewind(old t2 + prompt) = %v", err)
-	if err != nil {
-		t.Errorf("resumed Rewind with old TurnID + Prompt failed: %v", err)
-	}
-}
-
 func zzOpenResumedHolder(t *testing.T, file, holder string) (runtime.Runner, *runtimetest.FakeHost, *runtimetest.ReplayTransport) {
 	t.Helper()
 	tr := script(handshakeWithFile(file))
@@ -132,7 +103,7 @@ func zzOpenResumedHolder(t *testing.T, file, holder string) (runtime.Runner, *ru
 	})
 	host := p3Host(t, tr)
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: holder}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: holder}, nil
 	}
 	req := openReq(t)
 	req.ResumeNativeID = sessionID
@@ -166,7 +137,7 @@ func TestR4EndedAttachThenSend(t *testing.T) {
 		t.Fatalf("final checkpoint not ended: %+v", st)
 	}
 	tr2 := tr.ResumeFrom(last.State.LastSeq)
-	r2, err := ad.Attach(ctx, host, tr2, last.State)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), last.State)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,67 +150,6 @@ func TestR4EndedAttachThenSend(t *testing.T) {
 	}()
 	_, err = r2.Send(ctx, runtime.TurnInput{Text: "hi"})
 	t.Logf("Send after exited Attach: %v", err)
-}
-
-// R4: a steer Pi delivers after a *final* assistant message (no tool call) stays
-// in the same Bonfire turn live, but the file looks like a new prompt.
-func TestR4SteerAfterFinalAnswerSplitsTurn(t *testing.T) {
-	file := newSessionFile(t)
-	n := 0
-	tr := script(handshakeWithFile(file))
-	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
-		var cmd map[string]any
-		if json.Unmarshal(p, &cmd) != nil || cmd["type"] != cmdPrompt {
-			return
-		}
-		id, _ := cmd["id"].(string)
-		text, _ := cmd["message"].(string)
-		n++
-		tr.PushStdoutLine(resp(cmdPrompt, id, `{"disposition":"started"}`))
-		if n == 1 {
-			// File: prompt, final answer, then a steer the agent loop picked up after
-			// the final answer, and the answer to it - one Bonfire turn.
-			zzAppendRaw(t, file,
-				zzUserEntry("u1", "", text), zzAsstEntry("a1", "u1", "ok", "stop"),
-				zzUserEntry("u2", "a1", "also do X"), zzAsstEntry("a2", "u2", "did X", "stop"))
-			for _, f := range []string{
-				frameAgentStart, frameTurnStart, userStart(text), userEnd(text),
-				assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"),
-				frameTurnStart, userStart("also do X"), userEnd("also do X"),
-				assistantStart(), assistantEnd("did X", "stop"), turnEnd("stop"),
-				frameAgentEnd, frameSettled,
-			} {
-				tr.PushStdoutLine(f)
-			}
-			return
-		}
-		zzAppendRaw(t, file, zzUserEntry("u3", "a2", text), zzAsstEntry("a3", "u3", "ok3", "stop"))
-		for _, f := range []string{
-			frameAgentStart, frameTurnStart, userStart(text), userEnd(text),
-			assistantStart(), assistantEnd("ok3", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled,
-		} {
-			tr.PushStdoutLine(f)
-		}
-	})
-	host := p3Host(t, tr)
-	r, err := New().Open(context.Background(), host, openReq(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	runTurns(t, r, "first", "second")
-	ids := turnIDsOf(t, r)
-	if len(ids) != 2 {
-		t.Fatalf("live turns = %v, want 2", ids)
-	}
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[0]}); err != nil {
-		t.Fatalf("Fork(t1): %v", err)
-	}
-	fork := onlyForkNextTo(t, file)
-	got := entryIDs(fork.Entries)
-	t.Logf("Fork(first live turn) copied %v", got)
-	if !slices.Equal(got, []string{"u1", "a1", "u2", "a2"}) {
-		t.Errorf("Fork(t1) copied %v, want the whole first turn [u1 a1 u2 a2]", got)
-	}
 }
 
 // R5: a run that ended on a tool result (terminating tool / finishTurn "end"),
@@ -340,8 +250,8 @@ func TestR4RewindReusesItemIDs(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		collectItems()
 	}
-	ids := turnIDsOf(t, r)
-	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: ids[1]}}); err != nil {
+	ids := anchorsOf(t, r)
+	if _, err := r.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{Anchor: ids[1]}}); err != nil {
 		t.Fatal(err)
 	}
 	collectItems()

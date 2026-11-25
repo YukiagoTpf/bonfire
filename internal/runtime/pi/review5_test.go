@@ -70,11 +70,11 @@ func TestR5SteerAfterToolResultInLastTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	runTurns(t, r, "first", "second")
-	ids := turnIDsOf(t, r)
+	ids := anchorsOf(t, r)
 	if len(ids) != 2 {
 		t.Fatalf("live turns = %v, want 2 (the steer is an interjection)", ids)
 	}
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[1]}); err != nil {
+	if _, err := r.Fork(context.Background(), runtime.TurnRef{Anchor: ids[1]}); err != nil {
 		t.Fatalf("Fork(t2): %v", err)
 	}
 	fork := onlyForkNextTo(t, file)
@@ -107,8 +107,10 @@ func TestR5UnrecordedSteerAfterToolResult(t *testing.T) {
 	}
 }
 
-// steerRaceScript: run 1 ends (agent_end), the steer reaches Pi while it settles,
-// Pi answers "started" and immediately runs it. fast=true pushes the whole steer
+// steerRaceScript: run 1 ends and settles in Pi while the steer is on its way (the
+// runner has not read agent_end yet, so it still writes the steer); Pi answers
+// "started" and immediately runs it. (A steer sent after the runner read the
+// final agent_end is refused before writing: TestSteerAfterRunEndIsBusy.) fast=true pushes the whole steer
 // run through agent_settled in the same burst as the response.
 func steerRaceScript(t *testing.T, fast bool) *runtimetest.ReplayTransport {
 	tr := script(handshakeStep())
@@ -124,11 +126,12 @@ func steerRaceScript(t *testing.T, fast bool) *runtimetest.ReplayTransport {
 		switch n {
 		case 1:
 			tr.PushStdoutLine(resp(cmdPrompt, id, `{"disposition":"started"}`))
-			for _, f := range []string{frameAgentStart, frameTurnStart, userStart(text), userEnd(text), assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd} {
+			for _, f := range []string{frameAgentStart, frameTurnStart, userStart(text), userEnd(text), assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop")} {
 				tr.PushStdoutLine(f)
 			}
 		default:
 			if n == 2 {
+				tr.PushStdoutLine(frameAgentEnd)
 				tr.PushStdoutLine(frameSettled)
 			}
 			// Pi 1.6.0: preflightResult("started") fires right before agent.prompt,
@@ -273,7 +276,7 @@ func openOnHost(t *testing.T, host *runtimetest.FakeHost, file, holder string, r
 		}
 	})
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: holder}, nil
+		return runtime.SpawnResult{Transport: withEntries(tr, ""), HolderID: holder}, nil
 	}
 	req := openReq(t)
 	if resume {
@@ -284,82 +287,6 @@ func openOnHost(t *testing.T, host *runtimetest.FakeHost, file, holder string, r
 		t.Fatal(err)
 	}
 	return r
-}
-
-// R5-4: the sidecar itself, without the Prompt fallback: holder 2 on the same host
-// must resolve holder 1's TurnIDs from the sidecar alone.
-func TestR5SidecarResolvesOldTurnIDWithoutPrompt(t *testing.T) {
-	file := newSessionFile(t)
-	host := runtimetest.NewFakeHost(t)
-	host.SetBinary("pi", "/usr/local/bin/pi")
-	r1 := openOnHost(t, host, file, "holder-1", false, "")
-	runTurns(t, r1, "same", "same", "same")
-	ids := turnIDsOf(t, r1)
-	_ = r1.Close(context.Background(), true)
-	files, _ := os.ReadDir(host.StateDir())
-	for _, f := range files {
-		data, _ := os.ReadFile(filepath.Join(host.StateDir(), f.Name()))
-		t.Logf("state dir: %s (%d bytes) %s", f.Name(), len(data), data)
-	}
-
-	r2 := openOnHost(t, host, file, "holder-2", true, "")
-	// Three identical prompts: each id must cut right after its own turn.
-	wants := [][]string{
-		{"u1", "a1"},
-		{"u1", "a1", "u2", "a2"},
-		{"u1", "a1", "u2", "a2", "u3", "a3"},
-	}
-	for i, id := range ids {
-		dir := filepath.Dir(file)
-		before, _ := os.ReadDir(dir)
-		if _, err := r2.Fork(context.Background(), runtime.TurnRef{TurnID: id}); err != nil {
-			t.Errorf("holder 2 Fork(holder 1 t%d, no prompt) = %v", i+1, err)
-			continue
-		}
-		after, _ := os.ReadDir(dir)
-		for _, a := range after {
-			if slices.ContainsFunc(before, func(b os.DirEntry) bool { return b.Name() == a.Name() }) || !strings.HasSuffix(a.Name(), ".jsonl") {
-				continue
-			}
-			got, _ := readSessionEntries(filepath.Join(dir, a.Name()))
-			if i < len(wants) && !slices.Equal(entryIDs(got), wants[i]) {
-				t.Errorf("holder 2 Fork(holder 1 t%d) copied %v, want %v", i+1, entryIDs(got), wants[i])
-			}
-		}
-	}
-	// Three identical prompts: TurnID alone must pick the right one.
-	dir := filepath.Dir(file)
-	entries, _ := os.ReadDir(dir)
-	var forks []string
-	for _, e := range entries {
-		if e.Name() != filepath.Base(file) && strings.HasSuffix(e.Name(), ".jsonl") {
-			forks = append(forks, e.Name())
-		}
-	}
-	t.Logf("fork files: %d", len(forks))
-	runTurns(t, r2, "fourth")
-	ids2 := turnIDsOf(t, r2)
-	t.Logf("holder 2 records: %v", ids2)
-	if len(ids2) != 4 {
-		t.Errorf("holder 2 records = %v, want holder 1's three plus its own", ids2)
-	}
-}
-
-// R5-5: AdapterState still carries every turn record (up to 256) although the
-// sidecar now holds them; the soft limit is ~8 KiB.
-func TestR5TurnRecordsBloatAdapterState(t *testing.T) {
-	file := newSessionFile(t)
-	r, _, _ := openWithFile(t, file)
-	var prompts []string
-	for i := 0; i < 120; i++ {
-		prompts = append(prompts, fmt.Sprintf("p%d", i))
-	}
-	runTurns(t, r, prompts...)
-	size := len(r.State().AdapterState)
-	t.Logf("AdapterState after 120 turns: %d bytes", size)
-	if size > 8<<10 {
-		t.Errorf("AdapterState %d bytes > 8 KiB soft limit", size)
-	}
 }
 
 // R5-6: Pi resolves labels over the whole file (labelsById), not only the label
@@ -428,169 +355,6 @@ func TestR5ForkKeepsLoneSurrogate(t *testing.T) {
 	}
 }
 
-// R5-1c: round 4 #3 (steer after the final answer) for the LAST turn: there is
-// no later recorded turn, so the fork falls back to the file heuristic and cuts
-// at the steer.
-func TestR5SteerAfterFinalAnswerInLastTurn(t *testing.T) {
-	file := newSessionFile(t)
-	tr := script(handshakeWithFile(file))
-	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
-		var cmd map[string]any
-		if json.Unmarshal(p, &cmd) != nil || cmd["type"] != cmdPrompt {
-			return
-		}
-		id, _ := cmd["id"].(string)
-		text, _ := cmd["message"].(string)
-		tr.PushStdoutLine(resp(cmdPrompt, id, `{"disposition":"started"}`))
-		appendRaw(t, file,
-			userEntry("u1", "", text), asstEntry("a1", "u1", "ok", "stop"),
-			userEntry("u2", "a1", "also do X"), asstEntry("a2", "u2", "did X", "stop"))
-		for _, f := range []string{
-			frameAgentStart, frameTurnStart, userStart(text), userEnd(text),
-			assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"),
-			frameTurnStart, userStart("also do X"), userEnd("also do X"),
-			assistantStart(), assistantEnd("did X", "stop"), turnEnd("stop"),
-			frameAgentEnd, frameSettled,
-		} {
-			tr.PushStdoutLine(f)
-		}
-	})
-	host := p3Host(t, tr)
-	r, err := New().Open(context.Background(), host, openReq(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	runTurns(t, r, "only")
-	ids := turnIDsOf(t, r)
-	if len(ids) != 1 {
-		t.Fatalf("live turns = %v, want 1", ids)
-	}
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: ids[0]}); err != nil {
-		t.Fatalf("Fork(t1): %v", err)
-	}
-	got := entryIDs(onlyForkNextTo(t, file).Entries)
-	t.Logf("Fork(only turn) copied %v", got)
-	if !slices.Equal(got, []string{"u1", "a1", "u2", "a2"}) {
-		t.Errorf("Fork(last turn with a steer after the final answer) copied %v, want [u1 a1 u2 a2]", got)
-	}
-}
-
-// R5-9: Prompt fallback (unknown TurnID, e.g. a turn inherited into a fork) counts
-// steers with the same text, while runtimeenv's Skip counts only turns.
-func TestR5PromptFallbackCountsSteers(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "s.jsonl")
-	writeSessionFile(t, file, sessionID, testCwd, []string{
-		userEntry("u1", "", "yes"), asstEntry("a1", "u1", "ok", "stop"),
-		userEntry("u2", "a1", "do X"), r5ToolUseEntry("a2", "u2"), toolResultEntry("r2", "a2"),
-		userEntry("u3", "r2", "yes"), asstEntry("a3", "u3", "ok", "stop"),
-	})
-	r, _, _ := openWithFile(t, file)
-	// runtimeenv: turn 1 prompt "yes", no later turn says "yes" -> Skip 0.
-	if _, err := r.Fork(context.Background(), runtime.TurnRef{TurnID: "inherited-t1", Prompt: "yes", Skip: 0}); err != nil {
-		t.Fatalf("Fork: %v", err)
-	}
-	got := entryIDs(onlyForkNextTo(t, file).Entries)
-	t.Logf("Fork(turn 1 'yes') copied %v", got)
-	if !slices.Equal(got, []string{"u1", "a1"}) {
-		t.Errorf("Fork(turn 1) copied %v, want [u1 a1]", got)
-	}
-}
-
-// R5-10: sidecar after Rewind: holder 1 runs three turns on F, rewinds to t2 (Pi
-// moves to F'), runs t4 on F'. Holder 2 resuming F' must resolve t1 and t4 by id
-// alone; holder 3 resuming F must still resolve t1..t3.
-func TestR5SidecarAfterRewind(t *testing.T) {
-	dir := t.TempDir()
-	F := filepath.Join(dir, "2026-11-24T11-00-00-000Z_"+sessionID+".jsonl")
-	writeSessionFile(t, F, sessionID, testCwd, nil)
-	const forkedID = "01a20d48-0000-7000-8000-0000000000f5"
-	F2 := filepath.Join(dir, "2026-11-24T11-30-00-000Z_"+forkedID+".jsonl")
-	host := runtimetest.NewFakeHost(t)
-	host.SetBinary("pi", "/usr/local/bin/pi")
-
-	open := func(holder, file, id string, resume bool) runtime.Runner {
-		current, currentID := file, id
-		tr := script(step{cmd: `{"type":"get_state","id":"bonfire-1"}`, in: []string{resp(cmdGetState, "bonfire-1", strings.ReplaceAll(stateJSONWithFile(file), sessionID, id))}})
-		tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
-			var cmd map[string]any
-			if json.Unmarshal(p, &cmd) != nil {
-				return
-			}
-			cid, _ := cmd["id"].(string)
-			switch cmd["type"] {
-			case cmdFork:
-				// Pi writes the branch before the cut entry into a new file.
-				path, _, err := writeForkFile(current, cmd["entryId"].(string), false)
-				if err != nil {
-					t.Errorf("fork: %v", err)
-				}
-				data, _ := os.ReadFile(path)
-				lines := strings.SplitN(string(data), "\n", 2)
-				writeSessionFile(t, F2, forkedID, testCwd, nil)
-				f, _ := os.OpenFile(F2, os.O_APPEND|os.O_WRONLY, 0o644)
-				f.WriteString(lines[1])
-				f.Close()
-				os.Remove(path)
-				current, currentID = F2, forkedID
-				tr.PushStdoutLine(resp(cmdFork, cid, `{"text":"x","cancelled":false}`))
-			case cmdGetState:
-				tr.PushStdoutLine(resp(cmdGetState, cid, strings.ReplaceAll(stateJSONWithFile(current), sessionID, currentID)))
-			case cmdPrompt:
-				text, _ := cmd["message"].(string)
-				appendSessionTurn(t, current, text)
-				tr.PushStdoutLine(resp(cmdPrompt, cid, `{"disposition":"started"}`))
-				for _, f := range []string{frameAgentStart, frameTurnStart, userStart(text), userEnd(text), assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled} {
-					tr.PushStdoutLine(f)
-				}
-			}
-		})
-		host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-			return runtime.SpawnResult{Transport: tr, HolderID: holder}, nil
-		}
-		req := openReq(t)
-		if resume {
-			req.ResumeNativeID = id
-		}
-		r, err := New().Open(context.Background(), host, req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return r
-	}
-
-	r1 := open("holder-1", F, sessionID, false)
-	runTurns(t, r1, "one", "two", "three")
-	ids := turnIDsOf(t, r1)
-	if _, err := r1.Rewind(context.Background(), runtime.RewindReq{Target: runtime.TurnRef{TurnID: ids[1]}}); err != nil {
-		t.Fatalf("rewind: %v", err)
-	}
-	runTurns(t, r1, "four")
-	after := turnIDsOf(t, r1)
-	t.Logf("holder 1 records after rewind+four: %v", after)
-	_ = r1.Close(context.Background(), true)
-
-	r2 := open("holder-2", F2, forkedID, true)
-	for _, id := range []string{ids[0], after[len(after)-1]} {
-		if _, err := r2.Fork(context.Background(), runtime.TurnRef{TurnID: id}); err != nil {
-			t.Errorf("holder 2 on F' Fork(%s) = %v", id, err)
-		}
-	}
-	if _, err := r2.Fork(context.Background(), runtime.TurnRef{TurnID: ids[2]}); !errors.Is(err, runtime.ErrNotFound) {
-		t.Errorf("holder 2 on F' resolved a rewound-away turn: %v", err)
-	}
-	_ = r2.Close(context.Background(), true)
-
-	r3 := open("holder-3", F, sessionID, true)
-	for _, id := range ids {
-		if _, err := r3.Fork(context.Background(), runtime.TurnRef{TurnID: id}); err != nil {
-			t.Errorf("holder 3 on F Fork(%s) = %v", id, err)
-		}
-	}
-	files, _ := os.ReadDir(host.StateDir())
-	t.Logf("sidecars: %d", len(files))
-}
-
 // R5-11: the replayed-exit branch proper: a state whose LastSeq covers the exit
 // frame but that was taken before handleExit marked it Ended (State() only holds
 // r.mu). The author's TestReplayedExitFrameClosesAsCrashed attaches from the
@@ -616,7 +380,7 @@ func TestR5ReplayedExitBranch(t *testing.T) {
 	_ = json.Unmarshal(state.AdapterState, &st)
 	st.Ended, st.EndReason, st.EndExit, st.EndErr = false, "", 0, ""
 	state.AdapterState, _ = json.Marshal(st)
-	r2, err := ad.Attach(ctx, host, tr.ResumeFrom(state.LastSeq-1), state)
+	r2, err := ad.Attach(ctx, host, withEntries(tr.ResumeFrom(state.LastSeq-1), ""), state)
 	if err != nil {
 		t.Fatal(err)
 	}

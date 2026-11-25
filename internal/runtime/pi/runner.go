@@ -12,7 +12,6 @@ import (
 	"hash/crc32"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,12 +44,15 @@ type turnState struct {
 	// Prompt is only needed for TurnStarted, which goes out when the turn opens; it
 	// stays out of checkpoints so a pasted log does not ride along every frame.
 	Prompt        string `json:"-"`
-	TriggerMsgID  string `json:"trigger_msg_id"`
 	AssistantItem string `json:"assistant_item"`
-	// ExpectPrompt is set when the turn was opened for a message Bonfire knows (a
-	// claimed command or a follow-up Pi took): its first user message is that
-	// prompt. A continuation turn has no such message.
-	ExpectPrompt   bool                `json:"expect_prompt,omitempty"`
+	// ExpectPrompt is set when the turn was opened for a known message (a claimed
+	// command, or a follow-up an extension queued that Pi took): its first user
+	// message is that prompt. A continuation turn has no such message.
+	ExpectPrompt bool `json:"expect_prompt,omitempty"`
+	// UserCount is how many user messages the turn has reported (its prompt and
+	// every steer Pi injected). The late anchor lookup uses it to tell where the
+	// next turn begins when that turn already started (see anchorFrom).
+	UserCount      int                 `json:"user_count,omitempty"`
 	AssistantCount int                 `json:"assistant_count"`
 	FirstUserSeen  bool                `json:"first_user_seen"`
 	InTokens       uint64              `json:"in_tokens"`
@@ -64,57 +66,26 @@ type turnState struct {
 	StopReason     string              `json:"stop_reason"`
 	ErrMessage     string              `json:"err_message"`
 	ToolSnapshot   map[string]toolSnap `json:"tool_snapshot,omitempty"`
-	// PromptUserIndex is the 0-based index of this turn's prompt among the user
-	// messages of the session; forks resolve turns to Pi entries by that index.
-	PromptUserIndex int `json:"prompt_user_index"`
-	// EchoHash/EchoLen fingerprint the prompt text Pi stored once the message was
-	// persisted (templates are expanded by then); forks verify the branch against it.
-	EchoHash string `json:"echo_hash,omitempty"`
-	EchoLen  int    `json:"echo_len,omitempty"`
-	// EndUserIndex is how many user messages the branch held when the turn
-	// settled. Fork(that turn) copies everything before this position, so a steer
-	// injected after the final answer stays inside the turn.
-	EndUserIndex int `json:"end_user_index,omitempty"`
 }
 
-// turnRecord remembers where a finished turn started so a later Fork/Rewind can
-// name its Pi entry. It is bounded by maxTurnRecords.
-type turnRecord struct {
-	ID              string `json:"id"`
-	PromptUserIndex int    `json:"prompt_user_index"`
-	// EchoHash/EchoLen fingerprint the prompt text Pi stored (templates are expanded
-	// by then). A later fork/rewind checks the branch entry against them instead of
-	// trusting a stale index; only the fingerprint is kept so checkpoints stay small.
-	EchoHash string `json:"echo_hash,omitempty"`
-	EchoLen  int    `json:"echo_len,omitempty"`
-	// EndUserIndex is how many user messages the branch held when the turn
-	// settled: Fork(that turn) copies everything before it, so a steer Pi injected
-	// after the final answer stays inside the turn.
-	EndUserIndex int `json:"end_user_index,omitempty"`
-	// NoPrompt marks a turn without a user message of its own: an extension
-	// started it (sendMessage with triggerTurn). PromptUserIndex is then where the
-	// turn began, which is also where the next user turn's prompt lands, so the
-	// record is never matched by that index. PrevHash fingerprints the user message
-	// before it, to check the record still describes the branch.
-	NoPrompt bool   `json:"no_prompt,omitempty"`
-	PrevHash string `json:"prev_hash,omitempty"`
-	// Msg* are positions among the branch's message entries ("message" and
-	// "custom_message", the entries Pi reports with message events): where the
-	// turn began, its prompt, and where the next turn begins. They place a cut
-	// exactly at a turn boundary even when no user message sits there (a turn an
-	// extension started). HasMsg is false for records from older runners.
-	HasMsg    bool `json:"has_msg,omitempty"`
-	StartMsg  int  `json:"start_msg,omitempty"`
-	PromptMsg int  `json:"prompt_msg,omitempty"`
-	EndMsg    int  `json:"end_msg,omitempty"`
+// settlingTurn is a turn Pi settled whose TurnEndedEvent waits for its native
+// anchor: the get_entries answer that names the turn's first entry (see
+// anchor.go). Everything Pi sends meanwhile is held back so the next turn's
+// events never come before this TurnEnded.
+type settlingTurn struct {
+	Turn   *turnState         `json:"turn"`
+	Status runtime.TurnStatus `json:"status"`
+	Err    *runtime.APIError  `json:"err,omitempty"`
+	// Cmd is the get_entries command in flight; Full marks the second try without
+	// a cursor after Pi no longer knew the cursor entry.
+	Cmd  string `json:"cmd,omitempty"`
+	Full bool   `json:"full,omitempty"`
+	// Takes are queue items Pi took while the anchor was being looked up, in the
+	// order Pi took them; they are reported after TurnEnded.
+	Takes []queuedItem `json:"takes,omitempty"`
+	// done is closed when the turn is released, so the lookup's timer stops.
+	done chan struct{}
 }
-
-// maxTurnRecords bounds the turn history kept in AdapterState; the per-session
-// sidecar keeps the full map for other holders.
-const (
-	maxTurnRecords       = 256
-	maxInlineTurnRecords = 16
-)
 
 // maxPersistedText bounds message text stored in checkpoints. Longer texts keep
 // only their fingerprint; the full text lives in memory for the events that need
@@ -169,18 +140,17 @@ type openInteraction struct {
 
 // adapterState is the Attach checkpoint stored in RunnerState.AdapterState.
 type adapterState struct {
-	Version     int                `json:"version"`
-	Ref         runtime.SessionRef `json:"ref"`
-	HistoryID   string             `json:"history_id"`
-	EventSeq    uint64             `json:"event_seq"`
-	CmdID       int                `json:"cmd_id"`
-	LocalID     int                `json:"local_id"`
-	TurnOrdinal int                `json:"turn_ordinal"`
-	Title       string             `json:"title"`
-	Model       *modelInfo         `json:"model,omitempty"`
-	Effort      string             `json:"effort"`
-	ContextWin  uint64             `json:"context_window"`
-	RunActive   bool               `json:"run_active"`
+	Version    int                `json:"version"`
+	Ref        runtime.SessionRef `json:"ref"`
+	HistoryID  string             `json:"history_id"`
+	EventSeq   uint64             `json:"event_seq"`
+	CmdID      int                `json:"cmd_id"`
+	LocalID    int                `json:"local_id"`
+	Title      string             `json:"title"`
+	Model      *modelInfo         `json:"model,omitempty"`
+	Effort     string             `json:"effort"`
+	ContextWin uint64             `json:"context_window"`
+	RunActive  bool               `json:"run_active"`
 	// AwaitingTurn is derived (a prompt command is unanswered or waits for its
 	// agent_start) and only kept for diagnostics; Attach rebuilds it from Pending.
 	AwaitingTurn bool              `json:"awaiting_turn"`
@@ -190,17 +160,26 @@ type adapterState struct {
 	Interactions []openInteraction `json:"interactions,omitempty"`
 	PendingLine  []byte            `json:"pending_line,omitempty"`
 	OpenTools    []string          `json:"open_tools,omitempty"`
-	UserItemSeq  int               `json:"user_item_seq"`
 	ItemSeq      int               `json:"item_seq"`
+	AsstSeq      int               `json:"asst_seq,omitempty"`
 	SteerTaken   []queuedItem      `json:"steer_taken,omitempty"`
 	// ClearCmds are clear_queue commands Pi has not answered; Limbo holds items
 	// that left the queue meanwhile, until the answer says which were cleared.
-	ClearCmds    []string     `json:"clear_cmds,omitempty"`
-	Limbo        []queuedItem `json:"limbo,omitempty"`
-	LastUserHash string       `json:"last_user_hash,omitempty"`
-	MsgSeq       int          `json:"msg_seq,omitempty"`
-	Turns        []turnRecord `json:"turns,omitempty"`
-	Handshaken   bool         `json:"handshaken,omitempty"`
+	ClearCmds []string     `json:"clear_cmds,omitempty"`
+	Limbo     []queuedItem `json:"limbo,omitempty"`
+	// Cursor is the entry the next turn's anchor lookup starts after; CursorOK is
+	// false when it is unknown (the lookup then reads the whole session).
+	Cursor   string `json:"cursor,omitempty"`
+	CursorOK bool   `json:"cursor_ok,omitempty"`
+	// NoEntries records that this Pi has no get_entries: turns end without anchors.
+	NoEntries bool `json:"no_entries,omitempty"`
+	// Settling and Held are a turn waiting for its anchor and the stdout lines held
+	// back meanwhile (in order, not processed yet).
+	Settling   *settlingTurn `json:"settling,omitempty"`
+	Held       [][]byte      `json:"held,omitempty"`
+	RunEnded   bool          `json:"run_ended,omitempty"`
+	Compacting bool          `json:"compacting,omitempty"`
+	Handshaken bool          `json:"handshaken,omitempty"`
 	// Ended records that the process already exited, so an Attach from the final
 	// checkpoint reports the original close reason instead of a detach.
 	Ended        bool                `json:"ended,omitempty"`
@@ -273,30 +252,33 @@ type Runner struct {
 	effort        string
 	contextWindow uint64
 
-	runActive   bool
-	turn        *turnState
-	turnOrdinal int
-	pending     []pendingPrompt
-	queue       []queuedItem
-	steerTaken  []queuedItem // steers Pi took from its queue whose message is still to come
-	clearCmds   []string     // clear_queue commands Pi has not answered
-	limbo       []queuedItem // items that left the queue while a clear was unanswered
-	// lastUserHash fingerprints the latest user message on the branch, so a
-	// continuation turn can be checked against the branch later.
-	lastUserHash string
-	// msgSeq counts the branch's message entries (see turnRecord.HasMsg).
-	msgSeq        int
+	runActive  bool
+	turn       *turnState
+	pending    []pendingPrompt
+	queue      []queuedItem
+	steerTaken []queuedItem // steers Pi took from its queue whose message is still to come
+	clearCmds  []string     // clear_queue commands Pi has not answered
+	limbo      []queuedItem // items that left the queue while a clear was unanswered
+	// runEnded is set by the run's last agent_end (no retry follows): Pi can no
+	// longer inject a steer into this turn. compacting is set between
+	// compaction_start and compaction_end: Pi refuses every prompt then.
+	runEnded   bool
+	compacting bool
+	// Late anchors (anchor.go).
+	cursor        string
+	cursorOK      bool
+	noEntries     bool
+	settling      *settlingTurn
+	held          [][]byte
 	openTools     map[string]bool
-	userItemSeq   int
 	itemSeq       int
-	turnTag       string
+	asstSeq       int
 	forkFileLate  bool
 	ended         bool
 	endReason     runtime.CloseReason
 	endExit       int
 	endErr        string
 	handshakeDone bool
-	turns         []turnRecord
 	// deferredAnnounce holds cards that arrived while the handshake was still in
 	// flight; they are announced once the session has a Ref.
 	deferredAnnounce []string
@@ -324,7 +306,6 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
 	}
-	r.turnTag = turnTagFor(holderID)
 	return r
 }
 
@@ -344,7 +325,6 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		openTools:    map[string]bool{},
 		ref:          state.Ref,
 		historyID:    state.HistoryID,
-		turnTag:      turnTagFor(state.HolderID),
 		lastSeq:      state.LastSeq,
 		skipThrough:  state.LastSeq,
 		cmdPrefix:    "bonfire-" + attachNonce() + "-",
@@ -359,7 +339,6 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.eventSeq = st.EventSeq
 	r.nextCmdID = st.CmdID
 	r.nextLocalID = st.LocalID
-	r.turnOrdinal = st.TurnOrdinal
 	r.title = st.Title
 	r.model = st.Model
 	r.effort = st.Effort
@@ -371,10 +350,12 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.steerTaken = st.SteerTaken
 	r.clearCmds = st.ClearCmds
 	r.limbo = st.Limbo
-	r.lastUserHash = st.LastUserHash
-	r.msgSeq = st.MsgSeq
-	r.userItemSeq = st.UserItemSeq
+	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
+	r.settling = st.Settling
+	r.held = st.Held
+	r.runEnded, r.compacting = st.RunEnded, st.Compacting
 	r.itemSeq = st.ItemSeq
+	r.asstSeq = st.AsstSeq
 	r.forkFileLate = st.ForkFileLate
 	for _, id := range st.OpenTools {
 		r.openTools[id] = true
@@ -388,8 +369,6 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	if len(st.PendingLine) > 0 {
 		r.lineBuf = append([]byte(nil), st.PendingLine...)
 	}
-	r.turns = st.Turns
-	r.loadTurnSidecar()
 	r.ended = st.Ended
 	r.endReason = st.EndReason
 	r.endExit = st.EndExit
@@ -423,6 +402,14 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		r.announceInteraction(ix, ix.ExpiresAt)
 	}
 	go r.readLoop()
+	if r.settling != nil {
+		// The lookup the previous runner wrote may never be answered to this one
+		// (its answer can be behind the checkpoint, or it was never written): ask
+		// again. Whichever answer comes first settles the turn.
+		r.frameMu.Lock()
+		r.lookupAnchorLocked()
+		r.frameMu.Unlock()
+	}
 	return r, nil
 }
 
@@ -457,7 +444,6 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		EventSeq:     r.eventSeq,
 		CmdID:        r.nextCmdID,
 		LocalID:      r.nextLocalID,
-		TurnOrdinal:  r.turnOrdinal,
 		Title:        r.title,
 		Model:        r.model,
 		Effort:       r.effort,
@@ -468,19 +454,23 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		Pending:      clipPending(r.pending),
 		Queue:        clipItems(r.queue),
 		PendingLine:  append([]byte(nil), r.lineBuf...),
-		Turns:        append([]turnRecord(nil), tailTurns(r.turns, maxInlineTurnRecords)...),
 		Handshaken:   r.handshakeDone,
 		Ended:        r.ended,
 		EndReason:    r.endReason,
 		EndExit:      r.endExit,
 		EndErr:       r.endErr,
-		UserItemSeq:  r.userItemSeq,
 		ItemSeq:      r.itemSeq,
+		AsstSeq:      r.asstSeq,
 		SteerTaken:   clipItems(r.steerTaken),
 		ClearCmds:    append([]string(nil), r.clearCmds...),
 		Limbo:        clipItems(r.limbo),
-		LastUserHash: r.lastUserHash,
-		MsgSeq:       r.msgSeq,
+		Cursor:       r.cursor,
+		CursorOK:     r.cursorOK,
+		NoEntries:    r.noEntries,
+		Settling:     clipSettling(r.settling),
+		Held:         append([][]byte(nil), r.held...),
+		RunEnded:     r.runEnded,
+		Compacting:   r.compacting,
 		ForkFileLate: r.forkFileLate,
 	}
 	for id := range r.openTools {
@@ -723,8 +713,13 @@ func (r *Runner) stderrTail() string {
 	return strings.Join(r.stderrRing, "\n")
 }
 
-// handleLine dispatches one complete stdout record.
+// handleLine dispatches one complete stdout record. While a settled turn waits
+// for its anchor, only the lookup's answer is processed; every other line is held
+// back in order (see anchor.go).
 func (r *Runner) handleLine(line []byte) {
+	if r.holdLine(line) {
+		return
+	}
 	rec, err := decodeLine(line)
 	if err != nil {
 		r.emitRaw("pi:unparsed", string(line), line)
@@ -772,6 +767,9 @@ func (r *Runner) handleStrayResponse(rec record) {
 }
 
 func (r *Runner) handleExit(payload runtime.ExitPayload) {
+	// A turn waiting for its anchor will not get one now: end it without, and let
+	// what Pi wrote before exiting through first.
+	r.releaseSettling("", "", false)
 	reason := runtime.CloseCrashed
 	switch {
 	case payload.ExitCode == 0:
@@ -921,8 +919,7 @@ func (r *Runner) handshake(ctx context.Context) error {
 		return fmt.Errorf("pi: decode get_state: %w", err)
 	}
 	r.applyState(st)
-	r.seedUserCounter()
-	r.loadTurnSidecar()
+	r.seedFromFile()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		return runtime.SessionBoundEvent{EventMeta: m, Ref: r.Ref(), HistoryID: r.historyID}
 	})
@@ -994,38 +991,43 @@ func (r *Runner) verifyRestoredTurn(ctx context.Context) {
 	r.frameMu.Unlock()
 }
 
-// seedUserCounter aligns the prompt counter with the branch that already exists,
-// so a resumed (or imported) session resolves its turns against the right file
-// positions instead of restarting at zero.
-func (r *Runner) seedUserCounter() {
-	branch, err := r.branch()
+// seedFromFile reads the session file once at startup: user item ids continue
+// after the branch's user messages instead of restarting at u1, and the first
+// anchor lookup starts after the file's last entry (Pi's leaf after loading a
+// session is the last entry it read), so it does not fetch the whole session. A
+// session without a file yet has no entries before the first turn.
+func (r *Runner) seedFromFile() {
+	file := r.historyFile()
+	entries, err := readSessionEntries(file)
+	if file == "" || os.IsNotExist(err) {
+		r.mu.Lock()
+		r.cursor, r.cursorOK = "", true
+		r.mu.Unlock()
+		return
+	}
 	if err != nil {
 		return
 	}
-	users := userMessagesOf(branch)
-	last := ""
-	if len(users) > 0 {
-		last = userEntryHash(users[len(users)-1])
+	n, answers := 0, 0
+	for _, e := range activeBranch(entries) {
+		if isUserEntry(e) {
+			n++
+		}
 	}
-	msgs := messageEntriesOf(branch)
+	for _, e := range entries {
+		if isEntryRole(e, "assistant") {
+			answers++
+		}
+	}
 	r.mu.Lock()
-	n := len(users)
-	r.userItemSeq = n
-	r.lastUserHash = last
-	r.msgSeq = len(msgs)
-	// Item ids must not restart at u1 in a resumed session.
 	if r.itemSeq < n {
 		r.itemSeq = n
 	}
+	if r.asstSeq < answers {
+		r.asstSeq = answers
+	}
+	r.cursor, r.cursorOK = lastEntryID(entries), true
 	r.mu.Unlock()
-}
-
-// userEntryHash fingerprints the text of a user message entry.
-func userEntryHash(e sessionEntry) string {
-	var msg piMessage
-	_ = json.Unmarshal(e.Message, &msg)
-	hash, _ := echoFingerprint(msg.text())
-	return hash
 }
 
 // applyState stores the parts of get_state Bonfire tracks.
@@ -1136,6 +1138,7 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 	case evtAgentStart:
 		r.mu.Lock()
 		r.runActive = true
+		r.runEnded = false
 		r.mu.Unlock()
 		// A retry, a compaction retry or a queued-message continuation re-enters
 		// here with the turn still open; openTurn leaves an open turn alone.
@@ -1146,7 +1149,11 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 	case evtTurnEnd:
 		r.noteTurnProgress(r.recMessage(rec))
 	case evtAgentEnd:
-		// Low-level run boundary; retries and queued turns may still follow.
+		// Low-level run boundary; retries and queued turns may still follow. Without
+		// a retry Pi will not inject another steer into this run.
+		r.mu.Lock()
+		r.runEnded = !rec.boolean("willRetry")
+		r.mu.Unlock()
 	case evtAgentSettled:
 		r.settleAgent(rec.boolean("aborted"))
 	case evtMessageStart:
@@ -1190,13 +1197,6 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 	case cmdBashUpdate:
 		r.bashUpdate(rec)
 	case evtEntryAppended:
-		// An extension's agent_before_settle hook can append a custom_message entry
-		// this way, without message events; it still takes a message position.
-		if t := rec.sub("entry").str("type"); t == "message" || t == "custom_message" {
-			r.mu.Lock()
-			r.msgSeq++
-			r.mu.Unlock()
-		}
 		r.emitRawNoise("pi:entry_appended", raw)
 	default:
 		if knownNoise["pi:"+rec.typ()] {
@@ -1246,24 +1246,18 @@ func (r *Runner) openTurn() {
 // openTurnLocked makes t the open turn for a claimed command (nil for a
 // continuation turn) and records it. The caller holds r.mu and emits TurnStarted.
 func (r *Runner) openTurnLocked(claim *pendingPrompt) *turnState {
-	t := &turnState{ID: r.nextTurnIDLocked(), Trigger: runtime.TriggerContinuation, AgentInitiated: true}
+	// Pi names no turn while it runs: the id is random (unique across processes,
+	// resumes and Attach), the native anchor is bound when the turn ends.
+	t := &turnState{ID: runtime.NewTurnID(), Trigger: runtime.TriggerContinuation, AgentInitiated: true}
 	if claim != nil {
+		// Includes a steer Pi turned into a new run because the old one had settled
+		// by the time it arrived: Pi answered "started" for it.
 		t.ExpectPrompt = true
-		t.Prompt, t.ClientMsgID, t.TriggerMsgID = claim.Text, claim.ClientMsgID, claim.ID
-		if claim.When == runtime.WhenAfterTurn {
-			// A follow-up that reached Pi after the run settled runs as its own
-			// run; it is still the queued message the user asked for.
-			t.Trigger = runtime.TriggerQueuedMessage
-		} else {
-			// Includes a steer Pi turned into a new run because the old one had
-			// settled by the time it arrived.
-			t.Trigger = runtime.TriggerUser
-			t.AgentInitiated = false
-		}
+		t.Prompt, t.ClientMsgID = claim.Text, claim.ClientMsgID
+		t.Trigger = runtime.TriggerUser
+		t.AgentInitiated = false
 	}
-	t.PromptUserIndex = r.userItemSeq
 	r.turn = t
-	r.rememberTurnLocked(t.ID, t.PromptUserIndex, "")
 	return t
 }
 
@@ -1272,12 +1266,11 @@ func (r *Runner) emitTurnStarted(t *turnState) {
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = t.ID
 		return runtime.TurnStartedEvent{
-			EventMeta:        m,
-			Trigger:          t.Trigger,
-			AgentInitiated:   t.AgentInitiated,
-			TriggerMessageID: t.TriggerMsgID,
-			ClientMsgID:      t.ClientMsgID,
-			Prompt:           t.Prompt,
+			EventMeta:      m,
+			Trigger:        t.Trigger,
+			AgentInitiated: t.AgentInitiated,
+			ClientMsgID:    t.ClientMsgID,
+			Prompt:         t.Prompt,
 		}
 	})
 }
@@ -1322,31 +1315,6 @@ func (r *Runner) settleOrphan(p pendingPrompt, status runtime.TurnStatus, apiErr
 	r.mu.Unlock()
 	r.emitTurnStarted(t)
 	r.settleTurn(t, status, apiErr)
-}
-
-// rememberTurnLocked keeps a bounded turn→prompt-index map for Fork/Rewind.
-func (r *Runner) rememberTurnLocked(id string, promptUserIndex int, echo string) {
-	if id == "" {
-		return
-	}
-	hash, length := echoFingerprint(echo)
-	for i := range r.turns {
-		if r.turns[i].ID == id {
-			r.turns[i].PromptUserIndex = promptUserIndex
-			if hash != "" {
-				r.turns[i].EchoHash, r.turns[i].EchoLen = hash, length
-			}
-			return
-		}
-	}
-	rec := turnRecord{ID: id, PromptUserIndex: promptUserIndex, PrevHash: r.lastUserHash, HasMsg: true, StartMsg: r.msgSeq}
-	if hash != "" {
-		rec.EchoHash, rec.EchoLen = hash, length
-	}
-	r.turns = append(r.turns, rec)
-	if len(r.turns) > maxTurnRecords {
-		r.turns = append([]turnRecord(nil), r.turns[len(r.turns)-maxTurnRecords:]...)
-	}
 }
 
 // noteTurnProgress records the latest assistant outcome of the open turn. It is
@@ -1401,7 +1369,7 @@ func (r *Runner) settleAgent(aborted bool) {
 		status = runtime.TurnFailed
 		apiErr = classifyAPIError(t.ErrMessage)
 	}
-	r.settleTurn(t, status, apiErr)
+	r.settleWithAnchor(t, status, apiErr)
 }
 
 // historyFile returns the session file backing this runner, if any.
@@ -1411,155 +1379,13 @@ func (r *Runner) historyFile() string {
 	return r.historyID
 }
 
-// turnSidecar is the per-session turn map, shared across holders so a resumed or
-// restarted process can still resolve the TurnIDs runtimeenv remembers.
-type turnSidecar struct {
-	Version     int          `json:"version"`
-	SessionFile string       `json:"session_file"`
-	Turns       []turnRecord `json:"turns"`
-}
-
-// sidecarPath is the adapter-private sidecar for one session file.
-func (r *Runner) sidecarPath() string {
-	r.mu.Lock()
-	file := r.historyID
-	r.mu.Unlock()
-	if file == "" {
-		return ""
-	}
-	if r.host.StateDir() == "" {
-		// No private directory: writing next to the process cwd would be worse than
-		// losing the turn map.
-		return ""
-	}
-	sum := sha256.Sum256([]byte(file))
-	return filepath.Join(r.host.StateDir(), "pi-turns-"+hex.EncodeToString(sum[:8])+".json")
-}
-
-// loadTurnSidecar merges the persisted turn map into this runner. A different
-// session file (or a missing sidecar) leaves the in-memory map alone.
-func (r *Runner) loadTurnSidecar() {
-	path := r.sidecarPath()
-	if path == "" {
-		return
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var sc turnSidecar
-	if err := json.Unmarshal(data, &sc); err != nil {
-		return
-	}
-	r.mu.Lock()
-	current := r.historyID
-	if sc.SessionFile != current {
-		r.mu.Unlock()
-		return
-	}
-	// A session in use keeps its turn map: pruning goes by modification time, and
-	// a resumed session may not settle a turn (and rewrite the file) for a while.
-	now := time.Now()
-	_ = os.Chtimes(path, now, now)
-	merged := map[string]turnRecord{}
-	order := make([]string, 0, len(r.turns)+len(sc.Turns))
-	for _, rec := range append(append([]turnRecord(nil), sc.Turns...), r.turns...) {
-		if rec.ID == "" {
-			continue
-		}
-		if _, seen := merged[rec.ID]; !seen {
-			order = append(order, rec.ID)
-		}
-		prev, seen := merged[rec.ID]
-		if !seen || (prev.EchoHash == "" && rec.EchoHash != "") {
-			merged[rec.ID] = rec
-		}
-	}
-	turns := make([]turnRecord, 0, len(order))
-	for _, id := range order {
-		turns = append(turns, merged[id])
-	}
-	sort.SliceStable(turns, func(i, j int) bool { return turns[i].PromptUserIndex < turns[j].PromptUserIndex })
-	if len(turns) > maxTurnRecords {
-		turns = turns[len(turns)-maxTurnRecords:]
-	}
-	r.turns = turns
-	r.mu.Unlock()
-}
-
-// tailTurns returns the last n records.
-func tailTurns(turns []turnRecord, n int) []turnRecord {
-	if len(turns) <= n {
-		return turns
-	}
-	return turns[len(turns)-n:]
-}
-
-// persistTurns writes the turn map for other holders; it is best effort (a missing
-// sidecar only costs the ability to name old turns).
-func (r *Runner) persistTurns() {
-	path := r.sidecarPath()
-	if path == "" {
-		return
-	}
-	r.mu.Lock()
-	sc := turnSidecar{Version: 1, SessionFile: r.historyID, Turns: append([]turnRecord(nil), r.turns...)}
-	r.mu.Unlock()
-	data, err := json.Marshal(sc)
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	// Adapter-private: only the daemon's user reads it.
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
-		return
-	}
-	r.pruneOldSidecars()
-}
-
-// sidecarTTL is how long an untouched turn map is kept.
-const sidecarTTL = 90 * 24 * time.Hour
-
-// pruneOldSidecars removes turn maps for sessions nobody has touched in a while.
-func (r *Runner) pruneOldSidecars() {
-	dir := r.host.StateDir()
-	if dir == "" {
-		return
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-sidecarTTL)
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "pi-turns-") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil || info.ModTime().After(cutoff) {
-			continue
-		}
-		_ = os.Remove(filepath.Join(dir, e.Name()))
-	}
-}
-
-// echoFingerprint hashes a prompt so turn records stay small in every checkpoint.
+// echoFingerprint hashes a message text so queue items stay small in every checkpoint.
 func echoFingerprint(text string) (string, int) {
 	if text == "" {
 		return "", 0
 	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:8]), len(text)
-}
-
-// turnTagFor derives the per-holder prefix of turn ids. Turn ids must not repeat
-// within one session across processes (resume, idle release, daemon restart), so a
-// fresh process never reuses "t1" from an earlier one.
-func turnTagFor(holderID string) string {
-	sum := sha256.Sum256([]byte(holderID))
-	return hex.EncodeToString(sum[:8])
 }
 
 // cmdIDLocked renders the wire id of command number num; the caller holds r.mu.
@@ -1577,14 +1403,13 @@ func attachNonce() string {
 	return hex.EncodeToString(b[:])
 }
 
-// nextTurnIDLocked allocates a turn id; the caller holds r.mu.
-func (r *Runner) nextTurnIDLocked() string {
-	r.turnOrdinal++
-	tag := r.turnTag
-	if tag == "" {
-		tag = "x"
-	}
-	return fmt.Sprintf("%s-t%d", tag, r.turnOrdinal)
+// nextAssistantItemLocked allocates an assistant item id. Item ids come from
+// counters, not from the random turn id, so a runner attached after a restart
+// names the items exactly as the uninterrupted one would; the counter continues
+// after the session's existing answers (seedFromFile). The caller holds r.mu.
+func (r *Runner) nextAssistantItemLocked() string {
+	r.asstSeq++
+	return fmt.Sprintf("a%d", r.asstSeq)
 }
 
 // interactionByID returns an open card by its Bonfire id.
@@ -1610,27 +1435,23 @@ func (r *Runner) currentTurn() *turnState {
 	return &cp
 }
 
-// openTurnForQueued opens the next turn for a follow-up Pi just read in. The item
-// carries the client_msg_id of the Send that queued it, so the new turn stays
-// attributable even when Pi sent the queue update before the command response.
+// openTurnForQueued opens the next turn for a follow-up Pi just read in.
 func (r *Runner) openTurnForQueued(item queuedItem) {
 	r.mu.Lock()
 	if r.turn != nil {
 		r.mu.Unlock()
 		return
 	}
+	// Only an extension queues follow-ups (Bonfire's own after-turn queue lives in
+	// RuntimeEnv), so the turn is the agent's own.
 	next := &turnState{
-		ID:              r.nextTurnIDLocked(),
-		Trigger:         runtime.TriggerQueuedMessage,
-		AgentInitiated:  true,
-		ExpectPrompt:    true,
-		Prompt:          item.Text,
-		TriggerMsgID:    item.ID,
-		ClientMsgID:     item.ClientMsgID,
-		PromptUserIndex: r.userItemSeq,
+		ID:             runtime.NewTurnID(),
+		Trigger:        runtime.TriggerContinuation,
+		AgentInitiated: true,
+		ExpectPrompt:   true,
+		Prompt:         item.Text,
 	}
 	r.turn = next
-	r.rememberTurnLocked(next.ID, next.PromptUserIndex, "")
 	r.mu.Unlock()
 	r.emitTurnStarted(next)
 }
@@ -1662,8 +1483,15 @@ func (r *Runner) settleOpenTools() {
 	}
 }
 
-// settleTurn emits any remaining items, settles its tools, and ends the turn.
+// settleTurn settles the turn's tools and ends it at once, without an anchor: the
+// process is gone, or the run never reached Pi's session.
 func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *runtime.APIError) {
+	r.closeTurn(t)
+	r.emitTurnEnded(t, status, apiErr, "")
+}
+
+// closeTurn makes t no longer the open turn and settles its tools.
+func (r *Runner) closeTurn(t *turnState) {
 	openTools := map[string]bool{}
 	r.mu.Lock()
 	if r.turn != nil && r.turn.ID == t.ID {
@@ -1673,27 +1501,6 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 		openTools[id] = true
 		delete(r.openTools, id)
 	}
-	// Remember where the turn ended on the branch: a later fork/rewind can then cut
-	// by position instead of guessing from the file structure.
-	for i := range r.turns {
-		if r.turns[i].ID == t.ID {
-			rec := &r.turns[i]
-			rec.EndUserIndex = r.userItemSeq
-			rec.EndMsg = r.msgSeq
-			rec.NoPrompt = !t.FirstUserSeen
-			if !rec.NoPrompt {
-				// Only a turn without a prompt needs the message before it.
-				rec.PrevHash = ""
-			}
-			break
-		}
-	}
-	retained := make([]string, 0, len(r.ixOrder))
-	for _, id := range r.ixOrder {
-		retained = append(retained, id)
-	}
-	ctxTokens := t.ContextTokens
-	ctxWindow := r.contextWindow
 	r.mu.Unlock()
 
 	for id := range openTools {
@@ -1706,7 +1513,16 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 			}
 		})
 	}
+}
 
+// emitTurnEnded publishes the end of t with its native anchor ("" when unknown).
+func (r *Runner) emitTurnEnded(t *turnState, status runtime.TurnStatus, apiErr *runtime.APIError, anchor string) {
+	r.mu.Lock()
+	retained := make([]string, 0, len(r.ixOrder))
+	retained = append(retained, r.ixOrder...)
+	ctxTokens := t.ContextTokens
+	ctxWindow := r.contextWindow
+	r.mu.Unlock()
 	usage := &runtime.TurnUsage{
 		InputTokens:       t.InTokens,
 		CachedInputTokens: t.CachedTokens,
@@ -1718,7 +1534,6 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 		CostUSD:           t.CostUSD,
 		CostFromProvider:  t.CostFromProv,
 	}
-	r.persistTurns()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = t.ID
 		return runtime.TurnEndedEvent{
@@ -1727,6 +1542,7 @@ func (r *Runner) settleTurn(t *turnState, status runtime.TurnStatus, apiErr *run
 			Error:                  apiErr,
 			Usage:                  usage,
 			RetainedInteractionIDs: retained,
+			NativeAnchor:           anchor,
 		}
 	})
 }
@@ -1756,7 +1572,7 @@ func (r *Runner) startMessage(msg *piMessage) {
 		return
 	}
 	t.AssistantCount++
-	t.AssistantItem = fmt.Sprintf("%s-a%d", t.ID, t.AssistantCount)
+	t.AssistantItem = r.nextAssistantItemLocked()
 	r.mu.Unlock()
 }
 
@@ -1805,13 +1621,6 @@ func (r *Runner) endMessage(msg *piMessage) {
 		return
 	}
 	switch msg.Role {
-	case "system", "assistant", "toolResult", "custom":
-		// Pi persists these as one entry each (user messages count in userMessage).
-		r.mu.Lock()
-		r.msgSeq++
-		r.mu.Unlock()
-	}
-	switch msg.Role {
 	case "system":
 		// Internal system prompt snapshot; never a conversation item.
 		return
@@ -1845,21 +1654,13 @@ func (r *Runner) userMessage(msg *piMessage) {
 	// a steer Pi took from its queue (a leftover from an aborted run) or, when none
 	// was taken, a message an extension sent to start the run.
 	isPrompt := t != nil && !t.FirstUserSeen && (t.ExpectPrompt || len(r.steerTaken) == 0)
+	if t != nil {
+		t.UserCount++
+	}
 	if isPrompt {
 		t.FirstUserSeen = true
-		t.EchoHash, t.EchoLen = echoFingerprint(text)
-		r.rememberTurnLocked(t.ID, t.PromptUserIndex, text)
-		for i := range r.turns {
-			if r.turns[i].ID == t.ID {
-				r.turns[i].PromptMsg = r.msgSeq
-				break
-			}
-		}
 		clientMsgID := t.ClientMsgID
-		r.userItemSeq++
 		r.itemSeq++
-		r.msgSeq++
-		r.lastUserHash = hash
 		itemID := fmt.Sprintf("u%d", r.itemSeq)
 		r.mu.Unlock()
 		r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -1880,10 +1681,7 @@ func (r *Runner) userMessage(msg *piMessage) {
 			r.logf("injected steer does not match the queue item Pi took", "item", taken.ID, "item_hash", taken.TextHash, "message_hash", hash)
 		}
 	}
-	r.userItemSeq++
 	r.itemSeq++
-	r.msgSeq++
-	r.lastUserHash = hash
 	itemID := fmt.Sprintf("u%d", r.itemSeq)
 	r.mu.Unlock()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -1907,7 +1705,7 @@ func (r *Runner) assistantMessage(msg *piMessage) {
 		itemID = t.AssistantItem
 		if itemID == "" {
 			t.AssistantCount++
-			t.AssistantItem = fmt.Sprintf("%s-a%d", t.ID, t.AssistantCount)
+			t.AssistantItem = r.nextAssistantItemLocked()
 			itemID = t.AssistantItem
 		}
 		t.StopReason = msg.StopReason
@@ -2180,6 +1978,9 @@ func exitCodeOf(result record) *int {
 // ---------------------------------------------------------------- compaction and retries
 
 func (r *Runner) compactionStart(rec record) {
+	r.mu.Lock()
+	r.compacting = true
+	r.mu.Unlock()
 	r.emitMetaPatch(func(ev *runtime.SessionMetaEvent) {
 		yes := true
 		ev.Compacting = &yes
@@ -2187,6 +1988,9 @@ func (r *Runner) compactionStart(rec record) {
 }
 
 func (r *Runner) compactionEnd(rec record) {
+	r.mu.Lock()
+	r.compacting = false
+	r.mu.Unlock()
 	r.emitMetaPatch(func(ev *runtime.SessionMetaEvent) {
 		no := false
 		ev.Compacting = &no

@@ -53,63 +53,6 @@ var customMessageFrames = []string{
 	assistantStart(), assistantEnd("pong", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled,
 }
 
-// M5: Attach must load the sidecar: the inline tail in AdapterState is bounded, so
-// older turns are only known from there.
-func TestSidecarLoadedOnAttach(t *testing.T) {
-	ctx := context.Background()
-	file := newSessionFile(t)
-	r, host, tr := openWithFile(t, file)
-	runTurns(t, r, "one", "two")
-	ids := turnIDsOf(t, r)
-	state := r.State()
-	var st adapterState
-	if err := json.Unmarshal(state.AdapterState, &st); err != nil {
-		t.Fatal(err)
-	}
-	st.Turns = nil
-	state.AdapterState, _ = json.Marshal(st)
-	if err := tr.Detach(); err != nil {
-		t.Fatal(err)
-	}
-	r2, err := New().Attach(ctx, host, tr.ResumeFrom(state.LastSeq), state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r2.Close(ctx, true)
-	if got := forkOnce(t, r2, runtime.TurnRef{TurnID: ids[0]}, file); !slices.Equal(got, []string{"u1", "a1"}) {
-		t.Errorf("Fork(first turn) after Attach copied %v, want [u1 a1]", got)
-	}
-}
-
-// M7: sidecars nobody touched for longer than the TTL are removed when a turn map
-// is written; younger ones stay.
-func TestOldSidecarsArePruned(t *testing.T) {
-	file := newSessionFile(t)
-	r, host, _ := openWithFile(t, file)
-	dir := host.StateDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old := filepath.Join(dir, "pi-turns-0123456789abcdef.json")
-	young := filepath.Join(dir, "pi-turns-fedcba9876543210.json")
-	for path, age := range map[string]time.Duration{old: 100 * 24 * time.Hour, young: 10 * 24 * time.Hour} {
-		if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		at := time.Now().Add(-age)
-		if err := os.Chtimes(path, at, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	runTurns(t, r, "one")
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Errorf("a sidecar untouched for 100 days survived: %v", err)
-	}
-	if _, err := os.Stat(young); err != nil {
-		t.Errorf("a sidecar touched 10 days ago was removed: %v", err)
-	}
-}
-
 // M9: a resumed session continues the user item numbering instead of reusing u1.
 func TestResumedItemIDsContinue(t *testing.T) {
 	file := writeSessionWithUsers(t, "a", "b")
@@ -157,8 +100,7 @@ func TestForkKeepsNestedParentIDAfterTopLevel(t *testing.T) {
 	}
 }
 
-// M10: a fork file takes the parent's permissions (Pi's files carry the umask),
-// the adapter's own sidecar stays private.
+// M10: a fork file takes the parent's permissions (Pi's files carry the umask).
 func TestForkFileKeepsParentMode(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("POSIX permissions")
@@ -176,121 +118,14 @@ func TestForkFileKeepsParentMode(t *testing.T) {
 		t.Errorf("fork mode %v, want the parent's 0640", st.Mode().Perm())
 	}
 
-	session := newSessionFile(t)
-	r, host, _ := openWithFile(t, session)
-	runTurns(t, r, "one")
-	sidecars, _ := filepath.Glob(filepath.Join(host.StateDir(), "pi-turns-*.json"))
-	if len(sidecars) != 1 {
-		t.Fatalf("sidecars = %v", sidecars)
-	}
-	if st, _ := os.Stat(sidecars[0]); st.Mode().Perm() != 0o600 {
-		t.Errorf("sidecar mode %v, want 0600", st.Mode().Perm())
-	}
 }
 
-// M12: a turn named by its anchor still ends where its record says: a steer Pi
-// injected after the final answer belongs to it, although the file reads like a
-// new prompt there.
-func TestForkByAnchorUsesRecordedEnd(t *testing.T) {
-	file := newSessionFile(t)
-	n := 0
-	tr := script(handshakeWithFile(file))
-	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
-		var cmd map[string]any
-		if json.Unmarshal(p, &cmd) != nil || cmd["type"] != cmdPrompt {
-			return
-		}
-		id, _ := cmd["id"].(string)
-		text, _ := cmd["message"].(string)
-		n++
-		tr.PushStdoutLine(resp(cmdPrompt, id, `{"disposition":"started"}`))
-		if n == 1 {
-			appendRaw(t, file,
-				userEntry("u1", "", text), asstEntry("a1", "u1", "ok", "stop"),
-				userEntry("u2", "a1", "also do X"), asstEntry("a2", "u2", "did X", "stop"))
-			for _, f := range []string{
-				frameAgentStart, frameTurnStart, userStart(text), userEnd(text),
-				assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"),
-				frameTurnStart, userStart("also do X"), userEnd("also do X"),
-				assistantStart(), assistantEnd("did X", "stop"), turnEnd("stop"),
-				frameAgentEnd, frameSettled,
-			} {
-				tr.PushStdoutLine(f)
-			}
-			return
-		}
-		appendRaw(t, file, userEntry("u3", "a2", text), asstEntry("a3", "u3", "ok3", "stop"))
-		for _, f := range []string{frameAgentStart, frameTurnStart, userStart(text), userEnd(text), assistantStart(), assistantEnd("ok3", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled} {
-			tr.PushStdoutLine(f)
-		}
-	})
-	r, err := New().Open(context.Background(), p3Host(t, tr), openReq(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	runTurns(t, r, "first", "second")
-	if got := forkOnce(t, r, runtime.TurnRef{Anchor: "u1"}, file); !slices.Equal(got, []string{"u1", "a1", "u2", "a2"}) {
-		t.Errorf("Fork(anchor u1) copied %v, want the whole first turn [u1 a1 u2 a2]", got)
-	}
-	if got := forkOnce(t, r, runtime.TurnRef{Prompt: "first"}, file); !slices.Equal(got, []string{"u1", "a1", "u2", "a2"}) {
-		t.Errorf("Fork(prompt first) copied %v, want the whole first turn [u1 a1 u2 a2]", got)
-	}
-}
-
-// M5 (round 6): a record only lends its end to the turn whose prompt it
-// fingerprinted. Here the branch was rewritten in a terminal Pi: the record for
-// index 0 is about another prompt, so the file decides where "z" ends.
-func TestStaleRecordIgnoredForAnchor(t *testing.T) {
-	file := newSessionFile(t)
-	host := runtimetest.NewFakeHost(t)
-	host.SetBinary("pi", "/usr/local/bin/pi")
-	r1 := openOnHost(t, host, file, "holder-1", false, "")
-	runTurns(t, r1, "a")
-	_ = r1.Close(context.Background(), true)
-	// As if "a" had a steer after its final answer: its record ends at index 2.
-	var sc turnSidecar
-	matches, _ := filepath.Glob(filepath.Join(host.StateDir(), "pi-turns-*.json"))
-	if len(matches) != 1 {
-		t.Fatalf("sidecars = %v", matches)
-	}
-	data, _ := os.ReadFile(matches[0])
-	if err := json.Unmarshal(data, &sc); err != nil || len(sc.Turns) != 1 {
-		t.Fatalf("sidecar = %s (%v)", data, err)
-	}
-	sc.Turns[0].EndUserIndex = 2
-	data, _ = json.Marshal(sc)
-	if err := os.WriteFile(matches[0], data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Terminal Pi: back to the root, then "z" and "y" on a new branch.
-	appendRaw(t, file,
-		userEntry("z1", "", "z"), asstEntry("z2", "z1", "ok", "stop"),
-		userEntry("y1", "z2", "y"), asstEntry("y2", "y1", "ok", "stop"))
-	r2 := openOnHost(t, host, file, "holder-2", true, "")
-	defer r2.Close(context.Background(), true)
-	if got := forkOnce(t, r2, runtime.TurnRef{Anchor: "z1"}, file); !slices.Equal(got, []string{"z1", "z2"}) {
-		t.Errorf("Fork(anchor z1) copied %v, want [z1 z2] (the record for index 0 is about another prompt)", got)
-	}
-}
-
-// M14: Skip counts matching turns after the target, so with three identical
-// prompts Skip 2 is the first turn.
-func TestForkSkipCountsFromTheLatest(t *testing.T) {
-	file := writeSessionWithUsers(t, "same", "same", "same")
-	r, _, _ := openWithFile(t, file)
-	if got := forkOnce(t, r, runtime.TurnRef{Prompt: "same", Skip: 2}, file); !slices.Equal(got, []string{"u1", "a1"}) {
-		t.Errorf("Fork(same, skip 2) copied %v, want the first turn [u1 a1]", got)
-	}
-	if got := forkOnce(t, r, runtime.TurnRef{Prompt: "same", Skip: 1}, file); !slices.Equal(got, []string{"u1", "a1", "u2", "a2"}) {
-		t.Errorf("Fork(same, skip 1) copied %v, want [u1 a1 u2 a2]", got)
-	}
-	if got := forkOnce(t, r, runtime.TurnRef{Prompt: "same"}, file); len(got) != 6 {
-		t.Errorf("Fork(same, skip 0) copied %v, want the whole branch", got)
-	}
-}
-
-// L11: a turn an extension started has no prompt of its own, so there is nothing
-// strictly before it to rewind to. Fork of it copies through its end.
+// A turn an extension started has no user message of its own: its late anchor is
+// its first entry (the extension's custom message). Pi can only fork before a
+// user message, so Rewind to it is ErrNotFound. Fork of it copies through its end.
+//
+// Accepted limitation (contract v4, no turn records): the file has no boundary
+// before such a turn, so Fork of the turn before it copies it too. Pinned here.
 func TestContinuationTurnForkAndRewind(t *testing.T) {
 	ctx := context.Background()
 	file := newSessionFile(t)
@@ -323,7 +158,7 @@ func TestContinuationTurnForkAndRewind(t *testing.T) {
 			tr.PushStdoutLine(f)
 		}
 	})
-	r, err := New().Open(ctx, p3Host(t, tr), openReq(t))
+	r, err := New().Open(ctx, p3Host(t, tr, file), openReq(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,67 +173,25 @@ func TestContinuationTurnForkAndRewind(t *testing.T) {
 	if started.Trigger != runtime.TriggerContinuation || started.ClientMsgID != "" {
 		t.Fatalf("extension run opened %+v, want a continuation turn without a client id", started)
 	}
-	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	ended := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok }).(runtime.TurnEndedEvent)
+	if ended.TurnID != started.TurnID || ended.NativeAnchor != "c1" {
+		t.Fatalf("continuation turn ended %+v, want its anchor c1", ended)
+	}
 	runTurns(t, r, "second")
 
 	if _, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{TurnID: started.TurnID}}); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("Rewind(live turn id) = %v, want ErrNotFound", err)
+	}
+	if _, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{Anchor: "c1"}}); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("Rewind(continuation turn) = %v, want ErrNotFound", err)
 	}
-	if got := forkOnce(t, r, runtime.TurnRef{TurnID: started.TurnID}, file); !slices.Equal(got, []string{"u1", "a1", "c1", "a2"}) {
+	if got := forkOnce(t, r, runtime.TurnRef{Anchor: "c1"}, file); !slices.Equal(got, []string{"u1", "a1", "c1", "a2"}) {
 		t.Errorf("Fork(continuation turn) copied %v, want [u1 a1 c1 a2]", got)
 	}
-	// The turn before it ends where the extension's run begins, although no user
-	// message sits there.
-	ids := turnIDsOf(t, r)
-	if got := forkOnce(t, r, runtime.TurnRef{TurnID: ids[0]}, file); !slices.Equal(got, []string{"u1", "a1"}) {
-		t.Errorf("Fork(first turn) copied %v, want [u1 a1]", got)
-	}
-}
-
-// A custom message an extension's agent_before_settle hook appends at the end of
-// a run is reported as entry_appended, not as message events. It still belongs to
-// that turn, and the cut before the next (extension) turn stays exact.
-func TestBoundaryCustomMessageCountsForCuts(t *testing.T) {
-	ctx := context.Background()
-	file := newSessionFile(t)
-	tr := script(handshakeWithFile(file))
-	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
-		var cmd map[string]any
-		if json.Unmarshal(p, &cmd) != nil || cmd["type"] != cmdPrompt {
-			return
-		}
-		id, _ := cmd["id"].(string)
-		text, _ := cmd["message"].(string)
-		appendRaw(t, file, userEntry("u1", "", text), asstEntry("a1", "u1", "ok", "stop"),
-			`{"type":"custom_message","id":"b1","parentId":"a1","timestamp":"2026-11-24T12:00:01.500Z","customType":"note","content":"checked","display":false}`)
-		tr.PushStdoutLine(resp(cmdPrompt, id, `{"disposition":"started"}`))
-		for _, f := range []string{
-			frameAgentStart, frameTurnStart, userStart(text), userEnd(text), assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"),
-			`{"type":"entry_appended","entry":{"type":"custom_message","id":"b1","parentId":"a1","customType":"note","content":"checked","display":false}}`,
-			frameAgentEnd, frameSettled,
-		} {
-			tr.PushStdoutLine(f)
-		}
-	})
-	r, err := New().Open(ctx, p3Host(t, tr), openReq(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close(ctx, true)
-	runTurns(t, r, "first")
-	appendRaw(t, file,
-		`{"type":"custom_message","id":"c1","parentId":"b1","timestamp":"2026-11-24T12:00:02.000Z","customType":"ping","content":"tick","display":true}`,
-		asstEntry("a2", "c1", "pong", "stop"))
-	for _, f := range customMessageFrames {
-		tr.PushStdoutLine(f)
-	}
-	waitFor(t, r.Events(), func(ev runtime.Event) bool {
-		e, ok := ev.(runtime.TurnEndedEvent)
-		return ok && e.TurnID != ""
-	})
-	ids := turnIDsOf(t, r)
-	if got := forkOnce(t, r, runtime.TurnRef{TurnID: ids[0]}, file); !slices.Equal(got, []string{"u1", "a1", "b1"}) {
-		t.Errorf("Fork(first turn) copied %v, want [u1 a1 b1]", got)
+	// The limitation: nothing in the file ends the first turn before the
+	// extension's run, so Fork(first turn) includes it.
+	if got := forkOnce(t, r, runtime.TurnRef{Anchor: "u1"}, file); !slices.Equal(got, []string{"u1", "a1", "c1", "a2"}) {
+		t.Errorf("Fork(first turn) copied %v, want [u1 a1 c1 a2] (the extension's turn falls inside it)", got)
 	}
 }
 
@@ -467,7 +260,7 @@ func TestAnswerAfterAttachClaimsTurn(t *testing.T) {
 		t.Fatal("Send on a detached runner reported success")
 	}
 	tr2 := tr.ResumeFrom(cp.State.LastSeq)
-	r2, err := ad.Attach(ctx, host, tr2, cp.State)
+	r2, err := ad.Attach(ctx, host, withEntries(tr2, ""), cp.State)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +355,7 @@ func TestAttachedCommandIDsDoNotRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r2, err := ad.Attach(ctx, host, tr.ResumeFrom(cp.State.LastSeq), cp.State)
+	r2, err := ad.Attach(ctx, host, withEntries(tr.ResumeFrom(cp.State.LastSeq), ""), cp.State)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -855,7 +648,8 @@ func TestLeftoverSteerInContinuationTurnIsInterjection(t *testing.T) {
 }
 
 // Clear with Pi's own order: the clear's queue_update first, then the answer
-// listing what it dropped. The cancellation keeps the Send's ids.
+// listing what it dropped. The cancellation keeps the Send's ids. Interrupt is
+// what clears now (the after-turn queue is RuntimeEnv's).
 func TestClearAnswerAfterQueueUpdateCancelsWithIDs(t *testing.T) {
 	ctx := context.Background()
 	tr := script(handshakeStep())
@@ -877,11 +671,15 @@ func TestClearAnswerAfterQueueUpdateCancelsWithIDs(t *testing.T) {
 				}
 				return
 			}
-			tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":["` + text + `"]}`)
+			tr.PushStdoutLine(`{"type":"queue_update","steering":["` + text + `"],"followUp":[]}`)
 			tr.PushStdoutLine(resp(cmdPrompt, id, `{"disposition":"queued"}`))
 		case cmdClearQueue:
 			tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":[]}`)
-			tr.PushStdoutLine(resp(cmdClearQueue, id, `{"steering":[],"followUp":["later"]}`))
+			tr.PushStdoutLine(resp(cmdClearQueue, id, `{"steering":["later"],"followUp":[]}`))
+		case cmdAbort:
+			for _, f := range []string{assistantEnd("", "aborted"), turnEnd("aborted"), frameAgentEnd, resp(cmdAbort, id, ""), frameSettledAbort} {
+				tr.PushStdoutLine(f)
+			}
 		}
 	})
 	r, err := New().Open(ctx, p3Host(t, tr), openReq(t))
@@ -893,16 +691,12 @@ func TestClearAnswerAfterQueueUpdateCancelsWithIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
-	res, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: runtime.WhenAfterTurn, ClientMsgID: "c2"})
+	res, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: runtime.WhenSteer, ClientMsgID: "c2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueClear})
-	if err != nil {
+	if _, err := r.Interrupt(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if !slices.Equal(out.WithdrawnTexts, []string{"later"}) {
-		t.Errorf("withdrawn = %v", out.WithdrawnTexts)
 	}
 	cancelled := waitFor(t, r.Events(), func(ev runtime.Event) bool {
 		q, ok := ev.(runtime.QueueEvent)

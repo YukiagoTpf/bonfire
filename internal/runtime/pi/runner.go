@@ -166,9 +166,13 @@ type adapterState struct {
 	Queue        []queuedItem      `json:"queue,omitempty"`
 	Interactions []openInteraction `json:"interactions,omitempty"`
 	PendingLine  []byte            `json:"pending_line,omitempty"`
-	OpenTools    []string          `json:"open_tools,omitempty"`
-	ItemSeq      int               `json:"item_seq"`
-	AsstSeq      int               `json:"asst_seq,omitempty"`
+	// DropLine: the stream continues inside a line nobody needs (the answer to a
+	// lookup an attached runner asks again); its bytes are skipped through the next
+	// newline instead of being carried in every checkpoint.
+	DropLine  bool     `json:"drop_line,omitempty"`
+	OpenTools []string `json:"open_tools,omitempty"`
+	ItemSeq   int      `json:"item_seq"`
+	AsstSeq   int      `json:"asst_seq,omitempty"`
 	// ItemPrefix starts every item id this process names (see nextUserItemLocked).
 	ItemPrefix string       `json:"item_prefix,omitempty"`
 	SteerTaken []queuedItem `json:"steer_taken,omitempty"`
@@ -250,14 +254,19 @@ type Runner struct {
 	nextLocalID  int
 	pendingCalls map[string]chan responseMsg
 	lineBuf      []byte
-	lastSeq      uint64
-	skipThrough  uint64
-	closed       bool
-	sawExit      bool
-	exitForced   bool
-	exitCode     int
-	exitErr      string
-	stderrRing   []string
+	dropLine     bool // skip stdout through the next newline (see adapterState.DropLine)
+	// ck is the stream position of the last checkpoint whose buffered bytes stayed
+	// under maxCheckpointBuffered (see streamPosLocked).
+	ck          streamPos
+	ckOK        bool
+	lastSeq     uint64
+	skipThrough uint64
+	closed      bool
+	sawExit     bool
+	exitForced  bool
+	exitCode    int
+	exitErr     string
+	stderrRing  []string
 
 	ref           runtime.SessionRef
 	historyID     string
@@ -388,6 +397,9 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	if len(st.PendingLine) > 0 {
 		r.lineBuf = append([]byte(nil), st.PendingLine...)
 	}
+	r.dropLine = st.DropLine
+	r.ck = streamPos{Seq: state.LastSeq, Held: st.Held, Line: st.PendingLine, Drop: st.DropLine}
+	r.ckOK = true
 	r.ended = st.Ended
 	r.endReason = st.EndReason
 	r.endExit = st.EndExit
@@ -456,11 +468,71 @@ func (r *Runner) Events() <-chan runtime.Event { return r.events }
 func (r *Runner) State() runtime.RunnerState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.stateLocked()
+	return r.stateLocked(false)
 }
 
-// stateLocked builds the checkpoint payload; the caller holds r.mu.
-func (r *Runner) stateLocked() runtime.RunnerState {
+// maxCheckpointBuffered bounds the stdout bytes a checkpoint carries that were
+// read but not processed yet (the partial line and the lines held behind a
+// lookup). Past it a checkpoint keeps the last stream position under the bound,
+// and an attached runner reads the frames after it again, instead of every frame
+// re-encoding a growing buffer.
+const maxCheckpointBuffered = 64 << 10
+
+// streamPos is a stream position a checkpoint can restart from: the last frame
+// covered, the lines held back and the partial line at that point.
+type streamPos struct {
+	Seq  uint64
+	Held [][]byte
+	Line []byte
+	Drop bool
+}
+
+// streamPosLocked returns the stream position for a checkpoint. A partial line
+// that is the answer to the lookup in flight is never carried: an attached
+// runner asks again, so it skips the rest of that line (Drop). The current
+// position is used while the buffered bytes stay under maxCheckpointBuffered;
+// past that, the last such position, which is consistent as long as nothing was
+// processed since: only a partial line grew, or lines were held. record keeps the
+// position for later; it is set for checkpoints taken at a frame boundary. The
+// caller holds r.mu.
+func (r *Runner) streamPosLocked(record bool) streamPos {
+	pos := streamPos{Seq: r.lastSeq, Held: r.held, Line: r.lineBuf, Drop: r.dropLine}
+	if s := r.settling; s != nil && s.Cmd != "" && isAnswerTo(pos.Line, s.Cmd) {
+		pos.Line, pos.Drop = nil, true
+	}
+	n := len(pos.Line)
+	for _, line := range pos.Held {
+		n += len(line)
+	}
+	if n > maxCheckpointBuffered && r.ckOK {
+		return r.ck
+	}
+	if record {
+		r.ck = streamPos{
+			Seq:  pos.Seq,
+			Held: pos.Held[:len(pos.Held):len(pos.Held)],
+			Line: append([]byte(nil), pos.Line...),
+			Drop: pos.Drop,
+		}
+		r.ckOK = true
+	}
+	return pos
+}
+
+// isAnswerTo reports whether a partial stdout line starts the response to command
+// id. Pi writes compact JSON with the id and type ahead of the data.
+func isAnswerTo(line []byte, id string) bool {
+	head := line
+	if len(head) > 256 {
+		head = head[:256]
+	}
+	return bytes.Contains(head, []byte(`"type":"response"`)) && bytes.Contains(head, []byte(`"id":`+strconv.Quote(id)))
+}
+
+// stateLocked builds the checkpoint payload; the caller holds r.mu. record is
+// set for checkpoints taken at a frame boundary (see streamPosLocked).
+func (r *Runner) stateLocked(record bool) runtime.RunnerState {
+	pos := r.streamPosLocked(record)
 	st := adapterState{
 		Version:      1,
 		Ref:          r.ref,
@@ -477,7 +549,8 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		Turn:         r.turn,
 		Pending:      clipPending(r.pending),
 		Queue:        clipItems(r.queue),
-		PendingLine:  append([]byte(nil), r.lineBuf...),
+		PendingLine:  append([]byte(nil), pos.Line...),
+		DropLine:     pos.Drop,
 		Handshaken:   r.handshakeDone,
 		Ended:        r.ended,
 		EndReason:    r.endReason,
@@ -494,7 +567,7 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		NoEntries:    r.noEntries,
 		TurnEnds:     append([]turnBound(nil), r.turnEnds...),
 		Settling:     clipSettling(r.settling),
-		Held:         append([][]byte(nil), r.held...),
+		Held:         append([][]byte(nil), pos.Held...),
 		RunEnded:     r.runEnded,
 		Compacting:   r.compacting,
 		ForkFileLate: r.forkFileLate,
@@ -518,7 +591,7 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		Ref:          r.ref,
 		HolderID:     r.holderID,
 		ActiveTurnID: activeTurn,
-		LastSeq:      r.lastSeq,
+		LastSeq:      pos.Seq,
 		HistoryID:    r.historyID,
 		AdapterState: raw,
 	}
@@ -675,29 +748,45 @@ func (r *Runner) emitCheckpoint() {
 	}
 	r.eventSeq++
 	meta := runtime.EventMeta{Seq: r.eventSeq, At: r.host.Now()}
-	state := r.stateLocked()
+	state := r.stateLocked(true)
 	r.mu.Unlock()
 	r.events <- runtime.CheckpointEvent{EventMeta: meta, State: state}
 }
 
 func (r *Runner) consumeStdout(data []byte) {
 	r.mu.Lock()
+	if r.dropLine {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			r.mu.Unlock()
+			return
+		}
+		data = data[i+1:]
+		r.dropLine = false
+	}
+	if bytes.IndexByte(data, '\n') < 0 {
+		// Still inside one line: no copy and no rescan of what is buffered.
+		r.lineBuf = append(r.lineBuf, data...)
+		r.mu.Unlock()
+		return
+	}
 	buf := append(r.lineBuf, data...)
 	r.mu.Unlock()
 
+	start := 0
 	for {
-		i := bytes.IndexByte(buf, '\n')
+		i := bytes.IndexByte(buf[start:], '\n')
 		if i < 0 {
 			break
 		}
-		line := bytes.TrimSuffix(buf[:i], []byte("\r"))
-		buf = buf[i+1:]
+		line := bytes.TrimSuffix(buf[start:start+i], []byte("\r"))
+		start += i + 1
 		if len(bytes.TrimSpace(line)) > 0 {
 			r.handleLine(line)
 		}
 	}
 	r.mu.Lock()
-	r.lineBuf = append([]byte(nil), buf...)
+	r.lineBuf = append([]byte(nil), buf[start:]...)
 	r.mu.Unlock()
 }
 

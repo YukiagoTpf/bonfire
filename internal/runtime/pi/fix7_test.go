@@ -250,10 +250,13 @@ func TestLeftoverSteerAcrossAttach(t *testing.T) {
 	p := &leftoverPi{t: t, file: file}
 	first := true
 	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
-		if first && (cmd["type"] == cmdClearQueue || cmd["type"] == cmdGetEntries) {
-			if cmd["type"] == cmdGetEntries {
-				first = false
-			}
+		p.mu.Lock()
+		lost := first && (cmd["type"] == cmdClearQueue || cmd["type"] == cmdGetEntries)
+		if lost && cmd["type"] == cmdGetEntries {
+			first = false
+		}
+		p.mu.Unlock()
+		if lost {
 			return true // lost with the old holder connection
 		}
 		return p.handle(cmd, tr)
@@ -304,5 +307,211 @@ func TestLeftoverSteerAcrossAttach(t *testing.T) {
 	}
 	if ok, why := r2.CanIdleRelease(); !ok {
 		t.Fatalf("CanIdleRelease = false (%s)", why)
+	}
+}
+
+// A daemon restart in the middle of a large lookup answer: the checkpoint does
+// not carry the partial answer (Drop), the attached runner skips the rest of that
+// line, asks again and ends the turn once, with nothing unparsed.
+func TestLookupAnswerDroppedAcrossAttach(t *testing.T) {
+	ctx := context.Background()
+	file := newSessionFile(t)
+	big := strings.Repeat("z", 1<<20)
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] != cmdPrompt {
+			return false
+		}
+		id, _ := cmd["id"].(string)
+		text, _ := cmd["message"].(string)
+		appendRaw(t, file, userEntry("u1", "", text),
+			fmt.Sprintf(`{"type":"message","id":"r1","parentId":"u1","timestamp":"2026-11-24T12:00:01.000Z","message":{"role":"toolResult","toolCallId":"c","toolName":"read","content":[{"type":"text","text":%q}],"isError":false}}`, big),
+			asstEntry("a1", "r1", "ok", "stop"))
+		for _, f := range []string{resp(cmdPrompt, id, `{"disposition":"started"}`), frameAgentStart, frameTurnStart, userStart(text), userEnd(text),
+			assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled} {
+			tr.PushStdoutLine(f)
+		}
+		return true
+	})
+	tr.SetMaxFrameBytes(32 << 10)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "read it"}); err != nil {
+		t.Fatal(err)
+	}
+	var cp runtime.CheckpointEvent
+	waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		c, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			return false
+		}
+		var st adapterState
+		_ = json.Unmarshal(c.State.AdapterState, &st)
+		if st.Settling != nil && st.DropLine {
+			if len(st.PendingLine) != 0 || len(c.State.AdapterState) > 64<<10 {
+				t.Fatalf("checkpoint carries %d bytes of the lookup answer (%d in all)", len(st.PendingLine), len(c.State.AdapterState))
+			}
+			cp = c
+			return true
+		}
+		return false
+	})
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr.ResumeFrom(cp.State.LastSeq), cp.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close(ctx, true)
+	evs := collectUntil(t, r2.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	evs = append(evs, drainEvents(r2.Events(), 100*time.Millisecond)...)
+	ends := 0
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnEndedEvent:
+			ends++
+			if e.NativeAnchor != "u1" {
+				t.Fatalf("turn ended with anchor %q, want u1", e.NativeAnchor)
+			}
+		case runtime.RawEvent:
+			if e.RawType == "pi:unparsed" {
+				t.Fatalf("the rest of the dropped answer was parsed: %.80s", e.Summary)
+			}
+		}
+	}
+	if ends != 1 {
+		t.Fatalf("%d TurnEnded after Attach, want 1", ends)
+	}
+}
+
+// Lines held behind a lookup past maxCheckpointBuffered (here a large answer of
+// the run an extension started right after the settle): checkpoints stop at the
+// last position under the bound instead of re-encoding the held lines every
+// frame, and an attached runner reads the frames after it again, so every event
+// comes exactly once.
+func TestHeldLinesPastTheBoundReplayAfterAttach(t *testing.T) {
+	ctx := context.Background()
+	file := newSessionFile(t)
+	big := strings.Repeat("y", 400<<10)
+	answered := false
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] != cmdGetEntries || answered {
+			return false
+		}
+		answered = true
+		appendRaw(t, file, customEntry("x1", "a1"), asstEntry("a2", "x1", "big", "stop"))
+		for _, f := range []string{frameAgentStart, frameTurnStart,
+			`{"type":"message_start","message":{"role":"custom","customType":"ping","content":"tick","display":true,"timestamp":1795518445800}}`,
+			`{"type":"message_end","message":{"role":"custom","customType":"ping","content":"tick","display":true,"timestamp":1795518445800}}`,
+			assistantStart(), assistantEnd(big, "stop"), turnEnd("stop"), frameAgentEnd, frameSettled} {
+			tr.PushStdoutLine(f)
+		}
+		return true // this process never answers the lookup
+	})
+	tr.SetMaxFrameBytes(32 << 10)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, r, func(st adapterState) bool { return st.Settling != nil })
+	var last runtime.CheckpointEvent
+	biggest := 0
+	for _, ev := range drainEvents(r.Events(), 300*time.Millisecond) {
+		if c, ok := ev.(runtime.CheckpointEvent); ok {
+			last = c
+			biggest = max(biggest, len(c.State.AdapterState))
+		}
+	}
+	if biggest > 4*maxCheckpointBuffered {
+		t.Fatalf("a checkpoint carried %d bytes while lines were held", biggest)
+	}
+	if last.State.LastSeq >= tr.LastSeq() {
+		t.Fatalf("last checkpoint covers seq %d of %d with the held lines past the bound", last.State.LastSeq, tr.LastSeq())
+	}
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr.ResumeFrom(last.State.LastSeq), last.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close(ctx, true)
+	ends, bigs := 0, 0
+	var anchors []string
+	collectUntil(t, r2.Events(), func(ev runtime.Event) bool {
+		switch e := ev.(type) {
+		case runtime.TurnEndedEvent:
+			ends++
+			anchors = append(anchors, e.NativeAnchor)
+		case runtime.MessageEvent:
+			if e.Role == runtime.RoleAssistant && e.Text == big {
+				bigs++
+			}
+		}
+		return ends == 2
+	})
+	if bigs != 1 || strings.Join(anchors, " ") != "u1 x1" {
+		t.Fatalf("after Attach: big answer %d times, anchors %v; want once, [u1 x1]", bigs, anchors)
+	}
+}
+
+// A long line (a large answer) arriving over many frames: checkpoints stop at the
+// position before it instead of carrying the growing partial line every frame,
+// and a runner attached in the middle of it reads the line once.
+func TestLongPartialLineCheckpointsStayBounded(t *testing.T) {
+	ctx := context.Background()
+	file := newSessionFile(t)
+	big := strings.Repeat("w", 300<<10)
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] != cmdPrompt {
+			return false
+		}
+		id, _ := cmd["id"].(string)
+		text, _ := cmd["message"].(string)
+		appendSessionTurn(t, file, text)
+		for _, f := range []string{resp(cmdPrompt, id, `{"disposition":"started"}`), frameAgentStart, frameTurnStart, userStart(text), userEnd(text), assistantStart()} {
+			tr.PushStdoutLine(f)
+		}
+		return true
+	})
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+	line := assistantEnd(big, "stop")
+	half := len(line) / 2
+	tr.SetMaxFrameBytes(32 << 10)
+	tr.PushStdout([]byte(line[:half]))
+	var last runtime.CheckpointEvent
+	biggest := 0
+	for _, ev := range drainEvents(r.Events(), 200*time.Millisecond) {
+		if c, ok := ev.(runtime.CheckpointEvent); ok {
+			last = c
+			biggest = max(biggest, len(c.State.AdapterState))
+		}
+	}
+	if biggest > 4*maxCheckpointBuffered {
+		t.Fatalf("a checkpoint carried %d bytes of a partial line", biggest)
+	}
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	tr2 := tr.ResumeFrom(last.State.LastSeq)
+	r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr2, last.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close(ctx, true)
+	tr2.PushStdout([]byte(line[half:] + "\n"))
+	for _, f := range []string{turnEnd("stop"), frameAgentEnd, frameSettled} {
+		tr2.PushStdoutLine(f)
+	}
+	n := 0
+	collectUntil(t, r2.Events(), func(ev runtime.Event) bool {
+		if m, ok := ev.(runtime.MessageEvent); ok && m.Role == runtime.RoleAssistant && m.Text == big {
+			n++
+		}
+		_, ok := ev.(runtime.TurnEndedEvent)
+		return ok
+	})
+	if n != 1 {
+		t.Fatalf("the long answer arrived %d times after Attach, want once", n)
 	}
 }

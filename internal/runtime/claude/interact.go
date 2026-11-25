@@ -267,6 +267,11 @@ func scopeNote(sugs []permissionSuggestion) string {
 }
 
 func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.Resolution) error {
+	// Cancel with an answer or decision is refused before anything is written; the
+	// card stays open (contract: Resolution.CheckCancel).
+	if err := res.CheckCancel(); err != nil {
+		return fmt.Errorf("claude: cancel with an answer: %w", err)
+	}
 	switch res.Kind {
 	case runtime.InteractionPermission, runtime.InteractionQuestion, runtime.InteractionPlan:
 	default:
@@ -309,7 +314,11 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 	var evs []runtime.Event
 	if werr == nil && r.s.Pending[interactionID] == p {
 		delete(r.s.Pending, interactionID)
-		evs = append(evs, runtime.InteractionClosedEvent{EventMeta: r.meta(r.host.Now(), ""), ID: interactionID, Reason: runtime.IxResolved})
+		reason := runtime.IxResolved
+		if res.Cancel {
+			reason = runtime.IxCancelled // dismissed without an answer
+		}
+		evs = append(evs, runtime.InteractionClosedEvent{EventMeta: r.meta(r.host.Now(), ""), ID: interactionID, Reason: reason})
 	}
 	r.mu.Unlock()
 	r.deliver(evs)

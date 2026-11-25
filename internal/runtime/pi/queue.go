@@ -534,9 +534,7 @@ func (r *Runner) queueChanged(steering, followUp []string) {
 	for _, item := range announce {
 		r.emitQueueEvent(item, runtime.QueueQueued)
 	}
-	for _, item := range removed {
-		r.takeItem(item)
-	}
+	r.takeItems(removed)
 }
 
 // removedFromQueue tells which of the previous items of one kind are gone from the
@@ -568,6 +566,29 @@ func removedFromQueue(prev []queuedItem, next []string) map[int]bool {
 		}
 	}
 	return gone
+}
+
+// takeItems reports items Pi took together (one queue snapshot, or the takes
+// a settling turn deferred). Only the first follow-up among them ends the running
+// turn; the others are read into the same next turn.
+func (r *Runner) takeItems(items []queuedItem) {
+	followUp := false
+	for _, item := range items {
+		if item.When == whenFollowUp {
+			if followUp {
+				r.mu.Lock()
+				if r.settling != nil {
+					// The batch's first follow-up is waiting with the settling turn: this
+					// one joins it there.
+					r.settling.Takes = append(r.settling.Takes, item)
+				}
+				r.mu.Unlock()
+				continue
+			}
+			followUp = true
+		}
+		r.takeItem(item)
+	}
 }
 
 // takeItem reports an item Pi took from its queue. While a settled turn waits for
@@ -678,9 +699,7 @@ func (r *Runner) clearAnswered(resp responseMsg) {
 	r.mu.Unlock()
 
 	// Takes happened before the clear (Pi only takes from a non-empty queue).
-	for _, item := range taken {
-		r.takeItem(item)
-	}
+	r.takeItems(taken)
 	for _, item := range append(cancelled, cancelQueued...) {
 		r.cancelItem(item)
 	}

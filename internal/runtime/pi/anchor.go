@@ -388,9 +388,7 @@ func (r *Runner) releaseSettling(anchor, cursor string, cursorOK bool) {
 	r.mu.Unlock()
 	r.discardLeftovers(s, held)
 	r.emitTurnEnded(s.Turn, s.Status, s.Err, anchor)
-	for _, item := range s.Takes {
-		r.takeItem(item)
-	}
+	r.takeItems(s.Takes)
 	for _, line := range held {
 		r.handleLine(line)
 	}

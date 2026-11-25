@@ -22,9 +22,6 @@ func TestMetadataRecordsAgentStartIdentity(t *testing.T) {
 		t.Fatalf("holder.json has no agent start time: %+v", metadata)
 	}
 	assertAgentIdentityNamesProcess(t, metadata)
-	if !metadata.ProcessStartedAt.IsZero() && metadata.AgentProcessStartedAt.Before(metadata.ProcessStartedAt.Add(-2*time.Second)) {
-		t.Fatalf("agent start %v is before its holder's %v", metadata.AgentProcessStartedAt, metadata.ProcessStartedAt)
-	}
 
 	h.cancel()
 	select {

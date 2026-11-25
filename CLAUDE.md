@@ -45,3 +45,6 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 - 协议定义在 `proto/bonfire/v1/`。改完运行 `make proto`，生成的 Go 代码（`internal/protocol/bonfirev1/`）一起提交。
 - 协议只增不改：字段编号不复用，删掉的字段标 `reserved`（`docs/protocol.md` 第 2.3 节）。
 - 和 herdr、agent 打交道的代码要有不依赖真实环境的测试：用假的 herdr 服务、录下来并脱敏过的对话记录和屏幕。
+- 会发真实信号的代码（holder、runtimeenv、进程管理）：
+  - 变异测试，和任何对不是测试自己起的进程发信号的测试，只在 Linux 容器里跑（`docker run --init`，非 root 用户）；本机只跑 `make test`。
+  - 发信号的地方自己拒绝 pid ≤ 1，不靠上游的检查：`kill(-1)` 会打到当前用户的所有进程，`kill(0)` 会打到自己所在的进程组。

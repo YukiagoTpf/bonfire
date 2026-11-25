@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScanBytesEncodedAndEscapedPaths(t *testing.T) {
@@ -92,5 +93,36 @@ func TestScanBytesDecodesToFixpoint(t *testing.T) {
 	}
 	if f := ScanBytes("ok.jsonl", []byte(strings.ReplaceAll(line, "realperson", "me")+"\n")); len(f) != 0 {
 		t.Fatalf("placeholder path flagged: %+v", f)
+	}
+}
+
+// Round-7 low 14: an adversarial line with many decodable forms is reported as
+// undecidable (and fast) instead of being scanned form by form.
+func TestScanBytesCapsDecodedForms(t *testing.T) {
+	// 12 levels of JSON slash escaping times 12 levels of %25 nesting: ~169 forms.
+	jsonEsc := "/"
+	for range 12 {
+		jsonEsc = strings.ReplaceAll(jsonEsc, `\`, `\\`)
+		jsonEsc = strings.ReplaceAll(jsonEsc, "/", `\/`)
+	}
+	pct := "%2F"
+	for range 12 {
+		pct = strings.ReplaceAll(pct, "%", "%25")
+	}
+	line := strings.Repeat(jsonEsc+"x"+pct+"y", 4)
+	start := time.Now()
+	findings := ScanBytes("adversarial.jsonl", []byte(line+"\n"))
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("scan took %v", d)
+	}
+	var undecidable bool
+	for _, f := range findings {
+		undecidable = undecidable || f.Rule == "undecidable"
+	}
+	if !undecidable {
+		t.Fatalf("findings = %+v, want an undecidable finding", findings)
+	}
+	if f := ScanBytes("ok.jsonl", []byte(`{"t":1,"dir":"in","line":"{\"path\":\"\\/home\\/me\\/proj\"}"}`+"\n")); len(f) != 0 {
+		t.Fatalf("ordinary nested line flagged: %+v", f)
 	}
 }

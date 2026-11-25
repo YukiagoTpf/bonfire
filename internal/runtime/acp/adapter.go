@@ -29,9 +29,17 @@ type Adapter struct {
 }
 
 type cachedHistoryEntry struct {
+	historyLoad
+	loadedAt time.Time
+}
+
+// historyLoad is one session/load replay normalized for ReadHistory.
+type historyLoad struct {
 	historyID string
 	events    []runtime.Event
-	loadedAt  time.Time
+	// unstable: some turn is identified by position, not by a native anchor
+	// (HistoryBatch.UnstableAnchors).
+	unstable bool
 }
 
 const (
@@ -211,16 +219,12 @@ func (a *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtim
 	}
 
 	stepCtx := withExecStepTimeout(ctx, a.execStepTimeout())
-	allEvents, resolvedHistoryID, err := a.readHistoryFull(stepCtx, host, ref, historyID)
+	h, err := execReadHistoryFull(stepCtx, host, a.flavor, ref, historyID)
 	if err != nil {
 		return nil, err
 	}
-	a.putCachedHistory(sessionID, encodedCwd, resolvedHistoryID, allEvents, host.Now())
-	return sliceHistoryBatch(resolvedHistoryID, allEvents, afterCursor), nil
-}
-
-func (a *Adapter) readHistoryFull(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID string) ([]runtime.Event, string, error) {
-	return execReadHistoryFull(ctx, host, a.flavor, ref, historyID)
+	a.putCachedHistory(sessionID, encodedCwd, h, host.Now())
+	return sliceHistoryBatch(h, afterCursor, true), nil
 }
 
 func (a *Adapter) evictExpiredHistoryLocked(now time.Time) {
@@ -258,10 +262,10 @@ func (a *Adapter) tryServeCachedHistoryPage(sessionID, cwd string, startIdx int,
 	if startIdx >= len(entry.events) {
 		return nil, false
 	}
-	return sliceHistoryBatch(entry.historyID, entry.events, strconv.Itoa(startIdx)), true
+	return sliceHistoryBatch(entry.historyLoad, strconv.Itoa(startIdx), false), true
 }
 
-func (a *Adapter) putCachedHistory(sessionID, cwd, resolvedHistoryID string, events []runtime.Event, now time.Time) {
+func (a *Adapter) putCachedHistory(sessionID, cwd string, h historyLoad, now time.Time) {
 	a.histMu.Lock()
 	defer a.histMu.Unlock()
 	if a.histCache == nil {
@@ -279,14 +283,17 @@ func (a *Adapter) putCachedHistory(sessionID, cwd, resolvedHistoryID string, eve
 		}
 		delete(a.histCache, oldestKey)
 	}
-	a.histCache[sessionID+"|"+cwd] = cachedHistoryEntry{
-		historyID: resolvedHistoryID,
-		events:    events,
-		loadedAt:  now,
-	}
+	a.histCache[sessionID+"|"+cwd] = cachedHistoryEntry{historyLoad: h, loadedAt: now}
 }
 
-func sliceHistoryBatch(historyID string, allEvents []runtime.Event, afterCursor string) *runtime.HistoryBatch {
+// sliceHistoryBatch returns the page of h after afterCursor (an event index).
+// fresh is true when h was just reloaded rather than taken from the cache of an
+// earlier load: a cursor into an earlier load of a transcript whose turns are
+// identified by position (h.unstable) then means catch-up after the session was
+// continued elsewhere, and the whole transcript is sent again (Reset), since
+// positions may have shifted.
+func sliceHistoryBatch(h historyLoad, afterCursor string, fresh bool) *runtime.HistoryBatch {
+	allEvents := h.events
 	var (
 		start int
 		reset bool
@@ -298,11 +305,15 @@ func sliceHistoryBatch(historyID string, allEvents []runtime.Event, afterCursor 
 			reset = true
 		}
 	}
+	if fresh && h.unstable && start > 0 {
+		start, reset = 0, true
+	}
 	end := min(start+maxHistoryBatchEvents, len(allEvents))
 	return &runtime.HistoryBatch{
-		HistoryID: historyID,
-		Cursor:    strconv.Itoa(end),
-		Reset:     reset,
+		HistoryID:       h.historyID,
+		Cursor:          strconv.Itoa(end),
+		Reset:           reset,
+		UnstableAnchors: h.unstable,
 		// 3-index slice caps capacity at len so caller appends never overwrite the cached array (rev5 #10).
 		Events: allEvents[start:end:end],
 	}
@@ -341,17 +352,7 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		startupFrames        []rpcMessage
 		startupNotifications int
 		nextID               int64 = 1
-		replayCounter        *replayGrouper
 	)
-	{
-		// session/load numbering counts replayed user messages plus those the agent's
-		// replay omits, as recorded by earlier Bonfire processes (see sessionTurnRecord).
-		var rec sessionTurnRecord
-		if req.ResumeNativeID != "" {
-			rec, _ = loadSessionTurnRecord(host.StateDir(), req.ResumeNativeID)
-		}
-		replayCounter = newReplayGrouper(time.Time{}, rec, false)
-	}
 
 	failHandshake := func(err error) (runtime.Runner, error) {
 		_ = tr.Terminate(context.Background(), true)
@@ -397,9 +398,8 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 					havePreStartup = true
 				}
 				if method == "session/load" && isReplayTranscriptFrame(msg, a.flavor.ReplayMarksFrames()) {
-					// Count replayed user messages as they stream in instead of buffering
-					// a long session's whole transcript (it belongs to ReadHistory).
-					replayCounter.add(msg)
+					// Replayed transcript belongs to ReadHistory: drop it as it streams in
+					// instead of buffering a long session's whole history.
 					continue
 				}
 				if msg.Method != "" && !msg.hasID() {
@@ -492,8 +492,8 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	if req.ResumeNativeID == "" {
 		sessMethod = "session/new"
 	} else {
-		// Prefer session/load when supported so we can count replayed user messages
-		// and align live TurnIDs ("turn-<sessionID>-<n>") with ReadHistory (rev5 #1).
+		// Prefer session/load when supported (Grok re-arms its scheduled tasks on
+		// load; both agents restore the transcript the model sees).
 		sc := initRes.AgentCapabilities.sessionCaps()
 		if initRes.AgentCapabilities.canLoad() {
 			sessMethod = "session/load"
@@ -552,8 +552,6 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		StartupFrames:           startupFrames,
 		LeftoverBuf:             lineBuf,
 		IsLoadReplay:            sessMethod == "session/load",
-		ReplayUserCount:         replayCounter.userCount(),
-		IsResume:                req.ResumeNativeID != "",
 		InterruptConfirmTimeout: a.interruptConfirmTimeout(),
 	})
 
@@ -850,20 +848,20 @@ func execFindSessionCwd(ctx context.Context, stream runtime.ExecStream, sessionI
 
 // execReadHistory runs a short-lived ACP session/load query via Host.Exec (no holder).
 func execReadHistory(ctx context.Context, host runtime.Host, flavor Flavor, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
-	allEvents, resolvedHistoryID, err := execReadHistoryFull(ctx, host, flavor, ref, historyID)
+	h, err := execReadHistoryFull(ctx, host, flavor, ref, historyID)
 	if err != nil {
 		return nil, err
 	}
-	return sliceHistoryBatch(resolvedHistoryID, allEvents, afterCursor), nil
+	return sliceHistoryBatch(h, afterCursor, true), nil
 }
 
 // execReadHistoryFull loads and normalizes all replayed events for a session.
 // If historyID encodes the original cwd (acph1:...), it skips session/list and goes
 // straight to session/load; legacy plain IDs resolve cwd via same-process session/list.
-func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, ref runtime.SessionRef, historyID string) ([]runtime.Event, string, error) {
+func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, ref runtime.SessionRef, historyID string) (historyLoad, error) {
 	sessionID, encodedCwd := decodeHistoryID(historyID, ref.NativeID)
 	if sessionID == "" {
-		return nil, "", nil
+		return historyLoad{}, nil
 	}
 
 	fallbackCwd := host.StateDir()
@@ -876,20 +874,20 @@ func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, 
 	}
 	spec := flavor.BuildSpawnSpec(runtime.OpenReq{Cwd: spawnCwd})
 	if len(spec.Argv) == 0 {
-		return nil, "", runtime.ErrUnsupported
+		return historyLoad{}, runtime.ErrUnsupported
 	}
 	stream, err := host.Exec(ctx, spec)
 	if err != nil {
-		return nil, "", err
+		return historyLoad{}, err
 	}
 	defer func() { _ = stream.Close() }()
 
 	initRes, err := execACPInitialize(ctx, stream, flavor)
 	if err != nil {
-		return nil, "", err
+		return historyLoad{}, err
 	}
 	if !initRes.AgentCapabilities.canLoad() {
-		return nil, "", runtime.ErrUnsupported
+		return historyLoad{}, runtime.ErrUnsupported
 	}
 
 	nextID := int64(2)
@@ -899,7 +897,7 @@ func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, 
 		if sc := initRes.AgentCapabilities.sessionCaps(); sc != nil && sc.List != nil {
 			foundCwd, lerr := execFindSessionCwd(ctx, stream, sessionID, &nextID)
 			if lerr != nil && (errors.Is(lerr, context.DeadlineExceeded) || errors.Is(lerr, context.Canceled) || ctx.Err() != nil) {
-				return nil, "", lerr
+				return historyLoad{}, lerr
 			}
 			if foundCwd != "" {
 				loadCwd = foundCwd
@@ -919,15 +917,11 @@ func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, 
 			replayFrames = append(replayFrames, msg)
 		}
 	}); err != nil {
-		return nil, "", err
+		return historyLoad{}, err
 	}
 
-	// The live adapter's numbering record says which replayed user messages were
-	// steers (merged into their running turn) and which messages the replay omits.
-	rec, _ := loadSessionTurnRecord(host.StateDir(), sessionID)
-	allEvents := coalesceReplayEventsWithRecord(replayFrames, host.Now(), sessionID, rec)
-	resolvedHistoryID := encodeHistoryID(sessionID, loadCwd)
-	return allEvents, resolvedHistoryID, nil
+	events, unstable := coalesceReplayHistory(replayFrames, host.Now())
+	return historyLoad{historyID: encodeHistoryID(sessionID, loadCwd), events: events, unstable: unstable}, nil
 }
 
 func extractReplayTimestamp(env sessionUpdateEnvelope, fallback time.Time) time.Time {

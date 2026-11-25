@@ -51,6 +51,46 @@ func basicTurnTransport(initResp, newResp string, lines func(id string) []string
 	return tr
 }
 
+// resumeTurnTransport is basicTurnTransport for a session/load of sid.
+func resumeTurnTransport(initResp, sid string, lines func(id string) []string) *runtimetest.ReplayTransport {
+	tr := runtimetest.NewReplayTransport(
+		runtimetest.RecordingEntry{T: 0, Dir: "out", Line: `{"method":"initialize"}`},
+		runtimetest.RecordingEntry{T: 1, Dir: "in", Line: initResp},
+		runtimetest.RecordingEntry{T: 2, Dir: "out", Line: `{"method":"session/load"}`},
+		runtimetest.RecordingEntry{T: 3, Dir: "in", Line: `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"` + sid + `"}}`},
+	)
+	tr.SetOnWrite(func(p []byte, rt *runtimetest.ReplayTransport) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(p, &req) != nil || req.Method != "session/prompt" {
+			return
+		}
+		for _, l := range lines(strings.TrimSpace(string(req.ID))) {
+			rt.PushStdoutLine(l)
+		}
+	})
+	return tr
+}
+
+// uniquenessScenario drives contract item 14a: turns in one process, one after a
+// restart Attach, and one in a fresh process that resumed the session.
+func uniquenessScenario(initResp, newResp, sid string, launcher runtime.LauncherConfig) runtimetest.TurnIDUniquenessScenario {
+	reply := func(id string) []string {
+		return []string{`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}`}
+	}
+	resume := runtime.OpenReq{SessionKey: "s-uniq-2", Cwd: "/home/me/proj", Launcher: launcher, ResumeNativeID: sid}
+	return runtimetest.TurnIDUniquenessScenario{
+		Process1: runtimetest.Scenario{HolderID: "holder-uniq-1", Transport: basicTurnTransport(initResp, newResp, reply)},
+		AttachNextTurn: func(ctx context.Context, r runtime.Runner, _ *runtimetest.ReplayTransport) error {
+			_, err := r.Send(ctx, runtime.TurnInput{Text: "after attach", When: runtime.WhenNowIfIdle, ClientMsgID: "uniq-attach"})
+			return err
+		},
+		ResumedProcess: runtimetest.Scenario{HolderID: "holder-uniq-2", Transport: resumeTurnTransport(initResp, sid, reply), OpenReq: &resume},
+	}
+}
+
 func makePassiveACPExecStream(initResp, sid string) *runtimetest.ReplayExecStream {
 	s := runtimetest.NewReplayExecStream()
 	s.SetOnWrite(func(p []byte, es *runtimetest.ReplayExecStream) {
@@ -322,6 +362,9 @@ func TestAgyContractSuite(t *testing.T) {
 			}
 		},
 		FixturesDir: "testdata/agy",
+		TurnIDUniqueness: func(_ *testing.T) runtimetest.TurnIDUniquenessScenario {
+			return uniquenessScenario(agyInitResp, agyNewResp, sid, runtime.LauncherConfig{Name: "agy", Agent: runtime.KindAgy, Command: []string{"agy", "acp"}})
+		},
 	})
 }
 
@@ -591,6 +634,25 @@ func TestGrokContractSuite(t *testing.T) {
 			}
 		},
 		FixturesDir: "testdata/grok",
+		TurnIDUniqueness: func(_ *testing.T) runtimetest.TurnIDUniquenessScenario {
+			return uniquenessScenario(grokInitResp, grokNewResp, sid, runtime.LauncherConfig{Name: "grok", Agent: runtime.KindGrok, Command: []string{"grok", "agent", "stdio"}})
+		},
+		// Grok names a user prompt (promptId) only once it runs: the turn starts with no
+		// anchor and its TurnEndedEvent carries the promptId.
+		LateBoundAnchor: func(_ *testing.T) runtimetest.LateBoundAnchorScenario {
+			return runtimetest.LateBoundAnchorScenario{
+				Scenario: runtimetest.Scenario{
+					Transport: basicTurnTransport(grokInitResp, grokNewResp, func(id string) []string {
+						return []string{
+							`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + sid + `","entries":[],"runningPromptId":"p-late","runningKind":"prompt","runningText":"late anchor"}}`,
+							`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}},"_meta":{"promptId":"p-late"}}}`,
+							`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}`,
+						}
+					}),
+				},
+				WantAnchor: "p-late",
+			}
+		},
 	})
 }
 
@@ -756,6 +818,9 @@ func TestGenericContractSuite(t *testing.T) {
 					return ok
 				},
 			}
+		},
+		TurnIDUniqueness: func(_ *testing.T) runtimetest.TurnIDUniquenessScenario {
+			return uniquenessScenario(genInitResp, genNewResp, sid, runtime.LauncherConfig{Name: "generic-acp", Agent: runtime.Kind("acp"), Command: []string{"my-acp-agent", "--stdio"}})
 		},
 	})
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // Tests for the round-6 fixes (acp-fix6): the user-Send reservation state machine,
-// numbering across live / history / resume, and the round-6 surviving mutations.
+// live / history / resume turn identity (contract v4), and the round-6 surviving mutations.
 
 func rev6TurnStarts(evs []runtime.Event) []string {
 	var ids []string
@@ -25,6 +25,32 @@ func rev6TurnStarts(evs []runtime.Event) []string {
 		}
 	}
 	return ids
+}
+
+// rev6EndAnchors lists the NativeAnchor of every TurnEndedEvent (late-bound anchors).
+func rev6EndAnchors(evs []runtime.Event) []string {
+	var out []string
+	for _, ev := range evs {
+		if te, ok := ev.(runtime.TurnEndedEvent); ok {
+			out = append(out, te.NativeAnchor)
+		}
+	}
+	return out
+}
+
+// rev6AssertRandomIDs fails unless ids are distinct runtime.NewTurnID values.
+func rev6AssertRandomIDs(t *testing.T, ids []string, n int) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !strings.HasPrefix(id, "t_") || seen[id] {
+			t.Fatalf("TurnIDs %v: want distinct random t_ ids", ids)
+		}
+		seen[id] = true
+	}
+	if len(ids) != n {
+		t.Fatalf("TurnIDs %v: want %d", ids, n)
+	}
 }
 
 func rev6LastPromptID(t *testing.T, tr *runtimetest.ReplayTransport) int64 {
@@ -94,11 +120,11 @@ func TestRev6ReplyDuringPendingWriteCommitsFirst(t *testing.T) {
 			order = append(order, "TE:"+e.TurnID)
 		}
 	}
-	want := []string{"TS:turn-agy-sess-1-1", "TE:turn-agy-sess-1-1"}
-	if !reflect.DeepEqual(order, want) {
+	want := []string{"TS:" + strings.TrimPrefix(order[0], "TS:"), "TE:" + strings.TrimPrefix(order[0], "TS:")}
+	if len(order) != 2 || !strings.HasPrefix(order[0], "TS:t_") || !reflect.DeepEqual(order, want) {
 		t.Fatalf("turn events = %v, want %v", order, want)
 	}
-	if ok, why := r.CanIdleRelease(); !ok {
+	if ok, why := pendingWork(r); !ok {
 		t.Errorf("runner busy after the turn settled: %s", why)
 	}
 }
@@ -115,8 +141,8 @@ func TestRev6OwedTurnStartFlushedBeforeTaggedEvent(t *testing.T) {
 
 	r.mu.Lock()
 	r.rpcIDSeq++
-	turnID, usedSeq, usedCounter := r.peekUserTurnIdentityLocked()
-	p := &pendingUserTurn{rpcID: r.rpcIDSeq, turnID: turnID, usedSeq: usedSeq, usedCounter: usedCounter, input: runtime.TurnInput{Text: "x"}}
+	turnID := runtime.NewTurnID()
+	p := &pendingUserTurn{rpcID: r.rpcIDSeq, turnID: turnID, input: runtime.TurnInput{Text: "x"}}
 	r.pendingUserTurn = p
 	if !r.commitPendingUserTurnLocked(p) {
 		r.mu.Unlock()
@@ -174,8 +200,8 @@ func TestRev6ExitDuringPendingWrite(t *testing.T) {
 	}
 }
 
-// Mutation N19: a Grok wake without the task-completed- prefix is not a user message and
-// must not take a native user ordinal.
+// Mutation N19: a Grok wake without the task-completed- prefix is an agent-initiated
+// scheduled turn anchored on its promptId, between two user turns.
 func TestRev6GrokNonPrefixWakeTakesNoUserOrdinal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -203,9 +229,21 @@ func TestRev6GrokNonPrefixWakeTakesNoUserOrdinal(t *testing.T) {
 	}
 	rev6Reply(tr, rev6LastPromptID(t, tr))
 	evs = append(evs, rev6WaitEnd(t, ctx, r)...)
-	want := []string{"turn-grok-sess-1-1", "turn-loop-wake-1", "turn-grok-sess-1-2"}
-	if got := rev6TurnStarts(evs); !reflect.DeepEqual(got, want) {
-		t.Fatalf("TurnIDs = %v, want %v", got, want)
+	rev6AssertRandomIDs(t, rev6TurnStarts(evs), 3)
+	var triggers, anchors []string
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			triggers = append(triggers, string(e.Trigger))
+		case runtime.TurnEndedEvent:
+			anchors = append(anchors, e.NativeAnchor)
+		}
+	}
+	if want := []string{"user", "scheduled", "user"}; !reflect.DeepEqual(triggers, want) {
+		t.Fatalf("triggers = %v, want %v", triggers, want)
+	}
+	if anchors[0] != "p-a" || anchors[1] != "loop-wake-1" {
+		t.Fatalf("late-bound anchors = %v, want p-a then loop-wake-1", anchors)
 	}
 }
 
@@ -257,54 +295,6 @@ func TestRev6GrokTruncatedRunningTextIsOwnPrompt(t *testing.T) {
 	}
 }
 
-// Mutation N26: the numbering record only grows; a late, smaller save never lowers it.
-func TestRev6TurnRecordMonotonicAndSteers(t *testing.T) {
-	dir := t.TempDir()
-	recordSessionTurn(dir, "s1", 5, false, false)
-	recordSessionTurn(dir, "s1", 3, false, false)
-	recordSessionTurn(dir, "s1", 2, true, false)
-	recordSessionTurn(dir, "s1", 4, true, true)
-	recordSessionTurn(dir, "s1", 2, true, false)
-	rec, ok := loadSessionTurnRecord(dir, "s1")
-	if !ok || rec.Seq != 5 || !reflect.DeepEqual(rec.Steers, []uint64{2, 4}) || !reflect.DeepEqual(rec.Hidden, []uint64{4}) {
-		t.Fatalf("record = %+v (ok=%v), want seq 5 steers [2 4] hidden [4]", rec, ok)
-	}
-}
-
-// Mutation N27: a queued item whose promptId was already settled must be discarded
-// when Grok reports it running, never left queued.
-func TestRev6GrokSettledQueuedItemDiscarded(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tr := handshakeEntries(grokInitResp, grokNewResp)
-	r := rev2Open(t, NewGrokAdapter(), tr, "h-r6-n27")
-	defer tr.Detach()
-	qc := func(running, text, entries string) {
-		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","runningPromptId":"` + running + `","runningKind":"prompt","runningText":"` + text + `","entries":[` + entries + `]}}`)
-	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A"}); err != nil {
-		t.Fatal(err)
-	}
-	qc("p-a", "A", ``)
-	if res, err := r.Send(ctx, runtime.TurnInput{Text: "Q", When: runtime.WhenAfterTurn, ClientMsgID: "c-q"}); err != nil || res.Disposition != runtime.DispositionQueued {
-		t.Fatalf("SendAfterTurn: %+v %v", res, err)
-	}
-	qc("p-a", "A", `{"id":"p-q","text":"Q"}`)
-	// A stale completion for p-q arrives while A still runs: p-q is recorded as settled.
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"p-q","stop_reason":"end_turn"}}}`)
-	qc("p-q", "Q", ``)
-	evs := collectForWindow(r.Events(), 150*time.Millisecond)
-	var states []runtime.QueueState
-	for _, ev := range evs {
-		if q, ok := ev.(runtime.QueueEvent); ok && q.ClientMsgID == "c-q" {
-			states = append(states, q.State)
-		}
-	}
-	if len(states) == 0 || states[len(states)-1] != runtime.QueueDiscarded {
-		t.Fatalf("queued item states = %v, want ... discarded", states)
-	}
-}
-
 // Mutation N11: a ReadHistory page cache entry older than its TTL is never served.
 func TestRev6HistoryCacheExpires(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -340,85 +330,6 @@ func TestRev6HistoryCacheExpires(t *testing.T) {
 	if host.ExecCount() != 2 {
 		t.Fatalf("Exec count = %d: an expired cache entry was served", host.ExecCount())
 	}
-}
-
-// Round-6 #11: where numbering continues after reopening a session.
-func TestRev6ResumeStartPoint(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	grokResumeOnlyInit := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"promptCapabilities":{"image":true,"embeddedContext":true},"sessionCapabilities":{"resume":{}}},"_meta":{"agentVersion":"1.0.77"}}}`
-	resumeResp := func(turnCount int) string {
-		return fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"%s","_meta":{"x.ai/session/turnCount":%d}}}`, gsid, turnCount)
-	}
-	open := func(t *testing.T, host *runtimetest.FakeHost, entries ...runtimetest.RecordingEntry) (runtime.Runner, *runtimetest.ReplayTransport) {
-		t.Helper()
-		tr := runtimetest.NewReplayTransport(entries...)
-		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
-			return runtime.SpawnResult{Transport: tr, HolderID: "h-r6-l11"}, nil
-		}
-		r, err := NewGrokAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-l11", Cwd: "/home/me/proj", ResumeNativeID: gsid})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = tr.Detach() })
-		return r, tr
-	}
-	nextTurnID := func(t *testing.T, r runtime.Runner, tr *runtimetest.ReplayTransport) string {
-		t.Helper()
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "next"}); err != nil {
-			t.Fatal(err)
-		}
-		rev6Reply(tr, rev6LastPromptID(t, tr))
-		ids := rev6TurnStarts(rev6WaitEnd(t, ctx, r))
-		if len(ids) != 1 {
-			t.Fatalf("turns = %v", ids)
-		}
-		return ids[0]
-	}
-
-	t.Run("load_replay_count_wins_over_turnCount_and_record", func(t *testing.T) {
-		host := runtimetest.NewFakeHost(t)
-		saveSessionTurnSeq(host.StateDir(), gsid, 9)
-		rp := func(kind, text string) runtimetest.RecordingEntry {
-			return runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"` + kind + `","content":{"type":"text","text":"` + text + `"}},"_meta":{"isReplay":true}}}`}
-		}
-		r, tr := open(t, host,
-			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
-			runtimetest.RecordingEntry{Dir: "in", Line: grokInitResp},
-			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/load"}`},
-			rp("user_message_chunk", "u1"), rp("agent_message_chunk", "a1"),
-			rp("user_message_chunk", "u2"), rp("agent_message_chunk", "a2"),
-			runtimetest.RecordingEntry{Dir: "in", Line: resumeResp(7)},
-		)
-		if got := nextTurnID(t, r, tr); got != "turn-grok-sess-1-3" {
-			t.Fatalf("after load replaying 2 user messages, next TurnID = %q, want turn-grok-sess-1-3", got)
-		}
-	})
-	t.Run("resume_without_replay_uses_turnCount", func(t *testing.T) {
-		host := runtimetest.NewFakeHost(t)
-		r, tr := open(t, host,
-			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
-			runtimetest.RecordingEntry{Dir: "in", Line: grokResumeOnlyInit},
-			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/resume"}`},
-			runtimetest.RecordingEntry{Dir: "in", Line: resumeResp(4)},
-		)
-		if got := nextTurnID(t, r, tr); got != "turn-grok-sess-1-5" {
-			t.Fatalf("resume with turnCount 4, next TurnID = %q, want turn-grok-sess-1-5", got)
-		}
-	})
-	t.Run("resume_without_replay_prefers_local_record", func(t *testing.T) {
-		host := runtimetest.NewFakeHost(t)
-		saveSessionTurnSeq(host.StateDir(), gsid, 6)
-		r, tr := open(t, host,
-			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
-			runtimetest.RecordingEntry{Dir: "in", Line: grokResumeOnlyInit},
-			runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/resume"}`},
-			runtimetest.RecordingEntry{Dir: "in", Line: resumeResp(4)},
-		)
-		if got := nextTurnID(t, r, tr); got != "turn-grok-sess-1-7" {
-			t.Fatalf("resume with local record 6, next TurnID = %q, want turn-grok-sess-1-7", got)
-		}
-	})
 }
 
 // Round-6 #1: requests the agent sends while session/load streams are answered, and
@@ -465,162 +376,6 @@ func TestRev6LoadAnswersRequestsAndSkipsReplay(t *testing.T) {
 	}
 	if !answered {
 		t.Errorf("agent request sent during load was not answered: writes=%v", tr.WriteLines())
-	}
-}
-
-// Steers and interjections are numbered user messages: live they open no turn but take
-// an ordinal, and ReadHistory merges them into the running turn (Agy via the recorded
-// steer ordinals, Grok via _meta.interjection), so live and history TurnIDs match.
-func TestRev6SteerNumberingLiveMatchesHistory(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	t.Run("agy", func(t *testing.T) {
-		tr := handshakeEntries(agyInitResp, agyNewResp)
-		host := runtimetest.NewFakeHost(t)
-		host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
-			return runtime.SpawnResult{Transport: tr, HolderID: "h-r6-steer"}, nil
-		}
-		r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-r6-steer", Cwd: "/home/me/proj"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tr.Detach()
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "A"}); err != nil {
-			t.Fatal(err)
-		}
-		if res, err := r.Send(ctx, runtime.TurnInput{Text: "S", When: runtime.WhenSteer}); err != nil || res.Disposition != runtime.DispositionSteered {
-			t.Fatalf("steer: %+v %v", res, err)
-		}
-		rev6Reply(tr, 3)
-		rev6Reply(tr, 4)
-		live := rev6TurnStarts(rev6WaitEnd(t, ctx, r))
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "C"}); err != nil {
-			t.Fatal(err)
-		}
-		rev6Reply(tr, rev6LastPromptID(t, tr))
-		live = append(live, rev6TurnStarts(rev6WaitEnd(t, ctx, r))...)
-		rec, _ := loadSessionTurnRecord(host.StateDir(), "agy-sess-1")
-		if rec.Seq != 3 || !reflect.DeepEqual(rec.Steers, []uint64{2}) {
-			t.Fatalf("numbering record = %+v, want seq 3 steers [2]", rec)
-		}
-		frames := []rpcMessage{
-			rev6Upd("agy-sess-1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"A"}}`),
-			rev6Upd("agy-sess-1", `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"sleep 8","status":"completed"}`),
-			rev6Upd("agy-sess-1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"S"}}`),
-			rev6Upd("agy-sess-1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}`),
-			rev6Upd("agy-sess-1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"C"}}`),
-			rev6Upd("agy-sess-1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"c"}}`),
-		}
-		hist := coalesceReplayEventsWithRecord(frames, time.Unix(0, 0), "agy-sess-1", rec)
-		if got := rev6TurnStarts(hist); !reflect.DeepEqual(got, live) {
-			t.Fatalf("history TurnIDs %v != live %v", got, live)
-		}
-		if n := countReplayUserTurns(frames); n != 3 {
-			t.Fatalf("replay user-message count = %d, want 3 (load-resume continues at turn 4)", n)
-		}
-		sawSteer := false
-		for _, ev := range hist {
-			if m, ok := ev.(runtime.MessageEvent); ok && m.Interjection && m.Text == "S" && m.TurnID == "turn-agy-sess-1-1" {
-				sawSteer = true
-			}
-		}
-		if !sawSteer {
-			t.Errorf("history did not show the steer inside turn 1")
-		}
-	})
-
-	t.Run("grok", func(t *testing.T) {
-		tr := handshakeEntries(grokInitResp, grokNewResp)
-		r := rev2Open(t, NewGrokAdapter(), tr, "h-r6-interject")
-		defer tr.Detach()
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "A"}); err != nil {
-			t.Fatal(err)
-		}
-		if res, err := r.Send(ctx, runtime.TurnInput{Text: "S", When: runtime.WhenSteer}); err != nil || res.Disposition != runtime.DispositionSteered {
-			t.Fatalf("interject: %+v %v", res, err)
-		}
-		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"status":"queued"}}`)
-		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"S"}}`)
-		rev6Reply(tr, 3)
-		live := rev6TurnStarts(rev6WaitEnd(t, ctx, r))
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "C"}); err != nil {
-			t.Fatal(err)
-		}
-		rev6Reply(tr, rev6LastPromptID(t, tr))
-		live = append(live, rev6TurnStarts(rev6WaitEnd(t, ctx, r))...)
-		if want := []string{"turn-grok-sess-1-1", "turn-grok-sess-1-3"}; !reflect.DeepEqual(live, want) {
-			t.Fatalf("live TurnIDs = %v, want %v", live, want)
-		}
-		up := func(u string) rpcMessage {
-			return rpcMessage{Method: "session/update", Params: json.RawMessage(`{"sessionId":"` + gsid + `","update":` + u + `,"_meta":{"isReplay":true}}`)}
-		}
-		tc := func(pid string) rpcMessage {
-			return rpcMessage{Method: "_x.ai/session/update", Params: json.RawMessage(`{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"` + pid + `","stop_reason":"end_turn"},"_meta":{"isReplay":true}}`)}
-		}
-		frames := []rpcMessage{
-			up(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"A"},"_meta":{"promptIndex":0}}`),
-			up(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working"},"_meta":{"promptId":"p-a"}}`),
-			up(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"The user sent a message while you were working: S","_meta":{"displayText":"S"}},"_meta":{"interjection":true}}`),
-			up(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"},"_meta":{"promptId":"p-a"}}`),
-			tc("p-a"),
-			up(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"C"},"_meta":{"promptIndex":1}}`),
-			up(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"c"},"_meta":{"promptId":"p-c"}}`),
-		}
-		hist := coalesceReplayEventsWithRecord(frames, time.Unix(0, 0), gsid, sessionTurnRecord{})
-		if got := rev6TurnStarts(hist); !reflect.DeepEqual(got, live) {
-			t.Fatalf("history TurnIDs %v != live %v", got, live)
-		}
-		if n := countReplayUserTurns(frames); n != 3 {
-			t.Fatalf("replay user-message count = %d, want 3", n)
-		}
-		for _, ev := range hist {
-			if m, ok := ev.(runtime.MessageEvent); ok && m.Role == runtime.RoleUser && m.Interjection && m.Text != "S" {
-				t.Errorf("interjection shown as %q, want the user's words", m.Text)
-			}
-		}
-	})
-}
-
-// Round-6 #9: a queued item's TurnStarted precedes its QueueStarted.
-func TestRev6QueueStartedFollowsTurnStarted(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tr := handshakeEntries(grokInitResp, grokNewResp)
-	r := rev2Open(t, NewGrokAdapter(), tr, "h-r6-l9")
-	defer tr.Detach()
-	qc := func(running, text, entries string) {
-		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","runningPromptId":"` + running + `","runningKind":"prompt","runningText":"` + text + `","entries":[` + entries + `]}}`)
-	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A"}); err != nil {
-		t.Fatal(err)
-	}
-	qc("p-a", "A", ``)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "Q", When: runtime.WhenAfterTurn, ClientMsgID: "c-q"}); err != nil {
-		t.Fatal(err)
-	}
-	qc("p-a", "A", `{"id":"p-q","text":"Q"}`)
-	rev6Reply(tr, 3)
-	qc("p-q", "Q", ``)
-	evs := collectForWindow(r.Events(), 150*time.Millisecond)
-	tsIdx, qsIdx := -1, -1
-	for i, ev := range evs {
-		switch e := ev.(type) {
-		case runtime.TurnStartedEvent:
-			if e.ClientMsgID == "c-q" {
-				tsIdx = i
-			}
-		case runtime.QueueEvent:
-			if e.ClientMsgID == "c-q" && e.State == runtime.QueueStarted {
-				qsIdx = i
-				if e.TurnID == "" {
-					t.Errorf("QueueStarted carries no TurnID")
-				}
-			}
-		}
-	}
-	if tsIdx < 0 || qsIdx < 0 || qsIdx < tsIdx {
-		t.Fatalf("TurnStarted index %d, QueueStarted index %d: want TurnStarted first", tsIdx, qsIdx)
 	}
 }
 
@@ -686,11 +441,12 @@ func TestRev6ResolutionCancel(t *testing.T) {
 // write is a barrier), then reads the session back with ReadHistory over the
 // matching session/load recording, and returns both TurnID lists.
 type rev6RecordedRun struct {
-	t    *testing.T
-	ctx  context.Context
-	host *runtimetest.FakeHost
-	r    runtime.Runner
-	live []string
+	t       *testing.T
+	ctx     context.Context
+	host    *runtimetest.FakeHost
+	r       runtime.Runner
+	live    []string
+	anchors []string // late-bound NativeAnchor of each ended live turn
 }
 
 func rev6StartRecorded(t *testing.T, ctx context.Context, ad *Adapter, liveFixture string) *rev6RecordedRun {
@@ -712,11 +468,14 @@ func (rr *rev6RecordedRun) until(pred func(runtime.Event) bool) []runtime.Event 
 	rr.t.Helper()
 	evs := runtimetest.CollectUntil(rr.t, rr.ctx, rr.r.Events(), pred)
 	rr.live = append(rr.live, rev6TurnStarts(evs)...)
+	rr.anchors = append(rr.anchors, rev6EndAnchors(evs)...)
 	return evs
 }
 
 func (rr *rev6RecordedRun) drain(d time.Duration) {
-	rr.live = append(rr.live, rev6TurnStarts(collectForWindow(rr.r.Events(), d))...)
+	evs := collectForWindow(rr.r.Events(), d)
+	rr.live = append(rr.live, rev6TurnStarts(evs)...)
+	rr.anchors = append(rr.anchors, rev6EndAnchors(evs)...)
 }
 
 func (rr *rev6RecordedRun) untilTurnEnds(n int) {
@@ -733,7 +492,8 @@ func (rr *rev6RecordedRun) send(in runtime.TurnInput) {
 	}
 }
 
-func (rr *rev6RecordedRun) history(ad *Adapter, loadFixture string) []string {
+// history reads the load recording back: TurnIDs, anchors, and the unstable flag.
+func (rr *rev6RecordedRun) history(ad *Adapter, loadFixture string) (ids, anchors []string, unstable bool) {
 	rr.t.Helper()
 	entries, err := runtimetest.LoadRecording("testdata/" + loadFixture)
 	if err != nil {
@@ -744,13 +504,41 @@ func (rr *rev6RecordedRun) history(ad *Adapter, loadFixture string) []string {
 	if err != nil {
 		rr.t.Fatalf("ReadHistory: %v", err)
 	}
-	return rev6TurnStarts(b.Events)
+	for _, ev := range b.Events {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+			ids = append(ids, ts.TurnID)
+			anchors = append(anchors, ts.NativeAnchor)
+		}
+	}
+	return ids, anchors, b.UnstableAnchors
+}
+
+// rev6WantGrokHistory checks a Grok history against the live turns: every live turn's
+// late-bound anchor is a history turn "h:<anchor>", and the history is anchored.
+func rev6WantGrokHistory(t *testing.T, rr *rev6RecordedRun, ids, anchors []string, unstable bool) {
+	t.Helper()
+	if unstable {
+		t.Fatalf("Grok history %v flagged unstable", ids)
+	}
+	if len(rr.anchors) != len(rr.live) {
+		t.Fatalf("live anchors %v for turns %v: want one per turn", rr.anchors, rr.live)
+	}
+	want := make([]string, 0, len(rr.anchors))
+	for _, a := range rr.anchors {
+		if a == "" {
+			t.Fatalf("live turn without a late-bound anchor: %v", rr.anchors)
+		}
+		want = append(want, "h:"+a)
+	}
+	if !reflect.DeepEqual(ids, want) || !reflect.DeepEqual(anchors, rr.anchors) {
+		t.Fatalf("history (%v, anchors %v), want (%v, %v)", ids, anchors, want, rr.anchors)
+	}
 }
 
 // Real agy 1.5.16 / grok 1.0.77 recordings (acp-fix6): a steer/interjection or a
-// background wake, then the session reopened with session/load. Live TurnIDs must equal
-// the TurnIDs ReadHistory derives from the load replay, and load-resume must continue
-// numbering after every user message in the replay.
+// background wake, then the session reopened with session/load. Contract v4: live TurnIDs
+// are random; Grok's live turns late-bind the promptIds that ReadHistory uses as anchors
+// ("h:<promptId>"); Agy's history has no anchors and is positional and unstable.
 func TestRev6RecordedLoadAfterSteerAndWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -776,13 +564,11 @@ func TestRev6RecordedLoadAfterSteerAndWake(t *testing.T) {
 		rr.untilTurnEnds(1)
 		rr.send(runtime.TurnInput{Text: "Reply C_OK"})
 		rr.untilTurnEnds(1)
-		sid := rr.r.Ref().NativeID
-		want := []string{"turn-" + sid + "-1", "turn-" + sid + "-3"}
-		if !reflect.DeepEqual(rr.live, want) {
-			t.Fatalf("live TurnIDs = %v, want %v (the steer takes ordinal 2)", rr.live, want)
-		}
-		if hist := rr.history(ad, "agy/13-steer-load.jsonl"); !reflect.DeepEqual(hist, rr.live) {
-			t.Fatalf("history TurnIDs %v != live %v", hist, rr.live)
+		rev6AssertRandomIDs(t, rr.live, 2)
+		// Agy replays the steer as a user message of its own, so history has three turns.
+		ids, _, unstable := rr.history(ad, "agy/13-steer-load.jsonl")
+		if want := []string{"h:#1", "h:#2", "h:#3"}; !unstable || !reflect.DeepEqual(ids, want) {
+			t.Fatalf("history TurnIDs %v unstable=%v, want %v unstable", ids, unstable, want)
 		}
 	})
 
@@ -797,12 +583,10 @@ func TestRev6RecordedLoadAfterSteerAndWake(t *testing.T) {
 		})
 		rr.send(runtime.TurnInput{Text: "Reply C_OK"})
 		rr.untilTurnEnds(1)
-		sid := rr.r.Ref().NativeID
-		if want := []string{"turn-" + sid + "-1", "turn-" + sid + "-2"}; !reflect.DeepEqual(rr.live, want) {
-			t.Fatalf("live TurnIDs = %v, want %v", rr.live, want)
-		}
-		if hist := rr.history(ad, "agy/14-wake-load.jsonl"); !reflect.DeepEqual(hist, rr.live) {
-			t.Fatalf("history TurnIDs %v != live %v", hist, rr.live)
+		rev6AssertRandomIDs(t, rr.live, 2)
+		ids, _, unstable := rr.history(ad, "agy/14-wake-load.jsonl")
+		if !unstable || len(ids) < 2 || ids[0] != "h:#1" {
+			t.Fatalf("history TurnIDs %v unstable=%v, want positional h:#n and unstable", ids, unstable)
 		}
 	})
 
@@ -817,14 +601,10 @@ func TestRev6RecordedLoadAfterSteerAndWake(t *testing.T) {
 		rr.untilTurnEnds(1)
 		rr.send(runtime.TurnInput{Text: "Reply C_OK"})
 		rr.untilTurnEnds(1)
-		sid := rr.r.Ref().NativeID
-		want := []string{"turn-" + sid + "-1", "turn-" + sid + "-3"}
-		if !reflect.DeepEqual(rr.live, want) {
-			t.Fatalf("live TurnIDs = %v, want %v (the interjection takes ordinal 2)", rr.live, want)
-		}
-		if hist := rr.history(ad, "grok/18-interject-load.jsonl"); !reflect.DeepEqual(hist, rr.live) {
-			t.Fatalf("history TurnIDs %v != live %v", hist, rr.live)
-		}
+		rev6AssertRandomIDs(t, rr.live, 2)
+		// The interjection merges into its turn in history too.
+		ids, anchors, unstable := rr.history(ad, "grok/18-interject-load.jsonl")
+		rev6WantGrokHistory(t, rr, ids, anchors, unstable)
 	})
 
 	t.Run("grok_wake", func(t *testing.T) {
@@ -834,107 +614,13 @@ func TestRev6RecordedLoadAfterSteerAndWake(t *testing.T) {
 		rr.untilTurnEnds(2) // the user turn, then the task-completed- wake turn
 		rr.send(runtime.TurnInput{Text: "Reply C_OK"})
 		rr.untilTurnEnds(1)
-		sid := rr.r.Ref().NativeID
-		if len(rr.live) != 3 || rr.live[0] != "turn-"+sid+"-1" || !strings.HasPrefix(rr.live[1], "turn-task-completed-") || rr.live[2] != "turn-"+sid+"-2" {
-			t.Fatalf("live TurnIDs = %v, want [user 1, wake, user 2]", rr.live)
+		rev6AssertRandomIDs(t, rr.live, 3)
+		if len(rr.anchors) != 3 || !strings.HasPrefix(rr.anchors[1], "task-completed-") {
+			t.Fatalf("live anchors = %v, want [user 1, task-completed- wake, user 2]", rr.anchors)
 		}
-		if hist := rr.history(ad, "grok/19-wake-load.jsonl"); !reflect.DeepEqual(hist, rr.live) {
-			t.Fatalf("history TurnIDs %v != live %v", hist, rr.live)
-		}
+		ids, anchors, unstable := rr.history(ad, "grok/19-wake-load.jsonl")
+		rev6WantGrokHistory(t, rr, ids, anchors, unstable)
 	})
-}
-
-// The load replays of the recordings count every user message (steers and
-// interjections included, wake prompts excluded), so load-resume continues after them.
-func TestRev6RecordedLoadReplayCounts(t *testing.T) {
-	for fixture, want := range map[string]uint64{
-		"agy/13-steer-load.jsonl":      3,
-		"agy/14-wake-load.jsonl":       2,
-		"grok/18-interject-load.jsonl": 3,
-		"grok/19-wake-load.jsonl":      2,
-	} {
-		entries, err := runtimetest.LoadRecording("testdata/" + fixture)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var frames []rpcMessage
-		for _, e := range entries {
-			if e.Dir != "in" {
-				continue
-			}
-			var m rpcMessage
-			if json.Unmarshal([]byte(e.Line), &m) == nil && m.Method != "" && isReplayTranscriptFrame(m, strings.HasPrefix(fixture, "grok/")) {
-				frames = append(frames, m)
-			}
-		}
-		if got := countReplayUserTurns(frames); got != want {
-			t.Errorf("%s: replay user-message count = %d, want %d", fixture, got, want)
-		}
-	}
-}
-
-// Agy's session/load replays no user message for an attachment-only prompt (verified
-// on agy 1.5.16). The live runner records that ordinal as hidden, so ReadHistory and
-// load-resume keep numbering every later message like the live runner did.
-func TestRev6AgyAttachmentOnlyPromptHiddenFromReplay(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tr := handshakeEntries(agyInitResp, agyNewResp)
-	host := runtimetest.NewFakeHost(t)
-	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "h-r6-hidden"}, nil
-	}
-	r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-r6-hidden", Cwd: "/home/me/proj"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tr.Detach()
-	host.SeedBlob(r.Ref().SessionID(), "b1", "image/png", makePNG(64, 64))
-	var live []string
-	for _, in := range []runtime.TurnInput{
-		{Text: "A"},
-		{Attachments: []runtime.Attachment{{Mime: "image/png", BlobID: "b1", Width: 64, Height: 64}}},
-		{Text: "C"},
-	} {
-		if _, err := r.Send(ctx, in); err != nil {
-			t.Fatal(err)
-		}
-		rev6Reply(tr, rev6LastPromptID(t, tr))
-		live = append(live, rev6TurnStarts(rev6WaitEnd(t, ctx, r))...)
-	}
-	rec, _ := loadSessionTurnRecord(host.StateDir(), "agy-sess-1")
-	if rec.Seq != 3 || !reflect.DeepEqual(rec.Hidden, []uint64{2}) {
-		t.Fatalf("record = %+v, want seq 3 hidden [2]", rec)
-	}
-	// What agy replays: A and C only; the image turn's reply follows A's.
-	frames := []rpcMessage{
-		rev6Upd("agy-sess-1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"A"}}`),
-		rev6Upd("agy-sess-1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a"}}`),
-		rev6Upd("agy-sess-1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a red square"}}`),
-		rev6Upd("agy-sess-1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"C"}}`),
-		rev6Upd("agy-sess-1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"c"}}`),
-	}
-	hist := rev6TurnStarts(coalesceReplayEventsWithRecord(frames, time.Unix(0, 0), "agy-sess-1", rec))
-	if want := []string{live[0], live[2]}; !reflect.DeepEqual(hist, want) {
-		t.Fatalf("history TurnIDs %v, want %v (live %v minus the hidden attachment-only turn)", hist, want, live)
-	}
-	g := newReplayGrouper(time.Time{}, rec, false)
-	for _, f := range frames {
-		g.add(f)
-	}
-	if g.userCount() != 3 {
-		t.Fatalf("load-resume count = %d, want 3", g.userCount())
-	}
-	// A trailing hidden message (the last prompt was attachment-only) is counted too.
-	recordSessionTurn(host.StateDir(), "agy-sess-1", 4, false, true)
-	rec, _ = loadSessionTurnRecord(host.StateDir(), "agy-sess-1")
-	g = newReplayGrouper(time.Time{}, rec, false)
-	for _, f := range frames {
-		g.add(f)
-	}
-	if g.userCount() != 4 {
-		t.Fatalf("load-resume count with a trailing hidden message = %d, want 4", g.userCount())
-	}
 }
 
 // rev6AcceptWrite blocks the next session/prompt Write (once armed) and then reports

@@ -16,47 +16,6 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
 
-// Y1: a queued item that Grok already started (pendingNext, FromQueue) while the
-// previous turn's RPC reply is outstanding must receive a terminal QueueEvent on exit.
-func TestRev4ExitDropsPendingNextQueueItem(t *testing.T) {
-	tr := handshakeEntries(grokInitResp, grokNewResp)
-	r := rev2Open(t, NewGrokAdapter(), tr, "h-y1")
-	ctx := context.Background()
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
-		t.Fatal(err)
-	}
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"p-main","runningText":"main"}}`)
-	time.Sleep(20 * time.Millisecond)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "queued-1", When: runtime.WhenAfterTurn, ClientMsgID: "c-q1"}); err != nil {
-		t.Fatal(err)
-	}
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[{"id":"p-q1","text":"queued-1"}],"runningPromptId":"p-main","runningText":"main"}}`)
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"p-main","stop_reason":"end_turn"}}}`)
-	// Grok starts q1 before the RPC 3 reply arrives -> q1 becomes pendingNext.
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"p-q1","runningText":"queued-1"}}`)
-	time.Sleep(20 * time.Millisecond)
-	tr.PushExit(1, "boom")
-
-	var evs []runtime.Event
-	for ev := range r.Events() {
-		evs = append(evs, ev)
-	}
-	var queued, terminal bool
-	for _, ev := range evs {
-		if qe, ok := ev.(runtime.QueueEvent); ok && qe.ClientMsgID == "c-q1" {
-			switch qe.State {
-			case runtime.QueueQueued:
-				queued = true
-			case runtime.QueueDiscarded, runtime.QueueCancelled, runtime.QueueCompleted, runtime.QueueRefused:
-				terminal = true
-			}
-		}
-	}
-	if !queued || !terminal {
-		t.Errorf("c-q1 queued=%v terminal=%v, want both true after exit", queued, terminal)
-	}
-}
-
 // Y2: completedNativePrompts must NOT record ordinary user turns and must stay compact
 // so AdapterState stays well below CheckpointSizeWarnBytes after 300 turns.
 func TestRev4CompletedNativePromptsBloatsCheckpoint(t *testing.T) {
@@ -178,7 +137,7 @@ func TestRev4AgyIdleChunksSplitIntoTrimmedNotices(t *testing.T) {
 	if len(toolCompletes) != 1 || toolCompletes[0].TurnID != "" || toolCompletes[0].Diff == "" || toolCompletes[0].FilePath != "/home/me/proj/a.txt" {
 		t.Errorf("idle tool completes = %+v, want 1 with empty TurnID and preserved diff/path", toolCompletes)
 	}
-	if ok, why := r.CanIdleRelease(); !ok {
+	if ok, why := pendingWork(r); !ok {
 		t.Errorf("CanIdleRelease = false (%s) after idle wake finished, want true", why)
 	}
 }
@@ -207,7 +166,7 @@ func TestRev4GrokLocalInterruptThenTrailingChunkStuck(t *testing.T) {
 	afterEvs := collectForWindow(r.Events(), 200*time.Millisecond)
 	allEvs := append(startedEvs, afterEvs...)
 	s, e := countTurns(allEvs)
-	if ok, why := r.CanIdleRelease(); !ok || s != 1 || e != 1 {
+	if ok, why := pendingWork(r); !ok || s != 1 || e != 1 {
 		t.Errorf("after local interrupt + trailing chunk: starts=%d ends=%d CanIdleRelease=%v (%s)", s, e, ok, why)
 	}
 }
@@ -261,7 +220,7 @@ func TestRev4InterruptNeverUnconfirmed(t *testing.T) {
 }
 
 // Y6: real Grok session/load replay timestamps in params._meta.agentTimestampMs must be parsed,
-// and TurnID / NativeAnchor must use Grok's native promptId.
+// and the history TurnID / NativeAnchor must use Grok's native promptId ("h:<promptId>").
 func TestRev4GrokReplayTimestampsIgnored(t *testing.T) {
 	entries, err := runtimetest.LoadRecording("testdata/grok/11-load-resume.jsonl")
 	if err != nil {
@@ -281,7 +240,7 @@ func TestRev4GrokReplayTimestampsIgnored(t *testing.T) {
 		}
 	}
 	fallback := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	evs := coalesceReplayEventsForSession(frames, fallback, "01a20d41-18f4-7460-9381-4f5f97365f03")
+	evs := coalesceReplayEvents(frames, fallback)
 	if len(evs) == 0 {
 		t.Fatal("expected non-empty replay events")
 	}
@@ -292,7 +251,7 @@ func TestRev4GrokReplayTimestampsIgnored(t *testing.T) {
 			nFallback++
 		}
 		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
-			if ts.NativeAnchor == "11732357-2d36-49fb-a593-9524c05f4646" && ts.TurnID == "turn-01a20d41-18f4-7460-9381-4f5f97365f03-1" {
+			if ts.NativeAnchor == "11732357-2d36-49fb-a593-9524c05f4646" && ts.TurnID == "h:11732357-2d36-49fb-a593-9524c05f4646" {
 				sawPromptAnchor = true
 			}
 		}
@@ -374,9 +333,9 @@ func TestRev4HistoryCursorNotAppendStable(t *testing.T) {
 	a3 := mk(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a3"}}`)
 	now := time.Unix(0, 0)
 
-	first := coalesceReplayEventsForSession([]rpcMessage{u1, a1, t1}, now, "g")
+	first := coalesceReplayEvents([]rpcMessage{u1, a1, t1}, now)
 	cursor := len(first)
-	later := coalesceReplayEventsForSession([]rpcMessage{u1, a1, t1, t1done, a2, u2, a3}, now, "g")
+	later := coalesceReplayEvents([]rpcMessage{u1, a1, t1, t1done, a2, u2, a3}, now)
 	if cursor > len(later) {
 		t.Fatalf("cursor %d > later len %d", cursor, len(later))
 	}
@@ -464,12 +423,13 @@ func TestRev4AttachLosesCatalogs(t *testing.T) {
 }
 
 // Rev4 #8 & #9: Encoded HistoryID skips session/list, multi-page ReadHistory reuses a
-// single Host.Exec via short-lived cache, and Agy live/resumed/history TurnID + NativeAnchor match.
+// single Host.Exec via short-lived cache. Contract v4: live Agy TurnIDs are random; history
+// has no anchors, numbers turns by position and flags them unstable on every page.
 func TestRev4ReadHistoryEncodedCwdAndCachedPaginationAndUnifiedTurnID(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// 1. Live Agy session emits encoded HistoryID and turn-<sessionID>-1 with NativeAnchor="1".
+	// 1. Live Agy session emits encoded HistoryID and a random TurnID with no anchor.
 	tr := handshakeEntries(agyInitResp, agyNewResp)
 	host := runtimetest.NewFakeHost(t)
 	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
@@ -500,8 +460,8 @@ func TestRev4ReadHistoryEncodedCwdAndCachedPaginationAndUnifiedTurnID(t *testing
 	if sid, cwd := decodeHistoryID(boundHistID, ""); sid != "agy-sess-1" || cwd != "/home/me/proj" {
 		t.Fatalf("encoded HistoryID %q decoded to (%q, %q), want (agy-sess-1, /home/me/proj)", boundHistID, sid, cwd)
 	}
-	if liveTurnID != "turn-agy-sess-1-1" || liveAnchor != "" {
-		t.Fatalf("live Agy TurnStarted = (TurnID=%q, Anchor=%q), want (turn-agy-sess-1-1, \"\")", liveTurnID, liveAnchor)
+	if !strings.HasPrefix(liveTurnID, "t_") || liveAnchor != "" {
+		t.Fatalf("live Agy TurnStarted = (TurnID=%q, Anchor=%q), want a random t_ id and no anchor", liveTurnID, liveAnchor)
 	}
 
 	// 2. ReadHistory with boundHistID skips session/list completely (id:2 is session/load!)
@@ -528,16 +488,16 @@ func TestRev4ReadHistoryEncodedCwdAndCachedPaginationAndUnifiedTurnID(t *testing
 		t.Errorf("ReadHistory with encoded cwd HistoryID must skip session/list, writes=%v", stream.WriteLines())
 	}
 	ts0, ok := b1.Events[0].(runtime.TurnStartedEvent)
-	if !ok || ts0.TurnID != liveTurnID || ts0.NativeAnchor != liveAnchor {
-		t.Errorf("history turn 1 = %+v, want TurnID=%q NativeAnchor=%q", b1.Events[0], liveTurnID, liveAnchor)
+	if !ok || ts0.TurnID != "h:#1" || ts0.NativeAnchor != "" || !b1.UnstableAnchors || b1.Reset {
+		t.Errorf("history page 1: turn 1 = %+v unstable=%v reset=%v, want positional h:#1, unstable, no reset", b1.Events[0], b1.UnstableAnchors, b1.Reset)
 	}
 	// Page 2 MUST succeed WITHOUT queueing a second Host.Exec (served from cache).
 	b2, err := ad.ReadHistory(ctx, host, r.Ref(), b1.HistoryID, b1.Cursor)
 	if err != nil {
 		t.Fatalf("ReadHistory page 2 (cached): %v", err)
 	}
-	if len(b2.Events) == 0 {
-		t.Fatalf("expected non-empty cached page 2")
+	if len(b2.Events) == 0 || b2.Reset || !b2.UnstableAnchors {
+		t.Fatalf("cached page 2: %d events reset=%v unstable=%v, want a continuation of the same load", len(b2.Events), b2.Reset, b2.UnstableAnchors)
 	}
 	if host.ExecCount() != 1 {
 		t.Errorf("Host.ExecCount = %d across 2-page ReadHistory, want 1", host.ExecCount())
@@ -572,41 +532,8 @@ func TestRev4GrokNonPrefixAutonomousWakeRace(t *testing.T) {
 			t.Errorf("unexpected ghost QueueEvent during non-prefix wake race: %+v", qe)
 		}
 	}
-	if ok, why := r.CanIdleRelease(); !ok {
+	if ok, why := pendingWork(r); !ok {
 		t.Errorf("CanIdleRelease = false (%s), want true", why)
-	}
-}
-
-// Rev4 #14a: Guard test for early success reply to a queued prompt RPC arriving before
-// the active turn settles (runner.go:2046-2060).
-func TestRev4GuardQueuedRPCEarlySuccess(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tr := handshakeEntries(grokInitResp, grokNewResp)
-	r := rev2Open(t, NewGrokAdapter(), tr, "h-guard-qok")
-	defer tr.Detach()
-
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "main", ClientMsgID: "c1"}); err != nil {
-		t.Fatal(err)
-	}
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"p-main","runningText":"main"}}`)
-	time.Sleep(20 * time.Millisecond)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "q1", When: runtime.WhenAfterTurn, ClientMsgID: "c-q1"}); err != nil {
-		t.Fatal(err)
-	}
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[{"id":"p-q1","text":"q1"}],"runningPromptId":"p-main","runningText":"main"}}`)
-	// Grok transitions runningPromptId to p-q1 -> pendingNext, AND RPC 4 replies OK BEFORE RPC 3!
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","entries":[],"runningPromptId":"p-q1","runningText":"q1"}}`)
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`)
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
-
-	evs := collectForWindow(r.Events(), 200*time.Millisecond)
-	s, e := countTurns(evs)
-	if s != 2 || e != 2 {
-		t.Fatalf("early queued RPC success: starts=%d ends=%d, want 2/2", s, e)
-	}
-	if ok, why := r.CanIdleRelease(); !ok {
-		t.Errorf("CanIdleRelease = false (%s) after early queued RPC success, want true", why)
 	}
 }
 
@@ -650,9 +577,9 @@ func TestRev4GuardCallRPCCheckpointNextRPCID(t *testing.T) {
 	_ = tr.Detach()
 }
 
-// Rev4 #14c & #11: Guard test for Grok SendAfterTurn / SendSteer post-write checkpoints,
-// write-failure rollback checkpoints, and Interrupt write-failure checkpoint after cancel.
-func TestRev4GuardGrokSendAfterTurnAndSteerCheckpoints(t *testing.T) {
+// Rev4 #14c & #11: Guard test for Grok SendSteer post-write checkpoints, write-failure
+// rollback checkpoints, and Interrupt write-failure checkpoint after cancel.
+func TestRev4GuardGrokSteerCheckpoints(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -680,37 +607,31 @@ func TestRev4GuardGrokSendAfterTurnAndSteerCheckpoints(t *testing.T) {
 		t.Errorf("SendSteer checkpoint state unexpected: NextRPCID=%d PendingInterjects=%d", pSteer.NextRPCID, len(pSteer.PendingInterjects))
 	}
 
-	// 2. SendAfterTurn emits a checkpoint recording NextRPCID=6 & PendingQueuedSends.
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "after", When: runtime.WhenAfterTurn, ClientMsgID: "cq1"}); err != nil {
-		t.Fatal(err)
+	// 2. after_turn belongs to RuntimeEnv (contract v4): refused unwritten.
+	tr.ResetWrites()
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "after", When: runtime.TurnWhen("after_turn"), ClientMsgID: "cq1"}); !errors.Is(err, runtime.ErrUnsupported) {
+		t.Fatalf("Send(after_turn) err = %v, want ErrUnsupported", err)
 	}
-	evsQ := collectForWindow(r.Events(), 80*time.Millisecond)
-	stQ, ok := lastCheckpoint(t, evsQ)
-	if !ok {
-		t.Fatal("Grok SendAfterTurn did not emit a CheckpointEvent")
-	}
-	var pQ adapterState
-	_ = json.Unmarshal(stQ.AdapterState, &pQ)
-	if pQ.NextRPCID < 6 || len(pQ.PendingQueuedSends) != 1 {
-		t.Errorf("SendAfterTurn checkpoint state unexpected: NextRPCID=%d PendingQueuedSends=%d", pQ.NextRPCID, len(pQ.PendingQueuedSends))
+	if n := len(tr.Writes()); n != 0 {
+		t.Fatalf("Send(after_turn) wrote %d lines", n)
 	}
 
-	// 3. Failed SendAfterTurn rolls back its registration and emits a checkpoint; its RPC id is
+	// 3. A failed steer rolls back its registration and emits a checkpoint; its RPC id is
 	// consumed, never reused (rev6 #4, pitfall 16), so NextRPCID moves past it.
 	tr.FailNextWrite(errors.New("broken pipe"))
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "fail-q", When: runtime.WhenAfterTurn, ClientMsgID: "cq-fail"}); err == nil {
-		t.Fatal("expected SendAfterTurn write failure")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "fail-s", When: runtime.WhenSteer, ClientMsgID: "cs-fail"}); err == nil {
+		t.Fatal("expected steer write failure")
 	}
 	evsFail := collectForWindow(r.Events(), 80*time.Millisecond)
 	stFail, ok := lastCheckpoint(t, evsFail)
 	if !ok {
-		t.Fatal("failed SendAfterTurn did not emit a rollback CheckpointEvent")
+		t.Fatal("failed steer did not emit a rollback CheckpointEvent")
 	}
 	var pFail adapterState
 	_ = json.Unmarshal(stFail.AdapterState, &pFail)
-	if pFail.NextRPCID != pQ.NextRPCID+1 || len(pFail.PendingQueuedSends) != 1 || pFail.QueuedPromptRPCIDs[pQ.NextRPCID] {
-		t.Errorf("rollback checkpoint: NextRPCID=%d (want %d, failed id not reused) PendingQueuedSends=%d failedIDRegistered=%v",
-			pFail.NextRPCID, pQ.NextRPCID+1, len(pFail.PendingQueuedSends), pFail.QueuedPromptRPCIDs[pQ.NextRPCID])
+	if pFail.NextRPCID != pSteer.NextRPCID+1 || len(pFail.PendingInterjects) != 1 || pFail.IgnoredRPCIDs[pSteer.NextRPCID] {
+		t.Errorf("rollback checkpoint: NextRPCID=%d (want %d, failed id not reused) PendingInterjects=%d failedIDRegistered=%v",
+			pFail.NextRPCID, pSteer.NextRPCID+1, len(pFail.PendingInterjects), pFail.IgnoredRPCIDs[pSteer.NextRPCID])
 	}
 
 	// 4. Interrupt that cancels an interaction and then fails writing session/cancel still emits a checkpoint.
@@ -772,7 +693,7 @@ func TestRev4GrokL9CancelFixturesReplay(t *testing.T) {
 			t.Errorf("QuestionCancel wire payload = %s, want outcome=cancelled", writes)
 		}
 		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
-		if ok, why := r.CanIdleRelease(); !ok {
+		if ok, why := pendingWork(r); !ok {
 			t.Errorf("CanIdleRelease = false (%s) after question cancel replay", why)
 		}
 	})
@@ -802,7 +723,7 @@ func TestRev4GrokL9CancelFixturesReplay(t *testing.T) {
 			t.Errorf("PlanReject wire payload = %s, want outcome=abandoned", writes)
 		}
 		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
-		if ok, why := r.CanIdleRelease(); !ok {
+		if ok, why := pendingWork(r); !ok {
 			t.Errorf("CanIdleRelease = false (%s) after plan abandon replay", why)
 		}
 	})
@@ -810,7 +731,7 @@ func TestRev4GrokL9CancelFixturesReplay(t *testing.T) {
 
 // TestRev4GrokRandomInterleavingInvariants stress-tests Grok's turn/queue/wake/interrupt
 // state machine over 300 fixed-seed randomized interleavings of:
-//   - user Send, queued SendAfterTurn (early ok / late ok / error), SendSteer (ok / error + echo)
+//   - user Send, wakes queued in Grok behind the running prompt, SendSteer (ok / error + echo)
 //   - autonomous wakes (both task-completed-* and non-prefix runningKind="loop")
 //   - _x.ai/queue/changed transitions, agent_message_chunk with _meta.promptId (including trailing chunks)
 //   - _x.ai/session_notification(turn_completed), _x.ai/session/prompt_complete, RPC replies
@@ -818,8 +739,8 @@ func TestRev4GrokL9CancelFixturesReplay(t *testing.T) {
 //
 // Invariants asserted on every iteration:
 //  1. Every TurnStartedEvent pairs 1-to-1 with a TurnEndedEvent (same TurnID, no nesting).
-//  2. Once all RPC replies & wake completions have arrived, CanIdleRelease() is true.
-//  3. Every QueueEvent{State: QueueQueued} and DispositionQueued Send reaches a terminal state.
+//  2. Once all RPC replies & wake completions have arrived, no turn is open or deferred.
+//  3. Every QueueEvent{State: QueueQueued} reaches a terminal state.
 //  4. All TurnIDs within a session are unique.
 func TestRev5GrokRandomInterleavingMoreSeeds(t *testing.T) {
 	for seed := int64(1); seed <= 12; seed++ {
@@ -848,7 +769,6 @@ type simGrokItem struct {
 	text        string
 	runningKind string // real Grok always emits "prompt"
 	clientMsgID string
-	isQueued    bool
 	isWake      bool
 	rpcReplied  bool
 	rpcWillErr  bool
@@ -928,7 +848,6 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		settledPIDs  []string
 		trace        []string
 		simWG        sync.WaitGroup
-		queuedCIDs   = map[string]bool{}
 	)
 	logStep := func(s string) {
 		trace = append(trace, s)
@@ -1090,29 +1009,22 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 			}
 
 		case action == 2:
-			// SendAfterTurn when busy.
+			// A background wake queued behind the running prompt (Grok queues
+			// task-completed-* prompts itself; Bonfire never queues user prompts in the
+			// agent, contract v4).
 			syncReadLoop()
-			promptSeq++
-			text := fmt.Sprintf("queued-%d", promptSeq)
-			cid := fmt.Sprintf("c-q-%d", promptSeq)
-			res, serr := r.Send(ctx, runtime.TurnInput{Text: text, When: runtime.WhenAfterTurn, ClientMsgID: cid})
-			if serr == nil && res.Disposition == runtime.DispositionQueued {
-				queuedCIDs[cid] = true
-				rpcID := nextRPC
-				nextRPC++
+			if running != nil {
+				promptSeq++
 				it := &simGrokItem{
-					rpcID:       rpcID,
-					promptID:    fmt.Sprintf("p-q-%d", promptSeq),
-					text:        text,
+					promptID:    fmt.Sprintf("task-completed-Q%d", promptSeq),
+					text:        fmt.Sprintf("queued-wake-%d", promptSeq),
 					runningKind: "prompt",
-					clientMsgID: cid,
-					isQueued:    true,
+					isWake:      true,
 					inQueue:     true,
-					rpcWillErr:  rng.Intn(4) == 0,
 				}
 				queued = append(queued, it)
 				allItems = append(allItems, it)
-				logStep(fmt.Sprintf("SendAfterTurn(%s rpc=%d err=%v)", it.promptID, rpcID, it.rpcWillErr))
+				logStep(fmt.Sprintf("QueuedWake(%s)", it.promptID))
 				pushQueueChanged()
 				syncReadLoop()
 			}
@@ -1321,7 +1233,10 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 
 	// Wait for readLoop to finish every single frame pushed above via deterministic barrier.
 	syncReadLoop()
-	idleOK, idleWhy := r.CanIdleRelease()
+	var idleState adapterState
+	_ = json.Unmarshal(r.State().AdapterState, &idleState)
+	idleOK := !idleState.InTurn && idleState.PendingNext == nil
+	idleWhy := fmt.Sprintf("in_turn=%v pending_next=%v", idleState.InTurn, idleState.PendingNext)
 
 	_ = tr.Detach()
 	<-evDone
@@ -1370,19 +1285,17 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		}
 	}
 
-	// Assert Invariant 2: CanIdleRelease() == true once all RPCs & wakes settled.
+	// Assert Invariant 2: idle (no turn, nothing deferred) once all RPCs & wakes settled.
+	// (Grok declares IdleRelease=false under contract v4, so CanIdleRelease is always false.)
 	if !idleOK {
-		t.Fatalf("iter %d: CanIdleRelease() = false (%s) after all RPCs & wakes settled\ntrace=%v", iter, idleWhy, trace)
+		t.Fatalf("iter %d: not idle (%s) after all RPCs & wakes settled\ntrace=%v", iter, idleWhy, trace)
 	}
 
 	// Assert Invariant 3 & Rev5 strengthened invariants:
 	// - every QueueQueued item reaches a terminal state;
-	// - every DispositionQueued Send reaches a terminal QueueEvent (by ClientMsgID) or opened a turn;
 	// - no QueueStarted left dangling;
 	// - all TurnIDs are unique.
 	queueState := map[string]runtime.QueueState{}
-	lastByCID := map[string]runtime.QueueState{}
-	turnCIDs := map[string]bool{}
 	seenTID := map[string]bool{}
 	for _, ev := range snapshot {
 		switch e := ev.(type) {
@@ -1392,29 +1305,12 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 				key = e.ClientMsgID
 			}
 			queueState[key] = e.State
-			if e.ClientMsgID != "" {
-				lastByCID[e.ClientMsgID] = e.State
-			}
 		case runtime.TurnStartedEvent:
-			if e.ClientMsgID != "" {
-				turnCIDs[e.ClientMsgID] = true
-			}
 			if seenTID[e.TurnID] {
 				rev2Dump(t, snapshot)
 				t.Fatalf("iter %d: duplicate TurnID %q\ntrace=%v", iter, e.TurnID, trace)
 			}
 			seenTID[e.TurnID] = true
-		}
-	}
-	for cid := range queuedCIDs {
-		st, has := lastByCID[cid]
-		if has && (st == runtime.QueueQueued || st == runtime.QueueStarted) {
-			rev2Dump(t, snapshot)
-			t.Fatalf("iter %d: queued Send %s last QueueEvent state=%s (not terminal)\ntrace=%v", iter, cid, st, trace)
-		}
-		if !has && !turnCIDs[cid] {
-			rev2Dump(t, snapshot)
-			t.Fatalf("iter %d: queued Send %s got no QueueEvent and no TurnStarted\ntrace=%v", iter, cid, trace)
 		}
 	}
 	if rev6FPHook != nil {

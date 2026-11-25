@@ -12,9 +12,12 @@ import (
 // process does not get them back through session/load or session/resume (agy
 // 1.5.16, recorded). Grok's scheduler tasks (/loop): restored on reopen but they
 // only fire while a grok process runs the session (grok 1.0.77, recorded; see
-// handleScheduledTaskCreated). Either way idle release would silently drop or
-// stall the user's scheduled work, so the runner tracks each schedule and
-// CanIdleRelease refuses until it has finished.
+// handleScheduledTaskCreated). Either way releasing the process would silently
+// drop or stall the user's scheduled work. Since runtime contract v4 Grok and Agy
+// declare IdleRelease=false and never release an idle process; the runner still
+// tracks each schedule, to report it as a BgSchedule background task until it has
+// finished (and so Agy output while one is pending is not taken for a prompt's
+// answer, see outputMayAnswerPendingLocked).
 //
 // The rest of this comment is about Agy; Grok tasks end with scheduled_task_deleted.
 //
@@ -33,12 +36,12 @@ import (
 //     it is finished when that turn ends;
 //   - status=failed means nothing is scheduled;
 //   - without a completed status (recurring schedules with no limit, never
-//     cancelled) it never finishes: the process is kept until the session closes.
+//     cancelled) it never finishes: it is shown until the session closes.
 //
 // Wake bursts cannot be attributed to one schedule (two schedules, or a daemon
 // command's completion, also wake the agent while idle), so a burst counts for
 // every pending schedule but never finishes one on its own: the agent's own
-// completed status is required. Miscounting can then only keep a process longer.
+// completed status is required. Miscounting can then only show a schedule longer.
 
 // scheduleSpec is a schedule a flavor recognized in a tool call's input.
 type scheduleSpec struct {

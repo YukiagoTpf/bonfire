@@ -79,7 +79,7 @@ func waitWakeNotice(t *testing.T, ctx context.Context, r runtime.Runner) {
 
 func wantIdleRelease(t *testing.T, r runtime.Runner, want bool, step string) {
 	t.Helper()
-	ok, reason := r.CanIdleRelease()
+	ok, reason := pendingWork(r)
 	if ok != want {
 		t.Fatalf("%s: CanIdleRelease() = %v (%q), want %v", step, ok, reason, want)
 	}
@@ -370,7 +370,7 @@ func TestGrokScheduledTaskBlocksIdleRelease(t *testing.T) {
 	r := rev2Open(t, NewGrokAdapter(), tr, "h-grok-sched")
 	wantIdleReleaseOK := func(step string) {
 		t.Helper()
-		if ok, reason := r.CanIdleRelease(); !ok {
+		if ok, reason := pendingWork(r); !ok {
 			t.Fatalf("%s: CanIdleRelease() = false (%q)", step, reason)
 		}
 	}
@@ -414,7 +414,7 @@ func TestGrokScheduledTaskOtherSessionIgnored(t *testing.T) {
 	r := rev2Open(t, NewGrokAdapter(), tr, "h-grok-sched-child")
 	tr.PushStdoutLine(strings.Replace(grokLoopCreated, `"sessionId":"grok-sess-1"`, `"sessionId":"child-1"`, 1))
 	collectForWindow(r.Events(), 100*time.Millisecond)
-	if ok, reason := r.CanIdleRelease(); !ok {
+	if ok, reason := pendingWork(r); !ok {
 		t.Fatalf("CanIdleRelease() = false (%q) for another session's schedule", reason)
 	}
 }
@@ -430,7 +430,7 @@ func TestGrokScheduledTaskRecorded(t *testing.T) {
 		rr.send(runtime.TurnInput{Text: "/loop 1m say LOOP_TICK"})
 		rr.until(func(ev runtime.Event) bool {
 			te, ok := ev.(runtime.TurnEndedEvent)
-			return ok && strings.Contains(te.TurnID, "subagent-completed-01a20f6c-0675")
+			return ok && strings.Contains(te.NativeAnchor, "subagent-completed-01a20f6c-0675")
 		})
 		rr.drain(100 * time.Millisecond)
 		wantIdleRelease(t, rr.r, false, "between ticks")

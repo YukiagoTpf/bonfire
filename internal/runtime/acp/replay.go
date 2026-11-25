@@ -10,17 +10,13 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
-// Turn numbering shared by live turns, ReadHistory, and session/load resume:
+// History turn identity (runtime contract v4). Live TurnIDs are random
+// (runtime.NewTurnID) and never match history; ReadHistory derives its own:
 //
-//	TurnID = "turn-<sessionID>-<n>", where n is the ordinal of the user message
-//	that opened the turn among all user messages written to the agent (failed
-//	writes are not counted). Mid-turn steers/interjections are user messages too:
-//	they consume a number but open no turn. Agent-generated prompts (Grok
-//	background or scheduled wakes, replayed with syntheticPrompt or a
-//	"task-completed-" promptId) are not user messages: they get "turn-<promptId>".
-//
-// replayGrouper applies that rule to replayed frames. ReadHistory groups with
-// it, and session/load resume counts with it, so the two can never drift.
+//	TurnID = "h:<promptId>" when the replayed turn carries a native promptId
+//	(Grok), with NativeAnchor = promptId; otherwise "h:#<n>", n being the turn's
+//	position in the replay (Agy has no per-turn ids), and the batch sets
+//	HistoryBatch.UnstableAnchors so catch-up reloads the whole transcript.
 
 // replayMsgKind classifies one replayed user message.
 type replayMsgKind uint8
@@ -41,7 +37,6 @@ type replayParsedFrame struct {
 
 type replayTurnGroup struct {
 	isUser      bool
-	userSeq     uint64 // native user-message ordinal of a user turn
 	promptID    string
 	explicitEnd bool
 	endStatus   runtime.TurnStatus
@@ -133,13 +128,14 @@ func replayUserChunkText(env sessionUpdateEnvelope) string {
 	return u.Content.Text
 }
 
-// replayGrouper partitions replayed frames into turns using ONE shared rule.
+// replayGrouper partitions replayed frames into turns.
 //
 // Turn boundaries:
 //   - The first chunk of a user message closes any open turn (explicitEnd=true)
-//     and opens a user turn, unless the message is a steer/interjection (Grok
-//     _meta.interjection, or an ordinal recorded as a steer by the live adapter)
-//     and a turn is open: then it is numbered but merged into that turn.
+//     and opens a user turn, unless the message is a Grok interjection
+//     (_meta.interjection) and a turn is open: then it is merged into that turn.
+//     Agy replays its steers as plain user messages, so in history they open
+//     turns of their own.
 //   - A synthetic prompt closes any open turn and opens an autonomous turn.
 //   - agent_message_chunk / agent_thought_chunk / tool_call / tool_call_update
 //     with no open turn opens an autonomous turn.
@@ -147,57 +143,16 @@ func replayUserChunkText(env sessionUpdateEnvelope) string {
 //   - hook_execution carries the promptId of the next turn when none is open.
 type replayGrouper struct {
 	fallbackNow    time.Time
-	steers         map[uint64]bool
-	hidden         map[uint64]bool
-	keepFrames     bool
 	groups         []replayTurnGroup
 	curIdx         int
 	inUserRun      bool
 	runClass       replayMsgKind // classification of the current user message
 	runKind        replayMsgKind // effective kind (steers merged into a turn)
 	pendingHookPID string
-	userSeq        uint64
 }
 
-// newReplayGrouper builds a grouper. rec is the live adapter's numbering record
-// for the session (zero for sessions Bonfire never drove): its steer ordinals are
-// merged into the running turn, and its hidden ordinals (messages the replay
-// omits) are skipped when numbering the replayed messages.
-func newReplayGrouper(fallbackNow time.Time, rec sessionTurnRecord, keepFrames bool) *replayGrouper {
-	g := &replayGrouper{fallbackNow: fallbackNow, keepFrames: keepFrames, curIdx: -1}
-	toSet := func(list []uint64) map[uint64]bool {
-		if len(list) == 0 {
-			return nil
-		}
-		m := make(map[uint64]bool, len(list))
-		for _, n := range list {
-			m[n] = true
-		}
-		return m
-	}
-	g.steers = toSet(rec.Steers)
-	g.hidden = toSet(rec.Hidden)
-	return g
-}
-
-// nextUserOrdinal numbers the next replayed user message, skipping ordinals of
-// messages the replay is known to omit.
-func (g *replayGrouper) nextUserOrdinal() uint64 {
-	g.userSeq++
-	for g.hidden[g.userSeq] {
-		g.userSeq++
-	}
-	return g.userSeq
-}
-
-// userCount is the last native user-message ordinal: the replayed messages plus
-// hidden ones recorded right after the last of them.
-func (g *replayGrouper) userCount() uint64 {
-	n := g.userSeq
-	for g.hidden[n+1] {
-		n++
-	}
-	return n
+func newReplayGrouper(fallbackNow time.Time) *replayGrouper {
+	return &replayGrouper{fallbackNow: fallbackNow, curIdx: -1}
 }
 
 func (g *replayGrouper) closeCurrent(status runtime.TurnStatus, at time.Time) {
@@ -209,17 +164,17 @@ func (g *replayGrouper) closeCurrent(status runtime.TurnStatus, at time.Time) {
 	g.groups[g.curIdx].endAt = at
 }
 
-func (g *replayGrouper) open(isUser bool, userSeq uint64, promptID string) {
+func (g *replayGrouper) open(isUser bool, promptID string) {
 	if promptID == "" {
 		promptID = g.pendingHookPID
 	}
 	g.pendingHookPID = ""
-	g.groups = append(g.groups, replayTurnGroup{isUser: isUser, userSeq: userSeq, promptID: promptID})
+	g.groups = append(g.groups, replayTurnGroup{isUser: isUser, promptID: promptID})
 	g.curIdx = len(g.groups) - 1
 }
 
 func (g *replayGrouper) appendFrame(pf replayParsedFrame) {
-	if g.keepFrames && g.curIdx >= 0 {
+	if g.curIdx >= 0 {
 		g.groups[g.curIdx].frames = append(g.groups[g.curIdx].frames, pf)
 	}
 }
@@ -236,10 +191,7 @@ func (g *replayGrouper) add(msg rpcMessage) {
 	if json.Unmarshal(env.Update, &hdr) != nil || hdr.SessionUpdate == "" {
 		return
 	}
-	var at time.Time
-	if g.keepFrames {
-		at = extractReplayTimestamp(env, g.fallbackNow)
-	}
+	at := extractReplayTimestamp(env, g.fallbackNow)
 	pid := extractEnvelopePromptID(env)
 
 	if msg.Method != "session/update" {
@@ -282,15 +234,14 @@ func (g *replayGrouper) add(msg rpcMessage) {
 			switch class {
 			case replayMsgSynthetic:
 				g.closeCurrent(runtime.TurnCompleted, at)
-				g.open(false, 0, effPID)
+				g.open(false, effPID)
 			default:
-				g.nextUserOrdinal()
-				if (class == replayMsgSteer || g.steers[g.userSeq]) && g.curIdx >= 0 {
+				if class == replayMsgSteer && g.curIdx >= 0 {
 					kind = replayMsgSteer
 				} else {
 					kind = replayMsgUser
 					g.closeCurrent(runtime.TurnCompleted, at)
-					g.open(true, g.userSeq, effPID)
+					g.open(true, effPID)
 				}
 			}
 			g.inUserRun = true
@@ -310,7 +261,7 @@ func (g *replayGrouper) add(msg rpcMessage) {
 		}
 		g.inUserRun = false
 		if g.curIdx < 0 {
-			g.open(false, 0, pid)
+			g.open(false, pid)
 		} else if pid != "" && g.groups[g.curIdx].promptID == "" {
 			g.groups[g.curIdx].promptID = pid
 		}
@@ -319,75 +270,44 @@ func (g *replayGrouper) add(msg rpcMessage) {
 }
 
 // groupReplayTurns partitions replayed frames into turns (see replayGrouper).
-func groupReplayTurns(frames []rpcMessage, fallbackNow time.Time, rec sessionTurnRecord) []replayTurnGroup {
-	g := newReplayGrouper(fallbackNow, rec, true)
+func groupReplayTurns(frames []rpcMessage, fallbackNow time.Time) []replayTurnGroup {
+	g := newReplayGrouper(fallbackNow)
 	for _, msg := range frames {
 		g.add(msg)
 	}
 	return g.groups
 }
 
-// countReplayUserTurns returns the number of user messages in a replay, i.e.
-// the last native user-message ordinal, using the same rule as groupReplayTurns.
-func countReplayUserTurns(frames []rpcMessage) uint64 {
-	g := newReplayGrouper(time.Time{}, sessionTurnRecord{}, false)
-	for _, msg := range frames {
-		g.add(msg)
-	}
-	return g.userCount()
-}
-
+// coalesceReplayEvents is coalesceReplayHistory without the anchor flag.
 func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.Event {
-	return coalesceReplayEventsForSession(frames, fallbackNow, "")
+	events, _ := coalesceReplayHistory(frames, fallbackNow)
+	return events
 }
 
-func coalesceReplayEventsForSession(frames []rpcMessage, fallbackNow time.Time, sessionID string) []runtime.Event {
-	return coalesceReplayEventsWithRecord(frames, fallbackNow, sessionID, sessionTurnRecord{})
-}
-
-// coalesceReplayEventsWithRecord normalizes replayed frames into canonical
+// coalesceReplayHistory normalizes replayed frames into canonical
 // TurnStarted/Message/Thinking/Tool/TurnEnded events.
 //
-// Turn identity and append stability:
-//   - User turns use TurnID "turn-<sessionID>-<n>" (or "hist-turn-<n>" with no
-//     sessionID), n being the native user-message ordinal (see replayGrouper).
-//     NativeAnchor carries the native promptId when present.
-//   - Autonomous turns (synthetic prompts, or agent output with no user message,
-//     e.g. Grok wakes) use "turn-<promptId>" when the promptId is known.
-//   - Steers/interjections merged into a turn become MessageEvent{Interjection: true}.
-//   - A TurnEndedEvent is emitted ONLY when the turn was closed by a following
-//     user turn or an explicit turn_completed, never for the trailing turn, so
-//     incremental ReadHistory cursors stay append-stable.
-//
-// rec is the live adapter's numbering record for the session (see newReplayGrouper).
-func coalesceReplayEventsWithRecord(frames []rpcMessage, fallbackNow time.Time, sessionID string, rec sessionTurnRecord) []runtime.Event {
-	groups := groupReplayTurns(frames, fallbackNow, rec)
-	var (
-		events      []runtime.Event
-		seq         uint64
-		autoTurnSeq uint64
-	)
+// Turn identity (see the top of this file): "h:<promptId>" with NativeAnchor =
+// promptId, else positional "h:#<n>". unstable reports that at least one turn has
+// no promptId of its own (or repeats one), so positions identify it: the caller
+// sets HistoryBatch.UnstableAnchors. Steers merged into a turn become
+// MessageEvent{Interjection: true}. A TurnEndedEvent is emitted ONLY when the
+// turn was closed by a following user turn or an explicit turn_completed, never
+// for the trailing turn, so incremental ReadHistory cursors stay append-stable.
+func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events []runtime.Event, unstable bool) {
+	groups := groupReplayTurns(frames, fallbackNow)
+	var seq uint64
+	seenPID := make(map[string]bool, len(groups))
 
-	for _, g := range groups {
-		var turnID string
-		nativeAnchor := g.promptID
-		if g.isUser {
-			if sessionID != "" {
-				turnID = fmt.Sprintf("turn-%s-%d", sessionID, g.userSeq)
-			} else {
-				turnID = fmt.Sprintf("hist-turn-%d", g.userSeq)
-			}
+	for gi, g := range groups {
+		var turnID, nativeAnchor string
+		if g.promptID != "" && !seenPID[g.promptID] {
+			seenPID[g.promptID] = true
+			turnID, nativeAnchor = "h:"+g.promptID, g.promptID
 		} else {
-			autoTurnSeq++
-			if g.promptID != "" {
-				turnID = "turn-" + g.promptID
-			} else if sessionID != "" {
-				turnID = fmt.Sprintf("turn-%s-auto-%d", sessionID, autoTurnSeq)
-			} else {
-				turnID = fmt.Sprintf("hist-auto-%d", autoTurnSeq)
-			}
+			turnID = fmt.Sprintf("h:#%d", gi+1)
+			unstable = true
 		}
-
 		nextMeta := func(at time.Time) runtime.EventMeta {
 			if at.IsZero() {
 				at = fallbackNow
@@ -419,7 +339,6 @@ func coalesceReplayEventsWithRecord(frames []rpcMessage, fallbackNow time.Time, 
 			}
 			if trigger != runtime.TriggerUser && trigger != runtime.TriggerContinuation {
 				ev.AgentInitiated = true
-				ev.TriggerMessageID = g.promptID
 				if tid, ok := strings.CutPrefix(g.promptID, "task-completed-"); ok {
 					ev.TriggerTaskID = tid
 				}
@@ -692,5 +611,5 @@ func coalesceReplayEventsWithRecord(frames []rpcMessage, fallbackNow time.Time, 
 			})
 		}
 	}
-	return events
+	return events, unstable
 }

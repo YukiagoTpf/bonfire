@@ -46,16 +46,11 @@ func (f *grokFlavor) StaticCaps() runtime.Caps {
 		ReadNativeHistory:    true, // Host.Exec session/load
 		Fork:                 false,
 		ForkFromTurn:         false,
-		IdleRelease:          true,
+		IdleRelease:          false, // cannot tell whether a scheduled or background task is still pending (contract v4)
 		AppendSystemPrompt:   false, // RuntimeEnv prepends to first user turn (A-ACP-5)
 		Interrupt:            true,
 		Steer:                true, // _x.ai/interject (A-ACP-6)
 		SteerWithAttachments: false,
-		QueueAfterTurn:       true, // second session/prompt mid-turn queues (A-ACP-6)
-		WithdrawQueued:       false,
-		ClearQueue:           false,
-		QueueSendNow:         false,
-		BusyDefault:          runtime.WhenSteer,
 		Images:               true,
 		Files:                true,
 		SlashCommands:        true,
@@ -337,53 +332,6 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 	return &runtime.SendResult{
 		MessageID:   in.ClientMsgID,
 		Disposition: runtime.DispositionSteered,
-	}, nil
-}
-
-func (f *grokFlavor) SendAfterTurn(r *acpRunner, ctx context.Context, in runtime.TurnInput, blocks []any) (*runtime.SendResult, error) {
-	// Sending another session/prompt while busy queues it in Grok (A-ACP-6).
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return nil, runtime.ErrSessionClosed
-	}
-	if !r.inTurn {
-		r.mu.Unlock()
-		return &runtime.SendResult{
-			MessageID:   in.ClientMsgID,
-			Disposition: runtime.DispositionNotThisTurn,
-		}, nil
-	}
-	r.rpcIDSeq++
-	rpcID := r.rpcIDSeq
-	clientID := in.ClientMsgID
-	if clientID == "" {
-		clientID = fmt.Sprintf("q-%d", rpcID)
-	}
-	r.pendingQueuedSends = append(r.pendingQueuedSends, pendingQueuedSend{
-		RPCID:       rpcID,
-		ClientMsgID: clientID,
-		Text:        in.Text,
-	})
-	r.queuedPromptRPCIDs[rpcID] = true
-	r.mu.Unlock()
-
-	raw, err := marshalRequest(rpcID, "session/prompt", map[string]any{
-		"sessionId": r.nativeSessionID(),
-		"prompt":    blocks,
-	})
-	if err != nil {
-		r.rollbackPendingQueuedSend(rpcID)
-		return nil, err
-	}
-	if err := r.tr.Write(ctx, raw); err != nil {
-		r.rollbackPendingQueuedSend(rpcID)
-		return nil, err
-	}
-	r.emitStateCheckpointIfIdleFrame()
-	return &runtime.SendResult{
-		MessageID:   clientID,
-		Disposition: runtime.DispositionQueued,
 	}, nil
 }
 
@@ -730,15 +678,6 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		}
 		if json.Unmarshal(params, &p) == nil && p.Text != "" {
 			clientMsgID := r.popPendingInterjectClientID()
-			// The interjection is now a user message in the transcript: it takes the
-			// next native ordinal (without opening a turn), and the ordinal is recorded
-			// as a steer so ReadHistory merges it into the running turn.
-			var steerSeq uint64
-			if p.SessionID == "" || p.SessionID == r.nativeSessionID() {
-				r.mu.Lock()
-				steerSeq = r.consumeSteerOrdinalLocked()
-				r.mu.Unlock()
-			}
 			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
 				return runtime.MessageEvent{
 					EventMeta:    m,
@@ -748,7 +687,6 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 					Interjection: true,
 				}
 			})
-			r.persistTurnRecord(steerSeq, true, false)
 		}
 		return true
 
@@ -889,6 +827,11 @@ func isAttachmentPlaceholderText(text string) bool {
 	return true
 }
 
+// handleQueueChanged follows Grok's prompt queue (_x.ai/queue/changed): which
+// prompt runs, and which wait. Bonfire never queues prompts in the agent (after-turn
+// delivery belongs to RuntimeEnv, contract v4), so the entries are agent-generated
+// wake prompts, or the user's own prompt when Grok held it behind a wake that was
+// already running; they produce no QueueEvent (QueueEvent reports steers only).
 func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	var p struct {
 		SessionID       string `json:"sessionId"`
@@ -914,11 +857,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		}
 	}
 
-	var (
-		queuedEvents    []runtime.QueueEvent
-		discardedEvents []runtime.QueueEvent
-		startNow        *pendingNextTurn
-	)
+	var startNow *pendingNextTurn
 
 	r.mu.Lock()
 	if r.trackedQueue == nil {
@@ -935,9 +874,8 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	// task-completed- prefix is secondary.
 	ownPromptInEntries := false
 	if v.unbound() {
-		ambiguous := v.promptText == "" && slices.ContainsFunc(r.pendingQueuedSends, func(ps pendingQueuedSend) bool { return ps.Text == "" })
 		for _, e := range p.Entries {
-			if e.ID == "" || ambiguous || !v.promptMatches(e.Text) {
+			if e.ID == "" || !v.promptMatches(e.Text) {
 				continue
 			}
 			if _, already := r.trackedQueue[e.ID]; !already && !r.isRecentlySettledNativePromptLocked(e.ID) {
@@ -956,7 +894,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	// Grok briefly emits the just-submitted normal prompt in `entries` with
 	// runningPromptId=="" (or while a pre-existing autonomous wake is still finishing,
 	// X5) before moving it to runningPromptId. Bind it to the slot holder's promptId
-	// so we never emit a ghost "queued" event for the active turn's own prompt.
+	// so it is never taken for a waiting wake.
 	for _, e := range p.Entries {
 		if e.ID == "" {
 			continue
@@ -971,7 +909,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 			runningIsForeign ||
 			(v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID) ||
 			(r.pendingNext != nil && p.RunningPromptID == r.pendingNext.PromptID)
-		matchesActivePrompt := (len(r.pendingQueuedSends) == 0 && len(p.Entries) == 1) || v.promptMatches(e.Text)
+		matchesActivePrompt := len(p.Entries) == 1 || v.promptMatches(e.Text)
 		if v.busy && v.nativePromptID == "" && preTurnWakeRunning && matchesActivePrompt {
 			v.bindPrompt(e.ID)
 			if runningIsForeign {
@@ -979,28 +917,11 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 			}
 			continue
 		}
-		item := trackedQueueItem{
-			ID:   e.ID,
-			Text: e.Text,
-		}
-		if len(r.pendingQueuedSends) > 0 {
-			ps := r.pendingQueuedSends[0]
-			r.pendingQueuedSends = r.pendingQueuedSends[1:]
-			item.ClientMsgID = ps.ClientMsgID
-			item.RPCID = ps.RPCID
-		}
-		r.trackedQueue[e.ID] = item
-		queuedEvents = append(queuedEvents, runtime.QueueEvent{
-			MessageID:   item.ID,
-			ClientMsgID: item.ClientMsgID,
-			When:        runtime.WhenAfterTurn,
-			State:       runtime.QueueQueued,
-			Text:        item.Text,
-		})
+		r.trackedQueue[e.ID] = trackedQueueItem{ID: e.ID, Text: e.Text}
 	}
 
-	// 2. Detect entries that left `entries` (in id order, so the event stream is
-	// deterministic for a given frame sequence).
+	// 2. Entries that left `entries` (in id order, deterministic for a given frame
+	// sequence): one of them may be the prompt now running.
 	var startedFromQueue *trackedQueueItem
 	leftIDs := make([]string, 0, len(r.trackedQueue))
 	for id := range r.trackedQueue {
@@ -1015,32 +936,16 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		if p.RunningPromptID != "" && id == p.RunningPromptID {
 			cp := item
 			startedFromQueue = &cp
-		} else {
-			discardedEvents = append(discardedEvents, runtime.QueueEvent{
-				MessageID:   item.ID,
-				ClientMsgID: item.ClientMsgID,
-				When:        runtime.WhenAfterTurn,
-				State:       runtime.QueueDiscarded,
-				Text:        item.Text,
-			})
 		}
 	}
 
-	// 3. Handle runningPromptId transitions (queued follow-up or background wake).
+	// 3. Handle runningPromptId transitions (a wake that waited in the queue, or one
+	// that started directly).
 	if p.RunningPromptID != "" {
 		switch {
 		case p.RunningPromptID != v.nativePromptID && r.isRecentlySettledNativePromptLocked(p.RunningPromptID):
 			// Stale queue/changed for a prompt that was already settled (whether currently
 			// idle or in a newer turn, rev5 #2 / R16). Never reopen it as pendingNext.
-			if startedFromQueue != nil {
-				discardedEvents = append(discardedEvents, runtime.QueueEvent{
-					MessageID:   startedFromQueue.ID,
-					ClientMsgID: startedFromQueue.ClientMsgID,
-					When:        runtime.WhenAfterTurn,
-					State:       runtime.QueueDiscarded,
-					Text:        startedFromQueue.Text,
-				})
-			}
 
 		case v.busy && v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID:
 			// Pre-existing wake that was already running when user Send raced it (X5);
@@ -1049,7 +954,8 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		case runningIsForeign && startedFromQueue == nil:
 			// User Send won the race while Grok had already started an autonomous wake (X5 / rev5 #3).
 			// Never bind a foreign autonomous promptId to the user's RPC-backed turn.
-			// Own queued items (startedFromQueue != nil) fall through to default so they become pendingNext.
+			// Wakes that waited in the queue (startedFromQueue != nil) fall through to
+			// default so they become pendingNext.
 			v.ignoreWake(p.RunningPromptID)
 
 		case v.busy && v.nativePromptID == "" && startedFromQueue == nil:
@@ -1062,47 +968,16 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		default:
 			// New prompt started (either while previous turn is still settling, or while idle).
 			if v.busy && r.pendingNext != nil && r.pendingNext.PromptID == p.RunningPromptID {
-				// Already scheduled as pendingNext with its RPCID/FromQueue metadata; keep it intact.
 				break
 			}
-			next := &pendingNextTurn{
-				Trigger:  runtime.TriggerQueuedMessage,
-				PromptID: p.RunningPromptID,
-				Text:     p.RunningText,
-			}
-			if startedFromQueue != nil {
-				next.FromQueue = true
-				next.ClientMsgID = startedFromQueue.ClientMsgID
-				next.RPCID = startedFromQueue.RPCID
-				if next.Text == "" {
-					next.Text = startedFromQueue.Text
-				}
-			} else if strings.HasPrefix(p.RunningPromptID, "task-completed-") {
-				next.Trigger = runtime.TriggerBackgroundWake
-				next.TaskID = strings.TrimPrefix(p.RunningPromptID, "task-completed-")
-			} else if p.RunningKind != "" && p.RunningKind != "prompt" {
-				next.Trigger = runtime.TriggerScheduled
-			} else if len(r.pendingQueuedSends) > 0 && (p.RunningText == "" || matchesRunningPromptText(r.pendingQueuedSends[0].Text, p.RunningText)) {
-				// SendAfterTurn jumped straight to running without appearing in entries (rev5 #12 / R15):
-				// mark FromQueue=true so it still emits QueueStarted/QueueCompleted or QueueDiscarded.
-				ps := r.pendingQueuedSends[0]
-				r.pendingQueuedSends = r.pendingQueuedSends[1:]
-				next.FromQueue = true
-				next.ClientMsgID = ps.ClientMsgID
-				next.RPCID = ps.RPCID
-				if next.Text == "" {
-					next.Text = ps.Text
-				}
-			} else {
-				// Autonomous wake without task-completed- prefix and with runningKind="prompt".
-				next.Trigger = runtime.TriggerScheduled
+			next := grokWakeTurn(p.RunningPromptID, p.RunningText)
+			if next.Text == "" && startedFromQueue != nil {
+				next.Text = startedFromQueue.Text
 			}
 			if v.busy {
 				// The slot holder has not settled yet (or its Send is still in flight);
 				// open the next turn when it settles so TurnEnded precedes TurnStarted.
-				if de := r.deferNextLocked(next); de != nil {
-					discardedEvents = append(discardedEvents, *de)
-				}
+				r.deferNextLocked(next)
 			} else {
 				startNow = next
 			}
@@ -1110,23 +985,24 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	}
 	r.mu.Unlock()
 
-	for _, qe := range queuedEvents {
-		ev := qe
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			ev.EventMeta = m
-			return ev
-		})
-	}
-	for _, de := range discardedEvents {
-		ev := de
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			ev.EventMeta = m
-			return ev
-		})
-	}
 	if startNow != nil {
 		r.startPendingTurn(startNow)
 	}
+}
+
+// grokWakeTurn describes a prompt Grok started on its own: task-completed- and
+// subagent-completed- prompts are background wakes (the suffix names the task);
+// anything else (a scheduler or monitor firing, whatever its runningKind) is a
+// scheduled wake.
+func grokWakeTurn(promptID, text string) *pendingNextTurn {
+	next := &pendingNextTurn{Trigger: runtime.TriggerScheduled, PromptID: promptID, Text: text}
+	for _, prefix := range []string{"task-completed-", "subagent-completed-"} {
+		if id, ok := strings.CutPrefix(promptID, prefix); ok {
+			next.Trigger = runtime.TriggerBackgroundWake
+			next.TaskID = id
+		}
+	}
+	return next
 }
 
 // matchesRunningPromptText reports whether Grok's runningText matches a prompt we sent,
@@ -1150,8 +1026,9 @@ func matchesRunningPromptText(sentText, runningText string) bool {
 // Grok 1.0.77 keeps these on disk and re-announces them when a new process loads
 // or resumes the session (recorded: re-announced, one catch-up fire, then every
 // interval), but they only fire while a grok process runs the session: released,
-// a 1-minute loop stops ticking until someone reopens it. So a scheduled task
-// keeps the process like an Agy schedule does, until scheduled_task_deleted.
+// a 1-minute loop stops ticking until someone reopens it (one reason Grok declares
+// IdleRelease=false). The task is tracked like an Agy schedule, until
+// scheduled_task_deleted.
 // Recorded frame: {sessionId, update:{sessionUpdate:"scheduled_task_created",
 // task_id, prompt, human_schedule:"every 1 minute", next_fire_at}}.
 func (f *grokFlavor) handleScheduledTaskCreated(r *acpRunner, params json.RawMessage) {
@@ -1207,7 +1084,7 @@ func grokToolName(u toolCallPayload) string {
 }
 
 // ObserveSchedulerTool tracks Grok's scheduler tools from the tool calls as well as
-// from the scheduled_task_* notifications, so a schedule keeps the process even if
+// from the scheduled_task_* notifications, so a schedule is tracked even if
 // a notification is missed. Recorded (grok 1.0.77):
 //   - scheduler_create: tool_call {title "scheduler_create", rawInput {interval,
 //     prompt, fire_immediately}}, then (before it completes) scheduled_task_created,
@@ -1216,7 +1093,7 @@ func grokToolName(u toolCallPayload) string {
 //   - scheduler_delete: rawInput {task_id}; completed {rawOutput {type
 //     "SchedulerDelete", success}}, after scheduled_task_deleted.
 //
-// A scheduler_create whose task cannot be identified keeps the process (pitfall 18).
+// A scheduler_create whose task cannot be identified stays tracked (pitfall 18).
 func (f *grokFlavor) ObserveSchedulerTool(r *acpRunner, u toolCallPayload) bool {
 	r.mu.Lock()
 	st, tracked := r.schedules[u.ToolCallID]

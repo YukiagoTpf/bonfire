@@ -59,6 +59,7 @@ func TestRealAgents(t *testing.T) {
 // realTurn is what one real turn produced on Runner.Events().
 type realTurn struct {
 	turnIDs []string // every TurnStartedEvent seen while waiting (normally one)
+	anchor  string   // NativeAnchor late-bound on the TurnEndedEvent
 	reply   string
 	status  runtime.TurnStatus
 }
@@ -138,6 +139,7 @@ func runRealTurn(t *testing.T, ctx context.Context, r runtime.Runner, in runtime
 					t.Fatalf("turn %q ended %q err=%+v", in.ClientMsgID, e.Status, e.Error)
 				}
 				out.status = e.Status
+				out.anchor = e.NativeAnchor
 			}
 		}
 	}
@@ -151,22 +153,37 @@ func runRealTurn(t *testing.T, ctx context.Context, r runtime.Runner, in runtime
 	return out
 }
 
-func realHistoryTurnIDs(t *testing.T, ctx context.Context, ad *Adapter, host runtime.Host, ref runtime.SessionRef, historyID string) []string {
+// realHistory reads a session's whole history: its TurnIDs, their native anchors, and
+// whether the batch says the anchors are positional.
+type realHistory struct {
+	turnIDs  []string
+	anchors  []string
+	unstable bool
+}
+
+func readRealHistory(t *testing.T, ctx context.Context, ad *Adapter, host runtime.Host, ref runtime.SessionRef, historyID string) realHistory {
 	t.Helper()
-	var ids []string
+	var h realHistory
 	cursor := ""
 	for {
 		b, err := ad.ReadHistory(ctx, host, ref, historyID, cursor)
 		if err != nil {
 			t.Fatalf("ReadHistory: %v", err)
 		}
+		if b.Reset {
+			h = realHistory{}
+		}
+		h.unstable = b.UnstableAnchors
 		for _, ev := range b.Events {
 			if ts, ok := ev.(runtime.TurnStartedEvent); ok {
-				ids = append(ids, ts.TurnID)
+				h.turnIDs = append(h.turnIDs, ts.TurnID)
+				if ts.NativeAnchor != "" {
+					h.anchors = append(h.anchors, ts.NativeAnchor)
+				}
 			}
 		}
-		if len(b.Events) == 0 || b.Cursor == cursor {
-			return ids
+		if len(b.Events) < maxHistoryBatchEvents {
+			return h
 		}
 		cursor = b.Cursor
 		historyID = b.HistoryID
@@ -175,8 +192,9 @@ func realHistoryTurnIDs(t *testing.T, ctx context.Context, ad *Adapter, host run
 
 // runRealSmoke drives one real agent through: two text turns, an attachment-only
 // turn, a turn with one mid-turn steer/interjection, then a resumed session with one
-// more turn. Live TurnIDs and the TurnIDs ReadHistory reads back must match exactly,
-// both before and after resuming.
+// more turn. Contract v4: live TurnIDs are random and unique across the resume; history
+// derives its own ("h:<promptId>" with the anchor for Grok, whose live turns late-bind
+// the same anchor; positional with UnstableAnchors for Agy).
 func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, opts runtime.SessionOptions) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -231,8 +249,8 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 	t.Logf("[%s] Open OK: ref=%s caps.Images=%v caps.Steer=%v", ad.Kind(), ref.SessionID(), r.Caps().Images, r.Caps().Steer)
 
 	var (
-		live       []string
-		unreplayed = map[string]bool{} // turns the agent's own replay cannot show
+		live        []string
+		liveAnchors []string
 	)
 	record := func(name string, tr realTurn) {
 		t.Helper()
@@ -240,19 +258,40 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 			t.Fatalf("[%s] %s: no TurnStartedEvent", ad.Kind(), name)
 		}
 		live = append(live, tr.turnIDs...)
-		t.Logf("[%s] %s: turnIDs=%v reply=%q", ad.Kind(), name, tr.turnIDs, tr.reply)
+		if tr.anchor != "" {
+			liveAnchors = append(liveAnchors, tr.anchor)
+		}
+		t.Logf("[%s] %s: turnIDs=%v anchor=%q reply=%q", ad.Kind(), name, tr.turnIDs, tr.anchor, tr.reply)
 	}
-	// wantHistory is the live TurnIDs ReadHistory can read back: all of them, except that
-	// agy's session/load replays no user message for an attachment-only prompt (its reply
-	// folds into the previous turn), so that one turn cannot appear in agy's history.
-	wantHistory := func() []string {
-		out := make([]string, 0, len(live))
-		for _, id := range live {
-			if !unreplayed[id] {
-				out = append(out, id)
+	checkHistory := func(phase string) {
+		t.Helper()
+		h := readRealHistory(t, ctx, ad, host, ref, historyID)
+		t.Logf("[%s] %s ReadHistory TurnIDs = %v unstable=%v (live %v)", ad.Kind(), phase, h.turnIDs, h.unstable, live)
+		if len(h.turnIDs) == 0 {
+			t.Fatalf("[%s] %s: ReadHistory has no turns", ad.Kind(), phase)
+		}
+		seen := map[string]bool{}
+		for _, id := range h.turnIDs {
+			if !strings.HasPrefix(id, "h:") || seen[id] {
+				t.Fatalf("[%s] %s: history TurnIDs %v: want unique h: ids", ad.Kind(), phase, h.turnIDs)
+			}
+			seen[id] = true
+		}
+		switch ad.Kind() {
+		case runtime.KindGrok:
+			if h.unstable {
+				t.Fatalf("[%s] %s: Grok history has positional turns: %v", ad.Kind(), phase, h.turnIDs)
+			}
+			for _, a := range liveAnchors {
+				if !slices.Contains(h.anchors, a) {
+					t.Fatalf("[%s] %s: live anchor %q missing from history anchors %v", ad.Kind(), phase, a, h.anchors)
+				}
+			}
+		case runtime.KindAgy:
+			if !h.unstable {
+				t.Fatalf("[%s] %s: Agy history must set UnstableAnchors", ad.Kind(), phase)
 			}
 		}
-		return out
 	}
 
 	// 3. Two plain text turns.
@@ -264,9 +303,7 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 
 	// 3b. While the live session is STILL OPEN inside its holder, ReadHistory runs in a
 	// separate Host.Exec process (rev4 #8); the next turn proves the holder is unharmed.
-	if got := realHistoryTurnIDs(t, ctx, ad, host, ref, historyID); !slices.Equal(got, wantHistory()) {
-		t.Fatalf("[%s] live-holder ReadHistory TurnIDs = %v, want %v", ad.Kind(), got, wantHistory())
-	}
+	checkHistory("live-holder")
 	record("turn 2", runRealTurn(t, ctx, r, runtime.TurnInput{ClientMsgID: "smoke-2", Text: "Reply with only: ok2"}, nil))
 
 	// 4. An attachment-only turn (an image and no text).
@@ -277,11 +314,6 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 		Attachments: []runtime.Attachment{{BlobID: "img-1", Name: "red.png", Mime: "image/png", Width: 64, Height: 64}},
 	}, nil)
 	record("attachment-only turn", imgTurn)
-	if ad.flavor.ReplayDropsAttachmentOnly() {
-		for _, id := range imgTurn.turnIDs {
-			unreplayed[id] = true
-		}
-	}
 
 	// 5. A turn with one mid-turn steer (Agy: second session/prompt; Grok: _x.ai/interject).
 	record("steered turn", runRealTurn(t, ctx, r, runtime.TurnInput{
@@ -295,13 +327,9 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 	for range r.Events() {
 	}
 
-	if got := realHistoryTurnIDs(t, ctx, ad, host, ref, historyID); !slices.Equal(got, wantHistory()) {
-		t.Fatalf("[%s] post-close ReadHistory TurnIDs = %v, want %v (live %v)", ad.Kind(), got, wantHistory(), live)
-	}
-	t.Logf("[%s] post-close ReadHistory TurnIDs = %v (live %v)", ad.Kind(), wantHistory(), live)
+	checkHistory("post-close")
 
-	// 6. Resume in a fresh process and run one more turn; numbering continues after
-	// every user message (the steer included) and still matches ReadHistory.
+	// 6. Resume in a fresh process and run one more turn: its TurnID is new.
 	r2, err := ad.Open(ctx, host, runtime.OpenReq{
 		SessionKey:     "real-smoke-resume-" + string(ad.Kind()),
 		Launcher:       launcher,
@@ -319,23 +347,26 @@ func runRealSmoke(t *testing.T, ad *Adapter, launcher runtime.LauncherConfig, op
 	}()
 	resumed := runRealTurn(t, ctx, r2, runtime.TurnInput{ClientMsgID: "smoke-resumed", Text: "Reply with only: ok5"}, nil)
 	record("resumed turn", resumed)
-	// Five user messages were written before (four turns plus the steer).
-	if want := fmt.Sprintf("turn-%s-6", ref.NativeID); len(resumed.turnIDs) != 1 || resumed.turnIDs[0] != want {
-		t.Fatalf("[%s] resumed turn TurnIDs = %v, want [%s]", ad.Kind(), resumed.turnIDs, want)
-	}
 	closeCtx2, closeCancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = r2.Close(closeCtx2, false)
 	closeCancel2()
 	for range r2.Events() {
 	}
 
-	if got := realHistoryTurnIDs(t, ctx, ad, host, ref, historyID); !slices.Equal(got, wantHistory()) {
-		t.Fatalf("[%s] post-resume ReadHistory TurnIDs = %v, want %v (live %v)", ad.Kind(), got, wantHistory(), live)
-	}
+	checkHistory("post-resume")
 	if n := len(live); n != 5 {
 		t.Fatalf("[%s] live turns = %v, want 5 (two text, attachment-only, steered, resumed)", ad.Kind(), live)
 	}
-	t.Logf("[%s] resumed ReadHistory TurnIDs = %v (live %v)", ad.Kind(), wantHistory(), live)
+	seenLive := map[string]bool{}
+	for _, id := range live {
+		if !strings.HasPrefix(id, "t_") || seenLive[id] {
+			t.Fatalf("[%s] live TurnIDs %v: want unique runtime.NewTurnID ids", ad.Kind(), live)
+		}
+		seenLive[id] = true
+	}
+	if ad.Kind() == runtime.KindGrok && len(liveAnchors) != len(live) {
+		t.Fatalf("[%s] live late-bound anchors %v for turns %v: want one per turn", ad.Kind(), liveAnchors, live)
+	}
 }
 
 // realTestHost is a minimal test-only runtime.Host backed by os/exec for BONFIRE_REAL_AGENTS.

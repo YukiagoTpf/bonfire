@@ -13,20 +13,34 @@ import (
 
 var rev6FPHook func(iter int, fp string, trace []string)
 
+// rev6Fingerprint renders the events that matter for determinism. Live TurnIDs are
+// random (contract v4), so each is replaced by the order in which it first appears.
 func rev6Fingerprint(evs []runtime.Event) string {
 	var b strings.Builder
+	names := map[string]string{}
+	tid := func(id string) string {
+		if id == "" {
+			return ""
+		}
+		n, ok := names[id]
+		if !ok {
+			n = fmt.Sprintf("T%d", len(names)+1)
+			names[id] = n
+		}
+		return n
+	}
 	for _, ev := range evs {
 		switch e := ev.(type) {
 		case runtime.TurnStartedEvent:
-			fmt.Fprintf(&b, "TS(%s,%s,%s);", e.TurnID, e.Trigger, e.ClientMsgID)
+			fmt.Fprintf(&b, "TS(%s,%s,%s,%s);", tid(e.TurnID), e.Trigger, e.ClientMsgID, e.NativeAnchor)
 		case runtime.TurnEndedEvent:
-			fmt.Fprintf(&b, "TE(%s,%s);", e.TurnID, e.Status)
+			fmt.Fprintf(&b, "TE(%s,%s,%s);", tid(e.TurnID), e.Status, e.NativeAnchor)
 		case runtime.QueueEvent:
 			fmt.Fprintf(&b, "Q(%s,%s,%s);", e.MessageID, e.ClientMsgID, e.State)
 		case runtime.MessageEvent:
-			fmt.Fprintf(&b, "M(%s,%s,%q);", e.TurnID, e.Role, e.Text)
+			fmt.Fprintf(&b, "M(%s,%s,%q);", tid(e.TurnID), e.Role, e.Text)
 		case runtime.NoticeEvent:
-			fmt.Fprintf(&b, "N(%s,%s);", e.TurnID, e.NoticeKind)
+			fmt.Fprintf(&b, "N(%s,%s);", tid(e.TurnID), e.NoticeKind)
 		}
 	}
 	return b.String()

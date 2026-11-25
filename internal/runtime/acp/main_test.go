@@ -7,13 +7,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
 
-// TestMain turns store fsync off for the package tests: every committed user
-// turn writes the numbering record, and F_FULLFSYNC on macOS made the
-// random-interleaving tests several times slower. TestStoreWritesAreSynced
-// covers durability with the real sync.
+// TestMain turns store fsync off for the package tests: F_FULLFSYNC on macOS made
+// the many Open calls of the package tests slow. TestStoreWritesAreSynced covers
+// durability with the real sync.
 func TestMain(m *testing.M) {
 	productionStoreSync = storeSync.Load()
 	noSync := func(*os.File) error { return nil }
@@ -47,8 +47,8 @@ func TestFixturesSanitized(t *testing.T) {
 	runtimetest.CheckFixturesSanitized(t, "testdata")
 }
 
-// The numbering record (and the catalog) must reach stable storage: the temp
-// file is synced before the rename, and the directory after it.
+// The catalog must reach stable storage: the temp file is synced before the
+// rename, and the directory after it.
 func TestStoreWritesAreSynced(t *testing.T) {
 	var (
 		mu     sync.Mutex
@@ -64,12 +64,12 @@ func TestStoreWritesAreSynced(t *testing.T) {
 	t.Cleanup(func() { storeSync.Store(prev) })
 
 	dir := t.TempDir()
-	recordSessionTurn(dir, "s-sync", 3, true, false)
-	if rec, ok := loadSessionTurnRecord(dir, "s-sync"); !ok || rec.Seq != 3 {
-		t.Fatalf("record = %+v (ok=%v), want seq 3", rec, ok)
+	saveSessionCatalog(dir, "h-sync", sessionCatalog{Commands: []runtime.Command{{Name: "c"}}})
+	if cat, ok := loadSessionCatalog(dir, "h-sync"); !ok || len(cat.Commands) != 1 {
+		t.Fatalf("catalog = %+v (ok=%v), want one command", cat, ok)
 	}
 
-	seqDir := filepath.Join(dir, turnSeqDirName)
+	seqDir := filepath.Join(dir, catalogDirName)
 	var tmpSynced, dirSynced bool
 	mu.Lock()
 	for _, name := range synced {
@@ -84,5 +84,33 @@ func TestStoreWritesAreSynced(t *testing.T) {
 	mu.Unlock()
 	if !tmpSynced || !dirSynced {
 		t.Fatalf("synced %v; want the temp file and %s", got, seqDir)
+	}
+}
+
+// pendingWork is the tracked-work gate behind CanIdleRelease. Grok and Agy declare
+// IdleRelease=false (contract v4), so tests that check what the runner tracks (turns,
+// cards, schedules, background tasks) ask this instead.
+func pendingWork(r runtime.Runner) (bool, string) {
+	return r.(*acpRunner).pendingWork()
+}
+
+// Contract v4: Grok and Agy never release an idle process; the generic flavor may.
+func TestIdleReleaseDeclaredOffForGrokAndAgy(t *testing.T) {
+	for _, tc := range []struct {
+		ad   *Adapter
+		want bool
+	}{{NewAgyAdapter(), false}, {NewGrokAdapter(), false}, {NewGenericAdapter("acp"), true}} {
+		if got := tc.ad.Caps().IdleRelease; got != tc.want {
+			t.Errorf("%s: Caps().IdleRelease = %v, want %v", tc.ad.Kind(), got, tc.want)
+		}
+	}
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	r := rev2Open(t, NewGrokAdapter(), tr, "h-idle-off")
+	defer tr.Detach()
+	if ok, why := r.CanIdleRelease(); ok || !strings.Contains(why, "unsupported") {
+		t.Errorf("idle Grok runner: CanIdleRelease() = (%v, %q), want false/unsupported", ok, why)
+	}
+	if ok, why := pendingWork(r); !ok {
+		t.Errorf("idle Grok runner tracks work: %q", why)
 	}
 }

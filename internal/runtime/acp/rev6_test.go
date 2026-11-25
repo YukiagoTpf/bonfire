@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -152,8 +153,8 @@ func TestZZRev6CheckpointDuringPendingSendWriteFails(t *testing.T) {
 	}
 }
 
-// N1b: same window, write succeeds: a CheckpointEvent tagged with the new TurnID (and
-// InTurn=true, NativeTurnSeq still old) is emitted BEFORE that turn's TurnStartedEvent.
+// N1b: same window, write succeeds: no CheckpointEvent tagged with the new TurnID (and
+// InTurn=true) may be emitted BEFORE that turn's TurnStartedEvent.
 func TestZZRev6CheckpointBeforeTurnStarted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -186,17 +187,15 @@ func TestZZRev6CheckpointBeforeTurnStarted(t *testing.T) {
 			if e.TurnID != "" && !started[e.TurnID] {
 				var p adapterState
 				_ = json.Unmarshal(e.State.AdapterState, &p)
-				t.Errorf("CheckpointEvent seq=%d TurnID=%q precedes its TurnStartedEvent (InTurn=%v NativeTurnSeq=%d)", e.Seq, e.TurnID, p.InTurn, p.NativeTurnSeq)
+				t.Errorf("CheckpointEvent seq=%d TurnID=%q precedes its TurnStartedEvent (InTurn=%v)", e.Seq, e.TurnID, p.InTurn)
 			}
 		}
 	}
 }
 
-// N2: a queued item promoted by Grok while Send's write is pending becomes r.pendingNext;
-// the write-failure rollback clears inTurn but never starts or discards pendingNext, so the
-// queued message has no TurnStarted, its QueueQueued never reaches a terminal state, and the
-// stale pendingNext resurfaces later. (Before 39072ca the failure path went through settleTurn,
-// which handed off to pendingNext.)
+// N2: a wake queued in Grok and promoted while Send's write is pending becomes
+// r.pendingNext; the write-failure rollback must start it (no orphaned pendingNext that
+// resurfaces later, and the wake gets its TurnStarted).
 func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -213,7 +212,7 @@ func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 		base.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"` + pid + `","stop_reason":"end_turn"}}}`)
 		base.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/prompt_complete","params":{"sessionId":"` + gsid + `","promptId":"` + pid + `","stopReason":"end_turn"}}`)
 	}
-	// Turn A (rpc 3) running; SendAfterTurn Q (rpc 4) tracked in Grok's queue.
+	// Turn A (rpc 3) running; a background wake Q waits in Grok's queue.
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -221,11 +220,7 @@ func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 	qc("p-a", "A", ``)
 	evs = append(evs, runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })...)
 	time.Sleep(30 * time.Millisecond)
-	res, err := r.Send(ctx, runtime.TurnInput{Text: "Q", When: runtime.WhenAfterTurn, ClientMsgID: "c-q"})
-	if err != nil || res.Disposition != runtime.DispositionQueued {
-		t.Fatalf("SendAfterTurn: %+v %v", res, err)
-	}
-	qc("p-a", "A", `{"id":"p-q","text":"Q"}`)
+	qc("p-a", "A", `{"id":"task-completed-Q","text":"Q"}`)
 	// A settles by its RPC reply before Grok announces Q as running.
 	end("p-a")
 	base.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
@@ -240,7 +235,7 @@ func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 		sendErr <- err
 	}()
 	<-tr.entered
-	qc("p-q", "Q", ``)
+	qc("task-completed-Q", "Q", ``)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		r.mu.Lock()
@@ -259,121 +254,30 @@ func TestZZRev6WriteFailureOrphansPendingNext(t *testing.T) {
 		t.Fatal("expected write failure")
 	}
 	// Grok runs and finishes Q.
-	end("p-q")
-	base.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`)
+	end("task-completed-Q")
 	evs = append(evs, collectForWindow(r.Events(), 200*time.Millisecond)...)
 
 	r.mu.Lock()
 	stale := r.pendingNext
 	r.mu.Unlock()
-	var qStates []runtime.QueueState
 	qTurn := false
 	for _, ev := range evs {
-		switch e := ev.(type) {
-		case runtime.QueueEvent:
-			if e.ClientMsgID == "c-q" {
-				qStates = append(qStates, e.State)
-			}
-		case runtime.TurnStartedEvent:
-			if e.ClientMsgID == "c-q" {
-				qTurn = true
-			}
+		if e, ok := ev.(runtime.TurnStartedEvent); ok && e.TriggerTaskID == "Q" {
+			qTurn = true
 		}
 	}
-	t.Logf("Q queue states=%v turnStarted=%v stalePendingNext=%+v", qStates, qTurn, stale)
+	t.Logf("Q turnStarted=%v stalePendingNext=%+v", qTurn, stale)
 	if stale != nil {
 		t.Errorf("pendingNext %q orphaned after the failed write; it will be replayed after the next unrelated turn", stale.PromptID)
 	}
 	if !qTurn {
-		t.Errorf("queued message Q ran in Grok but never got a TurnStarted")
-	}
-	if len(qStates) == 0 || qStates[len(qStates)-1] == runtime.QueueQueued || qStates[len(qStates)-1] == runtime.QueueStarted {
-		t.Errorf("queued message Q lifecycle not terminal: %v", qStates)
+		t.Errorf("queued wake Q ran in Grok but never got a TurnStarted")
 	}
 }
 
-// N3: Send grabs the slot between handleQueueChanged deciding startNow (runner idle) and
-// startPendingTurn running; startPendingTurnEmitLocked(fromSettle=false) sees inTurn and
-// silently drops the queued item (no QueueStarted/Discarded, no TurnStarted, not kept as
-// pendingNext). The window is widened deterministically by a full events channel.
-func TestZZRev6StartPendingTurnDropsQueuedItemOnRace(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tr := handshakeEntries(grokInitResp, grokNewResp)
-	r0 := rev2Open(t, NewGrokAdapter(), tr, "h-z6-n3")
-	r := r0.(*acpRunner)
-	defer tr.Detach()
-	qc := func(running, runningText, entries string) {
-		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + gsid + `","runningPromptId":"` + running + `","runningKind":"prompt","runningText":"` + runningText + `","entries":[` + entries + `]}}`)
-	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
-		t.Fatal(err)
-	}
-	qc("", "", `{"id":"p-a","text":"A"}`)
-	qc("p-a", "A", ``)
-	time.Sleep(30 * time.Millisecond)
-	for _, q := range []string{"Q1", "Q2"} {
-		res, err := r.Send(ctx, runtime.TurnInput{Text: q, When: runtime.WhenAfterTurn, ClientMsgID: "c-" + q})
-		if err != nil || res.Disposition != runtime.DispositionQueued {
-			t.Fatalf("SendAfterTurn %s: %+v %v", q, res, err)
-		}
-	}
-	qc("p-a", "A", `{"id":"p-q1","text":"Q1"},{"id":"p-q2","text":"Q2"}`)
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
-	var evs []runtime.Event
-	evs = append(evs, runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })...)
-	evs = append(evs, collectForWindow(r.Events(), 50*time.Millisecond)...)
-
-	// Stop consuming: fill the channel so readLoop blocks on the discarded event for Q2,
-	// after it has already decided to start Q1 (runner idle).
-	r.emitMu.Lock()
-	for len(r.events) < cap(r.events) {
-		r.events <- runtime.NoticeEvent{NoticeKind: "warning", Text: "pad"}
-	}
-	r.emitMu.Unlock()
-	qc("p-q1", "Q1", ``) // Q2 vanished (discarded), Q1 started from queue
-	time.Sleep(30 * time.Millisecond)
-	go func() { _, _ = r.Send(ctx, runtime.TurnInput{Text: "B", ClientMsgID: "c-b"}) }()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		r.mu.Lock()
-		grabbed := r.inTurn && r.activePromptText == "B"
-		r.mu.Unlock()
-		if grabbed {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Send B never reserved the slot")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
-	r.mu.Lock()
-	pn := r.pendingNext
-	r.mu.Unlock()
-	var q1 []runtime.QueueState
-	q1Turn := false
-	for _, ev := range evs {
-		switch e := ev.(type) {
-		case runtime.QueueEvent:
-			if e.ClientMsgID == "c-Q1" {
-				q1 = append(q1, e.State)
-			}
-		case runtime.TurnStartedEvent:
-			if e.ClientMsgID == "c-Q1" {
-				q1Turn = true
-			}
-		}
-	}
-	t.Logf("Q1 states=%v turn=%v pendingNext=%+v", q1, q1Turn, pn)
-	if !q1Turn && (pn == nil || pn.PromptID != "p-q1") && (len(q1) == 0 || q1[len(q1)-1] == runtime.QueueQueued) {
-		t.Errorf("queued Q1 (started by Grok) was dropped: no TurnStarted, not kept as pendingNext, queue state %v", q1)
-	}
-}
-
-func rev6HistIDs(frames []rpcMessage, sid string) []string {
+func rev6HistIDs(frames []rpcMessage) []string {
 	var ids []string
-	for _, ev := range coalesceReplayEventsForSession(frames, time.Unix(0, 0), sid) {
+	for _, ev := range coalesceReplayEvents(frames, time.Unix(0, 0)) {
 		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
 			ids = append(ids, ts.TurnID)
 		}
@@ -385,90 +289,10 @@ func rev6Upd(sid, upd string) rpcMessage {
 	return rpcMessage{Method: "session/update", Params: json.RawMessage(`{"sessionId":"` + sid + `","update":` + upd + `}`)}
 }
 
-// N4: an attachment-only prompt (image, no text) is a user message written to the agent and
-// gets turn-<sid>-1 live, but history skips user_message_chunk with empty text, so it becomes
-// an autonomous turn and every later user turn shifts by one. countReplayUserTurns (used on
-// session/load resume) counts it, so it also disagrees with history.
-func TestZZRev6ImageOnlyPromptShiftsHistoryTurnIDs(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tr := handshakeEntries(agyInitResp, agyNewResp)
-	host := runtimetest.NewFakeHost(t)
-	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "h-z6-n4"}, nil
-	}
-	r, err := NewAgyAdapter().Open(ctx, host, runtime.OpenReq{SessionKey: "s-z6-n4", Cwd: "/home/me/proj"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tr.Detach()
-	host.SeedBlob(r.Ref().SessionID(), "b1", "image/png", makePNG(64, 64))
-	var live []string
-	grab := func(evs []runtime.Event) {
-		for _, ev := range evs {
-			if ts, ok := ev.(runtime.TurnStartedEvent); ok {
-				live = append(live, ts.TurnID)
-			}
-		}
-	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Attachments: []runtime.Attachment{{Mime: "image/png", BlobID: "b1", Width: 64, Height: 64}}}); err != nil {
-		t.Fatal(err)
-	}
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
-	grab(runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok }))
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "B"}); err != nil {
-		t.Fatal(err)
-	}
-	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`)
-	grab(runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok }))
-
-	const sid = "agy-sess-1"
-	frames := []rpcMessage{
-		rev6Upd(sid, `{"sessionUpdate":"user_message_chunk","content":{"type":"image","mimeType":"image/png","data":"AAAA"}}`),
-		rev6Upd(sid, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a picture"}}`),
-		rev6Upd(sid, `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"B"}}`),
-		rev6Upd(sid, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"b"}}`),
-	}
-	hist := rev6HistIDs(frames, sid)
-	t.Logf("live=%v history=%v countReplayUserTurns=%d", live, hist, countReplayUserTurns(frames))
-	if !reflect.DeepEqual(live, hist) {
-		t.Errorf("attachment-only prompt: live TurnIDs %v != history %v", live, hist)
-	}
-	userTurns := 0
-	for _, id := range hist {
-		if id == fmt.Sprintf("turn-%s-%d", sid, userTurns+1) {
-			userTurns++
-		}
-	}
-	if got := countReplayUserTurns(frames); int(got) != userTurns {
-		t.Errorf("countReplayUserTurns=%d but history numbers %d user turns: after load-resume the next live TurnID skips/duplicates history numbering", got, userTurns)
-	}
-}
-
-// N5: countReplayUserTurns (session/load resume) and groupReplayTurns (ReadHistory) disagree
-// when a turn ends via turn_completed (an _x.ai/... frame) before any agent output, e.g. a
-// prompt cancelled immediately: history counts 2 user turns, the resume counter counts 1.
-func TestZZRev6ReplayCounterVsHistoryGroupingDisagree(t *testing.T) {
-	const sid = "g"
-	tc := rpcMessage{Method: "_x.ai/session/update", Params: json.RawMessage(`{"sessionId":"g","update":{"sessionUpdate":"turn_completed","stop_reason":"cancelled"}}`)}
-	frames := []rpcMessage{
-		rev6Upd(sid, `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"A"}}`),
-		tc,
-		rev6Upd(sid, `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"B"}}`),
-		rev6Upd(sid, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"b"}}`),
-	}
-	hist := rev6HistIDs(frames, sid)
-	n := countReplayUserTurns(frames)
-	t.Logf("history=%v countReplayUserTurns=%d", hist, n)
-	if int(n) != len(hist) {
-		t.Errorf("history has %d user turns but countReplayUserTurns=%d: next live TurnID after load-resume = turn-g-%d collides with history %v", len(hist), n, n+1, hist)
-	}
-}
-
 // N6 (assumes Agy replays a mid-turn steer as its own user_message_chunk run, which is how a
 // second session/prompt is stored natively; not verified against a real load-after-steer
-// recording): the steer is a user message written to the agent, live does not advance
-// nativeTurnSeq for it, history opens a new user turn for it -> every later TurnID shifts.
+// recording). Contract v4: live TurnIDs are random and unique; history has no anchors for
+// Agy, so it numbers turns by position (the steer opens one) and flags them unstable.
 func TestZZRev6AgySteerAfterOutputShiftsHistory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -510,17 +334,22 @@ func TestZZRev6AgySteerAfterOutputShiftsHistory(t *testing.T) {
 		rev6Upd(sid, `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"C"}}`),
 		rev6Upd(sid, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"c"}}`),
 	}
-	hist := rev6HistIDs(frames, sid)
+	hist := rev6HistIDs(frames)
 	t.Logf("live=%v history=%v", live, hist)
-	if live[len(live)-1] != hist[len(hist)-1] {
-		t.Errorf("turn C: live %q != history %q (steer counted only in history)", live[len(live)-1], hist[len(hist)-1])
+	if len(live) != 2 || live[0] == live[1] || !strings.HasPrefix(live[0], "t_") || !strings.HasPrefix(live[1], "t_") {
+		t.Errorf("live TurnIDs %v: want two distinct random ids", live)
+	}
+	if want := []string{"h:#1", "h:#2", "h:#3"}; !reflect.DeepEqual(hist, want) {
+		t.Errorf("history TurnIDs %v, want positional %v", hist, want)
+	}
+	if _, unstable := coalesceReplayHistory(frames, time.Unix(0, 0)); !unstable {
+		t.Error("Agy history without anchors must be flagged unstable")
 	}
 }
 
 // N7 (assumes Grok stores a background-task wake prompt as a user message and replays it as
 // user_message_chunk with the task-completed- promptId; not verified, no load-after-wake
-// recording): live gives the wake turn-task-completed-X and does not advance nativeTurnSeq,
-// history numbers it as a user turn and shifts every later user turn.
+// recording): every replayed turn is identified by its promptId, the wake included.
 func TestZZRev6GrokWakeReplayedAsUserShiftsHistory(t *testing.T) {
 	const sid = "g"
 	meta := func(pid string) string { return `,"_meta":{"promptId":"` + pid + `"}` }
@@ -540,11 +369,13 @@ func TestZZRev6GrokWakeReplayedAsUserShiftsHistory(t *testing.T) {
 		upd(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"B"}}`, "p-b"),
 		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"b"}}`, "p-b"),
 	}
-	live := []string{"turn-g-1", "turn-task-completed-X", "turn-g-2"}
-	hist := rev6HistIDs(frames, sid)
-	t.Logf("live(expected by runner rules)=%v history=%v countReplayUserTurns=%d", live, hist, countReplayUserTurns(frames))
-	if !reflect.DeepEqual(live, hist) {
-		t.Errorf("wake replayed as user message: history %v != live %v", hist, live)
+	want := []string{"h:p-a", "h:task-completed-X", "h:p-b"}
+	hist := rev6HistIDs(frames)
+	if !reflect.DeepEqual(want, hist) {
+		t.Errorf("history %v, want %v", hist, want)
+	}
+	if _, unstable := coalesceReplayHistory(frames, time.Unix(0, 0)); unstable {
+		t.Error("history with a promptId per turn flagged unstable")
 	}
 }
 
@@ -579,7 +410,7 @@ func TestZZRev6GrokLoadResumeDropsLiveStateNotifications(t *testing.T) {
 	_ = collectForWindow(r.Events(), 150*time.Millisecond)
 	t.Logf("handshake writes: %v", tr.WriteLines())
 	tasks, _ := r.BackgroundTasks(ctx)
-	ok, why := r.CanIdleRelease()
+	ok, why := pendingWork(r)
 	t.Logf("tasks=%+v CanIdleRelease=%v (%s) effort=%q", tasks, ok, why, r.(*acpRunner).currentOptions().Effort)
 	if len(tasks) == 0 {
 		t.Errorf("background_tasks sent during session/load was dropped: BackgroundTasks() empty")
@@ -592,11 +423,9 @@ func TestZZRev6GrokLoadResumeDropsLiveStateNotifications(t *testing.T) {
 	}
 }
 
-// N9: any unrelated readLoop event during the pending write (here an Agy usage_update) is
-// tagged with the reserved TurnID and commits it (TurnStarted + seq saved). If the write then
-// fails, the turn is settled as failed and its number stays consumed: "write failure = zero
-// events, zero numbers" does not hold, and the next real prompt is turn-...-2 while the native
-// transcript has one user message.
+// N9: an unrelated readLoop event during the pending write (here an Agy usage_update)
+// must not commit the reserved turn: a write that then fails leaves no TurnStarted, and
+// the next real prompt is the only turn.
 func TestZZRev6UnrelatedEventDuringPendingWriteConsumesSeq(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -645,8 +474,8 @@ func TestZZRev6UnrelatedEventDuringPendingWriteConsumesSeq(t *testing.T) {
 		}
 	}
 	t.Logf("TurnStarted: %v", ids)
-	if len(ids) != 1 || ids[0] != "turn-agy-sess-1-1(first-real)" {
-		t.Errorf("failed write produced events / consumed a number: TurnStarted=%v, want only turn-agy-sess-1-1(first-real)", ids)
+	if len(ids) != 1 || !strings.HasSuffix(ids[0], "(first-real)") {
+		t.Errorf("failed write produced events: TurnStarted=%v, want only first-real", ids)
 	}
 }
 

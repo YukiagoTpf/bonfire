@@ -66,7 +66,6 @@ type Flavor interface {
 	// Turn & busy delivery hooks.
 	ValidateTurnInput(in runtime.TurnInput, host runtime.Host, sessionID string) error
 	SendSteer(r *acpRunner, ctx context.Context, in runtime.TurnInput, blocks []any) (*runtime.SendResult, error)
-	SendAfterTurn(r *acpRunner, ctx context.Context, in runtime.TurnInput, blocks []any) (*runtime.SendResult, error)
 
 	// Reconfigure hook: returns (handled, result, err).
 	Reconfigure(r *acpRunner, ctx context.Context, opts runtime.SessionOptions) (bool, *runtime.ReconfigureResult, error)
@@ -85,9 +84,6 @@ type Flavor interface {
 	RespondInteraction(r *acpRunner, ctx context.Context, ix pendingInteraction, res runtime.Resolution) (handled bool, wireBytes []byte, err error)
 	CancelInteraction(ix pendingInteraction) (wireBytes []byte, ok bool)
 	IsKnownNoise(rawType string) bool
-	// ReplayDropsAttachmentOnly reports that session/load replays no user message for
-	// a prompt carrying only attachments (numbering then relies on the local record).
-	ReplayDropsAttachmentOnly() bool
 	// OutputCarriesPromptID reports that agent output names the prompt it belongs to
 	// (Grok _meta.promptId), so output for other prompts can be told apart.
 	OutputCarriesPromptID() bool
@@ -144,10 +140,6 @@ func (baseFlavor) ValidateTurnInput(_ runtime.TurnInput, _ runtime.Host, _ strin
 }
 
 func (baseFlavor) SendSteer(_ *acpRunner, _ context.Context, _ runtime.TurnInput, _ []any) (*runtime.SendResult, error) {
-	return nil, runtime.ErrUnsupported
-}
-
-func (baseFlavor) SendAfterTurn(_ *acpRunner, _ context.Context, _ runtime.TurnInput, _ []any) (*runtime.SendResult, error) {
 	return nil, runtime.ErrUnsupported
 }
 
@@ -222,8 +214,6 @@ func (baseFlavor) CancelInteraction(ix pendingInteraction) ([]byte, bool) {
 }
 
 func (baseFlavor) IsKnownNoise(_ string) bool { return false }
-
-func (baseFlavor) ReplayDropsAttachmentOnly() bool { return false }
 
 func (baseFlavor) OutputCarriesPromptID() bool { return false }
 

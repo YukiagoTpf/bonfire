@@ -103,11 +103,11 @@ func TestRev7CanIdleReleaseFalseDuringPendingWrite(t *testing.T) {
 	r, _ := rev6Open(t, NewAgyAdapter(), tr, "h-r7-m4")
 	defer base.Detach()
 	rev6WaitStartupCheckpoint(t, ctx, r)
-	if ok, why := r.CanIdleRelease(); !ok {
+	if ok, why := pendingWork(r); !ok {
 		t.Fatalf("idle runner: CanIdleRelease = false (%s)", why)
 	}
 	release, result := rev7PendingSend(t, ctx, r, tr, runtime.TurnInput{Text: "A"})
-	ok, why := r.CanIdleRelease()
+	ok, why := pendingWork(r)
 	release(nil)
 	_, _ = result()
 	if ok {
@@ -127,8 +127,8 @@ func TestRev7StateHidesTurnUntilTurnStartedEmitted(t *testing.T) {
 	r := r0.(*acpRunner)
 
 	r.mu.Lock()
-	turnID, seq, counter := r.peekUserTurnIdentityLocked()
-	p := &pendingUserTurn{rpcID: 99, turnID: turnID, usedSeq: seq, usedCounter: counter, input: runtime.TurnInput{Text: "x"}, done: make(chan struct{})}
+	turnID := runtime.NewTurnID()
+	p := &pendingUserTurn{rpcID: 99, turnID: turnID, input: runtime.TurnInput{Text: "x"}, done: make(chan struct{})}
 	r.pendingUserTurn = p
 	if !r.commitPendingUserTurnLocked(p) {
 		r.mu.Unlock()
@@ -273,7 +273,7 @@ func TestRev7GrokLoadDeletedLoopNotPinned(t *testing.T) {
 	}
 	t.Cleanup(func() { rev6StopRunner(tr, r) })
 	collectForWindow(r.Events(), 100*time.Millisecond)
-	if ok, why := r.CanIdleRelease(); !ok {
+	if ok, why := pendingWork(r); !ok {
 		t.Fatalf("CanIdleRelease = false (%s) for a session whose only loop was deleted", why)
 	}
 }

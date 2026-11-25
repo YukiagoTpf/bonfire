@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,7 @@ func TestZZRev7WriteErrorAfterReplyReportsFailureForCompletedTurn(t *testing.T) 
 	defer cancel()
 	base := handshakeEntries(agyInitResp, agyNewResp)
 	tr := newRev6Block(base)
-	r, host := rev6Open(t, NewAgyAdapter(), tr, "h-z7-r2")
+	r, _ := rev6Open(t, NewAgyAdapter(), tr, "h-z7-r2")
 	defer base.Detach()
 	rev6WaitStartupCheckpoint(t, ctx, r)
 
@@ -106,10 +107,9 @@ func TestZZRev7WriteErrorAfterReplyReportsFailureForCompletedTurn(t *testing.T) 
 	err := <-sendErr
 	evs = append(evs, collectForWindow(r.Events(), 100*time.Millisecond)...)
 	starts, ends, _ := z7Statuses(evs)
-	rec, _ := loadSessionTurnRecord(host.StateDir(), "agy-sess-1")
-	t.Logf("Send err=%v TurnStarted=%v TurnEnded=%v record=%+v", err, starts, ends, rec)
+	t.Logf("Send err=%v TurnStarted=%v TurnEnded=%v", err, starts, ends)
 	if err != nil && len(starts) == 1 && len(ends) == 1 && ends[0] == runtime.TurnCompleted {
-		t.Errorf("Send returned %v for a prompt the agent answered: the turn was started, completed and numbered (record seq %d)", err, rec.Seq)
+		t.Errorf("Send returned %v for a prompt the agent answered: the turn was started and completed", err)
 	}
 }
 
@@ -159,7 +159,7 @@ func TestZZRev7GrokForeignWakeOutputCommitsPendingSend(t *testing.T) {
 	defer cancel()
 	base := handshakeEntries(grokInitResp, grokNewResp)
 	tr := newRev6Block(base)
-	r0, host := rev6Open(t, NewGrokAdapter(), tr, "h-z7-r5")
+	r0, _ := rev6Open(t, NewGrokAdapter(), tr, "h-z7-r5")
 	r := r0.(*acpRunner)
 	defer base.Detach()
 	rev6WaitStartupCheckpoint(t, ctx, r)
@@ -184,42 +184,72 @@ func TestZZRev7GrokForeignWakeOutputCommitsPendingSend(t *testing.T) {
 			deltaTurn = d.TurnID
 		}
 	}
-	rec, _ := loadSessionTurnRecord(host.StateDir(), gsid)
-	t.Logf("Send err=%v TurnStarted=%v TurnEnded=%v wake text tagged %q record=%+v", err, starts, ends, deltaTurn, rec)
-	if err != nil && (len(starts) > 0 || rec.Seq > 0) {
-		t.Errorf("a failed Send was committed by a foreign wake's output: TurnStarted=%v, ordinal persisted=%d", starts, rec.Seq)
+	t.Logf("Send err=%v TurnStarted=%v TurnEnded=%v wake text tagged %q", err, starts, ends, deltaTurn)
+	if err != nil && len(starts) > 0 {
+		t.Errorf("a failed Send was committed by a foreign wake's output: TurnStarted=%v", starts)
 	}
 }
 
-// R8 (low): a steer sent while the first prompt's Write is in flight gets
-// DispositionNotThisTurn; RuntimeEnv's one retry as WhenNowIfIdle then gets ErrTurnBusy.
+// R8 (low): a steer sent while the first prompt's Write is in flight waits for that
+// prompt: once it commits the steer joins its turn; if the Write fails there is no turn,
+// and the steer answers not_this_turn with nothing written (never a later turn).
 func TestZZRev7SteerDuringPendingWriteIsLost(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	base := handshakeEntries(agyInitResp, agyNewResp)
-	tr := newRev6Block(base)
-	r, _ := rev6Open(t, NewAgyAdapter(), tr, "h-z7-r8")
-	defer base.Detach()
-	rev6WaitStartupCheckpoint(t, ctx, r)
-	tr.arm()
-	sendErr := make(chan error, 1)
-	go func() {
-		_, err := r.Send(ctx, runtime.TurnInput{Text: "A"})
-		sendErr <- err
-	}()
-	<-tr.entered
-	res, err := r.Send(ctx, runtime.TurnInput{Text: "S", When: runtime.WhenSteer})
-	_, retryErr := r.Send(ctx, runtime.TurnInput{Text: "S"})
-	tr.release <- nil
-	<-sendErr
-	t.Logf("steer=%+v err=%v; retry as now_if_idle err=%v", res, err, retryErr)
-	if res != nil && res.Disposition == runtime.DispositionNotThisTurn && errors.Is(retryErr, runtime.ErrTurnBusy) {
-		t.Errorf("steer during the in-flight first prompt is lost: NotThisTurn, then ErrTurnBusy on the retry")
+	for _, writeFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("write_fails=%v", writeFails), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			base := handshakeEntries(agyInitResp, agyNewResp)
+			tr := newRev6Block(base)
+			r, _ := rev6Open(t, NewAgyAdapter(), tr, "h-z7-r8")
+			defer base.Detach()
+			rev6WaitStartupCheckpoint(t, ctx, r)
+			tr.arm()
+			sendErr := make(chan error, 1)
+			go func() {
+				_, err := r.Send(ctx, runtime.TurnInput{Text: "A"})
+				sendErr <- err
+			}()
+			<-tr.entered
+			type steerOut struct {
+				res *runtime.SendResult
+				err error
+			}
+			steered := make(chan steerOut, 1)
+			go func() {
+				res, err := r.Send(ctx, runtime.TurnInput{Text: "S", When: runtime.WhenSteer})
+				steered <- steerOut{res, err}
+			}()
+			select {
+			case got := <-steered:
+				t.Fatalf("steer returned %+v %v before the prompt's Write finished", got.res, got.err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			nBefore := len(base.Writes())
+			if writeFails {
+				tr.release <- errors.New("write: broken pipe")
+			} else {
+				tr.release <- nil
+			}
+			<-sendErr
+			got := <-steered
+			if writeFails {
+				if got.err != nil || got.res == nil || got.res.Disposition != runtime.DispositionNotThisTurn {
+					t.Fatalf("steer after the failed prompt = %+v %v, want not_this_turn", got.res, got.err)
+				}
+				if n := len(base.Writes()); n != nBefore {
+					t.Fatalf("steer after the failed prompt wrote %d lines", n-nBefore)
+				}
+				return
+			}
+			if got.err != nil || got.res == nil || got.res.Disposition != runtime.DispositionSteered {
+				t.Fatalf("steer after the prompt committed = %+v %v, want steered", got.res, got.err)
+			}
+		})
 	}
 }
 
 // R9: a checkpoint taken while a user Send is in flight can hold PendingNext with
-// InTurn=false (Grok started our queued item Q meanwhile); that state did not exist
+// InTurn=false (Grok started a queued wake Q meanwhile); that state did not exist
 // before the reservation left inTurn. Attach from it restores an idle runner with a
 // pendingNext that nothing starts: Q's output opens a continuation turn, and when that
 // settles the stale pendingNext opens Q a second time.
@@ -245,10 +275,7 @@ func TestZZRev7AttachIdleWithPendingNext(t *testing.T) {
 	qc(base, "p-a", "A", ``)
 	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
 	time.Sleep(30 * time.Millisecond)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "Q", When: runtime.WhenAfterTurn, ClientMsgID: "c-q"}); err != nil {
-		t.Fatal(err)
-	}
-	qc(base, "p-a", "A", `{"id":"p-q","text":"Q"}`)
+	qc(base, "p-a", "A", `{"id":"task-completed-Q","text":"Q"}`)
 	end(base, "p-a")
 	base.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 	rev6WaitEnd(t, ctx, r)
@@ -257,7 +284,7 @@ func TestZZRev7AttachIdleWithPendingNext(t *testing.T) {
 	tr.arm()
 	go func() { _, _ = r.Send(ctx, runtime.TurnInput{Text: "B", ClientMsgID: "c-b"}) }()
 	<-tr.entered
-	qc(base, "p-q", "Q", ``)
+	qc(base, "task-completed-Q", "Q", ``)
 	var last runtime.RunnerState
 	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
 		cp, ok := ev.(runtime.CheckpointEvent)
@@ -285,9 +312,8 @@ func TestZZRev7AttachIdleWithPendingNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tr2.Detach()
-	tr2.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"q answer"},"_meta":{"promptId":"p-q"}}}}`)
-	end(tr2, "p-q")
-	tr2.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`)
+	tr2.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"q answer"},"_meta":{"promptId":"task-completed-Q"}}}}`)
+	end(tr2, "task-completed-Q")
 	evs := collectForWindow(r2.Events(), 300*time.Millisecond)
 	var turns []string
 	for _, ev := range evs {
@@ -304,7 +330,7 @@ func TestZZRev7AttachIdleWithPendingNext(t *testing.T) {
 	ar.mu.Lock()
 	inTurn, pn := ar.inTurn, ar.pendingNext
 	ar.mu.Unlock()
-	ok, why := r2.CanIdleRelease()
+	ok, why := pendingWork(r2)
 	t.Logf("after Attach: %v; inTurn=%v pendingNext=%+v CanIdleRelease=%v %s", turns, inTurn, pn, ok, why)
 	starts := 0
 	for _, s := range turns {
@@ -342,7 +368,7 @@ func TestZZRev7GrokSchedulerCreateAllowsIdleRelease(t *testing.T) {
 	rev6Reply(tr, rev6LastPromptID(t, tr))
 	rev6WaitEnd(t, ctx, r)
 	_ = collectForWindow(r.Events(), 50*time.Millisecond)
-	ok, why := r.CanIdleRelease()
+	ok, why := pendingWork(r)
 	t.Logf("CanIdleRelease=%v %q", ok, why)
 	if ok {
 		t.Errorf("CanIdleRelease()=true right after Grok scheduler_create")

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,11 +17,10 @@ const (
 	// staleTmpMaxAge is how old a leftover ".acp-*.tmp" file must be before pruning
 	// removes it, so a write in flight in another runner is never deleted mid-rename.
 	staleTmpMaxAge = 10 * time.Minute
-	// maxRecordedSteers bounds each ordinal list kept per session record.
-	maxRecordedSteers = 512
-
 	catalogDirName = "acp-sessions"
-	turnSeqDirName = "acp-turnseq"
+	// legacyTurnSeqDirName held per-session turn numbering records written by
+	// builds before runtime contract v4 (TurnIDs are random now); pruning removes it.
+	legacyTurnSeqDirName = "acp-turnseq"
 )
 
 // storeFileMu serializes read-modify-write cycles on adapter store files. It is
@@ -44,35 +42,6 @@ type sessionCatalog struct {
 	Models        []runtime.Model   `json:"models,omitempty"`
 	Commands      []runtime.Command `json:"commands,omitempty"`
 	ConfigOptions []configOption    `json:"config_options,omitempty"`
-}
-
-// sessionTurnRecord is the per-native-session numbering record kept under
-// Host.StateDir()/acp-turnseq. Seq is the highest native user-message ordinal
-// written to the agent. It also keeps what an agent's session/load replay cannot
-// show, so ReadHistory and load-resume number replayed messages like the live
-// runner did:
-//   - Steers: ordinals of mid-turn steers/interjections (they take a number but
-//     open no turn; Agy replays them as plain user messages, so ReadHistory needs
-//     this list to merge them into the running turn);
-//   - Hidden: ordinals of messages the replay omits entirely (Agy drops
-//     attachment-only prompts from session/load), so later messages keep their
-//     numbers.
-type sessionTurnRecord struct {
-	Seq    uint64   `json:"seq"`
-	Steers []uint64 `json:"steers,omitempty"`
-	Hidden []uint64 `json:"hidden,omitempty"`
-}
-
-func addOrdinal(list []uint64, n uint64) ([]uint64, bool) {
-	if slices.Contains(list, n) {
-		return list, false
-	}
-	list = append(list, n)
-	slices.Sort(list)
-	if len(list) > maxRecordedSteers {
-		list = list[len(list)-maxRecordedSteers:]
-	}
-	return list, true
 }
 
 func safeStoreFileName(id string) string {
@@ -105,17 +74,6 @@ func catalogFilePath(stateDir, holderID string) string {
 		return ""
 	}
 	return filepath.Join(stateDir, catalogDirName, name+".json")
-}
-
-func turnSeqFilePath(stateDir, nativeSessionID string) string {
-	if stateDir == "" {
-		return ""
-	}
-	name := safeStoreFileName(nativeSessionID)
-	if name == "" {
-		return ""
-	}
-	return filepath.Join(stateDir, turnSeqDirName, name+".json")
 }
 
 // atomicWriteJSONLocked writes v to dst through a synced temp file and a rename,
@@ -158,9 +116,10 @@ func atomicWriteJSONLocked(dst string, v any) {
 	}
 }
 
-// pruneAdapterStore removes abandoned store files: catalogs and numbering
-// records untouched for 90 days, and leftover temp files from interrupted
-// writes. Adapter.Open calls it once per handshake (never on the hot path).
+// pruneAdapterStore removes abandoned store files: catalogs untouched for 90
+// days, leftover temp files from interrupted writes, and the numbering records
+// of builds before contract v4. Adapter.Open calls it once per handshake (never
+// on the hot path).
 func pruneAdapterStore(stateDir string, now time.Time) {
 	if stateDir == "" {
 		return
@@ -170,33 +129,32 @@ func pruneAdapterStore(stateDir string, now time.Time) {
 	}
 	storeFileMu.Lock()
 	defer storeFileMu.Unlock()
-	for _, sub := range []string{catalogDirName, turnSeqDirName} {
-		dir := filepath.Join(stateDir, sub)
-		entries, err := os.ReadDir(dir)
+	_ = os.RemoveAll(filepath.Join(stateDir, legacyTurnSeqDirName))
+	dir := filepath.Join(stateDir, catalogDirName)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		var maxAge time.Duration
+		switch {
+		case strings.HasPrefix(name, ".acp-") && strings.HasSuffix(name, ".tmp"):
+			maxAge = staleTmpMaxAge
+		case strings.HasSuffix(name, ".json"):
+			maxAge = staleStoreMaxAge
+		default:
+			continue
+		}
+		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			name := entry.Name()
-			var maxAge time.Duration
-			switch {
-			case strings.HasPrefix(name, ".acp-") && strings.HasSuffix(name, ".tmp"):
-				maxAge = staleTmpMaxAge
-			case strings.HasSuffix(name, ".json"):
-				maxAge = staleStoreMaxAge
-			default:
-				continue
-			}
-			info, err := entry.Info()
-			if err != nil {
-				continue
-			}
-			if info.ModTime().Before(now.Add(-maxAge)) {
-				_ = os.Remove(filepath.Join(dir, name))
-			}
+		if info.ModTime().Before(now.Add(-maxAge)) {
+			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
 }
@@ -240,67 +198,4 @@ func removeSessionCatalog(stateDir, holderID string) {
 	storeFileMu.Lock()
 	defer storeFileMu.Unlock()
 	_ = os.Remove(dst)
-}
-
-func readSessionTurnRecordLocked(dst string) (sessionTurnRecord, bool) {
-	data, err := os.ReadFile(dst)
-	if err != nil {
-		return sessionTurnRecord{}, false
-	}
-	var rec sessionTurnRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return sessionTurnRecord{}, false
-	}
-	return rec, true
-}
-
-// recordSessionTurn merges ordinal seq into the numbering record of
-// nativeSessionID: Seq only grows, and steer/hidden add seq to those lists.
-// Callers invoke it after releasing the runner's locks; concurrent or reordered
-// calls are safe because the merge is a max/union.
-func recordSessionTurn(stateDir, nativeSessionID string, seq uint64, steer, hidden bool) {
-	dst := turnSeqFilePath(stateDir, nativeSessionID)
-	if dst == "" || seq == 0 {
-		return
-	}
-	storeFileMu.Lock()
-	defer storeFileMu.Unlock()
-	rec, _ := readSessionTurnRecordLocked(dst)
-	changed := false
-	if seq > rec.Seq {
-		rec.Seq = seq
-		changed = true
-	}
-	var added bool
-	if steer {
-		rec.Steers, added = addOrdinal(rec.Steers, seq)
-		changed = changed || added
-	}
-	if hidden {
-		rec.Hidden, added = addOrdinal(rec.Hidden, seq)
-		changed = changed || added
-	}
-	if changed {
-		atomicWriteJSONLocked(dst, rec)
-	}
-}
-
-// saveSessionTurnSeq persists the highest confirmed native user-message ordinal.
-func saveSessionTurnSeq(stateDir, nativeSessionID string, seq uint64) {
-	recordSessionTurn(stateDir, nativeSessionID, seq, false, false)
-}
-
-func loadSessionTurnRecord(stateDir, nativeSessionID string) (sessionTurnRecord, bool) {
-	dst := turnSeqFilePath(stateDir, nativeSessionID)
-	if dst == "" {
-		return sessionTurnRecord{}, false
-	}
-	storeFileMu.Lock()
-	defer storeFileMu.Unlock()
-	return readSessionTurnRecordLocked(dst)
-}
-
-func loadSessionTurnSeq(stateDir, nativeSessionID string) (uint64, bool) {
-	rec, ok := loadSessionTurnRecord(stateDir, nativeSessionID)
-	return rec.Seq, ok
 }

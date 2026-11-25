@@ -1131,6 +1131,12 @@ message Resolution {
     HandBack hand_back = 5;
     FormDecision form = 6;
   }
+  // The user closed the card without answering (a question or a dialog).
+  // The headless runtime passes it to the agent's own cancel; an agent
+  // without one refuses (unsupported), and a permission card refuses
+  // (invalid): it is answered by allowing or denying. An empty answer
+  // never means cancel (docs/protocol.md §7).
+  bool cancel = 7;
 }
 
 // ---------------------------------------------------------------------------

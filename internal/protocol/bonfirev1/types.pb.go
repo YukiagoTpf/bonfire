@@ -6747,7 +6747,13 @@ type Resolution struct {
 	//	*Resolution_Dialog
 	//	*Resolution_HandBack
 	//	*Resolution_Form
-	Decision      isResolution_Decision `protobuf_oneof:"decision"`
+	Decision isResolution_Decision `protobuf_oneof:"decision"`
+	// The user closed the card without answering (a question or a dialog).
+	// The headless runtime passes it to the agent's own cancel; an agent
+	// without one refuses (unsupported), and a permission card refuses
+	// (invalid): it is answered by allowing or denying. An empty answer
+	// never means cancel (docs/protocol.md §7).
+	Cancel        bool `protobuf:"varint,7,opt,name=cancel,proto3" json:"cancel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6841,6 +6847,13 @@ func (x *Resolution) GetForm() *FormDecision {
 		}
 	}
 	return nil
+}
+
+func (x *Resolution) GetCancel() bool {
+	if x != nil {
+		return x.Cancel
+	}
+	return false
 }
 
 type isResolution_Decision interface {
@@ -7823,7 +7836,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12!\n" +
 	"\fcontent_json\x18\x02 \x01(\tR\vcontentJson\"\n" +
 	"\n" +
-	"\bHandBack\"\xd4\x02\n" +
+	"\bHandBack\"\xec\x02\n" +
 	"\n" +
 	"Resolution\x12/\n" +
 	"\aanswers\x18\x01 \x01(\v2\x13.bonfire.v1.AnswersH\x00R\aanswers\x12.\n" +
@@ -7833,7 +7846,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"permission\x122\n" +
 	"\x06dialog\x18\x04 \x01(\v2\x18.bonfire.v1.DialogChoiceH\x00R\x06dialog\x123\n" +
 	"\thand_back\x18\x05 \x01(\v2\x14.bonfire.v1.HandBackH\x00R\bhandBack\x12.\n" +
-	"\x04form\x18\x06 \x01(\v2\x18.bonfire.v1.FormDecisionH\x00R\x04formB\n" +
+	"\x04form\x18\x06 \x01(\v2\x18.bonfire.v1.FormDecisionH\x00R\x04form\x12\x16\n" +
+	"\x06cancel\x18\a \x01(\bR\x06cancelB\n" +
 	"\n" +
 	"\bdecision\"\xa2\x01\n" +
 	"\vSendRefusal\x12-\n" +

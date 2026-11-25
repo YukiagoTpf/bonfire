@@ -237,6 +237,7 @@ func (r *runner) restore(st storedState) {
 		}
 	}
 	r.profile = st.Profile
+	r.noSteerTurn = st.NoSteerTurn
 	r.closing = st.Closing
 	r.forced = st.Forced
 	for _, s := range st.Mcp {
@@ -277,16 +278,9 @@ func (r *runner) restore(st storedState) {
 			card:       card,
 		}
 	}
-	for _, q := range st.Queued {
-		if q.ID == "" {
-			continue
-		}
-		r.queued[q.ID] = queuedMsg{
-			id: q.ID, clientID: q.ClientID, turnID: q.TurnID, started: q.Started,
-			text: q.Text, cut: q.TextLen > len(q.Text), textLen: q.TextLen,
-		}
-		if q.ClientID != "" {
-			r.queuedByClient[q.ClientID] = q.ID
+	for _, m := range st.Steers {
+		if m.ID != "" && len(r.steers) < maxStoredSteers {
+			r.steers = append(r.steers, steerMsg{id: m.ID, clientID: m.ClientID, turnID: m.TurnID})
 		}
 	}
 	for _, tool := range st.Tools {
@@ -520,7 +514,9 @@ type storedState struct {
 	// Sandboxes holds, per sandbox mode, the last policy the session reported.
 	Sandboxes map[string]json.RawMessage `json:"sandboxes,omitempty"`
 	// Profile is the active user-defined permissions profile, if any.
-	Profile      string                    `json:"profile,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	// NoSteerTurn is the active compaction turn, which takes no steer.
+	NoSteerTurn  string                    `json:"no_steer_turn,omitempty"`
 	Closing      bool                      `json:"closing,omitempty"`
 	Forced       bool                      `json:"forced,omitempty"`
 	PartialB64   string                    `json:"partial_b64,omitempty"`
@@ -529,7 +525,7 @@ type storedState struct {
 	ExitCode     int                       `json:"exit_code,omitempty"`
 	ExitErr      string                    `json:"exit_err,omitempty"`
 	Interactions []storedIx                `json:"interactions,omitempty"`
-	Queued       []storedQueue             `json:"queued,omitempty"`
+	Steers       []storedSteer             `json:"steers,omitempty"`
 	Tools        []storedTool              `json:"tools,omitempty"`
 	Tasks        []runtime.BackgroundTask  `json:"tasks,omitempty"`
 	Mcp          []runtime.McpServerStatus `json:"mcp,omitempty"`
@@ -555,14 +551,12 @@ type storedCardText struct {
 	SummaryIsInput bool `json:"summary_is_input,omitempty"`
 }
 
-type storedQueue struct {
+// storedSteer is a steer accepted and not yet read. Its text is not kept: it
+// went out in the QueueQueued event, and RuntimeEnv has it by ClientMsgID.
+type storedSteer struct {
 	ID       string `json:"id"`
 	ClientID string `json:"client_id,omitempty"`
-	// Text is a prefix of the queued message; TextLen is its full length.
-	Text    string `json:"text,omitempty"`
-	TextLen int    `json:"text_len,omitempty"`
-	TurnID  string `json:"turn_id,omitempty"`
-	Started bool   `json:"started,omitempty"`
+	TurnID   string `json:"turn_id,omitempty"`
 }
 
 type storedTool struct {

@@ -68,28 +68,39 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 	if batch.HistoryID != "thr-1" || batch.Cursor != "page:cur-2" {
 		t.Fatalf("batch id=%s cursor=%s", batch.HistoryID, batch.Cursor)
 	}
-	if len(batch.Events) != 5 {
+	// Each turn comes between its TurnStarted and TurnEnded, both anchored on
+	// the Codex turn id, which is also the TurnID.
+	if len(batch.Events) != 7 {
 		t.Fatalf("events = %#v", batch.Events)
 	}
-	msg, ok := batch.Events[0].(runtime.MessageEvent)
+	begin, ok := batch.Events[0].(runtime.TurnStartedEvent)
+	if !ok || begin.TurnID != "turn-1" || begin.NativeAnchor != "turn-1" || begin.Prompt != "hi" || begin.ClientMsgID != "c1" || begin.Trigger != runtime.TriggerUser || begin.AgentInitiated {
+		t.Fatalf("turn start = %#v", batch.Events[0])
+	}
+	end, ok := batch.Events[6].(runtime.TurnEndedEvent)
+	if !ok || end.TurnID != "turn-1" || end.NativeAnchor != "turn-1" || end.Status != runtime.TurnCompleted {
+		t.Fatalf("turn end = %#v", batch.Events[6])
+	}
+	evs := batch.Events[1:6]
+	msg, ok := evs[0].(runtime.MessageEvent)
 	if !ok || msg.Role != runtime.RoleUser || msg.Text != "hi" || msg.ClientMsgID != "c1" || msg.TurnID != "turn-1" {
-		t.Fatalf("user = %#v", batch.Events[0])
+		t.Fatalf("user = %#v", evs[0])
 	}
-	think, ok := batch.Events[1].(runtime.ThinkingEvent)
+	think, ok := evs[1].(runtime.ThinkingEvent)
 	if !ok || think.Text != "think" {
-		t.Fatalf("think = %#v", batch.Events[1])
+		t.Fatalf("think = %#v", evs[1])
 	}
-	started, ok := batch.Events[2].(runtime.ToolStartedEvent)
+	started, ok := evs[2].(runtime.ToolStartedEvent)
 	if !ok || started.ToolName != "commandExecution" || started.Summary != "echo hi" {
-		t.Fatalf("tool start = %#v", batch.Events[2])
+		t.Fatalf("tool start = %#v", evs[2])
 	}
-	done, ok := batch.Events[3].(runtime.ToolCompletedEvent)
+	done, ok := evs[3].(runtime.ToolCompletedEvent)
 	if !ok || done.Output != "hi" || done.IsError || done.ToolUseID != "t1" {
-		t.Fatalf("tool done = %#v", batch.Events[3])
+		t.Fatalf("tool done = %#v", evs[3])
 	}
-	reply, ok := batch.Events[4].(runtime.MessageEvent)
+	reply, ok := evs[4].(runtime.MessageEvent)
 	if !ok || reply.Role != runtime.RoleAssistant || reply.Text != "hello" || reply.Phase != "final" {
-		t.Fatalf("assistant = %#v", batch.Events[4])
+		t.Fatalf("assistant = %#v", evs[4])
 	}
 	hjoined := strings.Join(hist.WriteLines(), "\n")
 	// A persisted thread is listed without resuming it (no writer lock).

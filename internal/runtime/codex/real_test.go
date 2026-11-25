@@ -172,8 +172,8 @@ func TestRealAgent(t *testing.T) {
 		t.Fatalf("second read: %d events, cursor %q, reset %v", len(again.Events), again.Cursor, again.Reset)
 	}
 
-	// Fork by prompt only, and the server's own "turn not found".
-	fork, err := runner.Fork(ctx, runtime.TurnRef{Prompt: prompt})
+	// Fork by the turn's anchor (its id), and the server's own "turn not found".
+	fork, err := runner.Fork(ctx, runtime.TurnRef{Anchor: sent.MessageID})
 	if err != nil {
 		t.Fatalf("fork: %v", err)
 	}

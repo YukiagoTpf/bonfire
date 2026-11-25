@@ -21,7 +21,7 @@ import (
 //     to Send, so Send returns busy and nothing of that turn can precede it.
 //   - turn/started claims the turn instead when it arrives first. It is the
 //     user's turn only if its id is the result's, or, with no result yet, no
-//     compaction or queued message can account for it. Anything else is an
+//     requested compaction can account for it. Anything else is an
 //     agent-initiated TurnStarted. A turn already announced is skipped.
 //   - turn/completed emits TurnEnded only for the active turn, once.
 //   - Process exit settles the active turn, and only that one: activeTurn is
@@ -196,12 +196,16 @@ func (r *runner) onExit(seq uint64, data []byte) {
 			lost = append(lost, t)
 		}
 	}
+	dropped := r.takeSteersLocked("")
 	r.mu.Unlock()
 	for _, id := range tools {
 		r.settleTool(id, "agent exited")
 	}
 	for _, id := range ixs {
 		r.finishIx(id, runtime.IxSessionGone)
+	}
+	for _, m := range dropped {
+		r.emit(r.steerEvent(m, runtime.QueueDiscarded))
 	}
 	if turnID != "" {
 		r.emit(runtime.TurnEndedEvent{EventMeta: r.meta(turnID), Status: status})
@@ -281,15 +285,91 @@ func (r *runner) deliver(msg rpcMessage) {
 	if p.method == "turn/start" && msg.Error == nil {
 		start = r.claimResultLocked(turnIDOf(msg.Result))
 	}
+	var steerEvs []runtime.Event
+	if p.steer != nil && msg.Error == nil {
+		steerEvs = r.acceptSteerLocked(*p.steer, msg.Result)
+	}
 	r.mu.Unlock()
 	if start != nil {
 		r.emit(*start)
+	}
+	for _, ev := range steerEvs {
+		r.emit(ev)
 	}
 	res := rpcResult{raw: msg.Result}
 	if msg.Error != nil {
 		res.err = msg.Error
 	}
 	p.ch <- res
+}
+
+// acceptSteerLocked records a steer Codex accepted. Its QueueQueued goes out
+// in order with the turn's frames; the turn's user message completes it and
+// the turn's end discards it (onItem, onTurnCompleted). Caller holds r.mu.
+func (r *runner) acceptSteerLocked(m steerMsg, result json.RawMessage) []runtime.Event {
+	var body struct {
+		TurnID string `json:"turnId"`
+	}
+	_ = json.Unmarshal(result, &body)
+	if body.TurnID != "" {
+		m.turnID = body.TurnID
+	}
+	evs := []runtime.Event{r.steerEvent(m, runtime.QueueQueued)}
+	if r.activeTurn != m.turnID {
+		// The turn is over already: nothing will read it.
+		return append(evs, r.steerEvent(m, runtime.QueueDiscarded))
+	}
+	if len(r.steers) >= maxStoredSteers {
+		r.steers = r.steers[1:]
+	}
+	r.steers = append(r.steers, m)
+	return evs
+}
+
+// steerEvent is the QueueEvent for steer m. It takes no lock.
+func (r *runner) steerEvent(m steerMsg, state runtime.QueueState) runtime.QueueEvent {
+	return runtime.QueueEvent{
+		EventMeta:   r.meta(m.turnID),
+		MessageID:   m.id,
+		ClientMsgID: m.clientID,
+		When:        runtime.WhenSteer,
+		State:       state,
+		Text:        m.text,
+		Attachments: m.atts,
+	}
+}
+
+// takeSteersLocked removes the steers waiting in turn turnID ("" is every
+// turn). Caller holds r.mu.
+func (r *runner) takeSteersLocked(turnID string) []steerMsg {
+	var out []steerMsg
+	kept := r.steers[:0]
+	for _, m := range r.steers {
+		if turnID == "" || m.turnID == turnID {
+			out = append(out, m)
+			if m.text != "" && r.clientByText[m.text] == m.id {
+				delete(r.clientByText, m.text)
+			}
+		} else {
+			kept = append(kept, m)
+		}
+	}
+	r.steers = kept
+	return out
+}
+
+// takeSteerLocked removes the steer sent with id. Caller holds r.mu.
+func (r *runner) takeSteerLocked(id string) (steerMsg, bool) {
+	if id == "" {
+		return steerMsg{}, false
+	}
+	for i, m := range r.steers {
+		if m.id == id {
+			r.steers = append(r.steers[:i:i], r.steers[i+1:]...)
+			return m, true
+		}
+	}
+	return steerMsg{}, false
 }
 
 // claimResultLocked claims the turn a turn/start result names for r.send.
@@ -357,6 +437,12 @@ func (r *runner) failPending(err error) {
 // session is bound, every write is followed by a checkpoint so the next id
 // is durable too and Attach cannot hand an old id out again.
 func (r *runner) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	return r.callSteer(ctx, method, params, nil)
+}
+
+// callSteer is call for turn/steer: the read loop takes steer in when the
+// result arrives (deliver).
+func (r *runner) callSteer(ctx context.Context, method string, params any, steer *steerMsg) (json.RawMessage, error) {
 	rawParams, err := json.Marshal(params)
 	if err != nil {
 		return nil, err
@@ -370,7 +456,7 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 	r.nextRPC++
 	key := strconv.Itoa(id)
 	ch := make(chan rpcResult, 1)
-	r.pending[key] = pendingCall{ch: ch, method: method}
+	r.pending[key] = pendingCall{ch: ch, method: method, steer: steer}
 	bound := r.ref.NativeID != ""
 	r.mu.Unlock()
 	body, err := marshalLine(struct {
@@ -762,8 +848,6 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 		r.onSettings(params)
 	case "thread/tokenUsage/updated":
 		r.onUsage(params)
-	case "thread/queue/changed":
-		r.emit(r.rawEvent(method, params, true))
 	case "serverRequest/resolved":
 		r.onResolved(params)
 	case "error":
@@ -855,12 +939,11 @@ func (r *runner) onTurnStarted(method string, params json.RawMessage) {
 		ev = r.beginUserTurnLocked(id, s)
 	} else {
 		trigger := runtime.TriggerContinuation
-		switch {
-		case r.expectCompact:
+		if r.expectCompact {
 			r.expectCompact = false
 			trigger = runtime.TriggerCompaction
-		case len(r.queued) > 0:
-			trigger = runtime.TriggerQueuedMessage
+			// Codex refuses turn/steer for a manual compaction turn.
+			r.noSteerTurn = id
 		}
 		r.activeTurn = id
 		ev = runtime.TurnStartedEvent{
@@ -876,13 +959,13 @@ func (r *runner) onTurnStarted(method string, params json.RawMessage) {
 
 // ownsTurnLocked reports whether turn id is the in-flight Send's turn. With
 // the turn/start result in, only its id matches. Before it, a requested
-// compaction or a queued message accounts for a new turn as well, so the
-// turn is not claimed then. Caller holds r.mu.
+// compaction accounts for a new turn as well, so the turn is not claimed then.
+// Caller holds r.mu.
 func (r *runner) ownsTurnLocked(s *userSend, id string) bool {
 	if s.turnID != "" {
 		return s.turnID == id
 	}
-	return !r.expectCompact && len(r.queued) == 0
+	return !r.expectCompact
 }
 
 func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
@@ -931,6 +1014,9 @@ func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
 	if announced {
 		r.activeTurn = ""
 	}
+	if r.noSteerTurn == id {
+		r.noSteerTurn = ""
+	}
 	if s := r.send; s != nil && s.turnID == id {
 		r.send = nil
 	}
@@ -948,16 +1034,8 @@ func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
 			retained = append(retained, ixID)
 		}
 	}
-	var doneQ []queuedMsg
-	for qid, q := range r.queued {
-		if q.started && q.turnID == id {
-			doneQ = append(doneQ, q)
-			delete(r.queued, qid)
-			if q.clientID != "" {
-				delete(r.queuedByClient, q.clientID)
-			}
-		}
-	}
+	// A steer still waiting when its turn ends was never read.
+	dropped := r.takeSteersLocked(id)
 	usage := r.turnUsage[id]
 	delete(r.turnUsage, id)
 	r.mu.Unlock()
@@ -967,14 +1045,8 @@ func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
 	for _, ixID := range retained {
 		r.finishIx(ixID, runtime.IxExpired)
 	}
-	for _, q := range doneQ {
-		r.emit(runtime.QueueEvent{
-			EventMeta:   r.meta(id),
-			MessageID:   q.id,
-			ClientMsgID: q.clientID,
-			State:       runtime.QueueCompleted,
-			Text:        q.text,
-		})
+	for _, m := range dropped {
+		r.emit(r.steerEvent(m, runtime.QueueDiscarded))
 	}
 	if !announced {
 		return
@@ -1012,36 +1084,27 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 		if clientID != "" && r.clientByText[text] == clientID {
 			delete(r.clientByText, text)
 		}
-		var started *queuedMsg
-		if clientID != "" {
-			if qid, ok := r.queuedByClient[clientID]; ok {
-				q := r.queued[qid]
-				if !q.started {
-					q.started = true
-					q.turnID = turnID
-					r.queued[qid] = q
-					started = &q
-				}
-			}
-		}
+		steer, steered := r.takeSteerLocked(clientID)
 		r.mu.Unlock()
-		if started != nil {
-			r.emit(runtime.QueueEvent{
-				EventMeta:   r.meta(turnID),
-				MessageID:   started.id,
-				ClientMsgID: started.clientID,
-				State:       runtime.QueueStarted,
-				Text:        started.text,
-			})
+		msgClient := clientID
+		if steered {
+			// A generated steer id is not the caller's.
+			msgClient = steer.clientID
 		}
 		r.emit(runtime.MessageEvent{
 			EventMeta:    r.meta(turnID),
 			ItemID:       item.ID,
 			Role:         runtime.RoleUser,
 			Text:         text,
-			ClientMsgID:  clientID,
-			Interjection: n > 0,
+			ClientMsgID:  msgClient,
+			Interjection: n > 0 || steered,
 		})
+		if steered {
+			if steer.text == "" {
+				steer.text = text
+			}
+			r.emit(r.steerEvent(steer, runtime.QueueCompleted))
+		}
 	case "agentMessage":
 		if !done {
 			return
@@ -1160,7 +1223,13 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 	r.mu.Lock()
 	delete(r.openTools, item.ID)
 	delete(r.fileNotes, item.ID)
+	_, settled := r.settledTools[item.ID]
+	delete(r.settledTools, item.ID)
 	r.mu.Unlock()
+	if settled {
+		// Already completed when its turn ended; one completion per tool.
+		return
+	}
 	isErr := item.Status == "failed" || item.Status == "declined"
 	if item.ExitCode != nil && *item.ExitCode != 0 {
 		isErr = true
@@ -1180,16 +1249,22 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 
 func (r *runner) settleTool(id, output string) {
 	r.mu.Lock()
-	_, ok := r.openTools[id]
+	turnID, ok := r.openTools[id]
 	if ok {
 		delete(r.openTools, id)
+		// Codex may still report the tool's own completion after the turn
+		// ended (an interrupted command): that one is dropped (onTool).
+		if len(r.settledTools) >= maxSettledTools {
+			r.settledTools = map[string]struct{}{}
+		}
+		r.settledTools[id] = struct{}{}
 	}
 	r.mu.Unlock()
 	if !ok {
 		return
 	}
 	r.emit(runtime.ToolCompletedEvent{
-		EventMeta: r.meta(""),
+		EventMeta: r.meta(turnID),
 		ToolUseID: id,
 		Output:    output,
 		IsError:   true,

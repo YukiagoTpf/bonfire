@@ -171,7 +171,7 @@ func TestFix3SendBusyWhileStartInFlight(t *testing.T) {
 
 // A compaction turn and another agent turn start while the user's turn/start
 // is in flight. Only the turn the result names is the user's.
-func TestFix3ClaimNeedsResultIDCompactionAndQueue(t *testing.T) {
+func TestFix3ClaimNeedsResultIDAndCompaction(t *testing.T) {
 	ctx := context.Background()
 	_, r, _, transport := openScript(t, ctx, nil)
 	transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
@@ -211,43 +211,6 @@ func TestFix3ClaimNeedsResultIDCompactionAndQueue(t *testing.T) {
 	}
 	if s := byID["turn-u"]; s.AgentInitiated || s.Trigger != runtime.TriggerUser || s.ClientMsgID != "c1" {
 		t.Fatalf("user turn = %+v", s)
-	}
-}
-
-// A queued message starts its turn while the user's turn/start is in flight.
-func TestFix3QueuedTurnIsNotClaimed(t *testing.T) {
-	ctx := context.Background()
-	_, r, _, transport := openScript(t, ctx, nil)
-	first := true
-	transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
-		switch methodOf(p) {
-		case "turn/start":
-			if first {
-				first = false
-				tr.PushStdoutLine(f3result(p, "turn-1"))
-				return
-			}
-			tr.PushStdoutLine(f3started("turn-q"))
-			tr.PushStdoutLine(f3result(p, "turn-b"))
-		case "thread/queue/add":
-			tr.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"result":{"queuedSubmission":{"id":"q-1"}}}`)
-		}
-	})
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "one"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: runtime.WhenAfterTurn, ClientMsgID: "cq"}); err != nil {
-		t.Fatal(err)
-	}
-	transport.PushStdoutLine(f3done("turn-1", "completed"))
-	drainUntil(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "two", ClientMsgID: "c2"}); err != nil {
-		t.Fatal(err)
-	}
-	evs := collectFor(t, r, 100*time.Millisecond)
-	starts := f3starts(evs)
-	if len(starts) == 0 || starts[0].TurnID != "turn-q" || starts[0].Trigger != runtime.TriggerQueuedMessage || !starts[0].AgentInitiated {
-		t.Fatalf("queued turn = %+v", starts)
 	}
 }
 
@@ -919,40 +882,44 @@ func TestFix3ForkParams(t *testing.T) {
 	}
 }
 
-func TestFix3ForkByPrompt(t *testing.T) {
+// A ref names its turn by anchor only: Codex's TurnID is its turn id. Nothing
+// is matched by prompt, and no turn list is read to find one.
+func TestFix3ForkByAnchorOnly(t *testing.T) {
 	ctx := context.Background()
-	turns := `{"data":[` +
-		`{"id":"turn-1","items":[{"type":"userMessage","id":"u1","content":[{"type":"text","text":"build it"}]}]},` +
-		`{"id":"turn-2","items":[{"type":"userMessage","id":"u2","content":[{"type":"text","text":"other"}]}]},` +
-		`{"id":"turn-3","items":[{"type":"userMessage","id":"u3","content":[{"type":"text","text":"build it"}]}]}` +
-		`],"nextCursor":null}`
 	r, tr := f3forkScript(t,
-		`OUT {"id":3,"method":"thread/turns/list"}`,
-		`{"id":3,"result":`+turns+`}`,
-		`OUT {"id":4,"method":"thread/fork"}`,
-		`{"id":4,"result":{"thread":{"id":"thr-fork"}}}`,
-		`OUT {"id":5,"method":"thread/unsubscribe"}`,
-		`{"id":5,"result":{"status":"unsubscribed"}}`,
-		`OUT {"id":6,"method":"thread/turns/list"}`,
-		`{"id":6,"result":`+turns+`}`,
+		`OUT {"id":3,"method":"thread/fork"}`,
+		`{"id":3,"result":{"thread":{"id":"thr-fork"}}}`,
+		`OUT {"id":4,"method":"thread/unsubscribe"}`,
+		`{"id":4,"result":{"status":"unsubscribed"}}`,
+		`OUT {"id":5,"method":"thread/fork"}`,
+		`{"id":5,"result":{"thread":{"id":"thr-fork2"}}}`,
+		`OUT {"id":6,"method":"thread/unsubscribe"}`,
+		`{"id":6,"result":{"status":"unsubscribed"}}`,
 	)
-	if _, err := r.Fork(ctx, runtime.TurnRef{Prompt: " build it ", Skip: 1}); err != nil {
+	if _, err := r.Fork(ctx, runtime.TurnRef{TurnID: "turn-1"}); err != nil {
 		t.Fatal(err)
 	}
 	if p := paramsOf(t, tr.WriteLines(), "thread/fork"); string(p["lastTurnId"]) != `"turn-1"` {
-		t.Fatalf("Skip 1 forked at %s", p["lastTurnId"])
+		t.Fatalf("TurnID forked at %s", p["lastTurnId"])
 	}
 	tr.ResetWrites()
-	if _, err := r.Fork(ctx, runtime.TurnRef{Prompt: "never said"}); !errors.Is(err, runtime.ErrNotFound) {
-		t.Fatalf("unknown prompt err = %v", err)
+	if _, err := r.Fork(ctx, runtime.TurnRef{TurnID: "turn-1", Anchor: "turn-2"}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := r.Fork(ctx, runtime.TurnRef{Skip: 2}); !errors.Is(err, runtime.ErrNotFound) {
-		t.Fatalf("skip without prompt err = %v", err)
+	if p := paramsOf(t, tr.WriteLines(), "thread/fork"); string(p["lastTurnId"]) != `"turn-2"` {
+		t.Fatalf("Anchor did not win: forked at %s", p["lastTurnId"])
 	}
 	for _, l := range tr.WriteLines() {
-		if methodOf([]byte(l)) == "thread/fork" {
-			t.Fatalf("forked without a matching turn: %v", tr.WriteLines())
+		if methodOf([]byte(l)) == "thread/turns/list" {
+			t.Fatalf("listed turns to resolve a ref: %v", tr.WriteLines())
 		}
+	}
+	tr.ResetWrites()
+	if _, err := r.Rewind(ctx, runtime.RewindReq{}); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("rewind without a target: %v", err)
+	}
+	if n := len(tr.WriteLines()); n != 0 {
+		t.Fatalf("rewind without a target wrote %d lines", n)
 	}
 }
 
@@ -1076,62 +1043,6 @@ func TestFix3CancelReplyPerKind(t *testing.T) {
 	if _, ok := cancelReply(&openIx{detail: "question"}); ok {
 		t.Fatal("request_user_input has no cancel answer in the schema")
 	}
-}
-
-// --- queue (L19) and withdraw checkpoint ---
-
-func TestFix3QueueTextBoundedAndWithdrawAfterAttach(t *testing.T) {
-	ctx := context.Background()
-	_, r, tr, _ := openScript(t, ctx, nil)
-	tr.SetOnWrite(func(p []byte, x *runtimetest.ReplayTransport) {
-		switch methodOf(p) {
-		case "turn/start":
-			x.PushStdoutLine(f3result(p, "turn-1"))
-		case "thread/queue/add":
-			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"result":{"queuedSubmission":{"id":"q-1"}}}`)
-		}
-	})
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
-		t.Fatal(err)
-	}
-	long := strings.Repeat("长", 2000)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: long, When: runtime.WhenAfterTurn, ClientMsgID: "cq"}); err != nil {
-		t.Fatal(err)
-	}
-	cp := waitEvent(t, r, func(ev runtime.Event) bool {
-		c, ok := ev.(runtime.CheckpointEvent)
-		return ok && strings.Contains(string(c.State.AdapterState), `"q-1"`)
-	}).(runtime.CheckpointEvent)
-	if n := len(cp.State.AdapterState); n > 2<<10 {
-		t.Fatalf("AdapterState = %d bytes with one queued message", n)
-	}
-	r2, tr2 := f3attach(t, tr, cp.State)
-	tr2.SetOnWrite(func(p []byte, x *runtimetest.ReplayTransport) {
-		if methodOf(p) == "thread/queue/delete" {
-			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"result":{"deleted":true}}`)
-		}
-	})
-	res, err := r2.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueWithdraw, MessageID: "q-1", Text: long})
-	if err != nil || res.WithdrawnText != long {
-		t.Fatalf("withdraw after attach = %d bytes, %v", len(res.WithdrawnText), err)
-	}
-	// Withdraw leaves a checkpoint without the entry, after the cancel event.
-	evs := collectFor(t, r2, 150*time.Millisecond)
-	cancelled := -1
-	for i, ev := range evs {
-		if q, ok := ev.(runtime.QueueEvent); ok && q.State == runtime.QueueCancelled {
-			cancelled = i
-		}
-	}
-	if cancelled < 0 {
-		t.Fatalf("no cancel event: %s", eventBrief(evs))
-	}
-	for _, ev := range evs[cancelled:] {
-		if c, ok := ev.(runtime.CheckpointEvent); ok && !strings.Contains(string(c.State.AdapterState), `"q-1"`) {
-			return
-		}
-	}
-	t.Fatalf("no checkpoint after the withdraw: %s", eventBrief(evs))
 }
 
 // --- collaboration mode and Attach caps ---

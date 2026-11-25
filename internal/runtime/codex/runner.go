@@ -19,6 +19,7 @@ import (
 type pendingCall struct {
 	ch     chan rpcResult
 	method string
+	steer  *steerMsg // turn/steer only
 }
 
 type rpcResult struct {
@@ -39,14 +40,15 @@ type openIx struct {
 	card       runtime.InteractionOpenedEvent
 }
 
-type queuedMsg struct {
-	id       string
-	clientID string
-	text     string
-	cut      bool // text is a stored prefix restored by Attach
-	textLen  int
+// steerMsg is a steer Codex accepted into a running turn and has not yet put
+// on the timeline as that turn's user message. text and atts are empty after
+// Attach: they went out in the QueueQueued event.
+type steerMsg struct {
+	id       string // the clientUserMessageId sent; the QueueEvent's MessageID
+	clientID string // the caller's ClientMsgID
 	turnID   string
-	started  bool
+	text     string
+	atts     []runtime.Attachment
 }
 
 // userSend is the Send(WhenNowIfIdle) whose turn/start is in flight. It is
@@ -99,9 +101,10 @@ type runner struct {
 	pending        map[string]pendingCall
 	openIxs        map[string]*openIx
 	openTools      map[string]string
+	settledTools   map[string]struct{} // settled at turn end or exit, before Codex completed them
 	fileNotes      map[string]string
-	queued         map[string]queuedMsg
-	queuedByClient map[string]string
+	steers         []steerMsg // accepted, not yet read; oldest first
+	noSteerTurn    string     // the active turn is a compaction: Codex takes no steer
 	turnUsage      map[string]*runtime.TurnUsage
 	turnDone       map[string]struct{}
 	bgTasks        map[string]runtime.BackgroundTask
@@ -146,9 +149,8 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		pending:        map[string]pendingCall{},
 		openIxs:        map[string]*openIx{},
 		openTools:      map[string]string{},
+		settledTools:   map[string]struct{}{},
 		fileNotes:      map[string]string{},
-		queued:         map[string]queuedMsg{},
-		queuedByClient: map[string]string{},
 		turnUsage:      map[string]*runtime.TurnUsage{},
 		turnDone:       map[string]struct{}{},
 		bgTasks:        map[string]runtime.BackgroundTask{},
@@ -192,13 +194,11 @@ func (r *runner) State() runtime.RunnerState {
 const (
 	// maxStoredText bounds each text field of a pending card kept across a
 	// daemon restart. The live card is never cut; a stored one that is says so.
-	maxStoredText = 4 << 10
-	// maxStoredQueueText bounds a queued message's text in the checkpoint.
-	// The full text went out in its QueueEvent.
-	maxStoredQueueText = 256
-	maxStoredQueue     = 32
-	maxStoredMcp       = 32
-	maxStoredIxs       = 64
+	maxStoredText   = 4 << 10
+	maxStoredSteers = 32
+	maxSettledTools = 256
+	maxStoredMcp    = 32
+	maxStoredIxs    = 64
 )
 
 // cutText cuts s to at most n bytes on a rune boundary and says how much is gone.
@@ -300,6 +300,7 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 		ExplicitCollab: r.explicitCollab,
 		Granular:       r.granular,
 		Profile:        r.profile,
+		NoSteerTurn:    r.noSteerTurn,
 		Closing:        r.closing,
 		Forced:         r.forced,
 		PartialB64:     base64.StdEncoding.EncodeToString(r.partial),
@@ -327,16 +328,10 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 			break
 		}
 	}
-	for _, q := range r.queued {
-		textLen := q.textLen
-		if !q.cut {
-			textLen = len(q.text)
-		}
-		st.Queued = append(st.Queued, storedQueue{
-			ID: q.id, ClientID: q.clientID, Text: prefixText(q.text, maxStoredQueueText), TextLen: textLen,
-			TurnID: q.turnID, Started: q.started,
-		})
-		if len(st.Queued) >= maxStoredQueue {
+	// A steer's text went out in its QueueEvent; RuntimeEnv keeps it by ClientMsgID.
+	for _, m := range r.steers {
+		st.Steers = append(st.Steers, storedSteer{ID: m.id, ClientID: m.clientID, TurnID: m.turnID})
+		if len(st.Steers) >= maxStoredSteers {
 			break
 		}
 	}
@@ -478,29 +473,7 @@ func (r *runner) applyThread(raw json.RawMessage, resumeID string) {
 
 func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
 	switch in.EffectiveWhen() {
-	case runtime.WhenSteer:
-		if !r.caps.Steer {
-			return nil, runtime.ErrUnsupported
-		}
-		r.mu.Lock()
-		busy := r.activeTurn != ""
-		r.mu.Unlock()
-		if !busy {
-			return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
-		}
-		return r.steer(ctx, in)
-	case runtime.WhenAfterTurn:
-		if !r.caps.QueueAfterTurn {
-			return nil, runtime.ErrUnsupported
-		}
-		r.mu.Lock()
-		busy := r.activeTurn != ""
-		r.mu.Unlock()
-		if !busy {
-			return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
-		}
-		return r.enqueue(ctx, in)
-	default:
+	case runtime.WhenNowIfIdle:
 		r.mu.Lock()
 		if r.activeTurn != "" || r.send != nil {
 			r.mu.Unlock()
@@ -520,6 +493,15 @@ func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 			r.mu.Unlock()
 		}
 		return res, err
+	case runtime.WhenSteer:
+		if !r.caps.Steer {
+			return nil, runtime.ErrUnsupported
+		}
+		return r.steer(ctx, in)
+	default:
+		// After-turn queueing is RuntimeEnv's (contract v4). Codex's own
+		// thread/queue is not used: a message is never turned into a later turn here.
+		return nil, runtime.ErrUnsupported
 	}
 }
 
@@ -601,159 +583,67 @@ func turnIDOf(raw json.RawMessage) string {
 	return body.Turn.ID
 }
 
+// steer joins the running turn with turn/steer. A steer Codex cannot take is
+// refused before anything is written, never put off to a later turn:
+//   - no turn running: DispositionNotThisTurn (RuntimeEnv may start one);
+//   - a turn/start in flight, or a compaction turn (Codex refuses
+//     activeTurnNotSteerable for it): ErrTurnBusy, so RuntimeEnv keeps it queued.
+//
+// Accepted, it is reported as QueueQueued, then QueueCompleted when Codex puts
+// it in the turn as a user message, or QueueDiscarded if the turn ends first.
 func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
 	r.mu.Lock()
 	turnID := r.activeTurn
+	starting := r.send != nil
+	noSteer := turnID != "" && r.noSteerTurn == turnID
 	threadID := r.ref.NativeID
 	r.mu.Unlock()
-	if turnID == "" {
-		return nil, runtime.ErrNoActiveTurn
+	switch {
+	case turnID == "" && starting:
+		return nil, runtime.ErrTurnBusy
+	case turnID == "":
+		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
+	case noSteer:
+		return nil, fmt.Errorf("%w: codex takes no steer during compaction", runtime.ErrTurnBusy)
 	}
 	input, err := r.userInput(ctx, in)
 	if err != nil {
 		return nil, err
 	}
+	// The id ties the turn's user message back to this steer.
+	id := in.ClientMsgID
+	if id == "" {
+		id = "steer_" + strings.TrimPrefix(runtime.NewTurnID(), "t_")
+	}
 	params := map[string]any{
-		"threadId":       threadID,
-		"expectedTurnId": turnID,
-		"input":          input,
+		"threadId":            threadID,
+		"expectedTurnId":      turnID,
+		"input":               input,
+		"clientUserMessageId": id,
 	}
-	if in.ClientMsgID != "" {
-		params["clientUserMessageId"] = in.ClientMsgID
+	r.mu.Lock()
+	r.clientByText[in.Text] = id
+	r.mu.Unlock()
+	// The read loop takes the steer in when the result arrives, in order
+	// with the turn's own frames (acceptSteerLocked).
+	m := &steerMsg{id: id, clientID: in.ClientMsgID, turnID: turnID, text: in.Text, atts: in.Attachments}
+	if _, err := r.callSteer(ctx, "turn/steer", params, m); err != nil {
 		r.mu.Lock()
-		r.clientByText[in.Text] = in.ClientMsgID
-		r.mu.Unlock()
-	}
-	raw, err := r.call(ctx, "turn/steer", params)
-	if err != nil {
-		r.mu.Lock()
-		if in.ClientMsgID != "" && r.clientByText[in.Text] == in.ClientMsgID {
+		if r.clientByText[in.Text] == id {
 			delete(r.clientByText, in.Text)
 		}
 		gone := r.activeTurn != turnID
 		r.mu.Unlock()
-		if gone {
+		if notSteerable(err) {
+			return nil, fmt.Errorf("%w: %v", runtime.ErrTurnBusy, err)
+		}
+		if gone && isRPCError(err) {
+			// Codex refused it for a turn that has just ended.
 			return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 		}
 		return nil, err
 	}
-	var body struct {
-		TurnID string `json:"turnId"`
-	}
-	_ = json.Unmarshal(raw, &body)
-	id := body.TurnID
-	if id == "" {
-		id = turnID
-	}
 	return &runtime.SendResult{MessageID: id, Disposition: runtime.DispositionSteered}, nil
-}
-
-func (r *runner) enqueue(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
-	threadID := r.Ref().NativeID
-	clientID := in.ClientMsgID
-	if clientID == "" {
-		clientID = fmt.Sprintf("q-%d", r.peekRPC())
-	}
-	input, err := r.userInput(ctx, in)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := r.call(ctx, "thread/queue/add", map[string]any{
-		"threadId":            threadID,
-		"clientUserMessageId": clientID,
-		"input":               input,
-	})
-	if err != nil {
-		return nil, err
-	}
-	var body struct {
-		QueuedSubmission struct {
-			ID string `json:"id"`
-		} `json:"queuedSubmission"`
-	}
-	_ = json.Unmarshal(raw, &body)
-	id := body.QueuedSubmission.ID
-	r.mu.Lock()
-	r.queued[id] = queuedMsg{id: id, clientID: clientID, text: in.Text}
-	if clientID != "" {
-		r.queuedByClient[clientID] = id
-	}
-	r.mu.Unlock()
-	r.emit(runtime.QueueEvent{
-		EventMeta:   r.meta(""),
-		MessageID:   id,
-		ClientMsgID: clientID,
-		State:       runtime.QueueQueued,
-		Text:        in.Text,
-	})
-	r.checkpoint()
-	return &runtime.SendResult{MessageID: id, Disposition: runtime.DispositionQueued}, nil
-}
-
-// withdrawnText is the text handed back for a withdrawn message. After Attach
-// only a prefix is stored; the client's own copy wins when it fits that prefix.
-func withdrawnText(q queuedMsg, clientText string) string {
-	if !q.cut {
-		if q.text != "" {
-			return q.text
-		}
-		return clientText
-	}
-	if strings.HasPrefix(clientText, q.text) && len(clientText) == q.textLen {
-		return clientText
-	}
-	return q.text
-}
-
-func (r *runner) QueueAction(ctx context.Context, req runtime.QueueActionReq) (*runtime.QueueActionResult, error) {
-	switch req.Kind {
-	case runtime.QueueWithdraw:
-		if !r.caps.WithdrawQueued {
-			return nil, runtime.ErrUnsupported
-		}
-		id := req.MessageID
-		if id == "" {
-			return nil, runtime.ErrNotFound
-		}
-		r.mu.Lock()
-		q := r.queued[id]
-		r.mu.Unlock()
-		text := withdrawnText(q, req.Text)
-		raw, err := r.call(ctx, "thread/queue/delete", map[string]any{
-			"threadId":           r.Ref().NativeID,
-			"queuedSubmissionId": id,
-		})
-		if err != nil {
-			return nil, err
-		}
-		var body struct {
-			Deleted bool `json:"deleted"`
-		}
-		_ = json.Unmarshal(raw, &body)
-		if !body.Deleted {
-			return nil, fmt.Errorf("codex thread/queue/delete: not deleted")
-		}
-		r.mu.Lock()
-		delete(r.queued, id)
-		if q.clientID != "" {
-			delete(r.queuedByClient, q.clientID)
-		}
-		r.mu.Unlock()
-		r.emit(runtime.QueueEvent{
-			EventMeta: r.meta(""),
-			MessageID: id,
-			State:     runtime.QueueCancelled,
-			Text:      text,
-		})
-		r.checkpoint()
-		return &runtime.QueueActionResult{WithdrawnText: text}, nil
-	case runtime.QueueClear:
-		return nil, runtime.ErrUnsupported
-	case runtime.QueueSendNow:
-		return nil, runtime.ErrUnsupported
-	default:
-		return nil, runtime.ErrUnsupported
-	}
 }
 
 func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error) {
@@ -811,14 +701,11 @@ func (r *runner) waitTurnEnd(ctx context.Context, turnID string) bool {
 	}
 }
 
-// cancelReply is Codex's own "the user did not answer" for a pending request.
-// Command and file approvals have a cancel decision, a permissions request is
-// answered with an empty grant, a form with the cancel action. A question has
-// no cancel in ToolRequestUserInputResponse, so ok is false.
-//
-// When the contract's Resolution.Cancel reaches this branch, Respond maps it
-// here; ok == false becomes ErrUnsupported (questions) and forms keep their
-// own FormCancel action.
+// cancelReply is Codex's own "the user did not answer" for a pending request,
+// sent when the turn is interrupted under it. Command and file approvals have
+// a cancel decision, a permissions request is answered with an empty grant, a
+// form with the cancel action. A question has no cancel in
+// ToolRequestUserInputResponse, so ok is false.
 func cancelReply(ix *openIx) (result any, ok bool) {
 	switch ix.detail {
 	case "form":
@@ -832,6 +719,18 @@ func cancelReply(ix *openIx) (result any, ok bool) {
 	}
 }
 
+// cancelUnanswered is Respond's answer to Resolution.Cancel; nothing is
+// written. Codex has no native way to close a question unanswered:
+// ToolRequestUserInputResponse is only answers, and an empty answer is not a
+// dismissal. Approvals and permission requests carry their own refusal
+// (decline), forms their own FormCancel action.
+func cancelUnanswered(detail string, kind runtime.InteractionKind) error {
+	if detail == "question" {
+		return fmt.Errorf("codex: a question cannot be closed unanswered: %w", runtime.ErrUnsupported)
+	}
+	return fmt.Errorf("codex: a %s card is closed with its own answer, not Cancel: %w", kind, runtime.ErrInvalidOption)
+}
+
 func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.Resolution) error {
 	if res.Kind != runtime.InteractionPermission && res.Kind != runtime.InteractionQuestion && res.Kind != runtime.InteractionForm && res.Kind != "" {
 		return runtime.ErrUnsupported
@@ -841,6 +740,11 @@ func (r *runner) Respond(ctx context.Context, interactionID string, res runtime.
 	if ix == nil || ix.answering {
 		r.mu.Unlock()
 		return runtime.ErrInteractionExpired
+	}
+	if res.Cancel {
+		detail, kind := ix.detail, ix.kind
+		r.mu.Unlock()
+		return cancelUnanswered(detail, kind)
 	}
 	ix.answering = true
 	r.mu.Unlock()
@@ -1174,10 +1078,7 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	if !r.caps.RewindConversation {
 		return nil, runtime.ErrUnsupported
 	}
-	turnID, err := r.resolveTurn(ctx, req.Target)
-	if err != nil {
-		return nil, err
-	}
+	turnID := r.resolveTurn(req.Target)
 	if turnID == "" {
 		return nil, runtime.ErrNotFound
 	}
@@ -1197,76 +1098,15 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	return &runtime.RewindResult{Rewritten: true}, nil
 }
 
-// resolveTurn finds the Codex turn id a TurnRef names. Codex's NativeAnchor is
-// the turn id, so Anchor and TurnID are used as they are. A ref with only a
-// prompt is matched against the thread's turns: the Skip-th newest turn whose
-// first user message is that prompt. An empty ref is "" (the latest state).
-func (r *runner) resolveTurn(ctx context.Context, at runtime.TurnRef) (string, error) {
+// resolveTurn names the Codex turn a TurnRef points at, by anchor only.
+// Codex's TurnID is its own turn id, so it is the NativeAnchor too: Anchor
+// wins, then TurnID. An empty ref is "" (the latest state). Whether the turn
+// exists is the server's to say ("turn not found"), never guessed here.
+func (r *runner) resolveTurn(at runtime.TurnRef) string {
 	if at.Anchor != "" {
-		return at.Anchor, nil
+		return at.Anchor
 	}
-	if at.TurnID != "" {
-		return at.TurnID, nil
-	}
-	want := strings.TrimSpace(at.Prompt)
-	if want == "" {
-		if at.Skip != 0 {
-			return "", fmt.Errorf("%w: turn ref has a skip count but no prompt", runtime.ErrNotFound)
-		}
-		return "", nil
-	}
-	var matches []string
-	cursor := ""
-	for page := 0; page < maxListPages; page++ {
-		params := map[string]any{
-			"threadId":      r.Ref().NativeID,
-			"itemsView":     "summary",
-			"sortDirection": "asc",
-			"limit":         50,
-		}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		raw, err := r.call(ctx, "thread/turns/list", params)
-		if err != nil {
-			return "", err
-		}
-		var body struct {
-			Data []struct {
-				ID    string            `json:"id"`
-				Items []json.RawMessage `json:"items"`
-			} `json:"data"`
-			NextCursor *string `json:"nextCursor"`
-		}
-		if err := json.Unmarshal(raw, &body); err != nil {
-			return "", err
-		}
-		for _, turn := range body.Data {
-			if prompt, ok := firstPrompt(turn.Items); ok && strings.TrimSpace(prompt) == want {
-				matches = append(matches, turn.ID)
-			}
-		}
-		if body.NextCursor == nil || *body.NextCursor == "" || *body.NextCursor == cursor {
-			break
-		}
-		cursor = *body.NextCursor
-	}
-	idx := len(matches) - 1 - int(at.Skip)
-	if idx < 0 {
-		return "", fmt.Errorf("%w: no turn with that prompt (skip %d)", runtime.ErrNotFound, at.Skip)
-	}
-	return matches[idx], nil
-}
-
-// firstPrompt is the text of a turn's first user message.
-func firstPrompt(items []json.RawMessage) (string, bool) {
-	for _, raw := range items {
-		item, ok := parseItem(raw)
-		if ok && item.Type == "userMessage" {
-			return userText(item.Content), true
-		}
-	}
-	return "", false
+	return at.TurnID
 }
 
 func (r *runner) replayTurns(ctx context.Context) error {
@@ -1330,7 +1170,7 @@ func (r *runner) applyCollabLocked(mode string) {
 const maxForkKids = 16
 
 func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
-	latest := at == (runtime.TurnRef{})
+	latest := at.IsEmpty()
 	if latest && !r.caps.Fork {
 		return runtime.SessionRef{}, runtime.ErrUnsupported
 	}
@@ -1345,12 +1185,8 @@ func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 		"deferGoalContinuation": true,
 	}
 	if !latest {
-		turnID, err := r.resolveTurn(ctx, at)
-		if err != nil {
-			return runtime.SessionRef{}, err
-		}
 		// lastTurnId forks through that turn, inclusive.
-		params["lastTurnId"] = turnID
+		params["lastTurnId"] = r.resolveTurn(at)
 	}
 	// The fork is loaded into this app-server and announces itself (MCP
 	// startup) before thread/fork returns. Those notifications are not ours.
@@ -1512,10 +1348,4 @@ func emptyAsNil(s string) any {
 		return nil
 	}
 	return s
-}
-
-func (r *runner) peekRPC() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.nextRPC
 }

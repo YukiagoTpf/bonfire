@@ -17,6 +17,9 @@ var noiseMethods = map[string]struct{}{
 	"account/updated":              {},
 	"hook/started":                 {},
 	"hook/completed":               {},
+	// Codex's own after-turn queue. This adapter never uses it (after-turn
+	// queueing is RuntimeEnv's), so a change is not conversation.
+	"thread/queue/changed": {},
 }
 
 type rpcError struct {
@@ -80,6 +83,21 @@ func marshalLine(v any) ([]byte, error) {
 // messages that merely contain "not found", are not.
 func serverMissing(err error) bool {
 	return serverSays(err, "turn not found: ") || serverSays(err, "thread not found: ") || serverSays(err, "no rollout found for thread id ")
+}
+
+// notSteerable reports whether app-server refused turn/start or turn/steer
+// because the active turn takes no steer (a review or a manual compaction):
+// CodexErrorInfo activeTurnNotSteerable.
+func notSteerable(err error) bool {
+	var e *rpcError
+	return errors.As(err, &e) && e != nil && bytes.Contains(e.Data, []byte(`"activeTurnNotSteerable"`))
+}
+
+// isRPCError reports whether err is app-server's own answer, not a transport
+// or context failure.
+func isRPCError(err error) bool {
+	var e *rpcError
+	return errors.As(err, &e) && e != nil
 }
 
 // serverSays reports whether err is a JSON-RPC error from app-server whose

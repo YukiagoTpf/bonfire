@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -224,30 +225,6 @@ func TestListSessionsNewestAndUnescape(t *testing.T) {
 	}
 }
 
-func TestQueueWithdrawFalse(t *testing.T) {
-	ctx := context.Background()
-	lines := append(handshakeLines(),
-		`OUT {"id":3,"method":"turn/start"}`,
-		`{"id":3,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}`,
-		`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress"}}}`,
-		`OUT {"id":4,"method":"thread/queue/add"}`,
-		`{"id":4,"result":{"queuedSubmission":{"id":"q-1"}}}`,
-		`OUT {"id":5,"method":"thread/queue/delete"}`,
-		`{"id":5,"result":{"deleted":false}}`,
-	)
-	_, r, _, _ := openScript(t, ctx, lines)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "run"}); err != nil {
-		t.Fatal(err)
-	}
-	res, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: runtime.WhenAfterTurn, ClientMsgID: "c1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueWithdraw, MessageID: res.MessageID}); err == nil {
-		t.Fatal("deleted:false was reported as success")
-	}
-}
-
 func TestReplayStandardFixtures(t *testing.T) {
 	t.Run("steer", func(t *testing.T) {
 		r, _ := openFixture(t, "steer.jsonl")
@@ -255,58 +232,39 @@ func TestReplayStandardFixtures(t *testing.T) {
 		if _, err := r.Send(ctx, runtime.TurnInput{Text: "x"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "more", When: runtime.WhenSteer}); err != nil {
-			t.Fatal(err)
-		}
-		assertTurnBalance(t, drainUntil(t, r, func(ev runtime.Event) bool {
-			_, ok := ev.(runtime.TurnEndedEvent)
-			return ok
-		}))
-		if r.State().ActiveTurnID != "" {
-			t.Fatalf("still busy: %s", r.State().ActiveTurnID)
-		}
-	})
-	t.Run("queue", func(t *testing.T) {
-		r, _ := openFixture(t, "queue.jsonl")
-		ctx := context.Background()
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "x"}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := r.Send(ctx, runtime.TurnInput{Text: "KEEP", When: runtime.WhenAfterTurn, ClientMsgID: "keep-1"}); err != nil {
-			t.Fatal(err)
-		}
-		drop, err := r.Send(ctx, runtime.TurnInput{Text: "DROP", When: runtime.WhenAfterTurn, ClientMsgID: "drop-1"})
+		const steer = "停。只回复 STEERED"
+		res, err := r.Send(ctx, runtime.TurnInput{Text: steer, When: runtime.WhenSteer})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = r.Models(ctx) // fixture lists the queue before delete
-		if _, err := r.QueueAction(ctx, runtime.QueueActionReq{Kind: runtime.QueueWithdraw, MessageID: drop.MessageID}); err != nil {
-			t.Fatal(err)
+		if res.Disposition != runtime.DispositionSteered || res.MessageID == "" {
+			t.Fatalf("steer result = %+v", res)
 		}
-		ends := 0
 		evs := drainUntil(t, r, func(ev runtime.Event) bool {
-			if _, ok := ev.(runtime.TurnEndedEvent); ok {
-				ends++
-			}
-			return ends >= 2
+			_, ok := ev.(runtime.TurnEndedEvent)
+			return ok
 		})
-		var sawClient, sawStarted bool
+		assertTurnBalance(t, evs)
+		// The steer is reported as accepted, then read: its user message is in
+		// the turn (the recording's clientId is null, so it is found by text).
+		var states []runtime.QueueState
 		for _, ev := range evs {
-			switch e := ev.(type) {
-			case runtime.MessageEvent:
-				if e.ClientMsgID == "keep-1" {
-					sawClient = true
+			if m, ok := ev.(runtime.MessageEvent); ok && m.Role == runtime.RoleUser && m.Text == steer && (m.ClientMsgID != "" || !m.Interjection) {
+				t.Fatalf("steer message = %+v (the generated id is not the caller's)", m)
+			}
+			if q, ok := ev.(runtime.QueueEvent); ok {
+				if q.MessageID != res.MessageID || q.When != runtime.WhenSteer || q.Text != steer || q.ClientMsgID != "" {
+					t.Fatalf("steer event = %+v", q)
 				}
-			case runtime.QueueEvent:
-				if e.State == runtime.QueueStarted && e.ClientMsgID == "keep-1" {
-					sawStarted = true
-				}
+				states = append(states, q.State)
 			}
 		}
-		if !sawClient || !sawStarted {
-			t.Fatalf("queued user message client=%v started=%v", sawClient, sawStarted)
+		if !slices.Equal(states, []runtime.QueueState{runtime.QueueQueued, runtime.QueueCompleted}) {
+			t.Fatalf("steer states = %v", states)
 		}
-		assertTurnBalance(t, evs)
+		if r.State().ActiveTurnID != "" {
+			t.Fatalf("still busy: %s", r.State().ActiveTurnID)
+		}
 	})
 	t.Run("amend", func(t *testing.T) {
 		r, _ := openFixture(t, "amend.jsonl")

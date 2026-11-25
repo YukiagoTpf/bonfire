@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -174,7 +175,61 @@ func TestContractSuite(t *testing.T) {
 			return runtimetest.Scenario{HolderID: "holder-fail", Transport: tr}
 		},
 		FixturesDir: "testdata",
+		TurnIDUniqueness: func(t *testing.T) runtimetest.TurnIDUniquenessScenario {
+			// One app-server per process; turn ids come from Codex (UUIDv7) and
+			// are used as they are, so none repeats across Attach or resume.
+			ids := &uniqTurnIDs{}
+			resume := runtime.OpenReq{
+				SessionKey:     "uniq",
+				Cwd:            "/home/me/project",
+				Launcher:       runtime.LauncherConfig{Name: "codex", Agent: runtime.KindCodex, Command: []string{"codex"}},
+				ResumeNativeID: "thr-u",
+			}
+			return runtimetest.TurnIDUniquenessScenario{
+				Process1: runtimetest.Scenario{HolderID: "holder-uniq-1", Transport: autoCodex(ids)},
+				AttachNextTurn: func(ctx context.Context, r runtime.Runner, _ *runtimetest.ReplayTransport) error {
+					_, err := r.Send(ctx, runtime.TurnInput{Text: "after attach", ClientMsgID: "uniq-attach"})
+					return err
+				},
+				ResumedProcess: runtimetest.Scenario{HolderID: "holder-uniq-2", Transport: autoCodex(ids), OpenReq: &resume},
+			}
+		},
 	})
+}
+
+// uniqTurnIDs hands out UUIDv7-shaped turn ids, as app-server does.
+type uniqTurnIDs struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (u *uniqTurnIDs) next() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.n++
+	return fmt.Sprintf("01a20d4c-%04x-7000-8000-000000000000", u.n)
+}
+
+// autoCodex is a manual transport whose app-server opens or resumes thread
+// thr-u and runs every turn/start as a short turn.
+func autoCodex(ids *uniqTurnIDs) *runtimetest.ReplayTransport {
+	tr := runtimetest.NewManualTransport()
+	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+		id := itoa(rpcIDOf(p))
+		switch methodOf(p) {
+		case "initialize":
+			tr.PushStdoutLine(`{"id":` + id + `,"result":{}}`)
+		case "thread/start", "thread/resume":
+			tr.PushStdoutLine(`{"id":` + id + `,"result":{"thread":{"id":"thr-u"},"model":"gpt-5.6-sol","approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}}`)
+		case "turn/start":
+			turn := ids.next()
+			tr.PushStdoutLine(`{"id":` + id + `,"result":{"turn":{"id":"` + turn + `","status":"inProgress"}}}`)
+			tr.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-u","turn":{"id":"` + turn + `","status":"inProgress"}}}`)
+			tr.PushStdoutLine(`{"method":"item/completed","params":{"threadId":"thr-u","turnId":"` + turn + `","item":{"type":"agentMessage","id":"m-` + turn + `","text":"ok","phase":"final_answer"}}}`)
+			tr.PushStdoutLine(`{"method":"turn/completed","params":{"threadId":"thr-u","turn":{"id":"` + turn + `","status":"completed","error":null}}}`)
+		}
+	})
+	return tr
 }
 
 func TestPitfalls(t *testing.T) {
@@ -845,10 +900,6 @@ func busyLines() []string {
 		`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress"}}}`,
 		`OUT {"id":4,"method":"turn/steer"}`,
 		`{"id":4,"result":{"turnId":"turn-1"}}`,
-		`OUT {"id":5,"method":"thread/queue/add"}`,
-		`{"id":5,"result":{"queuedSubmission":{"id":"q-1","clientUserMessageId":"c1","input":[]}}}`,
-		`OUT {"id":6,"method":"thread/queue/delete"}`,
-		`{"id":6,"result":{"deleted":true}}`,
 	}
 }
 

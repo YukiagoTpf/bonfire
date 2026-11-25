@@ -225,42 +225,6 @@ func TestR2RewindReplayFlipsPlanState(t *testing.T) {
 	}
 }
 
-// R2-8: Send(WhenAfterTurn) registers the queue entry without a checkpoint.
-func TestR2EnqueueNoCheckpoint(t *testing.T) {
-	ctx := context.Background()
-	lines := append(handshakeLines(),
-		`OUT {"id":3,"method":"turn/start"}`,
-		`{"id":3,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}`,
-		`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress"}}}`,
-		`OUT {"id":4,"method":"thread/queue/add"}`,
-		`{"id":4,"result":{"queuedSubmission":{"id":"q-1"}}}`,
-	)
-	_, r, _, _ := openScript(t, ctx, lines)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "run"}); err != nil {
-		t.Fatal(err)
-	}
-	waitEvent(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "later", When: runtime.WhenAfterTurn, ClientMsgID: "c1"}); err != nil {
-		t.Fatal(err)
-	}
-	evs := collectFor(t, r, 200*time.Millisecond)
-	sawQueued := false
-	sawCPWithQueue := false
-	for _, ev := range evs {
-		switch e := ev.(type) {
-		case runtime.QueueEvent:
-			sawQueued = true
-		case runtime.CheckpointEvent:
-			if sawQueued && strings.Contains(string(e.State.AdapterState), `"q-1"`) {
-				sawCPWithQueue = true
-			}
-		}
-	}
-	if !sawCPWithQueue {
-		t.Fatalf("no checkpoint after the queue entry was registered: %s", eventBrief(evs))
-	}
-}
-
 // R2-9: completed subagent tasks are never dropped from AdapterState.
 func TestR2BgTasksGrowForever(t *testing.T) {
 	_, r, _, transport := openScript(t, context.Background(), nil)

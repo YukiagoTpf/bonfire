@@ -213,6 +213,10 @@ type historyTurn struct {
 	ID     string            `json:"id"`
 	Status string            `json:"status"`
 	Items  []json.RawMessage `json:"items"`
+	Error  *struct {
+		Message string          `json:"message"`
+		Info    json.RawMessage `json:"codexErrorInfo"`
+	} `json:"error"`
 }
 
 // historyReader pages one thread's turns from a short app-server.
@@ -356,7 +360,7 @@ func historyBatch(threadID string, turns []historyTurn, next, prev string, at ti
 			running = true
 			break
 		}
-		batch.Events = append(batch.Events, historyEvents(turn.ID, turn.Items, at)...)
+		batch.Events = append(batch.Events, historyTurnEvents(turn, at)...)
 		last = turn.ID
 	}
 	switch {
@@ -368,6 +372,44 @@ func historyBatch(threadID string, turns []historyTurn, next, prev string, at ti
 		batch.Cursor = prev
 	}
 	return batch
+}
+
+// historyTurnEvents is one finished turn as ReadHistory reports it, between
+// its TurnStarted and TurnEnded. Codex's turn id is the TurnID, live and in
+// history alike, and it is the turn's NativeAnchor (Rewind, Fork).
+func historyTurnEvents(turn historyTurn, at time.Time) []runtime.Event {
+	meta := runtime.EventMeta{At: at, TurnID: turn.ID}
+	start := runtime.TurnStartedEvent{
+		EventMeta:      meta,
+		Trigger:        runtime.TriggerContinuation,
+		AgentInitiated: true,
+		NativeAnchor:   turn.ID,
+	}
+	for _, raw := range turn.Items {
+		item, ok := parseItem(raw)
+		if ok && item.Type == "userMessage" {
+			start.Trigger, start.AgentInitiated = runtime.TriggerUser, false
+			start.Prompt = userText(item.Content)
+			start.ClientMsgID = item.ClientID
+			break
+		}
+	}
+	end := runtime.TurnEndedEvent{EventMeta: meta, Status: runtime.TurnCompleted, NativeAnchor: turn.ID}
+	switch turn.Status {
+	case "interrupted":
+		end.Status = runtime.TurnInterrupted
+	case "failed":
+		end.Status = runtime.TurnFailed
+	case "cancelled":
+		end.Status = runtime.TurnCancelled
+	}
+	if turn.Error != nil && turn.Error.Message != "" {
+		end.Error = classifyAPIError(turn.Error.Message, httpStatus(turn.Error.Info))
+		end.Error.GaveUp = end.Status == runtime.TurnFailed
+	}
+	out := []runtime.Event{start}
+	out = append(out, historyEvents(turn.ID, turn.Items, at)...)
+	return append(out, end)
 }
 
 func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runtime.Event {

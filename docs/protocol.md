@@ -814,6 +814,10 @@ Codex、Pi（0.166、1.4 实测）：
 
 - Codex、Pi 的「排队中」是 App 自己显示的（发出后、还没出现在哪一轮里）。撤回时 `index` 是它在 App 自己那几条里的位置，`text` 是发出的原文。
 - 哪些能用，daemon 在 `AgentInfo.actions` 里说（第 11.1 节），App 按它显示菜单：`queue.send_now`、`queue.withdraw`。老的 daemon 不报，App 当作只有 Claude 能用这两项。
+- **无界面运行时，`queue_add`/`queue_take` 怎么报**（老 App 照旧显示）：
+  - 条目的 `client_msg_id` 是这条排队消息的 id，新 App 撤回、立即发送时填进 `QueueAction.message_id`；老 App 照旧按 `index` 和 `text` 撤回。
+  - 队里还有要发的消息时，会话报 `WORKING`：hub 在 `idle`、`done` 时清空 `queued`，这样不会提前清掉。
+  - 队头发送失败时会话回到 `done`，daemon 随后把整个队列重报一遍（每条先 `queue_take` 再 `queue_add`），对话里另有一条提示。
 - **无界面运行时（`runtime` 能力）**：`after_turn` 排队统一由 daemon 运行时本地落盘维护（不再交给各 agent 原生队列），对所有 agent 均开放 `queue_after_turn`、`withdraw_queued`、`clear_queue` 且默认忙时投递为 `after_turn`；当前轮结束（`TurnEndedEvent`）后按顺序发 `now_if_idle`，若 agent 在两轮之间自主启动了唤醒轮则先等其结束再发下一条。`QUEUE_ACTION_KIND_WITHDRAW` 与 `QUEUE_ACTION_KIND_CLEAR` 均为 daemon 本地操作；`QUEUE_ACTION_KIND_SEND_NOW` 将排队消息转为 `steer` 发出（`AgentCaps.steer` 为假时该项不可用）。适配器的队列事件仅跟踪中途 `steer` 的生命周期。
 
 ### 6.6 回到之前某一句
@@ -938,6 +942,13 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | `dialog` | `option_key`、`text`、`rev`；扩展弹窗另支持 `confirmed`/`has_confirmed`（确认框）与 `cancelled`（显式取消） |
 | `form` | `FormDecision{action, content_json}`：`action` 为 `accept`/`decline`/`cancel`，`accept` 时 `content_json` 为表单字段值的 JSON 对象 |
 | `hand_back` | 交回电脑上的终端处理（`via == runtime` 的无界面交互不支持，回 `unsupported`） |
+
+`resolution.cancel`（无界面运行时用，和上面几种并列，可以单独发）：用户关掉卡片、不回答。
+
+- 提问、对话框：daemon 交给 agent 自己的取消。
+- agent 没有取消：回 `unsupported`「这个 agent 不能直接关掉提问，请选一个回答」。
+- 权限卡片：回 `invalid`「这类卡片不能关掉，请允许或拒绝」。表单、计划用自己的 `cancel`/`abandon`，不认这个字段。
+- 空回答（`answers` 里没选也没填）不算关掉：Claude 照旧当成拒绝回答。两端 App 现在不会发空回答：提交要每题都选了或填了字，关掉卡片只收起界面，什么都不发。
 
 结果：
 
@@ -1258,7 +1269,7 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
   - 有：`build` 是要换的 build，daemon 接着在后台下载、核对、替换、重启，和定时检查一样；
   - 没有：`build` 为 0，`message` 写「up to date (build N)」。
 - 只有声明了 `update` 能力的 daemon 接这个请求（开着自动更新、跑的是装好的程序）。没声明的回 `unsupported`：`auto_update = false` 的电脑只能在电脑上 `bonfire update`，hub 叫不动。
-- 无界面运行时下，daemon 自动更新与主动重启前先等待所有会话都没有正在运行的轮且没有待答卡片（后台任务留在 holder 里继续运行，不阻塞更新），最长等待有上限（默认 30 分钟），超时照常重启。
+- 无界面运行时下，daemon 自动更新与主动重启前先等待所有会话都没有正在运行的轮、没有待答卡片、没有还要发的排队消息（后台任务留在 holder 里继续运行，不阻塞更新），最长等待有上限（默认 30 分钟），超时照常重启。`UpdateDaemon` 的应答照旧马上回，等待在后台。在电脑上手动 `bonfire update` 不等。
 - 机器离线回 `env_offline`。
 
 ### 9.6 端口转发

@@ -348,6 +348,15 @@ type fakeAdapter struct {
 	hangImportAttach     bool
 	readHistoryEvents    []runtime.Event
 	activeRunner         *fakeRunner
+	// sendFn, when set, answers Send first: handled false lets the normal
+	// fake Send run.
+	sendFn func(in runtime.TurnInput) (res *runtime.SendResult, err error, handled bool)
+	// respondErr is what Respond returns (after recording the resolution).
+	respondErr error
+	// readHistoryFn, when set, answers ReadHistory.
+	readHistoryFn func(historyID, cursor string) (*runtime.HistoryBatch, error)
+	// historyReads records the cursor of every ReadHistory call.
+	historyReads []string
 }
 
 func newFakeAdapter(kind runtime.Kind) *fakeAdapter {
@@ -414,13 +423,18 @@ func (a *fakeAdapter) ListSessions(_ context.Context, _ runtime.Host, _ runtime.
 	}}, nil
 }
 
-func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, _ string) (*runtime.HistoryBatch, error) {
+func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
 	if !a.caps.ReadNativeHistory {
 		return nil, runtime.ErrUnsupported
 	}
 	a.mu.Lock()
+	a.historyReads = append(a.historyReads, afterCursor)
+	fn := a.readHistoryFn
 	evs := slices.Clone(a.readHistoryEvents)
 	a.mu.Unlock()
+	if fn != nil {
+		return fn(historyID, afterCursor)
+	}
 	return &runtime.HistoryBatch{HistoryID: historyID, Events: evs}, nil
 }
 
@@ -923,7 +937,20 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	if firstDisp != "" {
 		r.ad.firstSendDisposition = ""
 	}
+	fn := r.ad.sendFn
 	r.ad.mu.Unlock()
+	if fn != nil {
+		if res, ferr, handled := fn(in); handled {
+			if ferr == nil {
+				r.ad.mu.Lock()
+				r.ad.sendCount++
+				r.ad.sendInputs = append(r.ad.sendInputs, in)
+				r.ad.lastSendInput = in
+				r.ad.mu.Unlock()
+			}
+			return res, ferr
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -969,7 +996,14 @@ func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runt
 
 	r.ad.mu.Lock()
 	r.ad.lastResolution = res
+	respondErr := r.ad.respondErr
 	r.ad.mu.Unlock()
+	if respondErr != nil {
+		r.mu.Lock()
+		r.openIx[interactionID] = runtime.InteractionOpenedEvent{ID: interactionID}
+		r.mu.Unlock()
+		return respondErr
+	}
 
 	b, _ := json.Marshal(map[string]any{"type": "respond", "id": interactionID, "res": res})
 	if err := r.tr.Write(ctx, append(b, '\n')); err != nil {
@@ -1905,6 +1939,7 @@ func TestRule6SendIdempotencyAndNoRefusalCache(t *testing.T) {
 			Session:     &pb.SessionRef{EnvId: "runtime", SessionId: sid},
 			Text:        "try once",
 			ClientMsgId: "idem-1",
+			Delivery:    "now_if_idle",
 		}},
 	})
 	if protocol.CodeOf(err) != protocol.CodeRefused {

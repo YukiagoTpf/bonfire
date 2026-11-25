@@ -843,6 +843,11 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 	if r.GetHandBack() != nil {
 		return runtime.Resolution{}, protocol.Errorf(protocol.CodeUnsupported, "当前会话没有终端，无法交回终端处理")
 	}
+	if r.GetCancel() {
+		// The user closed the card without answering: the adapter maps it to
+		// the agent's own cancel or refuses (resolveInteraction words that).
+		return runtime.Resolution{Kind: pi.kind, Cancel: true}, nil
+	}
 
 	switch pi.kind {
 	case runtime.InteractionPermission:

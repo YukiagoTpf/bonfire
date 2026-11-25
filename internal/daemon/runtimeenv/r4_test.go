@@ -1129,7 +1129,9 @@ func TestR4UserFacingErrorsContainNoEnglishSentences(t *testing.T) {
 		ad.mu.Lock()
 		ad.sendErr = tc.err
 		ad.mu.Unlock()
-		checkReqErr("send_"+tc.name, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "test"}}})
+		// now_if_idle: an after_turn message the agent refuses busy waits in the
+		// local queue instead of failing (contract v4).
+		checkReqErr("send_"+tc.name, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "test", Delivery: "now_if_idle"}}})
 	}
 	ad.mu.Lock()
 	ad.sendErr = nil
@@ -1139,7 +1141,7 @@ func TestR4UserFacingErrorsContainNoEnglishSentences(t *testing.T) {
 	checkReqErr("interrupt_unsupported", &pb.Envelope{Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: ref}}})
 	checkReqErr("queue_send_now", &pb.Envelope{Body: &pb.Envelope_QueueAction{QueueAction: &pb.QueueAction{Session: ref, Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW}}})
 	checkReqErr("queue_withdraw", &pb.Envelope{Body: &pb.Envelope_QueueAction{QueueAction: &pb.QueueAction{Session: ref, Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW}}})
-	checkReqErr("queue_clear", &pb.Envelope{Body: &pb.Envelope_QueueAction{QueueAction: &pb.QueueAction{Session: ref, Action: pb.QueueActionKind_QUEUE_ACTION_KIND_CLEAR}}})
+	checkReqErr("queue_withdraw_missing", &pb.Envelope{Body: &pb.Envelope_QueueAction{QueueAction: &pb.QueueAction{Session: ref, Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, Text: "not queued"}}})
 	checkReqErr("queue_unknown", &pb.Envelope{Body: &pb.Envelope_QueueAction{QueueAction: &pb.QueueAction{Session: ref}}})
 	checkReqErr("set_options_missing", &pb.Envelope{Body: &pb.Envelope_SetSessionOptions{SetSessionOptions: &pb.SetSessionOptions{Session: missingRef}}})
 	checkReqErr("compact_unsupported", &pb.Envelope{Body: &pb.Envelope_Compact{Compact: &pb.Compact{Session: ref}}})

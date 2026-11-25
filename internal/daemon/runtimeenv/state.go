@@ -52,6 +52,9 @@ type recordedTurn struct {
 	Prompt       string `json:"prompt,omitempty"`
 	PromptLen    int    `json:"prompt_len,omitempty"`
 	PromptSHA256 string `json:"prompt_sha256,omitempty"`
+	// ClientMsgID is the client message that started the turn, so a queued
+	// message the daemon was sending when it stopped is known to be taken.
+	ClientMsgID string `json:"client_msg_id,omitempty"`
 }
 
 func makeRecordedTurn(turnID, anchor, prompt string) recordedTurn {
@@ -77,7 +80,9 @@ func (t recordedTurn) normalized() recordedTurn {
 	if t.PromptSHA256 != "" {
 		return t
 	}
-	return makeRecordedTurn(t.TurnID, t.Anchor, t.Prompt)
+	n := makeRecordedTurn(t.TurnID, t.Anchor, t.Prompt)
+	n.ClientMsgID = t.ClientMsgID
+	return n
 }
 
 func (t recordedTurn) isTruncated() bool {
@@ -108,6 +113,9 @@ func truncatePrefixUTF8(s string, maxBytes int) string {
 	return s[:end]
 }
 
+// turnLogEntry is one line of turns.jsonl: "add" appends a turn, "trim"
+// keeps the first Keep turns, and "anchor" binds the native anchor a turn
+// reported only when it ended (Turn carries TurnID and Anchor).
 type turnLogEntry struct {
 	Op   string        `json:"op"`
 	Turn *recordedTurn `json:"turn,omitempty"`
@@ -146,6 +154,13 @@ type SessionRecord struct {
 	Turns           []recordedTurn `json:"turns,omitempty"`
 	Role            int32          `json:"role,omitempty"`
 	ParentSessionID string         `json:"parent_session_id,omitempty"`
+	// NativeCursor is where the agent's own transcript was read up to
+	// (Adapter.ReadHistory) when the daemon last stopped writing to it, so a
+	// session woken after someone continued it in a terminal catches up from
+	// there. NativeCursorStale says the daemon wrote turns after that read.
+	NativeHistoryID   string `json:"native_history_id,omitempty"`
+	NativeCursor      string `json:"native_cursor,omitempty"`
+	NativeCursorStale bool   `json:"native_cursor_stale,omitempty"`
 }
 
 func sessionsDir(stateDir string) string {
@@ -197,17 +212,23 @@ func saveSessionRecord(stateDir string, rec *SessionRecord) error {
 	if cb := testOnSaveSessionRecord; cb != nil {
 		cb(rec)
 	}
-	dir, err := ensurePrivateSessionsDir(stateDir)
-	if err != nil {
-		return err
-	}
 	rec.Version = sessionStateVersion
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
-	dst := sessionRecordPath(stateDir, rec.SessionKey)
-	f, err := os.CreateTemp(dir, safeFileKey(rec.SessionKey)+".*.tmp")
+	return writeFileAtomic(stateDir, safeFileKey(rec.SessionKey)+".*.tmp", sessionRecordPath(stateDir, rec.SessionKey), data)
+}
+
+// writeFileAtomic writes data to dst under the sessions directory: a
+// private temporary file (pattern as for os.CreateTemp), fsync, 0600, then
+// rename over dst.
+func writeFileAtomic(stateDir, pattern, dst string, data []byte) error {
+	dir, err := ensurePrivateSessionsDir(stateDir)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return err
 	}
@@ -244,7 +265,24 @@ func appendSessionTurn(stateDir, sessionKey string, turn recordedTurn) error {
 		return err
 	}
 	t := turn.normalized()
-	line, err := json.Marshal(turnLogEntry{Op: "add", Turn: &t})
+	return appendTurnLogEntry(stateDir, sessionKey, turnLogEntry{Op: "add", Turn: &t})
+}
+
+// appendSessionTurnAnchor records the native anchor a turn reported when it
+// ended (TurnEndedEvent.NativeAnchor). Callers hold the session's turnsMu,
+// the lock Rewind rewrites turns.jsonl under.
+func appendSessionTurnAnchor(stateDir, sessionKey, turnID, anchor string) error {
+	if stateDir == "" || sessionKey == "" || turnID == "" || anchor == "" {
+		return nil
+	}
+	if _, err := ensurePrivateSessionsDir(stateDir); err != nil {
+		return err
+	}
+	return appendTurnLogEntry(stateDir, sessionKey, turnLogEntry{Op: "anchor", Turn: &recordedTurn{TurnID: turnID, Anchor: anchor}})
+}
+
+func appendTurnLogEntry(stateDir, sessionKey string, ent turnLogEntry) error {
+	line, err := json.Marshal(ent)
 	if err != nil {
 		return err
 	}
@@ -384,6 +422,10 @@ func loadSessionTurns(stateDir, sessionKey string, legacy []recordedTurn) []reco
 					if ent.Keep >= 0 && ent.Keep <= len(turns) {
 						turns = turns[:ent.Keep]
 					}
+				case "anchor":
+					if ent.Turn != nil {
+						bindTurnAnchor(turns, ent.Turn.TurnID, ent.Turn.Anchor)
+					}
 				}
 			}
 			return turns
@@ -399,12 +441,33 @@ func loadSessionTurns(stateDir, sessionKey string, legacy []recordedTurn) []reco
 	return out
 }
 
-// removeSessionRecord deletes a closed session's persisted record and turn log from disk.
+// bindTurnAnchor sets the anchor of the newest turn with turnID that has
+// none yet, and reports whether one was set.
+func bindTurnAnchor(turns []recordedTurn, turnID, anchor string) bool {
+	if turnID == "" || anchor == "" {
+		return false
+	}
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].TurnID != turnID {
+			continue
+		}
+		if turns[i].Anchor != "" {
+			return false
+		}
+		turns[i].Anchor = anchor
+		return true
+	}
+	return false
+}
+
+// removeSessionRecord deletes a closed session's persisted record, turn log
+// and queue from disk.
 func removeSessionRecord(stateDir, sessionKey string) error {
 	if stateDir == "" || sessionKey == "" {
 		return nil
 	}
 	_ = os.Remove(sessionTurnsPath(stateDir, sessionKey))
+	_ = os.Remove(sessionQueuePath(stateDir, sessionKey))
 	err := os.Remove(sessionRecordPath(stateDir, sessionKey))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

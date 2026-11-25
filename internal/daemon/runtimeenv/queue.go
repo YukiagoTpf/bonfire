@@ -1,0 +1,912 @@
+package runtimeenv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+)
+
+// The after_turn queue (contract v4, runtime.TurnWhen): RuntimeEnv, not the
+// adapter, keeps the messages a user sends while the agent works. Each
+// session's queue lives in <stateDir>/sessions/<key>.queue, written
+// atomically on every change, and is drained head first with
+// Runner.Send(WhenNowIfIdle) once the agent is free: its turn ended, no card
+// is open and it is not running a turn of its own.
+//
+// Crash safety: the head is persisted as "sending" before it is written to
+// the agent and removed once the agent took it (Send succeeded, or a
+// TurnStartedEvent carried its ClientMsgID). On restart a head still marked
+// "sending" is dropped if turns.jsonl has a turn with its ClientMsgID; on a
+// reattached live holder the replayed frames get queueVerifyGrace to show
+// that turn; otherwise it is sent again.
+//
+// The hub shows the queue from queue_add / queue_take markers in the item
+// stream (docs/protocol.md §6.5), as it did for Claude's own queue, so old
+// apps show it unchanged and withdraw it by index and text.
+
+const (
+	queueStateQueued  = "queued"
+	queueStateSending = "sending"
+	queueStateFailed  = "failed"
+
+	queueFileVersion = 1
+
+	msgQueueSaveFailed     = "这条消息没能排进队列，请稍后再发"
+	msgQueueNotFound       = "这条消息已经不在排队里了"
+	msgQueueWhich          = "请选一条排队的消息"
+	msgQueueUnknownAction  = "未知的队列操作"
+	msgQueueSendNowNoSteer = "这个 agent 不能在工作时插话，排队的消息要等这一轮做完才发"
+	msgQueueSteerFiles     = "这个 agent 不能在工作时带附件插话，这条消息要等这一轮做完才发"
+	msgQueueStillBusy      = "agent 正忙，这条消息还在排队，等这一轮做完就发"
+	msgQueueSlashQueued    = "斜杠命令要等这轮结束才能执行，已排队"
+	msgQueueSteerQueued    = "agent 现在收不下插话，这条已排队，等这轮结束再发"
+	msgQueueSteerMissed    = "这条插话没赶上这一轮，已排到下一轮开头"
+	msgQueueSteerDropped   = "agent 没有收下这条插话，已排到下一轮开头"
+	msgQueueUnknownSent    = "这条消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发"
+	msgQueueWakeFailed     = "会话没能恢复"
+	msgQueueSessionGone    = "会话已结束"
+	msgQueueSessionOff     = "会话未在运行"
+	msgQueueCancelled      = "会话已结束，排队的消息没有发出："
+	msgQueueNoRelease      = "还有排队的消息，暂时不能休眠"
+	// msgQueueFailedFmt takes the reason the head was not sent.
+	msgQueueFailedFmt = "排队的消息没发出去：%s。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发"
+)
+
+// queuedMsg is one message waiting for the agent.
+type queuedMsg struct {
+	ClientMsgID string               `json:"client_msg_id"`
+	Text        string               `json:"text,omitempty"`
+	Attachments []runtime.Attachment `json:"attachments,omitempty"`
+	State       string               `json:"state"`
+	AddedAt     time.Time            `json:"added_at"`
+	// Error is the Chinese reason shown to the user once State is "failed".
+	Error string `json:"error,omitempty"`
+}
+
+type queueFile struct {
+	Version int         `json:"version"`
+	Entries []queuedMsg `json:"entries"`
+}
+
+// testFailQueueWrites makes saveSessionQueue fail (tests only).
+var testFailQueueWrites atomic.Bool
+
+// queueVerifyGrace is how long a head the daemon was sending when it
+// stopped waits after the session reattached to its live holder: the
+// holder replays the frames the daemon had not acknowledged, and a
+// TurnStartedEvent carrying the head's ClientMsgID among them means the
+// agent took it. The replay is local and quick; afterwards the head is
+// sent again.
+var queueVerifyGrace = 3 * time.Second
+
+func sessionQueuePath(stateDir, sessionKey string) string {
+	return filepath.Join(sessionsDir(stateDir), safeFileKey(sessionKey)+".queue")
+}
+
+// saveSessionQueue atomically replaces the session's queue file; an empty
+// queue removes it.
+func saveSessionQueue(stateDir, sessionKey string, entries []queuedMsg) error {
+	if stateDir == "" || sessionKey == "" {
+		return nil
+	}
+	if testFailQueueWrites.Load() {
+		return errors.New("runtimeenv: queue writes fail (test)")
+	}
+	dst := sessionQueuePath(stateDir, sessionKey)
+	if len(entries) == 0 {
+		err := os.Remove(dst)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	data, err := json.Marshal(queueFile{Version: queueFileVersion, Entries: entries})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(stateDir, safeFileKey(sessionKey)+".queue.*.tmp", dst, data)
+}
+
+// loadSessionQueue reads the session's queue; a missing file is an empty
+// queue.
+func loadSessionQueue(stateDir, sessionKey string) ([]queuedMsg, error) {
+	if stateDir == "" || sessionKey == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(sessionQueuePath(stateDir, sessionKey))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var qf queueFile
+	if err := json.Unmarshal(b, &qf); err != nil {
+		return nil, err
+	}
+	return qf.Entries, nil
+}
+
+// queueDisplayText is the text the hub keeps in SessionSummary.queued; the
+// same function names the entry in queue_add and queue_take so they match.
+func queueDisplayText(q queuedMsg) string {
+	if q.Text != "" {
+		return q.Text
+	}
+	if hasImageAttachment(q.Attachments) {
+		return "[图片]"
+	}
+	if len(q.Attachments) > 0 {
+		return "[文件]"
+	}
+	return ""
+}
+
+func queueMarkerItem(kind string, q queuedMsg, now time.Time) *pb.Item {
+	return &pb.Item{
+		Kind:        pb.ItemKind_ITEM_KIND_MARKER,
+		NoticeKind:  kind,
+		Text:        queueDisplayText(q),
+		ClientMsgId: q.ClientMsgID,
+		TsMs:        now.UnixMilli(),
+	}
+}
+
+func queueNoticeItem(text string, isError bool, now time.Time) *pb.Item {
+	kind := "warning"
+	if isError {
+		kind = "error"
+	}
+	return &pb.Item{
+		Kind:       pb.ItemKind_ITEM_KIND_NOTICE,
+		Role:       pb.Role_ROLE_SYSTEM,
+		NoticeKind: kind,
+		Text:       text,
+		IsError:    isError,
+		TsMs:       now.UnixMilli(),
+	}
+}
+
+// queueIndexLocked returns the index of the entry with clientMsgID, or -1.
+func queueIndexLocked(s *rtSession, clientMsgID string) int {
+	if clientMsgID == "" {
+		return -1
+	}
+	return slices.IndexFunc(s.queue, func(q queuedMsg) bool { return q.ClientMsgID == clientMsgID })
+}
+
+// queuePendingLocked reports whether the queue has a head that will be
+// sent without the user: queued, or interrupted while sending. A failed
+// head waits for the user.
+func queuePendingLocked(s *rtSession) bool {
+	return len(s.queue) > 0 && s.queue[0].State != queueStateFailed && !s.closed
+}
+
+// queueDrainableLocked reports whether the drain may send the head now,
+// as far as the queue itself goes: pending and not being verified after a
+// restart.
+func queueDrainableLocked(s *rtSession) bool {
+	return queuePendingLocked(s) && !s.queueVerifying
+}
+
+// reportedStatusLocked is the status the hub is told: a session whose
+// agent stopped but whose queue is about to send its next message stays
+// WORKING, so the hub keeps the queue (it clears SessionSummary.queued when
+// a session turns idle or done) and does not tell the phone the work is
+// done.
+func reportedStatusLocked(s *rtSession) pb.HostStatus {
+	st := s.hostStatus
+	if (st == pb.HostStatus_HOST_STATUS_IDLE || st == pb.HostStatus_HOST_STATUS_DONE) && queuePendingLocked(s) {
+		return pb.HostStatus_HOST_STATUS_WORKING
+	}
+	return st
+}
+
+// persistQueue writes the session's current queue. The caller changed
+// s.queue under e.mu; the snapshot is taken under queueMu, so a later write
+// never stores an older queue.
+func (e *Env) persistQueue(s *rtSession) error {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	e.mu.Lock()
+	if s.removed {
+		e.mu.Unlock()
+		return nil
+	}
+	entries := slices.Clone(s.queue)
+	key := s.key
+	e.mu.Unlock()
+	return saveSessionQueue(e.stateDir, key, entries)
+}
+
+// enqueue adds q to the session's queue (at the head when atHead) and
+// persists it before the caller reports success. A message whose
+// ClientMsgID is already queued is not added twice (added is false).
+func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead bool) (added bool, err error) {
+	now := e.now()
+	q.State = queueStateQueued
+	q.Error = ""
+	if q.AddedAt.IsZero() {
+		q.AddedAt = now
+	}
+	if q.ClientMsgID == "" {
+		q.ClientMsgID = "q-" + randomHex(12)
+	}
+	e.mu.Lock()
+	if queueIndexLocked(s, q.ClientMsgID) >= 0 {
+		e.mu.Unlock()
+		return false, nil
+	}
+	others := len(s.queue)
+	if atHead {
+		s.queue = slices.Insert(s.queue, 0, q)
+	} else {
+		s.queue = append(s.queue, q)
+	}
+	s.lastActivityAt = now
+	e.mu.Unlock()
+	if err := e.persistQueue(s); err != nil {
+		e.mu.Lock()
+		if i := queueIndexLocked(s, q.ClientMsgID); i >= 0 {
+			s.queue = slices.Delete(s.queue, i, i+1)
+		}
+		e.mu.Unlock()
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		return false, protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
+	}
+	if atHead && others > 0 {
+		// The hub appends; tell it the whole queue to put the head first.
+		e.announceQueue(ctx, s)
+	} else {
+		e.emitItems(ctx, s, []*pb.Item{queueMarkerItem("queue_add", q, now)}, nil, nil, false, false)
+	}
+	e.reportSessions(ctx)
+	return true, nil
+}
+
+// dequeue removes the entry with clientMsgID and tells the hub; it reports
+// whether one was there.
+func (e *Env) dequeue(ctx context.Context, s *rtSession, clientMsgID string) bool {
+	e.mu.Lock()
+	i := queueIndexLocked(s, clientMsgID)
+	if i < 0 {
+		e.mu.Unlock()
+		return false
+	}
+	q := s.queue[i]
+	s.queue = slices.Delete(s.queue, i, i+1)
+	e.mu.Unlock()
+	if err := e.persistQueue(s); err != nil {
+		// Restart finds the head's turn in turns.jsonl and drops it then.
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+	}
+	e.emitItems(ctx, s, []*pb.Item{queueMarkerItem("queue_take", q, e.now())}, nil, nil, false, false)
+	return true
+}
+
+// setQueueState changes one entry's state and persists it.
+func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) error {
+	e.mu.Lock()
+	i := queueIndexLocked(s, clientMsgID)
+	if i < 0 {
+		e.mu.Unlock()
+		return nil
+	}
+	s.queue[i].State = state
+	s.queue[i].Error = reason
+	e.mu.Unlock()
+	return e.persistQueue(s)
+}
+
+// announceQueue tells the hub the whole queue again, in order: a
+// queue_take for every entry, then a queue_add for every entry. The hub
+// drops a take that matches nothing, so the result is the same whether it
+// still listed the entries or had cleared them (it clears SessionSummary.
+// queued when a session turns idle or done). The snapshot and the report
+// are taken under notifyMu, so a queue_take for an entry dequeued meanwhile
+// is never overtaken by its re-add.
+func (e *Env) announceQueue(ctx context.Context, s *rtSession) {
+	e.notifyMu.Lock()
+	defer e.notifyMu.Unlock()
+	e.mu.Lock()
+	q := slices.Clone(s.queue)
+	closed := s.closed
+	e.mu.Unlock()
+	if len(q) == 0 || closed {
+		return
+	}
+	now := e.now()
+	items := make([]*pb.Item, 0, 2*len(q))
+	for _, m := range q {
+		items = append(items, queueMarkerItem("queue_take", m, now))
+	}
+	for _, m := range q {
+		items = append(items, queueMarkerItem("queue_add", m, now))
+	}
+	e.emitItemsNotifyLocked(ctx, s, items, nil, nil, false, false)
+}
+
+// notifyQueue puts a notice about the queue in the conversation.
+func (e *Env) notifyQueue(ctx context.Context, s *rtSession, text string, isError bool) {
+	e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(text, isError, e.now())}, nil, nil, false, false)
+}
+
+// kickDrain sends the queue's head in the background once the agent is free.
+// It never runs on the event loop: the drain takes sendMu, and idle release
+// and restarts hold sendMu while they wait for the event loop.
+func (e *Env) kickDrain(s *rtSession) {
+	if s == nil {
+		return
+	}
+	e.mu.Lock()
+	if e.shuttingDown || s.closed || s.removed || !queueDrainableLocked(s) {
+		e.mu.Unlock()
+		return
+	}
+	e.wg.Add(1)
+	e.mu.Unlock()
+	go func() {
+		defer e.wg.Done()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-e.shutdownCh:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		e.drainQueue(ctx, s)
+	}()
+}
+
+// drainQueue sends queued messages head first while the agent is free: no
+// turn running (the agent's own turns included) and no card open. A Send
+// refused with ErrTurnBusy leaves the head queued for the next TurnEnded or
+// answered card; any other failure marks the head failed and stops, so later
+// entries wait for the user.
+func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	for ctx.Err() == nil {
+		e.mu.Lock()
+		if e.shuttingDown || s.closed || s.removed || s.ending || s.restarting || s.releasingIdle ||
+			(s.faulted && s.runner == nil) || !queueDrainableLocked(s) {
+			e.mu.Unlock()
+			return
+		}
+		if s.turnActive || e.hasOpenInteractionLocked(s.id) {
+			e.mu.Unlock()
+			return
+		}
+		head := s.queue[0]
+		sleeping := s.sleeping
+		e.mu.Unlock()
+
+		if sleeping {
+			if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
+				e.log.Warn("queue drain: wake failed", "session", s.id, "err", err)
+				e.failQueueHead(ctx, s, head, msgQueueWakeFailed)
+				return
+			}
+			continue
+		}
+		e.mu.Lock()
+		runner := s.runner
+		pendingPrompt := s.pendingPrompt
+		e.mu.Unlock()
+		if runner == nil {
+			return
+		}
+
+		// Persist "sending" first: a crash after the write is then resolved on
+		// restart from turns.jsonl instead of losing or repeating the message.
+		if err := e.setQueueState(s, head.ClientMsgID, queueStateSending, ""); err != nil {
+			e.log.Warn("queue drain: cannot save the queue; not sending", "session", s.id, "err", err)
+			_ = e.setQueueState(s, head.ClientMsgID, queueStateQueued, "")
+			return
+		}
+		text := head.Text
+		if pendingPrompt != "" {
+			text = joinPendingPrompt(pendingPrompt, text)
+		}
+		res, err := runner.Send(ctx, runtime.TurnInput{
+			ClientMsgID: head.ClientMsgID,
+			When:        runtime.WhenNowIfIdle,
+			Text:        text,
+			Attachments: head.Attachments,
+		})
+		switch {
+		case err == nil:
+			e.mu.Lock()
+			s.lastActivityAt = e.now()
+			if pendingPrompt != "" {
+				s.pendingPrompt = ""
+			}
+			e.mu.Unlock()
+			e.dequeue(ctx, s, head.ClientMsgID)
+			if res != nil && res.Disposition == runtime.DispositionHandled {
+				// Handled locally without a turn: the next one may go now.
+				continue
+			}
+			return
+		case errors.Is(err, runtime.ErrTurnBusy), isInputQueueOverflow(err):
+			// The agent opened a turn of its own or cannot take input yet:
+			// not a failure. Retry after the next TurnEnded or answered card.
+			e.log.Info("queue drain: agent busy; head stays queued", "session", s.id, "err", err)
+			if serr := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); serr != nil {
+				e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", serr)
+			}
+			return
+		case errors.Is(err, runtime.ErrSessionClosed):
+			// The agent is going away; its session's end decides the queue.
+			e.log.Info("queue drain: session closed; head stays queued", "session", s.id)
+			if serr := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); serr != nil {
+				e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", serr)
+			}
+			return
+		case isAnswerBehindOutput(err):
+			e.log.Warn("queue drain: delivery unknown", "session", s.id, "err", err)
+			e.failQueueHead(ctx, s, head, msgQueueUnknownSent)
+			return
+		default:
+			e.log.Warn("queue drain: send failed", "session", s.id, "err", err)
+			e.failQueueHead(ctx, s, head, userMessage(mapRuntimeErrorLog(e.log, err)))
+			return
+		}
+	}
+}
+
+// failQueueHead marks the head failed, stops draining and tells the user.
+// The session then reports its own status again (no longer WORKING for a
+// queue that does not move); the hub clears its queue on that change, so
+// the queue is announced again after the report.
+func (e *Env) failQueueHead(ctx context.Context, s *rtSession, head queuedMsg, reason string) {
+	if err := e.setQueueState(s, head.ClientMsgID, queueStateFailed, reason); err != nil {
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+	}
+	e.notifyQueue(ctx, s, fmt.Sprintf(msgQueueFailedFmt, strings.TrimRight(reason, "。")), true)
+	e.reportSessions(ctx)
+	e.announceQueue(ctx, s)
+}
+
+// userMessage is the Chinese text of a protocol error.
+func userMessage(err error) string {
+	var pe *protocol.Error
+	if errors.As(err, &pe) && pe.Msg.GetMessage() != "" {
+		return pe.Msg.GetMessage()
+	}
+	return "发送失败"
+}
+
+func joinPendingPrompt(pending, text string) string {
+	if text == "" {
+		return pending
+	}
+	return pending + "\n\n---\n\n" + text
+}
+
+// findQueuedLocked names the entry a QueueAction means: by message_id (the
+// queue_add marker's client_msg_id), else by text, as the hub shows it (500
+// characters) or in full, preferring the index-th entry of the hub's list
+// when several match; with neither, by index alone.
+func findQueuedLocked(s *rtSession, m *pb.QueueAction) int {
+	if id := m.GetMessageId(); id != "" {
+		return queueIndexLocked(s, id)
+	}
+	idx := int(m.GetIndex())
+	text := m.GetText()
+	if text == "" {
+		if idx >= 0 && idx < len(s.queue) && m.GetAction() == pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW {
+			return idx
+		}
+		return -1
+	}
+	match := -1
+	for i, q := range s.queue {
+		shown := queueDisplayText(q)
+		if shown != text && clipQueueText(shown) != clipQueueText(text) {
+			continue
+		}
+		if i == idx {
+			return i
+		}
+		if match < 0 {
+			match = i
+		}
+	}
+	return match
+}
+
+// clipQueueText mirrors the hub's limit on a queued message (500 characters).
+func clipQueueText(s string) string {
+	if r := []rune(s); len(r) > 500 {
+		return string(r[:500])
+	}
+	return s
+}
+
+// queueAction withdraws, clears or sends now (docs/protocol.md §6.5). The
+// queue is RuntimeEnv's: withdraw and clear never touch the adapter, and
+// "send now" hands the entry to the running turn as a steer, or starts a
+// turn with it when the agent is idle.
+func (e *Env) queueAction(ctx context.Context, m *pb.QueueAction) (*pb.QueueActionResult, error) {
+	sid := m.GetSession().GetSessionId()
+	e.mu.Lock()
+	s := e.sessions[sid]
+	e.mu.Unlock()
+	if s == nil {
+		return nil, protocol.Errorf(protocol.CodeNotFound, msgSessionNotFound)
+	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+
+	switch m.GetAction() {
+	case pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW:
+		e.mu.Lock()
+		i := findQueuedLocked(s, m)
+		if i < 0 {
+			e.mu.Unlock()
+			if m.GetMessageId() == "" && m.GetText() == "" {
+				return nil, protocol.Errorf(protocol.CodeInvalid, msgQueueWhich)
+			}
+			return nil, protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
+		}
+		q := s.queue[i]
+		e.mu.Unlock()
+		e.dequeue(ctx, s, q.ClientMsgID)
+		e.reportSessions(ctx)
+		e.kickDrain(s) // a failed head withdrawn lets the next one go
+		return &pb.QueueActionResult{Text: q.Text}, nil
+
+	case pb.QueueActionKind_QUEUE_ACTION_KIND_CLEAR:
+		e.mu.Lock()
+		taken := slices.Clone(s.queue)
+		s.queue = nil
+		e.mu.Unlock()
+		if err := e.persistQueue(s); err != nil {
+			e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		}
+		out := &pb.QueueActionResult{}
+		now := e.now()
+		var items []*pb.Item
+		for _, q := range taken {
+			out.Texts = append(out.Texts, q.Text)
+			items = append(items, queueMarkerItem("queue_take", q, now))
+		}
+		e.emitItems(ctx, s, items, nil, nil, false, false)
+		e.reportSessions(ctx)
+		return out, nil
+
+	case pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW:
+		return &pb.QueueActionResult{}, e.sendQueuedNow(ctx, s, m)
+
+	default:
+		return nil, protocol.Errorf(protocol.CodeInvalid, msgQueueUnknownAction)
+	}
+}
+
+// sendQueuedNow sends a queued entry right away. When the agent works, the
+// named entry (or, with none named, every entry in order) goes into the
+// running turn as a steer; when it is idle, the named entry (or the head)
+// starts a turn and the rest stay queued. Caller holds sendMu.
+func (e *Env) sendQueuedNow(ctx context.Context, s *rtSession, m *pb.QueueAction) error {
+	e.mu.Lock()
+	var ids []string
+	if m.GetMessageId() == "" && m.GetText() == "" {
+		for _, q := range s.queue {
+			ids = append(ids, q.ClientMsgID)
+		}
+	} else if i := findQueuedLocked(s, m); i >= 0 {
+		ids = []string{s.queue[i].ClientMsgID}
+	}
+	busy := s.turnActive
+	e.mu.Unlock()
+	if len(ids) == 0 {
+		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
+	}
+	if !busy {
+		return e.sendQueuedAsTurn(ctx, s, ids[0])
+	}
+	for _, id := range ids {
+		if err := e.steerQueued(ctx, s, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendQueuedAsTurn starts a turn with one queued entry while the agent is
+// idle. Caller holds sendMu.
+func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) error {
+	e.mu.Lock()
+	i := queueIndexLocked(s, id)
+	if i < 0 {
+		e.mu.Unlock()
+		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
+	}
+	q := s.queue[i]
+	sleeping := s.sleeping
+	closed := s.closed || s.ending
+	e.mu.Unlock()
+	if closed {
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
+	}
+	if sleeping {
+		if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
+			return mapRuntimeErrorLog(e.log, err)
+		}
+	}
+	e.mu.Lock()
+	runner := s.runner
+	pendingPrompt := s.pendingPrompt
+	e.mu.Unlock()
+	if runner == nil {
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
+	}
+	if err := e.setQueueState(s, id, queueStateSending, ""); err != nil {
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		_ = e.setQueueState(s, id, q.State, q.Error)
+		return protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
+	}
+	text := q.Text
+	if pendingPrompt != "" {
+		text = joinPendingPrompt(pendingPrompt, text)
+	}
+	_, err := runner.Send(ctx, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments})
+	switch {
+	case err == nil:
+		e.mu.Lock()
+		s.lastActivityAt = e.now()
+		if pendingPrompt != "" {
+			s.pendingPrompt = ""
+		}
+		e.mu.Unlock()
+		e.dequeue(ctx, s, id)
+		e.reportSessions(ctx)
+		return nil
+	case errors.Is(err, runtime.ErrTurnBusy):
+		_ = e.setQueueState(s, id, queueStateQueued, "")
+		return refused(pb.Refusal_REFUSAL_BUSY, msgQueueStillBusy)
+	default:
+		_ = e.setQueueState(s, id, q.State, q.Error)
+		return mapRuntimeErrorLog(e.log, err)
+	}
+}
+
+// steerQueued hands one queued entry to the running turn as a steer. An
+// agent without steer cannot take it: unsupported, and the entry stays. A
+// steer the agent did not take goes back to the head of the queue. Caller
+// holds sendMu.
+func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) error {
+	e.mu.Lock()
+	i := queueIndexLocked(s, id)
+	if i < 0 {
+		e.mu.Unlock()
+		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
+	}
+	q := s.queue[i]
+	runner := s.runner
+	caps := s.caps
+	closed := s.closed || s.ending
+	e.mu.Unlock()
+	if closed {
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
+	}
+	if !caps.Steer {
+		return protocol.Errorf(protocol.CodeUnsupported, msgQueueSendNowNoSteer)
+	}
+	if len(q.Attachments) > 0 && !caps.SteerWithAttachments {
+		return protocol.Errorf(protocol.CodeUnsupported, msgQueueSteerFiles)
+	}
+	if runner == nil {
+		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
+	}
+	// Out of the queue first: the adapter reports the steer's own lifecycle.
+	e.dequeue(ctx, s, id)
+	in := runtime.TurnInput{ClientMsgID: id, When: runtime.WhenSteer, Text: q.Text, Attachments: q.Attachments}
+	res, err := runner.Send(ctx, in)
+	if err == nil && res != nil && res.Disposition == runtime.DispositionNotThisTurn {
+		// The turn ended first: start one with it instead.
+		in.When = runtime.WhenNowIfIdle
+		_, err = runner.Send(ctx, in)
+		if errors.Is(err, runtime.ErrTurnBusy) {
+			return e.requeueHead(ctx, s, q, msgQueueSteerMissed)
+		}
+	}
+	switch {
+	case err == nil:
+		e.reportSessions(ctx)
+		return nil
+	case errors.Is(err, runtime.ErrTurnBusy):
+		// Refused unwritten (e.g. a slash command): it waits for the turn end.
+		return e.requeueHead(ctx, s, q, steerRefusedText(q.Text))
+	default:
+		if rerr := e.requeueHead(ctx, s, q, ""); rerr != nil {
+			return rerr
+		}
+		return mapRuntimeErrorLog(e.log, err)
+	}
+}
+
+// requeueHead puts a message the agent did not take back at the head of the
+// queue and, with a notice text, tells the user.
+func (e *Env) requeueHead(ctx context.Context, s *rtSession, q queuedMsg, notice string) error {
+	added, err := e.enqueue(ctx, s, q, true)
+	if err != nil {
+		return err
+	}
+	if added && notice != "" {
+		e.notifyQueue(ctx, s, notice, false)
+	}
+	e.kickDrain(s)
+	return nil
+}
+
+// steerRefusedText explains a steer the adapter refused unwritten.
+func steerRefusedText(text string) string {
+	if strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return msgQueueSlashQueued
+	}
+	return msgQueueSteerQueued
+}
+
+// requeueUntakenSteer handles a steer the agent reported it never consumed
+// (discarded, refused, or cancelled with the turn): it goes back to the
+// head of the queue so the user's words are not lost.
+func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.QueueEvent) {
+	switch ev.State {
+	case runtime.QueueDiscarded, runtime.QueueRefused, runtime.QueueCancelled:
+	default:
+		return
+	}
+	if ev.When != "" && ev.When != runtime.WhenSteer {
+		return
+	}
+	if strings.TrimSpace(ev.Text) == "" && len(ev.Attachments) == 0 {
+		return
+	}
+	e.mu.Lock()
+	gone := s.closed || s.removed || s.ending || e.shuttingDown
+	e.mu.Unlock()
+	if gone {
+		return
+	}
+	q := queuedMsg{ClientMsgID: ev.ClientMsgID, Text: ev.Text, Attachments: slices.Clone(ev.Attachments)}
+	if err := e.requeueHead(ctx, s, q, msgQueueSteerDropped); err != nil {
+		e.log.Warn("cannot queue a steer the agent did not take", "session", s.id, "err", err)
+	}
+}
+
+// cancelQueue drops every queued message of a session that is ending and
+// says which ones were not sent.
+func (e *Env) cancelQueue(ctx context.Context, s *rtSession) {
+	e.mu.Lock()
+	taken := slices.Clone(s.queue)
+	s.queue = nil
+	key := s.key
+	e.mu.Unlock()
+	if len(taken) == 0 {
+		return
+	}
+	s.queueMu.Lock()
+	if err := saveSessionQueue(e.stateDir, key, nil); err != nil {
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+	}
+	s.queueMu.Unlock()
+	now := e.now()
+	items := make([]*pb.Item, 0, len(taken)+1)
+	names := make([]string, 0, len(taken))
+	for _, q := range taken {
+		items = append(items, queueMarkerItem("queue_take", q, now))
+		names = append(names, "「"+queuePreview(queueDisplayText(q))+"」")
+	}
+	items = append(items, queueNoticeItem(msgQueueCancelled+strings.Join(names, "、"), false, now))
+	e.emitItems(ctx, s, items, nil, nil, false, false)
+}
+
+// queuePreview is the first line of a message, at most 30 characters.
+func queuePreview(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i] + "…"
+	}
+	if r := []rune(s); len(r) > 30 {
+		return string(r[:30]) + "…"
+	}
+	return s
+}
+
+// headTakenLocked reports whether turns.jsonl has a turn started by the
+// queue head's message.
+func headTakenLocked(s *rtSession) (queuedMsg, bool) {
+	head := s.queue[0]
+	return head, slices.ContainsFunc(s.turns, func(t recordedTurn) bool {
+		return t.ClientMsgID != "" && t.ClientMsgID == head.ClientMsgID
+	})
+}
+
+// reconcileQueueOnStart resolves a head left "sending" by a crash: the agent
+// already took it when turns.jsonl has a turn with its ClientMsgID. With a
+// live holder, the replayed frames get queueVerifyGrace to show that turn
+// first; otherwise the head is queued again for the next drain.
+func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
+	e.mu.Lock()
+	if len(s.queue) == 0 || s.queue[0].State != queueStateSending {
+		e.mu.Unlock()
+		return
+	}
+	head, taken := headTakenLocked(s)
+	live := s.runner != nil
+	if !taken && live {
+		s.queueVerifying = true
+	}
+	e.mu.Unlock()
+	switch {
+	case taken:
+		e.log.Info("queued message was taken before restart; dropping it from the queue", "session", s.id)
+		e.dequeue(ctx, s, head.ClientMsgID)
+	case live:
+		e.log.Info("queued message was being sent at restart; waiting for the holder's replay", "session", s.id)
+		e.mu.Lock()
+		if e.shuttingDown {
+			e.mu.Unlock()
+			return
+		}
+		e.wg.Add(1)
+		e.mu.Unlock()
+		go func() {
+			defer e.wg.Done()
+			t := time.NewTimer(queueVerifyGrace)
+			defer t.Stop()
+			select {
+			case <-t.C:
+			case <-e.shutdownCh:
+				return
+			}
+			e.finishQueueVerify(context.Background(), s)
+		}()
+	default:
+		e.log.Info("queued message may not have reached the agent before restart; sending it again", "session", s.id)
+		if err := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); err != nil {
+			e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		}
+	}
+}
+
+// finishQueueVerify ends the wait for a replayed turn: a head still marked
+// "sending" whose turn did not show up is queued again and the drain runs.
+func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
+	e.mu.Lock()
+	s.queueVerifying = false
+	var head queuedMsg
+	var sending, taken bool
+	if len(s.queue) > 0 && s.queue[0].State == queueStateSending {
+		sending = true
+		head, taken = headTakenLocked(s)
+	}
+	e.mu.Unlock()
+	switch {
+	case sending && taken:
+		e.dequeue(ctx, s, head.ClientMsgID)
+	case sending:
+		e.log.Info("queued message did not reach the agent before restart; sending it again", "session", s.id)
+		if err := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); err != nil {
+			e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		}
+	}
+	e.reportSessions(ctx)
+	e.kickDrain(s)
+}

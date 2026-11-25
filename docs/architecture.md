@@ -531,7 +531,18 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 同一 `<agent>:<native_id>` 会话强制单写互斥，并发打开返 `REFUSAL_OPEN_ELSEWHERE`；
   - 交互维护 `pending -> resolving -> closed` 状态机防重答，支持 `ExpiresAt` 按时间收卡；
   - `SendMessage.client_msg_id` 保留 10 分钟幂等表，未写入传输层的拒绝不缓存；遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次；
-  - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。
+  - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。有排队消息的会话不释放。
+- **排队（合同 v4）**：agent 忙时发的话进 `runtimeenv` 自己的队列，不交给 agent。
+  - 每个会话一份 `<sessionKey>.queue`，每次改动原子写；每条记 `client_msg_id`、文字、附件、状态（`queued`/`sending`/`failed`）、加入时间。
+  - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
+  - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束或卡片答完；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。
+  - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
+  - 中途补充 agent 没接住（`QueueDiscarded` 之类，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队列并说明。
+  - 撤回、清空只改本地队列；立即发送：agent 在忙按中途补充发（不支持的回 `unsupported`），空闲直接开新轮。结束会话时队里的标取消并说明。
+  - 队里还有要发的，会话对 hub 一直报 `WORKING`，hub 不会清掉「排队中」，也不会先推「做完了」。
+- **轮次和锚点**：`turns.jsonl` 每轮记 `turn_id`、原生锚点、开头那句话（超 4 KiB 存前缀加全文 hash）和 `client_msg_id`。锚点轮结束才知道的，追加一条 `anchor` 记录。回退、分叉只按锚点交给适配器；老客户端的 `prompt + skip` 在这里翻成锚点，没有锚点回 `not_found`。
+- **对话记录**：导入已有会话时读一遍 agent 自己的记录（`ReadHistory`），报成条目，轮次记成 `h:<锚点>`，可以回退、分叉。空闲释放后记下读到哪；唤醒前从那里往后读（期间有人在终端里接着聊），没有稳定锚点（`UnstableAnchors`）或适配器重置时整段重报（`rewritten`）。
+- **更新等空闲**：自动更新和 hub 发来的更新在新包装好、重启之前等所有会话空闲（没有在跑的轮、没有待答卡片、没有要发的排队；后台任务不算），最多 30 分钟。在电脑上手动 `bonfire update` 不等。
 - **启动与 hub 连接**：daemon 在后台跑 `Start` 恢复会话，不挡 herdr 和 hub 连接。
   - 恢复完之前，hub 的 `Attach` 只记下连接和游标并等着，不发 `SessionsReport`：它是全量列表，缺了的会话 hub 会当成没了。
   - 这期间的请求一律回 `env_offline`「这台电脑上的 bonfire 正在启动，请稍后再试」。

@@ -241,17 +241,32 @@ type rtSession struct {
 	// record until a full turns.jsonl is written.
 	legacyTurns []recordedTurn
 
+	// queue is the after_turn queue RuntimeEnv owns (contract v4, queue.go),
+	// persisted in <key>.queue on every change. queueVerifying holds the
+	// drain after a restart while a reattached holder replays its frames.
+	queue          []queuedMsg
+	queueVerifying bool
+
+	// nativeCursor is where the agent's transcript was read up to when the
+	// daemon last stopped writing to it; nativeCursorStale says live turns
+	// came after it (history.go).
+	nativeHistoryID   string
+	nativeCursor      string
+	nativeCursorStale bool
+
 	// Checkpoint-driven durability state (B1/B3).
 	lastCheckpoint *runtime.RunnerState
 	pendingPersist bool
 	urgentPersist  bool
 	lastPersistAt  time.Time
 
-	// Per-session serialization for SendMessage/reconfigure/wake, turns.jsonl, and durable disk writes.
-	// Lock ordering: sendMu -> persistMu -> turnsMu -> mu.
+	// Per-session serialization for SendMessage/reconfigure/wake, turns.jsonl,
+	// the queue file, and durable disk writes.
+	// Lock ordering: sendMu -> persistMu -> turnsMu -> queueMu -> mu.
 	sendMu          sync.Mutex
 	persistMu       sync.Mutex
 	turnsMu         sync.Mutex
+	queueMu         sync.Mutex
 	persistedHolder string
 	persistedSeq    uint64
 	// Event consumer lifecycle synchronization.
@@ -800,6 +815,21 @@ func (e *Env) Start(ctx context.Context) error {
 		}
 	}
 
+	// The after-turn queues come back with their sessions: settle a head the
+	// daemon was sending when it stopped, then send what is due.
+	e.mu.Lock()
+	var queued []*rtSession
+	for _, s := range e.sessions {
+		if len(s.queue) > 0 && !s.closed {
+			queued = append(queued, s)
+		}
+	}
+	e.mu.Unlock()
+	for _, s := range queued {
+		e.reconcileQueueOnStart(startCtx, s)
+		e.kickDrain(s)
+	}
+
 	rctx, cancel := context.WithCancel(ctx)
 	e.mu.Lock()
 	if e.shuttingDown {
@@ -927,6 +957,10 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		mentioned = append(mentioned, string(bi.Item))
 	}
 	turns := loadSessionTurns(e.stateDir, rec.SessionKey, rec.Turns)
+	queue, qerr := loadSessionQueue(e.stateDir, rec.SessionKey)
+	if qerr != nil {
+		e.log.Warn("cannot read the after-turn queue; starting with an empty one", "session_key", rec.SessionKey, "err", qerr)
+	}
 	s := &rtSession{
 		key:            rec.SessionKey,
 		id:             sid,
@@ -963,6 +997,11 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		turns:          turns,
 		legacyTurns:    slices.Clone(rec.Turns),
 		lastCheckpoint: cloneRunnerState(&rec.State),
+		queue:          queue,
+
+		nativeHistoryID:   rec.NativeHistoryID,
+		nativeCursor:      rec.NativeCursor,
+		nativeCursorStale: rec.NativeCursorStale,
 	}
 	rebuildTurnIndexLocked(s)
 	return s
@@ -2215,6 +2254,12 @@ func (e *Env) openNewSession(
 	}
 	e.persistSessionState(s, initState)
 
+	if resumeNativeID != "" && forkFrom == nil && m != nil {
+		// Importing an existing native session: its history first, before
+		// any live event (contract v4).
+		e.importNativeHistory(ctx, s)
+	}
+
 	go e.consumeEvents(s, runner, capturedDT, loopDone)
 
 	e.reportSessions(ctx)
@@ -2278,6 +2323,9 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 			extraDirs = append(extraDirs, dir)
 		}
 	}
+
+	// Someone may have continued the session in a terminal while it slept.
+	e.catchUpNativeHistory(ctx, s)
 
 	var capturedDT *durableTransport
 	var capturedHolderID string
@@ -2462,6 +2510,9 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	runner := s.runner
 	caps := s.caps
 	busy := s.turnActive
+	// Queued messages go first, and a card still open holds the next turn:
+	// both make an after_turn message wait in the local queue.
+	mustWait := busy || len(s.queue) > 0 || e.hasOpenInteractionLocked(s.id)
 	pendingPrompt := s.pendingPrompt
 	sessionKey := s.key
 	e.mu.Unlock()
@@ -2469,21 +2520,26 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "会话未在运行")
 	}
 
-	// Resolve delivery mode and enforce Rule 2 (Caps honesty).
-	// When the client omits delivery while the agent is busy, default to
-	// WhenAfterTurn ("等这轮结束") rather than adapter BusyDefault, falling
-	// back to whatever busy mode the adapter supports if after_turn is absent.
-	// Explicit "steer" is used only when requested by the client.
+	// Resolve delivery mode and enforce Rule 2 (Caps honesty). A client that
+	// leaves it empty gets after_turn for every agent (contract v4): the
+	// message waits in RuntimeEnv's queue while the agent works and is sent
+	// at once otherwise. after_turn never reaches the adapter.
 	when := runtime.TurnWhen(m.GetDelivery())
 	if when == "" {
-		if busy {
-			when = whenAfterTurn
-		} else {
+		when = whenAfterTurn
+	}
+	queueIt := false
+	afterTurn := when == whenAfterTurn
+	switch when {
+	case whenAfterTurn:
+		queueIt = mustWait
+		if !queueIt {
 			when = runtime.WhenNowIfIdle
 		}
-	}
-	if !caps.SupportsWhen(when) {
-		return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持这种发送方式")
+	default:
+		if !caps.SupportsWhen(when) {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持这种发送方式")
+		}
 	}
 
 	atts, err := e.resolveAttachments(sessionKey, m.GetAttachments())
@@ -2514,6 +2570,12 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		return nil, protocol.Errorf(protocol.CodeInvalid, "这条消息太长，发不出去，请缩短内容或分几条发。")
 	}
 
+	if queueIt {
+		// The queue keeps the user's own text; the drain adds a pending
+		// system prompt to whichever message goes first.
+		return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, false, "")
+	}
+
 	input := runtime.TurnInput{
 		ClientMsgID: msgID,
 		When:        when,
@@ -2522,10 +2584,23 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	}
 	sendRes, sendErr := runner.Send(ctx, input)
 	if sendErr == nil && sendRes != nil && sendRes.Disposition == runtime.DispositionNotThisTurn && when != runtime.WhenNowIfIdle {
-		// A3: turn completed before mid-turn steer/queue landed; automatically
-		// retry once as a fresh idle turn.
+		// A3: the turn ended before the steer landed; retry once as a fresh
+		// idle turn. If the agent is busy again by then, the message waits
+		// at the head of the queue instead (contract v4).
 		input.When = runtime.WhenNowIfIdle
 		_, sendErr = runner.Send(ctx, input)
+		if errors.Is(sendErr, runtime.ErrTurnBusy) {
+			return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, true, msgQueueSteerMissed)
+		}
+	}
+	if sendErr != nil && afterTurn && errors.Is(sendErr, runtime.ErrTurnBusy) {
+		// The agent opened a turn of its own just now: wait for it.
+		return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, false, "")
+	}
+	if sendErr != nil && when == runtime.WhenSteer && errors.Is(sendErr, runtime.ErrTurnBusy) {
+		// The adapter refused the steer unwritten (e.g. a slash command it
+		// only runs between turns): it waits in the queue for the turn end.
+		return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, false, steerRefusedText(m.GetText()))
 	}
 	if sendErr != nil {
 		if isInputQueueOverflow(sendErr) {
@@ -2567,6 +2642,25 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	if msgID != "" {
 		e.rememberSent(msgID, res, nil)
 	}
+	return res, nil
+}
+
+// queueMessage puts a SendMessage in the session's after-turn queue (at the
+// head when atHead), says why when notice is set, and answers it as
+// delivered: the message is in the daemon's hands. Caller holds sendMu.
+func (e *Env) queueMessage(ctx context.Context, s *rtSession, q queuedMsg, atHead bool, notice string) (*pb.SendResult, error) {
+	added, err := e.enqueue(ctx, s, q, atHead)
+	if err != nil {
+		return nil, err
+	}
+	if added && notice != "" {
+		e.notifyQueue(ctx, s, notice, false)
+	}
+	res := &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}
+	if q.ClientMsgID != "" {
+		e.rememberSent(q.ClientMsgID, res, nil)
+	}
+	e.kickDrain(s)
 	return res, nil
 }
 
@@ -2806,7 +2900,33 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 		}}})
 		e.reportSessions(ctx)
 	}
+	if err == nil {
+		e.kickDrain(s)
+	}
+	if res.Cancel {
+		return cancelRefusal(e.log, err)
+	}
 	return mapRuntimeErrorLog(e.log, err)
+}
+
+const (
+	msgCancelUnsupported = "这个 agent 不能直接关掉提问，请选一个回答"
+	msgCancelNotAllowed  = "这类卡片不能关掉，请允许或拒绝"
+)
+
+// cancelRefusal words an adapter's answer to Resolution.Cancel: an agent
+// without a native cancel, and a card that is closed with its own answer
+// (a permission), each get their own reason.
+func cancelRefusal(log *slog.Logger, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, runtime.ErrUnsupported):
+		return protocol.Errorf(protocol.CodeUnsupported, msgCancelUnsupported)
+	case errors.Is(err, runtime.ErrInvalidOption):
+		return protocol.Errorf(protocol.CodeInvalid, msgCancelNotAllowed)
+	}
+	return mapRuntimeErrorLog(log, err)
 }
 
 func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
@@ -2900,15 +3020,6 @@ func (e *Env) recycleSession(ctx context.Context, s *rtSession) {
 		e.persistSessionState(s, st)
 		e.reportSessions(ctx)
 	}
-}
-
-func (e *Env) queueAction(ctx context.Context, m *pb.QueueAction) (*pb.QueueActionResult, error) {
-	if _, _, err := e.liveRunner(m.GetSession().GetSessionId()); err != nil {
-		return nil, err
-	}
-	// Contract v4: the after-turn queue moved from the adapters to RuntimeEnv;
-	// the local queue lands in the next commit.
-	return nil, protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持排队操作")
 }
 
 func (e *Env) setSessionOptions(ctx context.Context, m *pb.SetSessionOptions) error {
@@ -3197,11 +3308,14 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 	}
 	runner := s.runner
 	e.mu.Unlock()
+	// What was queued will not be sent: say which before the agent goes.
+	e.cancelQueue(ctx, s)
 	return mapRuntimeErrorLog(e.log, runner.Close(ctx, m.GetForce()))
 }
 
 // finishEndedSession removes an ended session and its record and reports it gone.
 func (e *Env) finishEndedSession(ctx context.Context, s *rtSession, sid string) {
+	e.cancelQueue(ctx, s)
 	e.mu.Lock()
 	e.removeSessionLocked(s)
 	e.mu.Unlock()
@@ -3734,6 +3848,10 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 		if s.runner == nil || s.sleeping || s.closed || s.turnActive || s.releasingIdle || s.restarting {
 			continue
 		}
+		if len(s.queue) > 0 {
+			// A session with queued messages is never released.
+			continue
+		}
 		if !s.caps.IdleRelease {
 			continue
 		}
@@ -3752,6 +3870,15 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 	}
 	if len(expiredEnvs) > 0 {
 		e.reportSessions(ctx)
+		e.mu.Lock()
+		all := make([]*rtSession, 0, len(e.sessions))
+		for _, s := range e.sessions {
+			all = append(all, s)
+		}
+		e.mu.Unlock()
+		for _, s := range all {
+			e.kickDrain(s)
+		}
 	}
 
 	for _, s := range candidates {
@@ -3773,9 +3900,16 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 	caps := s.caps
 	busy := s.turnActive
 	hasIx := e.hasOpenInteractionLocked(s.id)
+	hasQueue := len(s.queue) > 0
 	e.mu.Unlock()
 
 	if runner == nil {
+		return nil
+	}
+	if hasQueue {
+		if explicit {
+			return refused(pb.Refusal_REFUSAL_BUSY, msgQueueNoRelease)
+		}
 		return nil
 	}
 	if !caps.IdleRelease {
@@ -3823,6 +3957,7 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 		select {
 		case <-loopDone:
 			timer.Stop()
+			e.afterIdleRelease(opCtx, s)
 			return nil
 		case <-timer.C:
 			e.log.Warn("idle release grace period expired; force-closing runner", "session", s.id)
@@ -3864,6 +3999,9 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 		s.activeTurnID = ""
 		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 		s.updatedAt = e.now()
+		e.mu.Unlock()
+		e.syncNativeCursor(opCtx, s)
+		e.mu.Lock()
 		st := e.buildDurableStateLocked(s)
 		e.mu.Unlock()
 		e.persistSessionState(s, st)
@@ -3871,8 +4009,25 @@ func (e *Env) releaseSessionIdle(ctx context.Context, s *rtSession, explicit boo
 	} else {
 		s.releasingIdle = false
 		e.mu.Unlock()
+		e.afterIdleRelease(opCtx, s)
 	}
 	return nil
+}
+
+// afterIdleRelease reads the transcript to its end once the agent exited
+// for an idle release (history.go), and saves where it got to.
+func (e *Env) afterIdleRelease(ctx context.Context, s *rtSession) {
+	e.mu.Lock()
+	asleep := s.sleeping && !s.closed && !s.removed
+	e.mu.Unlock()
+	if !asleep {
+		return
+	}
+	e.syncNativeCursor(ctx, s)
+	e.mu.Lock()
+	st := e.buildDurableStateLocked(s)
+	e.mu.Unlock()
+	e.persistSessionState(s, st)
 }
 
 // --- Event consumption loop & CheckpointEvent durability (A1 / B1 / B3 / B5) ---
@@ -4071,6 +4226,9 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		s.turnActive = true
 		s.activeTurnID = ev.TurnID
 		s.live = liveTailState{turnID: ev.TurnID}
+		if s.runner != nil {
+			s.nativeCursorStale = true
+		}
 		dupTurnID, existingPromptLen, recTurn := e.recordTurnLocked(s, ev)
 		sid := s.id
 		skey := s.key
@@ -4101,6 +4259,8 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 				"existing_prompt_len", existingPromptLen,
 				"new_prompt_len", len(ev.Prompt))
 		}
+		// A queued message the agent took leaves the queue before its turn shows.
+		e.dequeue(ctx, s, ev.ClientMsgID)
 		// Emit ItemsReport before transitioning SessionsReport to WORKING.
 		e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
 		e.mu.Lock()
@@ -4240,6 +4400,10 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			s.lastActivityAt = now
 			e.mu.Unlock()
 			e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
+		}
+		if qe, ok := ev.(runtime.QueueEvent); ok {
+			// A steer the agent did not take goes back to the local queue.
+			e.requeueUntakenSteer(ctx, s, qe)
 		}
 	}
 }
@@ -4429,12 +4593,15 @@ func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.Turn
 		e.notifyEnvelope(ctx, ce)
 	}
 
-	// 3. Emit ItemsReport (turn-end item + usage meta) STRICTLY BEFORE SessionsReport!
+	// 3. A native anchor known only now is bound to the turn (contract v4).
+	e.bindLateAnchor(s, ev)
+
+	// 4. Emit ItemsReport (turn-end item + usage meta) STRICTLY BEFORE SessionsReport!
 	it := translateTurnEnded(ev, now)
 	meta := buildUsageMeta(ev.Usage)
 	e.emitItems(ctx, s, []*pb.Item{it}, meta, nil, false, false)
 
-	// 4. Transition HostStatus and send SessionsReport AFTER ItemsReport.
+	// 5. Transition HostStatus and send SessionsReport AFTER ItemsReport.
 	e.mu.Lock()
 	s.turnActive = false
 	s.activeTurnID = ""
@@ -4451,6 +4618,43 @@ func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.Turn
 	}
 	e.mu.Unlock()
 	e.reportSessions(ctx)
+
+	// 6. The agent is free: the next queued message goes.
+	e.kickDrain(s)
+}
+
+// bindLateAnchor records the native anchor a turn reported only when it
+// ended (TurnEndedEvent.NativeAnchor) in memory and in turns.jsonl, under
+// turnsMu like every turns.jsonl write, so it survives restarts and Rewind
+// and Fork can use it.
+func (e *Env) bindLateAnchor(s *rtSession, ev runtime.TurnEndedEvent) {
+	if ev.NativeAnchor == "" {
+		return
+	}
+	s.turnsMu.Lock()
+	defer s.turnsMu.Unlock()
+	e.mu.Lock()
+	turnID := ev.TurnID
+	if turnID == "" {
+		turnID = s.activeTurnID
+	}
+	bound := bindTurnAnchor(s.turns, turnID, ev.NativeAnchor)
+	key := s.key
+	legacy := s.legacyTurns != nil
+	all := slices.Clone(s.turns)
+	e.mu.Unlock()
+	if !bound {
+		return
+	}
+	var err error
+	if legacy {
+		err = rewriteSessionTurns(e.stateDir, key, all)
+	} else {
+		err = appendSessionTurnAnchor(e.stateDir, key, turnID, ev.NativeAnchor)
+	}
+	if err != nil {
+		e.log.Warn("cannot record a turn's late anchor", "session", s.id, "turn_id", turnID, "err", err)
+	}
 }
 
 func (e *Env) handleInteractionOpened(ctx context.Context, s *rtSession, ev runtime.InteractionOpenedEvent, now time.Time) {
@@ -4507,6 +4711,7 @@ func (e *Env) handleInteractionClosed(ctx context.Context, s *rtSession, ev runt
 		Reason:        toProtoCloseReason(ev.Reason),
 	}}})
 	e.reportSessions(ctx)
+	e.kickDrain(s)
 }
 
 func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.SessionClosedEvent, now time.Time) {
@@ -4736,6 +4941,9 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		e.emitItems(ctx, s, []*pb.Item{notice}, nil, nil, false, false)
 	}
 
+	// Queued messages will not be sent: say which.
+	e.cancelQueue(ctx, s)
+
 	// H4 / B2 / v3: Always persist the final checkpoint covering finalSeq BEFORE
 	// calling CommitAck so Ack(seq) never exceeds disk LastSeq even under
 	// coalesced delta checkpoints. If hub uplink is currently offline and
@@ -4906,7 +5114,22 @@ func (e *Env) emitItems(
 	}
 	e.notifyMu.Lock()
 	defer e.notifyMu.Unlock()
+	e.emitItemsNotifyLocked(ctx, s, items, meta, todos, todosSet, rewritten)
+}
 
+// emitItemsNotifyLocked is emitItems for a caller that holds notifyMu.
+func (e *Env) emitItemsNotifyLocked(
+	ctx context.Context,
+	s *rtSession,
+	items []*pb.Item,
+	meta *pb.SessionMeta,
+	todos []*pb.TodoItem,
+	todosSet bool,
+	rewritten bool,
+) {
+	if len(items) == 0 && meta == nil && !todosSet && !rewritten {
+		return
+	}
 	e.mu.Lock()
 	prevCur := s.itemCursor
 	for _, it := range items {
@@ -5012,7 +5235,7 @@ func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
 		Cwd:               s.cwd,
 		Launcher:          s.launcher.Name,
 		WorkspaceName:     wsName,
-		HostStatus:        s.hostStatus,
+		HostStatus:        reportedStatusLocked(s),
 		LaunchedByBonfire: true,
 		HooksAttached:     true,
 		Waiting:           len(s.bgTasks) > 0,
@@ -5248,6 +5471,9 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		Turns:               slices.Clone(s.legacyTurns),
 		Role:                int32(s.role),
 		ParentSessionID:     s.parentSession,
+		NativeHistoryID:     s.nativeHistoryID,
+		NativeCursor:        s.nativeCursor,
+		NativeCursorStale:   s.nativeCursorStale,
 	}
 	e.mu.Unlock()
 	if err := saveSessionRecord(e.stateDir, rec); err != nil {
@@ -5759,6 +5985,7 @@ func (e *Env) recordTurnLocked(s *rtSession, ev runtime.TurnStartedEvent) (dupli
 		s.turnByID = map[string]int{}
 	}
 	recTurn = makeRecordedTurn(ev.TurnID, ev.NativeAnchor, ev.Prompt)
+	recTurn.ClientMsgID = ev.ClientMsgID
 	idx := len(s.turns)
 	s.turns = append(s.turns, recTurn)
 	if ev.TurnID != "" {

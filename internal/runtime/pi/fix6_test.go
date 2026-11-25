@@ -64,8 +64,9 @@ func TestResumedItemIDsContinue(t *testing.T) {
 		m, ok := ev.(runtime.MessageEvent)
 		return ok && m.Role == runtime.RoleUser
 	}).(runtime.MessageEvent)
-	if ev.ItemID != "u3" {
-		t.Errorf("first user item of the resumed session = %q, want u3", ev.ItemID)
+	// The prefix names the process (review 7, M1); the number continues.
+	if !strings.HasSuffix(ev.ItemID, "-u3") {
+		t.Errorf("first user item of the resumed session = %q, want <prefix>-u3", ev.ItemID)
 	}
 	// The sidecar is written before TurnEnded; wait so the temp dir is quiet.
 	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })

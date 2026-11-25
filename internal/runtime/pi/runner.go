@@ -162,7 +162,9 @@ type adapterState struct {
 	OpenTools    []string          `json:"open_tools,omitempty"`
 	ItemSeq      int               `json:"item_seq"`
 	AsstSeq      int               `json:"asst_seq,omitempty"`
-	SteerTaken   []queuedItem      `json:"steer_taken,omitempty"`
+	// ItemPrefix starts every item id this process names (see nextUserItemLocked).
+	ItemPrefix string       `json:"item_prefix,omitempty"`
+	SteerTaken []queuedItem `json:"steer_taken,omitempty"`
 	// ClearCmds are clear_queue commands Pi has not answered; Limbo holds items
 	// that left the queue meanwhile, until the answer says which were cleared.
 	ClearCmds []string     `json:"clear_cmds,omitempty"`
@@ -273,6 +275,7 @@ type Runner struct {
 	openTools     map[string]bool
 	itemSeq       int
 	asstSeq       int
+	itemPrefix    string
 	forkFileLate  bool
 	ended         bool
 	endReason     runtime.CloseReason
@@ -302,6 +305,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		interactions: map[string]*openInteraction{},
 		openTools:    map[string]bool{},
 		cmdPrefix:    "bonfire-",
+		itemPrefix:   itemPrefixFor(holderID, req.ResumeNativeID),
 	}
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
@@ -356,6 +360,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.runEnded, r.compacting = st.RunEnded, st.Compacting
 	r.itemSeq = st.ItemSeq
 	r.asstSeq = st.AsstSeq
+	r.itemPrefix = st.ItemPrefix
 	r.forkFileLate = st.ForkFileLate
 	for _, id := range st.OpenTools {
 		r.openTools[id] = true
@@ -461,6 +466,7 @@ func (r *Runner) stateLocked() runtime.RunnerState {
 		EndErr:       r.endErr,
 		ItemSeq:      r.itemSeq,
 		AsstSeq:      r.asstSeq,
+		ItemPrefix:   r.itemPrefix,
 		SteerTaken:   clipItems(r.steerTaken),
 		ClearCmds:    append([]string(nil), r.clearCmds...),
 		Limbo:        clipItems(r.limbo),
@@ -1405,11 +1411,32 @@ func attachNonce() string {
 
 // nextAssistantItemLocked allocates an assistant item id. Item ids come from
 // counters, not from the random turn id, so a runner attached after a restart
-// names the items exactly as the uninterrupted one would; the counter continues
-// after the session's existing answers (seedFromFile). The caller holds r.mu.
+// names the items exactly as the uninterrupted one would (the prefix and the
+// counters are in the checkpoint); the counter continues after the session's
+// existing answers (seedFromFile). The caller holds r.mu.
 func (r *Runner) nextAssistantItemLocked() string {
 	r.asstSeq++
-	return fmt.Sprintf("a%d", r.asstSeq)
+	return fmt.Sprintf("%sa%d", r.itemPrefix, r.asstSeq)
+}
+
+// itemPrefixFor names the item ids of one process. Item ids only have to be
+// unique within the conversation, but the counters behind them are seeded from
+// the session file, and after a Rewind the file holds only the kept branch: a
+// resumed process would count again from below ids the conversation already
+// used. The prefix comes from the holder's random 128-bit identity (a new one for
+// every process, the same across Attach, which restores it from the checkpoint)
+// and the session the process was opened on, so a new process never repeats an
+// earlier one's ids, and a replay of the same process names them the same way.
+func itemPrefixFor(holderID, resumeTarget string) string {
+	sum := sha256.Sum256([]byte(holderID + "|" + resumeTarget))
+	return hex.EncodeToString(sum[:4]) + "-"
+}
+
+// nextUserItemLocked allocates a user item id, like nextAssistantItemLocked. The
+// caller holds r.mu.
+func (r *Runner) nextUserItemLocked() string {
+	r.itemSeq++
+	return fmt.Sprintf("%su%d", r.itemPrefix, r.itemSeq)
 }
 
 // interactionByID returns an open card by its Bonfire id.
@@ -1660,8 +1687,7 @@ func (r *Runner) userMessage(msg *piMessage) {
 	if isPrompt {
 		t.FirstUserSeen = true
 		clientMsgID := t.ClientMsgID
-		r.itemSeq++
-		itemID := fmt.Sprintf("u%d", r.itemSeq)
+		itemID := r.nextUserItemLocked()
 		r.mu.Unlock()
 		r.emit(func(m runtime.EventMeta) runtime.Event {
 			m.TurnID = turnID
@@ -1681,8 +1707,7 @@ func (r *Runner) userMessage(msg *piMessage) {
 			r.logf("injected steer does not match the queue item Pi took", "item", taken.ID, "item_hash", taken.TextHash, "message_hash", hash)
 		}
 	}
-	r.itemSeq++
-	itemID := fmt.Sprintf("u%d", r.itemSeq)
+	itemID := r.nextUserItemLocked()
 	r.mu.Unlock()
 	r.emit(func(m runtime.EventMeta) runtime.Event {
 		m.TurnID = turnID

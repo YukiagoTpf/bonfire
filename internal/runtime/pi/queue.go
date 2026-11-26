@@ -1011,12 +1011,18 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	if !r.busy() {
 		return nil, runtime.ErrNoActiveTurn
 	}
+	select {
+	case r.interruptMu <- struct{}{}:
+		defer func() { <-r.interruptMu }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	r.frameMu.Lock()
 	r.mu.Lock()
 	needClear := len(r.queue) > 0 || r.waitingFor(runtime.WhenSteer)
 	// The user stopped the turn: steers its settle clear drops, now or when its
 	// answer comes, are cancelled with it, not handed back.
-	marks := userCancelMarks{cids: r.noteUserCancelLocked()}
+	marks := userCancelMarks{cids: r.noteUserCancelLocked(), clearsBefore: slices.Clone(r.settleClears)}
 	if s := r.settling; s != nil && len(s.Leftover) > 0 && !s.UserCancelled {
 		s.UserCancelled, marks.settling = true, s
 	}
@@ -1058,6 +1064,10 @@ type userCancelMarks struct {
 	cids     []string      // added to userCancelled
 	settling *settlingTurn // set UserCancelled on
 	metas    []string      // settle clears marked Cancelled
+	// clearsBefore are the settle clears there were when it marked: a settle
+	// clear of the marked settling turn written since took its Cancelled from
+	// that mark.
+	clearsBefore []string
 }
 
 func (m userCancelMarks) empty() bool {
@@ -1065,6 +1075,11 @@ func (m userCancelMarks) empty() bool {
 }
 
 // undoUserCancel takes back what a failed Interrupt marked, and checkpoints.
+// Interrupts run one at a time (interruptMu), so the marks are this call's own.
+// What already went out while they stood stays as it is: a settle clear
+// answered, or a leftover handed over, in that window reported its steers
+// cancelled (the events are sent); only what is still unsettled is taken back,
+// including a settle clear the marked settling turn wrote meanwhile.
 func (r *Runner) undoUserCancel(m userCancelMarks) {
 	if m.empty() {
 		return
@@ -1074,6 +1089,15 @@ func (r *Runner) undoUserCancel(m userCancelMarks) {
 	r.userCancelled = slices.DeleteFunc(r.userCancelled, func(cid string) bool { return slices.Contains(m.cids, cid) })
 	if m.settling != nil && r.settling == m.settling {
 		r.settling.UserCancelled = false
+		for _, id := range r.settling.Clears {
+			if slices.Contains(m.clearsBefore, id) {
+				continue
+			}
+			if meta, ok := r.clearMeta[id]; ok {
+				meta.Cancelled = false
+				r.clearMeta[id] = meta
+			}
+		}
 	}
 	for _, id := range m.metas {
 		if meta, ok := r.clearMeta[id]; ok {

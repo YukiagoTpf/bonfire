@@ -43,9 +43,11 @@ export function FoldLayout({ initialSession }: { initialSession?: string }) {
   const hub = useHub();
   const short = useShort();
   const [route, setRoute] = useState<Route>({ kind: "home" });
-  const [sessionId, setSessionId] = useState(initialSession);
+  // The SuperAgent opens where it lives: the page to the right, not a session in the stack.
+  const startsOnSuper = sessionById(hub, initialSession)?.role === "super";
+  const [sessionId, setSessionId] = useState(startsOnSuper ? undefined : initialSession);
   const [drawer, setDrawer] = useState(false);
-  const [superOpen, setSuperOpen] = useState(false);
+  const [superOpen, setSuperOpen] = useState(startsOnSuper);
   const session = sessionById(hub, sessionId);
   const open: OpenSession = (id) => {
     if (sessionById(hub, id)?.role === "super") setSuperOpen(true);
@@ -78,7 +80,7 @@ export function FoldLayout({ initialSession }: { initialSession?: string }) {
       ) : null}
       {session ? (
         <Layer over>
-          <FoldSession session={session} onBack={() => setSessionId(undefined)} onOpen={open} onAllWaiting={() => {
+          <FoldSession session={session} short={short} onBack={() => setSessionId(undefined)} onOpen={open} onAllWaiting={() => {
             setSessionId(undefined);
             setRoute({ kind: "waiting" });
           }} />
@@ -222,7 +224,7 @@ function LeaderColumn({ leaders, held, onOpen }: { leaders: Session[]; held: boo
 }
 
 /** A session on the Fold: the conversation, and the context rail beside it (19-agy F3). */
-function FoldSession({ session, onBack, onOpen, onAllWaiting }: { session: Session; onBack: () => void; onOpen: OpenSession; onAllWaiting: () => void }) {
+function FoldSession({ session, short, onBack, onOpen, onAllWaiting }: { session: Session; short: boolean; onBack: () => void; onOpen: OpenSession; onAllWaiting: () => void }) {
   return (
     <div className="flex h-full min-h-0">
       <div className="min-w-0 flex-1">
@@ -232,6 +234,7 @@ function FoldSession({ session, onBack, onOpen, onAllWaiting }: { session: Sessi
           onBack={onBack}
           onOpenSession={onOpen}
           compactControls="auto"
+          shortHeader={short}
           // The rail lists the Workers; a Worker's own page keeps its banner (11.3).
           teamTab={session.role === "worker"}
         />

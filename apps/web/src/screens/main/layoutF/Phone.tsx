@@ -39,9 +39,11 @@ export function PhoneLayout({ initialSession }: { initialSession?: string }) {
   const hub = useHub();
   const short = useShort();
   const [route, setRoute] = useState<Route>({ kind: "home" });
-  const [sessionId, setSessionId] = useState(initialSession);
+  // The SuperAgent opens where it lives: the page to the right, not a session in the stack.
+  const startsOnSuper = sessionById(hub, initialSession)?.role === "super";
+  const [sessionId, setSessionId] = useState(startsOnSuper ? undefined : initialSession);
   const [drawer, setDrawer] = useState(false);
-  const [superOpen, setSuperOpen] = useState(false);
+  const [superOpen, setSuperOpen] = useState(startsOnSuper);
   const session = sessionById(hub, sessionId);
   const open: OpenSession = (id) => {
     if (sessionById(hub, id)?.role === "super") setSuperOpen(true);
@@ -74,7 +76,7 @@ export function PhoneLayout({ initialSession }: { initialSession?: string }) {
       ) : null}
       {session ? (
         <Layer over>
-          <SessionView key={session.id} sessionId={session.id} onBack={() => setSessionId(undefined)} onOpenSession={open} compactControls="auto" />
+          <SessionView key={session.id} sessionId={session.id} onBack={() => setSessionId(undefined)} onOpenSession={open} compactControls="auto" shortHeader={short} />
         </Layer>
       ) : null}
     </div>
@@ -100,7 +102,8 @@ export function PhoneLayout({ initialSession }: { initialSession?: string }) {
 /** A page in the stack: covered ones stay mounted but inert and out of the reading order (10.3). */
 export function Layer({ hidden = false, over = false, children }: { hidden?: boolean; over?: boolean; children: ReactNode }) {
   return (
-    <div inert={hidden} aria-hidden={hidden ? true : undefined} className={over ? "absolute inset-0 bg-bg" : "h-full min-h-0"}>
+    // Each layer is its own stacking context: a card's raised buttons must not show through the page above it.
+    <div inert={hidden} aria-hidden={hidden ? true : undefined} className={over ? "absolute inset-0 isolate z-10 bg-bg" : "isolate h-full min-h-0"}>
       {children}
     </div>
   );

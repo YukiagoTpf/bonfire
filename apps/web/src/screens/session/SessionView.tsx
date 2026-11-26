@@ -47,6 +47,7 @@ export function SessionView({
   teamTab = true,
   compactControls = false,
   composerAccessory,
+  shortHeader = false,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
@@ -72,6 +73,8 @@ export function SessionView({
    * SuperAgent's 「交给 acme-api ›」 (the swipe's rule 6). Notices win.
    */
   composerAccessory?: ReactNode;
+  /** A 48 px header instead of 56, for short windows (agy note 3: at most 680 px high). */
+  shortHeader?: boolean;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -109,7 +112,7 @@ export function SessionView({
 
   return (
     <div ref={page} className="flex h-full min-h-0 flex-col bg-bg">
-      <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} />
+      <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} short={shortHeader} />
       {showConnection && !hub.hub.connected ? (
         <div className="border-b border-border bg-surface px-4 py-1.5">
           <Notice tone="warning">连不上 Firelink，正在重连</Notice>
@@ -242,17 +245,19 @@ function SessionHeader({
   onBack,
   actions,
   onError,
+  short = false,
 }: {
   session: Session;
   onBack?: () => void;
   actions?: ReactNode;
   onError: (text: string) => void;
+  short?: boolean;
 }) {
   const transport = useTransport();
   const [confirmEnd, setConfirmEnd] = useState(false);
   const isLeader = session.role === "leader";
   return (
-    <header className="flex min-h-14 items-center gap-2 border-b border-border bg-surface px-2 py-1.5">
+    <header className={short ? "flex min-h-12 items-center gap-2 border-b border-border bg-surface px-2 py-1" : "flex min-h-14 items-center gap-2 border-b border-border bg-surface px-2 py-1.5"}>
       {onBack ? <IconButton icon={BackIcon} label="回到列表" onClick={onBack} /> : <span className="w-2" />}
       {session.role === "super" ? (
         <SuperAgentAvatar size="sm" />

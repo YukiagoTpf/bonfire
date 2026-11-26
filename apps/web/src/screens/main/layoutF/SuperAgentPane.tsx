@@ -6,6 +6,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { Notice } from "@/ui/Notice";
 
 import { SessionView } from "../../session/SessionView";
+import { useShort } from "./useForm";
 
 type Handoff = { state: "idle" } | { state: "done"; text: string } | { state: "failed"; text: string };
 
@@ -20,6 +21,7 @@ export function SuperAgentPane({ project, onBack, headerActions }: { project?: s
   const hub = useHub();
   const transport = useTransport();
   const agent = hub.sessions.find((s) => s.role === "super");
+  const short = useShort();
   const [handoff, setHandoff] = useState<Handoff>({ state: "idle" });
   // A new project, a new line.
   const [shownFor, setShownFor] = useState(project);
@@ -57,5 +59,5 @@ export function SuperAgentPane({ project, onBack, headerActions }: { project?: s
         交给 {project} Keeper
       </Notice>
     );
-  return <SessionView sessionId={agent.id} showConnection={false} compactControls="auto" onBack={onBack} headerActions={headerActions} composerAccessory={accessory} />;
+  return <SessionView sessionId={agent.id} showConnection={false} compactControls="auto" onBack={onBack} headerActions={headerActions} composerAccessory={accessory} shortHeader={short} />;
 }

@@ -69,7 +69,11 @@ export function NavDrawer({ open, onOpenChange, onRoute }: { open: boolean; onOp
               <ListRow
                 avatar={<DrawerGlyph icon={ComputerIcon} />}
                 title={m.name}
-                meta={<StateLabel tone={m.online ? "new" : "offline"}>{m.online ? "在线" : "离线"}</StateLabel>}
+                meta={
+                  <span className="text-xs">
+                    <StateLabel tone={m.online ? "new" : "offline"}>{m.online ? "在线" : "离线"}</StateLabel>
+                  </span>
+                }
                 label={`电脑 ${m.name}，${m.online ? "在线" : "离线"}`}
                 onOpen={() => go({ kind: "machine", name: m.name })}
               />

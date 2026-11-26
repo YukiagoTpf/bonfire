@@ -61,8 +61,10 @@ export function PcLayout({ initialSession }: { initialSession?: string }) {
   const queue = useWaitingQueue({ held, root: middle });
 
   const home = keeperHome(hub);
+  // The SuperAgent opens where it lives, in its drawer; the right column keeps a team's session.
+  const startsOnSuper = sessionById(hub, initialSession)?.role === "super";
   const [selected, setSelected] = useState<string | undefined>(
-    () => initialSession ?? home.waiting.find((s) => s.role !== "solo")?.id ?? hub.sessions.find((s) => s.role === "leader" && !s.ended)?.id,
+    () => (startsOnSuper ? undefined : initialSession) ?? home.waiting.find((s) => s.role !== "solo")?.id ?? hub.sessions.find((s) => s.role === "leader" && !s.ended)?.id,
   );
   const [tab, setTab] = useState<PaneTab>("talk");
   const [rightOpen, setRightOpen] = useState(true);
@@ -72,7 +74,7 @@ export function PcLayout({ initialSession }: { initialSession?: string }) {
   const [notes, setNotes] = useState<ReadonlyMap<string, RowNote>>(new Map());
   const [interrupting, setInterrupting] = useState<string | null>(null);
   const [pinned, setPinned] = useState(false);
-  const [superOpen, setSuperOpen] = useState(false);
+  const [superOpen, setSuperOpen] = useState(startsOnSuper);
 
   const note = (id: string, tone: NoticeTone, text: string) => setNotes((now) => new Map(now).set(id, { tone, text, key: nextKey() }));
   const clearNote = (id: string) =>
@@ -486,7 +488,7 @@ function LeftNav({ filter, onFilter, onSuper, superOpen }: { filter: string | nu
   );
 }
 
-/** A filter: the project and its counts by state (等你, 工作中, 新进展, as the project rows have them); pressed when it filters. */
+/** A filter: the project and how many wait on you; pressed when it filters (aria-pressed). */
 function FilterRow({
   active,
   label,
@@ -512,7 +514,8 @@ function FilterRow({
       )}
     >
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {counts ? <StateCounts waiting={counts.waiting} working={counts.working} fresh={counts.fresh} /> : null}
+      {/* Only 等你: in 184 px more counts would cut the names that tell projects apart (7.7). */}
+      {counts?.waiting ? <StateCounts waiting={counts.waiting} working={0} fresh={0} /> : null}
     </button>
   );
 }

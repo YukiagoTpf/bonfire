@@ -164,9 +164,12 @@ type SessionRecord struct {
 	// SentSteers are the steers the daemon wrote and the agent has not
 	// handed back, by ClientMsgID, with when and what they said (bounded,
 	// capSentSteersLocked): a steer handed back after a restart, with or
-	// without its text, still goes back to the queue. (sent_steers, ids
-	// only, is no longer read.)
+	// without its text, still goes back to the queue.
 	SentSteers map[string]sentSteer `json:"steers_sent,omitempty"`
+	// LegacySentSteers is the ids-only form of an earlier build, read so a
+	// steer waiting across the upgrade is still known (without its text);
+	// never written.
+	LegacySentSteers map[string]time.Time `json:"sent_steers,omitempty"`
 }
 
 func sessionsDir(stateDir string) string {

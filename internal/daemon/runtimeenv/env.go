@@ -1026,6 +1026,14 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		nativeCursorStale: rec.NativeCursorStale,
 		sentSteers:        maps.Clone(rec.SentSteers),
 	}
+	for id, at := range rec.LegacySentSteers {
+		if s.sentSteers == nil {
+			s.sentSteers = map[string]sentSteer{}
+		}
+		if _, ok := s.sentSteers[id]; !ok {
+			s.sentSteers[id] = sentSteer{At: at} // an earlier build kept the id only
+		}
+	}
 	if s.sentSteers != nil {
 		capSentSteersLocked(s.sentSteers)
 		// A steer whose hand-back reached the queue file before the stop is

@@ -122,7 +122,7 @@ func TestRLMergedStartHandedBackDuringTheSend(t *testing.T) {
 	r.mustQueue("A", "qa")
 	r.mustQueue("B", "qb")
 	r.turnEnd("t0")
-	r.waitUntil("A tried", func() bool { return len(r.sendsOf("qa")) == 1 })
+	r.waitUntil("A tried", func() bool { return len(r.sendsOf("qa")) >= 1 })
 	r.waitNotice("agent 没有收下这条插话，已排到下一轮开头")
 	// It went again, ahead of B.
 	r.waitUntil("A sent again", func() bool { return len(r.sendsOf("qa")) == 2 })

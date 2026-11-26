@@ -124,3 +124,31 @@ func TestJ11FixHeldWriteKeepsTheCurrentOptions(t *testing.T) {
 		t.Fatalf("held write: last_seq %d, model %q", rec.State.LastSeq, rec.State.Options.Model)
 	}
 }
+
+// With no checkpoint of this holder on disk yet, a write while a hand-back
+// is held waits, and says so: its caller must not ack.
+func TestJ11FixHeldWriteThatWaitsIsNoSuccess(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "runtime")
+	env, err := New(Config{HomeDir: t.TempDir(), StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := runtime.SessionRef{Agent: runtime.KindCodex, NativeID: "j11-w"}
+	s := &rtSession{
+		key: "s_j11w", id: "codex:j11-w", ref: ref, holderID: "h-j11", cwd: "/tmp",
+		lastCheckpoint: &runtime.RunnerState{Version: 1, Ref: ref, HolderID: "h-j11", LastSeq: 20},
+		settling:       map[string]*runtime.QueueEvent{"qa": {ClientMsgID: "qa", State: runtime.QueueDiscarded}},
+	}
+	env.mu.Lock()
+	st := env.buildDurableStateLocked(s)
+	env.mu.Unlock()
+	if err := env.persistSessionStateErr(s, st); err == nil {
+		t.Fatal("a write that waited reported success")
+	}
+	if _, err := os.Stat(sessionRecordPath(stateDir, s.key)); err == nil {
+		t.Fatal("a record was written past the held hand-back")
+	}
+	if !s.pendingPersist {
+		t.Fatal("the write that waited is not pending")
+	}
+}

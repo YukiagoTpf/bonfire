@@ -339,7 +339,8 @@ func (r *Runner) expireClear(id string) {
 // its binding); the command id is not given back, since Pi may yet answer it and
 // a later command must not take that answer. A clear's parked steers, with no
 // other clear pending, are decided once nothing more can say Pi took them: at
-// once on an idle session, at the run's end otherwise (settleParkedAtRunEnd),
+// once on an idle session or a run that already ended, at the run's end
+// otherwise (settleParkedAtRunEnd),
 // since a take's user message may be the next frame. Of those, the ones the
 // user's Interrupt cancelled end cancelled (cancelItem), any other goes back.
 // Once the runner has nothing left to do it says so (SessionMetaEvent Idle), so
@@ -389,7 +390,9 @@ func (r *Runner) expireKept(id string, behind bool, read uint64) {
 		var dropped []queuedItem
 		if slices.Contains(r.clearCmds, id) {
 			r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
-			if len(r.clearCmds) == 0 && !r.runActive {
+			// A run that already ended (agent_end, no retry) takes nothing more,
+			// even while it settles.
+			if len(r.clearCmds) == 0 && (!r.runActive || r.runEnded) {
 				dropped, r.limbo = r.limbo, nil
 			}
 		}
@@ -422,7 +425,8 @@ func (r *Runner) keptQuietLocked(id string) bool {
 // during the run (expireKept): no clear is pending any more, and the run is over,
 // so no user message will show Pi took them. They were cleared: the ones the
 // user's Interrupt cancelled end cancelled, any other goes back. Runs in the read
-// loop at agent_end.
+// loop at agent_end, and again at agent_settled for a clear that expired in
+// between.
 func (r *Runner) settleParkedAtRunEnd() {
 	r.mu.Lock()
 	if len(r.clearCmds) > 0 || len(r.limbo) == 0 {
@@ -615,14 +619,14 @@ func (r *Runner) userCancelledLocked(item queuedItem) bool {
 
 // noteUserCancelLocked records what the user's Interrupt cancels: every steer of
 // theirs queued, parked behind a clear, or written and not answered yet, at
-// this moment (one sent later is not). It reports whether anything was added.
+// this moment (one sent later is not). It returns the client ids it added.
 // The caller holds r.mu.
-func (r *Runner) noteUserCancelLocked() bool {
-	added := false
+func (r *Runner) noteUserCancelLocked() []string {
+	var added []string
 	add := func(cid string) {
 		if cid != "" && !slices.Contains(r.userCancelled, cid) {
 			r.userCancelled = append(r.userCancelled, cid)
-			added = true
+			added = append(added, cid)
 		}
 	}
 	for _, list := range [][]queuedItem{r.queue, r.limbo} {

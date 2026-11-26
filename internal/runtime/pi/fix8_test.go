@@ -131,8 +131,10 @@ func TestLookupTimeoutInsideTheCloseWindow(t *testing.T) {
 
 // What a settled turn's clear drops was not cancelled by the user, and an
 // extension's steer queued meanwhile is not the user's words either: it is
-// neither handed back (QueueDiscarded) nor reported QueueCancelled, only logged
-// (review 9: RuntimeEnv must not send an extension's text as a user message).
+// never handed back (QueueDiscarded; review 9: RuntimeEnv must not send an
+// extension's text as a user message). Shown as queued (QueueQueued, no client
+// id), it is closed with QueueCancelled (fix 15, L3; this test asserted no
+// QueueCancelled at all before).
 func TestSettleClearDropIsNotACancel(t *testing.T) {
 	file := newSessionFile(t)
 	p := &leftoverPi{t: t, file: file}
@@ -166,8 +168,11 @@ func TestSettleClearDropIsNotACancel(t *testing.T) {
 		return ends == 2
 	})
 	got := strings.Join(states, " ")
-	if strings.Contains(got, "discarded:ext steer") || strings.Contains(got, "cancelled") {
-		t.Fatalf("queue events %q: want the extension's steer neither handed back nor cancelled", got)
+	if strings.Contains(got, "discarded:ext steer") || strings.Contains(got, "cancelled:and the tests") {
+		t.Fatalf("queue events %q: want the extension's steer not handed back, the user's not cancelled", got)
+	}
+	if !strings.Contains(got, "queued:ext steer cancelled:ext steer") {
+		t.Fatalf("queue events %q: want the extension's announced steer closed as cancelled", got)
 	}
 	if ok, why := r.CanIdleRelease(); !ok {
 		t.Fatalf("CanIdleRelease = false (%s)", why)

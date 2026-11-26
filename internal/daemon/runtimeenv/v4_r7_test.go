@@ -237,3 +237,35 @@ func TestV4QueueHeadNotTakenByAReplayedOlderTurn(t *testing.T) {
 	r.startEnv()
 	r.waitUntil("A sent", func() bool { return len(r.sendsOf("qa")) == 1 })
 }
+
+// The agent hands back the steers it held one event each, in their order:
+// they go to the head of the queue together, in that order, ahead of what
+// was queued for after the turn.
+func TestV4HandBacksKeepTheirOrder(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	for _, id := range []string{"1", "2", "3"} {
+		if _, err := r.send("S"+id, "steer", "qs"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"1", "2", "3"} {
+		pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs" + id, State: string(runtime.QueueDiscarded), Text: "S" + id})
+	}
+	r.waitQueued("S1", "S2", "S3", "A")
+	var got []string
+	for _, e := range r.queueFile() {
+		got = append(got, e["client_msg_id"].(string))
+	}
+	if !slices.Equal(got, []string{"qs1", "qs2", "qs3", "qa"}) {
+		t.Fatalf("queue file order %v", got)
+	}
+	// They leave in that order too.
+	r.turnEnd("t0")
+	r.waitUntil("S1 sent first", func() bool { return len(r.sendsOf("qs1")) == 2 })
+	if len(r.sendsOf("qs2")) != 1 || len(r.sendsOf("qa")) != 0 {
+		t.Fatal("the head was not S1")
+	}
+}

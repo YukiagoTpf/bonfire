@@ -242,6 +242,19 @@ func (e *Env) persistQueue(s *rtSession) error {
 // persists it before the caller reports success. A message whose
 // ClientMsgID is already queued is not added twice (added is false).
 func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead bool) (added bool, err error) {
+	at := queueTail
+	if atHead {
+		at = 0
+	}
+	return e.enqueueAt(ctx, s, q, at)
+}
+
+// queueTail is the position after the last entry (enqueueAt).
+const queueTail = -1
+
+// enqueueAt is enqueue at position at (clamped to the queue), or at the
+// tail with queueTail.
+func (e *Env) enqueueAt(ctx context.Context, s *rtSession, q queuedMsg, at int) (added bool, err error) {
 	now := e.now()
 	q.State = queueStateQueued
 	q.Error = ""
@@ -257,11 +270,10 @@ func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead boo
 		return false, nil
 	}
 	others := len(s.queue)
-	if atHead {
-		s.queue = slices.Insert(s.queue, 0, q)
-	} else {
-		s.queue = append(s.queue, q)
+	if at < 0 || at > others {
+		at = others
 	}
+	s.queue = slices.Insert(s.queue, at, q)
 	s.lastActivityAt = now
 	e.mu.Unlock()
 	if err := e.persistQueue(s); err != nil {
@@ -273,8 +285,8 @@ func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead boo
 		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 		return false, protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
 	}
-	if atHead && others > 0 {
-		// The hub appends; tell it the whole queue to put the head first.
+	if at < others {
+		// The hub appends; tell it the whole queue to put this one in place.
 		e.announceQueue(ctx, s)
 	} else {
 		e.emitItems(ctx, s, []*pb.Item{queueMarkerItem("queue_add", q, now)}, nil, nil, false, false)
@@ -294,6 +306,7 @@ func (e *Env) dequeue(ctx context.Context, s *rtSession, clientMsgID string) boo
 	}
 	q := s.queue[i]
 	s.queue = slices.Delete(s.queue, i, i+1)
+	s.handBackRun = 0
 	e.mu.Unlock()
 	if err := e.persistQueue(s); err != nil {
 		// Restart finds the head's turn in turns.jsonl and drops it then.
@@ -833,15 +846,28 @@ func (e *Env) keepAtHead(ctx context.Context, s *rtSession, id, notice string) {
 	e.kickDrain(s)
 }
 
-// requeueHead puts a message the agent did not take back at the head of the
-// queue and, with a notice text, tells the user.
-func (e *Env) requeueHead(ctx context.Context, s *rtSession, q queuedMsg, notice string) error {
-	added, err := e.enqueue(ctx, s, q, true)
+// requeueHandBack puts a steer the agent handed back at the head of the
+// queue and, with a notice text, tells the user. An agent hands back the
+// steers it held one event each, in their order: the hand-backs of one run
+// (until a turn starts or ends, or an entry leaves the queue) go to the
+// head together in the order they came, not each in front of the last.
+func (e *Env) requeueHandBack(ctx context.Context, s *rtSession, q queuedMsg, notice string) error {
+	e.mu.Lock()
+	at := s.handBackRun
+	e.mu.Unlock()
+	added, err := e.enqueueAt(ctx, s, q, at)
 	if err != nil {
 		return err
 	}
-	if added && notice != "" {
-		e.notifyQueue(ctx, s, notice, false)
+	if added {
+		e.mu.Lock()
+		if i := queueIndexLocked(s, q.ClientMsgID); i >= 0 {
+			s.handBackRun = i + 1
+		}
+		e.mu.Unlock()
+		if notice != "" {
+			e.notifyQueue(ctx, s, notice, false)
+		}
 	}
 	e.kickDrain(s)
 	return nil
@@ -895,7 +921,7 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 		return
 	}
 	q := queuedMsg{ClientMsgID: ev.ClientMsgID, Text: ev.Text, Attachments: slices.Clone(ev.Attachments)}
-	if err := e.requeueHead(ctx, s, q, msgQueueSteerDropped); err != nil {
+	if err := e.requeueHandBack(ctx, s, q, msgQueueSteerDropped); err != nil {
 		e.log.Warn("cannot queue a steer the agent did not take", "session", s.id, "err", err)
 	}
 }

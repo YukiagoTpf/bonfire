@@ -251,6 +251,9 @@ type rtSession struct {
 	// steerHandedBack what the agent said about it meanwhile (steerQueued).
 	steerInFlight   string
 	steerHandedBack runtime.QueueState
+	// handBackRun is how many entries at the head of the queue the current
+	// run of hand-backs put there (requeueHandBack).
+	handBackRun int
 	// turnsReloads counts reloads of the turns from the agent's transcript.
 	turnsReloads uint64
 	// sentSteers are the ClientMsgIDs of steers this RuntimeEnv wrote, so a
@@ -4247,6 +4250,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		// concurrent Rewind rewrites cannot race with TurnStarted appends.
 		s.turnsMu.Lock()
 		e.mu.Lock()
+		s.handBackRun = 0 // a new turn: later hand-backs are a new run
 		s.lastActivityAt = now
 		s.updatedAt = now
 		s.turnActive = true
@@ -4297,6 +4301,9 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		e.reportSessions(ctx)
 
 	case runtime.TurnEndedEvent:
+		e.mu.Lock()
+		s.handBackRun = 0 // the turn's hand-backs are in; later ones are a new run
+		e.mu.Unlock()
 		e.handleTurnEnded(ctx, s, ev, now)
 
 	case runtime.TextDeltaEvent:

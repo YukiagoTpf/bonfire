@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	mathrand "math/rand"
 	"strings"
@@ -551,8 +552,13 @@ func TestR10StillQueuedSkipsTakenSteers(t *testing.T) {
 	}
 }
 
-// S12: a turn that fails before the model read an accepted steer hands it back.
+// S12, round 12 M-2: a turn that fails before the model read an accepted steer
+// leaves it awaiting its fallback (whether Grok runs one after a failure is
+// 未验证); with none, the settle timer hands it back. Send stays busy meanwhile.
 func TestR10FailedTurnHandsBackUnreadSteer(t *testing.T) {
+	prev := steerSettleTimeout.Load()
+	steerSettleTimeout.Store(int64(200 * time.Millisecond))
+	defer steerSettleTimeout.Store(prev)
 	ctx, tr, r := r9Open(t, "h-r10f-failed")
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
 		t.Fatal(err)
@@ -567,6 +573,13 @@ func TestR10FailedTurnHandsBackUnreadSteer(t *testing.T) {
 	if te := evs[len(evs)-1].(runtime.TurnEndedEvent); te.Status != runtime.TurnFailed {
 		t.Fatalf("turn status %s, want failed", te.Status)
 	}
+	if hb, _ := r9Steers(evs, "c-steer"); len(hb) != 0 {
+		t.Fatalf("handed back at the failure: %+v", hb)
+	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "next", ClientMsgID: "c-n"}); !errors.Is(err, runtime.ErrTurnBusy) {
+		t.Fatalf("Send after the failure = %v, want ErrTurnBusy", err)
+	}
+	evs = append(evs, collectForWindow(r.Events(), 500*time.Millisecond)...)
 	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
 }
 
@@ -681,8 +694,8 @@ func r10bWantUnclaimed(t *testing.T, evs []runtime.Event) {
 	}
 }
 
-// Decision 2: a failed turn hands its unread steer back (未验证 whether Grok runs a
-// fallback then). A fallback that comes anyway is absorbed by the tombstone.
+// Round 12 M-2 (replaces decision 2): a fallback Grok runs after a failed turn
+// is the steer's outcome, taken once, never also handed back.
 func TestR10bFallbackAfterFailedTurnAbsorbed(t *testing.T) {
 	ctx, tr, r := r9Open(t, "h-r10b-failed")
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
@@ -697,8 +710,10 @@ func TestR10bFallbackAfterFailedTurnAbsorbed(t *testing.T) {
 	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
 	r9Fallback(tr, "late", "also this")
 	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
-	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
-	r10bWantUnclaimed(t, evs)
+	if hb, taken := r9Steers(evs, "c-steer"); len(hb) != 0 || taken != 1 {
+		rev2Dump(t, evs)
+		t.Fatalf("steer: handbacks %+v, taken %d; want taken once by the fallback", hb, taken)
+	}
 }
 
 // No fallback within two turns started after the steer was written (round 11 low
@@ -784,9 +799,14 @@ func TestR10bFallbackClaimsByText(t *testing.T) {
 	r9WantTaken(t, evs, "c-2", "second")
 }
 
-// Round 11 low 1: a fallback turn seen only through its output (no queue change
-// with its text) has no text to claim a steer by: it runs as an unclaimed agent
-// turn; the steer stays open.
+// Round 11 low 1 (was TestR10bFallbackSeenByOutputClaims, which claimed the
+// oldest awaiting steer): a fallback turn seen only through its output (no queue
+// change with its text) has nothing to claim a steer by. Its frames carry no
+// steer text, and its id (interject-fallback-<uuid>) is Grok's own, unrelated to
+// the interject request (recordings 28, 30, 32-35). It runs as an unclaimed
+// agent turn; the steer stays open. This ordering was never recorded: Grok
+// always sent the queue change first. If it happens, the steer is handed back
+// later (timer or two turn ends) and delivered twice.
 func TestR10bFallbackSeenByOutputUnclaimed(t *testing.T) {
 	_, tr, r, evs := r10bAwaiting(t, "h-r10b-output")
 	tr.PushStdoutLine(r8Chunk(grokSteerFallbackPrefix+"o", "ok"))

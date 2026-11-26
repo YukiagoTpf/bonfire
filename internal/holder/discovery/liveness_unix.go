@@ -30,7 +30,7 @@ func processMatches(pid int, want time.Time, wantID string) bool {
 	}
 	if wantID != "" {
 		if got := processStartID(pid); got != "" {
-			return got == wantID
+			return proc.SameStartID(wantID, got)
 		}
 	}
 	if want.IsZero() {

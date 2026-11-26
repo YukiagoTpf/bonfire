@@ -96,6 +96,9 @@ type Updater struct {
 	tryHolder func(ctx context.Context, path string) error
 	// stop ends the daemon, after which the new build starts.
 	stop func()
+	// waitIdle, when set, holds a planned restart until the headless
+	// runtime's sessions are idle (SetRestartGate).
+	waitIdle func(ctx context.Context)
 
 	// mu is held by Check, and guards skippedHolders.
 	mu                sync.Mutex
@@ -202,10 +205,28 @@ func (u *Updater) Start(ctx context.Context) (*pb.UpdateStarted, error) {
 	return &pb.UpdateStarted{Build: rel.Build, Message: fmt.Sprintf("updating to build %d", rel.Build)}, nil
 }
 
+// SetRestartGate makes the periodic check and the hub's UpdateDaemon wait,
+// once the new build is in place and before the daemon ends for it, until
+// wait returns: the headless runtime's sessions have no running turn, open
+// card or queued message, or its longest wait passed
+// (runtimeenv.Env.WaitIdleForRestart). Without a runtime nothing waits.
+func (u *Updater) SetRestartGate(wait func(ctx context.Context)) { u.waitIdle = wait }
+
 // Check updates to the hub's newest build if it is newer than this one,
 // and says what it did. The holder builds come after bonfire and never
-// stand in its way (refreshHolders).
+// stand in its way (refreshHolders). The restart waits for the gate
+// (SetRestartGate).
 func (u *Updater) Check(ctx context.Context) (string, error) {
+	return u.check(ctx, true)
+}
+
+// CheckNow is Check for `bonfire update` on the machine: the user asked for
+// it there and then, so the restart does not wait for idle sessions.
+func (u *Updater) CheckNow(ctx context.Context) (string, error) {
+	return u.check(ctx, false)
+}
+
+func (u *Updater) check(ctx context.Context, gate bool) (string, error) {
 	if !u.mu.TryLock() {
 		return "an update is under way", nil
 	}
@@ -268,6 +289,10 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	// place. A holder for another protocol major waits for the new build,
 	// which checks again a little after it starts.
 	u.refreshHolders(ctx, dir)
+	if gate && u.waitIdle != nil {
+		// The new build is in place; the restart waits for idle sessions.
+		u.waitIdle(ctx)
+	}
 	u.log.Info("updated; restarting into the new build", "from", version.Version, "to", rel.Version, "build", rel.Build)
 	updated.Store(true)
 	if err := beforeRestart(); err != nil {

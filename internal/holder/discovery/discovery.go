@@ -52,12 +52,28 @@ type Metadata struct {
 	// ProcessStartID is the kernel's start record of the holder process
 	// where it has one (ProcessStartID); liveness compares it instead of
 	// ProcessStartedAt, which moves when a Linux wall clock is set.
-	ProcessStartID string      `json:"process_start_id,omitempty"`
-	Executable     string      `json:"executable,omitempty"`
-	EndedAt        time.Time   `json:"ended_at,omitempty"`
-	Status         Status      `json:"status"`
-	Error          string      `json:"error,omitempty"`
-	Config         StartConfig `json:"config"`
+	ProcessStartID string `json:"process_start_id,omitempty"`
+	// AgentProcessStartedAt and AgentProcessStartID are the start record
+	// of the agent process (AgentPID), read like ProcessStartedAt and
+	// ProcessStartID while the holder still has the agent as its unreaped
+	// child. A daemon cleaning up after a holder that died compares them
+	// before signaling AgentPID, which may belong to another process by
+	// then. Both are empty in holder.json written by an older holder.
+	AgentProcessStartedAt time.Time   `json:"agent_process_started_at,omitzero"`
+	AgentProcessStartID   string      `json:"agent_process_start_id,omitempty"`
+	Executable            string      `json:"executable,omitempty"`
+	EndedAt               time.Time   `json:"ended_at,omitempty"`
+	Status                Status      `json:"status"`
+	Error                 string      `json:"error,omitempty"`
+	Config                StartConfig `json:"config"`
+}
+
+// ClearAgent forgets the agent process once it is gone, so nothing reads a
+// pid the system may give to another process.
+func (m *Metadata) ClearAgent() {
+	m.AgentPID = 0
+	m.AgentProcessStartedAt = time.Time{}
+	m.AgentProcessStartID = ""
 }
 
 type Entry struct {
@@ -160,7 +176,7 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 			}
 			metadata.Status = StatusTerminated
 			metadata.PID = 0
-			metadata.AgentPID = 0
+			metadata.ClearAgent()
 			metadata.EndedAt = time.Now().UTC()
 			metadata.Error = "holder process is not running"
 		}
@@ -175,11 +191,18 @@ func ScanWithIssues(sessionsRoot string) ([]Entry, []ScanIssue, error) {
 	return entries, issues, nil
 }
 
+// ProcessMatches verifies whether metadata.PID still refers to the same holder
+// process recorded in metadata (matching ProcessStartID / ProcessStartedAt so a
+// recycled PID is never misidentified as the holder).
+func ProcessMatches(metadata Metadata) bool {
+	return processMatches(metadata.PID, metadata.ProcessStartedAt, metadata.ProcessStartID)
+}
+
 // HolderAlive verifies the process identity and the local socket. Checking
 // both prevents a recycled PID from hiding a dead holder whose spool can be
 // replayed offline.
 func HolderAlive(metadata Metadata) bool {
-	if metadata.Status != StatusRunning || !processMatches(metadata.PID, metadata.ProcessStartedAt, metadata.ProcessStartID) {
+	if metadata.Status != StatusRunning || !ProcessMatches(metadata) {
 		return false
 	}
 	conn, err := net.DialTimeout("unix", metadata.Socket, 200*time.Millisecond)

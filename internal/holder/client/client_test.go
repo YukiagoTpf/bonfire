@@ -163,3 +163,70 @@ func TestWriteIsNotAnsweredByAnErrorAboutAnAcceptedInput(t *testing.T) {
 		t.Fatalf("refused write: %v", err)
 	}
 }
+
+func TestConnectFromNewestBypassesReplayGap(t *testing.T) {
+	dir, err := os.MkdirTemp(shortTempBase(), "bc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "h.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	hellos := make(chan protocol.ClientMessage, 2)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = json.NewEncoder(c).Encode(protocol.Greeting{
+					Type:            "greeting",
+					ProtocolVersion: protocol.Version,
+					HolderID:        "compacted",
+					OldestSeq:       50,
+					NewestSeq:       100,
+					Capabilities:    protocol.SupportedCapabilities(),
+				})
+				var h protocol.ClientMessage
+				if err := json.NewDecoder(c).Decode(&h); err == nil {
+					hellos <- h
+				}
+				// Hold open until client detaches.
+				buf := make([]byte, 16)
+				_, _ = c.Read(buf)
+			}(conn)
+		}
+	}()
+
+	meta := discovery.Metadata{HolderID: "compacted", Socket: socket, Status: discovery.StatusRunning}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Normal Connect(LastAckSeq: 0) fails with ErrReplayGap because OldestSeq == 50.
+	if _, err := Connect(ctx, meta, Options{LastAckSeq: 0}); !errors.Is(err, ErrReplayGap) {
+		t.Fatalf("expected ErrReplayGap for LastAckSeq=0, got %v", err)
+	}
+
+	// FromNewest connects at greeting.NewestSeq (100) without ErrReplayGap.
+	c, err := Connect(ctx, meta, Options{FromNewest: true})
+	if err != nil {
+		t.Fatalf("Connect(FromNewest: true) failed: %v", err)
+	}
+	defer c.Detach()
+
+	select {
+	case h := <-hellos:
+		if h.Type != "hello" || h.LastSeq != 100 {
+			t.Fatalf("hello = %+v, want LastSeq=100", h)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for hello")
+	}
+}

@@ -54,6 +54,11 @@ var (
 
 type Options struct {
 	LastAckSeq uint64
+	// FromNewest connects at the holder's greeting.NewestSeq instead of
+	// LastAckSeq, skipping all spooled replay. Used for control-only operations
+	// (such as terminating an untracked or degraded holder) that must succeed
+	// even after spool compaction has advanced OldestSeq past 1.
+	FromNewest bool
 	// Deprecated: holder binary versions are reported, not used as an
 	// attachment compatibility gate. ProtocolVersion carries compatibility.
 	RequiredHolderVersion string
@@ -170,14 +175,17 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 	if greeting.HolderID != metadata.HolderID {
 		return fail(fmt.Errorf("holder identity changed: metadata %s, greeting %s", metadata.HolderID, greeting.HolderID))
 	}
-	if options.LastAckSeq > greeting.NewestSeq || options.LastAckSeq+1 < greeting.OldestSeq {
-		return fail(fmt.Errorf("%w: last ack %d, available %d..%d", ErrReplayGap, options.LastAckSeq, greeting.OldestSeq, greeting.NewestSeq))
+	startSeq := options.LastAckSeq
+	if options.FromNewest {
+		startSeq = greeting.NewestSeq
+	} else if startSeq > greeting.NewestSeq || startSeq+1 < greeting.OldestSeq {
+		return fail(fmt.Errorf("%w: last ack %d, available %d..%d", ErrReplayGap, startSeq, greeting.OldestSeq, greeting.NewestSeq))
 	}
 	var clientCapabilities []string
 	if protocol.HasCapability(greeting.Capabilities, "input_result") {
 		clientCapabilities = []string{"input_result"}
 	}
-	if err := encoder.Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: options.LastAckSeq, Capabilities: clientCapabilities}); err != nil {
+	if err := encoder.Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, LastSeq: startSeq, Capabilities: clientCapabilities}); err != nil {
 		return fail(err)
 	}
 	_ = conn.SetDeadline(time.Time{})
@@ -195,7 +203,7 @@ func Connect(ctx context.Context, metadata discovery.Metadata, options Options) 
 		queueWake:     make(chan struct{}, 1),
 		spaceWake:     make(chan struct{}, 1),
 	}
-	go client.readMessages(options.LastAckSeq)
+	go client.readMessages(startSeq)
 	go client.forwardFrames()
 	return client, nil
 }

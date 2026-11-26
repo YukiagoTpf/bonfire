@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
@@ -51,6 +53,11 @@ type Doctor struct {
 	// its connection).
 	Creds  *Credentials
 	Client func(pin string) *http.Client
+	// Optional headless runtime probing (via Adapter.Probe). Empty when
+	// [runtime] is disabled so legacy herdr checks stay unchanged.
+	RuntimeAdapters  []runtime.Adapter
+	RuntimeLaunchers []runtime.LauncherConfig
+	RuntimeHost      runtime.Host
 }
 
 // NewDoctor checks this computer: herdr at its socket (cfg.HerdrSocket or
@@ -104,8 +111,9 @@ type CheckItem struct {
 
 // CheckReport is the whole check.
 type CheckReport struct {
-	Items []CheckItem
-	Setup *pb.SetupCheck
+	Items        []CheckItem
+	Setup        *pb.SetupCheck
+	RuntimeSetup *pb.SetupCheck
 }
 
 // Failed says whether anything needs fixing.
@@ -244,6 +252,56 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 		add(CheckItem{State: "fail", Name: "agents", Detail: "none of " + strings.Join(DoctorAgents, ", ") + " is on PATH", Fix: "install one, then run bonfire install again so the service sees the new PATH"})
 	}
 
+	// Headless runtime agents via Adapter.Probe (when configured).
+	// Keep results in RuntimeSetup (and CLI Items) without mixing into the
+	// herdr environment's Setup.Agents so herdr does not report duplicate agents.
+	if len(d.RuntimeAdapters) > 0 {
+		host := d.RuntimeHost
+		if host == nil {
+			host = runtimeenv.NewDaemonHost(runtimeenv.HostOptions{
+				LookPath: d.LookPath,
+			})
+		}
+		pctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+		probes := runtimeenv.ProbeAll(pctx, host, d.RuntimeAdapters, d.RuntimeLaunchers)
+		cancel()
+		r.RuntimeSetup = runtimeenv.BuildSetupCheck(probes, time.Now())
+		for _, p := range probes {
+			name := "runtime:" + p.Launcher.Name
+			if p.Err != nil {
+				slog.Warn("runtime agent probe failed", "launcher", name, "agent", p.Launcher.Agent, "err", p.Err)
+				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: "检测失败，请查看本机日志"})
+				continue
+			}
+			res := p.Result
+			switch {
+			case !res.Found:
+				r.Items = append(r.Items, CheckItem{State: "info", Name: name, Detail: "not installed (not on PATH)"})
+			case res.OK:
+				detail := strings.TrimSpace(res.Version)
+				if detail == "" {
+					detail = "installed"
+				}
+				r.Items = append(r.Items, CheckItem{State: "ok", Name: name, Detail: detail})
+			default:
+				if len(res.Notes) > 0 {
+					slog.Warn("runtime agent probe not ready", "launcher", name, "agent", p.Launcher.Agent, "version", res.Version, "notes", res.Notes)
+				}
+				detail := strings.TrimSpace(res.Version)
+				if res.MinVersion != "" && detail != "" {
+					detail += " (requires >= " + res.MinVersion + ")"
+				} else if detail == "" {
+					detail = "版本检测未通过"
+				}
+				fix := ""
+				if res.MinVersion != "" {
+					fix = "upgrade " + string(p.Launcher.Agent) + " to " + res.MinVersion + " or newer"
+				}
+				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: detail, Fix: fix})
+			}
+		}
+	}
+
 	// The hub.
 	proxies := proxyEnv(d.Getenv)
 	if c := d.Creds; c != nil {
@@ -334,8 +392,10 @@ func (e *Env) SetSetup(ctx context.Context, sc *pb.SetupCheck) {
 	}
 }
 
-// runDoctor checks now and every hour, for the hub.
-func runDoctor(ctx context.Context, d *Doctor, e *Env, log *slog.Logger) {
+// runDoctor checks now and every hour, for the hub. When rtEnv is non-nil,
+// runtime agents are probed separately and reported on rtEnv's own SetupCheck
+// and AgentInfo.version without mixing into herdr's SetupCheck.
+func runDoctor(ctx context.Context, d *Doctor, e *Env, rtEnv *runtimeenv.Env, log *slog.Logger) {
 	t := time.NewTicker(doctorEvery)
 	defer t.Stop()
 	for {
@@ -347,6 +407,16 @@ func runDoctor(ctx context.Context, d *Doctor, e *Env, log *slog.Logger) {
 			log.Warn("setup check", "problem", n)
 		}
 		e.SetSetup(ctx, r.Setup)
+		if rtEnv != nil {
+			pctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+			rtSetup := rtEnv.RefreshSetup(pctx)
+			cancel()
+			if rtSetup != nil {
+				for _, n := range rtSetup.Notes {
+					log.Warn("runtime setup check", "problem", n)
+				}
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return

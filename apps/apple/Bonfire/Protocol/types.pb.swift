@@ -3558,6 +3558,13 @@ public nonisolated struct Bonfire_V1_Resolution: Sendable {
     set {decision = .form(newValue)}
   }
 
+  /// The user closed the card without answering (a question or a dialog).
+  /// The headless runtime passes it to the agent's own cancel; an agent
+  /// without one refuses (unsupported), and a permission card refuses
+  /// (invalid): it is answered by allowing or denying. An empty answer
+  /// never means cancel (docs/protocol.md §7).
+  public var cancel: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Decision: Equatable, Sendable {
@@ -7912,7 +7919,7 @@ nonisolated extension Bonfire_V1_HandBack: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Bonfire_V1_Resolution: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Resolution"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}answers\0\u{1}plan\0\u{1}permission\0\u{1}dialog\0\u{3}hand_back\0\u{1}form\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}answers\0\u{1}plan\0\u{1}permission\0\u{1}dialog\0\u{3}hand_back\0\u{1}form\0\u{1}cancel\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7998,6 +8005,7 @@ nonisolated extension Bonfire_V1_Resolution: SwiftProtobuf.Message, SwiftProtobu
           self.decision = .form(v)
         }
       }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.cancel) }()
       default: break
       }
     }
@@ -8035,11 +8043,15 @@ nonisolated extension Bonfire_V1_Resolution: SwiftProtobuf.Message, SwiftProtobu
     }()
     case nil: break
     }
+    if self.cancel != false {
+      try visitor.visitSingularBoolField(value: self.cancel, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_Resolution, rhs: Bonfire_V1_Resolution) -> Bool {
     if lhs.decision != rhs.decision {return false}
+    if lhs.cancel != rhs.cancel {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

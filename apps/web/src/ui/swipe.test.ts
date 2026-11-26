@@ -75,8 +75,9 @@ describe("velocityOf", () => {
   });
 });
 
+const metrics = (scrollLeft: number) => ({ scrollLeft, scrollWidth: 1000, clientWidth: 400 });
+
 describe("canScrollFurther", () => {
-  const metrics = (scrollLeft: number) => ({ scrollLeft, scrollWidth: 1000, clientWidth: 400 });
   it("scrolls content first while it can go that way", () => {
     expect(canScrollFurther(metrics(0), -20)).toBe(true);
     expect(canScrollFurther(metrics(300), 20)).toBe(true);

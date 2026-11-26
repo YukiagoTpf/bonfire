@@ -46,6 +46,7 @@ export function SessionView({
   showConnection = true,
   teamTab = true,
   compactControls = false,
+  composerAccessory,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
@@ -66,6 +67,11 @@ export function SessionView({
    * 500 px wide (compactControls.ts). Off by default.
    */
   compactControls?: boolean | "auto";
+  /**
+   * A line above the input when nothing else is said there: the
+   * SuperAgent's 「交给 acme-api ›」 (the swipe's rule 6). Notices win.
+   */
+  composerAccessory?: ReactNode;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -164,7 +170,9 @@ export function SessionView({
                 <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
                   {PENDING_WORDS[pendingOut]}
                 </Notice>
-              ) : null
+              ) : (
+                (composerAccessory ?? null)
+              )
             }
           />
         </div>

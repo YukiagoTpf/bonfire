@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "./cn";
-import { enterSends } from "./enterToSend";
+import { enterAction } from "./enterToSend";
 import { AttachIcon, SendIcon } from "./icons";
 import { IconButton } from "./IconButton";
+
+const ALT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌥" : "Alt+";
 
 /**
  * One line and a send button, for jotting something down without opening
  * a page. Like the composer: Enter while the input method composes does
  * not send (3.6), and sending keeps the field enabled and focused (8.6).
  * The send button is not solid: the page keeps its one strong button (1.6).
+ * With `otherLabel`, ⌥Enter sends the other way (`onSend(text, true)`), as
+ * the composer does while an agent works (8.13).
  */
 export function LineInput({
   placeholder,
@@ -20,11 +24,12 @@ export function LineInput({
   clearOnSend = true,
   focusOnMount = false,
   onAttach,
+  otherLabel,
 }: {
   placeholder: string;
   /** Verb + object for the button (1.2): 「记下这一句」. */
   sendLabel: string;
-  onSend: (text: string) => void;
+  onSend: (text: string, other?: boolean) => void;
   /** Controlled: the text lives with the caller (an answer kept while moving between questions). */
   value?: string;
   onChange?: (value: string) => void;
@@ -34,6 +39,8 @@ export function LineInput({
   focusOnMount?: boolean;
   /** Add a picture or a file, as in the composer; none, no button (1.11). */
   onAttach?: () => void;
+  /** ⌥Enter sends the other way, named here for the send button's hint: 「立即发送」. */
+  otherLabel?: string;
 }) {
   const [own, setOwn] = useState("");
   const value = controlled ?? own;
@@ -47,10 +54,10 @@ export function LineInput({
   }, [focusOnMount]);
   const composing = useRef(false);
   const compositionEndedAt = useRef(0);
-  const send = () => {
+  const send = (other = false) => {
     const text = value.trim();
     if (!text) return;
-    onSend(text);
+    onSend(text, other);
     if (clearOnSend) setValue("");
     field.current?.focus();
   };
@@ -72,7 +79,8 @@ export function LineInput({
           compositionEndedAt.current = performance.now();
         }}
         onKeyDown={(event) => {
-          const sends = enterSends({
+          const action = enterAction(
+            {
             key: event.key,
             shiftKey: event.shiftKey,
             altKey: event.altKey,
@@ -80,15 +88,17 @@ export function LineInput({
             keyCode: event.keyCode,
             composing: composing.current,
             msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-          });
-          if (sends) {
+            },
+            otherLabel !== undefined,
+          );
+          if (action) {
             event.preventDefault();
-            send();
+            send(action === "send-other");
           }
         }}
         className="h-9 min-w-0 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-tertiary pointer-coarse:h-11"
       />
-      <IconButton icon={SendIcon} label={sendLabel} onClick={send} />
+      <IconButton icon={SendIcon} label={sendLabel} hint={otherLabel !== undefined ? `${ALT}Enter ${otherLabel}` : undefined} onClick={() => send()} />
     </div>
   );
 }

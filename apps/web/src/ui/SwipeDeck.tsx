@@ -34,6 +34,11 @@ export function useDeckPaneVisible(): boolean {
   return useContext(PaneVisible);
 }
 
+/** For a layout's own two-page container (layout F's Fold overlay): tells the pages inside whether they show. */
+export function DeckPane({ visible, children }: { visible: boolean; children: ReactNode }) {
+  return <PaneVisible value={visible}>{children}</PaneVisible>;
+}
+
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform);
 
 /** ⌘J on a Mac, Ctrl+J elsewhere: the SuperAgent's shortcut (8.11). */

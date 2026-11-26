@@ -182,10 +182,7 @@ func (r *runner) onExit(seq uint64, data []byte) {
 		r.turnDone[turnID] = struct{}{}
 	}
 	r.signalTurnWaitLocked()
-	tools := make([]string, 0, len(r.openTools))
-	for id := range r.openTools {
-		tools = append(tools, id)
-	}
+	tools := r.openToolIDsLocked("")
 	ixs := make([]string, 0, len(r.openIxs))
 	for id := range r.openIxs {
 		ixs = append(ixs, id)
@@ -1138,12 +1135,7 @@ func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
 	}
 	r.signalTurnWaitLocked()
 	delete(r.userMsgs, id)
-	var toolIDs []string
-	for toolID, turnID := range r.openTools {
-		if turnID == id {
-			toolIDs = append(toolIDs, toolID)
-		}
-	}
+	toolIDs := r.openToolIDsLocked(id)
 	var retained []string
 	for ixID, ix := range r.openIxs {
 		if ix.turnID == id {
@@ -1327,7 +1319,7 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 	}
 	if !done {
 		r.mu.Lock()
-		r.openTools[item.ID] = turnID
+		r.addOpenToolLocked(item.ID, turnID)
 		r.mu.Unlock()
 		r.emit(runtime.ToolStartedEvent{
 			EventMeta:    r.meta(turnID),
@@ -1383,7 +1375,8 @@ func (r *runner) takeSettledLocked(id string) bool {
 
 func (r *runner) settleTool(id, output string) {
 	r.mu.Lock()
-	turnID, ok := r.openTools[id]
+	tool, ok := r.openTools[id]
+	turnID := tool.turnID
 	if ok {
 		delete(r.openTools, id)
 		// Codex may still report the tool's own completion after the turn

@@ -4,11 +4,13 @@ package runtimeenv_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -153,5 +155,41 @@ func TestJ12FixCancelledExtensionItemNoNotice(t *testing.T) {
 		if strings.Contains(n, "extension words") {
 			t.Fatalf("notice for an extension's item: %q", n)
 		}
+	}
+}
+
+// The same for a send-now while idle: its turn starts and ends before the
+// send returns, and the session ends DONE, not WORKING.
+func TestJ12FixSendNowWorkingAfterItsTurnEnded(t *testing.T) {
+	var calls atomic.Int32
+	var r *v4Rig
+	r = newV4Rig(t, runtime.KindPi, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID != "qa" {
+				return nil, nil, false
+			}
+			if calls.Add(1) == 1 {
+				return nil, errors.New("boom"), true // the drain's: the head fails
+			}
+			r.turnStart("t1", "qa", "A")
+			r.turnEnd("t1")
+			time.Sleep(400 * time.Millisecond) // the event loop wins the race
+			return &runtime.SendResult{}, nil, true
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t0")
+	r.waitUntil("the head failed", func() bool {
+		q := r.queueFile()
+		return len(q) == 1 && q[0]["state"] == "failed"
+	})
+	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW, MessageId: "qa"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, st, sts := hubView(r.up.snapshot(), r.ref.GetSessionId()); st != pb.HostStatus_HOST_STATUS_DONE {
+		t.Fatalf("final status %v (%v)", st, sts)
 	}
 }

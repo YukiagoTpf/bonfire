@@ -88,6 +88,7 @@ type replayLog struct {
 	canonicalize  func(any) any
 	strictErrors  []error
 	failNextWrite error
+	writeResult   func(p []byte) (deliver bool, err error)
 	onWrite       func(p []byte, rt *ReplayTransport)
 	notify        chan struct{}
 }
@@ -323,6 +324,23 @@ func (rt *ReplayTransport) FailNextWrite(err error) {
 	rt.log.mu.Unlock()
 }
 
+// SetWriteResult decides each later Write's outcome the way a holder can: fn
+// says whether the bytes reach the agent (recorded, onWrite called) and which
+// error Write returns. A Write that is delivered and still fails models one the
+// holder took while the caller's ctx ended, or whose answer lay behind output;
+// one not delivered models a refusal. nil restores plain Writes.
+//
+//   - fn runs under the transport's lock: it must not call the transport.
+//   - FailNextWrite comes first: a Write it fails never reaches fn.
+//   - The setting belongs to the recording, so a ResumeFrom transport keeps it.
+//   - In strict mode a delivered Write is still checked against the recording;
+//     a mismatch returns the strict error instead of fn's.
+func (rt *ReplayTransport) SetWriteResult(fn func(p []byte) (deliver bool, err error)) {
+	rt.log.mu.Lock()
+	rt.log.writeResult = fn
+	rt.log.mu.Unlock()
+}
+
 // Write records bytes written by the Runner and advances the recording past the
 // next "out" barrier (if any).
 func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
@@ -354,6 +372,15 @@ func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
 		rt.log.mu.Unlock()
 		return err
 	}
+	var resultErr error
+	if fn := rt.log.writeResult; fn != nil {
+		deliver, err := fn(cp)
+		if !deliver {
+			rt.log.mu.Unlock()
+			return err
+		}
+		resultErr = err
+	}
 	if rt.log.strict {
 		if rt.log.entryIdx >= len(rt.log.entries) || rt.log.entries[rt.log.entryIdx].Dir != "out" {
 			err := fmt.Errorf("runtimetest: strict mode unexpected write at entry %d: %s", rt.log.entryIdx, bytes.TrimSpace(cp))
@@ -380,7 +407,7 @@ func (rt *ReplayTransport) Write(ctx context.Context, p []byte) error {
 	if cb != nil {
 		cb(cp, rt)
 	}
-	return nil
+	return resultErr
 }
 
 // CloseStdin marks stdin closed. Detach never calls CloseStdin.

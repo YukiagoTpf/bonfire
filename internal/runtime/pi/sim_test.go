@@ -21,6 +21,10 @@ package pi
 // Bonfire sends only prompts and steers: the after-turn queue is RuntimeEnv's.
 //
 // Knobs: SIM_ROUNDS (default 40), SIM_DRIVERS (default 2), SIM_NOINT, SIM_TPL.
+// SIM_KEPT (fix 13): one in SIM_KEPT_RATE (default 8) prompts and clears fails
+// the way a holder can fail a write that may have reached Pi: delivered with a
+// ctx error, not delivered with a ctx error, or delivered with
+// ErrAnswerBehindOutput; kept commands then wait SIM_KEPT_WAIT_MS (default 30).
 
 import (
 	"context"
@@ -34,9 +38,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
@@ -87,15 +93,38 @@ type simModel struct {
 	stats       map[string]int
 	maxDelayUS  int
 	seq2        int
+
+	// review 12: the user's clears (written by Interrupt) and the steers they
+	// dropped that were written before that Interrupt began.
+	isUserClear func(id string) (int, bool)
+	steerWrite  func(text string) (int, bool)
+	userDropped map[string]bool
+
+	// hung (SIM_R12_HANG): Pi hangs inside a user clear's handler. rpc-mode
+	// handles clear_queue synchronously, so a hang there blocks Pi's event loop:
+	// nothing more is written, no later command is read or answered, and runs
+	// stop where they are, until the process is killed.
+	hung bool
 }
 
-func (m *simModel) out(line string) { m.tr.PushStdoutLine(line) }
+// out writes one line of Pi's stdout. Callers hold m.mu.
+func (m *simModel) out(line string) {
+	if m.hung {
+		return
+	}
+	m.tr.PushStdoutLine(line)
+}
 
 func (m *simModel) await() {
 	d := time.Duration(m.rng.Intn(m.maxDelayUS+1)) * time.Microsecond
 	m.mu.Unlock()
 	time.Sleep(d)
 	m.mu.Lock()
+	if m.hung {
+		// The event loop is blocked: this run goes no further.
+		m.mu.Unlock()
+		select {}
+	}
 }
 
 func (m *simModel) appendEntry(role, text string, opener bool) string {
@@ -410,11 +439,17 @@ outer:
 	}
 }
 
-func (m *simModel) idle() bool { return !m.streaming && !m.settling && m.running == 0 }
+// idle reports that Pi has nothing more to do; a hung Pi does nothing more
+// either.
+func (m *simModel) idle() bool { return m.hung || !m.streaming && !m.settling && m.running == 0 }
 
 func (m *simModel) handle(cmd map[string]any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.hung {
+		m.stats["r12 command unread while hung"]++
+		return
+	}
 	id, _ := cmd["id"].(string)
 	switch cmd["type"] {
 	case cmdGetState:
@@ -448,9 +483,28 @@ func (m *simModel) handle(cmd map[string]any) {
 			m.seq2++
 			m.extFollowUp(fmt.Sprintf("f-r8-%d", m.seq2), true)
 		}
+		if m.isUserClear != nil {
+			if start, ok := m.isUserClear(id); ok {
+				for _, text := range m.dispSteer {
+					if w, ok := m.steerWrite(text); ok && w < start {
+						m.userDropped[text] = true
+						r12Drops.Add(1)
+					}
+				}
+			}
+		}
 		b, _ := json.Marshal(map[string]any{"steering": append([]string{}, m.dispSteer...), "followUp": append([]string{}, m.dispFollow...)})
 		m.dispSteer, m.dispFollow, m.agentSteer, m.agentFollow = nil, nil, nil, nil
 		m.queueUpdate()
+		if os.Getenv("SIM_R12_HANG") != "" && m.isUserClear != nil && m.rng.Intn(2) == 0 {
+			if _, user := m.isUserClear(id); user {
+				// review 12: Pi read the user's clear and hangs before answering it;
+				// the process is killed later.
+				m.stats["r12 user clear unanswered"]++
+				m.hung = true
+				return
+			}
+		}
 		m.out(resp(cmdClearQueue, id, string(b)))
 	case cmdAbort:
 		if m.streaming {
@@ -540,6 +594,12 @@ type simRun struct {
 	// cancels are the user's Interrupts (review 11): the steers accepted and
 	// unsettled when each was called, and the runner's event seq once it returned.
 	cancels []simCancel
+
+	// review 12
+	writeCount func() int
+	live       atomic.Value // *Runner, read without curMu by the model
+	intrStart  int
+	intrSeq    uint64
 }
 
 type simCancel struct {
@@ -573,6 +633,16 @@ func (s *simRun) interrupt() {
 	eligible := s.unsettledSteers()
 	swaps := s.swapsNow()
 	r := s.cur()
+	if s.writeCount != nil {
+		s.sendMu.Lock()
+		if s.intrStart == 0 {
+			s.intrStart = s.writeCount() + 1
+			var st0 adapterState
+			_ = json.Unmarshal(r.State().AdapterState, &st0)
+			s.intrSeq = st0.EventSeq
+		}
+		s.sendMu.Unlock()
+	}
 	if _, err := r.Interrupt(context.Background()); err != nil || swaps != s.swapsNow() {
 		return
 	}
@@ -598,7 +668,51 @@ func (s *simRun) cancelCheck(evs []runtime.Event) []string {
 			}
 		}
 	}
+	return append(probs, s.userDropCheck(evs)...)
+}
+
+// userDropCheck (review 12): a steer written before the first Interrupt began
+// and dropped by that user's clear in Pi is not handed back after it.
+var r12Drops atomic.Int64
+
+func (s *simRun) userDropCheck(evs []runtime.Event) []string {
+	s.m.mu.Lock()
+	dropped := map[string]bool{}
+	for k := range s.m.userDropped {
+		dropped[k] = true
+	}
+	s.m.mu.Unlock()
+	s.sendMu.Lock()
+	since := s.intrSeq
+	texts := map[string][]string{}
+	for cid, sd := range s.sends {
+		text := sd.text
+		if strings.HasPrefix(text, "/tpl ") {
+			text = "EXPANDED " + strings.TrimPrefix(text, "/tpl ")
+		}
+		texts[text] = append(texts[text], cid)
+	}
+	s.sendMu.Unlock()
+	var probs []string
+	for _, ev := range evs {
+		q, ok := ev.(runtime.QueueEvent)
+		if !ok || q.State != runtime.QueueDiscarded || q.Seq <= since {
+			continue
+		}
+		for text := range dropped {
+			if cids := texts[text]; len(cids) == 1 && cids[0] == q.ClientMsgID {
+				probs = append(probs, fmt.Sprintf("R12 steer %s was dropped by the user's clear in Pi, then handed back", q.ClientMsgID))
+			}
+		}
+	}
 	return probs
+}
+
+// simKeptWait shortens how long kept commands wait (SIM_KEPT).
+func simKeptWait(r runtime.Runner) {
+	if os.Getenv("SIM_KEPT") != "" {
+		setKeptWait(r, time.Duration(simEnvInt("SIM_KEPT_WAIT_MS", 30))*time.Millisecond)
+	}
 }
 
 func (s *simRun) cur() runtime.Runner {
@@ -649,9 +763,11 @@ func (s *simRun) restart() {
 		return
 	}
 	s.r, s.tr, s.done = r2, tr2, s.collect(r2)
+	s.live.Store(r2.(*Runner))
 	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
 		setAnchorWait(r2, time.Duration(d)*time.Millisecond) // review 10: lookups time out, clears answer late
 	}
+	simKeptWait(r2)
 	s.swaps++
 }
 
@@ -669,7 +785,9 @@ func (s *simRun) send(in runtime.TurnInput) {
 	}
 	s.sendMu.Lock()
 	s.sends[in.ClientMsgID] = rec
-	if err != nil && (errors.Is(err, runtime.ErrSessionClosed) || swaps != s.swapsNow()) {
+	if err != nil && (errors.Is(err, runtime.ErrSessionClosed) || swaps != s.swapsNow() || writeMaybeDelivered(err)) {
+		// Its turn, if Pi runs it after all, may carry no client (fix 13: a kept
+		// prompt that expired before its answer was read).
 		s.lost[in.ClientMsgID] = true
 	}
 	s.sendMu.Unlock()
@@ -714,12 +832,57 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	}
 	cmds := make(chan map[string]any, 64)
 	m.tr = runtimetest.NewReplayTransport()
+	var wmu sync.Mutex
+	writes := 0
+	steerAt := map[string]int{}
+	m.userDropped = map[string]bool{}
+	if os.Getenv("SIM_KEPT") != "" {
+		krng := rand.New(rand.NewSource(seed*31 + 7))
+		rate := simEnvInt("SIM_KEPT_RATE", 8)
+		m.tr.SetWriteResult(func(p []byte) (bool, error) {
+			var cmd map[string]any
+			if json.Unmarshal(p, &cmd) != nil || (cmd["type"] != cmdPrompt && cmd["type"] != cmdClearQueue) || krng.Intn(rate) != 0 {
+				return true, nil
+			}
+			switch krng.Intn(3) {
+			case 0:
+				return true, context.DeadlineExceeded // the holder had it
+			case 1:
+				return false, context.DeadlineExceeded // refused once ctx had ended
+			default:
+				return true, holderclient.ErrAnswerBehindOutput
+			}
+		})
+	}
 	m.tr.SetOnWrite(func(b []byte, _ *runtimetest.ReplayTransport) {
 		var cmd map[string]any
 		if json.Unmarshal(b, &cmd) == nil {
+			wmu.Lock()
+			writes++
+			if cmd["type"] == cmdPrompt && cmd["streamingBehavior"] == "steer" {
+				text, _ := cmd["message"].(string)
+				if m.expand && strings.HasPrefix(text, "/tpl ") {
+					text = "EXPANDED " + strings.TrimPrefix(text, "/tpl ")
+				}
+				if _, dup := steerAt[text]; !dup {
+					steerAt[text] = writes
+				}
+			}
+			wmu.Unlock()
 			cmds <- cmd
 		}
 	})
+	m.steerWrite = func(text string) (int, bool) {
+		wmu.Lock()
+		defer wmu.Unlock()
+		w, ok := steerAt[text]
+		return w, ok
+	}
+	writeCount := func() int {
+		wmu.Lock()
+		defer wmu.Unlock()
+		return writes
+	}
 	go func() {
 		for cmd := range cmds {
 			m.handle(cmd)
@@ -739,6 +902,21 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	s.done = s.collect(r)
 	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
 		setAnchorWait(r, time.Duration(d)*time.Millisecond)
+	}
+	simKeptWait(r)
+	s.writeCount = writeCount
+	s.live.Store(r.(*Runner))
+	m.isUserClear = func(id string) (int, bool) {
+		pr := s.live.Load().(*Runner)
+		pr.mu.Lock()
+		user := slices.Contains(pr.clearCmds, id) && !slices.Contains(pr.settleClears, id)
+		pr.mu.Unlock()
+		if !user {
+			return 0, false
+		}
+		s.sendMu.Lock()
+		defer s.sendMu.Unlock()
+		return s.intrStart, s.intrStart > 0
 	}
 	return s
 }
@@ -1061,7 +1239,14 @@ func (s *simRun) check() []string {
 		probs = append(probs, s.anchorCheck(evs)...)
 	}
 	probs = append(probs, s.cancelCheck(evs)...)
-	if ok, why := s.cur().CanIdleRelease(); !ok {
+	// fix 14 (seed 79): settle's flush prompts are what idles the session (a
+	// fresh fork file only counts once a message is written); when one was lost
+	// (SIM_KEPT: a maybe-delivered write) the round may end without one.
+	flushLost := false
+	for cid := range lost {
+		flushLost = flushLost || strings.HasPrefix(cid, "flush-")
+	}
+	if ok, why := s.cur().CanIdleRelease(); !ok && !flushLost {
 		var st adapterState
 		_ = json.Unmarshal(s.cur().State().AdapterState, &st)
 		probs = append(probs, fmt.Sprintf("idle but CanIdleRelease=false (%s) pending=%+v queue=%+v limbo=%+v", why, st.Pending, st.Queue, st.Limbo))

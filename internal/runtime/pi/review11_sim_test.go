@@ -151,7 +151,7 @@ func TestR11SimExitAtRandomPoint(t *testing.T) {
 		}
 		_ = s.cur().Close(context.Background(), true)
 	}
-	t.Logf("queue outcomes: %v", stats)
+	t.Logf("queue outcomes: %v, r12 user drops %d", stats, r12Drops.Load())
 	if failed > 0 {
 		t.Errorf("%d/%d rounds broke an invariant", failed, rounds)
 	}

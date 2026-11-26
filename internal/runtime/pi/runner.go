@@ -187,11 +187,20 @@ type adapterState struct {
 	// SettleClears are the ClearCmds written for a settled turn's leftover steers
 	// rather than by the user (Interrupt): what they drop was not cancelled.
 	SettleClears []string `json:"settle_clears,omitempty"`
+	// KeptCmds are commands whose write failed but may have reached Pi
+	// (writeMaybeDelivered): their registration waits a bounded time for Pi's
+	// answer (expireKept).
+	KeptCmds []string `json:"kept_cmds,omitempty"`
+	// KeptBehind are the KeptCmds whose write ended with
+	// holderclient.ErrAnswerBehindOutput: output is still to come before Pi's
+	// answer, so their wait starts only once some of it was read.
+	KeptBehind []string `json:"kept_behind,omitempty"`
 	// ClearMeta holds, per settle clear, the leftovers it was written for and
 	// whether the user cancelled them meanwhile.
 	ClearMeta map[string]clearMeta `json:"clear_meta,omitempty"`
-	// UserCancelledIDs are the steers the user's Interrupt cancelled whose clear
-	// has not settled them yet; if Pi exits first they end cancelled.
+	// UserCancelledIDs are the client ids of the steers the user's Interrupt
+	// cancelled and that are not settled yet: a clear or Pi's exit ends them
+	// cancelled. (070e0a7 wrote item ids here; Attach converts them.)
 	UserCancelledIDs []string     `json:"user_cancelled_ids,omitempty"`
 	Limbo            []queuedItem `json:"limbo,omitempty"`
 	// Cursor is the entry the next turn's anchor lookup starts after; CursorOK is
@@ -300,8 +309,14 @@ type Runner struct {
 	clearCmds  []string     // clear_queue commands Pi has not answered
 	// settleClears are the clearCmds a settled turn wrote (see adapterState).
 	settleClears []string
+	keptCmds     []string      // see adapterState.KeptCmds
+	keptBehind   []string      // see adapterState.KeptBehind
+	framesRead   uint64        // frames the read loop has taken, for expireKept
+	keptWait     time.Duration // how long a kept command waits for its answer
 	clearMeta    map[string]clearMeta
-	// userCancelled lists steers the user's Interrupt cancelled (see adapterState).
+	// userCancelled lists the client ids of steers the user's Interrupt cancelled
+	// (see adapterState). A client id is stable: an item's own id changes when
+	// Pi's answer binds it to its command.
 	userCancelled []string
 	limbo         []queuedItem // items that left the queue while a clear was unanswered
 	// runEnded is set by the run's last agent_end (no retry follows): Pi can no
@@ -355,6 +370,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		cmdPrefix:    "bonfire-",
 		itemPrefix:   itemPrefixFor(holderID, req.ResumeNativeID),
 		anchorWait:   anchorTimeout,
+		keptWait:     anchorTimeout,
 	}
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
@@ -382,6 +398,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		skipThrough:  state.LastSeq,
 		cmdPrefix:    "bonfire-" + attachNonce() + "-",
 		anchorWait:   anchorTimeout,
+		keptWait:     anchorTimeout,
 	}
 	if len(state.AdapterState) == 0 {
 		return nil, fmt.Errorf("pi: attach without adapter state: %w", runtime.ErrSessionClosed)
@@ -409,12 +426,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		// A checkpoint from before clear_meta (or with none): Interrupt writes to it.
 		r.clearMeta = map[string]clearMeta{}
 	}
-	r.userCancelled = st.UserCancelledIDs
-	for _, id := range r.settleClears {
-		if slices.Contains(r.clearCmds, id) {
-			go r.expireClear(id)
-		}
-	}
+	r.keptCmds, r.keptBehind = st.KeptCmds, st.KeptBehind
 	r.limbo = st.Limbo
 	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
 	r.turnEnds = st.TurnEnds
@@ -425,6 +437,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.asstSeq = st.AsstSeq
 	r.itemPrefix = st.ItemPrefix
 	r.forkFileLate = st.ForkFileLate
+	r.rebuildUserCancelled(st) // after queue, limbo, pending, clearMeta and settling
 	for _, id := range st.OpenTools {
 		r.openTools[id] = true
 	}
@@ -467,25 +480,39 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		close(r.readDone)
 		return r, nil
 	}
-	go r.expiryLoop()
+	// Every field is set and nothing else runs yet. From the first goroutine on,
+	// the runner's state is only touched under its locks.
 	for _, id := range r.ixOrder {
 		ix := r.interactions[id]
 		r.announceInteraction(ix, ix.ExpiresAt)
 	}
-	go r.readLoop()
-	if r.settling != nil {
-		// The lookup the previous runner wrote may never be answered to this one
-		// (its answer can be behind the checkpoint, or it was never written): ask
-		// again. Whichever answer comes first settles the turn. The same goes for
-		// the clear of leftover steers: a second one clears nothing if the first
-		// landed.
-		r.frameMu.Lock()
-		r.mu.Lock()
-		r.settling.clearDue = len(r.settling.Leftover) > 0
-		r.mu.Unlock()
-		r.lookupAnchorLocked()
-		r.frameMu.Unlock()
+	go r.expiryLoop()
+	for _, id := range r.settleClears {
+		if slices.Contains(r.clearCmds, id) {
+			go r.expireClear(id)
+		}
 	}
+	for _, id := range r.keptCmds {
+		go r.expireKept(id, slices.Contains(r.keptBehind, id), 0)
+	}
+	go r.readLoop()
+	// The lookup the previous runner wrote may never be answered to this one (its
+	// answer can be behind the checkpoint, or it was never written): ask again.
+	// Whichever answer comes first settles the turn. The same goes for the clear
+	// of leftover steers: a second one clears nothing if the first landed. The
+	// read loop may have settled the turn already (a replayed answer): look under
+	// the locks.
+	r.frameMu.Lock()
+	r.mu.Lock()
+	settling := r.settling != nil
+	if settling {
+		r.settling.clearDue = len(r.settling.Leftover) > 0
+	}
+	r.mu.Unlock()
+	if settling {
+		r.lookupAnchorLocked()
+	}
+	r.frameMu.Unlock()
 	return r, nil
 }
 
@@ -616,6 +643,8 @@ func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 		SteerTaken:       clipItems(r.steerTaken),
 		ClearCmds:        append([]string(nil), r.clearCmds...),
 		SettleClears:     append([]string(nil), r.settleClears...),
+		KeptCmds:         append([]string(nil), r.keptCmds...),
+		KeptBehind:       append([]string(nil), r.keptBehind...),
 		ClearMeta:        maps.Clone(r.clearMeta),
 		UserCancelledIDs: append([]string(nil), r.userCancelled...),
 		Limbo:            clipItems(r.limbo),
@@ -706,6 +735,7 @@ func (r *Runner) readLoop() {
 // checkpoint cannot interleave with one.
 func (r *Runner) handleFrame(f runtime.Frame) {
 	r.mu.Lock()
+	r.framesRead++
 	skip := f.Seq <= r.skipThrough
 	r.mu.Unlock()
 	if skip {
@@ -933,8 +963,19 @@ func (r *Runner) deliverResponse(line []byte) bool {
 	if err := json.Unmarshal(line, &resp); err != nil {
 		return false
 	}
+	// Pi answers clear_queue as it reads it, before any later line's answer: an
+	// answer to a command written after a kept clear means Pi never read that
+	// clear. Only a command whose id orders it against the kept clear counts (see
+	// dropUnreadKeptClears).
+	r.mu.Lock()
+	ordered := r.pendingIndexLocked(resp.ID) >= 0 || slices.Contains(r.clearCmds, resp.ID)
+	r.mu.Unlock()
+	if ordered {
+		r.dropUnreadKeptClears(resp.ID)
+	}
 	applied := r.applyResponse(resp)
 	r.mu.Lock()
+	r.forgetKeptLocked(resp.ID)
 	ch, ok := r.pendingCalls[resp.ID]
 	if ok {
 		delete(r.pendingCalls, resp.ID)
@@ -1035,18 +1076,23 @@ func (r *Runner) call(ctx context.Context, typ string, args map[string]any, time
 	r.mu.Unlock()
 
 	payload, err := command(id, typ, args)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		err = ctx.Err()
 	}
-	r.writeMu.Lock()
-	err = r.tr.Write(ctx, payload)
-	r.writeMu.Unlock()
+	written := false
+	if err == nil {
+		r.writeMu.Lock()
+		err = r.tr.Write(ctx, payload)
+		r.writeMu.Unlock()
+		written = true
+	}
 	if err != nil {
 		r.mu.Lock()
 		delete(r.pendingCalls, id)
 		// A write that never landed must not consume a command id: the next command
 		// reuses it, so a retry looks exactly like the first attempt on the wire.
-		if r.nextCmdID == num {
+		// One that may have reached Pi keeps it: Pi may answer that id.
+		if r.nextCmdID == num && !(written && writeMaybeDelivered(err)) {
 			r.nextCmdID--
 		}
 		r.mu.Unlock()
@@ -1343,7 +1389,22 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 		// a retry Pi will not inject another steer into this run.
 		r.mu.Lock()
 		r.runEnded = !rec.boolean("willRetry")
+		var stale []queuedItem
+		if r.runEnded {
+			// Pi delivers a steer it takes in the same run, right after its
+			// queue_update. A take still waiting for its message now never gets one;
+			// left in place, it would lend its client id to the next user message
+			// read as a steer.
+			stale, r.steerTaken = r.steerTaken, nil
+		}
+		ended := r.runEnded
 		r.mu.Unlock()
+		for _, item := range stale {
+			r.logf("taken steer never delivered by the end of its run", "item", item.ID, "item_hash", item.TextHash)
+		}
+		if ended {
+			r.settleParkedAtRunEnd()
+		}
 	case evtAgentSettled:
 		r.settleAgent(rec.boolean("aborted"))
 	case evtMessageStart:

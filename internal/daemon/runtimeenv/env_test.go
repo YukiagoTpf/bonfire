@@ -302,6 +302,7 @@ type wireMsg struct {
 	Perm         string             `json:"perm,omitempty"`
 	Sandbox      string             `json:"sandbox,omitempty"`
 	RawType      string             `json:"raw_type,omitempty"`
+	Interjection bool               `json:"interjection,omitempty"`
 	Visible      *bool              `json:"visible,omitempty"`
 	TaskID       string             `json:"task_id,omitempty"`
 	State        string             `json:"state,omitempty"`
@@ -847,7 +848,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 		if role == "" {
 			role = runtime.RoleAssistant
 		}
-		r.emit(runtime.MessageEvent{EventMeta: meta, Role: role, Text: m.Text})
+		r.emit(runtime.MessageEvent{EventMeta: meta, Role: role, Text: m.Text, ClientMsgID: m.ClientMsgID, Interjection: m.Interjection})
 	case "perm_req":
 		ixID := runtime.InteractionID(sid, holderID, m.NativeKey)
 		ixEv := runtime.InteractionOpenedEvent{

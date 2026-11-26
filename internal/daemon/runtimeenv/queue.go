@@ -1096,7 +1096,7 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	text, atts := ev.Text, ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
-	case runtime.QueueCompleted:
+	case runtime.QueueStarted, runtime.QueueCompleted:
 		// The agent read it: it will not come back.
 		e.forgetSteer(s, ev.ClientMsgID)
 		return
@@ -1453,6 +1453,39 @@ func (e *Env) saveSentSteers(s *rtSession) {
 	st := e.buildDurableStateLocked(s)
 	e.mu.Unlock()
 	e.persistSessionState(s, st)
+}
+
+// splitSentSteers parts the kept steers into those with their words and
+// those kept by id only, as the session record holds them.
+func splitSentSteers(m map[string]sentSteer) (words map[string]sentSteer, ids map[string]time.Time) {
+	for id, v := range m {
+		if v.Text == "" && len(v.Attachments) == 0 {
+			if ids == nil {
+				ids = map[string]time.Time{}
+			}
+			ids[id] = v.At
+			continue
+		}
+		if words == nil {
+			words = map[string]sentSteer{}
+		}
+		words[id] = v
+	}
+	return words, ids
+}
+
+// dropSteerWordsLocked keeps the steers still remembered at a turn end by
+// id only: the turn read them (an agent that says nothing of a steer it
+// read, as ACP's, or Pi's before its QueueStarted) or hands them back with
+// their words. The one being sent now, or settling, keeps them.
+func dropSteerWordsLocked(s *rtSession) {
+	for id, v := range s.sentSteers {
+		if _, held := s.settling[id]; held || id == s.steerInFlight || (v.Text == "" && len(v.Attachments) == 0) {
+			continue
+		}
+		s.sentSteers[id] = sentSteer{At: v.At}
+		s.urgentPersist = true
+	}
 }
 
 // steerSize is what a kept steer weighs against maxSentSteerBytes: its

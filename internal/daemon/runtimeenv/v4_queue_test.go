@@ -1762,3 +1762,23 @@ func (r *v4Rig) savedSentSteers() []string {
 	slices.Sort(out)
 	return out
 }
+
+// savedSteerIDs lists the steers the session record keeps by id only.
+func (r *v4Rig) savedSteerIDs() []string {
+	r.t.Helper()
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	var out []string
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var rec struct {
+			IDs map[string]json.RawMessage `json:"sent_steers"`
+		}
+		if json.Unmarshal(b, &rec) == nil {
+			for id := range rec.IDs {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}

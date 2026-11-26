@@ -1022,6 +1022,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		turns:          turns,
 		legacyTurns:    slices.Clone(rec.Turns),
 		lastCheckpoint: cloneRunnerState(&rec.State),
+		persistedState: cloneRunnerState(&rec.State),
 		queue:          queue,
 
 		nativeHistoryID:   rec.NativeHistoryID,
@@ -1029,12 +1030,12 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		nativeCursorStale: rec.NativeCursorStale,
 		sentSteers:        maps.Clone(rec.SentSteers),
 	}
-	for id, at := range rec.LegacySentSteers {
+	for id, at := range rec.SentSteerIDs {
 		if s.sentSteers == nil {
 			s.sentSteers = map[string]sentSteer{}
 		}
 		if _, ok := s.sentSteers[id]; !ok {
-			s.sentSteers[id] = sentSteer{At: at} // an earlier build kept the id only
+			s.sentSteers[id] = sentSteer{At: at} // kept without its words
 		}
 	}
 	if s.sentSteers != nil {
@@ -4287,6 +4288,14 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 
 func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.Event) {
 	now := e.now()
+	switch ev := ev.(type) {
+	case runtime.TurnStartedEvent:
+		e.forgetSteer(s, ev.ClientMsgID) // the agent read it: it will not come back
+	case runtime.MessageEvent:
+		if ev.Interjection {
+			e.forgetSteer(s, ev.ClientMsgID)
+		}
+	}
 	if e.skipReloadedEvent(s, ev) {
 		// A turn the reload already showed: no items again, but its start
 		// and end still move the session (status, the queue's drain).
@@ -4726,6 +4735,7 @@ func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime
 	s.lastActivityAt = now
 	s.updatedAt = now
 	s.urgentPersist = true
+	dropSteerWordsLocked(s)
 	switch {
 	case e.hasOpenInteractionLocked(s.id):
 		s.hostStatus = pb.HostStatus_HOST_STATUS_BLOCKED
@@ -5611,8 +5621,8 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		NativeHistoryID:     s.nativeHistoryID,
 		NativeCursor:        s.nativeCursor,
 		NativeCursorStale:   s.nativeCursorStale,
-		SentSteers:          maps.Clone(s.sentSteers),
 	}
+	rec.SentSteers, rec.SentSteerIDs = splitSentSteers(s.sentSteers)
 	e.mu.Unlock()
 	if err := saveSessionRecord(e.stateDir, rec); err != nil {
 		return err

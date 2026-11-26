@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1159,5 +1161,70 @@ func TestV4CancelWithAnswerAndOnForms(t *testing.T) {
 	}
 	if got := runtimeenv.CancelRefusalTextForTest(runtime.InteractionPermission, runtime.ErrInvalidOption); got != "这类卡片不能关掉，请允许或拒绝" {
 		t.Fatalf("permission refusal %q", got)
+	}
+}
+
+// A transcript longer than one page (ACP returns 200 events at a time) is
+// read to its end on import, on the idle release and on catch-up: nothing
+// is left out and nothing is reported twice.
+func TestV4TranscriptReadAcrossPages(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	holders := newFakeHolderManager()
+	ad := newFakeAdapter(runtime.KindClaude)
+	var mu sync.Mutex
+	var transcript []runtime.Event
+	addTurns := func(names ...string) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, n := range names {
+			transcript = append(transcript, historyTurn("h:"+n, n, n+" question", n+" answer")...)
+		}
+	}
+	addTurns("u1", "u2", "u3")
+	const page = 4 // turns are 3 events: pages end mid-turn
+	ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		start := 0
+		if cursor != "" {
+			start, _ = strconv.Atoi(cursor)
+		}
+		start = min(start, len(transcript))
+		end := min(start+page, len(transcript))
+		return &runtime.HistoryBatch{HistoryID: "hist", Cursor: strconv.Itoa(end), Events: slices.Clone(transcript[start:end])}, nil
+	}
+	env, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: filepath.Join(tmp, "runtime"), Holders: holders, Adapters: []runtime.Adapter{ad}})
+	_ = env.Start(ctx)
+	defer env.Shutdown(ctx)
+	up := newRecordingUplink()
+	_ = env.Attach(ctx, up, nil)
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		EnvId: "runtime", Cwd: tmp, Launcher: "claude", ResumeAgentSessionId: "claude:imp-p"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := &pb.SessionRef{EnvId: "runtime", SessionId: rep.GetSessionSummary().GetRef().GetSessionId()}
+	want := []string{"u1 question", "u2 question", "u3 question"}
+	up.waitFor(t, "whole imported transcript", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, ref.GetSessionId(), false), want)
+	})
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}}}); err != nil {
+		t.Fatal(err)
+	}
+	addTurns("u4", "u5") // continued in a terminal
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "back"}}}); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, "u4 question", "u5 question")
+	up.waitFor(t, "terminal turns appended once", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, ref.GetSessionId(), false), want)
+	})
+	time.Sleep(100 * time.Millisecond)
+	if got := prompts(up.snapshot(), ref.GetSessionId(), false); !slices.Equal(got, want) {
+		t.Fatalf("prompts %v, want %v", got, want)
+	}
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: ref, TurnId: "h:u5", DryRun: true}}}); err != nil {
+		t.Fatalf("Rewind(h:u5): %v", err)
 	}
 }

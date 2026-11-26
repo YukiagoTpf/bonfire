@@ -40,10 +40,49 @@ func (e *Env) readNativeHistory(ctx context.Context, s *rtSession, historyID, cu
 	return batch
 }
 
+// maxHistoryPages bounds how many pages one read of a transcript follows.
+const maxHistoryPages = 10000
+
+// readNativeHistoryAll reads the transcript after cursor to its end, page by
+// page: an adapter returns a bounded page (ACP: 200 events) and a cursor to
+// continue from. It stops at a page with no events, a cursor that does not
+// move, or a page the adapter marks Reset (it would start over: ACP does so
+// at the position of a turn still open, which the pages read already
+// cover). The result is one batch with every page's events and the last
+// cursor; Reset and UnstableAnchors come from the first page.
+func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID, cursor string) *runtime.HistoryBatch {
+	first := e.readNativeHistory(ctx, s, historyID, cursor)
+	if first == nil {
+		return nil
+	}
+	out := *first
+	out.Events = slices.Clone(first.Events)
+	if out.HistoryID != "" {
+		historyID = out.HistoryID
+	}
+	last := first
+	for range maxHistoryPages {
+		if len(last.Events) == 0 || out.Cursor == "" {
+			break
+		}
+		next := e.readNativeHistory(ctx, s, historyID, out.Cursor)
+		if next == nil || next.Reset || next.Cursor == out.Cursor {
+			break
+		}
+		out.Events = append(out.Events, next.Events...)
+		if next.Cursor != "" {
+			out.Cursor = next.Cursor
+		}
+		out.UnstableAnchors = out.UnstableAnchors || next.UnstableAnchors
+		last = next
+	}
+	return &out
+}
+
 // importNativeHistory reports the history of a native session just opened
 // for import and records its turns.
 func (e *Env) importNativeHistory(ctx context.Context, s *rtSession) {
-	batch := e.readNativeHistory(ctx, s, "", "")
+	batch := e.readNativeHistoryAll(ctx, s, "", "")
 	if batch == nil {
 		return
 	}
@@ -68,7 +107,7 @@ func (e *Env) catchUpNativeHistory(ctx context.Context, s *rtSession) {
 		e.log.Info("transcript position is stale; not catching up", "session", s.id)
 		return
 	}
-	batch := e.readNativeHistory(ctx, s, histID, cursor)
+	batch := e.readNativeHistoryAll(ctx, s, histID, cursor)
 	if batch == nil {
 		return
 	}
@@ -82,7 +121,7 @@ func (e *Env) catchUpNativeHistory(ctx context.Context, s *rtSession) {
 		e.ingestHistory(ctx, s, batch, true)
 	case batch.UnstableAnchors:
 		// Turns cannot be appended by anchor: reload the whole transcript.
-		full := e.readNativeHistory(ctx, s, histID, "")
+		full := e.readNativeHistoryAll(ctx, s, histID, "")
 		if full == nil {
 			return
 		}
@@ -100,7 +139,7 @@ func (e *Env) syncNativeCursor(ctx context.Context, s *rtSession) {
 	cursor := s.nativeCursor
 	histID := s.nativeHistoryID
 	e.mu.Unlock()
-	if batch := e.readNativeHistory(ctx, s, histID, cursor); batch != nil {
+	if batch := e.readNativeHistoryAll(ctx, s, histID, cursor); batch != nil {
 		e.setNativeCursor(s, batch)
 	}
 }

@@ -255,7 +255,7 @@ type rtSession struct {
 	turnsReloads uint64
 	// sentSteers are the ClientMsgIDs of steers this RuntimeEnv wrote, so a
 	// steer the agent hands back is told from the agent's own items.
-	sentSteers map[string]time.Time
+	sentSteers map[string]sentSteer
 
 	// nativeCursor is where the agent's transcript was read up to when the
 	// daemon last stopped writing to it; nativeCursorStale says live turns
@@ -2584,7 +2584,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		if input.ClientMsgID == "" {
 			input.ClientMsgID = "s-" + randomHex(12)
 		}
-		e.noteSteerSent(s, input.ClientMsgID)
+		e.noteSteerSent(s, input.ClientMsgID, m.GetText(), atts)
 	}
 	sendRes, sendErr := runner.Send(ctx, input)
 	if sendErr != nil && when == runtime.WhenSteer {

@@ -1694,7 +1694,7 @@ func TestV4SentSteersSurviveARestart(t *testing.T) {
 	for _, p := range recs {
 		b, _ := os.ReadFile(p)
 		var rec struct {
-			SentSteers map[string]time.Time `json:"sent_steers"`
+			SentSteers map[string]json.RawMessage `json:"steers_sent"`
 		}
 		if json.Unmarshal(b, &rec) != nil || rec.SentSteers == nil {
 			continue
@@ -1709,7 +1709,9 @@ func TestV4SentSteersSurviveARestart(t *testing.T) {
 	}
 	r.startEnv()
 	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qt", State: string(runtime.QueueDiscarded), Text: "T"})
-	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueDiscarded), Text: "S"})
+	// Handed back without its words (as restored on Attach): they come
+	// from the record.
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueDiscarded)})
 	r.waitQueued("S")
 	time.Sleep(150 * time.Millisecond)
 	if q := r.queueFile(); len(q) != 1 || q[0]["client_msg_id"] != "qs" {
@@ -1725,7 +1727,7 @@ func (r *v4Rig) savedSentSteers() []string {
 	for _, p := range recs {
 		b, _ := os.ReadFile(p)
 		var rec struct {
-			SentSteers map[string]time.Time `json:"sent_steers"`
+			SentSteers map[string]json.RawMessage `json:"steers_sent"`
 		}
 		if json.Unmarshal(b, &rec) == nil {
 			for id := range rec.SentSteers {

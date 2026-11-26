@@ -808,7 +808,7 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 	e.mu.Lock()
 	s.steerInFlight, s.steerHandedBack = id, ""
 	e.mu.Unlock()
-	e.noteSteerSent(s, id)
+	e.noteSteerSent(s, id, q.Text, q.Attachments)
 	res, err := runner.Send(ctx, in)
 	if err != nil {
 		e.forgetSteer(s, id)
@@ -914,11 +914,13 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	if ev.When != "" && ev.When != runtime.WhenSteer {
 		return
 	}
+	text, atts := ev.Text, ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
 		// Only a steer this RuntimeEnv wrote goes back; anything else is an
 		// item the agent or an extension queued itself.
-		if !e.takeSentSteer(s, ev.ClientMsgID) {
+		sent, ok := e.takeSentSteer(s, ev.ClientMsgID)
+		if !ok {
 			e.log.Info("agent dropped a queued item that is not a steer it was sent; not resending it",
 				"session", s.id, "state", ev.State, "has_client_msg_id", ev.ClientMsgID != "")
 			return
@@ -926,17 +928,24 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 		if e.noteHandedBackInFlight(s, ev) {
 			return
 		}
+		if strings.TrimSpace(text) == "" && len(atts) == 0 {
+			// Handed back without its words: they are the ones it was sent with.
+			text, atts = sent.Text, sent.Attachments
+		}
 	case runtime.QueueCancelled:
-		e.forgetSteer(s, ev.ClientMsgID)
+		sent, _ := e.takeSentSteer(s, ev.ClientMsgID)
 		e.noteHandedBackInFlight(s, ev)
-		if text := strings.TrimSpace(ev.Text); text != "" {
+		if strings.TrimSpace(text) == "" {
+			text = sent.Text
+		}
+		if text := strings.TrimSpace(text); text != "" {
 			e.notifyQueue(ctx, s, msgQueueSteerCancelled+"「"+queuePreview(text)+"」", false)
 		}
 		return
 	default:
 		return
 	}
-	if strings.TrimSpace(ev.Text) == "" && len(ev.Attachments) == 0 {
+	if strings.TrimSpace(text) == "" && len(atts) == 0 {
 		return
 	}
 	e.mu.Lock()
@@ -945,7 +954,7 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	if gone {
 		return
 	}
-	q := queuedMsg{ClientMsgID: ev.ClientMsgID, Text: ev.Text, Attachments: slices.Clone(ev.Attachments)}
+	q := queuedMsg{ClientMsgID: ev.ClientMsgID, Text: text, Attachments: slices.Clone(atts)}
 	if err := e.requeueHandBack(ctx, s, q, msgQueueSteerDropped); err != nil {
 		e.log.Warn("cannot queue a steer the agent did not take", "session", s.id, "err", err)
 	}
@@ -1104,47 +1113,66 @@ func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 	e.kickDrain(s)
 }
 
-// maxSentSteers bounds how many steer ids a session remembers.
-const maxSentSteers = 256
+// maxSentSteers bounds how many steers a session remembers, and
+// maxSentSteerBytes the text they keep all together.
+const (
+	maxSentSteers     = 256
+	maxSentSteerBytes = 1 << 20
+)
 
-// The steer ids are kept in the SessionRecord (SentSteers), so a steer
+// sentSteer is a steer this RuntimeEnv wrote: when, and what it said, so
+// one handed back without its text (an adapter that restored it on Attach
+// keeps none) still goes back to the queue whole.
+type sentSteer struct {
+	At          time.Time            `json:"at"`
+	Text        string               `json:"text,omitempty"`
+	Attachments []runtime.Attachment `json:"attachments,omitempty"`
+}
+
+// The steers are kept in the SessionRecord (SentSteers), so a steer
 // written before a restart and handed back after it still goes back to the
-// queue. A new id is written before the steer, and a taken one before the
+// queue. A new one is written before the steer, and a taken one before the
 // requeue it leads to: a replayed hand-back then finds it gone.
 
-// noteSteerSent remembers a steer this RuntimeEnv is about to write and
-// saves it before the write.
-func (e *Env) noteSteerSent(s *rtSession, id string) {
+// noteSteerSent remembers a steer this RuntimeEnv is about to write (text
+// as the user wrote it) and saves it before the write.
+func (e *Env) noteSteerSent(s *rtSession, id, text string, atts []runtime.Attachment) {
 	if id == "" {
 		return
 	}
 	e.mu.Lock()
 	if s.sentSteers == nil {
-		s.sentSteers = map[string]time.Time{}
+		s.sentSteers = map[string]sentSteer{}
 	}
-	s.sentSteers[id] = e.now()
+	s.sentSteers[id] = sentSteer{At: e.now(), Text: text, Attachments: slices.Clone(atts)}
 	capSentSteersLocked(s.sentSteers)
 	st := e.buildDurableStateLocked(s)
 	e.mu.Unlock()
 	e.persistSessionState(s, st)
 }
 
-// capSentSteersLocked drops the oldest ids beyond maxSentSteers.
-func capSentSteersLocked(m map[string]time.Time) {
-	for len(m) > maxSentSteers {
+// capSentSteersLocked drops the oldest steers beyond maxSentSteers, or
+// while their text passes maxSentSteerBytes (the newest one stays).
+func capSentSteersLocked(m map[string]sentSteer) {
+	size := 0
+	for _, v := range m {
+		size += len(v.Text)
+	}
+	for len(m) > maxSentSteers || (size > maxSentSteerBytes && len(m) > 1) {
 		var oldest string
 		var at time.Time
-		for k, t := range m {
-			if oldest == "" || t.Before(at) || (t.Equal(at) && k < oldest) {
-				oldest, at = k, t
+		for k, v := range m {
+			if oldest == "" || v.At.Before(at) || (v.At.Equal(at) && k < oldest) {
+				oldest, at = k, v.At
 			}
 		}
+		size -= len(m[oldest].Text)
 		delete(m, oldest)
 	}
 }
 
-// forgetSteer drops a steer id that was not written or has ended. The
-// record follows with the next save.
+// forgetSteer drops a steer that was not written or has ended. The record
+// follows with the next save.
 func (e *Env) forgetSteer(s *rtSession, id string) {
 	if id == "" {
 		return
@@ -1157,22 +1185,22 @@ func (e *Env) forgetSteer(s *rtSession, id string) {
 	e.mu.Unlock()
 }
 
-// takeSentSteer reports whether id is a steer this RuntimeEnv wrote, and
-// forgets it, saved at once: a steer is handed back at most once, a
-// replayed hand-back included.
-func (e *Env) takeSentSteer(s *rtSession, id string) bool {
+// takeSentSteer reports whether id is a steer this RuntimeEnv wrote, with
+// what it said, and forgets it, saved at once: a steer is handed back at
+// most once, a replayed hand-back included.
+func (e *Env) takeSentSteer(s *rtSession, id string) (sentSteer, bool) {
 	if id == "" {
-		return false
+		return sentSteer{}, false
 	}
 	e.mu.Lock()
-	_, ok := s.sentSteers[id]
+	v, ok := s.sentSteers[id]
 	if !ok {
 		e.mu.Unlock()
-		return false
+		return sentSteer{}, false
 	}
 	delete(s.sentSteers, id)
 	st := e.buildDurableStateLocked(s)
 	e.mu.Unlock()
 	e.persistSessionState(s, st)
-	return true
+	return v, true
 }

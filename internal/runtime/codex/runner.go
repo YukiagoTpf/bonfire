@@ -2,12 +2,14 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,14 @@ type pendingCall struct {
 type rpcResult struct {
 	raw json.RawMessage
 	err error
+}
+
+// openTool is a started tool Codex has not completed. seq is its start order:
+// settling and persisting go oldest first, so the settled list's eviction of
+// its oldest entry is deterministic.
+type openTool struct {
+	turnID string
+	seq    uint64
 }
 
 type openIx struct {
@@ -115,7 +125,8 @@ type runner struct {
 	clientByText   map[string]string
 	pending        map[string]pendingCall
 	openIxs        map[string]*openIx
-	openTools      map[string]string
+	openTools      map[string]openTool
+	toolSeq        uint64
 	settledTools   []string // settled at turn end or exit, before Codex completed them; oldest first
 	fileNotes      map[string]string
 	steers         []steerMsg // accepted, not yet read; oldest first
@@ -164,7 +175,7 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		clientByText:   map[string]string{},
 		pending:        map[string]pendingCall{},
 		openIxs:        map[string]*openIx{},
-		openTools:      map[string]string{},
+		openTools:      map[string]openTool{},
 		fileNotes:      map[string]string{},
 		turnUsage:      map[string]*runtime.TurnUsage{},
 		turnDone:       map[string]struct{}{},
@@ -375,8 +386,8 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 			break
 		}
 	}
-	for id, turnID := range r.openTools {
-		st.Tools = append(st.Tools, storedTool{ID: id, TurnID: turnID})
+	for _, id := range r.openToolIDsLocked("") {
+		st.Tools = append(st.Tools, storedTool{ID: id, TurnID: r.openTools[id].turnID})
 	}
 	nTasks := 0
 	for _, t := range r.bgTasks {
@@ -1291,6 +1302,33 @@ func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 
 func (r *runner) SideQuestion(context.Context, runtime.SideQuestionReq) (*runtime.SideQuestionResult, error) {
 	return nil, runtime.ErrUnsupported
+}
+
+// addOpenToolLocked records a started tool. A repeated start keeps its first
+// place in the start order. Caller holds r.mu.
+func (r *runner) addOpenToolLocked(id, turnID string) {
+	t, ok := r.openTools[id]
+	if !ok {
+		r.toolSeq++
+		t.seq = r.toolSeq
+	}
+	t.turnID = turnID
+	r.openTools[id] = t
+}
+
+// openToolIDsLocked lists the open tools of turnID (all of them when turnID
+// is empty) in start order. Caller holds r.mu.
+func (r *runner) openToolIDsLocked(turnID string) []string {
+	ids := make([]string, 0, len(r.openTools))
+	for id, t := range r.openTools {
+		if turnID == "" || t.turnID == turnID {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		return cmp.Compare(r.openTools[a].seq, r.openTools[b].seq)
+	})
+	return ids
 }
 
 func (r *runner) BackgroundTasks(context.Context) ([]runtime.BackgroundTask, error) {

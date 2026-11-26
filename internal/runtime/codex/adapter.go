@@ -303,7 +303,7 @@ func (r *runner) restore(st storedState) {
 	}
 	for _, tool := range st.Tools {
 		if tool.ID != "" {
-			r.openTools[tool.ID] = tool.TurnID
+			r.addOpenToolLocked(tool.ID, tool.TurnID)
 		}
 	}
 	for _, task := range st.Tasks {

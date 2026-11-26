@@ -256,6 +256,60 @@ func TestFix5SettledToolsEvictOldestOnly(t *testing.T) {
 	}
 }
 
+// Open tools are persisted and settled in the order they started, so the
+// settled list evicts the oldest tools, and only those: their late completion
+// is emitted, a newer one's is dropped. Map order made all three random.
+func TestSettleToolsInStartOrder(t *testing.T) {
+	r, tr := v4busy(t, nil)
+	n := maxSettledTools + 8
+	var want []string
+	for i := 0; i < n; i++ {
+		id := "cmd-" + itoa(i)
+		want = append(want, id)
+		tr.PushStdoutLine(`{"method":"item/started","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"commandExecution","id":"` + id + `","command":"x","status":"inProgress"}}}`)
+	}
+	drainUntil(t, r, func(ev runtime.Event) bool {
+		s, ok := ev.(runtime.ToolStartedEvent)
+		return ok && s.ToolUseID == want[n-1]
+	})
+	var st storedState
+	if err := json.Unmarshal(r.State().AdapterState, &st); err != nil {
+		t.Fatal(err)
+	}
+	var stored []string
+	for _, tool := range st.Tools {
+		stored = append(stored, tool.ID)
+	}
+	if !slices.Equal(stored, want) {
+		t.Fatalf("stored tools not in start order: %v", stored)
+	}
+
+	tr.PushStdoutLine(f3done("turn-1", "interrupted"))
+	var settled []string
+	for _, ev := range drainUntil(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok }) {
+		if c, ok := ev.(runtime.ToolCompletedEvent); ok {
+			settled = append(settled, c.ToolUseID)
+		}
+	}
+	if !slices.Equal(settled, want) {
+		t.Fatalf("settled not in start order: %v", settled)
+	}
+
+	// cmd-7 was evicted (oldest 8 of 72), cmd-8 is still remembered.
+	for _, id := range []string{"cmd-7", "cmd-8"} {
+		tr.PushStdoutLine(`{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"commandExecution","id":"` + id + `","command":"x","status":"failed","exitCode":130}}}`)
+	}
+	var late []string
+	for _, ev := range collectFor(t, r, 80*time.Millisecond) {
+		if c, ok := ev.(runtime.ToolCompletedEvent); ok {
+			late = append(late, c.ToolUseID)
+		}
+	}
+	if !slices.Equal(late, []string{"cmd-7"}) {
+		t.Fatalf("late completions = %v, want only the evicted cmd-7", late)
+	}
+}
+
 // Recorded on codex 0.172 with the owning app-server open: three turns, a
 // revert before the third, then a revert while a command runs (Codex ends that
 // turn interrupted first). The live stream carries FullRewrite and no replay;

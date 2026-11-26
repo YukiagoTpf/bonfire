@@ -2597,8 +2597,9 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	}
 	if sendErr != nil && when == runtime.WhenSteer && errors.Is(sendErr, runtime.ErrTurnBusy) {
 		// The adapter refused the steer unwritten (e.g. a slash command it
-		// only runs between turns): it waits in the queue for the turn end.
-		return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, false, steerRefusedText(m.GetText()))
+		// only runs between turns): it waits for the turn end at the head
+		// of the queue, as the user meant it for now.
+		return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, true, steerRefusedText(m.GetText()))
 	}
 	if sendErr != nil {
 		if isInputQueueOverflow(sendErr) {

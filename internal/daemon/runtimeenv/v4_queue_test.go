@@ -1579,3 +1579,27 @@ func TestV4QueueUnknownDeliveryNotice(t *testing.T) {
 		t.Fatalf("queue: %v", q)
 	}
 }
+
+// A steer the App sent that the adapter refused unwritten (a slash command
+// between turns) waits at the head of the queue: the user meant it now.
+func TestV4RefusedAppSteerGoesToTheHead(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.When == runtime.WhenSteer && strings.HasPrefix(in.Text, "/") {
+				return nil, runtime.ErrTurnBusy, true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	if _, err := r.send("/compact", "steer", "qc"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitQueued("/compact", "A")
+	q := r.queueFile()
+	if len(q) != 2 || q[0]["client_msg_id"] != "qc" {
+		t.Fatalf("queue: %v", q)
+	}
+}

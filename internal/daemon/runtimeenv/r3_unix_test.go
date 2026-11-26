@@ -103,10 +103,10 @@ func TestR3EndSessionOnAttachFailedLeavesHolderRunning(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		if meta.AgentPID > 0 {
-			_ = runtimeenv.SignalTestProcess(t, meta.AgentPID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestAgent(t, meta, false, syscall.SIGKILL)
 		}
 		if meta.PID > 0 && discovery.ProcessMatches(meta) {
-			_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		}
 	})
 
@@ -151,7 +151,7 @@ func TestR3EndSessionOnAttachFailedLeavesHolderRunning(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	holderAlive := discovery.ProcessMatches(meta)
-	agentAlive := meta.AgentPID > 0 && runtimeenv.SignalTestProcess(t, meta.AgentPID, 0) == nil
+	agentAlive := meta.AgentPID > 0 && runtimeenv.SignalTestAgent(t, meta, false, 0) == nil
 	_, dirErr := os.Stat(hs[0].SessionDir)
 	if holderAlive || agentAlive {
 		t.Fatalf("R3 #2 violated: EndSession left holder/agent running (holderAlive=%v agentAlive=%v dirRemoved=%v)",

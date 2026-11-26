@@ -203,7 +203,7 @@ func TestR4StopHolderTrustsScanRewriteWhenPsFails(t *testing.T) {
 
 	// 3. Wedged holder with ps unavailable: neither control socket nor ps works -> MUST return error & preserve dir!
 	meta2 := r4SpawnSleep(t, mgr, "s_ps_wedge", []string{"/bin/sleep", "300"})
-	if err := runtimeenv.SignalTestProcess(t, meta2.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestHolder(t, meta2, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())

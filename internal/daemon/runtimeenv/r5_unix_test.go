@@ -155,7 +155,10 @@ func TestR5StopHolderLeavesBackgroundOfExitedAgent(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Cleanup(func() { _ = runtimeenv.SignalTestProcess(t, bg, syscall.SIGKILL) })
+	// Its start record now: the cleanup signals it only while bg is still
+	// that process (reaped by init, its pid may be handed out again).
+	bgID, bgStart := discovery.ProcessStartID(bg), discovery.ProcessStartedAt(bg)
+	t.Cleanup(func() { _ = runtimeenv.SignalTestRecorded(t, bg, bgID, bgStart, syscall.SIGKILL) })
 	r5WaitGone(t, "agent", meta.AgentPID, 3*time.Second)
 	if pgid, err := syscall.Getpgid(bg); err != nil || pgid != meta.AgentPID {
 		t.Fatalf("setup: background process not in the agent's group (pgid=%d err=%v)", pgid, err)

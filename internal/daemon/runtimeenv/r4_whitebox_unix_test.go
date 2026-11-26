@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -29,7 +28,9 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			close(exited)
 		}()
 		t.Cleanup(func() {
-			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
+			// Our own child, through os.Process: once Wait reaped it, Kill
+			// sends nothing (its pid may be another process's by then).
+			_ = cmd.Process.Kill()
 			<-exited
 		})
 		start := discovery.ProcessStartedAt(pid)
@@ -63,7 +64,9 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			close(exited)
 		}()
 		t.Cleanup(func() {
-			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
+			// Our own child, through os.Process: once Wait reaped it, Kill
+			// sends nothing (its pid may be another process's by then).
+			_ = cmd.Process.Kill()
 			<-exited
 		})
 		noStart := discovery.Metadata{
@@ -96,7 +99,9 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 			close(waitDone)
 		}()
 		t.Cleanup(func() {
-			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
+			// Our own child, through os.Process: once Wait reaped it, Kill
+			// sends nothing (its pid may be another process's by then).
+			_ = cmd.Process.Kill()
 			<-waitDone
 		})
 		sc := bufio.NewScanner(stdout)
@@ -128,7 +133,9 @@ func TestR4WhiteboxPidVerificationSigkillAndKeepDir(t *testing.T) {
 		}
 		pid := cmd.Process.Pid
 		t.Cleanup(func() {
-			_ = SignalTestProcess(t, pid, syscall.SIGKILL)
+			// Our own child, through os.Process: once Wait reaped it, Kill
+			// sends nothing (its pid may be another process's by then).
+			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 		})
 

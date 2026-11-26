@@ -121,6 +121,15 @@ func checkRecorded(t testing.TB, what string, pid int, startID string, startedAt
 	return fmt.Errorf("%w: %d (%s is another process now)", errTestSignalRefused, pid, what)
 }
 
+// SignalTestRecorded sends sig to pid only while it is still the process
+// whose start record (startID, startedAt) the test took earlier.
+func SignalTestRecorded(t testing.TB, pid int, startID string, startedAt time.Time, sig syscall.Signal) error {
+	if err := checkRecorded(t, "process", pid, startID, startedAt, sig); err != nil {
+		return err
+	}
+	return SignalTestProcess(t, pid, sig)
+}
+
 // SignalTestHolder sends sig to the holder holder.json describes, only
 // while meta.PID is still that holder (its recorded start identity).
 func SignalTestHolder(t testing.TB, meta discovery.Metadata, sig syscall.Signal) error {

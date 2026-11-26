@@ -1,6 +1,6 @@
 import type { AgentKind, HubSnapshot, SessionView } from "@/model/types";
 
-import { NOW, baseSnapshot, minutesAgo } from "./base";
+import { NOW, baseSnapshot, minutesAgo, todoList } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
 
 export interface Scenario {
@@ -76,36 +76,136 @@ function disconnected(): HubSnapshot {
 
 const AGENTS: AgentKind[] = ["claude", "codex", "pi", "grok", "agy"];
 const ATTENTION = ["working", "quiet", "quiet", "new", "quiet", "waiting", "quiet"] as const;
+const LEADER_ATTENTION = ["working", "working", "quiet", "working", "new", "working", "waiting"] as const;
+const LEADER_WORK = ["加缓存层", "迁到新的消息队列", "修分页的边界", "升级依赖", "补监控告警", "拆开太大的文件", "重写导出 CSV", "清理废弃接口", "加快冷启动", "修时区换算", "补齐接口文档", "给上传加断点续传"];
+const RECENT = ["Read src/index.ts", "Edit src/handlers.ts", "Bash npm test", "Grep TODO", "Bash git diff --stat", "改完了，在跑全量测试"];
 
-/** 200 sessions over 12 projects: the list must stay usable. */
+function generated(fields: Partial<SessionView> & Pick<SessionView, "id" | "title" | "project" | "machine" | "agent" | "role" | "attention">): SessionView {
+  return {
+    model: MODELS[fields.agent].models[0] ?? "",
+    models: MODELS[fields.agent].models,
+    efforts: MODELS[fields.agent].efforts,
+    startedAt: NOW - 3 * 3_600_000,
+    updatedAt: NOW - 5 * 60_000,
+    busyDefault: BUSY_DEFAULT,
+    caps: CAPS[fields.agent],
+    ...fields,
+  };
+}
+
+/**
+ * 200 sessions over 12 projects, 40 of them Leaders: the default's three
+ * projects and six Leaders, then nine more projects, each with a Keeper,
+ * 34 Leaders spread over them with their Workers, and solo sessions to
+ * make up the rest. Every layout must stay usable with this many.
+ */
 function manySessions(): HubSnapshot {
   const snap = baseSnapshot();
-  for (let p = 0; p < 12; p++) {
+  const add = (s: SessionView) => {
+    snap.sessions.push(s);
+    snap.details[s.id] = { turns: [], queued: [], background: [] };
+  };
+  const projects: string[] = [];
+  for (let p = 0; p < 9; p++) {
     const name = `service-${String(p + 1).padStart(2, "0")}`;
-    snap.projects.push({ id: name, name, machines: [p % 2 ? "dev-box" : "my-mac"], dirs: [`/home/me/${name}`] });
+    const machine = p % 2 ? "dev-box" : "my-mac";
+    projects.push(name);
+    snap.projects.push({ id: name, name, machines: [machine], dirs: [`/home/me/${name}`] });
+    const agent = AGENTS[p % AGENTS.length] ?? "claude";
+    add(
+      generated({
+        id: `${agent}:k-${name}`,
+        title: `${name} Keeper`,
+        project: name,
+        machine,
+        agent,
+        role: "keeper",
+        attention: "quiet",
+        brief: { goal: `${name} Keeper`, now: "几个 Leader 在跑" },
+        startedAt: NOW - (p + 20) * 3_600_000,
+      }),
+    );
   }
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 34; i++) {
+    const p = i % projects.length;
+    const project = projects[p] ?? "service-01";
+    const keeperAgent = AGENTS[p % AGENTS.length] ?? "claude";
+    const agent = AGENTS[(i + 1) % AGENTS.length] ?? "claude";
+    const machine = p % 2 ? "dev-box" : "my-mac";
+    const attention = LEADER_ATTENTION[i % LEADER_ATTENTION.length] ?? "quiet";
+    const work = `${LEADER_WORK[i % LEADER_WORK.length] ?? "修小问题"} #${i + 1}`;
+    const id = `${agent}:l-gen-${i}`;
+    const total = 3 + (i % 4);
+    const done = attention === "new" ? total : i % total;
+    const workerCount = i % 4;
+    const failed = workerCount > 0 && i % 5 === 0 ? 1 : 0;
+    const startedAt = NOW - (i + 3) * 11 * 60_000;
+    add(
+      generated({
+        id,
+        title: work,
+        project,
+        machine,
+        agent,
+        role: "leader",
+        parentId: `${keeperAgent}:k-${project}`,
+        attention,
+        brief: {
+          goal: work,
+          now: attention === "working" ? "在跑测试" : attention === "waiting" ? "两种做法，等你选" : "改完了",
+          ask: attention === "waiting" ? "先做简单的那种？" : undefined,
+        },
+        escalation: attention === "waiting" ? { text: `${work}：先做简单的那种，还是一次做完？`, options: ["先做简单的", "一次做完"], at: NOW - (i + 1) * 60_000 } : undefined,
+        activity: attention === "working" ? "正在跑 npm test" : undefined,
+        startedAt,
+        turnStartedAt: attention === "working" ? NOW - ((i % 7) + 1) * 4 * 60_000 : undefined,
+        updatedAt: NOW - ((i % 9) + 1) * 3 * 60_000,
+        workers: { total: workerCount, working: workerCount - failed, waiting: 0, failed },
+        todos: todoList(Array.from({ length: total }, (_, n) => `第 ${n + 1} 步`), done),
+        editedFiles: (i % 6) + 1,
+        linesAdded: (i * 37) % 400,
+        linesRemoved: (i * 13) % 120,
+        recent: [0, 1, 2].map((n) => RECENT[(i + n) % RECENT.length] ?? ""),
+      }),
+    );
+    for (let w = 0; w < workerCount; w++) {
+      const workerAgent = AGENTS[(i + w + 2) % AGENTS.length] ?? "claude";
+      add(
+        generated({
+          id: `${workerAgent}:w-gen-${i}-${w}`,
+          title: `${work}：第 ${w + 1} 块`,
+          project,
+          machine,
+          agent: workerAgent,
+          role: "worker",
+          parentId: id,
+          attention: w < failed ? "quiet" : "working",
+          brief: { goal: `${work}：第 ${w + 1} 块`, now: w < failed ? "测试挂了" : "在改" },
+          startedAt: startedAt + 5 * 60_000,
+          turnStartedAt: w < failed ? undefined : NOW - (w + 2) * 60_000,
+        }),
+      );
+    }
+  }
+  const allProjects = snap.projects.map((p) => p.id);
+  for (let i = 0; snap.sessions.length < 200; i++) {
     const agent = AGENTS[i % AGENTS.length] ?? "claude";
-    const project = `service-${String((i % 12) + 1).padStart(2, "0")}`;
+    const project = allProjects[i % allProjects.length] ?? "acme-api";
     const attention = ATTENTION[i % ATTENTION.length] ?? "quiet";
-    snap.sessions.push({
-      id: `${agent}:gen-${i}`,
-      title: `第 ${i + 1} 个会话：修 ${project} 的小问题`,
-      project,
-      machine: i % 2 ? "dev-box" : "my-mac",
-      agent,
-      model: MODELS[agent].models[0] ?? "",
-      models: MODELS[agent].models,
-      efforts: MODELS[agent].efforts,
-      role: "solo",
-      attention,
-      brief: { goal: `修 ${project} 的小问题 #${i + 1}`, now: attention === "working" ? "在跑测试" : "改完了" },
-      startedAt: NOW - (i + 10) * 7 * 60_000,
-      updatedAt: NOW - (i + 1) * 5 * 60_000,
-      busyDefault: BUSY_DEFAULT,
-      caps: CAPS[agent],
-    });
-    snap.details[`${agent}:gen-${i}`] = { turns: [], queued: [], background: [] };
+    add(
+      generated({
+        id: `${agent}:gen-${i}`,
+        title: `第 ${i + 1} 个会话：修 ${project} 的小问题`,
+        project,
+        machine: i % 2 ? "dev-box" : "my-mac",
+        agent,
+        role: "solo",
+        attention,
+        brief: { goal: `修 ${project} 的小问题 #${i + 1}`, now: attention === "working" ? "在跑测试" : "改完了" },
+        startedAt: NOW - (i + 10) * 7 * 60_000,
+        updatedAt: NOW - (i + 1) * 5 * 60_000,
+      }),
+    );
   }
   return snap;
 }
@@ -136,7 +236,7 @@ export const SCENARIOS = {
   empty: { title: "没有会话", snapshot: emptyHub },
   disconnected: { title: "没连上 Firelink（显示缓存）", snapshot: disconnected },
   "long-titles": { title: "很长的标题（中英各一）", snapshot: withLongTitles },
-  many: { title: "200 个会话", snapshot: manySessions },
+  many: { title: "200 个会话（12 个项目、40 个 Leader）", snapshot: manySessions },
   "actions-fail": { title: "回答、中断都失败", snapshot: baseSnapshot, fake: { failActions: true } },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   arrives: {

@@ -4,6 +4,7 @@ import type {
   HubSnapshot,
   SessionDetail,
   SessionView,
+  TodoView,
   ToolCall,
   TurnView,
 } from "@/model/types";
@@ -34,6 +35,11 @@ function session(fields: Partial<SessionView> & Pick<SessionView, "id" | "title"
     context: CAPS[fields.agent].contextWindow ? { used: 64_000, window: 200_000 } : undefined,
     ...fields,
   };
+}
+
+/** A to-do list: the first `done` are done, the next one is in progress, the rest wait. */
+export function todoList(texts: string[], done: number): TodoView[] {
+  return texts.map((text, i) => ({ text, status: i < done ? "done" : i === done ? "in_progress" : "pending" }));
 }
 
 let blockSeq = 0;
@@ -104,6 +110,12 @@ const sessions: SessionView[] = [
     updatedAt: minutesAgo(1),
     context: { used: 151_000, window: 200_000 },
     workers: { total: 2, working: 1, waiting: 1, failed: 0 },
+    startedAt: minutesAgo(130),
+    todos: todoList(["找出慢的查询", "sessions.find 加 2 秒上限", "压测 p95 低于 800 ms", "补超时的回归测试", "把超时写进 README"], 3),
+    editedFiles: 2,
+    linesAdded: 9,
+    linesRemoved: 1,
+    recent: ["Edit src/db/sessions.ts", "Bash k6 run bench/login.js", "Bash npm test"],
   }),
   session({
     id: "codex:w-login-1",
@@ -163,6 +175,12 @@ const sessions: SessionView[] = [
     turnStartedAt: minutesAgo(30),
     updatedAt: minutesAgo(4),
     workers: { total: 1, working: 0, waiting: 0, failed: 1 },
+    startedAt: minutesAgo(125),
+    todos: todoList(["量一遍现在每一步多久", "测试分 4 片跑", "依赖加缓存", "main 上跑一次看总时长"], 2),
+    editedFiles: 1,
+    linesAdded: 18,
+    linesRemoved: 4,
+    recent: ["Read test/cart.test.ts", "Bash npm test -- --shard=3/4", "依赖缓存能省 3 分钟，放哪要你定"],
   }),
   session({
     id: "claude:l-index",
@@ -184,6 +202,12 @@ const sessions: SessionView[] = [
     turnStartedAt: minutesAgo(9),
     updatedAt: minutesAgo(6),
     workers: { total: 1, working: 0, waiting: 1, failed: 0 },
+    startedAt: minutesAgo(40),
+    todos: todoList(["看 sessions 表的慢查询", "写建索引的迁移", "在 staging 上建一次量时间"], 2),
+    editedFiles: 1,
+    linesAdded: 12,
+    linesRemoved: 0,
+    recent: ["Read src/db/schema.sql", "Write migrations/0042_sessions_token_index.sql", "Worker 要先在 staging 上建一次"],
   }),
   session({
     id: "codex:w-index",
@@ -276,6 +300,12 @@ const sessions: SessionView[] = [
     turnStartedAt: minutesAgo(42),
     updatedAt: minutesAgo(6),
     workers: { total: 0, working: 0, waiting: 0, failed: 0 },
+    startedAt: minutesAgo(60 * 5),
+    todos: todoList(["拆出单页的结账组件", "旧地址跳转到新页", "埋点和 A/B 分流照旧", "e2e 补 4 个用例", "截 360 和 1280 的图", "等支付回调再查一次"], 5),
+    editedFiles: 7,
+    linesAdded: 186,
+    linesRemoved: 74,
+    recent: ["Bash npm run e2e", "Bash node scripts/shot.js 360 1280", "截好了 360 和 1280 的图"],
   }),
   session({
     id: "claude:l-coupon",
@@ -290,6 +320,12 @@ const sessions: SessionView[] = [
     brief: { goal: "理清优惠券叠加规则", now: "问 Keeper 了：满减和折扣券能不能叠加" },
     model: "Sonnet 5.5",
     startedAt: minutesAgo(50),
+    workers: { total: 0, working: 0, waiting: 0, failed: 0 },
+    todos: todoList(["读优惠券的计算代码", "列出所有能叠加的组合", "按定下的规则补测试"], 2),
+    editedFiles: 0,
+    linesAdded: 0,
+    linesRemoved: 0,
+    recent: ["Read src/cart/coupon.ts", "Grep stackable", "问 Keeper 了：满减和折扣券能不能叠加"],
     updatedAt: minutesAgo(5),
   }),
   session({
@@ -330,6 +366,12 @@ const sessions: SessionView[] = [
     emoji: "📖",
     brief: { goal: "整理 11 月读书清单", now: "列好 12 本，按主题分了 4 组", outcome: "写在 reading/2026-11.md" },
     startedAt: minutesAgo(60),
+    workers: { total: 0, working: 0, waiting: 0, failed: 0 },
+    todos: todoList(["收集 11 月读过的书", "按主题分组", "写成 reading/2026-11.md"], 3),
+    editedFiles: 1,
+    linesAdded: 64,
+    linesRemoved: 0,
+    recent: ["Read reading/2026-10.md", "Write reading/2026-11.md", "列好 12 本，按主题分了 4 组"],
     updatedAt: minutesAgo(25),
   }),
   session({

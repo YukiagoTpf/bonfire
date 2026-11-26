@@ -133,6 +133,22 @@ export interface SessionView {
   muted?: boolean;
   /** A leader's workers (proto TeamCounts). */
   workers?: { total: number; working: number; waiting: number; failed: number };
+  /** The agent's to-do list as it last wrote it, in its order (proto SessionSummary.todos). */
+  todos?: TodoView[];
+  /** What it changed so far, over all its turns (proto edited_files, lines_added, lines_removed). */
+  editedFiles?: number;
+  linesAdded?: number;
+  linesRemoved?: number;
+  /** The last few things it did, oldest first, at most 3, one line each (proto SessionSummary.recent). */
+  recent?: string[];
+}
+
+/** One entry of an agent's to-do list (proto TodoItem). */
+export interface TodoView {
+  text: string;
+  status: "pending" | "in_progress" | "done";
+  /** The agent's own id for it, when its tool keeps one. */
+  id?: string;
 }
 
 export type ToolKind = "read" | "edit" | "run" | "search" | "web" | "agent" | "tasks" | "other";

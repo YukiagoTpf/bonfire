@@ -34,6 +34,19 @@ func TestWriteNotSent(t *testing.T) {
 		t.Fatalf("Write with an ended ctx = %v, want ErrNotSent and context.Canceled", err)
 	}
 
+	// ctx ends while another write holds the socket: nothing is written.
+	c.writeMu.Lock()
+	short, stopShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stopShort()
+	waited := make(chan error, 1)
+	go func() { waited <- c.Write(short, []byte("w")) }()
+	<-short.Done()
+	time.Sleep(10 * time.Millisecond)
+	c.writeMu.Unlock()
+	if err := <-waited; !errors.Is(err, ErrNotSent) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Write whose ctx ended waiting for the socket = %v, want ErrNotSent and DeadlineExceeded", err)
+	}
+
 	// The holder goes away: once the reader stopped, Writes are not sent.
 	_ = conn.Close()
 	deadline := time.Now().Add(5 * time.Second)

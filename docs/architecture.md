@@ -537,7 +537,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
   - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent.Idle`（它自己排的活没跑就走了）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。
   - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
-  - 中途补充 agent 没接住（`QueueDiscarded`、`QueueRefused`，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队头并说明。`QueueCancelled` 是用户自己取消的（打断、清空）：不再发，对话里说一声。
+  - 中途补充 agent 没接住（`QueueDiscarded`、`QueueRefused`，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队头并说明；只认 runtimeenv 自己发出的插话（按 `client_msg_id`，没带的发之前补一个），agent 或扩展自己排的条目只记日志、不当成用户的话重发。`QueueCancelled` 是用户自己取消的（打断、清空）：不再发，对话里说一声。
   - 撤回、清空只改本地队列；立即发送：agent 在忙按中途补充发（不支持的回 `unsupported`），空闲直接开新轮。结束会话时队里的标取消并说明。
   - 队里还有要发的，会话对 hub 一直报 `WORKING`，hub 不会清掉「排队中」，也不会先推「做完了」。
 - **轮次和锚点**：`turns.jsonl` 每轮记 `turn_id`、原生锚点、开头那句话（超 4 KiB 存前缀加全文 hash）和 `client_msg_id`。锚点轮结束才知道的，追加一条 `anchor` 记录。回退、分叉只按锚点交给适配器；老客户端的 `prompt + skip` 在这里翻成锚点，没有锚点回 `not_found`。

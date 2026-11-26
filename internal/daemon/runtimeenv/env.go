@@ -246,6 +246,9 @@ type rtSession struct {
 	// drain after a restart while a reattached holder replays its frames.
 	queue          []queuedMsg
 	queueVerifying bool
+	// sentSteers are the ClientMsgIDs of steers this RuntimeEnv wrote, so a
+	// steer the agent hands back is told from the agent's own items.
+	sentSteers map[string]time.Time
 
 	// nativeCursor is where the agent's transcript was read up to when the
 	// daemon last stopped writing to it; nativeCursorStale says live turns
@@ -2564,7 +2567,18 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		Text:        text,
 		Attachments: atts,
 	}
+	if when == runtime.WhenSteer {
+		// Every steer carries an id, so one the agent hands back is known
+		// to be the user's (requeueUntakenSteer).
+		if input.ClientMsgID == "" {
+			input.ClientMsgID = "s-" + randomHex(12)
+		}
+		e.noteSteerSent(s, input.ClientMsgID)
+	}
 	sendRes, sendErr := runner.Send(ctx, input)
+	if sendErr != nil && when == runtime.WhenSteer {
+		e.forgetSteer(s, input.ClientMsgID)
+	}
 	if sendErr == nil && sendRes != nil && sendRes.Disposition == runtime.DispositionNotThisTurn && when != runtime.WhenNowIfIdle {
 		// A3: the turn ended before the steer landed; retry once as a fresh
 		// idle turn. If the agent is busy again by then, the message waits

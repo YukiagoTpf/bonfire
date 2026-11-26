@@ -718,7 +718,11 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) error {
 	// Out of the queue first: the adapter reports the steer's own lifecycle.
 	e.dequeue(ctx, s, id)
 	in := runtime.TurnInput{ClientMsgID: id, When: runtime.WhenSteer, Text: q.Text, Attachments: q.Attachments}
+	e.noteSteerSent(s, id)
 	res, err := runner.Send(ctx, in)
+	if err != nil {
+		e.forgetSteer(s, id)
+	}
 	if err == nil && res != nil && res.Disposition == runtime.DispositionNotThisTurn {
 		// The turn ended first: start one with it instead.
 		in.When = runtime.WhenNowIfIdle
@@ -774,7 +778,15 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	}
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
+		// Only a steer this RuntimeEnv wrote goes back; anything else is an
+		// item the agent or an extension queued itself.
+		if !e.takeSentSteer(s, ev.ClientMsgID) {
+			e.log.Info("agent dropped a queued item that is not a steer it was sent; not resending it",
+				"session", s.id, "state", ev.State, "has_client_msg_id", ev.ClientMsgID != "")
+			return
+		}
 	case runtime.QueueCancelled:
+		e.forgetSteer(s, ev.ClientMsgID)
 		if text := strings.TrimSpace(ev.Text); text != "" {
 			e.notifyQueue(ctx, s, msgQueueSteerCancelled+"「"+queuePreview(text)+"」", false)
 		}
@@ -917,4 +929,53 @@ func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 	}
 	e.reportSessions(ctx)
 	e.kickDrain(s)
+}
+
+// maxSentSteers bounds how many steer ids a session remembers.
+const maxSentSteers = 256
+
+// noteSteerSent remembers a steer this RuntimeEnv is about to write.
+func (e *Env) noteSteerSent(s *rtSession, id string) {
+	if id == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s.sentSteers == nil {
+		s.sentSteers = map[string]time.Time{}
+	}
+	s.sentSteers[id] = e.now()
+	for len(s.sentSteers) > maxSentSteers {
+		var oldest string
+		var at time.Time
+		for k, t := range s.sentSteers {
+			if oldest == "" || t.Before(at) {
+				oldest, at = k, t
+			}
+		}
+		delete(s.sentSteers, oldest)
+	}
+}
+
+// forgetSteer drops a steer id that was not written or has ended.
+func (e *Env) forgetSteer(s *rtSession, id string) {
+	if id == "" {
+		return
+	}
+	e.mu.Lock()
+	delete(s.sentSteers, id)
+	e.mu.Unlock()
+}
+
+// takeSentSteer reports whether id is a steer this RuntimeEnv wrote, and
+// forgets it: a steer is handed back at most once.
+func (e *Env) takeSentSteer(s *rtSession, id string) bool {
+	if id == "" {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := s.sentSteers[id]
+	delete(s.sentSteers, id)
+	return ok
 }

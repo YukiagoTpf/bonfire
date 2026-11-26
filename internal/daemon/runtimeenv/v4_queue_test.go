@@ -1231,3 +1231,46 @@ func TestV4TranscriptReadAcrossPages(t *testing.T) {
 		t.Fatalf("Rewind(h:u5): %v", err)
 	}
 }
+
+// Only a steer this RuntimeEnv wrote goes back to the queue when the agent
+// hands it back. An item with no ClientMsgID, or an id it never sent, is
+// the agent's or an extension's own: not resent as the user's message.
+func TestV4OnlyOwnSteersAreRequeued(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	pushWire(r.h.tr, wireMsg{Type: "queue", State: string(runtime.QueueDiscarded), Text: "agent's own"})
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "ext-1", State: string(runtime.QueueRefused), Text: "extension's"})
+
+	// A steer from an old client without client_msg_id still gets an id
+	// and comes back.
+	if _, err := r.send("S", "steer", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.ad.mu.Lock()
+	id := r.ad.lastSendInput.ClientMsgID
+	r.ad.mu.Unlock()
+	if id == "" {
+		t.Fatal("a steer went out without an id")
+	}
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: id, State: string(runtime.QueueDiscarded), Text: "S"})
+	r.waitQueued("S")
+	if q, _, _ := hubView(r.up.snapshot(), r.ref.GetSessionId()); !slices.Equal(q, []string{"S"}) {
+		t.Fatalf("hub queue %v, want only the user's steer", q)
+	}
+	// Handed back once only.
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: id, State: string(runtime.QueueDiscarded), Text: "S"})
+	time.Sleep(150 * time.Millisecond)
+	if es := r.queueFile(); len(es) != 1 || es[0]["text"] != "S" {
+		t.Fatalf("queue file %v", es)
+	}
+	n := 0
+	for _, s := range r.notices() {
+		if s == "agent 没有收下这条插话，已排到下一轮开头" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d hand-back notices, want 1", n)
+	}
+}

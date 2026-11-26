@@ -74,6 +74,10 @@ type queuedMsg struct {
 	AddedAt     time.Time            `json:"added_at"`
 	// Error is the Chinese reason shown to the user once State is "failed".
 	Error string `json:"error,omitempty"`
+	// TurnsAtSend is how many turns the session had recorded when the
+	// entry was marked "sending": a turn recorded after that with the
+	// entry's text and no ClientMsgID is taken to be its turn on restart.
+	TurnsAtSend *int `json:"turns_at_send,omitempty"`
 }
 
 type queueFile struct {
@@ -307,6 +311,11 @@ func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) err
 	}
 	s.queue[i].State = state
 	s.queue[i].Error = reason
+	s.queue[i].TurnsAtSend = nil
+	if state == queueStateSending {
+		n := len(s.turns)
+		s.queue[i].TurnsAtSend = &n
+	}
 	e.mu.Unlock()
 	return e.persistQueue(s)
 }
@@ -450,6 +459,9 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			if pendingPrompt != "" {
 				s.pendingPrompt = ""
 			}
+			// Write the session record soon: a restart must not take the
+			// message for one the agent never saw.
+			s.urgentPersist = true
 			e.mu.Unlock()
 			e.dequeue(ctx, s, head.ClientMsgID)
 			// The queue changed: an emptied queue no longer holds WORKING
@@ -866,11 +878,29 @@ func queuePreview(s string) string {
 }
 
 // headTakenLocked reports whether turns.jsonl has a turn started by the
-// queue head's message.
+// queue head's message: one with its ClientMsgID or, for an agent whose
+// TurnStarted carries none, one recorded after the head was marked
+// "sending" with its text that is not a replay of an earlier turn.
 func headTakenLocked(s *rtSession) (queuedMsg, bool) {
 	head := s.queue[0]
-	return head, slices.ContainsFunc(s.turns, func(t recordedTurn) bool {
+	if slices.ContainsFunc(s.turns, func(t recordedTurn) bool {
 		return t.ClientMsgID != "" && t.ClientMsgID == head.ClientMsgID
+	}) {
+		return head, true
+	}
+	if head.TurnsAtSend == nil || *head.TurnsAtSend < 0 || *head.TurnsAtSend > len(s.turns) {
+		return head, false
+	}
+	from := *head.TurnsAtSend
+	older := make(map[string]bool, from)
+	for _, t := range s.turns[:from] {
+		if t.TurnID != "" {
+			older[t.TurnID] = true
+		}
+	}
+	probe := makeRecordedTurn("", "", head.Text)
+	return head, slices.ContainsFunc(s.turns[from:], func(t recordedTurn) bool {
+		return t.ClientMsgID == "" && !older[t.TurnID] && t.matchesPrompt(probe)
 	})
 }
 

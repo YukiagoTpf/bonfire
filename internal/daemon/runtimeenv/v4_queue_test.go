@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,14 +232,19 @@ func (r *v4Rig) queueFile() []map[string]any {
 		return nil
 	}
 	b, err := os.ReadFile(m[0])
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // removed since the glob
+	}
 	if err != nil {
-		r.t.Fatal(err)
+		r.t.Error(err) // may run off the test goroutine
+		return nil
 	}
 	var qf struct {
 		Entries []map[string]any `json:"entries"`
 	}
 	if err := json.Unmarshal(b, &qf); err != nil {
-		r.t.Fatal(err)
+		r.t.Error(err)
+		return nil
 	}
 	return qf.Entries
 }
@@ -1450,4 +1456,98 @@ func TestV4FullRewriteReloadNotTrimmedByRewind(t *testing.T) {
 		}
 		return hist == "th2"
 	})
+}
+
+// The daemon stops while the drain's Send is under way and the agent
+// already started the turn, but its TurnStarted carries no ClientMsgID.
+// After the restart the head, still "sending", is known taken from the
+// turn recorded after it was marked with its text: not sent twice.
+func TestV4QueueHeadTakenWithoutClientMsgID(t *testing.T) {
+	defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID != "qa" {
+				return nil, nil, false
+			}
+			once.Do(func() { close(entered) })
+			<-release
+			return nil, context.Canceled, true
+		}
+	})
+	r.turnStart("t0", "", "A") // an earlier turn with the same text
+	r.turnEnd("t0")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+	r.turnStart("t1", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t1")
+	<-entered
+	// The agent takes the message; its turn names no client message.
+	r.turnStart("t2", "", "A")
+	r.up.waitFor(t, "turn t2", func(evs []*pb.Envelope) bool {
+		return len(prompts(evs, r.ref.GetSessionId(), false)) == 3
+	})
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		close(release)
+	}()
+	r.env.Shutdown(r.ctx)
+	if q := r.queueFile(); len(q) != 1 || q[0]["state"] != "sending" {
+		t.Fatalf("queue at the stop: %v", q)
+	}
+	r.ad.mu.Lock()
+	r.ad.sendFn = nil
+	r.ad.mu.Unlock()
+	before := len(r.sendsOf("qa"))
+	r.startEnv()
+	r.waitUntil("queue emptied", func() bool { return r.queueFile() == nil })
+	time.Sleep(400 * time.Millisecond)
+	if n := len(r.sendsOf("qa")) - before; n != 0 {
+		t.Fatalf("a message the agent took was sent again (%d)", n)
+	}
+
+	// Only turns after the mark count: the same text in an earlier turn
+	// does not make a head that was never taken look taken.
+	r2 := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			return nil, runtime.ErrTurnBusy, true
+		}
+	})
+	r2.turnStart("t0", "", "A")
+	r2.turnEnd("t0")
+	r2.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+	r2.turnStart("t1", "", "work")
+	r2.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r2.mustQueue("A", "qa")
+	r2.env.Shutdown(r2.ctx)
+	r2.ad.mu.Lock()
+	r2.ad.sendFn = nil
+	r2.ad.mu.Unlock()
+	r2.setHeadSending(2)
+	r2.turnEnd("t1")
+	r2.startEnv()
+	r2.waitUntil("A sent again", func() bool { return len(r2.sendsOf("qa")) == 1 })
+}
+
+// setHeadSending marks the queue file's head "sending" with the turn count
+// at the mark.
+func (r *v4Rig) setHeadSending(turnsAtSend int) {
+	r.t.Helper()
+	m, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.queue"))
+	if len(m) != 1 {
+		r.t.Fatalf("queue files: %v", m)
+	}
+	b, _ := os.ReadFile(m[0])
+	var qf map[string]any
+	_ = json.Unmarshal(b, &qf)
+	head := qf["entries"].([]any)[0].(map[string]any)
+	head["state"] = "sending"
+	head["turns_at_send"] = turnsAtSend
+	b, _ = json.Marshal(qf)
+	if err := os.WriteFile(m[0], b, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
 }

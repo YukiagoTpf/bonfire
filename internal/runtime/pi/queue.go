@@ -990,16 +990,15 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 		}
 	}
 	if s := r.settling; s != nil && len(s.Leftover) > 0 && !s.UserCancelled {
+		// The leftovers are still queued (needClear), so they are recorded above.
 		s.UserCancelled, marked = true, true
-		for _, left := range s.Leftover {
-			cancel(left.ID)
-		}
 	}
 	for _, id := range r.settleClears {
 		if meta := r.clearMeta[id]; !meta.Cancelled {
 			meta.Cancelled = true
 			r.clearMeta[id] = meta
 			marked = true
+			// Its items may have left the queue already (parked behind it).
 			for _, item := range meta.Items {
 				cancel(item)
 			}

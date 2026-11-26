@@ -149,3 +149,21 @@ func TestExpiryIsCheckpointed(t *testing.T) {
 		}
 	}
 }
+
+// The settled turn's clear is tracked and Pi has read it (the steer is parked),
+// the user interrupts the next run, then Pi dies: the steer the user cancelled
+// ends cancelled, though it was no longer in the queue when they interrupted.
+// (mutation M94)
+func TestExitAfterInterruptWithParkedSteerCancels(t *testing.T) {
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	r, tr := trackedClearRun(t, p, file)
+	tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":[]}`) // the settle clear's, no answer yet
+	waitForState(t, r, func(st adapterState) bool { return len(st.Limbo) == 1 && len(st.Queue) == 0 })
+	go func() { _, _ = r.Interrupt(context.Background()) }() // abort never answered
+	waitForState(t, r, func(st adapterState) bool { return len(st.UserCancelledIDs) == 1 })
+	got, seq := r11ExitOutcome(t, r, tr, nil)
+	if len(got) != 1 || got[0] != string(runtime.QueueCancelled) {
+		t.Fatalf("c-steer outcomes %v, want cancelled (%s)", got, seq)
+	}
+}

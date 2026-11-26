@@ -51,6 +51,7 @@ func newV4RigClock(t *testing.T, kind runtime.Kind, clock *fakeClock, mutate fun
 	tmp := t.TempDir()
 	r := &v4Rig{t: t, ctx: context.Background(), tmp: tmp, stateDir: filepath.Join(tmp, "runtime"),
 		holders: newFakeHolderManager(), ad: newFakeAdapter(kind), clock: clock}
+	r.ad.busyUntilTurnStarts = true
 	if mutate != nil {
 		mutate(r.ad)
 	}

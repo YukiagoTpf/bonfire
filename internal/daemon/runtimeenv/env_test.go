@@ -358,6 +358,10 @@ type fakeAdapter struct {
 	readHistoryFn func(historyID, cursor string) (*runtime.HistoryBatch, error)
 	// historyReads records the cursor of every ReadHistory call.
 	historyReads []string
+	// busyUntilTurnStarts makes a turn-starting Send leave the fake busy
+	// until the turn starts or ends: another turn-starting Send meanwhile
+	// gets ErrTurnBusy, as from a real agent (the v4 queue tests).
+	busyUntilTurnStarts bool
 	// rewindFullRewrite makes a real Rewind rewrite the transcript in place
 	// and emit HistoryRewrittenEvent{FullRewrite: true}, as Codex does.
 	rewindFullRewrite bool
@@ -537,6 +541,10 @@ type fakeRunner struct {
 	hangForever bool
 	openIx      map[string]runtime.InteractionOpenedEvent
 	openTools   map[string]bool
+	// startPending is set by a turn-starting Send until the turn starts
+	// (or ends): like a real agent, the fake refuses another turn-starting
+	// Send meanwhile (ErrTurnBusy).
+	startPending bool
 }
 
 func newFakeRunner(ad *fakeAdapter, host runtime.Host, tr runtime.Transport, state runtime.RunnerState, attached, hangForever bool) *fakeRunner {
@@ -792,6 +800,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 	case "turn_start":
 		r.mu.Lock()
 		r.state.ActiveTurnID = m.TurnID
+		r.startPending = false
 		r.mu.Unlock()
 		trigger := runtime.TurnTrigger(m.Trigger)
 		if trigger == "" {
@@ -860,6 +869,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 	case "turn_end":
 		r.mu.Lock()
 		r.state.ActiveTurnID = ""
+		r.startPending = false
 		r.mu.Unlock()
 		st := runtime.TurnStatus(m.Status)
 		if st == "" {
@@ -967,6 +977,17 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	if !r.ad.Caps().SupportsWhen(in.EffectiveWhen()) {
 		return nil, runtime.ErrUnsupported
 	}
+	r.ad.mu.Lock()
+	startsTurn := r.ad.busyUntilTurnStarts && in.EffectiveWhen() == runtime.WhenNowIfIdle
+	r.ad.mu.Unlock()
+	if startsTurn {
+		r.mu.Lock()
+		pending := r.startPending
+		r.mu.Unlock()
+		if pending {
+			return nil, runtime.ErrTurnBusy
+		}
+	}
 	if firstDisp == runtime.DispositionNotThisTurn {
 		r.ad.mu.Lock()
 		r.ad.sendCount++
@@ -984,6 +1005,11 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	r.ad.sendInputs = append(r.ad.sendInputs, in)
 	r.ad.lastSendInput = in
 	r.ad.mu.Unlock()
+	if startsTurn {
+		r.mu.Lock()
+		r.startPending = true
+		r.mu.Unlock()
+	}
 	return &runtime.SendResult{MessageID: "msg-1", Disposition: runtime.DispositionStarted}, nil
 }
 

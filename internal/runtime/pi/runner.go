@@ -364,7 +364,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		cmdPrefix:    "bonfire-",
 		itemPrefix:   itemPrefixFor(holderID, req.ResumeNativeID),
 		anchorWait:   anchorTimeout,
-		keptWait:     callTimeout,
+		keptWait:     anchorTimeout,
 	}
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
@@ -392,7 +392,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		skipThrough:  state.LastSeq,
 		cmdPrefix:    "bonfire-" + attachNonce() + "-",
 		anchorWait:   anchorTimeout,
-		keptWait:     callTimeout,
+		keptWait:     anchorTimeout,
 	}
 	if len(state.AdapterState) == 0 {
 		return nil, fmt.Errorf("pi: attach without adapter state: %w", runtime.ErrSessionClosed)

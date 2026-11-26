@@ -305,10 +305,13 @@ func (r *Runner) expireClear(id string) {
 	}
 }
 
-// expireKept drops a kept command's registration (writeTracked) when Pi has not
-// answered it within keptWait: the write never reached Pi after all (the holder
-// refused it once ctx had ended), and the runner must not stay busy on it. The
-// wait restarts while its answer is held back (settling); it ends when Pi exits,
+// expireKept rolls back a kept command's registration (writeTracked) when Pi has
+// not answered it within keptWait (anchorTimeout, the bound a settle clear's
+// answer gets): the write never reached Pi after all (the holder refused it once
+// ctx had ended), and the runner must not stay busy on it. It is rolled back as
+// a refused write is, except that its command id is not given back: Pi may yet
+// answer that id, and a later command must not take its answer. The wait
+// restarts while its answer is held back (settling); it ends when Pi exits,
 // whose own path settles what is left.
 //   - A prompt still waiting for its answer is forgotten; its Send already
 //     returned the write's error, so nothing is handed back.

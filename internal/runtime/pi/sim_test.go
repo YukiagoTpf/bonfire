@@ -94,15 +94,32 @@ type simModel struct {
 	isUserClear func(id string) (int, bool)
 	steerWrite  func(text string) (int, bool)
 	userDropped map[string]bool
+
+	// hung (SIM_R12_HANG): Pi hangs inside a user clear's handler. rpc-mode
+	// handles clear_queue synchronously, so a hang there blocks Pi's event loop:
+	// nothing more is written, no later command is read or answered, and runs
+	// stop where they are, until the process is killed.
+	hung bool
 }
 
-func (m *simModel) out(line string) { m.tr.PushStdoutLine(line) }
+// out writes one line of Pi's stdout. Callers hold m.mu.
+func (m *simModel) out(line string) {
+	if m.hung {
+		return
+	}
+	m.tr.PushStdoutLine(line)
+}
 
 func (m *simModel) await() {
 	d := time.Duration(m.rng.Intn(m.maxDelayUS+1)) * time.Microsecond
 	m.mu.Unlock()
 	time.Sleep(d)
 	m.mu.Lock()
+	if m.hung {
+		// The event loop is blocked: this run goes no further.
+		m.mu.Unlock()
+		select {}
+	}
 }
 
 func (m *simModel) appendEntry(role, text string, opener bool) string {
@@ -417,11 +434,17 @@ outer:
 	}
 }
 
-func (m *simModel) idle() bool { return !m.streaming && !m.settling && m.running == 0 }
+// idle reports that Pi has nothing more to do; a hung Pi does nothing more
+// either.
+func (m *simModel) idle() bool { return m.hung || !m.streaming && !m.settling && m.running == 0 }
 
 func (m *simModel) handle(cmd map[string]any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.hung {
+		m.stats["r12 command unread while hung"]++
+		return
+	}
 	id, _ := cmd["id"].(string)
 	switch cmd["type"] {
 	case cmdGetState:
@@ -473,6 +496,7 @@ func (m *simModel) handle(cmd map[string]any) {
 				// review 12: Pi read the user's clear and hangs before answering it;
 				// the process is killed later.
 				m.stats["r12 user clear unanswered"]++
+				m.hung = true
 				return
 			}
 		}

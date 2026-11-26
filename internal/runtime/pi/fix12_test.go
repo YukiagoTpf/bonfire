@@ -419,6 +419,24 @@ func TestKeptPromptExpires(t *testing.T) {
 	if started.ClientMsgID != "c-next" {
 		t.Fatalf("turn started for %q, want c-next", started.ClientMsgID)
 	}
+	// Pi may still answer the kept command's id: the next one does not reuse it.
+	if ids := writtenPrompts(lt.ReplayTransport); len(ids) != 2 || ids[0] == ids[1] {
+		t.Fatalf("prompt command ids %v, want two distinct ids", ids)
+	}
+}
+
+// A kept command waits as long as a settle clear's answer does, on a new and an
+// attached runner alike.
+func TestKeptWaitIsAnchorTimeout(t *testing.T) {
+	file := newSessionFile(t)
+	r, tr := v4Runner(t, file, nil)
+	if got := r.(*Runner).keptWait; got != anchorTimeout {
+		t.Fatalf("keptWait = %s, want %s", got, anchorTimeout)
+	}
+	r2, _ := r12Attach(t, tr, r.State())
+	if got := r2.(*Runner).keptWait; got != anchorTimeout {
+		t.Fatalf("attached keptWait = %s, want %s", got, anchorTimeout)
+	}
 }
 
 // A kept prompt answered in time is no longer kept.

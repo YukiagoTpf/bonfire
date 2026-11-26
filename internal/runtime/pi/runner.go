@@ -313,7 +313,11 @@ type Runner struct {
 	keptBehind   []string      // see adapterState.KeptBehind
 	framesRead   uint64        // frames the read loop has taken, for expireKept
 	keptWait     time.Duration // how long a kept command waits for its answer
-	clearMeta    map[string]clearMeta
+	// interruptMu runs one Interrupt at a time (a 1-slot semaphore, so a waiting
+	// one still honours its ctx): a failed one undoes only its own marks, and no
+	// other Interrupt's marks can be among them (round 16, M1).
+	interruptMu chan struct{}
+	clearMeta   map[string]clearMeta
 	// userCancelled lists the client ids of steers the user's Interrupt cancelled
 	// (see adapterState). A client id is stable: an item's own id changes when
 	// Pi's answer binds it to its command.
@@ -371,6 +375,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		itemPrefix:   itemPrefixFor(holderID, req.ResumeNativeID),
 		anchorWait:   anchorTimeout,
 		keptWait:     anchorTimeout,
+		interruptMu:  make(chan struct{}, 1),
 	}
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
@@ -399,6 +404,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		cmdPrefix:    "bonfire-" + attachNonce() + "-",
 		anchorWait:   anchorTimeout,
 		keptWait:     anchorTimeout,
+		interruptMu:  make(chan struct{}, 1),
 	}
 	if len(state.AdapterState) == 0 {
 		return nil, fmt.Errorf("pi: attach without adapter state: %w", runtime.ErrSessionClosed)

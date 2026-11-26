@@ -151,7 +151,13 @@ func (r *v4Rig) sentIDs() []string {
 
 func (r *v4Rig) waitUntil(desc string, cond func() bool) {
 	r.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	r.waitUntilFor(desc, 5*time.Second, cond)
+}
+
+// waitUntilFor is waitUntil with its own bound.
+func (r *v4Rig) waitUntilFor(desc string, d time.Duration, cond func() bool) {
+	r.t.Helper()
+	deadline := time.Now().Add(d)
 	for !cond() {
 		if time.Now().After(deadline) {
 			r.t.Fatalf("timed out waiting for %s", desc)
@@ -1562,6 +1568,26 @@ func (r *v4Rig) setHeadSending(turnsAtSend int) {
 	head := qf["entries"].([]any)[0].(map[string]any)
 	head["state"] = "sending"
 	head["turns_at_send"] = turnsAtSend
+	// As setQueueSending marks it: the id of the last turn then.
+	tl, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.turns.jsonl"))
+	if len(tl) == 1 && turnsAtSend > 0 {
+		lines, _ := os.ReadFile(tl[0])
+		var turns []string
+		for _, l := range strings.Split(strings.TrimSpace(string(lines)), "\n") {
+			var op struct {
+				Op   string `json:"op"`
+				Turn struct {
+					TurnID string `json:"turn_id"`
+				} `json:"turn"`
+			}
+			if json.Unmarshal([]byte(l), &op) == nil && op.Op == "add" {
+				turns = append(turns, op.Turn.TurnID)
+			}
+		}
+		if len(turns) >= turnsAtSend {
+			head["last_turn_at_send"] = turns[turnsAtSend-1]
+		}
+	}
 	b, _ = json.Marshal(qf)
 	if err := os.WriteFile(m[0], b, 0o600); err != nil {
 		r.t.Fatal(err)
@@ -1583,7 +1609,7 @@ func TestV4QueueUnknownDeliveryNotice(t *testing.T) {
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 	r.mustQueue("A", "qa")
 	r.turnEnd("t0")
-	r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发")
+	r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。后面排队的消息会等你处理完再发")
 	for _, n := range r.notices() {
 		if strings.Contains(n, "没发出去") {
 			t.Fatalf("unknown delivery told as not sent: %q", n)
@@ -1735,6 +1761,26 @@ func (r *v4Rig) savedSentSteers() []string {
 		}
 		if json.Unmarshal(b, &rec) == nil {
 			for id := range rec.SentSteers {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// savedSteerIDs lists the steers the session record keeps by id only.
+func (r *v4Rig) savedSteerIDs() []string {
+	r.t.Helper()
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	var out []string
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var rec struct {
+			IDs map[string]json.RawMessage `json:"sent_steers"`
+		}
+		if json.Unmarshal(b, &rec) == nil {
+			for id := range rec.IDs {
 				out = append(out, id)
 			}
 		}

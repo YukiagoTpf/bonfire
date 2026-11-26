@@ -54,8 +54,9 @@ const (
 	msgQueueSteerQueued    = "agent 现在收不下插话，这条已排队，等这轮结束再发"
 	msgQueueSteerMissed    = "这条插话没赶上这一轮，已排到下一轮开头"
 	msgQueueSteerDropped   = "agent 没有收下这条插话，已排到下一轮开头"
+	msgQueueSteerTakenLate = "agent 后来还是收下了这条插话，已从排队里拿掉，不会再发一次"
 	msgQueueSteerCancelled = "插话已取消，没有发出："
-	msgQueueUnknownSent    = "这条消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发"
+	msgQueueUnknownSent    = "这条消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送"
 	msgQueueWakeFailed     = "会话没能恢复"
 	msgQueueSessionGone    = "会话已结束"
 	msgQueueSessionOff     = "会话未在运行"
@@ -64,7 +65,7 @@ const (
 	// msgQueueFailedFmt takes the reason the head was not sent.
 	msgQueueFailedFmt = "排队的消息没发出去：%s。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发"
 	// msgQueueUnknownNotice stands alone: the message may well have gone.
-	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发"
+	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。后面排队的消息会等你处理完再发"
 )
 
 // queuedMsg is one message waiting for the agent.
@@ -80,6 +81,10 @@ type queuedMsg struct {
 	// entry was marked "sending": a turn recorded after that with the
 	// entry's text and no ClientMsgID is taken to be its turn on restart.
 	TurnsAtSend *int `json:"turns_at_send,omitempty"`
+	// LastTurnAtSend is the id of the last of those turns: when the turn at
+	// that place is another one since (a reload after a rewrite), the count
+	// no longer tells which turns came after the mark.
+	LastTurnAtSend string `json:"last_turn_at_send,omitempty"`
 	// Steer marks a message the user sent for now that waits for the turn
 	// end (handed back, refused or late as a steer). Such entries wait at
 	// the head, ahead of those queued for after the turn, in the order they
@@ -404,13 +409,24 @@ func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) err
 	s.queue[i].State = state
 	s.queue[i].Error = reason
 	s.queue[i].TurnsAtSend = nil
+	s.queue[i].LastTurnAtSend = ""
 	s.queue[i].SentText = ""
 	if state == queueStateSending {
-		n := len(s.turns)
-		s.queue[i].TurnsAtSend = &n
+		markTurnsAtSendLocked(s, i)
 	}
 	e.mu.Unlock()
 	return e.persistQueue(s)
+}
+
+// markTurnsAtSendLocked notes where the turns stand as queue entry i is
+// marked "sending" (headVerdictLocked).
+func markTurnsAtSendLocked(s *rtSession, i int) {
+	n := len(s.turns)
+	s.queue[i].TurnsAtSend = &n
+	s.queue[i].LastTurnAtSend = ""
+	if n > 0 {
+		s.queue[i].LastTurnAtSend = s.turns[n-1].TurnID
+	}
 }
 
 // setQueueSending marks an entry "sending" with the text that goes to the
@@ -423,10 +439,9 @@ func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string) error {
 		e.mu.Unlock()
 		return nil
 	}
-	n := len(s.turns)
 	s.queue[i].State = queueStateSending
 	s.queue[i].Error = ""
-	s.queue[i].TurnsAtSend = &n
+	markTurnsAtSendLocked(s, i)
 	s.queue[i].SentText = ""
 	if sent != s.queue[i].Text {
 		s.queue[i].SentText = sent
@@ -1082,8 +1097,9 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	text, atts := ev.Text, ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
-	case runtime.QueueCompleted:
+	case runtime.QueueStarted, runtime.QueueCompleted:
 		// The agent read it: it will not come back.
+		e.takeLateSteer(ctx, s, ev.ClientMsgID)
 		e.forgetSteer(s, ev.ClientMsgID)
 		return
 	case runtime.QueueCancelled:
@@ -1137,6 +1153,37 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 		return
 	}
 	e.takeSentSteer(s, ev.ClientMsgID)
+}
+
+// takeLateSteer handles the agent showing it read a steer it had handed
+// back (Pi may report QueueStarted after its Discarded): the later word
+// counts. A hand-back still held (settling) is dropped; an entry queued
+// again for it leaves the queue, and the user is told it will not go
+// again. An entry being sent is left to its send.
+func (e *Env) takeLateSteer(ctx context.Context, s *rtSession, id string) {
+	if id == "" {
+		return
+	}
+	e.mu.Lock()
+	if ev, held := s.settling[id]; held {
+		if ev != nil {
+			s.settling[id] = nil // its hand-back is void: nothing was said yet
+		}
+		e.mu.Unlock()
+		return
+	}
+	i := queueIndexLocked(s, id)
+	if i < 0 || !s.queue[i].Steer || id == s.steerInFlight ||
+		(s.queue[i].State != "" && s.queue[i].State != queueStateQueued) {
+		e.mu.Unlock()
+		return
+	}
+	q, _ := takeQueuedLocked(s, id)
+	e.mu.Unlock()
+	e.log.Info("agent took a steer it had handed back; dropping it from the queue", "session", s.id)
+	e.finishDequeue(ctx, s, q)
+	e.notifyQueue(ctx, s, msgQueueSteerTakenLate, false)
+	e.reportSessions(ctx)
 }
 
 // noteHandedBackInFlight records the agent's word on a steer from the queue
@@ -1217,8 +1264,9 @@ func queuePreview(s string) string {
 const (
 	headNotTaken = iota
 	headTaken
-	// headUnsure: the turns were reloaded since the mark (a rewrite made
-	// them fewer) and none matches; the agent may have it.
+	// headUnsure: the turns were reloaded since the mark (fewer now, or
+	// another turn where its last one was) and none that may come after the
+	// mark matches; the agent may have it.
 	headUnsure
 )
 
@@ -1250,11 +1298,23 @@ func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 		return slices.ContainsFunc(probes, t.matchesPrompt)
 	}
 	from := *head.TurnsAtSend
-	if from > len(s.turns) {
+	untagged := func(t recordedTurn) bool { return t.ClientMsgID == "" && matches(t) }
+	switch {
+	case from > len(s.turns):
 		// Fewer turns than at the mark: they were reloaded, and the count
 		// no longer tells the turns after it. Its words decide; with none
 		// to show for it, it may still have reached the agent.
-		if slices.ContainsFunc(s.turns, func(t recordedTurn) bool { return t.ClientMsgID == "" && matches(t) }) {
+		if slices.ContainsFunc(s.turns, untagged) {
+			return head, headTaken
+		}
+		return head, headUnsure
+	case head.LastTurnAtSend != "" && from > 0 && s.turns[from-1].TurnID != head.LastTurnAtSend:
+		// Another turn where its last one was (a reload): the turns from
+		// that place on may be the ones after the mark, the head's among
+		// them; an earlier one with its words is an earlier message. With
+		// none, it may still have reached the agent. (An entry saved
+		// without LastTurnAtSend goes by the count, as it did.)
+		if slices.ContainsFunc(s.turns[from-1:], untagged) {
 			return head, headTaken
 		}
 		return head, headUnsure
@@ -1437,6 +1497,39 @@ func (e *Env) saveSentSteers(s *rtSession) {
 	st := e.buildDurableStateLocked(s)
 	e.mu.Unlock()
 	e.persistSessionState(s, st)
+}
+
+// splitSentSteers parts the kept steers into those with their words and
+// those kept by id only, as the session record holds them.
+func splitSentSteers(m map[string]sentSteer) (words map[string]sentSteer, ids map[string]time.Time) {
+	for id, v := range m {
+		if v.Text == "" && len(v.Attachments) == 0 {
+			if ids == nil {
+				ids = map[string]time.Time{}
+			}
+			ids[id] = v.At
+			continue
+		}
+		if words == nil {
+			words = map[string]sentSteer{}
+		}
+		words[id] = v
+	}
+	return words, ids
+}
+
+// dropSteerWordsLocked keeps the steers still remembered at a turn end by
+// id only: the turn read them (an agent that says nothing of a steer it
+// read, as ACP's, or Pi's before its QueueStarted) or hands them back with
+// their words. The one being sent now, or settling, keeps them.
+func dropSteerWordsLocked(s *rtSession) {
+	for id, v := range s.sentSteers {
+		if _, held := s.settling[id]; held || id == s.steerInFlight || (v.Text == "" && len(v.Attachments) == 0) {
+			continue
+		}
+		s.sentSteers[id] = sentSteer{At: v.At}
+		s.urgentPersist = true
+	}
 }
 
 // steerSize is what a kept steer weighs against maxSentSteerBytes: its

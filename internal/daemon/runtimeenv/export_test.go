@@ -33,6 +33,7 @@ func UserTextsForTest() map[string]string {
 		"cancel_not_allowed":         msgCancelNotAllowed,
 		"cancel_use_buttons":         msgCancelUseButtons,
 		"history_reload_failed":      msgHistoryReloadFailed,
+		"history_reload_partial":     msgHistoryReloadPartial,
 		"history_import_partial":     msgHistoryImportPartial,
 		"history_reload_interrupted": msgHistoryReloadInterrupted,
 		"history_reload_timed_out":   msgHistoryReloadTimedOut,
@@ -48,6 +49,7 @@ func UserTextsForTest() map[string]string {
 		"queue_steer_queued":         msgQueueSteerQueued,
 		"queue_steer_missed":         msgQueueSteerMissed,
 		"queue_steer_dropped":        msgQueueSteerDropped,
+		"queue_steer_taken_late":     msgQueueSteerTakenLate,
 		"queue_steer_cancelled":      msgQueueSteerCancelled + "「整理日志」",
 		"queue_unknown_sent":         msgQueueUnknownSent,
 		"queue_unknown_notice":       msgQueueUnknownNotice,
@@ -103,6 +105,13 @@ func FailTurnLogWritesForTest(fail bool) { testFailTurnLogWrites.Store(fail) }
 // a Cancel on a card of kind with err.
 func CancelRefusalTextForTest(kind runtime.InteractionKind, err error) string {
 	return userMessage(cancelRefusal(nil, kind, err))
+}
+
+// SetReloadBacklogForTest sets how many events a reload holds back.
+func SetReloadBacklogForTest(n int) func() {
+	old := maxReloadBacklog
+	maxReloadBacklog = n
+	return func() { maxReloadBacklog = old }
 }
 
 // SetReloadTimeoutForTest bounds a whole reload after a rewrite.

@@ -293,6 +293,9 @@ type rtSession struct {
 	queueMu         sync.Mutex
 	persistedHolder string
 	persistedSeq    uint64
+	// persistedState is the RunnerState last written (under persistMu): while
+	// a hand-back is held, other record writes keep it (persistSessionStateOpts).
+	persistedState *runtime.RunnerState
 	// Event consumer lifecycle synchronization.
 	loopDone chan struct{}
 }
@@ -1019,6 +1022,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		turns:          turns,
 		legacyTurns:    slices.Clone(rec.Turns),
 		lastCheckpoint: cloneRunnerState(&rec.State),
+		persistedState: cloneRunnerState(&rec.State),
 		queue:          queue,
 
 		nativeHistoryID:   rec.NativeHistoryID,
@@ -1026,12 +1030,12 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		nativeCursorStale: rec.NativeCursorStale,
 		sentSteers:        maps.Clone(rec.SentSteers),
 	}
-	for id, at := range rec.LegacySentSteers {
+	for id, at := range rec.SentSteerIDs {
 		if s.sentSteers == nil {
 			s.sentSteers = map[string]sentSteer{}
 		}
 		if _, ok := s.sentSteers[id]; !ok {
-			s.sentSteers[id] = sentSteer{At: at} // an earlier build kept the id only
+			s.sentSteers[id] = sentSteer{At: at} // kept without its words
 		}
 	}
 	if s.sentSteers != nil {
@@ -2435,6 +2439,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	s.persistMu.Lock()
 	s.persistedHolder = ""
 	s.persistedSeq = 0
+	s.persistedState = nil
 	s.persistMu.Unlock()
 	e.persistSessionState(s, initState)
 
@@ -2991,14 +2996,37 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 	if !caps.Interrupt {
 		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持中断")
 	}
-	e.mu.Lock()
-	if cancel := s.reloadCancel; cancel != nil {
-		// The user stops work: a transcript reload does not hold up the
-		// events of the interrupt.
-		cancel()
+	// A transcript reload under way ends once the interrupt went through
+	// (the user stopped work: the reload does not hold up its events), or
+	// after interruptReloadGrace if the answer is slow; refused quickly
+	// (no turn to stop, say), the reload goes on.
+	type answer struct {
+		res *runtime.InterruptResult
+		err error
 	}
-	e.mu.Unlock()
-	res, err := runner.Interrupt(ctx)
+	answered := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				answered <- answer{err: fmt.Errorf("interrupt panicked: %v", r)}
+			}
+		}()
+		res, err := runner.Interrupt(ctx)
+		answered <- answer{res, err}
+	}()
+	var a answer
+	grace := time.NewTimer(interruptReloadGrace)
+	select {
+	case a = <-answered:
+		grace.Stop()
+		if a.err == nil {
+			e.cancelReload(s)
+		}
+	case <-grace.C:
+		e.cancelReload(s)
+		a = <-answered
+	}
+	res, err := a.res, a.err
 	if err != nil {
 		return mapRuntimeErrorLog(e.log, err)
 	}
@@ -3007,6 +3035,20 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 		go e.recycleSession(context.WithoutCancel(ctx), s)
 	}
 	return nil
+}
+
+// interruptReloadGrace is how long an interrupt's answer may take before a
+// transcript reload under way ends anyway.
+var interruptReloadGrace = 200 * time.Millisecond
+
+// cancelReload ends a transcript reload under way (readReload).
+func (e *Env) cancelReload(s *rtSession) {
+	e.mu.Lock()
+	cancel := s.reloadCancel
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // recycleSession kills an unresponsive runner after an unconfirmed interrupt,
@@ -4125,9 +4167,39 @@ func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTran
 	defer persistTick.Stop()
 
 	evCh := runner.Events()
-	ctx := context.Background()
+	// A reload after a rewrite keeps reading evCh into backlog while it
+	// reads the transcript (readReload), so the adapter never blocks on a
+	// full channel; backlog is handled first, in order.
+	var backlog []runtime.Event
+	ctx := withReloadBacklog(context.Background(), evCh, &backlog)
+	handle := func(ev runtime.Event) {
+		if _, isClosed := ev.(runtime.SessionClosedEvent); !isClosed && !e.isCurrentRunner(s, runner) {
+			// Ignore non-terminal events from a stale/replaced runner.
+			return
+		}
+		if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
+			e.handleCheckpoint(s, dt, cp)
+			return
+		}
+		if closedEv, isClosed := ev.(runtime.SessionClosedEvent); !isClosed || closedEv.Reason != runtime.CloseDetached {
+			e.mu.Lock()
+			if s.runner == runner {
+				s.attachHadActivity = true
+				s.reconnectAttempt = 0
+			}
+			e.mu.Unlock()
+		}
+		e.handleEvent(ctx, s, runner, dt, ev)
+	}
 
 	for {
+		if len(backlog) > 0 {
+			ev := backlog[0]
+			backlog[0] = nil
+			backlog = backlog[1:]
+			handle(ev)
+			continue
+		}
 		select {
 		case ev, ok := <-evCh:
 			if !ok {
@@ -4139,23 +4211,7 @@ func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTran
 				}
 				return
 			}
-			if _, isClosed := ev.(runtime.SessionClosedEvent); !isClosed && !e.isCurrentRunner(s, runner) {
-				// Ignore non-terminal events from a stale/replaced runner.
-				continue
-			}
-			if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
-				e.handleCheckpoint(s, dt, cp)
-				continue
-			}
-			if closedEv, isClosed := ev.(runtime.SessionClosedEvent); !isClosed || closedEv.Reason != runtime.CloseDetached {
-				e.mu.Lock()
-				if s.runner == runner {
-					s.attachHadActivity = true
-					s.reconnectAttempt = 0
-				}
-				e.mu.Unlock()
-			}
-			e.handleEvent(ctx, s, runner, dt, ev)
+			handle(ev)
 
 		case <-persistTick.C:
 			if e.isCurrentRunner(s, runner) {
@@ -4256,7 +4312,9 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 		return
 	}
 	if err := e.persistSessionStateOpts(s, *cp, clearAttempts, clearFaulted); err != nil {
-		e.log.Warn("failed to persist checkpoint state", "session", s.id, "seq", cp.LastSeq, "err", err)
+		if !errors.Is(err, errHeldBack) { // held since the look above: it stays pending
+			e.log.Warn("failed to persist checkpoint state", "session", s.id, "seq", cp.LastSeq, "err", err)
+		}
 		return
 	}
 	now := e.now()
@@ -4281,6 +4339,17 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 
 func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.Event) {
 	now := e.now()
+	switch ev := ev.(type) {
+	case runtime.TurnStartedEvent:
+		// The agent read it: it will not come back.
+		e.takeLateSteer(ctx, s, ev.ClientMsgID)
+		e.forgetSteer(s, ev.ClientMsgID)
+	case runtime.MessageEvent:
+		if ev.Interjection {
+			e.takeLateSteer(ctx, s, ev.ClientMsgID)
+			e.forgetSteer(s, ev.ClientMsgID)
+		}
+	}
 	if e.skipReloadedEvent(s, ev) {
 		// A turn the reload already showed: no items again, but its start
 		// and end still move the session (status, the queue's drain).
@@ -4720,6 +4789,7 @@ func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime
 	s.lastActivityAt = now
 	s.updatedAt = now
 	s.urgentPersist = true
+	dropSteerWordsLocked(s)
 	switch {
 	case e.hasOpenInteractionLocked(s.id):
 		s.hostStatus = pb.HostStatus_HOST_STATUS_BLOCKED
@@ -5503,7 +5573,7 @@ func cloneRunnerState(st *runtime.RunnerState) *runtime.RunnerState {
 }
 
 func (e *Env) persistSessionState(s *rtSession, st runtime.RunnerState) {
-	if err := e.persistSessionStateErr(s, st); err != nil {
+	if err := e.persistSessionStateErr(s, st); err != nil && !errors.Is(err, errHeldBack) {
 		e.log.Warn("failed to persist runtime session state", "session", s.id, "err", err)
 	}
 }
@@ -5511,6 +5581,11 @@ func (e *Env) persistSessionState(s *rtSession, st runtime.RunnerState) {
 func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error {
 	return e.persistSessionStateOpts(s, st, false, false)
 }
+
+// errHeldBack: a hand-back is held, so the record kept an older checkpoint
+// than the one asked for, or the write waits for the next flush. Nothing
+// past what is on disk may be acked.
+var errHeldBack = errors.New("a held hand-back keeps the checkpoint on disk")
 
 func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clearAttempts, clearFaulted bool) error {
 	s.persistMu.Lock()
@@ -5536,6 +5611,23 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 	if st.HolderID != "" && st.HolderID == s.persistedHolder && st.LastSeq < s.persistedSeq {
 		e.mu.Unlock()
 		return nil
+	}
+	heldBack := false
+	if heldHandBackLocked(s) && st.HolderID != "" && st.LastSeq > 0 {
+		// A hand-back waits for its entry's send to settle (finishSettled):
+		// no checkpoint past it reaches disk, so a crash meanwhile replays
+		// it. The record keeps the checkpoint last written; with none for
+		// this holder, the write waits for the next flush.
+		if p := s.persistedState; p != nil && p.HolderID == st.HolderID {
+			heldBack = p.LastSeq < st.LastSeq
+			keep := *cloneRunnerState(p)
+			keep.Options = s.options
+			st = keep
+		} else {
+			s.pendingPersist = true
+			e.mu.Unlock()
+			return errHeldBack
+		}
 	}
 	if st.Ref.NativeID == "" {
 		st.Ref = s.ref
@@ -5590,8 +5682,8 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		NativeHistoryID:     s.nativeHistoryID,
 		NativeCursor:        s.nativeCursor,
 		NativeCursorStale:   s.nativeCursorStale,
-		SentSteers:          maps.Clone(s.sentSteers),
 	}
+	rec.SentSteers, rec.SentSteerIDs = splitSentSteers(s.sentSteers)
 	e.mu.Unlock()
 	if err := saveSessionRecord(e.stateDir, rec); err != nil {
 		return err
@@ -5612,6 +5704,10 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 	if st.HolderID != "" {
 		s.persistedHolder = st.HolderID
 		s.persistedSeq = st.LastSeq
+		s.persistedState = cloneRunnerState(&st)
+	}
+	if heldBack {
+		return errHeldBack
 	}
 	return nil
 }

@@ -198,7 +198,7 @@ func TestRLReloadPartialPageSilentlyTruncates(t *testing.T) {
 	// The transcript now holds t1 and t2 (page 2 has t2), but page 2 failed.
 	r.up.waitFor(t, "reload", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, true)) > 0 })
 	time.Sleep(100 * time.Millisecond)
-	if !slices.Contains(r.notices(), "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用") {
+	if !slices.Contains(r.notices(), "对话已经改写，只重新读到一部分对话记录，这里显示的可能不全；会话可以照常使用") {
 		t.Fatalf("a reload cut short by a failed page told the user nothing; conversation %v", prompts(r.up.snapshot(), sid, false))
 	}
 }

@@ -351,7 +351,8 @@ func TestR5EndSessionOnWedgedRealHolder(t *testing.T) {
 	if took := time.Since(start); took > 3500*time.Millisecond {
 		t.Fatalf("EndSession waited %v for a wedged holder", took)
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	// ~8-11 s on an idle machine; a loaded one (parallel runs) takes longer.
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		ids, _ := r5ReportedIDs(up)
 		if ids != nil && !ids[ref.GetSessionId()] {
@@ -361,7 +362,7 @@ func TestR5EndSessionOnWedgedRealHolder(t *testing.T) {
 			t.Fatalf("ending a wedged holder failed: %v", n)
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("session still there 20 s after EndSession on a wedged holder")
+			t.Fatal("session still there 60 s after EndSession on a wedged holder")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

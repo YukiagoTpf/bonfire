@@ -616,6 +616,9 @@ func TestV4QueueActions(t *testing.T) {
 			t.Fatalf("send now %+v", in)
 		}
 		r.waitQueued("A")
+		// The agent hands it back: it is the user's, so it heads the queue.
+		pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qb", State: string(runtime.QueueDiscarded), Text: "B"})
+		r.waitQueued("B", "A")
 	})
 	t.Run("send_now_without_steer", func(t *testing.T) {
 		r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) { ad.caps.Steer = false })

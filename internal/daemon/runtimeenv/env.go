@@ -5745,6 +5745,7 @@ func (e *Env) reconnectHolder(s *rtSession, holderID string) {
 		s.sendMu.Unlock()
 		if err == nil {
 			e.log.Info("reconnected to surviving holder", "session", s.id, "holder", holderID, "attempt", attemptIdx+1)
+			e.verifyQueueAfterReattach(context.Background(), s)
 			return
 		}
 		e.log.Warn("holder reconnect attempt failed", "session", s.id, "holder", holderID, "attempt", attemptIdx+1, "err", err)

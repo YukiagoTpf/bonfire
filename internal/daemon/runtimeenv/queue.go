@@ -537,11 +537,12 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			}
 			return
 		case errors.Is(err, runtime.ErrSessionClosed):
-			// The agent is going away; its session's end decides the queue.
-			e.log.Info("queue drain: session closed; head stays queued", "session", s.id)
-			if serr := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); serr != nil {
-				e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", serr)
-			}
+			// The transport went away under the write: whether the agent got
+			// it is not known. The head stays "sending", and the reconnect
+			// (or the next start) settles it from the replay
+			// (verifyQueueAfterReattach); if the session ends, so does the
+			// queue.
+			e.log.Info("queue drain: session closed during the send; head stays sending", "session", s.id)
 			return
 		case isAnswerBehindOutput(err):
 			e.log.Warn("queue drain: delivery unknown", "session", s.id, "err", err)
@@ -1133,6 +1134,36 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 			e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 		}
 	}
+}
+
+// verifyQueueAfterReattach runs after a reconnect to a surviving holder:
+// a head left "sending" waits for the replay as on restart; any other
+// pending head is tried once queueVerifyGrace has let the replay in (no
+// TurnEnded may come again: the one that kicked the drain may have been
+// acked before the transport dropped).
+func (e *Env) verifyQueueAfterReattach(ctx context.Context, s *rtSession) {
+	e.reconcileQueueOnStart(ctx, s)
+	e.mu.Lock()
+	wait := queuePendingLocked(s) && !s.queueVerifying && !e.shuttingDown
+	if wait {
+		e.wg.Add(1)
+	}
+	e.mu.Unlock()
+	if !wait {
+		return
+	}
+	grace := queueVerifyGrace
+	go func() {
+		defer e.wg.Done()
+		t := time.NewTimer(grace)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-e.shutdownCh:
+			return
+		}
+		e.kickDrain(s)
+	}()
 }
 
 // finishQueueVerify ends the wait for a replayed turn: a head still marked

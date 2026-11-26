@@ -438,6 +438,9 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			}
 			e.mu.Unlock()
 			e.dequeue(ctx, s, head.ClientMsgID)
+			// The queue changed: an emptied queue no longer holds WORKING
+			// (a Handled message opens no turn whose end would report).
+			e.reportSessions(ctx)
 			if res != nil && res.Disposition == runtime.DispositionHandled {
 				// Handled locally without a turn: the next one may go now.
 				continue

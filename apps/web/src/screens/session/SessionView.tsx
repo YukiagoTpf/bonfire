@@ -46,6 +46,7 @@ export function SessionView({
   showConnection = true,
   teamTab = true,
   compactControls = false,
+  aboveComposer,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
@@ -66,6 +67,8 @@ export function SessionView({
    * 500 px wide (compactControls.ts). Off by default.
    */
   compactControls?: boolean | "auto";
+  /** A line of the layout's own right above the input (layout E: the SuperAgent's 「交给 acme-api Keeper ›」). */
+  aboveComposer?: ReactNode;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -153,6 +156,7 @@ export function SessionView({
       </div>
       <div className="border-t border-border bg-bg">
         <div className="mx-auto max-w-3xl px-4 pt-2 pb-3">
+          {aboveComposer ? <div className="pb-2">{aboveComposer}</div> : null}
           <SessionComposer
             session={session}
             notice={notice}

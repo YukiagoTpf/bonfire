@@ -1025,6 +1025,11 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 	}
 	if s.sentSteers != nil {
 		capSentSteersLocked(s.sentSteers)
+		// A steer whose hand-back reached the queue file before the stop is
+		// done with: only the forgetting did not land.
+		for _, q := range queue {
+			delete(s.sentSteers, q.ClientMsgID)
+		}
 	}
 	rebuildTurnIndexLocked(s)
 	return s

@@ -965,21 +965,6 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	text, atts := ev.Text, ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
-		// Only a steer this RuntimeEnv wrote goes back; anything else is an
-		// item the agent or an extension queued itself.
-		sent, ok := e.takeSentSteer(s, ev.ClientMsgID)
-		if !ok {
-			e.log.Info("agent dropped a queued item that is not a steer it was sent; not resending it",
-				"session", s.id, "state", ev.State, "has_client_msg_id", ev.ClientMsgID != "")
-			return
-		}
-		if e.noteHandedBackInFlight(s, ev) {
-			return
-		}
-		if strings.TrimSpace(text) == "" && len(atts) == 0 {
-			// Handed back without its words: they are the ones it was sent with.
-			text, atts = sent.Text, sent.Attachments
-		}
 	case runtime.QueueCancelled:
 		sent, _ := e.takeSentSteer(s, ev.ClientMsgID)
 		e.noteHandedBackInFlight(s, ev)
@@ -993,19 +978,40 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	default:
 		return
 	}
-	if strings.TrimSpace(text) == "" && len(atts) == 0 {
+	// Only a steer this RuntimeEnv wrote goes back; anything else is an
+	// item the agent or an extension queued itself.
+	sent, ok := e.peekSentSteer(s, ev.ClientMsgID)
+	if !ok {
+		e.log.Info("agent dropped a queued item that is not a steer it was sent; not resending it",
+			"session", s.id, "state", ev.State, "has_client_msg_id", ev.ClientMsgID != "")
 		return
+	}
+	if e.noteHandedBackInFlight(s, ev) {
+		// Still in the queue file: its Send settles it.
+		e.takeSentSteer(s, ev.ClientMsgID)
+		return
+	}
+	if strings.TrimSpace(text) == "" && len(atts) == 0 {
+		// Handed back without its words: they are the ones it was sent with.
+		text, atts = sent.Text, sent.Attachments
 	}
 	e.mu.Lock()
 	gone := s.closed || s.removed || s.ending || e.shuttingDown
 	e.mu.Unlock()
-	if gone {
+	if gone || (strings.TrimSpace(text) == "" && len(atts) == 0) {
+		e.takeSentSteer(s, ev.ClientMsgID)
 		return
 	}
+	// The id is forgotten only once the words are safe in the queue file:
+	// a crash in between leaves the id, and the replayed hand-back queues
+	// it (once: enqueue goes by ClientMsgID, and a start drops the ids of
+	// entries already queued).
 	q := queuedMsg{ClientMsgID: ev.ClientMsgID, Text: text, Attachments: slices.Clone(atts)}
 	if err := e.requeueHandBack(ctx, s, q, msgQueueSteerDropped); err != nil {
-		e.log.Warn("cannot queue a steer the agent did not take", "session", s.id, "err", err)
+		e.log.Warn("cannot queue a steer the agent did not take; keeping it for a replay", "session", s.id, "err", err)
+		return
 	}
+	e.takeSentSteer(s, ev.ClientMsgID)
 }
 
 // noteHandedBackInFlight records the agent's word on a steer from the queue
@@ -1261,6 +1267,17 @@ func (e *Env) forgetSteer(s *rtSession, id string) {
 		s.urgentPersist = true
 	}
 	e.mu.Unlock()
+}
+
+// peekSentSteer is takeSentSteer without forgetting it.
+func (e *Env) peekSentSteer(s *rtSession, id string) (sentSteer, bool) {
+	if id == "" {
+		return sentSteer{}, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	v, ok := s.sentSteers[id]
+	return v, ok
 }
 
 // takeSentSteer reports whether id is a steer this RuntimeEnv wrote, with

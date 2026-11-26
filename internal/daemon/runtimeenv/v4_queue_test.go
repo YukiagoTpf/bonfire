@@ -1682,9 +1682,8 @@ func TestV4SentSteersSurviveARestart(t *testing.T) {
 	// withdrawn, so a replayed hand-back would show up as a new entry.
 	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qt", State: string(runtime.QueueDiscarded), Text: "T"})
 	r.waitQueued("T")
-	if got := r.savedSentSteers(); !slices.Equal(got, []string{"qs"}) {
-		t.Fatalf("record sent_steers after the hand-back: %v", got)
-	}
+	// Forgotten once queued (after the queue file).
+	r.waitUntil("qt forgotten in the record", func() bool { return slices.Equal(r.savedSentSteers(), []string{"qs"}) })
 	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, MessageId: "qt"}); err != nil {
 		t.Fatal(err)
 	}

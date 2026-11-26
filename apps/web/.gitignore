@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-preview/
+*.tsbuildinfo
+# lint/rules.test.ts writes its broken samples here, then deletes them.
+lint/probe-*/
+# The gallery scan's output (e2e/scan.spec.ts), and its screenshot baselines,
+# which stay on the coordinator's Mac (e2e/baselines.ts).
+e2e/results/
+e2e/report/
+e2e/baselines/

@@ -90,8 +90,11 @@ message Error {
 | 740–749 | 实时活动登记：现在只有 `RegisterLiveActivity` 740 |
 | 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
 | 780–799 | agent 的动作：现在只有停掉后台任务 `StopBackgroundTask` 780 |
+| 800–849 | 无界面运行时（能力 `runtime`）：`ForkSession` 800（应答 `SessionSummary` 241）、`ListImportableSessions` 802、`ImportableSessionList` 803、`SideQuestion` 804、`SideQuestionReply` 805、`ReleaseSession` 806（应答 `Ok` 110） |
+| 850–899 | 预留：项目、任务与账本 |
+| 900–949 | 预留：信箱与队伍 v2 |
 
-消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`SessionSummary.turn_started_at_ms` 70、`AgentInfo.actions` 90、`Env.board` 30。
+消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`SessionSummary.turn_started_at_ms` 70、`AgentInfo.actions` 90、`AgentInfo.caps` 91、`Env.board` 30。
 
 ### 2.3 兼容规则
 
@@ -122,6 +125,7 @@ message Error {
 | `briefs` | hub | 简报和首页：会话摘要带 `brief`、`attention`，轮次带 `digest`；接 `SetSessionMuted`、`ArchiveSession`、`GetAttentionRules`、`AttentionRules`（第 5.7 节） |
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
+| `runtime` | daemon、hub、客户端 | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -359,13 +363,15 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `latest_build`、`latest_at_ms` | `Machine` | hub 上这台电脑那个平台最新的 bonfire build 和发布时间，没有是 0。`firelink release` 从别的进程加，hub 每 30 秒重读一次 |
 | `updates_itself` | `Machine` | daemon 会自己更新（开着自动更新、跑的是装好的程序），能接 `UpdateMachine`（第 9.5 节） |
 | `account_id` | 会话摘要 | 这个会话正在用哪个账号（`Account.id`），只有网关会说 |
+| `busy_default`、`sleeping` | 会话摘要 | 无界面运行时用：`busy_default` 统一为 `after_turn`（由 daemon 运行时维护本地队列，支持 `steer` 的 agent 另可中途补充或「立即发送」）；`sleeping` 为真表示空闲已释放进程，下次发话自动恢复（仅 `AgentCaps.idle_release` 为真时启用；无法可靠判断定时/后台任务的适配器声明为假） |
+| `sandbox_mode`、`mcp_servers`、`compacting`、`status_uncertain` | 会话摘要、`SessionMeta` | 独立于审批模式的沙箱轴（Codex）、会话里各 MCP 服务器的连接状态（`McpServerStatus`）、是否正在压缩上下文、静默看门狗触发后的不确定态。`SessionMeta` 里用 `has_compacting` / `has_status_uncertain` 区分未报与置假 |
 
 怎么传：
 
 - daemon 读对话记录时顺手记下这些行说了什么，作为 `SessionMeta` 放进同一个 `ItemsReport`（第 11.2 节）。只填这批行里提到的，后面的覆盖前面的；`cost_usd` 是这批行的花费，hub 累加。
 - daemon 重启后从 hub 的游标接着读，前面的设置没看到：第一次读时往回扫最多 2 MB，补上设置（花费不补，已经加过了）。这时 `ItemsReport` 可以没有条目，只带 `SessionMeta`。
 - 对话记录被改写时，hub 把 `compactions`、`cost_usd` 清零，重新数。
-- 压缩的通知条目和它所在的步骤带 `Compaction`：手动还是自动、压缩前后的 token 数、耗时（Claude 都有；Pi 只有压缩前的数；Codex 都没有）。
+- 压缩的通知条目和它所在的步骤带 `Compaction`：手动还是自动、压缩前后的 token 数、耗时，失败时带 `error`（Claude 都有；Pi 只有压缩前的数；Codex 都没有）。
 - Claude 的 `/effort`、`/model` 会在对话记录里写一句「Set effort level to …」「Set model to …」，daemon 也读成设置。
 
 账号和额度：
@@ -663,12 +669,15 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `source` | 在 agent 对话记录里的位置，排查问题用 |
 | `image` | `kind` 是 `image` 时：类型、大小、尺寸、`blob_id`。daemon 读得到图的内容时才有 `blob_id`，用 `GET /v1/blobs/{id}` 取（第 3.4 节） |
 | `attachments` | 用户的话带的文件（第 8.1 节）：`blob_id`、文件名、类型、大小。agent 收到的是路径和一段说明，daemon 认出来以后把说明从 `text` 里去掉。工具结果上则是 agent 用 `bonfire share` 发给手机的文件（`features.md` 第 4.4 节） |
+| `parent_tool_use_id`、`child_session_id` | 子 agent 产出的条目归属：启动它的上级工具调用 id，以及子 agent 自己的会话/线程 id（agent 暴露时） |
+| `raw_type`、`raw_json` | 无界面运行时透传未识别事件时的原始事件类型与 JSON 负载（`notice_kind` 同时填 `raw:<type>`，老客户端原样显示） |
+| `client_msg_id` | 回显发消息时的 `SendMessage.client_msg_id`，方便客户端去重 |
 
 `Turn` 的主要字段：
 
 | 字段 | 说明 |
 | --- | --- |
-| `turn_id`、`rev` | `rev` 每次更新都变 |
+| `turn_id`、`rev` | `rev` 每次更新都变。无界面运行时中在线 `turn_id` 只要求会话内跨进程唯一，不要求与原生历史重读 id 一致；原生锚点可在开轮时或轮结束时晚绑定，外部终端续写若无稳定锚点则触发 `rewritten: true` 整段重取 |
 | `prompt` | 用户的那句话 |
 | `answer` | 最后一段回答文字（全文） |
 | `steps` | 按顺序的每一步：一段话一步；连续的工具调用合成一步，连续的思考也是。每步带种类、数量、条目范围、开始和结束时间（从上一步结束算起）。文字步骤带这段话（`text`，截到 4 KB，截过的话 `text_full_size` 是全文字节数，全文在条目里）；工具步骤带按种类的计数（`tools`）；提示步骤（`notice`）的 `label` 是 `notice_kind`，`text` 同样截到 4 KB，压缩的带 `compaction`，模型报错的带 `api_error`（第 6.8 节） |
@@ -735,7 +744,7 @@ agent 正在写、还没写进对话记录的那段话（三家都是一段写�
 
 比屏幕还长的一段，开头已经滚出屏幕：剩下的部分接在上一次读到的后面。
 
-- `LiveTail{session, turn_id, text, ts_ms, suggestion}`，每次推整段，后一份覆盖前一份。`turn_id` 是正在跑的那一轮。
+- `LiveTail{session, turn_id, text, ts_ms, suggestion, thinking, tool_use_id, tool_output}`，每次推整段，后一份覆盖前一份。`turn_id` 是正在跑的那一轮；无界面运行时可同时带流式思考（`thinking`）与运行中工具输出（`tool_use_id`、`tool_output`），老客户端自动忽略。
 - 最多 8 KB，太长只留结尾（正在写的是结尾）。
 - daemon 只在有人订阅了这个会话时读屏；agent 正在工作时才产生这份数据。
 - agent 停下来等人时，同一份 `LiveTail` 带上 `suggestion`：Claude 在空输入框里给出的灰色建议（下一句可以发什么），App 显示在输入框上方，点了直接发。新会话里「Try "…"」那种示例不算；输入框里有字、有对话框时没有。建议变了、没了都推一次，`text` 是空的。hub 把建议截到 500 字。
@@ -788,7 +797,7 @@ agent 干活时发的消息（不管从电脑上还是 App 里）先进 agent �
   - `popAll`：电脑上在空输入框里按上键，排队的全部拉回输入框，每条一个记录。daemon 也报成 `queue_take`。
   - 定时唤醒（`/loop`、`ScheduleWakeup`）：唤醒的提示先 `enqueue`、马上 `dequeue`，再记一条 `system` `scheduled_task_fire` 和一条 `isMeta` 的用户消息（`turnOrigin: scheduled`，内容就是提示）。daemon 把这条用户消息报成 `queue_take` 和一条开始新一轮的 `notice`（`notice_kind: wakeup`，`text` 是提示）。两端把它显示成一行「定时唤醒」加提示，不当成用户的气泡。
 
-**立即发送、撤回**（Claude 2026-11-02，Codex、Pi 2026-11-03）：`QueueAction{session, action, index, text}`，应答 `QueueActionResult{text}`。hub 和这个会话的 `SendMessage` 用同一把锁，一个一个转给 daemon。Claude 这样做：
+**立即发送、撤回、清空**（Claude 2026-11-02，Codex、Pi 2026-11-03；无界面运行时新增 `message_id` 与 `QUEUE_ACTION_KIND_CLEAR`）：`QueueAction{session, action, index, text, message_id}`，应答 `QueueActionResult{text, texts[]}`。`QUEUE_ACTION_KIND_CLEAR` 一次清空全部排队消息并在 `texts` 按序返回；`message_id` 供无界面运行时按原生 id 精确撤回单条。hub 和这个会话的 `SendMessage` 用同一把锁，一个一个转给 daemon。Claude 这样做：
 
 | `action` | daemon 做什么 |
 | --- | --- |
@@ -805,6 +814,16 @@ Codex、Pi（0.166、1.4 实测）：
 
 - Codex、Pi 的「排队中」是 App 自己显示的（发出后、还没出现在哪一轮里）。撤回时 `index` 是它在 App 自己那几条里的位置，`text` 是发出的原文。
 - 哪些能用，daemon 在 `AgentInfo.actions` 里说（第 11.1 节），App 按它显示菜单：`queue.send_now`、`queue.withdraw`。老的 daemon 不报，App 当作只有 Claude 能用这两项。
+- **无界面运行时，`queue_add`/`queue_take` 怎么报**（老 App 照旧显示）：
+  - 条目的 `client_msg_id` 是这条排队消息的 id，新 App 撤回、立即发送时填进 `QueueAction.message_id`；老 App 照旧按 `index` 和 `text` 撤回。
+  - 队里还有要发的消息时，会话报 `WORKING`：hub 在 `idle`、`done` 时清空 `queued`，这样不会提前清掉。
+  - 队头发送失败时会话回到 `done`，daemon 随后把整个队列重报一遍（每条先 `queue_take` 再 `queue_add`），对话里另有一条提示。
+  - 没声明 `runtime` 能力的老 App 会把发给忙着的 Codex、Pi 的话自己显示成「排队中」（见上）。hub 发给它的 `SessionSummary` 里，无界面运行时下 Claude 以外的会话在 `working` 时不带 `queued`、`team_queued`，免得一条显示两次；不在 `working` 时（比如队头发送失败、等用户处理）照常带，好让用户撤回或立即发送；Claude 的照旧带。声明了 `runtime` 的 App 看到全部。
+    - 这样做已知的现象（老 App 不改，先这样）：
+      - 会话忙时，只有发消息的那台设备看得到「排队中」（App 自己记的）；别的老设备看不到这条排队。
+      - App 自己记的那条，等哪一轮的开头出现这句话时消失；在别的设备上撤回、清空的，这台设备上要等会话不忙了才消失。
+      - 会话停下、队列还在（比如队头失败）时，App 自己记的「排队中」已经消失，改由 hub 下发的 `queued` 显示；会话再忙起来，又换回 App 自己记的。
+- **无界面运行时（`runtime` 能力）**：`after_turn` 排队统一由 daemon 运行时本地落盘维护（不再交给各 agent 原生队列），对所有 agent 均开放 `queue_after_turn`、`withdraw_queued`、`clear_queue` 且默认忙时投递为 `after_turn`；当前轮结束（`TurnEndedEvent`）后按顺序发 `now_if_idle`，若 agent 在两轮之间自主启动了唤醒轮则先等其结束再发下一条。`QUEUE_ACTION_KIND_WITHDRAW` 与 `QUEUE_ACTION_KIND_CLEAR` 均为 daemon 本地操作；`QUEUE_ACTION_KIND_SEND_NOW` 将排队消息转为 `steer` 发出（`AgentCaps.steer` 为假时该项不可用）。适配器的队列事件仅跟踪中途 `steer` 的生命周期。
 
 ### 6.6 回到之前某一句
 
@@ -816,7 +835,7 @@ Claude 的对话记录是一棵树：每条记录写着父记录（`parentUuid`�
 | hub | 每一轮记下它从对话记录哪里开始（`Turn.source_from`）。收到 `branch`，把开始位置落在那一段里的轮标成 `abandoned`（本次报告里的和存着的都看），推 `TurnUpdate`。被撤掉的轮的回答不算「最后一句」 |
 | 客户端 | 不显示 `abandoned` 的轮，看图时也不翻它们的图 |
 
-**从这里重来**（Claude 2026-11-02，Codex、Pi 2026-11-03）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」（Codex、Pi 只有「从这里重来」一项）。`Rewind{session, prompt, skip, restore_code, turn_id}`，应答 `Rewound{code_restored}`。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒；成功后马上把 `turn_id` 那一轮和之后的标成 `abandoned`，不等 Claude 写下一条记录。
+**从这里重来**（Claude 2026-11-02，Codex、Pi 2026-11-03）：长按自己说的话 →「从这里重来」→「回退对话和代码」或「只回退对话」（Codex、Pi 只有「从这里重来」一项）。`Rewind{session, prompt, skip, restore_code, turn_id, target_seq, anchor, dry_run}`，应答 `Rewound{code_restored, continued_by, files_changed[], insertions, deletions}`（无界面运行时只按原生锚点 `anchor`（或本身即锚点的 `turn_id`）精确回退，`dry_run` 只预览不改盘，换新会话 id 时填 `continued_by`；老客户端发来的 `prompt+skip` 由 daemon 运行时按「`turn_id -> 锚点`」表翻译，查不到锚点直接回 `not_found`，适配器绝不靠提示词猜）。hub 和这个会话的 `SendMessage` 用同一把锁，最多等 90 秒；成功后马上把 `turn_id` 那一轮和之后的标成 `abandoned`，不等 Claude 写下一条记录。
 
 1. 和发消息一样先查：agent 空闲、没有对话框、输入框是空的，否则拒绝（`busy`、`dialog_open`、`input_draft`）。
 2. 打 `/rewind`，出来一列说过的话，最新的在下面，选中的是最底下的「(current)」。
@@ -846,7 +865,7 @@ Pi（1.4 实测）：
 
 ### 6.7 后台任务
 
-agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor），会话摘要里列在 `background`：最近 20 个，先丢已经结束的。
+agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流、Monitor），会话摘要里列在 `background`：最近 20 个，先丢已经结束的。每项 `BackgroundTask` 除 `tool_use_id`、`kind`、`description`、`state`、`summary` 外，无界面运行时还填 `task_id`（原生任务 id）、`workflow_progress[]`（工作流各阶段 `WorkflowStep{id, name, status, detail}`）和 `child_session_id`（子 agent 会话 id）。
 
 | 谁 | 做什么 |
 | --- | --- |
@@ -896,8 +915,8 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 | --- | --- |
 | `id` | 由 daemon 确定性地生成：同一件事重报多次，id 也相同 |
 | `session` | `SessionRef` |
-| `content` | 种类，是个 `oneof`：`question`（提问）、`plan`（计划审批）、`permission`（权限）、`dialog`（读屏解析出来的终端对话框）。下文说的「`kind`」就是它 |
-| `via` | `hook`、`screen` 或 `transcript`（等在对话记录里的提问，第 7.3 节）；枚举里还有 `extension`，现在没有谁报。客户端不按它分支；hub 按它分：只有 `hook` 的卡片会在没人能答时交回终端（第 11.3 节）、被「回到电脑」交回（第 9.4 节） |
+| `content` | 种类，是个 `oneof`：`question`（提问）、`plan`（计划审批）、`permission`（权限）、`dialog`（终端或扩展对话框）、`form`（通用 JSON Schema 表单，`FormRequest`，能力 `runtime`）。下文说的「`kind`」就是它 |
+| `via` | `hook`、`screen`、`transcript`（等在对话记录里的提问，第 7.3 节）或 `runtime`（无界面运行时协议交互）；枚举里还有 `extension`，现在没有谁报。客户端不按它分支；hub 按它分：只有 `hook` 的卡片会在没人能答时交回终端（第 11.3 节）、被「回到电脑」交回（第 9.4 节），`runtime` 无终端可交回、永不自动 `hand_back` |
 | `state` | `pending`、`resolved`、`expired`、`cancelled`、`handed_back`（交回终端了） |
 | `created_at_ms`、`expires_at_ms` | |
 | `title` | 一行摘要，列表和通知用 |
@@ -910,10 +929,11 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 
 | `kind` | 内容 |
 | --- | --- |
-| `question` | `questions[]`，每题有 `header`、`question`、`multi_select`、`options[]`（`label`、`description`、`preview`）。`preview` 是选了它是什么样子，agent 自己画的等宽文字（比如 ASCII 线框图），按原样显示、不折行；没有是空的（2026-11-03） |
-| `plan` | `plan_markdown` |
-| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`；`note` 写明放行什么，卡片原样显示；`agent_label` 是 agent 自己的说法。agent 不说时为空，比如 Claude 的「本会话」） |
-| `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`：空，或者 `type_something`，选了要打字）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示） |
+| `question` | `questions[]`，每题有 `id`（agent 按 id 键回答时填）、`header`、`question`、`multi_select`、`allow_custom`、`is_secret`（敏感输入，遮蔽且不记日志）、`options[]`（`value`、`label`、`description`、`preview`）。`preview` 是选了它是什么样子，agent 自己画的等宽文字（比如 ASCII 线框图），按原样显示、不折行；没有是空的（2026-11-03） |
+| `plan` | `plan_markdown`；无界面运行时还带 `plan_file_path`、`allow_mode_switch`（批准时是否可切换权限模式）和 `allowed_modes[]` |
+| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`、`note`、`agent_label`、`option_id`）。无界面运行时同时带 agent 原样给出的动态选项列表 `options[]`（`PermissionOption{id, label, kind, scope_note, destructive}`）与 `allow_reject_message`；老字段 `scopes`/`grants` 仍填供旧端兼容 |
+| `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`：空，或者 `type_something`，选了要打字）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示）；无界面扩展弹窗另带 `dialog_kind`（`select`/`confirm`/`input`/`editor`）、`prefill`、`placeholder` |
+| `form` | `FormRequest{title, message, schema_json}`：agent 通过协议发起的通用 JSON Schema 表单（能力 `runtime`） |
 
 ### 7.2 回答
 
@@ -921,11 +941,21 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 
 | 种类 | 内容 |
 | --- | --- |
-| `answers` | 每题一个 `Answer`，按 `question`（问题原文）对上：选中的 label（`selected`，多选可以选多个），和自己填的文字（`text`，可以和选项一起给） |
-| `plan` | `approve`；批准时带 `mode`（自动执行 / 自动接受编辑 / 逐个确认；还有跳过所有权限确认，只在 agent 启动时就跳过了权限确认才管用）；打回时带 `feedback` |
-| `permission` | `allow`；`scope`（`once` / `session` / `always`：`always` 是以后的会话也算，agent 记成规则）；拒绝时可以带 `message`（理由） |
-| `dialog` | `option_key`；选的是输入框时带 `text`；还有当时看到的 `rev` |
-| `hand_back` | 交回电脑上的终端处理 |
+| `answers` | 每题一个 `Answer`，按 `question_id` 或 `question`（问题原文）对上：选中的 `value`/label（`selected`，多选可以选多个），和自己填的文字（`text`，可以和选项一起给） |
+| `plan` | `approve` 与三态 `action`（`approve`/`revise`/`abandon`，空时退回读 `approve`）；批准且允许切换模式时带 `mode`；打回时带 `feedback` |
+| `permission` | `option_id`（新客户端直接回传选中的 `PermissionOption.id`）；老客户端填 `allow` + `scope`（`once`/`session`/`always`）；允许附言时可带 `message` |
+| `dialog` | `option_key`、`text`、`rev`；扩展弹窗另支持 `confirmed`/`has_confirmed`（确认框）与 `cancelled`（显式取消） |
+| `form` | `FormDecision{action, content_json}`：`action` 为 `accept`/`decline`/`cancel`，`accept` 时 `content_json` 为表单字段值的 JSON 对象 |
+| `hand_back` | 交回电脑上的终端处理（`via == runtime` 的无界面交互不支持，回 `unsupported`） |
+
+`resolution.cancel`（无界面运行时用，和上面几种并列，可以单独发）：用户关掉卡片、不回答。哪类卡片能关掉由适配器决定，daemon 按适配器的答复回：
+
+- 提问、对话框：daemon 交给 agent 自己的取消。
+- agent 没有取消：回 `unsupported`「这个 agent 不能直接关掉提问，请选一个回答」。
+- 权限卡片：agent 有原生「取消」的（ACP）照常关掉；没有的回 `invalid`「这类卡片不能关掉，请允许或拒绝」。
+- 表单、计划用自己的 `cancel`/`abandon`，带 `cancel` 回 `invalid`「这类卡片不能直接关掉，请用卡片上的按钮回复」。
+- `cancel` 不能和回答一起发：回 `invalid`「关掉卡片时不能同时回答」，什么都不交给 agent。
+- 空回答（`answers` 里没选也没填）不算关掉：Claude 照旧当成拒绝回答。两端 App 现在不会发空回答：提交要每题都选了或填了字，关掉卡片只收起界面，什么都不发。
 
 结果：
 
@@ -1046,7 +1076,9 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 
 ### 8.1 发消息
 
-请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft}`。
+请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery}`。
+
+- `delivery`（无界面运行时用）：指定干活时的投递方式——`now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话，需 `AgentCaps.steer`）、`after_turn`（进 daemon 本地队列，等本轮结束后开新轮）。忙时留空（含老客户端）对所有 agent 统一默认按 `after_turn` 处理；空闲时留空或 `now_if_idle` 立即开新轮。
 
 - `attachments`：先用 `POST /v1/uploads` 传上去的文件（第 3.4 节），传完它们就已经在那台机器上了。有附件时 `text` 可以为空。daemon 怎么交给 agent 见 `features.md` 第 4.2 节。文件不在机器上（比如过了 7 天被清掉）回 `not_found`，什么都不打。
 - `images[]`（字节直接放在消息里）不再用，daemon 回 `unsupported`。
@@ -1109,18 +1141,18 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
 
 | 请求 | 应答 | 说明 |
 | --- | --- | --- |
-| `SetSessionOptions{session, effort, model, permission_mode}` | `Ok` | 只改这个会话，填了哪个改哪个。`model` 是 `ListModels` 给的名字；`permission_mode` 用 agent 自己的叫法（和会话摘要里的一样） |
+| `SetSessionOptions{session, effort, model, permission_mode, sandbox_mode}` | `Ok` | 只改这个会话，填了哪个改哪个。`model` 是 `ListModels` 给的名字；`permission_mode`、`sandbox_mode` 用 agent 自己的叫法（和会话摘要里的一样；`sandbox_mode` 给区分审批与沙箱双轴的 agent，如 Codex） |
 | `ListFiles{session, query}` | `FileList{paths[]}` | 输入框里「@」的文件补全（`ui-polish.md` U7）：会话目录里路径含有 `query` 的文件，相对会话目录，最匹配的在前，最多 30 个 |
 | `ListChanges{session}` | `ChangeList{note, files[], more}` | 「改动」页（`features.md` 第 3.6 节）：会话目录和上次提交比改了什么，加上 git 还没跟踪的新文件。每个文件：路径（相对仓库根）、状态（`modified`、`added`、`deleted`、`renamed`、`untracked`）、增删行数、`diff`（格式同 `Item.diff`）、是不是二进制。最多 100 个文件，diff 合计 1 MB，新文件 64 KB 以内才整个显示。不是 git 仓库、没装 git 时只有 `note` |
 | `ListCommands{session}` | `CommandList{commands[]}` | 命令面板要列的斜杠命令（`features.md` 第 3.7 节）：名字（不带斜杠）、一句说明、种类（`builtin`、`custom`、`skill`）。daemon 每次现读文件，最多 200 个 |
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的。Claude 的选择器会翻到底读全。Claude 启动时没开网关发现的，后面再列网关上它看不到的模型，带 `relaunch`：要结束会话、带 `--model` 恢复才能换（App 用 `EndSession{close_pane}` 加 `StartSession{resume_agent_session_id, model, permission_mode}`） |
 | `ListLaunchers{machine_id, env_id}` | `LauncherList{launchers[], takes_files}` | 那台电脑配好的启动配置（名字、agent、说明），新建会话时选（`deploy.md` 第 2.4 节）。只列这台 daemon 认得那种 agent 的。`takes_files`：首条消息能带文件（`StartSession{attachments}`，2026-11-04 起的 daemon）；旧 daemon 不认这个字段、会把文件丢掉，App 看到 false 就不显示欢迎页的「+」 |
-| `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个带它支持的强度 `efforts`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库 |
+| `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个 `ModelOption` 带它支持的强度 `efforts`、是否支持图片 `supports_image` 与上下文窗口 `context_window`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库 |
 | `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
 | `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
@@ -1148,6 +1180,17 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、Monitor）
   - `edited_at_ms`：这台设备上最后一次改的时间，用它自己的钟。
   - `text` 为空：发出去了，或者删光了。最长 64 KB，超了回 `invalid`。
 - hub 把它放进会话摘要的 `draft`（`text`、`edited_at_ms`、`device_id`、`device_name`），随 `fleet` 推给所有端，写进库里，重启不丢。daemon 报的会话列表不动它。
+
+### 8.5 无界面运行时操作（能力 `runtime`，800–849 号段）
+
+仅在对方声明 `runtime` 能力后发送；不支持某项能力的适配器由 daemon 直接回 `unsupported`。
+
+| 信封号 | 请求 | 应答 | 说明 |
+| --- | --- | --- | --- |
+| 800 | `ForkSession{session, turn_id, anchor}` | `SessionSummary`（241） | 从当前位置或指定轮（只认原生锚点 `anchor` 或作为锚点的 `turn_id`，查不到回 `not_found`）分叉出新会话 |
+| 802 / 803 | `ListImportableSessions{machine_id, env_id, agent, cwd, limit}` | `ImportableSessionList{sessions[]}` | 列出电脑上 agent 原生存储里已有会话供导入（每项 `ImportableSession{agent, native_id, title, cwd, updated_at_ms, model}`） |
+| 804 / 805 | `SideQuestion{session, question, history[]}` | `SideQuestionReply{answer, synthetic}` | 旁路提问（如 `/btw`，仅 `AgentCaps.side_question` 为真时开放），不污染主对话 |
+| 806 | `ReleaseSession{session}` | `Ok`（110） | 显式释放空闲会话的底层进程（保持 `IDLE` 且 `sleeping: true`，需 `AgentCaps.idle_release` 为真），方便在终端接手不撞锁 |
 - **最后改的算数**：`edited_at_ms` 不比 hub 上的新，hub 不理。所以清空以后，空草稿连同时间留着，别的设备上更早的旧字不会再冒出来。hub 上还没有草稿时，空的直接不理。
 - App 的做法：
   - 打字停 1 秒再发；发出去、删光时马上发；
@@ -1233,6 +1276,7 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
   - 有：`build` 是要换的 build，daemon 接着在后台下载、核对、替换、重启，和定时检查一样；
   - 没有：`build` 为 0，`message` 写「up to date (build N)」。
 - 只有声明了 `update` 能力的 daemon 接这个请求（开着自动更新、跑的是装好的程序）。没声明的回 `unsupported`：`auto_update = false` 的电脑只能在电脑上 `bonfire update`，hub 叫不动。
+- 无界面运行时下，daemon 自动更新与主动重启前先等待所有会话都没有正在运行的轮、没有待答卡片、没有还要发的排队消息（后台任务留在 holder 里继续运行，不阻塞更新），最长等待有上限（默认 30 分钟），超时照常重启。`UpdateDaemon` 的应答照旧马上回，等待在后台。在电脑上手动 `bonfire update` 不等。
 - 机器离线回 `env_offline`。
 
 ### 9.6 端口转发
@@ -1330,8 +1374,8 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `daemon_version` | |
 | `daemon_build` | build 号，本地编译的是 0 |
 | `hostname` | 配对时没起名字的话，hub 用它当机器名 |
-| `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节） |
-| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind: herdr`、`host_version`）、`agents[]`（种类、版本，和手机能让它做的事 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
+| `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节）；`runtime`：无界面运行时环境（第 8.5 节） |
+| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，由适配器 `runtime.Caps` 与 daemon 运行时统一提供的 5 项本地排队字段 `queue_after_turn`/`withdraw_queued`/`clear_queue`/`queue_send_now`/`busy_default` 合成）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
 - hub 回 `DaemonWelcome`，里面带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。
@@ -1344,8 +1388,8 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | 事件 | 说明 |
 | --- | --- |
 | `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）、就绪检查的结果（`setup`，第 5.8 节）。`offline` 是 hub 在机器断线时自己标的 |
-| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`history`、任务 emoji（`emoji`，第 5.2 节）、仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）、简报（`digest_brief`、`turn_digest`、`turn_digest_seq`，第 5.7 节）；插件还报 `group`、`subgroup`、`board_column` 和 `forget`（第 11.11 节）。列表一变就推，另外每 10 秒兜底推一次 |
-| `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
+| `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`sleeping`、`busy_default`、`history`、任务 emoji（`emoji`，第 5.2 节）、仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）、简报（`digest_brief`、`turn_digest`、`turn_digest_seq`，第 5.7 节）；插件还报 `group`、`subgroup`、`board_column` 和 `forget`（第 11.11 节）。列表一变就推，另外每 10 秒兜底推一次 |
+| `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）以及结构化待办列表（`todos[]`、`todos_set`）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |
 | `LiveTail` | 同第 6.4 节 |
 | `UsageReport` | 网关报的账号和额度，和打开着的会话各用哪个号（第 5.1 节）。每分钟一次 |
@@ -1366,9 +1410,9 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 不用一个一直挂着的请求来等回答，原因是：挂着的请求在连接断开以后很难接回来。
 
 1. daemon 发现需要人处理的事，推 `InteractionOpened{interaction}`。
-   - 来源可能是 hook，也可能是读屏发现了对话框，或者对话记录里等着回答的提问（Codex 的异步提问，第 7.3 节）。Claude 的提问表单两样都用：题目从对话记录来，表单在不在看屏幕（第 7.4 节）。
-   - 来自 hook 的，如果这时没有任何一端能回答（`architecture.md` 第 8.2 节），hub 立刻回 `hand_back`，不建卡片。
-   - `id` 是确定性的：会话、事件、工具名和 tool_use_id 一起算哈希；hook 拿不到 tool_use_id 时，改用 hook 进程自己的编号。读屏的卡片用会话和屏幕上对话框的 `rev`；Claude 的提问表单用会话和 tool_use_id。
+   - 来源可能是 hook、读屏对话框、对话记录里的异步提问（Codex，第 7.3 节），或无界面运行时协议（`via: runtime`）。Claude 的提问表单两样都用：题目从对话记录来，表单在不在看屏幕（第 7.4 节）。
+   - 来自 hook 的，如果这时没有任何一端能回答（`architecture.md` 第 8.2 节），hub 立刻回 `hand_back`，不建卡片。`via: runtime` 无终端可交回，永不自动 `hand_back`，保持 `pending` 等待客户端上线。
+   - `id` 是确定性的：hook 用会话、事件、工具名和 tool_use_id（或 hook 进程编号）算哈希；读屏卡片用会话和对话框 `rev`；无界面运行时用 `session_id | holder_id | native_key` 算哈希，既保证重报去重，又避免重启新进程后递增请求号撞上旧卡。
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
 3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，或者把回答作为一条消息发给 agent，然后应答 hub。
 4. 结束有三种情况：

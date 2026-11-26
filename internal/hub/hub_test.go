@@ -2,9 +2,13 @@ package hub
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -593,6 +597,341 @@ func TestNobodyToAnswerHandsBack(t *testing.T) {
 	}
 }
 
+func TestRuntimeInteractionDoesNotHandBack(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{
+		SessionId: "claude:rt1", Agent: "claude", HostStatus: pb.HostStatus_HOST_STATUS_BLOCKED,
+	}))
+	waitFor(t, "session", func() bool { return th.fleet.session(th.skey("claude:rt1")) != nil })
+
+	// Headless runtime interactions have no terminal to hand back to: even when
+	// nobody is connected or pushable, they must remain PENDING in fleet.
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id:      "ix_rt_1",
+			Session: &pb.SessionRef{SessionId: "claude:rt1"},
+			Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+			Title:   "Allow bash command?",
+			Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+				ToolName: "Bash",
+				Summary:  "go test ./...",
+				Options: []*pb.PermissionOption{
+					{Id: "allow_once", Label: "Allow once", Kind: "allow_once"},
+					{Id: "deny_once", Label: "Deny", Kind: "deny_once"},
+				},
+			}},
+		},
+	}}})
+	waitFor(t, "runtime card pending", func() bool {
+		ix := th.fleet.ix("ix_rt_1")
+		return ix != nil && ix.State == pb.InteractionState_INTERACTION_STATE_PENDING
+	})
+	select {
+	case r := <-d.resolves:
+		t.Fatalf("runtime interaction was unexpectedly resolved/handed back: %v", r)
+	default:
+	}
+
+	// Explicit HandBack against a runtime card is rejected with unsupported
+	// and a plain Chinese message shown verbatim by older apps, leaving the card PENDING.
+	err := th.resolve(&Device{ID: "d1", Name: "phone"}, &pb.ResolveInteraction{
+		InteractionId: "ix_rt_1",
+		Resolution:    &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}},
+	})
+	if protocol.CodeOf(err) != protocol.CodeUnsupported || !strings.Contains(err.Error(), "这个问题要在新版 App 里回答") {
+		t.Fatalf("HandBack on runtime card err = %v, want unsupported with Chinese message", err)
+	}
+	if ix := th.fleet.ix("ix_rt_1"); ix == nil || ix.State != pb.InteractionState_INTERACTION_STATE_PENDING {
+		t.Fatalf("runtime card state changed after rejected HandBack: %v", ix)
+	}
+}
+
+func TestRuntimeCapabilityGating(t *testing.T) {
+	th := newTestHub(t)
+
+	// Connect a legacy daemon (without CapRuntime).
+	dLegacy := th.connect(t)
+	dLegacy.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+		t.Errorf("legacy daemon without CapRuntime received runtime request: %T", req.Body)
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "should not be called")
+	}
+	dLegacy.send(t, sessionsReport(&pb.DaemonSession{
+		SessionId: "claude:s1", Agent: "claude", HostStatus: pb.HostStatus_HOST_STATUS_IDLE,
+	}))
+	waitFor(t, "session", func() bool { return th.fleet.session(th.skey("claude:s1")) != nil })
+
+	// Connect a legacy client (no CapRuntime) and a runtime-capable client.
+	cLegacy, wLegacy := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)
+	if !protocol.HasCap(wLegacy.GetCapabilities(), protocol.CapRuntime) {
+		t.Fatalf("Welcome missing CapRuntime: %v", wLegacy.GetCapabilities())
+	}
+	cRuntime, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, func(h *pb.ClientHello) {
+		h.Capabilities = []string{protocol.CapRuntime}
+	})
+
+	ref := &pb.SessionRef{MachineId: th.dev.ID, EnvId: "native", SessionId: "claude:s1"}
+	runtimeReqs := []*pb.Envelope{
+		{Body: &pb.Envelope_ForkSession{ForkSession: &pb.ForkSession{Session: ref}}},
+		{Body: &pb.Envelope_ListImportableSessions{ListImportableSessions: &pb.ListImportableSessions{MachineId: th.dev.ID, EnvId: "native"}}},
+		{Body: &pb.Envelope_SideQuestion{SideQuestion: &pb.SideQuestion{Session: ref, Question: "hi?"}}},
+		{Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}}},
+	}
+
+	// 1. Legacy client cannot call 800-range requests.
+	for _, req := range runtimeReqs {
+		if _, err := cLegacy.call(t, req); protocol.CodeOf(err) != protocol.CodeUnsupported {
+			t.Errorf("legacy client %T err = %v, want unsupported", req.Body, err)
+		}
+	}
+
+	// 2. Runtime client targeting daemon without CapRuntime gets unsupported (daemon not called).
+	for _, req := range runtimeReqs {
+		if _, err := cRuntime.call(t, req); protocol.CodeOf(err) != protocol.CodeUnsupported {
+			t.Errorf("runtime client -> legacy daemon %T err = %v, want unsupported", req.Body, err)
+		}
+	}
+
+	// 3. Reconnect daemon WITH CapRuntime and verify all 4 requests succeed.
+	dLegacy.disconnect()
+	dRt := th.connectWith(t, func(h *pb.DaemonHello) {
+		h.Capabilities = append(h.Capabilities, protocol.CapRuntime)
+	})
+	if !protocol.HasCap(dRt.welcome.GetCapabilities(), protocol.CapRuntime) {
+		t.Fatalf("DaemonWelcome missing CapRuntime: %v", dRt.welcome.GetCapabilities())
+	}
+	dRt.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+		switch req.Body.(type) {
+		case *pb.Envelope_ForkSession:
+			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
+				Ref: &pb.SessionRef{EnvId: "native", SessionId: "claude:s2"},
+			}}}, nil
+		case *pb.Envelope_ListImportableSessions:
+			return &pb.Envelope{Body: &pb.Envelope_ImportableSessionList{ImportableSessionList: &pb.ImportableSessionList{
+				Sessions: []*pb.ImportableSession{{Agent: "claude", NativeId: "old-1"}},
+			}}}, nil
+		case *pb.Envelope_SideQuestion:
+			return &pb.Envelope{Body: &pb.Envelope_SideQuestionReply{SideQuestionReply: &pb.SideQuestionReply{Answer: "42"}}}, nil
+		case *pb.Envelope_ReleaseSession:
+			return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
+		}
+		return nil, nil
+	}
+
+	if rep, err := cRuntime.call(t, runtimeReqs[0]); err != nil || rep.GetSessionSummary().GetRef().GetMachineId() != th.dev.ID {
+		t.Fatalf("ForkSession = (%v, %v)", rep, err)
+	}
+	if rep, err := cRuntime.call(t, runtimeReqs[1]); err != nil || len(rep.GetImportableSessionList().GetSessions()) != 1 {
+		t.Fatalf("ListImportableSessions = (%v, %v)", rep, err)
+	}
+	if rep, err := cRuntime.call(t, runtimeReqs[2]); err != nil || rep.GetSideQuestionReply().GetAnswer() != "42" {
+		t.Fatalf("SideQuestion = (%v, %v)", rep, err)
+	}
+	if _, err := cRuntime.call(t, runtimeReqs[3]); err != nil {
+		t.Fatalf("ReleaseSession = %v", err)
+	}
+
+	// 4. Form interaction: runtime client gets Form content; legacy client gets
+	// Title only with Content stripped (both live push and initial snapshot).
+	if _, err := cLegacy.call(t, subscribe("fleet", 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	_ = cLegacy.take(t, 1)
+	if _, err := cRuntime.call(t, subscribe("fleet", 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRuntime.take(t, 1)
+
+	dRt.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		EnvId: "native",
+		Interaction: &pb.Interaction{
+			Id:      "ix_form_1",
+			Session: &pb.SessionRef{SessionId: "claude:s1"},
+			Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+			Title:   "Fill deploy details",
+			Content: &pb.Interaction_Form{Form: &pb.FormRequest{
+				Title:      "Deploy form",
+				Message:    "Pick target",
+				SchemaJson: `{"type":"object"}`,
+			}},
+		},
+	}}})
+
+	legacyUpd := cLegacy.take(t, 1)[0].GetFleetUpdate()
+	if len(legacyUpd.GetInteractions()) != 1 {
+		t.Fatalf("legacy client interactions = %v", legacyUpd.GetInteractions())
+	}
+	if lix := legacyUpd.Interactions[0]; lix.GetContent() != nil || lix.GetTitle() != "Fill deploy details" {
+		t.Fatalf("legacy client form card not stripped cleanly: content=%v title=%q", lix.GetContent(), lix.GetTitle())
+	}
+
+	rtUpd := cRuntime.take(t, 1)[0].GetFleetUpdate()
+	if len(rtUpd.GetInteractions()) != 1 || rtUpd.Interactions[0].GetForm().GetSchemaJson() != `{"type":"object"}` {
+		t.Fatalf("runtime client did not receive full Form interaction: %v", rtUpd.GetInteractions())
+	}
+
+	// Late-subscribing legacy client snapshot also strips Form content.
+	cLegacySnap, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)
+	if _, err := cLegacySnap.call(t, subscribe("fleet", 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	snap := cLegacySnap.take(t, 1)[0].GetFleetUpdate()
+	var found *pb.Interaction
+	for _, ix := range snap.GetInteractions() {
+		if ix.Id == "ix_form_1" {
+			found = ix
+		}
+	}
+	if found == nil || found.GetContent() != nil || found.GetTitle() != "Fill deploy details" {
+		t.Fatalf("legacy snapshot form card not stripped: %v", found)
+	}
+
+	// 5. AlreadyResolved detail: runtime client sees FormDecision; legacy client
+	// gets ResolvedBy with FormDecision stripped (no content_json leaked).
+	formRes := &pb.Resolution{Decision: &pb.Resolution_Form{Form: &pb.FormDecision{
+		Action: "accept", ContentJson: `{"env":"prod"}`,
+	}}}
+	if _, err := cRuntime.call(t, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: "ix_form_1", Resolution: formRes, RequestId: "req-win",
+	}}}); err != nil {
+		t.Fatalf("resolve form interaction: %v", err)
+	}
+	_, errRt := cRuntime.call(t, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: "ix_form_1", Resolution: formRes, RequestId: "req-dup-rt",
+	}}})
+	var peRt *protocol.Error
+	if !errors.As(errRt, &peRt) || peRt.Msg.GetAlreadyResolved().GetResolution().GetForm().GetContentJson() != `{"env":"prod"}` {
+		t.Fatalf("runtime client AlreadyResolved = %v, want FormDecision preserved", errRt)
+	}
+	_, errLegacy := cLegacy.call(t, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: "ix_form_1", Resolution: formRes, RequestId: "req-dup-old",
+	}}})
+	var peLegacy *protocol.Error
+	if !errors.As(errLegacy, &peLegacy) || peLegacy.Msg.GetCode() != protocol.CodeAlreadyResolved {
+		t.Fatalf("legacy client AlreadyResolved err = %v", errLegacy)
+	}
+	arLegacy := peLegacy.Msg.GetAlreadyResolved()
+	if arLegacy.GetResolvedBy().GetDeviceId() == "" || arLegacy.GetResolution() != nil {
+		t.Fatalf("legacy AlreadyResolved did not strip FormDecision cleanly: %+v", arLegacy)
+	}
+}
+
+func TestFilterFleetForLegacyCopiesAllFields(t *testing.T) {
+	upd := &pb.FleetUpdate{
+		Rev:      42,
+		Full:     true,
+		Machines: []*pb.Machine{{MachineId: "m1"}},
+		Envs:     []*pb.Env{{MachineId: "m1", EnvId: "runtime"}},
+		Sessions: []*pb.SessionSummary{{Ref: &pb.SessionRef{MachineId: "m1", EnvId: "runtime", SessionId: "claude:1"}}},
+		Interactions: []*pb.Interaction{{
+			Id:      "ix_form",
+			Title:   "Form title",
+			Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+			Content: &pb.Interaction_Form{Form: &pb.FormRequest{Title: "Inner", SchemaJson: `{}`}},
+		}},
+		Deleted:  []*pb.Deleted{{Kind: "session", Key: "m1/runtime/old"}},
+		Personas: []*pb.Persona{{Family: "claude", ImageId: "img1"}},
+	}
+
+	// Ensure our test fixture populates every descriptor field on FleetUpdate so
+	// future additions cannot silently skip coverage.
+	fields := upd.ProtoReflect().Descriptor().Fields()
+	for i := range fields.Len() {
+		fd := fields.Get(i)
+		if !upd.ProtoReflect().Has(fd) {
+			t.Fatalf("test fixture missing FleetUpdate field %q; update TestFilterFleetForLegacyCopiesAllFields", fd.Name())
+		}
+	}
+
+	filtered := filterFleetForLegacy(upd)
+	if len(filtered.Interactions) != 1 || filtered.Interactions[0].GetContent() != nil || filtered.Interactions[0].GetTitle() != "Form title" {
+		t.Fatalf("filtered interaction = %+v", filtered.Interactions)
+	}
+	// Every non-interaction field must match upd verbatim.
+	for i := range fields.Len() {
+		fd := fields.Get(i)
+		if fd.Name() == "interactions" {
+			continue
+		}
+		got := filtered.ProtoReflect().Get(fd)
+		want := upd.ProtoReflect().Get(fd)
+		if fd.IsList() {
+			gl, wl := got.List(), want.List()
+			if gl.Len() != wl.Len() {
+				t.Errorf("field %s len = %d, want %d", fd.Name(), gl.Len(), wl.Len())
+				continue
+			}
+			for j := range wl.Len() {
+				if !proto.Equal(gl.Get(j).Message().Interface(), wl.Get(j).Message().Interface()) {
+					t.Errorf("field %s[%d] mismatch", fd.Name(), j)
+				}
+			}
+		} else if !got.Equal(want) {
+			t.Errorf("field %s = %v, want %v", fd.Name(), got, want)
+		}
+	}
+}
+
+type welcomeOnlyHandler struct {
+	caps []string
+}
+
+func (w *welcomeOnlyHandler) HandleRequest(_ context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if req.GetLinkHello() != nil {
+		return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: &pb.DaemonWelcome{
+			HubId: "up", MachineId: "m1", Capabilities: w.caps,
+		}}}, nil
+	}
+	return nil, protocol.Errorf(protocol.CodeUnsupported, "")
+}
+
+func (w *welcomeOnlyHandler) HandleEvent(_ context.Context, _ *pb.Envelope) {}
+
+func TestLinkPeerSupportsRuntimeFollowsWelcome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps []string
+		want bool
+	}{
+		{"without_runtime", []string{protocol.CapTeams}, false},
+		{"with_runtime", []string{protocol.CapTeams, protocol.CapRuntime}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := newTestHub(t)
+			a, b := protocol.Pipe()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			up := protocol.NewConn(b, &welcomeOnlyHandler{caps: tc.caps}, nil)
+			go up.Run(ctx)
+
+			done := make(chan error, 1)
+			go func() {
+				done <- th.ServeLink(ctx, a, &Device{ID: "link-1", Name: "up", Role: pb.DeviceRole_DEVICE_ROLE_HUBLINK})
+			}()
+
+			var peer *linkPeer
+			waitFor(t, "peer welcomed", func() bool {
+				th.mu.Lock()
+				defer th.mu.Unlock()
+				for p := range th.peers {
+					if p.welcomed.Load() {
+						peer = p
+						return true
+					}
+				}
+				return false
+			})
+			if got := peer.supportsRuntime(); got != tc.want {
+				t.Fatalf("linkPeer.supportsRuntime() = %v, want %v (caps=%v)", got, tc.want, tc.caps)
+			}
+			cancel()
+			<-done
+		})
+	}
+}
+
 func TestAnsweredOnComputer(t *testing.T) {
 	th := newTestHub(t)
 	th.answerers = 1
@@ -775,4 +1114,86 @@ func TestQueueClearedWhenIdle(t *testing.T) {
 		s := th.fleet.session(key)
 		return s.HostStatus == pb.HostStatus_HOST_STATUS_DONE && len(s.Queued) == 0
 	})
+}
+
+// R7 low 12: an App without CapRuntime shows what it sent to a working
+// Codex or Pi as queued by itself; a headless runtime session also reports
+// that queue, so the App showed it twice. For such an App a runtime session
+// of an agent other than Claude carries no queue; Claude's stays, and an
+// App with CapRuntime sees every queue.
+func TestLegacyAppSeesNoRuntimeQueueOfOtherAgents(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connectWith(t, func(h *pb.DaemonHello) {
+		h.Capabilities = append(h.Capabilities, protocol.CapRuntime)
+		h.Envs[0].HostKind = "herdr"
+		h.Envs = append(h.Envs, &pb.EnvInfo{EnvId: "runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: "runtime"})
+	})
+	cLegacy, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)
+	cRuntime, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, func(h *pb.ClientHello) {
+		h.Capabilities = []string{protocol.CapRuntime}
+	})
+	working := func(sid, agent string) *pb.DaemonSession {
+		return &pb.DaemonSession{SessionId: sid, Agent: agent, HostStatus: pb.HostStatus_HOST_STATUS_WORKING}
+	}
+	// A SessionsReport lists every session of its environment.
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "runtime", Sessions: []*pb.DaemonSession{
+		working("codex:a", "codex"), working("claude:b", "claude"),
+	}}}})
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "native", Sessions: []*pb.DaemonSession{
+		working("pi:c", "pi"),
+	}}}})
+	queue := func(env, sid, text string) {
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+			EnvId: env, SessionId: sid, History: "h1", Cursor: "1", Items: []*pb.Item{
+				{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "go", TurnStart: true},
+				{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: "queue_add", Text: text},
+			},
+		}}})
+		<-d.acks
+		key := th.dev.ID + "/" + env + "/" + sid
+		waitFor(t, "queued "+key, func() bool { return len(th.fleet.session(key).GetQueued()) == 1 })
+	}
+	queue("runtime", "codex:a", "codex next")
+	queue("runtime", "claude:b", "claude next")
+	queue("native", "pi:c", "pi under herdr")
+
+	queuedOf := func(c *fakeClient) map[string][]string {
+		if _, err := c.call(t, subscribe("fleet", 0, "")); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]string{}
+		for _, s := range c.take(t, 1)[0].GetFleetUpdate().GetSessions() {
+			out[s.GetRef().GetSessionId()] = s.GetQueued()
+		}
+		return out
+	}
+	legacy := queuedOf(cLegacy)
+	if len(legacy["codex:a"]) != 0 {
+		t.Fatalf("legacy App gets the runtime Codex queue: %v", legacy["codex:a"])
+	}
+	if len(legacy["claude:b"]) != 1 || len(legacy["pi:c"]) != 1 {
+		t.Fatalf("legacy App lost a queue it shows: %v", legacy)
+	}
+	rt := queuedOf(cRuntime)
+	if len(rt["codex:a"]) != 1 || len(rt["claude:b"]) != 1 {
+		t.Fatalf("runtime App: %v", rt)
+	}
+	// A live update too: the Codex session changes (a title), its queue
+	// still in the summary.
+	renamed := working("codex:a", "codex")
+	renamed.Title = "renamed"
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "runtime", Sessions: []*pb.DaemonSession{
+		renamed, working("claude:b", "claude"),
+	}}}})
+	waitFor(t, "renamed", func() bool { return th.fleet.session(th.dev.ID+"/runtime/codex:a").GetTitle() == "renamed" })
+	if q := th.fleet.session(th.dev.ID + "/runtime/codex:a").GetQueued(); len(q) != 1 {
+		t.Fatalf("the hub's own view lost the queue: %v", q)
+	}
+	for _, ev := range cLegacy.take(t, 1) {
+		for _, s := range ev.GetFleetUpdate().GetSessions() {
+			if len(s.GetQueued()) != 0 && s.GetAgent() == "codex" {
+				t.Fatalf("legacy App live update carries the runtime Codex queue: %v", s.GetQueued())
+			}
+		}
+	}
 }

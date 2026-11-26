@@ -1,13 +1,15 @@
 # 第三方代码
 
-仓库里直接包含的第三方文件。通过包管理器引入的依赖不在这里列，见 `go.mod`、`apps/android/gradle/libs.versions.toml` 和 `apps/apple/project.yml`。
+仓库里直接包含的第三方文件。通过包管理器引入的依赖不在这里列，见 `go.mod`、`apps/android/gradle/libs.versions.toml`、`apps/apple/project.yml` 和 `apps/web/package.json`（npm 依赖都钉了确切版本）。
 
 | 文件 | 来源 | 许可证 |
 | --- | --- | --- |
 | `apps/android/gradlew`、`apps/android/gradlew.bat`、`apps/android/gradle/wrapper/gradle-wrapper.jar` | [Gradle](https://github.com/gradle/gradle) 9.8.2 生成的 wrapper | Apache-2.0 |
+| `apps/web/lint/rules/no-native-title.ts`、`apps/web/lint/rules/require-suppression-reason.ts` | 改写自 [t3code](https://github.com/pingdotgg/t3code) 的 `oxlint-plugin-t3code`（`no-native-title-tooltip`、`require-suppression-reason`）（Copyright (c) 2026 T3 Tools Inc.） | MIT |
 
 通过包管理器引入、版本钉死、要单独说明的依赖：
 
 | 依赖 | 用在 | 许可证 |
 | --- | --- | --- |
 | [ZXing](https://github.com/zxing/zxing) `com.google.zxing:core` 3.5.4 | Android App 把配对链接画成二维码（添加设备） | Apache-2.0 |
+| [@shadcn/lint](https://github.com/shadcn-ui/lint) 0.2.5（连同它依赖的 `cn` 0.4.0） | Web 客户端的 lint（`apps/web/.oxlintrc.json`），只在开发时用 | MIT |

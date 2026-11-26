@@ -10,3 +10,10 @@ plugins:
     opt:
       - FileNaming=DropPath
       - Visibility=Public
+  # The web client's protocol code (docs/web-ui.md); same version as
+  # @bufbuild/protobuf in apps/web/package.json.
+  - remote: buf.build/bufbuild/es:v2.17.0
+    out: apps/web/src/protocol
+    opt:
+      - target=ts
+      - import_extension=ts

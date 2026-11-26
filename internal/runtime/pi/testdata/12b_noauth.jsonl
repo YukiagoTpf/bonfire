@@ -1,0 +1,10 @@
+{"t":1,"dir":"out","line":"{\"id\":\"req-1\",\"type\":\"get_state\"}"}
+{"t":355,"dir":"err","line":"Warning: No models available. Use /login to log into a provider via OAuth or API key. See:"}
+{"t":355,"dir":"err","line":"  /home/me/.pi/agent/install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/docs/providers.md"}
+{"t":355,"dir":"err","line":"  /home/me/.pi/agent/install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/docs/models.md"}
+{"t":359,"dir":"in","line":"{\"command\":\"get_state\",\"data\":{\"autoCompactionEnabled\":true,\"followUpMode\":\"one-at-a-time\",\"isCompacting\":false,\"isStreaming\":false,\"messageCount\":0,\"model\":{\"api\":\"unknown\",\"baseUrl\":\"\",\"contextWindow\":0,\"cost\":{\"cacheRead\":0,\"cacheWrite\":0,\"input\":0,\"output\":0},\"id\":\"unknown\",\"input\":[],\"maxTokens\":0,\"name\":\"unknown\",\"provider\":\"unknown\",\"reasoning\":false},\"pendingMessageCount\":0,\"sessionId\":\"01a20d3d-a599-712d-98f4-74ac2bad232e\",\"steeringMode\":\"one-at-a-time\",\"thinkingLevel\":\"off\"},\"id\":\"req-1\",\"success\":true,\"type\":\"response\"}"}
+{"t":359,"dir":"out","line":"{\"id\":\"req-2\",\"message\":\"只回复 ok\",\"type\":\"prompt\"}"}
+{"t":362,"dir":"in","line":"{\"command\":\"prompt\",\"error\":\"No API key found for the selected model.\\n\\nUse /login to log into a provider via OAuth or API key. See:\\n  /home/me/.pi/agent/install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/docs/providers.md\\n  /home/me/.pi/agent/install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/docs/models.md\",\"id\":\"req-2\",\"success\":false,\"type\":\"response\"}"}
+{"t":90373,"dir":"out","line":"{\"id\":\"req-3\",\"type\":\"get_messages\"}"}
+{"t":90384,"dir":"in","line":"{\"command\":\"get_messages\",\"data\":{\"messages\":[]},\"id\":\"req-3\",\"success\":true,\"type\":\"response\"}"}
+{"t":90406,"dir":"err","line":"process exit: err=\u003cnil\u003e"}

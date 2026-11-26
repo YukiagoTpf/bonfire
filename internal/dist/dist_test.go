@@ -13,6 +13,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
 	"github.com/YukiagoTpf/bonfire/internal/dist/disttest"
+	"github.com/YukiagoTpf/bonfire/internal/dist/internal/legacymain"
 )
 
 func TestRead(t *testing.T) {
@@ -20,7 +21,9 @@ func TestRead(t *testing.T) {
 	dir := t.TempDir()
 	disttest.WriteDist(t, dir, key, 140, map[string][]byte{
 		"bonfire-darwin-arm64":      []byte("mac"),
+		"holder-darwin-arm64":       []byte("holder"),
 		"bonfire-windows-amd64.exe": []byte("win"),
+		"holder-windows-amd64.exe":  []byte("win holder"),
 		"firelink-linux-amd64":      []byte("hub"),
 		"firelink-linux-arm64":      []byte("arm hub"),
 	})
@@ -40,6 +43,28 @@ func TestRead(t *testing.T) {
 	if !slices.Equal(got, []string{"bonfire-darwin-arm64", "bonfire-windows-amd64"}) {
 		t.Fatalf("builds %v", got)
 	}
+	d, err := dist.Open(dir, false)
+	if err != nil || len(d.Holders) != 2 {
+		t.Fatalf("holders %+v: %v", d, err)
+	}
+
+	// Holder builds are optional, like the hubs: an install.sh from before
+	// holder distribution does not download them.
+	os.Remove(filepath.Join(dir, "holder-windows-amd64.exe"))
+	d, err = dist.Open(dir, false)
+	if err != nil || len(d.Holders) != 1 || d.Holders[0].Platform != "holder-darwin-arm64" {
+		t.Fatalf("without a holder: %+v, %v", d, err)
+	}
+	os.Remove(filepath.Join(dir, "holder-darwin-arm64"))
+	if d, err = dist.Open(dir, false); err != nil || len(d.Holders) != 0 || len(d.Builds) != 2 {
+		t.Fatalf("without holders: %+v, %v", d, err)
+	}
+	// But one that is there must match.
+	os.WriteFile(filepath.Join(dir, "holder-darwin-arm64"), []byte("tampered"), 0o755)
+	if _, err := dist.Open(dir, false); err == nil || !strings.Contains(err.Error(), "holder-darwin-arm64 does not match") {
+		t.Fatalf("a changed holder: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "holder-darwin-arm64"), []byte("holder"), 0o755)
 
 	// The hub for the other architecture is not needed to publish.
 	os.Remove(filepath.Join(dir, "firelink-linux-arm64"))
@@ -61,6 +86,54 @@ func TestRead(t *testing.T) {
 	os.Remove(filepath.Join(dir, "bonfire-darwin-arm64"))
 	if _, _, err := dist.Read(dir); err == nil || !strings.Contains(err.Error(), "bonfire-darwin-arm64 is missing") {
 		t.Fatalf("a missing file: %v", err)
+	}
+}
+
+// A firelink from before holder distribution (legacymain: main's dist.go,
+// frozen) takes a dist with holder builds: it publishes the same bonfire
+// builds as before and does not take a holder for a daemon platform, with
+// the holders downloaded or not (an old install.sh does not).
+func TestNewDistOpensWithMainsDistOpen(t *testing.T) {
+	files := map[string][]byte{"firelink-linux-amd64": []byte("hub")}
+	for _, p := range []string{"darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64"} {
+		files["bonfire-"+p] = []byte("bonfire " + p)
+		files["holder-"+p] = []byte("holder " + p)
+	}
+	files["bonfire-windows-amd64.exe"] = []byte("bonfire windows")
+	files["holder-windows-amd64.exe"] = []byte("holder windows")
+	dir := t.TempDir()
+	disttest.WriteDist(t, dir, disttest.Key(t), 9, files)
+
+	want := []string{"bonfire-darwin-amd64", "bonfire-darwin-arm64", "bonfire-linux-amd64", "bonfire-linux-arm64", "bonfire-windows-amd64"}
+	platforms := func(builds []legacymain.Build) []string {
+		var got []string
+		for _, b := range builds {
+			got = append(got, b.Platform)
+		}
+		slices.Sort(got)
+		return got
+	}
+	old, err := legacymain.Open(dir, false)
+	if err != nil {
+		t.Fatalf("main's Open: %v", err)
+	}
+	if got := platforms(old.Builds); !slices.Equal(got, want) {
+		t.Fatalf("main's Open takes %v for bonfire builds", got)
+	}
+	for _, p := range []string{"darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64"} {
+		os.Remove(filepath.Join(dir, "holder-"+p))
+	}
+	os.Remove(filepath.Join(dir, "holder-windows-amd64.exe"))
+	if old, err = legacymain.Open(dir, false); err != nil || !slices.Equal(platforms(old.Builds), want) {
+		t.Fatalf("main's Open without the holders: %+v, %v", old, err)
+	}
+	// The name holder builds do not have: main takes it for bonfire.
+	bad := t.TempDir()
+	disttest.WriteDist(t, bad, disttest.Key(t), 9, map[string][]byte{
+		"bonfire-linux-amd64": []byte("daemon"), "bonfire-holder-linux-amd64": []byte("holder"),
+	})
+	if old, err = legacymain.Open(bad, false); err != nil || len(old.Builds) != 2 {
+		t.Fatalf("main's Open of bonfire-holder-*: %+v, %v", old, err)
 	}
 }
 
@@ -200,12 +273,23 @@ func TestSign(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	disttest.WriteDist(t, dir, nil, 3, map[string][]byte{"bonfire-linux-arm64": []byte("arm"), "firelink-linux-arm64": []byte("hub")})
+	disttest.WriteDist(t, dir, nil, 3, map[string][]byte{
+		"bonfire-linux-arm64":  []byte("arm"),
+		"holder-linux-arm64":   []byte("holder"),
+		"firelink-linux-arm64": []byte("hub"),
+	})
 	if err := dist.Sign(dir, back); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := dist.Read(dir); err != nil {
 		t.Fatalf("read after signing: %v", err)
+	}
+	os.Remove(filepath.Join(dir, "holder-linux-arm64"))
+	if err := dist.Sign(dir, back); err == nil || !strings.Contains(err.Error(), "holder-linux-arm64 is missing") {
+		t.Fatalf("signed with a holder missing: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "holder-linux-arm64"), []byte("holder"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	// Signing checks every file first, the hub's too.
 	os.Remove(filepath.Join(dir, "firelink-linux-arm64"))

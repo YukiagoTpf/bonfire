@@ -48,6 +48,7 @@ type linkPeer struct {
 	in    chan *pb.Envelope
 	// Whether anyone at the other hub can answer cards (LinkState).
 	canAnswer atomic.Bool
+	runtime   atomic.Bool
 	welcomed  atomic.Bool
 	dropped   atomic.Bool
 
@@ -133,6 +134,7 @@ func (p *linkPeer) start(ctx context.Context) {
 		p.conn.Close("hello failed")
 		return
 	}
+	p.runtime.Store(protocol.HasCap(w.GetCapabilities(), protocol.CapRuntime))
 	p.smu.Lock()
 	for _, c := range w.Cursors {
 		p.streams[sessionKey(&pb.SessionRef{MachineId: c.MachineId, EnvId: c.EnvId, SessionId: c.SessionId})] = &linkStream{
@@ -230,6 +232,8 @@ func (p *linkPeer) notify(ctx context.Context, ev *pb.Envelope) {
 		p.log.Debug("notify failed", "err", err)
 	}
 }
+
+func (p *linkPeer) supportsRuntime() bool { return p.runtime.Load() }
 
 // handle turns what the hub pushed into what a daemon would report.
 func (p *linkPeer) handle(ctx context.Context, ev *pb.Envelope) {
@@ -722,7 +726,7 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		}
 		return reply, err
 	case *pb.Envelope_ResolveInteraction:
-		return nil, h.resolve(p.dev, b.ResolveInteraction)
+		return nil, h.resolveFor(p.dev, b.ResolveInteraction, p.supportsRuntime())
 	case *pb.Envelope_MarkSeen:
 		return nil, h.markSeen(b.MarkSeen.GetSession())
 	case *pb.Envelope_SetSessionEmoji:

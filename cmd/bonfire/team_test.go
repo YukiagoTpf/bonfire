@@ -95,3 +95,39 @@ func TestFindCard(t *testing.T) {
 		t.Fatal("no such card")
 	}
 }
+
+func TestTeamEnvIdentity(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "custom.sock")
+	t.Setenv("BONFIRE_SOCKET", sockPath)
+	t.Setenv("BONFIRE_ENV_ID", "runtime")
+	t.Setenv("BONFIRE_SESSION_ID", "claude:s42")
+	t.Setenv("BONFIRE_SESSION_TOKEN", "tok-abc")
+	t.Setenv("BONFIRE_LAUNCH", "")
+	t.Setenv("HERDR_PANE_ID", "")
+
+	sock, req, err := teamTarget([]byte(`{"status":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sock != sockPath {
+		t.Fatalf("sock = %q, want %q", sock, sockPath)
+	}
+	if req.EnvID != "runtime" || req.SessionID != "claude:s42" || req.SessionToken != "tok-abc" {
+		t.Fatalf("unexpected TeamLocalRequest: %+v", req)
+	}
+
+	// Fallback to BONFIRE_HOME + legacy HERDR_PANE_ID when BONFIRE_SOCKET is unset.
+	home := t.TempDir()
+	t.Setenv("BONFIRE_SOCKET", "")
+	t.Setenv("BONFIRE_HOME", home)
+	t.Setenv("BONFIRE_SESSION_TOKEN", "")
+	t.Setenv("HERDR_PANE_ID", "w1:p2")
+	sock, req, err = teamTarget([]byte(`{"status":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSock := filepath.Join(home, "run", "daemon.sock")
+	if sock != wantSock || req.Pane != "w1:p2" || req.SessionToken != "" {
+		t.Fatalf("legacy fallback got sock=%q req=%+v", sock, req)
+	}
+}

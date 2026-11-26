@@ -49,12 +49,15 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 		it.closedAt, it.delivered = time.Time{}, false
 	} else {
 		// Cards read off the screen or a transcript are in the terminal
-		// already; the others hold the agent until answered. A chained hub
+		// already, and headless runtime cards have no terminal to hand back
+		// to; the others hold the agent until answered. A chained hub
 		// decided that already, knowing whether this one could answer
 		// (LinkState).
-		inTerminal := ix.Via == pb.InteractionVia_INTERACTION_VIA_SCREEN || ix.Via == pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT
+		noHandBack := ix.Via == pb.InteractionVia_INTERACTION_VIA_SCREEN ||
+			ix.Via == pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT ||
+			ix.Via == pb.InteractionVia_INTERACTION_VIA_RUNTIME
 		// A worker's leader answers it (team.go).
-		if d.link == nil && !h.canAnswerLocked() && !inTerminal && h.cardHandlerLocked(sessionKey(ix.Session)) == nil {
+		if d.link == nil && !h.canAnswerLocked() && !noHandBack && h.cardHandlerLocked(sessionKey(ix.Session)) == nil {
 			// Nobody could answer: let the agent ask in its terminal.
 			go h.deliver(d, &interaction{ix: ix, machine: m}, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
 			return
@@ -163,6 +166,10 @@ func (h *Hub) closeLocked(it *interaction, st pb.InteractionState, now time.Time
 // resolve accepts the first answer to a card and hands it to the machine
 // (docs/protocol.md §7.2).
 func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
+	return h.resolveFor(dev, req, true)
+}
+
+func (h *Hub) resolveFor(dev *Device, req *pb.ResolveInteraction, runtimeOK bool) error {
 	res := req.GetResolution()
 	if res.GetDecision() == nil {
 		return protocol.Errorf(protocol.CodeInvalid, "missing resolution")
@@ -180,12 +187,16 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 			h.mu.Unlock()
 			return nil // a retry of the answer that won
 		}
-		err := alreadyResolved(it.ix)
+		err := alreadyResolved(it.ix, runtimeOK)
 		h.mu.Unlock()
 		return err
 	default:
 		h.mu.Unlock()
 		return protocol.Errorf(protocol.CodeExpired, "the question is no longer open")
+	}
+	if res.GetHandBack() != nil && it.ix.Via == pb.InteractionVia_INTERACTION_VIA_RUNTIME {
+		h.mu.Unlock()
+		return protocol.Errorf(protocol.CodeUnsupported, "这个问题要在新版 App 里回答")
 	}
 	d := h.daemons[it.machine]
 	if d == nil {
@@ -217,7 +228,7 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 			return nil
 		}
 		if it.ix.State == pb.InteractionState_INTERACTION_STATE_RESOLVED {
-			return alreadyResolved(it.ix)
+			return alreadyResolved(it.ix, runtimeOK)
 		}
 		return protocol.Errorf(protocol.CodeExpired, "the question is no longer open")
 	}
@@ -235,7 +246,7 @@ func (h *Hub) resolve(dev *Device, req *pb.ResolveInteraction) error {
 			ar := pe.Msg.GetAlreadyResolved()
 			it.ix.ResolvedBy, it.ix.Resolution = ar.GetResolvedBy(), ar.GetResolution()
 			h.publishIxLocked(it)
-			return alreadyResolved(it.ix)
+			return alreadyResolved(it.ix, runtimeOK)
 		}
 		return nil
 	case protocol.CodeDisconnected, "":
@@ -266,13 +277,17 @@ func (h *Hub) publishIxLocked(it *interaction) {
 	h.publishLocked(changed, nil)
 }
 
-func alreadyResolved(ix *pb.Interaction) error {
+func alreadyResolved(ix *pb.Interaction, runtimeOK bool) error {
+	res := cloneMsg(ix.GetResolution())
+	if !runtimeOK && res.GetForm() != nil {
+		res = nil
+	}
 	return &protocol.Error{Msg: &pb.Error{
 		Code:    protocol.CodeAlreadyResolved,
 		Message: "already answered",
 		Detail: &pb.Error_AlreadyResolved{AlreadyResolved: &pb.AlreadyResolved{
 			ResolvedBy: cloneMsg(ix.GetResolvedBy()),
-			Resolution: cloneMsg(ix.GetResolution()),
+			Resolution: res,
 		}},
 	}}
 }

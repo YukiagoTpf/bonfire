@@ -94,6 +94,87 @@ func (f *Files) InboxRoot() string {
 	return f.inbox()
 }
 
+// InboxDir returns the session's attachment inbox directory, creating it if
+// needed; "" when files are off.
+func (f *Files) InboxDir(sessionID string) string {
+	if f == nil {
+		return ""
+	}
+	dir := filepath.Join(f.inbox(), sessionDir(sessionID))
+	if os.MkdirAll(dir, 0o700) != nil {
+		return ""
+	}
+	return dir
+}
+
+// StoreBlob persists image or binary bytes under <home>/blobs and returns its
+// 32-hex SHA-256 blob id.
+func (f *Files) StoreBlob(ctype string, data []byte) (string, error) {
+	if f == nil {
+		return "", protocol.Errorf(protocol.CodeUnsupported, "files are off")
+	}
+	id := agent.BlobID(data)
+	dir := f.cache()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, id+extFor(ctype))
+	if _, err := os.Stat(p); err == nil {
+		return id, nil
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return id, nil
+}
+
+// ReadBlobBytes loads the full bytes and MIME type of an uploaded session
+// attachment or cached blob by blob id.
+func (f *Files) ReadBlobBytes(sessionID, blobID string) (string, []byte, error) {
+	if f == nil || !protocol.ValidBlobID(blobID) {
+		return "", nil, protocol.Errorf(protocol.CodeNotFound, "no such file")
+	}
+	if sessionID != "" {
+		m, _ := filepath.Glob(filepath.Join(f.inbox(), sessionDir(sessionID), blobID, "*"))
+		for _, p := range m {
+			if b := filepath.Base(p); !strings.HasPrefix(b, partPrefix) && !strings.HasSuffix(b, ".tmp") {
+				data, err := os.ReadFile(p)
+				if err != nil {
+					return "", nil, err
+				}
+				return typeOf(p), data, nil
+			}
+		}
+	}
+	p, _ := f.find(blobID)
+	if p == "" {
+		return "", nil, protocol.Errorf(protocol.CodeNotFound, "the file is gone from the machine")
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return "", nil, err
+	}
+	return typeOf(p), data, nil
+}
+
+// Share stages path under <home>/shared so the hub can fetch it.
+func (f *Files) Share(path string) (*pb.Attachment, error) {
+	if f == nil {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "files are off")
+	}
+	return ShareFile(f.home, path)
+}
+
+// Fetchable reports whether path's MIME type may be fetched by a phone.
+func (f *Files) Fetchable(path string) bool {
+	return fetchable(typeOf(path))
+}
+
 // inboxPath is where a file sent for a session goes.
 func (f *Files) inboxPath(sessionID string, a *pb.Attachment) (string, error) {
 	if !protocol.ValidBlobID(a.GetBlobId()) {

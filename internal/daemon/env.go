@@ -17,14 +17,13 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
 // Uplink carries reports to the hub; nil while disconnected.
-type Uplink interface {
-	Notify(ctx context.Context, ev *pb.Envelope) error
-}
+type Uplink = runtimeenv.Uplink
 
 const (
 	snapshotEvery = 10 * time.Second

@@ -69,40 +69,52 @@
 
 ### 4.2 agent 适配器
 
-每种 agent 一个适配器，在 daemon 里注册。上层只看它声明的能力，不看它是哪家。
+内置覆盖五家 agent，落成四个适配器（其中 `acp` 采用通用 ACP 核心加各家 flavor 扩展），在 daemon 里注册。上层只看它声明的结构化能力 `Caps`，不看它是哪家。
 
-| agent | 怎么驱动 | 状态 |
-| --- | --- | --- |
-| Claude Code | 命令行的无界面模式：标准输入输出上的 JSON 流，带控制请求（审批、换模型、换权限模式、打断、停后台任务）。恢复、分叉用它自己的参数 | 待验证 |
-| Codex | `codex app-server`：标准输入输出上的 JSON-RPC（会话、轮、中途补充、审批） | 待验证 |
-| Pi | `pi --mode rpc` | 待验证 |
-| 别的 | Agent Client Protocol（ACP）；没有的写专门的适配器 | 以后 |
+| agent | 适配器 | 怎么驱动 | 状态 |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | `claude -p` 无界面模式：标准输入输出上的 JSON 流与控制请求（审批、提问、计划、换模型/强度/权限模式、打断、中途补充、停后台任务、旁路提问）。恢复、分叉用启动参数 | 已验证 |
+| Codex | `codex` | `codex app-server --listen stdio://`：标准输入输出上的 JSON-RPC（线程、轮、中途补充、回退、审批、独立沙箱模式） | 已验证 |
+| Pi | `pi` | `pi --mode rpc`：行分隔 JSON RPC（发话、中途补充、4 类扩展弹窗、树状分叉） | 已验证 |
+| Agy | `acp`（Agy flavor） | `agy acp`：ACP 标准协议 + 通用 JSON Schema 表单交互（`elicitation/create`）与追加系统提示扩展 | 已验证 |
+| Grok | `acp`（Grok flavor） | `grok agent --no-leader stdio`：ACP 标准协议 + 提问、三态计划审批、中途补充与同连接子 agent 分流扩展 | 已验证 |
 
-适配器的接口（示意，不是最终代码）：
+适配器的接口（定义在 `internal/runtime`，仅依赖 Go 标准库）：
 
 ```go
 type Adapter interface {
     Kind() Kind
-    Caps() Caps                       // resume, interrupt, approval, steer, rewind, fork, compact, images, background, ...
-    Delivery() Delivery               // how a message sent mid-turn lands: queue | steer | between_turns
-    Models(ctx context.Context) ([]Model, error)
-    Commands(ctx context.Context, s SessionRef) ([]Command, error) // slash commands the agent itself reports
-    Open(ctx context.Context, r OpenReq) (Runner, error)           // new, or resume by the agent's own session id
+    MinVersion() string
+    Caps() Caps // session lifecycle, steer, settings, interactions, native features (after_turn queue is owned by RuntimeEnv)
+    Probe(ctx context.Context, host Host, launcher LauncherConfig) (ProbeResult, error)
+    Models(ctx context.Context, host Host, scope ProbeScope) ([]Model, error)
+    Commands(ctx context.Context, host Host, scope ProbeScope) ([]Command, error)
+    ListSessions(ctx context.Context, host Host, filter SessionFilter) ([]NativeSession, error)
+    ReadHistory(ctx context.Context, host Host, ref SessionRef, historyID, afterCursor string) (*HistoryBatch, error)
+    Open(ctx context.Context, host Host, req OpenReq) (Runner, error)
+    Attach(ctx context.Context, host Host, tr Transport, state RunnerState) (Runner, error)
 }
 
 type Runner interface {
-    StartTurn(ctx context.Context, in Input) error       // text, images, files
-    Steer(ctx context.Context, in Input) error           // only when Delivery allows it
-    Interrupt(ctx context.Context) error
-    Respond(ctx context.Context, id string, r Resolution) error // permission, question, plan
-    Reconfigure(ctx context.Context, o Options) error    // model, effort, permission mode
-    Compact(ctx context.Context) error
-    Rewind(ctx context.Context, to TurnRef) error
+    Ref() SessionRef
+    HolderID() string
+    Caps() Caps
+    State() RunnerState
+    Events() <-chan Event // canonical stream: lifecycle, turns, deltas, items, steer queue, interactions, tasks, raw passthrough
+    Send(ctx context.Context, in TurnInput) (*SendResult, error) // When: now_if_idle | steer
+    Interrupt(ctx context.Context) (*InterruptResult, error)
+    Respond(ctx context.Context, interactionID string, res Resolution) error // permission, question, form, plan, dialog
+    Reconfigure(ctx context.Context, opts SessionOptions) (*ReconfigureResult, error)
+    Models(ctx context.Context) ([]Model, error)
+    Commands(ctx context.Context) ([]Command, error)
+    Compact(ctx context.Context, instructions string) error
+    Rewind(ctx context.Context, req RewindReq) (*RewindResult, error)
     Fork(ctx context.Context, at TurnRef) (SessionRef, error)
-    Background(ctx context.Context) ([]Task, error)
-    StopTask(ctx context.Context, id string) error
-    Events() <-chan Event                                // normalized: item, delta, turn, interaction, usage
-    Close(ctx context.Context) error
+    SideQuestion(ctx context.Context, req SideQuestionReq) (*SideQuestionResult, error)
+    BackgroundTasks(ctx context.Context) ([]BackgroundTask, error)
+    StopTask(ctx context.Context, req StopTaskReq) error
+    CanIdleRelease() (ok bool, reason string)
+    Close(ctx context.Context, force bool) error
 }
 ```
 
@@ -110,7 +122,10 @@ type Runner interface {
 
 - **做不到的不模拟。** agent 不支持的操作，适配器不声明，daemon 统一回「不支持」，客户端把按钮藏掉。不靠自动回答审批去假装一种它没有的权限模式。
 - **源头还是 agent 自己的会话存储。** Bonfire 不另存一份对话当真身；hub 上的条目副本照旧（`architecture.md` 第 5.4 节）。会话 id 还是 `<agent>:<agent 自己的会话 id>`。
-- **别处追加了要认得出来。** 用户在终端里用恢复参数接着同一个会话说了话，daemon 下次打开时重读记录的尾部，把漏掉的补上。
+- **轮次 id 只要求唯一，原生锚点可晚绑定。** 在线 `TurnStartedEvent.TurnID` 在同一个会话内唯一（含跨进程、恢复与重启 `Attach`），不再要求与 `ReadHistory` 读回的历史 id 一致：开轮时已有原生锚点的直接用作 `TurnID` 并填 `NativeAnchor`；没有的分配 128 位随机 id，原生锚点可在轮结束时通过 `TurnEndedEvent.NativeAnchor` 晚绑定（拿不到则留空）。`ReadHistory` 按锚点确定性派生历史 `TurnID`（如 `h:<锚点>`）；没有稳定锚点的按位置派生并标明 `HistoryBatch.UnstableAnchors = true`。回退与分叉（`TurnRef`）只认锚点，拿不到锚点回 `ErrNotFound`、不靠提示词猜；老客户端的 `prompt+skip` 由 daemon 运行时按「`TurnID -> 锚点`」表翻译。
+- **别处追加了要认得出来。** 用户在终端里用恢复参数接着同一个会话说了话，daemon 下次打开时重读记录：有稳定锚点的按锚点或游标接在后面；无稳定锚点（`UnstableAnchors = true`）的整段重取（`HistoryRewrittenEvent{FullRewrite: true}`）。
+- **整段改写不在实时流上重放。** 收到 `HistoryRewrittenEvent{FullRewrite: true}`（比如 Codex 回退）后，daemon 运行时丢掉这个会话的条目和轮次，用 `ReadHistory(historyID, "")` 读完所有页重新灌入；适配器不在实时流上再发一遍历史，之后的实时事件只有新的轮。
+- **`after_turn` 排队统一归 daemon 运行时，不交给各家原生队列。** 适配器 `Send` 只收 `now_if_idle` 与 `steer`，`QueueEvent` 只报 `steer` 的生命周期。daemon 运行时在 `~/.bonfire` 下落盘维护每会话的待发队列，在 `TurnEndedEvent` 后按顺序发 `Send(now_if_idle)`；若 agent 在两轮之间自主开了唤醒轮，先等它结束再发下一条；插话的结局还没定时（比如 agent 收下了、还没为它开一轮），`Send(now_if_idle)` 也回忙，免得新的一条和 agent 为插话开的那一轮抢先后；agent 自己排着的唤醒没跑就离开了队列、或插话没开轮就交还时，适配器发一条空闲信号（`SessionMetaEvent.Idle`），daemon 运行时据此再试（它只是「再试一次」的提示，不表示会话已经空闲）。agent 没收下的插话（丢弃、拒收）交还 daemon 运行时放回队头；每条插话只有一种结局：被 agent 收下，或交还一次。「收下」有两种报法：这一轮里读到了，报一条插话消息；来晚了、agent 单独为它开一轮，那一轮的开始（用户触发、agent 发起、带这条插话的 ClientMsgID）就是它的结局。用户自己取消的插话（中断时 agent 还没读到的、清空的，`QueueCancelled`）不交还、不重发；适配器不能把其他情况下 agent 没收下的插话报成取消。丢弃（`QueueDiscarded`）用于这一轮自己结束、进程退出，或 agent 收下以后迟迟没有为它开轮（超时交还）。撤回、清空在 daemon 本地完成；「立即发送」转为 `steer`（不支持 `steer` 的 agent 该项不可用）。忙时未指定投递方式时，所有 agent 统一默认「等这轮结束（`after_turn`）」。
 - **电脑上已有的会话能导入。** 列出 agent 存储里的会话，选一个在 Bonfire 里恢复。这取代原来的「收编」。
 
 ### 4.3 holder：常驻
@@ -121,6 +136,7 @@ type Runner interface {
   - holder 很小、很少改，有自己的版本号。
   - daemon 重启、自动更新时 holder 不动；新的 daemon 起来以后重新连上，按序号接着收。
   - daemon 不在的这段时间，holder 把 agent 的输出缓存起来，有上限；超了就落盘。
+  - agent 主进程退出后，holder 最多再等一小段时间收完标准输出和标准错误；随后关闭管道。继承了这些管道的后台后代再写会收到 `EPIPE`，不像连着终端 TTY 时还能继续写。需要长期输出的后台任务不能依赖继承 agent 的标准输出和标准错误。
 - **各种情况下**：
 
 | 情况 | 结果 |
@@ -128,9 +144,10 @@ type Runner interface {
 | 关掉客户端、断网、换设备 | 不影响 |
 | daemon 重启、自动更新 | 正在跑的这一轮不断，输出不丢 |
 | 电脑重启 | 进程没了。下一次发话时按会话 id、带着原来的启动配置恢复 |
-| holder 自己要升级 | 只对新开的会话生效；在跑的等空闲了再换 |
+| holder 自己要升级 | 新版按 holder 协议主版本安装成固定文件名，只给之后新开的会话用；在跑的仍用旧进程，全部结束后才删旧文件 |
 
-- **空闲的会话不必留着进程。** 协议方式下，会话的状态在 agent 的会话文件里。空闲一段时间、没有后台任务也没有定时唤醒的，daemon 可以让它退出，下次发话时按 id 接上。要一直活着的只有正在跑的一轮、后台任务、定时唤醒。
+- **daemon 自动更新与主动重启等空闲。** 只有在所有会话都没有在跑的轮、没有待答卡片时，daemon 才执行自动更新或主动重启；后台任务在 holder 里继续跑，不阻塞更新。同时设最长等待上限（默认 30 分钟），超时照常执行。轮中 `Attach` 因此主要是 daemon 崩溃恢复路径：拿不准的轮中状态可宽松处理，标成「不确定」（`StatusUncertain`）交给用户决定。
+- **空闲的会话不必留着进程。** 协议方式下，会话的状态在 agent 的会话文件里。空闲一段时间、没有后台任务也没有定时唤醒的，daemon 可以让它退出，下次发话时按 id 接上。要一直活着的只有正在跑的一轮、后台任务、定时唤醒。**适配器无法可靠判断 agent 内是否仍有定时任务或后台任务时，`Caps.IdleRelease` 必须声明为 `false`**（如 Grok、Agy 不做自动空闲释放）。
 - **daemon 记什么**：每个会话的启动配置、模型和模式、角色、所属任务，存在 `~/.bonfire` 下。原来的 `launched-panes.json`、`team.json` 由它取代。
 - **Windows**：holder 不能弹窗口，不能跟着 daemon 一起被结束；WSL 里的环境 daemon 自己管自己的 holder。待验证。
 
@@ -215,7 +232,7 @@ Bonfire 不做的：
 | 权限、提问、计划 | Claude 用 hook；Codex、Pi 读屏和按键 | 协议里的请求和回答，三家一样 |
 | 换模型、强度、权限模式 | 往窗格里打命令、按方向键 | 一次调用。agent 做不到中途换的，重开会话 |
 | 压缩、回退、分叉 | 打命令、读屏 | 协议；agent 不支持的不显示 |
-| 忙的时候发话 | agent 自己排队，读屏看队列 | 按适配器声明的投递方式：排队、中途补充、等这一轮结束 |
+| 忙的时候发话 | agent 自己排队，读屏看队列 | 默认由 daemon 落盘排队等本轮结束发送（所有 agent 一致），支持 `steer` 的可中途补充或「立即发送」 |
 | 发图、发文件 | 把路径粘进输入框 | 协议里的图片和文件内容 |
 | 后台任务 | 读屏、对话记录 | 协议 |
 | 斜杠命令 | 当文字打进去 | agent 自己报的命令列表，原样转给它。只在终端界面里才有的，按第 4.5 节处理 |

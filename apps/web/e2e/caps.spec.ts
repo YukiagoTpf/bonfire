@@ -1,0 +1,41 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// The composer and the queue follow the agent's caps (contract v4,
+// ui-guidelines 8.13): every agent can wait for the turn to end (the
+// daemon's queue); only one that steers gets the 「忙时」 pill and
+// 「立即发送」 on a queued message. Permission modes travel as the
+// adapter's ids and read as the agent's names (src/model/words.ts).
+
+async function queueOne(page: Page, text: string) {
+  const box = page.getByRole("textbox", { name: "等这轮结束再发" });
+  await box.fill(text);
+  await box.press("Enter");
+  const queued = page.getByRole("region", { name: "等这轮结束" });
+  await expect(queued.getByText(text)).toBeVisible();
+  return queued;
+}
+
+test("an agent that cannot steer: no pill; a queued message can only be withdrawn", async ({ page }) => {
+  await page.goto("/dev/frame/session/agy?theme=light");
+  await expect(page.getByRole("textbox", { name: "等这轮结束再发" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^换忙时发话/ })).toHaveCount(0);
+  const queued = await queueOne(page, "顺便看一下 360 的截图");
+  await expect(queued.getByRole("button", { name: /^撤回「/ })).toBeVisible();
+  await expect(queued.getByRole("button", { name: /立即发送|的操作/ })).toHaveCount(0);
+});
+
+test("an agent that steers: the pill, and a queued message can be sent now or withdrawn", async ({ page }) => {
+  await page.goto("/dev/frame/session/busy?theme=light");
+  await expect(page.getByRole("button", { name: "换忙时发话，现在是 忙时：等这轮结束" })).toBeVisible();
+  const queued = await queueOne(page, "基线量完先别改索引");
+  await queued.getByRole("button", { name: /^排队的消息「.*」的操作$/ }).click();
+  await expect(page.getByRole("menuitem", { name: "立即发送" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "撤回" })).toBeVisible();
+});
+
+test("permission modes travel as ids and read as the agent's names", async ({ page }) => {
+  await page.goto("/dev/frame/session/claude?theme=light");
+  await page.getByRole("button", { name: "换权限模式，现在是 default" }).click();
+  const names = await page.getByRole("menuitemradio").allInnerTexts();
+  expect(names.map((n) => n.trim())).toEqual(["default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"]);
+});

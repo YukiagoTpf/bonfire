@@ -508,6 +508,57 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker，忙着的也结束（直接关窗格）；到了本机上限，`spawn` 报错，Leader 自己求助。
 
+### 5.9 无界面运行时环境（`runtimeenv`）
+
+`internal/daemon/runtimeenv` 实现 `daemon.Environment`，通过 `internal/runtime` 适配器直接驱动无界面 coding agent，与 herdr 环境（`native`）在同一 daemon 的 `HubLink` 上并存。
+
+- **配置开关与默认行为**：在 `~/.bonfire/config.toml` 的 `[runtime]` 表配置，**默认关闭（`enabled = false`）**，不影响线上既有 herdr 路径。开启后注册为独立环境（默认 `env_id = "runtime"`，禁止复用 `"native"`），`host_kind = "runtime"`。
+- **默认启动配置**：内置五家无界面默认 launcher，用户可在 `[[runtime.launchers]]` 覆盖命令行与环境变量：
+
+| 名称 | Agent | 默认命令 |
+| --- | --- | --- |
+| `claude` | `claude` | `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool=stdio` |
+| `codex` | `codex` | `codex app-server --listen stdio://` |
+| `pi` | `pi` | `pi --mode rpc` |
+| `agy` | `agy` | `agy acp` |
+| `grok` | `grok` | `grok agent --no-leader stdio`（附 `GROK_DISABLE_AUTOUPDATER=1`） |
+
+- **健康检查**：`bonfire doctor` 通过各适配器的 `Adapter.Probe` 被动检查安装情况与最低版本要求，不启动 holder、不触发登录或 hook；运行时环境的探测结果独立上报到自身的 `SetupCheck` 与 `AgentInfo.version`，不混入 herdr 环境的 `SetupCheck`。
+- **事件映射与顺序**：规范 `runtime.Event` 映射为现有 `bonfire.v1` 消息（`ItemsReport`、`SessionsReport`、`LiveTail`、`InteractionOpened`/`InteractionClosed`）。一轮结束时严格**先发 `ItemsReport`（带 `turn_end`）再发 `SessionsReport` 切状态**，防止 hub 误判卡死。未知事件按 `RawEvent.Visible` 默认可见透传（`raw:<type>`）。
+- **兼容老 App**：`EnvInfo.caps` 不声明 `terminal` 与 `focus`；`DaemonSession.workspace_name` 填仓库根名或目录名；`AgentInfo` 同时填结构化 `caps`（`AgentCaps`）与老 `actions`；权限交互同时填动态 `options` 与老 `scopes`/`grants` 并在 `runtimeenv` 维护反查表；交互统一标 `INTERACTION_VIA_RUNTIME`，拒绝 `HandBack`。
+- **进程持有与检查点持久化**：生产路径通过 `ProcessHolderManager` 对接 `bonfire-holder` 与 `internal/holder/client`。适配器不调用 `Transport.Ack`，每帧或连续批次事件发出后发射 `CheckpointEvent`；`runtimeenv` 仅在消费 `CheckpointEvent`、处理完其前所有事件并原子落盘（临时文件 `fsync` + `rename`）**之后**才向 holder 发送 `Ack`（轮边界、交互变化与关闭立刻落盘，流式增量按周期节流并在 `ItemsAck` 后裁剪已确认缓冲）。daemon 退出或更新时先 `Detach()`（绝不关闭 stdin 或杀子进程），排空 `Events()` 至 `CloseDetached` 后落盘最后一个检查点；重启 `Attach` 时丢弃 `Seq <= LastSeq` 重放帧并恢复挂起交互卡片；会话正常退出或崩溃时先 `Ack` 终态序号再 `Detach` 与删记录；启动时自动导入 `completed_unacked` spool 并清理无记录的残留 holder。
+- **并发、幂等与空闲释放**：
+  - 同一 `<agent>:<native_id>` 会话强制单写互斥，并发打开返 `REFUSAL_OPEN_ELSEWHERE`；
+  - 交互维护 `pending -> resolving -> closed` 状态机防重答，支持 `ExpiresAt` 按时间收卡；
+  - `SendMessage.client_msg_id` 保留 10 分钟幂等表，未写入传输层的拒绝不缓存；遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次；
+  - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。有排队消息的会话不释放。
+- **排队（合同 v4）**：agent 忙时发的话进 `runtimeenv` 自己的队列，不交给 agent。
+  - 每个会话一份 `<sessionKey>.queue`，每次改动原子写；每条记 `client_msg_id`、文字、附件、状态（`queued`/`sending`/`failed`）、加入时间。
+  - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
+  - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent.Idle`（它自己排的活没跑就走了）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。送没送到说不准的，单独提示「可能已经发出」。
+  - 每发出一条就重报一次会话状态（agent 自己处理掉、不开轮的那种也是）。holder 在一轮中途死掉、会话转成休眠或故障时也推一次队列：休眠的唤醒后发队头。
+  - 发队头时 daemon 被停掉、或者 holder 连接断了：不算失败，队头留在 `sending`；下次启动或重连上 holder 后按下一条处理（重连后也先等 3 秒让重放说话，再推一次队列）。
+  - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；agent 的轮不带 `client_msg_id` 的，看标成 `sending` 之后记下的轮里有没有同样的话（不算重放的旧轮）；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
+  - 中途补充 agent 没接住（`QueueDiscarded`、`QueueRefused`，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队头并说明（排在已经在队头等着的插话后面、按交还的先后，`queue` 文件里标 `steer`）；只认 runtimeenv 自己发出的插话（按 `client_msg_id`，没带的发之前补一个），agent 或扩展自己排的条目只记日志、不当成用户的话重发。发出的插话连 id 带原文存在会话记录里（最多 256 条、原文合计 1 MiB），重启后才交还的、交还时没带原文的也认得、能放回；交还过的立刻从记录里删掉，holder 重放同一条交还不会再排一次；agent 表示已经读到的（`QueueStarted`、`QueueCompleted`、带这个 `client_msg_id` 的插话消息或 `TurnStarted`）也删掉；那一轮结束时还留着的只留 id、不留原文（之后才交还的用 agent 带回的原文）。Pi 可能先交还（`QueueDiscarded`）、后来又报已经读到（`QueueStarted`）：以后到的为准，放回队头的那条拿掉（还在等着处理的交还直接作废），对话里说一声，不再发；正在发的那条由它自己的发送结果决定。`QueueCancelled` 是用户自己取消的（打断、清空）：不再发，对话里说一声。
+  - 撤回、清空只改本地队列；立即发送：agent 在忙按中途补充发（不支持的回 `unsupported`），空闲直接开新轮。按中途补充发的，适配器收下以后才出队；全部立即发送碰到一条没收下的就停，后面的留在它后面。结束会话时队里的标取消并说明。
+  - 队里还有要发的，会话对 hub 一直报 `WORKING`，hub 不会清掉「排队中」，也不会先推「做完了」。
+- **轮次和锚点**：`turns.jsonl` 每轮记 `turn_id`、原生锚点、开头那句话（超 4 KiB 存前缀加全文 hash）和 `client_msg_id`。锚点轮结束才知道的，追加一条 `anchor` 记录。回退、分叉只按锚点交给适配器；老客户端的 `prompt + skip` 在这里翻成锚点，没有锚点回 `not_found`。
+- **对话记录**：导入已有会话时读一遍 agent 自己的记录（`ReadHistory`，一页一页读到底：ACP 一页 200 条），报成条目，轮次记成 `h:<锚点>`，可以回退、分叉。空闲释放后记下读到哪；唤醒前从那里往后读（期间有人在终端里接着聊），没有稳定锚点（`UnstableAnchors`）或适配器重置时整段重报（`rewritten`）。适配器报整段改写（`HistoryRewrittenEvent{FullRewrite}`，比如 Codex 回退以后）时，实时流上不再回放历史：daemon 从头 `ReadHistory` 读到底，整段重报，`turns.jsonl` 连锚点一起重建；读回来的轮结束不算实时的轮结束，不触发排队发送。重载时已经从记录里读到的轮，排在后面的实时事件不再报一遍；正在跑、记录里还没有的那一轮保留。重载期间 daemon 照常把 runner 的事件读走、按顺序暂存，重载完再处理，适配器的事件缓冲不会因此写满（Codex 的重载答复和打断答复走同一条流）；暂存最多 8192 个，超过就提前结束重载，按「只读到一部分」处理。整个重载有总时限；用户点中断、中断成功（或 200 毫秒还没答复）时立刻结束，随后再短读一次；中断很快被拒的，重载照常读完。被打断（再读也没读完）或超时的，对话和 `turns.jsonl` 保持原样，提示用户「重新读取被打断」或「超时」；只读到一部分的，显示读到的并提示可能不全；读失败的清空并提示。会话都照常可用。
+- **更新等空闲**：自动更新和 hub 发来的更新在新包装好、重启之前等所有会话空闲（没有在跑的轮、没有待答卡片、没有要发的排队；后台任务不算），最多 30 分钟。在电脑上手动 `bonfire update` 不等；碰上正在进行的更新（还在下载、试运行，或者已经在等空闲），就让它不等空闲、装好马上重启。等的时候 daemon 或无界面运行时被停掉，就不再安排重启，新包留到下次启动。
+- **启动与 hub 连接**：daemon 在后台跑 `Start` 恢复会话，不挡 herdr 和 hub 连接。
+  - 恢复完之前，hub 的 `Attach` 只记下连接和游标、马上返回，不发 `SessionsReport`：它是全量列表，缺了的会话 hub 会当成没了。hub 连接不会被慢的恢复卡住。
+  - 恢复中途 daemon 要停（更新、重启）：还没轮到的会话记录原样留着，不当成「holder 已经没了」，下次启动接着接。
+  - 这期间的请求一律回 `env_offline`「这台电脑上的 bonfire 正在启动，请稍后再试」。
+  - 恢复完后，`Start` 向最后一次 `Attach` 的连接完整上报一次。读不出会话记录时什么都不报，请求回「没能读出会话记录」。
+- **崩溃熔断**：同一会话连续两次在接上 holder 时让 daemon 崩溃（没到检查点），下次启动把它隔离成出错状态。用户再发消息会重试接上；接上后消息照常发，盘上的熔断标记要等第一个越过接上位置的检查点落盘才清掉。
+- **停掉 holder 和 agent**：宁可留下进程并报错，也不杀错。
+  - holder 在 `holder.json` 里记下自己和 agent 的启动身份（启动时间；Linux 另有 `/proc` 里的启动 tick）。daemon 清理挂掉或卡死的 holder 时，只给身份对得上的进程发信号。
+  - 老 holder 写的 `holder.json` 没有 agent 的身份：只有这次核实过 holder 还活着、马上要杀它、而且它正是那个进程的父进程时，才认这个进程是 agent；否则不发信号，也不因它挡住清理。
+  - 进程属于别的用户（`EPERM`）：身份对得上才报没有权限，对不上就当已经不在。
+  - agent 已经退出、只剩它进程组里的后台进程（比如开发服务器）：不杀，也不挡清理，和 agent 正常退出时一样。
+  - 结束一个没接上 holder 的会话（出错或连不上）要先停掉 holder，卡死的要十来秒：`EndSession` 最多等 2 秒就回复，之后在后台收尾；停不掉时会话留着，对话里出一条提示说明原因。每一步都看调用方的 `ctx`，中途放弃时保留目录，下次再收尾。
+- **环境隔离与进程身份**：`DaemonHost` 只剥离 12 项嵌套会话/终端环境变量（`HERDR_*`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_MESSAGING_*`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_EXECPATH`、`CLAUDE_CODE_SSE_PORT`、`PI_SESSION_*`），保留网关与模型配置；短命只读命令走 `RunOnce`、短命双向查询走 `Exec`（取消 `ctx` 或 `Close` 时杀整组子进程、持续排空 stderr），所有短命子进程统一调用 `sysproc.HideWindow`。收件箱按不可变的 `sessionKey` 建目录，避免临时 ID 改名后附件越界。启动时注入 `BONFIRE_ENV_ID`、`BONFIRE_SESSION_ID`、`BONFIRE_HOME`、`BONFIRE_SOCKET` 与每会话随机 `BONFIRE_SESSION_TOKEN`（该会话凭证在整个会话存活期间有效，空闲释放后仍在运行的子孙进程在会话记录删除前仍可能持有该凭证）；`bonfire team` 凭凭证经本地 socket 鉴权，老 herdr 的 `HERDR_PANE_ID` / `BONFIRE_LAUNCH` 路径保持不变。
+
 ## 6. 数据模型
 
 ### 6.1 ID
@@ -1430,5 +1481,4 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | [Ovis](https://github.com/devswha/ovis) | MIT | Claude 输入框草稿的判断规则 |
 | herdrup | Apache-2.0 | 终端尺寸礼让：手机进后台后把尺寸还给桌面 |
 | [tailcat](https://github.com/tailscale/tailcat) | BSD-3-Clause | hub 串联的隧道（第 11.2 节）。作为单独的程序运行，仓库里没有它的代码 |
-| [Beautiful UI](https://beautifului.dev/) | MIT | agent 产品界面组件的设计，只借鉴设计（`ui-polish.md`） |
 | Heeler、Collie、Moshi、Happy | — | 产品对照 |

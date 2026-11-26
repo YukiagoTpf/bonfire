@@ -1,0 +1,115 @@
+# Web 界面（apps/web）
+
+React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写法。界面的规矩还是 `ui-guidelines.md`；这里只写在 `apps/web` 里怎么落实。
+
+## 1. 技术
+
+- Vite + React + TypeScript（strict）+ Tailwind v4 + Base UI（`@base-ui/react`）。包管理用 npm，锁文件提交。Node 24 起。
+- 协议的 TS 代码：`make proto` 生成到 `src/protocol/`（protobuf-es），不手改。
+- 目录：
+
+| 目录 | 放什么 |
+| --- | --- |
+| `src/styles/` | `tokens.css`（颜色、圆角、动效、字重，浅深两套）；`index.css` 只引入 |
+| `src/ui/` | 原语。页面只用它们拼 |
+| `src/model/` | 视图类型、`Transport` 接口、排序分组、格式化。项目、任务、账本是临时类型，以后从 proto 来 |
+| `src/screens/cards/` | 可复用的卡片（SuperAgent、Keeper 行、Leader 简报、等你）：一个文件一个，props 只收数据和回调，不读 hub |
+| `src/screens/` | 页面：会话页、主界面的布局候选；把 hub 的状态经 `src/model/cards.ts` 算成卡片要的数据 |
+| `src/dev/` | fixtures、`FakeTransport`、gallery。生产构建里没有 |
+
+## 2. 原语
+
+| 原语 | 用在 | 规矩 |
+| --- | --- | --- |
+| `Button` | 写字的按钮 | variant：primary（一屏一个，1.6）、secondary、ghost、danger；`busy` 转圈不变宽（1.8），读屏还念原来的字；`done` 对勾加字不变宽（1.12） |
+| `IconButton` | 小按钮 | 必填 `label`（动词 + 对象，1.2）；悬停显示同一句 |
+| `Menu`、`MenuItem`、`MenuChoices` | 「⋯」、胶囊的选项 | 危险项最后、红色（1.5）；`detail` 放次要色的小字（「推荐」） |
+| `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」；有鼠标时显示 1–9、数字键选（8.11、8.12） |
+| `ConfirmDialog` | 改不回来的操作 | 红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
+| `Sheet` | 面板 | 窄屏从下面出，宽屏从右边出（8.7） |
+| `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
+| `ListRow` | 会话行、项目行、Keeper 行、「独行 ›」 | 整行可点；尾部最多一个控件（1.4）；`meta` 放只读的数目；`size="lg"` 加第三行 `detail`、右边只读的 `aside`；`qualifier` 不截（7.7）；`chevron` 去别处 |
+| `SessionAvatar`、`ProjectAvatar` | 头像 | 项目色按 `projectColorIndex`，和 iOS、Android 同算法 |
+| `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
+| `Pill` | 模型、思考强度、权限模式、上下文 | 有 `menu` 才能点；没有就只显示值（1.11） |
+| `Tabs` | 分段切换 | |
+| `Disclosure` | 折叠 | 最多两层（7.6）；高度用 `duration-base` 滑开；折起的内容浏览器的「查找」也找得到 |
+| `Card` | 卡片 | 圆角 16、内边距 16；`onOpen` 整张可点，按钮放 `trailing`、`footer`；卡片里不套卡片（2.5） |
+| `LineInput` | 卡片上的一行输入 | 组字的回车不发送，发送不禁用；发送键不实心（1.6）；可以受控；`onAttach` 同输入栏 |
+| `SectionHeader`、`EmptyState`、`SkeletonRow`、`Spinner`、`CountBadge`、`Tooltip` | | 分组标题 `inset` 对齐卡片；骨架是静的（9.1）；一个会话页只转一个圈（9.7） |
+| `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
+| `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
+| `Composer` | 输入栏 | 组字的回车不发送（3.6）；发送不禁用输入框（8.6） |
+| `Markdown` | agent 的回答 | 不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
+| `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；带复制 |
+| `icons.tsx` | 图标 | 一个意思一个图标，照 1.9；页面不直接引 `lucide-react` |
+
+缺参数时不在页面里改样子，在原语上加 variant；原语和 token 由维护者统一改，别的分支提出来再加。
+
+## 3. 样式放哪
+
+- 颜色、圆角、阴影、时长都从 token 来：`bg-surface`、`text-secondary`、`rounded-xl`、`duration-base`。Tailwind 自带的调色板、600 以上的字重、`animate-*` 循环都删了，写了 lint 会报。
+- 间距只用 2.4 那一组：`0.5`、`1`、`1.5`、`2`、`3`、`4`、`6`、`8`（`p-1` = 4px，`p-0.5`、`p-1.5` 是 2、6）。内边距、外边距、`gap`、`space-*` 都算，带不带 `sm:` 这类前缀都算；方括号、`px` 不行。
+  - 还没改的老地方带着 `oxlint-disable-next-line bonfire/spacing-scale` 和原因，改了会挪位置，等定了再改；`grep -rn spacing-scale src` 能列出来。
+- 页面给原语只传 variant、size；放在哪、多宽这类布局类写在父元素上。图标可以带颜色和大小。
+- 不写静态 `style={{}}`；只给运行时算出来的值（宽度、缩放）。
+- 全局 CSS 只在 `tokens.css` 的 `@layer base`（字体、焦点框、减弱动效）。
+
+## 4. `render` 的写法（Base UI）
+
+要把原语的行为套到别的元素上，用 `render`，不用 Radix 的 `asChild`：
+
+```tsx
+<Menu trigger={<IconButton icon={MoreIcon} label="修登录超时的更多操作" noTooltip />}>
+  <MenuItem icon={RenameIcon}>改名字</MenuItem>
+</Menu>
+// 原语内部：<Base.Trigger render={trigger} />；自己写原语时用 useRender + mergeProps（见 Button.tsx）。
+```
+
+## 5. 数据、fixtures、gallery
+
+- 页面只认 `Transport`（`src/model/transport.ts`），经 `useHub()`、`useTransport()` 拿。真的连接以后实现同一个接口。
+- `FakeTransport` 按场景演：发消息会流式回答；忙时按投递方式排队、中途补充或等这一轮结束；回答卡片会改状态；`failActions` 让一次性操作失败（5.7）。
+- 场景在 `src/dev/fixtures/scenarios.ts`，数据只用占位值（`my-mac`、`dev-box`、`acme-api`、`/home/me/…`）。
+- gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、布局候选、字号。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。
+- 加一个状态：在 `scenarios.ts` 加场景（或在 `dev/gallery/primitives.tsx`、`cards.tsx` 加一个展示），再在 `dev/gallery/registry.tsx` 列出来。卡片只收数据，展示里直接写数据，不用假 hub。
+- 列表不跳（7.10）：`src/app/useSteadyList.ts`，把 `bind` 放在滚动的元素上。
+- 主界面的布局候选挂在 `?variant=A|B|C|D`（`screens/main/`），不带参数时是 D（Keeper 优先，照 `layout.md` 第 11.2 节）；都共用 `screens/session/SessionView`。定了以后删掉落选的，`layout.md` 记决定。
+
+## 6. 三种构建
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run dev` | 开发：App、gallery、fixtures 都在 |
+| `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP |
+| `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；`npm run preview` 起服务 |
+
+`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP。
+
+## 7. 检查
+
+- `npm run lint`（也在 `make lint` 里）：oxlint + jsx-a11y + `@shadcn/lint`（`no-raw-colors`、`no-unknown-classes`、`no-arbitrary-values`、`no-restyle`、`require-static-classes`）+ 自写规则（`lint/rules/`）：
+  - `no-native-title`：不用 `title=` 当提示，用 `Tooltip`；
+  - `no-static-style`：不写静态 `style={{}}`；
+  - `no-emoji-icon`：不用 emoji、✳ ✔ ⚠ 这类字当图标（1.10）；
+  - `no-decorative-animation`：除了 `Spinner` 不循环动（9.1）；
+  - `require-suppression-reason`：豁免要写理由（`-- 理由` 或上一行注释）；
+  - `spacing-scale`：间距只用 2.4 那一组（第 3 节），`src/dev/` 和测试除外。
+  - 另外：页面不直接引 Base UI、lucide；App 不引 `src/dev/`。
+- 每条规则在 `lint/rules.test.ts` 里有一个故意违规的例子，确认会报红；加规则时一起加。
+- `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、按事分组、项目色。
+- `make web-check`：类型检查、lint、单测、两种构建、生产包检查。改了 `apps/web` 合并前要过。
+- `npm run scan`（`make web-scan`，`e2e/`）：无头 Chromium 走一遍 gallery。改了界面合并前要过。
+  - 范围：gallery 列出的每个状态（主界面每个场景，A–D 四个布局）× 390、768、1280 三种宽度 × 浅色、深色。
+  - 先构建预览包，在 4319 端口起服务，跑完自己停；不碰开发用的端口。时间定在 fixtures 的「现在」，时钟不走。
+  - 报错的情况：控制台报错；页面比窗口宽；同级元素互相压住（图标里的形状、文字里的行内元素不算）；字被裁掉又没有省略号；能聚焦的元素没有读屏名字；用户看得到的英文不在 `e2e/english.ts` 的名单里（agent、模型名这类，加上 fixtures 里 agent 和用户写的字）。
+  - gallery 自己的说明文字带 `data-dev-note`，不算用户看得到的字。
+  - `e2e/checks.spec.ts` 用故意出错的页面确认每种检查会报。
+  - `e2e/caps.spec.ts` 按能力点一遍输入栏和排队（8.13）：不能中途插话的 agent 没有「忙时」胶囊，排队的消息只能撤回；能插话的有胶囊，排队的消息能立即发送、撤回；权限模式按适配器的 id 传（`acceptEdits`），屏上显示 agent 自己的叫法（「accept edits」），对照表只在 `model/words.ts` 一处。
+
+### 截图基线
+
+- 布局 D 的每个状态、三种宽度、浅深两套各一张截图。和基线差超过 20 个像素就失败（同一台机器上两次截图逐字节一样；按比例算的话，1280 宽的图上多一个胶囊都不报）。
+- 基线不进 git，只放在协调的人的 Mac 上：默认 `apps/web/e2e/baselines/<系统>/`（已 gitignore），`SCAN_BASELINES=<目录>` 可以换地方（几个 worktree 共用一份时用）。
+- 有基线的机器才比截图；没有的（CI 的 Linux、别人的电脑）只跑上面的检查，日志里写「checks only」。字体渲染跟系统走，基线只和做它的系统比。
+- 界面有意改了样子时，`UPDATE_BASELINES=1 npm run scan` 重写基线。要先经协调的人同意；改样子的那个提交里写清哪些状态变了、为什么。

@@ -36,68 +36,73 @@
 - 1.8 正在执行的按钮：显示转圈，宽度不变，不能再点（防连点）；读屏名字不变。
 - 1.9 一个意思一个图标，两端意思对上；同一屏上一个图标不表示两个意思。定下的（2026-11-03）：
 
-| 意思 | iOS（SF Symbols） | Android（`Icons.Rounded`） |
-| --- | --- | --- |
-| 更多 | `ellipsis.circle` | `MoreHoriz` |
-| 添加、新建（含新建会话） | `plus` | `Add` |
-| 删除、移除 | `trash` | `DeleteOutline` |
-| 图片 | `photo` | `Image` |
-| 复制（含复制恢复命令） | `doc.on.doc` | `ContentCopy` |
-| 分享 | `square.and.arrow.up` | `Share` |
-| 发送 | `arrow.up` | `ArrowUpward` |
-| 中断这一轮、停止后台任务 | `stop.fill` | `Stop` |
-| 重试、刷新、重新连接 | `arrow.clockwise` | `Refresh` |
-| 关闭、收起 | `xmark` | `Close` |
-| 完成、标为看过 | `checkmark` | `Check` |
-| 电脑 | `desktopcomputer` | `Computer` |
-| 项目（标签页；没有仓库头像的项目头像） | `folder`；头像里 `folder.fill` | `Folder` |
-| 终端、跑命令 | `terminal` | `Terminal` |
-| 出错、警告 | `exclamationmark.triangle.fill` | `Warning` |
-| 说明 | `info.circle` | `Info` |
-| 建议回复、技能 | `sparkles` | `AutoAwesome` |
-| auto、approve for me 模式 | `wand.and.stars` | `AutoFixHigh` |
-| 头像、换头像 | `face.smiling` | `Face` |
-| 改名字 | `character.cursor.ibeam`（`pencil` 已经是草稿） | `DriveFileRenameOutline` |
-| 结束会话 | `stop.circle` | `StopCircle` |
-| 接管终端、交还终端 | `keyboard`、`keyboard.chevron.compact.down` | `Keyboard`、`KeyboardHide` |
-| Ctrl 锁定 | `lock.fill` | `Lock` |
-| 后台任务 | `timer` | `Timelapse` |
-| 定时唤醒（2026-11-06） | `alarm` | `Alarm` |
-| agent 自己接着做（会话页按事分组的结果行） | `arrow.turn.down.right` | `SubdirectoryArrowRight` |
-| 子 agent | `person.2` | `SmartToy` |
-| 队伍内部的话（Keeper、Leader、Worker 之间送的，2026-11-06） | `person.3` | `Groups` |
-| 监视任务 | `dot.radiowaves.left.and.right` | `Sensors` |
-| 只读模式 | `eye` | `Visibility` |
-| 置顶项目、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） |
-| 看改动 | `plus.forwardslash.minus` | `Difference` |
-| App 更新、Firelink 有新版（2026-11-06） | `arrow.down.circle` | `SystemUpdate` |
-| 排列方式（已删：墙 2026-11-05 晚去掉了，`layout.md` 第 11 节；图标不再用） | `rectangle.grid.2x2` | `GridView` |
-| 上下文占比（已删：瓦片去掉了；图标不再用） | `gauge.with.needle` | `Speed` |
-| 静音、取消静音（2026-11-05 晚） | `bell.slash`、`bell` | `NotificationsOff`、`Notifications` |
-| 归档、取消归档 | `archivebox`、`tray.and.arrow.up` | `Archive`、`Unarchive` |
-| 解散队伍 | `person.2.slash` | `GroupOff` |
-| 跟 Keeper 说 | `bubble.left` | 长按菜单里 `ChatBubbleOutline`（2026-11-06）；按钮是写字的，没有图标；「现在」的「+」直接打开它，用的是 `Add` |
-| 首页规则 | `line.3.horizontal.decrease` | `Rule` |
-| 看板（2026-11-06） | `rectangle.split.3x1` | `ViewKanban` |
-| 把卡片移到别的列 | `arrow.right.square` | `AutoMirrored.DriveFileMove` |
-| 添加电脑 | `desktopcomputer.and.arrow.down` | `Computer`（「添加第一台电脑」用 `Add`） |
-| 添加设备、配对二维码 | `qrcode` | `Devices` |
-| 扫码配对 | `qrcode.viewfinder` | `QrCodeScanner` |
-| 粘贴配对链接 | `doc.on.clipboard` | `ContentPaste` |
-| 就绪情况：就绪、没装、没就绪 | `checkmark.circle.fill`、`minus.circle`、`xmark.circle.fill` | `Check`、`Remove`、`Close`（`danger` 色） |
+| 意思 | iOS（SF Symbols） | Android（`Icons.Rounded`） | Web（`src/ui/icons.tsx`，括号里是 lucide 的名字） |
+| --- | --- | --- | --- |
+| 更多 | `ellipsis.circle` | `MoreHoriz` | `MoreIcon`（`Ellipsis`） |
+| 添加、新建（含新建会话） | `plus` | `Add` | `AddIcon`（`Plus`） |
+| 删除、移除 | `trash` | `DeleteOutline` | `DeleteIcon`（`Trash2`） |
+| 图片 | `photo` | `Image` | `ImageIcon`（`Image`） |
+| 复制（含复制恢复命令） | `doc.on.doc` | `ContentCopy` | `CopyIcon`（`Copy`） |
+| 分享 | `square.and.arrow.up` | `Share` | `ShareIcon`（`Share`） |
+| 发送 | `arrow.up` | `ArrowUpward` | `SendIcon`（`ArrowUp`） |
+| 中断这一轮、停止后台任务 | `stop.fill` | `Stop` | `StopIcon`（实心 `Square`） |
+| 重试、刷新、重新连接 | `arrow.clockwise` | `Refresh` | `RetryIcon`（`RotateCw`） |
+| 关闭、收起 | `xmark` | `Close` | `CloseIcon`（`X`） |
+| 完成、标为看过 | `checkmark` | `Check` | `DoneIcon`（`Check`） |
+| 电脑 | `desktopcomputer` | `Computer` | `ComputerIcon`（`Monitor`） |
+| 项目（标签页；没有仓库头像的项目头像） | `folder`；头像里 `folder.fill` | `Folder` | `ProjectIcon`（`Folder`） |
+| 终端、跑命令 | `terminal` | `Terminal` | `TerminalIcon`（`SquareTerminal`） |
+| 出错、警告 | `exclamationmark.triangle.fill` | `Warning` | `AlertIcon`（`TriangleAlert`） |
+| 说明 | `info.circle` | `Info` | `InfoIcon`（`Info`） |
+| 建议回复、技能 | `sparkles` | `AutoAwesome` | `SuggestionIcon`（`Sparkles`） |
+| auto、approve for me 模式 | `wand.and.stars` | `AutoFixHigh` | `AutoModeIcon`（`WandSparkles`） |
+| 头像、换头像 | `face.smiling` | `Face` | `FaceIcon`（`Smile`） |
+| 改名字 | `character.cursor.ibeam`（`pencil` 已经是草稿） | `DriveFileRenameOutline` | `RenameIcon`（`TextCursorInput`） |
+| 结束会话 | `stop.circle` | `StopCircle` | `EndSessionIcon`（`CircleStop`） |
+| 接管终端、交还终端 | `keyboard`、`keyboard.chevron.compact.down` | `Keyboard`、`KeyboardHide` | —（Web 还没用到） |
+| Ctrl 锁定 | `lock.fill` | `Lock` | —（Web 还没用到） |
+| 后台任务 | `timer` | `Timelapse` | `BackgroundTaskIcon`（`Timer`） |
+| 定时唤醒（2026-11-06） | `alarm` | `Alarm` | `WakeIcon`（`AlarmClock`） |
+| agent 自己接着做（会话页按事分组的结果行） | `arrow.turn.down.right` | `SubdirectoryArrowRight` | `ContinuesIcon`（`CornerDownRight`） |
+| 子 agent | `person.2` | `SmartToy` | `SubagentIcon`（`Bot`） |
+| 队伍内部的话（Keeper、Leader、Worker 之间送的，2026-11-06） | `person.3` | `Groups` | `TeamIcon`（`Users`） |
+| 监视任务 | `dot.radiowaves.left.and.right` | `Sensors` | `MonitorTaskIcon`（`Radio`） |
+| 只读模式 | `eye` | `Visibility` | `ReadOnlyIcon`（`Eye`） |
+| 置顶项目、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） | `PinIcon`、`UnpinIcon`（`Pin`、`PinOff`） |
+| 看改动 | `plus.forwardslash.minus` | `Difference` | `ChangesIcon`（`Diff`） |
+| App 更新、Firelink 有新版（2026-11-06） | `arrow.down.circle` | `SystemUpdate` | `UpdateIcon`（`CircleArrowDown`） |
+| 排列方式（已删：墙 2026-11-05 晚去掉了，`layout.md` 第 11 节；图标不再用） | `rectangle.grid.2x2` | `GridView` | —（已删） |
+| 上下文占比（已删：瓦片去掉了；图标不再用） | `gauge.with.needle` | `Speed` | —（已删） |
+| 静音、取消静音（2026-11-05 晚） | `bell.slash`、`bell` | `NotificationsOff`、`Notifications` | `MuteIcon`、`UnmuteIcon`（`BellOff`、`Bell`） |
+| 归档、取消归档 | `archivebox`、`tray.and.arrow.up` | `Archive`、`Unarchive` | `ArchiveIcon`、`UnarchiveIcon`（`Archive`、`ArchiveRestore`） |
+| 解散队伍 | `person.2.slash` | `GroupOff` | `DisbandIcon`（`UserX`） |
+| 跟 Keeper 说 | `bubble.left` | 长按菜单里 `ChatBubbleOutline`（2026-11-06）；按钮是写字的，没有图标；「现在」的「+」直接打开它，用的是 `Add` | `AskKeeperIcon`（`MessageCircle`） |
+| 首页规则 | `line.3.horizontal.decrease` | `Rule` | `HomeRulesIcon`（`ListFilter`） |
+| 看板（2026-11-06） | `rectangle.split.3x1` | `ViewKanban` | `BoardIcon`（`Columns3`） |
+| 把卡片移到别的列 | `arrow.right.square` | `AutoMirrored.DriveFileMove` | —（Web 还没用到） |
+| 添加电脑 | `desktopcomputer.and.arrow.down` | `Computer`（「添加第一台电脑」用 `Add`） | —（Web 还没用到） |
+| 添加设备、配对二维码 | `qrcode` | `Devices` | —（Web 还没用到） |
+| 扫码配对 | `qrcode.viewfinder` | `QrCodeScanner` | —（Web 还没用到） |
+| 粘贴配对链接 | `doc.on.clipboard` | `ContentPaste` | —（Web 还没用到） |
+| 就绪情况：就绪、没装、没就绪 | `checkmark.circle.fill`、`minus.circle`、`xmark.circle.fill` | `Check`、`Remove`、`Close`（`danger` 色） | —（Web 还没用到） |
 
-  两端各用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准）。
+  各端用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准，Web 那列以 `src/ui/icons.tsx` 为准；Web 的页面只从那里取图标，不直接引 lucide）。
+
+  Web 另有一些两个 App 还没定图标的意思（思考、读文件、改文件、搜索、网页、待办、工具、计划、提问、权限、附件、前进、展开、返回、SuperAgent 等），在 `icons.tsx` 的第二段；App 那边定下来以后补进这张表。
+
+  Web 的面板（Sheet）不能下滑关掉，所以和 8.2 不同：右上角放一个关闭图标（`CloseIcon`，读屏名字「关闭<面板名>」）；Esc、点遮罩也能关（6.3、8.1）。
 
   新加一个意思时补进这张表；已有的意思不换近义图标。
 - 1.10 不用可能落到 emoji 字体的字符当图标（✳、✔、⚠ 这类）：系统字体没有时会变成彩色 emoji。用系统图标，或者自己画（第 14 节）。
 - 1.11 这个会话根本做不了的操作（插件环境的 `caps` 里没有，`layout.md` 第 6 节）不放按钮，不是灰着；只是现在做不了的（agent 正在工作）才灰着。只显示值的胶囊（当前模型）照样显示，不能点、不带菜单提示（2026-11-04）。
+- 1.12 做成了的按钮（2026-11-25）：按钮里换成对勾加结果（「已允许」「已复制」），宽度不变，不能再点；约 2 秒后按钮或它所在的卡离开（5.10、5.11）。
 
 ## 2. 点按区域和间距
 
 - 2.1 最小点按区域：iOS 44×44 pt，Android 48×48 dp。
 - 2.2 看起来小的按钮，放大的是点按区域，不是图标：iOS 给 `.frame(width: 44, height: 44).contentShape(.rect)`；Android 用 `IconButton`（自带 48 dp）或 `minimumInteractiveComponentSize()`。
 - 2.3 整行可点时，整行都算，文字右边的空白也算（iOS `.contentShape(.rect)`）。
-- 2.4 间距用 4 的倍数：2、4、6、8、12、16、24、32。Android 是 `Space`（`theme/Theme.kt`），iOS 直接用同一组数。页面左右边距 16。
+- 2.4 间距用 4 的倍数：2、4、6、8、12、16、24、32。Android 是 `Space`（`theme/Theme.kt`），iOS 直接用同一组数，Web 是 Tailwind 的 `0.5`、`1`、`1.5`、`2`、`3`、`4`、`6`、`8`（lint 查）。页面左右边距 16。
 - 2.5 不在卡片里再套卡片。
 
 ## 3. 文字
@@ -110,6 +115,10 @@
   - 列表行：到辅助功能字号（iOS `dynamicTypeSize.isAccessibilitySize`，Android 字体缩放 ≥ 1.5）时，右边的时间和状态点挪到第二行开头，标题最多两行。
 - 3.6 输入框按回车就发送时，输入法还在组字（拼音没选字）的回车不能发送。
 - 3.7 内容（agent 的回答、代码、路径）能选中复制；界面上的标签、按钮字不用。
+- 3.8 代码、命令、输出、diff 用同一种代码块（2026-11-25，`ui-polish.md` U11）：等宽，能复制。
+  - 长的先显示一段，下面「显示全部」：命令的输出 10 行，权限卡上的命令 6 行，diff 60 行。全部展开也有最高高度（约 30 行），超出在框里滚，不把整页撑长。
+  - 输出、命令在窄屏上折行；diff 和回答里的代码不折行，横向滚。
+  - 计划正文也这样：超过约 12 行先收起，「显示全部」后在框里滚。
 
 ## 4. 颜色和深色
 
@@ -144,6 +153,9 @@
 - 5.10 出错、提醒、说明都用同一种提示行：普通底色（和卡片一样；iOS 会话页浮在输入栏上的是玻璃底，`layout.md` 第 9.7 节），左边一个小图标（出错 `danger` 色三角，提醒 `warning` 色三角，说明灰色 `info`），一句话，最多三行。要重试时右边一个重试图标（读屏叫「重试……」），要去别处时整行可点、带「›」。弹窗只留给要确认的事。
   - 做成了：对勾，2 秒左右自己消失；说明（比如看板上拖不进去）：4 秒左右自己消失；正在做：转圈；出错：一直留着，右边一个关掉或重试的图标，做了下一个操作也会消失。
   - 读屏会念出新出现的提示行。
+- 5.11 在卡上答完，结果说在原地（2026-11-25）：
+  - 按下：按钮转圈（1.8）。成功：按钮换成对勾（1.12），问题那行换成「已允许这一次：npm test」「已回答：自建 S3」，读屏念一次；停约 2 秒，卡再离开「等你」。会话页里的卡直接收成一行结果。
+  - 失败：卡不动、按钮恢复，这张卡下面一行出错提示（5.10）：「没允许成：连不上 Firelink，再点一次」，右边关掉的图标。不放在页面顶上：一屏有几张卡时，看不出是哪张没成。不自动重发（5.7）。
 
 ## 6. 危险操作
 
@@ -152,6 +164,11 @@
   - Android：`AlertDialog`，确认按钮红字。
 - 6.2 列表里的删除：iOS 左滑和「⋯」菜单都有；Android 在「⋯」菜单里。
 - 6.3 点遮罩、系统返回关掉确认框，等于取消，不能等于确认。正在执行时不让关。
+- 6.4 权限卡的范围（2026-11-25）：放宽范围要多点一下，这是故意的。
+  - 一排：左边胶囊「范围：只这一次」（只有一种范围时不出），右边允许按钮，字跟着范围变（「允许这一次」「这个会话里都允许」「以后都允许」），最右「拒绝」。默认只这一次，一下就能点。
+  - 胶囊的菜单里每项写清放过什么（agent 给的说明）；「以后都允许」用 `warning` 色。危险的操作（改不回来的）不给「以后都允许」。
+  - agent 收拒绝理由时，「拒绝」收进菜单，多一项「拒绝并说明…」，在卡里展开一行输入。
+  - 答完收成一行，写清范围，用词跟按钮一样（11.8），不另起近义词：「已允许这一次：npm test」「已在这个会话里都允许：npm test」「已设为以后都允许：<agent 写的说明>」「已拒绝：npm test（理由）」。首页的卡、简报里的回答、会话页是同一个组件、同一种写法（2026-11-25）。
 
 ## 7. 列表和行
 
@@ -162,11 +179,18 @@
 - 7.5 图标、转圈和文字按中线对齐，不按文字基线（`ui-polish.md` F13）。
 - 7.6 折叠的分组最多两层（项目页：宿主报的分组、组里再分一层，`layout.md` 第 3.3、6 节；Leader 下面折起的 Worker 也是这种折叠行）。第二层的折叠行往里缩一档、和上一行挨得近一点；用的是同一种折叠行，行为一样。不再分第三层（2026-11-05）。
 - 7.7 用来分辨两行的字（同一个项目几个 Keeper 后面的「· my-mac · Firelink」）不能被截掉：一行放不下就换到第二行，不用省略号（2026-11-06，`layout.md` 第 11.2 节）。
+- 7.8 文字可以截，时间不截：行和卡上的时间、计时不跟着收缩，放不下先截前面的字（2026-11-25）。
+  - 首页上的时间按分钟走，会话里正在跑的一步按秒走。走的时候只重画时间那一小块，不重画整页。
+- 7.9 agent 两段话之间的思考和工具折成一行（2026-11-25，`ui-polish.md` U2）：「跑命令 2 · 读文件 5 · 思考 1 · 1 分 3 秒」，用词两端一样（12.2）。展开后按顺序一条一条列，每条：图标、摘要、增删行数、耗时（满 1 秒才写）。
+  - 有一步出错：折起的那行末尾「· 1 个出错」，前面一个 `danger` 色三角；这一组默认展开。用户手动开合过就照用户的。
+- 7.10 列表不在手底下跳（2026-11-25，`ui-polish.md` U8 的 R8）：
+  - 一行第一次出现时定下位置，状态变了只改字，不挪。
+  - 手指或鼠标按在列表上、列表在滚、停下 1.5 秒内：进来的、走的、挪的都先扣着，停稳后一次换上。
 
 ## 8. 导航、面板、键盘
 
 - 8.1 用系统的导航栏、返回、sheet。不手画把手、遮罩；保留系统返回，边缘右滑（iOS）、预测性返回（Android）要能用。
-- 8.2 能下滑关掉的 sheet 不再放「×」。
+- 8.2 能下滑关掉的 sheet 不再放「×」。Web 的面板不能下滑，放关闭图标（1.9 表下的说明）。
 - 8.3 一个 sheet 关完再开下一个，不叠两层遮罩，不靠延时。
 - 8.4 键盘弹起时，输入框和底部按钮不能被挡，要实测。
 - 8.5 键盘弹着时打开的菜单、面板，不能让下面的布局跟着跳（`ui-polish.md` F12）。
@@ -177,6 +201,24 @@
   - Android：底栏在列表下面、不压着正文，不用另外处理。
 - 8.9 agent 发来的 HTML 在 App 里的网页页打开（开着 JS），不交给 Quick Look 或系统选择框：它们不跑 JS，页面里的标签点了不动（2026-11-06，`features.md` 4.4）。内容在安全区里，不钻到导航栏下面。
 - 8.10 发送成功后清输入框，不能只认「框里的字以发出去的那段开头」：语音输入还没结束就点了发送，听写随后会改写已有的字（去掉语气词、改标点），也可能在清空之后把整段写回来。改写过的同一段话也要清掉，发送后几秒内写回来的同一段话再清一次；之后新打的字留着（2026-11-06，`ui-polish.md` F26）。
+- 8.11 桌面键盘（2026-11-25）：
+  - 快捷键只写进悬停提示，不一直显示（11.1）。
+  - 数字键、←、→ 只在焦点在那张卡里时起作用。不做全局的「回车批准」「Esc 拒绝」：首页一屏有几张卡，容易答错卡。Esc 只用来中断这一轮、收起。
+  - 选项前的 1–9 只在有鼠标的设备上显示，触屏不显示。
+  - 用键盘答完一张卡，卡离开后焦点去下一张卡的回答按钮；没有了，去下一组的标题。不掉回页面开头。
+- 8.12 提问卡（2026-11-25，`ui-polish.md` U4）：
+  - 几道题时一次一题：顶上「第 1 / 3 题」和回上一题；单选点了就到下一题，多选、自己写的点「继续」；最后一页列出每道题的答案，点一行回去改，再「提交回答」。只有一道单选题时点一下就答。
+  - 选项是整行的大按钮，至少 44 高。推荐项排第一，后面次要色「推荐」，不上醒目的颜色。最后一行固定是「自己写…」，点了变成输入框，回车就答（组字的回车不算，3.6）。
+  - 首页卡上的「回答」菜单也是推荐项在前、标「推荐」。
+- 8.13 agent 工作时发的话（2026-11-25 用户定）：
+  - 默认「等这轮结束」：排队，这一轮做完再按顺序发。也可以「立即发送」：插进正在做的这一轮。
+  - 发送键只有一个、实心（1.6），不并排放两个；读屏名字和悬停提示写它这次怎么发（「等这轮结束再发」「立即发送」）。
+  - agent 两种都支持时，控制条上一个胶囊「忙时：等这轮结束 ▾」，菜单里另一项是「立即发送」。一直显示，不是工作中才出现，免得控制条跳。
+  - agent 只支持一种时按能力退化：胶囊不出，回车就用它支持的那种。无界面运行时（合约 v4）里排队由电脑上的 daemon 管，每个 agent 都能「等这轮结束」，所以能中途插话（`steer`）的才有胶囊；不能插话的只能等这轮结束。
+  - 回车照胶囊选的发；桌面上 ⌥Enter 用另一种，写在发送键的悬停提示里（「等这轮结束再发（⌥Enter 立即发送）」）。
+  - 焦点在输入框、框是空的、agent 在工作时，Esc 中断这一轮；停止键的悬停提示写「中断这一轮（Esc）」。
+  - 排队的消息写「等这轮结束」；两条以上写顺序：「下一条」「第 2 条」。只有一个操作时直接一个图标，两个才收进「⋯」（1.4）。「立即发送」是把它插进这一轮，agent 不能插话就没有这一项，只剩「撤回」。
+- 8.14 要你答的卡不在视野里时（2026-11-25，`layout.md` 第 11.3 节）：输入框上方一行整行可点的提示「有一个提问等你回答 ›」（权限、计划、选择各有说法），点了滚到卡上，焦点放进卡里。卡本身或简报里「要你定」那一行看得见时不出（0.4）。这行随滚动出现、消失，读屏不念（5.9）。简报那行的「见下方」点了也滚到卡上。
 
 ## 9. 动效
 
@@ -188,6 +230,12 @@
   - iOS：从 sheet 去一个新页面，先把新页面不带动画放到 sheet 下面，再收 sheet。键盘跟着 sheet 一起收，不要先收键盘。
   - Android：同一层的页面之间（欢迎页、启动页、会话页）淡入淡出，不往「返回」的方向滑。
 - 9.6 换页前后，同样的东西留在原处：新页面在旧页面后面加载好再换上去，不先闪空白、转圈、占位标题；首条消息的气泡在两页的同一个位置（F22）。
+- 9.7 一个会话页同时最多一个转圈（2026-11-25，`ui-polish.md` U1）：
+  - agent 工作时，正在跑的那一轮末尾一行「正在做什么」：转圈加最新一步，「跑 `npm test` · 12 秒」「读 3 个文件」「思考中」「正在写」；这一轮超过 1 分钟，另写这一轮的时间。
+  - 工具、思考、正在写的字、在跑的命令都不再各自转圈；在跑的命令只写「在跑」和秒数。
+  - 那件事折起来时看不到这一行，转圈挪到它的标题上。
+  - agent 在等你回答时不转（等你不是工作中）。按钮执行中的转圈（1.8）不算。
+  - 用户中断的那一轮，末尾一行次要色「已中断 · 14:32」，不当成出错（5.5）。
 
 ## 10. 读屏
 
@@ -195,6 +243,7 @@
 - 10.2 一行合成一个读屏元素再给名字，不然一行要念好几遍；行里的按钮另外作为操作给出（iOS `.accessibilityAction`，Android `onClickLabel`）。
 - 10.3 藏起来的层要从读屏里拿掉；透明度 0 不算藏。
 - 10.4 只是标签的东西不读成「按钮」。
+- 10.5 读屏要念的变化（2026-11-25）：新出现的「等你」念一次（「acme-api：Leader 求助：要不要删旧接口」），卡上答完念结果（「已允许这一次：npm test」）。同一件事不再念（5.9）；打开页面时已经在的不念。
 
 ## 11. 文案
 

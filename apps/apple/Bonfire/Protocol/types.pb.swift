@@ -771,6 +771,9 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
   case screen // = 2
   case `extension` // = 3
 
+  /// Headless runtime protocol interaction; never auto-handed back.
+  case runtime // = 4
+
   /// A question waiting in the transcript (Codex's async questions).
   case transcript // = 40
   case UNRECOGNIZED(Int)
@@ -785,6 +788,7 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
     case 1: self = .hook
     case 2: self = .screen
     case 3: self = .extension
+    case 4: self = .runtime
     case 40: self = .transcript
     default: self = .UNRECOGNIZED(rawValue)
     }
@@ -796,6 +800,7 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
     case .hook: return 1
     case .screen: return 2
     case .extension: return 3
+    case .runtime: return 4
     case .transcript: return 40
     case .UNRECOGNIZED(let i): return i
     }
@@ -807,6 +812,7 @@ public nonisolated enum Bonfire_V1_InteractionVia: SwiftProtobuf.Enum, Swift.Cas
     .hook,
     .screen,
     .extension,
+    .runtime,
     .transcript,
   ]
 
@@ -1171,7 +1177,7 @@ public nonisolated struct Bonfire_V1_AgentInfo: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "claude", "codex", "pi", ...
+  /// "claude", "codex", "pi", "grok", "agy", ...
   public var kind: String = String()
 
   public var version: String = String()
@@ -1182,6 +1188,295 @@ public nonisolated struct Bonfire_V1_AgentInfo: Sendable {
   /// "background.stop_all". Unset by older daemons: Claude then had the
   /// queue and rewind ones, the others none.
   public var actions: [String] = []
+
+  /// Structured capability declaration for headless runtime adapters
+  /// (docs/protocol.md §2.4, capability "runtime"). Unset by older daemons.
+  public var caps: Bonfire_V1_AgentCaps {
+    get {_caps ?? Bonfire_V1_AgentCaps()}
+    set {_caps = newValue}
+  }
+  /// Returns true if `caps` has been explicitly set.
+  public var hasCaps: Bool {self._caps != nil}
+  /// Clears the value of `caps`. Subsequent reads from it will return its default value.
+  public mutating func clearCaps() {self._caps = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _caps: Bonfire_V1_AgentCaps? = nil
+}
+
+/// Structured capabilities of an agent adapter or live session.
+/// Mirrors Go runtime.Caps 1:1 (enforced by reflection tests).
+public nonisolated struct Bonfire_V1_AgentCaps: @unchecked Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Session lifecycle
+  public var resume: Bool {
+    get {_storage._resume}
+    set {_uniqueStorage()._resume = newValue}
+  }
+
+  public var importSessions: Bool {
+    get {_storage._importSessions}
+    set {_uniqueStorage()._importSessions = newValue}
+  }
+
+  public var readNativeHistory: Bool {
+    get {_storage._readNativeHistory}
+    set {_uniqueStorage()._readNativeHistory = newValue}
+  }
+
+  public var fork: Bool {
+    get {_storage._fork}
+    set {_uniqueStorage()._fork = newValue}
+  }
+
+  public var forkFromTurn: Bool {
+    get {_storage._forkFromTurn}
+    set {_uniqueStorage()._forkFromTurn = newValue}
+  }
+
+  public var idleRelease: Bool {
+    get {_storage._idleRelease}
+    set {_uniqueStorage()._idleRelease = newValue}
+  }
+
+  public var appendSystemPrompt: Bool {
+    get {_storage._appendSystemPrompt}
+    set {_uniqueStorage()._appendSystemPrompt = newValue}
+  }
+
+  /// Turn and busy-time delivery
+  public var interrupt: Bool {
+    get {_storage._interrupt}
+    set {_uniqueStorage()._interrupt = newValue}
+  }
+
+  public var steer: Bool {
+    get {_storage._steer}
+    set {_uniqueStorage()._steer = newValue}
+  }
+
+  public var steerWithAttachments: Bool {
+    get {_storage._steerWithAttachments}
+    set {_uniqueStorage()._steerWithAttachments = newValue}
+  }
+
+  public var queueAfterTurn: Bool {
+    get {_storage._queueAfterTurn}
+    set {_uniqueStorage()._queueAfterTurn = newValue}
+  }
+
+  public var withdrawQueued: Bool {
+    get {_storage._withdrawQueued}
+    set {_uniqueStorage()._withdrawQueued = newValue}
+  }
+
+  public var clearQueue_p: Bool {
+    get {_storage._clearQueue_p}
+    set {_uniqueStorage()._clearQueue_p = newValue}
+  }
+
+  public var queueSendNow: Bool {
+    get {_storage._queueSendNow}
+    set {_uniqueStorage()._queueSendNow = newValue}
+  }
+
+  /// Default mid-turn delivery mode ("steer", "after_turn", or "").
+  public var busyDefault: String {
+    get {_storage._busyDefault}
+    set {_uniqueStorage()._busyDefault = newValue}
+  }
+
+  public var images: Bool {
+    get {_storage._images}
+    set {_uniqueStorage()._images = newValue}
+  }
+
+  public var files: Bool {
+    get {_storage._files}
+    set {_uniqueStorage()._files = newValue}
+  }
+
+  public var slashCommands: Bool {
+    get {_storage._slashCommands}
+    set {_uniqueStorage()._slashCommands = newValue}
+  }
+
+  /// Settings
+  public var liveModelSwitch: Bool {
+    get {_storage._liveModelSwitch}
+    set {_uniqueStorage()._liveModelSwitch = newValue}
+  }
+
+  public var liveEffortSwitch: Bool {
+    get {_storage._liveEffortSwitch}
+    set {_uniqueStorage()._liveEffortSwitch = newValue}
+  }
+
+  public var livePermissionSwitch: Bool {
+    get {_storage._livePermissionSwitch}
+    set {_uniqueStorage()._livePermissionSwitch = newValue}
+  }
+
+  public var permissionModes: [String] {
+    get {_storage._permissionModes}
+    set {_uniqueStorage()._permissionModes = newValue}
+  }
+
+  public var sandboxModes: [String] {
+    get {_storage._sandboxModes}
+    set {_uniqueStorage()._sandboxModes = newValue}
+  }
+
+  /// History and context
+  public var compact: Bool {
+    get {_storage._compact}
+    set {_uniqueStorage()._compact = newValue}
+  }
+
+  public var rewindConversation: Bool {
+    get {_storage._rewindConversation}
+    set {_uniqueStorage()._rewindConversation = newValue}
+  }
+
+  public var rewindFiles: Bool {
+    get {_storage._rewindFiles}
+    set {_uniqueStorage()._rewindFiles = newValue}
+  }
+
+  public var tokenUsage: Bool {
+    get {_storage._tokenUsage}
+    set {_uniqueStorage()._tokenUsage = newValue}
+  }
+
+  public var contextWindow: Bool {
+    get {_storage._contextWindow}
+    set {_uniqueStorage()._contextWindow = newValue}
+  }
+
+  /// Streaming
+  public var streamText: Bool {
+    get {_storage._streamText}
+    set {_uniqueStorage()._streamText = newValue}
+  }
+
+  public var streamThinking: Bool {
+    get {_storage._streamThinking}
+    set {_uniqueStorage()._streamThinking = newValue}
+  }
+
+  public var streamToolOutput: Bool {
+    get {_storage._streamToolOutput}
+    set {_uniqueStorage()._streamToolOutput = newValue}
+  }
+
+  public var promptSuggestion: Bool {
+    get {_storage._promptSuggestion}
+    set {_uniqueStorage()._promptSuggestion = newValue}
+  }
+
+  /// Interactions
+  public var approval: Bool {
+    get {_storage._approval}
+    set {_uniqueStorage()._approval = newValue}
+  }
+
+  public var questions: Bool {
+    get {_storage._questions}
+    set {_uniqueStorage()._questions = newValue}
+  }
+
+  public var forms: Bool {
+    get {_storage._forms}
+    set {_uniqueStorage()._forms = newValue}
+  }
+
+  public var planReview: Bool {
+    get {_storage._planReview}
+    set {_uniqueStorage()._planReview = newValue}
+  }
+
+  public var planFollowUp: Bool {
+    get {_storage._planFollowUp}
+    set {_uniqueStorage()._planFollowUp = newValue}
+  }
+
+  public var customDialog: Bool {
+    get {_storage._customDialog}
+    set {_uniqueStorage()._customDialog = newValue}
+  }
+
+  /// Native agent features
+  public var subagents: Bool {
+    get {_storage._subagents}
+    set {_uniqueStorage()._subagents = newValue}
+  }
+
+  public var subagentEvents: Bool {
+    get {_storage._subagentEvents}
+    set {_uniqueStorage()._subagentEvents = newValue}
+  }
+
+  public var backgroundTasks: Bool {
+    get {_storage._backgroundTasks}
+    set {_uniqueStorage()._backgroundTasks = newValue}
+  }
+
+  public var stopSingleTask: Bool {
+    get {_storage._stopSingleTask}
+    set {_uniqueStorage()._stopSingleTask = newValue}
+  }
+
+  public var stopAllTasks: Bool {
+    get {_storage._stopAllTasks}
+    set {_uniqueStorage()._stopAllTasks = newValue}
+  }
+
+  public var workflows: Bool {
+    get {_storage._workflows}
+    set {_uniqueStorage()._workflows = newValue}
+  }
+
+  public var scheduledWake: Bool {
+    get {_storage._scheduledWake}
+    set {_uniqueStorage()._scheduledWake = newValue}
+  }
+
+  public var sideQuestion: Bool {
+    get {_storage._sideQuestion}
+    set {_uniqueStorage()._sideQuestion = newValue}
+  }
+
+  /// Optional silent-turn watchdog duration in milliseconds; 0 disables it.
+  public var watchdogTimeoutMs: Int64 {
+    get {_storage._watchdogTimeoutMs}
+    set {_uniqueStorage()._watchdogTimeoutMs = newValue}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Connection state of one user-configured MCP server in a live session.
+public nonisolated struct Bonfire_V1_McpServerStatus: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var name: String = String()
+
+  /// "connected", "connecting", "failed", "needs_auth", "disabled".
+  public var status: String = String()
+
+  public var error: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1784,6 +2079,42 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
     set {_uniqueStorage()._turnStartedAtMs = newValue}
   }
 
+  /// Default mid-turn delivery mode ("steer", "after_turn", or "").
+  public var busyDefault: String {
+    get {_storage._busyDefault}
+    set {_uniqueStorage()._busyDefault = newValue}
+  }
+
+  /// True when an idle runtime session released its process and will resume
+  /// transparently on the next message.
+  public var sleeping: Bool {
+    get {_storage._sleeping}
+    set {_uniqueStorage()._sleeping = newValue}
+  }
+
+  /// Separate sandbox mode axis for agents that expose one (Codex).
+  public var sandboxMode: String {
+    get {_storage._sandboxMode}
+    set {_uniqueStorage()._sandboxMode = newValue}
+  }
+
+  public var mcpServers: [Bonfire_V1_McpServerStatus] {
+    get {_storage._mcpServers}
+    set {_uniqueStorage()._mcpServers = newValue}
+  }
+
+  /// True while context compaction is in progress.
+  public var compacting: Bool {
+    get {_storage._compacting}
+    set {_uniqueStorage()._compacting = newValue}
+  }
+
+  /// True when a silent-turn watchdog fired and session progress is uncertain.
+  public var statusUncertain: Bool {
+    get {_storage._statusUncertain}
+    set {_uniqueStorage()._statusUncertain = newValue}
+  }
+
   public var rev: UInt64 {
     get {_storage._rev}
     set {_uniqueStorage()._rev = newValue}
@@ -1947,6 +2278,26 @@ public nonisolated struct Bonfire_V1_ApiError: Sendable {
   public init() {}
 }
 
+/// One step of a native agent workflow reported inside BackgroundTask.
+public nonisolated struct Bonfire_V1_WorkflowStep: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: String = String()
+
+  public var name: String = String()
+
+  /// "pending", "running", "completed", "failed", "skipped".
+  public var status: String = String()
+
+  public var detail: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 public nonisolated struct Bonfire_V1_BackgroundTask: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1955,7 +2306,7 @@ public nonisolated struct Bonfire_V1_BackgroundTask: Sendable {
   /// The tool call that started it; its end names the same.
   public var toolUseID: String = String()
 
-  /// "shell", "agent", "monitor", or the tool's name.
+  /// "shell", "agent", "workflow", "monitor", "schedule", or the tool's name.
   public var kind: String = String()
 
   /// What it is, as the agent described it, else the command.
@@ -1971,6 +2322,14 @@ public nonisolated struct Bonfire_V1_BackgroundTask: Sendable {
   /// How it ended, in the agent's words: Background command "..." completed
   /// (exit code 0).
   public var summary: String = String()
+
+  /// Native task id when the agent assigns one distinct from tool_use_id.
+  public var taskID: String = String()
+
+  public var workflowProgress: [Bonfire_V1_WorkflowStep] = []
+
+  /// Native session/thread id of a subagent task when exposed.
+  public var childSessionID: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2028,6 +2387,18 @@ public nonisolated struct Bonfire_V1_SessionMeta: Sendable {
   /// (Codex, Pi); they replace those known before.
   public var efforts: [String] = []
 
+  public var sandboxMode: String = String()
+
+  public var mcpServers: [Bonfire_V1_McpServerStatus] = []
+
+  public var compacting: Bool = false
+
+  public var hasCompacting_p: Bool = false
+
+  public var statusUncertain: Bool = false
+
+  public var hasStatusUncertain_p: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2048,6 +2419,9 @@ public nonisolated struct Bonfire_V1_Compaction: Sendable {
   public var tokensAfter: UInt64 = 0
 
   public var durationMs: Int64 = 0
+
+  /// Non-empty when compaction failed.
+  public var error: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2247,6 +2621,35 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
   public var hasApiError: Bool {_storage._apiError != nil}
   /// Clears the value of `apiError`. Subsequent reads from it will return its default value.
   public mutating func clearApiError() {_uniqueStorage()._apiError = nil}
+
+  /// Non-empty when emitted by a native subagent started by that tool call.
+  public var parentToolUseID: String {
+    get {_storage._parentToolUseID}
+    set {_uniqueStorage()._parentToolUseID = newValue}
+  }
+
+  /// Unrecognized runtime event type and JSON payload passthrough.
+  public var rawType: String {
+    get {_storage._rawType}
+    set {_uniqueStorage()._rawType = newValue}
+  }
+
+  public var rawJson: String {
+    get {_storage._rawJson}
+    set {_uniqueStorage()._rawJson = newValue}
+  }
+
+  /// Echoed from SendMessage.client_msg_id for deduplication.
+  public var clientMsgID: String {
+    get {_storage._clientMsgID}
+    set {_uniqueStorage()._clientMsgID = newValue}
+  }
+
+  /// Native session/thread id of a subagent when exposed.
+  public var childSessionID: String {
+    get {_storage._childSessionID}
+    set {_uniqueStorage()._childSessionID = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2608,6 +3011,9 @@ public nonisolated struct Bonfire_V1_QuestionOption: Sendable {
   /// if none.
   public var preview: String = String()
 
+  /// Stable value echoed back in Answer.selected (defaults to label if empty).
+  public var value: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2625,6 +3031,14 @@ public nonisolated struct Bonfire_V1_Question: Sendable {
   public var multiSelect: Bool = false
 
   public var options: [Bonfire_V1_QuestionOption] = []
+
+  /// Stable question id when the agent keys answers by id (Codex).
+  public var id: String = String()
+
+  public var allowCustom: Bool = false
+
+  /// True when the answer is a secret (mask input, do not log).
+  public var isSecret: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2650,6 +3064,12 @@ public nonisolated struct Bonfire_V1_PlanReview: Sendable {
 
   public var planMarkdown: String = String()
 
+  public var planFilePath: String = String()
+
+  public var allowModeSwitch: Bool = false
+
+  public var allowedModes: [String] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2671,6 +3091,31 @@ public nonisolated struct Bonfire_V1_PermissionGrant: Sendable {
 
   /// The option in the agent's own words.
   public var agentLabel: String = String()
+
+  /// Native option id binding this grant to PermissionRequest.options.
+  public var optionID: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One permission choice supplied verbatim by a headless agent.
+public nonisolated struct Bonfire_V1_PermissionOption: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: String = String()
+
+  public var label: String = String()
+
+  /// "allow_once", "allow_session", "allow_always", "deny_once", "deny_always", "cancel".
+  public var kind: String = String()
+
+  public var scopeNote: String = String()
+
+  public var destructive: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2701,6 +3146,11 @@ public nonisolated struct Bonfire_V1_PermissionRequest: Sendable {
   /// Why the agent asks, in its words; "" if it does not say.
   public var reason: String = String()
 
+  /// Dynamic options supplied by headless agents (runtime capability).
+  public var options: [Bonfire_V1_PermissionOption] = []
+
+  public var allowRejectMessage: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2725,7 +3175,7 @@ public nonisolated struct Bonfire_V1_DialogOption: Sendable {
   public init() {}
 }
 
-/// A dialog parsed from the screen.
+/// A dialog parsed from the screen or raised by an agent extension.
 public nonisolated struct Bonfire_V1_Dialog: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -2744,6 +3194,30 @@ public nonisolated struct Bonfire_V1_Dialog: Sendable {
 
   /// The prompt asks for a secret (password); never store the answer.
   public var secret: Bool = false
+
+  /// "select", "confirm", "input", "editor"; empty for screen-parsed dialogs.
+  public var dialogKind: String = String()
+
+  public var prefill: String = String()
+
+  public var placeholder: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// A generic JSON Schema form request (e.g. ACP/MCP form elicitation).
+public nonisolated struct Bonfire_V1_FormRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var title: String = String()
+
+  public var message: String = String()
+
+  public var schemaJson: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2849,6 +3323,14 @@ public nonisolated struct Bonfire_V1_Interaction: @unchecked Sendable {
     set {_uniqueStorage()._content = .dialog(newValue)}
   }
 
+  public var form: Bonfire_V1_FormRequest {
+    get {
+      if case .form(let v)? = _storage._content {return v}
+      return Bonfire_V1_FormRequest()
+    }
+    set {_uniqueStorage()._content = .form(newValue)}
+  }
+
   /// A worker's card goes to its leader first (docs/architecture.md §5.8):
   /// set while the leader is the one expected to answer; unset: the user.
   /// The apps keep such cards off the home page; anyone may still answer.
@@ -2891,6 +3373,7 @@ public nonisolated struct Bonfire_V1_Interaction: @unchecked Sendable {
     case plan(Bonfire_V1_PlanReview)
     case permission(Bonfire_V1_PermissionRequest)
     case dialog(Bonfire_V1_Dialog)
+    case form(Bonfire_V1_FormRequest)
 
   }
 
@@ -2911,6 +3394,9 @@ public nonisolated struct Bonfire_V1_Answer: Sendable {
 
   /// Free-form answer instead of (or in addition to) the options.
   public var text: String = String()
+
+  /// Matches Question.id when present.
+  public var questionID: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2940,6 +3426,9 @@ public nonisolated struct Bonfire_V1_PlanDecision: Sendable {
 
   public var feedback: String = String()
 
+  /// Three-state action ("approve", "revise", "abandon"); empty falls back to approve.
+  public var action: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2955,6 +3444,9 @@ public nonisolated struct Bonfire_V1_PermissionDecision: Sendable {
   public var scope: Bonfire_V1_PermissionScope = .unspecified
 
   public var message: String = String()
+
+  /// Native PermissionOption.id selected by a runtime-capable client.
+  public var optionID: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2972,6 +3464,28 @@ public nonisolated struct Bonfire_V1_DialogChoice: Sendable {
 
   /// Dialog.rev the user was looking at.
   public var rev: String = String()
+
+  public var confirmed: Bool = false
+
+  public var hasConfirmed_p: Bool = false
+
+  public var cancelled: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_FormDecision: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "accept", "decline", "cancel".
+  public var action: String = String()
+
+  /// JSON object of field values when action == "accept".
+  public var contentJson: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -3036,6 +3550,24 @@ public nonisolated struct Bonfire_V1_Resolution: Sendable {
     set {decision = .handBack(newValue)}
   }
 
+  public var form: Bonfire_V1_FormDecision {
+    get {
+      if case .form(let v)? = decision {return v}
+      return Bonfire_V1_FormDecision()
+    }
+    set {decision = .form(newValue)}
+  }
+
+  /// The user closed the card without answering. The headless runtime
+  /// passes it to the agent's own cancel, and which cards can be closed is
+  /// the adapter's call: a question or dialog goes to the agent's cancel
+  /// (an agent without one refuses, unsupported); a permission card closes
+  /// where the agent has a native cancel (ACP) and is refused otherwise
+  /// (invalid: allow or deny it); a form or plan uses its own buttons
+  /// (invalid). Never sent with an answer (invalid). An empty answer never
+  /// means cancel (docs/protocol.md §7).
+  public var cancel: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Decision: Equatable, Sendable {
@@ -3044,6 +3576,7 @@ public nonisolated struct Bonfire_V1_Resolution: Sendable {
     case permission(Bonfire_V1_PermissionDecision)
     case dialog(Bonfire_V1_DialogChoice)
     case handBack(Bonfire_V1_HandBack)
+    case form(Bonfire_V1_FormDecision)
 
   }
 
@@ -3250,7 +3783,7 @@ nonisolated extension Bonfire_V1_InteractionState: SwiftProtobuf._ProtoNameProvi
 }
 
 nonisolated extension Bonfire_V1_InteractionVia: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0INTERACTION_VIA_UNSPECIFIED\0\u{1}INTERACTION_VIA_HOOK\0\u{1}INTERACTION_VIA_SCREEN\0\u{1}INTERACTION_VIA_EXTENSION\0\u{2}%INTERACTION_VIA_TRANSCRIPT\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0INTERACTION_VIA_UNSPECIFIED\0\u{1}INTERACTION_VIA_HOOK\0\u{1}INTERACTION_VIA_SCREEN\0\u{1}INTERACTION_VIA_EXTENSION\0\u{1}INTERACTION_VIA_RUNTIME\0\u{2}$INTERACTION_VIA_TRANSCRIPT\0")
 }
 
 nonisolated extension Bonfire_V1_PermissionScope: SwiftProtobuf._ProtoNameProviding {
@@ -3541,7 +4074,7 @@ nonisolated extension Bonfire_V1_Quota: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentInfo"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}version\0\u{2}X\u{1}actions\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}version\0\u{2}X\u{1}actions\0\u{1}caps\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3552,12 +4085,17 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
       case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.version) }()
       case 90: try { try decoder.decodeRepeatedStringField(value: &self.actions) }()
+      case 91: try { try decoder.decodeSingularMessageField(value: &self._caps) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.kind.isEmpty {
       try visitor.visitSingularStringField(value: self.kind, fieldNumber: 1)
     }
@@ -3567,6 +4105,9 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
     if !self.actions.isEmpty {
       try visitor.visitRepeatedStringField(value: self.actions, fieldNumber: 90)
     }
+    try { if let v = self._caps {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 91)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3574,6 +4115,435 @@ nonisolated extension Bonfire_V1_AgentInfo: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.kind != rhs.kind {return false}
     if lhs.version != rhs.version {return false}
     if lhs.actions != rhs.actions {return false}
+    if lhs._caps != rhs._caps {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_AgentCaps: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".AgentCaps"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}resume\0\u{3}import_sessions\0\u{3}read_native_history\0\u{1}fork\0\u{3}fork_from_turn\0\u{3}idle_release\0\u{3}append_system_prompt\0\u{1}interrupt\0\u{1}steer\0\u{3}steer_with_attachments\0\u{3}queue_after_turn\0\u{3}withdraw_queued\0\u{3}clear_queue\0\u{3}queue_send_now\0\u{3}busy_default\0\u{1}images\0\u{1}files\0\u{3}slash_commands\0\u{3}live_model_switch\0\u{3}live_effort_switch\0\u{3}live_permission_switch\0\u{3}permission_modes\0\u{3}sandbox_modes\0\u{1}compact\0\u{3}rewind_conversation\0\u{3}rewind_files\0\u{3}token_usage\0\u{3}context_window\0\u{3}stream_text\0\u{3}stream_thinking\0\u{3}stream_tool_output\0\u{3}prompt_suggestion\0\u{1}approval\0\u{1}questions\0\u{1}forms\0\u{3}plan_review\0\u{3}plan_follow_up\0\u{3}custom_dialog\0\u{1}subagents\0\u{3}subagent_events\0\u{3}background_tasks\0\u{3}stop_single_task\0\u{3}stop_all_tasks\0\u{1}workflows\0\u{3}scheduled_wake\0\u{3}side_question\0\u{3}watchdog_timeout_ms\0")
+
+  fileprivate class _StorageClass {
+    var _resume: Bool = false
+    var _importSessions: Bool = false
+    var _readNativeHistory: Bool = false
+    var _fork: Bool = false
+    var _forkFromTurn: Bool = false
+    var _idleRelease: Bool = false
+    var _appendSystemPrompt: Bool = false
+    var _interrupt: Bool = false
+    var _steer: Bool = false
+    var _steerWithAttachments: Bool = false
+    var _queueAfterTurn: Bool = false
+    var _withdrawQueued: Bool = false
+    var _clearQueue_p: Bool = false
+    var _queueSendNow: Bool = false
+    var _busyDefault: String = String()
+    var _images: Bool = false
+    var _files: Bool = false
+    var _slashCommands: Bool = false
+    var _liveModelSwitch: Bool = false
+    var _liveEffortSwitch: Bool = false
+    var _livePermissionSwitch: Bool = false
+    var _permissionModes: [String] = []
+    var _sandboxModes: [String] = []
+    var _compact: Bool = false
+    var _rewindConversation: Bool = false
+    var _rewindFiles: Bool = false
+    var _tokenUsage: Bool = false
+    var _contextWindow: Bool = false
+    var _streamText: Bool = false
+    var _streamThinking: Bool = false
+    var _streamToolOutput: Bool = false
+    var _promptSuggestion: Bool = false
+    var _approval: Bool = false
+    var _questions: Bool = false
+    var _forms: Bool = false
+    var _planReview: Bool = false
+    var _planFollowUp: Bool = false
+    var _customDialog: Bool = false
+    var _subagents: Bool = false
+    var _subagentEvents: Bool = false
+    var _backgroundTasks: Bool = false
+    var _stopSingleTask: Bool = false
+    var _stopAllTasks: Bool = false
+    var _workflows: Bool = false
+    var _scheduledWake: Bool = false
+    var _sideQuestion: Bool = false
+    var _watchdogTimeoutMs: Int64 = 0
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _resume = source._resume
+      _importSessions = source._importSessions
+      _readNativeHistory = source._readNativeHistory
+      _fork = source._fork
+      _forkFromTurn = source._forkFromTurn
+      _idleRelease = source._idleRelease
+      _appendSystemPrompt = source._appendSystemPrompt
+      _interrupt = source._interrupt
+      _steer = source._steer
+      _steerWithAttachments = source._steerWithAttachments
+      _queueAfterTurn = source._queueAfterTurn
+      _withdrawQueued = source._withdrawQueued
+      _clearQueue_p = source._clearQueue_p
+      _queueSendNow = source._queueSendNow
+      _busyDefault = source._busyDefault
+      _images = source._images
+      _files = source._files
+      _slashCommands = source._slashCommands
+      _liveModelSwitch = source._liveModelSwitch
+      _liveEffortSwitch = source._liveEffortSwitch
+      _livePermissionSwitch = source._livePermissionSwitch
+      _permissionModes = source._permissionModes
+      _sandboxModes = source._sandboxModes
+      _compact = source._compact
+      _rewindConversation = source._rewindConversation
+      _rewindFiles = source._rewindFiles
+      _tokenUsage = source._tokenUsage
+      _contextWindow = source._contextWindow
+      _streamText = source._streamText
+      _streamThinking = source._streamThinking
+      _streamToolOutput = source._streamToolOutput
+      _promptSuggestion = source._promptSuggestion
+      _approval = source._approval
+      _questions = source._questions
+      _forms = source._forms
+      _planReview = source._planReview
+      _planFollowUp = source._planFollowUp
+      _customDialog = source._customDialog
+      _subagents = source._subagents
+      _subagentEvents = source._subagentEvents
+      _backgroundTasks = source._backgroundTasks
+      _stopSingleTask = source._stopSingleTask
+      _stopAllTasks = source._stopAllTasks
+      _workflows = source._workflows
+      _scheduledWake = source._scheduledWake
+      _sideQuestion = source._sideQuestion
+      _watchdogTimeoutMs = source._watchdogTimeoutMs
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularBoolField(value: &_storage._resume) }()
+        case 2: try { try decoder.decodeSingularBoolField(value: &_storage._importSessions) }()
+        case 3: try { try decoder.decodeSingularBoolField(value: &_storage._readNativeHistory) }()
+        case 4: try { try decoder.decodeSingularBoolField(value: &_storage._fork) }()
+        case 5: try { try decoder.decodeSingularBoolField(value: &_storage._forkFromTurn) }()
+        case 6: try { try decoder.decodeSingularBoolField(value: &_storage._idleRelease) }()
+        case 7: try { try decoder.decodeSingularBoolField(value: &_storage._appendSystemPrompt) }()
+        case 8: try { try decoder.decodeSingularBoolField(value: &_storage._interrupt) }()
+        case 9: try { try decoder.decodeSingularBoolField(value: &_storage._steer) }()
+        case 10: try { try decoder.decodeSingularBoolField(value: &_storage._steerWithAttachments) }()
+        case 11: try { try decoder.decodeSingularBoolField(value: &_storage._queueAfterTurn) }()
+        case 12: try { try decoder.decodeSingularBoolField(value: &_storage._withdrawQueued) }()
+        case 13: try { try decoder.decodeSingularBoolField(value: &_storage._clearQueue_p) }()
+        case 14: try { try decoder.decodeSingularBoolField(value: &_storage._queueSendNow) }()
+        case 15: try { try decoder.decodeSingularStringField(value: &_storage._busyDefault) }()
+        case 16: try { try decoder.decodeSingularBoolField(value: &_storage._images) }()
+        case 17: try { try decoder.decodeSingularBoolField(value: &_storage._files) }()
+        case 18: try { try decoder.decodeSingularBoolField(value: &_storage._slashCommands) }()
+        case 19: try { try decoder.decodeSingularBoolField(value: &_storage._liveModelSwitch) }()
+        case 20: try { try decoder.decodeSingularBoolField(value: &_storage._liveEffortSwitch) }()
+        case 21: try { try decoder.decodeSingularBoolField(value: &_storage._livePermissionSwitch) }()
+        case 22: try { try decoder.decodeRepeatedStringField(value: &_storage._permissionModes) }()
+        case 23: try { try decoder.decodeRepeatedStringField(value: &_storage._sandboxModes) }()
+        case 24: try { try decoder.decodeSingularBoolField(value: &_storage._compact) }()
+        case 25: try { try decoder.decodeSingularBoolField(value: &_storage._rewindConversation) }()
+        case 26: try { try decoder.decodeSingularBoolField(value: &_storage._rewindFiles) }()
+        case 27: try { try decoder.decodeSingularBoolField(value: &_storage._tokenUsage) }()
+        case 28: try { try decoder.decodeSingularBoolField(value: &_storage._contextWindow) }()
+        case 29: try { try decoder.decodeSingularBoolField(value: &_storage._streamText) }()
+        case 30: try { try decoder.decodeSingularBoolField(value: &_storage._streamThinking) }()
+        case 31: try { try decoder.decodeSingularBoolField(value: &_storage._streamToolOutput) }()
+        case 32: try { try decoder.decodeSingularBoolField(value: &_storage._promptSuggestion) }()
+        case 33: try { try decoder.decodeSingularBoolField(value: &_storage._approval) }()
+        case 34: try { try decoder.decodeSingularBoolField(value: &_storage._questions) }()
+        case 35: try { try decoder.decodeSingularBoolField(value: &_storage._forms) }()
+        case 36: try { try decoder.decodeSingularBoolField(value: &_storage._planReview) }()
+        case 37: try { try decoder.decodeSingularBoolField(value: &_storage._planFollowUp) }()
+        case 38: try { try decoder.decodeSingularBoolField(value: &_storage._customDialog) }()
+        case 39: try { try decoder.decodeSingularBoolField(value: &_storage._subagents) }()
+        case 40: try { try decoder.decodeSingularBoolField(value: &_storage._subagentEvents) }()
+        case 41: try { try decoder.decodeSingularBoolField(value: &_storage._backgroundTasks) }()
+        case 42: try { try decoder.decodeSingularBoolField(value: &_storage._stopSingleTask) }()
+        case 43: try { try decoder.decodeSingularBoolField(value: &_storage._stopAllTasks) }()
+        case 44: try { try decoder.decodeSingularBoolField(value: &_storage._workflows) }()
+        case 45: try { try decoder.decodeSingularBoolField(value: &_storage._scheduledWake) }()
+        case 46: try { try decoder.decodeSingularBoolField(value: &_storage._sideQuestion) }()
+        case 47: try { try decoder.decodeSingularInt64Field(value: &_storage._watchdogTimeoutMs) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      if _storage._resume != false {
+        try visitor.visitSingularBoolField(value: _storage._resume, fieldNumber: 1)
+      }
+      if _storage._importSessions != false {
+        try visitor.visitSingularBoolField(value: _storage._importSessions, fieldNumber: 2)
+      }
+      if _storage._readNativeHistory != false {
+        try visitor.visitSingularBoolField(value: _storage._readNativeHistory, fieldNumber: 3)
+      }
+      if _storage._fork != false {
+        try visitor.visitSingularBoolField(value: _storage._fork, fieldNumber: 4)
+      }
+      if _storage._forkFromTurn != false {
+        try visitor.visitSingularBoolField(value: _storage._forkFromTurn, fieldNumber: 5)
+      }
+      if _storage._idleRelease != false {
+        try visitor.visitSingularBoolField(value: _storage._idleRelease, fieldNumber: 6)
+      }
+      if _storage._appendSystemPrompt != false {
+        try visitor.visitSingularBoolField(value: _storage._appendSystemPrompt, fieldNumber: 7)
+      }
+      if _storage._interrupt != false {
+        try visitor.visitSingularBoolField(value: _storage._interrupt, fieldNumber: 8)
+      }
+      if _storage._steer != false {
+        try visitor.visitSingularBoolField(value: _storage._steer, fieldNumber: 9)
+      }
+      if _storage._steerWithAttachments != false {
+        try visitor.visitSingularBoolField(value: _storage._steerWithAttachments, fieldNumber: 10)
+      }
+      if _storage._queueAfterTurn != false {
+        try visitor.visitSingularBoolField(value: _storage._queueAfterTurn, fieldNumber: 11)
+      }
+      if _storage._withdrawQueued != false {
+        try visitor.visitSingularBoolField(value: _storage._withdrawQueued, fieldNumber: 12)
+      }
+      if _storage._clearQueue_p != false {
+        try visitor.visitSingularBoolField(value: _storage._clearQueue_p, fieldNumber: 13)
+      }
+      if _storage._queueSendNow != false {
+        try visitor.visitSingularBoolField(value: _storage._queueSendNow, fieldNumber: 14)
+      }
+      if !_storage._busyDefault.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._busyDefault, fieldNumber: 15)
+      }
+      if _storage._images != false {
+        try visitor.visitSingularBoolField(value: _storage._images, fieldNumber: 16)
+      }
+      if _storage._files != false {
+        try visitor.visitSingularBoolField(value: _storage._files, fieldNumber: 17)
+      }
+      if _storage._slashCommands != false {
+        try visitor.visitSingularBoolField(value: _storage._slashCommands, fieldNumber: 18)
+      }
+      if _storage._liveModelSwitch != false {
+        try visitor.visitSingularBoolField(value: _storage._liveModelSwitch, fieldNumber: 19)
+      }
+      if _storage._liveEffortSwitch != false {
+        try visitor.visitSingularBoolField(value: _storage._liveEffortSwitch, fieldNumber: 20)
+      }
+      if _storage._livePermissionSwitch != false {
+        try visitor.visitSingularBoolField(value: _storage._livePermissionSwitch, fieldNumber: 21)
+      }
+      if !_storage._permissionModes.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._permissionModes, fieldNumber: 22)
+      }
+      if !_storage._sandboxModes.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._sandboxModes, fieldNumber: 23)
+      }
+      if _storage._compact != false {
+        try visitor.visitSingularBoolField(value: _storage._compact, fieldNumber: 24)
+      }
+      if _storage._rewindConversation != false {
+        try visitor.visitSingularBoolField(value: _storage._rewindConversation, fieldNumber: 25)
+      }
+      if _storage._rewindFiles != false {
+        try visitor.visitSingularBoolField(value: _storage._rewindFiles, fieldNumber: 26)
+      }
+      if _storage._tokenUsage != false {
+        try visitor.visitSingularBoolField(value: _storage._tokenUsage, fieldNumber: 27)
+      }
+      if _storage._contextWindow != false {
+        try visitor.visitSingularBoolField(value: _storage._contextWindow, fieldNumber: 28)
+      }
+      if _storage._streamText != false {
+        try visitor.visitSingularBoolField(value: _storage._streamText, fieldNumber: 29)
+      }
+      if _storage._streamThinking != false {
+        try visitor.visitSingularBoolField(value: _storage._streamThinking, fieldNumber: 30)
+      }
+      if _storage._streamToolOutput != false {
+        try visitor.visitSingularBoolField(value: _storage._streamToolOutput, fieldNumber: 31)
+      }
+      if _storage._promptSuggestion != false {
+        try visitor.visitSingularBoolField(value: _storage._promptSuggestion, fieldNumber: 32)
+      }
+      if _storage._approval != false {
+        try visitor.visitSingularBoolField(value: _storage._approval, fieldNumber: 33)
+      }
+      if _storage._questions != false {
+        try visitor.visitSingularBoolField(value: _storage._questions, fieldNumber: 34)
+      }
+      if _storage._forms != false {
+        try visitor.visitSingularBoolField(value: _storage._forms, fieldNumber: 35)
+      }
+      if _storage._planReview != false {
+        try visitor.visitSingularBoolField(value: _storage._planReview, fieldNumber: 36)
+      }
+      if _storage._planFollowUp != false {
+        try visitor.visitSingularBoolField(value: _storage._planFollowUp, fieldNumber: 37)
+      }
+      if _storage._customDialog != false {
+        try visitor.visitSingularBoolField(value: _storage._customDialog, fieldNumber: 38)
+      }
+      if _storage._subagents != false {
+        try visitor.visitSingularBoolField(value: _storage._subagents, fieldNumber: 39)
+      }
+      if _storage._subagentEvents != false {
+        try visitor.visitSingularBoolField(value: _storage._subagentEvents, fieldNumber: 40)
+      }
+      if _storage._backgroundTasks != false {
+        try visitor.visitSingularBoolField(value: _storage._backgroundTasks, fieldNumber: 41)
+      }
+      if _storage._stopSingleTask != false {
+        try visitor.visitSingularBoolField(value: _storage._stopSingleTask, fieldNumber: 42)
+      }
+      if _storage._stopAllTasks != false {
+        try visitor.visitSingularBoolField(value: _storage._stopAllTasks, fieldNumber: 43)
+      }
+      if _storage._workflows != false {
+        try visitor.visitSingularBoolField(value: _storage._workflows, fieldNumber: 44)
+      }
+      if _storage._scheduledWake != false {
+        try visitor.visitSingularBoolField(value: _storage._scheduledWake, fieldNumber: 45)
+      }
+      if _storage._sideQuestion != false {
+        try visitor.visitSingularBoolField(value: _storage._sideQuestion, fieldNumber: 46)
+      }
+      if _storage._watchdogTimeoutMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._watchdogTimeoutMs, fieldNumber: 47)
+      }
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_AgentCaps, rhs: Bonfire_V1_AgentCaps) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._resume != rhs_storage._resume {return false}
+        if _storage._importSessions != rhs_storage._importSessions {return false}
+        if _storage._readNativeHistory != rhs_storage._readNativeHistory {return false}
+        if _storage._fork != rhs_storage._fork {return false}
+        if _storage._forkFromTurn != rhs_storage._forkFromTurn {return false}
+        if _storage._idleRelease != rhs_storage._idleRelease {return false}
+        if _storage._appendSystemPrompt != rhs_storage._appendSystemPrompt {return false}
+        if _storage._interrupt != rhs_storage._interrupt {return false}
+        if _storage._steer != rhs_storage._steer {return false}
+        if _storage._steerWithAttachments != rhs_storage._steerWithAttachments {return false}
+        if _storage._queueAfterTurn != rhs_storage._queueAfterTurn {return false}
+        if _storage._withdrawQueued != rhs_storage._withdrawQueued {return false}
+        if _storage._clearQueue_p != rhs_storage._clearQueue_p {return false}
+        if _storage._queueSendNow != rhs_storage._queueSendNow {return false}
+        if _storage._busyDefault != rhs_storage._busyDefault {return false}
+        if _storage._images != rhs_storage._images {return false}
+        if _storage._files != rhs_storage._files {return false}
+        if _storage._slashCommands != rhs_storage._slashCommands {return false}
+        if _storage._liveModelSwitch != rhs_storage._liveModelSwitch {return false}
+        if _storage._liveEffortSwitch != rhs_storage._liveEffortSwitch {return false}
+        if _storage._livePermissionSwitch != rhs_storage._livePermissionSwitch {return false}
+        if _storage._permissionModes != rhs_storage._permissionModes {return false}
+        if _storage._sandboxModes != rhs_storage._sandboxModes {return false}
+        if _storage._compact != rhs_storage._compact {return false}
+        if _storage._rewindConversation != rhs_storage._rewindConversation {return false}
+        if _storage._rewindFiles != rhs_storage._rewindFiles {return false}
+        if _storage._tokenUsage != rhs_storage._tokenUsage {return false}
+        if _storage._contextWindow != rhs_storage._contextWindow {return false}
+        if _storage._streamText != rhs_storage._streamText {return false}
+        if _storage._streamThinking != rhs_storage._streamThinking {return false}
+        if _storage._streamToolOutput != rhs_storage._streamToolOutput {return false}
+        if _storage._promptSuggestion != rhs_storage._promptSuggestion {return false}
+        if _storage._approval != rhs_storage._approval {return false}
+        if _storage._questions != rhs_storage._questions {return false}
+        if _storage._forms != rhs_storage._forms {return false}
+        if _storage._planReview != rhs_storage._planReview {return false}
+        if _storage._planFollowUp != rhs_storage._planFollowUp {return false}
+        if _storage._customDialog != rhs_storage._customDialog {return false}
+        if _storage._subagents != rhs_storage._subagents {return false}
+        if _storage._subagentEvents != rhs_storage._subagentEvents {return false}
+        if _storage._backgroundTasks != rhs_storage._backgroundTasks {return false}
+        if _storage._stopSingleTask != rhs_storage._stopSingleTask {return false}
+        if _storage._stopAllTasks != rhs_storage._stopAllTasks {return false}
+        if _storage._workflows != rhs_storage._workflows {return false}
+        if _storage._scheduledWake != rhs_storage._scheduledWake {return false}
+        if _storage._sideQuestion != rhs_storage._sideQuestion {return false}
+        if _storage._watchdogTimeoutMs != rhs_storage._watchdogTimeoutMs {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_McpServerStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".McpServerStatus"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}status\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.status) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.error) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    if !self.status.isEmpty {
+      try visitor.visitSingularStringField(value: self.status, fieldNumber: 2)
+    }
+    if !self.error.isEmpty {
+      try visitor.visitSingularStringField(value: self.error, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_McpServerStatus, rhs: Bonfire_V1_McpServerStatus) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs.status != rhs.status {return false}
+    if lhs.error != rhs.error {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3902,7 +4872,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0\u{3}busy_default\0\u{1}sleeping\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}status_uncertain\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -3967,6 +4937,12 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _boardColumn: String = String()
     var _teamQueued: [UInt32] = []
     var _turnStartedAtMs: Int64 = 0
+    var _busyDefault: String = String()
+    var _sleeping: Bool = false
+    var _sandboxMode: String = String()
+    var _mcpServers: [Bonfire_V1_McpServerStatus] = []
+    var _compacting: Bool = false
+    var _statusUncertain: Bool = false
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -4040,6 +5016,12 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _boardColumn = source._boardColumn
       _teamQueued = source._teamQueued
       _turnStartedAtMs = source._turnStartedAtMs
+      _busyDefault = source._busyDefault
+      _sleeping = source._sleeping
+      _sandboxMode = source._sandboxMode
+      _mcpServers = source._mcpServers
+      _compacting = source._compacting
+      _statusUncertain = source._statusUncertain
       _rev = source._rev
     }
   }
@@ -4122,6 +5104,12 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 61: try { try decoder.decodeSingularStringField(value: &_storage._boardColumn) }()
         case 62: try { try decoder.decodeRepeatedUInt32Field(value: &_storage._teamQueued) }()
         case 70: try { try decoder.decodeSingularInt64Field(value: &_storage._turnStartedAtMs) }()
+        case 71: try { try decoder.decodeSingularStringField(value: &_storage._busyDefault) }()
+        case 72: try { try decoder.decodeSingularBoolField(value: &_storage._sleeping) }()
+        case 73: try { try decoder.decodeSingularStringField(value: &_storage._sandboxMode) }()
+        case 74: try { try decoder.decodeRepeatedMessageField(value: &_storage._mcpServers) }()
+        case 75: try { try decoder.decodeSingularBoolField(value: &_storage._compacting) }()
+        case 76: try { try decoder.decodeSingularBoolField(value: &_storage._statusUncertain) }()
         default: break
         }
       }
@@ -4323,6 +5311,24 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if _storage._turnStartedAtMs != 0 {
         try visitor.visitSingularInt64Field(value: _storage._turnStartedAtMs, fieldNumber: 70)
       }
+      if !_storage._busyDefault.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._busyDefault, fieldNumber: 71)
+      }
+      if _storage._sleeping != false {
+        try visitor.visitSingularBoolField(value: _storage._sleeping, fieldNumber: 72)
+      }
+      if !_storage._sandboxMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._sandboxMode, fieldNumber: 73)
+      }
+      if !_storage._mcpServers.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._mcpServers, fieldNumber: 74)
+      }
+      if _storage._compacting != false {
+        try visitor.visitSingularBoolField(value: _storage._compacting, fieldNumber: 75)
+      }
+      if _storage._statusUncertain != false {
+        try visitor.visitSingularBoolField(value: _storage._statusUncertain, fieldNumber: 76)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -4394,6 +5400,12 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._boardColumn != rhs_storage._boardColumn {return false}
         if _storage._teamQueued != rhs_storage._teamQueued {return false}
         if _storage._turnStartedAtMs != rhs_storage._turnStartedAtMs {return false}
+        if _storage._busyDefault != rhs_storage._busyDefault {return false}
+        if _storage._sleeping != rhs_storage._sleeping {return false}
+        if _storage._sandboxMode != rhs_storage._sandboxMode {return false}
+        if _storage._mcpServers != rhs_storage._mcpServers {return false}
+        if _storage._compacting != rhs_storage._compacting {return false}
+        if _storage._statusUncertain != rhs_storage._statusUncertain {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }
@@ -4668,9 +5680,54 @@ nonisolated extension Bonfire_V1_ApiError: SwiftProtobuf.Message, SwiftProtobuf.
   }
 }
 
+nonisolated extension Bonfire_V1_WorkflowStep: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".WorkflowStep"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}status\0\u{1}detail\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.status) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.detail) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.status.isEmpty {
+      try visitor.visitSingularStringField(value: self.status, fieldNumber: 3)
+    }
+    if !self.detail.isEmpty {
+      try visitor.visitSingularStringField(value: self.detail, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_WorkflowStep, rhs: Bonfire_V1_WorkflowStep) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.status != rhs.status {return false}
+    if lhs.detail != rhs.detail {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Bonfire_V1_BackgroundTask: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".BackgroundTask"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_use_id\0\u{1}kind\0\u{1}description\0\u{3}started_at_ms\0\u{1}state\0\u{3}ended_at_ms\0\u{1}summary\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_use_id\0\u{1}kind\0\u{1}description\0\u{3}started_at_ms\0\u{1}state\0\u{3}ended_at_ms\0\u{1}summary\0\u{3}task_id\0\u{3}workflow_progress\0\u{3}child_session_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4685,6 +5742,9 @@ nonisolated extension Bonfire_V1_BackgroundTask: SwiftProtobuf.Message, SwiftPro
       case 5: try { try decoder.decodeSingularStringField(value: &self.state) }()
       case 6: try { try decoder.decodeSingularInt64Field(value: &self.endedAtMs) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.summary) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.taskID) }()
+      case 9: try { try decoder.decodeRepeatedMessageField(value: &self.workflowProgress) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.childSessionID) }()
       default: break
       }
     }
@@ -4712,6 +5772,15 @@ nonisolated extension Bonfire_V1_BackgroundTask: SwiftProtobuf.Message, SwiftPro
     if !self.summary.isEmpty {
       try visitor.visitSingularStringField(value: self.summary, fieldNumber: 7)
     }
+    if !self.taskID.isEmpty {
+      try visitor.visitSingularStringField(value: self.taskID, fieldNumber: 8)
+    }
+    if !self.workflowProgress.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.workflowProgress, fieldNumber: 9)
+    }
+    if !self.childSessionID.isEmpty {
+      try visitor.visitSingularStringField(value: self.childSessionID, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4723,6 +5792,9 @@ nonisolated extension Bonfire_V1_BackgroundTask: SwiftProtobuf.Message, SwiftPro
     if lhs.state != rhs.state {return false}
     if lhs.endedAtMs != rhs.endedAtMs {return false}
     if lhs.summary != rhs.summary {return false}
+    if lhs.taskID != rhs.taskID {return false}
+    if lhs.workflowProgress != rhs.workflowProgress {return false}
+    if lhs.childSessionID != rhs.childSessionID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -4775,7 +5847,7 @@ nonisolated extension Bonfire_V1_Draft: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionMeta"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{3}cost_usd\0\u{1}quotas\0\u{1}efforts\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{3}cost_usd\0\u{1}quotas\0\u{1}efforts\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}has_compacting\0\u{3}status_uncertain\0\u{3}has_status_uncertain\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4791,6 +5863,12 @@ nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtob
       case 6: try { try decoder.decodeSingularDoubleField(value: &self.costUsd) }()
       case 7: try { try decoder.decodeRepeatedMessageField(value: &self.quotas) }()
       case 8: try { try decoder.decodeRepeatedStringField(value: &self.efforts) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.sandboxMode) }()
+      case 10: try { try decoder.decodeRepeatedMessageField(value: &self.mcpServers) }()
+      case 11: try { try decoder.decodeSingularBoolField(value: &self.compacting) }()
+      case 12: try { try decoder.decodeSingularBoolField(value: &self.hasCompacting_p) }()
+      case 13: try { try decoder.decodeSingularBoolField(value: &self.statusUncertain) }()
+      case 14: try { try decoder.decodeSingularBoolField(value: &self.hasStatusUncertain_p) }()
       default: break
       }
     }
@@ -4821,6 +5899,24 @@ nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtob
     if !self.efforts.isEmpty {
       try visitor.visitRepeatedStringField(value: self.efforts, fieldNumber: 8)
     }
+    if !self.sandboxMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.sandboxMode, fieldNumber: 9)
+    }
+    if !self.mcpServers.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.mcpServers, fieldNumber: 10)
+    }
+    if self.compacting != false {
+      try visitor.visitSingularBoolField(value: self.compacting, fieldNumber: 11)
+    }
+    if self.hasCompacting_p != false {
+      try visitor.visitSingularBoolField(value: self.hasCompacting_p, fieldNumber: 12)
+    }
+    if self.statusUncertain != false {
+      try visitor.visitSingularBoolField(value: self.statusUncertain, fieldNumber: 13)
+    }
+    if self.hasStatusUncertain_p != false {
+      try visitor.visitSingularBoolField(value: self.hasStatusUncertain_p, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4833,6 +5929,12 @@ nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtob
     if lhs.costUsd != rhs.costUsd {return false}
     if lhs.quotas != rhs.quotas {return false}
     if lhs.efforts != rhs.efforts {return false}
+    if lhs.sandboxMode != rhs.sandboxMode {return false}
+    if lhs.mcpServers != rhs.mcpServers {return false}
+    if lhs.compacting != rhs.compacting {return false}
+    if lhs.hasCompacting_p != rhs.hasCompacting_p {return false}
+    if lhs.statusUncertain != rhs.statusUncertain {return false}
+    if lhs.hasStatusUncertain_p != rhs.hasStatusUncertain_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -4840,7 +5942,7 @@ nonisolated extension Bonfire_V1_SessionMeta: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_Compaction: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Compaction"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}manual\0\u{3}tokens_before\0\u{3}tokens_after\0\u{3}duration_ms\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}manual\0\u{3}tokens_before\0\u{3}tokens_after\0\u{3}duration_ms\0\u{1}error\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4852,6 +5954,7 @@ nonisolated extension Bonfire_V1_Compaction: SwiftProtobuf.Message, SwiftProtobu
       case 2: try { try decoder.decodeSingularUInt64Field(value: &self.tokensBefore) }()
       case 3: try { try decoder.decodeSingularUInt64Field(value: &self.tokensAfter) }()
       case 4: try { try decoder.decodeSingularInt64Field(value: &self.durationMs) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.error) }()
       default: break
       }
     }
@@ -4870,6 +5973,9 @@ nonisolated extension Bonfire_V1_Compaction: SwiftProtobuf.Message, SwiftProtobu
     if self.durationMs != 0 {
       try visitor.visitSingularInt64Field(value: self.durationMs, fieldNumber: 4)
     }
+    if !self.error.isEmpty {
+      try visitor.visitSingularStringField(value: self.error, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4878,6 +5984,7 @@ nonisolated extension Bonfire_V1_Compaction: SwiftProtobuf.Message, SwiftProtobu
     if lhs.tokensBefore != rhs.tokensBefore {return false}
     if lhs.tokensAfter != rhs.tokensAfter {return false}
     if lhs.durationMs != rhs.durationMs {return false}
+    if lhs.error != rhs.error {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -4935,7 +6042,7 @@ nonisolated extension Bonfire_V1_Image: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Item"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0\u{3}api_error\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0\u{3}api_error\0\u{3}parent_tool_use_id\0\u{3}raw_type\0\u{3}raw_json\0\u{3}client_msg_id\0\u{3}child_session_id\0")
 
   fileprivate class _StorageClass {
     var _seq: UInt64 = 0
@@ -4963,6 +6070,11 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _attachments: [Bonfire_V1_Attachment] = []
     var _diff: String = String()
     var _apiError: Bonfire_V1_ApiError? = nil
+    var _parentToolUseID: String = String()
+    var _rawType: String = String()
+    var _rawJson: String = String()
+    var _clientMsgID: String = String()
+    var _childSessionID: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -4998,6 +6110,11 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _attachments = source._attachments
       _diff = source._diff
       _apiError = source._apiError
+      _parentToolUseID = source._parentToolUseID
+      _rawType = source._rawType
+      _rawJson = source._rawJson
+      _clientMsgID = source._clientMsgID
+      _childSessionID = source._childSessionID
     }
   }
 
@@ -5041,6 +6158,11 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 23: try { try decoder.decodeRepeatedMessageField(value: &_storage._attachments) }()
         case 24: try { try decoder.decodeSingularStringField(value: &_storage._diff) }()
         case 25: try { try decoder.decodeSingularMessageField(value: &_storage._apiError) }()
+        case 26: try { try decoder.decodeSingularStringField(value: &_storage._parentToolUseID) }()
+        case 27: try { try decoder.decodeSingularStringField(value: &_storage._rawType) }()
+        case 28: try { try decoder.decodeSingularStringField(value: &_storage._rawJson) }()
+        case 29: try { try decoder.decodeSingularStringField(value: &_storage._clientMsgID) }()
+        case 30: try { try decoder.decodeSingularStringField(value: &_storage._childSessionID) }()
         default: break
         }
       }
@@ -5128,6 +6250,21 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       try { if let v = _storage._apiError {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 25)
       } }()
+      if !_storage._parentToolUseID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._parentToolUseID, fieldNumber: 26)
+      }
+      if !_storage._rawType.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._rawType, fieldNumber: 27)
+      }
+      if !_storage._rawJson.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._rawJson, fieldNumber: 28)
+      }
+      if !_storage._clientMsgID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._clientMsgID, fieldNumber: 29)
+      }
+      if !_storage._childSessionID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._childSessionID, fieldNumber: 30)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -5162,6 +6299,11 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._attachments != rhs_storage._attachments {return false}
         if _storage._diff != rhs_storage._diff {return false}
         if _storage._apiError != rhs_storage._apiError {return false}
+        if _storage._parentToolUseID != rhs_storage._parentToolUseID {return false}
+        if _storage._rawType != rhs_storage._rawType {return false}
+        if _storage._rawJson != rhs_storage._rawJson {return false}
+        if _storage._clientMsgID != rhs_storage._clientMsgID {return false}
+        if _storage._childSessionID != rhs_storage._childSessionID {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -5740,7 +6882,7 @@ nonisolated extension Bonfire_V1_Turn: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".QuestionOption"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0\u{1}preview\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}description\0\u{1}preview\0\u{1}value\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5751,6 +6893,7 @@ nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftPro
       case 1: try { try decoder.decodeSingularStringField(value: &self.label) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.description_p) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.preview) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.value) }()
       default: break
       }
     }
@@ -5766,6 +6909,9 @@ nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftPro
     if !self.preview.isEmpty {
       try visitor.visitSingularStringField(value: self.preview, fieldNumber: 3)
     }
+    if !self.value.isEmpty {
+      try visitor.visitSingularStringField(value: self.value, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5773,6 +6919,7 @@ nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftPro
     if lhs.label != rhs.label {return false}
     if lhs.description_p != rhs.description_p {return false}
     if lhs.preview != rhs.preview {return false}
+    if lhs.value != rhs.value {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5780,7 +6927,7 @@ nonisolated extension Bonfire_V1_QuestionOption: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Bonfire_V1_Question: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Question"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}header\0\u{1}question\0\u{3}multi_select\0\u{1}options\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}header\0\u{1}question\0\u{3}multi_select\0\u{1}options\0\u{1}id\0\u{3}allow_custom\0\u{3}is_secret\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5792,6 +6939,9 @@ nonisolated extension Bonfire_V1_Question: SwiftProtobuf.Message, SwiftProtobuf.
       case 2: try { try decoder.decodeSingularStringField(value: &self.question) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.multiSelect) }()
       case 4: try { try decoder.decodeRepeatedMessageField(value: &self.options) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.allowCustom) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.isSecret) }()
       default: break
       }
     }
@@ -5810,6 +6960,15 @@ nonisolated extension Bonfire_V1_Question: SwiftProtobuf.Message, SwiftProtobuf.
     if !self.options.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.options, fieldNumber: 4)
     }
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 5)
+    }
+    if self.allowCustom != false {
+      try visitor.visitSingularBoolField(value: self.allowCustom, fieldNumber: 6)
+    }
+    if self.isSecret != false {
+      try visitor.visitSingularBoolField(value: self.isSecret, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5818,6 +6977,9 @@ nonisolated extension Bonfire_V1_Question: SwiftProtobuf.Message, SwiftProtobuf.
     if lhs.question != rhs.question {return false}
     if lhs.multiSelect != rhs.multiSelect {return false}
     if lhs.options != rhs.options {return false}
+    if lhs.id != rhs.id {return false}
+    if lhs.allowCustom != rhs.allowCustom {return false}
+    if lhs.isSecret != rhs.isSecret {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5855,7 +7017,7 @@ nonisolated extension Bonfire_V1_Questions: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_PlanReview: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PlanReview"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}plan_markdown\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}plan_markdown\0\u{3}plan_file_path\0\u{3}allow_mode_switch\0\u{3}allowed_modes\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5864,6 +7026,9 @@ nonisolated extension Bonfire_V1_PlanReview: SwiftProtobuf.Message, SwiftProtobu
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.planMarkdown) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.planFilePath) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.allowModeSwitch) }()
+      case 4: try { try decoder.decodeRepeatedStringField(value: &self.allowedModes) }()
       default: break
       }
     }
@@ -5873,11 +7038,23 @@ nonisolated extension Bonfire_V1_PlanReview: SwiftProtobuf.Message, SwiftProtobu
     if !self.planMarkdown.isEmpty {
       try visitor.visitSingularStringField(value: self.planMarkdown, fieldNumber: 1)
     }
+    if !self.planFilePath.isEmpty {
+      try visitor.visitSingularStringField(value: self.planFilePath, fieldNumber: 2)
+    }
+    if self.allowModeSwitch != false {
+      try visitor.visitSingularBoolField(value: self.allowModeSwitch, fieldNumber: 3)
+    }
+    if !self.allowedModes.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.allowedModes, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_PlanReview, rhs: Bonfire_V1_PlanReview) -> Bool {
     if lhs.planMarkdown != rhs.planMarkdown {return false}
+    if lhs.planFilePath != rhs.planFilePath {return false}
+    if lhs.allowModeSwitch != rhs.allowModeSwitch {return false}
+    if lhs.allowedModes != rhs.allowedModes {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5885,7 +7062,7 @@ nonisolated extension Bonfire_V1_PlanReview: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_PermissionGrant: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PermissionGrant"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}scope\0\u{1}note\0\u{3}agent_label\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}scope\0\u{1}note\0\u{3}agent_label\0\u{3}option_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5896,6 +7073,7 @@ nonisolated extension Bonfire_V1_PermissionGrant: SwiftProtobuf.Message, SwiftPr
       case 1: try { try decoder.decodeSingularEnumField(value: &self.scope) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.note) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.agentLabel) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.optionID) }()
       default: break
       }
     }
@@ -5911,6 +7089,9 @@ nonisolated extension Bonfire_V1_PermissionGrant: SwiftProtobuf.Message, SwiftPr
     if !self.agentLabel.isEmpty {
       try visitor.visitSingularStringField(value: self.agentLabel, fieldNumber: 3)
     }
+    if !self.optionID.isEmpty {
+      try visitor.visitSingularStringField(value: self.optionID, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5918,6 +7099,57 @@ nonisolated extension Bonfire_V1_PermissionGrant: SwiftProtobuf.Message, SwiftPr
     if lhs.scope != rhs.scope {return false}
     if lhs.note != rhs.note {return false}
     if lhs.agentLabel != rhs.agentLabel {return false}
+    if lhs.optionID != rhs.optionID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_PermissionOption: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PermissionOption"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}label\0\u{1}kind\0\u{3}scope_note\0\u{1}destructive\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.label) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.scopeNote) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.destructive) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.label.isEmpty {
+      try visitor.visitSingularStringField(value: self.label, fieldNumber: 2)
+    }
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 3)
+    }
+    if !self.scopeNote.isEmpty {
+      try visitor.visitSingularStringField(value: self.scopeNote, fieldNumber: 4)
+    }
+    if self.destructive != false {
+      try visitor.visitSingularBoolField(value: self.destructive, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_PermissionOption, rhs: Bonfire_V1_PermissionOption) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.label != rhs.label {return false}
+    if lhs.kind != rhs.kind {return false}
+    if lhs.scopeNote != rhs.scopeNote {return false}
+    if lhs.destructive != rhs.destructive {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5925,7 +7157,7 @@ nonisolated extension Bonfire_V1_PermissionGrant: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PermissionRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_name\0\u{1}summary\0\u{1}input\0\u{1}scopes\0\u{2}$grants\0\u{1}reason\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_name\0\u{1}summary\0\u{1}input\0\u{1}scopes\0\u{2}$grants\0\u{1}reason\0\u{1}options\0\u{3}allow_reject_message\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5939,6 +7171,8 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
       case 4: try { try decoder.decodeRepeatedEnumField(value: &self.scopes) }()
       case 40: try { try decoder.decodeRepeatedMessageField(value: &self.grants) }()
       case 41: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      case 42: try { try decoder.decodeRepeatedMessageField(value: &self.options) }()
+      case 43: try { try decoder.decodeSingularBoolField(value: &self.allowRejectMessage) }()
       default: break
       }
     }
@@ -5963,6 +7197,12 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
     if !self.reason.isEmpty {
       try visitor.visitSingularStringField(value: self.reason, fieldNumber: 41)
     }
+    if !self.options.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.options, fieldNumber: 42)
+    }
+    if self.allowRejectMessage != false {
+      try visitor.visitSingularBoolField(value: self.allowRejectMessage, fieldNumber: 43)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5973,6 +7213,8 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
     if lhs.scopes != rhs.scopes {return false}
     if lhs.grants != rhs.grants {return false}
     if lhs.reason != rhs.reason {return false}
+    if lhs.options != rhs.options {return false}
+    if lhs.allowRejectMessage != rhs.allowRejectMessage {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6025,7 +7267,7 @@ nonisolated extension Bonfire_V1_DialogOption: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Bonfire_V1_Dialog: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Dialog"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}header\0\u{1}question\0\u{1}detail\0\u{1}options\0\u{1}rev\0\u{1}secret\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}header\0\u{1}question\0\u{1}detail\0\u{1}options\0\u{1}rev\0\u{1}secret\0\u{3}dialog_kind\0\u{1}prefill\0\u{1}placeholder\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6039,6 +7281,9 @@ nonisolated extension Bonfire_V1_Dialog: SwiftProtobuf.Message, SwiftProtobuf._M
       case 4: try { try decoder.decodeRepeatedMessageField(value: &self.options) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.rev) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.secret) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.dialogKind) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.prefill) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.placeholder) }()
       default: break
       }
     }
@@ -6063,6 +7308,15 @@ nonisolated extension Bonfire_V1_Dialog: SwiftProtobuf.Message, SwiftProtobuf._M
     if self.secret != false {
       try visitor.visitSingularBoolField(value: self.secret, fieldNumber: 6)
     }
+    if !self.dialogKind.isEmpty {
+      try visitor.visitSingularStringField(value: self.dialogKind, fieldNumber: 7)
+    }
+    if !self.prefill.isEmpty {
+      try visitor.visitSingularStringField(value: self.prefill, fieldNumber: 8)
+    }
+    if !self.placeholder.isEmpty {
+      try visitor.visitSingularStringField(value: self.placeholder, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6073,6 +7327,49 @@ nonisolated extension Bonfire_V1_Dialog: SwiftProtobuf.Message, SwiftProtobuf._M
     if lhs.options != rhs.options {return false}
     if lhs.rev != rhs.rev {return false}
     if lhs.secret != rhs.secret {return false}
+    if lhs.dialogKind != rhs.dialogKind {return false}
+    if lhs.prefill != rhs.prefill {return false}
+    if lhs.placeholder != rhs.placeholder {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_FormRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FormRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}title\0\u{1}message\0\u{3}schema_json\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.title) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.message) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.schemaJson) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.title.isEmpty {
+      try visitor.visitSingularStringField(value: self.title, fieldNumber: 1)
+    }
+    if !self.message.isEmpty {
+      try visitor.visitSingularStringField(value: self.message, fieldNumber: 2)
+    }
+    if !self.schemaJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.schemaJson, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_FormRequest, rhs: Bonfire_V1_FormRequest) -> Bool {
+    if lhs.title != rhs.title {return false}
+    if lhs.message != rhs.message {return false}
+    if lhs.schemaJson != rhs.schemaJson {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6120,7 +7417,7 @@ nonisolated extension Bonfire_V1_ResolvedBy: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_Interaction: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Interaction"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}session\0\u{1}via\0\u{1}state\0\u{3}created_at_ms\0\u{3}expires_at_ms\0\u{1}title\0\u{2}\u{3}question\0\u{1}plan\0\u{1}permission\0\u{1}dialog\0\u{4}\u{7}resolved_by\0\u{1}resolution\0\u{3}handled_by\0\u{2}\u{9}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}session\0\u{1}via\0\u{1}state\0\u{3}created_at_ms\0\u{3}expires_at_ms\0\u{1}title\0\u{2}\u{3}question\0\u{1}plan\0\u{1}permission\0\u{1}dialog\0\u{1}form\0\u{4}\u{6}resolved_by\0\u{1}resolution\0\u{3}handled_by\0\u{2}\u{9}rev\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -6234,6 +7531,19 @@ nonisolated extension Bonfire_V1_Interaction: SwiftProtobuf.Message, SwiftProtob
             _storage._content = .dialog(v)
           }
         }()
+        case 14: try {
+          var v: Bonfire_V1_FormRequest?
+          var hadOneofValue = false
+          if let current = _storage._content {
+            hadOneofValue = true
+            if case .form(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._content = .form(v)
+          }
+        }()
         case 20: try { try decoder.decodeSingularMessageField(value: &_storage._resolvedBy) }()
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._resolution) }()
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._handledBy) }()
@@ -6288,6 +7598,10 @@ nonisolated extension Bonfire_V1_Interaction: SwiftProtobuf.Message, SwiftProtob
         guard case .dialog(let v)? = _storage._content else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
       }()
+      case .form?: try {
+        guard case .form(let v)? = _storage._content else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
+      }()
       case nil: break
       }
       try { if let v = _storage._resolvedBy {
@@ -6334,7 +7648,7 @@ nonisolated extension Bonfire_V1_Interaction: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_Answer: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Answer"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}question\0\u{1}selected\0\u{1}text\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}question\0\u{1}selected\0\u{1}text\0\u{3}question_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6345,6 +7659,7 @@ nonisolated extension Bonfire_V1_Answer: SwiftProtobuf.Message, SwiftProtobuf._M
       case 1: try { try decoder.decodeSingularStringField(value: &self.question) }()
       case 2: try { try decoder.decodeRepeatedStringField(value: &self.selected) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.questionID) }()
       default: break
       }
     }
@@ -6360,6 +7675,9 @@ nonisolated extension Bonfire_V1_Answer: SwiftProtobuf.Message, SwiftProtobuf._M
     if !self.text.isEmpty {
       try visitor.visitSingularStringField(value: self.text, fieldNumber: 3)
     }
+    if !self.questionID.isEmpty {
+      try visitor.visitSingularStringField(value: self.questionID, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6367,6 +7685,7 @@ nonisolated extension Bonfire_V1_Answer: SwiftProtobuf.Message, SwiftProtobuf._M
     if lhs.question != rhs.question {return false}
     if lhs.selected != rhs.selected {return false}
     if lhs.text != rhs.text {return false}
+    if lhs.questionID != rhs.questionID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6404,7 +7723,7 @@ nonisolated extension Bonfire_V1_Answers: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Bonfire_V1_PlanDecision: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PlanDecision"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}approve\0\u{1}mode\0\u{1}feedback\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}approve\0\u{1}mode\0\u{1}feedback\0\u{1}action\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6415,6 +7734,7 @@ nonisolated extension Bonfire_V1_PlanDecision: SwiftProtobuf.Message, SwiftProto
       case 1: try { try decoder.decodeSingularBoolField(value: &self.approve) }()
       case 2: try { try decoder.decodeSingularEnumField(value: &self.mode) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.feedback) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.action) }()
       default: break
       }
     }
@@ -6430,6 +7750,9 @@ nonisolated extension Bonfire_V1_PlanDecision: SwiftProtobuf.Message, SwiftProto
     if !self.feedback.isEmpty {
       try visitor.visitSingularStringField(value: self.feedback, fieldNumber: 3)
     }
+    if !self.action.isEmpty {
+      try visitor.visitSingularStringField(value: self.action, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6437,6 +7760,7 @@ nonisolated extension Bonfire_V1_PlanDecision: SwiftProtobuf.Message, SwiftProto
     if lhs.approve != rhs.approve {return false}
     if lhs.mode != rhs.mode {return false}
     if lhs.feedback != rhs.feedback {return false}
+    if lhs.action != rhs.action {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6444,7 +7768,7 @@ nonisolated extension Bonfire_V1_PlanDecision: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Bonfire_V1_PermissionDecision: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PermissionDecision"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}allow\0\u{1}scope\0\u{1}message\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}allow\0\u{1}scope\0\u{1}message\0\u{3}option_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6455,6 +7779,7 @@ nonisolated extension Bonfire_V1_PermissionDecision: SwiftProtobuf.Message, Swif
       case 1: try { try decoder.decodeSingularBoolField(value: &self.allow) }()
       case 2: try { try decoder.decodeSingularEnumField(value: &self.scope) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.message) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.optionID) }()
       default: break
       }
     }
@@ -6470,6 +7795,9 @@ nonisolated extension Bonfire_V1_PermissionDecision: SwiftProtobuf.Message, Swif
     if !self.message.isEmpty {
       try visitor.visitSingularStringField(value: self.message, fieldNumber: 3)
     }
+    if !self.optionID.isEmpty {
+      try visitor.visitSingularStringField(value: self.optionID, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6477,6 +7805,7 @@ nonisolated extension Bonfire_V1_PermissionDecision: SwiftProtobuf.Message, Swif
     if lhs.allow != rhs.allow {return false}
     if lhs.scope != rhs.scope {return false}
     if lhs.message != rhs.message {return false}
+    if lhs.optionID != rhs.optionID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6484,7 +7813,7 @@ nonisolated extension Bonfire_V1_PermissionDecision: SwiftProtobuf.Message, Swif
 
 nonisolated extension Bonfire_V1_DialogChoice: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DialogChoice"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}option_key\0\u{1}text\0\u{1}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}option_key\0\u{1}text\0\u{1}rev\0\u{1}confirmed\0\u{3}has_confirmed\0\u{1}cancelled\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6495,6 +7824,9 @@ nonisolated extension Bonfire_V1_DialogChoice: SwiftProtobuf.Message, SwiftProto
       case 1: try { try decoder.decodeSingularStringField(value: &self.optionKey) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.rev) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.confirmed) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.hasConfirmed_p) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.cancelled) }()
       default: break
       }
     }
@@ -6510,6 +7842,15 @@ nonisolated extension Bonfire_V1_DialogChoice: SwiftProtobuf.Message, SwiftProto
     if !self.rev.isEmpty {
       try visitor.visitSingularStringField(value: self.rev, fieldNumber: 3)
     }
+    if self.confirmed != false {
+      try visitor.visitSingularBoolField(value: self.confirmed, fieldNumber: 4)
+    }
+    if self.hasConfirmed_p != false {
+      try visitor.visitSingularBoolField(value: self.hasConfirmed_p, fieldNumber: 5)
+    }
+    if self.cancelled != false {
+      try visitor.visitSingularBoolField(value: self.cancelled, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6517,6 +7858,44 @@ nonisolated extension Bonfire_V1_DialogChoice: SwiftProtobuf.Message, SwiftProto
     if lhs.optionKey != rhs.optionKey {return false}
     if lhs.text != rhs.text {return false}
     if lhs.rev != rhs.rev {return false}
+    if lhs.confirmed != rhs.confirmed {return false}
+    if lhs.hasConfirmed_p != rhs.hasConfirmed_p {return false}
+    if lhs.cancelled != rhs.cancelled {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_FormDecision: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FormDecision"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{3}content_json\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.action) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.contentJson) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.action.isEmpty {
+      try visitor.visitSingularStringField(value: self.action, fieldNumber: 1)
+    }
+    if !self.contentJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.contentJson, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_FormDecision, rhs: Bonfire_V1_FormDecision) -> Bool {
+    if lhs.action != rhs.action {return false}
+    if lhs.contentJson != rhs.contentJson {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6543,7 +7922,7 @@ nonisolated extension Bonfire_V1_HandBack: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Bonfire_V1_Resolution: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Resolution"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}answers\0\u{1}plan\0\u{1}permission\0\u{1}dialog\0\u{3}hand_back\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}answers\0\u{1}plan\0\u{1}permission\0\u{1}dialog\0\u{3}hand_back\0\u{1}form\0\u{1}cancel\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6616,6 +7995,20 @@ nonisolated extension Bonfire_V1_Resolution: SwiftProtobuf.Message, SwiftProtobu
           self.decision = .handBack(v)
         }
       }()
+      case 6: try {
+        var v: Bonfire_V1_FormDecision?
+        var hadOneofValue = false
+        if let current = self.decision {
+          hadOneofValue = true
+          if case .form(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.decision = .form(v)
+        }
+      }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.cancel) }()
       default: break
       }
     }
@@ -6647,13 +8040,21 @@ nonisolated extension Bonfire_V1_Resolution: SwiftProtobuf.Message, SwiftProtobu
       guard case .handBack(let v)? = self.decision else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
     }()
+    case .form?: try {
+      guard case .form(let v)? = self.decision else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    }()
     case nil: break
+    }
+    if self.cancel != false {
+      try visitor.visitSingularBoolField(value: self.cancel, fieldNumber: 7)
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_Resolution, rhs: Bonfire_V1_Resolution) -> Bool {
     if lhs.decision != rhs.decision {return false}
+    if lhs.cancel != rhs.cancel {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

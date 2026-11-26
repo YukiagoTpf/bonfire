@@ -8,10 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/secret"
 )
 
@@ -37,6 +40,68 @@ type Config struct {
 	Plugins []Plugin `toml:"plugins"`
 	// Limits on agent teams started here (docs/architecture.md §5.8).
 	Team TeamConfig `toml:"team"`
+	// Headless runtime environment settings (docs/architecture.md §5.9).
+	// Disabled by default so existing daemon behavior stays unchanged.
+	Runtime RuntimeConfig `toml:"runtime"`
+}
+
+// RuntimeConfig is the [runtime] table of config.toml.
+type RuntimeConfig struct {
+	// Enabled registers the headless runtime environment alongside herdr.
+	// Default: false.
+	Enabled bool `toml:"enabled"`
+	// EnvID names the runtime environment to the hub. Defaults to "runtime";
+	// must not be "native".
+	EnvID string `toml:"env_id"`
+	// IdleTimeoutMinutes controls how long an idle runtime session stays live
+	// before releasing its process while staying IDLE + sleeping. 0 uses 30m.
+	IdleTimeoutMinutes int `toml:"idle_timeout_minutes"`
+	// Launchers overrides the five default runtime launchers when non-empty.
+	Launchers []RuntimeLauncher `toml:"launchers"`
+}
+
+// RuntimeLauncher configures one headless runtime launcher in config.toml.
+type RuntimeLauncher struct {
+	Name        string            `toml:"name"`
+	Agent       string            `toml:"agent"`
+	Command     []string          `toml:"command"`
+	Env         map[string]string `toml:"env"`
+	Description string            `toml:"description"`
+}
+
+// EffectiveEnvID returns the configured runtime env ID or runtimeenv.DefaultEnvID.
+func (r RuntimeConfig) EffectiveEnvID() string {
+	if r.EnvID != "" {
+		return r.EnvID
+	}
+	return runtimeenv.DefaultEnvID
+}
+
+// EffectiveIdleTimeout returns the configured idle-release timeout (default 30m).
+func (r RuntimeConfig) EffectiveIdleTimeout() time.Duration {
+	if r.IdleTimeoutMinutes > 0 {
+		return time.Duration(r.IdleTimeoutMinutes) * time.Minute
+	}
+	return 30 * time.Minute
+}
+
+// EffectiveLaunchers returns user-configured runtime launchers, or the five
+// default runtime launchers from contract v2 §4.2 when none are configured.
+func (r RuntimeConfig) EffectiveLaunchers() []runtime.LauncherConfig {
+	if len(r.Launchers) == 0 {
+		return runtimeenv.DefaultLaunchers()
+	}
+	out := make([]runtime.LauncherConfig, 0, len(r.Launchers))
+	for _, l := range r.Launchers {
+		out = append(out, runtime.LauncherConfig{
+			Name:        l.Name,
+			Agent:       runtime.Kind(l.Agent),
+			Command:     append([]string(nil), l.Command...),
+			Env:         l.Env,
+			Description: l.Description,
+		})
+	}
+	return out
 }
 
 // Avatars is how sessions get their pictures (docs/layout.md §5).
@@ -129,6 +194,19 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("config %s: duplicate launcher %q", path, l.Name)
 		}
 		seen[l.Name] = true
+	}
+	if cfg.Runtime.EnvID == "native" {
+		return nil, fmt.Errorf("config %s: [runtime] env_id must not be %q", path, "native")
+	}
+	seenRT := map[string]bool{}
+	for _, l := range cfg.Runtime.Launchers {
+		if l.Name == "" || l.Agent == "" || len(l.Command) == 0 {
+			return nil, fmt.Errorf("config %s: runtime launcher needs name, agent and command", path)
+		}
+		if seenRT[l.Name] {
+			return nil, fmt.Errorf("config %s: duplicate runtime launcher %q", path, l.Name)
+		}
+		seenRT[l.Name] = true
 	}
 	return cfg, nil
 }

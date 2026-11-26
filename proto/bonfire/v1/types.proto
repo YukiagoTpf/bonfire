@@ -94,7 +94,7 @@ enum EnvStatus {
 }
 
 message AgentInfo {
-  // "claude", "codex", "pi", ...
+  // "claude", "codex", "pi", "grok", "agy", ...
   string kind = 1;
   string version = 2;
   // What a phone may ask of this agent's sessions here, beyond messages
@@ -103,6 +103,85 @@ message AgentInfo {
   // "background.stop_all". Unset by older daemons: Claude then had the
   // queue and rewind ones, the others none.
   repeated string actions = 90;
+  // Structured capability declaration for headless runtime adapters
+  // (docs/protocol.md §2.4, capability "runtime"). Unset by older daemons.
+  AgentCaps caps = 91;
+}
+
+// Structured capabilities of an agent adapter or live session.
+// Mirrors Go runtime.Caps 1:1 (enforced by reflection tests).
+message AgentCaps {
+  // Session lifecycle
+  bool resume = 1;
+  bool import_sessions = 2;
+  bool read_native_history = 3;
+  bool fork = 4;
+  bool fork_from_turn = 5;
+  bool idle_release = 6;
+  bool append_system_prompt = 7;
+
+  // Turn and busy-time delivery
+  bool interrupt = 8;
+  bool steer = 9;
+  bool steer_with_attachments = 10;
+  bool queue_after_turn = 11;
+  bool withdraw_queued = 12;
+  bool clear_queue = 13;
+  bool queue_send_now = 14;
+  // Default mid-turn delivery mode ("steer", "after_turn", or "").
+  string busy_default = 15;
+  bool images = 16;
+  bool files = 17;
+  bool slash_commands = 18;
+
+  // Settings
+  bool live_model_switch = 19;
+  bool live_effort_switch = 20;
+  bool live_permission_switch = 21;
+  repeated string permission_modes = 22;
+  repeated string sandbox_modes = 23;
+
+  // History and context
+  bool compact = 24;
+  bool rewind_conversation = 25;
+  bool rewind_files = 26;
+  bool token_usage = 27;
+  bool context_window = 28;
+
+  // Streaming
+  bool stream_text = 29;
+  bool stream_thinking = 30;
+  bool stream_tool_output = 31;
+  bool prompt_suggestion = 32;
+
+  // Interactions
+  bool approval = 33;
+  bool questions = 34;
+  bool forms = 35;
+  bool plan_review = 36;
+  bool plan_follow_up = 37;
+  bool custom_dialog = 38;
+
+  // Native agent features
+  bool subagents = 39;
+  bool subagent_events = 40;
+  bool background_tasks = 41;
+  bool stop_single_task = 42;
+  bool stop_all_tasks = 43;
+  bool workflows = 44;
+  bool scheduled_wake = 45;
+  bool side_question = 46;
+
+  // Optional silent-turn watchdog duration in milliseconds; 0 disables it.
+  int64 watchdog_timeout_ms = 47;
+}
+
+// Connection state of one user-configured MCP server in a live session.
+message McpServerStatus {
+  string name = 1;
+  // "connected", "connecting", "failed", "needs_auth", "disabled".
+  string status = 2;
+  string error = 3;
 }
 
 message Env {
@@ -338,6 +417,18 @@ message SessionSummary {
   // does not move with every update (docs/architecture.md §6.3); outside
   // the app it says "working for 4 minutes" (docs/protocol.md §13.4).
   int64 turn_started_at_ms = 70;
+  // Default mid-turn delivery mode ("steer", "after_turn", or "").
+  string busy_default = 71;
+  // True when an idle runtime session released its process and will resume
+  // transparently on the next message.
+  bool sleeping = 72;
+  // Separate sandbox mode axis for agents that expose one (Codex).
+  string sandbox_mode = 73;
+  repeated McpServerStatus mcp_servers = 74;
+  // True while context compaction is in progress.
+  bool compacting = 75;
+  // True when a silent-turn watchdog fired and session progress is uncertain.
+  bool status_uncertain = 76;
   uint64 rev = 31;
 }
 
@@ -466,10 +557,19 @@ message ApiError {
   bool gave_up = 4;
 }
 
+// One step of a native agent workflow reported inside BackgroundTask.
+message WorkflowStep {
+  string id = 1;
+  string name = 2;
+  // "pending", "running", "completed", "failed", "skipped".
+  string status = 3;
+  string detail = 4;
+}
+
 message BackgroundTask {
   // The tool call that started it; its end names the same.
   string tool_use_id = 1;
-  // "shell", "agent", "monitor", or the tool's name.
+  // "shell", "agent", "workflow", "monitor", "schedule", or the tool's name.
   string kind = 2;
   // What it is, as the agent described it, else the command.
   string description = 3;
@@ -480,6 +580,11 @@ message BackgroundTask {
   // How it ended, in the agent's words: Background command "..." completed
   // (exit code 0).
   string summary = 7;
+  // Native task id when the agent assigns one distinct from tool_use_id.
+  string task_id = 8;
+  repeated WorkflowStep workflow_progress = 9;
+  // Native session/thread id of a subagent task when exposed.
+  string child_session_id = 10;
 }
 
 // A message being written on a device (docs/protocol.md §8.4). Empty text:
@@ -510,6 +615,12 @@ message SessionMeta {
   // The thinking efforts the session's model offers, when the agent tells
   // (Codex, Pi); they replace those known before.
   repeated string efforts = 8;
+  string sandbox_mode = 9;
+  repeated McpServerStatus mcp_servers = 10;
+  bool compacting = 11;
+  bool has_compacting = 12;
+  bool status_uncertain = 13;
+  bool has_status_uncertain = 14;
 }
 
 // A compaction of the context (ITEM_KIND_NOTICE "compacted").
@@ -520,6 +631,8 @@ message Compaction {
   uint64 tokens_before = 2;
   uint64 tokens_after = 3;
   int64 duration_ms = 4;
+  // Non-empty when compaction failed.
+  string error = 5;
 }
 
 // ---------------------------------------------------------------------------
@@ -633,6 +746,15 @@ message Item {
   string diff = 24;
   // NOTICE "api_error": what went wrong (docs/protocol.md §6.8).
   ApiError api_error = 25;
+  // Non-empty when emitted by a native subagent started by that tool call.
+  string parent_tool_use_id = 26;
+  // Unrecognized runtime event type and JSON payload passthrough.
+  string raw_type = 27;
+  string raw_json = 28;
+  // Echoed from SendMessage.client_msg_id for deduplication.
+  string client_msg_id = 29;
+  // Native session/thread id of a subagent when exposed.
+  string child_session_id = 30;
 }
 
 // A file on its way between a phone and an agent (docs/features.md §4).
@@ -782,6 +904,8 @@ enum InteractionVia {
   INTERACTION_VIA_HOOK = 1;
   INTERACTION_VIA_SCREEN = 2;
   INTERACTION_VIA_EXTENSION = 3;
+  // Headless runtime protocol interaction; never auto-handed back.
+  INTERACTION_VIA_RUNTIME = 4;
   // A question waiting in the transcript (Codex's async questions).
   INTERACTION_VIA_TRANSCRIPT = 40;
 }
@@ -793,6 +917,8 @@ message QuestionOption {
   // ASCII mockups, code): monospace text, lines not to be wrapped. Empty
   // if none.
   string preview = 3;
+  // Stable value echoed back in Answer.selected (defaults to label if empty).
+  string value = 4;
 }
 
 message Question {
@@ -800,6 +926,11 @@ message Question {
   string question = 2;
   bool multi_select = 3;
   repeated QuestionOption options = 4;
+  // Stable question id when the agent keys answers by id (Codex).
+  string id = 5;
+  bool allow_custom = 6;
+  // True when the answer is a secret (mask input, do not log).
+  bool is_secret = 7;
 }
 
 message Questions {
@@ -808,6 +939,9 @@ message Questions {
 
 message PlanReview {
   string plan_markdown = 1;
+  string plan_file_path = 2;
+  bool allow_mode_switch = 3;
+  repeated string allowed_modes = 4;
 }
 
 enum PermissionScope {
@@ -829,6 +963,18 @@ message PermissionGrant {
   string note = 2;
   // The option in the agent's own words.
   string agent_label = 3;
+  // Native option id binding this grant to PermissionRequest.options.
+  string option_id = 4;
+}
+
+// One permission choice supplied verbatim by a headless agent.
+message PermissionOption {
+  string id = 1;
+  string label = 2;
+  // "allow_once", "allow_session", "allow_always", "deny_once", "deny_always", "cancel".
+  string kind = 3;
+  string scope_note = 4;
+  bool destructive = 5;
 }
 
 message PermissionRequest {
@@ -845,6 +991,9 @@ message PermissionRequest {
   repeated PermissionGrant grants = 40;
   // Why the agent asks, in its words; "" if it does not say.
   string reason = 41;
+  // Dynamic options supplied by headless agents (runtime capability).
+  repeated PermissionOption options = 42;
+  bool allow_reject_message = 43;
 }
 
 message DialogOption {
@@ -855,7 +1004,7 @@ message DialogOption {
   string kind = 4;
 }
 
-// A dialog parsed from the screen.
+// A dialog parsed from the screen or raised by an agent extension.
 message Dialog {
   string header = 1;
   string question = 2;
@@ -865,6 +1014,17 @@ message Dialog {
   string rev = 5;
   // The prompt asks for a secret (password); never store the answer.
   bool secret = 6;
+  // "select", "confirm", "input", "editor"; empty for screen-parsed dialogs.
+  string dialog_kind = 7;
+  string prefill = 8;
+  string placeholder = 9;
+}
+
+// A generic JSON Schema form request (e.g. ACP/MCP form elicitation).
+message FormRequest {
+  string title = 1;
+  string message = 2;
+  string schema_json = 3;
 }
 
 message ResolvedBy {
@@ -888,6 +1048,7 @@ message Interaction {
     PlanReview plan = 11;
     PermissionRequest permission = 12;
     Dialog dialog = 13;
+    FormRequest form = 14;
   }
   // A worker's card goes to its leader first (docs/architecture.md §5.8):
   // set while the leader is the one expected to answer; unset: the user.
@@ -904,6 +1065,8 @@ message Answer {
   repeated string selected = 2;
   // Free-form answer instead of (or in addition to) the options.
   string text = 3;
+  // Matches Question.id when present.
+  string question_id = 4;
 }
 
 message Answers {
@@ -927,12 +1090,16 @@ message PlanDecision {
   bool approve = 1;
   PlanMode mode = 2;
   string feedback = 3;
+  // Three-state action ("approve", "revise", "abandon"); empty falls back to approve.
+  string action = 4;
 }
 
 message PermissionDecision {
   bool allow = 1;
   PermissionScope scope = 2;
   string message = 3;
+  // Native PermissionOption.id selected by a runtime-capable client.
+  string option_id = 4;
 }
 
 message DialogChoice {
@@ -940,6 +1107,16 @@ message DialogChoice {
   string text = 2;
   // Dialog.rev the user was looking at.
   string rev = 3;
+  bool confirmed = 4;
+  bool has_confirmed = 5;
+  bool cancelled = 6;
+}
+
+message FormDecision {
+  // "accept", "decline", "cancel".
+  string action = 1;
+  // JSON object of field values when action == "accept".
+  string content_json = 2;
 }
 
 // Give the interaction back to the terminal on the computer.
@@ -952,7 +1129,17 @@ message Resolution {
     PermissionDecision permission = 3;
     DialogChoice dialog = 4;
     HandBack hand_back = 5;
+    FormDecision form = 6;
   }
+  // The user closed the card without answering. The headless runtime
+  // passes it to the agent's own cancel, and which cards can be closed is
+  // the adapter's call: a question or dialog goes to the agent's cancel
+  // (an agent without one refuses, unsupported); a permission card closes
+  // where the agent has a native cancel (ACP) and is refused otherwise
+  // (invalid: allow or deny it); a form or plan uses its own buttons
+  // (invalid). Never sent with an answer (invalid). An empty answer never
+  // means cancel (docs/protocol.md §7).
+  bool cancel = 7;
 }
 
 // ---------------------------------------------------------------------------

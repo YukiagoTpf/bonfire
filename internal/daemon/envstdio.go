@@ -48,7 +48,7 @@ func serveParent(ctx context.Context, st *stack, r io.Reader, w io.Writer, log *
 	go func() { runErr <- conn.Run(ctx) }()
 	defer conn.Close("bye")
 
-	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: version.Version, Envs: []*pb.EnvInfo{st.info()}}
+	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: version.Version, Envs: []*pb.EnvInfo{st.Info()}}
 	if st.terms != nil {
 		hello.Capabilities = append(hello.Capabilities, protocol.CapTerminal)
 	}
@@ -58,10 +58,10 @@ func serveParent(ctx context.Context, st *stack, r io.Reader, w io.Writer, log *
 	if err != nil {
 		return fmt.Errorf("hello: %w", err)
 	}
-	if err := st.attach(ctx, &connUplink{conn: conn}, reply.GetDaemonWelcome().GetCursors()); err != nil {
+	if err := st.Attach(ctx, &connUplink{conn: conn}, reply.GetDaemonWelcome().GetCursors()); err != nil {
 		return err
 	}
-	defer st.detach(context.WithoutCancel(ctx))
+	defer st.Detach(context.WithoutCancel(ctx))
 
 	t := time.NewTicker(idleCheckEvery)
 	defer t.Stop()

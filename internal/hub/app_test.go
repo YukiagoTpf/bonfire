@@ -239,8 +239,9 @@ func TestDaemonBuilds(t *testing.T) {
 	machine := s.tokens[pb.DeviceRole_DEVICE_ROLE_MACHINE]
 	prog := bytes.Repeat([]byte("MZ"), 5_000)
 	linux := []byte("linux bonfire")
+	holder := []byte("linux holder")
 	sums, sig := disttest.Signed(disttest.Key(t), map[string][]byte{
-		"bonfire-windows-amd64.exe": prog, "bonfire-linux-amd64": linux, "dist.json": []byte("{}"),
+		"bonfire-windows-amd64.exe": prog, "bonfire-linux-amd64": linux, "holder-linux-amd64": holder, "dist.json": []byte("{}"),
 	})
 	meta := func(p string, build int64) map[string]any {
 		return map[string]any{"platform": p, "build": build, "version": "abc1234", "sums": sums, "sums_sig": sig}
@@ -262,7 +263,7 @@ func TestDaemonBuilds(t *testing.T) {
 	if code, b := s.publish(t, owner, meta("bonfire-linux-amd64", 140), prog); code != http.StatusBadRequest {
 		t.Fatalf("another file than the sums list: %d %s", code, b)
 	}
-	for p, pkg := range map[string][]byte{"bonfire-windows-amd64": prog, "bonfire-linux-amd64": linux} {
+	for p, pkg := range map[string][]byte{"bonfire-windows-amd64": prog, "bonfire-linux-amd64": linux, "holder-linux-amd64": holder} {
 		if code, b := s.publish(t, owner, meta(p, 140), pkg); code != http.StatusCreated {
 			t.Fatalf("publish %s: %d %s", p, code, b)
 		}
@@ -279,6 +280,10 @@ func TestDaemonBuilds(t *testing.T) {
 	resp, b = s.do(t, "GET", "/v1/app/bonfire-windows-amd64/140/package", machine, nil, nil)
 	if resp.StatusCode != http.StatusOK || !bytes.Equal(b, prog) || !strings.Contains(resp.Header.Get("Content-Disposition"), "bonfire-windows-amd64.exe") {
 		t.Fatalf("package %d %v", resp.StatusCode, resp.Header)
+	}
+	resp, b = s.do(t, "GET", "/v1/app/holder-linux-amd64/140/package", machine, nil, nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(b, holder) || !strings.Contains(resp.Header.Get("Content-Disposition"), "holder-linux-amd64") {
+		t.Fatalf("holder package %d %v", resp.StatusCode, resp.Header)
 	}
 	if resp, _ := s.do(t, "GET", "/v1/app/latest?platform=bonfire-darwin-arm64", machine, nil, nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("a platform without builds: %d", resp.StatusCode)

@@ -41,7 +41,7 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
         return d.options.filter { $0.kind != "type_something" }.enumerated().map { i, o in
             QuickAnswer(label: o.label, resolution: .with { $0.dialog = .with { $0.optionKey = o.key; $0.rev = d.rev } }, primary: i == 0)
         }
-    case nil:
+    case .form, nil:
         return []
     }
 }
@@ -65,6 +65,7 @@ func cardText(_ ix: Interaction) -> String {
     case .plan(let p): p.planMarkdown
     case .permission(let p): "\(p.toolName): \(p.summary)"
     case .dialog(let d): [d.header, d.question].filter { !$0.isEmpty }.joined(separator: "\n")
+    case .form(let f): [f.title, f.message].filter { !$0.isEmpty }.joined(separator: "\n").nonEmpty ?? ix.title
     case nil: ix.title
     }
 }
@@ -84,6 +85,7 @@ func cardTitle(_ ix: Interaction, agent: String) -> String {
     case .plan: "plan"
     case .permission: "permission"
     case .dialog: "dialog"
+    case .form: "form"
     case nil: ""
     }
     return cardHeadline(kind, agent: agent)
@@ -95,6 +97,7 @@ func cardIcon(_ ix: Interaction) -> String {
     case .question: "questionmark"
     case .plan: "list.clipboard"
     case .permission: "shield"
+    case .form: "list.bullet.rectangle"
     default: "terminal"
     }
 }

@@ -1,0 +1,529 @@
+import { useState, type ComponentProps, type ReactNode } from "react";
+
+import { AgentMark, ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
+import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
+import { ChoiceList } from "@/ui/ChoiceList";
+import { CodeBlock } from "@/ui/CodeBlock";
+import { Composer } from "@/ui/Composer";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { CountBadge } from "@/ui/CountBadge";
+import { Disclosure } from "@/ui/Disclosure";
+import { Elapsed } from "@/ui/Elapsed";
+import { EmptyState } from "@/ui/EmptyState";
+import * as Icons from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+import { LineInput } from "@/ui/LineInput";
+import { ListRow } from "@/ui/ListRow";
+import { useAnnounce } from "@/ui/LiveRegion";
+import { Markdown } from "@/ui/Markdown";
+import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "@/ui/Menu";
+import { Notice } from "@/ui/Notice";
+import { Pill } from "@/ui/Pill";
+import { SectionHeader } from "@/ui/SectionHeader";
+import { Sheet } from "@/ui/Sheet";
+import { SkeletonRow, SkeletonText } from "@/ui/Skeleton";
+import { Spinner } from "@/ui/Spinner";
+import { StateCounts } from "@/ui/StateCounts";
+import { StateLabel } from "@/ui/StatusDot";
+import { Tabs } from "@/ui/Tabs";
+
+// The primitives in their states, for the gallery (docs/web-ui.md).
+
+// The gallery's own notes carry data-dev-note: the scan (e2e/) reads them
+// as notes to the developer, not words the user sees.
+
+/** A note above a group of states, drawn as a section header. */
+function Note(props: ComponentProps<typeof SectionHeader>) {
+  return (
+    <div data-dev-note className="contents">
+      <SectionHeader {...props} />
+    </div>
+  );
+}
+
+function Shelf({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3 border-b border-border px-4 py-5">
+      <h2 data-dev-note className="text-xs text-secondary">
+        {title}
+      </h2>
+      <div className="flex flex-wrap items-center gap-3">{children}</div>
+    </section>
+  );
+}
+
+function Page({ children }: { children: ReactNode }) {
+  return <div className="min-h-dvh bg-bg text-text">{children}</div>;
+}
+
+const seconds = (ms: number) => `${Math.floor(ms / 1000)} 秒`;
+const minutes = (ms: number) => `${Math.round(ms / 60_000)} 分钟`;
+
+/** The primitives made for agent cards: choices, running times, counts, done buttons, rows. */
+export function AgentPrimitivesShowcase() {
+  const [one, setOne] = useState<string[]>([]);
+  const [many, setMany] = useState<string[]>(["web"]);
+  const [own, setOwn] = useState("");
+  const [done, setDone] = useState(false);
+  const [mounted] = useState(() => Date.now());
+  const announce = useAnnounce();
+  const options = [
+    { value: "first", label: "第一次进首页", detail: "有内容可指，能跳过", recommended: true },
+    { value: "signup", label: "注册完马上", detail: "人人都看到，可能嫌烦" },
+  ];
+  return (
+    <Page>
+      <Shelf title="ChoiceList：整行大按钮，推荐在前标「推荐」，最后一行「自己写…」，有鼠标时 1–9 和 ↑↓（8.12）">
+        <div className="w-full max-w-md">
+          <ChoiceList label="引导放在哪一步？" options={options} value={one} onChange={setOne} own={{ text: own, onText: setOwn, onSubmit: () => setOne([]) }} />
+        </div>
+        <div className="w-full max-w-md">
+          <ChoiceList
+            label="上哪些平台？"
+            multiple
+            options={[
+              { value: "web", label: "Web" },
+              { value: "ios", label: "iOS" },
+              { value: "android", label: "Android" },
+            ]}
+            value={many}
+            onChange={setMany}
+          />
+        </div>
+      </Shelf>
+      <Shelf title="Elapsed：自己走，只重画它自己（7.8）；这里从打开页面算起">
+        <span className="text-sm">
+          跑 <span className="font-mono">npm test</span> · <Elapsed since={mounted - 12_000} now={mounted} format={seconds} />
+        </span>
+        <span className="text-sm">
+          工作中 · <Elapsed since={mounted - 25 * 60_000} now={mounted} every="minute" format={minutes} />
+        </span>
+      </Shelf>
+      <Shelf title="StateCounts：点和数字，读屏念全文；0 不显示（4.3、11.1）">
+        <StateCounts waiting={1} working={2} fresh={0} />
+        <StateCounts waiting={0} working={0} fresh={3} />
+      </Shelf>
+      <Shelf title="Button done、IconButton done：对勾加字，宽度不变（1.12）；读屏念一次（10.5）">
+        <Button
+          done={done ? "已允许" : undefined}
+          onClick={() => {
+            setDone(true);
+            announce("已允许这一次：npm test");
+            setTimeout(() => setDone(false), 2000);
+          }}
+        >
+          允许这一次
+        </Button>
+        <IconButton icon={Icons.CopyIcon} label="已复制" done />
+      </Shelf>
+      <Shelf title="LineInput：带加文件（onAttach）、不带">
+        <div className="flex w-full max-w-md flex-col gap-2">
+          <LineInput placeholder="随手记一句…" sendLabel="记给 SuperAgent" onSend={() => {}} onAttach={() => {}} />
+          <LineInput placeholder="为什么拒绝，让它怎么做" sendLabel="拒绝并发出说明" onSend={() => {}} />
+        </div>
+      </Shelf>
+      <Note title="ListRow：size=lg、qualifier 不截（7.7）、detail、aside；chevron 去别处；SectionHeader inset 对齐卡片" />
+      <div className="flex max-w-md flex-col gap-3 px-4 pb-6">
+        <SectionHeader inset title="Keeper" count={2} trailing="在跑的 Leader" />
+        <Card padding="none">
+          <ul className="divide-y divide-border">
+            <li>
+              <ListRow
+                size="lg"
+                avatar={<ProjectAvatar project="acme-api" />}
+                title="acme-api Keeper"
+                qualifier="my-mac"
+                subtitle={<StateLabel tone="working">2 个 Leader 在干</StateLabel>}
+                detail="登录超时在修；CI 和索引两件在等你定"
+                aside={<StateCounts waiting={1} working={2} fresh={0} />}
+                label="acme-api Keeper · my-mac"
+                onOpen={() => {}}
+              />
+            </li>
+            <li>
+              <ListRow title="独行 · 3 个会话" chevron label="独行，3 个会话" onOpen={() => {}} />
+            </li>
+          </ul>
+        </Card>
+      </div>
+    </Page>
+  );
+}
+
+export function ButtonsShowcase() {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Page>
+      <Shelf title="Button：variant × size（一屏最多一个 primary，1.6）">
+        <Button variant="primary">跟 Keeper 说</Button>
+        <Button>允许</Button>
+        <Button variant="ghost">打回</Button>
+        <Button variant="danger">结束</Button>
+        <Button size="sm">提交回答</Button>
+        <Button disabled>不能点</Button>
+      </Shelf>
+      <Shelf title="正在执行：转圈、宽度不变、不能再点（1.8）">
+        <Button
+          busy={busy}
+          onClick={() => {
+            setBusy(true);
+            setTimeout(() => setBusy(false), 1500);
+          }}
+        >
+          压缩上下文
+        </Button>
+        <Button variant="primary" busy>
+          恢复会话
+        </Button>
+      </Shelf>
+      <Shelf title="IconButton：只放图标，读屏名字是动词 + 对象（1.1、1.2）">
+        <IconButton icon={Icons.MoreIcon} label="acme-api Keeper 的更多操作" />
+        <IconButton icon={Icons.AddIcon} label="新建会话" variant="secondary" />
+        <IconButton icon={Icons.SendIcon} label="发送消息" variant="primary" shape="round" />
+        <IconButton icon={Icons.StopIcon} label="中断这一轮" variant="danger" shape="round" />
+        <IconButton icon={Icons.RetryIcon} label="重试发送" size="sm" />
+        <IconButton icon={Icons.CopyIcon} label="复制恢复命令" busy />
+      </Shelf>
+      <Shelf title="图标（1.9 的意思）">
+        {Object.entries(Icons)
+          .filter(([name]) => name.endsWith("Icon"))
+          .map(([name, Glyph]) => {
+            const G = Glyph as Icons.Icon;
+            return (
+              <span key={name} className="flex w-24 flex-col items-center gap-1 text-xs text-secondary">
+                <G aria-hidden className="size-5 text-text" />
+                <span data-dev-note className="truncate">
+                  {name.replace(/Icon$/u, "")}
+                </span>
+              </span>
+            );
+          })}
+      </Shelf>
+    </Page>
+  );
+}
+
+export function NoticesShowcase() {
+  const [done, setDone] = useState(true);
+  return (
+    <Page>
+      <div className="flex max-w-xl flex-col gap-3 p-4">
+        <Note title="提示行（5.10）：一种样子，左边小图标，一句话，最多三行" />
+        <Notice tone="error" onRetry={() => {}} retryLabel="重试发送">
+          没发出去：连不上 Firelink
+        </Notice>
+        <Notice tone="error" onDismiss={() => {}}>
+          没允许成：会话不在了
+        </Notice>
+        <Notice tone="warning">没连上 Firelink，显示的是 14:15 的缓存</Notice>
+        <Notice tone="info">下一次定时唤醒：15:00</Notice>
+        <Notice tone="progress">正在压缩上下文…</Notice>
+        {done ? (
+          <Notice tone="done" onDismiss={() => setDone(false)}>
+            已压缩上下文（2 秒后自己消失）
+          </Notice>
+        ) : (
+          <Button size="sm" onClick={() => setDone(true)}>
+            再看一次
+          </Button>
+        )}
+        <Notice tone="warning" onOpen={() => {}}>
+          work 连不上，那边 2 台电脑的会话没算进来
+        </Notice>
+        <Notice tone="error">
+          一句很长的报错也最多三行：agent 返回了 529 overloaded，自己会重试；如果十分钟后还是这样，在电脑上看看网关的日志，或者换一个模型再试一次，多出来的字会被截掉不会撑高这一行。
+        </Notice>
+      </div>
+    </Page>
+  );
+}
+
+export function RowsShowcase() {
+  const [selected, setSelected] = useState("2");
+  const rows = [
+    { id: "1", agent: "claude", emoji: "🚨", title: "修登录超时", sub: "acme-api · Claude Code · my-mac · 压测通过", time: "25 分钟", tone: "working" },
+    { id: "2", agent: "codex", emoji: "🔍", title: "查 session 查询为什么慢", sub: "等你：允许运行 npm run bench:login？ · acme-api · Codex · my-mac", time: "3 分钟前", tone: "waiting" },
+    { id: "3", agent: "pi", emoji: undefined, title: "整理本周读书笔记", sub: "notes · Pi · my-mac · 找到 3 篇重复的草稿", time: "14:28", tone: "new" },
+    {
+      id: "4",
+      agent: "grok",
+      emoji: "⏱️",
+      title: "把整个结账流程从旧的多页表单迁到单页，同时保留旧地址的跳转、埋点和所有 A/B 实验的分流逻辑",
+      sub: "Migrate the entire checkout flow from the legacy multi-page form to a single page while keeping redirects",
+      time: "11/23",
+      tone: "idle",
+    },
+  ] as const;
+  return (
+    <Page>
+      <Note title="会话行（7.1）：整行可点，尾部最多一个控件" count={rows.length} />
+      <ul className="max-w-xl bg-surface">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <ListRow
+              avatar={<SessionAvatar project="acme-api" agent={r.agent} emoji={r.emoji} />}
+              title={r.title}
+              subtitle={r.sub}
+              time={r.time}
+              tone={r.tone}
+              selected={selected === r.id}
+              label={r.title}
+              onOpen={() => setSelected(r.id)}
+              trailing={
+                <Menu trigger={<IconButton icon={Icons.MoreIcon} label={`${r.title}的更多操作`} noTooltip />}>
+                  <MenuItem icon={Icons.MuteIcon}>静音</MenuItem>
+                  <MenuItem icon={Icons.ArchiveIcon}>归档</MenuItem>
+                  <MenuSeparator />
+                  <MenuItem icon={Icons.EndSessionIcon} danger>
+                    结束会话
+                  </MenuItem>
+                </Menu>
+              }
+            />
+          </li>
+        ))}
+      </ul>
+      <Note title="状态：点 + 字（4.3）" />
+      <div className="flex flex-wrap gap-4 px-4 py-2 text-sm">
+        <StateLabel tone="waiting">等你</StateLabel>
+        <StateLabel tone="working">工作中</StateLabel>
+        <StateLabel tone="new">新进展</StateLabel>
+        <StateLabel tone="idle">空闲</StateLabel>
+        <StateLabel tone="offline">离线</StateLabel>
+        <CountBadge count={3} label="3 件等你" />
+      </div>
+      <Note title="卡片（等你的左边红竖条）" />
+      <div className="grid max-w-xl gap-3 px-4 pb-6">
+        <Card accent="waiting">
+          <p className="text-sm">Leader 求助：缓存放哪？</p>
+        </Card>
+        <Card>
+          <p className="text-sm">没有底色变化的普通卡片</p>
+        </Card>
+      </div>
+    </Page>
+  );
+}
+
+export function AvatarsShowcase() {
+  const projects = ["acme-api", "web-shop", "notes", "service-01", "service-02", "service-03", "bonfire", "a", "b", "c"];
+  return (
+    <Page>
+      <Shelf title="项目头像：项目色 + 白色文件夹，不写首字（layout 5）">
+        {projects.map((p) => (
+          <span key={p} className="flex flex-col items-center gap-1 text-xs text-secondary">
+            <ProjectAvatar project={p} />
+            {p}
+          </span>
+        ))}
+      </Shelf>
+      <Shelf title="会话头像：任务 emoji + 角上的 agent 记号（Claude 的 ✳ 是画的，1.10）">
+        {(["claude", "codex", "pi", "grok", "agy"] as const).map((a) => (
+          <span key={a} className="flex flex-col items-center gap-1 text-xs text-secondary">
+            <SessionAvatar project="acme-api" agent={a} emoji="🧩" size="lg" />
+            {a}
+          </span>
+        ))}
+        <SessionAvatar project="web-shop" agent="claude" size="lg" />
+        <span className="flex size-6 items-center justify-center rounded-full border border-border">
+          <AgentMark agent="claude" />
+        </span>
+      </Shelf>
+    </Page>
+  );
+}
+
+export function ControlsShowcase() {
+  const [model, setModel] = useState("Opus 5.5");
+  const [effort, setEffort] = useState("high");
+  const [tab, setTab] = useState<"talk" | "team">("talk");
+  const [confirm, setConfirm] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  return (
+    <Page>
+      <Shelf title="胶囊：能换的带菜单；不能换的只显示值，不能点（1.11）">
+        <Pill label="模型" menu={<MenuChoices label="模型" value={model} options={["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"].map((m) => ({ value: m, label: m }))} onChange={setModel} />}>
+          {model}
+        </Pill>
+        <Pill label="思考强度" menu={<MenuChoices label="思考强度" value={effort} options={["low", "medium", "high", "xhigh", "max"].map((m) => ({ value: m, label: m }))} onChange={setEffort} />}>
+          {effort}
+        </Pill>
+        <Pill label="权限模式">read-only</Pill>
+        <Pill label="权限模式" tone="warning">
+          full access
+        </Pill>
+        <Pill label="上下文" tone="warning">
+          上下文 84% · 168.00K
+        </Pill>
+        <Pill label="上下文" tone="danger">
+          上下文 97% · 194.00K
+        </Pill>
+        <Pill label="模型" disabled menu={<MenuLabel>工作中不能换</MenuLabel>}>
+          gpt-5.5
+        </Pill>
+      </Shelf>
+      <Shelf title="分段（Tabs）">
+        <Tabs
+          label="对话或队伍"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { value: "talk", label: "对话" },
+            { value: "team", label: "队伍", count: 2 },
+          ]}
+        />
+      </Shelf>
+      <Shelf title="菜单、确认框、面板">
+        <Menu trigger={<Button>打开菜单</Button>} align="start">
+          <MenuLabel>修登录超时</MenuLabel>
+          <MenuItem icon={Icons.RenameIcon}>改名字</MenuItem>
+          <MenuItem icon={Icons.FaceIcon}>换头像</MenuItem>
+          <MenuItem icon={Icons.ChangesIcon} disabled>
+            看改动（工作中灰着）
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem icon={Icons.DisbandIcon} danger onSelect={() => setConfirm(true)}>
+            解散队伍
+          </MenuItem>
+        </Menu>
+        <Button onClick={() => setConfirm(true)}>结束会话…</Button>
+        <Button onClick={() => setSheet(true)}>打开面板</Button>
+        <ConfirmDialog
+          open={confirm}
+          onOpenChange={setConfirm}
+          title="结束「修登录超时」？"
+          description="agent 会停下。对话记录还在，之后能恢复会话。"
+          confirmLabel="结束"
+          onConfirm={() => new Promise((r) => setTimeout(r, 800))}
+        />
+        <Sheet open={sheet} onOpenChange={setSheet} title="任务">
+          <SkeletonText lines={4} />
+        </Sheet>
+      </Shelf>
+      <Shelf title="折叠（最多两层，7.6）">
+        <div className="w-full max-w-xl">
+          <Disclosure look="row" defaultOpen summary={<span>修登录超时 · 14:31–15:20</span>}>
+            <div className="pl-4">
+              <Disclosure summary={<span>读了 2 个文件 · 跑了 1 个命令</span>}>
+                <p className="pl-6 text-xs text-secondary">src/login.ts</p>
+              </Disclosure>
+            </div>
+          </Disclosure>
+        </div>
+      </Shelf>
+    </Page>
+  );
+}
+
+export function ComposerShowcase() {
+  const [a, setA] = useState("");
+  const [b, setB] = useState("中文输入法组字时按回车不会发送");
+  const [sent, setSent] = useState<string[]>([]);
+  return (
+    <Page>
+      <div className="flex max-w-2xl flex-col gap-6 p-4">
+        <Note title="空闲：发送；回车发送，Shift+回车换行，输入法组字时回车不发送（3.6），发送不禁用输入框（8.6）" />
+        <Composer
+          value={a}
+          onChange={setA}
+          onSend={(t) => setSent((s) => [...s, t])}
+          placeholder="跟修登录超时说"
+          onAttach={() => {}}
+          toolbar={
+            <>
+              <Pill label="模型" menu={<MenuLabel>…</MenuLabel>}>
+                Opus 5.5
+              </Pill>
+              <Pill label="思考强度">high</Pill>
+            </>
+          }
+        />
+        {sent.length ? <p className="text-xs text-secondary">发出去了：{sent.join(" / ")}</p> : null}
+        <Note title="工作中、框里没字：发送换成红色的停止（1.6）" />
+        <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="等这轮结束再发" working onInterrupt={() => {}} sendLabel="等这轮结束再发" />
+        <Note title="工作中、框里有字：按投递方式发；两种都行时默认等这轮结束，回车照胶囊选的，⌥Enter 立即发送，写在悬停提示里（8.13）" />
+        <Composer value={b} onChange={setB} onSend={() => {}} placeholder="等这轮结束再发" working onInterrupt={() => {}} sendLabel="等这轮结束再发" otherLabel="立即发送" />
+        <Note title="没有 interrupt、没有 images 的 agent：没有停止键、没有加文件键（1.11）" />
+        <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="等这轮结束再发" working sendLabel="等这轮结束再发" />
+      </div>
+    </Page>
+  );
+}
+
+const LONG_OUTPUT = Array.from({ length: 42 }, (_, i) => (i === 41 ? "Tests: 1 failed, 182 passed, 183 total" : `PASS test/case-${String(i + 1).padStart(2, "0")}.test.ts (${(i % 7) * 13 + 20} ms)`)).join("\n");
+
+const LONG_COMMAND =
+  "psql \"$STAGING_URL\" -c 'CREATE INDEX CONCURRENTLY idx_sessions_token_expires ON sessions (token, expires_at) WHERE revoked_at IS NULL' && psql \"$STAGING_URL\" -c 'ANALYZE sessions'";
+
+const SAMPLE_MD = `## 结果
+
+改了 **3 个文件**，\`npm test\` 全过。
+
+| 步骤 | 时间 |
+| --- | --- |
+| 安装依赖 | 3 分 05 秒 |
+| 测试 | 4 分 40 秒 |
+
+\`\`\`ts
+const session = await db.sessions.find(token, { timeoutMs: 2_000 });
+\`\`\`
+
+- [x] 加超时
+- [ ] 补测试
+
+> 引用一段话
+
+[一个链接](https://example.com) · [不安全的链接](javascript:alert(1)) · <b>原始 HTML 不渲染</b>
+
+<script>alert("x")</script>
+`;
+
+export function MarkdownShowcase() {
+  return (
+    <Page>
+      <div className="max-w-2xl p-4">
+        <Note title="agent 的回答：Markdown，不渲染原始 HTML，危险链接去掉（U8）" />
+        <div className="px-4">
+          <Markdown>{SAMPLE_MD}</Markdown>
+        </div>
+        <Note title="CodeBlock：diff 不折行、横向滚，先显示 60 行（U11）" />
+        <div className="px-4">
+          <CodeBlock
+            kind="diff"
+            caption="src/db/sessions.ts"
+            label="src/db/sessions.ts 的改动"
+            code={"@@ -12,7 +12,9 @@\n export async function login(req: Request) {\n-  const session = await db.sessions.find(req.token);\n+  const session = await db.sessions.find(req.token, {\n+    timeoutMs: 2_000,\n+  });\n   if (!session) throw new HttpError(401);"}
+          />
+        </div>
+        <Note title="CodeBlock：命令的输出先显示 10 行，「显示全部」后最多约 30 行、在框里滚（3.8）" />
+        <div className="px-4">
+          <CodeBlock tone="secondary" label="npm test 的输出" code={LONG_OUTPUT} />
+        </div>
+        <Note title="CodeBlock：很长的命令在窄屏上折行；权限卡上超过 6 行收起" />
+        <div className="px-4">
+          <CodeBlock lines={6} label="要运行的命令" code={LONG_COMMAND} />
+        </div>
+      </div>
+    </Page>
+  );
+}
+
+export function LoadingShowcase() {
+  return (
+    <Page>
+      <Note title="没有缓存时的占位：静态，不闪（5.2、5.3、9.1）" />
+      <div className="max-w-xl bg-surface">
+        <SkeletonRow />
+        <SkeletonRow />
+        <SkeletonRow />
+      </div>
+      <Note title="转圈：和字的中线对齐（7.5）" />
+      <p className="flex items-center gap-2 px-4 text-sm text-secondary">
+        <Spinner /> 正在压缩上下文…
+      </p>
+      <Note title="空：说现在的情况，给下一步（5.1）" />
+      <EmptyState title="都在自己跑，没有等你的" detail="新的进展和要你定的事会出现在这里。" action={<Button variant="primary">跟 Keeper 说</Button>} />
+    </Page>
+  );
+}

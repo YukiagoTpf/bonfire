@@ -297,3 +297,40 @@ func TestV4LaterHandBackWaitsBehindEarlierOnes(t *testing.T) {
 		t.Fatalf("queue file order %v", got)
 	}
 }
+
+// A queued message sent now that the agent refuses as a steer waits with
+// the steers: behind those already waiting at the head, ahead of a steer
+// handed back after it.
+func TestV4SentNowAndRefusedWaitsWithTheSteers(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.When == runtime.WhenSteer && in.ClientMsgID == "qb" {
+				return nil, runtime.ErrTurnBusy, true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.mustQueue("B", "qb")
+	for _, id := range []string{"1", "2"} {
+		if _, err := r.send("S"+id, "steer", "qs"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs1", State: string(runtime.QueueDiscarded), Text: "S1"})
+	r.waitQueued("S1", "A", "B")
+	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW, MessageId: "qb"}); err != nil {
+		t.Fatal(err)
+	}
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs2", State: string(runtime.QueueDiscarded), Text: "S2"})
+	r.waitQueued("S1", "B", "S2", "A")
+	var got []string
+	for _, e := range r.queueFile() {
+		got = append(got, e["client_msg_id"].(string))
+	}
+	if !slices.Equal(got, []string{"qs1", "qb", "qs2", "qa"}) {
+		t.Fatalf("queue file order %v", got)
+	}
+}

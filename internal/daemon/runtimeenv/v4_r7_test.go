@@ -269,3 +269,31 @@ func TestV4HandBacksKeepTheirOrder(t *testing.T) {
 		t.Fatal("the head was not S1")
 	}
 }
+
+// A steer handed back later, even after a restart, waits behind the ones
+// already waiting at the head, not in front of them: the user said them
+// in that order. The mark is in the queue file.
+func TestV4LaterHandBackWaitsBehindEarlierOnes(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	for _, id := range []string{"1", "2"} {
+		if _, err := r.send("S"+id, "steer", "qs"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs1", State: string(runtime.QueueDiscarded), Text: "S1"})
+	r.waitQueued("S1", "A")
+	r.env.Shutdown(r.ctx)
+	r.startEnv()
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs2", State: string(runtime.QueueDiscarded), Text: "S2"})
+	r.waitUntil("S2 queued", func() bool { return len(r.queueFile()) == 3 })
+	var got []string
+	for _, e := range r.queueFile() {
+		got = append(got, e["client_msg_id"].(string))
+	}
+	if !slices.Equal(got, []string{"qs1", "qs2", "qa"}) {
+		t.Fatalf("queue file order %v", got)
+	}
+}

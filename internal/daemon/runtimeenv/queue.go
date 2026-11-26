@@ -80,6 +80,11 @@ type queuedMsg struct {
 	// entry was marked "sending": a turn recorded after that with the
 	// entry's text and no ClientMsgID is taken to be its turn on restart.
 	TurnsAtSend *int `json:"turns_at_send,omitempty"`
+	// Steer marks a message the user sent for now that waits for the turn
+	// end (handed back, refused or late as a steer). Such entries wait at
+	// the head, ahead of those queued for after the turn, in the order they
+	// came back (queueAfterSteers).
+	Steer bool `json:"steer,omitempty"`
 }
 
 type queueFile struct {
@@ -241,19 +246,45 @@ func (e *Env) persistQueue(s *rtSession) error {
 // enqueue adds q to the session's queue (at the head when atHead) and
 // persists it before the caller reports success. A message whose
 // ClientMsgID is already queued is not added twice (added is false).
+//
+// atHead is for a message sent as a steer that has to wait (q.Steer): it
+// goes behind the steers already waiting at the head and ahead of the rest.
 func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead bool) (added bool, err error) {
 	at := queueTail
 	if atHead {
-		at = 0
+		q.Steer = true
+		at = queueAfterSteers
 	}
 	return e.enqueueAt(ctx, s, q, at)
 }
 
-// queueTail is the position after the last entry (enqueueAt).
-const queueTail = -1
+const (
+	// queueTail is the position after the last entry (enqueueAt).
+	queueTail = -1
+	// queueAfterSteers is the position after the steers waiting at the
+	// head: an agent hands back the steers it held one event each, in
+	// their order, and each must not go in front of the one before.
+	queueAfterSteers = -2
+)
 
-// enqueueAt is enqueue at position at (clamped to the queue), or at the
-// tail with queueTail.
+// steersAtHeadLocked counts the Steer entries at the head of the queue,
+// leaving out the entry with clientMsgID skip.
+func steersAtHeadLocked(s *rtSession, skip string) int {
+	n := 0
+	for _, q := range s.queue {
+		if q.ClientMsgID == skip {
+			continue
+		}
+		if !q.Steer {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// enqueueAt is enqueue at position at (clamped to the queue), at the tail
+// with queueTail, or after the steers at the head with queueAfterSteers.
 func (e *Env) enqueueAt(ctx context.Context, s *rtSession, q queuedMsg, at int) (added bool, err error) {
 	now := e.now()
 	q.State = queueStateQueued
@@ -270,6 +301,9 @@ func (e *Env) enqueueAt(ctx context.Context, s *rtSession, q queuedMsg, at int) 
 		return false, nil
 	}
 	others := len(s.queue)
+	if at == queueAfterSteers {
+		at = steersAtHeadLocked(s, "")
+	}
 	if at < 0 || at > others {
 		at = others
 	}
@@ -306,7 +340,6 @@ func (e *Env) dequeue(ctx context.Context, s *rtSession, clientMsgID string) boo
 	}
 	q := s.queue[i]
 	s.queue = slices.Delete(s.queue, i, i+1)
-	s.handBackRun = 0
 	e.mu.Unlock()
 	if err := e.persistQueue(s); err != nil {
 		// Restart finds the head's turn in turns.jsonl and drops it then.
@@ -827,16 +860,20 @@ func (e *Env) keepAtHead(ctx context.Context, s *rtSession, id, notice string) {
 		e.mu.Unlock()
 		return
 	}
-	if i > 0 {
+	// Sent now and not taken: it waits like a steer, behind those waiting.
+	s.queue[i].Steer = true
+	to := steersAtHeadLocked(s, id)
+	moved := i != to
+	if moved {
 		q := s.queue[i]
 		s.queue = slices.Delete(s.queue, i, i+1)
-		s.queue = slices.Insert(s.queue, 0, q)
+		s.queue = slices.Insert(s.queue, to, q)
 	}
 	e.mu.Unlock()
-	if i > 0 {
-		if err := e.persistQueue(s); err != nil {
-			e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
-		}
+	if err := e.persistQueue(s); err != nil {
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+	}
+	if moved {
 		e.announceQueue(ctx, s)
 	}
 	if notice != "" {
@@ -847,27 +884,15 @@ func (e *Env) keepAtHead(ctx context.Context, s *rtSession, id, notice string) {
 }
 
 // requeueHandBack puts a steer the agent handed back at the head of the
-// queue and, with a notice text, tells the user. An agent hands back the
-// steers it held one event each, in their order: the hand-backs of one run
-// (until a turn starts or ends, or an entry leaves the queue) go to the
-// head together in the order they came, not each in front of the last.
+// queue, behind the steers already waiting there (so hand-backs keep the
+// order they come in), and with a notice text tells the user.
 func (e *Env) requeueHandBack(ctx context.Context, s *rtSession, q queuedMsg, notice string) error {
-	e.mu.Lock()
-	at := s.handBackRun
-	e.mu.Unlock()
-	added, err := e.enqueueAt(ctx, s, q, at)
+	added, err := e.enqueue(ctx, s, q, true)
 	if err != nil {
 		return err
 	}
-	if added {
-		e.mu.Lock()
-		if i := queueIndexLocked(s, q.ClientMsgID); i >= 0 {
-			s.handBackRun = i + 1
-		}
-		e.mu.Unlock()
-		if notice != "" {
-			e.notifyQueue(ctx, s, notice, false)
-		}
+	if added && notice != "" {
+		e.notifyQueue(ctx, s, notice, false)
 	}
 	e.kickDrain(s)
 	return nil

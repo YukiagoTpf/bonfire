@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
+	"github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
@@ -150,9 +152,9 @@ func TestUnansweredSettleClearExpires(t *testing.T) {
 	}
 }
 
-// Only the holder's own refusal counts as refused; any other failure (context,
-// connection, socket write, an answer that may still come) may have delivered
-// the input.
+// Only the holder's own refusal (by type) or a Write the holder client never sent
+// counts as refused; any other failure (context, connection, socket write, an
+// answer that may still come) may have delivered the input.
 func TestWriteRefused(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -163,9 +165,16 @@ func TestWriteRefused(t *testing.T) {
 		{context.DeadlineExceeded, false},
 		{runtime.ErrSessionClosed, false},
 		{&netClosedErr{}, false},
-		{refusalErr("holder: no answer to the write within 64 MiB of output not taken from Frames; the input may have been accepted"), false},
-		{refusalErr("holder write 3: input_queue_overflow: queue full"), true},
-		{refusalErr("holder write 4: stdin_closed: agent stdin is closed"), true},
+		{holderclient.ErrAnswerBehindOutput, false},
+		// The holder's refusals, by type (review 11), also when wrapped.
+		{&holderclient.WriteError{Kind: protocol.ErrorInputQueueOverflow, WriteID: 3, Message: "queue full"}, true},
+		{fmt.Errorf("pi: write clear: %w", &holderclient.WriteError{Kind: protocol.ErrorStdinClosed, WriteID: 4}), true},
+		{&holderclient.WriteError{Kind: protocol.ErrorStdinWriteFailed, WriteID: 5}, false},
+		// Text that looks like a refusal is not one.
+		{refusalErr("holder write 3: input_queue_overflow: queue full"), false},
+		// Never sent by the holder client (review 11).
+		{fmt.Errorf("%w: %w", holderclient.ErrNotSent, net.ErrClosed), true},
+		{fmt.Errorf("%w: %w", holderclient.ErrNotSent, context.Canceled), true},
 		// The holder client's socket write failing (review 10): the input may be
 		// partly or wholly at the holder, so it is not a refusal.
 		{fmt.Errorf("write unix ->holder.sock: %w", syscall.EPIPE), false},

@@ -103,6 +103,13 @@ const maxQueuedFrameBytesForAnswer = 64 << 20
 // Frames. The holder may well have taken the input.
 var ErrAnswerBehindOutput = errors.New("holder: no answer to the write within 64 MiB of output not taken from Frames; the input may have been accepted")
 
+// ErrNotSent marks a Write that never reached the socket: the connection's
+// reader had already stopped, or ctx ended before the input was written. It is
+// wrapped together with the underlying error (net.ErrClosed, ctx.Err()), so
+// errors.Is still matches those; a caller can tell "not delivered" from "may
+// have been delivered" with errors.Is(err, ErrNotSent).
+var ErrNotSent = errors.New("holder: input not sent")
+
 // queuedFrameOverhead is counted for every queued frame besides its data.
 const queuedFrameOverhead = 64
 
@@ -262,7 +269,7 @@ func (c *Client) Write(ctx context.Context, p []byte) error {
 	if c.readClosed {
 		// Nothing reads the holder's answer any more.
 		c.pendingMu.Unlock()
-		return net.ErrClosed
+		return fmt.Errorf("%w: %w", ErrNotSent, net.ErrClosed)
 	}
 	c.pendingWrites[message.WriteID] = result
 	c.pendingMu.Unlock()
@@ -549,10 +556,14 @@ func (c *Client) failPending(err error) {
 
 func (c *Client) write(ctx context.Context, message protocol.ClientMessage) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		// ctx ended while another write held the socket: nothing was written.
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = c.conn.SetWriteDeadline(deadline)
 		defer c.conn.SetWriteDeadline(time.Time{})

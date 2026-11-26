@@ -190,7 +190,10 @@ type adapterState struct {
 	// ClearMeta holds, per settle clear, the leftovers it was written for and
 	// whether the user cancelled them meanwhile.
 	ClearMeta map[string]clearMeta `json:"clear_meta,omitempty"`
-	Limbo     []queuedItem         `json:"limbo,omitempty"`
+	// UserCancelledIDs are the steers the user's Interrupt cancelled whose clear
+	// has not settled them yet; if Pi exits first they end cancelled.
+	UserCancelledIDs []string     `json:"user_cancelled_ids,omitempty"`
+	Limbo            []queuedItem `json:"limbo,omitempty"`
 	// Cursor is the entry the next turn's anchor lookup starts after; CursorOK is
 	// false when it is unknown (the lookup then reads the whole session).
 	Cursor   string `json:"cursor,omitempty"`
@@ -298,7 +301,9 @@ type Runner struct {
 	// settleClears are the clearCmds a settled turn wrote (see adapterState).
 	settleClears []string
 	clearMeta    map[string]clearMeta
-	limbo        []queuedItem // items that left the queue while a clear was unanswered
+	// userCancelled lists steers the user's Interrupt cancelled (see adapterState).
+	userCancelled []string
+	limbo         []queuedItem // items that left the queue while a clear was unanswered
 	// runEnded is set by the run's last agent_end (no retry follows): Pi can no
 	// longer inject a steer into this turn. compacting is set between
 	// compaction_start and compaction_end: Pi refuses every prompt then.
@@ -400,6 +405,11 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.clearCmds = st.ClearCmds
 	r.settleClears = st.SettleClears
 	r.clearMeta = st.ClearMeta
+	if r.clearMeta == nil {
+		// A checkpoint from before clear_meta (or with none): Interrupt writes to it.
+		r.clearMeta = map[string]clearMeta{}
+	}
+	r.userCancelled = st.UserCancelledIDs
 	for _, id := range r.settleClears {
 		if slices.Contains(r.clearCmds, id) {
 			go r.expireClear(id)
@@ -578,45 +588,46 @@ func isAnswerTo(line []byte, id string) bool {
 func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 	pos := r.streamPosLocked(record)
 	st := adapterState{
-		Version:      1,
-		Ref:          r.ref,
-		HistoryID:    r.historyID,
-		EventSeq:     r.eventSeq,
-		CmdID:        r.nextCmdID,
-		LocalID:      r.nextLocalID,
-		Title:        r.title,
-		Model:        r.model,
-		Effort:       r.effort,
-		ContextWin:   r.contextWindow,
-		RunActive:    r.runActive,
-		AwaitingTurn: r.awaitingStartLocked(),
-		Turn:         r.turn,
-		Pending:      clipPending(r.pending),
-		Queue:        clipItems(r.queue),
-		PendingLine:  append([]byte(nil), pos.Line...),
-		DropLine:     pos.Drop,
-		Handshaken:   r.handshakeDone,
-		Ended:        r.ended,
-		EndReason:    r.endReason,
-		EndExit:      r.endExit,
-		EndErr:       r.endErr,
-		ItemSeq:      r.itemSeq,
-		AsstSeq:      r.asstSeq,
-		ItemPrefix:   r.itemPrefix,
-		SteerTaken:   clipItems(r.steerTaken),
-		ClearCmds:    append([]string(nil), r.clearCmds...),
-		SettleClears: append([]string(nil), r.settleClears...),
-		ClearMeta:    maps.Clone(r.clearMeta),
-		Limbo:        clipItems(r.limbo),
-		Cursor:       r.cursor,
-		CursorOK:     r.cursorOK,
-		NoEntries:    r.noEntries,
-		TurnEnds:     append([]turnBound(nil), r.turnEnds...),
-		Settling:     clipSettling(r.settling),
-		Held:         append([][]byte(nil), pos.Held...),
-		RunEnded:     r.runEnded,
-		Compacting:   r.compacting,
-		ForkFileLate: r.forkFileLate,
+		Version:          1,
+		Ref:              r.ref,
+		HistoryID:        r.historyID,
+		EventSeq:         r.eventSeq,
+		CmdID:            r.nextCmdID,
+		LocalID:          r.nextLocalID,
+		Title:            r.title,
+		Model:            r.model,
+		Effort:           r.effort,
+		ContextWin:       r.contextWindow,
+		RunActive:        r.runActive,
+		AwaitingTurn:     r.awaitingStartLocked(),
+		Turn:             r.turn,
+		Pending:          clipPending(r.pending),
+		Queue:            clipItems(r.queue),
+		PendingLine:      append([]byte(nil), pos.Line...),
+		DropLine:         pos.Drop,
+		Handshaken:       r.handshakeDone,
+		Ended:            r.ended,
+		EndReason:        r.endReason,
+		EndExit:          r.endExit,
+		EndErr:           r.endErr,
+		ItemSeq:          r.itemSeq,
+		AsstSeq:          r.asstSeq,
+		ItemPrefix:       r.itemPrefix,
+		SteerTaken:       clipItems(r.steerTaken),
+		ClearCmds:        append([]string(nil), r.clearCmds...),
+		SettleClears:     append([]string(nil), r.settleClears...),
+		ClearMeta:        maps.Clone(r.clearMeta),
+		UserCancelledIDs: append([]string(nil), r.userCancelled...),
+		Limbo:            clipItems(r.limbo),
+		Cursor:           r.cursor,
+		CursorOK:         r.cursorOK,
+		NoEntries:        r.noEntries,
+		TurnEnds:         append([]turnBound(nil), r.turnEnds...),
+		Settling:         clipSettling(r.settling),
+		Held:             append([][]byte(nil), pos.Held...),
+		RunEnded:         r.runEnded,
+		Compacting:       r.compacting,
+		ForkFileLate:     r.forkFileLate,
 	}
 	for id := range r.openTools {
 		st.OpenTools = append(st.OpenTools, id)

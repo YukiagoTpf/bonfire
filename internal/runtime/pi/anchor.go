@@ -3,10 +3,12 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
@@ -168,8 +170,13 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 	}
 	if len(answered) == 0 {
 		if exited {
-			// handleExit hands back what is still unresolved once the held lines
-			// (a take among them) are processed.
+			// Track the clear (it may have been read: a held queue_update then parks
+			// the steers instead of reading as a take), without an expiry: handleExit
+			// settles what is still unresolved once the held lines (a take among
+			// them) are processed.
+			r.mu.Lock()
+			track(clears, false)
+			r.mu.Unlock()
 			return
 		}
 		// The answer is still to come (the read loop is behind, or Pi is slow):
@@ -286,6 +293,7 @@ func (r *Runner) expireClear(id string) {
 			}
 			return false
 		})
+		r.pruneUserCancelledLocked()
 		r.mu.Unlock()
 		r.logf("settle clear never answered", "cmd", id, "dropped", len(dropped))
 		for _, item := range dropped {
@@ -308,26 +316,45 @@ func (r *Runner) waitingClear() bool {
 	return false
 }
 
-// discardUnresolvedSteers hands back, once Pi has exited, every steer of the
+// discardUnresolvedSteers settles, once Pi has exited, every steer of the
 // user's still waiting in its queue or parked behind a clear: it was neither
-// injected nor cancelled, and the next process does not have it. The pending
-// clears die with the process. The caller holds frameMu.
+// injected nor cleared, and the next process does not have it. One the user
+// cancelled (Interrupt, see userCancelled) ends cancelled; any other goes back
+// to RuntimeEnv (QueueDiscarded). The pending clears die with the process. The
+// caller holds frameMu.
 func (r *Runner) discardUnresolvedSteers() {
 	r.mu.Lock()
-	var gone []queuedItem
+	type outcome struct {
+		item  queuedItem
+		state runtime.QueueState
+	}
+	var gone []outcome
 	for _, list := range [][]queuedItem{r.queue, r.limbo} {
 		for _, item := range list {
 			if item.When == runtime.WhenSteer && item.Bound && item.ClientMsgID != "" && !item.Handed {
-				gone = append(gone, item)
+				state := runtime.QueueDiscarded
+				if slices.Contains(r.userCancelled, item.ID) {
+					state = runtime.QueueCancelled
+				}
+				gone = append(gone, outcome{item, state})
 			}
 		}
 	}
 	r.queue, r.limbo = nil, nil
-	r.clearCmds, r.settleClears, r.clearMeta = nil, nil, nil
+	r.clearCmds, r.settleClears, r.clearMeta, r.userCancelled = nil, nil, map[string]clearMeta{}, nil
 	r.mu.Unlock()
-	for _, item := range gone {
-		r.emitQueueEvent(item, runtime.QueueDiscarded)
+	for _, o := range gone {
+		r.emitQueueEvent(o.item, o.state)
 	}
+}
+
+// pruneUserCancelledLocked keeps userCancelled to steers still unsettled (in the
+// queue or parked). The caller holds r.mu.
+func (r *Runner) pruneUserCancelledLocked() {
+	r.userCancelled = slices.DeleteFunc(r.userCancelled, func(id string) bool {
+		in := func(q queuedItem) bool { return q.ID == id }
+		return !slices.ContainsFunc(r.queue, in) && !slices.ContainsFunc(r.limbo, in)
+	})
 }
 
 // lookupAnchorLocked writes the get_entries command for the settling turn. The
@@ -527,22 +554,21 @@ func heldMessages(held [][]byte) int {
 }
 
 // writeRefused reports whether a failed Write is known not to have reached the
-// agent: the holder answered it with a refusal (its input queue was full, or the
-// agent's stdin is closed); the holder client reports those as
-// "holder write N: <kind>: ...". Any other error (a context ending while the
-// holder had the input, a broken connection, an answer that never came) leaves
-// it unknown, and an unknown Write counts as possibly delivered.
+// agent: the holder refused it (its input queue was full, or the agent's stdin is
+// closed), or the holder client never sent it (holderclient.ErrNotSent: its
+// reader had stopped, or ctx ended first). Any other error (a context ending
+// while the holder had the input, a broken socket write, an answer that never
+// came) leaves it unknown, and an unknown Write counts as possibly delivered.
 func writeRefused(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := err.Error()
-	for _, kind := range []string{protocol.ErrorInputQueueOverflow, protocol.ErrorStdinClosed} {
-		if strings.HasPrefix(msg, "holder write ") && strings.Contains(msg, ": "+kind+": ") {
-			return true
-		}
+	if errors.Is(err, holderclient.ErrNotSent) {
+		return true
 	}
-	return false
+	var refused *holderclient.WriteError
+	return errors.As(err, &refused) &&
+		(refused.Kind == protocol.ErrorInputQueueOverflow || refused.Kind == protocol.ErrorStdinClosed)
 }
 
 // heldRunStarted reports whether a held line starts a run.

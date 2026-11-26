@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -209,7 +210,9 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 // registered concurrently reach Pi in the order they were registered. A failed
 // write calls unregister (under r.mu), gives the command id back and publishes no
 // checkpoint (contract v3); after a successful write the registration is
-// checkpointed before waiting.
+// checkpointed before waiting. A write that may have reached Pi all the same
+// (writeMaybeDelivered) keeps its registration and id, like a written one, so
+// Pi's answer still finds them; only the error goes back to the caller.
 func (r *Runner) writeTracked(ctx context.Context, typ string, args map[string]any, timeout time.Duration,
 	register func(cmdID string) error, unregister func(cmdID string)) (responseMsg, error) {
 	r.frameMu.Lock()
@@ -234,9 +237,33 @@ func (r *Runner) writeTracked(ctx context.Context, typ string, args map[string]a
 
 	payload, err := command(id, typ, args)
 	if err == nil {
+		// A ctx already over writes nothing; any transport may return it bare.
+		err = ctx.Err()
+	}
+	written := false
+	if err == nil {
 		r.writeMu.Lock()
 		err = r.tr.Write(ctx, payload)
 		r.writeMu.Unlock()
+		written = true
+	}
+	if err != nil && written && writeMaybeDelivered(err) {
+		behind := errors.Is(err, holderclient.ErrAnswerBehindOutput)
+		r.mu.Lock()
+		delete(r.pendingCalls, id)
+		r.keptCmds = append(r.keptCmds, id)
+		if behind {
+			r.keptBehind = append(r.keptBehind, id)
+		}
+		read := r.framesRead
+		r.mu.Unlock()
+		r.emitCheckpoint()
+		r.frameMu.Unlock()
+		go r.expireKept(id, behind, read)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return responseMsg{}, err
+		}
+		return responseMsg{}, fmt.Errorf("pi: write %s: %w", typ, err)
 	}
 	if err != nil {
 		r.mu.Lock()
@@ -442,7 +469,9 @@ func (r *Runner) bindOnLeaveLocked(item *queuedItem) {
 	}
 	best := -1
 	for i, p := range r.pending {
-		if p.State != cmdWaiting || p.When != item.When {
+		// A kept command may never have reached Pi: an item it did not queue must
+		// not be tied to it.
+		if p.State != cmdWaiting || p.When != item.When || slices.Contains(r.keptCmds, p.CmdID) {
 			continue
 		}
 		if p.TextHash != "" && p.TextHash == item.TextHash {
@@ -711,6 +740,10 @@ func (r *Runner) cancelItem(item queuedItem, state runtime.QueueState) {
 	}
 	r.mu.Lock()
 	r.bindOnLeaveLocked(&item)
+	if state == runtime.QueueDiscarded && r.userCancelledLocked(item) {
+		// The user's Interrupt cancelled it, whichever clear dropped it.
+		state = runtime.QueueCancelled
+	}
 	if state == runtime.QueueDiscarded && item.ClientMsgID == "" {
 		r.mu.Unlock()
 		r.logf("settle clear dropped an extension's queue item", "item", item.ID, "kind", string(item.When), "item_hash", item.TextHash)
@@ -784,14 +817,17 @@ func (r *Runner) clearAnswered(resp responseMsg) {
 		}
 	}
 	r.limbo = nil
-	r.pruneUserCancelledLocked()
 	r.mu.Unlock()
 
 	// Takes happened before the clear (Pi only takes from a non-empty queue).
 	r.takeItems(taken)
 	for _, item := range append(cancelled, cancelQueued...) {
-		r.cancelItem(item, state)
+		r.cancelItem(item, state) // a steer the user cancelled ends cancelled
 	}
+	// Only now: cancelItem looks each item up in userCancelled.
+	r.mu.Lock()
+	r.pruneUserCancelledLocked()
+	r.mu.Unlock()
 }
 
 // splitClearedLocked matches one kind's cleared texts against the items that left
@@ -973,24 +1009,8 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	needClear := len(r.queue) > 0 || r.waitingFor(runtime.WhenSteer)
 	// The user stopped the turn: steers its settle clear drops, now or when its
 	// answer comes, are cancelled with it, not handed back.
-	marked := false
-	cancel := func(id string) {
-		if !slices.Contains(r.userCancelled, id) {
-			r.userCancelled = append(r.userCancelled, id)
-			marked = true
-		}
-	}
-	if needClear {
-		// Only what is queued at this moment is the user's cancel: a steer that
-		// arrives later is not.
-		for _, item := range r.queue {
-			if item.When == runtime.WhenSteer && !item.Handed {
-				cancel(item.ID)
-			}
-		}
-	}
+	marked := r.noteUserCancelLocked()
 	if s := r.settling; s != nil && len(s.Leftover) > 0 && !s.UserCancelled {
-		// The leftovers are still queued (needClear), so they are recorded above.
 		s.UserCancelled, marked = true, true
 	}
 	for _, id := range r.settleClears {
@@ -998,10 +1018,6 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 			meta.Cancelled = true
 			r.clearMeta[id] = meta
 			marked = true
-			// Its items may have left the queue already (parked behind it).
-			for _, item := range meta.Items {
-				cancel(item)
-			}
 		}
 	}
 	r.mu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,19 +77,31 @@ func (r *Runner) settleWithAnchor(t *turnState, status runtime.TurnStatus, apiEr
 // handed back to RuntimeEnv as QueueDiscarded before the turn ends (contract v4:
 // it puts them back at the head of its queue).
 //
-// clear_queue drops everything, so it is only used when every queued item is one
-// of this runner's steers; an extension's items stay where they are. Steers
-// already handed back (their clear is still to be read) are not cleared again.
-// The caller holds r.mu.
+// clear_queue drops everything, so it is normally only used when every queued
+// item is one of this runner's steers; an extension's items stay where they are.
+// The exception is a steer the user's Interrupt cancelled: its own clear did not
+// reach Pi (refused, or never read), and left queued it would run in whatever
+// turn comes next. Then the clear goes out anyway (round 14, seed 113): each
+// steer of the runner's ends by itself (cancelled if the user cancelled it,
+// handed back otherwise), and the extension's items it drops are only logged,
+// as any extension item a clear drops is (cancelItem). Steers already handed
+// back (their clear is still to be read) are not cleared again. The caller
+// holds r.mu.
 func (r *Runner) leftoverSteersLocked() []queuedItem {
 	var out []queuedItem
+	foreign, cancelled := false, false
 	for _, item := range r.queue {
 		if item.When != runtime.WhenSteer || !item.Bound {
-			return nil
+			foreign = true
+			continue
 		}
 		if !item.Handed {
 			out = append(out, item)
+			cancelled = cancelled || r.userCancelledLocked(item)
 		}
+	}
+	if foreign && !cancelled {
+		return nil
 	}
 	return clipItems(out)
 }
@@ -186,7 +199,11 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 		r.mu.Unlock()
 		return
 	}
-	var gone []queuedItem
+	type handBack struct {
+		item  queuedItem
+		state runtime.QueueState
+	}
+	var gone []handBack
 	r.mu.Lock()
 	for j := len(s.Leftover) - 1; j >= 0; j-- {
 		left := s.Leftover[j]
@@ -200,13 +217,17 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 		}
 		cleared[item.TextHash]--
 		r.queue[i].Handed = true
-		gone = append(gone, item)
+		st := state
+		if r.userCancelledLocked(item) {
+			st = runtime.QueueCancelled
+		}
+		gone = append(gone, handBack{item, st})
 	}
 	track(answered, false)
 	r.mu.Unlock()
 	slices.Reverse(gone) // in queue order
-	for _, item := range gone {
-		r.emitQueueEventIn(s.Turn.ID, item, state)
+	for _, g := range gone {
+		r.emitQueueEventIn(s.Turn.ID, g.item, g.state)
 	}
 }
 
@@ -255,17 +276,7 @@ func (r *Runner) expireClear(id string) {
 			r.frameMu.Unlock()
 			return
 		}
-		pending := false
-		for _, line := range r.held {
-			var head struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-			}
-			if json.Unmarshal(line, &head) == nil && head.Type == "response" && head.ID == id {
-				pending = true
-			}
-		}
-		if pending {
+		if r.answerHeldLocked(id) {
 			r.mu.Unlock()
 			r.frameMu.Unlock()
 			since = time.Now()
@@ -293,16 +304,254 @@ func (r *Runner) expireClear(id string) {
 			}
 			return false
 		})
-		r.pruneUserCancelledLocked()
 		r.mu.Unlock()
 		r.logf("settle clear never answered", "cmd", id, "dropped", len(dropped))
 		for _, item := range dropped {
-			r.cancelItem(item, state)
+			r.cancelItem(item, state) // a steer the user cancelled ends cancelled
 		}
+		r.mu.Lock()
+		r.pruneUserCancelledLocked() // after cancelItem has looked the items up
+		r.mu.Unlock()
 		r.emitCheckpoint()
 		r.frameMu.Unlock()
 		return
 	}
+}
+
+// expireKept rolls back a kept command's registration (writeTracked) that Pi has
+// not answered: the write never reached Pi after all (the holder refused it once
+// ctx had ended), and the runner must not stay busy on it. Pi's answers do not
+// come in write order for prompts (rpc-mode handles each line concurrently and a
+// prompt answers after its async input hooks), so a prompt can only expire by
+// time; a clear is also dropped as soon as a later command is answered
+// (dropUnreadKeptClears).
+//
+// The clock runs only while the read loop has caught up: a frame waiting in
+// Frames restarts it, and so does Pi's answer held back by a settling turn. A
+// frame read does not: a session whose extensions or stderr trickle output
+// would otherwise never expire it (round 14, R14-2). It expires after keptWait
+// (anchorTimeout) of that. A write that ended with ErrAnswerBehindOutput
+// (behind) left output still to read before its answer; its clock starts only
+// once a frame after read was taken. The wait ends when Pi exits, whose own
+// path settles what is left.
+//
+// The registration is dropped whatever its state (a bound prompt's item keeps
+// its binding); the command id is not given back, since Pi may yet answer it and
+// a later command must not take that answer. A clear's parked steers, with no
+// other clear pending, are decided once nothing more can say Pi took them: at
+// once on an idle session, at the run's end otherwise (settleParkedAtRunEnd),
+// since a take's user message may be the next frame. Of those, the ones the
+// user's Interrupt cancelled end cancelled (cancelItem), any other goes back.
+// Once the runner has nothing left to do it says so (SessionMetaEvent Idle), so
+// RuntimeEnv retries a drain that met ErrTurnBusy.
+func (r *Runner) expireKept(id string, behind bool, read uint64) {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	since := time.Now()
+	caughtUp := !behind
+	for {
+		select {
+		case <-r.readDone:
+			return
+		case <-ticker.C:
+		}
+		r.mu.Lock()
+		wait := r.keptWait
+		if !r.keptQuietLocked(id) {
+			since = time.Now() // frames wait, or the answer is held back
+		}
+		if !caughtUp && r.framesRead != read {
+			// Output after the write was read: the backlog it was behind is moving.
+			since, caughtUp = time.Now(), true
+		}
+		r.mu.Unlock()
+		if !caughtUp || time.Since(since) < wait {
+			continue
+		}
+		r.frameMu.Lock()
+		r.mu.Lock()
+		if !slices.Contains(r.keptCmds, id) || r.closed {
+			r.mu.Unlock()
+			r.frameMu.Unlock()
+			return
+		}
+		if !r.keptQuietLocked(id) {
+			// Frames came in since the last tick: not caught up.
+			since = time.Now()
+			r.mu.Unlock()
+			r.frameMu.Unlock()
+			continue
+		}
+		r.forgetKeptLocked(id)
+		if i := r.pendingIndexLocked(id); i >= 0 {
+			r.removePendingLocked(i)
+		}
+		var dropped []queuedItem
+		if slices.Contains(r.clearCmds, id) {
+			r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
+			if len(r.clearCmds) == 0 && !r.runActive {
+				dropped, r.limbo = r.limbo, nil
+			}
+		}
+		r.mu.Unlock()
+		r.logf("kept command never answered", "cmd", id, "dropped", len(dropped))
+		for _, item := range dropped {
+			r.cancelItem(item, runtime.QueueDiscarded)
+		}
+		r.mu.Lock()
+		r.pruneUserCancelledLocked()
+		idle := !r.busyLocked() && !r.closed
+		r.mu.Unlock()
+		r.emitCheckpoint()
+		if idle {
+			r.emitIdle()
+		}
+		r.frameMu.Unlock()
+		return
+	}
+}
+
+// keptQuietLocked reports whether, for kept command id, the read loop has caught
+// up: no frame waits in Frames and Pi's answer to it is not held back by a
+// settling turn. The caller holds r.mu.
+func (r *Runner) keptQuietLocked(id string) bool {
+	return len(r.tr.Frames()) == 0 && !r.answerHeldLocked(id)
+}
+
+// settleParkedAtRunEnd decides the steers left parked after a kept clear expired
+// during the run (expireKept): no clear is pending any more, and the run is over,
+// so no user message will show Pi took them. They were cleared: the ones the
+// user's Interrupt cancelled end cancelled, any other goes back. Runs in the read
+// loop at agent_end.
+func (r *Runner) settleParkedAtRunEnd() {
+	r.mu.Lock()
+	if len(r.clearCmds) > 0 || len(r.limbo) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	dropped := r.limbo
+	r.limbo = nil
+	r.mu.Unlock()
+	r.logf("steers parked behind an expired clear settled at the run's end", "dropped", len(dropped))
+	for _, item := range dropped {
+		r.cancelItem(item, runtime.QueueDiscarded)
+	}
+	r.mu.Lock()
+	r.pruneUserCancelledLocked()
+	r.mu.Unlock()
+}
+
+// forgetKeptLocked drops id from the kept commands. The caller holds r.mu.
+func (r *Runner) forgetKeptLocked(id string) {
+	r.keptCmds = slices.DeleteFunc(r.keptCmds, func(c string) bool { return c == id })
+	r.keptBehind = slices.DeleteFunc(r.keptBehind, func(c string) bool { return c == id })
+}
+
+// dropUnreadKeptClears rolls back each kept clear written before command answered:
+// Pi answers clear_queue synchronously as it reads it, so a clear it had read
+// would have been answered first. The steers parked behind it, with no other
+// clear pending, left Pi's queue by Pi's own doing: they are takes, settled as
+// a clear that dropped nothing settles them. Runs in the read loop.
+//
+// This rule holds for clears only; do not extend it to prompts. In Pi 1.6.0:
+//   - rpc-mode.js reads stdin line by line and calls `void handleInputLine(line)`
+//     for each: lines are handled concurrently, not one after another.
+//   - Its "clear_queue" case returns success(session.clearQueue()) with no await;
+//     the answer is output in a microtask queued before any later line's.
+//   - Its "prompt" case answers from the preflightResult callback, which
+//     agent-session.js prompt() calls only after `await _preparePrompt` (the
+//     extension input hooks, `await _runInputHandlers`) and, for a steer,
+//     `await _queueSteer`.
+//
+// So an answer to a command written after a prompt does not show that Pi never
+// read the prompt: a later clear is regularly answered first. A kept prompt only
+// expires on a quiet stream (expireKept).
+//
+// "Written after" comes from command ids, so only answers whose id is ordered
+// against the kept clear count (deliverResponse): a pending prompt or a clear.
+// A kept clear is the user's, written by writeTracked with frameMu held from
+// its id to the end of its write, so every id taken under frameMu after it
+// belongs to a later write. call() takes its id under mu alone and may reach
+// writeMu first (round 14, R14-1): its answers do not count.
+func (r *Runner) dropUnreadKeptClears(answered string) {
+	r.mu.Lock()
+	var unread []string
+	for _, id := range r.keptCmds {
+		if slices.Contains(r.clearCmds, id) && r.writtenBefore(id, answered) {
+			unread = append(unread, id)
+		}
+	}
+	if len(unread) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	var taken []queuedItem
+	for _, id := range unread {
+		r.forgetKeptLocked(id)
+		r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
+	}
+	if len(r.clearCmds) == 0 {
+		taken, r.limbo = r.limbo, nil
+	}
+	r.mu.Unlock()
+	r.logf("kept clear never read", "cmds", strings.Join(unread, ","), "taken", len(taken))
+	r.takeItems(taken)
+	r.mu.Lock()
+	r.pruneUserCancelledLocked()
+	r.mu.Unlock()
+}
+
+// writtenBefore reports whether command id a was written before command id b.
+// Ids are a prefix and a sequence number; an attached runner has a new prefix,
+// so a command with an older prefix was written before one with the current one.
+// The caller holds r.mu.
+func (r *Runner) writtenBefore(a, b string) bool {
+	pa, na, okA := splitCmdID(a)
+	pb, nb, okB := splitCmdID(b)
+	if !okA || !okB {
+		return false
+	}
+	if pa == pb {
+		return na < nb
+	}
+	return pb == r.cmdPrefix
+}
+
+// splitCmdID splits a command id into its prefix and sequence number.
+func splitCmdID(id string) (string, int, bool) {
+	i := len(id)
+	for i > 0 && id[i-1] >= '0' && id[i-1] <= '9' {
+		i--
+	}
+	if i == len(id) {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(id[i:])
+	return id[:i], n, err == nil
+}
+
+// emitIdle says the runner became idle without a TurnEnded (SessionMetaEvent).
+func (r *Runner) emitIdle() {
+	idle := true
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.SessionMetaEvent{EventMeta: m, Idle: &idle}
+	})
+}
+
+// answerHeldLocked reports whether Pi's answer to command id is among the held
+// lines (it is applied once the settling turn is released). The caller holds
+// r.mu.
+func (r *Runner) answerHeldLocked(id string) bool {
+	for _, line := range r.held {
+		var head struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal(line, &head) == nil && head.Type == "response" && head.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // waitingClear reports a pending clear that is not a settle clear (the user's
@@ -333,7 +582,7 @@ func (r *Runner) discardUnresolvedSteers() {
 		for _, item := range list {
 			if item.When == runtime.WhenSteer && item.Bound && item.ClientMsgID != "" && !item.Handed {
 				state := runtime.QueueDiscarded
-				if slices.Contains(r.userCancelled, item.ID) {
+				if r.userCancelledLocked(item) {
 					state = runtime.QueueCancelled
 				}
 				gone = append(gone, outcome{item, state})
@@ -348,13 +597,91 @@ func (r *Runner) discardUnresolvedSteers() {
 	}
 }
 
-// pruneUserCancelledLocked keeps userCancelled to steers still unsettled (in the
-// queue or parked). The caller holds r.mu.
+// pruneUserCancelledLocked keeps userCancelled to steers still unsettled: queued,
+// parked, or written and not answered yet. The caller holds r.mu.
 func (r *Runner) pruneUserCancelledLocked() {
-	r.userCancelled = slices.DeleteFunc(r.userCancelled, func(id string) bool {
-		in := func(q queuedItem) bool { return q.ID == id }
-		return !slices.ContainsFunc(r.queue, in) && !slices.ContainsFunc(r.limbo, in)
+	r.userCancelled = slices.DeleteFunc(r.userCancelled, func(cid string) bool {
+		in := func(q queuedItem) bool { return q.ClientMsgID == cid }
+		waiting := slices.ContainsFunc(r.pending, func(p pendingPrompt) bool { return p.ClientMsgID == cid })
+		return !slices.ContainsFunc(r.queue, in) && !slices.ContainsFunc(r.limbo, in) && !waiting
 	})
+}
+
+// userCancelledLocked reports whether the user's Interrupt cancelled this steer.
+// The caller holds r.mu.
+func (r *Runner) userCancelledLocked(item queuedItem) bool {
+	return item.ClientMsgID != "" && slices.Contains(r.userCancelled, item.ClientMsgID)
+}
+
+// noteUserCancelLocked records what the user's Interrupt cancels: every steer of
+// theirs queued, parked behind a clear, or written and not answered yet, at
+// this moment (one sent later is not). It reports whether anything was added.
+// The caller holds r.mu.
+func (r *Runner) noteUserCancelLocked() bool {
+	added := false
+	add := func(cid string) {
+		if cid != "" && !slices.Contains(r.userCancelled, cid) {
+			r.userCancelled = append(r.userCancelled, cid)
+			added = true
+		}
+	}
+	for _, list := range [][]queuedItem{r.queue, r.limbo} {
+		for _, item := range list {
+			if item.When == runtime.WhenSteer && item.Bound && !item.Handed {
+				add(item.ClientMsgID)
+			}
+		}
+	}
+	for _, p := range r.pending {
+		// A bound command's item is in the queue or parked (above).
+		if p.When == runtime.WhenSteer && p.State == cmdWaiting {
+			add(p.ClientMsgID)
+		}
+	}
+	return added
+}
+
+// rebuildUserCancelled completes userCancelled from what older checkpoints
+// recorded: item ids (070e0a7), a settle clear marked cancelled (its items) and
+// a settling turn the user interrupted (its leftovers), both afcc84e. Called on
+// Attach.
+func (r *Runner) rebuildUserCancelled(st adapterState) {
+	byID := func(id string) string {
+		for _, list := range [][]queuedItem{r.queue, r.limbo} {
+			for _, item := range list {
+				if item.ID == id {
+					return item.ClientMsgID
+				}
+			}
+		}
+		return ""
+	}
+	r.userCancelled = nil
+	add := func(cid string) {
+		if cid != "" && !slices.Contains(r.userCancelled, cid) {
+			r.userCancelled = append(r.userCancelled, cid)
+		}
+	}
+	for _, id := range st.UserCancelledIDs {
+		if cid := byID(id); cid != "" {
+			add(cid) // an item id, as 070e0a7 wrote
+		} else {
+			add(id)
+		}
+	}
+	for _, meta := range r.clearMeta {
+		if meta.Cancelled {
+			for _, id := range meta.Items {
+				add(byID(id))
+			}
+		}
+	}
+	if s := r.settling; s != nil && s.UserCancelled {
+		for _, left := range s.Leftover {
+			add(left.ClientMsgID)
+		}
+	}
+	r.pruneUserCancelledLocked()
 }
 
 // lookupAnchorLocked writes the get_entries command for the settling turn. The
@@ -569,6 +896,21 @@ func writeRefused(err error) bool {
 	var refused *holderclient.WriteError
 	return errors.As(err, &refused) &&
 		(refused.Kind == protocol.ErrorInputQueueOverflow || refused.Kind == protocol.ErrorStdinClosed)
+}
+
+// writeMaybeDelivered reports whether a failed Write may have reached the agent
+// all the same: the holder had the input when the caller's ctx ended, or its
+// answer was lost behind output (holderclient.ErrAnswerBehindOutput). A command
+// written so keeps its registration, since Pi may answer it. Every other failure
+// is treated as not delivered: the runner must not stay busy on a write that
+// failed (runtime.Runner.Send), and only these two are known to have left the
+// holder client.
+func writeMaybeDelivered(err error) bool {
+	if err == nil || writeRefused(err) {
+		return false
+	}
+	return errors.Is(err, holderclient.ErrAnswerBehindOutput) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // heldRunStarted reports whether a held line starts a run.

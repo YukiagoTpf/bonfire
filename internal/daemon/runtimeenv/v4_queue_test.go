@@ -1075,10 +1075,10 @@ func TestV4QueueWaitsForAnOpenCard(t *testing.T) {
 	r.waitUntil("A sent after the card", func() bool { return len(r.sendsOf("qa")) == 1 })
 }
 
-// An agent that refused a drain for work of its own reports, with a
-// SessionMetaEvent (Idle), when that work left without a turn: the queue
-// is tried again then, with no TurnEndedEvent.
-func TestV4QueueRetriesOnSessionMeta(t *testing.T) {
+// An agent that refused a drain for work of its own reports, with
+// SessionMetaEvent.Idle, when that work left without a turn: the queue is
+// tried again then, with no TurnEndedEvent. Other meta events do not.
+func TestV4QueueRetriesOnIdle(t *testing.T) {
 	var attempts atomic.Int32
 	var busy atomic.Bool
 	busy.Store(true)
@@ -1102,8 +1102,25 @@ func TestV4QueueRetriesOnSessionMeta(t *testing.T) {
 	if len(r.sendsOf("qa")) != 0 {
 		t.Fatal("sent with nothing saying the agent is free")
 	}
-	pushWire(r.h.tr, wireMsg{Type: "meta", Title: "idle again"})
-	r.waitUntil("A sent after the meta event", func() bool { return len(r.sendsOf("qa")) == 1 })
+	before := attempts.Load()
+	pushWire(r.h.tr, wireMsg{Type: "meta", Title: "a new title"})
+	r.up.waitFor(t, "title", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.GetTitle() == "a new title" {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	time.Sleep(100 * time.Millisecond)
+	if len(r.sendsOf("qa")) != 0 || attempts.Load() != before {
+		t.Fatal("a meta event without Idle retried the queue")
+	}
+	idle := true
+	pushWire(r.h.tr, wireMsg{Type: "meta", Idle: &idle})
+	r.waitUntil("A sent after Idle", func() bool { return len(r.sendsOf("qa")) == 1 })
 }
 
 // Cancel carries no answer; a form or plan refusing Cancel points at its

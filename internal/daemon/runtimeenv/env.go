@@ -4550,10 +4550,10 @@ func (e *Env) handleSessionMeta(ctx context.Context, s *rtSession, ev runtime.Se
 		e.emitItems(ctx, s, nil, meta, nil, false, false)
 	}
 	// An agent that refused a drain with ErrTurnBusy for work of its own says
-	// with a SessionMetaEvent (Idle) when that work left without a turn: try
-	// the queue again. Any meta event does: the drain checks the session
-	// first, and a refusal writes nothing.
-	defer e.kickDrain(s)
+	// with Idle when that work left without a turn: try the queue again.
+	if ev.Idle != nil && *ev.Idle {
+		defer e.kickDrain(s)
+	}
 	if ev.AccountID != "" {
 		e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_UsageReport{UsageReport: &pb.UsageReport{
 			EnvId:           e.id,

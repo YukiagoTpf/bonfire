@@ -308,6 +308,7 @@ type wireMsg struct {
 	Desc         string             `json:"desc,omitempty"`
 	Todos        []runtime.TodoItem `json:"todos,omitempty"`
 	Trigger      string             `json:"trigger,omitempty"`
+	Idle         *bool              `json:"idle,omitempty"`
 }
 
 type fakeAdapter struct {
@@ -868,6 +869,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 			Model:          m.Model,
 			PermissionMode: m.Perm,
 			SandboxMode:    m.Sandbox,
+			Idle:           m.Idle,
 		})
 	case "todos":
 		r.emit(runtime.TodoUpdatedEvent{EventMeta: meta, Items: m.Todos})

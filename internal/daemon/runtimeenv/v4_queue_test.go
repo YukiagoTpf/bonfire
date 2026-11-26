@@ -151,7 +151,13 @@ func (r *v4Rig) sentIDs() []string {
 
 func (r *v4Rig) waitUntil(desc string, cond func() bool) {
 	r.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	r.waitUntilFor(desc, 5*time.Second, cond)
+}
+
+// waitUntilFor is waitUntil with its own bound.
+func (r *v4Rig) waitUntilFor(desc string, d time.Duration, cond func() bool) {
+	r.t.Helper()
+	deadline := time.Now().Add(d)
 	for !cond() {
 		if time.Now().After(deadline) {
 			r.t.Fatalf("timed out waiting for %s", desc)

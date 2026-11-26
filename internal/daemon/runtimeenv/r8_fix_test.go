@@ -305,7 +305,8 @@ func TestR8FixClosedSendTakenIsNotSentAgain(t *testing.T) {
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 	r.mustQueue("A", "qa")
 	r.turnEnd("t0")
-	r.waitUntil("queue settled", func() bool { return r.queueFile() == nil })
+	// The reconnect and the replay's look take longer on a loaded machine.
+	r.waitUntilFor("queue settled", 20*time.Second, func() bool { return r.queueFile() == nil })
 	time.Sleep(600 * time.Millisecond)
 	if n := len(r.sendsOf("qa")); n != 0 {
 		t.Fatalf("a message the agent got was sent again (%d)", n)

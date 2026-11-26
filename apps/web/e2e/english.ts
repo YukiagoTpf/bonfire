@@ -53,11 +53,16 @@ export const ALLOWED_WORDS = new Set(
     // Units after numbers (11.6): 90.00K, 1.00M.
     "k",
     "m",
+    // A Leader's Workers after their count: 3W (LeaderStatusLine).
+    "w",
     // Keys, in hover labels.
     "esc",
     "enter",
     "alt",
     "shift",
+    // The SuperAgent's shortcut: ⌘J, Ctrl+J (SwipeDeck).
+    "ctrl",
+    "j",
     // What agents and users wrote in the gallery's own samples
     // (src/dev/gallery/), which are not in the fixtures.
     "bun",

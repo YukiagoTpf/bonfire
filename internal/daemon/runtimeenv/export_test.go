@@ -33,6 +33,7 @@ func UserTextsForTest() map[string]string {
 		"cancel_not_allowed":         msgCancelNotAllowed,
 		"cancel_use_buttons":         msgCancelUseButtons,
 		"history_reload_failed":      msgHistoryReloadFailed,
+		"history_reload_partial":     msgHistoryReloadPartial,
 		"history_import_partial":     msgHistoryImportPartial,
 		"history_reload_interrupted": msgHistoryReloadInterrupted,
 		"history_reload_timed_out":   msgHistoryReloadTimedOut,

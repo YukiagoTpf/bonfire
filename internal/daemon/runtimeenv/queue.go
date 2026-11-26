@@ -55,7 +55,7 @@ const (
 	msgQueueSteerMissed    = "这条插话没赶上这一轮，已排到下一轮开头"
 	msgQueueSteerDropped   = "agent 没有收下这条插话，已排到下一轮开头"
 	msgQueueSteerCancelled = "插话已取消，没有发出："
-	msgQueueUnknownSent    = "这条消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发"
+	msgQueueUnknownSent    = "这条消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送"
 	msgQueueWakeFailed     = "会话没能恢复"
 	msgQueueSessionGone    = "会话已结束"
 	msgQueueSessionOff     = "会话未在运行"
@@ -64,7 +64,7 @@ const (
 	// msgQueueFailedFmt takes the reason the head was not sent.
 	msgQueueFailedFmt = "排队的消息没发出去：%s。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发"
 	// msgQueueUnknownNotice stands alone: the message may well have gone.
-	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发"
+	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。后面排队的消息会等你处理完再发"
 )
 
 // queuedMsg is one message waiting for the agent.

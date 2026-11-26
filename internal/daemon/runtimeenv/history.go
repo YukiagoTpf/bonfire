@@ -383,6 +383,9 @@ const (
 	msgHistoryReloadTimedOut    = "对话已经改写，重新读取对话记录超时，这里显示的可能还是改写前的内容；会话可以照常使用"
 )
 
+// msgHistoryReloadPartial: the reload read only part of the transcript.
+const msgHistoryReloadPartial = "对话已经改写，只重新读到一部分对话记录，这里显示的可能不全；会话可以照常使用"
+
 const msgHistoryReloadFailed = "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用"
 
 // reloadAfterRewrite answers HistoryRewrittenEvent{FullRewrite: true}: the
@@ -429,7 +432,7 @@ func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory s
 			// Cut short: what was read is shown, and the user is told it
 			// may not be all, so part of it does not pass for the whole.
 			e.log.Warn("transcript reload after a rewrite cut short", "session", s.id)
-			e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadFailed, true, e.now())}, nil, nil, false, false)
+			e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadPartial, true, e.now())}, nil, nil, false, false)
 		}
 		return
 	}

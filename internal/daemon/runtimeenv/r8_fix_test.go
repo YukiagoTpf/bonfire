@@ -253,13 +253,10 @@ func TestR8FixLoadedSteersBounded(t *testing.T) {
 		_ = os.WriteFile(p, b, 0o600)
 	}
 	r.startEnv()
-	// Any save writes what was loaded.
-	if _, err := r.send("S", "steer", "qnew"); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(r.savedSentSteers()); n > 256 {
-		t.Fatalf("%d steers kept after loading", n)
-	}
+	// A checkpoint save (no new steer, which would cap them anyway) writes
+	// what was loaded.
+	pushWire(r.h.tr, wireMsg{Type: "message", Role: "assistant", Text: "hi"})
+	r.waitUntil("record saved", func() bool { n := len(r.savedSentSteers()); return n > 0 && n <= 256 })
 }
 
 // The drain's Send fails with ErrSessionClosed but the agent got the

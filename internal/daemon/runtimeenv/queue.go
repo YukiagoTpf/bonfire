@@ -357,6 +357,33 @@ func takeQueuedLocked(s *rtSession, clientMsgID string) (queuedMsg, bool) {
 	return q, true
 }
 
+// takeSettledLocked is takeQueuedLocked for an entry its send settled: until
+// finishSettled told the hub, a hand-back of it waits (settling), so the
+// hub never sees it re-added before it saw it taken.
+func takeSettledLocked(s *rtSession, clientMsgID string) (queuedMsg, bool) {
+	q, ok := takeQueuedLocked(s, clientMsgID)
+	if ok {
+		if s.settling == nil {
+			s.settling = map[string]*runtime.QueueEvent{}
+		}
+		s.settling[clientMsgID] = nil
+	}
+	return q, ok
+}
+
+// finishSettled is finishDequeue for takeSettledLocked, then handles a
+// hand-back that came meanwhile.
+func (e *Env) finishSettled(ctx context.Context, s *rtSession, q queuedMsg) {
+	e.finishDequeue(ctx, s, q)
+	e.mu.Lock()
+	ev := s.settling[q.ClientMsgID]
+	delete(s.settling, q.ClientMsgID)
+	e.mu.Unlock()
+	if ev != nil {
+		e.requeueUntakenSteer(ctx, s, *ev)
+	}
+}
+
 // finishDequeue saves the queue after takeQueuedLocked and tells the hub.
 func (e *Env) finishDequeue(ctx context.Context, s *rtSession, q queuedMsg) {
 	if err := e.persistQueue(s); err != nil {
@@ -894,11 +921,11 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 	s.steerInFlight, s.steerHandedBack = "", ""
 	out, took := queuedMsg{}, false
 	if (err == nil && !handedBack(back)) || back == runtime.QueueCancelled {
-		out, took = takeQueuedLocked(s, id)
+		out, took = takeSettledLocked(s, id)
 	}
 	e.mu.Unlock()
 	if took {
-		e.finishDequeue(ctx, s, out)
+		e.finishSettled(ctx, s, out)
 	}
 	switch {
 	case back == runtime.QueueCancelled:
@@ -955,11 +982,11 @@ func (e *Env) sendQueuedEntry(ctx context.Context, s *rtSession, runner runtime.
 	s.steerInFlight, s.steerHandedBack = "", ""
 	taken, took := queuedMsg{}, false
 	if (err == nil && !handedBack(back)) || back == runtime.QueueCancelled {
-		taken, took = takeQueuedLocked(s, in.ClientMsgID)
+		taken, took = takeSettledLocked(s, in.ClientMsgID)
 	}
 	e.mu.Unlock()
 	if took {
-		e.finishDequeue(ctx, s, taken)
+		e.finishSettled(ctx, s, taken)
 	}
 	return res, back, err
 }
@@ -1067,6 +1094,9 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 		e.takeSentSteer(s, ev.ClientMsgID)
 		return
 	}
+	if e.holdWhileSettling(s, ev) {
+		return // handled again once its send has told the hub it left
+	}
 	if strings.TrimSpace(text) == "" && len(atts) == 0 {
 		// Handed back without its words: they are the ones it was sent with.
 		text, atts = sent.Text, sent.Attachments
@@ -1100,6 +1130,18 @@ func (e *Env) noteHandedBackInFlight(s *rtSession, ev runtime.QueueEvent) bool {
 		return false
 	}
 	s.steerHandedBack = ev.State
+	return true
+}
+
+// holdWhileSettling keeps a hand-back of an entry whose send is settling
+// (takeSettledLocked) for finishSettled, and reports whether it did.
+func (e *Env) holdWhileSettling(s *rtSession, ev runtime.QueueEvent) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := s.settling[ev.ClientMsgID]; !ok || ev.ClientMsgID == "" {
+		return false
+	}
+	s.settling[ev.ClientMsgID] = &ev
 	return true
 }
 

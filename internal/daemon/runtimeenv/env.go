@@ -251,6 +251,9 @@ type rtSession struct {
 	// steerHandedBack what the agent said about it meanwhile (steerQueued).
 	steerInFlight   string
 	steerHandedBack runtime.QueueState
+	// settling holds the entries a send just took out of the queue until
+	// the hub is told; a hand-back meanwhile waits there (finishSettled).
+	settling map[string]*runtime.QueueEvent
 	// After a reload (reloadAfterRewrite): reloadedTurns names the turns
 	// it read ("t:" TurnID, "a:" anchor), whose live events, queued behind
 	// the reload, are skipped (skipLiveTurns) so a turn is not shown twice.

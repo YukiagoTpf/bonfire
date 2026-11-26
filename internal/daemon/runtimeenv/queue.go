@@ -333,20 +333,34 @@ func (e *Env) enqueueAt(ctx context.Context, s *rtSession, q queuedMsg, at int) 
 // whether one was there.
 func (e *Env) dequeue(ctx context.Context, s *rtSession, clientMsgID string) bool {
 	e.mu.Lock()
+	q, ok := takeQueuedLocked(s, clientMsgID)
+	e.mu.Unlock()
+	if !ok {
+		return false
+	}
+	e.finishDequeue(ctx, s, q)
+	return true
+}
+
+// takeQueuedLocked removes the entry with clientMsgID from the queue in
+// memory; finishDequeue then saves the queue and tells the hub.
+func takeQueuedLocked(s *rtSession, clientMsgID string) (queuedMsg, bool) {
 	i := queueIndexLocked(s, clientMsgID)
 	if i < 0 {
-		e.mu.Unlock()
-		return false
+		return queuedMsg{}, false
 	}
 	q := s.queue[i]
 	s.queue = slices.Delete(s.queue, i, i+1)
-	e.mu.Unlock()
+	return q, true
+}
+
+// finishDequeue saves the queue after takeQueuedLocked and tells the hub.
+func (e *Env) finishDequeue(ctx context.Context, s *rtSession, q queuedMsg) {
 	if err := e.persistQueue(s); err != nil {
 		// Restart finds the head's turn in turns.jsonl and drops it then.
 		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 	}
 	e.emitItems(ctx, s, []*pb.Item{queueMarkerItem("queue_take", q, e.now())}, nil, nil, false, false)
-	return true
 }
 
 // setQueueState changes one entry's state and persists it.
@@ -523,7 +537,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 				s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
 			}
 			e.mu.Unlock()
-			e.dequeue(ctx, s, head.ClientMsgID)
+			// sendQueuedEntry took it out of the queue.
 			// The queue changed: an emptied queue no longer holds WORKING
 			// (a Handled message opens no turn whose end would report).
 			e.reportSessions(ctx)
@@ -782,8 +796,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING // its turn is on the way
 		}
 		e.mu.Unlock()
-		e.dequeue(ctx, s, id)
-		e.reportSessions(ctx)
+		e.reportSessions(ctx) // sendQueuedEntry took it out of the queue
 		return nil
 	case errors.Is(err, runtime.ErrTurnBusy):
 		_ = e.setQueueState(s, id, queueStateQueued, "")
@@ -840,22 +853,29 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 		_, err = runner.Send(ctx, in)
 		missed = errors.Is(err, runtime.ErrTurnBusy)
 	}
-	// What the agent said about it during the send (requeueUntakenSteer).
+	// What the agent said about it during the send (requeueUntakenSteer),
+	// and, if it has it, out of the queue under the same lock: a hand-back
+	// right after finds the entry gone and queues it anew.
 	e.mu.Lock()
 	back := s.steerHandedBack
 	s.steerInFlight, s.steerHandedBack = "", ""
+	out, took := queuedMsg{}, false
+	if err == nil && !handedBack(back) {
+		out, took = takeQueuedLocked(s, id)
+	}
 	e.mu.Unlock()
+	if took {
+		e.finishDequeue(ctx, s, out)
+	}
 	switch {
 	case err == nil && back == runtime.QueueCancelled:
 		// The user cancelled it meanwhile; the notice went already.
-		e.dequeue(ctx, s, id)
 		e.reportSessions(ctx)
 		return true, nil
 	case err == nil && back != "":
 		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
 		return false, nil
 	case err == nil:
-		e.dequeue(ctx, s, id)
 		e.reportSessions(ctx)
 		return true, nil
 	case missed:
@@ -887,16 +907,26 @@ func (e *Env) sendNoting(ctx context.Context, s *rtSession, runner runtime.Runne
 
 // sendQueuedEntry is sendNoting for an entry still in the queue: a hand-
 // back during the send is noted (noteHandedBackInFlight) and returned as
-// back, for the caller to settle once the entry's fate is known.
+// back, for the caller to settle; taken (err nil, not handed back), the
+// entry leaves the queue here.
 func (e *Env) sendQueuedEntry(ctx context.Context, s *rtSession, runner runtime.Runner, in runtime.TurnInput, q queuedMsg) (res *runtime.SendResult, back runtime.QueueState, err error) {
 	e.mu.Lock()
 	s.steerInFlight, s.steerHandedBack = in.ClientMsgID, ""
 	e.mu.Unlock()
 	res, err = e.sendNoting(ctx, s, runner, in, q.Text, q.Attachments)
+	// Out of the queue with the in-flight mark, under one lock: a hand-back
+	// right after finds the entry gone and queues it anew.
 	e.mu.Lock()
 	back = s.steerHandedBack
 	s.steerInFlight, s.steerHandedBack = "", ""
+	taken, took := queuedMsg{}, false
+	if err == nil && !handedBack(back) {
+		taken, took = takeQueuedLocked(s, in.ClientMsgID)
+	}
 	e.mu.Unlock()
+	if took {
+		e.finishDequeue(ctx, s, taken)
+	}
 	return res, back, err
 }
 

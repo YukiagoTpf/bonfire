@@ -423,6 +423,7 @@ func (r *Runner) forgetKeptLocked(id string) {
 //     agent-session.js prompt() calls only after `await _preparePrompt` (the
 //     extension input hooks, `await _runInputHandlers`) and, for a steer,
 //     `await _queueSteer`.
+//
 // So an answer to a command written after a prompt does not show that Pi never
 // read the prompt: a later clear is regularly answered first. A kept prompt only
 // expires on a quiet stream (expireKept).

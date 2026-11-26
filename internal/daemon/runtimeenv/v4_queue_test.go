@@ -1583,7 +1583,6 @@ func (r *v4Rig) setHeadSending(turnsAtSend int) {
 		}
 	}
 	b, _ = json.Marshal(qf)
-	if len(tl) == 1 { x, _ := os.ReadFile(tl[0]); r.t.Logf("DEBUG %s", x) }
 	if err := os.WriteFile(m[0], b, 0o600); err != nil {
 		r.t.Fatal(err)
 	}

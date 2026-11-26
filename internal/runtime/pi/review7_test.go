@@ -235,6 +235,9 @@ func TestR7SteerLeftInPiQueueAfterTurnEnds(t *testing.T) {
 		}
 	}
 	r, tr := r7Open(t, p, false)
+	// This Pi never answers clear_queue: the settle clear is given up after the
+	// lookup timeout and the steer handed back then (review 10).
+	setAnchorWait(r, 100*time.Millisecond)
 	tr.SetOnWrite(func(b []byte, tr *runtimetest.ReplayTransport) {
 		var cmd map[string]any
 		if json.Unmarshal(b, &cmd) != nil {
@@ -273,7 +276,7 @@ func TestR7SteerLeftInPiQueueAfterTurnEnds(t *testing.T) {
 		tr.PushStdoutLine(f)
 	}
 	evs := collectUntil(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
-	evs = append(evs, drainEvents(r.Events(), 150*time.Millisecond)...)
+	evs = append(evs, drainEvents(r.Events(), 600*time.Millisecond)...)
 	gaveBack := false
 	for _, ev := range evs {
 		if q, ok := ev.(runtime.QueueEvent); ok && q.ClientMsgID == "c-steer" && (q.State == runtime.QueueDiscarded || q.State == runtime.QueueCancelled) {

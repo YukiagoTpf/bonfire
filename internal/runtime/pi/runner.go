@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -88,7 +89,10 @@ type settlingTurn struct {
 	// Pi will not inject them into this turn any more. Clears are the clear_queue
 	// commands written for them (see leftoverSteers in anchor.go).
 	Leftover []queuedItem `json:"leftover,omitempty"`
-	Clears   []string     `json:"clears,omitempty"`
+	// UserCancelled: the user interrupted before the turn ended; the leftovers
+	// are reported cancelled, not handed back.
+	UserCancelled bool     `json:"user_cancelled,omitempty"`
+	Clears        []string `json:"clears,omitempty"`
 	// clearDue asks the next lookup to write a clear_queue first.
 	clearDue bool
 	// done is closed when the turn is released, so the lookup's timer stops.
@@ -182,8 +186,11 @@ type adapterState struct {
 	ClearCmds []string `json:"clear_cmds,omitempty"`
 	// SettleClears are the ClearCmds written for a settled turn's leftover steers
 	// rather than by the user (Interrupt): what they drop was not cancelled.
-	SettleClears []string     `json:"settle_clears,omitempty"`
-	Limbo        []queuedItem `json:"limbo,omitempty"`
+	SettleClears []string `json:"settle_clears,omitempty"`
+	// ClearMeta holds, per settle clear, the leftovers it was written for and
+	// whether the user cancelled them meanwhile.
+	ClearMeta map[string]clearMeta `json:"clear_meta,omitempty"`
+	Limbo     []queuedItem         `json:"limbo,omitempty"`
 	// Cursor is the entry the next turn's anchor lookup starts after; CursorOK is
 	// false when it is unknown (the lookup then reads the whole session).
 	Cursor   string `json:"cursor,omitempty"`
@@ -290,6 +297,7 @@ type Runner struct {
 	clearCmds  []string     // clear_queue commands Pi has not answered
 	// settleClears are the clearCmds a settled turn wrote (see adapterState).
 	settleClears []string
+	clearMeta    map[string]clearMeta
 	limbo        []queuedItem // items that left the queue while a clear was unanswered
 	// runEnded is set by the run's last agent_end (no retry follows): Pi can no
 	// longer inject a steer into this turn. compacting is set between
@@ -391,6 +399,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.steerTaken = st.SteerTaken
 	r.clearCmds = st.ClearCmds
 	r.settleClears = st.SettleClears
+	r.clearMeta = st.ClearMeta
 	for _, id := range r.settleClears {
 		if slices.Contains(r.clearCmds, id) {
 			go r.expireClear(id)
@@ -597,6 +606,7 @@ func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 		SteerTaken:   clipItems(r.steerTaken),
 		ClearCmds:    append([]string(nil), r.clearCmds...),
 		SettleClears: append([]string(nil), r.settleClears...),
+		ClearMeta:    maps.Clone(r.clearMeta),
 		Limbo:        clipItems(r.limbo),
 		Cursor:       r.cursor,
 		CursorOK:     r.cursorOK,
@@ -937,6 +947,8 @@ func (r *Runner) handleExit(payload runtime.ExitPayload) {
 	// A turn waiting for its anchor will not get one now: end it without, and let
 	// what Pi wrote before exiting through first.
 	r.releaseSettling("", "", false)
+	// Steers still waiting in Pi's queue (or parked behind a clear) died with it.
+	r.discardUnresolvedSteers()
 	reason := runtime.CloseCrashed
 	switch {
 	case payload.ExitCode == 0:

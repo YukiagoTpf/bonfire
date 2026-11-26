@@ -3,14 +3,11 @@ package pi
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
-	"net"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -146,18 +143,37 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 			cleared[hash]++
 		}
 	}
+	state := runtime.QueueDiscarded
+	if s.UserCancelled {
+		state = runtime.QueueCancelled
+	}
 	track := func(ids []string, expire bool) {
+		var items []string
+		for _, left := range s.Leftover {
+			items = append(items, left.ID)
+		}
 		for _, id := range ids {
 			if !slices.Contains(r.clearCmds, id) {
 				r.clearCmds = append(r.clearCmds, id)
 				r.settleClears = append(r.settleClears, id)
+				if r.clearMeta == nil {
+					r.clearMeta = map[string]clearMeta{}
+				}
+				r.clearMeta[id] = clearMeta{Items: items, Cancelled: s.UserCancelled}
 				if expire {
 					go r.expireClear(id)
 				}
 			}
 		}
 	}
-	if len(answered) == 0 && !exited && heldRunStarted(held) {
+	if len(answered) == 0 {
+		if exited {
+			// handleExit hands back what is still unresolved once the held lines
+			// (a take among them) are processed.
+			return
+		}
+		// The answer is still to come (the read loop is behind, or Pi is slow):
+		// it decides, and the clear is given up after a while (expireClear).
 		r.mu.Lock()
 		track(clears, true)
 		r.mu.Unlock()
@@ -172,28 +188,43 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 			continue
 		}
 		item := r.queue[i]
-		if len(answered) > 0 {
-			if cleared[item.TextHash] == 0 {
-				continue // taken, not cleared
-			}
-			cleared[item.TextHash]--
-			r.queue[i].Handed = true
-		} else {
-			r.queue = slices.Delete(r.queue, i, i+1)
+		if cleared[item.TextHash] == 0 {
+			continue // taken, not cleared
 		}
+		cleared[item.TextHash]--
+		r.queue[i].Handed = true
 		gone = append(gone, item)
 	}
 	track(answered, false)
 	r.mu.Unlock()
 	slices.Reverse(gone) // in queue order
 	for _, item := range gone {
-		r.emitQueueEventIn(s.Turn.ID, item, runtime.QueueDiscarded)
+		r.emitQueueEventIn(s.Turn.ID, item, state)
 	}
 }
 
-// expireClear gives up a settle clear whose answer never came: it leaves
-// clearCmds, and what it parked in limbo (no user message showed it was taken)
-// counts as cleared. While its answer is among the held lines it is not given up.
+// clearMeta is what a settle clear was written for.
+type clearMeta struct {
+	Items     []string `json:"items,omitempty"`
+	Cancelled bool     `json:"cancelled,omitempty"`
+}
+
+// forgetSettleClearLocked drops a settle clear from the pending clears and
+// returns its meta. The caller holds r.mu.
+func (r *Runner) forgetSettleClearLocked(id string) clearMeta {
+	r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
+	r.settleClears = slices.DeleteFunc(r.settleClears, func(c string) bool { return c == id })
+	meta := r.clearMeta[id]
+	delete(r.clearMeta, id)
+	return meta
+}
+
+// expireClear gives up a settle clear whose answer never came. The leftovers it
+// was written for that are still mirrored (in the queue or parked in limbo) go
+// back; so does anything else parked in limbo, as long as no other clear is
+// pending that could explain it (the user's Interrupt, whose answer reports its
+// own drops as cancelled). While its answer is among the held lines it is not
+// given up.
 func (r *Runner) expireClear(id string) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -233,20 +264,69 @@ func (r *Runner) expireClear(id string) {
 			since = time.Now()
 			continue
 		}
-		r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
-		r.settleClears = slices.DeleteFunc(r.settleClears, func(c string) bool { return c == id })
-		var dropped []queuedItem
-		if len(r.clearCmds) == 0 {
-			dropped, r.limbo = r.limbo, nil
+		meta := r.forgetSettleClearLocked(id)
+		state := runtime.QueueDiscarded
+		if meta.Cancelled {
+			state = runtime.QueueCancelled
 		}
+		mine := func(q queuedItem) bool { return slices.Contains(meta.Items, q.ID) && q.Bound && !q.Handed }
+		var dropped []queuedItem
+		r.queue = slices.DeleteFunc(r.queue, func(q queuedItem) bool {
+			if mine(q) {
+				dropped = append(dropped, q)
+				return true
+			}
+			return false
+		})
+		alone := len(r.clearCmds) == 0
+		r.limbo = slices.DeleteFunc(r.limbo, func(q queuedItem) bool {
+			if alone || mine(q) && !r.waitingClear() {
+				dropped = append(dropped, q)
+				return true
+			}
+			return false
+		})
 		r.mu.Unlock()
 		r.logf("settle clear never answered", "cmd", id, "dropped", len(dropped))
 		for _, item := range dropped {
-			r.cancelItem(item, runtime.QueueDiscarded)
+			r.cancelItem(item, state)
 		}
 		r.emitCheckpoint()
 		r.frameMu.Unlock()
 		return
+	}
+}
+
+// waitingClear reports a pending clear that is not a settle clear (the user's
+// Interrupt). The caller holds r.mu.
+func (r *Runner) waitingClear() bool {
+	for _, id := range r.clearCmds {
+		if !slices.Contains(r.settleClears, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// discardUnresolvedSteers hands back, once Pi has exited, every steer of the
+// user's still waiting in its queue or parked behind a clear: it was neither
+// injected nor cancelled, and the next process does not have it. The pending
+// clears die with the process. The caller holds frameMu.
+func (r *Runner) discardUnresolvedSteers() {
+	r.mu.Lock()
+	var gone []queuedItem
+	for _, list := range [][]queuedItem{r.queue, r.limbo} {
+		for _, item := range list {
+			if item.When == runtime.WhenSteer && item.Bound && item.ClientMsgID != "" && !item.Handed {
+				gone = append(gone, item)
+			}
+		}
+	}
+	r.queue, r.limbo = nil, nil
+	r.clearCmds, r.settleClears, r.clearMeta = nil, nil, nil
+	r.mu.Unlock()
+	for _, item := range gone {
+		r.emitQueueEvent(item, runtime.QueueDiscarded)
 	}
 }
 
@@ -309,9 +389,10 @@ func (r *Runner) writeLookup(id, clearCmd string, clear, payload []byte, done ch
 	// once anchorTimeout passed while this runner kept reading. Each command is
 	// its own Write (one whole message per Write).
 	r.writeMu.Lock()
-	if clear != nil && writeRefused(r.tr.Write(ctx, clear)) {
-		// The holder refused the clear: Pi still has the steers, so they must not
-		// be handed back on this clear's account.
+	// A clear never written (the wait for writeMu used up the time) or refused by
+	// the holder did not reach Pi: it still has the steers, so they must not be
+	// handed back on this clear's account. Anything else may have landed.
+	if clear != nil && (ctx.Err() != nil || writeRefused(r.tr.Write(ctx, clear))) {
 		r.mu.Lock()
 		if s := r.settling; s != nil {
 			s.Clears = slices.DeleteFunc(s.Clears, func(c string) bool { return c == clearCmd })
@@ -446,22 +527,22 @@ func heldMessages(held [][]byte) int {
 }
 
 // writeRefused reports whether a failed Write is known not to have reached the
-// agent: the holder refused it (its input queue was full). A Write cut short by
-// its context, a closed connection or a detach may still have landed, and an
-// attached runner clears again anyway, so those keep the clear.
+// agent: the holder answered it with a refusal (its input queue was full, or the
+// agent's stdin is closed); the holder client reports those as
+// "holder write N: <kind>: ...". Any other error (a context ending while the
+// holder had the input, a broken connection, an answer that never came) leaves
+// it unknown, and an unknown Write counts as possibly delivered.
 func writeRefused(err error) bool {
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
-		errors.Is(err, net.ErrClosed), errors.Is(err, io.EOF), errors.Is(err, io.ErrClosedPipe),
-		errors.Is(err, os.ErrClosed), errors.Is(err, runtime.ErrSessionClosed):
-		return false
-	case strings.Contains(err.Error(), "may have been accepted"):
-		// The holder client's answer-behind-output error: the input may be in.
+	if err == nil {
 		return false
 	}
-	return true
+	msg := err.Error()
+	for _, kind := range []string{protocol.ErrorInputQueueOverflow, protocol.ErrorStdinClosed} {
+		if strings.HasPrefix(msg, "holder write ") && strings.Contains(msg, ": "+kind+": ") {
+			return true
+		}
+	}
+	return false
 }
 
 // heldRunStarted reports whether a held line starts a run.

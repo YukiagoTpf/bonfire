@@ -144,6 +144,12 @@ func (r *Runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 			if when == runtime.WhenSteer && (r.runEnded || r.settling != nil) {
 				return runtime.ErrTurnBusy
 			}
+			if when == runtime.WhenSteer && r.promptWithTextPendingLocked(textHash) {
+				// Pi removes a queued item by text when a user message starts: a steer
+				// with the words of a prompt whose message has not started yet would
+				// leave Pi's displayed queue with it, unseen. It waits in RuntimeEnv.
+				return runtime.ErrTurnBusy
+			}
 			r.nextLocalID++
 			msgID = fmt.Sprintf("m%d", r.nextLocalID)
 			r.pending = append(r.pending, pendingPrompt{
@@ -287,6 +293,26 @@ func (r *Runner) awaitResponse(ctx context.Context, typ, id string, ch chan resp
 		forget()
 		return responseMsg{}, fmt.Errorf("pi: %s timed out after %s", typ, timeout)
 	}
+}
+
+// promptWithTextPendingLocked reports a prompt with this text fingerprint whose
+// own user message Pi has not reported yet: a command not answered or not run
+// yet, or the open turn's prompt still to come. Callers hold r.mu.
+func (r *Runner) promptWithTextPendingLocked(textHash string) bool {
+	if textHash == "" {
+		return false
+	}
+	for _, p := range r.pending {
+		if p.When == runtime.WhenNowIfIdle && p.TextHash == textHash {
+			return true
+		}
+	}
+	if t := r.turn; t != nil && t.ExpectPrompt && !t.FirstUserSeen {
+		if hash, _ := echoFingerprint(t.Prompt); hash == textHash {
+			return true
+		}
+	}
+	return false
 }
 
 // pendingIndexLocked finds a prompt command by its wire id. Callers hold r.mu.
@@ -731,8 +757,9 @@ func (r *Runner) clearAnswered(resp responseMsg) {
 	r.clearCmds = slices.DeleteFunc(r.clearCmds, func(id string) bool { return id == resp.ID })
 	state := runtime.QueueCancelled
 	if slices.Contains(r.settleClears, resp.ID) {
-		state = runtime.QueueDiscarded
-		r.settleClears = slices.DeleteFunc(r.settleClears, func(id string) bool { return id == resp.ID })
+		if meta := r.forgetSettleClearLocked(resp.ID); !meta.Cancelled {
+			state = runtime.QueueDiscarded
+		}
 	}
 	cancelLimbo := map[int]bool{}
 	var cancelQueued []queuedItem
@@ -940,9 +967,27 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	if !r.busy() {
 		return nil, runtime.ErrNoActiveTurn
 	}
+	r.frameMu.Lock()
 	r.mu.Lock()
 	needClear := len(r.queue) > 0 || r.waitingFor(runtime.WhenSteer)
+	// The user stopped the turn: steers its settle clear drops, now or when its
+	// answer comes, are cancelled with it, not handed back.
+	marked := false
+	if s := r.settling; s != nil && len(s.Leftover) > 0 && !s.UserCancelled {
+		s.UserCancelled, marked = true, true
+	}
+	for _, id := range r.settleClears {
+		if meta := r.clearMeta[id]; !meta.Cancelled {
+			meta.Cancelled = true
+			r.clearMeta[id] = meta
+			marked = true
+		}
+	}
 	r.mu.Unlock()
+	if marked {
+		r.emitCheckpoint()
+	}
+	r.frameMu.Unlock()
 	if needClear {
 		// Best effort: a failed clear still lets the abort through.
 		_ = r.clearQueue(ctx)

@@ -335,8 +335,9 @@ func (u *Updater) check(ctx context.Context, gate bool) (string, error) {
 
 // waitGate waits in the restart gate. It returns nil when the gate opened
 // or `bonfire update` cut the wait short (CheckNow), and errStopping when
-// the wait ended because ctx or the daemon's life ended: a daemon being
-// stopped must not arrange its own restart.
+// the wait ended because ctx ended (the daemon's life, for the periodic
+// check and the hub's UpdateDaemon): a daemon being stopped must not
+// arrange its own restart.
 func (u *Updater) waitGate(ctx context.Context) error {
 	gctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -351,10 +352,6 @@ func (u *Updater) waitGate(ctx context.Context) error {
 		}
 		u.gmu.Unlock()
 	}()
-	var lifeDone <-chan struct{}
-	if u.life != nil {
-		lifeDone = u.life.Done()
-	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -365,9 +362,8 @@ func (u *Updater) waitGate(ctx context.Context) error {
 	case <-skip:
 		u.log.Info("bonfire update: restarting without waiting for idle sessions")
 		return nil
-	case <-lifeDone:
 	}
-	if ctx.Err() != nil || (u.life != nil && u.life.Err() != nil) {
+	if ctx.Err() != nil {
 		return errStopping
 	}
 	return nil

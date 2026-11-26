@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,5 +79,70 @@ func TestR8FixQueuedIDsForgottenOnStart(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if q := r.queueFile(); len(q) != 0 {
 		t.Fatalf("a hand-back already queued before the stop came back: %v", q)
+	}
+}
+
+// A long pending prompt joined in front: the recorded turn keeps only a
+// prefix and a hash, so the restart compares the text that was sent
+// (sent_text), saved with the head.
+func TestR8FixTurnsAtSendLongJoinedPrompt(t *testing.T) {
+	defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			return nil, runtime.ErrTurnBusy, true
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.env.Shutdown(r.ctx)
+	r.ad.mu.Lock()
+	r.ad.sendFn = nil
+	r.ad.mu.Unlock()
+	sent := strings.Repeat("guide ", 1000) + "\n\n---\n\nA"
+	r.setHeadSending(1)
+	m, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.queue"))
+	b, _ := os.ReadFile(m[0])
+	var qf map[string]any
+	_ = json.Unmarshal(b, &qf)
+	qf["entries"].([]any)[0].(map[string]any)["sent_text"] = sent
+	b, _ = json.Marshal(qf)
+	_ = os.WriteFile(m[0], b, 0o600)
+	r.turnEnd("t0")
+	r.turnStart("t1", "", sent)
+	r.turnEnd("t1")
+	r.startEnv()
+	time.Sleep(600 * time.Millisecond)
+	if n := len(r.sendsOf("qa")); n != 0 {
+		t.Fatalf("a message the agent took with a long guide was sent again (%d)", n)
+	}
+}
+
+// The drain saves what it sends when a pending prompt is joined in front.
+func TestR8FixSendingSavesTheSentText(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			return nil, runtime.ErrTurnBusy, true
+		}
+	})
+	runtimeenv.SetPendingPromptForTest(r.env, r.ref.GetSessionId(), "GUIDE")
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	var seen atomic.Value
+	r.ad.mu.Lock()
+	r.ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+		if q := r.queueFile(); len(q) == 1 {
+			if v, ok := q[0]["sent_text"].(string); ok {
+				seen.Store(v)
+			}
+		}
+		return nil, runtime.ErrTurnBusy, true
+	}
+	r.ad.mu.Unlock()
+	r.turnEnd("t0")
+	r.waitUntil("drain tried", func() bool { return seen.Load() != nil })
+	if got := seen.Load().(string); got != "GUIDE\n\n---\n\nA" {
+		t.Fatalf("sent_text %q", got)
 	}
 }

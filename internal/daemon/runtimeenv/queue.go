@@ -85,6 +85,9 @@ type queuedMsg struct {
 	// the head, ahead of those queued for after the turn, in the order they
 	// came back (queueAfterSteers).
 	Steer bool `json:"steer,omitempty"`
+	// SentText is what went to the agent when it differs from Text (a
+	// pending system prompt joined in front), while "sending".
+	SentText string `json:"sent_text,omitempty"`
 }
 
 type queueFile struct {
@@ -374,9 +377,32 @@ func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) err
 	s.queue[i].State = state
 	s.queue[i].Error = reason
 	s.queue[i].TurnsAtSend = nil
+	s.queue[i].SentText = ""
 	if state == queueStateSending {
 		n := len(s.turns)
 		s.queue[i].TurnsAtSend = &n
+	}
+	e.mu.Unlock()
+	return e.persistQueue(s)
+}
+
+// setQueueSending marks an entry "sending" with the text that goes to the
+// agent (a pending system prompt joined in front), for the restart's
+// look at the turns (headTakenLocked).
+func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string) error {
+	e.mu.Lock()
+	i := queueIndexLocked(s, clientMsgID)
+	if i < 0 {
+		e.mu.Unlock()
+		return nil
+	}
+	n := len(s.turns)
+	s.queue[i].State = queueStateSending
+	s.queue[i].Error = ""
+	s.queue[i].TurnsAtSend = &n
+	s.queue[i].SentText = ""
+	if sent != s.queue[i].Text {
+		s.queue[i].SentText = sent
 	}
 	e.mu.Unlock()
 	return e.persistQueue(s)
@@ -485,14 +511,14 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 
 		// Persist "sending" first: a crash after the write is then resolved on
 		// restart from turns.jsonl instead of losing or repeating the message.
-		if err := e.setQueueState(s, head.ClientMsgID, queueStateSending, ""); err != nil {
-			e.log.Warn("queue drain: cannot save the queue; not sending", "session", s.id, "err", err)
-			_ = e.setQueueState(s, head.ClientMsgID, queueStateQueued, "")
-			return
-		}
 		text := head.Text
 		if pendingPrompt != "" {
 			text = joinPendingPrompt(pendingPrompt, text)
+		}
+		if err := e.setQueueSending(s, head.ClientMsgID, text); err != nil {
+			e.log.Warn("queue drain: cannot save the queue; not sending", "session", s.id, "err", err)
+			_ = e.setQueueState(s, head.ClientMsgID, queueStateQueued, "")
+			return
 		}
 		res, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{
 			ClientMsgID: head.ClientMsgID,
@@ -771,14 +797,14 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	if runner == nil {
 		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
 	}
-	if err := e.setQueueState(s, id, queueStateSending, ""); err != nil {
-		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
-		_ = e.setQueueState(s, id, q.State, q.Error)
-		return protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
-	}
 	text := q.Text
 	if pendingPrompt != "" {
 		text = joinPendingPrompt(pendingPrompt, text)
+	}
+	if err := e.setQueueSending(s, id, text); err != nil {
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		_ = e.setQueueState(s, id, q.State, q.Error)
+		return protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
 	}
 	res, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments}, q)
 	switch {
@@ -1129,9 +1155,21 @@ func headTakenLocked(s *rtSession) (queuedMsg, bool) {
 			older[t.TurnID] = true
 		}
 	}
-	probe := makeRecordedTurn("", "", head.Text)
+	probes := []recordedTurn{makeRecordedTurn("", "", head.Text)}
+	if head.SentText != "" {
+		probes = append(probes, makeRecordedTurn("", "", head.SentText))
+	}
+	// A pending system prompt joined in front (joinPendingPrompt), also
+	// for an entry saved without SentText.
+	joined := "\n\n---\n\n" + strings.TrimSpace(head.Text)
 	return head, slices.ContainsFunc(s.turns[from:], func(t recordedTurn) bool {
-		return t.ClientMsgID == "" && !older[t.TurnID] && t.matchesPrompt(probe)
+		if t.ClientMsgID != "" || older[t.TurnID] {
+			return false
+		}
+		if !t.isTruncated() && strings.TrimSpace(head.Text) != "" && strings.HasSuffix(t.Prompt, joined) {
+			return true
+		}
+		return slices.ContainsFunc(probes, t.matchesPrompt)
 	})
 }
 

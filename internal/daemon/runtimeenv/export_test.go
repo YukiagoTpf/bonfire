@@ -109,3 +109,13 @@ func SetReloadTimeoutForTest(d time.Duration) func() {
 	reloadTimeout = d
 	return func() { reloadTimeout = old }
 }
+
+// SetPendingPromptForTest sets a session's pending system prompt, as a
+// team guide for an agent without AppendSystemPrompt leaves it.
+func SetPendingPromptForTest(e *Env, sessionID, prompt string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.sessions[sessionID]; s != nil {
+		s.pendingPrompt = prompt
+	}
+}

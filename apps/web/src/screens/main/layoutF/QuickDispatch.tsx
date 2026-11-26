@@ -6,7 +6,7 @@ import { keeperState } from "@/model/selectors";
 import { Button } from "@/ui/Button";
 import { Composer } from "@/ui/Composer";
 import { ExpandIcon } from "@/ui/icons";
-import { Menu, MenuChoices, MenuLabel } from "@/ui/Menu";
+import { Menu, MenuItem, MenuLabel } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 
 import type { OpenSession } from "../parts";
@@ -89,15 +89,16 @@ export function QuickDispatch({ onOpen }: { onOpen: OpenSession }) {
             }
           >
             <MenuLabel>跟哪个项目的 Keeper 说</MenuLabel>
-            <MenuChoices
-              value={target.project}
-              options={targets.map((t) => ({
-                value: t.project,
-                label: t.project,
-                detail: t.keeper ? `${t.machine} · ${keeperState(hub, t.keeper).text}` : `还没有 Keeper，会在 ${t.machine} 上开一个`,
-              }))}
-              onChange={setProject}
-            />
+            {/* Items, not radio choices: picking one closes the menu, back to the line. The current one says so in words. */}
+            {targets.map((t) => (
+              <MenuItem
+                key={t.project}
+                detail={`${t.project === target.project ? "当前 · " : ""}${t.keeper ? `${t.machine} · ${keeperState(hub, t.keeper).text}` : `还没有 Keeper，会在 ${t.machine} 上开一个`}`}
+                onSelect={() => setProject(t.project)}
+              >
+                {t.project}
+              </MenuItem>
+            ))}
           </Menu>
         </div>
         <div className="min-w-0 shrink grow basis-48">

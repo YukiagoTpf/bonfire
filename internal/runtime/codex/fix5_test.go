@@ -451,3 +451,27 @@ func TestFix5RecordedRevertWhileRunningOrder(t *testing.T) {
 		t.Fatalf("adapter order = %q, want %q", got, want)
 	}
 }
+
+// Joint review 9, c08: thread/revert is out but Rewind's ctx ends before the
+// answer. The revert may still land (Codex then ends the running turn), so
+// the mark stays and the turn's unread steers are cancelled.
+func TestFix5RewindCtxExpiryKeepsCancel(t *testing.T) {
+	got := v5steerThenEnd(t, nil, func(r runtime.Runner, _ *runtimetest.ReplayTransport) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if _, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{Anchor: "turn-0"}}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("rewind = %v, want the ctx's end", err)
+		}
+	}, "interrupted")
+	if !slices.Equal(got, []runtime.QueueState{runtime.QueueQueued, runtime.QueueCancelled}) {
+		t.Fatalf("s1 states = %v", got)
+	}
+}
+
+// Joint review 9, c10: a localImage without a path is no attachment.
+func TestFix5LocalImageWithoutPathSkipped(t *testing.T) {
+	got := userAttachments(json.RawMessage(`[{"type":"localImage","path":""},{"type":"localImage","path":"/home/me/inbox/a.png"}]`))
+	if len(got) != 1 || got[0].Path != "/home/me/inbox/a.png" {
+		t.Fatalf("attachments = %+v", got)
+	}
+}

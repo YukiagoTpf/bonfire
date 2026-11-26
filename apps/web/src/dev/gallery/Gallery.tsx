@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { applyTheme, type ThemeChoice } from "@/app/theme";
 import { Disclosure } from "@/ui/Disclosure";
+import type { LayoutVariant } from "@/screens/main/MainScreen";
 import { Tabs } from "@/ui/Tabs";
 
 import { GALLERY } from "./registry";
 
-export type Variant = "A" | "B" | "C" | "D";
+export type Variant = LayoutVariant;
 
 export interface GalleryQuery {
   theme: ThemeChoice;
@@ -24,7 +25,7 @@ export function readQuery(search: string): GalleryQuery {
   return {
     theme: pick("theme", ["light", "dark", "system"], "light"),
     width: pick("width", ["360", "768", "1280", "fill"], "1280"),
-    variant: pick("variant", ["A", "B", "C", "D"], "D"),
+    variant: pick("variant", ["A", "B", "C", "D", "E", "F", "G"], "D"),
     text: pick("text", ["100", "200"], "100"),
   };
 }

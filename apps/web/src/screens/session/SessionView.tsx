@@ -27,6 +27,7 @@ import { Menu, MenuChoices, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { Sheet } from "@/ui/Sheet";
+import { useDeckPaneVisible } from "@/ui/SwipeDeck";
 import { Tabs } from "@/ui/Tabs";
 
 import { composerIsCompact } from "./compactControls";
@@ -78,10 +79,11 @@ export function SessionView({
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
 
-  // Seen once open (新进展 → quiet).
+  // Seen once open (新进展 → quiet); not while it sits on a SwipeDeck's hidden page.
+  const visible = useDeckPaneVisible();
   useEffect(() => {
-    if (session?.attention === "new") transport.markSeen(sessionId);
-  }, [session?.attention, sessionId, transport]);
+    if (visible && session?.attention === "new") transport.markSeen(sessionId);
+  }, [visible, session?.attention, sessionId, transport]);
 
   // A card waiting on the user that is out of view, with the brief's 「要你定」 line out of view too (11.3, ui-guidelines 0.4).
   const pendingOut = usePendingOutOfView(scroller, pendingCard(detail));

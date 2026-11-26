@@ -77,7 +77,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、布局候选、字号。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。
 - 加一个状态：在 `scenarios.ts` 加场景（或在 `dev/gallery/primitives.tsx`、`cards.tsx` 加一个展示），再在 `dev/gallery/registry.tsx` 列出来。卡片只收数据，展示里直接写数据，不用假 hub。
 - 列表不跳（7.10）：`src/app/useSteadyList.ts`，把 `bind` 放在滚动的元素上。
-- 主界面的布局候选挂在 `?variant=A|B|C|D`（`screens/main/`），不带参数时是 D（Keeper 优先，照 `layout.md` 第 11.2 节）；都共用 `screens/session/SessionView`。定了以后删掉落选的，`layout.md` 记决定。
+- 主界面的布局候选挂在 `?variant=A…G`（`screens/main/`），不带参数时是 D（Keeper 优先，照 `layout.md` 第 11.2 节）。A–D 共用 `screens/session/SessionView`；E、F、G 各在自己的 `LayoutX.tsx` 里另带会话页（`LayoutXSession`），会话页的 gallery 也能切 E–G，没做完时是「建造中」的占位。E–G 不进扫描和截图基线。定了以后删掉落选的，`layout.md` 记决定。
 
 ## 6. 三种构建
 

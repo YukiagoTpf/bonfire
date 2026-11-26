@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { LAYOUT_VARIANTS, MainScreen } from "@/screens/main/MainScreen";
+import { LAYOUT_VARIANTS, layoutSessionScreen, MainScreen, SESSION_VARIANTS } from "@/screens/main/MainScreen";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { SCENARIOS, type Scenario, type ScenarioName } from "../fixtures/scenarios";
@@ -71,9 +71,9 @@ function mainState(name: ScenarioName): GalleryState {
 function sessionState(title: string, name: ScenarioName, sessionId: string): GalleryState {
   return {
     title,
-    render: ({ open }) => (
+    render: ({ open, variant }) => (
       <Demo scenario={SCENARIOS[name]}>
-        <SessionDemo initial={open ?? sessionId} />
+        {layoutSessionScreen({ variant, sessionId: open ?? sessionId }) ?? <SessionDemo initial={open ?? sessionId} />}
       </Demo>
     ),
   };
@@ -89,6 +89,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
   },
   session: {
     title: "会话页",
+    variants: SESSION_VARIANTS,
     states: {
       claude: sessionState("Claude Code：Leader，排队、工作流、子 agent、后台任务", "default", AGENT_SHOWCASE.claude),
       codex: sessionState("Codex：Worker，中途补充、权限卡（范围胶囊、拒绝并说明）", "default", AGENT_SHOWCASE.codex),

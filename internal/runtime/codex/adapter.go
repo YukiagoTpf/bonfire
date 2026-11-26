@@ -238,6 +238,24 @@ func (r *runner) restore(st storedState) {
 	}
 	r.profile = st.Profile
 	r.noSteerTurn = st.NoSteerTurn
+	r.interruptTurn = st.InterruptTurn
+	for _, id := range st.Settled {
+		if id != "" && len(r.settledTools) < maxSettledTools {
+			r.settledTools = append(r.settledTools, id)
+		}
+	}
+	for id, u := range st.Usage {
+		if id != "" {
+			u := u
+			r.turnUsage[id] = &u
+		}
+	}
+	if s := st.Send; s != nil && s.RPCKey != "" {
+		r.send = &userSend{
+			in:     runtime.TurnInput{ClientMsgID: s.ClientID, Text: s.Text, FromTeam: s.FromTeam},
+			turnID: s.TurnID, rpcKey: s.RPCKey, written: true,
+		}
+	}
 	r.closing = st.Closing
 	r.forced = st.Forced
 	for _, s := range st.Mcp {
@@ -280,7 +298,7 @@ func (r *runner) restore(st storedState) {
 	}
 	for _, m := range st.Steers {
 		if m.ID != "" && len(r.steers) < maxStoredSteers {
-			r.steers = append(r.steers, steerMsg{id: m.ID, clientID: m.ClientID, turnID: m.TurnID})
+			r.steers = append(r.steers, steerMsg{id: m.ID, clientID: m.ClientID, turnID: m.TurnID, text: m.Text, atts: m.Attachments})
 		}
 	}
 	for _, tool := range st.Tools {
@@ -516,19 +534,27 @@ type storedState struct {
 	// Profile is the active user-defined permissions profile, if any.
 	Profile string `json:"profile,omitempty"`
 	// NoSteerTurn is the active compaction turn, which takes no steer.
-	NoSteerTurn  string                    `json:"no_steer_turn,omitempty"`
-	Closing      bool                      `json:"closing,omitempty"`
-	Forced       bool                      `json:"forced,omitempty"`
-	PartialB64   string                    `json:"partial_b64,omitempty"`
-	Exited       bool                      `json:"exited,omitempty"`
-	CloseReason  string                    `json:"close_reason,omitempty"`
-	ExitCode     int                       `json:"exit_code,omitempty"`
-	ExitErr      string                    `json:"exit_err,omitempty"`
-	Interactions []storedIx                `json:"interactions,omitempty"`
-	Steers       []storedSteer             `json:"steers,omitempty"`
-	Tools        []storedTool              `json:"tools,omitempty"`
-	Tasks        []runtime.BackgroundTask  `json:"tasks,omitempty"`
-	Mcp          []runtime.McpServerStatus `json:"mcp,omitempty"`
+	NoSteerTurn string `json:"no_steer_turn,omitempty"`
+	// InterruptTurn is the turn the user interrupted.
+	InterruptTurn string `json:"interrupt_turn,omitempty"`
+	// Send is the user's turn/start written and not yet claimed.
+	Send *storedSend `json:"send,omitempty"`
+	// Settled are tools completed at turn end before Codex completed them.
+	Settled []string `json:"settled,omitempty"`
+	// Usage is token usage of turns not yet ended.
+	Usage        map[string]runtime.TurnUsage `json:"usage,omitempty"`
+	Closing      bool                         `json:"closing,omitempty"`
+	Forced       bool                         `json:"forced,omitempty"`
+	PartialB64   string                       `json:"partial_b64,omitempty"`
+	Exited       bool                         `json:"exited,omitempty"`
+	CloseReason  string                       `json:"close_reason,omitempty"`
+	ExitCode     int                          `json:"exit_code,omitempty"`
+	ExitErr      string                       `json:"exit_err,omitempty"`
+	Interactions []storedIx                   `json:"interactions,omitempty"`
+	Steers       []storedSteer                `json:"steers,omitempty"`
+	Tools        []storedTool                 `json:"tools,omitempty"`
+	Tasks        []runtime.BackgroundTask     `json:"tasks,omitempty"`
+	Mcp          []runtime.McpServerStatus    `json:"mcp,omitempty"`
 }
 
 type storedIx struct {
@@ -551,12 +577,25 @@ type storedCardText struct {
 	SummaryIsInput bool `json:"summary_is_input,omitempty"`
 }
 
-// storedSteer is a steer accepted and not yet read. Its text is not kept: it
-// went out in the QueueQueued event, and RuntimeEnv has it by ClientMsgID.
-type storedSteer struct {
-	ID       string `json:"id"`
-	ClientID string `json:"client_id,omitempty"`
+// storedSend is the user's turn/start written and not yet claimed. Its turn,
+// when it comes after Attach, is still the user's, with the ClientMsgID that
+// tells RuntimeEnv the message went out. The prompt is cut.
+type storedSend struct {
+	RPCKey   string `json:"rpc_key"`
 	TurnID   string `json:"turn_id,omitempty"`
+	ClientID string `json:"client_id,omitempty"`
+	Text     string `json:"text,omitempty"`
+	FromTeam bool   `json:"from_team,omitempty"`
+}
+
+// storedSteer is a steer accepted and not yet read. Its text (cut and marked
+// when long) and attachments are kept so a hand-back after Attach carries them.
+type storedSteer struct {
+	ID          string               `json:"id"`
+	ClientID    string               `json:"client_id,omitempty"`
+	TurnID      string               `json:"turn_id,omitempty"`
+	Text        string               `json:"text,omitempty"`
+	Attachments []runtime.Attachment `json:"attachments,omitempty"`
 }
 
 type storedTool struct {

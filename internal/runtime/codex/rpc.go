@@ -20,6 +20,11 @@ var noiseMethods = map[string]struct{}{
 	// Codex's own after-turn queue. This adapter never uses it (after-turn
 	// queueing is RuntimeEnv's), so a change is not conversation.
 	"thread/queue/changed": {},
+	// Sent after thread/revert; Rewind reports the FullRewrite itself.
+	"thread/reverted": {},
+	// active / idle / notLoaded around every turn and reload; the turn
+	// events already say it (0.172 sends it about three times a turn).
+	"thread/status/changed": {},
 }
 
 type rpcError struct {
@@ -86,11 +91,23 @@ func serverMissing(err error) bool {
 }
 
 // notSteerable reports whether app-server refused turn/start or turn/steer
-// because the active turn takes no steer (a review or a manual compaction):
-// CodexErrorInfo activeTurnNotSteerable.
+// because the active turn takes no steer (a review or a manual compaction).
+// 0.172 says so two ways: turn/steer carries CodexErrorInfo
+// activeTurnNotSteerable in data; turn/start is -32603 "failed to submit turn
+// input: ActiveTurnNotSteerable { turn_kind: Compact }" with no data.
 func notSteerable(err error) bool {
 	var e *rpcError
-	return errors.As(err, &e) && e != nil && bytes.Contains(e.Data, []byte(`"activeTurnNotSteerable"`))
+	if !errors.As(err, &e) || e == nil {
+		return false
+	}
+	return bytes.Contains(e.Data, []byte(`"activeTurnNotSteerable"`)) || strings.Contains(e.Message, "ActiveTurnNotSteerable")
+}
+
+// steerTurnOver reports whether app-server refused turn/steer because the
+// turn it named is not the running one. 0.172 (-32600): "no active turn to
+// steer", or "expected active turn id `X` but found `Y`".
+func steerTurnOver(err error) bool {
+	return serverSays(err, "no active turn to steer") || serverSays(err, "expected active turn id ")
 }
 
 // isRPCError reports whether err is app-server's own answer, not a transport

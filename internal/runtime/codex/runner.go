@@ -20,6 +20,7 @@ type pendingCall struct {
 	ch     chan rpcResult
 	method string
 	steer  *steerMsg // turn/steer only
+	send   *userSend // turn/start only
 }
 
 type rpcResult struct {
@@ -49,14 +50,28 @@ type steerMsg struct {
 	turnID   string
 	text     string
 	atts     []runtime.Attachment
+	// seen: its user message arrived while the turn/steer result was still
+	// on its way (both come on one stdout, from different tasks in Codex).
+	seen bool
 }
 
 // userSend is the Send(WhenNowIfIdle) whose turn/start is in flight. It is
 // claimed (turned into the user's TurnStarted) by whichever comes first in the
 // read loop: the turn/start result, or turn/started for its turn.
+//
+// Once written it is in the checkpoint (rpcKey and the input's identity), so a
+// turn it starts after a daemon restart is still the user's, and it stays
+// registered when Send's ctx ends first: the request is out, its turn comes.
 type userSend struct {
-	in     runtime.TurnInput
-	turnID string // the result's turn id, set when another turn was still running
+	in      runtime.TurnInput
+	turnID  string // the result's turn id, set when another turn was still running
+	rpcKey  string // the turn/start request id
+	written bool
+	// seen: its user message arrived before the result (merged turns only).
+	seen bool
+	// steer: Codex put the message into a turn already announced (turn/start
+	// on a running turn is merged into it), so it is reported as a steer.
+	steer *steerMsg
 }
 
 type runner struct {
@@ -101,10 +116,11 @@ type runner struct {
 	pending        map[string]pendingCall
 	openIxs        map[string]*openIx
 	openTools      map[string]string
-	settledTools   map[string]struct{} // settled at turn end or exit, before Codex completed them
+	settledTools   []string // settled at turn end or exit, before Codex completed them; oldest first
 	fileNotes      map[string]string
 	steers         []steerMsg // accepted, not yet read; oldest first
 	noSteerTurn    string     // the active turn is a compaction: Codex takes no steer
+	interruptTurn  string     // the turn the user interrupted: its unread steers are cancelled
 	turnUsage      map[string]*runtime.TurnUsage
 	turnDone       map[string]struct{}
 	bgTasks        map[string]runtime.BackgroundTask
@@ -149,7 +165,6 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		pending:        map[string]pendingCall{},
 		openIxs:        map[string]*openIx{},
 		openTools:      map[string]string{},
-		settledTools:   map[string]struct{}{},
 		fileNotes:      map[string]string{},
 		turnUsage:      map[string]*runtime.TurnUsage{},
 		turnDone:       map[string]struct{}{},
@@ -196,7 +211,8 @@ const (
 	// daemon restart. The live card is never cut; a stored one that is says so.
 	maxStoredText   = 4 << 10
 	maxStoredSteers = 32
-	maxSettledTools = 256
+	maxSettledTools = 64
+	maxStoredUsage  = 8
 	maxStoredMcp    = 32
 	maxStoredIxs    = 64
 )
@@ -301,6 +317,8 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 		Granular:       r.granular,
 		Profile:        r.profile,
 		NoSteerTurn:    r.noSteerTurn,
+		InterruptTurn:  r.interruptTurn,
+		Settled:        append([]string(nil), r.settledTools...),
 		Closing:        r.closing,
 		Forced:         r.forced,
 		PartialB64:     base64.StdEncoding.EncodeToString(r.partial),
@@ -328,9 +346,31 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 			break
 		}
 	}
+	if s := r.send; s != nil && s.written {
+		// The prompt is kept cut: what Attach needs is who sent it.
+		st.Send = &storedSend{
+			RPCKey: s.rpcKey, TurnID: s.turnID, ClientID: s.in.ClientMsgID,
+			Text: cutText(s.in.Text, maxStoredText), FromTeam: s.in.FromTeam,
+		}
+	}
+	for id, u := range r.turnUsage {
+		if u == nil {
+			continue
+		}
+		if st.Usage == nil {
+			st.Usage = map[string]runtime.TurnUsage{}
+		}
+		st.Usage[id] = *u
+		if len(st.Usage) >= maxStoredUsage {
+			break
+		}
+	}
 	// A steer's text went out in its QueueEvent; RuntimeEnv keeps it by ClientMsgID.
 	for _, m := range r.steers {
-		st.Steers = append(st.Steers, storedSteer{ID: m.id, ClientID: m.clientID, TurnID: m.turnID})
+		st.Steers = append(st.Steers, storedSteer{
+			ID: m.id, ClientID: m.clientID, TurnID: m.turnID,
+			Text: cutText(m.text, maxStoredText), Attachments: m.atts,
+		})
 		if len(st.Steers) >= maxStoredSteers {
 			break
 		}
@@ -475,22 +515,28 @@ func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 	switch in.EffectiveWhen() {
 	case runtime.WhenNowIfIdle:
 		r.mu.Lock()
-		if r.activeTurn != "" || r.send != nil {
+		// A requested compaction is about to run, and Codex refuses a turn/start
+		// during it (ActiveTurnNotSteerable): busy, nothing written.
+		if r.activeTurn != "" || r.send != nil || r.expectCompact {
 			r.mu.Unlock()
 			return nil, runtime.ErrTurnBusy
 		}
 		s := &userSend{in: in}
 		r.send = s
 		r.mu.Unlock()
-		res, err := r.startTurn(ctx, in)
+		res, err := r.startTurn(ctx, in, s)
 		if err != nil {
 			r.mu.Lock()
-			// Not claimed: nothing announced this turn, so nothing ends it.
-			// If the request did land, its turn/started reads as the agent's own turn.
-			if r.send == s {
+			// Not written: nothing announced this turn, so nothing ends it. A
+			// request that went out stays registered (its turn is the user's);
+			// Codex's own refusal unregisters it (deliver).
+			if r.send == s && !s.written {
 				r.send = nil
 			}
 			r.mu.Unlock()
+			if notSteerable(err) {
+				return nil, fmt.Errorf("%w: %v", runtime.ErrTurnBusy, err)
+			}
 		}
 		return res, err
 	case runtime.WhenSteer:
@@ -508,7 +554,7 @@ func (r *runner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.SendR
 // startTurn writes turn/start for the in-flight r.send. The read loop claims
 // the turn when the result (or turn/started) arrives, before the result is
 // handed back here, so the runner is busy by the time Send returns.
-func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
+func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput, s *userSend) (*runtime.SendResult, error) {
 	threadID := r.Ref().NativeID
 	if threadID == "" {
 		return nil, runtime.ErrSessionClosed
@@ -548,7 +594,7 @@ func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.
 		r.clientByText[in.Text] = in.ClientMsgID
 	}
 	r.mu.Unlock()
-	raw, err := r.call(ctx, "turn/start", params)
+	raw, err := r.callWith(ctx, "turn/start", params, nil, s)
 	if err != nil {
 		if clientText != "" {
 			r.mu.Lock()
@@ -568,7 +614,12 @@ func (r *runner) startTurn(ctx context.Context, in runtime.TurnInput) (*runtime.
 		r.questionsLive = true
 		r.caps.Questions = true
 	}
+	merged := s.steer
 	r.mu.Unlock()
+	if merged != nil {
+		// Codex put it into a turn already running: it went in as a steer.
+		return &runtime.SendResult{MessageID: merged.id, Disposition: runtime.DispositionSteered}, nil
+	}
 	return &runtime.SendResult{MessageID: turnIDOf(raw), Disposition: runtime.DispositionStarted}, nil
 }
 
@@ -605,6 +656,10 @@ func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.Send
 		return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 	case noSteer:
 		return nil, fmt.Errorf("%w: codex takes no steer during compaction", runtime.ErrTurnBusy)
+	case r.steersFull(turnID):
+		// Every accepted steer is tracked to Completed, Discarded or Cancelled;
+		// one more than the table holds is refused, not evicted.
+		return nil, fmt.Errorf("%w: %d steers wait in this turn", runtime.ErrTurnBusy, maxStoredSteers)
 	}
 	input, err := r.userInput(ctx, in)
 	if err != nil {
@@ -627,7 +682,7 @@ func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.Send
 	// The read loop takes the steer in when the result arrives, in order
 	// with the turn's own frames (acceptSteerLocked).
 	m := &steerMsg{id: id, clientID: in.ClientMsgID, turnID: turnID, text: in.Text, atts: in.Attachments}
-	if _, err := r.callSteer(ctx, "turn/steer", params, m); err != nil {
+	if _, err := r.callWith(ctx, "turn/steer", params, m, nil); err != nil {
 		r.mu.Lock()
 		if r.clientByText[in.Text] == id {
 			delete(r.clientByText, in.Text)
@@ -637,8 +692,10 @@ func (r *runner) steer(ctx context.Context, in runtime.TurnInput) (*runtime.Send
 		if notSteerable(err) {
 			return nil, fmt.Errorf("%w: %v", runtime.ErrTurnBusy, err)
 		}
-		if gone && isRPCError(err) {
-			// Codex refused it for a turn that has just ended.
+		// Codex refused it because that turn is over ("no active turn to
+		// steer", "expected active turn id ... but found ..."). Its answer may
+		// come before the turn's turn/completed is read.
+		if steerTurnOver(err) || (gone && isRPCError(err)) {
 			return &runtime.SendResult{Disposition: runtime.DispositionNotThisTurn}, nil
 		}
 		return nil, err
@@ -657,11 +714,26 @@ func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	if turnID == "" {
 		return nil, runtime.ErrNoActiveTurn
 	}
+	// The user stops this turn: its unread steers are cancelled, not handed
+	// back to be sent again (onTurnCompleted).
+	r.mu.Lock()
+	prev := r.interruptTurn
+	r.interruptTurn = turnID
+	r.mu.Unlock()
 	r.cancelOpen(ctx, turnID)
-	if _, err := r.call(ctx, "turn/interrupt", map[string]any{
+	if _, written, err := r.callOut(ctx, "turn/interrupt", map[string]any{
 		"threadId": threadID,
 		"turnId":   turnID,
-	}); err != nil {
+	}, nil, nil); err != nil {
+		// Out and not refused (the caller's ctx ended first), it may still
+		// stop the turn: the mark stays. Unwritten or refused, it is undone.
+		if !written || isRPCError(err) {
+			r.mu.Lock()
+			if r.interruptTurn == turnID && r.activeTurn == turnID {
+				r.interruptTurn = prev
+			}
+			r.mu.Unlock()
+		}
 		return nil, err
 	}
 	if !r.waitTurnEnd(ctx, turnID) {
@@ -1070,7 +1142,12 @@ func (r *runner) Compact(ctx context.Context, _ string) error {
 	if err != nil {
 		r.mu.Lock()
 		r.expectCompact = false
+		// Send was busy for a compaction that will not run.
+		idle := r.idleEventLocked()
 		r.mu.Unlock()
+		if idle != nil {
+			r.emit(*idle)
+		}
 	}
 	return err
 }
@@ -1086,19 +1163,32 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	if turnID == "" {
 		return nil, runtime.ErrNotFound
 	}
-	if _, err := r.call(ctx, "thread/revert", map[string]any{
+	// 0.172 ends a running turn (interrupted) before it reverts. The user
+	// asked for that: the turn's unread steers are cancelled, as on Interrupt.
+	r.mu.Lock()
+	running, prev := r.activeTurn, r.interruptTurn
+	if running != "" {
+		r.interruptTurn = running
+	}
+	r.mu.Unlock()
+	if _, written, err := r.callOut(ctx, "thread/revert", map[string]any{
 		"threadId":     r.Ref().NativeID,
 		"beforeTurnId": turnID,
-	}); err != nil {
+	}, nil, nil); err != nil {
+		if running != "" && (!written || isRPCError(err)) {
+			r.mu.Lock()
+			if r.interruptTurn == running && r.activeTurn == running {
+				r.interruptTurn = prev
+			}
+			r.mu.Unlock()
+		}
 		if serverMissing(err) {
 			return nil, fmt.Errorf("%w: %v", runtime.ErrNotFound, err)
 		}
 		return nil, err
 	}
+	// No replay here: RuntimeEnv reloads the rewritten thread with ReadHistory.
 	r.emit(runtime.HistoryRewrittenEvent{EventMeta: r.meta(""), FullRewrite: true})
-	if err := r.replayTurns(ctx); err != nil {
-		return nil, err
-	}
 	return &runtime.RewindResult{Rewritten: true}, nil
 }
 
@@ -1111,45 +1201,6 @@ func (r *runner) resolveTurn(at runtime.TurnRef) string {
 		return at.Anchor
 	}
 	return at.TurnID
-}
-
-func (r *runner) replayTurns(ctx context.Context) error {
-	var cursor string
-	for page := 0; page < maxListPages; page++ {
-		params := map[string]any{
-			"threadId":      r.Ref().NativeID,
-			"itemsView":     "full",
-			"sortDirection": "asc",
-			"limit":         50,
-		}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		raw, err := r.call(ctx, "thread/turns/list", params)
-		if err != nil {
-			return err
-		}
-		var body struct {
-			Data []struct {
-				ID    string            `json:"id"`
-				Items []json.RawMessage `json:"items"`
-			} `json:"data"`
-			NextCursor *string `json:"nextCursor"`
-		}
-		if err := json.Unmarshal(raw, &body); err != nil {
-			return err
-		}
-		for _, turn := range body.Data {
-			for _, ev := range historyEvents(turn.ID, turn.Items, r.host.Now()) {
-				r.emit(ev)
-			}
-		}
-		if body.NextCursor == nil || *body.NextCursor == "" {
-			return nil
-		}
-		cursor = *body.NextCursor
-	}
-	return nil
 }
 
 // applyCollabLocked stores an explicit plan or default mode. Empty is rejected

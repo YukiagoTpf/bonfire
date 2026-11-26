@@ -172,15 +172,20 @@ func TestFix3SendBusyWhileStartInFlight(t *testing.T) {
 // A compaction turn and another agent turn start while the user's turn/start
 // is in flight. Only the turn the result names is the user's.
 func TestFix3ClaimNeedsResultIDAndCompaction(t *testing.T) {
+	// Compaction is asked for while the user's turn/start is in flight (a
+	// Send during a requested compaction is refused before writing).
 	ctx := context.Background()
 	_, r, _, transport := openScript(t, ctx, nil)
+	startLine := make(chan []byte, 1)
 	transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
 		switch methodOf(p) {
+		case "turn/start":
+			startLine <- append([]byte(nil), p...)
 		case "thread/compact/start":
 			tr.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"result":{}}`)
-		case "turn/start":
+			start := <-startLine
 			tr.PushStdoutLine(f3started("turn-c"))
-			tr.PushStdoutLine(f3result(p, "turn-u"))
+			tr.PushStdoutLine(f3result(start, "turn-u"))
 			tr.PushStdoutLine(f3done("turn-c", "completed"))
 			tr.PushStdoutLine(f3started("turn-z"))
 			tr.PushStdoutLine(f3done("turn-z", "completed"))
@@ -188,10 +193,18 @@ func TestFix3ClaimNeedsResultIDAndCompaction(t *testing.T) {
 			tr.PushStdoutLine(f3done("turn-u", "completed"))
 		}
 	})
+	sent := make(chan error, 1)
+	go func() {
+		_, err := r.Send(ctx, runtime.TurnInput{Text: "go", ClientMsgID: "c1"})
+		sent <- err
+	}()
+	for len(startLine) == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
 	if err := r.Compact(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go", ClientMsgID: "c1"}); err != nil {
+	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
 	var evs []runtime.Event
@@ -276,28 +289,52 @@ func TestFix3LateResultAndRepeatedCompletion(t *testing.T) {
 
 // A compaction turn starts and ends before the turn/start result names the
 // same turn. The finished turn is not opened again for the user's Send.
+// The result names a turn already announced as not the user's, here a
+// compaction that has ended: Codex merged the turn/start into that turn (a
+// turn/start on a running turn is, in 0.172). The message went in as a steer:
+// Send says so, and its QueueEvents carry the ClientMsgID, so RuntimeEnv knows
+// it was sent. Nothing reopens the turn.
 func TestFix3ResultForFinishedTurnDoesNotReopen(t *testing.T) {
 	ctx := context.Background()
 	_, r, _, transport := openScript(t, ctx, nil)
+	startLine := make(chan []byte, 1)
 	transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
 		switch methodOf(p) {
+		case "turn/start":
+			startLine <- append([]byte(nil), p...)
 		case "thread/compact/start":
 			tr.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"result":{}}`)
-		case "turn/start":
+			start := <-startLine
 			tr.PushStdoutLine(f3started("turn-1"))
 			tr.PushStdoutLine(f3done("turn-1", "completed"))
-			tr.PushStdoutLine(f3result(p, "turn-1"))
+			tr.PushStdoutLine(f3result(start, "turn-1"))
 		}
 	})
+	type sendRes struct {
+		res *runtime.SendResult
+		err error
+	}
+	sent := make(chan sendRes, 1)
+	go func() {
+		res, err := r.Send(ctx, runtime.TurnInput{Text: "go", ClientMsgID: "c1"})
+		sent <- sendRes{res, err}
+	}()
+	for len(startLine) == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
 	if err := r.Compact(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
-		t.Fatal(err)
+	got := <-sent
+	if got.err != nil || got.res.Disposition != runtime.DispositionSteered || got.res.MessageID != "c1" {
+		t.Fatalf("send = %+v, %v", got.res, got.err)
 	}
 	evs := collectFor(t, r, 150*time.Millisecond)
 	if starts, ends := countTurns(evs); starts != 1 || ends != 1 {
 		t.Fatalf("starts=%d ends=%d (%s)", starts, ends, eventBrief(evs))
+	}
+	if states := v4queueStates(evs, "c1"); !slices.Equal(states, []runtime.QueueState{runtime.QueueQueued, runtime.QueueDiscarded}) {
+		t.Fatalf("merged message states = %v (%s)", states, eventBrief(evs))
 	}
 	if ok, why := r.CanIdleRelease(); !ok || r.State().ActiveTurnID != "" {
 		t.Fatalf("finished turn reopened: active=%q idle=%v %s", r.State().ActiveTurnID, ok, why)
@@ -940,8 +977,9 @@ func TestFix3ForkChildEventsHidden(t *testing.T) {
 	if _, err := r.Fork(ctx, runtime.TurnRef{}); err != nil {
 		t.Fatal(err)
 	}
-	transport.PushStdoutLine(`{"method":"thread/status/changed","params":{"threadId":"thr-fork","status":{"type":"idle"}}}`)
-	transport.PushStdoutLine(`{"method":"thread/status/changed","params":{"threadId":"thr-agent","status":{"type":"active"}}}`)
+	// thread/status/changed is noise anyway; an unknown notification is not.
+	transport.PushStdoutLine(`{"method":"codex/test/unknown","params":{"threadId":"thr-fork","x":1}}`)
+	transport.PushStdoutLine(`{"method":"codex/test/unknown","params":{"threadId":"thr-agent","x":2}}`)
 	var visible, hidden []string
 	for _, ev := range collectFor(t, r, 150*time.Millisecond) {
 		if raw, ok := ev.(runtime.RawEvent); ok {

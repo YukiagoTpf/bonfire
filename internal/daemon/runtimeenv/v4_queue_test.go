@@ -1273,4 +1273,17 @@ func TestV4OnlyOwnSteersAreRequeued(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("%d hand-back notices, want 1", n)
 	}
+	// Once it went out as a turn, a late duplicate does not queue it again.
+	r.turnEnd("t0")
+	r.waitUntil("S sent as a turn", func() bool { return len(r.sendsOf(id)) == 2 })
+	r.turnStart("t1", id, "S")
+	r.turnEnd("t1")
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: id, State: string(runtime.QueueDiscarded), Text: "S"})
+	time.Sleep(200 * time.Millisecond)
+	if es := r.queueFile(); es != nil {
+		t.Fatalf("a steer handed back twice was queued again: %v", es)
+	}
+	if n := len(r.sendsOf(id)); n != 2 {
+		t.Fatalf("sent %d times", n)
+	}
 }

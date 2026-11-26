@@ -66,12 +66,17 @@ func newV4RigClock(t *testing.T, kind runtime.Kind, clock *fakeClock, mutate fun
 	return r
 }
 
+// v4PersistEvery, when set, is the rig's checkpoint save interval: an
+// hour leaves only the urgent saves (urgentPersist).
+var v4PersistEvery time.Duration
+
 func (r *v4Rig) startEnv() {
 	r.t.Helper()
 	cfg := runtimeenv.Config{HomeDir: r.tmp, StateDir: r.stateDir, Holders: r.holders, Adapters: []runtime.Adapter{r.ad}}
 	if r.clock != nil {
 		cfg.Now = r.clock.Now
 	}
+	cfg.PersistInterval = v4PersistEvery
 	env, err := runtimeenv.New(cfg)
 	if err != nil {
 		r.t.Fatal(err)

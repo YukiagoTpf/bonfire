@@ -5,6 +5,7 @@ package runtimeenv_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,5 +174,89 @@ func TestR8FixCancelledDuringAFailedSteerSend(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if n := len(r.sendsOf("qa")); n != 0 {
 		t.Fatalf("a cancelled steer was sent again (%d)", n)
+	}
+}
+
+// savedLastSeq is the checkpoint position in the session record on disk.
+func (r *v4Rig) savedLastSeq() float64 {
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var rec struct {
+			State struct {
+				LastSeq float64 `json:"last_seq"`
+			} `json:"state"`
+		}
+		if json.Unmarshal(b, &rec) == nil && rec.State.LastSeq > 0 {
+			return rec.State.LastSeq
+		}
+	}
+	return 0
+}
+
+// After the drain's Send the next checkpoint is saved at once, not at the
+// next interval (urgentPersist): what follows the send is on disk.
+func TestR8FixDrainSendSavesTheNextCheckpoint(t *testing.T) {
+	v4PersistEvery = time.Hour
+	defer func() { v4PersistEvery = 0 }()
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t0")
+	r.waitUntil("A sent", func() bool { return len(r.sendsOf("qa")) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	before := r.savedLastSeq()
+	pushWire(r.h.tr, wireMsg{Type: "message", Role: "assistant", Text: "on it"})
+	r.waitUntil("checkpoint after the send saved", func() bool { return r.savedLastSeq() > before })
+}
+
+// A steer whose Send failed is forgotten in the record with the next
+// checkpoint, not only at the next interval.
+func TestR8FixFailedSteerForgottenSoon(t *testing.T) {
+	v4PersistEvery = time.Hour
+	defer func() { v4PersistEvery = 0 }()
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.When == runtime.WhenSteer {
+				return nil, errors.New("write failed"), true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	_, _ = r.send("S", "steer", "qs")
+	pushWire(r.h.tr, wireMsg{Type: "message", Role: "assistant", Text: "busy"})
+	r.waitUntil("forgotten in the record", func() bool { return !slices.Contains(r.savedSentSteers(), "qs") })
+}
+
+// A record with more steers than the bound (written by another build) is
+// cut to the bound when loaded.
+func TestR8FixLoadedSteersBounded(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.env.Shutdown(r.ctx)
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var m map[string]any
+		if json.Unmarshal(b, &m) != nil || m["session_key"] == nil {
+			continue
+		}
+		steers := map[string]any{}
+		for i := range 300 {
+			steers[fmt.Sprintf("s%03d", i)] = map[string]any{"at": time.Unix(int64(1000+i), 0), "text": "x"}
+		}
+		m["steers_sent"] = steers
+		b, _ = json.Marshal(m)
+		_ = os.WriteFile(p, b, 0o600)
+	}
+	r.startEnv()
+	// Any save writes what was loaded.
+	if _, err := r.send("S", "steer", "qnew"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.savedSentSteers()); n > 256 {
+		t.Fatalf("%d steers kept after loading", n)
 	}
 }

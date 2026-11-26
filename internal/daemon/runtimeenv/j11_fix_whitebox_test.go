@@ -18,13 +18,16 @@ import (
 func TestJ11FixHeadAfterOneTurn(t *testing.T) {
 	one := 1
 	for _, c := range []struct {
-		name string
-		last string
-		want int
-	}{{"same turn", "t1", headNotTaken}, {"another turn", "t0", headTaken}} {
+		name, last, prompt string
+		want               int
+	}{
+		{"same turn", "t1", "A", headNotTaken},
+		{"another turn", "t0", "A", headTaken},
+		{"another turn, other words", "t0", "B", headUnsure},
+	} {
 		s := &rtSession{
 			queue: []queuedMsg{{ClientMsgID: "qa", Text: "A", State: queueStateSending, TurnsAtSend: &one, LastTurnAtSend: c.last}},
-			turns: []recordedTurn{makeRecordedTurn("t1", "t1", "A")},
+			turns: []recordedTurn{makeRecordedTurn("t1", "t1", c.prompt)},
 		}
 		if _, v := headVerdictLocked(s); v != c.want {
 			t.Fatalf("%s: verdict %d, want %d", c.name, v, c.want)

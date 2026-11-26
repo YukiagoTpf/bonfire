@@ -519,3 +519,46 @@ func TestFix4SendBusyWhileCompactionPending(t *testing.T) {
 		t.Fatalf("wrote %v", tr.WriteLines())
 	}
 }
+
+// What made Send busy goes away without a TurnEnded (a refused turn/start, a
+// failed compaction): SessionMetaEvent{Idle: true} tells RuntimeEnv to drain.
+func TestFix4IdleWithoutTurnEnd(t *testing.T) {
+	ctx := context.Background()
+	isIdle := func(ev runtime.Event) bool {
+		m, ok := ev.(runtime.SessionMetaEvent)
+		return ok && m.Idle != nil && *m.Idle
+	}
+	_, r, tr, _ := openScript(t, ctx, nil)
+	tr.SetOnWrite(func(p []byte, x *runtimetest.ReplayTransport) {
+		switch methodOf(p) {
+		case "turn/start":
+			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"error":{"code":-32603,"message":"failed to submit turn input: ActiveTurnNotSteerable { turn_kind: Review }"}}`)
+		case "thread/compact/start":
+			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"error":{"code":-32600,"message":"nothing to compact"}}`)
+		}
+	})
+	collectFor(t, r, 30*time.Millisecond)
+	_, _ = r.Send(ctx, runtime.TurnInput{Text: "go"})
+	if !slices.ContainsFunc(collectFor(t, r, 50*time.Millisecond), isIdle) {
+		t.Fatal("no Idle after a refused turn/start")
+	}
+	_ = r.Compact(ctx, "")
+	if !slices.ContainsFunc(collectFor(t, r, 50*time.Millisecond), isIdle) {
+		t.Fatal("no Idle after a failed compaction")
+	}
+}
+
+// A compaction refused while a turn runs: the session is not idle.
+func TestFix4NoIdleWhileTurnRuns(t *testing.T) {
+	r, _ := v4busy(t, func(p []byte, x *runtimetest.ReplayTransport) {
+		if methodOf(p) == "thread/compact/start" {
+			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"error":{"code":-32600,"message":"busy"}}`)
+		}
+	})
+	_ = r.Compact(context.Background(), "")
+	for _, ev := range collectFor(t, r, 50*time.Millisecond) {
+		if m, ok := ev.(runtime.SessionMetaEvent); ok && m.Idle != nil {
+			t.Fatalf("Idle while a turn runs: %+v", m)
+		}
+	}
+}

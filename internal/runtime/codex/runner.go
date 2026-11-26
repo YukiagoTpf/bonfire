@@ -1135,7 +1135,12 @@ func (r *runner) Compact(ctx context.Context, _ string) error {
 	if err != nil {
 		r.mu.Lock()
 		r.expectCompact = false
+		// Send was busy for a compaction that will not run.
+		idle := r.idleEventLocked()
 		r.mu.Unlock()
+		if idle != nil {
+			r.emit(*idle)
+		}
 	}
 	return err
 }

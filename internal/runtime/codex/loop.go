@@ -294,8 +294,12 @@ func (r *runner) deliver(msg rpcMessage) {
 		if msg.Error == nil {
 			start, steerEvs = r.claimResultLocked(p.send, turnIDOf(msg.Result))
 		} else if r.send == p.send {
-			// Codex refused it: no turn will come of it.
+			// Codex refused it: no turn will come of it. A drain Send that
+			// met ErrTurnBusy meanwhile waits for no TurnEnded.
 			r.send = nil
+			if idle := r.idleEventLocked(); idle != nil {
+				steerEvs = append(steerEvs, *idle)
+			}
 		}
 	}
 	if p.steer != nil && msg.Error == nil {
@@ -389,6 +393,17 @@ func (r *runner) steerEvent(m steerMsg, state runtime.QueueState) runtime.QueueE
 		Text:        m.text,
 		Attachments: m.atts,
 	}
+}
+
+// idleEventLocked is SessionMetaEvent{Idle: true} when nothing runs or is
+// about to: no turn, no turn/start out, no compaction asked for. It is sent
+// when what made Send busy goes away without a TurnEnded. Caller holds r.mu.
+func (r *runner) idleEventLocked() *runtime.SessionMetaEvent {
+	if r.activeTurn != "" || r.send != nil || r.expectCompact || r.exited {
+		return nil
+	}
+	idle := true
+	return &runtime.SessionMetaEvent{EventMeta: r.meta(""), Idle: &idle}
 }
 
 // takeSteersLocked removes the steers waiting in turn turnID ("" is every

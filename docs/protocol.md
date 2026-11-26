@@ -943,7 +943,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | `form` | `FormDecision{action, content_json}`：`action` 为 `accept`/`decline`/`cancel`，`accept` 时 `content_json` 为表单字段值的 JSON 对象 |
 | `hand_back` | 交回电脑上的终端处理（`via == runtime` 的无界面交互不支持，回 `unsupported`） |
 
-`resolution.cancel`（无界面运行时用，和上面几种并列，可以单独发）：用户关掉卡片、不回答。
+`resolution.cancel`（无界面运行时用，和上面几种并列，可以单独发）：用户关掉卡片、不回答。哪类卡片能关掉由适配器决定，daemon 按适配器的答复回：
 
 - 提问、对话框：daemon 交给 agent 自己的取消。
 - agent 没有取消：回 `unsupported`「这个 agent 不能直接关掉提问，请选一个回答」。

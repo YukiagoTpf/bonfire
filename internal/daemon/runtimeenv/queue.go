@@ -541,6 +541,10 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			}
 		}
 		switch {
+		case back == runtime.QueueCancelled:
+			// The user cancelled it during the send: gone, not failed.
+			e.reportSessions(ctx)
+			return
 		case err == nil && handedBack(back):
 			// Taken into a running turn and handed back during the send: it
 			// stays, waiting at the head.
@@ -808,6 +812,9 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	}
 	res, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments}, q)
 	switch {
+	case back == runtime.QueueCancelled:
+		e.reportSessions(ctx) // cancelled by the user during the send
+		return nil
 	case err == nil && handedBack(back):
 		_ = e.setQueueState(s, id, queueStateQueued, "")
 		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
@@ -886,7 +893,7 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 	back := s.steerHandedBack
 	s.steerInFlight, s.steerHandedBack = "", ""
 	out, took := queuedMsg{}, false
-	if err == nil && !handedBack(back) {
+	if (err == nil && !handedBack(back)) || back == runtime.QueueCancelled {
 		out, took = takeQueuedLocked(s, id)
 	}
 	e.mu.Unlock()
@@ -894,8 +901,9 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 		e.finishDequeue(ctx, s, out)
 	}
 	switch {
-	case err == nil && back == runtime.QueueCancelled:
-		// The user cancelled it meanwhile; the notice went already.
+	case back == runtime.QueueCancelled:
+		// The user cancelled it meanwhile (the notice went already), even
+		// if the send then failed: it is not sent again.
 		e.reportSessions(ctx)
 		return true, nil
 	case err == nil && back != "":
@@ -946,7 +954,7 @@ func (e *Env) sendQueuedEntry(ctx context.Context, s *rtSession, runner runtime.
 	back = s.steerHandedBack
 	s.steerInFlight, s.steerHandedBack = "", ""
 	taken, took := queuedMsg{}, false
-	if err == nil && !handedBack(back) {
+	if (err == nil && !handedBack(back)) || back == runtime.QueueCancelled {
 		taken, took = takeQueuedLocked(s, in.ClientMsgID)
 	}
 	e.mu.Unlock()

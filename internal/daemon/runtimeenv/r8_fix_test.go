@@ -4,6 +4,7 @@ package runtimeenv_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -144,5 +145,33 @@ func TestR8FixSendingSavesTheSentText(t *testing.T) {
 	r.waitUntil("drain tried", func() bool { return seen.Load() != nil })
 	if got := seen.Load().(string); got != "GUIDE\n\n---\n\nA" {
 		t.Fatalf("sent_text %q", got)
+	}
+}
+
+// Send now as a steer: the user cancels it (Cancelled) while the Send is
+// under way, and the Send then fails. It is gone, not put back.
+func TestR8FixCancelledDuringAFailedSteerSend(t *testing.T) {
+	var r *v4Rig
+	r = newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.When == runtime.WhenSteer && in.ClientMsgID == "qa" {
+				pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qa", State: string(runtime.QueueCancelled), Text: "A"})
+				time.Sleep(150 * time.Millisecond)
+				return nil, errors.New("write failed"), true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW, MessageId: "qa"}); err != nil {
+		t.Fatalf("a send the user cancelled reported its failure: %v", err)
+	}
+	r.waitUntil("queue empty", func() bool { return r.queueFile() == nil })
+	r.turnEnd("t0")
+	time.Sleep(200 * time.Millisecond)
+	if n := len(r.sendsOf("qa")); n != 0 {
+		t.Fatalf("a cancelled steer was sent again (%d)", n)
 	}
 }

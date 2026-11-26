@@ -117,3 +117,40 @@ func TestJ9FixHeadAfterAReloadIsNotResentBlindly(t *testing.T) {
 		})
 	}
 }
+
+// A steer from the queue handed back during its Send is forgotten as a
+// sent steer (it stays in the queue file): a replayed hand-back after it
+// went again does not queue it a second time.
+func TestJ9FixInFlightHandBackForgetsTheID(t *testing.T) {
+	var r *v4Rig
+	r = newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.When == runtime.WhenSteer && in.ClientMsgID == "qa" {
+				pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qa", State: string(runtime.QueueDiscarded), Text: "A"})
+				time.Sleep(150 * time.Millisecond)
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW, MessageId: "qa"}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitNotice(runtimeenv.UserTextsForTest()["queue_steer_dropped"])
+	if q := r.queueFile(); len(q) != 1 || q[0]["text"] != "A" {
+		t.Fatalf("queue %v", q)
+	}
+	if slices.Contains(r.savedSentSteers(), "qa") {
+		t.Fatal("a steer handed back during its send is still a sent steer")
+	}
+	r.turnEnd("t0")
+	r.waitUntil("A sent as a turn", func() bool { return len(r.sendsOf("qa")) == 2 })
+	r.turnStart("t1", "qa", "A")
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qa", State: string(runtime.QueueDiscarded), Text: "A"})
+	time.Sleep(200 * time.Millisecond)
+	if q := r.queueFile(); len(q) != 0 {
+		t.Fatalf("a replayed hand-back queued it again: %v", q)
+	}
+}

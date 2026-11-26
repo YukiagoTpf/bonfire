@@ -131,7 +131,7 @@ func (e *Env) catchUpNativeHistory(ctx context.Context, s *rtSession) {
 	if batch == nil {
 		return
 	}
-	if !complete && (batch.Reset || batch.UnstableAnchors) {
+	if !complete && batch.Reset {
 		// A whole transcript cut short would replace the conversation with
 		// part of it: keep what is shown; the next wake reads again.
 		e.log.Warn("transcript catch-up cut short; not reloading", "session", s.id)

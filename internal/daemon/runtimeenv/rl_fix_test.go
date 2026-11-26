@@ -196,3 +196,101 @@ func TestRLReloadBoundedAndEndedByInterrupt(t *testing.T) {
 		})
 	}
 }
+
+// The same for an adapter that starts over (Reset) on catch-up.
+func TestRLCatchUpResetCutShortKeepsTheConversation(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	ad := newFakeAdapter(runtime.KindClaude)
+	var continued atomic.Bool
+	ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+		all := append(historyTurn("h:u1", "u1", "q1", "a1"), historyTurn("h:u2", "u2", "q2", "a2")...)
+		switch {
+		case !continued.Load() && cursor == "":
+			return &runtime.HistoryBatch{HistoryID: "h", Cursor: "c2", Events: all}, nil
+		case !continued.Load():
+			return &runtime.HistoryBatch{HistoryID: "h", Cursor: "c2"}, nil
+		case cursor == "c2":
+			return &runtime.HistoryBatch{HistoryID: "h", Cursor: "p2", Reset: true, Events: all[:3]}, nil
+		}
+		return nil, errors.New("read failed")
+	}
+	env, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: filepath.Join(tmp, "runtime"), Holders: newFakeHolderManager(), Adapters: []runtime.Adapter{ad}})
+	_ = env.Start(ctx)
+	defer env.Shutdown(ctx)
+	up := newRecordingUplink()
+	_ = env.Attach(ctx, up, nil)
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		EnvId: "runtime", Cwd: tmp, Launcher: "claude", ResumeAgentSessionId: "claude:imp-3"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := &pb.SessionRef{EnvId: "runtime", SessionId: rep.GetSessionSummary().GetRef().GetSessionId()}
+	up.waitFor(t, "imported", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, ref.GetSessionId(), false), []string{"q1", "q2"})
+	})
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}}}); err != nil {
+		t.Fatal(err)
+	}
+	continued.Store(true)
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "back"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range up.snapshot() {
+		if ev.GetItemsReport().GetRewritten() {
+			t.Fatal("a cut-short start-over replaced the conversation")
+		}
+	}
+}
+
+// An idle release whose read to the end is cut short leaves the position
+// stale: the next wake does not catch up from the page reached (the rest
+// was reported live and would come again).
+func TestRLSyncCutShortLeavesThePositionStale(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	ad := newFakeAdapter(runtime.KindClaude)
+	var released atomic.Bool
+	ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+		switch {
+		case cursor == "":
+			return &runtime.HistoryBatch{HistoryID: "h", Cursor: "c1", Events: historyTurn("h:u1", "u1", "q1", "a1")}, nil
+		case cursor == "c1" && !released.Load():
+			return &runtime.HistoryBatch{HistoryID: "h", Cursor: "c1"}, nil
+		case cursor == "c1":
+			// The live turns, then a page that cannot be read.
+			return &runtime.HistoryBatch{HistoryID: "h", Cursor: "c2", Events: historyTurn("h:u2", "u2", "live", "x")}, nil
+		}
+		return nil, errors.New("read failed")
+	}
+	env, _ := runtimeenv.New(runtimeenv.Config{HomeDir: tmp, StateDir: filepath.Join(tmp, "runtime"), Holders: newFakeHolderManager(), Adapters: []runtime.Adapter{ad}})
+	_ = env.Start(ctx)
+	defer env.Shutdown(ctx)
+	up := newRecordingUplink()
+	_ = env.Attach(ctx, up, nil)
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		EnvId: "runtime", Cwd: tmp, Launcher: "claude", ResumeAgentSessionId: "claude:imp-4"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := &pb.SessionRef{EnvId: "runtime", SessionId: rep.GetSessionSummary().GetRef().GetSessionId()}
+	up.waitFor(t, "imported", func(evs []*pb.Envelope) bool {
+		return len(prompts(evs, ref.GetSessionId(), false)) >= 1
+	})
+	released.Store(true)
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}}}); err != nil {
+		t.Fatal(err)
+	}
+	ad.mu.Lock()
+	ad.historyReads = nil
+	ad.mu.Unlock()
+	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: "back"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ad.mu.Lock()
+	reads := slices.Clone(ad.historyReads)
+	ad.mu.Unlock()
+	if len(reads) != 0 {
+		t.Fatalf("caught up from a position read only part way: reads %q", reads)
+	}
+}

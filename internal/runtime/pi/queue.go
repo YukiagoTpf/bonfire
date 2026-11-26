@@ -733,7 +733,8 @@ func (r *Runner) swapHandedLocked(item queuedItem) queuedItem {
 // RuntimeEnv as QueueDiscarded. An item already handed back reports nothing more.
 //
 // An item without a client id that a settle clear dropped is an extension's own,
-// not the user's words: it is not handed back, only logged.
+// not the user's words: it is not handed back, only logged, and closed as
+// cancelled if it was announced.
 func (r *Runner) cancelItem(item queuedItem, state runtime.QueueState) {
 	if item.Handed {
 		return
@@ -745,8 +746,14 @@ func (r *Runner) cancelItem(item queuedItem, state runtime.QueueState) {
 		state = runtime.QueueCancelled
 	}
 	if state == runtime.QueueDiscarded && item.ClientMsgID == "" {
+		announced := item.Announced
 		r.mu.Unlock()
 		r.logf("settle clear dropped an extension's queue item", "item", item.ID, "kind", string(item.When), "item_hash", item.TextHash)
+		if announced {
+			// It was shown as queued (QueueQueued, no client id): close that, so the
+			// App's queue marker does not stay (round 15, L3).
+			r.emitQueueEvent(item, runtime.QueueCancelled)
+		}
 		return
 	}
 	announce := !item.Announced
@@ -1009,31 +1016,72 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	needClear := len(r.queue) > 0 || r.waitingFor(runtime.WhenSteer)
 	// The user stopped the turn: steers its settle clear drops, now or when its
 	// answer comes, are cancelled with it, not handed back.
-	marked := r.noteUserCancelLocked()
+	marks := userCancelMarks{cids: r.noteUserCancelLocked()}
 	if s := r.settling; s != nil && len(s.Leftover) > 0 && !s.UserCancelled {
-		s.UserCancelled, marked = true, true
+		s.UserCancelled, marks.settling = true, s
 	}
 	for _, id := range r.settleClears {
 		if meta := r.clearMeta[id]; !meta.Cancelled {
 			meta.Cancelled = true
 			r.clearMeta[id] = meta
-			marked = true
+			marks.metas = append(marks.metas, id)
 		}
 	}
 	r.mu.Unlock()
-	if marked {
+	if !marks.empty() {
 		r.emitCheckpoint()
 	}
 	r.frameMu.Unlock()
+	clearRefused := true // nothing to clear: nothing reached Pi either
 	if needClear {
 		// Best effort: a failed clear still lets the abort through.
-		_ = r.clearQueue(ctx)
+		err := r.clearQueue(ctx)
+		clearRefused = err != nil && writeRefused(err)
 	}
 	if _, err := r.call(ctx, cmdAbort, nil, abortTimeout); err != nil {
 		if strings.Contains(err.Error(), "timed out") {
 			return &runtime.InterruptResult{Unconfirmed: true}, nil
 		}
+		if clearRefused && writeRefused(err) {
+			// Neither the clear nor the abort reached Pi: the run goes on as if the
+			// user had not interrupted, and their steers are theirs again (round 15,
+			// L1).
+			r.undoUserCancel(marks)
+		}
 		return nil, err
 	}
 	return &runtime.InterruptResult{}, nil
+}
+
+// userCancelMarks are what one Interrupt call marked as the user's cancel.
+type userCancelMarks struct {
+	cids     []string      // added to userCancelled
+	settling *settlingTurn // set UserCancelled on
+	metas    []string      // settle clears marked Cancelled
+}
+
+func (m userCancelMarks) empty() bool {
+	return len(m.cids) == 0 && m.settling == nil && len(m.metas) == 0
+}
+
+// undoUserCancel takes back what a failed Interrupt marked, and checkpoints.
+func (r *Runner) undoUserCancel(m userCancelMarks) {
+	if m.empty() {
+		return
+	}
+	r.frameMu.Lock()
+	r.mu.Lock()
+	r.userCancelled = slices.DeleteFunc(r.userCancelled, func(cid string) bool { return slices.Contains(m.cids, cid) })
+	if m.settling != nil && r.settling == m.settling {
+		r.settling.UserCancelled = false
+	}
+	for _, id := range m.metas {
+		if meta, ok := r.clearMeta[id]; ok {
+			meta.Cancelled = false
+			r.clearMeta[id] = meta
+		}
+	}
+	r.mu.Unlock()
+	r.emitCheckpoint()
+	r.frameMu.Unlock()
 }

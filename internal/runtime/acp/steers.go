@@ -32,18 +32,19 @@ import (
 //     its outcome: Trigger user, AgentInitiated, its ClientMsgID and text,
 //     preceded by QueueStarted and closed by QueueCompleted when that turn ends,
 //     the way the Claude adapter reports a late steer. Until then it waits
-//     (AwaitingFallback once its turn ended on its own, or accepted while no turn
-//     ran), and Send(WhenNowIfIdle) answers ErrTurnBusy: a prompt sent meanwhile
-//     would run after the fallback and could not be told from it;
+//     (AwaitingFallback once its turn ended, on its own or failed, or accepted
+//     while no turn ran), and Send(WhenNowIfIdle) answers ErrTurnBusy: a prompt
+//     sent meanwhile would run after the fallback and could not be told from it.
+//     After a failed turn (未验证: not recorded) the fallback or the settle timer
+//     decides, so a fallback Grok still runs is not a second delivery;
 //   - refused: the interject failed (QueueRefused, handed back);
 //   - cancelled: the user interrupted the turn the steer was written in before
 //     the model read it, or before Grok answered (QueueCancelled, not handed back);
-//   - discarded (handed back): the process exited first; the turn failed before
-//     the model read it (未验证: a failed turn was not recorded; a fallback that
-//     still comes is absorbed as an unclaimed agent turn and RuntimeEnv may deliver
-//     the steer twice); or no answer or fallback came within two turns started
-//     after it was written (a fallback seen queued holds that count), or within
-//     steerSettleTimeout with no turn running.
+//   - discarded (handed back): the process exited first (also with its fallback
+//     claimed but its turn not yet open here); or no answer or fallback came
+//     within two turns started after it was written (a fallback seen queued holds
+//     that count), or within steerSettleTimeout with no turn running (also after
+//     Attach: the timer is armed again there).
 //
 // An entry whose outcome was reported stays as a tombstone (Closed) until its
 // answer and echo have come, so a late answer or echo is absorbed, not reported
@@ -256,11 +257,11 @@ func (r *acpRunner) steersAtTurnEndLocked(status runtime.TurnStatus, endedTurnID
 				reason = "the turn was cancelled before the agent answered the steer"
 			}
 			r.closeSteerLocked(i, steerHandback(*s, runtime.QueueCancelled, reason), &out)
-		case s.Accepted && status == runtime.TurnFailed:
-			// 未验证: Grok's behaviour after a failed turn is not recorded.
-			r.closeSteerLocked(i, steerHandback(*s, runtime.QueueDiscarded, "the turn failed before the agent read the steer"), &out)
 		case s.Accepted:
-			// Not read in the turn: Grok runs it as a turn of its own next.
+			// Not read in the turn: Grok runs it as a turn of its own next. After a
+			// failed turn too (未验证, not recorded): handing it back at once would
+			// deliver it twice if Grok still runs it, so the fallback or the settle
+			// timer decides.
 			s.AwaitingFallback = true
 		case s.TurnEnds >= unansweredSteerTurnEnds:
 			r.closeSteerLocked(i, steerHandback(*s, runtime.QueueDiscarded, "the agent never answered the steer"), &out)

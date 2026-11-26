@@ -1232,8 +1232,8 @@ const (
 	headNotTaken = iota
 	headTaken
 	// headUnsure: the turns were reloaded since the mark (fewer now, or
-	// another turn where its last one was) and none matches; the agent may
-	// have it.
+	// another turn where its last one was) and none that may come after the
+	// mark matches; the agent may have it.
 	headUnsure
 )
 
@@ -1265,12 +1265,23 @@ func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 		return slices.ContainsFunc(probes, t.matchesPrompt)
 	}
 	from := *head.TurnsAtSend
-	if from > len(s.turns) || (from > 0 && s.turns[from-1].TurnID != head.LastTurnAtSend) {
-		// Fewer turns than at the mark, or another turn where its last one
-		// was: they were reloaded, and the count no longer tells the turns
-		// after it. Its words decide; with none to show for it, it may
-		// still have reached the agent.
-		if slices.ContainsFunc(s.turns, func(t recordedTurn) bool { return t.ClientMsgID == "" && matches(t) }) {
+	untagged := func(t recordedTurn) bool { return t.ClientMsgID == "" && matches(t) }
+	switch {
+	case from > len(s.turns):
+		// Fewer turns than at the mark: they were reloaded, and the count
+		// no longer tells the turns after it. Its words decide; with none
+		// to show for it, it may still have reached the agent.
+		if slices.ContainsFunc(s.turns, untagged) {
+			return head, headTaken
+		}
+		return head, headUnsure
+	case head.LastTurnAtSend != "" && from > 0 && s.turns[from-1].TurnID != head.LastTurnAtSend:
+		// Another turn where its last one was (a reload): the turns from
+		// that place on may be the ones after the mark, the head's among
+		// them; an earlier one with its words is an earlier message. With
+		// none, it may still have reached the agent. (An entry saved
+		// without LastTurnAtSend goes by the count, as it did.)
+		if slices.ContainsFunc(s.turns[from-1:], untagged) {
 			return head, headTaken
 		}
 		return head, headUnsure

@@ -71,7 +71,9 @@ func keys(m map[string]any) []string {
 func TestJ10HeadAfterReloadToTheSameCount(t *testing.T) {
 	three := 3
 	s := &rtSession{
-		queue: []queuedMsg{{ClientMsgID: "qa", Text: "A", State: queueStateSending, TurnsAtSend: &three}},
+		// Marked as this build marks it (LastTurnAtSend); an entry without
+		// it goes by the count (TestRV11OldHeadMatchesEarlierTurnText).
+		queue: []queuedMsg{{ClientMsgID: "qa", Text: "A", State: queueStateSending, TurnsAtSend: &three, LastTurnAtSend: "t3"}},
 		turns: []recordedTurn{
 			makeRecordedTurn("t1", "t1", "q1"),
 			makeRecordedTurn("t2", "t2", "q2"),

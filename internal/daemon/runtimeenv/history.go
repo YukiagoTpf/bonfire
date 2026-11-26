@@ -403,6 +403,7 @@ func (e *Env) readReload(ctx context.Context, s *rtSession, hist string, limit t
 	if src.backlog == nil {
 		evCh = nil
 	}
+	overflowed := false
 	for waiting := true; waiting; {
 		select {
 		case <-done:
@@ -413,9 +414,15 @@ func (e *Env) readReload(ctx context.Context, s *rtSession, hist string, limit t
 				continue
 			}
 			*src.backlog = append(*src.backlog, ev)
-			if len(*src.backlog) == maxReloadBacklog {
-				e.log.Warn("too many events during a transcript reload; ending it", "session", s.id, "events", maxReloadBacklog)
+			// >=: the backlog may be past the bound already (a rewrite
+			// met while the loop works through an overflowed one).
+			// Past it, the read is ended and no more is held: the rest
+			// waits in the channel until the loop reads on.
+			if !overflowed && len(*src.backlog) >= maxReloadBacklog {
+				overflowed = true
+				e.log.Warn("too many events during a transcript reload; ending it", "session", s.id, "events", len(*src.backlog))
 				cancel(errReloadOverflow)
+				evCh = nil
 			}
 		}
 	}

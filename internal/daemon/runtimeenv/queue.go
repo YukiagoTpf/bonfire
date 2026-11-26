@@ -657,8 +657,14 @@ func (e *Env) sendQueuedNow(ctx context.Context, s *rtSession, m *pb.QueueAction
 		return e.sendQueuedAsTurn(ctx, s, ids[0])
 	}
 	for _, id := range ids {
-		if err := e.steerQueued(ctx, s, id); err != nil {
+		taken, err := e.steerQueued(ctx, s, id)
+		if err != nil {
 			return err
+		}
+		if !taken {
+			// It waits at the head for the turn end; the rest stay behind
+			// it, in the user's order.
+			return nil
 		}
 	}
 	return nil
@@ -723,15 +729,17 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 }
 
 // steerQueued hands one queued entry to the running turn as a steer. An
-// agent without steer cannot take it: unsupported, and the entry stays. A
-// steer the agent did not take goes back to the head of the queue. Caller
-// holds sendMu.
-func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) error {
+// agent without steer cannot take it: unsupported, and the entry stays. The
+// entry leaves the queue (and its file) only once the adapter has it, so a
+// daemon that dies during the send still has it on disk. A steer the agent
+// did not take, refused or handed back during the send, waits at the head
+// of the queue (taken is false). Caller holds sendMu.
+func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken bool, err error) {
 	e.mu.Lock()
 	i := queueIndexLocked(s, id)
 	if i < 0 {
 		e.mu.Unlock()
-		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
+		return false, protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
 	}
 	q := s.queue[i]
 	runner := s.runner
@@ -739,46 +747,90 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) error {
 	closed := s.closed || s.ending
 	e.mu.Unlock()
 	if closed {
-		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
+		return false, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
 	}
 	if !caps.Steer {
-		return protocol.Errorf(protocol.CodeUnsupported, msgQueueSendNowNoSteer)
+		return false, protocol.Errorf(protocol.CodeUnsupported, msgQueueSendNowNoSteer)
 	}
 	if len(q.Attachments) > 0 && !caps.SteerWithAttachments {
-		return protocol.Errorf(protocol.CodeUnsupported, msgQueueSteerFiles)
+		return false, protocol.Errorf(protocol.CodeUnsupported, msgQueueSteerFiles)
 	}
 	if runner == nil {
-		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
+		return false, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
 	}
-	// Out of the queue first: the adapter reports the steer's own lifecycle.
-	e.dequeue(ctx, s, id)
 	in := runtime.TurnInput{ClientMsgID: id, When: runtime.WhenSteer, Text: q.Text, Attachments: q.Attachments}
+	e.mu.Lock()
+	s.steerInFlight, s.steerHandedBack = id, ""
+	e.mu.Unlock()
 	e.noteSteerSent(s, id)
 	res, err := runner.Send(ctx, in)
 	if err != nil {
 		e.forgetSteer(s, id)
 	}
+	missed := false
 	if err == nil && res != nil && res.Disposition == runtime.DispositionNotThisTurn {
 		// The turn ended first: start one with it instead.
 		in.When = runtime.WhenNowIfIdle
 		_, err = runner.Send(ctx, in)
-		if errors.Is(err, runtime.ErrTurnBusy) {
-			return e.requeueHead(ctx, s, q, msgQueueSteerMissed)
-		}
+		missed = errors.Is(err, runtime.ErrTurnBusy)
 	}
+	// What the agent said about it during the send (requeueUntakenSteer).
+	e.mu.Lock()
+	back := s.steerHandedBack
+	s.steerInFlight, s.steerHandedBack = "", ""
+	e.mu.Unlock()
 	switch {
-	case err == nil:
+	case err == nil && back == runtime.QueueCancelled:
+		// The user cancelled it meanwhile; the notice went already.
+		e.dequeue(ctx, s, id)
 		e.reportSessions(ctx)
-		return nil
+		return true, nil
+	case err == nil && back != "":
+		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
+		return false, nil
+	case err == nil:
+		e.dequeue(ctx, s, id)
+		e.reportSessions(ctx)
+		return true, nil
+	case missed:
+		e.keepAtHead(ctx, s, id, msgQueueSteerMissed)
+		return false, nil
 	case errors.Is(err, runtime.ErrTurnBusy):
 		// Refused unwritten (e.g. a slash command): it waits for the turn end.
-		return e.requeueHead(ctx, s, q, steerRefusedText(q.Text))
+		e.keepAtHead(ctx, s, id, steerRefusedText(q.Text))
+		return false, nil
 	default:
-		if rerr := e.requeueHead(ctx, s, q, ""); rerr != nil {
-			return rerr
-		}
-		return mapRuntimeErrorLog(e.log, err)
+		e.keepAtHead(ctx, s, id, "")
+		return false, mapRuntimeErrorLog(e.log, err)
 	}
+}
+
+// keepAtHead moves a queued entry the agent did not take to the head of the
+// queue and, with a notice text, tells the user.
+func (e *Env) keepAtHead(ctx context.Context, s *rtSession, id, notice string) {
+	e.mu.Lock()
+	i := queueIndexLocked(s, id)
+	if i < 0 {
+		e.mu.Unlock()
+		return
+	}
+	if i > 0 {
+		q := s.queue[i]
+		s.queue = slices.Delete(s.queue, i, i+1)
+		s.queue = slices.Insert(s.queue, 0, q)
+	}
+	e.mu.Unlock()
+	if i > 0 {
+		if err := e.persistQueue(s); err != nil {
+			e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		}
+		e.announceQueue(ctx, s)
+	}
+	if notice != "" {
+		e.notifyQueue(ctx, s, notice, false)
+	}
+	e.reportSessions(ctx)
+	e.kickDrain(s)
 }
 
 // requeueHead puts a message the agent did not take back at the head of the
@@ -820,8 +872,12 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 				"session", s.id, "state", ev.State, "has_client_msg_id", ev.ClientMsgID != "")
 			return
 		}
+		if e.noteHandedBackInFlight(s, ev) {
+			return
+		}
 	case runtime.QueueCancelled:
 		e.forgetSteer(s, ev.ClientMsgID)
+		e.noteHandedBackInFlight(s, ev)
 		if text := strings.TrimSpace(ev.Text); text != "" {
 			e.notifyQueue(ctx, s, msgQueueSteerCancelled+"「"+queuePreview(text)+"」", false)
 		}
@@ -842,6 +898,19 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	if err := e.requeueHead(ctx, s, q, msgQueueSteerDropped); err != nil {
 		e.log.Warn("cannot queue a steer the agent did not take", "session", s.id, "err", err)
 	}
+}
+
+// noteHandedBackInFlight records the agent's word on a steer from the queue
+// whose Send is still under way: steerQueued settles it once Send returns,
+// as the entry is still in the queue. It reports whether ev was that steer.
+func (e *Env) noteHandedBackInFlight(s *rtSession, ev runtime.QueueEvent) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if ev.ClientMsgID == "" || s.steerInFlight != ev.ClientMsgID {
+		return false
+	}
+	s.steerHandedBack = ev.State
+	return true
 }
 
 // cancelQueue drops every queued message of a session that is ending and

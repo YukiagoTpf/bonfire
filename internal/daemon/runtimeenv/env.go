@@ -246,6 +246,10 @@ type rtSession struct {
 	// drain after a restart while a reattached holder replays its frames.
 	queue          []queuedMsg
 	queueVerifying bool
+	// steerInFlight is the queued entry whose steer Send is under way, and
+	// steerHandedBack what the agent said about it meanwhile (steerQueued).
+	steerInFlight   string
+	steerHandedBack runtime.QueueState
 	// turnsReloads counts reloads of the turns from the agent's transcript.
 	turnsReloads uint64
 	// sentSteers are the ClientMsgIDs of steers this RuntimeEnv wrote, so a

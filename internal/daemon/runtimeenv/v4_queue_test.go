@@ -1603,3 +1603,51 @@ func TestV4RefusedAppSteerGoesToTheHead(t *testing.T) {
 		t.Fatalf("queue: %v", q)
 	}
 }
+
+// "Send now" as a steer: the agent hands the steer back (or the user
+// cancels it) while Send is still under way, with the entry still in the
+// queue. Handed back, it stays at the head; cancelled, it leaves.
+func TestV4SteerFromQueueHandedBackDuringTheSend(t *testing.T) {
+	for _, state := range []runtime.QueueState{runtime.QueueDiscarded, runtime.QueueCancelled} {
+		t.Run(string(state), func(t *testing.T) {
+			var r *v4Rig
+			r = newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+				ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+					if in.When == runtime.WhenSteer && in.ClientMsgID == "qa" {
+						pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qa", State: string(state), Text: "A"})
+						time.Sleep(150 * time.Millisecond) // the event loop handles it meanwhile
+					}
+					return nil, nil, false
+				}
+			})
+			r.turnStart("t0", "", "work")
+			r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+			r.mustQueue("B", "qb")
+			r.mustQueue("A", "qa")
+			if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW, MessageId: "qa"}); err != nil {
+				t.Fatal(err)
+			}
+			if state == runtime.QueueCancelled {
+				r.waitQueued("B")
+				if q := r.queueFile(); len(q) != 1 || q[0]["client_msg_id"] != "qb" {
+					t.Fatalf("queue: %v", q)
+				}
+				return
+			}
+			r.waitQueued("A", "B")
+			r.waitNotice("agent 没有收下这条插话，已排到下一轮开头")
+			if q := r.queueFile(); len(q) != 2 || q[0]["client_msg_id"] != "qa" {
+				t.Fatalf("queue: %v", q)
+			}
+			r.turnEnd("t0")
+			r.waitUntil("A sent as a turn", func() bool {
+				for _, in := range r.sendsOf("qa") {
+					if in.When == runtime.WhenNowIfIdle {
+						return true
+					}
+				}
+				return false
+			})
+		})
+	}
+}

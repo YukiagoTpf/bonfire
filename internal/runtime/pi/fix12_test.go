@@ -457,7 +457,8 @@ func TestKeptPromptAnsweredIsNotKept(t *testing.T) {
 
 // The user's clear is kept (its write may have reached Pi) and never answered;
 // Pi's queue_update took the steer out of the queue. After the bounded wait the
-// clear is dropped and the parked steer ends cancelled.
+// clear is dropped; the run is still going, so the parked steer waits for its
+// end (a take's user message could still come, fix 14), then ends cancelled.
 func TestKeptUserClearExpiresAndCancelsParked(t *testing.T) {
 	file := newSessionFile(t)
 	p := &leftoverPi{t: t, file: file}
@@ -465,7 +466,7 @@ func TestKeptUserClearExpiresAndCancelsParked(t *testing.T) {
 		tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":[]}`) // no answer
 	}
 	var lt *lateErrTransport
-	r, _ := v4RunnerOn(t, file, p.handle, func(tr *runtimetest.ReplayTransport) runtime.Transport {
+	r, tr := v4RunnerOn(t, file, p.handle, func(tr *runtimetest.ReplayTransport) runtime.Transport {
 		lt = &lateErrTransport{ReplayTransport: tr}
 		return lt
 	})
@@ -474,6 +475,8 @@ func TestKeptUserClearExpiresAndCancelsParked(t *testing.T) {
 	lt.failAfterNextWrite(context.DeadlineExceeded)          // the Interrupt's clear
 	go func() { _, _ = r.Interrupt(context.Background()) }() // abort not answered
 	waitForState(t, r, func(st adapterState) bool { return len(st.KeptCmds) == 1 && len(st.Limbo) == 1 })
+	waitForState(t, r, func(st adapterState) bool { return len(st.KeptCmds) == 0 && len(st.Limbo) == 1 })
+	p.abort(tr) // the run ends: nothing can show a take any more
 	got, seq := gapOutcome(t, r.Events(), nil, 3*time.Second)
 	if len(got) != 1 || got[0] != string(runtime.QueueCancelled) {
 		t.Fatalf("parked steer outcomes %v, want cancelled (%s)", got, seq)

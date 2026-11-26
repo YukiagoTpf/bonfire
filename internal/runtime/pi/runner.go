@@ -426,15 +426,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		// A checkpoint from before clear_meta (or with none): Interrupt writes to it.
 		r.clearMeta = map[string]clearMeta{}
 	}
-	for _, id := range r.settleClears {
-		if slices.Contains(r.clearCmds, id) {
-			go r.expireClear(id)
-		}
-	}
 	r.keptCmds, r.keptBehind = st.KeptCmds, st.KeptBehind
-	for _, id := range r.keptCmds {
-		go r.expireKept(id, slices.Contains(r.keptBehind, id), 0)
-	}
 	r.limbo = st.Limbo
 	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
 	r.turnEnds = st.TurnEnds
@@ -488,25 +480,39 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		close(r.readDone)
 		return r, nil
 	}
-	go r.expiryLoop()
+	// Every field is set and nothing else runs yet. From the first goroutine on,
+	// the runner's state is only touched under its locks.
 	for _, id := range r.ixOrder {
 		ix := r.interactions[id]
 		r.announceInteraction(ix, ix.ExpiresAt)
 	}
-	go r.readLoop()
-	if r.settling != nil {
-		// The lookup the previous runner wrote may never be answered to this one
-		// (its answer can be behind the checkpoint, or it was never written): ask
-		// again. Whichever answer comes first settles the turn. The same goes for
-		// the clear of leftover steers: a second one clears nothing if the first
-		// landed.
-		r.frameMu.Lock()
-		r.mu.Lock()
-		r.settling.clearDue = len(r.settling.Leftover) > 0
-		r.mu.Unlock()
-		r.lookupAnchorLocked()
-		r.frameMu.Unlock()
+	go r.expiryLoop()
+	for _, id := range r.settleClears {
+		if slices.Contains(r.clearCmds, id) {
+			go r.expireClear(id)
+		}
 	}
+	for _, id := range r.keptCmds {
+		go r.expireKept(id, slices.Contains(r.keptBehind, id), 0)
+	}
+	go r.readLoop()
+	// The lookup the previous runner wrote may never be answered to this one (its
+	// answer can be behind the checkpoint, or it was never written): ask again.
+	// Whichever answer comes first settles the turn. The same goes for the clear
+	// of leftover steers: a second one clears nothing if the first landed. The
+	// read loop may have settled the turn already (a replayed answer): look under
+	// the locks.
+	r.frameMu.Lock()
+	r.mu.Lock()
+	settling := r.settling != nil
+	if settling {
+		r.settling.clearDue = len(r.settling.Leftover) > 0
+	}
+	r.mu.Unlock()
+	if settling {
+		r.lookupAnchorLocked()
+	}
+	r.frameMu.Unlock()
 	return r, nil
 }
 
@@ -959,8 +965,14 @@ func (r *Runner) deliverResponse(line []byte) bool {
 	}
 	// Pi answers clear_queue as it reads it, before any later line's answer: an
 	// answer to a command written after a kept clear means Pi never read that
-	// clear.
-	r.dropUnreadKeptClears(resp.ID)
+	// clear. Only a command whose id orders it against the kept clear counts (see
+	// dropUnreadKeptClears).
+	r.mu.Lock()
+	ordered := r.pendingIndexLocked(resp.ID) >= 0 || slices.Contains(r.clearCmds, resp.ID)
+	r.mu.Unlock()
+	if ordered {
+		r.dropUnreadKeptClears(resp.ID)
+	}
 	applied := r.applyResponse(resp)
 	r.mu.Lock()
 	r.forgetKeptLocked(resp.ID)
@@ -1377,7 +1389,22 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 		// a retry Pi will not inject another steer into this run.
 		r.mu.Lock()
 		r.runEnded = !rec.boolean("willRetry")
+		var stale []queuedItem
+		if r.runEnded {
+			// Pi delivers a steer it takes in the same run, right after its
+			// queue_update. A take still waiting for its message now never gets one;
+			// left in place, it would lend its client id to the next user message
+			// read as a steer.
+			stale, r.steerTaken = r.steerTaken, nil
+		}
+		ended := r.runEnded
 		r.mu.Unlock()
+		for _, item := range stale {
+			r.logf("taken steer never delivered by the end of its run", "item", item.ID, "item_hash", item.TextHash)
+		}
+		if ended {
+			r.settleParkedAtRunEnd()
+		}
 	case evtAgentSettled:
 		r.settleAgent(rec.boolean("aborted"))
 	case evtMessageStart:

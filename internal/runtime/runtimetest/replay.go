@@ -329,6 +329,12 @@ func (rt *ReplayTransport) FailNextWrite(err error) {
 // error Write returns. A Write that is delivered and still fails models one the
 // holder took while the caller's ctx ended, or whose answer lay behind output;
 // one not delivered models a refusal. nil restores plain Writes.
+//
+//   - fn runs under the transport's lock: it must not call the transport.
+//   - FailNextWrite comes first: a Write it fails never reaches fn.
+//   - The setting belongs to the recording, so a ResumeFrom transport keeps it.
+//   - In strict mode a delivered Write is still checked against the recording;
+//     a mismatch returns the strict error instead of fn's.
 func (rt *ReplayTransport) SetWriteResult(fn func(p []byte) (deliver bool, err error)) {
 	rt.log.mu.Lock()
 	rt.log.writeResult = fn

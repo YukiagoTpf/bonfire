@@ -1239,7 +1239,14 @@ func (s *simRun) check() []string {
 		probs = append(probs, s.anchorCheck(evs)...)
 	}
 	probs = append(probs, s.cancelCheck(evs)...)
-	if ok, why := s.cur().CanIdleRelease(); !ok {
+	// fix 14 (seed 79): settle's flush prompts are what idles the session (a
+	// fresh fork file only counts once a message is written); when one was lost
+	// (SIM_KEPT: a maybe-delivered write) the round may end without one.
+	flushLost := false
+	for cid := range lost {
+		flushLost = flushLost || strings.HasPrefix(cid, "flush-")
+	}
+	if ok, why := s.cur().CanIdleRelease(); !ok && !flushLost {
 		var st adapterState
 		_ = json.Unmarshal(s.cur().State().AdapterState, &st)
 		probs = append(probs, fmt.Sprintf("idle but CanIdleRelease=false (%s) pending=%+v queue=%+v limbo=%+v", why, st.Pending, st.Queue, st.Limbo))

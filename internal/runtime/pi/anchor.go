@@ -77,19 +77,31 @@ func (r *Runner) settleWithAnchor(t *turnState, status runtime.TurnStatus, apiEr
 // handed back to RuntimeEnv as QueueDiscarded before the turn ends (contract v4:
 // it puts them back at the head of its queue).
 //
-// clear_queue drops everything, so it is only used when every queued item is one
-// of this runner's steers; an extension's items stay where they are. Steers
-// already handed back (their clear is still to be read) are not cleared again.
-// The caller holds r.mu.
+// clear_queue drops everything, so it is normally only used when every queued
+// item is one of this runner's steers; an extension's items stay where they are.
+// The exception is a steer the user's Interrupt cancelled: its own clear did not
+// reach Pi (refused, or never read), and left queued it would run in whatever
+// turn comes next. Then the clear goes out anyway (round 14, seed 113): each
+// steer of the runner's ends by itself (cancelled if the user cancelled it,
+// handed back otherwise), and the extension's items it drops are only logged,
+// as any extension item a clear drops is (cancelItem). Steers already handed
+// back (their clear is still to be read) are not cleared again. The caller
+// holds r.mu.
 func (r *Runner) leftoverSteersLocked() []queuedItem {
 	var out []queuedItem
+	foreign, cancelled := false, false
 	for _, item := range r.queue {
 		if item.When != runtime.WhenSteer || !item.Bound {
-			return nil
+			foreign = true
+			continue
 		}
 		if !item.Handed {
 			out = append(out, item)
+			cancelled = cancelled || r.userCancelledLocked(item)
 		}
+	}
+	if foreign && !cancelled {
+		return nil
 	}
 	return clipItems(out)
 }
@@ -314,26 +326,28 @@ func (r *Runner) expireClear(id string) {
 // time; a clear is also dropped as soon as a later command is answered
 // (dropUnreadKeptClears).
 //
-// The clock runs only while the read loop has caught up: every frame read, or
-// waiting in Frames, restarts it, and so does Pi's answer held back by a
-// settling turn. It expires after keptWait (anchorTimeout) of that. A write
-// that ended with ErrAnswerBehindOutput (behind) left output still to read
-// before its answer; its clock starts only once a frame after read was taken.
-// The wait ends when Pi exits, whose own path settles what is left.
+// The clock runs only while the read loop has caught up: a frame waiting in
+// Frames restarts it, and so does Pi's answer held back by a settling turn. A
+// frame read does not: a session whose extensions or stderr trickle output
+// would otherwise never expire it (round 14, R14-2). It expires after keptWait
+// (anchorTimeout) of that. A write that ended with ErrAnswerBehindOutput
+// (behind) left output still to read before its answer; its clock starts only
+// once a frame after read was taken. The wait ends when Pi exits, whose own
+// path settles what is left.
 //
 // The registration is dropped whatever its state (a bound prompt's item keeps
 // its binding); the command id is not given back, since Pi may yet answer it and
 // a later command must not take that answer. A clear's parked steers, with no
-// other clear pending, left Pi's queue without a user message after a quiet
-// stream (a take is followed by its user message), so the clear did reach Pi:
-// the ones the user's Interrupt cancelled end cancelled (cancelItem), any other
-// goes back. Once the runner has nothing left to do it says so
-// (SessionMetaEvent Idle), so RuntimeEnv retries a drain that met ErrTurnBusy.
+// other clear pending, are decided once nothing more can say Pi took them: at
+// once on an idle session, at the run's end otherwise (settleParkedAtRunEnd),
+// since a take's user message may be the next frame. Of those, the ones the
+// user's Interrupt cancelled end cancelled (cancelItem), any other goes back.
+// Once the runner has nothing left to do it says so (SessionMetaEvent Idle), so
+// RuntimeEnv retries a drain that met ErrTurnBusy.
 func (r *Runner) expireKept(id string, behind bool, read uint64) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	since := time.Now()
-	seen := read
 	caughtUp := !behind
 	for {
 		select {
@@ -343,11 +357,12 @@ func (r *Runner) expireKept(id string, behind bool, read uint64) {
 		}
 		r.mu.Lock()
 		wait := r.keptWait
-		if !r.keptQuietLocked(id, seen) {
-			since = time.Now() // a frame was read since, waits, or holds the answer
+		if !r.keptQuietLocked(id) {
+			since = time.Now() // frames wait, or the answer is held back
 		}
-		if r.framesRead != seen {
-			seen, caughtUp = r.framesRead, true
+		if !caughtUp && r.framesRead != read {
+			// Output after the write was read: the backlog it was behind is moving.
+			since, caughtUp = time.Now(), true
 		}
 		r.mu.Unlock()
 		if !caughtUp || time.Since(since) < wait {
@@ -360,8 +375,9 @@ func (r *Runner) expireKept(id string, behind bool, read uint64) {
 			r.frameMu.Unlock()
 			return
 		}
-		if !r.keptQuietLocked(id, seen) {
-			// A frame came in since the last tick (or is waiting to): not caught up.
+		if !r.keptQuietLocked(id) {
+			// Frames came in since the last tick: not caught up.
+			since = time.Now()
 			r.mu.Unlock()
 			r.frameMu.Unlock()
 			continue
@@ -373,7 +389,7 @@ func (r *Runner) expireKept(id string, behind bool, read uint64) {
 		var dropped []queuedItem
 		if slices.Contains(r.clearCmds, id) {
 			r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
-			if len(r.clearCmds) == 0 {
+			if len(r.clearCmds) == 0 && !r.runActive {
 				dropped, r.limbo = r.limbo, nil
 			}
 		}
@@ -396,10 +412,33 @@ func (r *Runner) expireKept(id string, behind bool, read uint64) {
 }
 
 // keptQuietLocked reports whether, for kept command id, the read loop has caught
-// up: no frame was read since seen frames, none waits in Frames, and Pi's answer
-// to it is not held back by a settling turn. The caller holds r.mu.
-func (r *Runner) keptQuietLocked(id string, seen uint64) bool {
-	return r.framesRead == seen && len(r.tr.Frames()) == 0 && !r.answerHeldLocked(id)
+// up: no frame waits in Frames and Pi's answer to it is not held back by a
+// settling turn. The caller holds r.mu.
+func (r *Runner) keptQuietLocked(id string) bool {
+	return len(r.tr.Frames()) == 0 && !r.answerHeldLocked(id)
+}
+
+// settleParkedAtRunEnd decides the steers left parked after a kept clear expired
+// during the run (expireKept): no clear is pending any more, and the run is over,
+// so no user message will show Pi took them. They were cleared: the ones the
+// user's Interrupt cancelled end cancelled, any other goes back. Runs in the read
+// loop at agent_end.
+func (r *Runner) settleParkedAtRunEnd() {
+	r.mu.Lock()
+	if len(r.clearCmds) > 0 || len(r.limbo) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	dropped := r.limbo
+	r.limbo = nil
+	r.mu.Unlock()
+	r.logf("steers parked behind an expired clear settled at the run's end", "dropped", len(dropped))
+	for _, item := range dropped {
+		r.cancelItem(item, runtime.QueueDiscarded)
+	}
+	r.mu.Lock()
+	r.pruneUserCancelledLocked()
+	r.mu.Unlock()
 }
 
 // forgetKeptLocked drops id from the kept commands. The caller holds r.mu.
@@ -427,6 +466,13 @@ func (r *Runner) forgetKeptLocked(id string) {
 // So an answer to a command written after a prompt does not show that Pi never
 // read the prompt: a later clear is regularly answered first. A kept prompt only
 // expires on a quiet stream (expireKept).
+//
+// "Written after" comes from command ids, so only answers whose id is ordered
+// against the kept clear count (deliverResponse): a pending prompt or a clear.
+// A kept clear is the user's, written by writeTracked with frameMu held from
+// its id to the end of its write, so every id taken under frameMu after it
+// belongs to a later write. call() takes its id under mu alone and may reach
+// writeMu first (round 14, R14-1): its answers do not count.
 func (r *Runner) dropUnreadKeptClears(answered string) {
 	r.mu.Lock()
 	var unread []string

@@ -69,6 +69,10 @@ export {
   ExternalLink as OpenIcon,
   // The user's SuperAgent (docs/redesign.md section 8): it keeps ideas.
   Lightbulb as SuperAgentIcon,
+  // The 「现在」 tab (the apps' flame: iOS `flame`, Android `LocalFireDepartment`).
+  Flame as NowIcon,
+  // 插话: a line to a working agent from a list row, without opening it (layout E's Leader table).
+  MessageSquarePlus as InterjectIcon,
 } from "lucide-react";
 
 export type { LucideIcon as Icon } from "lucide-react";

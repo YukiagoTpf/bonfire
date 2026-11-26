@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,4 +171,50 @@ func TestJ11FixReloadBacklogBounded(t *testing.T) {
 		return last
 	}
 	r.waitUntil("all the deltas", func() bool { return tail() == want.String() })
+}
+
+// An interrupt whose answer is slow ends the reload after the grace
+// anyway: the read again starts while the answer is still out.
+func TestJ11FixSlowInterruptEndsTheReload(t *testing.T) {
+	var reads atomic.Int32
+	reading := make(chan struct{})
+	release := make(chan struct{})
+	r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+		ad.caps.RewindConversation = true
+		ad.rewindFullRewrite = true
+		ad.interruptFn = func() error {
+			<-release
+			return nil
+		}
+		ad.readHistoryCtxFn = func(ctx context.Context, historyID, cursor string) (*runtime.HistoryBatch, error) {
+			if cursor != "" {
+				return &runtime.HistoryBatch{HistoryID: "th", Cursor: "after:t1"}, nil
+			}
+			if reads.Add(1) == 1 {
+				close(reading)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return &runtime.HistoryBatch{HistoryID: "th", Cursor: "after:t1", Events: historyTurn("t1", "t1", "q1", "a1")}, nil
+		}
+	})
+	defer close(release)
+	sid := r.ref.GetSessionId()
+	for _, n := range []string{"1", "2"} {
+		pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "t" + n, Prompt: "q" + n})
+		pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+	}
+	r.up.waitFor(t, "2 turns", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 2 })
+	if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	<-reading
+	r.turnStart("t5", "", "q5")
+	go func() {
+		_, _ = r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: r.ref}}})
+	}()
+	r.waitUntilFor("the read again", 2*time.Second, func() bool { return reads.Load() == 2 })
+	r.up.waitFor(t, "reloaded", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, sid, false), []string{"q1", "q5"})
+	})
 }

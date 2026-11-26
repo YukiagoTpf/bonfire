@@ -346,10 +346,12 @@ type fakeAdapter struct {
 	closeRespectsCtx     bool          // when true, Close blocks on delayCloseGate and returns ctx.Err() if canceled
 	overrideOpenRef      *runtime.SessionRef
 	interruptUnconfirmed bool
-	hangGracefulClose    bool
-	hangImportAttach     bool
-	readHistoryEvents    []runtime.Event
-	activeRunner         *fakeRunner
+	// interruptFn, if set, answers Interrupt (it may block).
+	interruptFn       func() error
+	hangGracefulClose bool
+	hangImportAttach  bool
+	readHistoryEvents []runtime.Event
+	activeRunner      *fakeRunner
 	// sendFn, when set, answers Send first: handled false lets the normal
 	// fake Send run.
 	sendFn func(in runtime.TurnInput) (res *runtime.SendResult, err error, handled bool)
@@ -1023,7 +1025,13 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 func (r *fakeRunner) Interrupt(_ context.Context) (*runtime.InterruptResult, error) {
 	r.ad.mu.Lock()
 	unconf := r.ad.interruptUnconfirmed
+	fn := r.ad.interruptFn
 	r.ad.mu.Unlock()
+	if fn != nil {
+		if err := fn(); err != nil {
+			return nil, err
+		}
+	}
 	return &runtime.InterruptResult{Unconfirmed: unconf}, nil
 }
 

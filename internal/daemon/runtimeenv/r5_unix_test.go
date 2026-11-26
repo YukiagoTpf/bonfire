@@ -68,7 +68,7 @@ func TestR5StopHolderKillsAgentOrphanedByDeadHolder(t *testing.T) {
 		if meta.AgentProcessStartedAt.IsZero() {
 			t.Fatal("holder did not record its agent's start")
 		}
-		if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL); err != nil {
+		if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL); err != nil {
 			t.Fatal(err)
 		}
 		r5WaitGone(t, "holder", meta.PID, 3*time.Second)
@@ -160,7 +160,7 @@ func TestR5StopHolderLeavesBackgroundOfExitedAgent(t *testing.T) {
 	if pgid, err := syscall.Getpgid(bg); err != nil || pgid != meta.AgentPID {
 		t.Fatalf("setup: background process not in the agent's group (pgid=%d err=%v)", pgid, err)
 	}
-	if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL); err != nil {
+	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	r5WaitGone(t, "holder", meta.PID, 3*time.Second)
@@ -194,7 +194,7 @@ func TestR5StopHolderLegacyWedgedHolderKillsOnlyItsChild(t *testing.T) {
 		if err := discovery.Write(path, meta); err != nil {
 			t.Fatal(err)
 		}
-		if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGSTOP); err != nil {
+		if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -272,7 +272,7 @@ func TestR5StopHolderGivesUpWhenCtxEnds(t *testing.T) {
 	homeDir := r4BuildHolder(t)
 	mgr := runtimeenv.NewProcessHolderManager(homeDir, "")
 	meta := r4SpawnSleep(t, mgr, "s_ctx", []string{"/bin/sleep", "300"})
-	if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
@@ -324,13 +324,13 @@ func TestR5EndSessionOnWedgedRealHolder(t *testing.T) {
 		t.Fatalf("holder metadata: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGCONT)
-		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGCONT)
+		_ = runtimeenv.SignalTestAgent(t, meta, true, syscall.SIGKILL)
 		if discovery.ProcessMatches(meta) {
-			_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		}
 	})
-	if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 

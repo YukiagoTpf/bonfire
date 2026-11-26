@@ -60,13 +60,13 @@ func r4SpawnSleep(t *testing.T, mgr *runtimeenv.ProcessHolderManager, key string
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGCONT)
+				_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGCONT)
 				if meta.AgentPID > 0 {
-					_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
-					_ = runtimeenv.SignalTestProcess(t, meta.AgentPID, syscall.SIGKILL)
+					_ = runtimeenv.SignalTestAgent(t, meta, true, syscall.SIGKILL)
+					_ = runtimeenv.SignalTestAgent(t, meta, false, syscall.SIGKILL)
 				}
 				if discovery.ProcessMatches(meta) {
-					_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+					_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 				}
 			})
 			return meta
@@ -82,7 +82,7 @@ func TestR4StopHolderWedgedHolderOrphansAgent(t *testing.T) {
 	homeDir := r4BuildHolder(t)
 	mgr := runtimeenv.NewProcessHolderManager(homeDir, "")
 	meta := r4SpawnSleep(t, mgr, "s_wedge", []string{"/bin/sleep", "300"})
-	if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -90,7 +90,7 @@ func TestR4StopHolderWedgedHolderOrphansAgent(t *testing.T) {
 	took := time.Since(start)
 	time.Sleep(200 * time.Millisecond)
 	holderAlive := discovery.ProcessMatches(meta)
-	agentAlive := runtimeenv.SignalTestProcess(t, meta.AgentPID, 0) == nil
+	agentAlive := runtimeenv.SignalTestAgent(t, meta, false, 0) == nil
 	hs, _ := mgr.Scan(context.Background())
 	t.Logf("StopHolder on stopped holder: err=%v took=%v holderAlive=%v agentAlive=%v holdersLeftOnDisk=%d",
 		err, took.Round(100*time.Millisecond), holderAlive, agentAlive, len(hs))
@@ -149,12 +149,12 @@ func TestR4StartBlocksOnWedgedLiveHolder(t *testing.T) {
 		t.Fatalf("holder metadata: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGCONT)
-		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
-		_ = runtimeenv.SignalTestProcess(t, meta.AgentPID, syscall.SIGKILL)
-		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGCONT)
+		_ = runtimeenv.SignalTestAgent(t, meta, true, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestAgent(t, meta, false, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 	})
-	if err := runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGSTOP); err != nil {
+	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	env2, _ := runtimeenv.New(cfg)
@@ -166,7 +166,7 @@ func TestR4StartBlocksOnWedgedLiveHolder(t *testing.T) {
 		env2.Shutdown(ctx)
 	case <-time.After(15 * time.Second):
 		t.Errorf("Env.Start still blocked after 15s on one wedged holder (attachLiveHolder has no connect timeout); daemon.go runs Start before st.run, so herdr never starts")
-		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		<-done
 		env2.Shutdown(ctx)
 	}
@@ -193,8 +193,8 @@ func TestR4StopHolderTrustsScanRewriteWhenPsFails(t *testing.T) {
 	//    or returns an error keeping the directory — NEVER returns nil while holder or agent is still running!
 	err := mgr.StopHolder(context.Background(), meta.HolderID, true)
 	t.Setenv("PATH", origPath)
-	holderAlive := runtimeenv.SignalTestProcess(t, meta.PID, 0) == nil
-	agentAlive := runtimeenv.SignalTestProcess(t, meta.AgentPID, 0) == nil
+	holderAlive := runtimeenv.SignalTestHolder(t, meta, 0) == nil
+	agentAlive := runtimeenv.SignalTestAgent(t, meta, false, 0) == nil
 	hs, _ := mgr.Scan(context.Background())
 	t.Logf("StopHolder with ps unavailable: err=%v holderAlive=%v agentAlive=%v holdersOnDisk=%d", err, holderAlive, agentAlive, len(hs))
 	if err == nil && (holderAlive || agentAlive) {
@@ -247,10 +247,10 @@ func TestR4RealHolderKilledWhileAttached(t *testing.T) {
 		for _, h := range func() []runtimeenv.SurvivingHolder { x, _ := mgr.Scan(context.Background()); return x }() {
 			_ = mgr.StopHolder(context.Background(), h.HolderID, true)
 		}
-		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
-		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestAgent(t, meta, true, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 	})
-	_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+	_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 	time.Sleep(1500 * time.Millisecond)
 	var last *pb.DaemonSession
 	reports := 0
@@ -329,9 +329,9 @@ func TestR4MutationStopHolderUsesFromNewestFastControlPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestAgent(t, meta, true, syscall.SIGKILL)
 		if discovery.ProcessMatches(meta) {
-			_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		}
 	})
 
@@ -418,8 +418,8 @@ func TestR4MutationRealHolderDeadSpoolAndNotFoundHandleOnFirstAttempt(t *testing
 			for _, h := range func() []runtimeenv.SurvivingHolder { x, _ := mgr.Scan(context.Background()); return x }() {
 				_ = mgr.StopHolder(context.Background(), h.HolderID, true)
 			}
-			_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
-			_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestAgent(t, meta, true, syscall.SIGKILL)
+			_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		})
 
 		if removeDir {
@@ -431,8 +431,8 @@ func TestR4MutationRealHolderDeadSpoolAndNotFoundHandleOnFirstAttempt(t *testing
 		}
 		// The holder first: checking the agent's identity before its signal
 		// takes a moment, in which a live holder would record the agent's exit.
-		_ = runtimeenv.SignalTestProcess(t, meta.PID, syscall.SIGKILL)
-		_ = runtimeenv.SignalTestGroup(t, meta.AgentPID, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
+		_ = runtimeenv.SignalTestAgent(t, meta, true, syscall.SIGKILL)
 
 		// Must transition to sleeping well before the 10s second backoff!
 		deadline := time.After(2500 * time.Millisecond)

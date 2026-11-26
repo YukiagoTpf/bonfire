@@ -1071,7 +1071,7 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	case runtime.QueueCancelled:
 		sent, _ := e.takeSentSteer(s, ev.ClientMsgID)
 		e.noteHandedBackInFlight(s, ev)
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(sent.Text) != "" {
 			text = sent.Text
 		}
 		if text := strings.TrimSpace(text); text != "" {
@@ -1097,8 +1097,9 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	if e.holdWhileSettling(s, ev) {
 		return // handled again once its send has told the hub it left
 	}
-	if strings.TrimSpace(text) == "" && len(atts) == 0 {
-		// Handed back without its words: they are the ones it was sent with.
+	if strings.TrimSpace(sent.Text) != "" || len(sent.Attachments) > 0 {
+		// The words it was sent with, whole: an adapter may hand it back
+		// without them, or cut (one restored from its checkpoint).
 		text, atts = sent.Text, sent.Attachments
 	}
 	e.mu.Lock()

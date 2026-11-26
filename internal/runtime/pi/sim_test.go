@@ -86,6 +86,7 @@ type simModel struct {
 	userIDs     map[string]string // text of every user message written -> its entry id
 	stats       map[string]int
 	maxDelayUS  int
+	seq2        int
 }
 
 func (m *simModel) out(line string) { m.tr.PushStdoutLine(line) }
@@ -427,6 +428,12 @@ func (m *simModel) handle(cmd map[string]any) {
 		behavior, _ := cmd["streamingBehavior"].(string)
 		m.promptSync(id, text, behavior, false)
 	case cmdClearQueue:
+		if os.Getenv("SIM_R8") != "" && m.streaming && !m.compacting {
+			// review 8: an extension queued a follow-up in the running run before Pi
+			// read the clear.
+			m.seq2++
+			m.extFollowUp(fmt.Sprintf("f-r8-%d", m.seq2), true)
+		}
 		b, _ := json.Marshal(map[string]any{"steering": append([]string{}, m.dispSteer...), "followUp": append([]string{}, m.dispFollow...)})
 		m.dispSteer, m.dispFollow, m.agentSteer, m.agentFollow = nil, nil, nil, nil
 		m.queueUpdate()
@@ -867,6 +874,29 @@ func (s *simRun) check() []string {
 	}
 	if open != "" {
 		probs = append(probs, fmt.Sprintf("turn %s never ended", open))
+	}
+	// review 8: a turn opened for a known prompt (a taken follow-up) must carry that
+	// prompt as a user message; otherwise Pi never ran it.
+	{
+		prompt := map[string]string{}
+		users := map[string][]string{}
+		for _, ev := range evs {
+			switch e := ev.(type) {
+			case runtime.TurnStartedEvent:
+				if strings.HasPrefix(e.Prompt, "f-") {
+					prompt[e.TurnID] = e.Prompt
+				}
+			case runtime.MessageEvent:
+				if e.Role == runtime.RoleUser {
+					users[e.TurnID] = append(users[e.TurnID], e.Text)
+				}
+			}
+		}
+		for id, p := range prompt {
+			if !slices.Contains(users[id], p) {
+				probs = append(probs, fmt.Sprintf("R8 phantom: turn %s opened for follow-up %q that never reached the conversation", id, p))
+			}
+		}
 	}
 	for cid, sd := range sends {
 		if sd.err != nil || sd.disp == runtime.DispositionHandled {

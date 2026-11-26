@@ -306,6 +306,9 @@ func TestLeftoverSteerAcrossAttach(t *testing.T) {
 	if clears != 1 {
 		t.Fatalf("attached runner wrote %d clears, want 1", clears)
 	}
+	// The clear takes effect where its answer sits, among the lines held behind
+	// the lookup and processed right after TurnEnded (review 8).
+	waitForState(t, r2, func(st adapterState) bool { return len(st.Queue) == 0 && len(st.ClearCmds) == 0 })
 	if ok, why := r2.CanIdleRelease(); !ok {
 		t.Fatalf("CanIdleRelease = false (%s)", why)
 	}

@@ -631,7 +631,14 @@ func (r *Runner) takeItem(item queuedItem) {
 }
 
 // cancelItem reports an item a clear_queue dropped.
-func (r *Runner) cancelItem(item queuedItem) {
+//
+// QueueCancelled is the user's cancel (Interrupt) and is not handed back; an item
+// a settled turn's clear dropped was not cancelled by anyone, so it goes back to
+// RuntimeEnv as QueueDiscarded. An item already handed back reports nothing more.
+func (r *Runner) cancelItem(item queuedItem, state runtime.QueueState) {
+	if item.Handed {
+		return
+	}
 	r.mu.Lock()
 	r.bindOnLeaveLocked(&item)
 	announce := !item.Announced
@@ -639,7 +646,7 @@ func (r *Runner) cancelItem(item queuedItem) {
 	if announce {
 		r.emitQueueEvent(item, runtime.QueueQueued)
 	}
-	r.emitQueueEvent(item, runtime.QueueCancelled)
+	r.emitQueueEvent(item, state)
 }
 
 // resolveLimboTake settles a parked removal as a take when the user message Pi
@@ -673,6 +680,11 @@ func (r *Runner) clearAnswered(resp responseMsg) {
 	cleared := resp.Success && json.Unmarshal(resp.Data, &lists) == nil
 	r.mu.Lock()
 	r.clearCmds = slices.DeleteFunc(r.clearCmds, func(id string) bool { return id == resp.ID })
+	state := runtime.QueueCancelled
+	if slices.Contains(r.settleClears, resp.ID) {
+		state = runtime.QueueDiscarded
+		r.settleClears = slices.DeleteFunc(r.settleClears, func(id string) bool { return id == resp.ID })
+	}
 	cancelLimbo := map[int]bool{}
 	var cancelQueued []queuedItem
 	if cleared {
@@ -701,7 +713,7 @@ func (r *Runner) clearAnswered(resp responseMsg) {
 	// Takes happened before the clear (Pi only takes from a non-empty queue).
 	r.takeItems(taken)
 	for _, item := range append(cancelled, cancelQueued...) {
-		r.cancelItem(item)
+		r.cancelItem(item, state)
 	}
 }
 

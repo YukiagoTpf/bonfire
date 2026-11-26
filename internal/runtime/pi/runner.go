@@ -178,8 +178,11 @@ type adapterState struct {
 	SteerTaken []queuedItem `json:"steer_taken,omitempty"`
 	// ClearCmds are clear_queue commands Pi has not answered; Limbo holds items
 	// that left the queue meanwhile, until the answer says which were cleared.
-	ClearCmds []string     `json:"clear_cmds,omitempty"`
-	Limbo     []queuedItem `json:"limbo,omitempty"`
+	ClearCmds []string `json:"clear_cmds,omitempty"`
+	// SettleClears are the ClearCmds written for a settled turn's leftover steers
+	// rather than by the user (Interrupt): what they drop was not cancelled.
+	SettleClears []string     `json:"settle_clears,omitempty"`
+	Limbo        []queuedItem `json:"limbo,omitempty"`
 	// Cursor is the entry the next turn's anchor lookup starts after; CursorOK is
 	// false when it is unknown (the lookup then reads the whole session).
 	Cursor   string `json:"cursor,omitempty"`
@@ -220,6 +223,9 @@ type queuedItem struct {
 	SentText string `json:"sent_text,omitempty"`
 	// Announced is set once QueueQueued went out for the item.
 	Announced bool `json:"announced,omitempty"`
+	// Handed is set once the item went back to RuntimeEnv as QueueDiscarded
+	// (discardLeftovers); its clear still has to be read, and reports nothing more.
+	Handed bool `json:"handed,omitempty"`
 }
 
 // Runner implements runtime.Runner for one Pi process.
@@ -281,20 +287,25 @@ type Runner struct {
 	queue      []queuedItem
 	steerTaken []queuedItem // steers Pi took from its queue whose message is still to come
 	clearCmds  []string     // clear_queue commands Pi has not answered
-	limbo      []queuedItem // items that left the queue while a clear was unanswered
+	// settleClears are the clearCmds a settled turn wrote (see adapterState).
+	settleClears []string
+	limbo        []queuedItem // items that left the queue while a clear was unanswered
 	// runEnded is set by the run's last agent_end (no retry follows): Pi can no
 	// longer inject a steer into this turn. compacting is set between
 	// compaction_start and compaction_end: Pi refuses every prompt then.
 	runEnded   bool
 	compacting bool
 	// Late anchors (anchor.go).
-	cursor        string
-	cursorOK      bool
-	noEntries     bool
-	settling      *settlingTurn
-	held          [][]byte
-	turnEnds      []turnBound
-	anchorWait    time.Duration // anchorTimeout; shorter in tests
+	cursor     string
+	cursorOK   bool
+	noEntries  bool
+	settling   *settlingTurn
+	held       [][]byte
+	turnEnds   []turnBound
+	anchorWait time.Duration // anchorTimeout; shorter in tests
+	// closeGap, when set (tests only), runs between the detach SessionClosed and
+	// the runner being marked closed: the window frameMu keeps other emitters out of.
+	closeGap      func()
 	openTools     map[string]bool
 	itemSeq       int
 	asstSeq       int
@@ -378,6 +389,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.queue = st.Queue
 	r.steerTaken = st.SteerTaken
 	r.clearCmds = st.ClearCmds
+	r.settleClears = st.SettleClears
 	r.limbo = st.Limbo
 	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
 	r.turnEnds = st.TurnEnds
@@ -500,6 +512,12 @@ type streamPos struct {
 // for checkpoints taken at a frame boundary. The caller holds r.mu.
 func (r *Runner) streamPosLocked(record bool) streamPos {
 	pos := streamPos{Seq: r.lastSeq, Held: r.held, Line: r.lineBuf, Drop: r.dropLine}
+	if r.sawExit {
+		// The process is gone: the final checkpoint covers the exit frame, and the
+		// rest of a line it never finished is of no use to anyone.
+		pos.Line, pos.Drop = nil, false
+		return pos
+	}
 	if s := r.settling; s != nil && s.Cmd != "" && isAnswerTo(pos.Line, s.Cmd) {
 		pos.Line, pos.Drop = nil, true
 	}
@@ -572,6 +590,7 @@ func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 		ItemPrefix:   r.itemPrefix,
 		SteerTaken:   clipItems(r.steerTaken),
 		ClearCmds:    append([]string(nil), r.clearCmds...),
+		SettleClears: append([]string(nil), r.settleClears...),
 		Limbo:        clipItems(r.limbo),
 		Cursor:       r.cursor,
 		CursorOK:     r.cursorOK,
@@ -632,6 +651,12 @@ func (r *Runner) readLoop() {
 			r.emit(func(m runtime.EventMeta) runtime.Event {
 				return runtime.SessionClosedEvent{EventMeta: m, Reason: runtime.CloseDetached}
 			})
+		}
+		r.mu.Lock()
+		gap := r.closeGap
+		r.mu.Unlock()
+		if gap != nil {
+			gap()
 		}
 		// Closing events under sendMu guarantees no emitter is mid-send.
 		r.sendMu.Lock()

@@ -30,7 +30,7 @@ func TestR8FixHandBackKeptUntilQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtimeenv.FailQueueWritesForTest(true)
-	defer runtimeenv.FailQueueWritesForTest(false)
+	t.Cleanup(func() { runtimeenv.FailQueueWritesForTest(false) }) // never leak into later tests
 	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueDiscarded), Text: "S"})
 	time.Sleep(200 * time.Millisecond)
 	if got := r.savedSentSteers(); !slices.Contains(got, "qs") {

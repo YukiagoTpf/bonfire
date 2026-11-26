@@ -915,9 +915,14 @@ func (e *Env) keepAtHead(ctx context.Context, s *rtSession, id, notice string) {
 		e.mu.Unlock()
 		return
 	}
-	// Sent now and not taken: it waits like a steer, behind those waiting.
+	// Sent now and not taken: it waits like a steer, behind those waiting;
+	// one already among the steers at the head keeps its place.
+	inRun := s.queue[i].Steer && steersAtHeadLocked(s, "") > i
 	s.queue[i].Steer = true
 	to := steersAtHeadLocked(s, id)
+	if inRun {
+		to = i
+	}
 	moved := i != to
 	if moved {
 		q := s.queue[i]

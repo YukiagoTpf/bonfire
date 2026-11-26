@@ -518,6 +518,10 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			// Write the session record soon: a restart must not take the
 			// message for one the agent never saw.
 			s.urgentPersist = true
+			if res == nil || res.Disposition != runtime.DispositionHandled {
+				// Its turn is on the way: the hub is not told DONE in between.
+				s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
+			}
 			e.mu.Unlock()
 			e.dequeue(ctx, s, head.ClientMsgID)
 			// The queue changed: an emptied queue no longer holds WORKING
@@ -762,7 +766,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	if pendingPrompt != "" {
 		text = joinPendingPrompt(pendingPrompt, text)
 	}
-	_, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments}, q)
+	res, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments}, q)
 	switch {
 	case err == nil && handedBack(back):
 		_ = e.setQueueState(s, id, queueStateQueued, "")
@@ -773,6 +777,9 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 		s.lastActivityAt = e.now()
 		if pendingPrompt != "" {
 			s.pendingPrompt = ""
+		}
+		if res == nil || res.Disposition != runtime.DispositionHandled {
+			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING // its turn is on the way
 		}
 		e.mu.Unlock()
 		e.dequeue(ctx, s, id)

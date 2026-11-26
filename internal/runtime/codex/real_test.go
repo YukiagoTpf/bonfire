@@ -1,3 +1,5 @@
+//go:build unix
+
 package codex
 
 import (
@@ -414,7 +416,9 @@ func (h *realHost) kill() {
 	if proc == nil || proc.Process == nil {
 		return
 	}
-	_ = syscall.Kill(-proc.Process.Pid, syscall.SIGKILL)
+	if pid := proc.Process.Pid; pid > 1 && pid != syscall.Getpgrp() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
 	_ = proc.Process.Kill()
 }
 
@@ -570,7 +574,9 @@ func (e *realExec) Close() error {
 func (e *realExec) kill() {
 	e.once.Do(func() {
 		if e.cmd != nil && e.cmd.Process != nil {
-			_ = syscall.Kill(-e.cmd.Process.Pid, syscall.SIGKILL)
+			if pid := e.cmd.Process.Pid; pid > 1 && pid != syscall.Getpgrp() {
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+			}
 			_ = e.cmd.Process.Kill()
 		}
 		close(e.closed)

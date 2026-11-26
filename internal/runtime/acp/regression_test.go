@@ -2033,6 +2033,8 @@ func TestRev3InterjectErrorStaleClientMsgID(t *testing.T) {
 	}
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":5,"result":{"result":{"status":"queued"}}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"good"}}`)
+	// Round 10: a steer is reported taken once the model has read it (output follows).
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`)
 	evs := collectForWindow(r.Events(), 200*time.Millisecond)
 	var sawGood bool
 	for _, ev := range evs {
@@ -2513,6 +2515,8 @@ func TestRev2InterjectionMessagesCarryClientMsgID(t *testing.T) {
 			t.Fatal(err)
 		}
 		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"nudge grok"}}`)
+		// Round 10: a steer is reported taken once the model has read it (output follows).
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`)
 		evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
 			m, ok := ev.(runtime.MessageEvent)
 			return ok && m.Role == runtime.RoleUser && m.Interjection

@@ -60,23 +60,30 @@ func (r SessionRef) SessionID() string {
 //   - Withdrawing one item or clearing the queue is handled locally in RuntimeEnv
 //     without writing to the adapter.
 //   - A drain Send that returns ErrTurnBusy (the agent opened a turn of its own, the
-//     agent has work of its own queued, or an interaction is still open) is not a
-//     failure: the entry stays at the head of the queue and RuntimeEnv retries after
+//     agent has work of its own queued, a steer's outcome is still open, or an
+//     interaction is still open) is not a failure: the entry stays at the head of the queue and RuntimeEnv retries after
 //     the next TurnEndedEvent or interaction resolution. RuntimeEnv also tries to
-//     drain when it sees the session become idle (SessionMetaEvent with Idle true):
-//     work the agent queued on its own can leave its queue without running, and no
-//     TurnEndedEvent follows then. A drain Send that fails for any other reason stops
+//     drain on a SessionMetaEvent with Idle true: work the agent queued on its own
+//     (or a steer it accepted) can end without running, and no TurnEndedEvent
+//     follows then.
+//     Idle is only a hint to try again, not a statement that the session is idle. A drain Send that fails for any other reason stops
 //     draining and surfaces the error on that entry; later entries wait for the user.
 //   - A steer the agent never consumed (QueueEvent with State QueueDiscarded or
 //     QueueRefused, or DispositionNotThisTurn after the one retry) goes back to the
 //     head of the local queue so the user's words are never silently lost. Each
-//     steer ends once: taken by the agent, or handed back once. One exception: Pi may
-//     report QueueStarted for a steer it already handed back as cleared (it took the
-//     item after all); RuntimeEnv goes by the later word and takes the queued entry
-//     back out. QueueCancelled means
-//     the user cancelled it (Interrupt, clearing the queue): it is not handed back,
+//     steer ends once: taken by the agent, or handed back once. Taken is either a
+//     MessageEvent with Interjection and the steer's ClientMsgID (read in the
+//     running turn) or, for a steer that came too late for its turn, an
+//     agent-initiated TurnStartedEvent with Trigger user and that ClientMsgID (the
+//     agent runs it as a turn of its own). One exception: Pi may report QueueStarted
+//     for a steer it already handed back as cleared (it took the item after all);
+//     RuntimeEnv goes by the later word and takes the queued entry back out.
+//     QueueCancelled means
+//     the user cancelled it: when the user interrupts, steers the agent has not
+//     read yet are reported cancelled. They are not handed back and not resent,
 //     and an adapter never reports a steer the agent simply did not take as
-//     cancelled.
+//     cancelled otherwise. QueueDiscarded is for a turn that ended on its own or a
+//     process exit.
 //   - Draining only starts once RuntimeEnv has persisted the queue change, so a daemon
 //     crash between TurnEndedEvent and the drain Send neither drops nor repeats an entry
 //     (on restart the head entry is sent again only if no TurnStartedEvent carried its

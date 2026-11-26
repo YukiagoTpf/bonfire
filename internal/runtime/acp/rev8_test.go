@@ -281,12 +281,18 @@ func TestR8GrokUnconsumedSteerVanishesSilently(t *testing.T) {
 	tr.PushStdoutLine(r8Done("pA"))
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
-	evs = append(evs, runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.CheckpointEvent); return ok })...)
+	// Round 10b: Grok runs such a steer as a turn of its own (recording 28); that
+	// turn is the steer's outcome.
+	tr.PushStdoutLine(r8Q("interject-fallback-1", "also this"))
+	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
 	for _, ev := range evs {
 		if q, ok := ev.(runtime.QueueEvent); ok && q.ClientMsgID == "c-steer" && (q.State == runtime.QueueDiscarded || q.State == runtime.QueueCancelled) {
 			return
 		}
 		if m, ok := ev.(runtime.MessageEvent); ok && m.ClientMsgID == "c-steer" {
+			return
+		}
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok && ts.ClientMsgID == "c-steer" {
 			return
 		}
 	}

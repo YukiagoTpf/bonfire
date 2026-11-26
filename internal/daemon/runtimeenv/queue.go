@@ -80,6 +80,10 @@ type queuedMsg struct {
 	// entry was marked "sending": a turn recorded after that with the
 	// entry's text and no ClientMsgID is taken to be its turn on restart.
 	TurnsAtSend *int `json:"turns_at_send,omitempty"`
+	// LastTurnAtSend is the id of the last of those turns: when the turn at
+	// that place is another one since (a reload after a rewrite), the count
+	// no longer tells which turns came after the mark.
+	LastTurnAtSend string `json:"last_turn_at_send,omitempty"`
 	// Steer marks a message the user sent for now that waits for the turn
 	// end (handed back, refused or late as a steer). Such entries wait at
 	// the head, ahead of those queued for after the turn, in the order they
@@ -404,13 +408,24 @@ func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) err
 	s.queue[i].State = state
 	s.queue[i].Error = reason
 	s.queue[i].TurnsAtSend = nil
+	s.queue[i].LastTurnAtSend = ""
 	s.queue[i].SentText = ""
 	if state == queueStateSending {
-		n := len(s.turns)
-		s.queue[i].TurnsAtSend = &n
+		markTurnsAtSendLocked(s, i)
 	}
 	e.mu.Unlock()
 	return e.persistQueue(s)
+}
+
+// markTurnsAtSendLocked notes where the turns stand as queue entry i is
+// marked "sending" (headVerdictLocked).
+func markTurnsAtSendLocked(s *rtSession, i int) {
+	n := len(s.turns)
+	s.queue[i].TurnsAtSend = &n
+	s.queue[i].LastTurnAtSend = ""
+	if n > 0 {
+		s.queue[i].LastTurnAtSend = s.turns[n-1].TurnID
+	}
 }
 
 // setQueueSending marks an entry "sending" with the text that goes to the
@@ -423,10 +438,9 @@ func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string) error {
 		e.mu.Unlock()
 		return nil
 	}
-	n := len(s.turns)
 	s.queue[i].State = queueStateSending
 	s.queue[i].Error = ""
-	s.queue[i].TurnsAtSend = &n
+	markTurnsAtSendLocked(s, i)
 	s.queue[i].SentText = ""
 	if sent != s.queue[i].Text {
 		s.queue[i].SentText = sent
@@ -1217,8 +1231,9 @@ func queuePreview(s string) string {
 const (
 	headNotTaken = iota
 	headTaken
-	// headUnsure: the turns were reloaded since the mark (a rewrite made
-	// them fewer) and none matches; the agent may have it.
+	// headUnsure: the turns were reloaded since the mark (fewer now, or
+	// another turn where its last one was) and none matches; the agent may
+	// have it.
 	headUnsure
 )
 
@@ -1250,10 +1265,11 @@ func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 		return slices.ContainsFunc(probes, t.matchesPrompt)
 	}
 	from := *head.TurnsAtSend
-	if from > len(s.turns) {
-		// Fewer turns than at the mark: they were reloaded, and the count
-		// no longer tells the turns after it. Its words decide; with none
-		// to show for it, it may still have reached the agent.
+	if from > len(s.turns) || (from > 0 && s.turns[from-1].TurnID != head.LastTurnAtSend) {
+		// Fewer turns than at the mark, or another turn where its last one
+		// was: they were reloaded, and the count no longer tells the turns
+		// after it. Its words decide; with none to show for it, it may
+		// still have reached the agent.
 		if slices.ContainsFunc(s.turns, func(t recordedTurn) bool { return t.ClientMsgID == "" && matches(t) }) {
 			return head, headTaken
 		}

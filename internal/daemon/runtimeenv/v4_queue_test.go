@@ -1562,7 +1562,28 @@ func (r *v4Rig) setHeadSending(turnsAtSend int) {
 	head := qf["entries"].([]any)[0].(map[string]any)
 	head["state"] = "sending"
 	head["turns_at_send"] = turnsAtSend
+	// As setQueueSending marks it: the id of the last turn then.
+	tl, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.turns.jsonl"))
+	if len(tl) == 1 && turnsAtSend > 0 {
+		lines, _ := os.ReadFile(tl[0])
+		var turns []string
+		for _, l := range strings.Split(strings.TrimSpace(string(lines)), "\n") {
+			var op struct {
+				Op   string `json:"op"`
+				Turn struct {
+					TurnID string `json:"turn_id"`
+				} `json:"turn"`
+			}
+			if json.Unmarshal([]byte(l), &op) == nil && op.Op == "add" {
+				turns = append(turns, op.Turn.TurnID)
+			}
+		}
+		if len(turns) >= turnsAtSend {
+			head["last_turn_at_send"] = turns[turnsAtSend-1]
+		}
+	}
 	b, _ = json.Marshal(qf)
+	if len(tl) == 1 { x, _ := os.ReadFile(tl[0]); r.t.Logf("DEBUG %s", x) }
 	if err := os.WriteFile(m[0], b, 0o600); err != nil {
 		r.t.Fatal(err)
 	}

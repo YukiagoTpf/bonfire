@@ -4818,6 +4818,10 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 			e.mu.Unlock()
 			e.persistSessionState(s, st)
 			e.reportSessions(ctx)
+			// No TurnEnded comes for the turn the holder died in: a queued
+			// message goes now (waking the session), or the queue stops
+			// holding WORKING for a session that cannot take it.
+			e.kickDrain(s)
 			return
 		}
 		s.hostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
@@ -5823,6 +5827,10 @@ func (e *Env) finishDeadHolderSpoolLocked(ctx context.Context, s *rtSession, hol
 		}
 	}
 	e.reportSessions(ctx)
+	if restoreSleeping {
+		// The dead holder's turn is over: a queued message goes now.
+		e.kickDrain(s)
+	}
 	return restoreSleeping
 }
 

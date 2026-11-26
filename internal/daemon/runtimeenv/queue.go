@@ -480,12 +480,12 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		if pendingPrompt != "" {
 			text = joinPendingPrompt(pendingPrompt, text)
 		}
-		res, err := runner.Send(ctx, runtime.TurnInput{
+		res, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{
 			ClientMsgID: head.ClientMsgID,
 			When:        runtime.WhenNowIfIdle,
 			Text:        text,
 			Attachments: head.Attachments,
-		})
+		}, head)
 		if err != nil {
 			e.mu.Lock()
 			stopping := e.shuttingDown
@@ -501,6 +501,14 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			}
 		}
 		switch {
+		case err == nil && handedBack(back):
+			// Taken into a running turn and handed back during the send: it
+			// stays, waiting at the head.
+			if serr := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); serr != nil {
+				e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", serr)
+			}
+			e.keepAtHead(ctx, s, head.ClientMsgID, msgQueueSteerDropped)
+			return
 		case err == nil:
 			e.mu.Lock()
 			s.lastActivityAt = e.now()
@@ -753,8 +761,12 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	if pendingPrompt != "" {
 		text = joinPendingPrompt(pendingPrompt, text)
 	}
-	_, err := runner.Send(ctx, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments})
+	_, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments}, q)
 	switch {
+	case err == nil && handedBack(back):
+		_ = e.setQueueState(s, id, queueStateQueued, "")
+		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
+		return nil
 	case err == nil:
 		e.mu.Lock()
 		s.lastActivityAt = e.now()
@@ -849,6 +861,41 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 		e.keepAtHead(ctx, s, id, "")
 		return false, mapRuntimeErrorLog(e.log, err)
 	}
+}
+
+// sendNoting sends a turn-starting message, remembered as a steer while
+// Send runs: the agent may take it into a turn already running
+// (DispositionSteered) and hand it back later like any steer. It stays
+// remembered when Steered and is forgotten otherwise. text and atts are
+// the user's words, without a pending system prompt.
+func (e *Env) sendNoting(ctx context.Context, s *rtSession, runner runtime.Runner, in runtime.TurnInput, text string, atts []runtime.Attachment) (*runtime.SendResult, error) {
+	e.noteSteerSent(s, in.ClientMsgID, text, atts)
+	res, err := runner.Send(ctx, in)
+	if err != nil || res == nil || res.Disposition != runtime.DispositionSteered {
+		e.forgetSteer(s, in.ClientMsgID)
+	}
+	return res, err
+}
+
+// sendQueuedEntry is sendNoting for an entry still in the queue: a hand-
+// back during the send is noted (noteHandedBackInFlight) and returned as
+// back, for the caller to settle once the entry's fate is known.
+func (e *Env) sendQueuedEntry(ctx context.Context, s *rtSession, runner runtime.Runner, in runtime.TurnInput, q queuedMsg) (res *runtime.SendResult, back runtime.QueueState, err error) {
+	e.mu.Lock()
+	s.steerInFlight, s.steerHandedBack = in.ClientMsgID, ""
+	e.mu.Unlock()
+	res, err = e.sendNoting(ctx, s, runner, in, q.Text, q.Attachments)
+	e.mu.Lock()
+	back = s.steerHandedBack
+	s.steerInFlight, s.steerHandedBack = "", ""
+	e.mu.Unlock()
+	return res, back, err
+}
+
+// handedBack reports whether the agent handed a message back to be sent
+// again (not cancelled by the user).
+func handedBack(back runtime.QueueState) bool {
+	return back == runtime.QueueDiscarded || back == runtime.QueueRefused
 }
 
 // keepAtHead moves a queued entry the agent did not take to the head of the

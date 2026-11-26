@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync/atomic"
+	"time"
 	"testing"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
@@ -98,4 +99,52 @@ func TestRLCatchUpReloadCutShortKeepsTheConversation(t *testing.T) {
 			t.Fatalf("a cut-short reload replaced the conversation: %v", prompts(up.snapshot(), ref.GetSessionId(), true))
 		}
 	}
+}
+
+// A drained message the agent took into its running turn (Steered) and
+// handed back while the Send was still under way stays at the head and
+// goes again, not lost with the queue entry the send would have removed.
+func TestRLMergedStartHandedBackDuringTheSend(t *testing.T) {
+	var r *v4Rig
+	r = newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID == "qa" && in.EffectiveWhen() == runtime.WhenNowIfIdle && len(r.sendsOf("qa")) == 0 {
+				pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qa", State: string(runtime.QueueDiscarded), Text: "A"})
+				time.Sleep(150 * time.Millisecond)
+				return &runtime.SendResult{MessageID: "qa", Disposition: runtime.DispositionSteered}, nil, true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.mustQueue("B", "qb")
+	r.turnEnd("t0")
+	r.waitUntil("A tried", func() bool { return len(r.sendsOf("qa")) == 1 })
+	r.waitNotice("agent 没有收下这条插话，已排到下一轮开头")
+	// It went again, ahead of B.
+	r.waitUntil("A sent again", func() bool { return len(r.sendsOf("qa")) == 2 })
+	if len(r.sendsOf("qb")) != 0 {
+		t.Fatal("B went before the handed-back A")
+	}
+}
+
+// A message sent straight from the App (not queued) that the agent takes
+// into its running turn and hands back later goes to the queue.
+func TestRLMergedAppSendHandedBack(t *testing.T) {
+	r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID == "qm" && in.EffectiveWhen() == runtime.WhenNowIfIdle {
+				return &runtime.SendResult{MessageID: "qm", Disposition: runtime.DispositionSteered}, nil, true
+			}
+			return nil, nil, false
+		}
+	})
+	if _, err := r.send("M", "now_if_idle", "qm"); err != nil {
+		t.Fatal(err)
+	}
+	r.turnStart("t1", "", "")
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qm", State: string(runtime.QueueDiscarded)})
+	r.waitQueued("M")
 }

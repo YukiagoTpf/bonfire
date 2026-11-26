@@ -2586,7 +2586,18 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		}
 		e.noteSteerSent(s, input.ClientMsgID, m.GetText(), atts)
 	}
-	sendRes, sendErr := runner.Send(ctx, input)
+	var sendRes *runtime.SendResult
+	var sendErr error
+	if when == runtime.WhenSteer {
+		sendRes, sendErr = runner.Send(ctx, input)
+	} else {
+		// A turn-starting message the agent takes into a running turn
+		// (Steered) is a steer from then on: it carries an id too.
+		if input.ClientMsgID == "" {
+			input.ClientMsgID = "m-" + randomHex(12)
+		}
+		sendRes, sendErr = e.sendNoting(ctx, s, runner, input, m.GetText(), atts)
+	}
 	if sendErr != nil && when == runtime.WhenSteer {
 		e.forgetSteer(s, input.ClientMsgID)
 	}

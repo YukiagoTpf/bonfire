@@ -31,6 +31,9 @@ type execLineResult struct {
 
 type execProcessController interface {
 	KillGroup() error
+	// BeforeReap runs once the child exits and before it is reaped: the
+	// last moment its pid still names its process group for sure.
+	BeforeReap()
 	Close() error
 }
 
@@ -144,6 +147,9 @@ func startOSExecStream(ctx context.Context, spec runtime.LaunchSpec, mergedEnv m
 	go s.readStdoutLines()
 	go func() {
 		defer close(s.cmdDone)
+		if s.procCtrl != nil {
+			s.procCtrl.BeforeReap()
+		}
 		_ = s.cmd.Wait()
 		// Reaped: the pid may be handed out again, so no signal may go to
 		// it or its group from now on (R6 low 3).

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -305,24 +306,35 @@ func (r *Runner) expireClear(id string) {
 	}
 }
 
-// expireKept rolls back a kept command's registration (writeTracked) when Pi has
-// not answered it within keptWait (anchorTimeout, the bound a settle clear's
-// answer gets): the write never reached Pi after all (the holder refused it once
-// ctx had ended), and the runner must not stay busy on it. It is rolled back as
-// a refused write is, except that its command id is not given back: Pi may yet
-// answer that id, and a later command must not take its answer. The wait
-// restarts while its answer is held back (settling); it ends when Pi exits,
-// whose own path settles what is left.
-//   - A prompt still waiting for its answer is forgotten; its Send already
-//     returned the write's error, so nothing is handed back.
-//   - A clear (the user's Interrupt) is forgotten. Steers parked behind it with
-//     no other clear pending left Pi's queue without being taken (a take settles
-//     with the user message), so the clear did reach Pi: the ones the user's
-//     Interrupt cancelled end cancelled (cancelItem), any other goes back.
-func (r *Runner) expireKept(id string) {
+// expireKept rolls back a kept command's registration (writeTracked) that Pi has
+// not answered: the write never reached Pi after all (the holder refused it once
+// ctx had ended), and the runner must not stay busy on it. Pi's answers do not
+// come in write order for prompts (rpc-mode handles each line concurrently and a
+// prompt answers after its async input hooks), so a prompt can only expire by
+// time; a clear is also dropped as soon as a later command is answered
+// (dropUnreadKeptClears).
+//
+// The clock runs only while the read loop has caught up: every frame read, or
+// waiting in Frames, restarts it, and so does Pi's answer held back by a
+// settling turn. It expires after keptWait (anchorTimeout) of that. A write
+// that ended with ErrAnswerBehindOutput (behind) left output still to read
+// before its answer; its clock starts only once a frame after read was taken.
+// The wait ends when Pi exits, whose own path settles what is left.
+//
+// The registration is dropped whatever its state (a bound prompt's item keeps
+// its binding); the command id is not given back, since Pi may yet answer it and
+// a later command must not take that answer. A clear's parked steers, with no
+// other clear pending, left Pi's queue without a user message after a quiet
+// stream (a take is followed by its user message), so the clear did reach Pi:
+// the ones the user's Interrupt cancelled end cancelled (cancelItem), any other
+// goes back. Once the runner has nothing left to do it says so
+// (SessionMetaEvent Idle), so RuntimeEnv retries a drain that met ErrTurnBusy.
+func (r *Runner) expireKept(id string, behind bool, read uint64) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	since := time.Now()
+	seen := read
+	caughtUp := !behind
 	for {
 		select {
 		case <-r.readDone:
@@ -331,8 +343,14 @@ func (r *Runner) expireKept(id string) {
 		}
 		r.mu.Lock()
 		wait := r.keptWait
+		if !r.keptQuietLocked(id, seen) {
+			since = time.Now() // a frame was read since, waits, or holds the answer
+		}
+		if r.framesRead != seen {
+			seen, caughtUp = r.framesRead, true
+		}
 		r.mu.Unlock()
-		if time.Since(since) < wait {
+		if !caughtUp || time.Since(since) < wait {
 			continue
 		}
 		r.frameMu.Lock()
@@ -342,14 +360,14 @@ func (r *Runner) expireKept(id string) {
 			r.frameMu.Unlock()
 			return
 		}
-		if r.answerHeldLocked(id) {
+		if !r.keptQuietLocked(id, seen) {
+			// A frame came in since the last tick (or is waiting to): not caught up.
 			r.mu.Unlock()
 			r.frameMu.Unlock()
-			since = time.Now()
 			continue
 		}
-		r.keptCmds = slices.DeleteFunc(r.keptCmds, func(c string) bool { return c == id })
-		if i := r.pendingIndexLocked(id); i >= 0 && r.pending[i].State == cmdWaiting {
+		r.forgetKeptLocked(id)
+		if i := r.pendingIndexLocked(id); i >= 0 {
 			r.removePendingLocked(i)
 		}
 		var dropped []queuedItem
@@ -366,11 +384,98 @@ func (r *Runner) expireKept(id string) {
 		}
 		r.mu.Lock()
 		r.pruneUserCancelledLocked()
+		idle := !r.busyLocked() && !r.closed
 		r.mu.Unlock()
 		r.emitCheckpoint()
+		if idle {
+			r.emitIdle()
+		}
 		r.frameMu.Unlock()
 		return
 	}
+}
+
+// keptQuietLocked reports whether, for kept command id, the read loop has caught
+// up: no frame was read since seen frames, none waits in Frames, and Pi's answer
+// to it is not held back by a settling turn. The caller holds r.mu.
+func (r *Runner) keptQuietLocked(id string, seen uint64) bool {
+	return r.framesRead == seen && len(r.tr.Frames()) == 0 && !r.answerHeldLocked(id)
+}
+
+// forgetKeptLocked drops id from the kept commands. The caller holds r.mu.
+func (r *Runner) forgetKeptLocked(id string) {
+	r.keptCmds = slices.DeleteFunc(r.keptCmds, func(c string) bool { return c == id })
+	r.keptBehind = slices.DeleteFunc(r.keptBehind, func(c string) bool { return c == id })
+}
+
+// dropUnreadKeptClears rolls back each kept clear written before command answered:
+// Pi answers clear_queue synchronously as it reads it, so a clear it had read
+// would have been answered first. The steers parked behind it, with no other
+// clear pending, left Pi's queue by Pi's own doing: they are takes, settled as
+// a clear that dropped nothing settles them. Runs in the read loop.
+func (r *Runner) dropUnreadKeptClears(answered string) {
+	r.mu.Lock()
+	var unread []string
+	for _, id := range r.keptCmds {
+		if slices.Contains(r.clearCmds, id) && r.writtenBefore(id, answered) {
+			unread = append(unread, id)
+		}
+	}
+	if len(unread) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	var taken []queuedItem
+	for _, id := range unread {
+		r.forgetKeptLocked(id)
+		r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
+	}
+	if len(r.clearCmds) == 0 {
+		taken, r.limbo = r.limbo, nil
+	}
+	r.mu.Unlock()
+	r.logf("kept clear never read", "cmds", strings.Join(unread, ","), "taken", len(taken))
+	r.takeItems(taken)
+	r.mu.Lock()
+	r.pruneUserCancelledLocked()
+	r.mu.Unlock()
+}
+
+// writtenBefore reports whether command id a was written before command id b.
+// Ids are a prefix and a sequence number; an attached runner has a new prefix,
+// so a command with an older prefix was written before one with the current one.
+// The caller holds r.mu.
+func (r *Runner) writtenBefore(a, b string) bool {
+	pa, na, okA := splitCmdID(a)
+	pb, nb, okB := splitCmdID(b)
+	if !okA || !okB {
+		return false
+	}
+	if pa == pb {
+		return na < nb
+	}
+	return pb == r.cmdPrefix
+}
+
+// splitCmdID splits a command id into its prefix and sequence number.
+func splitCmdID(id string) (string, int, bool) {
+	i := len(id)
+	for i > 0 && id[i-1] >= '0' && id[i-1] <= '9' {
+		i--
+	}
+	if i == len(id) {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(id[i:])
+	return id[:i], n, err == nil
+}
+
+// emitIdle says the runner became idle without a TurnEnded (SessionMetaEvent).
+func (r *Runner) emitIdle() {
+	idle := true
+	r.emit(func(m runtime.EventMeta) runtime.Event {
+		return runtime.SessionMetaEvent{EventMeta: m, Idle: &idle}
+	})
 }
 
 // answerHeldLocked reports whether Pi's answer to command id is among the held

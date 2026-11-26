@@ -21,6 +21,10 @@ package pi
 // Bonfire sends only prompts and steers: the after-turn queue is RuntimeEnv's.
 //
 // Knobs: SIM_ROUNDS (default 40), SIM_DRIVERS (default 2), SIM_NOINT, SIM_TPL.
+// SIM_KEPT (fix 13): one in SIM_KEPT_RATE (default 8) prompts and clears fails
+// the way a holder can fail a write that may have reached Pi: delivered with a
+// ctx error, not delivered with a ctx error, or delivered with
+// ErrAnswerBehindOutput; kept commands then wait SIM_KEPT_WAIT_MS (default 30).
 
 import (
 	"context"
@@ -38,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
@@ -703,6 +708,13 @@ func (s *simRun) userDropCheck(evs []runtime.Event) []string {
 	return probs
 }
 
+// simKeptWait shortens how long kept commands wait (SIM_KEPT).
+func simKeptWait(r runtime.Runner) {
+	if os.Getenv("SIM_KEPT") != "" {
+		setKeptWait(r, time.Duration(simEnvInt("SIM_KEPT_WAIT_MS", 30))*time.Millisecond)
+	}
+}
+
 func (s *simRun) cur() runtime.Runner {
 	s.curMu.Lock()
 	defer s.curMu.Unlock()
@@ -755,6 +767,7 @@ func (s *simRun) restart() {
 	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
 		setAnchorWait(r2, time.Duration(d)*time.Millisecond) // review 10: lookups time out, clears answer late
 	}
+	simKeptWait(r2)
 	s.swaps++
 }
 
@@ -772,7 +785,9 @@ func (s *simRun) send(in runtime.TurnInput) {
 	}
 	s.sendMu.Lock()
 	s.sends[in.ClientMsgID] = rec
-	if err != nil && (errors.Is(err, runtime.ErrSessionClosed) || swaps != s.swapsNow()) {
+	if err != nil && (errors.Is(err, runtime.ErrSessionClosed) || swaps != s.swapsNow() || writeMaybeDelivered(err)) {
+		// Its turn, if Pi runs it after all, may carry no client (fix 13: a kept
+		// prompt that expired before its answer was read).
 		s.lost[in.ClientMsgID] = true
 	}
 	s.sendMu.Unlock()
@@ -821,6 +836,24 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	writes := 0
 	steerAt := map[string]int{}
 	m.userDropped = map[string]bool{}
+	if os.Getenv("SIM_KEPT") != "" {
+		krng := rand.New(rand.NewSource(seed*31 + 7))
+		rate := simEnvInt("SIM_KEPT_RATE", 8)
+		m.tr.SetWriteResult(func(p []byte) (bool, error) {
+			var cmd map[string]any
+			if json.Unmarshal(p, &cmd) != nil || (cmd["type"] != cmdPrompt && cmd["type"] != cmdClearQueue) || krng.Intn(rate) != 0 {
+				return true, nil
+			}
+			switch krng.Intn(3) {
+			case 0:
+				return true, context.DeadlineExceeded // the holder had it
+			case 1:
+				return false, context.DeadlineExceeded // refused once ctx had ended
+			default:
+				return true, holderclient.ErrAnswerBehindOutput
+			}
+		})
+	}
 	m.tr.SetOnWrite(func(b []byte, _ *runtimetest.ReplayTransport) {
 		var cmd map[string]any
 		if json.Unmarshal(b, &cmd) == nil {
@@ -870,6 +903,7 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
 		setAnchorWait(r, time.Duration(d)*time.Millisecond)
 	}
+	simKeptWait(r)
 	s.writeCount = writeCount
 	s.live.Store(r.(*Runner))
 	m.isUserClear = func(id string) (int, bool) {

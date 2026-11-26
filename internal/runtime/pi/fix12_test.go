@@ -525,8 +525,9 @@ func keptRun(t *testing.T, id string, setup func(rr *Runner)) (*Runner, runtime.
 	rr.keptWait = 100 * time.Millisecond
 	rr.keptCmds = []string{id}
 	setup(rr)
+	read := rr.framesRead
 	rr.mu.Unlock()
-	go rr.expireKept(id)
+	go rr.expireKept(id, false, read)
 	return rr, r
 }
 
@@ -564,17 +565,22 @@ func TestKeptClearExpiryLeavesParkedToOtherClear(t *testing.T) {
 	}
 }
 
-// A kept prompt that Pi evidently read (a queue item was bound to it) is not
-// forgotten on expiry. (mutation M57)
-func TestKeptBoundPromptIsNotForgotten(t *testing.T) {
+// A kept prompt is dropped on expiry whatever its state, a bound one too: only
+// its "queued" answer would retire a bound command, and Pi may never send it
+// (round 13, R13-1). The item keeps its binding.
+func TestKeptBoundPromptIsDropped(t *testing.T) {
 	rr, r := keptRun(t, "bonfire-k1", func(rr *Runner) {
 		rr.pending = []pendingPrompt{{ID: "m98", CmdID: "bonfire-k1", ClientMsgID: "c-b", Text: "b", When: runtime.WhenSteer, State: cmdBound}}
+		rr.queue = []queuedItem{{ID: "m98", When: runtime.WhenSteer, Text: "b", ClientMsgID: "c-b", Bound: true, Announced: true}}
 	})
 	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.CheckpointEvent); return ok })
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
-	if len(rr.pending) != 1 || len(rr.keptCmds) != 0 {
-		t.Fatalf("pending %v kept %v, want the bound command kept in pending", rr.pending, rr.keptCmds)
+	if len(rr.pending) != 0 || len(rr.keptCmds) != 0 {
+		t.Fatalf("pending %v kept %v, want the bound command dropped", rr.pending, rr.keptCmds)
+	}
+	if len(rr.queue) != 1 || rr.queue[0].ClientMsgID != "c-b" || !rr.queue[0].Bound {
+		t.Fatalf("queue %+v, want the item still bound to c-b", rr.queue)
 	}
 }
 
@@ -608,4 +614,74 @@ func TestKeptCommandWaitsForHeldAnswer(t *testing.T) {
 		t.Fatalf("kept %v pending %v, want them kept while the answer is held", rr.keptCmds, rr.pending)
 	}
 	rr.held = nil
+}
+
+// Round 13's surviving mutants.
+
+// An afcc84e checkpoint: the user interrupted a settling turn with a leftover
+// steer still queued, before any settle clear was marked; Attach records it
+// from the settling turn, and Pi's exit ends it cancelled. (mutation U8)
+func TestRebuildUserCancelledFromSettlingLeftover(t *testing.T) {
+	file := newSessionFile(t)
+	r, _ := v4Runner(t, file, nil)
+	rr := r.(*Runner)
+	rr.mu.Lock()
+	defer func() {
+		rr.queue, rr.settling, rr.userCancelled = nil, nil, nil // hand-made state, not for Close
+		rr.mu.Unlock()
+	}()
+	item := queuedItem{ID: "m101", When: runtime.WhenSteer, Text: "l", ClientMsgID: "c-l", Bound: true, Announced: true}
+	rr.queue = []queuedItem{item}
+	rr.settling = &settlingTurn{UserCancelled: true, Leftover: []queuedItem{item}}
+	rr.rebuildUserCancelled(adapterState{})
+	if !slices.Equal(rr.userCancelled, []string{"c-l"}) {
+		t.Fatalf("userCancelled %v, want [c-l] from the settling turn", rr.userCancelled)
+	}
+	if !rr.userCancelledLocked(rr.queue[0]) {
+		t.Fatal("the leftover is not taken for the user's cancel")
+	}
+}
+
+// A steer the user cancelled while it was still waiting for Pi's answer stays
+// recorded when another clear is answered meanwhile (the prune runs).
+// (mutation U5b)
+func TestPruneKeepsCancelOfSteerAwaitingAnswer(t *testing.T) {
+	file := newSessionFile(t)
+	r, _ := v4Runner(t, file, nil)
+	rr := r.(*Runner)
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	rr.pending = []pendingPrompt{{ID: "m102", CmdID: "bonfire-w", ClientMsgID: "c-w", Text: "w", When: runtime.WhenSteer}}
+	rr.userCancelled = []string{"c-w", "c-gone"}
+	rr.pruneUserCancelledLocked()
+	if !slices.Equal(rr.userCancelled, []string{"c-w"}) {
+		t.Fatalf("userCancelled %v, want [c-w]: its steer still waits for its answer", rr.userCancelled)
+	}
+}
+
+// call keeps its command id after a write that may have reached Pi: Pi may
+// still answer that id. (mutation K13b)
+func TestMaybeDeliveredCallKeepsCommandID(t *testing.T) {
+	file := newSessionFile(t)
+	var lt *lateErrTransport
+	r, _ := v4RunnerOn(t, file, func(cmd map[string]any, _ *runtimetest.ReplayTransport) bool {
+		return cmd["type"] == cmdGetState // not answered
+	}, func(tr *runtimetest.ReplayTransport) runtime.Transport {
+		lt = &lateErrTransport{ReplayTransport: tr}
+		return lt
+	})
+	rr := r.(*Runner)
+	rr.mu.Lock()
+	before := rr.nextCmdID
+	rr.mu.Unlock()
+	lt.failAfterNextWrite(context.DeadlineExceeded)
+	if _, err := rr.call(context.Background(), cmdGetState, nil, 0); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("call err = %v", err)
+	}
+	rr.mu.Lock()
+	after := rr.nextCmdID
+	rr.mu.Unlock()
+	if after != before+1 {
+		t.Fatalf("command id %d -> %d, want it kept used", before, after)
+	}
 }

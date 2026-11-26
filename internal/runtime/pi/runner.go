@@ -191,6 +191,10 @@ type adapterState struct {
 	// (writeMaybeDelivered): their registration waits a bounded time for Pi's
 	// answer (expireKept).
 	KeptCmds []string `json:"kept_cmds,omitempty"`
+	// KeptBehind are the KeptCmds whose write ended with
+	// holderclient.ErrAnswerBehindOutput: output is still to come before Pi's
+	// answer, so their wait starts only once some of it was read.
+	KeptBehind []string `json:"kept_behind,omitempty"`
 	// ClearMeta holds, per settle clear, the leftovers it was written for and
 	// whether the user cancelled them meanwhile.
 	ClearMeta map[string]clearMeta `json:"clear_meta,omitempty"`
@@ -306,6 +310,8 @@ type Runner struct {
 	// settleClears are the clearCmds a settled turn wrote (see adapterState).
 	settleClears []string
 	keptCmds     []string      // see adapterState.KeptCmds
+	keptBehind   []string      // see adapterState.KeptBehind
+	framesRead   uint64        // frames the read loop has taken, for expireKept
 	keptWait     time.Duration // how long a kept command waits for its answer
 	clearMeta    map[string]clearMeta
 	// userCancelled lists the client ids of steers the user's Interrupt cancelled
@@ -425,9 +431,9 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 			go r.expireClear(id)
 		}
 	}
-	r.keptCmds = st.KeptCmds
+	r.keptCmds, r.keptBehind = st.KeptCmds, st.KeptBehind
 	for _, id := range r.keptCmds {
-		go r.expireKept(id)
+		go r.expireKept(id, slices.Contains(r.keptBehind, id), 0)
 	}
 	r.limbo = st.Limbo
 	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
@@ -632,6 +638,7 @@ func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 		ClearCmds:        append([]string(nil), r.clearCmds...),
 		SettleClears:     append([]string(nil), r.settleClears...),
 		KeptCmds:         append([]string(nil), r.keptCmds...),
+		KeptBehind:       append([]string(nil), r.keptBehind...),
 		ClearMeta:        maps.Clone(r.clearMeta),
 		UserCancelledIDs: append([]string(nil), r.userCancelled...),
 		Limbo:            clipItems(r.limbo),
@@ -722,6 +729,7 @@ func (r *Runner) readLoop() {
 // checkpoint cannot interleave with one.
 func (r *Runner) handleFrame(f runtime.Frame) {
 	r.mu.Lock()
+	r.framesRead++
 	skip := f.Seq <= r.skipThrough
 	r.mu.Unlock()
 	if skip {
@@ -949,9 +957,13 @@ func (r *Runner) deliverResponse(line []byte) bool {
 	if err := json.Unmarshal(line, &resp); err != nil {
 		return false
 	}
+	// Pi answers clear_queue as it reads it, before any later line's answer: an
+	// answer to a command written after a kept clear means Pi never read that
+	// clear.
+	r.dropUnreadKeptClears(resp.ID)
 	applied := r.applyResponse(resp)
 	r.mu.Lock()
-	r.keptCmds = slices.DeleteFunc(r.keptCmds, func(id string) bool { return id == resp.ID })
+	r.forgetKeptLocked(resp.ID)
 	ch, ok := r.pendingCalls[resp.ID]
 	if ok {
 		delete(r.pendingCalls, resp.ID)

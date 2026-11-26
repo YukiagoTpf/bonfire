@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -247,13 +248,18 @@ func (r *Runner) writeTracked(ctx context.Context, typ string, args map[string]a
 		written = true
 	}
 	if err != nil && written && writeMaybeDelivered(err) {
+		behind := errors.Is(err, holderclient.ErrAnswerBehindOutput)
 		r.mu.Lock()
 		delete(r.pendingCalls, id)
 		r.keptCmds = append(r.keptCmds, id)
+		if behind {
+			r.keptBehind = append(r.keptBehind, id)
+		}
+		read := r.framesRead
 		r.mu.Unlock()
 		r.emitCheckpoint()
 		r.frameMu.Unlock()
-		go r.expireKept(id)
+		go r.expireKept(id, behind, read)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return responseMsg{}, err
 		}
@@ -463,7 +469,9 @@ func (r *Runner) bindOnLeaveLocked(item *queuedItem) {
 	}
 	best := -1
 	for i, p := range r.pending {
-		if p.State != cmdWaiting || p.When != item.When {
+		// A kept command may never have reached Pi: an item it did not queue must
+		// not be tied to it.
+		if p.State != cmdWaiting || p.When != item.When || slices.Contains(r.keptCmds, p.CmdID) {
 			continue
 		}
 		if p.TextHash != "" && p.TextHash == item.TextHash {

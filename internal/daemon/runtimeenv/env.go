@@ -293,6 +293,9 @@ type rtSession struct {
 	queueMu         sync.Mutex
 	persistedHolder string
 	persistedSeq    uint64
+	// persistedState is the RunnerState last written (under persistMu): while
+	// a hand-back is held, other record writes keep it (persistSessionStateOpts).
+	persistedState *runtime.RunnerState
 	// Event consumer lifecycle synchronization.
 	loopDone chan struct{}
 }
@@ -2435,6 +2438,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	s.persistMu.Lock()
 	s.persistedHolder = ""
 	s.persistedSeq = 0
+	s.persistedState = nil
 	s.persistMu.Unlock()
 	e.persistSessionState(s, initState)
 
@@ -5539,6 +5543,21 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		e.mu.Unlock()
 		return nil
 	}
+	if heldHandBackLocked(s) && st.HolderID != "" && st.LastSeq > 0 {
+		// A hand-back waits for its entry's send to settle (finishSettled):
+		// no checkpoint past it reaches disk, so a crash meanwhile replays
+		// it. The record keeps the checkpoint last written; with none for
+		// this holder, the write waits for the next flush.
+		if p := s.persistedState; p != nil && p.HolderID == st.HolderID {
+			keep := *cloneRunnerState(p)
+			keep.Options = s.options
+			st = keep
+		} else {
+			s.pendingPersist = true
+			e.mu.Unlock()
+			return nil
+		}
+	}
 	if st.Ref.NativeID == "" {
 		st.Ref = s.ref
 	}
@@ -5614,6 +5633,7 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 	if st.HolderID != "" {
 		s.persistedHolder = st.HolderID
 		s.persistedSeq = st.LastSeq
+		s.persistedState = cloneRunnerState(&st)
 	}
 	return nil
 }

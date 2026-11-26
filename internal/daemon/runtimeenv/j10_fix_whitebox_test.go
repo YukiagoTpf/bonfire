@@ -73,7 +73,7 @@ func TestJ10FixHeldHandBackKeepsTheWrittenCheckpoint(t *testing.T) {
 	env.mu.Lock()
 	s.settling["qa"] = nil
 	env.mu.Unlock()
-	env.flushPendingCheckpoint(s, nil, true)
+	env.flushPendingCheckpoint(s, nil, false) // still pending: it goes
 	if rec := read(); rec.State.LastSeq != 9 {
 		t.Fatalf("after the hold: last_seq %d, want 9", rec.State.LastSeq)
 	}

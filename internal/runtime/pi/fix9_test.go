@@ -5,9 +5,12 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -147,8 +150,9 @@ func TestUnansweredSettleClearExpires(t *testing.T) {
 	}
 }
 
-// A refused Write is the holder's refusal unless it is a context, connection or
-// closed-session error, or an answer that may still have been taken.
+// Only the holder's own refusal counts as refused; any other failure (context,
+// connection, socket write, an answer that may still come) may have delivered
+// the input.
 func TestWriteRefused(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -161,6 +165,13 @@ func TestWriteRefused(t *testing.T) {
 		{&netClosedErr{}, false},
 		{refusalErr("holder: no answer to the write within 64 MiB of output not taken from Frames; the input may have been accepted"), false},
 		{refusalErr("holder write 3: input_queue_overflow: queue full"), true},
+		{refusalErr("holder write 4: stdin_closed: agent stdin is closed"), true},
+		// The holder client's socket write failing (review 10): the input may be
+		// partly or wholly at the holder, so it is not a refusal.
+		{fmt.Errorf("write unix ->holder.sock: %w", syscall.EPIPE), false},
+		{fmt.Errorf("write unix ->holder.sock: %w", syscall.ECONNRESET), false},
+		{fmt.Errorf("write unix ->holder.sock: %w", os.ErrDeadlineExceeded), false},
+		{refusalErr("holder input queue is full"), false},
 	} {
 		if got := writeRefused(tc.err); got != tc.want {
 			t.Errorf("writeRefused(%v) = %v, want %v", tc.err, got, tc.want)

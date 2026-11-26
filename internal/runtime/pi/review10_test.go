@@ -220,11 +220,17 @@ func TestR10PromptTextRemovesQueuedSteerReportedStartedThenLost(t *testing.T) {
 	})
 	go func() { _, _ = r.Send(context.Background(), runtime.TurnInput{Text: text, ClientMsgID: "c-prompt"}) }()
 	waitForState(t, r, func(st adapterState) bool { return len(st.Pending) == 1 })
-	// Fix (review 10, low 2): a steer with the words of a prompt whose message has
-	// not started is refused before anything is written and waits in RuntimeEnv.
+	// This setup check assumed the old behaviour (the steer accepted as Steered).
+	// The fix (review 10, low 2) refuses a steer with the words of a prompt whose
+	// message has not started: ErrTurnBusy, nothing written, the steer waits in
+	// RuntimeEnv. Only this check changed; the final assertion is the original.
+	tr.ResetWrites()
 	res, err := r.Send(context.Background(), runtime.TurnInput{Text: text, ClientMsgID: "c-steer", When: runtime.WhenSteer})
 	if !errors.Is(err, runtime.ErrTurnBusy) {
 		t.Fatalf("steer with the pending prompt's words: %+v %v, want ErrTurnBusy", res, err)
+	}
+	if w := tr.WriteLines(); len(w) != 0 {
+		t.Fatalf("refused steer wrote %v", w)
 	}
 	mu.Lock()
 	id := promptID
